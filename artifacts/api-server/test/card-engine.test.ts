@@ -3,7 +3,7 @@
  *   CE-01 the vertical comes from the seller's category, then from words for broad categories; majority wins
  *   CE-02 food: the stage is a layered stack of the item's own options (never the meal's sides)
  *   CE-03 the stage follows every event: active layers match the selection, the total stays the server's
- *   CE-04 furniture: a product studio of the colour group; fashion: one garment on the mannequin
+ *   CE-04 furniture / one garment: a product studio of the colour group; an outfit: the mannequin
  *   CE-05 no stage without real options, and never for vehicles or services
  *   CE-06 size: compact / medium / wide from content; subject product / set / store / service
  *   CE-07 the stage never invents: a forged STAGE (e.g. from model text) is dropped and re-derived; no price in it
@@ -47,7 +47,7 @@ test("CE-02 food: a layered stack of the burger's own options; the meal's sides 
   assert.equal(card.presentation?.stage, "LAYERED_STACK");
   assert.equal(card.presentation?.size, "WIDE", "a stage needs room");
   assert.equal(card.subject, "PRODUCT");
-  assert.equal(card.sections.findIndex((section) => section.kind === "STAGE"), 1, "right after the product photo: the picture leads");
+  assert.deepEqual(card.sections.slice(0, 3).map((section) => section.kind), ["HERO_GALLERY", "PRODUCT_DETAIL", "STAGE"], "photo, then name and price, then the stage");
   assert.equal(card.primaryAction.label, "أضف الطلب إلى السلة");
 });
 
@@ -69,14 +69,14 @@ test("CE-03 the stage follows every event; the total is the server's", () => {
   assert.deepEqual(stageOf(navy.card)!.finishes!.options.filter((option) => option.active).map((option) => option.optionId), ["navy"]);
 });
 
-test("CE-04 furniture: a studio of the colour group; one garment of a fashion house: the mannequin", () => {
+test("CE-04 furniture and a single dress: a studio of the colour group; an outfit of named garments: the mannequin", () => {
   const sofa = stageOf(composeCard(SMART_STORE_FIXTURES.FURNITURE))!;
   assert.equal(sofa.mode, "PRODUCT_STUDIO");
   assert.equal(sofa.finishes!.groupId, "color");
   assert.deepEqual(sofa.finishes!.options.map((option) => option.color), ["#6b7280", "#1e3a8a", "#166534", "#d6c7a1"], "the store's own colours");
   const dress = stageOf(composeCard(SMART_STORE_FIXTURES.OCCASION))!;
-  assert.equal(dress.mode, "MANNEQUIN");
-  assert.deepEqual(dress.outfit!.map((slot) => [slot.slot, slot.groupId]), [["top", "color"]], "the dress takes its colour group; the size group is not a slot");
+  assert.equal(dress.mode, "PRODUCT_STUDIO", "one garment is shown on its own photo, not on a drawn mannequin");
+  assert.equal(dress.finishes!.groupId, "color", "the colour group, never the size group");
   // An outfit store with named slot groups.
   const outfit = structuredClone(SMART_STORE_FIXTURES.FASHION);
   outfit.sections.push(

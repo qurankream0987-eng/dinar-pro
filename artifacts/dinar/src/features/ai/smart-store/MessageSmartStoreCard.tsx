@@ -5,12 +5,7 @@ import { useLiveSmartStoreCard } from "./useLiveSmartStoreCard";
 
 function Live({ initial }: { initial: SmartStoreCard }) {
   const live = useLiveSmartStoreCard(initial);
-  return (
-    <>
-      <SmartStoreCardView card={live.card} onEvent={live.send} busy={live.busy} />
-      {live.error && <p role="alert" className="mt-1 text-xs">{live.error}</p>}
-    </>
-  );
+  return <SmartStoreCardView card={live.card} onEvent={live.send} busy={live.busy} stale={live.stale} error={live.error || undefined} />;
 }
 
 /** The server's smart store card for one assistant reply, if it issued one. Absent card: nothing shown. */

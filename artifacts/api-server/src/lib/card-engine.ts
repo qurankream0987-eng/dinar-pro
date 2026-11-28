@@ -155,13 +155,10 @@ export function deriveStage(card: SmartStoreCard, vertical: Vertical = card.vert
       outfit.push({ slot, groupId: group.groupId, label: group.label.slice(0, 40), options });
       if (outfit.length === 5) break;
     }
-    // One garment (a dress, a jacket) whose colour group is the choice: the garment's own slot takes it.
-    const detail = card.sections.find((section) => section.kind === "PRODUCT_DETAIL");
-    const garment = detail?.kind === "PRODUCT_DETAIL" ? slotOf(detail.title) : undefined;
-    if (!outfit.length && garment && finish && finishOptions.length) outfit.push({ slot: garment, groupId: finish.groupId, label: finish.label.slice(0, 40), options: finishOptions });
     if (outfit.length) return { kind: "STAGE", mode: "MANNEQUIN", outfit };
   }
-  // A product studio: one colour / material group of the product (furniture, electronics, accessories…).
+  // A product studio: the product's real photo with one colour / material group (furniture, electronics,
+  // accessories, a single garment…). The mannequin is only for a real outfit (named garment groups).
   // Not for services or vehicles: a generic studio drawing would misrepresent them.
   if (!finish || !finishOptions.length || vertical === "SERVICES" || vertical === "VEHICLES") return undefined;
   return { kind: "STAGE", mode: "PRODUCT_STUDIO", finishes: { groupId: finish.groupId, label: finish.label.slice(0, 40), options: finishOptions } };
@@ -205,8 +202,9 @@ export function composeCard(card: SmartStoreCard, input: { listings?: readonly L
   if (input.listings?.length) next.vertical = classifyVertical(input.listings);
   const stage = deriveStage(next);
   const others = next.sections.filter((section) => section.kind !== "STAGE");
-  // The stage sits right after the photos (or first): the product picture leads, the stage follows.
-  const heroAt = others.findIndex((section) => section.kind === "HERO_GALLERY");
+  // The product picture leads, then its name and price, then the stage (then the remaining options).
+  const detailAt = others.findIndex((section) => section.kind === "PRODUCT_DETAIL");
+  const heroAt = detailAt >= 0 ? detailAt : others.findIndex((section) => section.kind === "HERO_GALLERY");
   // A card already at the section limit keeps its sections and shows no stage (never drops content).
   const staged = stage && others.length < 16 ? stage : undefined;
   next.sections = staged ? [...others.slice(0, heroAt + 1), staged, ...others.slice(heroAt + 1)] : others;
