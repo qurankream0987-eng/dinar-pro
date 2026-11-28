@@ -22,6 +22,7 @@ import { connectAccess, connectAudit, lockOwnedConnectIntegration, type ConnectM
 import { decideToolUse } from "./binding";
 import { executeConnectOperation, validateArguments } from "./api-connector";
 import { computeQuote, money } from "../lib/smart-store-cards";
+import { composeCard } from "../lib/card-engine";
 
 const pointer = z.string().max(200).regex(/^(?:\/[^/~]*(?:~[01][^/~]*)*)*$/, "JSON pointer");
 export const CardMapping = z
@@ -144,7 +145,8 @@ export async function issueCardFromConnector(input: { actorId: string; market: C
     ...(products.length ? {} : { notice: "لم يُرجع نظام المتجر منتجات قابلة للعرض الآن." }),
   };
   card.quote = computeQuote(card);
-  const parsed = SmartStoreCard.parse(card);
+  // The owner's mapping names the vertical; the engine sets subject, stage and size.
+  const parsed = composeCard(card);
   await db.insert(smartStoreCards).values({ id: parsed.cardId, ownerUserId: input.actorId, marketId: input.market.id, conversationId: input.conversationId ?? null, revision: 1, card: parsed });
   return parsed;
 }

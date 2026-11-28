@@ -17,6 +17,7 @@ import { searchMarketplaceListings } from "./marketplace-listings";
 import { addMarketplaceCartItem } from "./marketplace-cart";
 import { formatMinorAmount, scaleOfCurrency } from "./commercial-policy";
 import type { ListingRecord } from "./dinar-data";
+import { composeCard, type Subject } from "./card-engine";
 
 type Market = Parameters<typeof searchMarketplaceListings>[0];
 const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
@@ -150,13 +151,14 @@ export function applyCardEvent(card: SmartStoreCard, event: CardEvent): { card: 
   if (!changed) return { card, changed: false };
   next.revision = card.revision + 1;
   next.quote = computeQuote(next);
-  return { card: SmartStoreCard.parse(next), changed: true };
+  // The stage is re-projected from the new selection, so it always matches the options and the quote.
+  return { card: composeCard(next), changed: true };
 }
 
 // ─── Building from Jassim's own listings ────────────────────────────────────────────────────────
 
 /** One published listing → a product card; several → a grid card (one store per card). */
-export async function buildCardFromListings(market: Market, listingIds: readonly string[], understood: readonly string[] = []): Promise<SmartStoreCard> {
+export async function buildCardFromListings(market: Market, listingIds: readonly string[], understood: readonly string[] = [], subject?: Subject): Promise<SmartStoreCard> {
   const listings = (await searchMarketplaceListings(market, { search: "", allowedIds: [...listingIds], limit: Math.min(listingIds.length, 24) })) as ListingRecord[];
   if (!listings.length) throw fail(404, "لا توجد منتجات منشورة مطابقة", "LISTING_NOT_FOUND");
   const seller = listings[0]!.sellerId;
@@ -211,7 +213,7 @@ export async function buildCardFromListings(market: Market, listingIds: readonly
     status: "READY",
   };
   card.quote = computeQuote(card);
-  return SmartStoreCard.parse(card);
+  return composeCard(card, { listings: own, subject });
 }
 
 // ─── Persistence ────────────────────────────────────────────────────────────────────────────────

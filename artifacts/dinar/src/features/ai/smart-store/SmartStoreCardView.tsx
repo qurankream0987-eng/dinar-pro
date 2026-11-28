@@ -435,6 +435,9 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
     case "MEDIA_3D":
       return null;
 
+    case "STAGE":
+      return null; // drawn by the stage renderer (card engine 1A-4)
+
     case "TRY_ON":
       return (
         <p className="rounded-xl border border-dashed border-amber-400/35 bg-amber-500/8 px-3 py-2 text-xs text-muted-foreground">
