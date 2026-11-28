@@ -116,6 +116,8 @@ export function applyCardEvent(card: SmartStoreCard, event: CardEvent): { card: 
         if (section.kind === "CUSTOMIZER" && section.groupId === event.groupId) {
           const option = section.options.find((item) => item.id === event.optionId);
           if (!option) continue;
+          // A single choice is changed by choosing another option, never emptied.
+          if (!section.multi && !event.selected) continue;
           if (section.multi) option.selected = event.selected;
           else section.options.forEach((item) => (item.selected = item.id === event.optionId && event.selected));
           changed = true;
@@ -275,11 +277,36 @@ export async function handleSmartStoreEvent(input: { actorId: string; market: Ma
     if (event.revision !== card.revision) return { card, applied: false as const, stale: true as const };
     if (event.type === "PRIMARY_ACTION") {
       if (card.store.mode !== "SELL_INSIDE_JASSIM" || card.primaryAction.kind !== "ADD_TO_CART") throw fail(409, "هذا الإجراء يتم عبر المتجر نفسه", "ACTION_NOT_AVAILABLE_HERE");
+      // The cart holds listings at their own price; it cannot carry a size, colour or add-on yet
+      // (stage 1B). A card with options is never added at a price other than the one shown.
+      if (card.sections.some((section) => section.kind === "CUSTOMIZER" || (section.kind === "VARIANT_PICKER" && section.style !== "STEPPER")))
+        throw fail(409, "إضافة المنتج بخياراته إلى السلة غير متاحة بعد؛ تواصل مع المتجر لإتمام طلبك.", "OPTIONS_NOT_SUPPORTED_YET");
       const detail = card.sections.find((section) => section.kind === "PRODUCT_DETAIL") as Extract<SmartSection, { kind: "PRODUCT_DETAIL" }> | undefined;
       const grid = card.sections.find((section) => section.kind === "PRODUCT_GRID") as Extract<SmartSection, { kind: "PRODUCT_GRID" }> | undefined;
       const quantity = Number((card.sections.find((section) => section.kind === "VARIANT_PICKER" && section.style === "STEPPER") as Extract<SmartSection, { kind: "VARIANT_PICKER" }> | undefined)?.options.find((option) => option.selected)?.label ?? 1) || 1;
-      const items = detail ? [{ listingId: detail.productId, quantity }] : (grid?.products ?? []).filter((product) => product.selected && product.available).map((product) => ({ listingId: product.id, quantity: 1 }));
-      if (!items.length) throw fail(409, "اختر منتجًا أولًا", "NOTHING_SELECTED");
+      const chosen = detail ? [{ listingId: detail.productId, quantity, shown: detail.price }] : (grid?.products ?? []).filter((product) => product.selected && product.available).map((product) => ({ listingId: product.id, quantity: 1, shown: product.price }));
+      if (!chosen.length) throw fail(409, "اختر منتجًا أولًا", "NOTHING_SELECTED");
+      // The price shown must still be the listing's price now: otherwise the card is refreshed from the
+      // listings and the buyer decides again (nothing is added at a price they did not see).
+      const current = (await searchMarketplaceListings(input.market, { search: "", allowedIds: chosen.map((item) => item.listingId), limit: chosen.length })) as ListingRecord[];
+      const changed = chosen.some((item) => {
+        const listing = current.find((row) => row.id === item.listingId);
+        return !listing || listing.currency !== item.shown.currency || priceMinor(listing, input.market) !== item.shown.minor;
+      });
+      if (changed) {
+        const understood = (card.sections.find((section) => section.kind === "UNDERSTOOD_REQUEST") as Extract<SmartSection, { kind: "UNDERSTOOD_REQUEST" }> | undefined)?.chips.map((chip) => chip.label) ?? [];
+        const ids = detail ? [detail.productId] : (grid?.products ?? []).map((product) => product.id);
+        let fresh: SmartStoreCard;
+        try {
+          fresh = await buildCardFromListings(input.market, ids, understood, card.subject === "STORE" ? "STORE" : undefined);
+        } catch {
+          fresh = { ...card, status: "UNAVAILABLE", quote: undefined };
+        }
+        const next = SmartStoreCard.parse({ ...fresh, cardId: card.cardId, revision: card.revision + 1, notice: "تغيّر السعر أو التوفر منذ عرض البطاقة؛ هذه الأسعار الحالية. راجعها ثم أضف مجددًا." });
+        await tx.update(smartStoreCards).set({ revision: next.revision, card: next, updatedAt: new Date() }).where(eq(smartStoreCards.id, card.cardId));
+        return { card: next, applied: false as const, priceChanged: true as const };
+      }
+      const items = chosen.map(({ listingId, quantity: amount }) => ({ listingId, quantity: amount }));
       for (const item of items) await addMarketplaceCartItem({ userId: input.actorId, expectedMarketId: input.market.id, listingId: item.listingId, quantity: item.quantity });
       const next = { ...card, revision: card.revision + 1, notice: "أُضيف إلى سلتك بأسعار المتجر الحالية؛ المراجعة والدفع من السلة." };
       await tx.update(smartStoreCards).set({ revision: next.revision, card: next, updatedAt: new Date() }).where(eq(smartStoreCards.id, card.cardId));

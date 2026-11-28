@@ -9175,7 +9175,7 @@ export const GetSmartStoreCardResponse = zod.record(zod.string(), zod.unknown())
 
 
 /**
- * One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices (no order, no payment). A stale revision returns 409 with the current card.
+ * One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices, only while those are still the prices shown (no order, no payment). A stale revision returns 409 with the current card.
  */
 export const ApplySmartStoreCardEventParams = zod.object({
   "id": zod.uuid()

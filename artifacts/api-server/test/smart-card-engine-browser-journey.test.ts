@@ -77,8 +77,8 @@ await test("smart card engine: stage, events, stale revisions and sizes in a rea
     console.log("CARD_ENGINE_BROWSER", JSON.stringify(report));
     assert.equal(report.failure, undefined, report.failure);
     assert.deepEqual(report.widths, [390, 1440]);
-    assert.equal(report.checks.length, 7);
-    assert.equal(report.eventPosts, 5, "every tap went to the server (pickles, cheese, a stale tap, a colour, a garment)");
+    assert.equal(report.checks.length, 8);
+    assert.equal(report.eventPosts, 6, "every tap went to the server (pickles, cheese, a stale tap, a colour, a garment, one for three instant clicks)");
     // The server's copy holds what the browser showed (no client state survives a reload).
     const [food] = await db.select().from(smartStoreCards).where(eq(smartStoreCards.id, ids.food));
     const stage = (food!.card as SmartStoreCard).sections.find((section) => section.kind === "STAGE") as any;

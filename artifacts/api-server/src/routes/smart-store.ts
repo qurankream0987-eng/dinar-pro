@@ -29,7 +29,8 @@ router.post("/smart-store/cards/:id/events", requireAuth, async (req, res) => {
     return;
   }
   const result = await handleSmartStoreEvent({ actorId: req.actor!.id, market: await marketFor(req), event: req.body });
-  res.status("stale" in result && result.stale ? 409 : 200).set("Cache-Control", "no-store").json(result);
+  // 409: the tap did not apply — a stale revision, or prices changed (the current card comes back either way).
+  res.status(("stale" in result && result.stale) || ("priceChanged" in result && result.priceChanged) ? 409 : 200).set("Cache-Control", "no-store").json(result);
 });
 
 export default router;

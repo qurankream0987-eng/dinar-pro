@@ -121,6 +121,17 @@ try {
   assert.equal(await mannequin.getByRole("button", { name: /أسود/ }).getAttribute("aria-pressed"), "true");
   check("mannequin-outfit");
 
+  // ── Rapid taps: three clicks in the same instant send one event; the card moves exactly one step. ──
+  const postsBefore = report.eventPosts;
+  const sofaRevision = await revision(page, ids.furniture);
+  await sofa.getByRole("button", { name: /أخضر/ }).evaluate((button) => { button.click(); button.click(); button.click(); });
+  await waitRevision(page, ids.furniture, sofaRevision + 1);
+  await page.waitForTimeout(400);
+  assert.equal(report.eventPosts - postsBefore, 1, "one event for three instant clicks");
+  assert.equal(await revision(page, ids.furniture), sofaRevision + 1);
+  assert.equal((await serverCard(context, ids.furniture)).revision, sofaRevision + 1, "the server moved one step too");
+  check("rapid-taps-one-event");
+
   // ── Services and sets: no stage, sized by content. ───────────────────────────────────────────────
   assert.equal(await card(page, ids.services).getAttribute("data-stage"), "GALLERY");
   assert.equal(await card(page, ids.services).getAttribute("data-subject"), "SERVICE");

@@ -3,6 +3,8 @@
  *   MCF-01 jassim-card / delivery-tracker / go-sell blocks are removed, prose and other fences are kept
  *   MCF-02 a truncated reply that ends inside such a block loses the block, never shows its JSON
  *   MCF-03 a reply that was only a card gets an honest line, never an empty message
+ *   MCF-05 only what the browser would draw as a card is removed: one-line forms, fences inside other
+ *          code blocks and the text after a block are kept (the reading mirrors the web parser)
  *   MCF-04 through the real model-turn parser: a scripted model that writes a priced card returns
  *          a reply without it (no network, no live model)
  */
@@ -63,4 +65,22 @@ test("MCF-04 the model-turn parser drops a priced card written by the model", as
   assert.equal(result.ok, true);
   if (!result.ok) return;
   assert.equal(result.turn.conversationalReply, "هذا عرض خاص لك:");
+});
+
+test("MCF-05 only what the browser draws as a card is removed; nothing around it", () => {
+  // One line: the browser shows it as text, never as a card — and the text after it is not lost.
+  const inline = 'هذا مثال: ```jassim-card {"title":"x"}``` ثم بقية الشرح.\nسطر ثانٍ مهم.';
+  assert.deepEqual(withoutModelCardFences(inline), { text: inline, removed: 0 });
+  // A fence line inside another code block closes that block in the browser; it opens nothing.
+  const nested = "مثال توثيق:\n```md\nاكتب هكذا:\n```jassim-card\nنص بعد المثال.";
+  assert.deepEqual(withoutModelCardFences(nested), { text: nested, removed: 0 });
+  // Text after a removed block survives, and an indented opening line is still a block.
+  const after = withoutModelCardFences('قبل\n  ```jassim-go-sell  \n{"budgetLabel":"1"}\n```\nبعد البطاقة.');
+  assert.deepEqual(after, { text: "قبل\nبعد البطاقة.", removed: 1 });
+  // A block closed by a fence line that names a language (the browser closes on any fence line).
+  const closedByLang = withoutModelCardFences("أ\n```jassim-card\n{}\n```ts\nب");
+  assert.deepEqual(closedByLang, { text: "أ\nب", removed: 1 });
+  // Server-authored texts never carry such blocks; a reply without fences is returned as is (same object).
+  const prose = "نص عادي بلا كتل";
+  assert.equal(withoutModelCardFences(prose).text, prose);
 });
