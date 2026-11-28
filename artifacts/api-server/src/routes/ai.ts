@@ -1,4 +1,5 @@
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
+import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCard } from "../lib/deal-payments/service";
 import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
 import { issueCardForSearchReply } from "../lib/smart-store-cards";
@@ -2648,7 +2649,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         : demandTrigger === "LOW_SUPPLY"
           ? `وجدت ${organicCount} ${organicCount === 1 ? "عرضًا عاديًا" : "عروض عادية"} مطابقة، وبعدها ${paidDemandCount === 1 ? "خيار ممول يطابق" : "خيارات ممولة تطابق"} شروطك (شارة «ممول»).`
           : undefined;
-    const finalAssistantText = withPlanNotice(demandTrigger === "USER_UNSATISFIED" || !demandText ? assistantText : demandText);
+    // Last gate before the reply is stored and sent: no model-authored commercial card, whatever produced the text.
+    const finalAssistantText = withoutModelCardFences(withPlanNotice(demandTrigger === "USER_UNSATISFIED" || !demandText ? assistantText : demandText)).text;
     const assistantMessageId = randomUUID();
     const messageCreatedAt = new Date();
     const presentation = toolResult.kind === "RESOURCE" ? "DETAILS" : "RESULTS";

@@ -30,6 +30,7 @@ import {
   type ReasoningEffort,
 } from "./model-gateway";
 import { logger } from "../lib/logger";
+import { withoutModelCardFences } from "./model-card-fences";
 import type { AiCallRecord } from "../lib/ai-spend";
 import {
   providerDeploymentEnvironment,
@@ -961,6 +962,12 @@ export async function interpretWithModel(
     return { ok: false, reason: "MALFORMED", modelCall: getCallMetadata(call) };
   }
   const turn = parsed.data;
+  // Model text never becomes a commercial card (card engine 1A-3): such blocks are dropped here.
+  const cards = withoutModelCardFences(turn.conversationalReply);
+  if (cards.removed) {
+    turn.conversationalReply = cards.text;
+    logger.info({ event: "model_card_fence_removed", count: cards.removed }, "model card block removed");
+  }
   const replyFiltered = UNSUPPORTED_CLAIMS.test(turn.conversationalReply);
   recordResult(true, undefined, call, undefined, undefined, clamped.normalized);
   return {

@@ -11,6 +11,7 @@
     "./wave03-card-envelope.test.tsx",
     "./w02u3-card-sync.test.ts",
     "./checkout-request.test.ts",
-    "./history-render-performance.test.tsx"
+    "./history-render-performance.test.tsx",
+    "./model-card-fences.test.tsx"
   ]
 }

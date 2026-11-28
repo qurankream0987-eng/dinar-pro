@@ -1,7 +1,6 @@
 import { WorkflowCard } from "./smart-store/WorkflowCard";
 import { ConnectActionCard } from "./smart-store/ConnectActionCard";
 import { MessageSmartStoreCard } from "./smart-store/MessageSmartStoreCard";
-import { LiveInteractiveCard, isLiveInteractiveCardLanguage } from "./LiveInteractiveCards";
 import { UniversalCards } from "./UniversalCards";
 import { PolicyReviewPanel, isPolicyReview } from "./PolicyReviewPanel";
 import { normalizeMemory } from "./memory-types";
