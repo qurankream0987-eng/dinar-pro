@@ -161,9 +161,16 @@ async function loginInBrowser(page, actor) {
   } catch {
     throw new Error(`login form missing for ${actor}; url=${page.url()}; body=${(await page.locator("body").innerText()).slice(0, 500)}`);
   }
+  // The actors have Kuwaiti numbers (+965): choose the dial code a Kuwaiti user would. Without it the
+  // form keeps the launch country (+962) and the sign-in is rightly refused.
+  await page.getByTestId("select-dial-code").click();
+  await page.getByTestId("button-country-KW").click();
   await phoneInput.fill(auth[actor].phoneNumber);
   await page.locator('input[name="password"]').fill(auth[actor].password);
   await page.getByTestId("button-auth-submit").click();
+  // Sign-in now happens inside the conversation page, whose composer is already visible: wait for
+  // the page to leave /login (the real end of sign-in), then for the composer.
+  await page.waitForURL((url) => url.pathname !== "/login", { timeout: 20_000 });
   await ready(page);
   const me = await page.evaluate(async () => {
     const response = await fetch("/api/auth/me");
@@ -1499,6 +1506,8 @@ try {
       try {
         await context.route("**://blocked.invalid/**", route => { external.push(route.request().url()); return route.abort(); });
         await page.goto(`/login?next=${encodeURIComponent(target)}`, { waitUntil: "domcontentloaded" });
+        await page.getByTestId("select-dial-code").click(); // the actor's number is Kuwaiti (+965)
+        await page.getByTestId("button-country-KW").click();
         await page.locator('input[name="phoneNumber"]').fill(auth.registeredA.phoneNumber);
         await page.locator('input[name="password"]').fill(auth.registeredA.password);
         await page.getByTestId("button-auth-submit").click();
