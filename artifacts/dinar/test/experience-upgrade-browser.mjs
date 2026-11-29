@@ -1498,6 +1498,79 @@ try {
     } finally { await shot(page, "audit-system-theme-changes").catch(() => {}); await context.close(); }
   });
 
+  // Sign-in inside the conversation: the guest asks in their own words or uses the account button,
+  // signs in on the card in place (no /login page), and the action started before signing in
+  // resumes in the same conversation. One live sign-in form at a time, at 390 and 1440.
+  await journey("in-chat-sign-in-continuity", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "authCardG"], [1440, "authCardH"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.21" : "198.18.202.22" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        const paths = [];
+        page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) paths.push(new URL(frame.url()).pathname); });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        let asked = await send(page, `ابحث عن ألواح شمسية ${token}`);
+        const jordan = asked.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) asked = await click(page, jordan);
+        check(asked.text.includes(token), "the guest search is answered", asked.text.slice(0, 200));
+        // An action that needs an account, then the guest's own words for signing up.
+        const sell = `ابي ابيع كاميرا كانون ${token}`;
+        await send(page, sell);
+        const register = await send(page, "ابي افتح حساب عندكم");
+        check((await register.locator.getByTestId("guest-sign-in-card").count()) === 1, "«ابي افتح حساب عندكم» opens the sign-in card in the conversation");
+        check(await register.locator.getByRole("heading", { name: "أنشئ حسابك" }).isVisible(), "a sign-up request opens the card on the register form");
+        // The guest's own words for signing in, then the account button: one live form, never a stack.
+        await send(page, "أبغى أدخل حسابي");
+        // Phone: the history drawer's account row. Desktop: the expanded sidebar's account row.
+        if (width < 1024) await page.getByTestId("button-toggle-conversation-history").click();
+        await page.getByTestId("link-history-account").click();
+        await page.waitForTimeout(400);
+        const live = await page.getByTestId("guest-sign-in-card").count();
+        const earlier = await page.getByTestId("guest-sign-in-card-earlier").count();
+        check(live === 1, `exactly one live sign-in form (found ${live}, earlier ${earlier})`);
+        check(!paths.includes("/login") && new URL(page.url()).pathname === "/", "the account button stays in the conversation", paths.join(","));
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        // A wrong password keeps the card in place with an error, then the real sign-in.
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill("wrong-password-000");
+        await card.getByTestId("button-auth-submit").click();
+        await card.getByRole("alert").first().waitFor({ timeout: 15_000 });
+        check(new URL(page.url()).pathname === "/", "a refused sign-in stays in the conversation");
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        const me = await context.request.get(`${apiOrigin}/api/auth/me`);
+        check(me.status() === 200 && (await me.json()).user.id === users[actor], `${actor} signed in from the card`);
+        // The pending action — not «سجلني» — is what resumes, with the whole transcript.
+        const handoff = handoffs[0];
+        check(handoff.continuation?.body === sell, "the sale started before signing in is the action resumed", JSON.stringify(handoff.continuation));
+        check(handoff.messages.some((message) => message.body.includes(`ابحث عن ألواح شمسية ${token}`)), "the guest search travels with the conversation");
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        await page.getByText(`ابحث عن ألواح شمسية ${token}`).first().waitFor({ timeout: 20_000 });
+        await page.getByText(sell).first().waitFor({ timeout: 20_000 });
+        check(!paths.includes("/login"), "signing in never left the conversation", paths.join(","));
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "no sign-in form remains once signed in");
+        await shot(page, `in-chat-sign-in-${width}`);
+        results.push({ width, live, earlier, overflowX, resumed: handoff.continuation?.body === sell });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview, login and guest-handoff APIs with the production web UI" };
+  });
+
   await journey("login-safe-return-targets", async () => {
     const results = [];
     for (const [label, target, expected] of [["backslash", "/\\blocked.invalid", "/"], ["newline", "/\n/blocked.invalid", "/"], ["valid-relative", "/profile", "/profile"]]) {

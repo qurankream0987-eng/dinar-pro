@@ -511,9 +511,15 @@ export default function AiPage() {
   }, []);
 
   useEffect(() => {
-    const open = (surface: "ACCOUNT" | "SETTINGS") => {
+    // A guest's account button summons the sign-in card in this conversation (no page change),
+    // so the transcript and any pending action stay on screen and resume after sign-in.
+    const open = (surface: "ACCOUNT" | "SETTINGS" | "AUTH", authMode?: "LOGIN" | "REGISTER") => {
       shouldAutoFollow.current = true;
       userScrollUntil.current = 0;
+      // On a guest's screen ACCOUNT and AUTH are the same sign-in card: never stack a second one.
+      const same = (shown: string | undefined) =>
+        shown === surface ||
+        (surface !== "SETTINGS" && !user && (shown === "AUTH" || shown === "ACCOUNT"));
       setLocalMessages((prior) => {
         const list = prior ?? activeConversation?.messages ?? [];
         if (
@@ -521,7 +527,7 @@ export default function AiPage() {
             .at(-1)
             ?.blocks.some(
               (block) =>
-                block.type === "SURFACE" && block.payload.surface === surface,
+                block.type === "SURFACE" && same(block.payload.surface),
             )
         )
           return list;
@@ -530,7 +536,14 @@ export default function AiPage() {
           {
             id: crypto.randomUUID(),
             role: "ASSISTANT",
-            body: surface === "ACCOUNT" ? "حسابك" : "الإعدادات",
+            body:
+              surface === "AUTH"
+                ? authMode === "REGISTER"
+                  ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
+                  : "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
+                : surface === "ACCOUNT"
+                  ? "حسابك"
+                  : "الإعدادات",
             createdAt: new Date().toISOString(),
             blocks: [
               {
@@ -540,6 +553,7 @@ export default function AiPage() {
                   resultSetId: crypto.randomUUID(),
                   listings: [],
                   surface,
+                  ...(authMode ? { authMode } : {}),
                 },
               },
             ],
@@ -547,15 +561,24 @@ export default function AiPage() {
         ];
       });
     };
-    const account = () => open("ACCOUNT");
+    const account = () => (user ? open("ACCOUNT") : open("AUTH", "LOGIN"));
     const settings = () => open("SETTINGS");
+    // «dinar:auth» is cancelable: a handled event tells a link not to leave the conversation.
+    const auth = (event: Event) => {
+      const mode = (event as CustomEvent<{ mode?: string }>).detail?.mode === "REGISTER" ? "REGISTER" : "LOGIN";
+      event.preventDefault();
+      if (user) open("ACCOUNT");
+      else open("AUTH", mode);
+    };
     window.addEventListener("dinar:account", account);
     window.addEventListener("dinar:settings", settings);
+    window.addEventListener("dinar:auth", auth);
     return () => {
       window.removeEventListener("dinar:account", account);
       window.removeEventListener("dinar:settings", settings);
+      window.removeEventListener("dinar:auth", auth);
     };
-  }, [activeConversation]);
+  }, [activeConversation, user?.id]);
 
   const scope = `${user?.id ?? "guest"}:${market?.id ?? ""}`;
   useEffect(() => {
@@ -939,6 +962,11 @@ export default function AiPage() {
         ...requestContext,
       });
       if (epoch !== requestEpoch.current) return;
+      // «سجلني» after «أضف للسلة» opens the sign-in card for that same pending action: the
+      // action stays the one resumed after sign-in, not the sign-in request itself.
+      const opensAuthCard = (response.blocks ?? []).some(
+        (block: AiUiBlock) => block.type === "SURFACE" && block.payload.surface === "AUTH",
+      );
       authIntent.current =
         response.requiresAuth === true && isSafeGuestHandoffText(text)
           ? {
@@ -949,7 +977,9 @@ export default function AiPage() {
                 ? { listingId: requestContext.resourceIds[0] }
                 : {}),
             }
-        : null;
+        : opensAuthCard && authIntent.current?.marketId === targetMarketId
+          ? authIntent.current
+          : null;
       const responseBlocks: AiUiBlock[] = (response.blocks ?? []).map(
         (block: AiUiBlock) =>
           block.type === "SURFACE" &&

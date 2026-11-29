@@ -971,7 +971,7 @@ async function startBuiltWeb() {
 }
 
 await test("BROWSER header, sidebar, starters, free topic changes, rendering and layout at 11 widths × 2 themes", { timeout: 1_800_000, skip: process.env.DINAR_XP_BROWSER === "0" }, async () => {
-  const users = { main: await register("Browser"), layout: await register("Layout"), seller, registeredA: await register("Registered A"), registeredB: await register("Registered B"), handoffC: await register("Handoff C"), handoffD: await register("Handoff D"), handoffE: await register("Handoff E"), handoffF: await register("Handoff F"), draftOwner: await register("Draft Owner"), cartOwner: await register("Cart Queue Owner"), cartOther: await register("Cart Queue Other"), admin: await register("Admin UI") };
+  const users = { main: await register("Browser"), layout: await register("Layout"), seller, registeredA: await register("Registered A"), registeredB: await register("Registered B"), handoffC: await register("Handoff C"), handoffD: await register("Handoff D"), handoffE: await register("Handoff E"), handoffF: await register("Handoff F"), authCardG: await register("Auth Card G"), authCardH: await register("Auth Card H"), draftOwner: await register("Draft Owner"), cartOwner: await register("Cart Queue Owner"), cartOther: await register("Cart Queue Other"), admin: await register("Admin UI") };
   await db.update(userTable).set({ role: "ADMIN" }).where(eq(userTable.id, users.admin.id));
   // Canonical pending receipt for the real notification → order navigation journey.
   const notificationSeller = await register("Notification Seller");

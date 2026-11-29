@@ -227,7 +227,18 @@ function MarketSheet({ open, onOpenChange }: { open: boolean; onOpenChange: (v: 
           {!user && (
             <div className="mt-3 rounded-lg bg-muted p-4 text-center">
               <p className="text-base text-text-secondary">يمكنك تغيير السوق وتصفح العروض العامة دون تسجيل الدخول. يلزم الحساب للميزات الخاصة وإتمام الطلب.</p>
-              <ButtonLink href="/login" variant="primary" className="mt-3" icon={<LogIn size={17} />} onClick={() => close(false)}>
+              <ButtonLink
+                href="/login"
+                variant="primary"
+                className="mt-3"
+                icon={<LogIn size={17} />}
+                onClick={(event) => {
+                  close(false);
+                  // Inside the conversation the sign-in card opens there; elsewhere the link works as before.
+                  if (!window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "LOGIN" } })))
+                    event.preventDefault();
+                }}
+              >
                 تسجيل الدخول
               </ButtonLink>
             </div>

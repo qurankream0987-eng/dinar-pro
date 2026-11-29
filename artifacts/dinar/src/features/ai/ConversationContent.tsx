@@ -22,6 +22,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, ShoppingCart, SlidersHorizontal, Tag } from "lucide-react";
@@ -180,6 +181,67 @@ function SellerContactReleaseCard({ orderId }: { orderId: string }) {
   );
 }
 
+// One live sign-in form per conversation: when several sign-in cards are on screen (a reply and
+// the account button, or an older turn), only the lowest one in the transcript holds the form.
+const signInCards = new Set<HTMLElement>();
+const signInListeners = new Set<() => void>();
+let signInLatest: HTMLElement | null = null;
+function refreshSignInLatest() {
+  let latest: HTMLElement | null = null;
+  for (const card of signInCards)
+    if (!latest || latest.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) latest = card;
+  if (latest === signInLatest) return;
+  signInLatest = latest;
+  for (const listener of signInListeners) listener();
+}
+function useIsLiveSignInCard(ref: { current: HTMLElement | null }) {
+  const latest = useSyncExternalStore(
+    (listener) => {
+      signInListeners.add(listener);
+      return () => signInListeners.delete(listener);
+    },
+    () => signInLatest,
+    () => null,
+  );
+  useEffect(() => {
+    const card = ref.current;
+    if (!card) return;
+    signInCards.add(card);
+    refreshSignInLatest();
+    return () => {
+      signInCards.delete(card);
+      refreshSignInLatest();
+    };
+  }, [ref]);
+  return latest === null || latest === ref.current;
+}
+
+function GuestSignInCard() {
+  const ref = useRef<HTMLDivElement>(null);
+  const live = useIsLiveSignInCard(ref);
+  return (
+    <div ref={ref} data-testid={live ? "guest-sign-in-card" : "guest-sign-in-card-earlier"}>
+      {live ? (
+        <>
+          <p className="border-b border-border/60 px-4 py-2.5 text-center text-xs font-medium text-muted-foreground">
+            سجّل الدخول للوصول إلى بياناتك ومتابعة هذا الإجراء.
+          </p>
+          <Switch>
+            <Route path="/register">
+              <AuthPage register embedded />
+            </Route>
+            <Route>
+              <AuthPage embedded />
+            </Route>
+          </Switch>
+        </>
+      ) : (
+        <p className="px-4 py-3 text-center text-sm text-muted-foreground">بطاقة تسجيل الدخول في الأسفل.</p>
+      )}
+    </div>
+  );
+}
+
 /** Existing workflows share domain providers, but navigation stays in this conversation card. */
 function Workflow({
   surface,
@@ -302,19 +364,7 @@ function Workflow({
             <Route path="/policies/:key" component={PolicySurface} />
             <Route>
               {!user ? (
-                <>
-                  <p className="border-b border-border/60 px-4 py-2.5 text-center text-xs font-medium text-muted-foreground">
-                    سجّل الدخول للوصول إلى بياناتك ومتابعة هذا الإجراء.
-                  </p>
-                  <Switch>
-                    <Route path="/register">
-                      <AuthPage register embedded />
-                    </Route>
-                    <Route>
-                      <AuthPage embedded />
-                    </Route>
-                  </Switch>
-                </>
+                <GuestSignInCard />
               ) : (
                 <Switch>
                   <Route path="/cart" component={CartSurface} />
