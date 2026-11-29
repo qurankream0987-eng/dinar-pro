@@ -952,7 +952,8 @@ try {
   await buyerResult.waitFor({ timeout: 60_000 });
   await page.getByTestId(`button-open-result-${photoOfferId}`).click();
   await page.getByTestId("img-offer").waitFor();
-  const galleryButtons = page.locator('button[aria-label^="الصورة "]');
+  // Only the product page's own gallery (the conversation behind it may show a card gallery too).
+  const galleryButtons = page.locator('[aria-label="صور العرض"] button[aria-label^="الصورة "]');
   assert.equal(await galleryButtons.count(), 2);
   await assertMobileWidths(
     "buyer photo gallery",
