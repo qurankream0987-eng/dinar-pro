@@ -954,9 +954,11 @@ function ResultBlock({
   addingListingId,
   activeWorkflow,
   activeResults,
+  resumeRequest,
 }: {
   activeWorkflow?: boolean;
   activeResults?: boolean;
+  resumeRequest?: string;
   addingListingId?: string;
   block: AiUiBlock;
   onAdd?: (listing: Listing, resultSetId: string) => Promise<boolean> | boolean;
@@ -1141,7 +1143,7 @@ function ResultBlock({
     return isDealCard(block.payload.dealCard) ? <DealCardPanel card={block.payload.dealCard} active={Boolean(activeWorkflow)} onSend={onSend} /> : null;
   if (block.type === "SURFACE" && (block.payload.surface === "PURCHASE_REVIEW" || block.payload.surface === "PAYMENT_REVIEW"))
     return isPurchaseReview(block.payload.purchaseReview) ? (
-      <PurchaseReviewPanel review={block.payload.purchaseReview} active={Boolean(activeWorkflow)} onSend={onSend} />
+      <PurchaseReviewPanel review={block.payload.purchaseReview} active={Boolean(activeWorkflow)} onSend={onSend} resumeRequest={resumeRequest} />
     ) : null;
   if (block.type === "SURFACE" && block.payload.employment)
     return (
@@ -1430,11 +1432,14 @@ const MessageTurn = memo(function MessageTurn({
   onAdd,
   addingListingId,
   activeWorkflow,
+  resumeRequest,
   activeResults,
   busy,
 }: {
   busy?: boolean;
   activeWorkflow?: boolean;
+  /** The user words an expired review answered: offered again as «راجع من جديد». */
+  resumeRequest?: string;
   activeResults?: boolean;
   addingListingId?: string;
   message: AiMessage;
@@ -1525,6 +1530,7 @@ const MessageTurn = memo(function MessageTurn({
                   <ResultBlock
                     block={block}
                     activeWorkflow={activeWorkflow}
+                    resumeRequest={resumeRequest}
                     activeResults={activeResults}
                     onAdd={onAdd}
                     addingListingId={addingListingId}

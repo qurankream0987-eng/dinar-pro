@@ -6,6 +6,7 @@ import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollIn
 import * as Dialog from "@radix-ui/react-dialog";
 import { ConversationSidebar } from "@/features/ai/ConversationSidebar";
 import { UsageSidebarCard } from "@/features/ai/UsageSidebarCard";
+import { UnfinishedOperations } from "@/features/ai/UnfinishedOperations";
 import {
   clearGuestHandoff,
   decideGuestHandoff,
@@ -1719,6 +1720,47 @@ export default function AiPage() {
   const latestWorkflowMessageId = [...messages]
     .reverse()
     .find((item) => item.blocks.some((block) => block.type === "SURFACE"))?.id;
+  // B1: an open listing draft stays workable after side questions, as the server resumes it
+  // (resumableDraftPayload): the newest SELL card, unless published, cancelled or replaced.
+  const latestSellMessage = [...messages]
+    .reverse()
+    .find((item) => item.blocks.some((block) => block.type === "SURFACE" && block.payload.surface === "SELL"));
+  const openDraftMessageId = latestSellMessage?.blocks.some(
+    (block) =>
+      block.type === "SURFACE" &&
+      block.payload.surface === "SELL" &&
+      Boolean(block.payload.draft) &&
+      !["published", "choose_draft", "cancelled"].includes(String(block.payload.draftStep ?? "")),
+  )
+    ? latestSellMessage.id
+    : undefined;
+  // A review still awaiting confirmation stays workable after a side question. The server marks a
+  // review the conversation has moved past as EXPIRED (pendingActionLapsed), so PENDING here is
+  // exactly what can still be confirmed.
+  // The newest review, when it expired, can be asked for again with the words it answered.
+  const newestReviewIndex = messages.findLastIndex((item) =>
+    item.blocks.some((block) => block.type === "SURFACE" && Boolean(block.payload.purchaseReview)),
+  );
+  const newestReview = newestReviewIndex >= 0 ? messages[newestReviewIndex] : undefined;
+  const reopenRequest =
+    newestReview &&
+    newestReview.blocks.some(
+      (block) => block.type === "SURFACE" && (block.payload.purchaseReview as { status?: unknown } | undefined)?.status === "EXPIRED",
+    )
+      ? (newestReview.replyToMessageId
+          ? messages.find((item) => item.id === newestReview.replyToMessageId && item.role === "USER")
+          : messages.slice(0, newestReviewIndex).findLast((item) => item.role === "USER")
+        )?.body.trim() || undefined
+      : undefined;
+  const openReviewMessageId = [...messages]
+    .reverse()
+    .find((item) =>
+      item.blocks.some(
+        (block) =>
+          block.type === "SURFACE" &&
+          (block.payload.purchaseReview as { status?: unknown } | undefined)?.status === "PENDING",
+      ),
+    )?.id;
   const latestContextBlock = [...messages]
     .reverse()
     .flatMap((message) => [...message.blocks].reverse())
@@ -2632,6 +2674,17 @@ export default function AiPage() {
                       // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
+                    {user && !activeId && (
+                      <UnfinishedOperations
+                        userId={user.id}
+                        onOpen={(conversationId) => {
+                          if (streaming) return;
+                          shouldAutoFollow.current = true;
+                          setShowJumpToBottom(false);
+                          setActiveId(conversationId);
+                        }}
+                      />
+                    )}
                     <HeroSponsored />
                     <Welcome
                       onStarter={(value) =>
@@ -2730,8 +2783,12 @@ export default function AiPage() {
                           message={message}
                           onEdit={user && activeId ? editOwnMessage : undefined}
                           activeWorkflow={
-                            message.id === latestWorkflowMessageId
+                            message.id === latestWorkflowMessageId ||
+                            message.id === openDraftMessageId ||
+                            message.id === openReviewMessageId ||
+                            (Boolean(reopenRequest) && message.id === newestReview?.id)
                           }
+                          resumeRequest={message.id === newestReview?.id ? reopenRequest : undefined}
                           activeResults={Boolean(
                             user &&
                             activeId &&

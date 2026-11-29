@@ -131,6 +131,7 @@ import type {
   GetAdPlacementCardsParams,
   GetAdminConnectDiagnosticsParams,
   GetAdminConnectPartnerReportParams,
+  GetAiUnfinished200,
   GetConnectDiagnosticsParams,
   GetConnectPartnerReportParams,
   GetListingsParams,
@@ -6335,6 +6336,108 @@ export const usePreviewAiConversation = <TError = ErrorType<void>,
       > => {
       return useMutation(getPreviewAiConversationMutationOptions(options), queryClient);
     }
+
+export const getGetAiUnfinishedUrl = () => {
+
+
+
+
+  return `/api/ai/unfinished`
+}
+
+/**
+ * Derived from existing rows: a listing draft the draft engine would still resume (neither published nor cancelled, even after side questions), or a review still awaiting the owner's confirmation (the same lapse rule as confirming it). At most three, newest first.
+ * @summary What the signed-in user left unfinished in their recent conversations (read-only)
+ */
+export const getAiUnfinished = async ( options?: Parameters<typeof customFetch>[1]): Promise<GetAiUnfinished200> => {
+
+  return customFetch<GetAiUnfinished200>(getGetAiUnfinishedUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAiUnfinishedQueryKey = () => {
+    return [
+    `/api/ai/unfinished`
+    ] as const;
+    }
+
+
+export const getGetAiUnfinishedQueryOptions = <TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAiUnfinishedQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAiUnfinished>>> = ({ signal }) => getAiUnfinished({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAiUnfinishedQueryResult = NonNullable<Awaited<ReturnType<typeof getAiUnfinished>>>
+export type GetAiUnfinishedQueryError = ErrorType<unknown>
+
+
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiUnfinished>>,
+          TError,
+          Awaited<ReturnType<typeof getAiUnfinished>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiUnfinished>>,
+          TError,
+          Awaited<ReturnType<typeof getAiUnfinished>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What the signed-in user left unfinished in their recent conversations (read-only)
+ */
+
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAiUnfinishedQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getCreateAiConversationUrl = () => {
 

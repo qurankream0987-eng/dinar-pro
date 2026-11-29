@@ -1,3 +1,4 @@
+import { buttonClass } from "@/ui/Button";
 import { ComposedSurfaceView } from "./surface/ComposedSurface";
 import { purchaseSurface, type PurchaseReview } from "./surface/commerce-adapters";
 
@@ -136,10 +137,30 @@ export function PurchaseReviewPanel({
   review,
   active,
   onSend,
+  resumeRequest,
 }: {
   review: PurchaseReview;
   active: boolean;
   onSend?: (text: string) => void;
+  resumeRequest?: string;
 }) {
-  return <ComposedSurfaceView surface={purchaseSurface(review)} active={active} onSend={onSend} />;
+  // B1: an expired review is terminal (the composition contract gives it no send action). Beside it,
+  // the user's own earlier words can be sent again, like typing them: the server re-reads price and
+  // availability and opens a new review. Nothing is confirmed by this button.
+  const reopen = review.status === "EXPIRED" && resumeRequest && active && onSend;
+  return (
+    <>
+      <ComposedSurfaceView surface={purchaseSurface(review)} active={active} onSend={onSend} />
+      {reopen && (
+        <button
+          type="button"
+          className={buttonClass("secondary", "sm", false, "mt-2")}
+          data-testid="purchase-reopen"
+          onClick={() => onSend(resumeRequest)}
+        >
+          راجع من جديد
+        </button>
+      )}
+    </>
+  );
 }

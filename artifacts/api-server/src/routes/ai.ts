@@ -36,7 +36,7 @@ import {
   isSafeGuestHandoffText,
   sanitizeGuestHandoffMessages,
 } from "../ai/guest-handoff";
-import { ConversationDraft, isGeneralRequest } from "../ai/listing-draft";
+import { ConversationDraft, isGeneralRequest, resumableDraftPayload } from "../ai/listing-draft";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
 import { addToCartIntent, authIntentMode, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
@@ -62,11 +62,12 @@ import {
   refreshPromotionPayload,
 } from "../ai/promotion-turn";
 import { driverStateExpiry, refreshDriverPayload } from "../ai/driver-turn";
+import { pendingActionLapsed } from "../ai/action-foundation";
 import { refreshBusinessPayload, type BusinessPayload } from "../ai/business-turn";
 import { recordSellerEmployeeDraftBindingTx } from "../lib/business-delegations";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import express, { Router } from "express";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   conversationSurfaceTokenSchema,
@@ -108,6 +109,7 @@ import {
   RenameAiConversationResponse,
   GetAiConversationResponse,
   GetAiConversationsResponse,
+  GetAiUnfinishedResponse,
   SendAiConversationTurnBody,
   SendAiConversationTurnParams,
   TranscribeAiVoiceMessageResponse,
@@ -639,7 +641,10 @@ async function freshBlocksForConversation(
     const byId = new Map(sets.map((set) => [set.id, set]));
     for (const item of purchaseBlocks) {
       const set = byId.get(item.block.payload.resultSetId);
-      item.block.payload.purchaseReview = await refreshPurchaseReview(item.block.payload.purchaseReview!, set?.query, set?.expiresAt);
+      // B1: a review the conversation has moved past is shown as expired, under the same rule
+      // its confirmation applies (pendingActionLapsed), so the card never offers a dead button.
+      const lapsed = set && (set.query as { status?: unknown } | null)?.status === "PENDING" && await pendingActionLapsed(set);
+      item.block.payload.purchaseReview = await refreshPurchaseReview(item.block.payload.purchaseReview!, set?.query, lapsed ? new Date(0) : set?.expiresAt);
     }
   }
   const previewBlocks = surfaceBlocks.filter(
@@ -1758,6 +1763,49 @@ router.get("/ai/conversations", requireAuth, async (req, res) => {
     .orderBy(desc(conversations.updatedAt))
     .limit(100);
   res.json(GetAiConversationsResponse.parse(rows.map(conversationView)));
+});
+
+/**
+ * B1: what the signed-in user left unfinished, so returning to Jassim can offer to continue it.
+ * Read-only and derived from the rows that already hold each operation (no operations table):
+ * a listing draft the draft engine would still resume (resumableDraftPayload: neither published
+ * nor cancelled, even after side questions), and a review still awaiting the owner's confirmation under the same rule that the
+ * confirmation itself applies (pendingActionLapsed). Only the actor's own recent conversations.
+ */
+router.get("/ai/unfinished", requireAuth, async (req, res) => {
+  if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+  const recent = await db
+    .select({ id: conversations.id, title: conversations.title, updatedAt: conversations.updatedAt })
+    .from(conversations)
+    .where(and(eq(conversations.ownerUserId, req.actor!.id), eq(conversations.kind, "AI")))
+    .orderBy(desc(conversations.updatedAt))
+    .limit(10);
+  const items: { conversationId: string; kind: "LISTING_DRAFT" | "PENDING_REVIEW"; title: string }[] = [];
+  for (const conversation of recent) {
+    if (items.length >= 3) break;
+    // The same rule the draft engine uses to resume a draft after a side question.
+    const payload = (await resumableDraftPayload(conversation.id)) as { draft?: { title?: unknown } | null } | undefined;
+    if (payload?.draft) {
+      const title = typeof payload.draft.title === "string" && payload.draft.title.trim() ? payload.draft.title.trim().slice(0, 80) : "إعلان";
+      items.push({ conversationId: conversation.id, kind: "LISTING_DRAFT", title });
+      continue;
+    }
+    const pending = await db
+      .select({ id: aiResultSets.id, conversationId: aiResultSets.conversationId, expiresAt: aiResultSets.expiresAt })
+      .from(aiResultSets)
+      .where(and(
+        eq(aiResultSets.conversationId, conversation.id),
+        sql`${aiResultSets.query} ->> 'kind' = 'ACTION'`,
+        sql`${aiResultSets.query} ->> 'status' = 'PENDING'`,
+        sql`${aiResultSets.query} ->> 'ownerId' = ${req.actor!.id}`,
+      ))
+      .orderBy(desc(aiResultSets.createdAt))
+      .limit(1);
+    if (pending[0] && !(await pendingActionLapsed(pending[0])))
+      items.push({ conversationId: conversation.id, kind: "PENDING_REVIEW", title: (conversation.title ?? "").slice(0, 80) || "مراجعة" });
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(GetAiUnfinishedResponse.parse({ items }));
 });
 
 router.get("/ai/conversations/:id", requireAuth, async (req, res) => {

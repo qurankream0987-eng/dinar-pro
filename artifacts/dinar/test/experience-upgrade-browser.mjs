@@ -1644,6 +1644,115 @@ try {
     return { results, source: "real login, guest-handoff and preview APIs with the production web UI" };
   });
 
+  // B1: an operation survives a general question and a closed browser. The sale draft (390) and
+  // the purchase review (1440) are rebuilt from server rows when the user returns; the home page
+  // says what was left unfinished, and opening it shows the same card at the same step.
+  await journey("resume-after-browser-close", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor, kind] of [[390, "resumeK", "draft"], [1440, "resumeL", "review"]]) {
+      const size = { width, height: width === 390 ? 844 : 900 };
+      const first = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.41" : "198.18.202.42" });
+      let second;
+      try {
+        await first.page.setViewportSize(size);
+        await loginInBrowser(first.page, actor);
+        const page = first.page;
+        let cardText;
+        if (kind === "draft") {
+          const draft = await send(page, `ابي ابيع كاميرا كانون ${token}`);
+          await draft.locator.getByTestId("draft-review").waitFor({ timeout: 20_000 });
+          cardText = (await draft.locator.getByTestId("draft-review").innerText()).replace(/\s+/g, " ");
+        } else {
+          let found = await send(page, `ابحث عن ألواح شمسية ${token}`);
+          const jordan = found.locator.getByTestId("button-inline-market-JO");
+          if (await jordan.count()) found = await click(page, jordan);
+          const review = await send(page, "أبي الأول");
+          await review.locator.getByTestId("purchase-review").waitFor({ timeout: 20_000 });
+          cardText = (await review.locator.getByTestId("purchase-review").innerText()).replace(/\s+/g, " ");
+        }
+        // A general question in the middle of the operation.
+        const general = await send(page, "ما هي عاصمة الأردن؟");
+        const generalBlocks = await general.locator.locator('[data-testid="ai-workflow"], [data-testid="purchase-review"], [data-testid="draft-review"]').count();
+        const conversationId = new URL(page.url()).searchParams.get("c") ?? await page.evaluate(async () => {
+          const rows = await (await fetch("/api/ai/conversations")).json();
+          return rows[0]?.id;
+        });
+        const unfinishedBefore = await page.evaluate(async () => (await (await fetch("/api/ai/unfinished")).json()).items);
+        const shapeBefore = await page.evaluate(async (id) => {
+          const data = await (await fetch(`/api/ai/conversations/${id}`)).json();
+          return (data.messages ?? []).map((m) => `${String(m.role ?? m.actor ?? "?")[0]}:${(m.body ?? "").slice(0, 24)}|${(m.blocks ?? []).map((b) => `${b.type}/${b.payload?.surface ?? ""}/${String(b.payload?.resultSetId ?? "").slice(0, 8)}/${b.payload?.purchaseReview?.status ?? ""}`).join(",")}`);
+        }, conversationId);
+        // Close the browser: a new context that keeps only the session cookie.
+        const cookies = await first.context.cookies();
+        await first.context.close();
+        second = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.43" : "198.18.202.44" });
+        await second.context.addCookies(cookies);
+        await second.page.setViewportSize(size);
+        await second.page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(second.page);
+        if (kind === "draft") {
+          const strip = second.page.getByTestId("unfinished-operations");
+          try {
+            await strip.waitFor({ timeout: 20_000 });
+          } catch {
+            throw new Error(`no unfinished operation on return (${kind} ${width}): before=${JSON.stringify(unfinishedBefore)} generalReply=${general.text.slice(0, 80)} generalCards=${generalBlocks} shape=${JSON.stringify(shapeBefore)}`);
+          }
+          const entry = strip.getByTestId("unfinished-draft");
+          check(await entry.count() === 1, "the home page names the unfinished draft", JSON.stringify(unfinishedBefore));
+          await shot(second.page, `resume-unfinished-${width}`);
+          await entry.click();
+          const card = second.page.getByTestId("draft-review").last();
+          await card.waitFor({ timeout: 20_000 });
+          const restored = (await card.innerText()).replace(/\s+/g, " ");
+          let at = 0;
+          while (at < cardText.length && cardText[at] === restored[at]) at += 1;
+          check(restored === cardText, "the draft card is restored at the same step", `differs at ${at}: «${cardText.slice(Math.max(0, at - 40), at + 120)}» ≠ «${restored.slice(Math.max(0, at - 40), at + 120)}»`);
+          await second.page.getByText("ما هي عاصمة الأردن؟").first().waitFor();
+          // Back to the operation: the same draft, never a second one.
+          await send(second.page, "كمّل الإعلان");
+          const titles = await second.page.locator('[data-testid="draft-field-title"]').allInnerTexts();
+          check(new Set(titles.map((t) => t.replace(/\s+/g, " ").trim())).size <= 1, "no second draft was started", JSON.stringify(titles));
+        } else {
+          // A review the conversation moved past is no longer confirmable (safety invariant): it is not
+          // listed as unfinished, and its card offers to review the same request again.
+          check(!unfinishedBefore.some((item) => item.kind === "PENDING_REVIEW"), "an outdated review is not offered as confirmable", JSON.stringify(unfinishedBefore));
+          if (width < 1024) await second.page.getByTestId("button-toggle-conversation-history").click();
+          await second.page.getByTestId(`conversation-${conversationId}`).click();
+          const card = second.page.getByTestId("purchase-review").last();
+          try {
+            await card.waitFor({ timeout: 20_000 });
+          } catch {
+            await shot(second.page, `resume-review-missing-${width}`);
+            throw new Error(`review card missing after opening ${conversationId}: url=${second.page.url()} body=${(await second.page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 400)}`);
+          }
+          check(/انتهت صلاحية/.test(await card.innerText()), "the restored review says it expired, with nothing changed");
+          check((await card.getByTestId("purchase-confirm").count()) === 0, "an expired review offers no confirm button");
+          await shot(second.page, `resume-expired-review-${width}`);
+          const before = await assistants(second.page).count();
+          await second.page.getByTestId("purchase-reopen").click();
+          const fresh = await settle(second.page, before);
+          const review = fresh.locator.getByTestId("purchase-review");
+          await review.waitFor({ timeout: 20_000 });
+          const freshText = (await review.innerText()).replace(/\s+/g, " ");
+          check(freshText.slice(0, 120) === cardText.slice(0, 120), "the same item is reviewed again, re-read from the server", `${cardText.slice(0, 120)} ≠ ${freshText.slice(0, 120)}`);
+          const confirmBefore = await assistants(second.page).count();
+          await review.getByTestId("purchase-confirm").click();
+          await settle(second.page, confirmBefore);
+          const cart = await second.page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+          check(Array.isArray(cart) && cart.length === 1 && cart[0].quantity === 1, "confirming the fresh review adds the item once", JSON.stringify(cart).slice(0, 200));
+        }
+        const overflowX = await second.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, kind, conversationId, generalQuestionAddedCards: generalBlocks, unfinishedBefore, overflowX });
+      } finally {
+        await first.context.close().catch(() => {});
+        if (second) await second.context.close().catch(() => {});
+      }
+    }
+    return { results, source: "real conversation turns, a closed and reopened browser context, server-rebuilt cards" };
+  });
+
   await journey("login-safe-return-targets", async () => {
     const results = [];
     for (const [label, target, expected] of [["backslash", "/\\blocked.invalid", "/"], ["newline", "/\n/blocked.invalid", "/"], ["valid-relative", "/profile", "/profile"]]) {

@@ -3808,6 +3808,25 @@ export const PreviewAiConversationResponse = zod.object({
 
 
 /**
+ * Derived from existing rows: a listing draft the draft engine would still resume (neither published nor cancelled, even after side questions), or a review still awaiting the owner's confirmation (the same lapse rule as confirming it). At most three, newest first.
+ * @summary What the signed-in user left unfinished in their recent conversations (read-only)
+ */
+export const getAiUnfinishedResponseItemsItemTitleMax = 80;
+
+export const getAiUnfinishedResponseItemsMax = 3;
+
+
+
+export const GetAiUnfinishedResponse = zod.object({
+  "items": zod.array(zod.object({
+  "conversationId": zod.string(),
+  "kind": zod.enum(['LISTING_DRAFT', 'PENDING_REVIEW']),
+  "title": zod.string().max(getAiUnfinishedResponseItemsItemTitleMax)
+})).max(getAiUnfinishedResponseItemsMax)
+})
+
+
+/**
  * @summary Create a DINAR AI conversation
  */
 export const CreateAiConversationResponse = zod.object({

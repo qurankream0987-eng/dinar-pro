@@ -6953,6 +6953,26 @@ export const GetOrdersRole = {
 
 export type SetOrderSettlementPreference200 = { [key: string]: unknown };
 
+export type GetAiUnfinished200ItemsItemKind = typeof GetAiUnfinished200ItemsItemKind[keyof typeof GetAiUnfinished200ItemsItemKind];
+
+
+export const GetAiUnfinished200ItemsItemKind = {
+  LISTING_DRAFT: 'LISTING_DRAFT',
+  PENDING_REVIEW: 'PENDING_REVIEW',
+} as const;
+
+export type GetAiUnfinished200ItemsItem = {
+  conversationId: string;
+  kind: GetAiUnfinished200ItemsItemKind;
+  /** @maxLength 80 */
+  title: string;
+};
+
+export type GetAiUnfinished200 = {
+  /** @maxItems 3 */
+  items: GetAiUnfinished200ItemsItem[];
+};
+
 export type PreviewBusinessPlanChangeParams = {
 /**
  * @maxLength 80

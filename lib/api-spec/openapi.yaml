@@ -1252,6 +1252,34 @@ paths:
           description: Guest preview rate limit reached
         "503":
           description: Guest rate-limit authority is unavailable
+  /ai/unfinished:
+    get:
+      operationId: getAiUnfinished
+      tags: [ai]
+      summary: What the signed-in user left unfinished in their recent conversations (read-only)
+      description: >
+        Derived from existing rows: a listing draft the draft engine would still resume (neither
+        published nor cancelled, even after side questions), or a review still awaiting the owner's
+        confirmation (the same lapse rule as confirming it). At most three, newest first.
+      responses:
+        "200":
+          description: Unfinished operations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      required: [conversationId, kind, title]
+                      properties:
+                        conversationId: { type: string }
+                        kind: { type: string, enum: [LISTING_DRAFT, PENDING_REVIEW] }
+                        title: { type: string, maxLength: 80 }
   /ai/conversations:
     post:
       operationId: createAiConversation
