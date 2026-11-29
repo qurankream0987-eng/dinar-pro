@@ -370,7 +370,11 @@ export async function executeListingFactQuestion(input: {
   // offer the seller question. The item's own words are not characteristics. With nothing in the
   // record to anchor it, the question must point at the listing itself; «كم لوح يحتاج بيت …؟»
   // beside a single result is general reasoning and keeps the ordinary path.
-  if (!wordsOf(text).some((word) => REFERENCE.has(word) || LISTING_PRONOUNS.has(word))) return null;
+  // «ما هو/ما هي …» is a definitional question («ما هي عاصمة الأردن؟»): there «هو/هي» is a copula,
+  // not a pronoun for the listing. After any other lead («هل هي أصلية؟») it still points at it.
+  const words = wordsOf(text);
+  const copula = (index: number) => (words[index] === "هو" || words[index] === "هي") && (words[index - 1] === "ما" || words[index - 1] === "ماذا");
+  if (!words.some((word, index) => REFERENCE.has(word) || (LISTING_PRONOUNS.has(word) && !copula(index)))) return null;
   const titleStems = vocabularyOf(title);
   const asked = subject
     .filter((token) => !/^\d+(?:[.,]\d+)?$/u.test(token) && !UNIT_WORDS.has(token))

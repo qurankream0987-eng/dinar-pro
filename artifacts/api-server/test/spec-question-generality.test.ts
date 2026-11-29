@@ -266,6 +266,22 @@ await focused("GEN-8", "a general question beside a single result is not drafted
   assert.equal(pointed.payload?.surface, "INQUIRY_DRAFT", pointed.body);
 });
 
+await focused("GEN-9", "a definitional general question («ما هي …») beside a result is not a seller question", async () => {
+  // B1: a general question in the middle of an operation must not become a seller inquiry (it would
+  // also void the buyer's pending review). «هي» after «ما» is a copula, not the listing.
+  const conv = await newConversation();
+  const found = await turn(buyer, conv, `أريد خدمة تنظيف ${runId}`);
+  assert.deepEqual(listingIds(found.payload), [cleaning.id], found.body);
+  for (const message of ["ما هي عاصمة الأردن؟", "ما هو الفرق بين الطاقة الشمسية والرياح؟"]) {
+    const general = await turn(buyer, conv, message, false);
+    assert.notEqual(general.payload?.surface, "INQUIRY_DRAFT", `${message}: ${general.body}`);
+  }
+  assert.equal((await sentTo(cleaning.id)).length, 0);
+  // The listing pronoun after another lead still asks the seller.
+  const pointed = await turn(buyer, conv, "هل هي شاملة المواد؟");
+  assert.equal(pointed.payload?.surface, "INQUIRY_DRAFT", pointed.body);
+});
+
 console.log("GENERALITY_SUMMARY", JSON.stringify({
   passed: Object.values(results).filter((value) => value === "PASS").length,
   total: Object.keys(results).length,
