@@ -950,6 +950,24 @@
    login images 05/06 for the circuit ground): a glass card, gold rim, the glowing mark and the
    features beside the form. One column on phones. */
 .ai-auth-panel { display: grid; place-items: center; width: 100%; padding: 8px 0 18px; }
+/* Inline: the same card inside a conversation message. Its columns follow the message column
+   (container query), not the window, so a narrow column or a phone gets one column with the mark
+   above the form. The surrounding workflow box steps back so it is never a card in a card. */
+.ai-auth-panel--inline { padding: 0; container-type: inline-size; }
+.ai-auth-panel--inline .ai-auth-card { max-width: none; border-radius: 22px; }
+.ai-workflow:has([data-auth-inline]) { border-color: transparent; background: transparent; }
+@media (min-width: 768px) {
+  .ai-auth-panel--inline .ai-auth-card { grid-template-columns: minmax(0, 1fr); }
+  .ai-auth-panel--inline .ai-auth-side { display: none; }
+  .ai-auth-panel--inline .ai-auth-form { padding: 24px 22px; }
+  @container (min-width: 620px) {
+    .ai-auth-panel--inline .ai-auth-card { grid-template-columns: minmax(0, 1fr) 236px; }
+    .ai-auth-panel--inline .ai-auth-side { display: flex; padding: 24px 18px; gap: 8px; }
+    .ai-auth-panel--inline .ai-auth-mark { width: 96px; height: 96px; border-radius: 28px; }
+    .ai-auth-panel--inline .ai-auth-brand { font-size: 22px; }
+    .ai-auth-panel--inline .ai-auth-inline-mark { display: none; }
+  }
+}
 .ai-auth-card {
   display: grid; width: 100%; max-width: 780px; overflow: hidden; border-radius: 28px;
   border: 1px solid rgb(var(--chat-gold) / .42);

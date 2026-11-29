@@ -55,9 +55,14 @@ function PasswordInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
  * interface, 29/11) — the same circuit ground, sidebar and composer around a glass card. Presentation
  * only: the form, its checks and where it leads after signing in are exactly the page frame's.
  */
-function ChatAuthFrame({ children, register }: { children: ReactNode; register: boolean }) {
+function ChatAuthFrame({ children, register, inline = false }: { children: ReactNode; register: boolean; inline?: boolean }) {
+  // «inline»: the same card inside a conversation message, sized by the message column.
   return (
-    <div className="ai-auth-panel" data-testid="auth-in-chat">
+    <div
+      className={inline ? "ai-auth-panel ai-auth-panel--inline" : "ai-auth-panel"}
+      data-testid={inline ? "auth-card-in-conversation" : "auth-in-chat"}
+      data-auth-inline={inline ? "" : undefined}
+    >
       <div className="ai-auth-card">
         <div className="ai-auth-form">{children}</div>
         <aside className="ai-auth-side" aria-hidden="true">
@@ -78,17 +83,12 @@ function ChatAuthFrame({ children, register }: { children: ReactNode; register: 
 
 /** Stable frame choice (a component defined inside AuthPage would remount the form on every render). */
 function AuthShell({ chat, embedded, register, children }: { chat: boolean; embedded: boolean; register: boolean; children: ReactNode }) {
-  return chat ? <ChatAuthFrame register={register}>{children}</ChatAuthFrame> : <AuthFrame embedded={embedded}>{children}</AuthFrame>;
+  if (chat) return <ChatAuthFrame register={register}>{children}</ChatAuthFrame>;
+  if (embedded) return <ChatAuthFrame register={register} inline>{children}</ChatAuthFrame>;
+  return <AuthFrame>{children}</AuthFrame>;
 }
 
-function AuthFrame({ children, embedded = false }: { children: ReactNode; embedded?: boolean }) {
-  if (embedded) {
-    return (
-      <div className="mx-auto w-full max-w-[400px] px-3 py-3 sm:px-4 sm:py-4">
-        {children}
-      </div>
-    );
-  }
+function AuthFrame({ children }: { children: ReactNode }) {
   return (
     <div className="container-app flex min-h-[calc(100dvh-5rem)] items-center justify-center py-4 md:py-6">
       <div className="mx-auto grid w-full max-w-[740px] rounded-2xl border border-border/80 bg-card/95 shadow-sm backdrop-blur-sm lg:grid-cols-[1fr_290px]">
@@ -325,14 +325,18 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
     <AuthShell chat={frame === "chat" && !embedded} embedded={embedded} register={register}>
       <div className="mx-auto w-full max-w-[360px]">
         <div className={embedded ? "mb-4 text-center" : "mb-5 text-center lg:text-start"}>
-          {!embedded && (
-            <div className={frame === "chat" ? "mb-3 flex justify-center md:hidden" : "mb-3 flex justify-center lg:hidden"}>
-              <BrandMark size={44} wordmark={false} />
-            </div>
-          )}
+          <div className={embedded ? "ai-auth-inline-mark mb-2 flex justify-center" : frame === "chat" ? "mb-3 flex justify-center md:hidden" : "mb-3 flex justify-center lg:hidden"}>
+            <BrandMark size={embedded ? 40 : 44} wordmark={false} />
+          </div>
           <h1 className="text-xl font-bold sm:text-2xl">{register ? "أنشئ حسابك" : "مرحبًا بعودتك"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            {register ? "حساب واحد للشراء والبيع في JassimAI." : "سجّل دخولك لمتابعة طلباتك وسلتك وعروضك."}
+            {embedded
+              ? register
+                ? "حساب واحد للشراء والبيع، ومحادثتك تبقى كما هي."
+                : "سجّل دخولك وتابع من حيث توقفت في هذه المحادثة."
+              : register
+                ? "حساب واحد للشراء والبيع في JassimAI."
+                : "سجّل دخولك لمتابعة طلباتك وسلتك وعروضك."}
           </p>
         </div>
 

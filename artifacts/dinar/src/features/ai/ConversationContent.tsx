@@ -222,23 +222,28 @@ function GuestSignInCard() {
   return (
     <div ref={ref} data-testid={live ? "guest-sign-in-card" : "guest-sign-in-card-earlier"}>
       {live ? (
-        <>
-          <p className="border-b border-border/60 px-4 py-2.5 text-center text-xs font-medium text-muted-foreground">
-            سجّل الدخول للوصول إلى بياناتك ومتابعة هذا الإجراء.
-          </p>
-          <Switch>
-            <Route path="/register">
-              <AuthPage register embedded />
-            </Route>
-            <Route>
-              <AuthPage embedded />
-            </Route>
-          </Switch>
-        </>
+        <Switch>
+          <Route path="/register">
+            <AuthPage register embedded />
+          </Route>
+          <Route>
+            <AuthPage embedded />
+          </Route>
+        </Switch>
       ) : (
         <p className="px-4 py-3 text-center text-sm text-muted-foreground">بطاقة تسجيل الدخول في الأسفل.</p>
       )}
     </div>
+  );
+}
+
+/** What a sign-in card becomes once the account is signed in: the success state, in place. */
+function SignedInNotice() {
+  return (
+    <p className="flex items-center gap-2 p-4 text-sm" role="status" data-testid="auth-already-signed-in">
+      <Check size={18} className="shrink-0 text-success" aria-hidden />
+      <span>أنت مسجّل الدخول؛ تابع طلبك في هذه المحادثة.</span>
+    </p>
   );
 }
 
@@ -393,12 +398,8 @@ function Workflow({
                   </Route>
                   <Route path="/settings" component={SettingsSurface} />
                   <Route path="/profile" component={AccountSurface} />
-                  <Route path="/login">
-                    <p className="p-4" data-testid="auth-already-signed-in">أنت مسجّل الدخول بالفعل؛ تابع طلبك في المحادثة.</p>
-                  </Route>
-                  <Route path="/register">
-                    <p className="p-4" data-testid="auth-already-signed-in">لديك حساب مسجّل الدخول بالفعل؛ تابع طلبك في المحادثة.</p>
-                  </Route>
+                  <Route path="/login"><SignedInNotice /></Route>
+                  <Route path="/register"><SignedInNotice /></Route>
                   <Route>
                     <p className="p-4">يمكنك متابعة طلبك في المحادثة.</p>
                   </Route>
