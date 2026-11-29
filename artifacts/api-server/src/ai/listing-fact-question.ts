@@ -25,6 +25,7 @@ import {
 } from "../lib/marketplace-categories";
 import type { ToolResult } from "./tool-registry";
 import { latestListingSet, normalizeBuyerText, notice } from "./buyer-turn";
+import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { draftListingQuestion } from "./inquiry-turn";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -299,7 +300,14 @@ type FactInput = {
 
 /** The results the question is about: the guest's on-screen ids, or the conversation's set. */
 async function listingSetFor(input: FactInput): Promise<{ resourceIds: string[] } | undefined> {
-  if (input.guestResourceIds) return { resourceIds: input.guestResourceIds };
+  if (input.guestResourceIds) {
+    // The browser only names ids: keep each position, but only a listing the live search returns
+    // (published, this market) is ever read; anything else becomes an empty position.
+    const ids = input.guestResourceIds.slice(0, 24);
+    const live = await searchMarketplaceListings(input.market, { search: "", allowedIds: ids, limit: ids.length });
+    const published = new Set(live.map((listing) => listing.id));
+    return { resourceIds: ids.map((id) => (published.has(id) ? id : "")) };
+  }
   return latestListingSet(input.conversationId, input.market.id);
 }
 

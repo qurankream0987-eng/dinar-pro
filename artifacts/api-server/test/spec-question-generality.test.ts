@@ -16,7 +16,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { db, marketplaceInquiries } from "@workspace/db";
+import { db, marketplaceInquiries, offers } from "@workspace/db";
 import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -311,6 +311,15 @@ await focused("GEN-10", "guest-first: a guest reads, compares and asks about res
   assert.match(bathrooms.body, /لم يذكر البائع/);
   assert.match(bathrooms.body, /باسمك/);
   assert.equal((await sentTo(flat3.id)).length, 0);
+  // A listing that is no longer published is never read for a guest, even by its id.
+  await db.update(offers).set({ status: "PAUSED" }).where(eq(offers.id, flat2.id));
+  try {
+    const paused = await preview("كم غرفة نوم في الثانية؟", ordered);
+    assert.doesNotMatch(paused.body, /تلاع العلي/, paused.body);
+    assert.match(paused.body, /لا يوجد العرض رقم 2/, paused.body);
+  } finally {
+    await db.update(offers).set({ status: "PUBLISHED" }).where(eq(offers.id, flat2.id));
+  }
   // Ids are only a request: an unpublished or unknown id is never read.
   const unknown = await preview("قارن الأول بالثاني", [flat3.id, randomUUID()]);
   assert.notEqual(unknown.blocks?.[0]?.payload?.surface, "COMPARISON", JSON.stringify(unknown).slice(0, 200));
