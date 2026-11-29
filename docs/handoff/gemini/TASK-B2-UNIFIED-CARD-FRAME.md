@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| **الحالة** | جاهزة للتسليم إلى Gemini بعد موافقة المالك على بدء B2 |
+| **الحالة** | **مُسلَّمة إلى Gemini** (موافقة المالك 29/11). تنتظر تسليم Gemini، ثم مراجعة Claude |
 | **المالك التقني** | Claude (العقد والمراجعة والموافقة) |
 | **المنفّذ** | Gemini |
-| **فرع العمل** | `gemini/b2-card-frame`، مبني على `claude/conversation-first-b` @ آخر commit معتمد |
+| **فرع العمل** | `gemini/b2-card-frame`، مبني على `claude/conversation-first-b` @ `6e64a7e` (نقطة الربط `data-card-frame` في `63403e6`) |
+| **التزامن** | Claude يعمل بالتوازي على B3 في `artifacts/api-server/src/ai/model-turn.ts` فقط، فلا تداخل مع ملفّي CSS |
 
 ## الهدف
 
