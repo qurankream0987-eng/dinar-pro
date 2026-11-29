@@ -926,3 +926,22 @@
    after it. */
 @media (max-height: 620px) { .dinar-chatgpt .welcome-sponsored { display: none; } }
 
+
+/* ── Approved interface (owner, 29/11) ─────────────────────────────────────────────────────────────
+   1. The circuit ground (UI-04, InteractiveCircuitBg) shows: in dark mode the chat surfaces are
+      transparent over it (the atmosphere-wave image covered it), with cyan and gold traces.
+   2. The living mark is larger with a cyan-and-gold glow; short screens keep the compact mark so
+      the composer stays on screen. */
+.dark .dinar-chatgpt .ai-layout,
+.dark .dinar-chatgpt .ai-layout[data-history-open="true"],
+.dark .dinar-chatgpt .ai-home-content { background: transparent; }
+.dark .jassim-circuit-bg { --circuit-blue: rgba(34, 211, 238, .62); --circuit-gold: rgba(242, 184, 75, .62); }
+.dark .jassim-circuit-nodes circle { filter: drop-shadow(0 0 3px rgba(34, 211, 238, .75)); }
+@media (min-width: 768px) and (min-height: 761px) {
+  .premium-welcome .premium-logo { width: 124px; height: 124px; border-radius: 34px; }
+  .premium-welcome .premium-logo .ai-welcome-logo { width: 100px; height: 100px; }
+  .listing-glimpse.is-slot-a, .listing-glimpse.is-slot-c { inset-inline-start: calc(50% + 96px); }
+  .listing-glimpse.is-slot-b, .listing-glimpse.is-slot-d { inset-inline-end: calc(50% + 96px); }
+  .listing-glimpse.is-slot-c, .listing-glimpse.is-slot-d { top: 66px; }
+}
+.dark .premium-logo-halo { background: radial-gradient(circle at var(--glow-x) var(--glow-y), rgb(var(--chat-gold) / .42), rgb(34 211 238 / .26) 40%, transparent 70%); opacity: .85; }
