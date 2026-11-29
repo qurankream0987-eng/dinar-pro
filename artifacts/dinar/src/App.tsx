@@ -157,8 +157,9 @@ function Routes() {
       <Route path="/seller"><Redirect to="/ai?sell=1" /></Route>
       <Route path="/discover"><Redirect to={`/ai?ask=${encodeURIComponent("ابحث عن ")}`} /></Route>
       <Route path="/search"><Redirect to={`/ai?ask=${encodeURIComponent(`ابحث عن ${searchQuery}`)}`} /></Route>
-      <Route path="/login"><AuthPage /></Route>
-      <Route path="/register"><AuthPage register /></Route>
+      {/* Login and registration live inside the conversation page (approved interface, 29/11). */}
+      <Route path="/login" component={AiPage} />
+      <Route path="/register" component={AiPage} />
       <Route path="/notifications">{guard(<NotificationsPage />)}</Route>
       <Route path="/profile">{guard(<ProfilePage />)}</Route>
       <Route path="/settings">{guard(<SettingsPage />)}</Route>

@@ -46,7 +46,8 @@ import {
   type UIEvent,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
+import { AuthPage } from "@/pages/Auth";
 import {
   ArrowDown,
   ChevronLeft,
@@ -157,6 +158,8 @@ export default function AiPage() {
     loading: accountLoading,
     verifying: identityVerifying,
   } = useAccount();
+  const [routeLocation] = useLocation();
+  const authRoute = routeLocation === "/login" ? "login" : routeLocation === "/register" ? "register" : null;
   const queryClient = useQueryClient();
   const sending = useRef(false);
   const creating = useRef(false);
@@ -335,6 +338,9 @@ export default function AiPage() {
 
   useEffect(() => {
     if (accountLoading || !market) return;
+    // On the in-chat login/registration page nothing of the guest transcript is on screen: the
+    // handoff is decided by the conversation page the user returns to after signing in, as before.
+    if (authRoute) return;
     try {
       if (user) {
         // Decided once, when this identity appears: afterwards the messages on screen are the
@@ -455,7 +461,7 @@ export default function AiPage() {
     } catch {
       /* Private browsing/storage quota must not interrupt a live turn. */
     }
-  }, [user?.id, market?.id, accountLoading, localMessages, streaming]);
+  }, [user?.id, market?.id, accountLoading, localMessages, streaming, authRoute]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -2525,13 +2531,17 @@ export default function AiPage() {
                 <Skeleton className="ms-auto h-24 w-2/3" />
                 <Skeleton className="h-36 w-full" />
               </div>
-            ) : messages.length === 0 ? (
+            ) : messages.length === 0 || authRoute ? (
               <>
                 <div
                   className="ai-home-scroll"
                   data-testid="home-scroll-region"
                 >
                   <div className="ai-home-stack">
+                    {authRoute ? (
+                      // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
+                      <AuthPage register={authRoute === "register"} frame="chat" />
+                    ) : (<>
                     <HeroSponsored />
                     <Welcome
                       onStarter={(value) =>
@@ -2547,6 +2557,7 @@ export default function AiPage() {
                       }}
                       footer={user ? <WelcomeSponsored key={activeId ?? "new"} conversationId={activeId} /> : undefined}
                     />
+                    </>)}
                   </div>
                 </div>
               </>

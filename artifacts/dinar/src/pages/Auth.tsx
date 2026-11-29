@@ -50,6 +50,37 @@ function PasswordInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   );
 }
 
+/**
+ * The «chat» frame: login and registration live inside the conversation page itself (approved
+ * interface, 29/11) — the same circuit ground, sidebar and composer around a glass card. Presentation
+ * only: the form, its checks and where it leads after signing in are exactly the page frame's.
+ */
+function ChatAuthFrame({ children, register }: { children: ReactNode; register: boolean }) {
+  return (
+    <div className="ai-auth-panel" data-testid="auth-in-chat">
+      <div className="ai-auth-card">
+        <div className="ai-auth-form">{children}</div>
+        <aside className="ai-auth-side" aria-hidden="true">
+          <span className="ai-auth-mark"><BrandMark size={88} wordmark={false} /></span>
+          <p className="ai-auth-brand">Jassim<span>AI</span></p>
+          <p className="ai-auth-tagline">{register ? "حساب واحد للشراء والبيع داخل المحادثة." : "مساعدك الذكي للمحادثة والتسوق والأعمال."}</p>
+          <ul className="ai-auth-features">
+            <li><MessageCircle size={17} /><span>كل شيء داخل المحادثة</span></li>
+            <li><ShoppingBag size={17} /><span>الإجمالي واضح قبل كل طلب</span></li>
+            <li><Store size={17} /><span>اعرض ما تبيعه من الحساب نفسه</span></li>
+            <li><ShieldCheck size={17} /><span>لا نطلب موقعك الدقيق عند التسجيل</span></li>
+          </ul>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/** Stable frame choice (a component defined inside AuthPage would remount the form on every render). */
+function AuthShell({ chat, embedded, register, children }: { chat: boolean; embedded: boolean; register: boolean; children: ReactNode }) {
+  return chat ? <ChatAuthFrame register={register}>{children}</ChatAuthFrame> : <AuthFrame embedded={embedded}>{children}</AuthFrame>;
+}
+
 function AuthFrame({ children, embedded = false }: { children: ReactNode; embedded?: boolean }) {
   if (embedded) {
     return (
@@ -96,7 +127,7 @@ function AuthFrame({ children, embedded = false }: { children: ReactNode; embedd
   );
 }
 
-export function AuthPage({ register = false, next, embedded = false }: { register?: boolean; next?: string; embedded?: boolean }) {
+export function AuthPage({ register = false, next, embedded = false, frame = "page" }: { register?: boolean; next?: string; embedded?: boolean; frame?: "page" | "chat" }) {
   const { refresh, user } = useAccount();
   const [location, navigate] = useLocation();
   const params = new URLSearchParams(useSearch());
@@ -291,11 +322,11 @@ export function AuthPage({ register = false, next, embedded = false }: { registe
   };
 
   return (
-    <AuthFrame embedded={embedded}>
+    <AuthShell chat={frame === "chat" && !embedded} embedded={embedded} register={register}>
       <div className="mx-auto w-full max-w-[360px]">
         <div className={embedded ? "mb-4 text-center" : "mb-5 text-center lg:text-start"}>
           {!embedded && (
-            <div className="mb-3 flex justify-center lg:hidden">
+            <div className={frame === "chat" ? "mb-3 flex justify-center md:hidden" : "mb-3 flex justify-center lg:hidden"}>
               <BrandMark size={44} wordmark={false} />
             </div>
           )}
@@ -529,7 +560,7 @@ export function AuthPage({ register = false, next, embedded = false }: { registe
           </Link>
         </p>
       </div>
-    </AuthFrame>
+    </AuthShell>
   );
 }
 
