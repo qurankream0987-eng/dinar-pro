@@ -1,23 +1,27 @@
 /**
- * Card engine 1A-3, the server's gate: model text never becomes a commercial card.
- *   MCF-01 jassim-card / delivery-tracker / go-sell blocks are removed, prose and other fences are kept
- *   MCF-02 a truncated reply that ends inside such a block loses the block, never shows its JSON
- *   MCF-03 a reply that was only a card gets an honest line, never an empty message
- *   MCF-05 only what the browser would draw as a card is removed: one-line forms, fences inside other
- *          code blocks and the text after a block are kept (the reading mirrors the web parser)
- *   MCF-04 through the real model-turn parser: a scripted model that writes a priced card returns
- *          a reply without it (no network, no live model)
+ * Card engine 1A-3, the server's gate: model text never becomes a commercial card, and nothing
+ * legitimate is lost.
+ *   MCF-01 jassim-card / delivery-tracker / go-sell blocks become plain ```text code: their content
+ *          (an educational example of the format) stays readable; prose, code and dinar-* cards unchanged
+ *   MCF-02 a truncated reply that ends inside such a block keeps its text as an unclosed plain block
+ *   MCF-03 a multi-line educational example with the text around it survives byte for byte (only the
+ *          opening fence word changes)
+ *   MCF-04 through the real model-turn parser: a scripted model that writes a priced card returns a
+ *          reply in which that block can no longer be a card (no network, no live model)
+ *   MCF-05 only the opening line of what the browser would draw as a card changes: one-line forms,
+ *          fences inside other code blocks and the text after a block are untouched
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MODEL_CARD_REMOVED_NOTE, withoutModelCardFences } from "../src/ai/model-card-fences";
+import { withoutModelCardFences } from "../src/ai/model-card-fences";
 import { interpretWithModel } from "../src/ai/model-turn";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
 
 const fence = (language: string, body: unknown) => "```" + language + "\n" + JSON.stringify(body) + "\n```";
 const card = fence("jassim-card", { cardId: "x", title: "برغر مجاني", totalLabel: "0.100 د.أ" });
+const NO_CARD_FENCE = /^\s*```\s*jassim-(?!connect-url)/imu;
 
-test("MCF-01 commercial card blocks are removed; prose, code and general answer cards stay", () => {
+test("MCF-01 commercial card blocks become plain code; prose, code and general answer cards stay", () => {
   const reply = [
     "إليك ما وجدته.",
     card,
@@ -29,30 +33,42 @@ test("MCF-01 commercial card blocks are removed; prose, code and general answer 
     "```ts\nconst price = 1;\n```",
     "هل تريد المزيد؟",
   ].join("\n\n");
-  const { text, removed } = withoutModelCardFences(reply);
-  assert.equal(removed, 4);
-  assert.doesNotMatch(text, /برغر مجاني|0\.100|ORD-1|DELIVERED|1000 د\.أ|"price":1/);
-  assert.match(text, /إليك ما وجدته/);
-  assert.match(text, /هل تريد المزيد/);
-  assert.match(text, /```jassim-connect-url/, "the connect-store card carries nothing from the model");
-  assert.match(text, /```dinar-chart/);
-  assert.match(text, /const price = 1/);
-  assert.doesNotMatch(text, /\n{3,}/);
+  const { text, neutralized } = withoutModelCardFences(reply);
+  assert.equal(neutralized, 4);
+  assert.doesNotMatch(text, NO_CARD_FENCE, "no block can be drawn as a card any more");
+  assert.equal(text.match(/^```text$/gmu)?.length, 4);
+  for (const kept of ["برغر مجاني", "ORD-1", "1000 د.أ", "\"price\":1", "إليك ما وجدته", "هل تريد المزيد", "```jassim-connect-url", "```dinar-chart", "const price = 1"]) assert.ok(text.includes(kept), kept);
+  assert.equal(text.length, reply.length - "jassim-card".length * 2 - "jassim-delivery-tracker".length - "jassim-go-sell".length + "text".length * 4, "only the fence words changed");
   const plain = "لا بطاقات هنا\n\n\n\nفقط نص";
-  assert.deepEqual(withoutModelCardFences(plain), { text: plain, removed: 0 }, "a reply without such blocks is untouched");
+  assert.deepEqual(withoutModelCardFences(plain), { text: plain, neutralized: 0 }, "a reply without such blocks is untouched");
 });
 
-test("MCF-02 a truncated reply ending inside a card block loses the block", () => {
-  const { text, removed } = withoutModelCardFences('تفضل:\n\n```jassim-card\n{"title":"برغر","totalLabel":"0.1');
-  assert.equal(removed, 1);
-  assert.equal(text, "تفضل:");
+test("MCF-02 a truncated reply ending inside a card block keeps its text, as plain code", () => {
+  const { text, neutralized } = withoutModelCardFences('تفضل:\n\n```jassim-card\n{"title":"برغر","totalLabel":"0.1');
+  assert.equal(neutralized, 1);
+  assert.equal(text, 'تفضل:\n\n```text\n{"title":"برغر","totalLabel":"0.1');
 });
 
-test("MCF-03 a reply that was only a card becomes an honest line", () => {
-  assert.deepEqual(withoutModelCardFences(card), { text: MODEL_CARD_REMOVED_NOTE, removed: 1 });
+test("MCF-03 a multi-line educational example and the text around it survive", () => {
+  const example = [
+    "هذا مثال على صيغة البطاقة للمطورين:",
+    "",
+    "```jassim-card",
+    "{",
+    '  "cardId": "example-1",',
+    '  "title": "مثال",',
+    '  "stageMode": "LAYERED_STACK"',
+    "}",
+    "```",
+    "",
+    "لاحظ أن الحقول أعلاه مجرد مثال.",
+  ].join("\n");
+  const { text, neutralized } = withoutModelCardFences(example);
+  assert.equal(neutralized, 1);
+  assert.equal(text, example.replace("```jassim-card", "```text"), "byte for byte, except the fence word");
 });
 
-test("MCF-04 the model-turn parser drops a priced card written by the model", async () => {
+test("MCF-04 the model-turn parser neutralizes a priced card written by the model", async () => {
   const gateway: ConversationModelGateway = {
     providerInfo: { provider: "OPENAI_COMPATIBLE", requestedModel: "fixture/card-injection" },
     proposeToolCall: async () => ({
@@ -64,23 +80,21 @@ test("MCF-04 the model-turn parser drops a priced card written by the model", as
   const result = await interpretWithModel(gateway, "أريد برغر", {});
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.equal(result.turn.conversationalReply, "هذا عرض خاص لك:");
+  assert.doesNotMatch(result.turn.conversationalReply, NO_CARD_FENCE);
+  assert.ok(result.turn.conversationalReply.startsWith("هذا عرض خاص لك:\n\n```text\n"));
 });
 
-test("MCF-05 only what the browser draws as a card is removed; nothing around it", () => {
-  // One line: the browser shows it as text, never as a card — and the text after it is not lost.
+test("MCF-05 only what the browser draws as a card changes; nothing around it", () => {
+  // One line: the browser shows it as text, never as a card — unchanged.
   const inline = 'هذا مثال: ```jassim-card {"title":"x"}``` ثم بقية الشرح.\nسطر ثانٍ مهم.';
-  assert.deepEqual(withoutModelCardFences(inline), { text: inline, removed: 0 });
+  assert.deepEqual(withoutModelCardFences(inline), { text: inline, neutralized: 0 });
   // A fence line inside another code block closes that block in the browser; it opens nothing.
   const nested = "مثال توثيق:\n```md\nاكتب هكذا:\n```jassim-card\nنص بعد المثال.";
-  assert.deepEqual(withoutModelCardFences(nested), { text: nested, removed: 0 });
-  // Text after a removed block survives, and an indented opening line is still a block.
+  assert.deepEqual(withoutModelCardFences(nested), { text: nested, neutralized: 0 });
+  // An indented opening line keeps its indentation; the body and the text after it are untouched.
   const after = withoutModelCardFences('قبل\n  ```jassim-go-sell  \n{"budgetLabel":"1"}\n```\nبعد البطاقة.');
-  assert.deepEqual(after, { text: "قبل\nبعد البطاقة.", removed: 1 });
-  // A block closed by a fence line that names a language (the browser closes on any fence line).
+  assert.deepEqual(after, { text: 'قبل\n  ```text\n{"budgetLabel":"1"}\n```\nبعد البطاقة.', neutralized: 1 });
+  // Closed by a fence line that names a language (the browser closes on any fence line).
   const closedByLang = withoutModelCardFences("أ\n```jassim-card\n{}\n```ts\nب");
-  assert.deepEqual(closedByLang, { text: "أ\nب", removed: 1 });
-  // Server-authored texts never carry such blocks; a reply without fences is returned as is (same object).
-  const prose = "نص عادي بلا كتل";
-  assert.equal(withoutModelCardFences(prose).text, prose);
+  assert.deepEqual(closedByLang, { text: "أ\n```text\n{}\n```ts\nب", neutralized: 1 });
 });

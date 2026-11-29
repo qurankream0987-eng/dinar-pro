@@ -962,11 +962,11 @@ export async function interpretWithModel(
     return { ok: false, reason: "MALFORMED", modelCall: getCallMetadata(call) };
   }
   const turn = parsed.data;
-  // Model text never becomes a commercial card (card engine 1A-3): such blocks are dropped here.
+  // Model text never becomes a commercial card (card engine 1A-3): such blocks become plain code here.
   const cards = withoutModelCardFences(turn.conversationalReply);
-  if (cards.removed) {
+  if (cards.neutralized) {
     turn.conversationalReply = cards.text;
-    logger.info({ event: "model_card_fence_removed", count: cards.removed }, "model card block removed");
+    logger.info({ event: "model_card_fence_neutralized", count: cards.neutralized }, "model card block shown as plain code");
   }
   const replyFiltered = UNSUPPORTED_CLAIMS.test(turn.conversationalReply);
   recordResult(true, undefined, call, undefined, undefined, clamped.normalized);
