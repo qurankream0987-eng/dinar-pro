@@ -3257,6 +3257,17 @@ export interface AiGuestHandoffMessage {
   body: string;
 }
 
+export type AiGuestHandoffInputDraftDraft = { [key: string]: unknown };
+
+/**
+ * Guest-first: the guest's listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller's own review; never published by the handoff.
+ */
+export type AiGuestHandoffInputDraft = {
+  draft: AiGuestHandoffInputDraftDraft;
+  /** @maxLength 40 */
+  draftStep: string;
+};
+
 export interface AiGuestHandoffContinuation {
   messageId: string;
   /**
@@ -3288,6 +3299,8 @@ export interface AiGuestHandoffInput {
   /** @maxItems 12 */
   messages: AiGuestHandoffMessage[];
   continuation?: AiGuestHandoffContinuation;
+  /** Guest-first: the guest's listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller's own review; never published by the handoff. */
+  draft?: AiGuestHandoffInputDraft;
 }
 
 export type AiGuestHandoffResponseContinuationStatus = typeof AiGuestHandoffResponseContinuationStatus[keyof typeof AiGuestHandoffResponseContinuationStatus];

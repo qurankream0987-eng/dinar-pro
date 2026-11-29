@@ -3918,6 +3918,8 @@ export const createAiGuestHandoffBodyContinuationBodyMax = 2000;
 
 export const createAiGuestHandoffBodyContinuationListingIdMax = 200;
 
+export const createAiGuestHandoffBodyDraftDraftStepMax = 40;
+
 
 
 export const CreateAiGuestHandoffBody = zod.object({
@@ -3933,7 +3935,11 @@ export const CreateAiGuestHandoffBody = zod.object({
   "messageId": zod.uuid(),
   "body": zod.string().min(1).max(createAiGuestHandoffBodyContinuationBodyMax),
   "listingId": zod.string().min(1).max(createAiGuestHandoffBodyContinuationListingIdMax).optional()
-}).optional()
+}).optional(),
+  "draft": zod.object({
+  "draft": zod.record(zod.string(), zod.unknown()),
+  "draftStep": zod.string().max(createAiGuestHandoffBodyDraftDraftStepMax)
+}).optional().describe('Guest-first: the guest\'s listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller\'s own review; never published by the handoff.\n')
 })
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadSearchStateSearchMax = 200;

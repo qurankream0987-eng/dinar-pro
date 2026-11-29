@@ -420,15 +420,16 @@ try {
       return { status: response.status, body: await response.json() };
     });
     assert.equal(sellerResumed.status, 200, JSON.stringify(sellerResumed.body));
-    assert.equal(sellerResumed.body.requiresAuth, true);
+    // Guest-first (owner directive): a guest prepares a real draft with no account; only
+    // publishing needs one. The draft is the guest's own and is not a listing.
+    assert.notEqual(sellerResumed.body.requiresAuth, true, JSON.stringify(sellerResumed.body).slice(0, 300));
     assert.equal(
       sellerResumed.body.blocks?.[0]?.payload?.surface,
       "SELL",
     );
-    assert.equal(
-      sellerResumed.body.blocks?.[0]?.payload?.guestSellerIntent,
-      true,
-      "the seller intent is held for authentication without creating a draft",
+    assert.ok(
+      sellerResumed.body.blocks?.[0]?.payload?.draft,
+      "the guest's seller intent starts a draft before any account",
     );
 
     guestMarketGate = {
@@ -441,7 +442,8 @@ try {
       selectedMarketId: selectedMarket,
       resumedMarketId: resumedSearchRequests[1]?.marketId,
       resumedUserMessageCount: userMessageCount,
-      sellerResumeRequiresAuth: sellerResumed.body.requiresAuth,
+      sellerResumeRequiresAuth: sellerResumed.body.requiresAuth === true,
+      sellerResumeStartedDraft: Boolean(sellerResumed.body.blocks?.[0]?.payload?.draft),
       sellerResumeSurface: sellerResumed.body.blocks?.[0]?.payload?.surface,
     };
   });

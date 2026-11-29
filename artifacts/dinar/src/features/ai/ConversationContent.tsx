@@ -330,7 +330,9 @@ function Workflow({
       </div>
     );
   if (surface === "LOGOUT") return <LogoutAction />;
-  if (surface === "SELL" && !user)
+  // Guest-first (G1): a guest's draft is shown and edited like any draft (its card above); only
+  // publishing asks for an account. A SELL card with no draft still explains why.
+  if (surface === "SELL" && !user && !draftStep)
     return (
       <p className="p-4">
         سجّل الدخول لمتابعة مسودة الإعلان.

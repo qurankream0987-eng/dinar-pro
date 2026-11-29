@@ -1556,7 +1556,9 @@ try {
         check(me.status() === 200 && (await me.json()).user.id === users[actor], `${actor} signed in from the card`);
         // The pending action — not «سجلني» — is what resumes, with the whole transcript.
         const handoff = handoffs[0];
-        check(handoff.continuation?.body === sell, "the sale started before signing in is the action resumed", JSON.stringify(handoff.continuation));
+        // Guest-first: a guest's sale is a real draft before signing in; it returns as that draft
+        // (nothing to replay), and the sign-in request itself is never the action resumed.
+        check(/كانون/.test(String(handoff.draft?.draft?.title ?? "")) && handoff.continuation?.body !== "ابي افتح حساب عندكم", "the sale started before signing in returns as its draft", JSON.stringify({ draft: handoff.draft?.draft?.title, continuation: handoff.continuation }));
         check(handoff.messages.some((message) => message.body.includes(`ابحث عن ألواح شمسية ${token}`)), "the guest search travels with the conversation");
         await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
         await ready(page);
@@ -1565,7 +1567,7 @@ try {
         check(!paths.includes("/login"), "signing in never left the conversation", paths.join(","));
         check((await page.getByTestId("guest-sign-in-card").count()) === 0, "no sign-in form remains once signed in");
         await shot(page, `in-chat-sign-in-${width}`);
-        results.push({ width, live, earlier, overflowX, resumed: handoff.continuation?.body === sell });
+        results.push({ width, live, earlier, overflowX, draftReturned: Boolean(handoff.draft) });
       } finally { await context.close(); }
     }
     return { results, source: "real preview, login and guest-handoff APIs with the production web UI" };
@@ -1820,6 +1822,97 @@ try {
       } finally { await context.close(); }
     }
     return { results, source: "real preview, login, guest-handoff and cart APIs with the production web UI" };
+  });
+
+  // Guest-first (G1): a guest prepares a real listing draft with Jassim, with no account. Publishing
+  // asks for a free account with the reason; after sign-in the same draft returns, nothing is
+  // published, and only the seller's explicit confirmation publishes it, once.
+  await journey("guest-first-sell", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    const ANSWERS = {
+      title: `كاميرا كانون مستعملة ${token}`,
+      description: "كاميرا كانون مستعملة بحالة جيدة مع الشاحن والحقيبة",
+      price: "200",
+      quantity: "قطعة واحدة",
+      area: "عمان، خلدا",
+      fulfilment: "استلام",
+      contact: "محادثة جاسم فقط",
+      payment_methods: "كاش",
+      category: "إلكترونيات",
+    };
+    const draftOf = (page) => page.evaluate(() => {
+      const record = JSON.parse(sessionStorage.getItem("dinar-guest-handoff") ?? "null");
+      for (const message of [...(record?.messages ?? [])].reverse())
+        for (const block of message.blocks ?? [])
+          if (block.payload?.surface === "SELL") return { step: block.payload.draftStep, draft: block.payload.draft };
+      return null;
+    });
+    for (const [width, actor] of [[390, "guestP"], [1440, "guestQ"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.61" : "198.18.202.62" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        let turn = await send(page, `ابي ابيع كاميرا كانون ${token} مستعملة بسعر 200 دينار`);
+        const jordan = turn.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) turn = await click(page, jordan);
+        await page.getByTestId("draft-review").last().waitFor({ timeout: 20_000 });
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "preparing a draft asks for no account");
+        const steps = [];
+        for (let round = 0; round < 14; round += 1) {
+          const state = await draftOf(page);
+          if (!state || state.step === "review") break;
+          steps.push(state.step);
+          const answer = ANSWERS[state.step] ?? (state.step.startsWith("attr") ? "غير محدد" : "التالي");
+          await send(page, answer);
+        }
+        const finished = await draftOf(page);
+        check(finished?.step === "review", `the guest finishes the draft (steps: ${steps.join(" → ")})`, JSON.stringify(finished).slice(0, 300));
+        check(/كانون/.test(String(finished.draft.title)), "the draft holds the guest's own words");
+        await shot(page, `guest-sell-draft-${width}`);
+        // Publishing needs an account: the reason, the sign-in card, nothing published.
+        const before = await assistants(page).count();
+        await page.getByTestId("draft-publish").last().click();
+        await settle(page, before);
+        await page.getByText(/إعلانك أصبح جاهزًا/).first().waitFor({ timeout: 10_000 });
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.waitFor();
+        await card.getByRole("link", { name: "سجّل الدخول" }).click();
+        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        check(handoffs[0].draft?.draftStep === "review" && /كانون/.test(String(handoffs[0].draft?.draft?.title)), "the same draft travels with the conversation", JSON.stringify(handoffs[0].draft).slice(0, 200));
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        const mine = async () => page.evaluate(async (title) => {
+          const rows = await (await fetch("/api/listings?own=true")).json().catch(() => []);
+          return (Array.isArray(rows) ? rows : rows.listings ?? []).filter((row) => String(row.title).includes(title)).length;
+        }, token);
+        await page.getByText(/هذه مسودة إعلانك كما جهّزتها/).first().waitFor({ timeout: 20_000 });
+        const confirm = page.getByTestId("draft-publish-confirm").last();
+        await confirm.waitFor({ timeout: 20_000 });
+        check((await mine()) === 0, "signing in published nothing");
+        await shot(page, `guest-sell-review-after-sign-in-${width}`);
+        const confirmBefore = await assistants(page).count();
+        await confirm.click();
+        await settle(page, confirmBefore);
+        await expect.poll(mine, { timeout: 20_000 }).toBe(1);
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, steps, overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview (guest draft engine), login, guest-handoff and publish APIs with the production web UI" };
   });
 
   await journey("login-safe-return-targets", async () => {

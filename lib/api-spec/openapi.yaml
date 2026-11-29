@@ -5609,6 +5609,17 @@ components:
           items: { $ref: "#/components/schemas/AiGuestHandoffMessage" }
         continuation:
           $ref: "#/components/schemas/AiGuestHandoffContinuation"
+        draft:
+          type: object
+          additionalProperties: false
+          required: [draft, draftStep]
+          description: >
+            Guest-first: the guest's listing draft in progress. Re-validated server-side (guest
+            draftable fields only, no images or phone, provenance at most user-declared), given a
+            fresh draft id and restored for the seller's own review; never published by the handoff.
+          properties:
+            draft: { type: object, additionalProperties: true }
+            draftStep: { type: string, maxLength: 40 }
     AiGuestHandoffContinuation:
       type: object
       additionalProperties: false

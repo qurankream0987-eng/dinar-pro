@@ -11,6 +11,7 @@ import {
   clearGuestHandoff,
   decideGuestHandoff,
   historyOnlyTranscript,
+  openGuestDraft,
   earlierGuestTopics,
   GUEST_HANDOFF_KEY,
   guestHandoffMessages,
@@ -990,6 +991,7 @@ export default function AiPage() {
           })),
         earlierUserTopics: earlierGuestTopics(historyMessages),
         ...requestContext,
+        ...(openGuestDraft(historyMessages) ? { sellDraft: openGuestDraft(historyMessages) } : {}),
       });
       if (epoch !== requestEpoch.current) return;
       // «سجلني» after «أضف للسلة» opens the sign-in card for that same pending action: the
@@ -2044,6 +2046,7 @@ export default function AiPage() {
             handoff.messages,
             handoff.authIntent?.messageId,
           ),
+          ...(openGuestDraft(handoff.messages) ? { draft: openGuestDraft(handoff.messages) } : {}),
           ...(handoff.authIntent
             ? {
                 continuation: {

@@ -322,6 +322,22 @@ export function decideGuestHandoff(input: {
 const MONEY_AMOUNT =
   /[0-9٠-٩][0-9٠-٩.,٫]*\s*(?:د\.?\s?[كأإ]|دينار|ريال|درهم|جنيه|ليرة|دولار|[$€£]|(?:KWD|JOD|SAR|AED|QAR|BHD|OMR|EGP|IQD|USD)\b)|(?:KWD|JOD|SAR|AED|QAR|BHD|OMR|EGP|IQD|USD|[$€£])\s*[0-9٠-٩]/iu;
 
+/**
+ * Guest-first (G1): the guest's listing draft in progress, as the newest SELL card holds it. Sent
+ * back with each guest turn and at sign-in; the server re-validates it every time.
+ */
+export function openGuestDraft(messages: readonly AiMessage[]): { draft: Record<string, unknown>; draftStep: string } | undefined {
+  for (const message of [...messages].reverse())
+    for (const block of message.blocks)
+      if (block.type === "SURFACE" && block.payload.surface === "SELL") {
+        const draft = block.payload.draft as Record<string, unknown> | undefined;
+        const draftStep = typeof block.payload.draftStep === "string" ? block.payload.draftStep : undefined;
+        if (!draft || !draftStep || ["published", "cancelled", "choose_draft"].includes(draftStep)) return undefined;
+        return { draft, draftStep };
+      }
+  return undefined;
+}
+
 /** What stands in for a reply whose results belonged to the earlier market. */
 export const EARLIER_MARKET_RESULTS_NOTE = "(نتائج من السوق السابق لم تُنقل؛ أسعارها وتوفرها غير صالحة هنا.)";
 

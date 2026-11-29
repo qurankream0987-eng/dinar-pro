@@ -37,6 +37,8 @@ export * from './aiEmploymentActionResult';
 export * from './aiEmploymentActionResultStatus';
 export * from './aiGuestHandoffContinuation';
 export * from './aiGuestHandoffInput';
+export * from './aiGuestHandoffInputDraft';
+export * from './aiGuestHandoffInputDraftDraft';
 export * from './aiGuestHandoffMessage';
 export * from './aiGuestHandoffMessageActor';
 export * from './aiGuestHandoffResponse';

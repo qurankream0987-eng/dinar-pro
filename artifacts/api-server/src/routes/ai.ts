@@ -36,7 +36,9 @@ import {
   isSafeGuestHandoffText,
   sanitizeGuestHandoffMessages,
 } from "../ai/guest-handoff";
-import { ConversationDraft, isGeneralRequest, resumableDraftPayload } from "../ai/listing-draft";
+import { ConversationDraft, guestDraftBlockPayload, guestDraftPayload, isGeneralRequest, listingDraft, resumableDraftPayload } from "../ai/listing-draft";
+import { draftFieldEdit } from "../ai/draft-field-edit";
+import { isPublishDraftRequest } from "../ai/draft-actions";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
 import { addToCartIntent, authIntentMode, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
@@ -1022,6 +1024,7 @@ router.post("/ai/preview", async (req, res) => {
     query: previous,
     resourceIds,
     searchState: previousState,
+    sellDraft,
   } = requestData(
     z
       .object({
@@ -1044,6 +1047,8 @@ router.post("/ai/preview", async (req, res) => {
         query: z.string().max(200).optional(),
         resourceIds: z.array(z.string().max(200)).max(24).optional(),
         searchState: SearchStateSchema.optional(),
+        // Guest-first (G1): the guest's draft in progress, re-validated by guestDraftPayload.
+        sellDraft: z.object({ draft: z.unknown(), draftStep: z.string().max(40) }).strict().optional(),
       })
       .strict(),
     req.body,
@@ -1104,6 +1109,44 @@ router.post("/ai/preview", async (req, res) => {
         GUEST_SELLER_INTENT.test(normalizeSearch(message)) ||
         (isGeneralRequest(message) && !refinesSearch)));
   let modelSearchQuery: string | undefined;
+
+  // Guest-first (G1): a guest prepares a real listing draft with the same draft engine. The draft
+  // lives in the guest's browser and is re-validated every turn; nothing is saved or published.
+  // Publishing needs an account: the finished draft asks for one, and after sign-in the same
+  // draft returns for the seller's own review and explicit confirmation.
+  const guestDraft = sellDraft ? guestDraftPayload(sellDraft) : undefined;
+  const guestDraftOpen = Boolean(guestDraft && !["published", "cancelled", "choose_draft"].includes(guestDraft.draftStep));
+  // A message with its own surface («ابي افتح حساب», «سلتي») keeps that path while a draft is open.
+  if (marketAvailable && ((guestSurface === "SELL" && !sellerAdviceQuestion) || (guestDraftOpen && !guestSurface))) {
+    if (guestDraftOpen && guestDraft!.draftStep === "review" && isPublishDraftRequest(message))
+      return sendGuestPreview(res, {
+        body: "إعلانك أصبح جاهزًا. أنشئ حسابك المجاني حتى نحفظ الإعلان باسمك ونتمكن من نشره؛ بعد الدخول تراجعه وتؤكد النشر بنفسك.",
+        requiresAuth: true,
+        blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
+      });
+    // A question in the middle of a draft keeps the ordinary path; the draft waits.
+    const sideQuestion = guestDraftOpen && guestSurface !== "SELL" && OPEN_GUEST_SELLER_QUESTION.test(message) && !draftFieldEdit(message);
+    if (!sideQuestion) {
+      const drafted = await listingDraft("", message, guestSurface === "SELL" ? "SELL" : undefined, [], undefined, undefined, { previous: guestDraft });
+      if (drafted?.kind === "SURFACE" && drafted.draft)
+        return sendGuestPreview(res, {
+          body: String(drafted.prompt ?? ""),
+          blocks: [{
+            type: "SURFACE",
+            version: 1,
+            payload: {
+              resultSetId: randomUUID(),
+              listings: [],
+              surface: "SELL",
+              draft: drafted.draft,
+              draftStep: drafted.draftStep,
+              ...(drafted.draftReview ? { draftReview: drafted.draftReview } : {}),
+              ...(drafted.cardPresentation ? { cardPresentation: drafted.cardPresentation } : {}),
+            },
+          }],
+        });
+    }
+  }
 
   // Guest-first (G2): reading the results on screen needs no account. A comparison and a question
   // about a listing's price or characteristics are answered from published records only (the
@@ -1596,8 +1639,9 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
       .from(messages)
       .where(eq(messages.conversationId, conversation.id))
       .orderBy(messages.createdAt);
+    // The restored guest draft's own note (below) is not part of the imported transcript.
     const existingHandoffRows = existingRows.filter(
-      (row) => row.metadata.guestHandoffId === input.handoffId,
+      (row) => row.metadata.guestHandoffId === input.handoffId && row.metadata.restoredGuestDraft !== true,
     );
     let importedRows = existingHandoffRows;
     if (existingHandoffRows.length) {
@@ -1662,6 +1706,41 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
             updatedAt: inserted.at(-1)!.createdAt,
           })
           .where(eq(conversations.id, conversation.id));
+      }
+    }
+
+    // Guest-first (G1): the guest's listing draft comes back as the same draft, for the seller's
+    // own review; nothing is published (publishing still needs «انشره» and an explicit «نعم»).
+    if (input.draft) {
+      const payload = await guestDraftBlockPayload(input.draft, input.handoffId);
+      if (!payload) throw fail(400, "مسودة الإعلان غير صالحة؛ لم أنقلها.");
+      const [restored] = await tx
+        .select({ id: aiUiBlocks.id })
+        .from(aiUiBlocks)
+        .where(and(eq(aiUiBlocks.conversationId, conversation.id), sql`${aiUiBlocks.payload} ->> 'guestHandoffId' = ${input.handoffId}`))
+        .limit(1);
+      if (!restored) {
+        const [draftMessage] = await tx
+          .insert(messages)
+          .values({
+            id: randomUUID(),
+            conversationId: conversation.id,
+            senderId: null,
+            actor: "ASSISTANT",
+            contentType: "TEXT",
+            body: "هذه مسودة إعلانك كما جهّزتها قبل التسجيل. راجعها وعدّلها؛ لن تُنشر قبل أن تؤكد النشر بنفسك.",
+            metadata: { guestHandoffId: input.handoffId, restoredGuestDraft: true },
+          })
+          .returning();
+        await tx.insert(aiUiBlocks).values({
+          id: randomUUID(),
+          conversationId: conversation.id,
+          messageId: draftMessage!.id,
+          blockType: "SURFACE",
+          version: 1,
+          payload,
+          ordinal: 0,
+        });
       }
     }
 
