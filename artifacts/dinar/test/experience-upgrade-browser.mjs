@@ -1753,6 +1753,75 @@ try {
     return { results, source: "real conversation turns, a closed and reopened browser context, server-rebuilt cards" };
   });
 
+  // Guest-first (G4/G5): a guest talks and searches with no sign-in in the way, is told the
+  // conversation is temporary, and meets the sign-in card only when adding to a cart, with the
+  // reason. After sign-in the same add resumes as a review: nothing is added until confirmed.
+  await journey("guest-first-cart", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "guestM"], [1440, "guestN"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.51" : "198.18.202.52" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        await send(page, "ما هي فوائد الطاقة الشمسية للمنزل؟");
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "a general question asks for no account");
+        await page.getByTestId("guest-temporary-notice").waitFor({ timeout: 10_000 });
+        let found = await send(page, `ابحث عن ألواح شمسية ${token}`);
+        const jordan = found.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) found = await click(page, jordan);
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "searching asks for no account");
+        const add = found.locator.locator('[data-testid^="button-add-to-cart-"]').first();
+        await add.waitFor({ timeout: 20_000 });
+        const listingId = (await add.getAttribute("data-testid")).replace("button-add-to-cart-", "");
+        await add.click();
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.waitFor({ timeout: 10_000 });
+        check(await page.getByText(/السلة مرتبطة بحسابك/).first().isVisible(), "the sign-in card says why an account is needed");
+        check(await card.count() === 1, "one sign-in form");
+        await shot(page, `guest-cart-auth-${width}`);
+        // The cart card opens on «create a free account»; this actor already has one.
+        await card.getByRole("link", { name: "سجّل الدخول" }).click();
+        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        check(handoffs[0].continuation?.listingId === listingId && handoffs[0].continuation?.body === "أبي هذا", "the add resumes for the same listing", JSON.stringify(handoffs[0].continuation));
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        const review = page.getByTestId("purchase-review").last();
+        try {
+          await review.waitFor({ timeout: 30_000 });
+        } catch {
+          const last = (await assistants(page).last().innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+          const cartNow = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+          throw new Error(`no review after sign-in: last=${last} cart=${JSON.stringify(cartNow).slice(0, 160)}`);
+        }
+        const cartBefore = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cartBefore) && cartBefore.length === 0, "signing in added nothing by itself", JSON.stringify(cartBefore).slice(0, 160));
+        const before = await assistants(page).count();
+        await review.getByTestId("purchase-confirm").click();
+        await settle(page, before);
+        const cart = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cart) && cart.length === 1 && cart[0].listingId === listingId && cart[0].quantity === 1, "confirming adds the item once", JSON.stringify(cart).slice(0, 200));
+        await page.getByText("ما هي فوائد الطاقة الشمسية للمنزل؟").first().waitFor();
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, listingId, overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview, login, guest-handoff and cart APIs with the production web UI" };
+  });
+
   await journey("login-safe-return-targets", async () => {
     const results = [];
     for (const [label, target, expected] of [["backslash", "/\\blocked.invalid", "/"], ["newline", "/\n/blocked.invalid", "/"], ["valid-relative", "/profile", "/profile"]]) {

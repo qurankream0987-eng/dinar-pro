@@ -1023,6 +1023,14 @@ export default function AiPage() {
               }
             : block,
       );
+      // G5: a guest step that needs an account always shows the approved sign-in card in place,
+      // under the server's own explanation of why (never a bare line, never a second card).
+      if (response.requiresAuth === true && !responseBlocks.some((block) => block.type === "SURFACE"))
+        responseBlocks.push({
+          type: "SURFACE",
+          version: 1,
+          payload: { resultSetId: crypto.randomUUID(), listings: [], surface: "AUTH" },
+        } as AiUiBlock);
       if (
         resume &&
         responseBlocks.some(
@@ -1481,7 +1489,32 @@ export default function AiPage() {
     async (listing: Listing, resultSetId: string) => {
       if (sending.current || streaming || verifyingActiveTurn) return false;
       if (!user) {
-        setError("سجّل الدخول لإضافة العرض إلى سلتك.");
+        // G5: a cart belongs to an account. The request stays in this conversation as the guest's
+        // own words and resumes after sign-in as a review to confirm, never as an automatic add.
+        // «أبي هذا» with this listing in focus opens the item review after sign-in (buyer-turn's
+        // deictic selection), so the add waits for an explicit confirmation; an explicit «أضف …»
+        // command would add at once, and signing in is not that consent.
+        const title = String(listing.title ?? "هذا العرض").slice(0, 80);
+        const request = "أبي هذا";
+        if (!market || !isSafeGuestHandoffText(request)) {
+          window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER" } }));
+          return false;
+        }
+        const now = new Date().toISOString();
+        const asked: AiMessage = { id: crypto.randomUUID(), role: "USER", body: request, createdAt: now, blocks: [] };
+        authIntent.current = { messageId: asked.id, marketId: market.id, message: request, listingId: listing.id };
+        shouldAutoFollow.current = true;
+        setLocalMessages((prior) => [
+          ...(prior ?? []),
+          asked,
+          {
+            id: crypto.randomUUID(),
+            role: "ASSISTANT",
+            body: `السلة مرتبطة بحسابك. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة أدناه لإضافة «${title}»؛ تبقى محادثتك هنا، وبعد الدخول تراجع الإضافة قبل تنفيذها.`,
+            createdAt: now,
+            blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: crypto.randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } } as AiUiBlock],
+          },
+        ]);
         return false;
       }
       if (!activeId) {
@@ -2184,6 +2217,19 @@ export default function AiPage() {
           )}
         </div>
       )}
+      {!user && !accountLoading && messages.length > 0 && (
+        // G4: a guest conversation lives only in this browser tab (sessionStorage).
+        <p className="px-4 pb-1.5 text-center text-xs text-muted-foreground" data-testid="guest-temporary-notice">
+          محادثة مؤقتة على هذا المتصفح، قد لا تبقى بعد إغلاقه.{" "}
+          <button
+            type="button"
+            className="font-semibold text-primary underline-offset-2 hover:underline"
+            onClick={() => window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER" } }))}
+          >
+            أنشئ حسابًا مجانيًا لحفظها
+          </button>
+        </p>
+      )}
       {crossMarketOffer && user && activeId && !guestHandoffToResume.current && (
         <div
           className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm md:mx-10"
@@ -2789,9 +2835,10 @@ export default function AiPage() {
                             (Boolean(reopenRequest) && message.id === newestReview?.id)
                           }
                           resumeRequest={message.id === newestReview?.id ? reopenRequest : undefined}
+                          // G5: a guest sees the newest results' buttons too; adding asks for an
+                          // account (addListing) and resumes after sign-in as a review.
                           activeResults={Boolean(
-                            user &&
-                            activeId &&
+                            (user ? activeId : true) &&
                             message.id === latestResultMessageId,
                           )}
                           addingListingId={addingListingId}

@@ -1073,7 +1073,7 @@ router.post("/ai/preview", async (req, res) => {
     return sendGuestPreview(res, marketSelectionPreview(market));
   if (!req.actor && GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
     return sendGuestPreview(res, {
-      body: "سجّل الدخول أولًا لإرسال عرض سعر؛ لن يُرسل أي عرض قبل التحقق من حسابك ومراجعة المبلغ.",
+      body: "عرض السعر يصل إلى البائع باسمك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني أو سجّل دخولك؛ لن يُرسل أي عرض قبل مراجعتك للمبلغ.",
       requiresAuth: true,
       blocks: [
         {
@@ -1114,7 +1114,7 @@ router.post("/ai/preview", async (req, res) => {
           : authMode === "LOGIN"
           ? "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
           : privateSurface
-          ? "سجّل الدخول لعرض سجلاتك الخاصة ومتابعة ما يخصك."
+          ? "طلباتك وسجلاتك محفوظة في حسابك. سجّل دخولك من البطاقة لعرضها هنا."
           : guestSurface === "UNSUPPORTED"
           ? "هذه الخدمة المتخصصة غير متاحة حاليًا."
           : "تفضل، تابع من البطاقة.",
@@ -1250,7 +1250,7 @@ router.post("/ai/preview", async (req, res) => {
       turn.suggestedAction !== "NONE"
     ) {
       return sendGuestPreview(res, {
-        body: "سجّل الدخول لمراجعة هذا الإجراء. لم يُنفّذ أي إجراء.",
+        body: "هذا الإجراء يُنفَّذ باسمك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة؛ لم يُنفَّذ أي شيء، وستراجعه قبل تنفيذه.",
         requiresAuth: true,
         blocks: [],
       });
