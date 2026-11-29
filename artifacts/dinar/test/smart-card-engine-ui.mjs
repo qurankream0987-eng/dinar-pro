@@ -158,6 +158,10 @@ try {
       assert.ok(Math.abs(stageBox.y - legendBox.y) < stageBox.height, "stage and options side by side");
       assert.ok(Math.abs(stageBox.x - legendBox.x) > 100, "two columns");
     }
+    // Chip «remove» controls: a 44×44 touch target at every width (the outfit card carries request chips).
+    const chipRemove = page.locator('[data-testid^="chip-remove-"]');
+    assert.ok((await chipRemove.count()) >= 1, "the outfit card shows request chips");
+    for (const box of await chipRemove.evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height]; }))) assert.ok(box[0] >= 44 && box[1] >= 44, `chip remove target ${box} at ${width}`);
     report.widths.push(width);
     await page.screenshot({ path: `${process.env.ENGINE_RESULT}.cards-${width}.png`, fullPage: true });
     await food.screenshot({ path: `${process.env.ENGINE_RESULT}.food-${width}.png` });

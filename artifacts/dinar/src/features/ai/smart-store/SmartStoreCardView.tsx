@@ -124,9 +124,14 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
                   type="button"
                   aria-label={`إزالة ${chip.label}`}
                   onClick={() => send({ type: "REFINE_REMOVE", ...ref, chipId: chip.id })}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition hover:bg-amber-400/20 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  data-testid={`chip-remove-${chip.id}`}
+                  // A 44×44 touch target (WCAG 2.5.5); the negative margins keep the chip's visual size,
+                  // and the visible circle stays 28px.
+                  className="group -my-1 -me-1.5 inline-flex size-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none"
                 >
-                  <X size={13} aria-hidden="true" />
+                  <span className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition group-hover:bg-amber-400/20 group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-amber-400">
+                    <X size={13} aria-hidden="true" />
+                  </span>
                 </button>
               )}
             </span>
