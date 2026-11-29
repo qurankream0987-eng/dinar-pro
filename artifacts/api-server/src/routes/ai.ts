@@ -55,7 +55,7 @@ import {
   refreshDeliveryPayload,
   storableDeliveryPayload,
 } from "../ai/delivery-turn";
-import { refreshPurchaseReview } from "../ai/buyer-turn";
+import { guestComparison, refreshPurchaseReview } from "../ai/buyer-turn";
 import {
   applyPromotionAction,
   promotionStateExpiry,
@@ -63,6 +63,7 @@ import {
 } from "../ai/promotion-turn";
 import { driverStateExpiry, refreshDriverPayload } from "../ai/driver-turn";
 import { pendingActionLapsed } from "../ai/action-foundation";
+import { executeListingFactQuestion } from "../ai/listing-fact-question";
 import { refreshBusinessPayload, type BusinessPayload } from "../ai/business-turn";
 import { recordSellerEmployeeDraftBindingTx } from "../lib/business-delegations";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -1103,6 +1104,32 @@ router.post("/ai/preview", async (req, res) => {
         GUEST_SELLER_INTENT.test(normalizeSearch(message)) ||
         (isGeneralRequest(message) && !refinesSearch)));
   let modelSearchQuery: string | undefined;
+
+  // Guest-first (G2): reading the results on screen needs no account. A comparison and a question
+  // about a listing's price or characteristics are answered from published records only (the
+  // server reads the ids itself; the client only names them). Asking the seller is a message in
+  // the asker's name, so it shows the sign-in card with that reason.
+  if (resourceIds?.length && marketAvailable && !guestSurface) {
+    const read =
+      (await guestComparison(message, resourceIds, market)) ??
+      (await executeListingFactQuestion({ conversationId: "", message, market, guestResourceIds: resourceIds }));
+    if (read && read.result.kind === "SURFACE") {
+      const result = read.result;
+      const prompt = String(result.prompt ?? "");
+      if (result.surface === "AUTH")
+        return sendGuestPreview(res, {
+          body: prompt,
+          requiresAuth: true,
+          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH" } }],
+        });
+      return sendGuestPreview(res, {
+        body: prompt,
+        blocks: result.surface === "COMPARISON" && result.comparison
+          ? [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "COMPARISON", comparison: result.comparison, resourceIds: result.resourceIds } }]
+          : [],
+      });
+    }
+  }
 
   if (guestSurface && !sellerAdviceQuestion) {
     const privateSurface = GUEST_PRIVATE_SURFACES.has(guestSurface);

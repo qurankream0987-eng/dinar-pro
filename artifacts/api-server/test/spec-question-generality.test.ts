@@ -282,6 +282,45 @@ await focused("GEN-9", "a definitional general question («ما هي …») besi
   assert.equal(pointed.payload?.surface, "INQUIRY_DRAFT", pointed.body);
 });
 
+await focused("GEN-10", "guest-first: a guest reads, compares and asks about results with no account; asking the seller needs one", async () => {
+  // A guest with a chosen market (cookie), no session.
+  const chosen = await request("/account/market", "PATCH", { marketId: "JO" });
+  assert.equal(chosen.status, 200, chosen.raw);
+  const guest = chosen.cookie;
+  const preview = async (message: string, resourceIds?: string[]) => {
+    const response = await request("/ai/preview", "POST", { message, marketId: "JO", ...(resourceIds ? { resourceIds } : {}) }, guest);
+    assert.equal(response.status, 200, `${message}: ${response.raw}`);
+    return response.data;
+  };
+  const found = await preview(`أريد شقة للإيجار ${runId}`);
+  const ids: string[] = found.blocks?.[0]?.payload?.listings?.map((listing: any) => listing.id) ?? [];
+  assert.ok(ids.includes(flat3.id) && ids.includes(flat2.id), JSON.stringify(found).slice(0, 300));
+  const ordered = [flat3.id, flat2.id];
+  // A recorded characteristic, from the record.
+  const bedrooms = await preview("كم غرفة نوم في الأولى؟", ordered);
+  assert.match(bedrooms.body, /3/, bedrooms.body);
+  assert.equal(bedrooms.requiresAuth, undefined);
+  // A comparison of the two on screen, from live records.
+  const compared = await preview("قارن الأول بالثاني", ordered);
+  assert.equal(compared.blocks?.[0]?.payload?.surface, "COMPARISON", JSON.stringify(compared).slice(0, 300));
+  assert.deepEqual(compared.blocks[0].payload.comparison.listings.map((listing: any) => listing.id), ordered);
+  // Nothing recorded: the record's answer and the reason; no inquiry is drafted or sent.
+  const bathrooms = await preview("كم حمام في الأولى؟", ordered);
+  assert.equal(bathrooms.requiresAuth, true, JSON.stringify(bathrooms));
+  assert.equal(bathrooms.blocks?.[0]?.payload?.surface, "AUTH");
+  assert.match(bathrooms.body, /لم يذكر البائع/);
+  assert.match(bathrooms.body, /باسمك/);
+  assert.equal((await sentTo(flat3.id)).length, 0);
+  // Ids are only a request: an unpublished or unknown id is never read.
+  const unknown = await preview("قارن الأول بالثاني", [flat3.id, randomUUID()]);
+  assert.notEqual(unknown.blocks?.[0]?.payload?.surface, "COMPARISON", JSON.stringify(unknown).slice(0, 200));
+  // Protected actions stay protected for a guest, whatever the client claims.
+  assert.equal((await request("/cart", "PUT", { marketId: "JO", items: [{ listingId: flat3.id, quantity: 1 }] }, guest)).status, 401);
+  assert.equal((await request("/orders", "POST", { listingId: flat3.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: randomUUID() }, guest)).status, 401);
+  assert.equal((await request("/listings", "POST", { title: "x" }, guest)).status, 401);
+  assert.equal((await request("/ai/conversations", "POST", {}, guest)).status, 401);
+});
+
 console.log("GENERALITY_SUMMARY", JSON.stringify({
   passed: Object.values(results).filter((value) => value === "PASS").length,
   total: Object.keys(results).length,

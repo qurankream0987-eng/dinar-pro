@@ -5,6 +5,7 @@
  * this adapter only keeps the buyer's stated constraints in the persisted result set,
  * re-ranks with transparent signals, and hands a chosen listing to the F0 action layer.
  */
+import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { aiResultSets, aiUiBlocks, db, offers, orderFulfillments, orders } from "@workspace/db";
@@ -497,6 +498,44 @@ export async function compareRows(listings: ListingRecord[]): Promise<{ rows: Co
   return { rows, highlights: highlights.slice(0, 8) };
 }
 
+/**
+ * The positions a comparison request names among `count` results on screen, «ASK» when it asks
+ * to compare them all but there are too few or too many, undefined when it is no comparison.
+ * Shared by the account conversation and the guest preview (one reading of the request).
+ */
+export function comparisonRequest(message: string, count: number): number[] | "ASK" | undefined {
+  const compareText = normalizeBuyerText(requestCore(message));
+  if (COMPARE_ALL.test(compareText)) {
+    if (count < 2 || count > 4) return "ASK";
+    return Array.from({ length: count }, (_, index) => index + 1);
+  }
+  const compare = compareText.match(COMPARE);
+  if (compare) return positionsIn(compare[1]!);
+  const difference = compareText.match(DIFFERENCE);
+  if (difference) {
+    const rest = difference[1]!.replace(/^بين\s*/u, "");
+    if (/^(?:هم|ها|هن|بينهم|الاثنين)$/u.test(rest) || difference[1] === "بينهم")
+      return count >= 2 && count <= 4 ? Array.from({ length: count }, (_, index) => index + 1) : undefined;
+    // Only ordinal words name results here: «الفرق بين الآيفون 15 و16» compares models, not results 15 and 16.
+    const ordinals = [...new Set(rest.split(/\s+/u).map((word) => ORDINAL_TOKENS[word.replace(/^(?:و|ب)(?=ال)/u, "")]).filter((position): position is number => position !== undefined))];
+    if (ordinals.length >= 2 && !/\d/u.test(rest)) return ordinals;
+  }
+  return undefined;
+}
+
+/**
+ * Guest-first (G2): the same comparison over the results a guest has on screen. The ids come
+ * from the client, so they are only a request: the live search returns published listings of
+ * this market alone, and anything else is refused, never read.
+ */
+export async function guestComparison(message: string, resourceIds: string[], market: Market): Promise<Turn | null> {
+  const positions = comparisonRequest(message, resourceIds.length);
+  if (positions === undefined) return null;
+  if (positions === "ASK")
+    return notice(`اختر العروض التي تريد مقارنتها، مثل «قارن الأول بالثاني» (لديك ${resourceIds.length}).`);
+  return comparison({ id: randomUUID(), resourceIds, query: {} } as unknown as StoredSet, positions, market);
+}
+
 async function comparison(set: StoredSet, positions: number[], market: Market): Promise<Turn> {
   const ids = positions.map((position) => set.resourceIds[position - 1]);
   if (positions.length < 2 || ids.some((id) => !id))
@@ -876,25 +915,11 @@ export async function executeBuyerTurn(input: {
 
   // A comparison is read-only, so it is matched on the request once a refusal preface or a
   // correction is set aside («لا تشتري ولا تضيف شي، بس قارن بينهم»). Nothing else is.
-  const compareText = normalizeBuyerText(requestCore(input.message));
-  const compare = compareText.match(COMPARE);
-  if (set && COMPARE_ALL.test(compareText)) {
-    if (set.resourceIds.length < 2 || set.resourceIds.length > 4)
+  if (set) {
+    const compared = comparisonRequest(input.message, set.resourceIds.length);
+    if (compared === "ASK")
       return notice(`اختر العروض التي تريد مقارنتها، مثل «قارن الأول بالثاني» (لديك ${set.resourceIds.length}).`);
-    return comparison(set, set.resourceIds.map((_, index) => index + 1), input.market);
-  }
-  if (compare && set) return comparison(set, positionsIn(compare[1]!), input.market);
-  const difference = compareText.match(DIFFERENCE);
-  if (difference && set) {
-    const rest = difference[1]!.replace(/^بين\s*/u, "");
-    if (/^(?:هم|ها|هن|بينهم|الاثنين)$/u.test(rest) || difference[1] === "بينهم") {
-      if (set.resourceIds.length >= 2 && set.resourceIds.length <= 4)
-        return comparison(set, set.resourceIds.map((_, index) => index + 1), input.market);
-    } else {
-      // Only ordinal words name results here: «الفرق بين الآيفون 15 و16» compares models, not results 15 and 16.
-      const ordinals = [...new Set(rest.split(/\s+/u).map((word) => ORDINAL_TOKENS[word.replace(/^(?:و|ب)(?=ال)/u, "")]).filter((position): position is number => position !== undefined))];
-      if (ordinals.length >= 2 && !/\d/u.test(rest)) return comparison(set, ordinals, input.market);
-    }
+    if (compared) return comparison(set, compared, input.market);
   }
 
   if (set && PREPARE_ORDER.test(text)) {
