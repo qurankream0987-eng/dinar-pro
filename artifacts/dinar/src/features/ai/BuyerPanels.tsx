@@ -150,7 +150,9 @@ export function PurchaseReviewPanel({
   const reopen = review.status === "EXPIRED" && resumeRequest && active && onSend;
   return (
     <>
-      <ComposedSurfaceView surface={purchaseSurface(review)} active={active} onSend={onSend} />
+      <div data-card-frame="purchase-review">
+        <ComposedSurfaceView surface={purchaseSurface(review)} active={active} onSend={onSend} />
+      </div>
       {reopen && (
         <button
           type="button"

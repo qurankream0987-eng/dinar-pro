@@ -248,6 +248,14 @@ function SignedInNotice() {
   );
 }
 
+/** B2: the commercial surfaces the unified card frame applies to (see docs/handoff/gemini/TASK-B2). */
+const CARD_FRAME_SURFACES: Record<string, string | undefined> = {
+  CART: "cart",
+  CHECKOUT: "checkout",
+  ORDER: "order",
+  ORDERS: "order",
+};
+
 /** Existing workflows share domain providers, but navigation stays in this conversation card. */
 function Workflow({
   surface,
@@ -301,7 +309,7 @@ function Workflow({
     );
   if (surface === "ORDER_STATUS" && selectedOrderId)
     return (
-      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background">
+      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame="order">
         <OrderInlineSurface orderId={selectedOrderId} />
       </div>
     );
@@ -311,7 +319,7 @@ function Workflow({
     surface === "ORDER_STATUS"
   )
     return (
-      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background">
+      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame="order">
         <Router hook={router.hook} searchHook={router.searchHook}>
           <Route path="/orders">
             <OrderHistorySurface
@@ -354,7 +362,9 @@ function Workflow({
       </p>
     );
   return (
-    <div className="ai-workflow mt-3 rounded-xl border border-border bg-background">
+    // B2 contract: the commercial surfaces carry data-card-frame so the unified card frame can style
+    // exactly these (cart, checkout, order) and nothing else. Presentation hook only.
+    <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame={CARD_FRAME_SURFACES[surface]}>
       <Router hook={router.hook} searchHook={router.searchHook}>
         <Suspense fallback={
           <div className="space-y-3 p-4" aria-busy="true" aria-label="جارٍ التحميل">
