@@ -28,6 +28,9 @@ import {
 } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
+import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+/** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
+const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
 requireSafeReplitDevelopmentDatabase("BDINAR_PHASE2_ACCEPTANCE");
 const execFileAsync = promisify(execFile);
@@ -156,7 +159,10 @@ async function resolveDisputeThroughAdminUi(
   return browserResult.result.data;
 }
 
-await test("Phase 2 snapshots the current 10% commission through checkout and order outcomes", async () => {
+await test("Phase 2 snapshots the current commission policy through checkout and order outcomes", async () => {
+    // New orders snapshot the approved policy (read from its source); legacy rows keep their historical 10%.
+    const policyBps = await policyBpsAt("SA");
+    const policyFee = calculateCommissionMinor(10_000, { rateBasisPoints: policyBps });
   const runId = randomUUID().replaceAll("-", "");
   const createdUserIds: string[] = [];
   let offerId: string | undefined;
@@ -303,9 +309,9 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
     assert.equal(completedOrder.total, "100.00");
     assert.equal(completedOrder.currency, "SAR");
     assert.equal(completedOrder.subtotalMinor, 10_000);
-    assert.equal(completedOrder.platformFeeMinor, 1_000);
-    assert.equal(completedOrder.sellerAmountMinor, 9_000);
-    assert.equal(completedOrder.commissionRateBps, 1_000);
+    assert.equal(completedOrder.platformFeeMinor, policyFee);
+    assert.equal(completedOrder.sellerAmountMinor, 10_000 - policyFee);
+    assert.equal(completedOrder.commissionRateBps, policyBps);
     assert.equal(completedOrder.paymentMode, "TEST_NO_TRANSFER");
 
     const [newOrderAtCheckout] = await db
@@ -314,11 +320,11 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
       .where(eq(orders.id, completedOrderId));
     assert.ok(newOrderAtCheckout, "checkout must persist the new order");
     assert.equal(newOrderAtCheckout.status, "CREATED");
-    assert.equal(newOrderAtCheckout.data.commissionRateBps, 1_000);
+    assert.equal(newOrderAtCheckout.data.commissionRateBps, policyBps);
     assert.equal(newOrderAtCheckout.data.paymentMode, "TEST_NO_TRANSFER");
     assert.equal(newOrderAtCheckout.subtotalMinor, 10_000);
-    assert.equal(newOrderAtCheckout.platformFeeMinor, 1_000);
-    assert.equal(newOrderAtCheckout.sellerAmountMinor, 9_000);
+    assert.equal(newOrderAtCheckout.platformFeeMinor, policyFee);
+    assert.equal(newOrderAtCheckout.sellerAmountMinor, 10_000 - policyFee);
     assert.equal(
       (
         await db
@@ -363,9 +369,9 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
     );
     assert.equal(persistedOrderResponse.status, 200, persistedOrderResponse.raw);
     assert.equal(persistedOrderResponse.data.status, "COMPLETED");
-    assert.equal(persistedOrderResponse.data.commissionRateBps, 1_000);
-    assert.equal(persistedOrderResponse.data.platformFeeMinor, 1_000);
-    assert.equal(persistedOrderResponse.data.sellerAmountMinor, 9_000);
+    assert.equal(persistedOrderResponse.data.commissionRateBps, policyBps);
+    assert.equal(persistedOrderResponse.data.platformFeeMinor, policyFee);
+    assert.equal(persistedOrderResponse.data.sellerAmountMinor, 10_000 - policyFee);
 
     const repeatedConfirmation = await request(
       `/orders/${completedOrderId}/confirm`,
@@ -400,7 +406,7 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
       .from(sellerDues)
       .where(eq(sellerDues.orderId, completedOrderId));
     assert.ok(completedDue, "completion must create the seller due");
-    assert.equal(completedDue.amountMinor, 1_000);
+    assert.equal(completedDue.amountMinor, policyFee);
     assert.equal(completedDue.currencyCode, "SAR");
     assert.equal(completedDue.status, "PENDING");
     assert.equal(
@@ -424,8 +430,8 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
       (due: any) => due.orderId === completedOrderId,
     );
     assert.ok(apiDue);
-    assert.equal(apiDue.amount, "10.00");
-    assert.match(apiDue.reason, /10%/);
+    assert.equal(apiDue.amount, (policyFee / 100).toFixed(2));
+    assert.match(apiDue.reason, new RegExp(`${policyBps / 100}%`));
     assert.match(apiDue.reason, /لا يتوفر سداد إلكتروني/);
 
     const cancelledOrder = await checkout("cancelled");
@@ -531,7 +537,7 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
     );
     assert.equal(adminDisputeBeforeResolution?.status, "OPEN");
     assert.equal(adminDisputeBeforeResolution?.orderStatus, "DISPUTED");
-    assert.equal(adminDisputeBeforeResolution?.commissionRateBps, 1_000);
+    assert.equal(adminDisputeBeforeResolution?.commissionRateBps, policyBps);
 
     browserTestWeb ??= await startDinarBrowserTestWeb();
     const sellerResolutionData = await resolveDisputeThroughAdminUi(
@@ -553,9 +559,9 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
     assert.equal(sellerResolution.data.orderStatus, "COMPLETED");
     assert.equal(sellerResolution.data.resolution, "SELLER");
     assert.equal(sellerResolution.data.resolvedBy, admin.id);
-    assert.equal(sellerResolution.data.commissionRateBps, 1_000);
-    assert.equal(sellerResolution.data.platformFeeMinor, 1_000);
-    assert.equal(sellerResolution.data.sellerAmountMinor, 9_000);
+    assert.equal(sellerResolution.data.commissionRateBps, policyBps);
+    assert.equal(sellerResolution.data.platformFeeMinor, policyFee);
+    assert.equal(sellerResolution.data.sellerAmountMinor, 10_000 - policyFee);
     assert.equal(sellerResolution.data.sellerDueCreated, true);
 
     const sellerResolvedOrder = await request(
@@ -566,9 +572,9 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
     );
     assert.equal(sellerResolvedOrder.status, 200, sellerResolvedOrder.raw);
     assert.equal(sellerResolvedOrder.data.status, "COMPLETED");
-    assert.equal(sellerResolvedOrder.data.commissionRateBps, 1_000);
-    assert.equal(sellerResolvedOrder.data.platformFeeMinor, 1_000);
-    assert.equal(sellerResolvedOrder.data.sellerAmountMinor, 9_000);
+    assert.equal(sellerResolvedOrder.data.commissionRateBps, policyBps);
+    assert.equal(sellerResolvedOrder.data.platformFeeMinor, policyFee);
+    assert.equal(sellerResolvedOrder.data.sellerAmountMinor, 10_000 - policyFee);
     assert.equal(sellerResolvedOrder.data.dispute.status, "RESOLVED");
     assert.equal(sellerResolvedOrder.data.dispute.resolution, "SELLER");
     assert.ok(sellerResolvedOrder.data.dispute.resolvedAt);
@@ -724,7 +730,7 @@ await test("Phase 2 snapshots the current 10% commission through checkout and or
       .from(sellerDues)
       .where(eq(sellerDues.orderId, legacyBefore.id));
     assert.equal(completedOrderAfterRetry?.status, "COMPLETED");
-    assert.equal(completedOrderAfterRetry?.data.commissionRateBps, 1_000);
+    assert.equal(completedOrderAfterRetry?.data.commissionRateBps, policyBps);
     assert.equal(legacyAfter?.data.commissionRateBps, legacyBefore.data.commissionRateBps);
     assert.equal(legacyAfter?.subtotalMinor, legacyBefore.subtotalMinor);
     assert.equal(legacyAfter?.platformFeeMinor, legacyBefore.platformFeeMinor);

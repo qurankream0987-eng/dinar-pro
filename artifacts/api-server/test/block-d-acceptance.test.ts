@@ -37,6 +37,9 @@ import { deliveryIntent, normalizeDeliveryText, scrubStaleLocationPreviews } fro
 import { ensureDriverDraft, reviewDriverProfile, setDriverAvailability, submitDriverProfile } from "../src/lib/driver";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
+import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+/** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
+const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKD_ACCEPTANCE");
 // Any model call would throw and be counted; deterministic delivery flows must make none.
@@ -770,8 +773,8 @@ await acceptance("D11", "seller handoff does not complete the order; the buyer's
   assert.equal(confirm.data.status, "COMPLETED");
   const [due] = await db.select().from(sellerDues).where(eq(sellerDues.orderId, order.D1));
   assert.equal(due.amountMinor, row.platformFeeMinor);
-  assert.equal(row.data.commissionRateBps, 1000);
-  assert.equal(row.platformFeeMinor, Math.round((row.subtotalMinor * 1000) / 10_000));
+  assert.equal(row.data.commissionRateBps, await policyBpsAt(row.marketId, row.createdAt));
+  assert.equal(row.platformFeeMinor, calculateCommissionMinor(row.subtotalMinor, { rateBasisPoints: row.data.commissionRateBps }));
   assert.equal(row.data.paymentMode, "TEST_NO_TRANSFER");
   // Completed: precise destination is cleared; coarse history remains for participants.
   const [location] = await locationRows(order.D1);
@@ -1017,7 +1020,7 @@ await acceptance("D18", "history keeps the selected method and commission after 
   assert.equal(after.data.fee.implemented, false);
   const [row] = await db.select().from(orders).where(eq(orders.id, order.D1));
   assert.equal(row.data.fulfilmentType, "DELIVERY");
-  assert.equal(row.data.commissionRateBps, 1000);
+  assert.equal(row.data.commissionRateBps, await policyBpsAt(row.marketId, row.createdAt));
   // Open order E also keeps the snapshot: seller delivery remains selectable for it.
   const view = await getDeliveryView({ actorId: buyerE.id, orderId: order.E, market });
   assert.equal(view.options.find((option) => option.method === "SELLER_DELIVERY")!.available, true);

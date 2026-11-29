@@ -18,6 +18,9 @@ import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+/** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
+const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE02_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -153,7 +156,7 @@ await test("W02-D6 browser: search, compare, reload, and one canonical checkout"
   assert.equal(order!.quantity, 1);
   assert.equal(order!.status, "CREATED");
   assert.equal(order!.data.paymentMode, "TEST_NO_TRANSFER", "checkout uses the test payment mode");
-  assert.equal(order!.data.commissionRateBps, 1000);
+  assert.equal(order!.data.commissionRateBps, await policyBpsAt(order!.marketId, order!.createdAt));
 });
 
 test.after(async () => {

@@ -33,6 +33,9 @@ import { searchCandidates, searchJobs, updateOwnProfile } from "../src/lib/emplo
 import { parsePromotionDuration, normalizePromotionText } from "../src/ai/promotion-turn";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
+import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+/** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
+const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKE_ACCEPTANCE");
 // Any model call would throw and be counted; deterministic Block E flows must make none.
@@ -411,11 +414,11 @@ await test("setup: providers off, disposable markets, fresh actors, admin plans,
 
 // ─── Commission invariant ────────────────────────────────────────────────────
 
-await acceptance("E01", "a normal new order uses the current 1000 bps commission", async () => {
+await acceptance("E01", "a normal new order uses the current commission policy", async () => {
   const created = await buy(buyer, L.charger!);
   const [row] = await db.select().from(orders).where(eq(orders.id, created.id));
-  assert.equal(row!.data.commissionRateBps, 1000);
-  assert.equal(row!.platformFeeMinor, Math.round((row!.subtotalMinor * 1000) / 10_000));
+  assert.equal(row!.data.commissionRateBps, await policyBpsAt(row!.marketId, row!.createdAt));
+  assert.equal(row!.platformFeeMinor, calculateCommissionMinor(row!.subtotalMinor, { rateBasisPoints: row!.data.commissionRateBps }));
   assert.equal(row!.sellerAmountMinor, row!.subtotalMinor - row!.platformFeeMinor);
 });
 
@@ -683,12 +686,12 @@ await acceptance("E16", "pausing or archiving a promoted listing stops serving w
   assert.equal(view.data.serving, false);
 });
 
-await acceptance("E02", "an order for a promoted listing uses the current 1000 bps commission", async () => {
+await acceptance("E02", "an order for a promoted listing uses the current commission policy", async () => {
   assert.equal((await request(`/promotions/${promo.lamp1}`, "GET", undefined, sellerA.cookie)).data.serving, true);
   const created = await buy(buyer, L.lamp1!);
   const [row] = await db.select().from(orders).where(eq(orders.id, created.id));
-  assert.equal(row!.data.commissionRateBps, 1000);
-  assert.equal(row!.platformFeeMinor, Math.round((row!.subtotalMinor * 1000) / 10_000));
+  assert.equal(row!.data.commissionRateBps, await policyBpsAt(row!.marketId, row!.createdAt));
+  assert.equal(row!.platformFeeMinor, calculateCommissionMinor(row!.subtotalMinor, { rateBasisPoints: row!.data.commissionRateBps }));
 });
 
 await acceptance("E39", "an accepted campaign keeps its price snapshot after the plan changes", async () => {
