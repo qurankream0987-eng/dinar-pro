@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { aiUiBlocks, db, offers, smartStoreCards } from "@workspace/db";
 import app from "../src/app";
+import { operationStateFor } from "../src/ai/operation-state";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -159,6 +160,16 @@ await test("GF-D4 at sign-in the same draft returns once, unpublished, with a se
   assert.equal(read.status, 200, read.raw);
   assert.ok((read.data.messages as any[]).some((message) => message.blocks?.some((block: any) => block.payload?.surface === "SELL" && block.payload?.draftReview)));
   assert.equal(await offersCount(), listingsBefore, "signing in published nothing");
+  // B3: the restored draft is the conversation's open operation, read from its rows.
+  const state = await operationStateFor({ conversationId, actorId: seller.id, market: { id: "JO", currencyCode: "JOD", minorUnitScale: 3 } });
+  assert.match(String((state?.openListingDraft as any)?.title ?? ""), /كانون/, JSON.stringify(state));
+  assert.equal((state?.openListingDraft as any)?.step, "review");
+  // Another account sees none of it.
+  const stranger = await register("Stranger");
+  const foreign = await operationStateFor({ conversationId, actorId: stranger.id, market: { id: "JO", currencyCode: "JOD", minorUnitScale: 3 } });
+  assert.equal(foreign?.openListingDraft, undefined, "another account never sees this draft");
+  assert.equal(foreign?.pendingReview, undefined);
+  assert.equal(foreign?.acceptedAgreements, undefined);
 });
 
 await test("GF-D5 a guest cannot reach any write directly through the API", async () => {

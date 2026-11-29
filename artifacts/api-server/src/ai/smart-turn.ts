@@ -1,3 +1,4 @@
+import { operationStateFor } from "./operation-state";
 import { normalizeMarketplaceText } from "./arabic-normalization";
 import { parseStructuredSearch } from "./search-query";
 /**
@@ -1003,6 +1004,9 @@ export async function modelContext(input: Input): Promise<ModelContext> {
         ...(input.currentMessageId ? { excludeMessageId: input.currentMessageId } : {}),
       }))
     : "";
+  const operationState = input.actorId && !sellerEmployeeRequested
+    ? await operationStateFor({ conversationId: input.conversationId, actorId: input.actorId, market: input.market }).catch(() => undefined)
+    : undefined;
   return {
     marketAvailable,
     serverContext: contextualServerFacts,
@@ -1025,6 +1029,8 @@ export async function modelContext(input: Input): Promise<ModelContext> {
     history: history.slice(1).reverse().filter((row) => row.metadata?.inquiryDelivery !== true && row.metadata?.inquiryContent !== true).map((row) => ({ actor: row.actor, body: row.body })),
     ...(conversationMemory ? { conversationMemory } : {}),
     ...(marketingFacts ? { sellerListing: marketingFacts } : {}),
+    // B3: the user's open work from server rows (a draft, a pending review, accepted agreements).
+    ...(operationState ? { operationState } : {}),
   };
 }
 
