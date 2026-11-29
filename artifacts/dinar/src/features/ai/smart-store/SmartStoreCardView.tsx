@@ -652,6 +652,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              data-testid="smart-card-primary"
               disabled={!send || card.status !== "READY"}
               onClick={() =>
                 send?.({

@@ -1,6 +1,7 @@
 import { WorkflowCard } from "./smart-store/WorkflowCard";
 import { ConnectActionCard } from "./smart-store/ConnectActionCard";
 import { MessageSmartStoreCard } from "./smart-store/MessageSmartStoreCard";
+import { GuestSmartStoreCard } from "./smart-store/GuestSmartStoreCard";
 import { UniversalCards } from "./UniversalCards";
 import { PolicyReviewPanel, isPolicyReview } from "./PolicyReviewPanel";
 import { normalizeMemory } from "./memory-types";
@@ -1451,6 +1452,12 @@ const MessageTurn = memo(function MessageTurn({
   onSelectMarket?: (marketId: string, resumeMessageId: string) => Promise<void>;
 }) {
   const assistant = message.role === "ASSISTANT";
+  // Guest-first (G3): a guest's results carry the store their card shows; an account's card is
+  // fetched by message as before.
+  const { user: signedIn } = useAccount();
+  const guestCardSource = !signedIn
+    ? message.blocks?.find((block) => block.type === "LISTING_RESULTS" && block.payload.guestCard?.listingIds?.length)?.payload.guestCard
+    : undefined;
   // A provenance-only advice block («معلومة عامة…») is shown beside the copy action, not as a card.
   // An advice answer shown only as its provenance chip; one that carries an illustrative example
   // still renders its block (the example card).
@@ -1546,7 +1553,7 @@ const MessageTurn = memo(function MessageTurn({
           ))}
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
-            <MessageSmartStoreCard messageId={message.id} />
+            {guestCardSource ? <GuestSmartStoreCard source={guestCardSource} /> : <MessageSmartStoreCard messageId={message.id} />}
           </BlockBoundary>
         )}
         {assistant && message.receipts?.length ? <ActionReceiptList receipts={message.receipts} /> : null}

@@ -1487,36 +1487,51 @@ export default function AiPage() {
     }
   };
 
+  // G5: a cart belongs to an account. The guest's choice stays in this conversation as their own
+  // words and resumes after sign-in as a review to confirm, never as an automatic add. Used by the
+  // results' add button and by a smart store card's add action alike.
+  const askAccountForCart = useStableCallback((listingId: string, rawTitle: string) => {
+    // «أبي هذا» with this listing in focus opens the item review after sign-in (buyer-turn's
+    // deictic selection), so the add waits for an explicit confirmation; an explicit «أضف …»
+    // command would add at once, and signing in is not that consent.
+    const title = rawTitle.slice(0, 80);
+    const request = "أبي هذا";
+    if (!market) {
+      window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER" } }));
+      return;
+    }
+    const now = new Date().toISOString();
+    const asked: AiMessage = { id: crypto.randomUUID(), role: "USER", body: request, createdAt: now, blocks: [] };
+    authIntent.current = { messageId: asked.id, marketId: market.id, message: request, listingId };
+    shouldAutoFollow.current = true;
+    setLocalMessages((prior) => [
+      ...(prior ?? []),
+      asked,
+      {
+        id: crypto.randomUUID(),
+        role: "ASSISTANT",
+        body: `السلة مرتبطة بحسابك. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة أدناه لإضافة «${title}»؛ تبقى محادثتك هنا، وبعد الدخول تراجع الإضافة قبل تنفيذها.`,
+        createdAt: now,
+        blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: crypto.randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } } as AiUiBlock],
+      },
+    ]);
+  });
+  useEffect(() => {
+    const onGuestAdd = (event: Event) => {
+      const detail = (event as CustomEvent<{ listingId?: string; title?: string }>).detail;
+      if (user || !detail?.listingId) return;
+      event.preventDefault();
+      askAccountForCart(detail.listingId, detail.title ?? "هذا العرض");
+    };
+    window.addEventListener("dinar:guest-add", onGuestAdd);
+    return () => window.removeEventListener("dinar:guest-add", onGuestAdd);
+  }, [user?.id, askAccountForCart]);
+
   const addListing = useStableCallback(
     async (listing: Listing, resultSetId: string) => {
       if (sending.current || streaming || verifyingActiveTurn) return false;
       if (!user) {
-        // G5: a cart belongs to an account. The request stays in this conversation as the guest's
-        // own words and resumes after sign-in as a review to confirm, never as an automatic add.
-        // «أبي هذا» with this listing in focus opens the item review after sign-in (buyer-turn's
-        // deictic selection), so the add waits for an explicit confirmation; an explicit «أضف …»
-        // command would add at once, and signing in is not that consent.
-        const title = String(listing.title ?? "هذا العرض").slice(0, 80);
-        const request = "أبي هذا";
-        if (!market || !isSafeGuestHandoffText(request)) {
-          window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER" } }));
-          return false;
-        }
-        const now = new Date().toISOString();
-        const asked: AiMessage = { id: crypto.randomUUID(), role: "USER", body: request, createdAt: now, blocks: [] };
-        authIntent.current = { messageId: asked.id, marketId: market.id, message: request, listingId: listing.id };
-        shouldAutoFollow.current = true;
-        setLocalMessages((prior) => [
-          ...(prior ?? []),
-          asked,
-          {
-            id: crypto.randomUUID(),
-            role: "ASSISTANT",
-            body: `السلة مرتبطة بحسابك. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة أدناه لإضافة «${title}»؛ تبقى محادثتك هنا، وبعد الدخول تراجع الإضافة قبل تنفيذها.`,
-            createdAt: now,
-            blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: crypto.randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } } as AiUiBlock],
-          },
-        ]);
+        askAccountForCart(listing.id, String(listing.title ?? "هذا العرض"));
         return false;
       }
       if (!activeId) {

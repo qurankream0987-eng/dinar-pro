@@ -12,7 +12,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { aiUiBlocks, db, offers } from "@workspace/db";
+import { aiUiBlocks, db, offers, smartStoreCards } from "@workspace/db";
 import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -173,6 +173,51 @@ await test("GF-D5 a guest cannot reach any write directly through the API", asyn
     const response = await request(path, method, body, guest);
     assert.equal(response.status, 401, `${method} ${path}: ${response.status} ${response.raw.slice(0, 120)}`);
   }
+});
+
+await test("GF-S1 a guest explores a smart store: live prices, taps replayed by the server, nothing stored or added", async () => {
+  const seller = await register("Store");
+  const publish = async (title: string, price: string) => {
+    const created = await request("/listings", "POST", {
+      title: `${title} ${runId}`, description: `${title} للبيع ${runId} وصف للاختبار`, category: "إلكترونيات", categoryId: "electronics",
+      area: "خلدا", city: "عمان", attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5,
+      fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "", imageUrls: [],
+    }, seller.cookie);
+    assert.equal(created.status, 201, created.raw);
+    return created.data.id as string;
+  };
+  const first = await publish("سماعة لاسلكية", "30");
+  const second = await publish("شاحن سريع", "12");
+  // The guest's search results name the store their card shows.
+  const found = await preview(`ابحث عن سماعة لاسلكية ${runId}`);
+  const results = found.blocks?.find((block: any) => block.type === "LISTING_RESULTS")?.payload;
+  assert.ok(results?.guestCard?.listingIds?.includes(first), JSON.stringify(results?.guestCard ?? found).slice(0, 300));
+  const cardsBefore = Number((await db.select({ n: sql<number>`count(*)` }).from(smartStoreCards))[0]!.n);
+  const cardId = randomUUID();
+  const ask = async (events: unknown[] = []) => request("/smart-store/guest-cards", "POST", { cardId, listingIds: [first, second], understood: ["سماعة"], events }, guest);
+  const opened = await ask();
+  assert.equal(opened.status, 200, opened.raw);
+  assert.equal(opened.data.card.cardId, cardId);
+  const prices = JSON.stringify(opened.data.card);
+  assert.match(prices, /"minor":30000|"minor":30\b|"amount":"30/, "the published price, from the server");
+  // A tap is replayed by the server on a card rebuilt from live records.
+  const grid = opened.data.card.sections.find((section: any) => section.kind === "PRODUCT_GRID");
+  if (grid) {
+    const tapped = await ask([{ type: "SELECT_PRODUCT", productId: second }]);
+    assert.equal(tapped.status, 200, tapped.raw);
+    assert.ok(tapped.data.card.revision > opened.data.card.revision, "the tap changed the server's card");
+  }
+  // The primary action is never applied for a guest; nothing is stored for a guest card.
+  const primary = await ask([{ type: "PRIMARY_ACTION" }]);
+  assert.equal(primary.status, 200, primary.raw);
+  assert.equal(primary.data.card.revision, opened.data.card.revision, "adding to a cart is not a guest action");
+  assert.equal(Number((await db.select({ n: sql<number>`count(*)` }).from(smartStoreCards))[0]!.n), cardsBefore, "no card row for a guest");
+  // Unknown listings are refused, never invented.
+  const unknown = await request("/smart-store/guest-cards", "POST", { cardId: randomUUID(), listingIds: [randomUUID()] }, guest);
+  assert.notEqual(unknown.status, 200, unknown.raw);
+  // The account card routes stay account-only.
+  assert.equal((await request(`/smart-store/cards/${cardId}`, "GET", undefined, guest)).status, 401);
+  assert.equal((await request(`/smart-store/cards/${cardId}/events`, "POST", { cardId, type: "PRIMARY_ACTION", revision: 1 }, guest)).status, 401);
 });
 
 server.close();

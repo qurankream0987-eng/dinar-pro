@@ -22625,6 +22625,91 @@ export function useGetSmartStoreCard<TData = Awaited<ReturnType<typeof getSmartS
 
 
 
+export const getGuestSmartStoreCardUrl = () => {
+
+
+
+
+  return `/api/smart-store/guest-cards`
+}
+
+/**
+ * Guest-first: a smart store card for a guest, rebuilt from live published listings with the guest's taps replayed (max 30). Nothing is stored and nothing is added to a cart (PRIMARY_ACTION is never applied; adding needs an account). Shares the guest preview rate limit.
+ */
+export const guestSmartStoreCard = async (serverValidatedObject: ServerValidatedObject, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ServerValidatedObject>(getGuestSmartStoreCardUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(serverValidatedObject)
+  }
+);}
+
+
+
+
+
+export const getGuestSmartStoreCardMutationKey = () => ['guestSmartStoreCard'] as const;
+
+export const getGuestSmartStoreCardMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof guestSmartStoreCard>>, TError,GuestSmartStoreCardMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof guestSmartStoreCard>>, TError,GuestSmartStoreCardMutationVariables, TContext> => {
+
+const mutationKey = getGuestSmartStoreCardMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof guestSmartStoreCard>>, GuestSmartStoreCardMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  guestSmartStoreCard(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GuestSmartStoreCardMutationResult = NonNullable<Awaited<ReturnType<typeof guestSmartStoreCard>>>
+    export type GuestSmartStoreCardMutationBody = BodyType<ServerValidatedObject>
+    export type GuestSmartStoreCardMutationError = ErrorType<void>
+    export type GuestSmartStoreCardMutationVariables = {data: BodyType<ServerValidatedObject>}
+
+    export const useGuestSmartStoreCard = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof guestSmartStoreCard>>, TError,GuestSmartStoreCardMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof guestSmartStoreCard>>,
+        TError,
+        GuestSmartStoreCardMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGuestSmartStoreCardMutationOptions(options), queryClient);
+    }
+
 export const getApplySmartStoreCardEventUrl = (id: string,) => {
 
 

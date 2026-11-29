@@ -1915,6 +1915,67 @@ try {
     return { results, source: "real preview (guest draft engine), login, guest-handoff and publish APIs with the production web UI" };
   });
 
+  // Guest-first (G3): a guest opens the smart store card for their results with no account, sees the
+  // server's estimated total, and meets the sign-in card only at «add to cart», with the reason.
+  // After sign-in the same listing resumes as a review: nothing is added until confirmed.
+  await journey("guest-first-store", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "guestR"], [1440, "guestS"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.71" : "198.18.202.72" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        const stored = [];
+        page.on("request", (request) => {
+          const path = new URL(request.url()).pathname;
+          if (request.method() === "POST" && path.endsWith("/api/ai/conversations/guest-handoff")) handoffs.push(JSON.parse(request.postData() ?? "{}"));
+          if (path.includes("/api/smart-store/cards")) stored.push(path);
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        let found = await send(page, `ابحث عن ألواح شمسية ${token}`);
+        const jordan = found.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) found = await click(page, jordan);
+        const card = page.getByTestId("smart-store-card").last();
+        await card.waitFor({ timeout: 20_000 });
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "opening a store asks for no account");
+        check(stored.length === 0, "a guest never touches the account card routes", stored.join(","));
+        const total = await card.getByTestId("smart-card-total").innerText().catch(() => "");
+        await shot(page, `guest-store-${width}`);
+        await card.getByTestId("smart-card-primary").click();
+        await page.getByTestId("guest-sign-in-card").waitFor({ timeout: 10_000 });
+        check(await page.getByText(/السلة مرتبطة بحسابك/).first().isVisible(), "the store's add asks for an account, with the reason");
+        const signIn = page.getByTestId("guest-sign-in-card");
+        await signIn.getByRole("link", { name: "سجّل الدخول" }).click();
+        await signIn.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await signIn.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await signIn.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await signIn.locator('input[name="password"]').fill(auth[actor].password);
+        await signIn.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        const listingId = handoffs[0].continuation?.listingId;
+        check(Boolean(listingId) && handoffs[0].continuation?.body === "أبي هذا", "the store's choice resumes for that listing", JSON.stringify(handoffs[0].continuation));
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        const review = page.getByTestId("purchase-review").last();
+        await review.waitFor({ timeout: 30_000 });
+        const cartBefore = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cartBefore) && cartBefore.length === 0, "signing in added nothing by itself");
+        const before = await assistants(page).count();
+        await review.getByTestId("purchase-confirm").click();
+        await settle(page, before);
+        const cart = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cart) && cart.length === 1 && cart[0].listingId === listingId, "confirming adds that listing once", JSON.stringify(cart).slice(0, 200));
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, total, overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview, guest store card (live rebuild), login, guest-handoff and cart APIs with the production web UI" };
+  });
+
   await journey("login-safe-return-targets", async () => {
     const results = [];
     for (const [label, target, expected] of [["backslash", "/\\blocked.invalid", "/"], ["newline", "/\n/blocked.invalid", "/"], ["valid-relative", "/profile", "/profile"]]) {

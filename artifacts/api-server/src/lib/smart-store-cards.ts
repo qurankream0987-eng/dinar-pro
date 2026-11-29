@@ -233,12 +233,36 @@ export function smartStoreCardsEnabled(env: NodeJS.ProcessEnv = process.env) {
  */
 export async function issueCardForSearchReply(input: { actorId: string; market: Market; conversationId: string; messageId: string; listings: readonly ListingRecord[]; search?: string }) {
   if (!smartStoreCardsEnabled()) return undefined;
-  const organic = input.listings.filter((listing) => !listing.isSponsored);
+  const source = cardSourceForResults(input.listings, input.search);
+  if (!source) return undefined;
+  return issueSmartStoreCard({ actorId: input.actorId, market: input.market, listingIds: source.listingIds, conversationId: input.conversationId, messageId: input.messageId, understood: source.understood });
+}
+
+/** The store a search reply's card shows: the first organic seller's listings (paid results never pick it). */
+export function cardSourceForResults(listings: readonly ListingRecord[], search?: string): { listingIds: string[]; understood: string[] } | undefined {
+  const organic = listings.filter((listing) => !listing.isSponsored);
   const seller = organic[0]?.sellerId;
   if (!seller) return undefined;
-  const ids = organic.filter((listing) => listing.sellerId === seller).slice(0, 8).map((listing) => listing.id);
-  const understood = input.search?.trim() ? [input.search.trim().slice(0, 60)] : [];
-  return issueSmartStoreCard({ actorId: input.actorId, market: input.market, listingIds: ids, conversationId: input.conversationId, messageId: input.messageId, understood });
+  return {
+    listingIds: organic.filter((listing) => listing.sellerId === seller).slice(0, 8).map((listing) => listing.id),
+    understood: search?.trim() ? [search.trim().slice(0, 60)] : [],
+  };
+}
+
+/**
+ * Guest-first (G3): a guest explores a smart store with nothing stored and nothing written. Each
+ * call rebuilds the card from the listings' live records and replays the guest's taps on it, so
+ * prices, availability and the estimated total are the server's own every time. The primary action
+ * (adding to a cart) is never applied here: it belongs to an account.
+ */
+export async function guestSmartStoreCard(input: { market: Market; cardId: string; listingIds: readonly string[]; understood?: readonly string[]; events?: readonly unknown[] }) {
+  let card = SmartStoreCard.parse({ ...(await buildCardFromListings(input.market, input.listingIds, input.understood ?? [])), cardId: input.cardId });
+  for (const raw of input.events ?? []) {
+    const event = CardEvent.safeParse({ ...(raw as object), cardId: input.cardId, revision: card.revision });
+    if (!event.success || event.data.type === "PRIMARY_ACTION" || event.data.type === "FAVORITE" || event.data.type === "SHARE") continue;
+    card = applyCardEvent(card, event.data).card;
+  }
+  return card;
 }
 
 export async function issueSmartStoreCard(input: { actorId: string; market: Market; listingIds: readonly string[]; conversationId?: string; messageId?: string; understood?: readonly string[] }) {

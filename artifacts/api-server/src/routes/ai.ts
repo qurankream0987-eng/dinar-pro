@@ -2,7 +2,7 @@ import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCard } from "../lib/deal-payments/service";
 import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
-import { issueCardForSearchReply } from "../lib/smart-store-cards";
+import { cardSourceForResults, issueCardForSearchReply, smartStoreCardsEnabled } from "../lib/smart-store-cards";
 import { isChatVideoPath, MAX_CHAT_VIDEOS, verifyChatVideo } from "../lib/chat-video";
 import { type AiCallRecord } from "../lib/ai-spend";
 import { getCommercialPolicy } from "../lib/commercial-policy";
@@ -1425,6 +1425,10 @@ router.post("/ai/preview", async (req, res) => {
           searchState: activeSearchState,
           ...(reference ? { presentation: "DETAILS" } : {}),
           listings,
+          // Guest-first (G3): which store the guest's smart card shows (same rule as an account's).
+          ...(!reference && smartStoreCardsEnabled() && cardSourceForResults(listings as ListingRecord[], activeSearchState.search)
+            ? { guestCard: cardSourceForResults(listings as ListingRecord[], activeSearchState.search) }
+            : {}),
         },
       },
     ],

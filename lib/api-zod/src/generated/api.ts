@@ -9205,6 +9205,14 @@ export const GetSmartStoreCardResponse = zod.record(zod.string(), zod.unknown())
 
 
 /**
+ * Guest-first: a smart store card for a guest, rebuilt from live published listings with the guest's taps replayed (max 30). Nothing is stored and nothing is added to a cart (PRIMARY_ACTION is never applied; adding needs an account). Shares the guest preview rate limit.
+ */
+export const GuestSmartStoreCardBody = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+export const GuestSmartStoreCardResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
  * One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices, only while those are still the prices shown (no order, no payment). A stale revision returns 409 with the current card.
  */
 export const ApplySmartStoreCardEventParams = zod.object({
