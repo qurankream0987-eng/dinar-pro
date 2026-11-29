@@ -2692,6 +2692,17 @@ export interface AiTutorialPayload {
   steps: AiTutorialPayloadStepsItem[];
 }
 
+/**
+ * For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.
+ */
+export type AiUiBlockPayloadAuthMode = typeof AiUiBlockPayloadAuthMode[keyof typeof AiUiBlockPayloadAuthMode];
+
+
+export const AiUiBlockPayloadAuthMode = {
+  LOGIN: 'LOGIN',
+  REGISTER: 'REGISTER',
+} as const;
+
 export type ConnectUniversalCardsPayloadCardsItemKind = typeof ConnectUniversalCardsPayloadCardsItemKind[keyof typeof ConnectUniversalCardsPayloadCardsItemKind];
 
 
@@ -3170,6 +3181,8 @@ export type AiUiBlockPayload = {
   managementPreview?: AiUiBlockPayloadManagementPreview;
   surface?: AiUiBlockPayloadSurface;
   tutorial?: AiTutorialPayload;
+  /** For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing. */
+  authMode?: AiUiBlockPayloadAuthMode;
   /** Guest-only marker allowing same-market seller intent to be resumed after authentication. */
   guestSellerIntent?: boolean;
   /** Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side. */

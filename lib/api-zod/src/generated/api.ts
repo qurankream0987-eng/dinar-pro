@@ -3657,6 +3657,7 @@ export const PreviewAiConversationResponse = zod.object({
   "description": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(previewAiConversationResponseBlocksItemPayloadTutorialStepsMin).max(previewAiConversationResponseBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -4150,6 +4151,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "description": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadTutorialStepsMin).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -4547,6 +4549,7 @@ export const GetAiConversationResponse = zod.object({
   "description": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(getAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMin).max(getAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -4982,6 +4985,7 @@ export const CopyAiConversationResponse = zod.object({
   "description": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(copyAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMin).max(copyAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -5432,6 +5436,7 @@ export const AddAiListingToCartResponse = zod.object({
   "description": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(addAiListingToCartResponseAssistantMessageBlocksItemPayloadTutorialStepsMin).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),

@@ -10,6 +10,7 @@ import type { AiSearchState } from './aiSearchState';
 import type { AiTutorialPayload } from './aiTutorialPayload';
 import type { AiUiBlockPayloadAdvice } from './aiUiBlockPayloadAdvice';
 import type { AiUiBlockPayloadAttributes } from './aiUiBlockPayloadAttributes';
+import type { AiUiBlockPayloadAuthMode } from './aiUiBlockPayloadAuthMode';
 import type { AiUiBlockPayloadBusiness } from './aiUiBlockPayloadBusiness';
 import type { AiUiBlockPayloadCard } from './aiUiBlockPayloadCard';
 import type { AiUiBlockPayloadCommerce } from './aiUiBlockPayloadCommerce';
@@ -69,6 +70,8 @@ export type AiUiBlockPayload = {
   managementPreview?: AiUiBlockPayloadManagementPreview;
   surface?: AiUiBlockPayloadSurface;
   tutorial?: AiTutorialPayload;
+  /** For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing. */
+  authMode?: AiUiBlockPayloadAuthMode;
   /** Guest-only marker allowing same-market seller intent to be resumed after authentication. */
   guestSellerIntent?: boolean;
   /** Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side. */

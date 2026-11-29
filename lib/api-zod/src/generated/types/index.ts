@@ -73,6 +73,7 @@ export * from './aiUiBlock';
 export * from './aiUiBlockPayload';
 export * from './aiUiBlockPayloadAdvice';
 export * from './aiUiBlockPayloadAttributes';
+export * from './aiUiBlockPayloadAuthMode';
 export * from './aiUiBlockPayloadBusiness';
 export * from './aiUiBlockPayloadCard';
 export * from './aiUiBlockPayloadCommerce';

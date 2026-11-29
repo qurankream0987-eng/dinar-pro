@@ -147,6 +147,8 @@ export type AiUiBlock = {
     sellerContactRequested?: boolean;
     hideMap?: boolean;
     guestSellerIntent?: boolean;
+    /** AUTH only: which tab the in-chat sign-in card opens on (a display hint). */
+    authMode?: "LOGIN" | "REGISTER";
     /** Local guest transcript reference used to resume this exact turn after market selection. */
     resumeMessageId?: string;
     managementPreview?: AiListingManagementPreview;

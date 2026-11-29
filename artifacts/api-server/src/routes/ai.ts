@@ -38,7 +38,7 @@ import {
 } from "../ai/guest-handoff";
 import { ConversationDraft, isGeneralRequest } from "../ai/listing-draft";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
-import { addToCartIntent, surfaceIntent } from "../ai/intent";
+import { addToCartIntent, authIntentMode, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
 import {
   hasExplicitMarketplaceSearchIntent,
@@ -1054,12 +1054,14 @@ router.post("/ai/preview", async (req, res) => {
     explicitGuestSell && OPEN_GUEST_SELLER_QUESTION.test(message);
   const guestSurface =
     surface ?? (explicitGuestSell && !sellerAdviceQuestion ? "SELL" : undefined);
+  // Signing up or in needs no market: «ابي افتح حساب عندكم» is never a search.
   const marketBoundIntent =
+    surface !== "AUTH" && (
     (guestSurface === "SELL" && !sellerAdviceQuestion) ||
     surface === "CART" ||
     surface === "CHECKOUT" ||
     hasExplicitMarketplaceSearchIntent(message) ||
-    GUEST_BUY_INTENT.test(normalizeSearch(message));
+    GUEST_BUY_INTENT.test(normalizeSearch(message)));
   if (!req.actor && !req.cookies?.[GUEST_MARKET_COOKIE] && marketBoundIntent)
     return sendGuestPreview(res, marketSelectionPreview(market, true));
   if (!marketAvailable && marketBoundIntent)
@@ -1099,9 +1101,14 @@ router.post("/ai/preview", async (req, res) => {
 
   if (guestSurface && !sellerAdviceQuestion) {
     const privateSurface = GUEST_PRIVATE_SURFACES.has(guestSurface);
+    const authMode = guestSurface === "AUTH" ? (authIntentMode(message) ?? "LOGIN") : undefined;
     return sendGuestPreview(res, {
       body:
-        privateSurface
+        authMode === "REGISTER"
+          ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
+          : authMode === "LOGIN"
+          ? "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
+          : privateSurface
           ? "سجّل الدخول لعرض سجلاتك الخاصة ومتابعة ما يخصك."
           : guestSurface === "UNSUPPORTED"
           ? "هذه الخدمة المتخصصة غير متاحة حاليًا."
@@ -1117,6 +1124,7 @@ router.post("/ai/preview", async (req, res) => {
             resultSetId: randomUUID(),
             listings: [],
             surface: guestSurface,
+            ...(authMode ? { authMode } : {}),
             ...(guestSurface === "SELL" ? { guestSellerIntent: true } : {}),
           },
         },

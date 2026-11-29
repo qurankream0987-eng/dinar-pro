@@ -187,10 +187,12 @@ function Workflow({
   resourceId,
   selectedListingId,
   draftStep,
+  authMode,
   onSend,
   onBack,
 }: {
   surface: string;
+  authMode?: "LOGIN" | "REGISTER";
   resourceIds?: string[];
   resourceId?: string;
   selectedListingId?: string;
@@ -213,7 +215,9 @@ function Workflow({
           surface === "ORDER_STATUS" ||
           surface === "LISTING")
           ? `${SURFACES[surface]}/${encodeURIComponent(selectedOrderId)}`
-          : (SURFACES[surface] ?? "/"),
+          : surface === "AUTH" && authMode === "REGISTER"
+            ? "/register"
+            : (SURFACES[surface] ?? "/"),
     }),
   );
   useEffect(() => {
@@ -339,6 +343,12 @@ function Workflow({
                   </Route>
                   <Route path="/settings" component={SettingsSurface} />
                   <Route path="/profile" component={AccountSurface} />
+                  <Route path="/login">
+                    <p className="p-4" data-testid="auth-already-signed-in">أنت مسجّل الدخول بالفعل؛ تابع طلبك في المحادثة.</p>
+                  </Route>
+                  <Route path="/register">
+                    <p className="p-4" data-testid="auth-already-signed-in">لديك حساب مسجّل الدخول بالفعل؛ تابع طلبك في المحادثة.</p>
+                  </Route>
                   <Route>
                     <p className="p-4">يمكنك متابعة طلبك في المحادثة.</p>
                   </Route>
@@ -1144,6 +1154,7 @@ function ResultBlock({
             resourceId={block.payload.resourceId}
             selectedListingId={block.payload.resourceId}
             draftStep={block.payload.draftStep}
+            authMode={block.payload.authMode}
             onSend={onSend}
           />
         )}
