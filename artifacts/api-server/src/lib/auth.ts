@@ -256,9 +256,14 @@ async function startSession(
 }
 router.get("/auth/me", async (req, res): Promise<void> => {
   const market = await marketFor(req);
+  const cookieMarketId = req.cookies?.[GUEST_MARKET_COOKIE];
   res.json({
     user: req.actor ? safeUser(req.actor) : null,
     marketId: market.id,
+    // A guest's market is «chosen» only when they picked it (the guest market cookie names the
+    // market in use); otherwise it is the default shown to every new visitor. A display fact for
+    // moving a guest conversation into an account; it grants nothing.
+    ...(req.actor ? {} : { marketChosen: typeof cookieMarketId === "string" && cookieMarketId === market.id }),
     // Whether a new account can be created with a phone number (SMS available, or development).
     // False in deferred mode: new accounts are created with Google instead.
     phoneSignup: !phoneVerificationRequired() || getPhoneVerificationProvider() !== undefined,

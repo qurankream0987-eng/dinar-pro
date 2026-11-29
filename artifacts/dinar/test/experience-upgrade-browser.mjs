@@ -1571,6 +1571,79 @@ try {
     return { results, source: "real preview, login and guest-handoff APIs with the production web UI" };
   });
 
+  // Owner decision (Phase B): a guest conversation from another market keeps its words only. No
+  // result, card, price or pending action moves; the pending request is offered and runs again
+  // in the account's market only when the user asks. (Guests default to KW here; actors are JO.)
+  await journey("cross-market-guest-handoff", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "crossMarketI"], [1440, "crossMarketJ"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.31" : "198.18.202.32" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        const guestMarket = await page.evaluate(async () => (await (await fetch("/api/auth/me")).json()));
+        check(guestMarket.marketId === "KW" && guestMarket.marketChosen === false, "a new guest is on the default market, not a chosen one", JSON.stringify(guestMarket));
+        let pendingRequest = null;
+        if (width === 390) {
+          // A real default-market guest conversation.
+          await send(page, `ابي افتح حساب عندكم ${token}`);
+        } else {
+          // A pending request left in another market (the page re-reads it as this guest's record;
+          // the «chosen market» wording is covered by the unit tests).
+          pendingRequest = `ابحث عن ألواح شمسية ${token}`;
+          await page.evaluate(({ request }) => {
+            const user = { id: crypto.randomUUID(), role: "USER", body: request, createdAt: new Date().toISOString(), blocks: [] };
+            const reply = { id: crypto.randomUUID(), role: "ASSISTANT", body: "وجدت عرضين بسعر 30 د.ك", createdAt: new Date().toISOString(), blocks: [{ type: "LISTING_RESULTS", version: 1, payload: { listings: [] } }] };
+            sessionStorage.setItem("dinar-guest-handoff", JSON.stringify({ marketId: "KW", handoffId: crypto.randomUUID(), context: {}, messages: [user, reply], authIntent: { messageId: user.id, marketId: "KW" } }));
+          }, { request: pendingRequest });
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await ready(page);
+        }
+        await page.getByTestId(width < 1024 ? "button-toggle-conversation-history" : "link-history-account").click();
+        if (width < 1024) await page.getByTestId("link-history-account").click();
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        const handoff = handoffs[0];
+        check(handoff.marketId === "JO", "the words move under the account's market", handoff.marketId);
+        check(!handoff.continuation, "no pending action is resumed by itself", JSON.stringify(handoff.continuation));
+        check(!handoff.messages.some((m) => /30 د\.ك/.test(m.body)), "no earlier-market price moves");
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        await page.getByText(/نقلتُ نص محادثتك إلى سوق الأردن/).first().waitFor({ timeout: 20_000 });
+        if (pendingRequest) {
+          const offer = page.getByTestId("cross-market-offer");
+          await offer.waitFor({ timeout: 20_000 });
+          await shot(page, `cross-market-offer-${width}`);
+          const before = await assistants(page).count();
+          await offer.getByTestId("button-cross-market-continue").click();
+          await settle(page, before);
+          check((await page.getByTestId("cross-market-offer").count()) === 0, "the offer is gone once used");
+          const answered = (await assistants(page).last().innerText()).replace(/\s+/g, " ");
+          check(answered.includes(token) || /ألواح|لوح/.test(answered), "the request runs again in the account's market", answered.slice(0, 200));
+        } else {
+          check((await page.getByTestId("cross-market-offer").count()) === 0, "nothing is offered when nothing was pending");
+          await page.getByText(`ابي افتح حساب عندكم ${token}`).first().waitFor({ timeout: 20_000 });
+        }
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, moved: handoff.messages.length, offered: Boolean(pendingRequest), overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real login, guest-handoff and preview APIs with the production web UI" };
+  });
+
   await journey("login-safe-return-targets", async () => {
     const results = [];
     for (const [label, target, expected] of [["backslash", "/\\blocked.invalid", "/"], ["newline", "/\n/blocked.invalid", "/"], ["valid-relative", "/profile", "/profile"]]) {

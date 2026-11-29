@@ -8,7 +8,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decideGuestHandoff, isFinalHandoffRejection } from "../src/features/ai/conversation-storage";
+import { decideGuestHandoff, EARLIER_MARKET_RESULTS_NOTE, historyOnlyTranscript, isFinalHandoffRejection } from "../src/features/ai/conversation-storage";
 import type { AiMessage } from "../src/features/ai/ai-api";
 
 const A = "user-a";
@@ -54,9 +54,57 @@ test("B arriving after A on the same page does not inherit A's messages on scree
   assert.deepEqual(decision, { kind: "NONE", clearStored: false });
 });
 
-test("a guest transcript from another market is reported once and dropped", () => {
-  const decision = decideGuestHandoff({ userId: A, marketId: "KW", raw: record({ messages: guest }), cameFromGuest: false, localMessages: null });
-  assert.deepEqual(decision, { kind: "MARKET_CHANGED" });
+// Owner decision (Phase B): a conversation from another market keeps its words, never its
+// commercial state. The pending action is offered again, never resumed by itself.
+test("a guest transcript from the default market moves as words only, without the pending action", () => {
+  const raw = record({ messages: guest, authIntent: { messageId: "g1", marketId: "JO" } });
+  const decision = decideGuestHandoff({ userId: A, marketId: "KW", raw, cameFromGuest: false, localMessages: null });
+  assert.equal(decision.kind, "CAPTURE_HISTORY_ONLY");
+  if (decision.kind !== "CAPTURE_HISTORY_ONLY") return;
+  assert.equal(decision.fromMarketId, "JO");
+  assert.equal(decision.marketChosen, false);
+  assert.equal(decision.pendingRequest, "ابحث عن لابتوب", "the request is offered, by its own words");
+  assert.equal("saved" in decision, false, "no context, listing or continuation travels");
+});
+
+test("a chosen market the account could not adopt is reported as such", () => {
+  const raw = record({ messages: guest, marketChosen: true });
+  const decision = decideGuestHandoff({ userId: A, marketId: "KW", raw, cameFromGuest: false, localMessages: null });
+  assert.equal(decision.kind === "CAPTURE_HISTORY_ONLY" && decision.marketChosen, true);
+  assert.equal(decision.kind === "CAPTURE_HISTORY_ONLY" && decision.pendingRequest, undefined, "no pending action, nothing offered");
+});
+
+test("another market's record bound to someone else is never moved", () => {
+  const raw = record({ messages: guest, targetUserId: B });
+  assert.deepEqual(decideGuestHandoff({ userId: A, marketId: "KW", raw, cameFromGuest: false, localMessages: null }), { kind: "NONE", clearStored: true });
+});
+
+test("the history-only transcript drops every card and price and explains the move", () => {
+  const withResults = [
+    message("g1", "USER", "ابحث عن لابتوب"),
+    { ...message("g2", "ASSISTANT", "وجدت عرضين بسعر 300 د.أ"), blocks: [{ type: "LISTING_RESULTS", version: 1, payload: { listings: [{ id: "l1" }] } }] } as unknown as AiMessage,
+    { ...message("g3", "ASSISTANT", "يمكنك أيضًا المقارنة"), blocks: [] } as unknown as AiMessage,
+  ];
+  const ids = ["n1"];
+  const transcript = historyOnlyTranscript({ messages: withResults, marketChosen: false, marketName: "الكويت", pendingRequest: "ابحث عن لابتوب", now: new Date("2026-11-29T00:00:00Z"), newId: () => ids.shift()! });
+  assert.deepEqual(transcript.map((item) => item.blocks.length), [0, 0, 0, 0], "no card survives");
+  assert.equal(transcript[1]!.body, EARLIER_MARKET_RESULTS_NOTE, "a reply that carried results keeps no price");
+  assert.equal(transcript[2]!.body, "يمكنك أيضًا المقارنة", "a plain reply keeps its words");
+  const notice = transcript[3]!;
+  assert.equal(notice.role, "ASSISTANT");
+  assert.match(notice.body, /سوق الكويت المرتبط بحسابك/);
+  assert.match(notice.body, /لم أنفّذه بعد/);
+  assert.doesNotMatch(notice.body, /اخترته/);
+  // The sign-in card is left out; consecutive result replies collapse into one note.
+  const authCard = { ...message("a1", "ASSISTANT", "سجّل دخولك من البطاقة أدناه"), blocks: [{ type: "SURFACE", version: 1, payload: { surface: "AUTH", listings: [] } }] } as unknown as AiMessage;
+  const collapsed = historyOnlyTranscript({ messages: [withResults[0]!, withResults[1]!, { ...withResults[1]!, id: "g2b" }, authCard], marketChosen: false, marketName: "الكويت", newId: () => "n4" });
+  assert.deepEqual(collapsed.map((item) => item.id), ["g1", "g2", "n4"]);
+  // A price written as plain text (no card) is a market's price too.
+  const plainPrice = historyOnlyTranscript({ messages: [message("p1", "ASSISTANT", "أرخص عرض بـ 30 د.ك"), message("p2", "ASSISTANT", "JOD 12 فقط"), message("p3", "ASSISTANT", "لديك 3 خيارات للمقارنة")].map((m) => ({ ...m, blocks: [] }) as AiMessage), marketChosen: false, marketName: "الكويت", newId: () => "n3" });
+  assert.deepEqual(plainPrice.slice(0, 2).map((item) => item.body), [EARLIER_MARKET_RESULTS_NOTE, "لديك 3 خيارات للمقارنة"], "two priced replies in a row: one note");
+  const chosen = historyOnlyTranscript({ messages: withResults, marketChosen: true, marketName: "الكويت", newId: () => "n2" });
+  assert.match(chosen.at(-1)!.body, /السوق الذي اخترته غير متاح لحسابك/);
+  assert.doesNotMatch(chosen.at(-1)!.body, /كنت تريد/);
 });
 
 test("unreadable storage is cleared, never trusted", () => {

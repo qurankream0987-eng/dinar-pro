@@ -9,6 +9,7 @@ import { UsageSidebarCard } from "@/features/ai/UsageSidebarCard";
 import {
   clearGuestHandoff,
   decideGuestHandoff,
+  historyOnlyTranscript,
   earlierGuestTopics,
   GUEST_HANDOFF_KEY,
   guestHandoffMessages,
@@ -153,6 +154,7 @@ export default function AiPage() {
   const {
     user,
     market,
+    marketChosen,
     refresh,
     refreshMarkets,
     loading: accountLoading,
@@ -220,6 +222,8 @@ export default function AiPage() {
   >(null);
   const [error, setError] = useState("");
   const [guestHandoffFailed, setGuestHandoffFailed] = useState(false);
+  /** A request left behind by a move into another market: offered again, never resumed by itself. */
+  const [crossMarketOffer, setCrossMarketOffer] = useState<{ request: string } | null>(null);
   const [guestHandoffRetry, setGuestHandoffRetry] = useState(0);
   const [failedTurn, setFailedTurn] = useState<{
     text: string;
@@ -357,7 +361,31 @@ export default function AiPage() {
           cameFromGuest,
           localMessages,
         });
-        if (decision.kind === "CAPTURE") {
+        if (decision.kind === "CAPTURE_HISTORY_ONLY") {
+          // Another market: only the words move, under the account's market. Nothing commercial
+          // (results, cards, prices, the pending action) moves or resumes; the action is offered.
+          const transcript = historyOnlyTranscript({
+            messages: decision.messages,
+            marketChosen: decision.marketChosen,
+            marketName: market.countryNameAr,
+            ...(decision.pendingRequest ? { pendingRequest: decision.pendingRequest } : {}),
+          });
+          const handoffId = crypto.randomUUID();
+          const snapshot: PendingGuestHandoff = {
+            handoffId,
+            marketId: market.id,
+            targetUserId: user.id,
+            messages: transcript,
+          };
+          guestHandoffId.current = handoffId;
+          guestHandoffToResume.current = snapshot;
+          setCrossMarketOffer(decision.pendingRequest ? { request: decision.pendingRequest } : null);
+          setLocalMessages(transcript);
+          sessionStorage.setItem(
+            GUEST_HANDOFF_KEY,
+            JSON.stringify({ marketId: market.id, handoffId, targetUserId: user.id, messages: transcript, context: {} }),
+          );
+        } else if (decision.kind === "CAPTURE") {
           const { messages: transcript, saved } = decision;
           const handoffId =
             saved?.handoffId ?? guestHandoffId.current ?? crypto.randomUUID();
@@ -446,6 +474,7 @@ export default function AiPage() {
           GUEST_HANDOFF_KEY,
           JSON.stringify({
             marketId: market.id,
+            marketChosen,
             messages: localMessages,
             context: guestContext.current,
             handoffId: guestHandoffId.current ?? crypto.randomUUID(),
@@ -461,7 +490,7 @@ export default function AiPage() {
     } catch {
       /* Private browsing/storage quota must not interrupt a live turn. */
     }
-  }, [user?.id, market?.id, accountLoading, localMessages, streaming, authRoute]);
+  }, [user?.id, market?.id, accountLoading, localMessages, streaming, authRoute, marketChosen]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -2111,6 +2140,37 @@ export default function AiPage() {
               إعادة نقل المحادثة
             </button>
           )}
+        </div>
+      )}
+      {crossMarketOffer && user && activeId && !guestHandoffToResume.current && (
+        <div
+          className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm md:mx-10"
+          role="group"
+          aria-label="متابعة طلب سابق في هذا السوق"
+          data-testid="cross-market-offer"
+        >
+          <p className="min-w-0 flex-1">أتابع «{crossMarketOffer.request}» في {market?.countryNameAr ?? "هذا السوق"}؟</p>
+          <button
+            type="button"
+            disabled={streaming || !online}
+            className={buttonClass("primary", "sm")}
+            data-testid="button-cross-market-continue"
+            onClick={() => {
+              const request = crossMarketOffer.request;
+              setCrossMarketOffer(null);
+              sendQuickReply(request);
+            }}
+          >
+            تابع هنا
+          </button>
+          <button
+            type="button"
+            className={buttonClass("ghost", "sm")}
+            data-testid="button-cross-market-dismiss"
+            onClick={() => setCrossMarketOffer(null)}
+          >
+            لا
+          </button>
         </div>
       )}
       {checkoutNotice && (

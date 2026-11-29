@@ -242,26 +242,39 @@ export function clearGuestHandoff(): void {
 }
 
 /** Who a stored record belongs to, read without the market filter of restoreGuestConversation. */
-function storedHandoffOwner(raw: string | null): { marketId?: string; targetUserId?: string; messages: number } | null {
+function storedHandoffOwner(raw: string | null): { marketId?: string; targetUserId?: string; messages: number; marketChosen: boolean } | null {
   if (!raw) return null;
   try {
     const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== "object") return { messages: 0 };
+    if (!value || typeof value !== "object") return { messages: 0, marketChosen: false };
     const record = value as Record<string, unknown>;
     return {
       ...(typeof record.marketId === "string" ? { marketId: record.marketId } : {}),
       ...(typeof record.targetUserId === "string" && record.targetUserId ? { targetUserId: record.targetUserId } : {}),
       messages: Array.isArray(record.messages) ? record.messages.length : 0,
+      marketChosen: record.marketChosen === true,
     };
   } catch {
-    return { messages: 0 };
+    return { messages: 0, marketChosen: false };
   }
 }
 
 export type GuestHandoffDecision =
   /** A guest transcript exists for this identity: bind it to the account and transfer it once. */
   | { kind: "CAPTURE"; messages: AiMessage[]; saved: ReturnType<typeof restoreGuestConversation> }
-  /** The transcript started in another market; it is dropped with a notice, never re-offered. */
+  /**
+   * The transcript started in another market (the default one, or a chosen market the account
+   * could not adopt): only its words move. Results, cards, prices and the pending action stay
+   * behind; the action is offered again, never resumed (historyOnlyTranscript).
+   */
+  | {
+      kind: "CAPTURE_HISTORY_ONLY";
+      messages: AiMessage[];
+      fromMarketId: string;
+      marketChosen: boolean;
+      pendingRequest?: string;
+    }
+  /** Kept for records that cannot be read as a transcript at all; dropped with a notice. */
   | { kind: "MARKET_CHANGED" }
   /** Nothing to transfer; any stale, empty or foreign record is removed. */
   | { kind: "NONE"; clearStored: boolean };
@@ -288,8 +301,75 @@ export function decideGuestHandoff(input: {
   const guestOnScreen = input.cameFromGuest && input.localMessages?.length ? input.localMessages : null;
   const messages = guestOnScreen ?? (saved?.messages.length ? saved.messages : null);
   if (messages) return { kind: "CAPTURE", messages, saved };
-  if (owner && !foreign && owner.messages > 0 && owner.marketId !== input.marketId) return { kind: "MARKET_CHANGED" };
+  if (owner && !foreign && owner.messages > 0 && owner.marketId && owner.marketId !== input.marketId) {
+    const earlier = restoreGuestConversation(input.raw, owner.marketId);
+    if (!earlier?.messages.length) return { kind: "MARKET_CHANGED" };
+    const pending = earlier.authIntent
+      ? earlier.messages.find((message) => message.id === earlier.authIntent!.messageId && message.role === "USER")?.body
+      : undefined;
+    return {
+      kind: "CAPTURE_HISTORY_ONLY",
+      messages: earlier.messages,
+      fromMarketId: owner.marketId,
+      marketChosen: owner.marketChosen,
+      ...(pending ? { pendingRequest: pending } : {}),
+    };
+  }
   return { kind: "NONE", clearStored: Boolean(owner) };
+}
+
+/** An amount with a currency, written in a reply («30 د.ك», «JOD 12», «١٥ دينار»): a market's price. */
+const MONEY_AMOUNT =
+  /[0-9٠-٩][0-9٠-٩.,٫]*\s*(?:د\.?\s?[كأإ]|دينار|ريال|درهم|جنيه|ليرة|دولار|[$€£]|(?:KWD|JOD|SAR|AED|QAR|BHD|OMR|EGP|IQD|USD)\b)|(?:KWD|JOD|SAR|AED|QAR|BHD|OMR|EGP|IQD|USD|[$€£])\s*[0-9٠-٩]/iu;
+
+/** What stands in for a reply whose results belonged to the earlier market. */
+export const EARLIER_MARKET_RESULTS_NOTE = "(نتائج من السوق السابق لم تُنقل؛ أسعارها وتوفرها غير صالحة هنا.)";
+
+/**
+ * The words of a guest conversation, ready to move into another market: the guest's own
+ * messages and Jassim's plain replies stay; a reply that carried results or cards (listings,
+ * prices, availability, a review) is replaced by a short note, and every card is removed. Ends
+ * with Jassim's explanation of the move. Nothing here is a commercial state.
+ */
+export function historyOnlyTranscript(input: {
+  messages: AiMessage[];
+  marketChosen: boolean;
+  marketName: string;
+  pendingRequest?: string;
+  now?: Date;
+  newId?: () => string;
+}): AiMessage[] {
+  const newId = input.newId ?? (() => crypto.randomUUID());
+  // The sign-in card that led here means nothing once signed in: it is left out, not noted.
+  const signInOnly = (message: AiMessage) =>
+    message.role === "ASSISTANT" &&
+    message.blocks.length > 0 &&
+    message.blocks.every((block) => block.type === "SURFACE" && (block.payload.surface === "AUTH" || block.payload.surface === "ACCOUNT"));
+  const words = input.messages
+    .filter((message) => !signInOnly(message))
+    .map((message) =>
+      message.role === "ASSISTANT" && (message.blocks.length || MONEY_AMOUNT.test(message.body))
+        ? { ...message, body: EARLIER_MARKET_RESULTS_NOTE, blocks: [] }
+        : { ...message, blocks: [] },
+    )
+    // One note stands for consecutive replies that carried results.
+    .filter((message, index, list) => !(message.body === EARLIER_MARKET_RESULTS_NOTE && list[index - 1]?.body === EARLIER_MARKET_RESULTS_NOTE));
+  const reason = input.marketChosen
+    ? `السوق الذي اخترته غير متاح لحسابك، فنقلتُ نص محادثتك إلى سوق ${input.marketName} المرتبط بحسابك.`
+    : `نقلتُ نص محادثتك إلى سوق ${input.marketName} المرتبط بحسابك.`;
+  const pending = input.pendingRequest
+    ? ` كنت تريد: «${input.pendingRequest}». لم أنفّذه بعد؛ إن أردت أتابعه هنا بأسعار هذا السوق وتوفره.`
+    : "";
+  return [
+    ...words,
+    {
+      id: newId(),
+      role: "ASSISTANT",
+      body: `${reason} النتائج والأسعار السابقة كانت لسوق آخر ولم أنقلها.${pending}`,
+      createdAt: (input.now ?? new Date()).toISOString(),
+      blocks: [],
+    },
+  ];
 }
 
 /** A server refusal (4xx) is final for this handoff id: retrying it can only be refused again. */
