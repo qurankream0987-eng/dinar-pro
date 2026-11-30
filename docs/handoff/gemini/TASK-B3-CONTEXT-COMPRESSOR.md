@@ -2,10 +2,15 @@
 
 | | |
 |---|---|
-| **الحالة** | مُسلَّمة إلى Gemini (جزء Claude منجز ومختبر) |
-| **المالك التقني** | Claude (الوصل، والمراجعة، والموافقة) |
-| **المنفّذ** | Gemini |
-| **فرع العمل** | `gemini/b3-context-compressor` |
+| **الحالة** | مُسلَّمة إلى Gemini (جزء Claude منجز ومختبر في `7d99ba5`) |
+| **مهمة الإطلاق** | 3 (`docs/process/LAUNCH-SCOPE-AR.md`) |
+| **المالك التقني / المنفّذ** | Claude (الوصل والمراجعة) / Gemini |
+| **الأساس والفرع** | `gemini/b3-context-compressor` من `claude/review-r1` |
+| **الملفات المسموحة** | `artifacts/api-server/src/ai/context-compressor.ts`، وملف اختبار جديد `artifacts/api-server/test/context-compressor-quality.test.ts` |
+| **يعتمد عليها** | المهمة 7(ج): تعليمات اللهجات تُقاس بمجموعة الاختبار العربية التي تبنيها هنا |
+| **التوازي** | B2 عند Gemini في ملفي CSS فقط، فلا تداخل |
+| **المعيار الملزم** | `GEMINI-ENGINEERING-STANDARD-AR.md` |
+| **مخاطر أطلب الانتباه لها** | (1) استبدال القيد في «الموضوع نفسه» قد يحذف قيدًا مختلفًا، فيلزم اختبار سلبي. (2) حجب الهاتف والبريد لا يضعف. (3) الزمن ضمن 2ms لكل 100 دور |
 
 ## ما أنجزه Claude (جزء التكامل)
 
@@ -57,4 +62,4 @@
 
 **التسليم:** تقرير في هذا الملف يتضمن الـ commits، والملفات، ونتائج الاختبارات، والنسب.
 
-**المراجعة:** وفق القسم 4 من `docs/process/ENGINEERING-WORKING-AGREEMENT-AR.md`.
+**المراجعة:** وفق القسم 8 من `GEMINI-ENGINEERING-STANDARD-AR.md`، وتُسجَّل في `docs/process/QUALITY-LEDGER-AR.md`.

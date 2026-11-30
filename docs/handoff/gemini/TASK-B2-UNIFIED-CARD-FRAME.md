@@ -3,10 +3,14 @@
 | | |
 |---|---|
 | **الحالة** | **مُسلَّمة إلى Gemini** (موافقة المالك 29/11). تنتظر تسليم Gemini، ثم مراجعة Claude |
-| **المالك التقني** | Claude (العقد والمراجعة والموافقة) |
-| **المنفّذ** | Gemini |
-| **فرع العمل** | `gemini/b2-card-frame`، مبني على `claude/conversation-first-b` @ `6e64a7e` (نقطة الربط `data-card-frame` في `63403e6`) |
-| **التزامن** | Claude يعمل بالتوازي على B3 في `artifacts/api-server/src/ai/model-turn.ts` فقط، فلا تداخل مع ملفّي CSS |
+| **مهمة الإطلاق** | 2 (`docs/process/LAUNCH-SCOPE-AR.md`) |
+| **المالك التقني / المنفّذ** | Claude (العقد والمراجعة) / Gemini |
+| **الأساس والفرع** | `gemini/b2-card-frame` من `claude/review-r1` (يحتوي نقطة الربط `63403e6`) |
+| **الملفات المسموحة** | `artifacts/dinar/src/pages/PremiumMaterials.css` و`artifacts/dinar/src/pages/AiChat.css` فقط |
+| **يعتمد عليها** | المهمة 5 (`DealCardPanel`) والمهمة 4 (واجهة بطاقة الصفقة) تستخدمان هذا الإطار |
+| **التوازي** | B3 عند Gemini في `context-compressor.ts` فقط، فلا تداخل في الملفات |
+| **المعيار الملزم** | `GEMINI-ENGINEERING-STANDARD-AR.md`: الفحص الذاتي، ونموذج التقرير، والمراجعة |
+| **مخاطر أطلب الانتباه لها** | (1) أي تنسيق خارج `[data-card-frame]` يغيّر سطوحًا أخرى. (2) التباين في الوضع الداكن. (3) بطاقة الدخول يجب ألا تتغير بصريًا |
 
 ## الهدف
 
@@ -69,7 +73,7 @@
    - `w02u3-card-accessibility-browser-journey`
    - `premium-visual-browser`
    - `ui-shell-browser`
-   - `experience-upgrade` (الرحلات `guest-first-cart` و`resume-after-browser-close`)
+   - `experience-upgrade-acceptance` (الرحلات `guest-first-cart` و`resume-after-browser-close`)
 3. **التباين** يحقق WCAG AA للنصوص والأزرار داخل الإطار.
 4. **لا زيادة** في حجم حزمة JavaScript (التعديل CSS فقط).
 5. **بطاقة الدخول** تبقى مطابقة للقطاتها الحالية.
@@ -85,4 +89,4 @@
 
 ## المراجعة (Claude)
 
-وفق القسم 4 من `docs/process/ENGINEERING-WORKING-AGREEMENT-AR.md`. النتيجة تُكتب هنا: موافقة تقنية، أو ملاحظات مرقّمة.
+وفق القسم 8 من `GEMINI-ENGINEERING-STANDARD-AR.md`. النتيجة تُكتب هنا (موافقة تقنية، أو ملاحظات مرقّمة)، وتُسجَّل في `docs/process/QUALITY-LEDGER-AR.md`.
