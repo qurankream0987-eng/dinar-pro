@@ -14,31 +14,33 @@ git fetch jassimai-review-r1.bundle claude/review-r1:claude/review-r1
 |---|---|---|
 | 1 | `docs/process/ENGINEERING-WORKING-AGREEMENT-AR.md` | من يملك ماذا، ومن يقرر |
 | 2 | `docs/handoff/gemini/GEMINI-ENGINEERING-STANDARD-AR.md` | **كيف** تسلّم: البوابات، والقواعد، والفحص الذاتي، ونموذج التقرير. ملزم |
-| 3 | `docs/process/LAUNCH-SCOPE-AR.md` | المهام الاثنتا عشرة الثابتة. لا مهام خارجها |
+| 3 | `docs/process/LAUNCH-SCOPE-AR.md` | **القائمة الموحّدة المرقّمة (37 مهمة)**: مهامك عليها الحرف G. لا مهام خارجها |
 | 4 | `docs/process/LAUNCH-INTEGRATIONS-AR.md` | ما الموصول وما غير الموصول، وما المؤجل |
 | 5 | `docs/process/QUALITY-LEDGER-AR.md` | السجل الذي يُحدَّث عند كل بوابة |
 
-## مهامك الآن، بالترتيب، وكلها تبدأ معًا
+## مهامك الآن (المهام 5 و6 و7 في القائمة الموحّدة)، وكلها تبدأ معًا
 
 **التوازي:** ملفات المهام منفصلة، فلا تعارض.
 
 | # | البطاقة | النوع | الناتج | فرعك |
 |---|---|---|---|---|
-| 1 | `TASK-R1-REVIEW-CLAUDE-UNMERGED.md` | مراجعة (بلا كود) | `R1-REVIEW-REPORT.md` | `gemini/r1-review` |
-| 2 | `TASK-R2-GOOGLE-WORK-AUDIT.md` | تدقيق (بلا كود) | `R2-AUDIT-REPORT.md` | `gemini/r2-audit` |
-| 3 | `TASK-B2-UNIFIED-CARD-FRAME.md` | تنفيذ (CSS فقط) | كود، ولقطات، وتقرير | `gemini/b2-card-frame` |
-| 4 | `TASK-B3-CONTEXT-COMPRESSOR.md` | تنفيذ (محرك واحد) | كود، واختبار جودة، وتقرير | `gemini/b3-context-compressor` |
+| 1 | `TASK-R2-GOOGLE-WORK-AUDIT.md` | تدقيق (بلا كود) | `R2-AUDIT-REPORT.md` | `gemini/r2-audit` |
+| 2 | `TASK-B2-UNIFIED-CARD-FRAME.md` | تنفيذ (CSS فقط) | كود، ولقطات، وتقرير | `gemini/b2-card-frame` |
+| 3 | `TASK-B3-CONTEXT-COMPRESSOR.md` | تنفيذ (محرك واحد) | كود، واختبار جودة، وتقرير | `gemini/b3-context-compressor` |
 
-**إن كان وقتك محدودًا:** R1 أولًا (الحزمتان D وA)، ثم B2 وB3، ثم R2.
+**إن كان وقتك محدودًا:** B2 وB3 أولًا، ثم R2.
 
 ## بعدها، ضمن نطاق الإطلاق
 
 بطاقاتها تصلك من Claude عند حينها:
-- **المهمة 4:** واجهة بطاقة الصفقة.
-- **المهمة 5:** تكييف `DealCardPanel`.
-- **المهمة 6:** واجهة خيارات المنتج.
-- **المهمة 7:** المحركات.
-- **المهمتان 8 و11:** إصلاح عيوب ملفاتك.
+- **11:** واجهة بطاقة الصفقة.
+- **12:** تكييف `DealCardPanel`.
+- **15:** واجهة خيارات المنتج.
+- **16 و17 و18:** المحركات.
+- **21:** Firebase في الواجهة.
+- **23 و32:** إصلاح عيوب ملفاتك من المراجعة، ثم من الإنتاج.
+
+**النشر:** لا تنشر قبل موافقة المالك على الإصدار. بعدها تنشر على الإنتاج فقط عبر الآلية المقيدة (المهمة 36).
 
 ## قواعد لا تُكسر
 
