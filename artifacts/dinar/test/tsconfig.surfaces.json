@@ -11,6 +11,11 @@
     "./wave03-card-envelope.test.tsx",
     "./w02u3-card-sync.test.ts",
     "./checkout-request.test.ts",
-    "./history-render-performance.test.tsx"
+    "./history-render-performance.test.tsx",
+    "./g1-unified-card-shell.test.tsx",
+    "./g2-smart-cards-options.test.tsx",
+    "./g3-conversation-streaming.test.tsx",
+    "./g4-deal-agreement-cards.test.tsx",
+    "./g5-copy-glossary.test.tsx"
   ]
 }

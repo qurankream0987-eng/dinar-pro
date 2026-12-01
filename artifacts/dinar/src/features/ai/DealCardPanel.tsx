@@ -4,6 +4,8 @@
  * every change goes through the same server-side consent checks as typed messages.
  */
 import { useState } from "react";
+import { Timeline } from "./surface/primitives";
+import { deriveDealStages } from "./deal-card-stages";
 
 type DealMethod = { code: string; label: string; kind: "DIRECT" | "COD"; available?: boolean; reason?: string; standing?: string; standingLabel?: string; requiresMerchantCheckout?: boolean };
 export type DealCard = {
@@ -131,26 +133,81 @@ function InstructionsForm({ orderId, fields, onDone }: { orderId: string; fields
   );
 }
 
-export function DealCardPanel({ card: initial, active, onSend }: { card: DealCard; active: boolean; onSend?: (text: string) => void }) {
+export function DealCardPanel({
+  card: initial,
+  active,
+  onSend,
+  dir = "rtl",
+}: {
+  card: DealCard;
+  active: boolean;
+  onSend?: (text: string) => void;
+  dir?: "rtl" | "ltr";
+}) {
   const [card, setCard] = useState(initial);
   const refresh = () => { call(`/api/orders/${encodeURIComponent(card.orderId)}/deal-card`).then((next) => isDealCard(next) && setCard(next), () => undefined); };
   const ref = card.orderReference.toLowerCase();
   const send = (text: string) => onSend?.(text);
   const can = (action: string) => active && Boolean(onSend) && card.actions.includes(action);
-  const button = "rounded-lg border px-3 py-2 text-sm font-medium transition hover:bg-muted disabled:opacity-50";
+  const button = "min-h-11 rounded-lg border px-3 py-2 text-sm font-medium transition hover:bg-muted disabled:opacity-50";
+  const stages = deriveDealStages(card, dir);
+  const viewerLabel = card.viewerRole === "SELLER" ? "أنت البائع" : "أنت المشتري";
   return (
-    <section dir="rtl" lang="ar" aria-label={`تفاصيل الصفقة ${card.orderReference}`} className="ai-deal-card w-full max-w-xl rounded-2xl border bg-card p-4 text-card-foreground shadow-sm">
-      <header className="flex items-start justify-between gap-3">
-        <h3 className="text-base font-semibold">تفاصيل الصفقة</h3>
-        <span role="status" className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${tone(card.status)}`}>{card.statusLabel}</span>
+    <section
+      dir={dir}
+      lang={dir === "ltr" ? "en" : "ar"}
+      aria-label={`تفاصيل الصفقة ${card.orderReference}`}
+      data-testid="deal-card-panel"
+      data-deal-status={card.status}
+      data-viewer-role={card.viewerRole}
+      className="ai-deal-card w-full min-w-0 max-w-xl rounded-2xl border bg-card p-4 text-card-foreground shadow-sm [overflow-wrap:anywhere]"
+    >
+      <header className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-semibold">تفاصيل الصفقة</h3>
+            <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground" data-testid="deal-viewer-role">
+              {viewerLabel}
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            المرجع: <bdi dir="ltr">{card.orderReference}</bdi>
+          </p>
+        </div>
+        <span role="status" data-testid="deal-status-badge" className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-medium ${tone(card.status)}`}>
+          {card.statusLabel}
+        </span>
       </header>
 
+      {/* Visual Deal Stage Timeline */}
+      <div className="mt-3 rounded-xl border border-border/60 bg-muted/25 p-3" data-testid="deal-stages-timeline">
+        <Timeline label="مراحل الصفقة" steps={stages.map((s) => ({ label: s.label, state: s.state }))} />
+      </div>
+
+      {/* Product & Total Summary */}
       <div className="mt-3 flex gap-3">
         {card.imageUrl ? <img src={card.imageUrl} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" /> : null}
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">{card.title || card.items[0]?.title}</p>
-          <p className="text-sm text-muted-foreground">البائع: {card.sellerName}{card.buyerName ? ` · المشتري: ${card.buyerName}` : ""}</p>
-          <p className="mt-1 text-lg font-semibold" dir="ltr" style={{ textAlign: "right" }}>{card.total} {card.currency}</p>
+          <p className="mt-1 text-lg font-semibold tabular-nums">
+            <bdi dir="ltr">{card.total} {card.currency}</bdi>
+          </p>
+        </div>
+      </div>
+
+      {/* Parties & Approval Status */}
+      <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-border/60 bg-muted/20 p-3 text-xs sm:grid-cols-2" data-testid="deal-parties-summary">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">البائع: <strong className="text-foreground">{card.sellerName}</strong></span>
+          <span className={`rounded-full px-2 py-0.5 font-medium ${card.approvals.seller ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
+            {card.approvals.seller ? "وافق" : "بانتظار الموافقة"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">المشتري: <strong className="text-foreground">{card.buyerName ?? "غير محدد"}</strong></span>
+          <span className={`rounded-full px-2 py-0.5 font-medium ${card.approvals.buyer ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>
+            {card.approvals.buyer ? "وافق" : "بانتظار الموافقة"}
+          </span>
         </div>
       </div>
 

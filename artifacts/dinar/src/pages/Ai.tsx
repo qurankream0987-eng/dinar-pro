@@ -3,6 +3,7 @@ import "./AiChat.css";
 import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
+import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn } from "@/features/ai/stream-ux";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ConversationSidebar } from "@/features/ai/ConversationSidebar";
 import { UsageSidebarCard } from "@/features/ai/UsageSidebarCard";
@@ -29,6 +30,7 @@ import {
   SearchRefinements,
 } from "@/features/ai/ConversationContent";
 import { ActiveConversationContext } from "@/features/ai/ControlSurface";
+import { CardContinuityProvider } from "@/features/ai/surface/card-continuity";
 import {
   ConversationItem,
   Welcome,
@@ -1303,26 +1305,22 @@ export default function AiPage() {
             setLocalMessages((current) =>
               (current ?? []).map((message) =>
                 message.id === assistantId
-                  ? { ...message, body: message.body + event.content }
+                  ? { ...message, body: mergeStreamDelta(message.body, event.content) }
                   : message,
               ),
             );
           }
           if (event.type === "complete") {
-            const blocks = event.assistantMessage.blocks?.length
-              ? event.assistantMessage.blocks
-              : (event.blocks ?? []);
-            const serverAssistant = { ...event.assistantMessage, blocks };
-            setLocalMessages((current) => {
-              const list = current ?? [];
-              return list.map((message) =>
-                message.id === userMessage.id
-                  ? event.userMessage
-                  : message.id === assistantId
-                    ? serverAssistant
-                    : message,
-              );
-            });
+            setLocalMessages((current) =>
+              reconcileCompletedTurn(
+                current ?? [],
+                userMessage.id,
+                assistantId,
+                event.userMessage,
+                event.assistantMessage,
+                event.blocks,
+              ),
+            );
             refreshConversationData(conversationId);
             setStage(null);
             setVerifyingTurn(null);
@@ -1343,7 +1341,7 @@ export default function AiPage() {
             if (location) {
               // A location is never kept for a later resend; the user shares again explicitly.
               setLocalMessages((current) =>
-                (current ?? []).filter((message) => message.id !== assistantId),
+                preserveInterruptedTurn(current ?? [], assistantId).messages,
               );
               return;
             }
@@ -1355,7 +1353,7 @@ export default function AiPage() {
               imageObjectPaths: photoPathsReady ? imageObjectPaths : undefined,
             });
             setLocalMessages((current) =>
-              (current ?? []).filter((message) => message.id !== assistantId),
+              preserveInterruptedTurn(current ?? [], assistantId).messages,
             );
           }
         },
@@ -2605,6 +2603,7 @@ export default function AiPage() {
                   className="ai-thread"
                 >
                   <ActiveConversationContext.Provider value={activeId}>
+                  <CardContinuityProvider key={activeId ?? "none"} scopeKey={activeId ?? undefined}>
                   <div
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
@@ -2663,6 +2662,7 @@ export default function AiPage() {
                       </div>
                     )}
                   </div>
+                  </CardContinuityProvider>
                   </ActiveConversationContext.Provider>
                 </div>
                 {showJumpToBottom && (
