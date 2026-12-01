@@ -270,8 +270,10 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
                 key={option.id}
                 type="button"
                 aria-pressed={option.selected}
-                aria-label={option.label}
+                aria-label={option.available ? option.label : `${option.label} — غير متاح`}
+                aria-disabled={!send || !option.available || undefined}
                 disabled={!send || !option.available}
+                data-available={String(option.available)}
                 onClick={() =>
                   send?.({
                     type: "SELECT_OPTION",
@@ -285,7 +287,7 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
                   option.selected
                     ? "border-amber-400 bg-amber-500/15 font-semibold text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_0_0_1px_rgba(242,184,75,0.35)] dark:text-amber-100"
                     : "border-border/80 bg-card/70 text-muted-foreground hover:border-amber-400/45 hover:text-foreground"
-                } ${option.available ? "" : "line-through opacity-45"}`}
+                } ${option.available ? "" : "line-through opacity-45 cursor-not-allowed"}`}
               >
                 {option.color && (
                   <span
@@ -295,8 +297,16 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
                   />
                 )}
                 <span>{option.label}</span>
-                {option.price && (
-                  <bdi className="ms-1 text-[11px] font-bold tabular-nums text-amber-700 dark:text-amber-300">
+                {!option.available && (
+                  <span className="text-[10px] font-normal">(غير متاح)</span>
+                )}
+                {option.available && option.delta && (
+                  <bdi dir="ltr" className="ms-1 text-[11px] font-bold tabular-nums text-amber-700 dark:text-amber-300">
+                    +{option.delta.label}
+                  </bdi>
+                )}
+                {option.available && !option.delta && option.price && (
+                  <bdi dir="ltr" className="ms-1 text-[11px] font-bold tabular-nums text-amber-700 dark:text-amber-300">
                     {option.price.label}
                   </bdi>
                 )}
@@ -448,21 +458,25 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
   card,
   onEvent,
   busy = false,
+  dir = "rtl",
 }: {
   card: SmartStoreCard;
   onEvent?: Send;
   busy?: boolean;
+  dir?: "rtl" | "ltr" | "auto";
 }) {
   const send = busy ? undefined : onEvent;
   const isBusiness = card.store.kind !== "INDIVIDUAL";
 
   return (
     <section
-      dir="rtl"
+      dir={dir}
       aria-label={card.store.name}
+      aria-busy={busy || undefined}
       data-testid="smart-store-card"
       data-vertical={card.vertical}
       data-revision={card.revision}
+      data-status={card.status}
       className="dinar-royal-store-card mt-3 w-full min-w-0 max-w-xl overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] [overflow-wrap:anywhere] [contain:layout_paint] dark:bg-[#07182e]/98"
     >
       {/* Notched Royal Blue & Gold Crown Header matching Owner Mockup 3 */}
@@ -542,7 +556,48 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
           </p>
         )}
 
+        {busy && (
+          <p
+            role="status"
+            aria-live="polite"
+            data-testid="smart-store-requoting"
+            className="rounded-xl border border-sky-400/35 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-foreground"
+          >
+            جاري تحديث السعر والتوفر من الخادم…
+          </p>
+        )}
+
+        {card.status !== "READY" && card.status !== "LOADING" && (
+          <p
+            role="status"
+            data-testid="smart-store-status-banner"
+            className="rounded-xl border border-amber-400/40 bg-amber-500/12 px-3 py-2 text-xs font-medium text-foreground"
+          >
+            {card.status === "STALE"
+              ? "تغيّرت بيانات المنتج لدى المتجر؛ راجع التحديث الأخير."
+              : card.status === "UNAVAILABLE"
+                ? "هذا العرض غير متاح حالياً لدى المتجر."
+                : "تعذر تحديث البطاقة حالياً من الخادم."}
+          </p>
+        )}
+
         <div data-slot="in-chat-payment-slot" aria-label="مساحة الدفع داخل المحادثة" />
+
+        {card.quote && card.quote.lines.length > 0 && (
+          <dl
+            className="space-y-1 rounded-xl border border-border/60 bg-muted/20 px-3 py-2 text-xs dark:border-sky-400/15 dark:bg-[#071526]/70"
+            data-testid="smart-store-quote-lines"
+          >
+            {card.quote.lines.map((line, idx) => (
+              <div key={idx} className="flex items-center justify-between gap-2">
+                <dt className="text-muted-foreground">{line.label}</dt>
+                <dd className="font-semibold tabular-nums text-foreground">
+                  <bdi dir="ltr">{line.amount.label}</bdi>
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
 
         <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-3.5 dark:border-sky-400/20">
           {card.quote ? (

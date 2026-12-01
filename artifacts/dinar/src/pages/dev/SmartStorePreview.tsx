@@ -6,6 +6,15 @@ import { useState } from "react";
 import { SmartStoreCard } from "@workspace/api-zod/smart-store-card";
 import { UnifiedCardShell } from "../../features/ai/surface/UnifiedCardShell";
 import {
+  ActionCard,
+  ComparisonCard,
+  OptionsCard,
+  ProductCard,
+  ResultCard,
+  StatusCard,
+  StoreCard,
+} from "../../features/ai/surface/SmartCards";
+import {
   CardContinuityProvider,
   CardContinuitySlot,
   resolveCardContinuityKey,
@@ -183,11 +192,184 @@ function G1UnifiedCardHarness({ dir }: { dir: "rtl" | "ltr" }) {
   );
 }
 
+function G2SmartCardsHarness({ dir }: { dir: "rtl" | "ltr" }) {
+  const isLtr = dir === "ltr";
+  const [color, setColor] = useState("navy");
+  const [size, setSize] = useState("m");
+  const [giftWrap, setGiftWrap] = useState(false);
+  const [qty, setQty] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [quote, setQuote] = useState({
+    totalLabel: isLtr ? "15.000 KWD" : "15.000 د.ك",
+    final: true,
+    lines: [{ label: isLtr ? "Base item × 1" : "السعر الأساسي × 1", amountLabel: isLtr ? "15.000 KWD" : "15.000 د.ك" }],
+  });
+  const [actionStatus, setActionStatus] = useState<"PENDING_CONFIRMATION" | "CONFIRMED">("PENDING_CONFIRMATION");
+
+  // Simulates server-authoritative quote response via fetch so browser tests verify zero client price math
+  const requestServerQuote = async (nextSize: string, nextGift: boolean, nextQty: number) => {
+    setBusy(true);
+    try {
+      const res = await fetch("/api/g2-preview-quote", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ size: nextSize, giftWrap: nextGift, quantity: nextQty, dir }),
+      });
+      if (res.ok) {
+        const body = (await res.json()) as { totalLabel?: string; final?: boolean; lines?: Array<{ label: string; amountLabel: string }> };
+        if (body.totalLabel) {
+          setQuote({ totalLabel: body.totalLabel, final: Boolean(body.final), lines: body.lines ?? [] });
+        }
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main
+      dir={dir}
+      className="dinar-chatgpt mx-auto max-w-5xl space-y-6 px-4 py-6"
+      data-testid="g2-harness"
+      data-dir={dir}
+    >
+      <header className="space-y-1">
+        <h1 className="text-xl font-bold text-foreground">
+          {isLtr ? "G2 Interactive Smart Cards & Product Options" : "معاينة G2: البطاقات الذكية السبع وخيارات المنتج"}
+        </h1>
+      </header>
+
+      <div className="dinar-action-group space-y-5">
+        <OptionsCard
+          title={isLtr ? "Tailored Linen Jacket" : "جاكيت كتان فاخر"}
+          subtitle={isLtr ? "Prices and availability come from the server" : "الأسعار والتوفر تأتي مباشرة من الخادم"}
+          dir={dir}
+          busy={busy}
+          quantity={qty}
+          quote={quote}
+          groups={[
+            {
+              groupId: "color",
+              label: isLtr ? "Color" : "اللون",
+              style: "SWATCH",
+              options: [
+                { id: "navy", label: isLtr ? "Navy" : "كحلي", color: "#0b2447", available: true, selected: color === "navy" },
+                { id: "sand", label: isLtr ? "Sand" : "رملي", color: "#d6c29f", available: true, selected: color === "sand" },
+                { id: "gold", label: isLtr ? "Limited Gold" : "ذهبي محدود", color: "#f2b84b", available: false, selected: false },
+              ],
+            },
+            {
+              groupId: "size",
+              label: isLtr ? "Size" : "المقاس",
+              style: "SIZE",
+              options: [
+                { id: "m", label: "M", available: true, selected: size === "m" },
+                { id: "xl", label: "XL", deltaLabel: isLtr ? "2.500 KWD" : "2.500 د.ك", available: true, selected: size === "xl" },
+              ],
+            },
+            {
+              groupId: "addons",
+              label: isLtr ? "Add-ons" : "إضافات",
+              style: "MULTI",
+              options: [
+                { id: "gift", label: isLtr ? "Gift wrap" : "تغليف هدية", deltaLabel: isLtr ? "1.000 KWD" : "1.000 د.ك", available: true, selected: giftWrap },
+              ],
+            },
+          ]}
+          onSelectOption={(groupId, optionId, selected) => {
+            if (groupId === "color") setColor(optionId);
+            if (groupId === "size") {
+              setSize(optionId);
+              void requestServerQuote(optionId, giftWrap, qty);
+            }
+            if (groupId === "addons" && optionId === "gift") {
+              setGiftWrap(selected);
+              void requestServerQuote(size, selected, qty);
+            }
+          }}
+          onQuantityChange={(next) => {
+            setQty(next);
+            void requestServerQuote(size, giftWrap, next);
+          }}
+          primaryActionLabel={isLtr ? "Add to cart" : "إضافة إلى السلة"}
+          onPrimaryAction={() => {}}
+        />
+
+        <ProductCard
+          title={isLtr ? "Wireless Studio Headphones" : "سماعات استوديو لاسلكية"}
+          priceLabel={isLtr ? "45.000 KWD" : "45.000 د.ك"}
+          sellerName={isLtr ? "Elite Electronics" : "متجر النخبة"}
+          city={isLtr ? "Kuwait City" : "مدينة الكويت"}
+          dir={dir}
+        />
+
+        <StoreCard
+          name={isLtr ? "Elite Electronics" : "متجر النخبة للإلكترونيات"}
+          verified
+          city={isLtr ? "Hawalli" : "حولي"}
+          category={isLtr ? "Electronics" : "إلكترونيات"}
+          modeLabel={isLtr ? "Direct inside Jassim" : "البيع داخل جاسم"}
+          dir={dir}
+          highlights={[
+            { id: "h1", title: isLtr ? "Headphones" : "سماعات", priceLabel: isLtr ? "45.000 KWD" : "45.000 د.ك", available: true },
+            { id: "h2", title: isLtr ? "Travel Case" : "حافظة سفر", priceLabel: isLtr ? "6.000 KWD" : "6.000 د.ك", available: false },
+          ]}
+        />
+
+        <ComparisonCard
+          title={isLtr ? "Side-by-Side Comparison" : "مقارنة سريعة"}
+          dir={dir}
+          columns={[
+            { key: "price", label: isLtr ? "Price" : "السعر" },
+            { key: "warranty", label: isLtr ? "Warranty" : "الضمان" },
+          ]}
+          items={[
+            { id: "c1", title: isLtr ? "Model A" : "الطراز أ", badge: isLtr ? "Best match" : "الأنسب", attributes: { price: "45.000", warranty: isLtr ? "2 years" : "سنتان" } },
+            { id: "c2", title: isLtr ? "Model B" : "الطراز ب", attributes: { price: "39.000", warranty: null } },
+          ]}
+        />
+
+        <ActionCard
+          title={isLtr ? "Confirm Selection" : "تأكيد الاختيار"}
+          description={isLtr ? "Confirming sends your selection to the server." : "التأكيد يرسل اختيارك إلى الخادم."}
+          status={actionStatus}
+          dir={dir}
+          onConfirm={() => setActionStatus("CONFIRMED")}
+          onCancel={() => {}}
+        />
+
+        <StatusCard
+          title={isLtr ? "Order #501 Status" : "حالة الطلب #501"}
+          statusLabel={isLtr ? "Preparing" : "قيد التجهيز"}
+          updatedAt="15:45"
+          dir={dir}
+          steps={[
+            { label: isLtr ? "Received" : "تم الاستلام", state: "DONE" },
+            { label: isLtr ? "Preparing" : "قيد التجهيز", state: "CURRENT" },
+            { label: isLtr ? "Delivery" : "التسليم", state: "PENDING" },
+          ]}
+        />
+
+        <ResultCard
+          title={isLtr ? "Verified Summary" : "ملخص النتيجة"}
+          summary={isLtr ? "Your request has been recorded." : "تم تسجيل طلبك بنجاح."}
+          dir={dir}
+          facts={[{ label: isLtr ? "Reference" : "المرجع", value: "ORD-501", ltr: true }]}
+        />
+      </div>
+    </main>
+  );
+}
+
 export default function SmartStorePreview() {
   const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   if (params?.get("g1") === "1") {
     const dir = params.get("dir") === "ltr" ? "ltr" : "rtl";
     return <G1UnifiedCardHarness dir={dir} />;
+  }
+  if (params?.get("g2") === "1") {
+    const dir = params.get("dir") === "ltr" ? "ltr" : "rtl";
+    return <G2SmartCardsHarness dir={dir} />;
   }
 
   const [listingId, setListingId] = useState("");
