@@ -1,29 +1,83 @@
-# JassimAI Arabic UI Copy Glossary (UI-14)
+# قاموس مصطلحات واجهة JassimAI (UI-14 / المهمة #18)
 
-## 1. Brand Naming Rules
-- **Always use:** «جاسم» or «JassimAI» (and «جاسم كونيكت» / «Jassim Connect» for the merchant partner platform).
-- **Never use:** «دينار» or «DINAR» as the platform brand name. «دينار» may appear **only** when referring to a country's actual currency (e.g., دينار كويتي، دينار أردني، دينار بحريني، دينار عراقي).
+هذا المستند هو المرجع الموحّد لجميع النصوص الظاهرة للمستخدم في واجهة **جاسم (JassimAI)** بالعربية (RTL) والإنجليزية (LTR)، ويُكمّله ملف الثوابت الموحد `artifacts/dinar/src/lib/ui-copy.ts`.
 
-## 2. Canonical Commerce & Platform Terms
-| Concept | Canonical Arabic Term | Avoid |
+---
+
+## 1. الهوية وشخصية جاسم في النصوص
+- **الاسم المعتمد دائماً:** «جاسم» أو `JassimAI`، وللمتاجر المتصلة «جاسم كونيكت» / `Jassim Connect`.
+- **الممنوع:** عدم استخدام «دينار» أو `DINAR` أو `BDINAR` كاسم للمنصة إطلاقاً. لا تظهر كلمة «دينار» إلا بوصفها عملة رسمية لدولة (مثل: دينار كويتي، دينار أردني، دينار بحريني، دينار عراقي).
+- **النبرة والأسلوب:** عربية فصحى ميسّرة وطبيعية، قصيرة ومباشرة، بلا حشو وبلا ترجمة حرفية ركيكة، وبلا رموز تعبيرية (Emoji).
+- **الصدق التشغيلي:** لا يُعرض نجاح أي عملية (طلب، اتفاق، تحديث) قبل تأكيد الخادم.
+
+---
+
+## 2. المصطلحات الموحدة للتجارة والمحادثة
+
+| المفهوم | المصطلح العربي المعتمد | المكافئ الإنجليزي (LTR) | يُتجنّب |
+|---|---|---|---|
+| سلعة أو خدمة معروضة | **عرض** (جمع: **عروض**) | Listing / Offer | إعلان (إلا للإعلان الممول) |
+| عرض مدفوع/مروّج | **إعلان ممول** | Sponsored Ad | إعلان مدفوع / Sponsored |
+| طلب شراء | **طلب** (جمع: **طلبات**) | Order | طلبية |
+| المشتري | **مشتري** | Buyer | زبون / عميل (في سياق الطلب) |
+| بائع فرد | **بائع** / **بائع فرد** | Seller / Individual Seller | — |
+| نشاط تجاري / متجر | **تاجر** / **متجر** / **متجر موثّق** | Merchant / Verified Store | — |
+| صفقة التفاوض والدفع المباشر | **صفقة** | Deal | معاملة مالية |
+| اتفاقية الشريك | **اتفاقية** (جمع: **اتفاقيات**) | Agreement | عقد تقني |
+| سلة التسوق | **السلة** | Cart | عربة |
+| دولة/سوق | **سوق** (مثل: سوق الكويت) | Market | — |
+| سوق تشغيل تقني (`PRE_LEGAL`) | **تشغيل تقني — الدفع نقدًا فقط** | Technical Mode — Cash Only | قريبًا (إن كان مفتوحاً تقنياً) |
+
+---
+
+## 3. نصوص الأزرار والإجراءات الموحدة (`UI_COPY.actions`)
+
+| المفتاح | العربية (RTL) | الإنجليزية (LTR) |
 |---|---|---|
-| Marketplace listing / offer | **عرض** (جمع: **عروض**) | إعلان (إلا للإعلان الممول) |
-| Paid / promoted listing | **إعلان ممول** | إعلان مدفوع / Sponsored |
-| Order | **طلب** (جمع: **طلبات**) | طلبية (تُوحَّد إلى «طلب») |
-| Buyer | **مشتري** | عميل / زبون (في سياق الطلب) |
-| Individual seller | **بائع** / **بائع فرد** | — |
-| Business merchant | **تاجر** / **متجر موثّق** | — |
-| Storefront | **متجر** | — |
-| Country market | **سوق** (مثل: سوق الكويت) | — |
-| Technical-only market (`PRE_LEGAL`) | **تشغيل تقني — الدفع نقدًا فقط** | قريبًا (إذا كان مفتوحًا تقنيًا) |
-| Refund obligation | **التزام استرداد** | obligation |
+| `confirm` | تأكيد | Confirm |
+| `cancel` | إلغاء | Cancel |
+| `addToCart` | إضافة إلى السلة | Add to cart |
+| `viewDetails` | عرض التفاصيل | View details |
+| `showDetails` | عرض التفاصيل | Show details |
+| `hideDetails` | إخفاء التفاصيل | Hide details |
+| `hideCard` | إخفاء البطاقة | Hide card |
+| `restoreCard` | استعادة البطاقة | Restore card |
+| `retrySafely` | إعادة المحاولة بأمان | Retry safely |
+| `close` | إغلاق | Close |
 
-## 3. Error & Status Message Rules
-1. **Short & actionable:** State what happened and what the user should do next (1–2 sentences max).
-2. **Never fabricate success:** Pending payment or submission states must say «بانتظار تأكيد...» until the server confirms.
-3. **Zero English leaks:** Technical terms (`obligation`, `sandbox`, raw status enums) must never appear raw in user-facing Arabic copy.
-4. **Numbers & currencies:** Always wrap numeric amounts, phone numbers, and reference codes in `<bdi dir="ltr">` with `tabular-nums`, and always read prices/currencies from the server.
+---
 
-## 4. Fixes Applied in This Pass
-- Fixed leaked English word `obligation` → `التزام استرداد كامل` in `artifacts/dinar/src/features/WhopPayment.tsx`.
-- Verified zero remaining «دينار» brand leaks across `artifacts/dinar/src/pages/` and `artifacts/dinar/src/features/`.
+## 4. الحالات والشارات الموحدة (`UI_COPY.states`)
+
+| الحالة | العربية (RTL) | الإنجليزية (LTR) | النبرة البصرية |
+|---|---|---|---|
+| `LOADING` | جاري تحميل بيانات البطاقة… | Loading card data… | `INFO` |
+| `PENDING_REVIEW` | بانتظار المراجعة | Pending review | `GOLD` |
+| `CONFIRMED` | مؤكدة | Confirmed | `SUCCESS` |
+| `SUCCESS` | تم تحديث البطاقة بنجاح. | Card updated successfully. | `SUCCESS` |
+| `CANCELLED` | ملغاة | Cancelled | `WARNING` |
+| `EXPIRED` | منتهية الصلاحية | Expired | `WARNING` |
+| `STALE` | تحتاج تحديثًا | Needs update | `WARNING` |
+| `UNAVAILABLE` | غير متاح | Unavailable | `WARNING` |
+| `EMPTY` | لا توجد بيانات متاحة للعرض حالياً. | No data available to display. | `INFO` |
+| `DISABLED` | الإجراءات في هذه البطاقة غير متاحة حالياً. | Actions on this card are currently unavailable. | `WARNING` |
+| `ERROR` | تعذر تحميل بيانات هذه البطاقة حالياً. | Unable to load this card right now. | `DANGER` |
+| `INTERRUPTED` | انقطع البث قبل اكتمال الرد؛ تم حفظ الجزء الذي وصل بأمان. | Stream interrupted; received content preserved. | `WARNING` |
+
+---
+
+## 5. قواعد العربية واللهجات والنصوص المختلطة (RTL / LTR)
+1. **اللهجات في المحادثة مقابل ثبات الواجهة:** يتفهم جاسم اللهجات العربية في المحادثة بحرية (خليجي، شامي، مصري، مغاربي)، بينما تبقى جميع تسميات الأزرار والبطاقات والحالات والاتفاقيات باللغة العربية الفصحى الميسّرة الموحّدة. لا تُنشأ أي طبقة تحويل لهجات مصطنعة في الواجهة.
+2. **العزل ثنائي الاتجاه (`Bidi`):**
+   - الرموز اللاتينية، وأسماء المنتجات الإنجليزية، وأكواد المراجع (`ORD-2026-99`)، والمبالغ المرتبطة برموز العملات (`349.500 KWD`)، وأرقام الهواتف الدولية (`+965...`) تُعزل داخل `<bdi dir="ltr">` مع `tabular-nums` للأرقام.
+   - الأرقام المفردة المضمنة في سياق عربي (مثل «موديل 2015») تُترك لخوارزمية Unicode Bidi الأصلية دون كسر.
+3. **رسائل الخطأ الخالية من المصطلحات التقنية:**
+   - يُمنع ظهور أي مصطلحات تقنية للمستخدم العادي (`HTTP`, `409`, `500`, `JSON`, `SQL`, `Zod`, `stack`, `undefined`, `null`).
+   - تُمرر جميع الأخطاء عبر `friendlyError` في `artifacts/dinar/src/lib/errors.ts`.
+
+---
+
+## 6. سجل المراجعة والتوحيد (G5)
+- فحص شامل لجميع ملفات `artifacts/dinar/src/`: **صفر** تسربات لاسم «دينار» كعلامة تجارية، و**صفر** أزرار إنجليزية خام في الصفحات العربية.
+- إنشاء سجل الثوابت الموحّد [ui-copy.ts](file:///C:/Users/dell/.gemini/antigravity/scratch/dinar-pro/artifacts/dinar/src/lib/ui-copy.ts) وربطه بإطار البطاقات الموحّد (`UnifiedCardShell.tsx`).
+- إضافة اختبارات الحراسة الآلية [g5-copy-glossary.test.tsx](file:///C:/Users/dell/.gemini/antigravity/scratch/dinar-pro/artifacts/dinar/test/g5-copy-glossary.test.tsx).

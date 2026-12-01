@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, EyeOff, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { getUiCopy } from "@/lib/ui-copy";
 import { SurfaceCard, SurfaceHeader, SurfaceNotice } from "./primitives";
 import type { SURFACE_ICONS } from "@workspace/api-zod/surface-composition";
 
@@ -94,6 +95,7 @@ export function UnifiedCardShell({
   continuity,
 }: UnifiedCardShellProps) {
   const [detailsOpen, setDetailsOpen] = useState(defaultExpanded);
+  const copy = getUiCopy(dir);
   const isLtr = dir === "ltr";
   const isLoading = state === "LOADING";
   const isDisabled = state === "DISABLED";
@@ -107,7 +109,7 @@ export function UnifiedCardShell({
   const resolvedNoticeText = stateMessage ?? (defaultNotice ? (isLtr ? defaultNotice.en : defaultNotice.ar) : undefined);
 
   if (continuity?.collapsed) {
-    const restoreText = continuity.restoreLabel ?? (isLtr ? "Restore card" : "استعادة البطاقة");
+    const restoreText = continuity.restoreLabel ?? copy.actions.restoreCard;
     return (
       <div
         className="ds-size"
@@ -141,9 +143,9 @@ export function UnifiedCardShell({
     );
   }
 
-  const toggleShowText = expandLabel ?? (isLtr ? "Show details" : "عرض التفاصيل");
-  const toggleHideText = collapseDetailsLabel ?? (isLtr ? "Hide details" : "إخفاء التفاصيل");
-  const hideCardText = continuity?.hideLabel ?? (isLtr ? "Hide card" : "إخفاء البطاقة");
+  const toggleShowText = expandLabel ?? copy.actions.showDetails;
+  const toggleHideText = collapseDetailsLabel ?? copy.actions.hideDetails;
+  const hideCardText = continuity?.hideLabel ?? copy.actions.hideCard;
 
   return (
     <div className="ds-size" data-size={size} dir={dir}>
