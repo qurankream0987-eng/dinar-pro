@@ -29,6 +29,7 @@ import {
   SearchRefinements,
 } from "@/features/ai/ConversationContent";
 import { ActiveConversationContext } from "@/features/ai/ControlSurface";
+import { CardContinuityProvider } from "@/features/ai/surface/card-continuity";
 import {
   ConversationItem,
   Welcome,
@@ -2605,6 +2606,7 @@ export default function AiPage() {
                   className="ai-thread"
                 >
                   <ActiveConversationContext.Provider value={activeId}>
+                  <CardContinuityProvider key={activeId ?? "none"} scopeKey={activeId ?? undefined}>
                   <div
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
@@ -2663,6 +2665,7 @@ export default function AiPage() {
                       </div>
                     )}
                   </div>
+                  </CardContinuityProvider>
                   </ActiveConversationContext.Provider>
                 </div>
                 {showJumpToBottom && (

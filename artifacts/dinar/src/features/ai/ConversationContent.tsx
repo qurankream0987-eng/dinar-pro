@@ -45,6 +45,8 @@ import { animateListingToBasket } from "./cart-basket-animation";
 import { ListingManagementPreviewCard } from "./ListingManagementPreviewCard";
 import { ListingTable } from "./surface/ListingTable";
 import { ComposedSurfaceView } from "./surface/ComposedSurface";
+import { CardEnvelopeProvider } from "./surface/ComposedSurface";
+import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
 import { BusinessSummaryPanel, isBusinessInsight } from "./BusinessSummaryPanel";
 import { RichText } from "./RichText";
@@ -55,7 +57,6 @@ import { DealCardPanel, isDealCard } from "./DealCardPanel";
 import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
-import { CardEnvelopeProvider } from "./surface/ComposedSurface";
 import type { LocationSubmission } from "./delivery-types";
 
 class BlockBoundary extends Component<
@@ -1457,24 +1458,69 @@ const MessageTurn = memo(function MessageTurn({
             </div>
           ))}
         {assistant &&
-          message.blocks?.map((block, index) => index === chipIndex ? null : (
-            <fieldset disabled={busy} aria-busy={busy || undefined} className="dinar-action-group" data-surface-size={block.type === "SURFACE" && block.payload.surface ? conversationSurfaceSize(block.payload.surface) : "WIDE"} key={`${block.type}-${block.payload?.resultSetId}`}>
-              <BlockBoundary>
-                <CardEnvelopeProvider value={block.payload.card}>
-                  <ResultBlock
-                    block={block}
-                    activeWorkflow={activeWorkflow}
-                    activeResults={activeResults}
-                    onAdd={onAdd}
-                    addingListingId={addingListingId}
-                    onSend={onSend}
-                    onSelectMarket={onSelectMarket}
-                    key={`${block.type}-${block.payload?.resultSetId}`}
-                  />
-                </CardEnvelopeProvider>
-              </BlockBoundary>
-            </fieldset>
-          ))}
+          message.blocks?.map((block, index) => {
+            if (index === chipIndex) return null;
+            const envelopeCard = block.payload?.card as { surfaceId?: string; status?: { lifecycle?: string } } | undefined;
+            const displaySurface = block.payload?.displaySurface as { label?: string } | undefined;
+            const continuityKey = resolveCardContinuityKey({
+              surfaceId: envelopeCard?.surfaceId,
+              resultSetId: block.payload?.resultSetId,
+              blockType: block.type,
+            });
+            const rawPayload = block.payload as Record<string, unknown> | undefined;
+            const continuityLabel =
+              displaySurface?.label ||
+              (typeof rawPayload?.title === "string" && rawPayload.title) ||
+              (block.type === "LISTING_RESULTS" ? "نتائج البحث" : "بطاقة تفاعلية");
+            const lifecycle = envelopeCard?.status?.lifecycle;
+            const continuityStatus =
+              lifecycle === "CONFIRMED"
+                ? "مؤكدة"
+                : lifecycle === "PENDING_REVIEW"
+                  ? "بانتظار المراجعة"
+                  : lifecycle === "CANCELLED"
+                    ? "ملغاة"
+                    : lifecycle === "EXPIRED"
+                      ? "منتهية الصلاحية"
+                      : lifecycle === "FAILED"
+                        ? "تعذر التنفيذ"
+                        : undefined;
+            const continuityTone =
+              lifecycle === "CONFIRMED"
+                ? "SUCCESS"
+                : lifecycle === "PENDING_REVIEW"
+                  ? "GOLD"
+                  : lifecycle === "CANCELLED" || lifecycle === "EXPIRED"
+                    ? "WARNING"
+                    : lifecycle === "FAILED"
+                      ? "DANGER"
+                      : "NEUTRAL";
+            return (
+              <fieldset disabled={busy} aria-busy={busy || undefined} className="dinar-action-group" data-surface-size={block.type === "SURFACE" && block.payload.surface ? conversationSurfaceSize(block.payload.surface) : "WIDE"} key={`${block.type}-${block.payload?.resultSetId}`}>
+                <BlockBoundary>
+                  <CardEnvelopeProvider value={block.payload.card}>
+                    <CardContinuitySlot
+                      cardKey={continuityKey}
+                      label={continuityLabel}
+                      statusLabel={continuityStatus}
+                      tone={continuityTone}
+                    >
+                      <ResultBlock
+                        block={block}
+                        activeWorkflow={activeWorkflow}
+                        activeResults={activeResults}
+                        onAdd={onAdd}
+                        addingListingId={addingListingId}
+                        onSend={onSend}
+                        onSelectMarket={onSelectMarket}
+                        key={`${block.type}-${block.payload?.resultSetId}`}
+                      />
+                    </CardContinuitySlot>
+                  </CardEnvelopeProvider>
+                </BlockBoundary>
+              </fieldset>
+            );
+          })}
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
             <MessageSmartStoreCard messageId={message.id} />

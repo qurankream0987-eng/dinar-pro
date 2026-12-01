@@ -4,6 +4,14 @@
  */
 import { useState } from "react";
 import { SmartStoreCard } from "@workspace/api-zod/smart-store-card";
+import { UnifiedCardShell } from "../../features/ai/surface/UnifiedCardShell";
+import {
+  CardContinuityProvider,
+  CardContinuitySlot,
+  resolveCardContinuityKey,
+} from "../../features/ai/surface/card-continuity";
+import { RichText } from "../../features/ai/RichText";
+import "../../pages/AiChat.css";
 import { SMART_STORE_FIXTURES } from "@workspace/api-zod/smart-store-card-fixtures";
 import { SmartStoreCardView } from "../../features/ai/smart-store/SmartStoreCardView";
 import { useLiveSmartStoreCard } from "../../features/ai/smart-store/useLiveSmartStoreCard";
@@ -36,7 +44,152 @@ function LiveCard({ initial }: { initial: SmartStoreCard }) {
   );
 }
 
+function G1UnifiedCardHarness({ dir }: { dir: "rtl" | "ltr" }) {
+  const isLtr = dir === "ltr";
+  const [opStatus, setOpStatus] = useState<"PENDING_REVIEW" | "CONFIRMED">("PENDING_REVIEW");
+  const [execCount, setExecCount] = useState(0);
+  const opKey = resolveCardContinuityKey({ operationId: "op-g1-99", resultSetId: "rs-g1-99" });
+
+  const untrustedSample = [
+    isLtr
+      ? "Trusted assistant answer stays visible even if model text contains an untrusted card block."
+      : "تبقى الإجابة النصية الموثوقة ظاهرة حتى لو احتوى نص النموذج على كتلة بطاقة غير موثوقة.",
+    "",
+    "```jassim-card",
+    '{"version":1,"cardId":"fake-99","vertical":"FOOD","title":"Untrusted Fake Card","basePriceMinor":1,"currency":"KWD"}',
+    "```",
+  ].join("\n");
+
+  return (
+    <main
+      dir={dir}
+      className="dinar-chatgpt mx-auto max-w-5xl space-y-6 px-4 py-6"
+      data-testid="g1-harness"
+      data-dir={dir}
+    >
+      <header className="space-y-1">
+        <h1 className="text-xl font-bold text-foreground">
+          {isLtr ? "G1 Unified Card Shell & Continuity Showcase" : "معاينة G1: الإطار الموحد للبطاقات واستمرارها"}
+        </h1>
+        <p className="text-sm text-muted-foreground" data-testid="g1-op-tracker" data-exec-count={execCount} data-op-status={opStatus}>
+          {isLtr
+            ? `Operation op-g1-99 · Status: ${opStatus} · Executions: ${execCount}`
+            : `العملية op-g1-99 · الحالة: ${opStatus === "CONFIRMED" ? "مؤكدة" : "بانتظار المراجعة"} · عدد التنفيذات: ${execCount}`}
+        </p>
+        <div className="flex flex-wrap gap-2 pt-2">
+          <button
+            type="button"
+            className="ds-card-continuity-btn"
+            data-testid="g1-simulate-server-update"
+            onClick={() => setOpStatus("CONFIRMED")}
+          >
+            {isLtr ? "Simulate server update (CONFIRMED)" : "محاكاة تحديث الخادم (مؤكدة)"}
+          </button>
+        </div>
+      </header>
+
+      <CardContinuityProvider scopeKey={`g1-preview-${dir}`}>
+        <div className="dinar-action-group space-y-5">
+          {/* Interactive Continuity + Summary/Details Card */}
+          <CardContinuitySlot
+            cardKey={opKey}
+            label={isLtr ? "Order #104 Review" : "مراجعة الطلب #104"}
+            statusLabel={opStatus === "CONFIRMED" ? (isLtr ? "Confirmed" : "مؤكدة") : (isLtr ? "Pending Review" : "بانتظار المراجعة")}
+            tone={opStatus === "CONFIRMED" ? "SUCCESS" : "GOLD"}
+            dir={dir}
+            preserveMounted
+          >
+            <UnifiedCardShell
+              label={isLtr ? "Order #104 Review" : "مراجعة الطلب #104"}
+              size="MEDIUM"
+              dir={dir}
+              tone={opStatus === "CONFIRMED" ? "SUCCESS" : "GOLD"}
+              state={opStatus === "CONFIRMED" ? "SUCCESS" : "READY"}
+              stateMessage={
+                opStatus === "CONFIRMED"
+                  ? isLtr
+                    ? "Confirmed by server."
+                    : "تم التأكيد من الخادم."
+                  : undefined
+              }
+              testId="g1-continuity-card"
+              headerProps={{
+                title: isLtr ? "Order #104 Review" : "مراجعة الطلب #104",
+                subtitle: isLtr ? "Linked to canonical operation op-g1-99" : "مرتبطة بمعرّف العملية المعتمد op-g1-99",
+                badge: {
+                  label: opStatus === "CONFIRMED" ? (isLtr ? "Confirmed" : "مؤكدة") : (isLtr ? "Pending" : "بانتظار المراجعة"),
+                  tone: opStatus === "CONFIRMED" ? "SUCCESS" : "GOLD",
+                },
+                source: isLtr ? "Jassim Record" : "سجل جاسم",
+                icon: "RECEIPT",
+              }}
+              summary={
+                <p className="ds-text">
+                  {isLtr ? "Latest server state is preserved across hide and restore." : "تُحفظ أحدث حالة من الخادم عند الإخفاء والاستعادة دون تكرار العملية."}
+                </p>
+              }
+              details={
+                <p className="ds-text">
+                  {isLtr ? "Operation ID: op-g1-99 · Zero duplicate requests on restore." : "معرّف العملية: op-g1-99 · لا يُعاد إرسال أي طلب عند الاستعادة."}
+                </p>
+              }
+              footer={
+                <button
+                  type="button"
+                  className="ds-card-continuity-btn"
+                  data-testid="g1-exec-action"
+                  onClick={() => setExecCount((c) => c + 1)}
+                >
+                  {isLtr ? "Explicit User Action" : "إجراء صريح من المستخدم"}
+                </button>
+              }
+            />
+          </CardContinuitySlot>
+
+          {/* COMPACT, WIDE, and States showcase */}
+          <UnifiedCardShell
+            label={isLtr ? "Compact Loading Card" : "بطاقة تحميل مصغرة"}
+            size="COMPACT"
+            dir={dir}
+            state="LOADING"
+            testId="g1-loading-card"
+            headerProps={{ title: isLtr ? "Loading State" : "حالة التحميل", icon: "CLOCK" }}
+          />
+
+          <UnifiedCardShell
+            label={isLtr ? "Wide Error Card" : "بطاقة خطأ عريضة"}
+            size="WIDE"
+            dir={dir}
+            state="ERROR"
+            testId="g1-error-card"
+            headerProps={{ title: isLtr ? "Error State" : "حالة الخطأ", icon: "INFO" }}
+          />
+
+          <UnifiedCardShell
+            label={isLtr ? "Empty & Disabled Card" : "حالة الفراغ"}
+            size="MEDIUM"
+            dir={dir}
+            state="EMPTY"
+            testId="g1-empty-card"
+            headerProps={{ title: isLtr ? "Empty State" : "حالة الفراغ", icon: "TAG" }}
+          />
+        </div>
+      </CardContinuityProvider>
+
+      <section className="rounded-xl border border-border p-4" data-testid="g1-untrusted-text-section">
+        <RichText body={untrustedSample} />
+      </section>
+    </main>
+  );
+}
+
 export default function SmartStorePreview() {
+  const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+  if (params?.get("g1") === "1") {
+    const dir = params.get("dir") === "ltr" ? "ltr" : "rtl";
+    return <G1UnifiedCardHarness dir={dir} />;
+  }
+
   const [listingId, setListingId] = useState("");
   const [live, setLive] = useState<SmartStoreCard>();
   const [error, setError] = useState("");

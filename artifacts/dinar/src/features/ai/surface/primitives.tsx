@@ -38,24 +38,28 @@ export function SurfaceCard({
   tone = "NEUTRAL",
   state,
   status,
+  dir = "rtl",
   testId,
   card,
+  className,
   children,
 }: {
   label: string;
   tone?: Tone;
   state?: string;
   status?: string;
+  dir?: "rtl" | "ltr" | "auto";
   testId?: string;
   /** The server envelope that governs this card; exposed as data for tests and inspection. */
   card?: { schemaVersion?: number; surfaceId?: string; lifecycle?: string };
+  className?: string;
   children: ReactNode;
 }) {
   return (
     <section
-      dir="rtl"
+      dir={dir}
       aria-label={label}
-      className="ai-surface ds-card mt-3"
+      className={cn("ai-surface ds-card mt-3", className)}
       data-tone={tone}
       data-state={state}
       data-status={status}
