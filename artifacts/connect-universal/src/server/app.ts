@@ -71,6 +71,8 @@ async function readJson(request: Request): Promise<Record<string, unknown>> {
 
 export function createHandler(options: AppOptions): (request: Request) => Promise<Response> {
   const { service, adminToken } = options;
+  /** In-flight executions that the host can cancel by its own request id. */
+  const inflight = new Map<string, AbortController>();
 
   const authenticate = (request: Request): Context => {
     const token = request.headers.get("x-connect-token") ?? "";
@@ -177,7 +179,7 @@ export function createHandler(options: AppOptions): (request: Request) => Promis
       return json(created, 201);
     }
 
-    const connectionMatch = /^\/api\/v1\/connections\/([0-9a-f-]{36})(?:\/(grants|credentials|oauth\/start|oauth\/status))?$/.exec(url.pathname);
+    const connectionMatch = /^\/api\/v1\/connections\/([0-9a-f-]{36})(?:\/(grants|credentials|refresh|oauth|oauth\/start|oauth\/status))?$/.exec(url.pathname);
     if (connectionMatch) {
       const connectionId = connectionMatch[1]!;
       const action = connectionMatch[2];
@@ -196,9 +198,23 @@ export function createHandler(options: AppOptions): (request: Request) => Promis
         const body = await readJson(request);
         return json(service.sealCredential(context.tenantId, connectionId, body.credential), 201);
       }
+      if (action === "refresh" && request.method === "POST") {
+        return json(await service.refreshConnection(context.tenantId, connectionId, context.actorId));
+      }
+      if (action === "oauth" && request.method === "DELETE") {
+        return json(await service.disconnectOAuth(context.tenantId, connectionId, context.actorId));
+      }
       if (action === "oauth/start" && request.method === "POST") {
         const body = await readJson(request);
-        return json(await service.startOAuth(context.tenantId, connectionId, context.actorId, body as never));
+        if (typeof body.redirectUri !== "string") throw new ConnectError("INVALID_REQUEST", "عنوان العودة مطلوب");
+        return json(
+          await service.startOAuth(context.tenantId, connectionId, context.actorId, {
+            redirectUri: body.redirectUri,
+            scopes: Array.isArray(body.scopes) ? body.scopes.filter((scope): scope is string => typeof scope === "string") : [],
+            ...(typeof body.clientId === "string" ? { clientId: body.clientId } : {}),
+            ...(typeof body.clientSecret === "string" ? { clientSecret: body.clientSecret } : {}),
+          }),
+        );
       }
       if (action === "oauth/status" && request.method === "GET") {
         service.store.requireConnection(context.tenantId, connectionId);
@@ -210,6 +226,32 @@ export function createHandler(options: AppOptions): (request: Request) => Promis
     if (url.pathname === "/api/v1/tools" && request.method === "GET") {
       const query = (url.searchParams.get("q") ?? "").slice(0, 120);
       return json({ tools: service.search(context.tenantId, query, Number(url.searchParams.get("limit") ?? 10)) });
+    }
+    if (url.pathname === "/api/v1/tools/search" && request.method === "GET") {
+      const access = url.searchParams.get("access");
+      return json({
+        page: service.runtime.search({
+          tenantId: context.tenantId,
+          query: (url.searchParams.get("q") ?? "").slice(0, 120),
+          ...(url.searchParams.get("intent") ? { intent: (url.searchParams.get("intent") ?? "").slice(0, 200) } : {}),
+          ...(url.searchParams.get("connectionId") ? { connectionId: url.searchParams.get("connectionId") ?? undefined } : {}),
+          ...(access === "READ" || access === "WRITE" || access === "EXECUTE" ? { access } : {}),
+          ...(url.searchParams.get("grantedOnly") === "1" ? { grantedOnly: true } : {}),
+          ...(url.searchParams.get("cursor") ? { cursor: url.searchParams.get("cursor") } : {}),
+          limit: Number(url.searchParams.get("limit") ?? 10),
+          ...(url.searchParams.get("maxTokens") ? { maxTokens: Number(url.searchParams.get("maxTokens")) } : {}),
+        }),
+      });
+    }
+    if (url.pathname === "/api/v1/tools/load" && request.method === "POST") {
+      const body = await readJson(request);
+      const ids = Array.isArray(body.capabilityIds)
+        ? body.capabilityIds.filter((id): id is string => typeof id === "string").slice(0, 25)
+        : [];
+      return json(service.runtime.load({ tenantId: context.tenantId, capabilityIds: ids }));
+    }
+    if (url.pathname === "/api/v1/tools/stats" && request.method === "GET") {
+      return json({ stats: service.runtime.stats(context.tenantId) });
     }
 
     // ── approvals ────────────────────────────────────────────────────────────────────────────
@@ -239,16 +281,31 @@ export function createHandler(options: AppOptions): (request: Request) => Promis
       if (typeof body.connectionId !== "string" || typeof body.capabilityKey !== "string") {
         throw new ConnectError("INVALID_REQUEST", "حدد الاتصال والقدرة");
       }
-      const outcome = await service.execute({
-        tenantId: context.tenantId,
-        actorId: context.actorId,
-        connectionId: body.connectionId,
-        capabilityKey: body.capabilityKey,
-        args: (body.arguments ?? {}) as Record<string, unknown>,
-        ...(typeof body.approvalId === "string" ? { approvalId: body.approvalId } : {}),
-        ...(typeof body.idempotencyKey === "string" ? { idempotencyKey: body.idempotencyKey } : {}),
-      });
-      return json({ result: outcome });
+      const requestId = typeof body.requestId === "string" ? body.requestId.slice(0, 120) : null;
+      const controller = requestId ? new AbortController() : null;
+      if (requestId && controller) inflight.set(requestId, controller);
+      try {
+        const outcome = await service.execute({
+          tenantId: context.tenantId,
+          actorId: context.actorId,
+          connectionId: body.connectionId,
+          capabilityKey: body.capabilityKey,
+          args: (body.arguments ?? {}) as Record<string, unknown>,
+          ...(typeof body.approvalId === "string" ? { approvalId: body.approvalId } : {}),
+          ...(typeof body.idempotencyKey === "string" ? { idempotencyKey: body.idempotencyKey } : {}),
+          ...(controller ? { signal: controller.signal } : {}),
+        });
+        return json({ result: outcome });
+      } finally {
+        if (requestId) inflight.delete(requestId);
+      }
+    }
+    const cancelMatch = /^\/api\/v1\/execute\/([A-Za-z0-9_.:-]{1,120})\/cancel$/.exec(url.pathname);
+    if (cancelMatch && request.method === "POST") {
+      const controller = inflight.get(cancelMatch[1]!);
+      if (!controller) return json({ cancelled: false, reason: "NOT_RUNNING" });
+      controller.abort();
+      return json({ cancelled: true });
     }
 
     // ── audit / observability ────────────────────────────────────────────────────────────────

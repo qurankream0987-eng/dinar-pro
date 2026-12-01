@@ -15,9 +15,13 @@ import type { Db } from "../store/db";
 import { Vault } from "../vault/vault";
 import { CredentialManager } from "../authz/credentials";
 import { OAuthManager, type OAuthClientConfig } from "../authz/oauth";
-import { adapterFor } from "../adapters";
+import { AdapterRegistry } from "../adapters";
 import { ExecutionEngine } from "../exec/engine";
 import { requiresUserConsent } from "../authz/policy";
+import { ToolRuntime } from "../runtime/tool-runtime";
+import { capabilityState } from "../registry/state";
+import type { BrowserAutomationBridge, WebMcpBridge } from "../browser/contracts";
+import type { OwnerAction } from "../core/types";
 
 export interface ConnectServiceDeps {
   db: Db;
@@ -26,6 +30,16 @@ export interface ConnectServiceDeps {
   logger?: Logger;
   /** Test seam: lets the acceptance suite reuse a discovered report. */
   discovery?: (url: string, options: DiscoverOptions) => ReturnType<typeof discoverSite>;
+  /** Authorized browser bridges. Without them WebMCP and browser fallback stay off. */
+  bridges?: { webmcp?: WebMcpBridge | null; browser?: BrowserAutomationBridge | null };
+  features?: { ucp?: boolean; a2a?: boolean; browserFallback?: boolean };
+  /** One Jassim application identity per provider, resolved only when the provider allows it. */
+  oauthClient?: {
+    preRegistered?: { clientId: string; clientSecret?: string };
+    /** Public https URL of Jassim's Client ID Metadata Document. */
+    metadataDocumentUrl?: string;
+    allowDynamicRegistration?: boolean;
+  };
 }
 
 export interface CreateConnectionInput {
@@ -48,6 +62,11 @@ export class ConnectService {
   readonly credentials: CredentialManager;
   readonly oauth: OAuthManager;
   readonly engine: ExecutionEngine;
+  readonly adapters: AdapterRegistry;
+  readonly runtime: ToolRuntime;
+  readonly bridges: { webmcp: WebMcpBridge | null; browser: BrowserAutomationBridge | null };
+  private readonly features: { ucp: boolean; a2a: boolean; browserFallback: boolean };
+  private readonly oauthClient: ConnectServiceDeps["oauthClient"];
   private readonly logger: Logger;
   private readonly discovery: (url: string, options: DiscoverOptions) => ReturnType<typeof discoverSite>;
 
@@ -59,6 +78,14 @@ export class ConnectService {
     this.client = new SafeHttpClient(this.policy, this.logger);
     this.credentials = new CredentialManager(this.store, this.vault);
     this.oauth = new OAuthManager(this.store, this.vault, this.client, this.policy);
+    this.bridges = { webmcp: deps.bridges?.webmcp ?? null, browser: deps.bridges?.browser ?? null };
+    this.features = {
+      ucp: deps.features?.ucp !== false,
+      a2a: deps.features?.a2a !== false,
+      browserFallback: deps.features?.browserFallback !== false,
+    };
+    this.oauthClient = deps.oauthClient;
+    this.adapters = new AdapterRegistry(this.bridges);
     this.engine = new ExecutionEngine({
       store: this.store,
       credentials: this.credentials,
@@ -66,13 +93,26 @@ export class ConnectService {
       client: this.client,
       policy: this.policy,
       logger: this.logger,
+      adapters: this.adapters,
     });
+    this.runtime = new ToolRuntime({ store: this.store, engine: this.engine });
     this.discovery = deps.discovery ?? ((url, options) => discoverSite(url, options));
   }
 
   async discover(url: string): Promise<DiscoveryReport> {
-    const result = await this.discovery(url, { policy: this.policy });
+    const result = await this.discovery(url, this.discoveryOptions());
     return result.report;
+  }
+
+  private discoveryOptions(): DiscoverOptions {
+    return {
+      policy: this.policy,
+      enableUcp: this.features.ucp,
+      enableA2a: this.features.a2a,
+      browserFallback: this.features.browserFallback,
+      ...(this.bridges.webmcp ? { webmcp: this.bridges.webmcp } : {}),
+      ...(this.bridges.browser ? { browser: this.bridges.browser } : {}),
+    };
   }
 
   async createConnection(input: CreateConnectionInput) {
@@ -84,8 +124,14 @@ export class ConnectService {
         { unknown: report.limits.unknown.slice(0, 5), refused: report.limits.refused.slice(0, 5) },
       );
     }
-    const endpoint = new URL(report.site.url).origin;
-    const protocol = report.protocols.openapi.documents.length ? "OPENAPI" : "MCP";
+    const first = report.capabilities[0];
+    const endpoint =
+      first?.operation.protocol === "A2A" && first.operation.endpoint
+        ? first.operation.endpoint
+        : first?.operation.protocol === "WEBMCP" || first?.operation.protocol === "BROWSER"
+          ? (first.operation.pageUrl ?? new URL(report.site.url).origin)
+          : new URL(report.site.url).origin;
+    const protocol = first?.operation.protocol ?? "OPENAPI";
     const connection = this.store.insertConnection({
       tenantId: input.tenantId,
       siteUrl: report.site.url,
@@ -103,6 +149,7 @@ export class ConnectService {
     });
 
     const capabilities = this.store.replaceCapabilities(input.tenantId, connection.id, report.site.hostname, report.capabilities);
+    this.runtime.invalidate(input.tenantId);
 
     // Default is DENY: only what the owner selected becomes usable.
     const allowAll = input.grants === "all";
@@ -158,12 +205,42 @@ export class ConnectService {
     };
   }
 
+  /**
+   * Re-runs discovery for an existing connection. Grants survive; a changed operation digest makes
+   * the capability DEGRADED and blocks writes until the owner re-verifies it.
+   */
+  async refreshConnection(tenantId: string, connectionId: string, actorId: string) {
+    const connection = this.store.requireConnection(tenantId, connectionId);
+    if (connection.status !== "ACTIVE") throw new ConnectError("CONNECTION_REVOKED", "هذا الاتصال ملغى");
+    const report = await this.discover(connection.site_url);
+    this.store.replaceCapabilities(tenantId, connectionId, report.site.hostname, report.capabilities);
+    const capabilities = this.store.listCapabilities(tenantId, connectionId);
+    const probes = await this.probeReads(tenantId, connectionId, capabilities);
+    this.runtime.invalidate(tenantId);
+    this.store.audit({
+      tenantId,
+      actorType: "OWNER",
+      actorId,
+      action: "DISCOVERY_RUN",
+      connectionId,
+      detail: { host: report.site.hostname, capabilities: report.capabilities.length, refresh: true, probes },
+      outcome: "OK",
+    });
+    return {
+      connection: this.publicConnection(this.store.requireConnection(tenantId, connectionId)),
+      capabilities: this.listCapabilities(tenantId, connectionId),
+      verification: probes,
+      discovery: report,
+    };
+  }
+
   listConnections(tenantId: string) {
     return this.store.listConnections(tenantId).map((row) => this.publicConnection(row));
   }
 
   getConnection(tenantId: string, connectionId: string) {
     const connection = this.store.requireConnection(tenantId, connectionId);
+    const report = safeReport(connection.report_json);
     return {
       connection: this.publicConnection(connection),
       capabilities: this.listCapabilities(tenantId, connectionId),
@@ -171,6 +248,8 @@ export class ConnectService {
       credentials: this.credentials.status(tenantId, connectionId),
       oauth: this.oauth.status(tenantId, connectionId),
       secrets: this.store.listSecrets(tenantId, connectionId).map((secret) => ({ kind: secret.kind, fingerprint: secret.fingerprint })),
+      ownerActions: (report?.limits?.ownerActions ?? []) as OwnerAction[],
+      protocols: report?.protocols ?? null,
     };
   }
 
@@ -179,6 +258,7 @@ export class ConnectService {
     const capability = this.store.getCapability(tenantId, connectionId, capabilityKey);
     if (!capability) throw new ConnectError("CAPABILITY_NOT_FOUND", "القدرة غير موجودة");
     const grant = this.store.setGrant(tenantId, connectionId, capabilityKey, granted ? "GRANTED" : "DENIED", actorId);
+    this.runtime.invalidate(tenantId);
     this.store.audit({
       tenantId,
       actorType: "OWNER",
@@ -195,6 +275,7 @@ export class ConnectService {
   revoke(tenantId: string, connectionId: string, actorId: string) {
     this.store.requireConnection(tenantId, connectionId);
     this.store.revokeConnection(tenantId, connectionId);
+    this.runtime.invalidate(tenantId);
     this.store.audit({
       tenantId,
       actorType: "OWNER",
@@ -207,28 +288,47 @@ export class ConnectService {
   }
 
   listCapabilities(tenantId: string, connectionId: string) {
+    const connection = this.store.getConnection(tenantId, connectionId);
+    const oauth = this.oauth.status(tenantId, connectionId);
     return this.store.listCapabilities(tenantId, connectionId).map((capability) => {
       const grant = this.store.getGrant(tenantId, connectionId, capability.key);
+      const state = capabilityState({
+        capability,
+        grant: grant?.status ?? null,
+        connectionStatus: connection?.status ?? "REVOKED",
+        credentialExpired: oauth.expired && !oauth.connected,
+      });
       return {
         id: capability.id,
+        capabilityId: `${connectionId}:${capability.key}`,
         key: capability.key,
         name: capability.name,
         description: capability.description,
         access: capability.access,
         risk: capability.risk,
+        protocol: capability.operation.protocol,
         scopes: capability.scopes,
         cost: capability.cost,
         verification: capability.verification,
+        state: state.state,
+        stateReason: state.reason,
         confidence: capability.confidence,
         reversible: capability.reversible,
         inputSchema: capability.inputSchema,
         requiresApproval: requiresUserConsent(capability).required,
         granted: grant?.status === "GRANTED",
+        executionContext: capability.executionContext ?? "SERVER",
+        financialImpact: capability.financialImpact ?? "NONE",
+        providerId: capability.providerId ?? null,
+        sourceEndpointOrTool: capability.sourceEndpointOrTool ?? capability.operation.key,
+        lastSuccessfulTest: capability.lastSuccessfulTest ?? null,
+        discoveryTimestamp: capability.discoveryTimestamp ?? null,
         evidence: capability.evidence,
       };
     });
   }
 
+  /** Legacy search shape; prefer `runtime.search` for pagination and token budgeting. */
   search(tenantId: string, query: string, limit = 10) {
     return this.engine.search(tenantId, query, limit);
   }
@@ -250,21 +350,66 @@ export class ConnectService {
     return this.credentials.seal(tenantId, connectionId, credential);
   }
 
-  async startOAuth(tenantId: string, connectionId: string, actorId: string, input: Omit<OAuthClientConfig, "authorizationEndpoint" | "tokenEndpoint">) {
+  async startOAuth(
+    tenantId: string,
+    connectionId: string,
+    actorId: string,
+    input: Partial<Omit<OAuthClientConfig, "authorizationEndpoint" | "tokenEndpoint">> & { redirectUri: string },
+  ) {
     const connection = this.store.requireConnection(tenantId, connectionId);
     const oauth = connection.oauth_json ? (JSON.parse(connection.oauth_json) as DiscoveryReport["protocols"]["oauth"]) : null;
     if (!oauth?.authorizationServer) throw new ConnectError("OAUTH_NOT_SUPPORTED", "لا يعلن هذا النظام خادم تفويض OAuth");
-    const tokenEndpoint = await this.discoveredTokenEndpointFromConnection(connectionHostname(connection), oauth);
+    const tokenEndpoint = await this.discoveredTokenEndpointFromConnection(connection.endpoint, oauth);
     if (!tokenEndpoint) throw new ConnectError("OAUTH_NOT_SUPPORTED", "لا نقطة تبادل رموز معلنة");
+
+    const scopes = input.scopes ?? oauth.scopes ?? [];
+    let clientId = input.clientId ?? "";
+    let clientSecret = input.clientSecret;
+    if (!clientId) {
+      if (this.oauthClient?.preRegistered) {
+        clientId = this.oauthClient.preRegistered.clientId;
+        clientSecret = this.oauthClient.preRegistered.clientSecret;
+      } else if (this.oauthClient?.metadataDocumentUrl && oauth.clientRegistration === "CLIENT_ID_METADATA_DOCUMENT") {
+        clientId = (await this.oauth.clientIdMetadataDocument(this.oauthClient.metadataDocumentUrl, input.redirectUri)).clientId;
+      } else if (oauth.registrationEndpoint && this.oauthClient?.allowDynamicRegistration !== false) {
+        const registered = await this.oauth.dynamicRegister(oauth.registrationEndpoint, {
+          redirectUri: input.redirectUri,
+          scopes,
+        });
+        clientId = registered.clientId;
+        if (registered.clientSecret) clientSecret = registered.clientSecret;
+      } else {
+        throw new ConnectError(
+          "OAUTH_NOT_SUPPORTED",
+          "هذا المزوّد يتطلب تطبيق Jassim مسجّلًا مسبقًا (مرة واحدة للمنصة) قبل تفويض التاجر",
+          { registrationRequired: true },
+        );
+      }
+    }
     return this.oauth.start(tenantId, connectionId, actorId, {
-      ...input,
       authorizationEndpoint: oauth.authorizationServer,
       tokenEndpoint,
+      scopes,
+      redirectUri: input.redirectUri,
+      clientId,
+      ...(clientSecret ? { clientSecret } : {}),
+      ...(input.revocationEndpoint ?? oauth.revocationEndpoint
+        ? { revocationEndpoint: input.revocationEndpoint ?? oauth.revocationEndpoint ?? undefined }
+        : {}),
     });
   }
 
+  async disconnectOAuth(tenantId: string, connectionId: string, actorId: string) {
+    this.store.requireConnection(tenantId, connectionId);
+    const result = await this.oauth.disconnect(tenantId, connectionId, actorId);
+    this.runtime.invalidate(tenantId);
+    return result;
+  }
+
   completeOAuth(tenantId: string, connectionId: string, actorId: string, input: { code: string; state: string }) {
-    return this.oauth.complete(tenantId, connectionId, actorId, input);
+    const result = this.oauth.complete(tenantId, connectionId, actorId, input);
+    this.runtime.invalidate(tenantId);
+    return result;
   }
 
   // ── internals ──────────────────────────────────────────────────────────────────────────────
@@ -288,9 +433,9 @@ export class ConnectService {
     return metadata.tokenEndpoint;
   }
 
-  private async discoveredTokenEndpointFromConnection(hostname: string, oauth: DiscoveryReport["protocols"]["oauth"]) {
+  private async discoveredTokenEndpointFromConnection(endpoint: string, oauth: DiscoveryReport["protocols"]["oauth"]) {
     if (!oauth.authorizationServer) return null;
-    const metadata = await this.discoveryMetadata(`https://${hostname}/`);
+    const metadata = await this.discoveryMetadata(endpoint);
     return metadata.tokenEndpoint;
   }
 
@@ -323,9 +468,17 @@ export class ConnectService {
    */
   private async probeReads(tenantId: string, connectionId: string, capabilities: Capability[]) {
     const connection = this.store.requireConnection(tenantId, connectionId);
-    const readable = capabilities.filter(
-      (capability) => capability.access === "READ" && !(capability.inputSchema.required ?? []).length && capability.operation.protocol === "OPENAPI",
-    ).slice(0, 2);
+    const probesAllowed = new Set(["OPENAPI", "MCP", "A2A"]);
+    const readable = capabilities
+      .filter(
+        (capability) =>
+          capability.access === "READ" &&
+          !(capability.inputSchema.required ?? []).length &&
+          probesAllowed.has(capability.operation.protocol) &&
+          capability.executionContext !== "BROWSER_SESSION" &&
+          capability.state !== "UNSUPPORTED",
+      )
+      .slice(0, 2);
     const results: { key: string; status: number | string; verified: boolean }[] = [];
     for (const capability of readable) {
       const grant = this.store.getGrant(tenantId, connectionId, capability.key);
@@ -334,7 +487,7 @@ export class ConnectService {
         continue;
       }
       try {
-        const adapter = adapterFor(capability.operation.protocol);
+        const adapter = this.adapters.get(capability.operation.protocol);
         const response = await adapter.invoke(this.client, this.policy, {
           capability,
           endpoint: connection.endpoint,
@@ -345,7 +498,7 @@ export class ConnectService {
           },
         });
         const verified = response.status >= 200 && response.status < 300;
-        if (verified) this.store.setVerification(tenantId, connectionId, capability.key, "VERIFIED");
+        if (verified) this.store.recordSuccessfulTest(tenantId, connectionId, capability.key);
         results.push({ key: capability.key, status: response.status, verified });
       } catch (error) {
         results.push({ key: capability.key, status: error instanceof ConnectError ? error.code : "ERROR", verified: false });
@@ -366,6 +519,11 @@ export class ConnectService {
   }
 }
 
-function connectionHostname(connection: { hostname: string }) {
-  return connection.hostname;
+function safeReport(raw: string): DiscoveryReport | null {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as DiscoveryReport) : null;
+  } catch {
+    return null;
+  }
 }

@@ -3,15 +3,22 @@
  *
  *   OPENAPI → HTTP request built from the operation the spec described
  *   MCP     → JSON-RPC tools/call against the server the owner connected
+ *   A2A     → JSON-RPC message/send + tasks/get against a remote agent
+ *   WEBMCP  → a tool registered by a page, executed through an authorized browser bridge
+ *   BROWSER → a fixed accessibility-targeted step plan in an authorized browser session
  *
  * Adding a protocol means adding one adapter and registering it; no merchant-specific code.
  */
+import type { BrowserAutomationBridge, WebMcpBridge } from "../browser/contracts";
 import { ConnectError } from "../core/errors";
 import type { Capability } from "../core/types";
 import { McpSession } from "../discovery/mcp";
 import type { SafeHttpClient } from "../net/client";
 import type { NetworkPolicy } from "../net/guard";
 import { assertUrlAllowed } from "../net/guard";
+import { a2aAdapter } from "./a2a";
+import { BrowserAdapter } from "./browser";
+import { WebMcpAdapter } from "./webmcp";
 
 export interface AdapterRequest {
   capability: Capability;
@@ -20,6 +27,8 @@ export interface AdapterRequest {
   args: Record<string, unknown>;
   headers: Record<string, string>;
   idempotencyKey?: string;
+  /** Cancels the provider call; a cancelled write is reported as CANCELLED, never as success. */
+  signal?: AbortSignal;
 }
 
 export interface AdapterResponse {
@@ -31,7 +40,7 @@ export interface AdapterResponse {
 }
 
 export interface ProtocolAdapter {
-  readonly protocol: "OPENAPI" | "MCP";
+  readonly protocol: "OPENAPI" | "MCP" | "A2A" | "WEBMCP" | "BROWSER";
   invoke(client: SafeHttpClient, policy: NetworkPolicy, request: AdapterRequest): Promise<AdapterResponse>;
 }
 
@@ -75,6 +84,7 @@ export const openApiAdapter: ProtocolAdapter = {
       headers,
       ...(body ? { body } : {}),
       accept: JSON_ACCEPT,
+      ...(request.signal ? { signal: request.signal } : {}),
     });
     let data: unknown = null;
     if (response.text.trim()) {
@@ -102,7 +112,7 @@ export const mcpAdapter: ProtocolAdapter = {
       throw new ConnectError("CAPABILITY_NOT_FOUND", "العملية لا تنتمي إلى بروتوكول MCP");
     }
     const endpoint = operation.endpoint ?? request.endpoint;
-    const session = new McpSession(client, endpoint);
+    const session = new McpSession(client, endpoint, request.signal ? { signal: request.signal } : {});
     const started = Date.now();
     await session.initialize();
     await session.notify("notifications/initialized");
@@ -120,13 +130,44 @@ export const mcpAdapter: ProtocolAdapter = {
   },
 };
 
+/** Holds every adapter for one service instance, so two tenants never share a browser bridge. */
+export class AdapterRegistry {
+  private readonly adapters: Record<string, ProtocolAdapter>;
+
+  constructor(bridges: { webmcp?: WebMcpBridge | null; browser?: BrowserAutomationBridge | null } = {}) {
+    this.adapters = {
+      OPENAPI: openApiAdapter,
+      MCP: mcpAdapter,
+      A2A: a2aAdapter,
+      WEBMCP: new WebMcpAdapter(bridges.webmcp ?? null),
+      BROWSER: new BrowserAdapter(bridges.browser ?? null),
+    };
+  }
+
+  get(protocol: string): ProtocolAdapter {
+    const adapter = this.adapters[protocol];
+    if (!adapter) throw new ConnectError("UNSUPPORTED_PROTOCOL", `لا يوجد محول للبروتوكول ${protocol}`);
+    return adapter;
+  }
+
+  supports(protocol: string): boolean {
+    return Boolean(this.adapters[protocol]);
+  }
+
+  /** Replaces one adapter for this service instance (used by tests to change a session). */
+  register(protocol: string, adapter: ProtocolAdapter): void {
+    this.adapters[protocol] = adapter;
+  }
+}
+
 export const ADAPTERS: Record<string, ProtocolAdapter> = {
   OPENAPI: openApiAdapter,
   MCP: mcpAdapter,
+  A2A: a2aAdapter,
+  WEBMCP: new WebMcpAdapter(null),
+  BROWSER: new BrowserAdapter(null),
 };
 
 export function adapterFor(protocol: string): ProtocolAdapter {
-  const adapter = ADAPTERS[protocol];
-  if (!adapter) throw new ConnectError("INVALID_REQUEST", `لا يوجد محول للبروتوكول ${protocol}`);
-  return adapter;
+  return new AdapterRegistry().get(protocol);
 }

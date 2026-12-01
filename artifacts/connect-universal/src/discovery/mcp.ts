@@ -13,6 +13,8 @@ import { sanitizeIdentifier, sanitizeProviderText } from "./sanitize";
 import { simplifySchema } from "./schema";
 
 export const MCP_PROTOCOL_VERSION = "2025-06-18";
+/** Versions this client can speak. A server answering with one of these is accepted as-is. */
+export const SUPPORTED_MCP_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 
 export interface McpToolDescription {
   name: string;
@@ -31,6 +33,8 @@ export interface McpServerDescription {
   serverName: string;
   serverVersion: string;
   tools: McpToolDescription[];
+  /** The server advertised `notifications/tools/list_changed`: a cached tool list may go stale. */
+  listChanged: boolean;
 }
 
 const JSON_CONTENT = /^application\/(?:[a-z0-9.-]+\/+)?json(?:\s*;|$)/i;
@@ -91,6 +95,7 @@ export class McpSession {
   constructor(
     private readonly client: SafeHttpClient,
     readonly endpoint: string,
+    private readonly options: { signal?: AbortSignal } = {},
   ) {}
 
   private headers(): Record<string, string> {
@@ -108,6 +113,7 @@ export class McpSession {
       headers: this.headers(),
       body: JSON.stringify({ jsonrpc: "2.0", method, ...(params ? { params } : {}) }),
       accept: [/^application\/(?:[a-z0-9.-]+\/+)?json/i, SSE_CONTENT, /^text\/plain/i],
+      ...(this.options.signal ? { signal: this.options.signal } : {}),
     });
     if (response.status !== 202 && response.status !== 200 && response.status !== 204) {
       throw new ConnectError("MCP_HANDSHAKE_FAILED", "رفض خادم MCP إشعار التهيئة");
@@ -121,6 +127,7 @@ export class McpSession {
       headers: this.headers(),
       body: JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) }),
       accept: [JSON_CONTENT, SSE_CONTENT],
+      ...(this.options.signal ? { signal: this.options.signal } : {}),
     });
     if (response.status < 200 || response.status >= 300) {
       throw new ConnectError("MCP_HANDSHAKE_FAILED", `أعاد خادم MCP الحالة ${response.status}`);
@@ -137,14 +144,22 @@ export class McpSession {
       clientInfo: { name: clientName, version: "0.1.0" },
     });
     const serverInfo = (result.serverInfo ?? {}) as Record<string, unknown>;
-    if (typeof result.protocolVersion === "string" && /^\d{4}-\d{2}-\d{2}$/.test(result.protocolVersion)) {
-      this.protocolVersion = result.protocolVersion;
-    }
+    const capabilities = (result.capabilities ?? {}) as Record<string, unknown>;
+    const negotiated =
+      typeof result.protocolVersion === "string" && (SUPPORTED_MCP_VERSIONS as readonly string[]).includes(result.protocolVersion)
+        ? result.protocolVersion
+        : null;
+    // A version outside the supported set is not silently "accepted": we stay on the version we
+    // offered and record the mismatch in the returned description.
+    if (negotiated) this.protocolVersion = negotiated;
+    const toolsCapability = capabilities.tools as Record<string, unknown> | undefined;
     return {
       protocolVersion: this.protocolVersion,
       serverName: typeof serverInfo.name === "string" ? serverInfo.name.slice(0, 80) : "mcp-server",
       serverVersion: typeof serverInfo.version === "string" ? serverInfo.version.slice(0, 40) : "unknown",
-      toolsCapability: Boolean((result.capabilities as Record<string, unknown> | undefined)?.tools),
+      toolsCapability: Boolean(toolsCapability),
+      listChanged: Boolean(toolsCapability?.listChanged),
+      versionNegotiated: Boolean(negotiated),
     };
   }
 
@@ -197,7 +212,7 @@ export async function probeMcpEndpoint(client: SafeHttpClient, endpoint: string)
   } catch {
     return null;
   }
-  if (!info.toolsCapability) return { ...info, endpoint, tools: [] };
+  if (!info.toolsCapability) return { ...info, endpoint, tools: [], listChanged: info.listChanged };
   await session.notify("notifications/initialized");
   const tools = (await session.listTools()).map(describeTool).filter((tool): tool is McpToolDescription => tool !== null);
   const unique = new Map<string, McpToolDescription>();
@@ -205,5 +220,5 @@ export async function probeMcpEndpoint(client: SafeHttpClient, endpoint: string)
     const key = sanitizeIdentifier(tool.name, "tool");
     if (!unique.has(key)) unique.set(key, tool);
   }
-  return { ...info, endpoint, tools: [...unique.values()] };
+  return { ...info, endpoint, tools: [...unique.values()], listChanged: info.listChanged };
 }

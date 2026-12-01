@@ -18,17 +18,23 @@ import type { NetworkPolicy } from "../net/guard";
 import type { Store } from "../store/store";
 import { CredentialManager } from "../authz/credentials";
 import { describeCapabilityForApproval, requiresUserConsent } from "../authz/policy";
-import { adapterFor } from "../adapters";
+import { AdapterRegistry } from "../adapters";
 import { conforms, validateArguments } from "../discovery/schema";
+import { assertExecutionAllowed, capabilityState, type CapabilityStateResult } from "../registry/state";
 
 export interface ExecutionDeps {
   store: Store;
   credentials: CredentialManager;
   /** Optional OAuth grant provider; its bearer token is merged under any sealed API key. */
-  oauth?: { authHeaders(tenantId: string, connectionId: string): Promise<Record<string, string>> };
+  oauth?: {
+    authHeaders(tenantId: string, connectionId: string): Promise<Record<string, string>>;
+    status?(tenantId: string, connectionId: string): { connected: boolean; expired: boolean };
+  };
   client: SafeHttpClient;
   policy: NetworkPolicy;
   logger?: Logger;
+  /** Protocol adapters, including the browser bridges for this service instance. */
+  adapters?: AdapterRegistry;
 }
 
 export interface ExecutionInput {
@@ -41,6 +47,8 @@ export interface ExecutionInput {
   /** Required for operations that need the person's explicit approval. */
   approvalId?: string;
   idempotencyKey?: string;
+  /** Cancels the provider call; a write cancelled in flight is not reported as success. */
+  signal?: AbortSignal;
 }
 
 export interface Verification {
@@ -54,6 +62,8 @@ export interface ExecutionOutcome {
   capabilityKey: string;
   connectionId: string;
   status: "EXECUTED" | "EXECUTED_UNCONFIRMED";
+  /** Derived capability state at execution time, for the model and the audit trail. */
+  capabilityState?: string;
   providerStatus: number;
   /** Provider data, explicitly marked as untrusted input for the model. */
   result: { source: "PROVIDER"; trusted: false; data: unknown };
@@ -75,20 +85,28 @@ export class ExecutionEngine {
 
   /** Step 2–3 of the loop: what can this tenant actually use for a query? */
   search(tenantId: string, query: string, limit = 10) {
-    return this.deps.store.searchCapabilities(tenantId, query, limit).map((capability) => ({
-      capabilityId: `${capability.connectionId}:${capability.key}`,
-      connectionId: capability.connectionId,
-      key: capability.key,
-      name: capability.name,
-      description: capability.description,
-      access: capability.access,
-      risk: capability.risk,
-      owner: capability.owner,
-      granted: capability.granted,
-      requiresApproval: requiresUserConsent(capability).required,
-      fresh: capability.verification !== "STALE",
-      cost: capability.cost,
-    }));
+    return this.deps.store.searchCapabilities(tenantId, query, limit).map((capability) => {
+      const connection = this.deps.store.getConnection(tenantId, capability.connectionId);
+      const state = this.stateOf(tenantId, capability, connection?.status ?? "REVOKED");
+      return {
+        capabilityId: `${capability.connectionId}:${capability.key}`,
+        connectionId: capability.connectionId,
+        key: capability.key,
+        name: capability.name,
+        description: capability.description,
+        access: capability.access,
+        risk: capability.risk,
+        owner: capability.owner,
+        granted: capability.granted,
+        requiresApproval: requiresUserConsent(capability).required,
+        fresh: state.state !== "DEGRADED" && state.state !== "EXPIRED",
+        state: state.state,
+        stateReason: state.reason,
+        executionContext: capability.executionContext ?? "SERVER",
+        financialImpact: capability.financialImpact ?? "NONE",
+        cost: capability.cost,
+      };
+    });
   }
 
   async requestApproval(input: {
@@ -101,6 +119,13 @@ export class ExecutionEngine {
     const { capability, connection } = this.load(input.tenantId, input.connectionId, input.capabilityKey);
     validateArguments(capability.inputSchema, input.args);
     this.assertGranted(input.tenantId, connection.id, capability);
+    if (capability.verification === "STALE") {
+      throw new ConnectError("CAPABILITY_STALE", "تغيّر وصف هذه العملية لدى المزوّد؛ يلزم إعادة الفحص");
+    }
+    const state = this.stateOf(input.tenantId, capability, connection.status);
+    if (state.state === "UNSUPPORTED" || state.state === "REVOKED" || state.state === "EXPIRED") {
+      throw this.stateError(state);
+    }
     const argsDigest = digestOf(input.args);
     const approval = this.deps.store.createApproval({
       tenantId: input.tenantId,
@@ -172,9 +197,18 @@ export class ExecutionEngine {
       throw error;
     }
 
+    // A changed provider contract makes the grant untrustworthy for *every* access class, reads
+    // included: the operation may now mean something else. Re-discovery is required.
     if (capability.verification === "STALE") {
       const error = new ConnectError("CAPABILITY_STALE", "تغيّر وصف هذه العملية لدى المزوّد؛ يلزم إعادة الفحص والموافقة");
       this.refuse(input, error);
+      throw error;
+    }
+    const state = this.stateOf(input.tenantId, capability, connection.status);
+    const stateBlock = assertExecutionAllowed(state.state, capability.access);
+    if (stateBlock) {
+      const error = this.stateError(state);
+      this.refuse(input, error, { state: state.state, reason: state.reason });
       throw error;
     }
 
@@ -229,7 +263,8 @@ export class ExecutionEngine {
     let providerStatus = 0;
     let data: unknown = null;
     try {
-      const adapter = adapterFor(capability.operation.protocol);
+      const adapters = this.deps.adapters ?? new AdapterRegistry();
+      const adapter = adapters.get(capability.operation.protocol);
       const headers = {
         ...((await this.deps.oauth?.authHeaders(input.tenantId, connection.id)) ?? {}),
         ...credentials.headers(input.tenantId, connection.id),
@@ -240,18 +275,28 @@ export class ExecutionEngine {
         args: input.args,
         headers,
         ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+        ...(input.signal ? { signal: input.signal } : {}),
       });
       providerStatus = response.status;
       data = response.data;
       if (response.status === 401 || response.status === 403) {
-        throw new ConnectError("PROVIDER_REFUSED", "رفض المزوّد بيانات الاعتماد أو الصلاحية");
+        const expired = this.deps.oauth?.status?.(input.tenantId, connection.id).expired ?? false;
+        throw expired
+          ? new ConnectError("AUTH_EXPIRED", "انتهت صلاحية تفويض المزوّد؛ يلزم إعادة الربط")
+          : new ConnectError("PROVIDER_REFUSED", "رفض المزوّد بيانات الاعتماد أو الصلاحية");
       }
       if (response.status >= 400) {
         throw new ConnectError("PROVIDER_ERROR", `أعاد المزوّد الحالة ${response.status}`);
       }
     } catch (error) {
       const code = error instanceof ConnectError ? error.code : "PROVIDER_ERROR";
-      store.finishExecution({ id: executionId, status: "FAILED", providerStatus: providerStatus || null, errorCode: code, durationMs: Date.now() - started });
+      store.finishExecution({
+        id: executionId,
+        status: code === "CANCELLED" ? "CANCELLED" : "FAILED",
+        providerStatus: providerStatus || null,
+        errorCode: code,
+        durationMs: Date.now() - started,
+      });
       store.audit({
         tenantId: input.tenantId,
         actorType: "END_USER",
@@ -274,8 +319,9 @@ export class ExecutionEngine {
       verification: `${verification.strategy}:${verification.confirmed ? "confirmed" : "unconfirmed"}`,
       durationMs: Date.now() - started,
     });
-    if (verification.confirmed && capability.verification !== "VERIFIED") {
-      store.setVerification(input.tenantId, connection.id, capability.key, "VERIFIED");
+    if (verification.confirmed) {
+      // A real, provider-confirmed result is the only thing that marks a capability verified.
+      store.recordSuccessfulTest(input.tenantId, connection.id, capability.key);
     }
     store.audit({
       tenantId: input.tenantId,
@@ -299,6 +345,7 @@ export class ExecutionEngine {
       access: capability.access,
       replayed: false,
       durationMs: Date.now() - started,
+      capabilityState: this.stateOf(input.tenantId, capability, connection.status).state,
     };
     if (input.idempotencyKey) {
       store.putIdempotent(input.tenantId, input.idempotencyKey, capability.key, argsDigest, executionId, outcome);
@@ -326,6 +373,40 @@ export class ExecutionEngine {
         access: capability.access,
         hint: "اطلب من مالك الموقع منح الصلاحية من لوحة Connect",
       });
+    }
+  }
+
+  /** Derives the lifecycle state from persisted facts — never from a caller's claim. */
+  private stateOf(
+    tenantId: string,
+    capability: Capability,
+    connectionStatus: "ACTIVE" | "REVOKED",
+  ): CapabilityStateResult {
+    const grant = this.deps.store.getGrant(tenantId, capability.connectionId, capability.key);
+    const oauthStatus = this.deps.oauth?.status?.(tenantId, capability.connectionId);
+    return capabilityState({
+      capability,
+      grant: grant?.status ?? null,
+      connectionStatus,
+      credentialExpired: Boolean(oauthStatus?.expired && !oauthStatus.connected),
+      ...(capability.state === "UNSUPPORTED" ? { unsupportedReason: capability.stateReason ?? "نقل غير مدعوم" } : {}),
+    });
+  }
+
+  private stateError(state: CapabilityStateResult): ConnectError {
+    switch (state.state) {
+      case "BLOCKED":
+        return new ConnectError("CAPABILITY_NOT_GRANTED", state.reason);
+      case "REVOKED":
+        return new ConnectError("CONNECTION_REVOKED", state.reason);
+      case "EXPIRED":
+        return new ConnectError("AUTH_EXPIRED", state.reason);
+      case "UNSUPPORTED":
+        return new ConnectError("UNSUPPORTED_PROTOCOL", state.reason);
+      case "DEGRADED":
+        return new ConnectError("CAPABILITY_STALE", state.reason);
+      default:
+        return new ConnectError("CAPABILITY_UNVERIFIED", state.reason);
     }
   }
 
@@ -379,7 +460,7 @@ export class ExecutionEngine {
     const idField = Object.keys(reader.inputSchema.properties ?? {}).find((name) => /^(id|order_?id|reference|uuid)$/i.test(name));
     if (!idField) return { strategy: "NONE", confirmed: false, detail: "عملية القراءة لا تقبل معرّفًا" };
     try {
-      const adapter = adapterFor(reader.operation.protocol);
+      const adapter = (this.deps.adapters ?? new AdapterRegistry()).get(reader.operation.protocol);
       const response = await adapter.invoke(this.deps.client, this.deps.policy, {
         capability: reader,
         endpoint: input.connection.endpoint,

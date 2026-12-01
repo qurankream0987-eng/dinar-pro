@@ -24,6 +24,8 @@ export interface SafeRequestOptions {
   maxBytes?: number;
   timeoutMs?: number;
   maxRedirects?: number;
+  /** Aborts the in-flight request; the caller sees CANCELLED, never a partial success. */
+  signal?: AbortSignal;
 }
 
 export interface SafeResponse {
@@ -57,6 +59,7 @@ export class SafeHttpClient {
     let headers = { ...(options.headers ?? {}) };
 
     for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      if (options.signal?.aborted) throw new ConnectError("CANCELLED", "أُلغي الطلب");
       const target = await resolveTarget(assertUrlAllowed(currentUrl, this.policy), this.policy);
       const response = await this.sendOnce(target, currentMethod, headers, body, options);
 
@@ -190,6 +193,12 @@ export class SafeHttpClient {
       request.setTimeout(timeoutMs, () => {
         request.destroy(new ConnectError("UPSTREAM_TIMEOUT", "تجاوز الخادم المهلة الزمنية"));
       });
+      if (options.signal) {
+        const abort = () => request.destroy(new ConnectError("CANCELLED", "أُلغي الطلب"));
+        if (options.signal.aborted) abort();
+        else options.signal.addEventListener("abort", abort, { once: true });
+        request.on("close", () => options.signal?.removeEventListener("abort", abort));
+      }
       request.on("error", (error) => {
         if (error instanceof ConnectError) return reject(error);
         reject(new ConnectError("UPSTREAM_UNAVAILABLE", "تعذّر الاتصال بالخادم"));

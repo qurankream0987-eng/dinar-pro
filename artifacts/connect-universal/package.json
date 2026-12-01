@@ -1,6 +1,6 @@
 {
   "name": "jassim-connect-universal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Jassim Connect — Universal Self-Discovery & Integration Engine",
@@ -8,8 +8,13 @@
     "dev": "bun run src/server/main.ts",
     "start": "bun run src/server/main.ts",
     "test": "bun test",
+    "typecheck": "bun x tsc --noEmit",
+    "lint": "bun run scripts/lint.ts",
+    "secrets": "bun run scripts/scan-secrets.ts",
     "scenario": "bun run scripts/scenario.ts",
-    "typecheck": "bun x tsc --noEmit"
+    "acceptance": "bun run scripts/acceptance.ts",
+    "bench": "bun run scripts/bench.ts",
+    "verify": "bun run typecheck && bun run lint && bun run secrets && bun test && bun run acceptance && bun run bench"
   },
   "engines": {
     "bun": ">=1.1.0"

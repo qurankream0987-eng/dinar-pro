@@ -18,4 +18,3 @@ const handler = createHandler({
 
 const server = Bun.serve({ port, hostname: "127.0.0.1", fetch: handler });
 logger.info("connect listening", { url: `http://127.0.0.1:${server.port}` });
-console.log(`Jassim Connect on http://127.0.0.1:${server.port}`);

@@ -1,0 +1,26 @@
+{
+  "measuredAt": "2026-12-01T11:24:56.715Z",
+  "runtime": {
+    "bun": "1.4.2",
+    "platform": "win32"
+  },
+  "discovery": {
+    "runs": 5,
+    "p50Ms": 132.99,
+    "p95Ms": 392.89
+  },
+  "registry": {
+    "capabilities": 1000,
+    "searchRuns": 200,
+    "searchP50Ms": 1.17,
+    "searchP95Ms": 4.58,
+    "fullRegistryTokens": 255258,
+    "singleToolTokens": 67,
+    "contextReduction": 0.9997
+  },
+  "invocation": {
+    "concurrent": 20,
+    "totalMs": 265.98,
+    "perCallMs": 13.3
+  }
+}

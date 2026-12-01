@@ -1,6 +1,9 @@
 /**
  * Connect-scoped persistence. Nothing here references JassimAI's own tables: the engine owns its
  * schema and can be embedded beside them without touching them.
+ *
+ * Migration policy: additive only, in the Connect database, guarded by a column check so an older
+ * Connect database keeps working. No other module's schema is read or written.
  */
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
@@ -50,11 +53,14 @@ CREATE TABLE IF NOT EXISTS capabilities (
   evidence TEXT NOT NULL,
   operation TEXT NOT NULL,
   reversible INTEGER NOT NULL,
+  protocol TEXT NOT NULL DEFAULT 'OPENAPI',
+  meta_json TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(connection_id, key)
 );
 CREATE INDEX IF NOT EXISTS idx_capabilities_tenant ON capabilities(tenant_id);
+CREATE INDEX IF NOT EXISTS idx_capabilities_conn ON capabilities(tenant_id, connection_id);
 
 CREATE TABLE IF NOT EXISTS grants (
   id TEXT PRIMARY KEY,
@@ -145,12 +151,34 @@ CREATE TABLE IF NOT EXISTS rate_limits (
 );
 `;
 
+const MIGRATIONS: { table: string; column: string; definition: string }[] = [
+  { table: "capabilities", column: "protocol", definition: "TEXT NOT NULL DEFAULT 'OPENAPI'" },
+  { table: "capabilities", column: "meta_json", definition: "TEXT" },
+];
+
+function hasColumn(db: Db, table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  return rows.some((row) => row.name === column);
+}
+
+/** Applies only additive column migrations inside the Connect database. Idempotent. */
+export function migrate(db: Db): { applied: string[] } {
+  const applied: string[] = [];
+  for (const migration of MIGRATIONS) {
+    if (hasColumn(db, migration.table, migration.column)) continue;
+    db.exec(`ALTER TABLE ${migration.table} ADD COLUMN ${migration.column} ${migration.definition}`);
+    applied.push(`${migration.table}.${migration.column}`);
+  }
+  return { applied };
+}
+
 export function openDatabase(file = process.env.CONNECT_DB ?? "data/connect.db"): Db {
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
   const db = new Database(file, { create: true });
   db.exec("PRAGMA journal_mode = WAL;");
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }
 
@@ -158,5 +186,6 @@ export function openDatabase(file = process.env.CONNECT_DB ?? "data/connect.db")
 export function openTestDatabase(): Db {
   const db = new Database(":memory:");
   db.exec(SCHEMA);
+  migrate(db);
   return db;
 }

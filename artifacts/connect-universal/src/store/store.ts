@@ -7,6 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { ConnectError } from "../core/errors";
+import { digestOf } from "../core/digest";
 import type { Capability, Evidence, JsonSchema, OperationRef, RiskLevel, VerificationStatus, AccessClass } from "../core/types";
 import type { Db } from "./db";
 
@@ -30,6 +31,8 @@ interface CapabilityRow {
   id: string;
   tenant_id: string;
   connection_id: string;
+  protocol?: string | null;
+  meta_json?: string | null;
   key: string;
   name: string;
   description: string;
@@ -92,6 +95,16 @@ export interface ExecutionRow {
   duration_ms: number | null;
 }
 
+export interface CapabilitySearchOptions {
+  query?: string;
+  limit?: number;
+  offset?: number;
+  connectionId?: string;
+  access?: AccessClass;
+  protocol?: string;
+  grantedOnly?: boolean;
+}
+
 export type AuditAction =
   | "TENANT_CREATED"
   | "DISCOVERY_RUN"
@@ -126,7 +139,33 @@ export interface AuditEntry {
 
 type Row = Record<string, unknown>;
 
+interface CapabilityMeta {
+  owner?: string;
+  providerId?: string;
+  sourceEndpointOrTool?: string;
+  financialImpact?: Capability["financialImpact"];
+  estimatedCost?: Capability["estimatedCost"];
+  idempotency?: Capability["idempotency"];
+  providerVersion?: string;
+  discoveryTimestamp?: string;
+  lastSuccessfulTest?: string | null;
+  executionContext?: Capability["executionContext"];
+  state?: Capability["state"];
+  stateReason?: string;
+}
+
+function parseMeta(raw: string | null | undefined): CapabilityMeta {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as CapabilityMeta) : {};
+  } catch {
+    return {};
+  }
+}
+
 export function toCapability(row: CapabilityRow): Capability {
+  const meta = parseMeta(row.meta_json);
   return {
     id: row.id,
     connectionId: row.connection_id,
@@ -135,7 +174,7 @@ export function toCapability(row: CapabilityRow): Capability {
     name: row.name,
     description: row.description,
     descriptionTrusted: false,
-    owner: "",
+    owner: meta.owner ?? "",
     access: row.access as AccessClass,
     risk: row.risk as RiskLevel,
     inputSchema: JSON.parse(row.input_schema) as JsonSchema,
@@ -151,7 +190,41 @@ export function toCapability(row: CapabilityRow): Capability {
     reversible: row.reversible === 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(meta.providerId ? { providerId: meta.providerId } : {}),
+    ...(meta.sourceEndpointOrTool ? { sourceEndpointOrTool: meta.sourceEndpointOrTool } : {}),
+    ...(meta.financialImpact ? { financialImpact: meta.financialImpact } : {}),
+    ...(meta.estimatedCost ? { estimatedCost: meta.estimatedCost } : {}),
+    ...(meta.idempotency ? { idempotency: meta.idempotency } : {}),
+    ...(meta.providerVersion ? { providerVersion: meta.providerVersion } : {}),
+    ...(meta.discoveryTimestamp ? { discoveryTimestamp: meta.discoveryTimestamp } : {}),
+    ...(meta.lastSuccessfulTest !== undefined ? { lastSuccessfulTest: meta.lastSuccessfulTest } : {}),
+    ...(meta.executionContext ? { executionContext: meta.executionContext } : {}),
+    ...(meta.state ? { state: meta.state } : {}),
+    ...(meta.stateReason ? { stateReason: meta.stateReason } : {}),
   };
+}
+
+function metaFor(
+  capability: Omit<Capability, "id" | "connectionId" | "siteId" | "createdAt" | "updatedAt">,
+  owner: string,
+  now: string,
+  priorLastTest: string | null,
+): string {
+  const meta: CapabilityMeta = {
+    owner,
+    providerId: capability.providerId ?? `web:${owner}`,
+    sourceEndpointOrTool: capability.sourceEndpointOrTool ?? capability.operation.key,
+    financialImpact: capability.financialImpact ?? "NONE",
+    estimatedCost: capability.estimatedCost ?? null,
+    idempotency: capability.idempotency ?? (capability.access === "READ" ? "NONE" : "UNKNOWN"),
+    providerVersion: capability.providerVersion ?? capability.version,
+    discoveryTimestamp: capability.discoveryTimestamp ?? now,
+    lastSuccessfulTest: capability.lastSuccessfulTest ?? priorLastTest,
+    executionContext: capability.executionContext ?? "SERVER",
+    ...(capability.state ? { state: capability.state } : {}),
+    ...(capability.stateReason ? { stateReason: capability.stateReason } : {}),
+  };
+  return JSON.stringify(meta);
 }
 
 export class Store {
@@ -272,11 +345,13 @@ export class Store {
       if (prior) {
         // A changed operation digest means the provider's description moved under us.
         const verification = prior.digest === capability.digest ? prior.verification : "STALE";
+        const priorMeta = parseMeta(prior.meta_json);
+        const priorTest = prior.digest === capability.digest ? (priorMeta.lastSuccessfulTest ?? null) : null;
         this.db
           .prepare(
             `UPDATE capabilities SET name = ?, description = ?, access = ?, risk = ?, input_schema = ?, output_schema = ?,
                scopes = ?, cost = ?, version = ?, digest = ?, verification = ?, confidence = ?, evidence = ?,
-               operation = ?, reversible = ?, updated_at = ?
+               operation = ?, reversible = ?, protocol = ?, meta_json = ?, updated_at = ?
              WHERE id = ? AND tenant_id = ?`,
           )
           .run(
@@ -295,6 +370,8 @@ export class Store {
             JSON.stringify(capability.evidence),
             JSON.stringify(capability.operation),
             capability.reversible ? 1 : 0,
+            capability.operation.protocol,
+            metaFor(capability, owner, now, verification === "STALE" ? null : priorTest),
             now,
             prior.id,
             tenantId,
@@ -304,8 +381,8 @@ export class Store {
           .prepare(
             `INSERT INTO capabilities (id, tenant_id, connection_id, key, name, description, access, risk,
                input_schema, output_schema, scopes, cost, version, digest, verification, confidence,
-               evidence, operation, reversible, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               evidence, operation, reversible, protocol, meta_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .run(
             randomUUID(),
@@ -327,12 +404,13 @@ export class Store {
             JSON.stringify(capability.evidence),
             JSON.stringify(capability.operation),
             capability.reversible ? 1 : 0,
+            capability.operation.protocol,
+            metaFor(capability, owner, now, capability.lastSuccessfulTest ?? null),
             now,
             now,
           );
       }
     }
-    void owner;
     return this.listCapabilities(tenantId, connectionId);
   }
 
@@ -360,19 +438,94 @@ export class Store {
       .run(status, new Date().toISOString(), tenantId, connectionId, key);
   }
 
-  /** Registry search: tenant-scoped, bounded, permission-annotated. */
-  searchCapabilities(tenantId: string, query: string, limit = 20): (Capability & { granted: boolean })[] {
-    const term = `%${query.toLowerCase().replace(/[%_]/g, "")}%`;
+  /**
+   * Registry search: tenant-scoped, filtered, permission-annotated and paginated.
+   *
+   * Ordering is deterministic (granted first, then exact key, key prefix, name, description, then
+   * key) so an offset cursor is stable while the registry does not change. Relevance is a plain
+   * ranking, not a vector search: a claim of semantic matching would need an embedding model this
+   * package deliberately does not embed.
+   */
+  searchCapabilitiesPage(tenantId: string, options: CapabilitySearchOptions = {}): {
+    items: (Capability & { granted: boolean })[];
+    total: number;
+  } {
+    const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
+    const offset = Math.max(options.offset ?? 0, 0);
+    const query = (options.query ?? "").trim().toLowerCase().slice(0, 120);
+    const term = `%${query.replace(/[%_]/g, "")}%`;
+    const exact = query;
+    const prefix = `${query.replace(/[%_]/g, "")}%`;
+    const filters: string[] = ["c.tenant_id = ?"];
+    const params: (string | number)[] = [tenantId];
+    if (query) {
+      filters.push("lower(c.key || ' ' || c.name || ' ' || c.description) LIKE ?");
+      params.push(term);
+    }
+    if (options.connectionId) {
+      filters.push("c.connection_id = ?");
+      params.push(options.connectionId);
+    }
+    if (options.access) {
+      filters.push("c.access = ?");
+      params.push(options.access);
+    }
+    if (options.protocol) {
+      filters.push("c.protocol = ?");
+      params.push(options.protocol);
+    }
+    if (options.grantedOnly) filters.push("g.status = 'GRANTED'");
+    const where = filters.join(" AND ");
+    const totalRow = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM capabilities c
+         LEFT JOIN grants g ON g.connection_id = c.connection_id AND g.capability_key = c.key AND g.tenant_id = c.tenant_id
+         WHERE ${where}`,
+      )
+      .get(...params) as { n: number };
     const rows = this.db
       .prepare(
         `SELECT c.*, CASE WHEN g.status = 'GRANTED' THEN 1 ELSE 0 END AS granted
          FROM capabilities c
          LEFT JOIN grants g ON g.connection_id = c.connection_id AND g.capability_key = c.key AND g.tenant_id = c.tenant_id
-         WHERE c.tenant_id = ? AND (? = '%%' OR lower(c.key) LIKE ? OR lower(c.name) LIKE ? OR lower(c.description) LIKE ?)
-         ORDER BY granted DESC, c.key LIMIT ?`,
+         WHERE ${where}
+         ORDER BY granted DESC,
+           CASE WHEN lower(c.key) = ? THEN 0 WHEN lower(c.key) LIKE ? THEN 1 WHEN lower(c.name) LIKE ? THEN 2 ELSE 3 END,
+           c.key
+         LIMIT ? OFFSET ?`,
       )
-      .all(tenantId, term, term, term, term, Math.min(Math.max(limit, 1), 50)) as (CapabilityRow & { granted: number })[];
-    return rows.map((row) => ({ ...toCapability(row), granted: row.granted === 1 }));
+      .all(...params, exact, prefix, term, limit, offset) as (CapabilityRow & { granted: number })[];
+    return { items: rows.map((row) => ({ ...toCapability(row), granted: row.granted === 1 })), total: totalRow?.n ?? 0 };
+  }
+
+  /** Backwards-compatible wrapper used by the execution engine and older routes. */
+  searchCapabilities(tenantId: string, query: string, limitOrOptions: number | CapabilitySearchOptions = 20): (Capability & { granted: boolean })[] {
+    const options: CapabilitySearchOptions =
+      typeof limitOrOptions === "number" ? { query, limit: limitOrOptions } : { query, ...limitOrOptions };
+    return this.searchCapabilitiesPage(tenantId, options).items;
+  }
+
+  /** A digest of the tenant's registry as the model currently sees it. */
+  registryRevision(tenantId: string): string {
+    const caps = this.db
+      .prepare("SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), '') AS u FROM capabilities WHERE tenant_id = ?")
+      .get(tenantId) as { n: number; u: string };
+    const grants = this.db
+      .prepare("SELECT COUNT(*) AS n, COALESCE(MAX(updated_at), '') AS u FROM grants WHERE tenant_id = ?")
+      .get(tenantId) as { n: number; u: string };
+    return digestOf([caps?.n ?? 0, caps?.u ?? "", grants?.n ?? 0, grants?.u ?? ""]);
+  }
+
+  /** Records a real, provider-confirmed test. Never called on a mere 2xx write. */
+  recordSuccessfulTest(tenantId: string, connectionId: string, key: string, at = new Date().toISOString()): void {
+    const row = this.db
+      .prepare("SELECT * FROM capabilities WHERE tenant_id = ? AND connection_id = ? AND key = ?")
+      .get(tenantId, connectionId, key) as CapabilityRow | null;
+    if (!row) return;
+    const meta = { ...parseMeta(row.meta_json), lastSuccessfulTest: at };
+    this.db
+      .prepare("UPDATE capabilities SET verification = 'VERIFIED', meta_json = ?, updated_at = ? WHERE id = ? AND tenant_id = ?")
+      .run(JSON.stringify(meta), new Date().toISOString(), row.id, tenantId);
   }
 
   // ── grants ─────────────────────────────────────────────────────────────────────────────────

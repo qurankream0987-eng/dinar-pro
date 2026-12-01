@@ -13,6 +13,10 @@ export interface OAuthServerMetadata {
   authorizationEndpoint: string;
   tokenEndpoint: string;
   revocationEndpoint: string | null;
+  /** Dynamic Client Registration endpoint (RFC 7591), when published. */
+  registrationEndpoint: string | null;
+  /** The server accepts a Client ID Metadata Document as `client_id` (MCP authorization draft). */
+  clientIdMetadataDocument: boolean;
   scopesSupported: string[];
   pkceMethods: string[];
   source: string;
@@ -105,15 +109,30 @@ export async function discoverOAuthMetadata(
       notes.push("خادم تفويض يعلن نقاط نهاية غير مقبولة؛ تم تجاهله");
       continue;
     }
+    let registrationEndpoint: string | null = null;
+    if (typeof value.registration_endpoint === "string") {
+      try {
+        assertUrlAllowed(value.registration_endpoint, policy);
+        registrationEndpoint = value.registration_endpoint;
+      } catch {
+        notes.push("نقطة تسجيل عميل غير مقبولة؛ تم تجاهلها");
+      }
+    }
     const server: OAuthServerMetadata = {
       issuer: typeof value.issuer === "string" ? value.issuer : null,
       authorizationEndpoint: value.authorization_endpoint,
       tokenEndpoint: value.token_endpoint,
       revocationEndpoint: typeof value.revocation_endpoint === "string" ? value.revocation_endpoint : null,
+      registrationEndpoint,
+      clientIdMetadataDocument:
+        value.client_id_metadata_document_supported === true || value.client_id_metadata_documents_supported === true,
       scopesSupported: stringList(value.scopes_supported),
       pkceMethods: stringList(value.code_challenge_methods_supported, 4),
       source: candidate,
     };
+    if (server.clientIdMetadataDocument) notes.push("الخادم يدعم مستند تعريف العميل (Client ID Metadata Document)");
+    else if (registrationEndpoint) notes.push("الخادم يدعم تسجيل عميل ديناميكي (RFC 7591)");
+    else notes.push("الخادم لا يعلن تسجيلًا ديناميكيًا؛ يلزم client_id مسجّل مسبقًا");
     evidence.push({
       kind: "OBSERVED",
       source: candidate,

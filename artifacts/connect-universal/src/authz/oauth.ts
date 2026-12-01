@@ -70,7 +70,10 @@ export class OAuthManager {
     if (connection.status !== "ACTIVE") throw new ConnectError("CONNECTION_REVOKED", "هذا الاتصال ملغى");
     assertUrlAllowed(input.authorizationEndpoint, this.policy);
     assertUrlAllowed(input.tokenEndpoint, this.policy);
-    if (!/^[A-Za-z0-9._~-]{6,200}$/.test(input.clientId)) throw new ConnectError("INVALID_REQUEST", "client_id غير صالح");
+    // An opaque client_id or an https Client ID Metadata Document URL (the document is the identity).
+    if (!/^(?:[A-Za-z0-9._~-]{6,200}|https?:\/\/[^\s"'<>]{8,2000})$/.test(input.clientId)) {
+      throw new ConnectError("INVALID_REQUEST", "client_id غير صالح");
+    }
     if (!/^https?:\/\//.test(input.redirectUri)) throw new ConnectError("INVALID_REQUEST", "عنوان العودة غير صالح");
     if (input.clientSecret && !/^[\x21-\x7e]{4,4096}$/.test(input.clientSecret)) {
       throw new ConnectError("INVALID_REQUEST", "client_secret غير صالح");
@@ -210,8 +213,32 @@ export class OAuthManager {
     return { connected: true, scope: grant.scope, expiresAt: grant.expiresAt };
   }
 
-  disconnect(tenantId: string, connectionId: string, actorId: string) {
+  /**
+   * Revokes locally, and asks the provider to revoke too when it publishes a revocation endpoint.
+   * A provider refusal never leaves the local grant alive: local revocation always wins.
+   */
+  async disconnect(tenantId: string, connectionId: string, actorId: string) {
     const current = this.readGrant(tenantId, connectionId);
+    const client = this.readClient(tenantId, connectionId);
+    let providerRevoked = false;
+    let providerStatus: number | null = null;
+    if (current && client?.revocationEndpoint) {
+      try {
+        assertUrlAllowed(client.revocationEndpoint, this.policy);
+        const form = new URLSearchParams({ token: current.accessToken, token_type_hint: "access_token", client_id: client.clientId });
+        if (client.clientSecret) form.set("client_secret", client.clientSecret);
+        const response = await this.client.request(client.revocationEndpoint, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+          body: form.toString(),
+          accept: [/^application\/(?:[a-z0-9.-]+\/+)?json/i, /^text\/plain/i],
+        });
+        providerStatus = response.status;
+        providerRevoked = response.status === 200 || response.status === 204;
+      } catch {
+        providerRevoked = false;
+      }
+    }
     this.store.saveSecret(tenantId, connectionId, GRANT_KIND, "", "revoked");
     this.store.audit({
       tenantId,
@@ -219,10 +246,87 @@ export class OAuthManager {
       actorId,
       action: "CREDENTIAL_REVOKED",
       connectionId,
-      detail: { kind: GRANT_KIND, providerRevoked: false },
+      detail: { kind: GRANT_KIND, providerRevoked, providerStatus, hadGrant: Boolean(current) },
       outcome: "OK",
     });
-    return { disconnected: true, providerRevoked: false, hadGrant: Boolean(current) };
+    return { disconnected: true, providerRevoked, providerStatus, hadGrant: Boolean(current) };
+  }
+
+  /**
+   * RFC 7591 dynamic client registration, used only when the authorization server publishes a
+   * registration endpoint. Returns a client that authenticates with PKCE and no secret.
+   */
+  async dynamicRegister(
+    registrationEndpoint: string,
+    input: { redirectUri: string; scopes: string[]; clientName?: string },
+  ): Promise<{ clientId: string; clientSecret: string | null }> {
+    assertUrlAllowed(registrationEndpoint, this.policy);
+    const response = await this.client.request(registrationEndpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        client_name: (input.clientName ?? "Jassim Connect").slice(0, 80),
+        redirect_uris: [input.redirectUri],
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+        scope: input.scopes.slice(0, 20).join(" "),
+      }),
+      accept: [/^application\/(?:[a-z0-9.-]+\/+)?json/i],
+    });
+    if (response.status < 200 || response.status >= 300) {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "رفض المزوّد تسجيل العميل الديناميكي");
+    }
+    let payload: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(response.text) as unknown;
+      if (!parsed || typeof parsed !== "object") throw new Error("shape");
+      payload = parsed as Record<string, unknown>;
+    } catch {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "رد تسجيل العميل ليس JSON صالحًا");
+    }
+    if (typeof payload.client_id !== "string" || !/^(?:[A-Za-z0-9._~-]{6,200}|https?:\/\/[^\s"'<>]{8,2000})$/.test(payload.client_id)) {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "لم يُعد المزوّد client_id صالحًا");
+    }
+    const secret =
+      typeof payload.client_secret === "string" && /^[\x21-\x7e]{4,4096}$/.test(payload.client_secret) ? payload.client_secret : null;
+    return { clientId: payload.client_id, clientSecret: secret };
+  }
+
+  /**
+   * Validates a Client ID Metadata Document: the document must live at the client_id URL, name this
+   * redirect URI, and require no secret (PKCE only). A mismatch is refused, never repaired.
+   */
+  async clientIdMetadataDocument(documentUrl: string, redirectUri: string): Promise<{ clientId: string }> {
+    assertUrlAllowed(documentUrl, this.policy);
+    // Production is https-only through the policy; a local test policy may allow http.
+    if (!/^https:\/\//.test(documentUrl) && !(this.policy.allowHttp && documentUrl.startsWith("http://"))) {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "مستند العميل يجب أن يكون على https");
+    }
+    const response = await this.client.request(documentUrl, {
+      accept: [/^application\/(?:[a-z0-9.-]+\/+)?json/i],
+      maxBytes: 64 * 1024,
+    });
+    if (response.status !== 200) throw new ConnectError("OAUTH_NOT_SUPPORTED", "تعذّر قراءة مستند تعريف العميل");
+    let document: Record<string, unknown>;
+    try {
+      const parsed = JSON.parse(response.text) as unknown;
+      if (!parsed || typeof parsed !== "object") throw new Error("shape");
+      document = parsed as Record<string, unknown>;
+    } catch {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "مستند تعريف العميل ليس JSON صالحًا");
+    }
+    if (document.client_id !== documentUrl) {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "client_id داخل المستند لا يطابق عنوانه");
+    }
+    const redirects = Array.isArray(document.redirect_uris) ? document.redirect_uris : [];
+    if (!redirects.includes(redirectUri)) {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "المستند لا يسمح بعنوان العودة هذا");
+    }
+    if (document.token_endpoint_auth_method && document.token_endpoint_auth_method !== "none") {
+      throw new ConnectError("OAUTH_NOT_SUPPORTED", "المستند يتطلب سرًا؛ Jassim يستخدم PKCE بلا سر");
+    }
+    return { clientId: documentUrl };
   }
 
   status(tenantId: string, connectionId: string) {
