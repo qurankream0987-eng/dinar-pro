@@ -1,0 +1,162 @@
+/**
+ * Connect-scoped persistence. Nothing here references JassimAI's own tables: the engine owns its
+ * schema and can be embedded beside them without touching them.
+ */
+import { Database } from "bun:sqlite";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+
+export type Db = Database;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS tenants (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS connections (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  site_url TEXT NOT NULL,
+  hostname TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  protocol TEXT NOT NULL,
+  status TEXT NOT NULL,
+  platform TEXT,
+  discovery_digest TEXT NOT NULL,
+  report_json TEXT NOT NULL,
+  oauth_json TEXT,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_connections_tenant ON connections(tenant_id);
+
+CREATE TABLE IF NOT EXISTS capabilities (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  access TEXT NOT NULL,
+  risk TEXT NOT NULL,
+  input_schema TEXT NOT NULL,
+  output_schema TEXT,
+  scopes TEXT NOT NULL,
+  cost TEXT NOT NULL,
+  version TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  verification TEXT NOT NULL,
+  confidence REAL NOT NULL,
+  evidence TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  reversible INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(connection_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_capabilities_tenant ON capabilities(tenant_id);
+
+CREATE TABLE IF NOT EXISTS grants (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  capability_key TEXT NOT NULL,
+  status TEXT NOT NULL,
+  granted_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(connection_id, capability_key)
+);
+
+CREATE TABLE IF NOT EXISTS secrets (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  fingerprint TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_secrets_connection ON secrets(connection_id, kind);
+
+CREATE TABLE IF NOT EXISTS approvals (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  capability_key TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  args_digest TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  decided_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS executions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  connection_id TEXT NOT NULL,
+  capability_key TEXT NOT NULL,
+  actor_id TEXT,
+  status TEXT NOT NULL,
+  provider_status INTEGER,
+  verification TEXT,
+  error_code TEXT,
+  args_digest TEXT,
+  idempotency_key TEXT,
+  started_at TEXT NOT NULL,
+  finished_at TEXT,
+  duration_ms INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_executions_tenant ON executions(tenant_id, started_at);
+
+CREATE TABLE IF NOT EXISTS idempotency (
+  tenant_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  capability_key TEXT NOT NULL,
+  args_digest TEXT NOT NULL,
+  execution_id TEXT NOT NULL,
+  response TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS audit (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  tenant_id TEXT NOT NULL,
+  actor_type TEXT NOT NULL,
+  actor_id TEXT,
+  action TEXT NOT NULL,
+  connection_id TEXT,
+  capability_key TEXT,
+  detail TEXT,
+  outcome TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_tenant ON audit(tenant_id, at);
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  PRIMARY KEY (key, window_start)
+);
+`;
+
+export function openDatabase(file = process.env.CONNECT_DB ?? "data/connect.db"): Db {
+  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
+  const db = new Database(file, { create: true });
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** Fresh in-memory database for tests and the acceptance scenario. */
+export function openTestDatabase(): Db {
+  const db = new Database(":memory:");
+  db.exec(SCHEMA);
+  return db;
+}

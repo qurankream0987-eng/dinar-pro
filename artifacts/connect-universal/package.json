@@ -1,0 +1,21 @@
+{
+  "name": "jassim-connect-universal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Jassim Connect — Universal Self-Discovery & Integration Engine",
+  "scripts": {
+    "dev": "bun run src/server/main.ts",
+    "start": "bun run src/server/main.ts",
+    "test": "bun test",
+    "scenario": "bun run scripts/scenario.ts",
+    "typecheck": "bun x tsc --noEmit"
+  },
+  "engines": {
+    "bun": ">=1.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.0.2"
+  }
+}
