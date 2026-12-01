@@ -22,6 +22,8 @@ import {
 import { RichText } from "../../features/ai/RichText";
 import { StreamStatusBanner } from "../../features/ai/StreamStatusBanner";
 import { dedupeBlocks, type StreamUxPhase } from "../../features/ai/stream-ux";
+import { DealCardPanel, type DealCard } from "../../features/ai/DealCardPanel";
+import { ConnectAgreementsList, type AgreementRow } from "../../features/ConnectAgreements";
 import "../../pages/AiChat.css";
 import { SMART_STORE_FIXTURES } from "@workspace/api-zod/smart-store-card-fixtures";
 import { SmartStoreCardView } from "../../features/ai/smart-store/SmartStoreCardView";
@@ -486,6 +488,140 @@ function G3StreamingUxHarness({ dir }: { dir: "rtl" | "ltr" }) {
   );
 }
 
+function G4DealAgreementHarness({ dir }: { dir: "rtl" | "ltr" }) {
+  const isLtr = dir === "ltr";
+  const [lastDealCmd, setLastDealCmd] = useState("");
+  const [selectedAgreementId, setSelectedAgreementId] = useState<string | null>(null);
+  const [acceptedV2, setAcceptedV2] = useState(false);
+
+  const dealCard: DealCard = {
+    kind: "DEAL_CARD",
+    orderId: "ord-g4-1",
+    orderReference: "ORD-G4-1",
+    viewerRole: "BUYER",
+    status: "AWAITING_AGREEMENT",
+    statusLabel: isLtr ? "Awaiting agreement" : "بانتظار الاتفاق",
+    countryName: "الكويت",
+    currency: "KWD",
+    title: "كاميرا احترافية مع عدسة 50mm",
+    imageUrl: null,
+    sellerName: "متجر العدسة",
+    buyerName: "أحمد",
+    items: [{ title: "كاميرا احترافية مع عدسة 50mm", quantity: 1, unitPrice: "180.000", total: "180.000" }],
+    quantity: 1,
+    subtotal: "180.000",
+    total: "180.000",
+    delivery: { method: "PICKUP", status: "PENDING" },
+    acceptedMethods: [
+      { code: "CASH_ON_DELIVERY", label: "الدفع عند الاستلام", kind: "COD", available: true },
+      { code: "BANK_TRANSFER", label: "تحويل بنكي مباشر", kind: "DIRECT", available: true },
+    ],
+    proposal: { code: "BANK_TRANSFER", label: "تحويل بنكي مباشر", by: "SELLER", awaiting: "BUYER" },
+    agreedMethod: null,
+    approvals: { seller: true, buyer: false },
+    instructions: null,
+    instructionsAvailable: false,
+    instructionsState: "NOT_SHARED_YET",
+    cod: null,
+    payment: { verification: "NONE", platformVerified: false },
+    actions: ["ACCEPT_PROPOSAL", "CANCEL"],
+    commission: null,
+    notice: "يتم الدفع مباشرة بين الطرفين وفق الاتفاق.",
+  };
+
+  const agreements: AgreementRow[] = [
+    {
+      id: "ag-g4-1",
+      version: 1,
+      termsDigest: "a1b2c3d4e5f60718293a",
+      accepted: true,
+      acceptance: { acceptedAt: "2026-11-05T10:00:00.000Z" },
+      terms: {
+        mode: "SIMULATION_ONLY",
+        attributionPolicy: "CLICK_SNAPSHOT",
+        currency: "KWD",
+        commission: { kind: "PERCENTAGE", basisPoints: 500 },
+        attributionWindowSeconds: 86400,
+        reportingGraceSeconds: 3600,
+        effectiveFrom: "2026-11-01T00:00:00.000Z",
+        effectiveUntil: null,
+        eligibleEvents: ["PURCHASE_COMPLETED"],
+        refundPolicy: "PRO_RATA_ELIGIBLE_BASE",
+        rounding: "HALF_UP",
+        settlementDueDays: 14,
+        paymentTerms: "التسوية خلال 14 يومًا.",
+        cancellationPolicy: "تُعكس العمولة عند الإلغاء.",
+        excludedProductIds: [],
+        excludedCategoryIds: [],
+        categoryRates: [],
+        termsText: "نص اتفاقية النسخة الأولى الكامل.",
+        attributionNotice: "يُشارك معرّف الإحالة دون بيانات شخصية.",
+        privacyPolicyVersion: "v2.1",
+      },
+    },
+    {
+      id: "ag-g4-2",
+      version: 2,
+      termsDigest: "9f8e7d6c5b4a3210fedc",
+      accepted: acceptedV2,
+      acceptance: acceptedV2 ? { acceptedAt: "2026-12-01T16:30:00.000Z" } : null,
+      terms: {
+        mode: "SIMULATION_ONLY",
+        attributionPolicy: "CLICK_SNAPSHOT",
+        currency: "KWD",
+        commission: { kind: "PERCENTAGE", basisPoints: 750 },
+        attributionWindowSeconds: 172800,
+        reportingGraceSeconds: 3600,
+        effectiveFrom: "2026-12-01T00:00:00.000Z",
+        effectiveUntil: null,
+        eligibleEvents: ["PURCHASE_COMPLETED", "BOOKING_CONFIRMED"],
+        refundPolicy: "PRO_RATA_ELIGIBLE_BASE",
+        rounding: "HALF_UP",
+        settlementDueDays: 30,
+        paymentTerms: "التسوية خلال 30 يومًا من تأكيد التحويل.",
+        cancellationPolicy: "تُعكس العمولة عند الإلغاء.",
+        excludedProductIds: ["SKU-EXCL-1"],
+        excludedCategoryIds: [],
+        categoryRates: [],
+        termsText: "نص اتفاقية النسخة الثانية المحدّث بالكامل مع البنود التجارية والخصوصية.",
+        attributionNotice: "يُشارك معرّف الإحالة دون بيانات شخصية.",
+        privacyPolicyVersion: "v2.2",
+      },
+    },
+  ];
+
+  return (
+    <main
+      dir={dir}
+      className="dinar-chatgpt mx-auto max-w-5xl space-y-6 px-3 py-5"
+      data-testid="g4-harness"
+      data-dir={dir}
+    >
+      <header className="space-y-1">
+        <h1 className="text-lg font-bold text-foreground">
+          {isLtr ? "G4 Deal Card & Agreement Card Showcase" : "معاينة G4: بطاقة الصفقة وبطاقة الاتفاق"}
+        </h1>
+        <p className="text-xs text-muted-foreground" data-testid="g4-last-cmd">
+          {lastDealCmd || "—"}
+        </p>
+      </header>
+
+      <DealCardPanel card={dealCard} active dir={dir} onSend={(cmd) => setLastDealCmd(cmd)} />
+
+      <ConnectAgreementsList
+        agreements={agreements}
+        dir={dir}
+        selectedId={selectedAgreementId}
+        onSelect={setSelectedAgreementId}
+        onAccept={() => {
+          setAcceptedV2(true);
+          setSelectedAgreementId(null);
+        }}
+      />
+    </main>
+  );
+}
+
 export default function SmartStorePreview() {
   const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   if (params?.get("g1") === "1") {
@@ -499,6 +635,10 @@ export default function SmartStorePreview() {
   if (params?.get("g3") === "1") {
     const dir = params.get("dir") === "ltr" ? "ltr" : "rtl";
     return <G3StreamingUxHarness dir={dir} />;
+  }
+  if (params?.get("g4") === "1") {
+    const dir = params.get("dir") === "ltr" ? "ltr" : "rtl";
+    return <G4DealAgreementHarness dir={dir} />;
   }
 
   const [listingId, setListingId] = useState("");
