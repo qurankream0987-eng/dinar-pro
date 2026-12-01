@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, EyeOff, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getUiCopy } from "@/lib/ui-copy";
@@ -72,7 +72,7 @@ const DEFAULT_STATE_MESSAGE: Record<string, { ar: string; en: string; tone: "INF
  * Loading/Success/Error/Empty/Disabled states, Summary/Details toggle, RTL/LTR direction,
  * and presentation-only hide/restore continuity without altering server contracts.
  */
-export function UnifiedCardShell({
+export const UnifiedCardShell = memo(function UnifiedCardShell({
   label,
   size = "MEDIUM",
   tone,
@@ -267,4 +267,4 @@ export function UnifiedCardShell({
       </SurfaceCard>
     </div>
   );
-}
+});

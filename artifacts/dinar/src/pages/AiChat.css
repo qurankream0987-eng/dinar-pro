@@ -2991,6 +2991,7 @@ body:has(.dinar-chatgpt) {
   min-width: 0;
   max-width: 100%;
   box-sizing: border-box;
+  contain: layout style;
 }
 
 .ds-card-shell-top {
@@ -3101,16 +3102,24 @@ body:has(.dinar-chatgpt) {
   align-items: center;
   justify-content: center;
   gap: 0.3rem;
-  min-height: 36px;
-  min-width: 36px;
-  padding-inline: 0.625rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding-inline: 0.75rem;
   border-radius: 0.5rem;
   border: 1px solid hsl(var(--border) / 0.75);
   background: transparent;
   color: hsl(var(--muted-foreground));
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   font-weight: 500;
   cursor: pointer;
+}
+
+.ds-card-details-toggle:focus-visible,
+.ds-card-hide-btn:focus-visible,
+.ds-card-hide-inline-btn:focus-visible,
+.ds-card-continuity-btn:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
 }
 
 .ds-card-hide-btn:hover,

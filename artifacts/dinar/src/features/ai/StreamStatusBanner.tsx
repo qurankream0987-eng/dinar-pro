@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, RefreshCw } from "lucide-react";
 import type { StreamUxPhase } from "./stream-ux";
 
@@ -38,7 +39,7 @@ const LABELS: Record<Exclude<StreamUxPhase, "IDLE">, { ar: string; en: string; t
  * Renders nothing in IDLE, never shows a permanent spinner after completion, and never
  * exposes internal reasoning.
  */
-export function StreamStatusBanner({
+export const StreamStatusBanner = memo(function StreamStatusBanner({
   phase,
   dir = "rtl",
   message,
@@ -89,4 +90,4 @@ export function StreamStatusBanner({
       )}
     </div>
   );
-}
+});
