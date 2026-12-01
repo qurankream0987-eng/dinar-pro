@@ -20,6 +20,8 @@ import {
   resolveCardContinuityKey,
 } from "../../features/ai/surface/card-continuity";
 import { RichText } from "../../features/ai/RichText";
+import { StreamStatusBanner } from "../../features/ai/StreamStatusBanner";
+import { dedupeBlocks, type StreamUxPhase } from "../../features/ai/stream-ux";
 import "../../pages/AiChat.css";
 import { SMART_STORE_FIXTURES } from "@workspace/api-zod/smart-store-card-fixtures";
 import { SmartStoreCardView } from "../../features/ai/smart-store/SmartStoreCardView";
@@ -361,6 +363,129 @@ function G2SmartCardsHarness({ dir }: { dir: "rtl" | "ltr" }) {
   );
 }
 
+function G3StreamingUxHarness({ dir }: { dir: "rtl" | "ltr" }) {
+  const isLtr = dir === "ltr";
+  const [phase, setPhase] = useState<StreamUxPhase>("ACTIVE_STREAMING");
+  const [streamBody, setStreamBody] = useState(
+    isLtr
+      ? "Searching verified listings for iPhone 16 Pro (256GB) under 350.000 KWD — reference ORD-2026-99."
+      : "شلونك! أبحث لك عن عروض موثوقة لجهاز iPhone 16 Pro بسعر 349.500 KWD وبرمز ORD-2026-99 مع توصيل سريع.",
+  );
+  const [retryCount, setRetryCount] = useState(0);
+  const [blocks, setBlocks] = useState(() =>
+    dedupeBlocks([
+      {
+        type: "SURFACE",
+        payload: { resultSetId: "rs-g3-1", card: { surfaceId: "surf-g3-1" }, displaySurface: { label: isLtr ? "Order #99 Status" : "حالة الطلب #99" }, listings: [] },
+      } as never,
+    ]),
+  );
+
+  const longParagraph = isLtr
+    ? "This long progressive response verifies layout stability, readable typography, zero scroll jumps, and proper bidirectional isolation for SKUs like SKU-8842-KW and prices such as 125.000 KWD across all seven mobile and desktop viewports."
+    : "هذا رد طويل تدريجي يتحقق من ثبات التخطيط ووضوح القراءة وعدم حدوث قفزات مفاجئة في التمرير مع عزل صحيح للرموز مثل SKU-8842-KW والأسعار مثل 125.000 KWD عبر جميع مقاسات الهاتف والكمبيوتر السبعة.";
+
+  return (
+    <main
+      dir={dir}
+      className="dinar-chatgpt mx-auto max-w-5xl space-y-5 px-3 py-5"
+      data-testid="g3-harness"
+      data-dir={dir}
+    >
+      <header className="space-y-1">
+        <h1 className="text-lg font-bold text-foreground">
+          {isLtr ? "G3 Conversation, Reading Loop & Dual Streaming UX" : "معاينة G3: تجربة المحادثة، حلقة القراءة، والبث المزدوج"}
+        </h1>
+        <div className="flex flex-wrap gap-2 pt-2">
+          <button
+            type="button"
+            className="ds-card-continuity-btn"
+            data-testid="g3-trigger-interrupt"
+            onClick={() => setPhase("INTERRUPTED")}
+          >
+            {isLtr ? "Simulate Interrupt" : "محاكاة انقطاع البث"}
+          </button>
+          <button
+            type="button"
+            className="ds-card-continuity-btn"
+            data-testid="g3-trigger-dup-event"
+            onClick={() =>
+              setBlocks((prev) =>
+                dedupeBlocks([
+                  ...prev,
+                  {
+                    type: "SURFACE",
+                    payload: { resultSetId: "rs-g3-1", card: { surfaceId: "surf-g3-1" }, displaySurface: { label: isLtr ? "Order #99 Updated" : "حالة الطلب #99 (محدثة)" }, listings: [] },
+                  } as never,
+                ]),
+              )
+            }
+          >
+            {isLtr ? "Duplicate Card Event" : "حدث بطاقة مكرر"}
+          </button>
+          <button
+            type="button"
+            className="ds-card-continuity-btn"
+            data-testid="g3-trigger-complete"
+            onClick={() => {
+              setStreamBody((prev) => `${prev}\n\n${longParagraph}`);
+              setPhase("COMPLETED");
+            }}
+          >
+            {isLtr ? "Complete Stream" : "إكمال البث"}
+          </button>
+        </div>
+      </header>
+
+      <StreamStatusBanner
+        phase={phase}
+        dir={dir}
+        onRetry={() => {
+          setRetryCount((c) => c + 1);
+          setPhase("ACTIVE_STREAMING");
+        }}
+      />
+
+      <p className="text-xs text-muted-foreground" data-testid="g3-metrics" data-retry-count={retryCount} data-block-count={blocks.length}>
+        {isLtr ? `Cards: ${blocks.length} · Retries: ${retryCount}` : `البطاقات: ${blocks.length} · إعادة المحاولة: ${retryCount}`}
+      </p>
+
+      <article className="rounded-2xl border border-border bg-card/80 p-4" data-testid="g3-stream-message" data-stream-state={phase.toLowerCase()}>
+        <RichText body={streamBody} />
+      </article>
+
+      <CardContinuityProvider scopeKey={`g3-preview-${dir}`}>
+        <div className="dinar-action-group space-y-4">
+          {blocks.map((block, idx) => {
+            const label = ((block.payload as { displaySurface?: { label?: string } })?.displaySurface?.label) ?? "Card";
+            return (
+              <CardContinuitySlot
+                key={idx}
+                cardKey={resolveCardContinuityKey({ surfaceId: "surf-g3-1" })}
+                label={label}
+                statusLabel={phase === "COMPLETED" ? (isLtr ? "Synced" : "متزامنة") : (isLtr ? "Live" : "مباشرة")}
+                tone="INFO"
+                dir={dir}
+                preserveMounted
+              >
+                <StatusCard
+                  title={label}
+                  statusLabel={phase === "COMPLETED" ? (isLtr ? "Completed" : "مكتملة") : (isLtr ? "In progress" : "قيد التحديث")}
+                  dir={dir}
+                  steps={[
+                    { label: isLtr ? "Query understood" : "فهم الطلب", state: "DONE" },
+                    { label: isLtr ? "Verified data fetched" : "جلب البيانات الموثوقة", state: phase === "COMPLETED" ? "DONE" : "CURRENT" },
+                  ]}
+                />
+              </CardContinuitySlot>
+            );
+          })}
+        </div>
+      </CardContinuityProvider>
+    </main>
+  );
+}
+
 export default function SmartStorePreview() {
   const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   if (params?.get("g1") === "1") {
@@ -370,6 +495,10 @@ export default function SmartStorePreview() {
   if (params?.get("g2") === "1") {
     const dir = params.get("dir") === "ltr" ? "ltr" : "rtl";
     return <G2SmartCardsHarness dir={dir} />;
+  }
+  if (params?.get("g3") === "1") {
+    const dir = params.get("dir") === "ltr" ? "ltr" : "rtl";
+    return <G3StreamingUxHarness dir={dir} />;
   }
 
   const [listingId, setListingId] = useState("");

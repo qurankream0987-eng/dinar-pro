@@ -1415,11 +1415,18 @@ const MessageTurn = memo(function MessageTurn({
     const timer = window.setTimeout(() => setCopied(false), 1800);
     return () => window.clearTimeout(timer);
   }, [copied]);
+  const streamState =
+    assistant && message.id.startsWith("local-assistant")
+      ? message.turnStatus === "uncertain"
+        ? "interrupted"
+        : "streaming"
+      : "complete";
   return (
     <article
       dir="rtl"
       data-testid={`message-${message.role.toLowerCase()}-${message.id}`}
       data-role={assistant ? "assistant" : "user"}
+      data-stream-state={streamState}
       className="ai-turn ai-message-in group/turn w-full"
     >
       {assistant && (

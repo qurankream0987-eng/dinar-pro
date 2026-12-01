@@ -13,6 +13,7 @@
     "./checkout-request.test.ts",
     "./history-render-performance.test.tsx",
     "./g1-unified-card-shell.test.tsx",
-    "./g2-smart-cards-options.test.tsx"
+    "./g2-smart-cards-options.test.tsx",
+    "./g3-conversation-streaming.test.tsx"
   ]
 }

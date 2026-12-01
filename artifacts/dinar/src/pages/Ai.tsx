@@ -3,6 +3,7 @@ import "./AiChat.css";
 import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
+import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn } from "@/features/ai/stream-ux";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ConversationSidebar } from "@/features/ai/ConversationSidebar";
 import { UsageSidebarCard } from "@/features/ai/UsageSidebarCard";
@@ -1304,26 +1305,22 @@ export default function AiPage() {
             setLocalMessages((current) =>
               (current ?? []).map((message) =>
                 message.id === assistantId
-                  ? { ...message, body: message.body + event.content }
+                  ? { ...message, body: mergeStreamDelta(message.body, event.content) }
                   : message,
               ),
             );
           }
           if (event.type === "complete") {
-            const blocks = event.assistantMessage.blocks?.length
-              ? event.assistantMessage.blocks
-              : (event.blocks ?? []);
-            const serverAssistant = { ...event.assistantMessage, blocks };
-            setLocalMessages((current) => {
-              const list = current ?? [];
-              return list.map((message) =>
-                message.id === userMessage.id
-                  ? event.userMessage
-                  : message.id === assistantId
-                    ? serverAssistant
-                    : message,
-              );
-            });
+            setLocalMessages((current) =>
+              reconcileCompletedTurn(
+                current ?? [],
+                userMessage.id,
+                assistantId,
+                event.userMessage,
+                event.assistantMessage,
+                event.blocks,
+              ),
+            );
             refreshConversationData(conversationId);
             setStage(null);
             setVerifyingTurn(null);
@@ -1344,7 +1341,7 @@ export default function AiPage() {
             if (location) {
               // A location is never kept for a later resend; the user shares again explicitly.
               setLocalMessages((current) =>
-                (current ?? []).filter((message) => message.id !== assistantId),
+                preserveInterruptedTurn(current ?? [], assistantId).messages,
               );
               return;
             }
@@ -1356,7 +1353,7 @@ export default function AiPage() {
               imageObjectPaths: photoPathsReady ? imageObjectPaths : undefined,
             });
             setLocalMessages((current) =>
-              (current ?? []).filter((message) => message.id !== assistantId),
+              preserveInterruptedTurn(current ?? [], assistantId).messages,
             );
           }
         },

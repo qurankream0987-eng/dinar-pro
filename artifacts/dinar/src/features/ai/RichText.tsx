@@ -3,6 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { AnswerCard, detectAnswerCardLanguage } from "./AnswerCards";
 import { isLiveInteractiveCardLanguage, LiveInteractiveCard } from "./LiveInteractiveCards";
 import { inlineText, parseRichText, textDirection, type Inline, type RichBlock } from "./rich-text";
+import { segmentBidiText } from "./stream-ux";
 
 function InlineText({ parts }: { parts: Inline[] }) {
   return (
@@ -15,7 +16,15 @@ function InlineText({ parts }: { parts: Inline[] }) {
         ) : part.kind === "code" ? (
           <code key={index} dir="ltr" className="ai-inline-code">{part.text}</code>
         ) : (
-          <span key={index}>{part.text}</span>
+          <span key={index}>
+            {segmentBidiText(part.text).map((seg, segIdx) =>
+              seg.isolateLtr ? (
+                <bdi key={segIdx} dir="ltr">{seg.text}</bdi>
+              ) : (
+                seg.text
+              ),
+            )}
+          </span>
         ),
       )}
     </>

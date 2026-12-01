@@ -3172,3 +3172,66 @@ body:has(.dinar-chatgpt) {
 .ds-card-continuity-btn:hover {
   background: hsl(var(--primary) / 0.22);
 }
+
+/* ─── G3 Streaming, Reading Loop & 320px Responsive Safety ─── */
+.ds-stream-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding-inline: 0.875rem;
+  padding-block: 0.625rem;
+  border-radius: 0.875rem;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--card) / 0.85);
+  color: hsl(var(--foreground));
+  font-size: 0.82rem;
+  font-weight: 500;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ds-stream-banner[data-tone="WARNING"] {
+  border-color: hsl(var(--primary) / 0.65);
+  background: hsl(var(--primary) / 0.1);
+}
+
+.ds-stream-banner[data-tone="DANGER"] {
+  border-color: hsl(var(--destructive) / 0.6);
+  background: hsl(var(--destructive) / 0.1);
+}
+
+.ds-stream-banner[data-tone="SUCCESS"] {
+  border-color: rgb(16 185 129 / 0.45);
+  background: rgb(16 185 129 / 0.08);
+}
+
+.ds-stream-banner-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+
+.ds-stream-spinner {
+  flex-shrink: 0;
+  animation: ds-spin 1s linear infinite;
+}
+
+@keyframes ds-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ds-stream-spinner { animation: none; }
+}
+
+@media (max-width: 360px) {
+  .dinar-chatgpt .dinar-action-group .ds-size[data-size="COMPACT"] > .ai-surface.ds-card {
+    min-width: 100%;
+  }
+}
