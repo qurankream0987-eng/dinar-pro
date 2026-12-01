@@ -6,6 +6,7 @@
 | رابط الفرع | https://github.com/qurankream0987-eng/dinar-pro/tree/freebuff/jassim-connect-universal |
 | أساس الفرع | `claude/jassim-connect-universal-engine` @ `ca942a87fc736a92855109c7ec8170b528a5fdbb` |
 | Commit المحرك | `526b63d4a059f210936e90efdb526eac86ccfc53` |
+| Commit الرأس (HEAD) | `ab785da828600e1509577747872f1d4c2e4f0be6` — يضم المحرك + هذا التقرير |
 | مسار الحزمة | `artifacts/connect-universal/` |
 | حالة الدمج | **لم يُدمج، ولم يُنشر.** القرار للمالك. |
 | تاريخ التسليم | 2026-12-01 |
@@ -336,7 +337,7 @@ test/fixtures/providers.ts · test/helpers.ts
 
 **المطلوب من المالك:**
 
-1. مراجعة الفرع `freebuff/jassim-connect-universal` (الـcommit `526b63d4`).
+1. مراجعة الفرع `freebuff/jassim-connect-universal` (الرأس `ab785da8`، والمحرك في `526b63d4`).
 2. إغلاق ثغرة الجرد في §6 (تحديد ملفات Connect في `antigravity/qa-campaign`).
 3. قرار: هل يُدمج المحرك كحزمة مستقلة، أم يُوصَل بمضيف JassimAI أولاً؟
 4. إن أُريد اختبار حقيقي: توفير مزوّد واحد ببيانات اعتماد اختبارية (sandbox) — عندها يُغلق البند §11.8.
