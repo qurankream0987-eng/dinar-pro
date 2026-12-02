@@ -179,6 +179,13 @@ export function createHandler(options: AppOptions): (request: Request) => Promis
       return json(created, 201);
     }
 
+    const taskCancelMatch = /^\/api\/v1\/connections\/([0-9a-f-]{36})\/a2a\/tasks\/([A-Za-z0-9_.:-]{1,120})\/cancel$/.exec(url.pathname);
+    if (taskCancelMatch && request.method === "POST") {
+      return json(
+        await service.cancelRemoteTask(context.tenantId, taskCancelMatch[1]!, context.actorId, taskCancelMatch[2]!),
+      );
+    }
+
     const connectionMatch = /^\/api\/v1\/connections\/([0-9a-f-]{36})(?:\/(grants|credentials|refresh|oauth|oauth\/start|oauth\/status))?$/.exec(url.pathname);
     if (connectionMatch) {
       const connectionId = connectionMatch[1]!;

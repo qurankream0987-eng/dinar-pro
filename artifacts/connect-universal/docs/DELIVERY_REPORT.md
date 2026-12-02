@@ -1,5 +1,9 @@
 # تقرير تسليم — Jassim Connect Universal
 
+> **ملاحظة:** هذا تقرير المرحلة الأولى (v0.1، 36 اختبارًا). التقرير المرجعي الحالي هو
+> [`FINAL_ACCEPTANCE_REPORT.md`](FINAL_ACCEPTANCE_REPORT.md) (v0.2.0، 85 اختبارًا، A2A/UCP/WebMCP/متصفح).
+> الأرقام أدناه تصف v0.1 ولا تُقرأ كحالة نهائية.
+
 | | |
 |---|---|
 | الفرع | `freebuff/jassim-connect-universal` |

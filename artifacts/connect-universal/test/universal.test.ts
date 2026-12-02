@@ -63,6 +63,39 @@ describe("A2A discovery", () => {
     expect(site.state.tasks.has(data.taskId)).toBe(true);
   });
 
+  test("a delegated task can be cancelled by its task id, and the agent records the state", async () => {
+    const { service, tenantId, actorId } = newService(site.origin);
+    const report = await service.discover(site.origin);
+    const created = await service.createConnection({
+      tenantId,
+      actorId,
+      url: site.origin,
+      grants: ["a2a.order_status"],
+      report,
+    });
+    const args = { message: "ORDER-9" };
+    const approval = await service.requestApproval({
+      tenantId,
+      actorId: "shopper-1",
+      connectionId: created.connection.id,
+      capabilityKey: "a2a.order_status",
+      args,
+    });
+    service.decideApproval(tenantId, approval.approvalId, "shopper-1", "APPROVED");
+    const outcome = await service.execute({
+      tenantId,
+      actorId: "shopper-1",
+      connectionId: created.connection.id,
+      capabilityKey: "a2a.order_status",
+      args,
+      approvalId: approval.approvalId,
+    });
+    const taskId = (outcome.result.data as { taskId: string }).taskId;
+    const cancelled = await service.cancelRemoteTask(tenantId, created.connection.id, "shopper-1", taskId);
+    expect(cancelled.state).toBe("canceled");
+    expect(site.state.tasks.get(taskId)?.state).toBe("canceled");
+  });
+
   test("a task that needs input is surfaced, not completed", async () => {
     const { service, tenantId, actorId } = newService(site.origin);
     const report = await service.discover(site.origin);

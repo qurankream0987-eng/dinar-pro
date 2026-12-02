@@ -74,8 +74,12 @@ rate-limit → load connection (tenant) → load capability → validate args
 |---|---|---|---|
 | OpenAPI 3.0/3.1 (JSON) | نعم | نعم | YAML غير مدعوم |
 | REST/JSON عام | عبر OpenAPI | نعم | لا استدعاء «حر» بلا وصف |
-| MCP (Streamable HTTP, JSON-RPC 2.0) | نعم (`initialize` + `tools/list`) | نعم (`tools/call`) | SSE مدعوم كإطار نقل |
-| OAuth 2.0/2.1 + PKCE | نعم (RFC 8414 / 9728) | تبادل + تجديد + إبطال محلي | تسجيل العميل يدوي |
+| MCP (Streamable HTTP, JSON-RPC 2.0) | نعم (`initialize` + تفاوض إصدار + `tools/list` + `listChanged`) | نعم (`tools/call`) | SSE يُقرأ كإطار استجابة؛ لا نقل بثّي كامل |
+| A2A | نعم (بطاقة الوكيل) | `message/send` + `tasks/get` + `tasks/cancel` | لا streaming ولا push |
+| UCP | نعم (ملف تعريف) | فقط ما أعلن نقلًا قابلًا للتنفيذ | مخطط REST من نفس الأصل؛ الدفع لا يُنفَّذ |
+| WebMCP | عبر جسر `navigator.modelContext` | عبر الجسر | يحتاج Chrome 155+ (BLOCKED) |
+| أتمتة متصفح (قراءة) | عبر جسر CDP/Playwright | خطوات مسجّلة | كتابة/شراء غير منفّذ |
+| OAuth 2.0/2.1 + PKCE | نعم (RFC 8414 / 9728) | تبادل + تجديد + إبطال لدى المزوّد | CIMD ثم DCR ثم `registrationRequired` |
 | Webhooks | — | لا | ليس في هذا الإصدار |
 | GraphQL | — | لا | رفض صريح لا تخمين |
 
@@ -133,6 +137,54 @@ rate-limit → load connection (tenant) → load capability → validate args
 
 ## 10. تفاعل النموذج
 
-`GET /api/v1/tools?q=` يعيد بطاقات آمنة: `key, name, access, risk, granted, requiresApproval, cost`.
-لا يُحمَّل أي شيء من أدوات الشركات في المحادثة: البحث يحدث أولًا، والقدرة تُحمّل عند الحاجة فقط.
-بيانات المزوّد تُعاد دائمًا داخل `result: { source: "PROVIDER", trusted: false }`.
+`GET /api/v1/tools/search?q=` يعيد بطاقات آمنة مضغوطة، و`tools/load` يحمّل مخطط أداة واحدة فقط،
+و`tools/invoke` ينفّذ عبر العقد نفسه. لا يُحمَّل أي شيء من أدوات الشركات في المحادثة دفعة واحدة:
+البحث يحدث أولًا، والقدرة تُحمّل عند الحاجة فقط. بيانات المزوّد تُعاد دائمًا داخل
+`result: { source: "PROVIDER", trusted: false }`.
+
+---
+
+# توسعة v0.2
+
+## 11. حالة القدرة (مشتقة، لا مخزَّنة كسلطة)
+
+```
+UNVERIFIED ──(grant + successful test < 24h + healthy connection + valid oauth)──▶ HEALTHY
+     ▲                                                                              │
+     │                                                              (24h pass / partial fail)
+     │                                                                              ▼
+   REVOKED ◀──(owner revoke)── DEGRADED ◀───────────────────────────────────────┘
+     ▲                             │ (read only)
+     │                             ▼
+     └── EXPIRED ◀──(oauth expiry)  STALE ◀──(digest change) — blocks read and execute
+```
+
+- الحالة تُحسب عند القراءة من `grant + verification + age + connection + oauth expiry`.
+- لا يمكن «ترقية» حالة بكتابة صف؛ لا يوجد عمود سلطة.
+- `STALE` يحجب **كل شيء**، بما فيه القراءة؛ `DEGRADED` يسمح بالقراءة فقط.
+- `assertExecutionAllowed` يعمل قبل أي اتصال شبكي.
+
+## 12. عقد الأدوات (Tool Runtime)
+
+`search → load → invoke → cancel → stats`:
+
+- `search` يعيد 5–25 بطاقة مع `cursor` يحمل إصدار السجل، فلا نتائج قديمة بعد إعادة الاكتشاف.
+- `load` يفرض ميزانية (1200 رمز افتراضيًا) ويرفض الأداة الأكبر بدل بترها.
+- `invoke` يمر بنفس مسار `execute` (منح، حالة، موافقة، تحقق، تدقيق).
+- `cancel` يقطع الاتصال الجاري ويسجّل الإلغاء.
+
+## 13. سجل المحوّلات
+
+`AdapterRegistry` يربط `protocol` بمحوّل. إضافة بروتوكول = ملف + `register()`، بلا لمس المحرك أو
+السياسة أو المخزن. المحوّلات: `OPENAPI`, `MCP`, `A2A`, `WEBMCP`, `BROWSER`.
+
+## 14. تصنيف WebMCP والمتصفح
+
+- WebMCP: `EXECUTE` إلا إذا اجتمع `readOnlyHint` **واسم قرائي** — لأن JavaScript الصفحة غير موثوق.
+- المتصفح: قراءة فقط؛ `LOGIN_REQUIRED`/`CAPTCHA`/`MFA` تُعاد كعوائق ولا تُتجاوز.
+- كلاهما خلف عقد واحد في `src/browser/contracts.ts`، مُختبر بجسر وهمي؛ الطرف الحقيقي `BLOCKED`.
+
+## 15. التخزين
+
+عمودان إضافيان فقط (`protocol`, `meta_json`) بترحيل محروس idempotent. لا تغيير كاسر، والكود القديم
+يستمر في العمل. التفاصيل في `MIGRATIONS.md`.

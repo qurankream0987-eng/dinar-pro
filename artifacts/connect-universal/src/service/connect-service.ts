@@ -16,6 +16,7 @@ import { Vault } from "../vault/vault";
 import { CredentialManager } from "../authz/credentials";
 import { OAuthManager, type OAuthClientConfig } from "../authz/oauth";
 import { AdapterRegistry } from "../adapters";
+import { cancelA2aTask } from "../adapters/a2a";
 import { ExecutionEngine } from "../exec/engine";
 import { requiresUserConsent } from "../authz/policy";
 import { ToolRuntime } from "../runtime/tool-runtime";
@@ -397,6 +398,28 @@ export class ConnectService {
         ? { revocationEndpoint: input.revocationEndpoint ?? oauth.revocationEndpoint ?? undefined }
         : {}),
     });
+  }
+
+  /** Cancels a delegated A2A task at the remote agent, keeping the task id in the audit trail. */
+  async cancelRemoteTask(tenantId: string, connectionId: string, actorId: string, taskId: string) {
+    this.store.requireConnection(tenantId, connectionId);
+    if (!/^[A-Za-z0-9_.:-]{1,120}$/.test(taskId)) throw new ConnectError("INVALID_REQUEST", "معرّف مهمة غير صالح");
+    // The A2A endpoint is the one the card declared, not the site origin.
+    const agentCapability = this.store
+      .listCapabilities(tenantId, connectionId)
+      .find((capability) => capability.operation.protocol === "A2A" && capability.operation.endpoint);
+    if (!agentCapability?.operation.endpoint) throw new ConnectError("INVALID_REQUEST", "هذا الاتصال لا يحتوي وكيل A2A");
+    const result = await cancelA2aTask(this.client, agentCapability.operation.endpoint, taskId);
+    this.store.audit({
+      tenantId,
+      actorType: "END_USER",
+      actorId,
+      action: "EXECUTION_FAILED",
+      connectionId,
+      detail: { a2aTaskId: taskId, cancelled: result.cancelled, state: result.state },
+      outcome: "OK",
+    });
+    return result;
   }
 
   async disconnectOAuth(tenantId: string, connectionId: string, actorId: string) {
