@@ -12,6 +12,15 @@ import { EmptyState, ErrorState } from "@/ui/Feedback";
 import { BackButton } from "@/ui/Layout";
 import { Sheet } from "@/ui/Sheet";
 import { OfferCard, OfferGrid, OfferGridSkeleton } from "@/features/OfferCard";
+import {
+  buildLiveSuggestions,
+  restoreSearchReturnState,
+  saveSearchReturnState,
+  SEARCH_PAGE_SIZE,
+  sliceProgressiveResults,
+  toggleCompareSelection,
+} from "@/features/search/search-ux-state";
+import { SearchCompareDrawer } from "@/features/search/SearchCompareDrawer";
 
 const RECENT_KEY = "bdinar-recent-searches";
 type Sort = SearchSort | "";
@@ -39,8 +48,19 @@ function useDebounced<T>(value: T, ms = 250) {
 export default function SearchPage() {
   const params = new URLSearchParams(useSearch());
   const [, navigate] = useLocation();
-  const [query, setQuery] = useState(params.get("q") ?? "");
-  const [filters, setFilters] = useState<Filters>({ ...EMPTY, category: params.get("category") ?? "" });
+  const hasUrlParams = Boolean(params.get("q") || params.get("category"));
+  const restored = useMemo(() => (hasUrlParams ? null : restoreSearchReturnState()), [hasUrlParams]);
+  const [query, setQuery] = useState(params.get("q") ?? restored?.query ?? "");
+  const [filters, setFilters] = useState<Filters>({
+    ...EMPTY,
+    category: params.get("category") ?? restored?.category ?? "",
+    fulfilment: restored?.fulfilment ?? "",
+    city: restored?.city ?? "",
+    inStock: restored?.inStock ?? false,
+    sort: (restored?.sort as Sort) ?? "",
+  });
+  const [visibleCount, setVisibleCount] = useState(SEARCH_PAGE_SIZE);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
   const [sheet, setSheet] = useState(false);
   const [draft, setDraft] = useState<Filters>(filters);
   const [recent, setRecent] = useState<string[]>(readRecent);
@@ -104,14 +124,22 @@ export default function SearchPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep the URL shareable without adding history entries per keystroke.
+  // Keep the URL shareable and preserve query + dynamic filters across navigation.
   useEffect(() => {
+    saveSearchReturnState({
+      query,
+      category: filters.category,
+      fulfilment: filters.fulfilment,
+      city: filters.city,
+      inStock: filters.inStock,
+      sort: filters.sort,
+    });
     const next = new URLSearchParams();
     if (term) next.set("q", term);
     if (filters.category) next.set("category", filters.category);
     const qs = next.toString();
     navigate(qs ? `/search?${qs}` : "/search", { replace: true });
-  }, [term, filters.category, navigate]);
+  }, [query, term, filters, navigate]);
 
   const listings = useGetListings({
     status: "PUBLISHED",
@@ -152,10 +180,38 @@ export default function SearchPage() {
   };
 
   const showDiscovery = focused && !query.trim() && !filters.category;
-  const suggestions =
-    focused && query.trim().length >= 1
-      ? [...new Set(all.map((o) => o.title))].filter((t) => t !== query.trim()).slice(0, 5)
-      : [];
+  const suggestions = useMemo(
+    () =>
+      focused && query.trim().length >= 1
+        ? buildLiveSuggestions({
+            query,
+            categories,
+            recent,
+            listingTitles: all.map((o) => o.title),
+            limit: 6,
+          }).map((s) => s.label)
+        : [],
+    [focused, query, categories, recent, all],
+  );
+  const progressive = useMemo(
+    () => sliceProgressiveResults(results, visibleCount),
+    [results, visibleCount],
+  );
+  const compareItems = useMemo(
+    () =>
+      all
+        .filter((o) => compareIds.includes(o.id))
+        .map((o) => ({
+          id: o.id,
+          title: o.title,
+          sellerName: o.sellerName || "بائع",
+          provenance: "NATIVE_STORE" as const,
+          priceLabel: o.unitPrice ? `${o.unitPrice} ${o.currency ?? ""}`.trim() : "حسب الاتفاق",
+          city: o.city || undefined,
+          available: remainingOf(o) !== 0,
+        })),
+    [all, compareIds],
+  );
 
   return (
     <div className="container-app pt-3 md:pt-6">
@@ -343,11 +399,52 @@ export default function SearchPage() {
             testId="state-search-empty"
           />
         ) : (
-          <OfferGrid>
-            {results.map((o, i) => (
-              <OfferCard key={o.id} offer={o} eager={i < 4} />
-            ))}
-          </OfferGrid>
+          <>
+            <OfferGrid>
+              {progressive.visible.map((o, i) => {
+                const selectedForCompare = compareIds.includes(o.id);
+                return (
+                  <div key={o.id} className="space-y-1.5">
+                    <OfferCard offer={o} eager={i < 4} />
+                    <button
+                      type="button"
+                      aria-pressed={selectedForCompare}
+                      data-testid={`toggle-compare-${o.id}`}
+                      onClick={() => setCompareIds((prev) => toggleCompareSelection(prev, o.id))}
+                      className="w-full min-h-9 rounded-xl border border-border/70 bg-card/80 px-2.5 py-1 text-xs font-medium text-muted-foreground transition hover:text-foreground"
+                    >
+                      {selectedForCompare ? "✓ مضاف للمقارنة" : "+ أضف للمقارنة"}
+                    </button>
+                  </div>
+                );
+              })}
+            </OfferGrid>
+            {progressive.hasMore && (
+              <div className="mt-4 flex justify-center">
+                <Button
+                  variant="secondary"
+                  onClick={() => setVisibleCount((c) => c + SEARCH_PAGE_SIZE)}
+                  data-testid="button-search-load-more"
+                >
+                  عرض المزيد ({progressive.remaining} متبقي)
+                </Button>
+              </div>
+            )}
+            <SearchCompareDrawer
+              items={compareItems}
+              onRemove={(id) => setCompareIds((prev) => prev.filter((item) => item !== id))}
+              onClear={() => setCompareIds([])}
+              onAskJassim={(items) => {
+                const names = items.map((item) => item.title).join(" و ");
+                try {
+                  window.sessionStorage.setItem("dinar-ai-unsent-draft", `قارن لي بين: ${names}`);
+                } catch {
+                  // ignore storage errors
+                }
+                navigate("/");
+              }}
+            />
+          </>
         )}
       </section>
 
