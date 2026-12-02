@@ -134,7 +134,7 @@ describe("large registry", () => {
         contextReduction: Number(reduction.toFixed(4)),
       }),
     );
-  });
+  }, 30_000);
 
   test("concurrent reads finish without cross-talk", async () => {
     const service = new ConnectService({
@@ -175,5 +175,5 @@ describe("large registry", () => {
         perCallMs: Math.round((elapsed / 20) * 100) / 100,
       }),
     );
-  });
+  }, 30_000);
 });

@@ -8,6 +8,8 @@
 import { ConnectError, toPublicError } from "../core/errors";
 import { createHash, randomBytes } from "node:crypto";
 import type { ConnectService } from "../service/connect-service";
+import type { CommerceEngine } from "../commerce/engine";
+import { commerceRoute } from "./commerce-routes";
 import { renderConsentPage } from "./page";
 
 export interface AppOptions {
@@ -16,6 +18,8 @@ export interface AppOptions {
   adminToken: string;
   /** Allows POST /api/v1/tenants for local setup and the acceptance run only. */
   allowTenantBootstrap?: boolean;
+  /** Commerce surface (products, cart, checkout orchestration). Off when omitted. */
+  commerce?: CommerceEngine;
 }
 
 /** One-shot page tokens (5 minutes), bound to nothing but the form they were rendered in. */
@@ -143,6 +147,11 @@ export function createHandler(options: AppOptions): (request: Request) => Promis
 
     if (!url.pathname.startsWith("/api/v1/")) return json({ error: { code: "NOT_FOUND", message: "غير موجود" } }, 404);
     const context = authenticate(request);
+
+    // ── commerce ─────────────────────────────────────────────────────────────────────────────
+    if (options.commerce && url.pathname.startsWith("/api/v1/commerce/")) {
+      return commerceRoute(request, url, context, options.commerce);
+    }
 
     // ── discovery ─────────────────────────────────────────────────────────────────────────────
     if (url.pathname === "/api/v1/discover" && request.method === "POST") {

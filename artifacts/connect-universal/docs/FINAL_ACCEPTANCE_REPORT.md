@@ -1,5 +1,9 @@
 # تقرير القبول النهائي — Jassim Connect Universal v0.2.0
 
+> **لاحق:** v0.3.0 أضافت محرك التجارة (منتجات، سلة، تنسيق دفع، طلبات، بطاقات، محوّلات).
+> الأحدث في [`ACCEPTANCE_TEST_REPORT.md`](ACCEPTANCE_TEST_REPORT.md) و[`CLAUDE_REVIEW_HANDOFF.md`](CLAUDE_REVIEW_HANDOFF.md).
+> الأرقام أدناه تصف v0.2 (85 اختبارًا) ولا تُقرأ كحالة نهائية.
+
 **الفرع:** `freebuff/jassim-connect-universal` (فرع مستقل، لا دمج، لا نشر)
 **الأساس:** `claude/jassim-connect-universal-engine` @ `ca942a87fc736a92855109c7ec8170b528a5fdbb`
 **commit المحرك:** `2137a4682ec2c29e528744ef576fe1f7b4e95e89` (69 ملفًا، كلها `added` تحت `artifacts/connect-universal/`)

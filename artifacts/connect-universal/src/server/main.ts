@@ -1,5 +1,6 @@
 import { createLogger } from "../core/logger";
 import { ConnectService } from "../service/connect-service";
+import { CommerceEngine } from "../commerce/engine";
 import { openDatabase } from "../store/db";
 import { Vault } from "../vault/vault";
 import { createHandler } from "./app";
@@ -9,9 +10,11 @@ const logger = createLogger("server");
 const db = openDatabase();
 const vault = Vault.fromEnv();
 const service = new ConnectService({ db, vault, logger });
+const commerce = new CommerceEngine({ db });
 
 const handler = createHandler({
   service,
+  commerce,
   adminToken: process.env.CONNECT_ADMIN_TOKEN ?? "dev-token",
   allowTenantBootstrap: process.env.CONNECT_ALLOW_BOOTSTRAP === "1",
 });
