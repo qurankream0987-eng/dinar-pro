@@ -24,6 +24,8 @@ import {
   X,
 } from "lucide-react";
 import type { CardEvent, SmartSection, SmartStoreCard } from "@workspace/api-zod/smart-store-card";
+import { StoreThemeScope } from "./StoreThemeScope";
+import { resolveDomainBlueprint, type StoreThemePresetId } from "./domain-blueprints";
 
 type Send = (event: CardEvent) => void;
 
@@ -459,16 +461,21 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
   onEvent,
   busy = false,
   dir = "rtl",
+  themeId,
 }: {
   card: SmartStoreCard;
   onEvent?: Send;
   busy?: boolean;
   dir?: "rtl" | "ltr" | "auto";
+  themeId?: StoreThemePresetId;
 }) {
   const send = busy ? undefined : onEvent;
   const isBusiness = card.store.kind !== "INDIVIDUAL";
+  const blueprint = resolveDomainBlueprint(card.vertical);
+  const scopeDir = dir === "ltr" ? "ltr" : "rtl";
 
   return (
+    <StoreThemeScope sector={blueprint.sector} themeId={themeId} dir={scopeDir}>
     <section
       dir={dir}
       aria-label={card.store.name}
@@ -478,6 +485,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
       data-revision={card.revision}
       data-status={card.status}
       className="dinar-royal-store-card mt-3 w-full min-w-0 max-w-xl overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] [overflow-wrap:anywhere] [contain:layout_paint] dark:bg-[#07182e]/98"
+      style={{ borderColor: "var(--store-border-tint)" }}
     >
       {/* Notched Royal Blue & Gold Crown Header matching Owner Mockup 3 */}
       <header className="relative overflow-hidden border-b border-amber-400/30 bg-gradient-to-l from-[#0a2752] via-[#113a78] to-[#081d3f] px-4 py-3 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
@@ -636,5 +644,6 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
         </footer>
       </div>
     </section>
+    </StoreThemeScope>
   );
 });

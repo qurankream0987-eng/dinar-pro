@@ -70,6 +70,25 @@ function writePersistedKeys(scopeKey: string | undefined, keys: Set<string>): vo
   }
 }
 
+/**
+ * SS02 — Migrates persisted hidden-card keys when a guest conversation transitions
+ * into an authenticated server conversation (`result.id`). Non-destructive: merges
+ * any keys from `fromScope` into `toScope` and clears `fromScope` without firing any API.
+ */
+export function migrateCardContinuityScope(
+  fromScope: string | undefined,
+  toScope: string | undefined,
+): number {
+  if (!fromScope || !toScope || fromScope === toScope || typeof window === "undefined") return 0;
+  const fromKeys = readPersistedKeys(fromScope);
+  if (fromKeys.size === 0) return 0;
+  const targetKeys = readPersistedKeys(toScope);
+  for (const key of fromKeys) targetKeys.add(key);
+  writePersistedKeys(toScope, targetKeys);
+  writePersistedKeys(fromScope, new Set());
+  return fromKeys.size;
+}
+
 const CardContinuityContext = createContext<CardContinuityStore | null>(null);
 
 export function CardContinuityProvider({

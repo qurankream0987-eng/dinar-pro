@@ -30,7 +30,7 @@ import {
   SearchRefinements,
 } from "@/features/ai/ConversationContent";
 import { ActiveConversationContext } from "@/features/ai/ControlSurface";
-import { CardContinuityProvider } from "@/features/ai/surface/card-continuity";
+import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
   ConversationItem,
   Welcome,
@@ -1914,6 +1914,7 @@ export default function AiPage() {
         });
         if (epoch !== requestEpoch.current) return;
 
+        migrateCardContinuityScope(`guest:${handoff.handoffId}`, result.id);
         setActiveId(result.id);
         setLocalMessages(null);
         setError("");
@@ -2603,7 +2604,10 @@ export default function AiPage() {
                   className="ai-thread"
                 >
                   <ActiveConversationContext.Provider value={activeId}>
-                  <CardContinuityProvider key={activeId ?? "none"} scopeKey={activeId ?? undefined}>
+                  <CardContinuityProvider
+                    key={activeId ?? (guestHandoffId.current ? `guest:${guestHandoffId.current}` : "none")}
+                    scopeKey={activeId ?? (guestHandoffId.current ? `guest:${guestHandoffId.current}` : undefined)}
+                  >
                   <div
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
