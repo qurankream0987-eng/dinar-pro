@@ -4,6 +4,9 @@ import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
 import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn } from "@/features/ai/stream-ux";
+import { evaluateConversationScroll } from "@/features/ai/conversation-scroll";
+import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
+import { StreamStatusBanner } from "@/features/ai/StreamStatusBanner";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ConversationSidebar } from "@/features/ai/ConversationSidebar";
 import { UsageSidebarCard } from "@/features/ai/UsageSidebarCard";
@@ -1620,28 +1623,21 @@ export default function AiPage() {
 
   const handleConversationScroll = (event: UIEvent<HTMLDivElement>) => {
     const viewport = event.currentTarget;
-    const distanceFromBottom =
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    const pinnedToBottom = distanceFromBottom < 96;
-    // Moving up while the content and viewport keep their size is the reader going to an older
-    // card (find-in-page, a link, an element scrolled into view), not new content arriving. It
-    // stops auto-follow, so a later resize (rotation, keyboard, width change) no longer snaps
-    // the thread back to the bottom. Growth changes the size; jumping to the latest moves down.
+    const current = {
+      top: viewport.scrollTop,
+      height: viewport.scrollHeight,
+      client: viewport.clientHeight,
+    };
     const previous = lastScrollGeometry.current;
-    lastScrollGeometry.current = { top: viewport.scrollTop, height: viewport.scrollHeight, client: viewport.clientHeight };
-    if (
-      shouldAutoFollow.current &&
-      !pinnedToBottom &&
-      previous &&
-      previous.height === viewport.scrollHeight &&
-      previous.client === viewport.clientHeight &&
-      viewport.scrollTop < previous.top
-    )
-      shouldAutoFollow.current = false;
-    if (Date.now() < userScrollUntil.current || !shouldAutoFollow.current) {
-      shouldAutoFollow.current = pinnedToBottom;
-    }
-    setShowJumpToBottom(!shouldAutoFollow.current && !pinnedToBottom);
+    lastScrollGeometry.current = current;
+    const decision = evaluateConversationScroll({
+      previous,
+      current,
+      wasAutoFollowing: shouldAutoFollow.current,
+      userScrolledRecently: Date.now() < userScrollUntil.current,
+    });
+    shouldAutoFollow.current = decision.autoFollow;
+    setShowJumpToBottom(decision.showJumpToLatest);
   };
 
   const latestResultMessageId = [...messages]
@@ -2082,12 +2078,17 @@ export default function AiPage() {
         </p>
       )}
       {!online && (
-        <p
-          role="status"
-          className="px-4 pb-2 text-center text-xs text-muted-foreground"
-        >
-          أنت غير متصل. ستبقى رسالتك هنا حتى يعود الاتصال.
-        </p>
+        <StreamStatusBanner
+          phase="RECOVERABLE_ERROR"
+          message="أنت غير متصل حالياً. ستبقى مسودتك محفوظة بأمان حتى يعود الاتصال."
+          testId="conversation-offline-banner"
+        />
+      )}
+      {online && verifyingActiveTurn && (
+        <StreamStatusBanner
+          phase="RECOVERABLE_ERROR"
+          testId="conversation-verifying-banner"
+        />
       )}
       {chatComposer}
           {/* Public legal notice for visitors: one discreet line under the composer instead of a block
@@ -2648,7 +2649,6 @@ export default function AiPage() {
                       ))}
                     {stage && (
                       <div
-                        role="status"
                         className="ai-typing ai-message-in"
                         data-testid="ai-typing"
                         data-stage={stage}
@@ -2656,13 +2656,7 @@ export default function AiPage() {
                         <span className="ai-assistant-avatar ai-typing-avatar" aria-hidden>
                           <DinarMark size={20} className="ai-typing-mark" />
                         </span>
-                        <span className="ai-typing-label">
-                          {stage === "uploading"
-                            ? "أرفع الصور…"
-                            : stage === "understanding"
-                              ? "أجهز ردك…"
-                              : "أبحث داخل جاسم…"}
-                        </span>
+                        <ConversationStageSteps stage={stage} dir="rtl" />
                       </div>
                     )}
                   </div>
@@ -2673,14 +2667,16 @@ export default function AiPage() {
                   <div className="ai-jump-to-bottom">
                     <button
                       type="button"
-                      aria-label="العودة للأسفل"
-                      title="العودة للأسفل"
-                      className={`${iconButtonClass("outline")} pointer-events-auto`}
+                      aria-label={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
+                      title={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
+                      className={`${iconButtonClass("outline")} pointer-events-auto gap-1.5 px-3`}
                       onClick={jumpToLatest}
                       data-testid="button-return-to-latest"
                     >
                       <ArrowDown size={16} aria-hidden />
-                      <span className="sr-only">العودة للأسفل</span>
+                      <span className={streaming ? "text-xs font-semibold" : "sr-only"}>
+                        {streaming ? "رد جديد" : "العودة للأسفل"}
+                      </span>
                     </button>
                   </div>
                 )}
