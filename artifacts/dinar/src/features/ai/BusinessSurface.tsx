@@ -1,5 +1,6 @@
 import { ComposedSurfaceView } from "./surface/ComposedSurface";
 import { businessSurface } from "./surface/business-adapters";
+import { StoreBuilderPreviewCard } from "./smart-store/StoreBuilderPreviewCard";
 import type { BusinessPayload } from "./business-types";
 
 /**
@@ -18,5 +19,13 @@ export function BusinessSurface({
 }) {
   const composition = businessSurface(business);
   if (!composition) return null;
-  return <ComposedSurfaceView surface={composition} active={active} onSend={onSend} />;
+  const showBuilderPreview = business.view === "SETUP" || business.view === "PROFILE";
+  return (
+    <div className="space-y-3">
+      {showBuilderPreview && (
+        <StoreBuilderPreviewCard business={business} active={active} onSend={onSend} />
+      )}
+      <ComposedSurfaceView surface={composition} active={active} onSend={onSend} />
+    </div>
+  );
 }
