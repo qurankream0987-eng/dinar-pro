@@ -1,4 +1,4 @@
-import { COMPOSE_EVENT } from "@/features/ai/AnswerCards";
+import { COMPOSE_EVENT, ActiveConversationContext } from "@/features/ai/active-conversation-context";
 import "./AiChat.css";
 import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
@@ -9,7 +9,6 @@ import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
 import { StreamStatusBanner } from "@/features/ai/StreamStatusBanner";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ConversationSidebar } from "@/features/ai/ConversationSidebar";
-import { UsageSidebarCard } from "@/features/ai/UsageSidebarCard";
 import {
   clearGuestHandoff,
   decideGuestHandoff,
@@ -28,11 +27,6 @@ import { ChatComposer, type ReasoningEffort } from "@/features/ai/ChatComposer";
 import { publishCardSync, useCardSync } from "@/features/ai/card-sync";
 import { isChatVideoFile, uploadChatVideo, uploadListingPhoto, uploadVisualSearchPhoto } from "@/features/listing-photo-upload";
 import { DEFAULT_PHOTO_SEARCH_MESSAGE, isSearchPhoto } from "@/features/ai/visual-search-photo";
-import {
-  MessageBubble,
-  SearchRefinements,
-} from "@/features/ai/ConversationContent";
-import { ActiveConversationContext } from "@/features/ai/ControlSurface";
 import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
   ConversationItem,
@@ -42,6 +36,8 @@ import { WelcomeSponsored, retireWelcomeKey } from "@/features/ai/WelcomeSponsor
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
 import { HeroSponsored, SidebarSponsored } from "@/features/ai/DisplaySponsored";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -50,6 +46,23 @@ import {
   useState,
   type UIEvent,
 } from "react";
+
+const UsageSidebarCard = lazy(() =>
+  import("@/features/ai/UsageSidebarCard").then((m) => ({
+    default: m.UsageSidebarCard,
+  })),
+);
+
+const MessageBubble = lazy(() =>
+  import("@/features/ai/ConversationContent").then((m) => ({
+    default: m.MessageBubble,
+  })),
+);
+const SearchRefinements = lazy(() =>
+  import("@/features/ai/ConversationContent").then((m) => ({
+    default: m.SearchRefinements,
+  })),
+);
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
@@ -135,20 +148,37 @@ export default function AiPage() {
     };
     if (nav.connection?.saveData) return;
     if (nav.connection?.effectiveType && ["slow-2g", "2g", "3g"].includes(nav.connection.effectiveType)) return;
-    const timer = window.setTimeout(() => {
-      const warm = () => {
-        void import("./Search");
-        void import("./OfferDetails");
+    // Warm conversation renderer after first-visit LCP settles, and secondary pages much later when completely idle
+    const convTimer = window.setTimeout(() => {
+      const warmConversation = () => {
+        void import("@/features/ai/ConversationContent");
+      };
+      if ("requestIdleCallback" in window) {
+        (window as Window & { requestIdleCallback: (cb: () => void) => number }).requestIdleCallback(warmConversation);
+      } else {
+        warmConversation();
+      }
+    }, 3600);
+    const routeTimer = window.setTimeout(() => {
+      const warmRoutes = () => {
         void import("./Account");
         void import("./Connect");
       };
       if ("requestIdleCallback" in window) {
-        (window as Window & { requestIdleCallback: (cb: () => void) => number }).requestIdleCallback(warm);
+        (window as Window & { requestIdleCallback: (cb: () => void) => number }).requestIdleCallback(warmRoutes);
       } else {
-        warm();
+        warmRoutes();
       }
-    }, 1800);
-    return () => window.clearTimeout(timer);
+    }, 8000);
+    return () => {
+      window.clearTimeout(convTimer);
+      window.clearTimeout(routeTimer);
+    };
+  }, []);
+  const [backdropReady, setBackdropReady] = useState(false);
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => setBackdropReady(true));
+    return () => window.cancelAnimationFrame(frame);
   }, []);
   const [reasoningEffort, setReasoningEffort] =
     useState<ReasoningEffort>("medium");
@@ -1793,7 +1823,7 @@ export default function AiPage() {
     window.requestAnimationFrame(() => conversationSearchRef.current?.focus());
   };
   // A starter that needs the user's own words fills the composer; nothing is sent.
-  const composeStarter = (prefill: string) => {
+  const composeStarter = useStableCallback((prefill: string) => {
     setDraft(prefill);
     window.requestAnimationFrame(() => {
       const composer = document.querySelector<HTMLTextAreaElement>('[data-testid="input-ai-composer"]');
@@ -1801,7 +1831,47 @@ export default function AiPage() {
       composer.focus();
       composer.setSelectionRange(prefill.length, prefill.length);
     });
-  };
+  });
+  const handleWelcomeStarter = useStableCallback((value: string) => {
+    void import("@/features/ai/ConversationContent");
+    if (activeId) void sendMessage(activeId, value);
+    else void startConversation(value);
+  });
+  const handleWelcomeImage = useStableCallback(() => {
+    composeStarter("ابحث عن منتج مشابه للصورة المرفقة: ");
+    document.querySelector<HTMLButtonElement>('[data-testid="button-ai-attachment-info"]')?.click();
+  });
+  const handleSelectConversationId = useStableCallback((id: string) => {
+    if (streaming) return;
+    void import("@/features/ai/ConversationContent");
+    shouldAutoFollow.current = true;
+    setShowJumpToBottom(false);
+    setActiveId(id);
+    setSidebarOpen(false);
+  });
+  const handleCopyConversationId = useStableCallback(async (id: string) => {
+    if (streaming) return;
+    const copy = await copyConversation.mutateAsync(id);
+    initializedId.current = copy.id;
+    setActiveId(copy.id);
+    setLocalMessages(copy.messages);
+    setVisibleMessageCount(40);
+    setSidebarOpen(false);
+  });
+  const handleRenameConversationId = useStableCallback((id: string, title: string) =>
+    renameConversation.mutateAsync(id, title),
+  );
+  const handleDeleteConversationItem = useStableCallback((item: { id: string; title: string }) => {
+    setDeleteConversationError("");
+    setConversationToDelete(item);
+  });
+  const handleUsePremiumTrial = useStableCallback(() => {
+    setModelPreference("PREMIUM_TRIAL");
+  });
+  const handleOpenUsageInChat = useStableCallback(() => {
+    setSidebarOpen(false);
+    runCommand("كم استهلكت؟");
+  });
   const contextBody = searchContext && (
     <>
       <div className="ai-context-hero">
@@ -1816,7 +1886,9 @@ export default function AiPage() {
           <h2>{contextTitle}</h2>
         </div>
       </div>
-      <SearchRefinements state={searchContext} variant="panel" />
+      <Suspense fallback={null}>
+        <SearchRefinements state={searchContext} variant="panel" />
+      </Suspense>
       <button
         type="button"
         className="ai-context-edit-search"
@@ -2094,26 +2166,13 @@ export default function AiPage() {
           {/* Public legal notice for visitors: one discreet line under the composer instead of a block
           in the conversation (Google OAuth branding reads these links on the home page). Signed-in
           users find the documents, versions and data controls in Settings. */}
-      {!user && (
+      {!user && !accountLoading && (
         <p className="ai-composer-legal" data-testid="welcome-legal-links">
           باستخدامك جاسم توافق على <Link href="/terms">شروط الاستخدام</Link> وتقرّ باطلاعك على <Link href="/privacy">سياسة الخصوصية</Link>.
         </p>
       )}
     </div>
   );
-
-  if (accountLoading) {
-    return (
-      <div
-        className="container-app space-y-4 pt-8"
-        aria-busy="true"
-        aria-label="جارٍ التحميل"
-      >
-        <Skeleton className="h-10 w-48" />
-        <Skeleton className="h-[55dvh] w-full rounded-2xl" />
-      </div>
-    );
-  }
 
   const tip = (label: string, shortcut?: string) => (
     <TooltipContent side="right" align="center" sideOffset={8} collisionPadding={12} className="ai-tooltip">
@@ -2128,7 +2187,7 @@ export default function AiPage() {
       data-keyboard={keyboardOpen ? "open" : undefined}
       data-identity={identityVerifying ? "verifying" : undefined}
     >
-      <InteractiveCircuitBg />
+      {backdropReady && <InteractiveCircuitBg />}
       {identityVerifying && (
         // Back from another tab: nothing private shows or can be used until the server confirms
         // who is signed in now.
@@ -2314,15 +2373,32 @@ export default function AiPage() {
               <span>محادثة جديدة</span>
               <kbd dir="ltr" className="max-[1023px]:hidden">Ctrl ⇧ O</kbd>
             </button>
-            <UsageSidebarCard
-              disabled={streaming}
-              premiumTrialSelected={modelPreference === "PREMIUM_TRIAL"}
-              onUsePremiumTrial={() => setModelPreference("PREMIUM_TRIAL")}
-              onOpenInChat={() => {
-                setSidebarOpen(false);
-                runCommand("كم استهلكت؟");
-              }}
-            />
+            {user ? (
+              <Suspense
+                fallback={
+                  <div
+                    className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
+                    aria-busy="true"
+                  >
+                    جارٍ تحميل الاستخدام…
+                  </div>
+                }
+              >
+                <UsageSidebarCard
+                  disabled={streaming}
+                  premiumTrialSelected={modelPreference === "PREMIUM_TRIAL"}
+                  onUsePremiumTrial={handleUsePremiumTrial}
+                  onOpenInChat={handleOpenUsageInChat}
+                />
+              </Suspense>
+            ) : (
+              <section
+                className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs leading-5 text-muted-foreground"
+                data-testid="sidebar-account-usage"
+              >
+                سجّل الدخول لعرض باقتك واستخدامك.
+              </section>
+            )}
             <label className="ai-history-search">
               <Search size={16} aria-hidden />
               <input
@@ -2357,7 +2433,12 @@ export default function AiPage() {
               )}
             </div>
             <div id="conversation-history-list" className="ai-history-list">
-              {!user ? (
+              {accountLoading ? (
+                <div className="space-y-2 px-2" aria-busy="true">
+                  <Skeleton className="h-9 w-full" />
+                  <Skeleton className="h-9 w-full" />
+                </div>
+              ) : !user ? (
                 <p className="ai-history-empty">
                   سجّل الدخول لحفظ محادثاتك والعودة إليها من أي جهاز.
                 </p>
@@ -2385,30 +2466,10 @@ export default function AiPage() {
                           active={activeId === conversation.id}
                           deleteDisabled={streaming || deleteConversation.isPending || copyConversation.isPending}
                           copyDisabled={streaming || copyConversation.isPending}
-                          onCopy={async () => {
-                            if (streaming) return;
-                            const copy = await copyConversation.mutateAsync(conversation.id);
-                            initializedId.current = copy.id;
-                            setActiveId(copy.id);
-                            setLocalMessages(copy.messages);
-                            setVisibleMessageCount(40);
-                            setSidebarOpen(false);
-                          }}
-                          onClick={() => {
-                            if (streaming) return;
-                            shouldAutoFollow.current = true;
-                            setShowJumpToBottom(false);
-                            setActiveId(conversation.id);
-                            setSidebarOpen(false);
-                          }}
-                          onRename={(title) => renameConversation.mutateAsync(conversation.id, title)}
-                          onDelete={() => {
-                            setDeleteConversationError("");
-                            setConversationToDelete({
-                              id: conversation.id,
-                              title: conversation.title || "محادثة جديدة",
-                            });
-                          }}
+                          onCopyId={handleCopyConversationId}
+                          onSelectId={handleSelectConversationId}
+                          onRenameId={handleRenameConversationId}
+                          onDeleteItem={handleDeleteConversationItem}
                         />
                       ))}
                     </section>
@@ -2534,17 +2595,10 @@ export default function AiPage() {
                   <div className="ai-home-stack">
                     <HeroSponsored />
                     <Welcome
-                      onStarter={(value) =>
-                        activeId
-                          ? sendMessage(activeId, value)
-                          : startConversation(value)
-                      }
+                      onStarter={handleWelcomeStarter}
                       onCompose={composeStarter}
-                      busy={!online || streaming || createConversation.isPending}
-                      onImage={() => {
-                        composeStarter("ابحث عن منتج مشابه للصورة المرفقة: ");
-                        document.querySelector<HTMLButtonElement>('[data-testid="button-ai-attachment-info"]')?.click();
-                      }}
+                      busy={accountLoading || !online || streaming || createConversation.isPending}
+                      onImage={handleWelcomeImage}
                       footer={user ? <WelcomeSponsored key={activeId ?? "new"} conversationId={activeId} /> : undefined}
                     />
                   </div>
@@ -2623,30 +2677,58 @@ export default function AiPage() {
                         تحميل رسائل أقدم
                       </button>
                     )}
-                    {visibleMessages
-                      .filter(
-                        (message) => message.body || message.blocks.length,
-                      )
-                      .map((message) => (
-                        <MessageBubble
-                          key={message.id}
-                          message={message}
-                          onEdit={user && activeId ? editOwnMessage : undefined}
-                          activeWorkflow={
-                            message.id === latestWorkflowMessageId
-                          }
-                          activeResults={Boolean(
-                            user &&
-                            activeId &&
-                            message.id === latestResultMessageId,
-                          )}
-                          addingListingId={addingListingId}
-                          onAdd={addListing}
-                          onSend={sendQuickReply}
-                          onSelectMarket={resumeGuestMarket}
-                          busy={streaming || createConversation.isPending || verifyingActiveTurn}
-                        />
-                      ))}
+                    <Suspense
+                      fallback={
+                        <div className="space-y-4 py-2" aria-busy="true">
+                          <Skeleton className="h-14 w-2/3 rounded-2xl" />
+                          <Skeleton className="ms-auto h-20 w-3/4 rounded-2xl" />
+                        </div>
+                      }
+                    >
+                      {visibleMessages
+                        .filter(
+                          (message) => message.body || message.blocks.length,
+                        )
+                        .map((message) => {
+                          const turnBusy =
+                            streaming ||
+                            createConversation.isPending ||
+                            verifyingActiveTurn;
+                          const messageBusy =
+                            message.role === "USER" || message.blocks.length > 0
+                              ? turnBusy
+                              : false;
+                          const relevantAddingId =
+                            addingListingId &&
+                            message.blocks.some((b) =>
+                              (b.payload?.listings as { id?: string }[] | undefined)?.some(
+                                (l) => l.id === addingListingId,
+                              ),
+                            )
+                              ? addingListingId
+                              : undefined;
+                          return (
+                            <MessageBubble
+                              key={message.id}
+                              message={message}
+                              onEdit={user && activeId ? editOwnMessage : undefined}
+                              activeWorkflow={
+                                message.id === latestWorkflowMessageId
+                              }
+                              activeResults={Boolean(
+                                user &&
+                                activeId &&
+                                message.id === latestResultMessageId,
+                              )}
+                              addingListingId={relevantAddingId}
+                              onAdd={addListing}
+                              onSend={sendQuickReply}
+                              onSelectMarket={resumeGuestMarket}
+                              busy={messageBusy}
+                            />
+                          );
+                        })}
+                    </Suspense>
                     {stage && (
                       <div
                         className="ai-typing ai-message-in"

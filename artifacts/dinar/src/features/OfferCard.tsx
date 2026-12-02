@@ -1,3 +1,4 @@
+import React, { memo } from "react";
 import { Link } from "wouter";
 import { MapPin, Star } from "lucide-react";
 import { useGetMarketplaceCategories } from "@workspace/api-client-react";
@@ -7,7 +8,7 @@ import { Avatar, SmartImage } from "@/ui/Media";
 import { PriceDisplay } from "@/ui/Commerce";
 import { Skeleton } from "@/ui/Feedback";
 
-export function OfferCard({
+export const OfferCard = memo(function OfferCard({
   offer,
   eager,
   onOpen,
@@ -302,7 +303,7 @@ export function OfferCard({
       </div>
     </Link>
   );
-}
+});
 
 export function OfferGrid({ children, className }: { children: React.ReactNode; className?: string }) {
   return (

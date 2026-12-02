@@ -36,9 +36,22 @@ function pureGeneratedSchemas(): Plugin {
   return {
     name: 'dinar-pure-generated-schemas',
     apply: 'build',
+    enforce: 'pre',
     transform(code, id) {
-      if (!id.replaceAll('\\', '/').endsWith('/lib/api-zod/src/generated/api.ts')) return null;
-      return { code: code.replace(/\bzod\./g, '/*#__PURE__*/ zod.'), map: null };
+      const normalized = id.replaceAll('\\', '/');
+      if (normalized.endsWith('/lib/api-zod/src/generated/api.ts')) {
+        return { code: code.replace(/\bzod\./g, '/*#__PURE__*/ zod.'), map: null };
+      }
+      if (normalized.endsWith('/lib/global/src/index.ts')) {
+        return {
+          code: code.replace(
+            /export const countryByCode = new Map\(([^;]+)\);/,
+            'export const countryByCode = /*#__PURE__*/ (() => new Map($1))();',
+          ),
+          map: null,
+        };
+      }
+      return null;
     },
   };
 }
@@ -89,6 +102,7 @@ export default defineConfig({
           if (id.includes("@radix-ui")) return "vendor-radix";
           if (id.includes("@tanstack")) return "vendor-query";
           if (id.includes("lucide-react")) return "vendor-icons";
+          if (id.includes("tailwind-merge") || id.includes("/clsx/") || id.includes("class-variance-authority")) return "vendor-style";
           if (id.includes("/zod/")) return "vendor-zod";
           if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/scheduler/")) return "vendor-react";
         },

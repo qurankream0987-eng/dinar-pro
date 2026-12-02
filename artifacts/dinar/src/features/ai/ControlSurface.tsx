@@ -1,4 +1,6 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { ActiveConversationContext } from "./active-conversation-context";
+export { ActiveConversationContext };
 import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleAlert, Download, Globe2, Moon, Monitor, Sun, UserRound } from "lucide-react";
 import { acknowledgeAiControlAction } from "@workspace/api-client-react";
@@ -20,9 +22,6 @@ export function normalizeControl(value: unknown): ControlPayload | undefined {
   const parsed = ProductControlPayload.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
-
-/** The conversation whose messages are on screen (for device acknowledgements). */
-export const ActiveConversationContext = createContext<string | undefined>(undefined);
 
 const THEME_VALUE: Record<"LIGHT" | "DARK" | "SYSTEM", ThemePreference> = { LIGHT: "light", DARK: "dark", SYSTEM: "system" };
 const THEME_ICON = { LIGHT: Sun, DARK: Moon, SYSTEM: Monitor } as const;

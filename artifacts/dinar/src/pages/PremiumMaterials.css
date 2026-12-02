@@ -271,12 +271,23 @@
 .dinar-chatgpt .ai-assistant-avatar, .ai-assistant-avatar { border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0; }
 .ai-typing-avatar { animation: none !important; }
 @media (prefers-reduced-motion: no-preference) {
-  .ai-typing .ai-typing-mark { animation: dinar-think 1.8s ease-in-out infinite !important; transform-origin: 50% 60%; }
+  .premium-welcome {
+    animation: dinar-welcome-settle 220ms var(--premium-ease) both;
+  }
+  @keyframes dinar-welcome-settle {
+    from { transform: translate3d(0, 6px, 0); }
+    to { transform: translate3d(0, 0, 0); }
+  }
+  .ai-typing .ai-typing-mark {
+    filter: drop-shadow(0 0 6px rgb(var(--chat-gold) / .45));
+    animation: dinar-think 1.8s ease-in-out infinite !important;
+    transform-origin: 50% 60%;
+  }
   .ai-typing[data-stage="searching"] .ai-typing-mark { animation-duration: 1.1s !important; }
   @keyframes dinar-think {
-    0%, 100% { transform: scale(1) rotate(0deg); filter: drop-shadow(0 0 0 rgb(var(--chat-gold) / 0)); }
-    35% { transform: scale(1.12) rotate(-6deg); filter: drop-shadow(0 0 8px rgb(var(--chat-gold) / .55)); }
-    70% { transform: scale(.96) rotate(4deg); filter: drop-shadow(0 0 6px rgb(var(--chat-blue) / .55)); }
+    0%, 100% { transform: scale(1) rotate(0deg); opacity: .92; }
+    35% { transform: scale(1.1) rotate(-5deg); opacity: 1; }
+    70% { transform: scale(.96) rotate(4deg); opacity: .88; }
   }
 }
 

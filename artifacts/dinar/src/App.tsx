@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Redirect, Route, Router as WouterRouter, Switch, useLocation } from "wouter";
 import { ErrorBoundary } from "@/components/error-boundary";
@@ -6,11 +6,21 @@ import { AccountProvider } from "./account/Account";
 import { CartProvider } from "./cart/CartContext";
 import { AppShell } from "./features/AppShell";
 import { MarketSheetProvider } from "./features/MarketSelector";
-import { Toaster } from "./ui/Toaster";
 import { Skeleton } from "./ui/Feedback";
 import AiPage from "./pages/Ai";
-import { AuthPage, Protected } from "./pages/Auth";
-import { NotFoundPage } from "./pages/Static";
+
+const AuthPage = lazy(() =>
+  import("./pages/Auth").then((m) => ({ default: m.AuthPage })),
+);
+const Protected = lazy(() =>
+  import("./pages/Auth").then((m) => ({ default: m.Protected })),
+);
+const NotFoundPage = lazy(() =>
+  import("./pages/Static").then((m) => ({ default: m.NotFoundPage })),
+);
+const LazyToaster = lazy(() =>
+  import("./ui/Toaster").then((m) => ({ default: m.Toaster })),
+);
 
 // Conversation is the first paint; secondary workflows are loaded on demand.
 const SearchPage = lazy(() => import("./pages/Search"));
@@ -238,6 +248,29 @@ function Routes() {
   );
 }
 
+function DeferredToaster() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const win = window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      };
+      if (win.requestIdleCallback) {
+        win.requestIdleCallback(() => setReady(true), { timeout: 1500 });
+      } else {
+        setReady(true);
+      }
+    }, 3200);
+    return () => window.clearTimeout(timer);
+  }, []);
+  if (!ready) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyToaster />
+    </Suspense>
+  );
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -250,7 +283,7 @@ export default function App() {
               </AppShell>
             </MarketSheetProvider>
           </WouterRouter>
-          <Toaster />
+          <DeferredToaster />
         </CartProvider>
       </AccountProvider>
     </QueryClientProvider>

@@ -15,8 +15,8 @@ export type AnswerCardLanguage = (typeof ANSWER_CARD_LANGUAGES)[number];
 export const isAnswerCardLanguage = (language: string): language is AnswerCardLanguage =>
   (ANSWER_CARD_LANGUAGES as readonly string[]).includes(language);
 
-/** The composer listens for this event and sends the text as the user's next message. */
-export const COMPOSE_EVENT = "dinar:compose";
+import { COMPOSE_EVENT } from "./active-conversation-context";
+export { COMPOSE_EVENT };
 
 const str = (value: unknown, max: number) =>
   typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined;

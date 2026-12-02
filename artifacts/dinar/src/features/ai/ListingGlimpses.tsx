@@ -21,16 +21,21 @@ export function ListingGlimpses() {
   useEffect(() => {
     if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
     const controller = new AbortController();
-    fetch("/api/listings?sort=NEWEST", { credentials: "include", signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : []))
-      .then((rows: unknown) => {
-        if (!Array.isArray(rows)) return;
-        const usable = (rows as Glimpse[]).filter((row) => row?.id && row.title && row.imageUrl && row.unitPrice && row.currency).slice(0, 24);
-        for (let i = usable.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [usable[i], usable[j]] = [usable[j]!, usable[i]!]; }
-        setItems(usable);
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
+    const delayTimer = window.setTimeout(() => {
+      fetch("/api/listings?sort=NEWEST", { credentials: "include", signal: controller.signal })
+        .then((response) => (response.ok ? response.json() : []))
+        .then((rows: unknown) => {
+          if (!Array.isArray(rows)) return;
+          const usable = (rows as Glimpse[]).filter((row) => row?.id && row.title && row.imageUrl && row.unitPrice && row.currency).slice(0, 24);
+          for (let i = usable.length - 1; i > 0; i -= 1) { const j = Math.floor(Math.random() * (i + 1)); [usable[i], usable[j]] = [usable[j]!, usable[i]!]; }
+          setItems(usable);
+        })
+        .catch(() => undefined);
+    }, 2200);
+    return () => {
+      window.clearTimeout(delayTimer);
+      controller.abort();
+    };
   }, []);
 
   useEffect(() => {

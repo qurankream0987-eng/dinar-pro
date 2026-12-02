@@ -1,3 +1,4 @@
+import React, { memo } from "react";
 import {
   getGetSubscriptionPlansQueryKey,
   useGetSubscriptionPlans,
@@ -23,7 +24,7 @@ function renewalLabel(value: string, timeZone: string) {
   }
 }
 
-export function UsageSidebarCard({
+export const UsageSidebarCard = memo(function UsageSidebarCard({
   disabled = false,
   onOpenInChat,
   premiumTrialSelected = false,
@@ -206,4 +207,4 @@ export function UsageSidebarCard({
       </div>
     </details>
   );
-}
+});

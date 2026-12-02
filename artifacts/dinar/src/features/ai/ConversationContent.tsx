@@ -1,19 +1,11 @@
-import { WorkflowCard } from "./smart-store/WorkflowCard";
-import { ConnectActionCard } from "./smart-store/ConnectActionCard";
-import { MessageSmartStoreCard } from "./smart-store/MessageSmartStoreCard";
-import { LiveInteractiveCard, isLiveInteractiveCardLanguage } from "./LiveInteractiveCards";
-import { UniversalCards } from "./UniversalCards";
-import { PolicyReviewPanel, isPolicyReview } from "./PolicyReviewPanel";
+import type { PolicyReview } from "./PolicyReviewPanel";
 import { normalizeMemory } from "./memory-types";
 import { normalizeInquiry } from "./inquiry-types";
 import { ControlSurface, normalizeControl } from "./ControlSurface";
-import { conversationSurfaceSize } from "@workspace/api-zod/conversation-runtime";
-import { TutorialVideoCard } from "./TutorialVideoCard";
-import { conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
+import { conversationSurfaceSize, conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
 import { privateTranscript } from "./transcript-privacy";
 import { Router, Route, Switch, Redirect } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
-import { AuthPage } from "@/pages/Auth";
 import {
   Component,
   lazy,
@@ -42,22 +34,40 @@ import { DinarMark } from "@/ui/DinarMark";
 import { Flag, SmartImage } from "@/ui/Media";
 import type { AiMessage, AiUiBlock } from "./ai-api";
 import { animateListingToBasket } from "./cart-basket-animation";
-import { ListingManagementPreviewCard } from "./ListingManagementPreviewCard";
-import { ListingTable } from "./surface/ListingTable";
-import { ComposedSurfaceView } from "./surface/ComposedSurface";
-import { CardEnvelopeProvider } from "./surface/ComposedSurface";
+import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
 import { BusinessSummaryPanel, isBusinessInsight } from "./BusinessSummaryPanel";
 import { RichText } from "./RichText";
 import { textDirection } from "./rich-text";
-import { SellerDraftHelper } from "./SellerDraftHelper";
 import { ComparisonPanel, isComparison, isPurchaseReview, PurchaseReviewPanel } from "./BuyerPanels";
-import { DealCardPanel, isDealCard } from "./DealCardPanel";
+import type { DealCard } from "./DealCardPanel";
 import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
 import type { LocationSubmission } from "./delivery-types";
+
+function isPolicyReview(value: unknown): value is PolicyReview {
+  const item = value as Partial<PolicyReview> | undefined;
+  return Boolean(item && typeof item.view === "string" && Array.isArray(item.policies));
+}
+
+function isDealCard(value: unknown): value is DealCard {
+  const card = value as Partial<DealCard> | undefined;
+  return Boolean(card && card.kind === "DEAL_CARD" && typeof card.orderId === "string" && Array.isArray(card.acceptedMethods) && Array.isArray(card.actions));
+}
+
+const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
+const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
+const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));
+const MessageSmartStoreCard = lazy(() => import("./smart-store/MessageSmartStoreCard").then((m) => ({ default: m.MessageSmartStoreCard })));
+const UniversalCards = lazy(() => import("./UniversalCards").then((m) => ({ default: m.UniversalCards })));
+const PolicyReviewPanel = lazy(() => import("./PolicyReviewPanel").then((m) => ({ default: m.PolicyReviewPanel })));
+const TutorialVideoCard = lazy(() => import("./TutorialVideoCard").then((m) => ({ default: m.TutorialVideoCard })));
+const ListingManagementPreviewCard = lazy(() => import("./ListingManagementPreviewCard").then((m) => ({ default: m.ListingManagementPreviewCard })));
+const ListingTable = lazy(() => import("./surface/ListingTable").then((m) => ({ default: m.ListingTable })));
+const SellerDraftHelper = lazy(() => import("./SellerDraftHelper").then((m) => ({ default: m.SellerDraftHelper })));
+const DealCardPanel = lazy(() => import("./DealCardPanel").then((m) => ({ default: m.DealCardPanel })));
 
 class BlockBoundary extends Component<
   { children: ReactNode },
@@ -269,11 +279,13 @@ function Workflow({
     );
   if (surface === "SELL")
     return (
-      <SellerDraftHelper
-        draftStep={draftStep}
-        active
-        onSend={onSend}
-      />
+      <Suspense fallback={<SurfaceLoading />}>
+        <SellerDraftHelper
+          draftStep={draftStep}
+          active
+          onSend={onSend}
+        />
+      </Suspense>
     );
   if (!SURFACES[surface])
     return (
@@ -498,7 +510,13 @@ function ResultCarousel({ resultSetId, children }: { resultSetId: string; childr
     if (!row) return;
     const card = row.querySelector<HTMLElement>(".ai-result-item");
     const distance = (card?.offsetWidth ?? 260) + 12;
-    row.scrollBy({ left: -direction * distance, behavior: "smooth" });
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    row.scrollBy({
+      left: -direction * distance,
+      behavior: prefersReducedMotion ? "auto" : "smooth",
+    });
   };
   return (
     <div className="ai-result-carousel">
@@ -1007,11 +1025,23 @@ function ResultBlock({
       </>
     );
   if (block.type === "SURFACE" && block.payload.connectWorkflow)
-    return <WorkflowCard plan={block.payload.connectWorkflow as never} active={activeResults !== false} />;
+    return (
+      <Suspense fallback={<SurfaceLoading />}>
+        <WorkflowCard plan={block.payload.connectWorkflow as never} active={activeResults !== false} />
+      </Suspense>
+    );
   if (block.type === "SURFACE" && block.payload.connectToolResult)
-    return <ConnectActionCard result={block.payload.connectToolResult as never} active={activeResults !== false} />;
+    return (
+      <Suspense fallback={<SurfaceLoading />}>
+        <ConnectActionCard result={block.payload.connectToolResult as never} active={activeResults !== false} />
+      </Suspense>
+    );
   if (block.type === "SURFACE" && block.payload.universalCards)
-    return <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} />;
+    return (
+      <Suspense fallback={<SurfaceLoading />}>
+        <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} />
+      </Suspense>
+    );
   if (block.type === "SURFACE" && block.payload.delivery)
     return (
       <Suspense fallback={<SurfaceLoading />}>
@@ -1052,11 +1082,13 @@ function ResultBlock({
     block.payload.tutorial
   )
     return (
-      <TutorialVideoCard
-        tutorial={block.payload.tutorial}
-        active={Boolean(activeWorkflow)}
-        onSend={onSend}
-      />
+      <Suspense fallback={<SurfaceLoading />}>
+        <TutorialVideoCard
+          tutorial={block.payload.tutorial}
+          active={Boolean(activeWorkflow)}
+          onSend={onSend}
+        />
+      </Suspense>
     );
   if (block.type === "SURFACE" && block.payload.commerce)
     return <Suspense fallback={<SurfaceLoading />}><CommercialSurface commerce={block.payload.commerce} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense>;
@@ -1065,7 +1097,11 @@ function ResultBlock({
     return memory ? <Suspense fallback={<SurfaceLoading />}><MemorySummary memory={memory} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense> : null;
   }
   if (block.type === "SURFACE" && isPolicyReview(block.payload.policyReview))
-    return <PolicyReviewPanel review={block.payload.policyReview} active={Boolean(activeWorkflow)} onSend={onSend} />;
+    return (
+      <Suspense fallback={<SurfaceLoading />}>
+        <PolicyReviewPanel review={block.payload.policyReview} active={Boolean(activeWorkflow)} onSend={onSend} />
+      </Suspense>
+    );
   if (block.type === "SURFACE" && block.payload.surface === "ADVICE")
     return (
       <>
@@ -1079,7 +1115,11 @@ function ResultBlock({
   if (block.type === "SURFACE" && block.payload.surface === "COMPARISON")
     return isComparison(block.payload.comparison) ? <ComparisonPanel comparison={block.payload.comparison} /> : null;
   if (block.type === "SURFACE" && block.payload.surface === "DEAL_CARD")
-    return isDealCard(block.payload.dealCard) ? <DealCardPanel card={block.payload.dealCard} active={Boolean(activeWorkflow)} onSend={onSend} /> : null;
+    return isDealCard(block.payload.dealCard) ? (
+      <Suspense fallback={<SurfaceLoading />}>
+        <DealCardPanel card={block.payload.dealCard} active={Boolean(activeWorkflow)} onSend={onSend} />
+      </Suspense>
+    ) : null;
   if (block.type === "SURFACE" && (block.payload.surface === "PURCHASE_REVIEW" || block.payload.surface === "PAYMENT_REVIEW"))
     return isPurchaseReview(block.payload.purchaseReview) ? (
       <PurchaseReviewPanel review={block.payload.purchaseReview} active={Boolean(activeWorkflow)} onSend={onSend} />
@@ -1111,9 +1151,11 @@ function ResultBlock({
           <SellerContactReleaseCard orderId={block.payload.resourceId} />
         )}
         {block.payload.managementPreview && (
-          <ListingManagementPreviewCard
-            preview={block.payload.managementPreview}
-          />
+          <Suspense fallback={<SurfaceLoading />}>
+            <ListingManagementPreviewCard
+              preview={block.payload.managementPreview}
+            />
+          </Suspense>
         )}
         {block.payload.surface === "SELL" && (
           <PhotoSuggestionPanel
@@ -1189,7 +1231,11 @@ function ResultBlock({
         </div>
       ) : (
       <>
-      {block.payload.composition?.layout === "TABLE" && <ListingTable listings={listings} />}
+      {block.payload.composition?.layout === "TABLE" && (
+        <Suspense fallback={<SurfaceLoading />}>
+          <ListingTable listings={listings} />
+        </Suspense>
+      )}
       <ResultLayout resultSetId={block.payload.resultSetId} layout={block.payload.composition?.layout === "TABLE" ? undefined : block.payload.composition?.layout}>
         {listings.map((listing, index) => {
           const storedIndex = resourceIds.indexOf(listing.id);
@@ -1530,7 +1576,9 @@ const MessageTurn = memo(function MessageTurn({
           })}
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
-            <MessageSmartStoreCard messageId={message.id} />
+            <Suspense fallback={<SurfaceLoading />}>
+              <MessageSmartStoreCard messageId={message.id} />
+            </Suspense>
           </BlockBoundary>
         )}
         {assistant && message.receipts?.length ? <ActionReceiptList receipts={message.receipts} /> : null}

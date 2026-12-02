@@ -1,9 +1,12 @@
-import type React from "react";
+import React, {
+  memo,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { ListingGlimpses } from "./ListingGlimpses";
-import { Link } from "wouter";
-import { LazyMotion, domAnimation, m, useReducedMotion } from "framer-motion";
-import { surfaceSpring } from "@/lib/presentation-motion";
-import { useEffect, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
   ShoppingCart,
@@ -22,6 +25,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { DinarMark } from "@/ui/DinarMark";
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches)
+  );
+}
 
 /**
  * Conversation starters are only a first message or a composer prefill. None of them sets a
@@ -109,9 +119,8 @@ export const STARTERS: readonly WelcomeAction[] = [
  */
 function InteractiveLogo() {
   const ref = useRef<HTMLButtonElement>(null);
-  const reduceMotion = useReducedMotion();
   const move = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (reduceMotion || !ref.current) return;
+    if (prefersReducedMotion() || !ref.current) return;
     const box = ref.current.getBoundingClientRect();
     const x = (event.clientX - box.left) / box.width - 0.5;
     const y = (event.clientY - box.top) / box.height - 0.5;
@@ -133,30 +142,40 @@ function InteractiveLogo() {
       data-testid="welcome-logo"
       onPointerMove={move}
       onPointerLeave={reset}
-      onClick={() => document.querySelector<HTMLTextAreaElement>('[data-testid="input-ai-composer"]')?.focus()}
+      onClick={() =>
+        document.querySelector<HTMLTextAreaElement>('[data-testid="input-ai-composer"]')?.focus()
+      }
     >
       <span className="premium-logo-halo" aria-hidden="true" />
-      <DinarMark size={112} className="ai-welcome-logo" />
+      <DinarMark size={112} priority className="ai-welcome-logo" />
     </button>
   );
 }
 
-export function ConversationItem({
+export const ConversationItem = memo(function ConversationItem({
   conversation,
   active,
   onClick,
   onDelete,
   onRename,
   onCopy,
+  onSelectId,
+  onDeleteItem,
+  onRenameId,
+  onCopyId,
   deleteDisabled,
   copyDisabled,
 }: {
   conversation: { id: string; title: string; updatedAt: string };
   active: boolean;
-  onClick: () => void;
-  onDelete: () => void;
-  onRename: (title: string) => Promise<void>;
-  onCopy: () => Promise<void>;
+  onClick?: () => void;
+  onDelete?: () => void;
+  onRename?: (title: string) => Promise<void>;
+  onCopy?: () => Promise<void>;
+  onSelectId?: (id: string) => void;
+  onDeleteItem?: (item: { id: string; title: string }) => void;
+  onRenameId?: (id: string, title: string) => Promise<void>;
+  onCopyId?: (id: string) => Promise<void>;
   deleteDisabled: boolean;
   copyDisabled: boolean;
 }) {
@@ -170,7 +189,6 @@ export function ConversationItem({
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (!editing) return;
-    // After the menu closes and returns focus, move it into the field.
     const frame = window.requestAnimationFrame(() => input.current?.select());
     return () => window.cancelAnimationFrame(frame);
   }, [editing]);
@@ -186,7 +204,9 @@ export function ConversationItem({
     setSaving(true);
     setError("");
     try {
-      await onRename(next.slice(0, 80));
+      const sliced = next.slice(0, 80);
+      if (onRenameId) await onRenameId(conversation.id, sliced);
+      else if (onRename) await onRename(sliced);
       setEditing(false);
     } catch {
       setError("تعذر حفظ الاسم. حاول مجددًا.");
@@ -227,7 +247,10 @@ export function ConversationItem({
       ) : (
         <button
           type="button"
-          onClick={onClick}
+          onClick={() => {
+            if (onSelectId) onSelectId(conversation.id);
+            else onClick?.();
+          }}
           aria-current={active ? "page" : undefined}
           data-testid={`conversation-${conversation.id}`}
           title={title}
@@ -259,7 +282,10 @@ export function ConversationItem({
                 onSelect={() => {
                   setCopyError("");
                   setCopying(true);
-                  void onCopy()
+                  const promise = onCopyId
+                    ? onCopyId(conversation.id)
+                    : (onCopy?.() ?? Promise.resolve());
+                  void promise
                     .catch(() =>
                       setCopyError("تعذر نسخ المحادثة. حاول مجددًا."),
                     )
@@ -286,7 +312,10 @@ export function ConversationItem({
                 disabled={deleteDisabled}
                 data-testid={`button-delete-conversation-${conversation.id}`}
                 aria-label={`حذف المحادثة: ${title}`}
-                onSelect={onDelete}
+                onSelect={() => {
+                  if (onDeleteItem) onDeleteItem({ id: conversation.id, title });
+                  else onDelete?.();
+                }}
               >
                 <Trash2 size={15} aria-hidden />
                 حذف
@@ -302,9 +331,9 @@ export function ConversationItem({
       )}
     </div>
   );
-}
+});
 
-export function Welcome({
+export const Welcome = memo(function Welcome({
   onStarter,
   onCompose,
   onImage,
@@ -318,7 +347,6 @@ export function Welcome({
   /** Secondary content after the starters (the sponsored row); scrolls with the welcome, never above the composer. */
   footer?: React.ReactNode;
 }) {
-  const reduceMotion = useReducedMotion();
   const activate = (action: WelcomeAction) => {
     if (busy) return;
     if (action.attachment) onImage();
@@ -326,71 +354,55 @@ export function Welcome({
     else onCompose(action.prefill ?? action.label);
   };
   return (
-    <LazyMotion features={domAnimation} strict>
-      <m.div
-        className="ai-welcome premium-welcome"
-        initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={reduceMotion ? { duration: 0 } : surfaceSpring}
+    <div className="ai-welcome premium-welcome">
+      <div className="ai-welcome-copy">
+        <ListingGlimpses />
+        <InteractiveLogo />
+        <h1>كيف أساعدك اليوم؟</h1>
+        <p>اسأل عن أي شيء، أو اشترِ وبِع بالمحادثة.</p>
+      </div>
+      <div
+        className="premium-primary-actions"
+        role="group"
+        aria-label="التسوق والبيع والمقارنة"
       >
-        <div className="ai-welcome-copy">
-          <ListingGlimpses />
-          <InteractiveLogo />
-          <h1>كيف أساعدك اليوم؟</h1>
-          <p>اسأل عن أي شيء، أو اشترِ وبِع بالمحادثة.</p>
-        </div>
-        <div
-          className="premium-primary-actions"
-          role="group"
-          aria-label="التسوق والبيع والمقارنة"
-        >
-          {PRIMARY_ACTIONS.map((action, index) => (
-            <m.button
-              key={action.id}
-              type="button"
-              className="premium-action-card"
-              data-action={action.id}
-              data-testid={`welcome-${action.id}`}
-              disabled={busy}
-              onClick={() => activate(action)}
-              initial={reduceMotion ? false : { opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={
-                reduceMotion
-                  ? { duration: 0 }
-                  : { ...surfaceSpring, delay: index * 0.045 }
-              }
-              whileHover={reduceMotion || busy ? undefined : { y: -4 }}
-              whileTap={reduceMotion || busy ? undefined : { scale: 0.985 }}
-            >
-              <span className="premium-action-icon">
-                <action.icon aria-hidden="true" />
-              </span>
-              <span className="premium-action-copy">
-                <strong>{action.label}</strong>
-                <span>{action.description}</span>
-              </span>
-            </m.button>
-          ))}
-        </div>
-        <div className="ai-starters" role="group" aria-label="أمثلة للبدء">
-          {STARTERS.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              disabled={busy}
-              onClick={() => activate(action)}
-              data-testid={`button-prompt-${action.label}`}
-              data-action={action.id}
-              className="ai-starter pressable"
-            >
-              <action.icon size={19} strokeWidth={1.8} aria-hidden="true" />
-              <span>{action.label}</span>
-            </button>
-          ))}
-        </div>
-        {footer}
-      </m.div>
-    </LazyMotion>
+        {PRIMARY_ACTIONS.map((action) => (
+          <button
+            key={action.id}
+            type="button"
+            className="premium-action-card pressable"
+            data-action={action.id}
+            data-testid={`welcome-${action.id}`}
+            disabled={busy}
+            onClick={() => activate(action)}
+          >
+            <span className="premium-action-icon">
+              <action.icon aria-hidden="true" />
+            </span>
+            <span className="premium-action-copy">
+              <strong>{action.label}</strong>
+              <span>{action.description}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="ai-starters" role="group" aria-label="أمثلة للبدء">
+        {STARTERS.map((action) => (
+          <button
+            key={action.id}
+            type="button"
+            disabled={busy}
+            onClick={() => activate(action)}
+            data-testid={`button-prompt-${action.label}`}
+            data-action={action.id}
+            className="ai-starter pressable"
+          >
+            <action.icon size={19} strokeWidth={1.8} aria-hidden="true" />
+            <span>{action.label}</span>
+          </button>
+        ))}
+      </div>
+      {footer}
+    </div>
   );
-}
+});

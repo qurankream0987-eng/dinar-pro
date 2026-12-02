@@ -1,11 +1,15 @@
+import React, { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
 import { BadgeCheck, MessagesSquare, Clock, MapPin, Store } from "lucide-react";
 import { api } from "@/account/Account";
 import { OfferCard, OfferGrid, OfferGridSkeleton } from "@/features/OfferCard";
 import { fulfilment as fulfilmentOf, type Offer } from "@/lib/marketplace";
+import { Button } from "@/ui/Button";
 import { Badge, EmptyState, ErrorState, InlineAlert, Skeleton } from "@/ui/Feedback";
 import { PageHeader, Card, Summary } from "@/ui/Layout";
+
+const STORE_PAGE_BATCH = 24;
 
 type BusinessProfile = {
   area?: string;
@@ -35,6 +39,12 @@ type PublicBusiness = {
 export default function PublicBusinessPage() {
   const { id } = useParams<{ id: string }>();
   const [, navigate] = useLocation();
+  const [visibleCount, setVisibleCount] = useState(STORE_PAGE_BATCH);
+
+  useEffect(() => {
+    setVisibleCount(STORE_PAGE_BATCH);
+  }, [id]);
+
   const business = useQuery<PublicBusiness>({
     queryKey: ["public-business", id],
     queryFn: async () => (await api(`/businesses/${encodeURIComponent(id ?? "")}/storefront`)) as PublicBusiness,
@@ -42,6 +52,13 @@ export default function PublicBusinessPage() {
     staleTime: 30_000,
     retry: false,
   });
+
+  const openListingInChat = useCallback(
+    (title: string) => {
+      navigate(`/ai?ask=${encodeURIComponent(`أبي ${title}`)}`);
+    },
+    [navigate],
+  );
 
   if (business.isLoading)
     return (
@@ -65,6 +82,9 @@ export default function PublicBusinessPage() {
   const data = business.data;
   const profile = data.profile ?? {};
   const listingCount = data.listingCount ?? data.listings?.length ?? 0;
+  const shownListings = data.listings.slice(0, visibleCount);
+  const remainingCount = Math.max(0, data.listings.length - shownListings.length);
+
   const facts = [
     profile.area ? { label: "المنطقة", value: profile.area } : null,
     profile.fulfilment
@@ -127,18 +147,34 @@ export default function PublicBusinessPage() {
               testId="empty-business-listings"
             />
           ) : (
-            <OfferGrid>
-              {data.listings.map((listing, index) => (
-                <OfferCard
-                  key={listing.id}
-                  offer={listing}
-                  eager={index < 4}
-                  // In chat-only DINAR every purchase starts from the conversation: pre-type the
-                  // request (never send it) so the canonical search and checkout stay the only path.
-                  onOpen={() => navigate(`/ai?ask=${encodeURIComponent(`أبي ${listing.title}`)}`)}
-                />
-              ))}
-            </OfferGrid>
+            <>
+              <OfferGrid>
+                {shownListings.map((listing, index) => (
+                  <OfferCard
+                    key={listing.id}
+                    offer={listing}
+                    eager={index < 4}
+                    // In chat-only DINAR every purchase starts from the conversation: pre-type the
+                    // request (never send it) so the canonical search and checkout stay the only path.
+                    onOpen={() => openListingInChat(listing.title)}
+                  />
+                ))}
+              </OfferGrid>
+              {remainingCount > 0 && (
+                <div className="mt-4 flex justify-center">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    data-testid="button-business-load-more"
+                    onClick={() =>
+                      setVisibleCount((prev) => Math.min(data.listings.length, prev + STORE_PAGE_BATCH))
+                    }
+                  >
+                    عرض المزيد من المنتجات ({remainingCount.toLocaleString("ar-EG")})
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </section>
 
