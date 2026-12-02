@@ -57,6 +57,17 @@ export function SellerDraftHelper({
                   { label: "فيزا", message: "فيزا" },
                   { label: "الاثنين", message: "الاثنين" },
                 ]
+              : draftStep === "description"
+                ? [
+                    { label: "حالة المنتج بصدق + الملحقات", message: "الحالة ممتازة مع الكرتونة والملحقات الأصلية بدون عيوب" },
+                    { label: "توضيح أي ملاحظات أو خدوش", message: "يعمل بكفاءة مع خدش بسيط في الإطار موضح بالصورة" },
+                  ]
+              : draftStep === "fulfilment"
+                ? [
+                    { label: "استلام شخصي", message: "استلام شخصي" },
+                    { label: "توصيل داخل المدينة", message: "توصيل داخل المدينة" },
+                    { label: "توصيل أو استلام", message: "توصيل أو استلام" },
+                  ]
         : [];
 
   const send = (message: string) => {

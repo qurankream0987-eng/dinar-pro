@@ -2,6 +2,7 @@ import { Clock3, ShoppingBag } from "lucide-react";
 import { Button } from "@/ui/Button";
 import { ComposedSurfaceView } from "./surface/ComposedSurface";
 import { negotiationSurface, type Negotiation } from "./surface/commerce-adapters";
+import { CommercialClarityStrip } from "./CommercialClarityStrip";
 
 /**
  * G2/G3 typed surfaces. Server-built, allowlisted views only: grounded advice (with the
@@ -142,5 +143,10 @@ export function isNegotiation(value: unknown): value is Negotiation {
 
 /** Price negotiation (review, status, list) composed from the shared surface primitives. */
 export function NegotiationPanel({ negotiation, active, onSend }: { negotiation: Negotiation; active: boolean; onSend?: (text: string) => void }) {
-  return <ComposedSurfaceView surface={negotiationSurface(negotiation)} active={active} onSend={onSend} />;
+  return (
+    <div>
+      <CommercialClarityStrip negotiation={negotiation} />
+      <ComposedSurfaceView surface={negotiationSurface(negotiation)} active={active} onSend={onSend} />
+    </div>
+  );
 }
