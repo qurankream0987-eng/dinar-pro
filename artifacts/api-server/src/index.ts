@@ -1,5 +1,5 @@
 import app from "./app";
-import { closeExpiredBuyerWindows, sendClosureReminders } from "./lib/order-closure";
+import { remindPendingConfirmations, sendClosureReminders } from "./lib/order-closure";
 import { logger } from "./lib/logger";
 import { startSearchIndexMaintenance } from "./lib/marketplace-search-index";
 import { onProviderBreakerTransition } from "./ai/model-gateway";
@@ -84,10 +84,10 @@ const sweepExpiredReservations = () => {
     .catch((err) =>
       logger.error({ err }, "Failed to release expired order reservations"),
     );
-  // Deal closure: 48 h buyer windows after «تم البيع بدون رمز» close, and the 24 h reminder is sent.
-  void closeExpiredBuyerWindows()
-    .then((count) => { if (count > 0) logger.info({ count }, "Deals closed after the 48-hour buyer window"); })
-    .catch((err) => logger.error({ err }, "Failed to close expired buyer windows; the next sweep will retry"));
+  // Deal closure: never by silence. One reminder to a party the other is waiting on, and the 24 h reminder.
+  void remindPendingConfirmations()
+    .then((count) => { if (count > 0) logger.info({ count }, "Pending-confirmation reminders sent"); })
+    .catch((err) => logger.error({ err }, "Failed to send pending-confirmation reminders; the next sweep will retry"));
   void sendClosureReminders()
     .then((count) => { if (count > 0) logger.info({ count }, "Deal-closure reminders sent"); })
     .catch((err) => logger.error({ err }, "Failed to send deal-closure reminders; the next sweep will retry"));

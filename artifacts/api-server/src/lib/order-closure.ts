@@ -6,9 +6,12 @@
  *  - Buyer-only 4-digit handover code; the seller enters it and the deal closes at once. Five wrong
  *    entries lock the code; it stays valid until the order closes. QR fallback: the seller shows a
  *    QR that opens the buyer's own order page, where the signed-in buyer confirms receipt.
- *  - One-tap confirmation: the buyer's «استلمت» alone closes the deal, from acceptance onwards.
- *  - «تم البيع بدون رمز»: the buyer is asked; confirm → close, dispute → review, 48 h of silence →
- *    close marked «دون رمز».
+ *  - Owner decision 2026-12-04 (replaces the one-party closures): a deal completes only when BOTH
+ *    parties confirmed. The buyer's «استلمت» and the seller's «تم البيع بدون رمز» are each one
+ *    party's confirmation (`closure.confirmations`); the deal waits for the other. Silence is never
+ *    consent: no timer completes a deal; after 48 h the waiting party gets one gentle reminder.
+ *    The handover code counts as both: the buyer hands their secret code over only after receiving,
+ *    and the seller enters it.
  *  - One reminder 24 h after acceptance, in the order chat, to both parties.
  *  - «لم يتم / أُلغي»: one side → review (a dispute); both sides → cancel, stock released, no commission.
  *  - Commission follows the existing terminal accounting: recorded on completion, never on
@@ -36,7 +39,16 @@ import { EXECUTABLE_ORDER, recordOrderHandoff } from "./delivery";
 import { recordOrderDisputeOpened, recordOrderDisputeResolved } from "./payments/disputes";
 
 export const HANDOVER_CODE_MAX_ATTEMPTS = 5;
-export const BUYER_WINDOW_MS = 48 * 60 * 60 * 1000;
+/** After one party confirmed, the other gets a single reminder after this long. Never a closure. */
+export const FOLLOW_UP_AFTER_MS = 48 * 60 * 60 * 1000;
+
+export type ClosureConfirmations = { BUYER?: string; SELLER?: string };
+/** Each party's own recorded confirmation (a legacy «بدون رمز» record counts as the seller's). */
+export function confirmationsOf(order: { data: any }): ClosureConfirmations {
+  const closure = (order.data?.closure ?? {}) as Record<string, any>;
+  const recorded = (closure.confirmations ?? {}) as ClosureConfirmations;
+  return { ...(closure.method === "WITHOUT_CODE" && closure.soldWithoutCodeAt ? { SELLER: closure.soldWithoutCodeAt } : {}), ...recorded };
+}
 export const REMINDER_AFTER_MS = 24 * 60 * 60 * 1000;
 
 type OrderRow = typeof orders.$inferSelect;
@@ -104,7 +116,9 @@ export type ClosureView = {
   codeLocked: boolean;
   attemptsRemaining: number | null;
   soldWithoutCode: boolean;
-  buyerWindowEndsAt: string | null;
+  /** Each party's own confirmation time; the deal completes only when both exist. */
+  confirmations: { buyer: string | null; seller: string | null };
+  awaiting: Role | null;
   closedWithoutCode: boolean;
   reminderSentAt: string | null;
   notCompleted: { buyer: string | null; seller: string | null };
@@ -124,6 +138,7 @@ export async function closureView(tx: any, order: OrderRow, actorId: string): Pr
   let code = open ? await codeRow(tx, order, false) : undefined;
   if (!code && open && role === "BUYER") code = await ensureHandoverCode(tx, order);
   const locked = Boolean(code?.lockedAt);
+  const confirmed = confirmationsOf(order);
   // Courier orders keep their existing rule (recordOrderHandoff): the seller is never offered a
   // handoff action the server would refuse. Buyer confirmation and «لم يتم» are unchanged.
   const [fulfillment] = await tx
@@ -139,14 +154,15 @@ export async function closureView(tx: any, order: OrderRow, actorId: string): Pr
     codeLocked: locked,
     attemptsRemaining: role === "SELLER" && code ? Math.max(0, HANDOVER_CODE_MAX_ATTEMPTS - code.failedAttempts) : null,
     soldWithoutCode: closure.method === "WITHOUT_CODE",
-    buyerWindowEndsAt: closure.buyerWindowEndsAt ?? null,
+    confirmations: { buyer: confirmed.BUYER ?? null, seller: confirmed.SELLER ?? null },
+    awaiting: open && (confirmed.BUYER || confirmed.SELLER) ? (confirmed.BUYER ? "SELLER" : "BUYER") : null,
     closedWithoutCode: closure.closedWithoutCode === true,
     reminderSentAt: closure.reminderSentAt ?? null,
     notCompleted: { buyer: closure.notCompleted?.BUYER ?? null, seller: closure.notCompleted?.SELLER ?? null },
     courierHandoff,
     canEnterCode: role === "SELLER" && open && !locked && !courierHandoff,
-    canSellWithoutCode: role === "SELLER" && executable && !courierHandoff,
-    canConfirmReceipt: role === "BUYER" && open,
+    canSellWithoutCode: role === "SELLER" && open && !courierHandoff && !confirmed.SELLER,
+    canConfirmReceipt: role === "BUYER" && open && !confirmed.BUYER,
     canReportNotCompleted: (executable || (order.status === "DISPUTED" && Boolean(closure.notCompleted))) && !closure.notCompleted?.[role],
   };
 }
@@ -208,35 +224,53 @@ export async function enterHandoverCode(tx: any, order: OrderRow, actorId: strin
   if (order.status !== "SELLER_MARKED_DELIVERED") await recordOrderHandoff(tx, order, actorId, now);
   await buyerReceived(tx, order, order.buyerId);
   await audit(tx, order, "CODE_ACCEPTED", { id: actorId, role: "SELLER" });
-  const data = { ...order.data, closure: { ...(order.data?.closure ?? {}), method: "CODE", closedAt: now.toISOString() } };
+  // Both parties: the buyer handed over their own secret code, the seller entered it.
+  const at = now.toISOString();
+  const confirmed = confirmationsOf(order);
+  const data = { ...order.data, closure: { ...(order.data?.closure ?? {}), method: "CODE", closedAt: at, confirmations: { BUYER: confirmed.BUYER ?? at, SELLER: confirmed.SELLER ?? at } } };
   return { outcome: "ACCEPTED", order: await complete(tx, order, data, "أُغلقت الصفقة برمز التسليم الصحيح من المشتري.", now) };
 }
 
-/** Seller: «تم البيع بدون رمز». The buyer is asked; 48 h of silence closes the deal «دون رمز». */
+/**
+ * Seller: «تم البيع بدون رمز» — the seller's own confirmation. Completes the deal only if the buyer
+ * already confirmed receipt; otherwise the deal waits for the buyer (no timer closes it).
+ */
 export async function sellWithoutCode(tx: any, order: OrderRow, actorId: string, now: Date) {
   if (roleOf(order, actorId) !== "SELLER") throw fail(403, "هذا الإجراء للبائع");
-  if (order.status === "SELLER_MARKED_DELIVERED" && order.data?.closure?.method === "WITHOUT_CODE") return order;
-  if (!EXECUTABLE_ORDER.includes(order.status)) throw fail(409, "لا يمكن تسجيل البيع في حالة الطلب الحالية");
-  await recordOrderHandoff(tx, order, actorId, now);
-  const buyerWindowEndsAt = new Date(now.getTime() + BUYER_WINDOW_MS).toISOString();
-  const data = {
-    ...order.data,
-    deliveryProof: "WITHOUT_CODE: تم البيع بدون رمز",
-    closure: { ...(order.data?.closure ?? {}), method: "WITHOUT_CODE", soldWithoutCodeAt: now.toISOString(), buyerWindowEndsAt },
-  };
+  const confirmed = confirmationsOf(order);
+  if (confirmed.SELLER) return order;
+  if (!OPEN_FOR_CLOSURE.includes(order.status)) throw fail(409, "لا يمكن تسجيل البيع في حالة الطلب الحالية");
+  if (EXECUTABLE_ORDER.includes(order.status)) await recordOrderHandoff(tx, order, actorId, now);
+  const at = now.toISOString();
+  const closure = { ...(order.data?.closure ?? {}), method: "WITHOUT_CODE", soldWithoutCodeAt: at, confirmations: { ...confirmed, SELLER: at }, followUpAt: new Date(now.getTime() + FOLLOW_UP_AFTER_MS).toISOString() };
+  const data = { ...order.data, deliveryProof: "WITHOUT_CODE: تم البيع بدون رمز", closure };
+  await audit(tx, order, "SOLD_WITHOUT_CODE", { id: actorId, role: "SELLER" });
+  if (confirmed.BUYER) {
+    return complete(tx, order, { ...data, closure: { ...closure, closedAt: at } }, "أكد الطرفان إتمام الصفقة: المشتري استلم والبائع أكد البيع. أُغلقت الصفقة.", now);
+  }
   const [updated] = await tx
     .update(orders)
     .set({ status: "SELLER_MARKED_DELIVERED", data, updatedAt: now })
     .where(eq(orders.id, order.id))
     .returning();
-  await audit(tx, order, "SOLD_WITHOUT_CODE", { id: actorId, role: "SELLER" });
-  await systemMessage(tx, order.id, "يقول البائع إنك استلمت المنتج ودفعت. هل هذا صحيح؟ أكّد الاستلام أو افتح مشكلة خلال 48 ساعة؛ بعدها تُغلق الصفقة تلقائيًا دون رمز.");
+  await systemMessage(tx, order.id, "أكد البائع أن البيع تم. لا تكتمل الصفقة إلا بتأكيدك: إن استلمت المنتج فاختر «استلمت»، وإلا «لم يتم».");
   return updated as OrderRow;
 }
 
 /** Buyer confirmation event, called by the existing confirm route after its own checks. */
 export async function recordBuyerConfirmation(tx: any, order: OrderRow, actorId: string) {
   await audit(tx, order, "BUYER_CONFIRMED", { id: actorId, role: "BUYER" });
+}
+
+/**
+ * The buyer's «استلمت» as their own confirmation: returns the order data with it recorded and
+ * whether the seller already confirmed (then, and only then, the deal completes).
+ */
+export function withBuyerConfirmation(order: OrderRow, now: Date): { data: Record<string, any>; bothConfirmed: boolean } {
+  const confirmed = confirmationsOf(order);
+  const at = now.toISOString();
+  const closure = { ...(order.data?.closure ?? {}), confirmations: { ...confirmed, BUYER: confirmed.BUYER ?? at }, ...(confirmed.SELLER ? { closedAt: at } : { followUpAt: new Date(now.getTime() + FOLLOW_UP_AFTER_MS).toISOString() }) };
+  return { data: { ...order.data, closure }, bothConfirmed: Boolean(confirmed.SELLER) };
 }
 
 /** «لم يتم» / «أُلغي»: one side opens a review; the other side agreeing cancels without commission. */
@@ -316,32 +350,43 @@ export async function reportNotCompleted(
   return updated as OrderRow;
 }
 
-/** 48 h of buyer silence after «تم البيع بدون رمز» closes the deal, marked «دون رمز». */
-export async function closeExpiredBuyerWindows(now = new Date()): Promise<number> {
+/**
+ * One party confirmed and the other has not: after 48 h, one gentle reminder to the waiting party,
+ * once. Silence never completes a deal (owner decision 2026-12-04).
+ */
+export async function remindPendingConfirmations(now = new Date()): Promise<number> {
   const due = await db
     .select({ id: orders.id })
     .from(orders)
     .where(
       and(
-        eq(orders.status, "SELLER_MARKED_DELIVERED"),
-        sql`${orders.data}->'closure'->>'method' = 'WITHOUT_CODE'`,
-        sql`(${orders.data}->'closure'->>'buyerWindowEndsAt')::timestamptz <= ${now.toISOString()}::timestamptz`,
+        sql`${orders.status} IN ('ACCEPTED', 'IN_PROGRESS', 'SELLER_MARKED_DELIVERED')`,
+        sql`(${orders.data}->'closure'->>'followUpAt')::timestamptz <= ${now.toISOString()}::timestamptz`,
+        sql`${orders.data}->'closure'->>'followUpSentAt' IS NULL`,
       ),
     )
     .limit(100);
-  let closed = 0;
+  let sent = 0;
   for (const { id } of due) {
     await db.transaction(async (tx) => {
       const [order] = await tx.select().from(orders).where(eq(orders.id, id)).for("update");
-      if (!order || order.status !== "SELLER_MARKED_DELIVERED" || order.data?.closure?.method !== "WITHOUT_CODE") return;
-      if (new Date(order.data.closure.buyerWindowEndsAt).getTime() > now.getTime()) return;
-      const data = { ...order.data, closure: { ...order.data.closure, closedWithoutCode: true, closedAt: now.toISOString() } };
-      await audit(tx, order, "BUYER_WINDOW_CLOSED", null);
-      await complete(tx, order, data, "مرت 48 ساعة دون رد من المشتري: أُغلقت الصفقة دون رمز.", now);
-      closed += 1;
+      if (!order || !OPEN_FOR_CLOSURE.includes(order.status) || order.data?.closure?.followUpSentAt) return;
+      const confirmed = confirmationsOf(order);
+      if (!confirmed.BUYER === !confirmed.SELLER) return;
+      const data = { ...order.data, closure: { ...order.data.closure, followUpSentAt: now.toISOString() } };
+      await tx.update(orders).set({ data, updatedAt: now }).where(eq(orders.id, order.id));
+      await audit(tx, order, "REMINDER_SENT", null);
+      await systemMessage(
+        tx,
+        order.id,
+        confirmed.BUYER
+          ? "تذكير للبائع: أكد المشتري الاستلام. إن تم البيع فاختر «تم البيع»، وإلا «لم يتم». الصفقة لا تكتمل دون تأكيدك."
+          : "تذكير للمشتري: أكد البائع أن البيع تم. إن استلمت فاختر «استلمت»، وإلا «لم يتم». الصفقة لا تكتمل دون تأكيدك.",
+      );
+      sent += 1;
     });
   }
-  return closed;
+  return sent;
 }
 
 /** One reminder, 24 h after acceptance, while the deal is still open. */

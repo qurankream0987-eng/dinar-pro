@@ -12,7 +12,7 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 const { default: app } = await import("../src/app");
-const { closeExpiredBuyerWindows, sendClosureReminders, deriveHandoverCode } = await import("../src/lib/order-closure");
+const { remindPendingConfirmations, sendClosureReminders, deriveHandoverCode } = await import("../src/lib/order-closure");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
@@ -122,17 +122,34 @@ await test("five wrong entries lock the code; the count survives retries; the or
   assert.equal(types.filter((t) => t === "CODE_LOCKED").length, 1);
 });
 
-await test("the buyer's «استلمت» alone closes the deal right after acceptance", async () => {
+await test("owner decision 2026-12-04: the buyer's «استلمت» alone never completes; the seller's «تم البيع» completes it", async () => {
   const { orderId } = await acceptedOrder();
   const r = await request(`/orders/${orderId}/confirm`, "POST", { received: true }, buyer.cookie);
   assert.equal(r.status, 200, r.raw);
-  assert.equal(r.data.status, "COMPLETED");
-  assert.equal((await dues(orderId)).length, 1);
+  assert.equal(r.data.status, "ACCEPTED", "one party's confirmation leaves the deal open");
+  assert.equal((await dues(orderId)).length, 0, "no commission before both confirm");
   assert.ok((await events(orderId)).includes("BUYER_CONFIRMED"));
+  const waiting = await request(`/orders/${orderId}/closure`, "GET", undefined, seller.cookie);
+  assert.ok(waiting.data.confirmations.buyer);
+  assert.equal(waiting.data.confirmations.seller, null);
+  assert.equal(waiting.data.awaiting, "SELLER");
+  assert.equal(waiting.data.canSellWithoutCode, true);
+  const forBuyer = await request(`/orders/${orderId}/closure`, "GET", undefined, buyer.cookie);
+  assert.equal(forBuyer.data.canConfirmReceipt, false, "already confirmed");
+  // Replays and the wrong party change nothing.
+  assert.equal((await request(`/orders/${orderId}/confirm`, "POST", { received: true }, buyer.cookie)).data.status, "ACCEPTED");
   assert.equal((await request(`/orders/${orderId}/confirm`, "POST", { received: true }, seller.cookie)).status, 403, "the seller cannot confirm for the buyer");
+  assert.equal((await request(`/orders/${orderId}/sold-without-code`, "POST", {}, buyer.cookie)).status, 403, "the buyer cannot confirm for the seller");
+  // Silence never completes it.
+  await remindPendingConfirmations(new Date(Date.now() + 30 * 24 * 3600_000));
+  assert.equal((await status(orderId)).status, "ACCEPTED");
+  const done = await request(`/orders/${orderId}/sold-without-code`, "POST", {}, seller.cookie);
+  assert.equal(done.status, 200, done.raw);
+  assert.equal(done.data.status, "COMPLETED", "both confirmed");
+  assert.equal((await dues(orderId)).length, 1);
 });
 
-await test("«تم البيع بدون رمز»: buyer confirms → closed; buyer disputes → review; 48 h of silence → closed «دون رمز»", async () => {
+await test("«تم البيع بدون رمز» is the seller's confirmation only: the deal waits for the buyer, silence is never consent", async () => {
   const a = await acceptedOrder();
   assert.equal((await request(`/orders/${a.orderId}/sold-without-code`, "POST", {}, buyer.cookie)).status, 403);
   const sold = await request(`/orders/${a.orderId}/sold-without-code`, "POST", {}, seller.cookie);
@@ -140,10 +157,13 @@ await test("«تم البيع بدون رمز»: buyer confirms → closed; buye
   assert.equal(sold.data.status, "SELLER_MARKED_DELIVERED");
   const window = await request(`/orders/${a.orderId}/closure`, "GET", undefined, buyer.cookie);
   assert.equal(window.data.soldWithoutCode, true);
-  const ends = new Date(window.data.buyerWindowEndsAt).getTime() - Date.now();
-  assert.ok(ends > 47.9 * 3600_000 && ends <= 48 * 3600_000, "48-hour window");
+  assert.equal(window.data.awaiting, "BUYER");
+  assert.ok(window.data.confirmations.seller);
+  assert.equal(window.data.buyerWindowEndsAt, undefined, "no closing deadline exists");
   assert.equal((await request(`/orders/${a.orderId}/sold-without-code`, "POST", {}, seller.cookie)).status, 200, "replay is harmless");
+  assert.equal((await dues(a.orderId)).length, 0);
   assert.equal((await request(`/orders/${a.orderId}/confirm`, "POST", { received: true }, buyer.cookie)).data.status, "COMPLETED");
+  assert.equal((await dues(a.orderId)).length, 1);
 
   const b = await acceptedOrder();
   await request(`/orders/${b.orderId}/sold-without-code`, "POST", {}, seller.cookie);
@@ -151,16 +171,21 @@ await test("«تم البيع بدون رمز»: buyer confirms → closed; buye
   assert.equal(disputed.data.status, "DISPUTED");
   assert.equal((await dues(b.orderId)).length, 0, "commission pending while disputed");
 
+  // No reply for days: one gentle reminder to the buyer, once, and the deal stays open.
   const c = await acceptedOrder();
   await request(`/orders/${c.orderId}/sold-without-code`, "POST", {}, seller.cookie);
-  assert.equal(await closeExpiredBuyerWindows(new Date(Date.now() + 47 * 3600_000)), 0, "not before 48 hours");
-  assert.equal((await status(c.orderId)).status, "SELLER_MARKED_DELIVERED");
-  assert.ok((await closeExpiredBuyerWindows(new Date(Date.now() + 49 * 3600_000))) >= 1);
-  const closed = await status(c.orderId);
-  assert.equal(closed.status, "COMPLETED");
-  assert.equal((closed.data as any).closure.closedWithoutCode, true);
-  assert.equal((await dues(c.orderId)).length, 1);
-  assert.deepEqual((await events(c.orderId)).slice(-2), ["SOLD_WITHOUT_CODE", "BUYER_WINDOW_CLOSED"]);
+  await remindPendingConfirmations(new Date(Date.now() + 47 * 3600_000));
+  assert.ok(!(await events(c.orderId)).includes("REMINDER_SENT"), "not before 48 hours");
+  await remindPendingConfirmations(new Date(Date.now() + 49 * 3600_000));
+  await remindPendingConfirmations(new Date(Date.now() + 30 * 24 * 3600_000));
+  assert.equal((await events(c.orderId)).filter((t) => t === "REMINDER_SENT").length, 1, "one reminder, no nagging");
+  const still = await status(c.orderId);
+  assert.equal(still.status, "SELLER_MARKED_DELIVERED", "silence is never a confirmation");
+  assert.notEqual((still.data as any).closure.closedWithoutCode, true);
+  assert.equal((await dues(c.orderId)).length, 0);
+  const chat = await db.select().from(messages).where(eq(messages.conversationId, c.orderId));
+  assert.ok(chat.some((m) => m.body.includes("تذكير للمشتري")));
+  assert.ok(!(await events(c.orderId)).includes("BUYER_WINDOW_CLOSED"));
 });
 
 await test("one reminder, 24 hours after acceptance, to both parties in the order chat", async () => {
@@ -213,7 +238,7 @@ await test("two tabs entering the right code at once close the deal exactly once
   assert.equal((await events(orderId)).filter((t) => t === "CODE_ACCEPTED").length, 1);
 });
 
-await test("courier orders: the seller is not offered code entry or «بدون رمز»; the server rule is unchanged; the buyer still closes", async () => {
+await test("courier orders: the seller is not offered code entry or «بدون رمز» while a courier carries it; the buyer alone still cannot complete", async () => {
   const { orderId } = await acceptedOrder();
   const [o] = await db.select().from(orders).where(eq(orders.id, orderId));
   await db.insert(orderFulfillments).values({ orderId, marketId: o!.marketId, method: "COURIER", status: "OUT_FOR_DELIVERY", selectedBy: buyer.id });
@@ -228,9 +253,9 @@ await test("courier orders: the seller is not offered code entry or «بدون �
   // The existing authorization is untouched: the server still refuses the seller's handoff.
   assert.equal((await request(`/orders/${orderId}/handover-code`, "POST", { code: forBuyer.data.handoverCode }, seller.cookie)).status, 403);
   assert.equal((await request(`/orders/${orderId}/sold-without-code`, "POST", {}, seller.cookie)).status, 403);
-  const closed = await request(`/orders/${orderId}/confirm`, "POST", { received: true }, buyer.cookie);
-  assert.equal(closed.data.status, "COMPLETED", closed.raw);
-  assert.equal((await dues(orderId)).length, 1);
+  const confirmed = await request(`/orders/${orderId}/confirm`, "POST", { received: true }, buyer.cookie);
+  assert.equal(confirmed.data.status, "ACCEPTED", "the buyer's confirmation alone never completes, courier or not");
+  assert.equal((await dues(orderId)).length, 0);
 });
 
 await test("teardown", async () => {

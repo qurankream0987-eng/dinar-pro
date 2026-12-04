@@ -5511,14 +5511,21 @@ components:
         outcome: { type: string, enum: [NOT_COMPLETED, CANCELLED] }
     OrderClosure:
       type: object
-      required: [role, handoverCode, codeLocked, attemptsRemaining, soldWithoutCode, buyerWindowEndsAt, closedWithoutCode, reminderSentAt, notCompleted, courierHandoff, canEnterCode, canSellWithoutCode, canConfirmReceipt, canReportNotCompleted]
+      required: [role, handoverCode, codeLocked, attemptsRemaining, soldWithoutCode, confirmations, awaiting, closedWithoutCode, reminderSentAt, notCompleted, courierHandoff, canEnterCode, canSellWithoutCode, canConfirmReceipt, canReportNotCompleted]
       properties:
         role: { type: string, enum: [BUYER, SELLER] }
         handoverCode: { type: ["string", "null"] }
         codeLocked: { type: boolean }
         attemptsRemaining: { type: ["integer", "null"] }
         soldWithoutCode: { type: boolean }
-        buyerWindowEndsAt: { type: ["string", "null"] }
+        confirmations:
+          type: object
+          description: Each party's own confirmation time; the deal completes only when both exist.
+          required: [buyer, seller]
+          properties:
+            buyer: { type: ["string", "null"] }
+            seller: { type: ["string", "null"] }
+        awaiting: { type: ["string", "null"], enum: [BUYER, SELLER, null] }
         closedWithoutCode: { type: boolean }
         reminderSentAt: { type: ["string", "null"] }
         notCompleted:

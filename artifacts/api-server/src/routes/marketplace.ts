@@ -56,6 +56,9 @@ import {
   ensureHandoverCode,
   enterHandoverCode,
   recordBuyerConfirmation,
+  confirmationsOf,
+  withBuyerConfirmation,
+  FOLLOW_UP_AFTER_MS,
   reportNotCompleted,
   sellWithoutCode,
 } from "../lib/order-closure";
@@ -1291,20 +1294,32 @@ router.post("/orders/:id/:action", async (req, res) => {
       const handoff = await orderHandoff(tx, row, req.actor!.id, body, now);
       status = handoff.status;
       Object.assign(data, handoff.data);
-      system = "تم رفع إثبات التسليم";
+      // The seller's own recorded handover is the seller's confirmation; the deal still needs the buyer's.
+      const confirmed = confirmationsOf(row);
+      data.closure = { ...(data.closure ?? {}), confirmations: { ...confirmed, SELLER: confirmed.SELLER ?? now.toISOString() }, followUpAt: new Date(now.getTime() + FOLLOW_UP_AFTER_MS).toISOString() };
+      system = "رفع البائع إثبات التسليم. لا تكتمل الصفقة إلا بتأكيد المشتري الاستلام.";
     } else if (action === "confirm") {
       const body = ConfirmOrderBody.parse(req.body);
       if (status === "COMPLETED" && body.received)
         return { expired: false as const, order: (await orderViews([row], tx))[0] };
-      // The buyer's «استلمت» alone closes the deal from acceptance on (owner decision
-      // 2026-11-07/15); a dispute still needs the seller's recorded delivery first.
+      // The buyer's «استلمت» is the buyer's own confirmation; the deal completes only when the
+      // seller has confirmed too (owner decision 2026-12-04). A dispute still needs the seller's
+      // recorded delivery first.
       if (
         status !== "SELLER_MARKED_DELIVERED" &&
         !(body.received && EXECUTABLE_ORDER.includes(status))
       )
         throw fail(409, "انتظر إثبات التسليم");
-      if (body.received) await recordBuyerConfirmation(tx, row, req.actor!.id);
-      status = body.received ? "COMPLETED" : "DISPUTED";
+      if (body.received && confirmationsOf(row).BUYER)
+        return { expired: false as const, order: (await orderViews([row], tx))[0] };
+      let bothConfirmed = false;
+      if (body.received) {
+        await recordBuyerConfirmation(tx, row, req.actor!.id);
+        const confirmed = withBuyerConfirmation(row, now);
+        Object.assign(data, confirmed.data);
+        bothConfirmed = confirmed.bothConfirmed;
+      }
+      status = body.received ? (bothConfirmed ? "COMPLETED" : status) : "DISPUTED";
       data.issue = body.dispute
         ? `${body.dispute.reason}: ${body.dispute.description}${body.dispute.evidence.length ? ` — الدليل: ${body.dispute.evidence.join(" · ")}` : ""}`
         : body.issue;
@@ -1348,7 +1363,11 @@ router.post("/orders/:id/:action", async (req, res) => {
           type: "BUYER_RECEIVED",
         }).onConflictDoNothing();
       }
-      system = body.received ? "أكد المشتري الاستلام" : "فتح المشتري نزاعًا";
+      system = body.received
+        ? bothConfirmed
+          ? "أكد الطرفان إتمام الصفقة: البائع أكد البيع والمشتري أكد الاستلام. أُغلقت الصفقة."
+          : "أكد المشتري الاستلام. لا تكتمل الصفقة إلا بتأكيد البائع «تم البيع»."
+        : "فتح المشتري نزاعًا";
     } else if (action === "cancel") {
       const body = CancelOrderBody.parse(req.body);
       if (status !== "CREATED")

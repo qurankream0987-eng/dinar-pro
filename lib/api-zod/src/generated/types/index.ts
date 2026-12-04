@@ -476,6 +476,8 @@ export * from './notCompletedInputOutcome';
 export * from './openEmailUnsubscribeParams';
 export * from './order';
 export * from './orderClosure';
+export * from './orderClosureAwaiting';
+export * from './orderClosureConfirmations';
 export * from './orderClosureNotCompleted';
 export * from './orderClosureRole';
 export * from './orderContactRelease';

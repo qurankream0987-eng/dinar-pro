@@ -2206,6 +2206,27 @@ export const OrderClosureRole = {
   SELLER: 'SELLER',
 } as const;
 
+/**
+ * Each party's own confirmation time; the deal completes only when both exist.
+ */
+export type OrderClosureConfirmations = {
+  /** @nullable */
+  buyer: string | null;
+  /** @nullable */
+  seller: string | null;
+};
+
+/**
+ * @nullable
+ */
+export type OrderClosureAwaiting = typeof OrderClosureAwaiting[keyof typeof OrderClosureAwaiting] | null;
+
+
+export const OrderClosureAwaiting = {
+  BUYER: 'BUYER',
+  SELLER: 'SELLER',
+} as const;
+
 export type OrderClosureNotCompleted = {
   /** @nullable */
   buyer: string | null;
@@ -2221,8 +2242,10 @@ export interface OrderClosure {
   /** @nullable */
   attemptsRemaining: number | null;
   soldWithoutCode: boolean;
+  /** Each party's own confirmation time; the deal completes only when both exist. */
+  confirmations: OrderClosureConfirmations;
   /** @nullable */
-  buyerWindowEndsAt: string | null;
+  awaiting: OrderClosureAwaiting;
   closedWithoutCode: boolean;
   /** @nullable */
   reminderSentAt: string | null;

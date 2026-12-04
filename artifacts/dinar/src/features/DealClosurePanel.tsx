@@ -1,5 +1,7 @@
 /**
  * Deal closure for direct payments (owner-approved design 2026-11-07, answers 2026-11-15).
+ * Owner decision 2026-12-04: a deal completes only with both parties' confirmations; each party's
+ * state is shown, and silence never closes it.
  * Buyer: sees the 4-digit handover code, can tap «استلمت», or report «لم يتم / أُلغي».
  * Seller: enters the buyer's code, can show a QR that opens the buyer's own orders (fallback when
  * the buyer cannot read the code), can record «تم البيع بدون رمز», or report «لم يتم / أُلغي».
@@ -84,15 +86,19 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
         </div>
       )}
       {isBuyer && closure.codeLocked && <p className="mb-3 text-sm" role="status">قُفل رمز التسليم بعد محاولات خاطئة. أكّد الاستلام بنفسك إن استلمت المنتج.</p>}
-      {isBuyer && closure.soldWithoutCode && closure.buyerWindowEndsAt && (
-        <p className="mb-3 text-sm" role="status" data-testid="text-buyer-window">
-          يقول البائع إن البيع تم دون رمز. أكّد الاستلام أو أبلغ عن مشكلة قبل {new Date(closure.buyerWindowEndsAt).toLocaleString("ar")}؛ بعدها تُغلق الصفقة تلقائيًا.
+      <ul className="mb-3 grid grid-cols-2 gap-2 text-sm" data-testid="closure-confirmations">
+        <li data-testid="closure-confirmation-seller" data-confirmed={closure.confirmations.seller ? "true" : "false"}>البائع: {closure.confirmations.seller ? "أكد البيع" : "لم يؤكد بعد"}</li>
+        <li data-testid="closure-confirmation-buyer" data-confirmed={closure.confirmations.buyer ? "true" : "false"}>المشتري: {closure.confirmations.buyer ? "أكد الاستلام" : "لم يؤكد بعد"}</li>
+      </ul>
+      {closure.awaiting && (
+        <p className="mb-3 text-sm" role="status" data-testid="text-awaiting-confirmation">
+          لا تكتمل الصفقة إلا بتأكيد الطرفين — بانتظار {closure.awaiting === closure.role ? "تأكيدك" : closure.awaiting === "SELLER" ? "تأكيد البائع" : "تأكيد المشتري"}.
         </p>
       )}
 
       {!isBuyer && closure.courierHandoff && (
         <p className="text-sm text-text-secondary" role="status" data-testid="text-courier-handoff">
-          يسلّم مندوب التوصيل المسند هذا الطلب ويسجّل التسليم. يُغلق الطلب عند تأكيد المشتري الاستلام.
+          يسلّم مندوب التوصيل المسند هذا الطلب ويسجّل التسليم. لا يكتمل الطلب إلا بتأكيد الطرفين.
         </p>
       )}
       {!isBuyer && closure.canEnterCode && (
@@ -114,16 +120,13 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
         </>
       )}
       {!isBuyer && closure.codeLocked && <p className="mt-2 text-sm" role="status">قُفل الرمز بعد خمس محاولات خاطئة. استخدم «تم البيع بدون رمز».</p>}
-      {!isBuyer && closure.soldWithoutCode && closure.buyerWindowEndsAt && (
-        <p className="mt-2 text-sm" role="status">بانتظار تأكيد المشتري حتى {new Date(closure.buyerWindowEndsAt).toLocaleString("ar")}؛ بعدها تُغلق الصفقة دون رمز.</p>
-      )}
 
       <div className="mt-3 flex flex-wrap gap-2">
         {closure.canConfirmReceipt && status !== "SELLER_MARKED_DELIVERED" && (
           <Button icon={<CircleCheckBig size={16} />} disabled={pending} onClick={() => setDialog("received")} data-testid="button-closure-received">استلمت</Button>
         )}
         {closure.canSellWithoutCode && (
-          <Button variant="secondary" disabled={pending} onClick={() => setDialog("sold")} data-testid="button-sold-without-code">تم البيع بدون رمز</Button>
+          <Button variant="secondary" disabled={pending} onClick={() => setDialog("sold")} data-testid="button-sold-without-code">{closure.confirmations.buyer ? "تم البيع" : "تم البيع بدون رمز"}</Button>
         )}
         {closure.canReportNotCompleted && (
           <>
@@ -151,14 +154,14 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
         title={dialog === "received" ? "تأكيد الاستلام" : dialog === "sold" ? "تم البيع بدون رمز" : dialog === "CANCELLED" ? "الصفقة أُلغيت" : "الصفقة لم تتم"}
         loading={pending}
         body={
-          dialog === "received" ? "تؤكد أنك استلمت المنتج. تُغلق الصفقة وتُسجَّل رسوم جاسم على البائع."
-            : dialog === "sold" ? "سيُسأل المشتري. إن لم يرد خلال 48 ساعة تُغلق الصفقة دون رمز، وإن اعترض تُراجع الحالة."
+          dialog === "received" ? (closure.confirmations.seller ? "تؤكد أنك استلمت المنتج. بتأكيدك وتأكيد البائع تكتمل الصفقة." : "تؤكد أنك استلمت المنتج. تكتمل الصفقة بعد أن يؤكد البائع البيع أيضًا.")
+            : dialog === "sold" ? (closure.confirmations.buyer ? "تؤكد أن البيع تم. بتأكيدك وتأكيد المشتري تكتمل الصفقة." : "تؤكد أن البيع تم. لا تكتمل الصفقة إلا بتأكيد المشتري؛ عدم رده لا يُعد موافقة.")
             : "إن وافق الطرف الآخر يُلغى الطلب ويُعاد المخزون دون رسوم؛ وإن لم يوافق تراجع الإدارة الحالة."
         }
         confirmLabel="تأكيد"
         onConfirm={() => {
-          if (dialog === "received") confirm.mutate({ id: orderId, data: { received: true } }, { onSuccess: done("أُغلقت الصفقة"), onError: failed });
-          else if (dialog === "sold") sold.mutate({ id: orderId }, { onSuccess: done("سُئل المشتري للتأكيد"), onError: failed });
+          if (dialog === "received") confirm.mutate({ id: orderId, data: { received: true } }, { onSuccess: done("سُجّل تأكيدك"), onError: failed });
+          else if (dialog === "sold") sold.mutate({ id: orderId }, { onSuccess: done("سُجّل تأكيدك"), onError: failed });
           else if (dialog) notDone.mutate({ id: orderId, data: { outcome: dialog } }, { onSuccess: done("سُجّل ردك"), onError: failed });
         }}
       />

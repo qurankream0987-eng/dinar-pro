@@ -3164,7 +3164,11 @@ export const GetOrderClosureResponse = zod.object({
   "codeLocked": zod.boolean(),
   "attemptsRemaining": zod.int().nullable(),
   "soldWithoutCode": zod.boolean(),
-  "buyerWindowEndsAt": zod.string().nullable(),
+  "confirmations": zod.object({
+  "buyer": zod.string().nullable(),
+  "seller": zod.string().nullable()
+}).describe('Each party\'s own confirmation time; the deal completes only when both exist.'),
+  "awaiting": zod.union([zod.literal('BUYER'),zod.literal('SELLER'),zod.literal(null)]).nullable(),
   "closedWithoutCode": zod.boolean(),
   "reminderSentAt": zod.string().nullable(),
   "notCompleted": zod.object({

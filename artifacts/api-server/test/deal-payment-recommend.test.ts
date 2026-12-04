@@ -132,7 +132,7 @@ test("PR-03 Jordan, phone: «ما أفضل طريقة للدفع؟» → the sel
 });
 
 test("PR-04 Jordan, car: a documented transfer is suggested, with ownership and handover advice", async () => {
-  const id = await order(await listing(joSeller, `سيارة هيونداي النترا موديل 2016 ${randomUUID().slice(0, 4)}`, "9000.000"), joBuyer);
+  const id = await order(await listing(joSeller, `سيارة هيونداي النترا ${randomUUID().slice(0, 4)}`, "9000.000"), joBuyer);
   const c = await card(id, joBuyer);
   assert.equal(c.recommendation.kind, "VEHICLE");
   assert.equal(c.recommendation.suggested.code, "BANK_TRANSFER");

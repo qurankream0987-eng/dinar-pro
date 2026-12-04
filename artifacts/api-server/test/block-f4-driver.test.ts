@@ -41,6 +41,16 @@ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+
+// Owner decision 2026-12-04: a deal completes only when both parties confirmed. The seller's
+// «تم البيع» through the real closure service, before the buyer's «استلمت».
+async function sellerConfirmsSale(orderId: string) {
+  const { sellWithoutCode } = await import("../src/lib/order-closure");
+  await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(orders).where(eq(orders.id, orderId)).for("update");
+    await sellWithoutCode(tx, row!, row!.sellerId, new Date());
+  });
+}
 const providerConfigured = Boolean(process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY || process.env.GROQ_API_KEY);
 
 // Every outbound request that leaves loopback is recorded: no SMS, payment, delivery,
@@ -278,6 +288,7 @@ async function completeCourierOrder(
   const agreement = await agreeCourierFare(orderId, buyerActor, courierActor, fare);
   await startDriverTrip(courierActor, orderId, market);
   await driverHandoff({ actorId: courierActor.id, orderId, market });
+  await sellerConfirmsSale(orderId);
   const confirmed = await request(`/orders/${orderId}/confirm`, "POST", { received: true }, buyerActor.cookie);
   assert.equal(confirmed.status, 200, confirmed.raw);
   return agreement;
@@ -741,6 +752,7 @@ await focused("F4-15", "driver delivery commands run through Block D transitions
   assert.equal((await fulfillmentOf(W.b)).status, "DELIVERED");
   const [order] = await db.select().from(orders).where(eq(orders.id, W.b));
   assert.equal(order!.status, "SELLER_MARKED_DELIVERED", "the shared order handoff; the buyer still confirms");
+  await sellerConfirmsSale(W.b);
   const confirmed = await request(`/orders/${W.b}/confirm`, "POST", { received: true }, buyer.cookie);
   assert.equal(confirmed.status, 200, confirmed.raw);
   const retry = await request(`/orders/${W.b}/confirm`, "POST", { received: true }, buyer.cookie);
@@ -968,6 +980,7 @@ await focused("R5-01", "fare requires both confirmations and accrues only after 
 
   await startDriverTrip(d2, orderId);
   await driverHandoff({ actorId: d2.id, orderId, market: JO });
+  await sellerConfirmsSale(orderId);
   const completed = await request(`/orders/${orderId}/confirm`, "POST", { received: true }, buyer.cookie);
   assert.equal(completed.status, 200, completed.raw);
   assert.equal(
@@ -1123,6 +1136,7 @@ await focused("R5-03", "ten unpaid completed deliveries stop new work but preser
 
   await startDriverTrip(d1, activeTrip);
   await driverHandoff({ actorId: d1.id, orderId: activeTrip, market: JO });
+  await sellerConfirmsSale(activeTrip);
   const activeTripCompleted = await request(
     `/orders/${activeTrip}/confirm`,
     "POST",
@@ -1372,6 +1386,7 @@ await focused("R5-06", "released courier fare history stays isolated from replac
   const replacementAgreement = await agreeCourierFare(orderId, buyer, d2, "2.000");
   await startDriverTrip(d2, orderId);
   await driverHandoff({ actorId: d2.id, orderId, market: JO });
+  await sellerConfirmsSale(orderId);
   const received = await request(`/orders/${orderId}/confirm`, "POST", { received: true }, buyer.cookie);
   assert.equal(received.status, 200, received.raw);
   const [receivable] = await db.select().from(courierCommissionReceivables)
@@ -1751,6 +1766,7 @@ await focused("W6-15", "a courier can withdraw before pickup through the convers
   assert.equal(historicalAgreement.commissionEstimateMinor, 150);
   await startDriverTrip(d2, orderId);
   await driverHandoff({ actorId: d2.id, orderId, market: JO });
+  await sellerConfirmsSale(orderId);
   const received = await request(`/orders/${orderId}/confirm`, "POST", { received: true }, withdrawalBuyer.cookie);
   assert.equal(received.status, 200, received.raw);
   const replacementReceivables = await db.select().from(courierCommissionReceivables).where(eq(courierCommissionReceivables.orderId, orderId));
@@ -2016,6 +2032,7 @@ await focused("F4-21", "tracking enforces market authorization before and after 
     sql`${marketAudit.data}->>'orderId' = ${repeatedHandoffOrder}`,
   ));
   assert.equal(handoffAudits.length, 1, "concurrent handoff writes one audit");
+  await sellerConfirmsSale(repeatedHandoffOrder);
   const receipts = await Promise.all([
     request(`/orders/${repeatedHandoffOrder}/confirm`, "POST", { received: true }, trackingBuyer.cookie),
     request(`/orders/${repeatedHandoffOrder}/confirm`, "POST", { received: true }, trackingBuyer.cookie),
