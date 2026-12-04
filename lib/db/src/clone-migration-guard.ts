@@ -99,6 +99,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0082_seller_classification", sha256: "ea1f353b5bcdf12860d44ed0042ca3728c3913a708ce12bf030a32d8d97a323f" },
   { tag: "0083_merchant_policies", sha256: "55128b78939943afe65dad9e3077897ec097efff0adcd5773873cdc7dbb5e856" },
   { tag: "0084_ad_placement_campaigns", sha256: "7cbe0edd26f6c6ed0d97778677e568d95d3aed4531788a865ef3abf72a6557f8" },
+  // P2 (04/12): additive table for versioned deal terms; nothing existing changes.
+  { tag: "0085_deal_terms_versions", sha256: "452ee474503b6efdbb6e125e7f9e3601287b21a6297c60f97af15d78fe80fb82" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

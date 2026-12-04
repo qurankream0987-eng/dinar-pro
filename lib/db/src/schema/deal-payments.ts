@@ -159,3 +159,41 @@ export const sellerClassifications = pgTable(
     check("seller_classifications_actor_present", sql`${t.source} NOT IN ('USER_DECLARED', 'ADMIN', 'APPEAL') OR ${t.actorId} IS NOT NULL`),
   ],
 );
+
+export const DEAL_TERMS_STATUSES = ["PROPOSED", "AGREED", "SUPERSEDED", "CANCELLED"] as const;
+
+/**
+ * Consolidated deal terms (0085): one immutable version per proposal of what buyer and seller
+ * agree for an order (items, final price, handover method, place, time, direct payment method).
+ * A material change is a new version; AGREED needs both explicit approvals. Record only — money
+ * never passes through JassimAI.
+ */
+export const dealTermsVersions = pgTable(
+  "deal_terms_versions",
+  {
+    id: text("id").primaryKey(),
+    orderId: text("order_id").notNull().references(() => orders.id),
+    marketId: text("market_id").notNull().references(() => markets.id),
+    buyerId: text("buyer_id").notNull().references(() => users.id),
+    sellerId: text("seller_id").notNull().references(() => users.id),
+    version: integer("version").notNull(),
+    terms: jsonb("terms").$type<Record<string, unknown>>().notNull(),
+    termsHash: text("terms_hash").notNull(),
+    proposedByRole: text("proposed_by_role").notNull(),
+    proposedBy: text("proposed_by").notNull(),
+    buyerApprovedAt: timestamp("buyer_approved_at", { withTimezone: true }),
+    sellerApprovedAt: timestamp("seller_approved_at", { withTimezone: true }),
+    status: text("status").notNull(),
+    supersedesId: text("supersedes_id"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    unique("deal_terms_versions_order_version_unique").on(t.orderId, t.version),
+    index("deal_terms_versions_buyer_idx").on(t.buyerId, t.updatedAt),
+    index("deal_terms_versions_seller_idx").on(t.sellerId, t.updatedAt),
+    check("deal_terms_versions_status_valid", sql`${t.status} IN ('PROPOSED', 'AGREED', 'SUPERSEDED', 'CANCELLED')`),
+    check("deal_terms_versions_role_valid", sql`${t.proposedByRole} IN ('BUYER', 'SELLER')`),
+  ],
+);

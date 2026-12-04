@@ -13,7 +13,7 @@ import type { ToolResult } from "./tool-registry";
 import { normalizeBuyerText } from "./buyer-turn";
 import { declaredCode, METHODS, methodLabel, methodsInText, offerableMethods, resolveCountry } from "../lib/deal-payments/catalog";
 import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
-import { applyDealAction, dealCard, DealPaymentError, sellerMethodsView, setSellerMethods, type DealAction } from "../lib/deal-payments/service";
+import { applyDealAction, applyTermsAction, dealCard, DealPaymentError, sellerMethodsView, setSellerMethods, type DealAction } from "../lib/deal-payments/service";
 
 type Turn = { tool: string; version: number; result: ToolResult };
 type MarketRef = { id: string; countryCode: string; currencyCode: string; minorUnitScale: number };
@@ -40,6 +40,20 @@ const CANCEL = /(?:الغ|الغي|إلغاء|الغاء)\s+(?:اتفاق الد
 const SHOW = /^(?:كيف (?:ادفع|بدفع|ندفع|الدفع)|كيف تفضل الدفع|طرق الدفع|طريقه الدفع|بطاقه الصفقه|تفاصيل الصفقه|شو طرق الدفع|ما طرق الدفع)(?:\s.*)?$/u;
 const PRIVACY = /(?:ما بدي|لا اريد|ما ابي|مش حابب|لا ابغي)\s+(?:اشارك|مشاركه|اعطي|ارسل)\s+(?:رقم|بيانات|معلومات)/u;
 const PAY_AFTER = /(?:بعد|عند)\s+(?:وصول|استلام)\s+(?:المنتج|الطلب|الغرض|القطعه)/u;
+// P2 consolidated agreement: the party's own words propose a version or approve the current one.
+const TERMS_PROPOSE = /(?:^|\s)(?:جهز|حضر|اكتب|ثبت|اعمل|سو|اصدر|حدث|عدل)\s+(?:لي\s+|لنا\s+)?(?:الاتفاق|الاتفاقيه|نسخه جديده من الاتفاق)(?:\s|$)|(?:^|\s)(?:مكان|موعد)\s+(?:التسليم|الاستلام)\s+\S/u;
+const TERMS_APPROVE = /^(?:انا\s+)?(?:اوافق|موافق|وافقت|اعتمد|اقبل)\s+(?:علي\s+|على\s+)?(?:الاتفاق|الاتفاقيه|الشروط)(?:\s+النهائي)?(?:\s+(?:النسخه|نسخه|رقم)\s*(\d{1,3}))?(?:\s+[0-9a-f]{8})?$/u;
+const REF_TAIL = /\s*#?[0-9a-f]{8}\s*$/iu;
+const SEP = "\\s*[،,؛;]?\\s*(?:و\\s*)?";
+const PLACE = new RegExp(`(?:مكان|المكان)\\s+(?:التسليم|الاستلام)\\s*[:：]?\\s*(.+?)(?=${SEP}(?:موعد|الموعد|وقت)\\s|$)`, "u");
+const TIME = new RegExp(`(?:موعد|الموعد|وقت)\\s+(?:التسليم|الاستلام)\\s*[:：]?\\s*(.+?)(?=${SEP}(?:مكان|المكان)\\s|$)`, "u");
+/** Place and time exactly as the party wrote them (without a trailing order reference). */
+export function termsFromWords(message: string): { place?: string; time?: string } {
+  const one = message.replace(/\s+/g, " ").trim();
+  const place = one.match(PLACE)?.[1]?.replace(REF_TAIL, "").trim();
+  const time = one.match(TIME)?.[1]?.replace(REF_TAIL, "").trim();
+  return { ...(place ? { place } : {}), ...(time ? { time } : {}) };
+}
 
 async function latestIsDealCard(conversationId: string) {
   const [latest] = await db
@@ -100,7 +114,7 @@ async function orderInView(conversationId: string, actorId: string, marketId: st
 export async function executeDealPaymentTurn(input: { conversationId: string; message: string; market: MarketRef; actorId?: string }): Promise<Turn | null> {
   if (!input.actorId || !dealPaymentsEnabled()) return null;
   const text = normalizeBuyerText(input.message);
-  if (![PAYMENT_WORDS, AGREE, DISAGREE, RECEIVED, SHOW, PRIVACY, PAY_AFTER].some((pattern) => pattern.test(text)) && !(SELLER_ACCEPTS.test(text) && methodsInText(input.message, Object.keys(METHODS)).codes.length)) return null;
+  if (![PAYMENT_WORDS, AGREE, DISAGREE, RECEIVED, SHOW, PRIVACY, PAY_AFTER, TERMS_PROPOSE, TERMS_APPROVE].some((pattern) => pattern.test(text)) && !(SELLER_ACCEPTS.test(text) && methodsInText(input.message, Object.keys(METHODS)).codes.length)) return null;
   // A bare «موافق»/«أرفض» belongs to the deal card only when the deal card is the latest thing shown.
   if (!PAYMENT_WORDS.test(text) && (AGREE.test(text) || DISAGREE.test(text)) && !(await latestIsDealCard(input.conversationId))) return null;
   if (await hasOpenOwnReview(input.conversationId, input.market.id, input.actorId)) return null;
@@ -117,6 +131,19 @@ async function route(input: { conversationId: string; message: string; market: M
   const country = await resolveCountry(input.market.countryCode);
   const available = offerableMethods(country, input.market.currencyCode).map((m) => m.code);
   const orderId = await orderInView(input.conversationId, actorId, input.market.id, text);
+
+  // Consolidated agreement: propose a version from the records plus the party's place/time, or approve it.
+  const approveTerms = text.match(TERMS_APPROVE);
+  if (approveTerms || TERMS_PROPOSE.test(text)) {
+    if (!orderId) return notice("أي صفقة تقصد؟ افتح بطاقة الصفقة أو اذكر مرجع الطلب المكوّن من 8 خانات.");
+    const out = await applyTermsAction({
+      actorId,
+      orderId,
+      market: input.market,
+      action: approveTerms ? { type: "APPROVE", ...(approveTerms[1] ? { version: Number(approveTerms[1]) } : {}) } : { type: "PROPOSE", ...termsFromWords(input.message) },
+    });
+    return cardTurn(out.card, out.message);
+  }
 
   // Seller preferences outside an order: «أقبل كليك وكاش», «طرق الدفع التي أقبلها».
   if (!orderId || SELLER_ACCEPTS.test(text) && !/(?:الاقتراح|التغيير)/u.test(text)) {
@@ -187,6 +214,11 @@ async function route(input: { conversationId: string; message: string; market: M
   if (current.proposal && current.proposal.awaiting === role) {
     if (AGREE.test(text)) return act({ type: "RESPOND", accept: true });
     if (DISAGREE.test(text)) return act({ type: "RESPOND", accept: false });
+  }
+  // A bare «موافق» on the deal card approves the agreement version waiting for this party.
+  if (AGREE.test(text) && current.terms.current && current.terms.actions.includes("APPROVE_TERMS")) {
+    const out = await applyTermsAction({ actorId, orderId, market, action: { type: "APPROVE", version: current.terms.current.version } });
+    return cardTurn(out.card, out.message);
   }
 
   const candidates = current.acceptedMethods.map((m) => m.code);

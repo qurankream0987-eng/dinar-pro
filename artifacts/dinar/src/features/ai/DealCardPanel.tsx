@@ -6,6 +6,7 @@
 import { useState } from "react";
 import { Timeline } from "./surface/primitives";
 import { deriveDealStages } from "./deal-card-stages";
+import type { AgreementDiffItem } from "../agreement-diff";
 
 type DealMethod = { code: string; label: string; kind: "DIRECT" | "COD"; available?: boolean; reason?: string; standing?: string; standingLabel?: string; requiresMerchantCheckout?: boolean };
 export type DealCard = {
@@ -38,9 +39,78 @@ export type DealCard = {
   cod: { amountDue: string; currency: string; collected: boolean } | null;
   payment: { verification: "NONE" | "UNVERIFIED_BUYER_CLAIM" | "SELLER_ATTESTED"; platformVerified: false };
   actions: string[];
+  /** P2 consolidated agreement: server-built, versioned, approved by both parties (record only). */
+  terms?: DealTermsView;
   commission: { amount: string; state: "NONE" | "DUE_ON_COMPLETION" | "RECORDED_AS_DUE"; collected: false; note: string; sellerNetBeforeOtherCosts: string } | null;
   notice: string;
 };
+
+export type DealTermsView = {
+  current: {
+    version: number;
+    status: "PROPOSED" | "AGREED" | "SUPERSEDED" | "CANCELLED";
+    statusLabel: string;
+    lines: { key: string; label: string; value: string }[];
+    proposedBy: "BUYER" | "SELLER";
+    approvals: { buyer: boolean; seller: boolean };
+    awaiting: "BUYER" | "SELLER" | null;
+    outdated: boolean;
+    agreedAt: string | null;
+  } | null;
+  previousVersion: number | null;
+  changes: AgreementDiffItem[];
+  actions: string[];
+  hint: string | null;
+  notice: string;
+};
+
+/** The consolidated agreement: what both parties approve, the changes from the previous version, and who must still approve. */
+export function DealTermsSection({ terms, viewerRole, reference, active, onSend }: { terms: DealTermsView; viewerRole: "BUYER" | "SELLER"; reference: string; active: boolean; onSend?: (text: string) => void }) {
+  const current = terms.current;
+  const can = (action: string) => active && Boolean(onSend) && terms.actions.includes(action);
+  const button = "min-h-11 rounded-lg border px-3 py-2 text-sm font-medium transition hover:bg-muted disabled:opacity-50";
+  const party = (role: "BUYER" | "SELLER") => (role === viewerRole ? "أنت" : role === "SELLER" ? "البائع" : "المشتري");
+  const agreed = current?.status === "AGREED" && !current.outdated;
+  return (
+    <div data-testid="deal-terms" data-terms-status={current?.status ?? "NONE"} className={`mt-4 rounded-xl border p-3 text-sm ${agreed ? "border-emerald-500/40" : current?.outdated ? "border-amber-500/50" : "border-border"}`}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-medium">الاتفاق النهائي{current ? <span className="text-muted-foreground"> · النسخة {current.version}</span> : null}</p>
+        {current && <span role="status" data-testid="deal-terms-status" className={`rounded-full px-2 py-0.5 text-xs font-medium ${agreed ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>{current.statusLabel}</span>}
+      </div>
+      {current ? (
+        <>
+          <dl className="mt-2 grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-2">
+            {current.lines.map((line) => (
+              <div key={line.key} className="min-w-0"><dt className="text-xs text-muted-foreground">{line.label}</dt><dd className="[overflow-wrap:anywhere]"><bdi>{line.value}</bdi></dd></div>
+            ))}
+          </dl>
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="deal-terms-approvals">
+            موافقة البائع: {current.approvals.seller ? "نعم" : "لا"} · موافقة المشتري: {current.approvals.buyer ? "نعم" : "لا"}
+            {current.awaiting ? ` · بانتظار ${party(current.awaiting)}` : ""}
+          </p>
+          {terms.changes.length > 0 && (
+            <div className="mt-2 rounded-lg bg-muted/40 p-2" data-testid="deal-terms-changes">
+              <p className="text-xs font-medium">ما تغيّر عن النسخة {terms.previousVersion}</p>
+              <ul className="mt-1 space-y-0.5 text-xs">
+                {terms.changes.map((change) => (
+                  <li key={change.key}><span className="text-muted-foreground">{change.label}:</span> <del className="text-muted-foreground">{change.before}</del> ← <strong>{change.after}</strong></li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      ) : null}
+      {terms.hint && <p className="mt-2 text-xs text-muted-foreground">{terms.hint}</p>}
+      {(can("APPROVE_TERMS") || can("PROPOSE_TERMS")) && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          {can("APPROVE_TERMS") && current && <button type="button" className={button} onClick={() => onSend!(`أوافق على الاتفاق نسخة ${current.version} ${reference}`)}>أوافق على النسخة {current.version}</button>}
+          {can("PROPOSE_TERMS") && <button type="button" className={button} onClick={() => onSend!(`جهز الاتفاق النهائي ${reference}`)}>{current ? "إصدار نسخة محدّثة" : "تجهيز الاتفاق النهائي"}</button>}
+        </div>
+      )}
+      <p className="mt-2 text-xs text-muted-foreground">{terms.notice}</p>
+    </div>
+  );
+}
 
 export function isDealCard(value: unknown): value is DealCard {
   const card = value as Partial<DealCard> | undefined;
@@ -291,6 +361,8 @@ export function DealCardPanel({
           {can("CANCEL") && <button type="button" className={`${button} text-red-600`} onClick={() => send(`الغاء اتفاق الدفع ${ref}`)}>إلغاء اتفاق الدفع</button>}
         </div>
       )}
+
+      {card.terms && <DealTermsSection terms={card.terms} viewerRole={card.viewerRole} reference={ref} active={active} onSend={onSend} />}
 
       {card.commission && (
         <div className="mt-3 text-sm">

@@ -12,7 +12,7 @@ import { recordCatalogChange } from "../lib/deal-payments/admin";
 import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
 import { adminDecideClassification, CLASSIFICATION_LABELS_AR, declareSellerClassification, resolveSellerClassification } from "../lib/seller-classification";
 import { db } from "@workspace/db";
-import { adminSetDealStatus, applyDealAction, dealCard, dealInstructions, sellerMethodsView, setSellerMethods } from "../lib/deal-payments/service";
+import { adminSetDealStatus, applyDealAction, applyTermsAction, dealCard, dealInstructions, sellerMethodsView, setSellerMethods } from "../lib/deal-payments/service";
 
 const router = Router();
 const id = (value: unknown) => String(value).slice(0, 80);
@@ -100,6 +100,16 @@ router.get("/orders/:id/deal-card/instructions", enabled, requireAuth, noStore, 
 router.post("/orders/:id/deal-card/actions", enabled, requireAuth, noStore, async (req, res) => {
   const body = z.object({ action: Action, expectedVersion: z.number().int().positive().optional() }).strict().parse(req.body);
   res.json(await applyDealAction({ actorId: req.actor!.id, orderId: id(req.params.id), market: await marketFor(req), action: body.action, expectedVersion: body.expectedVersion }));
+});
+
+// P2 consolidated agreement: propose a version (place/time are the party's own words) or approve the current one.
+const TermsBody = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("PROPOSE"), place: z.string().max(200).nullish(), time: z.string().max(200).nullish() }).strict(),
+  z.object({ type: z.literal("APPROVE"), version: z.number().int().positive().optional() }).strict(),
+]);
+router.post("/orders/:id/deal-card/terms", enabled, requireAuth, noStore, async (req, res) => {
+  const action = TermsBody.parse(req.body);
+  res.json(await applyTermsAction({ actorId: req.actor!.id, orderId: id(req.params.id), market: await marketFor(req), action }));
 });
 
 router.post("/admin/deal-payments/catalog-changes", enabled, requireAuth, requireAdmin, async (req, res) => {

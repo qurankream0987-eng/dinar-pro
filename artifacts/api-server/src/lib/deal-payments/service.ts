@@ -22,6 +22,7 @@ import {
   transactionLocations,
   users,
 } from "@workspace/db";
+import { approveTerms, DealTermsError, proposeTerms, termsView } from "./terms";
 import { definitionFor, isDeclared, METHODS, methodLabel, methodStanding, negotiable, offerableMethods, resolveCountry, STANDING_LABELS_AR, type InstructionField, type ResolvedCountry, type ResolvedMethod } from "./catalog";
 
 type Agreement = typeof dealPaymentAgreements.$inferSelect;
@@ -616,6 +617,7 @@ export async function dealCard(input: { actorId: string; orderId: string; market
         : storedForAgreed
           ? "NOT_SHARED_YET"
           : "SELLER_TO_PROVIDE";
+    const terms = await termsView(tx, order, role, agreement);
     const sellerApproved = agreed !== null || agreement.proposedBy === "SELLER";
     const buyerApproved = agreed !== null || agreement.proposedBy === "BUYER";
     return {
@@ -664,6 +666,8 @@ export async function dealCard(input: { actorId: string; orderId: string; market
       sellerClassification: classificationOf(order),
       actions: actionsFor(role, status, agreement, orderClosed),
       history: events.map((e: any) => ({ event: e.event, by: e.actorRole, status: e.toStatus, at: e.createdAt.toISOString() })),
+      // P2: the consolidated, versioned agreement both parties approve (record only).
+      terms,
       notice: "جاسم ينظم الاتفاق فقط. يتم الدفع مباشرة للبائع أو نقدًا عند الاستلام، ولا يستلم جاسم الأموال ولا يتحقق من التحويلات.",
     };
   });
@@ -737,4 +741,36 @@ function actionsFor(role: Role, status: string, agreement: Agreement, orderClose
   if (role === "SELLER" && status === "COD_PENDING_DELIVERY") out.push("COD_COLLECTED");
   if (!SETTLED.has(status)) out.push("CANCEL");
   return out;
+}
+
+export type TermsAction = { type: "PROPOSE"; place?: string | null; time?: string | null } | { type: "APPROVE"; version?: number };
+const PARTY_AR: Record<Role, string> = { BUYER: "المشتري", SELLER: "البائع" };
+
+/**
+ * P2 consolidated agreement: propose or approve under the order row lock, for a party of the order
+ * only (404 otherwise). Records the parties' agreement; nothing here moves or holds money.
+ */
+export async function applyTermsAction(input: { actorId: string; orderId: string; market: MarketRef; action: TermsAction }) {
+  let message: string;
+  try {
+    message = await db.transaction(async (tx) => {
+      const { order, role } = await lockOrder(tx, input.orderId, input.actorId, input.market.id);
+      const other = PARTY_AR[role === "BUYER" ? "SELLER" : "BUYER"];
+      if (input.action.type === "PROPOSE") {
+        const out = await proposeTerms(tx, order, role, input.actorId, input.action);
+        if (!out.created) return `الاتفاق الحالي (النسخة ${out.version.version}) مطابق للتفاصيل؛ لم أنشئ نسخة جديدة.`;
+        const changed = out.changes.length ? ` ما تغيّر عن النسخة السابقة: ${out.changes.map((c) => `${c.label}: ${c.before} ← ${c.after}`).join("؛ ")}.` : "";
+        return `جهّزت الاتفاق النهائي (النسخة ${out.version.version}) وسُجّلت موافقتك بصفتك ${PARTY_AR[role]}. بانتظار موافقة ${other} الصريحة.${changed}`;
+      }
+      const out = await approveTerms(tx, order, role, input.action.version);
+      if (!out.changed) return `سبق أن وافقت على النسخة ${out.version.version}.`;
+      return out.version.status === "AGREED"
+        ? `تم الاتفاق النهائي (النسخة ${out.version.version}) بموافقة الطرفين. الدفع مباشر بينكما، ولا يستلم جاسم أي مبلغ.`
+        : `سجّلت موافقتك على النسخة ${out.version.version}. بانتظار موافقة ${other}.`;
+    });
+  } catch (error) {
+    if (error instanceof DealTermsError) throw new DealPaymentError(error.status, error.code, error.message);
+    throw error;
+  }
+  return { message, card: await dealCard({ actorId: input.actorId, orderId: input.orderId, market: input.market }) };
 }
