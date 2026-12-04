@@ -39,6 +39,7 @@ const SHARE = /(?:شارك|ارسل|اعرض|ابعث)\s+(?:بيانات|تفا�
 const CANCEL = /(?:الغ|الغي|إلغاء|الغاء)\s+(?:اتفاق الدفع|الاتفاق علي الدفع|طريقه الدفع)/u;
 const SHOW = /^(?:كيف (?:ادفع|بدفع|ندفع|الدفع)|كيف تفضل الدفع|طرق الدفع|طريقه الدفع|بطاقه الصفقه|تفاصيل الصفقه|شو طرق الدفع|ما طرق الدفع)(?:\s.*)?$/u;
 const PRIVACY = /(?:ما بدي|لا اريد|ما ابي|مش حابب|لا ابغي)\s+(?:اشارك|مشاركه|اعطي|ارسل)\s+(?:رقم|بيانات|معلومات)/u;
+const RECOMMEND = /(?:افضل|انسب|احسن|اسهل|اسرع)\s+(?:طريقه|طرق|وسيله|وسائل)\s*(?:لل|ل)?(?:دفع|الدفع)|(?:شو|ما|وش|ايش|كيف)\s+(?:تنصح|تنصحني|تقترح|بتنصح)(?:ني)?\s+(?:ادفع|بالدفع|للدفع|في الدفع|اني ادفع)|(?:انصحني|اقترح علي|اقترح لي)\s+(?:طريقه|وسيله)\s+(?:دفع|الدفع)/u;
 const PAY_AFTER = /(?:بعد|عند)\s+(?:وصول|استلام)\s+(?:المنتج|الطلب|الغرض|القطعه)/u;
 // P2 consolidated agreement: the party's own words propose a version or approve the current one.
 const TERMS_PROPOSE = /(?:^|\s)(?:جهز|حضر|اكتب|ثبت|اعمل|سو|اصدر|حدث|عدل)\s+(?:لي\s+|لنا\s+)?(?:الاتفاق|الاتفاقيه|نسخه جديده من الاتفاق)(?:\s|$)|(?:^|\s)(?:مكان|موعد)\s+(?:التسليم|الاستلام)\s+\S/u;
@@ -219,6 +220,12 @@ async function route(input: { conversationId: string; message: string; market: M
   if (AGREE.test(text) && current.terms.current && current.terms.actions.includes("APPROVE_TERMS")) {
     const out = await applyTermsAction({ actorId, orderId, market, action: { type: "APPROVE", version: current.terms.current.version } });
     return cardTurn(out.card, out.message);
+  }
+
+  // P2.4: «ما أفضل طريقة للدفع؟» — a reasoned suggestion among the seller's methods the buyer can use.
+  if (role === "BUYER" && RECOMMEND.test(text)) {
+    if (current.agreedMethod) return cardTurn(current, `اتفقتما على ${current.agreedMethod.label}. لتغييرها اكتب «أقترح …» وسيُسأل البائع.`);
+    if (current.recommendation) return cardTurn(current, current.recommendation.text);
   }
 
   const candidates = current.acceptedMethods.map((m) => m.code);

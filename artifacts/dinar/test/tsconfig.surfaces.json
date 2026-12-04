@@ -22,6 +22,7 @@
     "./p2-seller-contact-panel.test.tsx",
     "./p2-deal-terms.test.tsx",
     "./p2-contact-consent.test.tsx",
+    "./p2-payment-recommendation.test.tsx",
     "./smart-card-sync.test.ts"
   ]
 }

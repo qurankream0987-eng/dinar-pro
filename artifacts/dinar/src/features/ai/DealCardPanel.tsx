@@ -9,6 +9,14 @@ import { deriveDealStages } from "./deal-card-stages";
 import type { AgreementDiffItem } from "../agreement-diff";
 
 type DealMethod = { code: string; label: string; kind: "DIRECT" | "COD"; available?: boolean; reason?: string; standing?: string; standingLabel?: string; requiresMerchantCheckout?: boolean };
+export type DealPaymentRecommendation = {
+  kindLabel: string;
+  crossCountry: boolean;
+  suggested: { code: string; label: string } | null;
+  excluded: { code: string; label: string; reason: string }[];
+  text: string;
+};
+
 export type DealCard = {
   kind: "DEAL_CARD";
   orderId: string;
@@ -41,6 +49,8 @@ export type DealCard = {
   actions: string[];
   /** P2 consolidated agreement: server-built, versioned, approved by both parties (record only). */
   terms?: DealTermsView;
+  /** P2.4: a reasoned suggestion for the buyer among the seller's methods they can use (never an agreement). */
+  recommendation?: DealPaymentRecommendation | null;
   commission: { amount: string; state: "NONE" | "DUE_ON_COMPLETION" | "RECORDED_AS_DUE"; collected: false; note: string; sellerNetBeforeOtherCosts: string } | null;
   notice: string;
 };
@@ -324,6 +334,12 @@ export function DealCardPanel({
           </ul>
         ) : (
           <p className="mt-1 text-sm text-muted-foreground">لم يحدد البائع طرق الدفع بعد.</p>
+        )}
+        {card.viewerRole === "BUYER" && card.recommendation && !card.agreedMethod && (
+          <p data-testid="deal-payment-recommendation" data-suggested={card.recommendation.suggested?.code ?? ""} className="mt-2 rounded-xl bg-muted/50 p-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">اقتراح جاسم ({card.recommendation.kindLabel}): </span>
+            {card.recommendation.text}
+          </p>
         )}
       </div>
 

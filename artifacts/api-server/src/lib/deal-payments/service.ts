@@ -23,6 +23,7 @@ import {
   users,
 } from "@workspace/db";
 import { approveTerms, DealTermsError, proposeTerms, termsView } from "./terms";
+import { recommendPayment } from "./recommend";
 import { definitionFor, isDeclared, METHODS, methodLabel, methodStanding, negotiable, offerableMethods, resolveCountry, STANDING_LABELS_AR, type InstructionField, type ResolvedCountry, type ResolvedMethod } from "./catalog";
 
 type Agreement = typeof dealPaymentAgreements.$inferSelect;
@@ -618,6 +619,26 @@ export async function dealCard(input: { actorId: string; orderId: string; market
           ? "NOT_SHARED_YET"
           : "SELLER_TO_PROVIDE";
     const terms = await termsView(tx, order, role, agreement);
+    // P2.4: the buyer's recommendation, from the listing itself and each side's declared country only.
+    let recommendation: ReturnType<typeof recommendPayment> | null = null;
+    if (role === "BUYER" && !agreement.agreedMethod && !orderClosed) {
+      const listingIds = [...new Set(items.map((item) => (item as { listingId?: unknown }).listingId).filter((id): id is string => typeof id === "string"))];
+      const listings = listingIds.length ? await tx.select({ data: offers.data }).from(offers).where(inArray(offers.id, listingIds)) : [];
+      const signals = listings.length
+        ? listings.map((l: { data: any }) => ({ title: String(l.data?.title ?? ""), categoryId: l.data?.categoryId ?? null, category: l.data?.category ?? null, description: typeof l.data?.description === "string" ? l.data.description.slice(0, 400) : null }))
+        : items.map((item) => ({ title: item.listingTitle ?? "" }));
+      const [me] = await tx.select({ country: users.accountCountry }).from(users).where(eq(users.id, order.buyerId));
+      const buyerCountry = me?.country ?? null;
+      const buyerCountryName = buyerCountry ? (buyerCountry === order.countryCode ? country?.nameAr : (await resolveCountry(buyerCountry, tx))?.nameAr) ?? buyerCountry : null;
+      recommendation = recommendPayment({
+        items: signals,
+        accepted: acceptedView.map((m) => ({ code: m.code, label: m.label, kind: m.kind, available: m.available, standing: m.standing })),
+        orderCountry: order.countryCode,
+        orderCountryName: country?.nameAr ?? order.countryCode,
+        buyerCountry,
+        buyerCountryName,
+      });
+    }
     const sellerApproved = agreed !== null || agreement.proposedBy === "SELLER";
     const buyerApproved = agreed !== null || agreement.proposedBy === "BUYER";
     return {
@@ -668,6 +689,7 @@ export async function dealCard(input: { actorId: string; orderId: string; market
       history: events.map((e: any) => ({ event: e.event, by: e.actorRole, status: e.toStatus, at: e.createdAt.toISOString() })),
       // P2: the consolidated, versioned agreement both parties approve (record only).
       terms,
+      recommendation,
       notice: "جاسم ينظم الاتفاق فقط. يتم الدفع مباشرة للبائع أو نقدًا عند الاستلام، ولا يستلم جاسم الأموال ولا يتحقق من التحويلات.",
     };
   });
