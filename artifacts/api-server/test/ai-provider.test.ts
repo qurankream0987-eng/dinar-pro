@@ -1,4 +1,4 @@
-import { IllustrationSchema } from "../src/ai/card-presentation";
+import { CalculationSchema, IllustrationSchema, PlanSchema } from "../src/ai/card-presentation";
 import { DisplayDirectiveSchema, PresentationProposalSchema } from "@workspace/api-zod/surface-composition";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -353,7 +353,12 @@ function zodMirrorIssues(schema: any, json: any, path: string): string[] {
           // Flexible cards: `illustration` is opaque for the same reason; the tool mirrors IllustrationSchema.
           : path === ".illustration"
             ? zodMirrorIssues(IllustrationSchema, json, path)
-            : [`${at}: unhandled unknown`];
+            // P1: `planCard` and `calculation` likewise mirror PlanSchema and CalculationSchema.
+            : path === ".planCard"
+              ? zodMirrorIssues(PlanSchema, json, path)
+              : path === ".calculation"
+                ? zodMirrorIssues(CalculationSchema, json, path)
+                : [`${at}: unhandled unknown`];
     default:
       return [`${at}: unhandled ${def.type}`];
   }

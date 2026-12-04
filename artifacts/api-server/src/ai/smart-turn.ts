@@ -20,7 +20,7 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { CONVERSATION_SURFACE_FAMILIES, capabilityUtterance, type ProductCapabilityId } from "@workspace/api-zod/conversation-runtime";
 import { listingFormatFits, parseDisplayDirective, resolvePresentationProposal, type DisplayDirective } from "@workspace/api-zod/surface-composition";
 import { composeBusinessDisplay, withoutVisualFences } from "./display-composer";
-import { illustrationSurface } from "./card-presentation";
+import { calculationSurface, illustrationSurface, planSurface } from "./card-presentation";
 import { countryByCode } from "@workspace/global";
 import { aiResultSets, aiUiBlocks, candidateProfiles, db, messages, offers } from "@workspace/db";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
@@ -2941,7 +2941,15 @@ export async function executeModelFallback(
   const enforced = enforceModelAuthority(advised.result as typeof advised.result & { advice?: Record<string, unknown> }, context.actionReceipts ?? []);
   // Flexible cards: an example the user asked for, always labelled illustrative and actionless.
   // Never in a commercial turn: a mockup must not sit next to a real purchase or listing.
-  const illustration = !commercialTurn && !outcome.replyFiltered ? illustrationSurface(turn.illustration) : undefined;
+  // P1: a proposed plan or a calculation of the user's own numbers, under the same rule. One card
+  // per turn: an explicit example first, then the calculation (server-computed), then the plan.
+  // A task-plan proposal already shows its own steps, so a plan card never doubles it.
+  const flexible = !commercialTurn && !outcome.replyFiltered;
+  const illustration = flexible
+    ? illustrationSurface(turn.illustration)
+      ?? calculationSurface(turn.calculation, input.message)?.surface
+      ?? (taskPlanProposal ? undefined : planSurface(turn.planCard))
+    : undefined;
   return {
     ...advised,
     result: { ...enforced, ...(illustration ? { displaySurface: illustration } : {}), prompt: usageNote ? `${enforced.prompt}\n\n${usageNote}` : enforced.prompt },

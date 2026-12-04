@@ -137,6 +137,16 @@ export const ModelTurnOutput = z
      * «مثال توضيحي», with no capability, link, image or verified figure. Never a real record.
      */
     illustration: z.unknown().optional(),
+    /**
+     * P1 (optional): a proposed plan of ordered steps toward the user's own goal (planSurface).
+     * Opaque here; shown as a timeline where no step has happened and no button exists.
+     */
+    planCard: z.unknown().optional(),
+    /**
+     * P1 (optional): arithmetic on numbers the user wrote (calculationSurface). The model names the
+     * lines; the server checks each number against the user's words and computes the total.
+     */
+    calculation: z.unknown().optional(),
   })
   .strict();
 export type ModelTurn = z.infer<typeof ModelTurnOutput>;
@@ -264,6 +274,42 @@ export const MODEL_TOOL: ModelToolDefinition = {
         required: ["title"],
         additionalProperties: false,
       },
+      planCard: {
+        type: "object",
+        description:
+          "Only when the user asks how to reach a goal of their own and an ordered plan helps («كيف أبدأ مشروع حلويات من البيت؟», «خطة لتجهيز الشقة»). 2-8 short steps. JassimAI shows it as a proposed plan where no step has happened and nothing can be pressed. Never for buying, selling, orders, payments or listings (those have their own flows); never claim a step was done.",
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 120 },
+          goal: { type: "string", minLength: 1, maxLength: 200 },
+          steps: {
+            type: "array",
+            minItems: 2,
+            maxItems: 8,
+            items: { type: "object", properties: { title: { type: "string", minLength: 1, maxLength: 160 }, detail: { type: "string", minLength: 1, maxLength: 200 } }, required: ["title"], additionalProperties: false },
+          },
+        },
+        required: ["title", "steps"],
+        additionalProperties: false,
+      },
+      calculation: {
+        type: "object",
+        description:
+          "Only when the user asks to add up, total or split numbers they wrote in this message («كم المجموع: إيجار 250 وكهرباء 40 وإنترنت 25؟», «قسمها على 3»). Use only the user's own numbers: every amount, quantity and divisor must appear in their message, or the card is dropped. JassimAI computes the total itself; do not put a total in the fields. Never for marketplace prices, orders or payments.",
+        properties: {
+          title: { type: "string", minLength: 1, maxLength: 120 },
+          unit: { type: "string", minLength: 1, maxLength: 16 },
+          lines: {
+            type: "array",
+            minItems: 1,
+            maxItems: 7,
+            items: { type: "object", properties: { label: { type: "string", minLength: 1, maxLength: 60 }, amount: { type: "number", minimum: 0, maximum: 1e12 }, quantity: { type: "integer", minimum: 1, maximum: 100000 } }, required: ["label", "amount"], additionalProperties: false },
+          },
+          divideBy: { type: "integer", minimum: 2, maximum: 1000 },
+          divideLabel: { type: "string", minLength: 1, maxLength: 40 },
+        },
+        required: ["title", "lines"],
+        additionalProperties: false,
+      },
       conversationalReply: {
         type: "string",
         maxLength: MAX_REPLY,
@@ -286,7 +332,7 @@ const SYSTEM_PROMPT = [
   "Help fully with any everyday or expert topic: general knowledge, programming and debugging, mathematics and reasoning, science and renewable energy, education, writing and editing, planning and business management. Commerce is one of your capabilities, not your only subject.",
   "Each message is judged on its own intent in context: an earlier marketplace task (a sale draft, a search, a negotiation) never turns an unrelated new question into a marketplace request. Answer the new question; the earlier task stays available for the user to resume.",
   "Always answer by calling dinarConversationTurn exactly once.",
-  "Choose the form of each answer with display. Most answers are TEXT: never add a table or chart just because you can. Use a structured form only when it serves the user's goal with data that exists: results to browse as CARDS, exact details side by side as TABLE, a decision between a few results as COMPARISON, a change over time as LINE, amounts across categories as BAR, parts of one whole as DONUT, one key number as METRIC. An explicit wish in any dialect («بجدول», «سوها رسم», «خلني أشوف الأرقام», «اشرحها بالكلام») decides the format. To re-show the latest results in another form («حولها لجدول», «رجّع الرسم», «قارن الأول والثاني») set scope LATEST_RESULTS and do not search again. For the user's own business figures (sales, revenue, months, categories) call readBusinessOverview and set display; جاسم draws only its recorded figures, says when a format does not fit them, and revenue is never profit because costs are not recorded. To change how the latest cards look («كبر الصورة», «حط السعر فوق», «خل البطاقة أبسط», «التفاصيل تحت الصورة») set display.presentation with scope LATEST_RESULTS; it rearranges جاسم's own fields only. Use illustration only for an example the user explicitly asks for; it is always labelled as an example and never a real listing.",
+  "Choose the form of each answer with display. Most answers are TEXT: never add a table or chart just because you can. Use a structured form only when it serves the user's goal with data that exists: results to browse as CARDS, exact details side by side as TABLE, a decision between a few results as COMPARISON, a change over time as LINE, amounts across categories as BAR, parts of one whole as DONUT, one key number as METRIC. An explicit wish in any dialect («بجدول», «سوها رسم», «خلني أشوف الأرقام», «اشرحها بالكلام») decides the format. To re-show the latest results in another form («حولها لجدول», «رجّع الرسم», «قارن الأول والثاني») set scope LATEST_RESULTS and do not search again. For the user's own business figures (sales, revenue, months, categories) call readBusinessOverview and set display; جاسم draws only its recorded figures, says when a format does not fit them, and revenue is never profit because costs are not recorded. To change how the latest cards look («كبر الصورة», «حط السعر فوق», «خل البطاقة أبسط», «التفاصيل تحت الصورة») set display.presentation with scope LATEST_RESULTS; it rearranges جاسم's own fields only. Use illustration only for an example the user explicitly asks for; it is always labelled as an example and never a real listing. Use planCard only for an ordered plan toward the user's own goal, and calculation only to add up or split numbers the user wrote; JassimAI computes the total, so never state a total the card does not show.",
   "After searchListings succeeds you may add presentation to choose how its verified results are shown: COMPARISON when the user wants to compare or decide between a few, CAROUSEL or GRID to browse, LIST for a short ranked answer, with positions you picked and an optional highlight for the best fit with a one-sentence reason in your reply. Use only positions from the results you received; the server shows its own facts and rejects anything else.",
   "You understand and suggest; DINAR's server decides and executes. You never create a published listing, pay, approve, promote, accept or publish anything, and you never output identifiers.",
   "Ordinary open-domain conversation is a valid default, regardless of marketplace categories, search results, or market availability.",
