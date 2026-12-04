@@ -20,6 +20,7 @@ Classes: Reuse · Integrate · Complete · Improve · Replace.
 | AI-04 read-only agent loop | `ai/read-only-agent-loop.ts` | Excluded | A second orchestrator with different tool names (`search_listings`…) beside the wired loop; wiring it would split the conversation into two brains | — |
 | AI-05 hybrid search (RRF + pgvector) | `ai/hybrid-search.ts` | Deferred | Needs a paid embedding provider and a pgvector migration (no paid services, no new migrations without approval). Existing lexical index stays | — |
 | (existing) card contract and illustration pattern | `surface-composition.ts`, `card-presentation.ts`, `ComposedSurfaceView` | Complete | P1 item 3: plan and calculation cards added on the same contract and renderer; no new card type or component. The server computes the total, and only from numbers the user wrote | `plan-calculation-cards` 4/4, `ai-provider` R3 48/48, `p1-plan-calculation-cards` 2/2 (frontend 143/143) |
+| (existing) B3 operation state | `ai/operation-state.ts` | Complete | P1 item 4: open buyer–seller deals added (listing title, role, stage from order → negotiation → thread, last activity; at most 3, within the 700-character budget; no names or contact details). Reopening a past thread by description is P2 | `next-g2-inquiry` P1-RECALL (18/18), continuity 12/12, compression 5/5, memory-adversarial 42/42 |
 
 Estimated saving so far: the card shell, continuity, streaming banner, deal-card stages and agreement
 diff would otherwise be written in P1–P2; rough estimate 4–6 working days. Recorded as an estimate only.

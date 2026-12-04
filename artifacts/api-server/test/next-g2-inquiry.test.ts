@@ -12,6 +12,7 @@ import app from "../src/app";
 import type { ConversationModelGateway, ModelMessage } from "../src/ai/model-gateway";
 import { inquiryForParty, inquiryPreconditions, INQUIRY_INBOX_TITLE, submitInquiryMessage } from "../src/lib/inquiries";
 import { refreshInquiryPayload } from "../src/ai/inquiry-turn";
+import { operationStateFor, OPERATION_STATE_BUDGET_CHARS } from "../src/ai/operation-state";
 import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "../src/lib/auth-rate-limiter";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -279,6 +280,29 @@ await test("G2-10 duplicate submission: a repeated confirmation and a repeated i
   const first = await submitInquiryMessage({ actionId, actorId: buyer.id, market, target: { kind: "INQUIRY", inquiryId }, body: "سؤال إضافي عن اللون", provenance: "BUYER_AUTHORED", originConversationId: buyerConv });
   const second = await submitInquiryMessage({ actionId, actorId: buyer.id, market, target: { kind: "INQUIRY", inquiryId }, body: "سؤال إضافي عن اللون", provenance: "BUYER_AUTHORED", originConversationId: buyerConv });
   assert.deepEqual([first.duplicate, second.duplicate, second.messageId], [false, true, first.messageId]);
+});
+
+await test("P1-RECALL the open deal stays in each party's operation state, never in a stranger's", async () => {
+  const market = { id: "JO", currencyCode: "JOD", minorUnitScale: 3 };
+  const buyerState = await operationStateFor({ conversationId: await conversation(buyer), actorId: buyer.id, market }) as any;
+  const deal = buyerState?.openDeals?.find((item: any) => item.title.includes(TOKEN));
+  assert.ok(deal, JSON.stringify(buyerState));
+  assert.equal(deal.role, "BUYER");
+  assert.match(deal.stage, /استفسار|تفاوض|طلب/u);
+  assert.match(deal.lastActivity, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(JSON.stringify(buyerState).length <= OPERATION_STATE_BUDGET_CHARS);
+  assert.doesNotMatch(JSON.stringify(buyerState), /DINAR G2 Seller|\+965|\d{8}/u, "no other party name or phone");
+  const sellerState = await operationStateFor({ conversationId: await conversation(seller), actorId: seller.id, market }) as any;
+  assert.equal(sellerState?.openDeals?.find((item: any) => item.title.includes(TOKEN))?.role, "SELLER");
+  const strangerState = await operationStateFor({ conversationId: await conversation(stranger), actorId: stranger.id, market }) as any;
+  assert.equal(strangerState?.openDeals, undefined);
+  // After a change of topic, the buyer's next model turn still carries the deal.
+  const before = modelInputs.length;
+  const elsewhere = await conversation(buyer);
+  await say(buyer, elsewhere, "ما هي عاصمة الأردن؟");
+  await say(buyer, elsewhere, "وين وصلت صفقتي؟");
+  const sent = JSON.stringify(modelInputs.slice(before).at(-1) ?? []);
+  assert.ok(sent.includes("openDeals") && sent.includes(TOKEN), "the deal reaches the model's context");
 });
 
 await test("G2-16 spam: unanswered-message limit, rate limit, contact details and unsolicited contact are refused", async () => {
