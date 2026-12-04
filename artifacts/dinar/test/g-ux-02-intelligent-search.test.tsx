@@ -105,3 +105,19 @@ test("G-UX-02.4 SearchCompareDrawer keeps distinct stores/sources clearly badged
   assert.match(html, /search-compare-ask-jassim/);
   assert.match(html, /اسأل جاسم عن هذه المقارنة/);
 });
+
+test("G-UX-02.5 SearchCompareDrawer shows no source badge when the server did not state one", () => {
+  const html = renderToStaticMarkup(
+    <SearchCompareDrawer
+      items={[
+        { id: "o3", title: "كرسي مكتب", sellerName: "بائع", priceLabel: "30.00 د.أ", available: true },
+      ]}
+      onRemove={() => undefined}
+      onClear={() => undefined}
+      onAskJassim={() => undefined}
+      dir="rtl"
+    />,
+  );
+  assert.doesNotMatch(html, /data-provenance=/);
+  assert.doesNotMatch(html, /متجر ذكي في جاسم/);
+});
