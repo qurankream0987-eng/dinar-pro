@@ -814,8 +814,11 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
   await db.update(orders).set({ data: { ...orderDataBeforeContact, selectedPaymentMethod: "CASH_DIRECT" } }).where(eq(orders.id, orderId));
   const noConsent = await request(`/orders/${orderId}/contact`, "GET", undefined, flowBuyer.cookie);
   assert.equal(noConsent.status, 404, "cash order cannot release contact without seller consent");
-  // P2.1b: a contact number on the listing is not consent; the seller's explicit product-card consent is.
+  // P2.1b / owner decision 2026-12-04: neither the listing number nor the product-card consent is
+  // order consent; only the seller's consent for this order releases it.
   await db.update(offers).set({ data: { ...listingDataBeforeContact, contactPhone: syntheticSellerContact, contactSharing: { phone: true, whatsapp: false, grantedAt: new Date().toISOString() } } }).where(eq(offers.id, listingId));
+  assert.equal((await request(`/orders/${orderId}/contact`, "GET", undefined, flowBuyer.cookie)).status, 404, "product-card consent alone releases nothing in the order");
+  await db.update(orders).set({ data: { ...orderDataBeforeContact, selectedPaymentMethod: "CASH_DIRECT", contactConsent: { SELLER: { phone: true, whatsapp: false, grantedAt: new Date().toISOString() } } } }).where(eq(orders.id, orderId));
   const contactTurn = await deterministicTurn(flowBuyer, "دينار أعطني رقم البائع");
   assert.equal(contactTurn.surface, "ORDER", contactTurn.body);
   assert.equal(contactTurn.payload.sellerContactRequested, true);
@@ -828,6 +831,7 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
   assert.equal(contactHistory.status, 200, contactHistory.raw);
   assert.equal(contactHistory.raw.includes(syntheticSellerContact), false, "private phone is not persisted in conversation history");
   await db.update(offers).set({ data: listingDataBeforeContact }).where(eq(offers.id, listingId));
+  await db.update(orders).set({ data: { ...orderDataBeforeContact, selectedPaymentMethod: "CASH_DIRECT" } }).where(eq(orders.id, orderId));
   assert.equal((await request(`/orders/${orderId}/contact`, "GET", undefined, flowBuyer.cookie)).status, 404, "seller consent is rechecked on every read");
   await db.update(orders).set({ data: orderDataBeforeContact }).where(eq(orders.id, orderId));
   for (const [label, cookie] of [["buyer order API", flowBuyer.cookie], ["seller order API", flowSeller.cookie]] as const) {

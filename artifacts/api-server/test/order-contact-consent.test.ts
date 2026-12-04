@@ -124,7 +124,7 @@ test("OC-02 the buyer's explicit consent: confirmation required, shown to this s
   assert.ok(!after.raw.includes(buyer.phone));
 });
 
-test("OC-03 the seller side follows the same rule: order consent or the reviewed product-card consent, both endpoints", async () => {
+test("OC-03 the seller side: only the seller's consent for this order; the product-card consent is separate (both ways)", async () => {
   const id = await acceptedOrder(plainListing, "CASH_DIRECT");
   assert.equal((await request(`/orders/${id}/contact`, "GET", undefined, buyer.cookie)).status, 404, "the draft number alone is not released");
   assert.equal((await share(id, seller, { phone: true, whatsapp: false, confirmed: true })).status, 200);
@@ -136,10 +136,28 @@ test("OC-03 the seller side follows the same rule: order consent or the reviewed
   assert.equal(release.data.contacts[0].phone, "+962790000777");
   assert.equal((await request(`/orders/${id}/contact`, "GET", undefined, seller.cookie)).status, 404);
   assert.equal((await request(`/orders/${id}/contact`, "GET", undefined, stranger.cookie)).status, 404);
-  // The reviewed product-card consent is explicit consent to signed-in buyers of that listing.
+  // Order consent does not put the number on the product card.
+  const card = await request(`/listings/${plainListing}`, "GET", undefined, buyer.cookie);
+  assert.equal(card.status, 200, card.raw);
+  assert.equal(card.data.sellerContact, undefined, "order consent never shows the number on the listing");
+  assert.ok(!card.raw.includes("+962790000777"));
+
+  // Owner decision 2026-12-04: the product-card consent alone releases nothing inside an order.
   const consented = await listing({ contactSharing: { phone: true, whatsapp: true } });
-  const second = await acceptedOrder(consented);
+  assert.ok((await request(`/listings/${consented}`, "GET", undefined, buyer.cookie)).data.sellerContact, "the product card shows it");
+  const second = await acceptedOrder(consented, "CASH_DIRECT");
+  const inOrder = await contact(second, buyer);
+  assert.equal(inOrder.data.counterpart.phone, null, "product-card consent is not order consent");
+  assert.equal(inOrder.data.counterpart.whatsapp, null);
+  assert.equal((await request(`/orders/${second}/contact`, "GET", undefined, buyer.cookie)).status, 404, "the cash-order release path follows the same rule");
+  const sellerView = await contact(second, seller);
+  assert.equal(sellerView.data.myContactSharing.phone, false, "the seller sees their order consent as not given");
+  // The seller grants it for this order, then withdraws it, independently of the listing.
+  assert.equal((await share(second, seller, { phone: false, whatsapp: true, confirmed: true })).status, 200);
   assert.equal((await contact(second, buyer)).data.counterpart.whatsapp, "+962790000777");
+  assert.equal((await share(second, seller, { phone: false, whatsapp: false, confirmed: false })).status, 200);
+  assert.equal((await contact(second, buyer)).data.counterpart.whatsapp, null, "order consent withdrawn");
+  assert.ok((await request(`/listings/${consented}`, "GET", undefined, buyer.cookie)).data.sellerContact, "the product-card consent is untouched");
 });
 
 test("OC-04 closed orders: no new consent, nothing shown after cancellation", async () => {

@@ -8,8 +8,9 @@
  *     to whom (the other party of this order only, by name) and when, then confirms. Stored on the
  *     order with a server timestamp (`orders.data.contactConsent.{BUYER|SELLER}`); no migration.
  *   - Withdrawable at any time; the other party stops seeing it on the next read.
- *   - The seller's separate, reviewed product-card consent (`offers.data.contactSharing`, P2.1)
- *     is also explicit consent to signed-in buyers of that listing and still counts for the seller.
+ *   - The seller's product-card consent (`offers.data.contactSharing`, P2.1) is separate: it shows
+ *     the number on the listing to signed-in buyers and never implies this order consent, nor the
+ *     reverse (owner decision 2026-12-04). Each is reviewed, granted and withdrawn on its own.
  *   - Shown only after the seller accepted the order and while it is live or completed normally;
  *     never to a stranger, a guest, the model as free text, or after cancellation.
  *   - Consent is not verification: a number is labelled verified only when it is the account's own

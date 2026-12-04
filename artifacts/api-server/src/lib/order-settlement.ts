@@ -1,4 +1,3 @@
-import { contactSharingOf } from "./listing-contact-consent";
 import { consentPreviewText, orderContactConsentOf } from "./order-contact-consent";
 /**
  * Until DINAR offers in-app card payment for orders, buyer and seller settle directly. Two
@@ -77,10 +76,15 @@ const NOTICE = "الدفع يتم مباشرة بينكما خارج جاسم. �
  * own consent for this order, or — for the seller — the reviewed product-card consent on one of
  * the order's listings. A listing contact number is the number shown, never the consent itself.
  */
+/**
+ * A party's consent for THIS order and the number it covers. Owner decision 2026-12-04: the
+ * seller's product-card consent (shown to buyers on the listing) and the order consent (shared with
+ * this order's buyer) are separate — neither implies the other. The listing's chosen contact number
+ * is only which number the seller shares, never consent.
+ */
 async function consentedContactOf(order: typeof orders.$inferSelect, role: "BUYER" | "SELLER", person: { phone: string | null }) {
-  const own = orderContactConsentOf(order.data, role);
+  const consent = orderContactConsentOf(order.data, role);
   let listingPhone: string | undefined;
-  let listing: { phone: boolean; whatsapp: boolean; grantedAt: string } | undefined;
   if (role === "SELLER") {
     const items = Array.isArray(order.data?.items) ? order.data.items : [];
     const listingIds = [...new Set(items.map((item: any) => item?.listingId).filter((id: unknown): id is string => typeof id === "string"))];
@@ -90,13 +94,8 @@ async function consentedContactOf(order: typeof orders.$inferSelect, role: "BUYE
         .from(offers)
         .where(and(inArray(offers.id, listingIds), eq(offers.sellerId, order.sellerId), eq(offers.marketId, order.marketId)));
       listingPhone = rows.map((row) => (row.data as any)?.contactPhone).find((value: unknown): value is string => typeof value === "string" && value.trim().length > 0)?.trim();
-      for (const row of rows) {
-        const sharing = contactSharingOf(row.data);
-        if (sharing?.grantedAt && (sharing.phone || sharing.whatsapp)) listing = { phone: sharing.phone, whatsapp: sharing.whatsapp, grantedAt: sharing.grantedAt };
-      }
     }
   }
-  const consent = own ?? listing;
   const number = (role === "SELLER" ? listingPhone : undefined) ?? person.phone ?? null;
   return { consent, number };
 }

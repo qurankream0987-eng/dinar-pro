@@ -42,7 +42,7 @@ await test("contact appears only after the seller accepts; payment preference is
   const listing = await request("/listings", "POST", {
     title: `ساعة ${randomUUID().slice(0, 4)}`, description: "ساعة للاختبار فقط لا تباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
     attributes: {}, unitPrice: "20.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], contactPhone: "+962790000123",
-    // P2: the seller consents to show the number; without it the buyer sees none (next test).
+    // P2: product-card consent; it does not release the number inside an order by itself.
     contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
@@ -71,6 +71,9 @@ await test("contact appears only after the seller accepts; payment preference is
   assert.equal(set.data.settlementPreference.label, "كليك (CliQ)");
 
   assert.equal((await request(`/orders/${orderId}/accept`, "POST", {}, seller.cookie)).status, 200);
+  // The product-card consent is separate: the seller consents for this order too (owner decision 2026-12-04).
+  assert.equal((await request(`/orders/${orderId}/counterpart-contact`, "GET", undefined, buyer.cookie)).data.counterpart.phone, null);
+  assert.equal((await request(`/orders/${orderId}/contact-sharing`, "PUT", { phone: true, whatsapp: false, confirmed: true }, seller.cookie)).status, 200);
   const forBuyer = await request(`/orders/${orderId}/counterpart-contact`, "GET", undefined, buyer.cookie);
   assert.equal(forBuyer.data.available, true);
   assert.equal(forBuyer.data.counterpart.role, "SELLER");
