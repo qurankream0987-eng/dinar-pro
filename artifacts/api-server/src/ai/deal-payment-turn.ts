@@ -77,7 +77,7 @@ async function hasOpenOwnReview(conversationId: string, marketId: string, actorI
 }
 
 /** The order in view: an 8-character reference in the message, else the latest order/deal card shown here. */
-async function orderInView(conversationId: string, actorId: string, marketId: string, text: string): Promise<string | undefined> {
+export async function orderInView(conversationId: string, actorId: string, marketId: string, text: string): Promise<string | undefined> {
   const party = (orderId: string) =>
     db
       .select({ id: orders.id })

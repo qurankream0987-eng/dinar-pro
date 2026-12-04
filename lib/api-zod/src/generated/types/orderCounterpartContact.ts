@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { OrderCounterpartContactCounterpart } from './orderCounterpartContactCounterpart';
+import type { OrderCounterpartContactMyContactSharing } from './orderCounterpartContactMyContactSharing';
 import type { OrderCounterpartContactReason } from './orderCounterpartContactReason';
 import type { OrderCounterpartContactSettlementMethodsItem } from './orderCounterpartContactSettlementMethodsItem';
 import type { OrderCounterpartContactSettlementPreference } from './orderCounterpartContactSettlementPreference';
@@ -16,6 +17,8 @@ export interface OrderCounterpartContact {
   reason: OrderCounterpartContactReason;
   /** @nullable */
   counterpart: OrderCounterpartContactCounterpart;
+  /** The viewer's own consent for this order, and exactly what it shows and to whom. */
+  myContactSharing: OrderCounterpartContactMyContactSharing;
   /** @nullable */
   settlementPreference: OrderCounterpartContactSettlementPreference;
   settlementMethods: OrderCounterpartContactSettlementMethodsItem[];

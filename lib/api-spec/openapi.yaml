@@ -756,6 +756,15 @@ paths:
       parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
       responses:
         "200": { description: "Contact state", content: { application/json: { schema: { $ref: "#/components/schemas/OrderCounterpartContact" } } } }
+  /orders/{id}/contact-sharing:
+    put:
+      operationId: setOrderContactSharing
+      tags: [orders]
+      summary: A party's explicit consent to show their own number (phone and/or WhatsApp) to the other party of this order only; false/false withdraws
+      parameters: [{ in: path, name: id, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/OrderContactSharingInput" } } } }
+      responses:
+        "200": { description: "Updated contact state", content: { application/json: { schema: { $ref: "#/components/schemas/OrderCounterpartContact" } } } }
   /orders/{id}/settlement-preference:
     put:
       operationId: setOrderSettlementPreference
@@ -5288,7 +5297,7 @@ components:
         method: { type: string, enum: [CASH, BANK_TRANSFER, CLIQ, KNET, MADA, STC_PAY, BENEFIT_PAY] }
     OrderCounterpartContact:
       type: object
-      required: [orderId, available, reason, counterpart, settlementPreference, settlementMethods, notice]
+      required: [orderId, available, reason, counterpart, myContactSharing, settlementPreference, settlementMethods, notice]
       properties:
         orderId: { type: string }
         available: { type: boolean }
@@ -5296,16 +5305,33 @@ components:
         counterpart:
           type: object
           nullable: true
-          required: [role, name, phone, phoneVerified]
+          required: [role, name, phone, whatsapp, phoneVerified, consentedAt]
           properties:
             role: { type: string, enum: [BUYER, SELLER] }
             name: { type: string }
             phone:
               type: ["string", "null"]
-              description: The seller's number reaches the buyer only with the seller's explicit consent on the listing; null otherwise.
+              description: The other party's number only with that party's explicit consent (this order, or the seller's product-card consent); null otherwise.
+            whatsapp:
+              type: ["string", "null"]
+              description: The other party's WhatsApp number only with that party's explicit consent for WhatsApp; null otherwise.
             phoneVerified:
               type: boolean
               description: True only when this exact number is a verified account number.
+            consentedAt: { type: ["string", "null"] }
+        myContactSharing:
+          type: object
+          description: The viewer's own consent for this order, and exactly what it shows and to whom.
+          required: [phone, whatsapp, grantedAt, number, phoneVerified, recipientRole, recipientName, preview]
+          properties:
+            phone: { type: boolean }
+            whatsapp: { type: boolean }
+            grantedAt: { type: ["string", "null"] }
+            number: { type: ["string", "null"] }
+            phoneVerified: { type: boolean }
+            recipientRole: { type: string, enum: [BUYER, SELLER] }
+            recipientName: { type: string }
+            preview: { type: string }
         settlementPreference:
           type: object
           nullable: true
@@ -5323,6 +5349,14 @@ components:
               method: { type: string, enum: [CASH, BANK_TRANSFER, CLIQ, KNET, MADA, STC_PAY, BENEFIT_PAY] }
               label: { type: string }
         notice: { type: string }
+    OrderContactSharingInput:
+      type: object
+      additionalProperties: false
+      required: [phone, whatsapp, confirmed]
+      properties:
+        phone: { type: boolean }
+        whatsapp: { type: boolean }
+        confirmed: { type: boolean, description: Must be true to grant, after the party reviewed what is shown and to whom. }
     OrderContactRelease:
       type: object
       required: [orderId, contacts]

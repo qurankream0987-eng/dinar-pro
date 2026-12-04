@@ -1836,13 +1836,44 @@ export type OrderCounterpartContactCounterpart = {
   role: OrderCounterpartContactCounterpartRole;
   name: string;
   /**
-     * The seller's number reaches the buyer only with the seller's explicit consent on the listing; null otherwise.
+     * The other party's number only with that party's explicit consent (this order, or the seller's product-card consent); null otherwise.
      * @nullable
      */
   phone: string | null;
+  /**
+     * The other party's WhatsApp number only with that party's explicit consent for WhatsApp; null otherwise.
+     * @nullable
+     */
+  whatsapp: string | null;
   /** True only when this exact number is a verified account number. */
   phoneVerified: boolean;
+  /** @nullable */
+  consentedAt: string | null;
 } | null;
+
+export type OrderCounterpartContactMyContactSharingRecipientRole = typeof OrderCounterpartContactMyContactSharingRecipientRole[keyof typeof OrderCounterpartContactMyContactSharingRecipientRole];
+
+
+export const OrderCounterpartContactMyContactSharingRecipientRole = {
+  BUYER: 'BUYER',
+  SELLER: 'SELLER',
+} as const;
+
+/**
+ * The viewer's own consent for this order, and exactly what it shows and to whom.
+ */
+export type OrderCounterpartContactMyContactSharing = {
+  phone: boolean;
+  whatsapp: boolean;
+  /** @nullable */
+  grantedAt: string | null;
+  /** @nullable */
+  number: string | null;
+  phoneVerified: boolean;
+  recipientRole: OrderCounterpartContactMyContactSharingRecipientRole;
+  recipientName: string;
+  preview: string;
+};
 
 /**
  * @nullable
@@ -1877,10 +1908,19 @@ export interface OrderCounterpartContact {
   reason: OrderCounterpartContactReason;
   /** @nullable */
   counterpart: OrderCounterpartContactCounterpart;
+  /** The viewer's own consent for this order, and exactly what it shows and to whom. */
+  myContactSharing: OrderCounterpartContactMyContactSharing;
   /** @nullable */
   settlementPreference: OrderCounterpartContactSettlementPreference;
   settlementMethods: OrderCounterpartContactSettlementMethodsItem[];
   notice: string;
+}
+
+export interface OrderContactSharingInput {
+  phone: boolean;
+  whatsapp: boolean;
+  /** Must be true to grant */
+  confirmed: boolean;
 }
 
 export type OrderContactReleaseContactsItem = {

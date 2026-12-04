@@ -45,6 +45,7 @@ import {
 import { z } from "zod";
 import { marketplaceRateFor, recordResolutionIfChanged, resolveSellerClassification, sellerClassificationEnabled } from "../lib/seller-classification";
 import { counterpartContact, setSettlementPreference, SETTLEMENT_METHODS } from "../lib/order-settlement";
+import { setOrderContactConsent } from "../lib/order-contact-consent";
 import { requireAuth } from "../lib/auth";
 import { applyTerminalOrderAccounting } from "../lib/order-terminal-accounting";
 import { expireOrderReservation } from "../lib/order-expiry";
@@ -1125,6 +1126,16 @@ router.get("/orders/:id/counterpart-contact", async (req, res) => {
   res.set("Cache-Control", "private, no-store, no-cache, max-age=0");
   res.set("Pragma", "no-cache");
   const market = await marketFor(req);
+  res.json(await counterpartContact({ actorId: req.actor!.id, orderId: String(req.params.id), marketId: market.id, countryCode: market.countryCode }));
+});
+// P2.1b: a party's explicit, separate consent to show their own number to the other party of this
+// order only. A grant needs `confirmed: true` after the preview; withdrawal is always allowed.
+router.put("/orders/:id/contact-sharing", async (req, res) => {
+  res.set("Cache-Control", "private, no-store, no-cache, max-age=0");
+  res.set("Pragma", "no-cache");
+  const body = z.object({ phone: z.boolean(), whatsapp: z.boolean(), confirmed: z.boolean() }).strict().parse(req.body);
+  const market = await marketFor(req);
+  await setOrderContactConsent({ actorId: req.actor!.id, orderId: String(req.params.id), marketId: market.id, ...body });
   res.json(await counterpartContact({ actorId: req.actor!.id, orderId: String(req.params.id), marketId: market.id, countryCode: market.countryCode }));
 });
 router.put("/orders/:id/settlement-preference", async (req, res) => {

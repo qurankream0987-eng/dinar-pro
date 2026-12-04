@@ -69,6 +69,7 @@ import { executePromotionTurn, explainSponsoredPlacement, isPromotionQuery } fro
 import { adsIntent, executeAdsAssistantTurn } from "./ads-assistant-turn";
 import { executeBuyerTurn, executePurchaseTurn, executeOrderContactRequest, reviewQuantity } from "./buyer-turn";
 import { executeDealPaymentTurn } from "./deal-payment-turn";
+import { executeOrderContactConsentTurn } from "./order-contact-turn";
 import { executeSellerClassificationTurn } from "./seller-classification-turn";
 import { executeMerchantPolicyTurn } from "./merchant-policy-turn";
 import { executeListingFactQuestion } from "./listing-fact-question";
@@ -1508,6 +1509,14 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   if (policy) {
     options.onToolSelected?.(policy.tool);
     return policy;
+  }
+  // P2.1b: a party's own consent to share their number with the other party of one order.
+  const contactConsent = isMarketAvailable(context.market)
+    ? await executeOrderContactConsentTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId })
+    : null;
+  if (contactConsent) {
+    options.onToolSelected?.(contactConsent.tool);
+    return contactConsent;
   }
   const contactRequest = await executeOrderContactRequest({
     conversationId: context.conversationId,

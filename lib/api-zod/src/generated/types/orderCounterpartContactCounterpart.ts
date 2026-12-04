@@ -14,10 +14,17 @@ export type OrderCounterpartContactCounterpart = {
   role: OrderCounterpartContactCounterpartRole;
   name: string;
   /**
-     * The seller's number reaches the buyer only with the seller's explicit consent on the listing; null otherwise.
+     * The other party's number only with that party's explicit consent (this order, or the seller's product-card consent); null otherwise.
      * @nullable
      */
   phone: string | null;
+  /**
+     * The other party's WhatsApp number only with that party's explicit consent for WhatsApp; null otherwise.
+     * @nullable
+     */
+  whatsapp: string | null;
   /** True only when this exact number is a verified account number. */
   phoneVerified: boolean;
+  /** @nullable */
+  consentedAt: string | null;
 } | null;

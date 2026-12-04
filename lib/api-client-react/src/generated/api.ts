@@ -172,6 +172,7 @@ import type {
   Order,
   OrderClosure,
   OrderContactRelease,
+  OrderContactSharingInput,
   OrderCounterpartContact,
   OrderDelivery,
   OrderInput,
@@ -3873,6 +3874,95 @@ export function useGetOrderCounterpartContact<TData = Awaited<ReturnType<typeof 
 
 
 
+
+export const getSetOrderContactSharingUrl = (id: string,) => {
+
+
+
+
+  return `/api/orders/${id}/contact-sharing`
+}
+
+/**
+ * @summary A party's explicit consent to show their own number (phone and/or WhatsApp) to the other party of this order only; false/false withdraws
+ */
+export const setOrderContactSharing = async (id: string,
+    orderContactSharingInput: OrderContactSharingInput, options?: Parameters<typeof customFetch>[1]): Promise<OrderCounterpartContact> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<OrderCounterpartContact>(getSetOrderContactSharingUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(orderContactSharingInput)
+  }
+);}
+
+
+
+
+
+export const getSetOrderContactSharingMutationKey = () => ['setOrderContactSharing'] as const;
+
+export const getSetOrderContactSharingMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setOrderContactSharing>>, TError,SetOrderContactSharingMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setOrderContactSharing>>, TError,SetOrderContactSharingMutationVariables, TContext> => {
+
+const mutationKey = getSetOrderContactSharingMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setOrderContactSharing>>, SetOrderContactSharingMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  setOrderContactSharing(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetOrderContactSharingMutationResult = NonNullable<Awaited<ReturnType<typeof setOrderContactSharing>>>
+    export type SetOrderContactSharingMutationBody = BodyType<OrderContactSharingInput>
+    export type SetOrderContactSharingMutationError = ErrorType<unknown>
+    export type SetOrderContactSharingMutationVariables = {id: string;data: BodyType<OrderContactSharingInput>}
+
+    /**
+ * @summary A party's explicit consent to show their own number (phone and/or WhatsApp) to the other party of this order only; false/false withdraws
+ */
+export const useSetOrderContactSharing = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setOrderContactSharing>>, TError,SetOrderContactSharingMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setOrderContactSharing>>,
+        TError,
+        SetOrderContactSharingMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetOrderContactSharingMutationOptions(options), queryClient);
+    }
 
 export const getSetOrderSettlementPreferenceUrl = (id: string,) => {
 

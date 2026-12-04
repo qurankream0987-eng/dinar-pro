@@ -814,7 +814,8 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
   await db.update(orders).set({ data: { ...orderDataBeforeContact, selectedPaymentMethod: "CASH_DIRECT" } }).where(eq(orders.id, orderId));
   const noConsent = await request(`/orders/${orderId}/contact`, "GET", undefined, flowBuyer.cookie);
   assert.equal(noConsent.status, 404, "cash order cannot release contact without seller consent");
-  await db.update(offers).set({ data: { ...listingDataBeforeContact, contactPhone: syntheticSellerContact } }).where(eq(offers.id, listingId));
+  // P2.1b: a contact number on the listing is not consent; the seller's explicit product-card consent is.
+  await db.update(offers).set({ data: { ...listingDataBeforeContact, contactPhone: syntheticSellerContact, contactSharing: { phone: true, whatsapp: false, grantedAt: new Date().toISOString() } } }).where(eq(offers.id, listingId));
   const contactTurn = await deterministicTurn(flowBuyer, "دينار أعطني رقم البائع");
   assert.equal(contactTurn.surface, "ORDER", contactTurn.body);
   assert.equal(contactTurn.payload.sellerContactRequested, true);

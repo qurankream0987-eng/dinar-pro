@@ -1,11 +1,13 @@
 import { contactSharingOf } from "./listing-contact-consent";
+import { consentPreviewText, orderContactConsentOf } from "./order-contact-consent";
 /**
  * Until DINAR offers in-app card payment for orders, buyer and seller settle directly. Two
  * things make that safe and simple:
  *
  * 1. Contact after acceptance: once the SELLER has accepted the order, the buyer and the seller
- *    each see the other's name and phone (the delivery location is already shared by Block D).
- *    Nothing is revealed before acceptance, to anyone else, or after cancellation.
+ *    each see the other's name; a phone or WhatsApp number only with its owner's explicit consent
+ *    for this order (lib/order-contact-consent.ts, P2.1b). Nothing is revealed before acceptance,
+ *    to anyone else, or after cancellation.
  * 2. Settlement preference: the buyer can state how they prefer to pay outside DINAR (cash,
  *    bank transfer, or the country's local instant method). It is information for the seller
  *    only: it never marks an order paid, never moves money and never changes order status,
@@ -60,7 +62,9 @@ export type CounterpartContact = {
   available: boolean;
   /** Why contact is not shown yet: the seller has not accepted, or the order ended. */
   reason: "AVAILABLE" | "AWAITING_SELLER_ACCEPTANCE" | "ORDER_CLOSED";
-  counterpart: null | { role: "BUYER" | "SELLER"; name: string; phone: string | null; phoneVerified: boolean };
+  counterpart: null | { role: "BUYER" | "SELLER"; name: string; phone: string | null; whatsapp: string | null; phoneVerified: boolean; consentedAt: string | null };
+  /** The viewer's own consent for this order and exactly what it shows, to whom (P2.1b). */
+  myContactSharing: { phone: boolean; whatsapp: boolean; grantedAt: string | null; number: string | null; phoneVerified: boolean; recipientRole: "BUYER" | "SELLER"; recipientName: string; preview: string };
   settlementPreference: Preference;
   settlementMethods: { method: SettlementMethod; label: string }[];
   notice: string;
@@ -68,33 +72,16 @@ export type CounterpartContact = {
 
 const NOTICE = "الدفع يتم مباشرة بينكما خارج جاسم. لا يحتفظ جاسم بالمال ولا يؤكد الدفع؛ لا تدفع قبل التأكد من المنتج والبائع.";
 
-export async function counterpartContact(input: { actorId: string; orderId: string; marketId: string; countryCode: string }): Promise<CounterpartContact> {
-  const [order] = await db.select().from(orders).where(eq(orders.id, input.orderId)).limit(1);
-  if (!order || order.marketId !== input.marketId || (order.buyerId !== input.actorId && order.sellerId !== input.actorId)) throw notFound();
-  const role = order.buyerId === input.actorId ? "BUYER" : "SELLER";
-  const base = {
-    orderId: order.id,
-    settlementPreference: preferenceOf(order.data),
-    settlementMethods: settlementMethodsFor(input.countryCode).map((method) => ({ method, label: SETTLEMENT_LABELS[method] })),
-    notice: NOTICE,
-  };
-  if (!CONTACT_STATUSES.has(order.status))
-    return { ...base, available: false, reason: order.status === "CREATED" ? "AWAITING_SELLER_ACCEPTANCE" : "ORDER_CLOSED", counterpart: null };
-  const counterpartId = role === "BUYER" ? order.sellerId : order.buyerId;
-  const [person] = await db
-    .select({ name: users.displayName, phone: users.normalizedPhone, phoneVerified: users.phoneVerified, status: users.status })
-    .from(users)
-    .where(eq(users.id, counterpartId))
-    .limit(1);
-  if (!person || person.status !== "ACTIVE")
-    return { ...base, available: false, reason: "ORDER_CLOSED", counterpart: null };
-  // A listing-specific contact number (Block B contactPhone) takes precedence for the seller.
-  // P2 (owner phone policy 04/12): the seller's number reaches the buyer only when the seller
-  // chose it for buyers on one of the order's listings — a contact number in the draft or form
-  // (order scope) or the product-card consent — never merely because the order was accepted.
+/**
+ * The number a party shares and on which channels, from explicit consent only (P2.1b): the party's
+ * own consent for this order, or — for the seller — the reviewed product-card consent on one of
+ * the order's listings. A listing contact number is the number shown, never the consent itself.
+ */
+async function consentedContactOf(order: typeof orders.$inferSelect, role: "BUYER" | "SELLER", person: { phone: string | null }) {
+  const own = orderContactConsentOf(order.data, role);
   let listingPhone: string | undefined;
-  let sellerConsented = false;
-  if (role === "BUYER") {
+  let listing: { phone: boolean; whatsapp: boolean; grantedAt: string } | undefined;
+  if (role === "SELLER") {
     const items = Array.isArray(order.data?.items) ? order.data.items : [];
     const listingIds = [...new Set(items.map((item: any) => item?.listingId).filter((id: unknown): id is string => typeof id === "string"))];
     if (listingIds.length) {
@@ -102,26 +89,72 @@ export async function counterpartContact(input: { actorId: string; orderId: stri
         .select({ data: offers.data })
         .from(offers)
         .where(and(inArray(offers.id, listingIds), eq(offers.sellerId, order.sellerId), eq(offers.marketId, order.marketId)));
-      const consented = rows.filter((row) => {
+      listingPhone = rows.map((row) => (row.data as any)?.contactPhone).find((value: unknown): value is string => typeof value === "string" && value.trim().length > 0)?.trim();
+      for (const row of rows) {
         const sharing = contactSharingOf(row.data);
-        const chosen = typeof (row.data as any)?.contactPhone === "string" && (row.data as any).contactPhone.trim().length > 0;
-        return chosen || Boolean(sharing && (sharing.phone || sharing.whatsapp) && sharing.grantedAt);
-      });
-      sellerConsented = consented.length > 0;
-      listingPhone = consented.map((row) => (row.data as any)?.contactPhone).find((value: unknown): value is string => typeof value === "string" && value.trim().length > 0);
+        if (sharing?.grantedAt && (sharing.phone || sharing.whatsapp)) listing = { phone: sharing.phone, whatsapp: sharing.whatsapp, grantedAt: sharing.grantedAt };
+      }
     }
   }
-  const sharedPhone = role === "BUYER" ? (sellerConsented ? listingPhone?.trim() || person.phone : null) : person.phone;
+  const consent = own ?? listing;
+  const number = (role === "SELLER" ? listingPhone : undefined) ?? person.phone ?? null;
+  return { consent, number };
+}
+
+export async function counterpartContact(input: { actorId: string; orderId: string; marketId: string; countryCode: string }): Promise<CounterpartContact> {
+  const [order] = await db.select().from(orders).where(eq(orders.id, input.orderId)).limit(1);
+  if (!order || order.marketId !== input.marketId || (order.buyerId !== input.actorId && order.sellerId !== input.actorId)) throw notFound();
+  const role = order.buyerId === input.actorId ? "BUYER" : "SELLER";
+  const otherRole = role === "BUYER" ? "SELLER" : "BUYER";
+  const counterpartId = role === "BUYER" ? order.sellerId : order.buyerId;
+  const people = await db
+    .select({ id: users.id, name: users.displayName, phone: users.normalizedPhone, phoneVerified: users.phoneVerified, status: users.status })
+    .from(users)
+    .where(inArray(users.id, [input.actorId, counterpartId]));
+  const me = people.find((p) => p.id === input.actorId);
+  const person = people.find((p) => p.id === counterpartId);
+  // The viewer's own consent and its exact preview: their own number, the channels, the recipient.
+  const mine = await consentedContactOf(order, role, { phone: me?.phone ?? null });
+  const ownOrder = orderContactConsentOf(order.data, role);
+  const myPhoneVerified = Boolean(mine.number && mine.number === me?.phone && me?.phoneVerified);
+  const myContactSharing = {
+    phone: Boolean(mine.consent?.phone),
+    whatsapp: Boolean(mine.consent?.whatsapp),
+    grantedAt: mine.consent?.grantedAt ?? null,
+    number: mine.number,
+    phoneVerified: myPhoneVerified,
+    recipientRole: otherRole as "BUYER" | "SELLER",
+    recipientName: person?.name ?? "",
+    preview: consentPreviewText({ number: mine.number, phoneVerified: myPhoneVerified, phone: ownOrder?.phone ?? true, whatsapp: ownOrder?.whatsapp ?? false, recipientRole: otherRole, recipientName: person?.name ?? "", orderId: order.id }),
+  };
+  const base = {
+    orderId: order.id,
+    myContactSharing,
+    settlementPreference: preferenceOf(order.data),
+    settlementMethods: settlementMethodsFor(input.countryCode).map((method) => ({ method, label: SETTLEMENT_LABELS[method] })),
+    notice: NOTICE,
+  };
+  if (!CONTACT_STATUSES.has(order.status))
+    return { ...base, available: false, reason: order.status === "CREATED" ? "AWAITING_SELLER_ACCEPTANCE" : "ORDER_CLOSED", counterpart: null };
+  if (!person || person.status !== "ACTIVE")
+    return { ...base, available: false, reason: "ORDER_CLOSED", counterpart: null };
+  // P2.1b: the other party's number only with that party's explicit consent — never because the
+  // order was placed or accepted, nor because a number was chosen in a listing draft.
+  const theirs = await consentedContactOf(order, otherRole, { phone: person.phone });
+  const phone = theirs.consent?.phone ? theirs.number : null;
+  const whatsapp = theirs.consent?.whatsapp ? theirs.number : null;
   return {
     ...base,
     available: true,
     reason: "AVAILABLE",
     counterpart: {
-      role: role === "BUYER" ? "SELLER" : "BUYER",
+      role: otherRole,
       name: person.name,
-      phone: sharedPhone,
+      phone,
+      whatsapp,
       // Verified only when the number shown is the verified account number itself.
-      phoneVerified: sharedPhone !== null && sharedPhone === person.phone && person.phoneVerified,
+      phoneVerified: (phone ?? whatsapp) !== null && (phone ?? whatsapp) === person.phone && person.phoneVerified,
+      consentedAt: phone || whatsapp ? theirs.consent!.grantedAt : null,
     },
   };
 }

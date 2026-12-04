@@ -80,7 +80,10 @@ await test("contact appears only after the seller accepts; payment preference is
   assert.match(forBuyer.data.notice, /خارج جاسم/);
   const forSeller = await request(`/orders/${orderId}/counterpart-contact`, "GET", undefined, seller.cookie);
   assert.equal(forSeller.data.counterpart.role, "BUYER");
-  assert.equal(forSeller.data.counterpart.phone, buyer.phone);
+  // P2.1b: accepting the order is not the buyer's consent; the buyer's number stays hidden.
+  assert.equal(forSeller.data.counterpart.phone, null);
+  assert.equal(forSeller.data.counterpart.whatsapp, null);
+  assert.ok(!forSeller.raw.includes(buyer.phone), "no buyer number without the buyer's consent");
   assert.equal(forSeller.data.settlementPreference.method, "CLIQ", "the seller sees how the buyer prefers to pay");
   assert.equal((await request(`/orders/${orderId}/counterpart-contact`, "GET", undefined, stranger.cookie)).status, 404);
 

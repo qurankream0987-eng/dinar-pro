@@ -2154,9 +2154,69 @@ export const GetOrderCounterpartContactResponse = zod.object({
   "counterpart": zod.object({
   "role": zod.enum(['BUYER', 'SELLER']),
   "name": zod.string(),
-  "phone": zod.string().nullable().describe('The seller\'s number reaches the buyer only with the seller\'s explicit consent on the listing; null otherwise.'),
-  "phoneVerified": zod.boolean().describe('True only when this exact number is a verified account number.')
+  "phone": zod.string().nullable().describe('The other party\'s number only with that party\'s explicit consent (this order, or the seller\'s product-card consent); null otherwise.'),
+  "whatsapp": zod.string().nullable().describe('The other party\'s WhatsApp number only with that party\'s explicit consent for WhatsApp; null otherwise.'),
+  "phoneVerified": zod.boolean().describe('True only when this exact number is a verified account number.'),
+  "consentedAt": zod.string().nullable()
 }).nullable(),
+  "myContactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().nullable(),
+  "number": zod.string().nullable(),
+  "phoneVerified": zod.boolean(),
+  "recipientRole": zod.enum(['BUYER', 'SELLER']),
+  "recipientName": zod.string(),
+  "preview": zod.string()
+}).describe('The viewer\'s own consent for this order, and exactly what it shows and to whom.'),
+  "settlementPreference": zod.object({
+  "method": zod.string(),
+  "label": zod.string(),
+  "setAt": zod.string()
+}).nullable(),
+  "settlementMethods": zod.array(zod.object({
+  "method": zod.enum(['CASH', 'BANK_TRANSFER', 'CLIQ', 'KNET', 'MADA', 'STC_PAY', 'BENEFIT_PAY']),
+  "label": zod.string()
+})),
+  "notice": zod.string()
+})
+
+
+/**
+ * @summary A party's explicit consent to show their own number (phone and/or WhatsApp) to the other party of this order only; false/false withdraws
+ */
+export const SetOrderContactSharingParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const SetOrderContactSharingBody = zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "confirmed": zod.boolean().describe('Must be true to grant')
+})
+
+export const SetOrderContactSharingResponse = zod.object({
+  "orderId": zod.string(),
+  "available": zod.boolean(),
+  "reason": zod.enum(['AVAILABLE', 'AWAITING_SELLER_ACCEPTANCE', 'ORDER_CLOSED']),
+  "counterpart": zod.object({
+  "role": zod.enum(['BUYER', 'SELLER']),
+  "name": zod.string(),
+  "phone": zod.string().nullable().describe('The other party\'s number only with that party\'s explicit consent (this order, or the seller\'s product-card consent); null otherwise.'),
+  "whatsapp": zod.string().nullable().describe('The other party\'s WhatsApp number only with that party\'s explicit consent for WhatsApp; null otherwise.'),
+  "phoneVerified": zod.boolean().describe('True only when this exact number is a verified account number.'),
+  "consentedAt": zod.string().nullable()
+}).nullable(),
+  "myContactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().nullable(),
+  "number": zod.string().nullable(),
+  "phoneVerified": zod.boolean(),
+  "recipientRole": zod.enum(['BUYER', 'SELLER']),
+  "recipientName": zod.string(),
+  "preview": zod.string()
+}).describe('The viewer\'s own consent for this order, and exactly what it shows and to whom.'),
   "settlementPreference": zod.object({
   "method": zod.string(),
   "label": zod.string(),
