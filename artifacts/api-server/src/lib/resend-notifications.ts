@@ -161,7 +161,11 @@ export class ResendNotificationProvider implements NotificationProvider {
 export function resendNotificationRegistration(
   env: NodeJS.ProcessEnv = process.env,
 ): ProviderRegistration<"NOTIFICATIONS"> | undefined {
+  // Owner decision 04/12: Resend is for email confirmation only; notifications move to Firebase.
+  // This adapter is kept but stays off unless DINAR_RESEND_NOTIFICATIONS=true, until a Firebase
+  // replacement works and passes its tests. Off means no provider, so nothing is queued.
   if (
+    env.DINAR_RESEND_NOTIFICATIONS !== "true" ||
     env.DINAR_DEPLOYMENT_ENV !== "staging" ||
     !resendEmailConfiguration(env) ||
     !env.SESSION_SECRET ||
