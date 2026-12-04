@@ -1,3 +1,4 @@
+import { contactSharingOf, storedContactSharing } from "./listing-contact-consent";
 import {
   validateCategoryAttributesAgainstSchema,
   type ListingPricingMode,
@@ -324,6 +325,10 @@ export async function updateOwnedListing(
         ...withPriceRepresentation(updatedData, behavior.priceRepresentation),
         pricingMode: behavior.pricingMode,
         contactPhone,
+        // P2: consent is stored by the server (timestamped here), never as the caller sent it.
+        contactSharing: body.contactSharing === undefined
+          ? contactSharingOf(row.data) ?? null
+          : storedContactSharing(body.contactSharing, contactSharingOf(row.data)),
         category: category.label,
         categoryId: category.id,
       },

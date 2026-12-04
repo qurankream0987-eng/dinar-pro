@@ -1136,12 +1136,9 @@ await acceptance("CONTACT-02", "explicit seller contact stays private outside se
   assert.doesNotMatch(JSON.stringify(reconsented.payload), new RegExp(actor.phone));
   await deterministicTurn(actor, "كاش", conv);
 
-  await db.update(users).set({ phoneVerified: false }).where(eq(users.id, actor.id));
-  await assert.rejects(
-    publishDraft({ actionId: randomUUID(), actorId: actor.id, draftId }),
-    (error: any) => error.status === 409,
-  );
-  await db.update(users).set({ phoneVerified: true }).where(eq(users.id, actor.id));
+  // Owner phone policy 04/12: an unverified account number may be published with the seller's
+  // consent and is shown labelled «رقم غير متحقق منه» (seller-contact-consent CC-08); the former
+  // 409 for an unverified account number is retired. Ownership of the draft is still enforced:
   const other = await register("account-phone-owner-check");
   await assert.rejects(
     publishDraft({ actionId: randomUUID(), actorId: other.id, draftId }),

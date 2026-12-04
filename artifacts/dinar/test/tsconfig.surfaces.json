@@ -19,6 +19,7 @@
     "./g5-copy-glossary.test.tsx",
     "./model-card-fences.test.tsx",
     "./p1-plan-calculation-cards.test.tsx",
+    "./p2-seller-contact-panel.test.tsx",
     "./smart-card-sync.test.ts"
   ]
 }

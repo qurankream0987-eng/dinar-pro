@@ -42,6 +42,8 @@ await test("contact appears only after the seller accepts; payment preference is
   const listing = await request("/listings", "POST", {
     title: `ساعة ${randomUUID().slice(0, 4)}`, description: "ساعة للاختبار فقط لا تباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
     attributes: {}, unitPrice: "20.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], contactPhone: "+962790000123",
+    // P2: the seller consents to show the number; without it the buyer sees none (next test).
+    contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `settle-${randomUUID()}` }, buyer.cookie);
@@ -73,6 +75,7 @@ await test("contact appears only after the seller accepts; payment preference is
   assert.equal(forBuyer.data.available, true);
   assert.equal(forBuyer.data.counterpart.role, "SELLER");
   assert.equal(forBuyer.data.counterpart.phone, "+962790000123", "the listing's contact number wins");
+  assert.equal(forBuyer.data.counterpart.phoneVerified, false, "a listing-specific number is never called verified");
   assert.equal(forBuyer.data.settlementPreference.method, "CLIQ");
   assert.match(forBuyer.data.notice, /خارج جاسم/);
   const forSeller = await request(`/orders/${orderId}/counterpart-contact`, "GET", undefined, seller.cookie);
@@ -87,6 +90,22 @@ await test("contact appears only after the seller accepts; payment preference is
   for (const key of ["selectedPaymentMethod", "paymentStatus", "payment", "commission", "items", "paymentMode"])
     assert.deepEqual((after!.data as any)[key], (before!.data as any)[key], key);
   assert.equal(after!.status, "ACCEPTED");
+});
+
+await test("P2: without the seller's consent, accepting an order shares no seller number", async () => {
+  const [seller, buyer] = await Promise.all(["بائع بلا موافقة", "مشتري بلا موافقة"].map(register));
+  const listing = await request("/listings", "POST", {
+    title: `قلم ${randomUUID().slice(0, 4)}`, description: "قلم للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
+    attributes: {}, unitPrice: "2.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+  }, seller.cookie);
+  assert.equal(listing.status, 201, listing.raw);
+  const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `settle-${randomUUID()}` }, buyer.cookie);
+  assert.equal(order.status, 201, order.raw);
+  assert.equal((await request(`/orders/${order.data.id}/accept`, "POST", {}, seller.cookie)).status, 200);
+  const forBuyer = await request(`/orders/${order.data.id}/counterpart-contact`, "GET", undefined, buyer.cookie);
+  assert.equal(forBuyer.data.available, true);
+  assert.equal(forBuyer.data.counterpart.phone, null);
+  assert.ok(!forBuyer.raw.includes(seller.phone), "the seller's account number is not released");
 });
 
 await test("teardown", async () => {

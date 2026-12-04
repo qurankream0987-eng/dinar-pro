@@ -6,11 +6,13 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { ListingAttributes } from './listingAttributes';
+import type { ListingContactSharing } from './listingContactSharing';
 import type { ListingFulfilmentType } from './listingFulfilmentType';
 import type { ListingInventoryMode } from './listingInventoryMode';
 import type { ListingPaymentMethodsItem } from './listingPaymentMethodsItem';
 import type { ListingPriceRepresentation } from './listingPriceRepresentation';
 import type { ListingPricingMode } from './listingPricingMode';
+import type { ListingSellerContact } from './listingSellerContact';
 import type { ListingSponsoredTier } from './listingSponsoredTier';
 import type { ListingStatus } from './listingStatus';
 import type { ListingVisualMatch } from './listingVisualMatch';
@@ -75,6 +77,8 @@ export interface Listing {
   contactPhone: string | null;
   /** A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes. */
   negotiable?: boolean;
+  contactSharing?: ListingContactSharing;
+  sellerContact?: ListingSellerContact;
   status: ListingStatus;
   createdAt?: string;
   /** Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot. */

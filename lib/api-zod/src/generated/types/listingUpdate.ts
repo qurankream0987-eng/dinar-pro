@@ -5,6 +5,7 @@
  * DINAR general marketplace API with seller-defined listing prices
  * OpenAPI spec version: 0.1.0
  */
+import type { ListingContactSharing } from './listingContactSharing';
 import type { ListingPriceRepresentation } from './listingPriceRepresentation';
 import type { ListingPricingMode } from './listingPricingMode';
 import type { ListingUpdateAttributes } from './listingUpdateAttributes';
@@ -56,4 +57,5 @@ export interface ListingUpdate {
      */
   contactPhone?: string | null;
   negotiable?: boolean;
+  contactSharing?: ListingContactSharing;
 }

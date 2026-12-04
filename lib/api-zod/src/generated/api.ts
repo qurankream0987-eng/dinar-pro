@@ -454,6 +454,14 @@ export const getListingsResponseImageUrlsMax = 6;
 
 export const getListingsResponseContactPhoneMax = 30;
 
+export const getListingsResponseContactSharingGrantedAtMax = 40;
+
+export const getListingsResponseSellerContactPhoneMax = 30;
+
+export const getListingsResponseSellerContactWhatsappMax = 30;
+
+export const getListingsResponseSellerContactConsentedAtMax = 40;
+
 
 
 export const GetListingsResponseItem = zod.object({
@@ -488,6 +496,17 @@ export const GetListingsResponseItem = zod.object({
   "imageUrls": zod.array(zod.string().max(getListingsResponseImageUrlsItemMax)).max(getListingsResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getListingsResponseContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(getListingsResponseContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(getListingsResponseSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(getListingsResponseSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(getListingsResponseSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -517,6 +536,8 @@ export const createListingBodyImageUrlsMax = 6;
 
 export const createListingBodyContactPhoneMax = 30;
 
+export const createListingBodyContactSharingGrantedAtMax = 40;
+
 
 
 export const CreateListingBody = zod.object({
@@ -537,7 +558,12 @@ export const CreateListingBody = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(createListingBodyImageUrlsItemMax)).max(createListingBodyImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createListingBodyContactPhoneMax).nullish(),
-  "negotiable": zod.boolean().optional()
+  "negotiable": zod.boolean().optional(),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(createListingBodyContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.')
 })
 
 export const createListingResponseSponsoredTokenMax = 1024;
@@ -555,6 +581,14 @@ export const createListingResponseImageUrlsItemMax = 2000;
 export const createListingResponseImageUrlsMax = 6;
 
 export const createListingResponseContactPhoneMax = 30;
+
+export const createListingResponseContactSharingGrantedAtMax = 40;
+
+export const createListingResponseSellerContactPhoneMax = 30;
+
+export const createListingResponseSellerContactWhatsappMax = 30;
+
+export const createListingResponseSellerContactConsentedAtMax = 40;
 
 
 
@@ -590,6 +624,17 @@ export const CreateListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(createListingResponseImageUrlsItemMax)).max(createListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createListingResponseContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(createListingResponseContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(createListingResponseSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(createListingResponseSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(createListingResponseSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -1301,6 +1346,14 @@ export const getListingResponseImageUrlsMax = 6;
 
 export const getListingResponseContactPhoneMax = 30;
 
+export const getListingResponseContactSharingGrantedAtMax = 40;
+
+export const getListingResponseSellerContactPhoneMax = 30;
+
+export const getListingResponseSellerContactWhatsappMax = 30;
+
+export const getListingResponseSellerContactConsentedAtMax = 40;
+
 
 
 export const GetListingResponse = zod.object({
@@ -1335,6 +1388,17 @@ export const GetListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(getListingResponseImageUrlsItemMax)).max(getListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getListingResponseContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(getListingResponseContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(getListingResponseSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(getListingResponseSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(getListingResponseSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -1369,6 +1433,8 @@ export const updateListingBodyImageUrlsMax = 6;
 
 export const updateListingBodyContactPhoneMax = 30;
 
+export const updateListingBodyContactSharingGrantedAtMax = 40;
+
 
 
 export const UpdateListingBody = zod.object({
@@ -1389,7 +1455,12 @@ export const UpdateListingBody = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(updateListingBodyImageUrlsItemMax)).max(updateListingBodyImageUrlsMax).optional(),
   "contactPhone": zod.string().max(updateListingBodyContactPhoneMax).nullish(),
-  "negotiable": zod.boolean().optional()
+  "negotiable": zod.boolean().optional(),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(updateListingBodyContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.')
 })
 
 export const updateListingResponseSponsoredTokenMax = 1024;
@@ -1407,6 +1478,14 @@ export const updateListingResponseImageUrlsItemMax = 2000;
 export const updateListingResponseImageUrlsMax = 6;
 
 export const updateListingResponseContactPhoneMax = 30;
+
+export const updateListingResponseContactSharingGrantedAtMax = 40;
+
+export const updateListingResponseSellerContactPhoneMax = 30;
+
+export const updateListingResponseSellerContactWhatsappMax = 30;
+
+export const updateListingResponseSellerContactConsentedAtMax = 40;
 
 
 
@@ -1442,6 +1521,17 @@ export const UpdateListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(updateListingResponseImageUrlsItemMax)).max(updateListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(updateListingResponseContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(updateListingResponseContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(updateListingResponseSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(updateListingResponseSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(updateListingResponseSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -1470,6 +1560,14 @@ export const archiveListingResponseImageUrlsItemMax = 2000;
 export const archiveListingResponseImageUrlsMax = 6;
 
 export const archiveListingResponseContactPhoneMax = 30;
+
+export const archiveListingResponseContactSharingGrantedAtMax = 40;
+
+export const archiveListingResponseSellerContactPhoneMax = 30;
+
+export const archiveListingResponseSellerContactWhatsappMax = 30;
+
+export const archiveListingResponseSellerContactConsentedAtMax = 40;
 
 
 
@@ -1505,6 +1603,17 @@ export const ArchiveListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(archiveListingResponseImageUrlsItemMax)).max(archiveListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(archiveListingResponseContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(archiveListingResponseContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(archiveListingResponseSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(archiveListingResponseSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(archiveListingResponseSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -1537,6 +1646,14 @@ export const changeListingStatusResponseImageUrlsItemMax = 2000;
 export const changeListingStatusResponseImageUrlsMax = 6;
 
 export const changeListingStatusResponseContactPhoneMax = 30;
+
+export const changeListingStatusResponseContactSharingGrantedAtMax = 40;
+
+export const changeListingStatusResponseSellerContactPhoneMax = 30;
+
+export const changeListingStatusResponseSellerContactWhatsappMax = 30;
+
+export const changeListingStatusResponseSellerContactConsentedAtMax = 40;
 
 
 
@@ -1572,6 +1689,17 @@ export const ChangeListingStatusResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(changeListingStatusResponseImageUrlsItemMax)).max(changeListingStatusResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(changeListingStatusResponseContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(changeListingStatusResponseContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(changeListingStatusResponseSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(changeListingStatusResponseSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(changeListingStatusResponseSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -2026,7 +2154,8 @@ export const GetOrderCounterpartContactResponse = zod.object({
   "counterpart": zod.object({
   "role": zod.enum(['BUYER', 'SELLER']),
   "name": zod.string(),
-  "phone": zod.string()
+  "phone": zod.string().nullable().describe('The seller\'s number reaches the buyer only with the seller\'s explicit consent on the listing; null otherwise.'),
+  "phoneVerified": zod.boolean().describe('True only when this exact number is a verified account number.')
 }).nullable(),
   "settlementPreference": zod.object({
   "method": zod.string(),
@@ -3579,6 +3708,14 @@ export const previewAiConversationResponseBlocksItemPayloadListingsItemImageUrls
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
+
 export const previewAiConversationResponseBlocksMax = 24;
 
 export const previewAiConversationResponseQueryMax = 200;
@@ -3786,6 +3923,17 @@ export const PreviewAiConversationResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemImageUrlsItemMax)).max(previewAiConversationResponseBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -4080,6 +4228,14 @@ export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsIt
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
+
 export const createAiGuestHandoffResponseMessagesItemActionReceiptsItemActionMax = 40;
 
 export const createAiGuestHandoffResponseMessagesItemActionReceiptsItemTitleMax = 120;
@@ -4305,6 +4461,17 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -4477,6 +4644,14 @@ export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemI
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax = 6;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax = 30;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
 
 export const getAiConversationResponseMessagesItemActionReceiptsItemActionMax = 40;
 
@@ -4703,6 +4878,17 @@ export const GetAiConversationResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -4913,6 +5099,14 @@ export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItem
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax = 6;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax = 30;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
 
 export const copyAiConversationResponseMessagesItemActionReceiptsItemActionMax = 40;
 
@@ -5139,6 +5333,17 @@ export const CopyAiConversationResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -5373,6 +5578,14 @@ export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListings
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
+
 export const addAiListingToCartResponseAssistantMessageActionReceiptsItemActionMax = 40;
 
 export const addAiListingToCartResponseAssistantMessageActionReceiptsItemTitleMax = 120;
@@ -5590,6 +5803,17 @@ export const AddAiListingToCartResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemImageUrlsItemMax)).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
@@ -7301,6 +7525,14 @@ export const getBusinessStorefrontResponseListingsItemImageUrlsMax = 6;
 
 export const getBusinessStorefrontResponseListingsItemContactPhoneMax = 30;
 
+export const getBusinessStorefrontResponseListingsItemContactSharingGrantedAtMax = 40;
+
+export const getBusinessStorefrontResponseListingsItemSellerContactPhoneMax = 30;
+
+export const getBusinessStorefrontResponseListingsItemSellerContactWhatsappMax = 30;
+
+export const getBusinessStorefrontResponseListingsItemSellerContactConsentedAtMax = 40;
+
 export const getBusinessStorefrontResponseListingsMax = 48;
 
 export const getBusinessStorefrontResponseListingCountMin = 0;
@@ -7356,6 +7588,17 @@ export const GetBusinessStorefrontResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(getBusinessStorefrontResponseListingsItemImageUrlsItemMax)).max(getBusinessStorefrontResponseListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getBusinessStorefrontResponseListingsItemContactPhoneMax).nullable(),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
+  "contactSharing": zod.object({
+  "phone": zod.boolean(),
+  "whatsapp": zod.boolean(),
+  "grantedAt": zod.string().max(getBusinessStorefrontResponseListingsItemContactSharingGrantedAtMax).nullish()
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "sellerContact": zod.object({
+  "phone": zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactPhoneMax).nullable(),
+  "whatsapp": zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactWhatsappMax).nullable(),
+  "phoneVerified": zod.boolean(),
+  "consentedAt": zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactConsentedAtMax)
+}).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
   "status": zod.enum(['DRAFT', 'PUBLISHED', 'PAUSED', 'ARCHIVED']),
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')

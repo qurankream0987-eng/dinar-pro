@@ -1,3 +1,4 @@
+import { contactSharingLabel, contactSharingOf } from "../lib/listing-contact-consent";
 import { and, count, desc, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -158,9 +159,12 @@ function getUpdateRequest(message: string):
   | { field: "title"; value: string }
   | { field: "description"; value: string }
   | { field: "contactPhone"; value: string | null }
+  | { field: "contactSharing"; value: { phone: boolean; whatsapp: boolean } }
   | { field: "attribute"; key: string; value: string | number }
   | undefined {
   const text = normalizeDigits(normalizeSearch(message)).trim();
+  const sharing = contactSharingRequest(text);
+  if (sharing) return { field: "contactSharing", value: sharing };
   // "عندي 6 قطع بدل 2": a stock correction in the seller's own words.
   const stock = text.match(/^(?:عندي|لدي|صار عندي|اصبح عندي)\s+(\d{1,7})\s*(?:قطع|قطعة|قطعه|حبات|حبة|حبه)?(?:\s+بدل\s+\d+)?$/u);
   if (stock) return { field: "availableQuantity", value: Number(stock[1]) };
@@ -212,6 +216,23 @@ function getUpdateRequest(message: string):
     return { field: "contactPhone", value };
   }
   return undefined;
+}
+
+/**
+ * P2 seller consent in the seller's own words, on the listing in focus: «أظهر رقمي للمشترين»,
+ * «اسمح للمشترين يشوفون رقمي وواتساب», «شارك واتسابي», «أخفِ رقمي». Short commands only; a
+ * sentence that merely mentions a number is never consent. Always confirmed through the review.
+ */
+export function contactSharingRequest(folded: string): { phone: boolean; whatsapp: boolean } | undefined {
+  const text = folded.replace(/[؟?!.،,]/gu, " ").replace(/\s+/gu, " ").trim();
+  if (text.length > 90) return undefined;
+  const phoneWord = /(?:^|\s)(?:رقمي|رقم(?:\s+(?:الهاتف|التواصل|الجوال|جوالي|موبايلي))|جوالي|موبايلي|تلفوني|تلفوني)(?=\s|$)/u.test(text);
+  const whatsappWord = /(?:واتس(?:اب)?(?:ي)?|الواتس(?:اب)?)/u.test(text);
+  if (!phoneWord && !whatsappWord) return undefined;
+  if (/(?:^|\s)(?:اخف|اخفي|خبي|خب|احجب|اوقف\s+(?:عرض|اظهار|مشاركه)|الغ\s+(?:عرض|اظهار|مشاركه)|لا\s+(?:تظهر|تعرض|تشارك|تبين))(?=\s|$)/u.test(text))
+    return { phone: false, whatsapp: false };
+  if (!/(?:^|\s)(?:اظهر|اعرض|شارك|بين|اسمح|خل\s+المشترين|خلي\s+المشترين)(?=\s|$)/u.test(text)) return undefined;
+  return { phone: phoneWord, whatsapp: whatsappWord };
 }
 
 /** «خله 250» on a listing already in the seller's own context: the number is its price. */
@@ -487,7 +508,7 @@ async function createListingPreview(
         listingId,
       );
     // G1: a provider-synchronized field is changed at its source, never by a local override.
-    if (requested.field !== "contactPhone" && (await listingSource(listingId)) === "PROVIDER")
+    if (requested.field !== "contactPhone" && requested.field !== "contactSharing" && (await listingSource(listingId)) === "PROVIDER")
       return makeSellerContextResult(
         context,
         await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
@@ -512,7 +533,9 @@ async function createListingPreview(
               ? "الوصف"
               : requested.field === "attribute"
                 ? schema?.attributes[requested.key]?.label ?? requested.key
-                : "رقم التواصل";
+                : requested.field === "contactSharing"
+                  ? "إظهار التواصل للمشترين"
+                  : "رقم التواصل";
     if (requested.field === "unitPrice") {
       const pricing = schema?.rules.pricing;
       const pricingMode: ListingPricingMode | undefined =
@@ -617,6 +640,13 @@ async function createListingPreview(
       beforeValue = String(attributes[requested.key] ?? "غير محدد");
       afterValue = String(requested.value);
       body.attributes = { ...attributes, [requested.key]: requested.value };
+    } else if (requested.field === "contactSharing") {
+      beforeValue = contactSharingLabel(contactSharingOf(row.data));
+      afterValue = contactSharingLabel(requested.value);
+      const number = typeof row.data.contactPhone === "string" && row.data.contactPhone.trim() ? "رقم الإعلان" : "رقم حسابك";
+      if (requested.value.phone || requested.value.whatsapp)
+        afterValue = `${afterValue} (${number}؛ موافقتك لا تعني أن الرقم متحقق منه)`;
+      body.contactSharing = requested.value;
     } else {
       const normalizedPhone =
         requested.value === null

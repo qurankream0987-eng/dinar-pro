@@ -1,0 +1,81 @@
+/**
+ * P2 — the seller's explicit consent to show contact details on a listing (owner policy 04/12).
+ *
+ *   - Two scopes, never mixed (CONTACT-02): the number chosen in the draft or the form
+ *     (`contactPhone`) reaches a buyer only in an order the seller accepted (order-settlement.ts);
+ *     showing a number in the product card needs the separate consent here
+ *     (`offers.data.contactSharing`), set only through the seller's own confirmed change
+ *     («أظهر رقمي للمشترين» → review → «أكد»). No consent, no number in the card.
+ *   - Shown only to a signed-in buyer who opened the listing; never to a guest, never in search
+ *     results, never to the model as text it could repeat to someone else.
+ *   - Consent to share is not verification: `phoneVerified` is true only when the number shown is
+ *     the account number and that account's phone ownership was verified. A listing-specific number
+ *     is always shown as unverified. Nothing here sends an SMS or verifies anything.
+ */
+import { z } from "zod";
+
+export const ContactSharingSchema = z.object({
+  phone: z.boolean(),
+  whatsapp: z.boolean(),
+  grantedAt: z.string().max(40).nullable().optional(),
+}).strict();
+export type ContactSharing = z.infer<typeof ContactSharingSchema>;
+
+export type SellerContact = {
+  phone: string | null;
+  whatsapp: string | null;
+  phoneVerified: boolean;
+  consentedAt: string;
+};
+
+/** The stored consent, or undefined when absent or malformed (malformed is never consent). */
+export function contactSharingOf(data: unknown): ContactSharing | undefined {
+  const raw = (data as { contactSharing?: unknown } | null | undefined)?.contactSharing;
+  const parsed = ContactSharingSchema.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
+}
+
+/**
+ * The consent as it will be stored: a grant is timestamped by the server (never by the caller),
+ * an unchanged grant keeps its first timestamp, and a full withdrawal clears it.
+ */
+export function storedContactSharing(next: { phone: boolean; whatsapp: boolean }, previous: ContactSharing | undefined, now = new Date()): ContactSharing {
+  const granted = next.phone || next.whatsapp;
+  const unchanged = previous && previous.phone === next.phone && previous.whatsapp === next.whatsapp;
+  return { phone: next.phone, whatsapp: next.whatsapp, grantedAt: granted ? (unchanged && previous.grantedAt ? previous.grantedAt : now.toISOString()) : null };
+}
+
+/**
+ * What a viewer may see. Undefined unless the viewer is signed in, is not the seller, and the
+ * seller consented to at least one channel.
+ */
+export function consentedSellerContact(input: {
+  data: unknown;
+  sellerId: string;
+  seller: { normalizedPhone: string | null; phoneVerified: boolean };
+  viewerId: string | undefined;
+}): SellerContact | undefined {
+  if (!input.viewerId || input.viewerId === input.sellerId) return undefined;
+  const sharing = contactSharingOf(input.data);
+  if (!sharing || (!sharing.phone && !sharing.whatsapp) || !sharing.grantedAt) return undefined;
+  const listingPhone = (input.data as { contactPhone?: unknown }).contactPhone;
+  const own = typeof listingPhone === "string" && listingPhone.trim() ? listingPhone.trim() : undefined;
+  const number = own ?? input.seller.normalizedPhone ?? undefined;
+  if (!number) return undefined;
+  return {
+    phone: sharing.phone ? number : null,
+    whatsapp: sharing.whatsapp ? number : null,
+    // Only the verified account number counts as verified; any other number never does.
+    phoneVerified: number === input.seller.normalizedPhone && input.seller.phoneVerified,
+    consentedAt: sharing.grantedAt,
+  };
+}
+
+/** Plain Arabic for the review card and the buyer's card. */
+export function contactSharingLabel(sharing: { phone: boolean; whatsapp: boolean } | undefined): string {
+  if (!sharing || (!sharing.phone && !sharing.whatsapp)) return "لا يظهر أي رقم للمشترين (التواصل عبر محادثة جاسم فقط)";
+  if (sharing.phone && sharing.whatsapp) return "يظهر رقمك وواتساب للمشترين المسجلين الذين يفتحون الإعلان";
+  return sharing.phone ? "يظهر رقمك للمشترين المسجلين الذين يفتحون الإعلان" : "يظهر واتساب للمشترين المسجلين الذين يفتحون الإعلان";
+}
+
+export const UNVERIFIED_PHONE_LABEL = "رقم غير متحقق منه";

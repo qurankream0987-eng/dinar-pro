@@ -13,5 +13,11 @@ import type { OrderCounterpartContactCounterpartRole } from './orderCounterpartC
 export type OrderCounterpartContactCounterpart = {
   role: OrderCounterpartContactCounterpartRole;
   name: string;
-  phone: string;
+  /**
+     * The seller's number reaches the buyer only with the seller's explicit consent on the listing; null otherwise.
+     * @nullable
+     */
+  phone: string | null;
+  /** True only when this exact number is a verified account number. */
+  phoneVerified: boolean;
 } | null;

@@ -65,13 +65,25 @@ export function OrderSettlementCard({ orderId, role }: { orderId: string; role: 
               <span className="text-muted-foreground">{data.counterpart.role === "SELLER" ? "البائع:" : "المشتري:"}</span>
               <span className="font-semibold">{data.counterpart.name}</span>
             </span>
-            <a
-              className="inline-flex min-h-9 items-center rounded-lg border border-primary/25 bg-primary/10 px-2.5 text-xs font-semibold tabular-nums text-primary transition hover:bg-primary/15"
-              href={`tel:${data.counterpart.phone}`}
-              dir="ltr"
-            >
-              <bdi dir="ltr">{data.counterpart.phone}</bdi>
-            </a>
+            {data.counterpart.phone ? (
+              <span className="flex items-center gap-1.5">
+                <a
+                  className="inline-flex min-h-9 items-center rounded-lg border border-primary/25 bg-primary/10 px-2.5 text-xs font-semibold tabular-nums text-primary transition hover:bg-primary/15"
+                  href={`tel:${data.counterpart.phone}`}
+                  dir="ltr"
+                >
+                  <bdi dir="ltr">{data.counterpart.phone}</bdi>
+                </a>
+                {!data.counterpart.phoneVerified && (
+                  <span className="text-[11px] font-semibold text-warning" data-testid="order-counterpart-unverified">رقم غير متحقق منه</span>
+                )}
+              </span>
+            ) : (
+              // P2: the seller did not consent to show a number; the deal continues in the shared chat.
+              <span className="text-xs text-muted-foreground" data-testid="order-counterpart-no-phone">
+                لم يشارك البائع رقمه؛ تابعا الاتفاق في محادثة الصفقة.
+              </span>
+            )}
           </div>
         ) : (
           <p className="text-xs leading-relaxed text-muted-foreground" data-testid="order-counterpart-pending">

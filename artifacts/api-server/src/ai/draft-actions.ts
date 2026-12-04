@@ -151,12 +151,12 @@ export async function publishDraft(input: { actionId: string; actorId: string; d
   if (!read?.draft) throw Object.assign(new Error("المسودة غير موجودة"), { status: 404 });
   const [actor] = await db.select().from(users).where(eq(users.id, input.actorId));
   if (!actor) throw Object.assign(new Error("الحساب غير موجود"), { status: 404 });
-  if (
-    read.draft.contactPreference === "ACCOUNT_PHONE" &&
-    (!actor.phoneVerified || !actor.normalizedPhone)
-  )
+  // Owner phone policy 04/12: a phone is mandatory (every account has one) and its format was
+  // validated at registration; an unverified account number may be shown with the seller's
+  // consent, labelled «رقم غير متحقق منه» to the buyer. Verification is never claimed here.
+  if (read.draft.contactPreference === "ACCOUNT_PHONE" && !actor.normalizedPhone)
     throw Object.assign(
-      new Error("لا يمكن استخدام رقم الحساب قبل التحقق منه. أرسل رقمًا آخر أو اختر محادثة جاسم فقط."),
+      new Error("لا يوجد رقم في حسابك. أرسل رقمًا لهذا الإعلان أو اختر محادثة جاسم فقط."),
       { status: 409 },
     );
   // The reviewed action id is the publish idempotency key: a retry returns the same listing.

@@ -1,4 +1,5 @@
 import { ReportButton } from "@/features/ReportButton";
+import { SellerContactPanel } from "@/features/listing/SellerContactPanel";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { toast } from "sonner";
@@ -586,6 +587,7 @@ function OfferView({
                 </span>
               )}
             </div>
+            {!own && <SellerContactPanel contact={offer.sellerContact} sellerName={offer.sellerName} />}
             {!own && (
               <div className="flex justify-end">
                 <ReportButton targetType="LISTING" targetId={offer.id} label="الإبلاغ عن هذا العرض" />

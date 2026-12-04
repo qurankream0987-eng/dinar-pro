@@ -1,3 +1,4 @@
+import { contactSharingOf } from "./listing-contact-consent";
 /**
  * Until DINAR offers in-app card payment for orders, buyer and seller settle directly. Two
  * things make that safe and simple:
@@ -59,7 +60,7 @@ export type CounterpartContact = {
   available: boolean;
   /** Why contact is not shown yet: the seller has not accepted, or the order ended. */
   reason: "AVAILABLE" | "AWAITING_SELLER_ACCEPTANCE" | "ORDER_CLOSED";
-  counterpart: null | { role: "BUYER" | "SELLER"; name: string; phone: string };
+  counterpart: null | { role: "BUYER" | "SELLER"; name: string; phone: string | null; phoneVerified: boolean };
   settlementPreference: Preference;
   settlementMethods: { method: SettlementMethod; label: string }[];
   notice: string;
@@ -81,14 +82,18 @@ export async function counterpartContact(input: { actorId: string; orderId: stri
     return { ...base, available: false, reason: order.status === "CREATED" ? "AWAITING_SELLER_ACCEPTANCE" : "ORDER_CLOSED", counterpart: null };
   const counterpartId = role === "BUYER" ? order.sellerId : order.buyerId;
   const [person] = await db
-    .select({ name: users.displayName, phone: users.normalizedPhone, status: users.status })
+    .select({ name: users.displayName, phone: users.normalizedPhone, phoneVerified: users.phoneVerified, status: users.status })
     .from(users)
     .where(eq(users.id, counterpartId))
     .limit(1);
   if (!person || person.status !== "ACTIVE")
     return { ...base, available: false, reason: "ORDER_CLOSED", counterpart: null };
   // A listing-specific contact number (Block B contactPhone) takes precedence for the seller.
+  // P2 (owner phone policy 04/12): the seller's number reaches the buyer only when the seller
+  // chose it for buyers on one of the order's listings — a contact number in the draft or form
+  // (order scope) or the product-card consent — never merely because the order was accepted.
   let listingPhone: string | undefined;
+  let sellerConsented = false;
   if (role === "BUYER") {
     const items = Array.isArray(order.data?.items) ? order.data.items : [];
     const listingIds = [...new Set(items.map((item: any) => item?.listingId).filter((id: unknown): id is string => typeof id === "string"))];
@@ -97,14 +102,27 @@ export async function counterpartContact(input: { actorId: string; orderId: stri
         .select({ data: offers.data })
         .from(offers)
         .where(and(inArray(offers.id, listingIds), eq(offers.sellerId, order.sellerId), eq(offers.marketId, order.marketId)));
-      listingPhone = rows.map((row) => (row.data as any)?.contactPhone).find((value: unknown): value is string => typeof value === "string" && value.trim().length > 0);
+      const consented = rows.filter((row) => {
+        const sharing = contactSharingOf(row.data);
+        const chosen = typeof (row.data as any)?.contactPhone === "string" && (row.data as any).contactPhone.trim().length > 0;
+        return chosen || Boolean(sharing && (sharing.phone || sharing.whatsapp) && sharing.grantedAt);
+      });
+      sellerConsented = consented.length > 0;
+      listingPhone = consented.map((row) => (row.data as any)?.contactPhone).find((value: unknown): value is string => typeof value === "string" && value.trim().length > 0);
     }
   }
+  const sharedPhone = role === "BUYER" ? (sellerConsented ? listingPhone?.trim() || person.phone : null) : person.phone;
   return {
     ...base,
     available: true,
     reason: "AVAILABLE",
-    counterpart: { role: role === "BUYER" ? "SELLER" : "BUYER", name: person.name, phone: listingPhone?.trim() || person.phone },
+    counterpart: {
+      role: role === "BUYER" ? "SELLER" : "BUYER",
+      name: person.name,
+      phone: sharedPhone,
+      // Verified only when the number shown is the verified account number itself.
+      phoneVerified: sharedPhone !== null && sharedPhone === person.phone && person.phoneVerified,
+    },
   };
 }
 

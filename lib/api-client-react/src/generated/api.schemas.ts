@@ -840,6 +840,38 @@ export const ListingFulfilmentType = {
   SERVICE: 'SERVICE',
 } as const;
 
+/**
+ * The seller's explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller's own confirmed change; returned only to the seller. Consent to share is not verification of the number.
+ */
+export interface ListingContactSharing {
+  phone: boolean;
+  whatsapp: boolean;
+  /**
+     * @maxLength 40
+     * @nullable
+     */
+  grantedAt?: string | null;
+}
+
+/**
+ * Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.
+ */
+export interface ListingSellerContact {
+  /**
+     * @maxLength 30
+     * @nullable
+     */
+  phone: string | null;
+  /**
+     * @maxLength 30
+     * @nullable
+     */
+  whatsapp: string | null;
+  phoneVerified: boolean;
+  /** @maxLength 40 */
+  consentedAt: string;
+}
+
 export type ListingStatus = typeof ListingStatus[keyof typeof ListingStatus];
 
 
@@ -912,6 +944,8 @@ export interface Listing {
   contactPhone: string | null;
   /** A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes. */
   negotiable?: boolean;
+  contactSharing?: ListingContactSharing;
+  sellerContact?: ListingSellerContact;
   status: ListingStatus;
   createdAt?: string;
   /** Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot. */
@@ -1569,6 +1603,7 @@ export interface ListingInput {
      */
   contactPhone?: string | null;
   negotiable?: boolean;
+  contactSharing?: ListingContactSharing;
 }
 
 export type ListingStatusActionAction = typeof ListingStatusActionAction[keyof typeof ListingStatusActionAction];
@@ -1648,6 +1683,7 @@ export interface ListingUpdate {
      */
   contactPhone?: string | null;
   negotiable?: boolean;
+  contactSharing?: ListingContactSharing;
 }
 
 export type OrderItemFulfilmentType = typeof OrderItemFulfilmentType[keyof typeof OrderItemFulfilmentType];
@@ -1799,7 +1835,13 @@ export const OrderCounterpartContactCounterpartRole = {
 export type OrderCounterpartContactCounterpart = {
   role: OrderCounterpartContactCounterpartRole;
   name: string;
-  phone: string;
+  /**
+     * The seller's number reaches the buyer only with the seller's explicit consent on the listing; null otherwise.
+     * @nullable
+     */
+  phone: string | null;
+  /** True only when this exact number is a verified account number. */
+  phoneVerified: boolean;
 } | null;
 
 /**

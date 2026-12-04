@@ -1,3 +1,4 @@
+import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
 import { sellerDuesView } from "../lib/seller-dues";
 import {
   validateCategoryAttributesAgainstSchema,
@@ -351,7 +352,9 @@ router.get("/listings/:id", async (req, res) => {
     )
       throw fail(404, "العرض غير موجود");
   }
-  res.json(listing(row.offer, row.seller, market, row.offer.sellerId === req.actor?.id));
+  // P2: contact details only with the seller's explicit consent, only to a signed-in buyer.
+  const sellerContact = consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: req.actor?.id });
+  res.set("Cache-Control", "private, no-store").json({ ...listing(row.offer, row.seller, market, row.offer.sellerId === req.actor?.id), ...(sellerContact ? { sellerContact } : {}) });
 });
 /**
  * The Block B create-and-publish authority, shared by the seller form (POST /listings)
@@ -462,6 +465,7 @@ export async function createListingForActor(
           imageUrl: body.imageUrl,
           imageUrls: body.imageUrls ?? [],
           contactPhone,
+          ...(body.contactSharing ? { contactSharing: storedContactSharing(body.contactSharing, undefined) } : {}),
           paymentMethods: body.paymentMethods ?? [],
           negotiable: body.negotiable === true,
           businessId: business?.id ?? null,
@@ -564,6 +568,8 @@ export async function createListingForActor(
         ...withPriceRepresentation(body, behavior.priceRepresentation),
         pricingMode: behavior.pricingMode,
         contactPhone,
+        // P2: consent timestamped by the server; the caller's grantedAt is never stored.
+        contactSharing: body.contactSharing ? storedContactSharing(body.contactSharing, undefined) : null,
         category: category.label,
         categoryId: category.id,
         city: body.city ?? "",

@@ -5058,6 +5058,31 @@ components:
         action: { type: string, enum: [CATEGORY_POLICY] }
         data: { $ref: "#/components/schemas/MarketCategoryPolicyAuditData" }
         createdAt: { type: string, format: date-time }
+    ListingContactSharing:
+      type: object
+      required: [phone, whatsapp]
+      additionalProperties: false
+      description: >-
+        The seller's explicit consent to show contact details to signed-in buyers who open this
+        listing. Set only through the seller's own confirmed change; returned only to the seller.
+        Consent to share is not verification of the number.
+      properties:
+        phone: { type: boolean }
+        whatsapp: { type: boolean }
+        grantedAt: { type: ["string", "null"], maxLength: 40 }
+    ListingSellerContact:
+      type: object
+      required: [phone, whatsapp, phoneVerified, consentedAt]
+      additionalProperties: false
+      description: >-
+        Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the
+        listing. phoneVerified is true only when ownership of this exact number was verified;
+        otherwise the number is shown labelled as unverified. Never present without consent.
+      properties:
+        phone: { type: ["string", "null"], maxLength: 30 }
+        whatsapp: { type: ["string", "null"], maxLength: 30 }
+        phoneVerified: { type: boolean }
+        consentedAt: { type: string, maxLength: 40 }
     ListingPricingMode:
       type: string
       enum: [FIXED, NEGOTIABLE, OPEN_TO_OFFERS]
@@ -5123,6 +5148,10 @@ components:
         negotiable:
           type: boolean
           description: A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.
+        contactSharing:
+          $ref: "#/components/schemas/ListingContactSharing"
+        sellerContact:
+          $ref: "#/components/schemas/ListingSellerContact"
         status: { type: string, enum: [DRAFT, PUBLISHED, PAUSED, ARCHIVED] }
         createdAt: { type: string }
         updatedAt:
@@ -5154,6 +5183,8 @@ components:
         imageUrls: { type: array, maxItems: 6, items: { type: string, maxLength: 2000 } }
         contactPhone: { type: ["string", "null"], maxLength: 30 }
         negotiable: { type: boolean }
+        contactSharing:
+          $ref: "#/components/schemas/ListingContactSharing"
     ListingStatusAction:
       type: object
       required: [action]
@@ -5186,6 +5217,8 @@ components:
         imageUrls: { type: array, maxItems: 6, items: { type: string, maxLength: 2000 } }
         contactPhone: { type: ["string", "null"], maxLength: 30 }
         negotiable: { type: boolean }
+        contactSharing:
+          $ref: "#/components/schemas/ListingContactSharing"
     OrderItem:
       type: object
       required: [listingId, listingTitle, listingImageUrl, quantity, unitPrice, total, currency, fulfilmentType]
@@ -5263,11 +5296,16 @@ components:
         counterpart:
           type: object
           nullable: true
-          required: [role, name, phone]
+          required: [role, name, phone, phoneVerified]
           properties:
             role: { type: string, enum: [BUYER, SELLER] }
             name: { type: string }
-            phone: { type: string }
+            phone:
+              type: ["string", "null"]
+              description: The seller's number reaches the buyer only with the seller's explicit consent on the listing; null otherwise.
+            phoneVerified:
+              type: boolean
+              description: True only when this exact number is a verified account number.
         settlementPreference:
           type: object
           nullable: true

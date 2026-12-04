@@ -14,6 +14,7 @@ import {
 } from "@workspace/db";
 import { and, asc, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import type { ListingRecord } from "./dinar-data";
+import { contactSharingOf } from "./listing-contact-consent";
 import { acceptsPriceProposals, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { marketError, type marketFor } from "./markets";
 import {
@@ -204,6 +205,8 @@ export function listing(
     // Explicit listing consent is still private; only seller-owned management
     // responses may include it. Buyers use the order-bound release authority.
     contactPhone: includeSellerContact && typeof row.data.contactPhone === "string" ? row.data.contactPhone : null,
+    // P2: the seller's own consent state, returned to the seller only (buyers get sellerContact).
+    ...(includeSellerContact && contactSharingOf(row.data) ? { contactSharing: contactSharingOf(row.data) } : {}),
     negotiable: acceptsPriceProposals(representation),
     unitPrice:
       row.unitPriceMinor === null
