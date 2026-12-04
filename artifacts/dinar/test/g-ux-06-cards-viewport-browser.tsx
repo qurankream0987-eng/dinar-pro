@@ -46,7 +46,7 @@ const profile: BusinessPayload = {
   name: "Al-Noor Electrical Maintenance Center",
   description: "صيانة كهربائية منزلية وتجارية في عمّان والزرقاء",
   businessType: "SERVICES",
-  status: "PAUSED",
+  status: "SUSPENDED",
   canPublish: true,
   publishable: true,
   verificationStatus: "VERIFIED",

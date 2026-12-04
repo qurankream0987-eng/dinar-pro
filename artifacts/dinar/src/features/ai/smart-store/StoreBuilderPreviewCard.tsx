@@ -58,15 +58,22 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
     [sectorOverride, business.businessType, business.businessTypeLabel, business.description, storeName],
   );
 
-  const isPublished =
-    business.status === "ACTIVE" ||
-    business.status === "PUBLISHED" ||
-    business.publicationEligibility === "PUBLISHED";
+  // Operating status as stored by the server (DRAFT, ACTIVE, SUSPENDED, CLOSED); anything else shows no badge.
+  const STATUS_LABELS: Record<string, { ar: string; en: string; active: boolean }> = {
+    DRAFT: { ar: "مسودة — غير منشور بعد", en: "Draft — Not Published Yet", active: false },
+    ACTIVE: { ar: "نشط", en: "Active", active: true },
+    SUSPENDED: { ar: "موقوف", en: "Suspended", active: false },
+    CLOSED: { ar: "مغلق", en: "Closed", active: false },
+  };
+  const statusInfo = business.status ? STATUS_LABELS[business.status] : undefined;
+  const isActive = statusInfo?.active === true;
+  const isDraft = business.status === "DRAFT";
 
   const missingKey = business.missingField?.trim();
   const quickEdits = isEn ? blueprint.quickEditPromptsEn : blueprint.quickEditPromptsAr;
   const listingsCount = business.summary?.total ?? business.listings?.length ?? 0;
-  const draftsCount = business.drafts?.length ?? 0;
+  // Only when the server sent the drafts list for this view; never a default zero.
+  const draftsCount = Array.isArray(business.drafts) ? business.drafts.length : undefined;
 
   return (
     <StoreThemeScope sector={blueprint.sector} themeId={themeOverride} dir={dir}>
@@ -83,24 +90,21 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
               </h3>
               <p className="text-xs text-muted-foreground">{isEn ? blueprint.labelEn : blueprint.labelAr}</p>
             </div>
-            <span
-              data-testid="store-builder-status-badge"
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
-              style={{
-                backgroundColor: isPublished ? "var(--store-accent)" : "var(--store-surface-tint)",
-                color: isPublished ? "var(--store-accent-fg)" : "var(--foreground)",
-                border: "1px solid var(--store-border-tint)",
-              }}
-            >
-              {isPublished ? <CheckCircle2 size={12} aria-hidden="true" /> : <CircleDashed size={12} aria-hidden="true" />}
-              {isPublished
-                ? isEn
-                  ? "Published"
-                  : "منشور"
-                : isEn
-                  ? "Draft — Not Published Yet"
-                  : "مسودة — غير منشور بعد"}
-            </span>
+            {statusInfo && (
+              <span
+                data-testid="store-builder-status-badge"
+                data-status={business.status}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                style={{
+                  backgroundColor: isActive ? "var(--store-accent)" : "var(--store-surface-tint)",
+                  color: isActive ? "var(--store-accent-fg)" : "var(--foreground)",
+                  border: "1px solid var(--store-border-tint)",
+                }}
+              >
+                {isActive ? <CheckCircle2 size={12} aria-hidden="true" /> : <CircleDashed size={12} aria-hidden="true" />}
+                {isEn ? statusInfo.en : statusInfo.ar}
+              </span>
+            )}
           </div>
         }
         footer={
@@ -150,10 +154,12 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
                 <strong className="text-foreground tabular-nums">{business.summary.published}</strong>
               </span>
             )}
-            <span>
-              {isEn ? "Saved drafts:" : "المسودات المحفوظة:"}{" "}
-              <strong className="text-foreground tabular-nums">{draftsCount}</strong>
-            </span>
+            {draftsCount !== undefined && (
+              <span>
+                {isEn ? "Saved drafts:" : "المسودات المحفوظة:"}{" "}
+                <strong className="text-foreground tabular-nums">{draftsCount}</strong>
+              </span>
+            )}
           </div>
 
           {/* Conversational Revision Shortcuts */}
@@ -161,7 +167,7 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
             <div className="space-y-1.5 border-t border-border/60 pt-2.5">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
                 <Sparkles size={12} aria-hidden="true" />
-                {isEn ? "Revise conversationally:" : "عدّل المسودة بالمحادثة:"}
+                {isEn ? "Revise conversationally:" : isDraft ? "عدّل المسودة بالمحادثة:" : "عدّل بالمحادثة:"}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {quickEdits.map((cmd) => (

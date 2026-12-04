@@ -44,7 +44,9 @@ test("SS01.2 StoreBuilderPreviewCard adapts to SERVICES sector without physical 
   const html = renderToStaticMarkup(<StoreBuilderPreviewCard business={payload} dir="rtl" />);
   assert.match(html, /data-sector="SERVICES"/);
   assert.doesNotMatch(html, /SERVICE_SCHEDULER/);
-  assert.match(html, /منشور/);
+  assert.match(html, /data-status="ACTIVE"/);
+  assert.match(html, /نشط/);
+  assert.doesNotMatch(html, /مسودة — غير منشور/);
   assert.doesNotMatch(html, /FULFILLMENT_DELIVERY/);
   assert.doesNotMatch(html, /store-builder-confirm-publish/);
 });
@@ -55,7 +57,7 @@ test("SS01.3 server PROFILE payload: no publish control even with canPublish, co
     businessId: "biz-food-2",
     name: "مطبخ الياسمين",
     businessType: "FOOD",
-    status: "PAUSED",
+    status: "SUSPENDED",
     canPublish: true,
     publishable: true,
     summary: { total: 7, published: 3, paused: 0 },
@@ -69,5 +71,26 @@ test("SS01.3 server PROFILE payload: no publish control even with canPublish, co
   assert.match(html, /Items:/);
   assert.match(html, /Published:/);
   assert.doesNotMatch(html, /Published items:/);
+  assert.match(html, /data-status="SUSPENDED"/);
+  assert.match(html, /Suspended/);
+  assert.doesNotMatch(html, /Draft/);
+  // PROFILE carries no drafts list, so no drafts count is shown (never a default zero).
+  assert.doesNotMatch(html, /Saved drafts/);
   assert.equal(sent, 0);
+});
+
+test("SS01.4 unknown status shows no badge; drafts count appears only when the server sends drafts", () => {
+  const unknown = renderToStaticMarkup(
+    <StoreBuilderPreviewCard business={{ view: "PROFILE", businessId: "b", name: "x", status: "SOMETHING_NEW" }} dir="rtl" />,
+  );
+  assert.doesNotMatch(unknown, /store-builder-status-badge/);
+  assert.doesNotMatch(unknown, /المسودات المحفوظة/);
+  const withDrafts = renderToStaticMarkup(
+    <StoreBuilderPreviewCard
+      business={{ view: "SETUP", businessId: "b", status: "DRAFT", drafts: [] } as unknown as BusinessPayload}
+      dir="rtl"
+    />,
+  );
+  assert.match(withDrafts, /مسودة — غير منشور بعد/);
+  assert.match(withDrafts, /المسودات المحفوظة/);
 });
