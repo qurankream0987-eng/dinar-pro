@@ -25,6 +25,12 @@ import { cashEngineEnabled } from "../src/lib/payments/cash";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_W08_ACCEPTANCE");
+// Test 5 opens an electronic test payment through /payments/intents, which answers 404 unless the
+// payment simulation switch is on (routes/payments.ts paymentSimulationEnabled). Say so up front
+// instead of failing later with a bare 404.
+if (process.env.BDINAR_WAVE4_ACCEPTANCE !== "development") {
+  throw new Error("Wave 08 cash acceptance also needs BDINAR_WAVE4_ACCEPTANCE=development (payment simulation for the electronic-conflict case).");
+}
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
