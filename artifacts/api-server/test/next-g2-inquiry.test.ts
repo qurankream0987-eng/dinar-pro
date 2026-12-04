@@ -300,9 +300,17 @@ await test("P1-RECALL the open deal stays in each party's operation state, never
   const before = modelInputs.length;
   const elsewhere = await conversation(buyer);
   await say(buyer, elsewhere, "ما هي عاصمة الأردن؟");
-  await say(buyer, elsewhere, "وين وصلت صفقتي؟");
+  await say(buyer, elsewhere, "شو الأخبار عندي؟");
   const sent = JSON.stringify(modelInputs.slice(before).at(-1) ?? []);
   assert.ok(sent.includes("openDeals") && sent.includes(TOKEN), "the deal reaches the model's context");
+  // P2.3: naming the deal recalls it deterministically from the database (no model call needed).
+  const calls = modelInputs.length;
+  const recalled = await say(buyer, elsewhere, `وين وصلت صفقة ${TOKEN}؟`);
+  assert.match(recalled.body, new RegExp(`صفقة «[^»]*${TOKEN}[^»]*»: أنت المشتري`), recalled.body);
+  assert.equal(inquiryOf(recalled)?.inquiry?.view, "STATUS", "the thread itself is reopened");
+  assert.equal(modelInputs.length, calls);
+  const strangerRecall = await say(stranger, await conversation(stranger), `وين وصلت صفقة ${TOKEN}؟`);
+  assert.doesNotMatch(strangerRecall.body, new RegExp(TOKEN), "a stranger never sees someone else's deal");
 });
 
 await test("G2-16 spam: unanswered-message limit, rate limit, contact details and unsolicited contact are refused", async () => {

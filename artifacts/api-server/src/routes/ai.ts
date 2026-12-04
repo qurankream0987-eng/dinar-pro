@@ -2638,6 +2638,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             toolResult.query?.kind === "ORDERS" ||
             toolResult.query?.kind === "CONNECT" ||
             toolResult.query?.kind === "INQUIRY" ||
+            toolResult.query?.kind === "DEAL_RECALL" ||
             toolResult.query?.kind === "CONTROL" ||
             SMART_STATE_KINDS.includes(String(toolResult.query?.kind))) &&
           toolResult.resultSetId &&

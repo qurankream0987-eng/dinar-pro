@@ -70,6 +70,7 @@ import { adsIntent, executeAdsAssistantTurn } from "./ads-assistant-turn";
 import { executeBuyerTurn, executePurchaseTurn, executeOrderContactRequest, reviewQuantity } from "./buyer-turn";
 import { executeDealPaymentTurn } from "./deal-payment-turn";
 import { executeOrderContactConsentTurn } from "./order-contact-turn";
+import { executeDealRecallTurn } from "./deal-recall-turn";
 import { executeSellerClassificationTurn } from "./seller-classification-turn";
 import { executeMerchantPolicyTurn } from "./merchant-policy-turn";
 import { executeListingFactQuestion } from "./listing-fact-question";
@@ -1509,6 +1510,14 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   if (policy) {
     options.onToolSelected?.(policy.tool);
     return policy;
+  }
+  // P2.3: «وين وصلت صفقة السماعة؟» — the actor's own deal, recalled from the database.
+  const recall = isMarketAvailable(context.market) && !context.imageObjectPaths?.length
+    ? await executeDealRecallTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId })
+    : null;
+  if (recall) {
+    options.onToolSelected?.(recall.tool);
+    return recall;
   }
   // P2.1b: a party's own consent to share their number with the other party of one order.
   const contactConsent = isMarketAvailable(context.market)
