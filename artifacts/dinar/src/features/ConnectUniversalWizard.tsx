@@ -25,7 +25,14 @@ function detectAnySiteClient(raw: string): { ok: true; site: DetectedSite } | { 
   } catch { return { ok: false, error: "صيغة الرابط غير صالحة." }; }
 }
 
+/**
+ * Until the server verifies site ownership (Connect phase), the wizard is an honest preview: the
+ * analysis is labelled «initial, unverified» and the verification step is «coming soon» — no tag is
+ * handed out and nothing claims the site is ready or connected. Passing `onConnect` (a real server
+ * verification) restores the full verification step below unchanged.
+ */
 export function ConnectUniversalWizard({ onConnect }: { onConnect?: (hostname: string, method: VerifyTab) => void }) {
+  const verificationLive = Boolean(onConnect);
   const [rawUrl, setRawUrl] = useState("");
   const [site, setSite] = useState<DetectedSite | null>(null);
   const [error, setError] = useState("");
@@ -67,6 +74,18 @@ export function ConnectUniversalWizard({ onConnect }: { onConnect?: (hostname: s
       </form>
       {error && <p role="alert" className="text-xs font-medium text-destructive">{error}</p>}
       {site && (
+        !verificationLive ? (
+        <div className="space-y-3 rounded-xl border border-border/70 bg-muted/30 p-3.5" data-testid="universal-site-preview">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-sm font-bold text-foreground"><Globe2 size={16} className="text-muted-foreground" aria-hidden /> تحليل مبدئي: <bdi dir="ltr">{site.hostname}</bdi></span>
+            <span className="rounded-full border border-border bg-background/70 px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">{site.platform}</span>
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">هذا تحليل من متصفحك فقط، ولم يُتحقق بعد من ملكية الموقع ولم يُربط بجاسم.</p>
+          <p className="flex items-center gap-2 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs font-semibold text-foreground" data-testid="universal-site-verification-soon">
+            <ShieldCheck size={14} className="shrink-0 text-amber-500" aria-hidden /> التحقق من ملكية الموقع وربطه تلقائيًا: قريبًا
+          </p>
+        </div>
+        ) : (
         <div className="space-y-3 rounded-xl border border-emerald-500/30 bg-emerald-500/8 p-3.5" data-testid="universal-site-ready">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-sm font-bold text-foreground"><CheckCircle2 size={16} className="text-emerald-500" aria-hidden /> جاهز للربط: <bdi dir="ltr">{site.hostname}</bdi></span>
@@ -101,6 +120,7 @@ export function ConnectUniversalWizard({ onConnect }: { onConnect?: (hostname: s
           )}
           <p className="flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground"><ShieldCheck size={13} className="text-emerald-500" aria-hidden /> مسار القراءة المقترح: <bdi dir="ltr" className="font-mono">{site.catalogHint}</bdi></p>
         </div>
+        )
       )}
     </section>
   );

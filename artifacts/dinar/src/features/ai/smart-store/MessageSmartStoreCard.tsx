@@ -23,8 +23,7 @@ function Live({ initial }: { initial: SmartStoreCard }) {
       tone={live.card.status === "ERROR" ? "DANGER" : live.card.status === "STALE" ? "WARNING" : "GOLD"}
       preserveMounted
     >
-      <SmartStoreCardView card={live.card} onEvent={live.send} busy={live.busy} />
-      {live.error && <p role="alert" className="mt-1 text-xs">{live.error}</p>}
+      <SmartStoreCardView card={live.card} onEvent={live.send} busy={live.busy} stale={live.stale} error={live.error || undefined} />
     </CardContinuitySlot>
   );
 }

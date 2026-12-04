@@ -43,6 +43,9 @@ import { attachTransactionLocation, selectDeliveryMethod } from "../src/lib/deli
 import { resolveMarket } from "../src/lib/markets";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+/** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
+const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -448,7 +451,7 @@ await focused("F5-07", "results → review → quantity → «وصله لي» �
   assert.equal(placed.surface, "ORDER", placed.body);
   orderId = placed.payload.resourceId;
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
-  assert.deepEqual([order!.quantity, order!.data.commissionRateBps, order!.data.paymentMode], [2, 1000, "TEST_NO_TRANSFER"]);
+  assert.deepEqual([order!.quantity, order!.data.commissionRateBps, order!.data.paymentMode], [2, await policyBpsAt(order!.marketId, order!.createdAt), "TEST_NO_TRANSFER"]);
   const requested = await turn(buyer, "أرسل موقعي");
   assert.equal(requested.surface, "LOCATION_PERMISSION_REQUEST");
   const preview = await turn(buyer, "مشاركة موقعي الحالي", { location: { source: "DEVICE", latitude: 31.955555, longitude: 35.944444, accuracyMeters: 14 }, locationRequestId: requested.payload.resultSetId });
@@ -529,7 +532,7 @@ await focused("F5-10", "sponsored results are labelled and never «best» becaus
   assert.match(best.body, /الممولة لا تحصل على أي أفضلية/);
   assert.ok(best.payload.listings.every((listing: any) => !listing.isSponsored), "no paid slot in a chosen ranking");
   const order = (await db.select().from(orders).where(eq(orders.id, orderId)))[0]!;
-  assert.equal(order.data.commissionRateBps, 1000, "promotion never changes order commission");
+  assert.equal(order.data.commissionRateBps, await policyBpsAt(order.marketId, order.createdAt), "promotion never changes order commission");
 });
 
 // ─── Employment and driver ───────────────────────────────────────────────────

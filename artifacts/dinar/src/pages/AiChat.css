@@ -2779,7 +2779,11 @@ body:has(.dinar-chatgpt) {
 .jassim-pulse-delay-1 { animation-delay: -2.4s; }
 .jassim-pulse-delay-2 { animation-delay: -4.8s; }
 
-.dinar-chatgpt.ai-shell > :not(.jassim-circuit-bg) {
+/* Content sits above the circuit backdrop. Zero specificity (:where): an element that sets its own
+   position or layer (the floating mobile history and basket controls are absolute, z-index 5) keeps it.
+   At higher specificity this rule made those controls relative, and on a phone the basket covered the
+   history control. */
+:where(.dinar-chatgpt.ai-shell > :not(.jassim-circuit-bg)) {
   position: relative;
   z-index: 1;
 }

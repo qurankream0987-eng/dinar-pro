@@ -16,6 +16,8 @@
     "./g2-smart-cards-options.test.tsx",
     "./g3-conversation-streaming.test.tsx",
     "./g4-deal-agreement-cards.test.tsx",
-    "./g5-copy-glossary.test.tsx"
+    "./g5-copy-glossary.test.tsx",
+    "./model-card-fences.test.tsx",
+    "./smart-card-sync.test.ts"
   ]
 }

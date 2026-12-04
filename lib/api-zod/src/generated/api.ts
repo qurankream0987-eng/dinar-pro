@@ -3657,6 +3657,7 @@ export const PreviewAiConversationResponse = zod.object({
   "description": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(previewAiConversationResponseBlocksItemPayloadTutorialStepsMin).max(previewAiConversationResponseBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -3807,6 +3808,25 @@ export const PreviewAiConversationResponse = zod.object({
 
 
 /**
+ * Derived from existing rows: a listing draft the draft engine would still resume (neither published nor cancelled, even after side questions), or a review still awaiting the owner's confirmation (the same lapse rule as confirming it). At most three, newest first.
+ * @summary What the signed-in user left unfinished in their recent conversations (read-only)
+ */
+export const getAiUnfinishedResponseItemsItemTitleMax = 80;
+
+export const getAiUnfinishedResponseItemsMax = 3;
+
+
+
+export const GetAiUnfinishedResponse = zod.object({
+  "items": zod.array(zod.object({
+  "conversationId": zod.string(),
+  "kind": zod.enum(['LISTING_DRAFT', 'PENDING_REVIEW']),
+  "title": zod.string().max(getAiUnfinishedResponseItemsItemTitleMax)
+})).max(getAiUnfinishedResponseItemsMax)
+})
+
+
+/**
  * @summary Create a DINAR AI conversation
  */
 export const CreateAiConversationResponse = zod.object({
@@ -3898,6 +3918,8 @@ export const createAiGuestHandoffBodyContinuationBodyMax = 2000;
 
 export const createAiGuestHandoffBodyContinuationListingIdMax = 200;
 
+export const createAiGuestHandoffBodyDraftDraftStepMax = 40;
+
 
 
 export const CreateAiGuestHandoffBody = zod.object({
@@ -3913,7 +3935,11 @@ export const CreateAiGuestHandoffBody = zod.object({
   "messageId": zod.uuid(),
   "body": zod.string().min(1).max(createAiGuestHandoffBodyContinuationBodyMax),
   "listingId": zod.string().min(1).max(createAiGuestHandoffBodyContinuationListingIdMax).optional()
-}).optional()
+}).optional(),
+  "draft": zod.object({
+  "draft": zod.record(zod.string(), zod.unknown()),
+  "draftStep": zod.string().max(createAiGuestHandoffBodyDraftDraftStepMax)
+}).optional().describe('Guest-first: the guest\'s listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller\'s own review; never published by the handoff.\n')
 })
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadSearchStateSearchMax = 200;
@@ -4150,6 +4176,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "description": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadTutorialStepsMin).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -4547,6 +4574,7 @@ export const GetAiConversationResponse = zod.object({
   "description": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(getAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMin).max(getAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -4982,6 +5010,7 @@ export const CopyAiConversationResponse = zod.object({
   "description": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(copyAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMin).max(copyAiConversationResponseMessagesItemBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -5432,6 +5461,7 @@ export const AddAiListingToCartResponse = zod.object({
   "description": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadTutorialStepsItemDescriptionMax)
 })).min(addAiListingToCartResponseAssistantMessageBlocksItemPayloadTutorialStepsMin).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadTutorialStepsMax)
 }).optional(),
+  "authMode": zod.enum(['LOGIN', 'REGISTER']).optional().describe('For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.'),
   "guestSellerIntent": zod.boolean().optional().describe('Guest-only marker allowing same-market seller intent to be resumed after authentication.'),
   "employment": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side.'),
   "delivery": zod.record(zod.string(), zod.unknown()).optional().describe('Allowlisted delivery/location view for the order\'s own participant, rebuilt server-side on every read. Stored copies never contain coordinates or address text.\n'),
@@ -9175,7 +9205,15 @@ export const GetSmartStoreCardResponse = zod.record(zod.string(), zod.unknown())
 
 
 /**
- * One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices (no order, no payment). A stale revision returns 409 with the current card.
+ * Guest-first: a smart store card for a guest, rebuilt from live published listings with the guest's taps replayed (max 30). Nothing is stored and nothing is added to a cart (PRIMARY_ACTION is never applied; adding needs an account). Shares the guest preview rate limit.
+ */
+export const GuestSmartStoreCardBody = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+export const GuestSmartStoreCardResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices, only while those are still the prices shown (no order, no payment). A stale revision returns 409 with the current card.
  */
 export const ApplySmartStoreCardEventParams = zod.object({
   "id": zod.uuid()

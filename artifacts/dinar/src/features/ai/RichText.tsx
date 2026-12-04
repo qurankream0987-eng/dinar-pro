@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { AnswerCard, detectAnswerCardLanguage } from "./AnswerCards";
-import { isLiveInteractiveCardLanguage, LiveInteractiveCard } from "./LiveInteractiveCards";
+import { isLiveInteractiveCardLanguage, isUntrustedCardLanguage, LiveInteractiveCard } from "./LiveInteractiveCards";
 import { inlineText, parseRichText, textDirection, type Inline, type RichBlock } from "./rich-text";
 import { segmentBidiText } from "./stream-ux";
 
@@ -94,6 +94,8 @@ function Block({ block }: { block: RichBlock }) {
         if (isLiveInteractiveCardLanguage(block.language)) {
           return <LiveInteractiveCard language={block.language} code={block.code} />;
         }
+        // A model-written commercial card is shown as plain code, never drawn as a card (card engine 1A-3).
+        if (isUntrustedCardLanguage(block.language)) return <CodeBlock language="text" code={block.code} />;
         const card = detectAnswerCardLanguage(block.language, block.code);
         if (card) return <AnswerCard language={card} code={block.code} />;
       }

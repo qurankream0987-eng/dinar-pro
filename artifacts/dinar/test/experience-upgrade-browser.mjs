@@ -161,9 +161,16 @@ async function loginInBrowser(page, actor) {
   } catch {
     throw new Error(`login form missing for ${actor}; url=${page.url()}; body=${(await page.locator("body").innerText()).slice(0, 500)}`);
   }
+  // The actors have Kuwaiti numbers (+965): choose the dial code a Kuwaiti user would. Without it the
+  // form keeps the launch country (+962) and the sign-in is rightly refused.
+  await page.getByTestId("select-dial-code").click();
+  await page.getByTestId("button-country-KW").click();
   await phoneInput.fill(auth[actor].phoneNumber);
   await page.locator('input[name="password"]').fill(auth[actor].password);
   await page.getByTestId("button-auth-submit").click();
+  // Sign-in now happens inside the conversation page, whose composer is already visible: wait for
+  // the page to leave /login (the real end of sign-in), then for the composer.
+  await page.waitForURL((url) => url.pathname !== "/login", { timeout: 20_000 });
   await ready(page);
   const me = await page.evaluate(async () => {
     const response = await fetch("/api/auth/me");
@@ -1491,6 +1498,484 @@ try {
     } finally { await shot(page, "audit-system-theme-changes").catch(() => {}); await context.close(); }
   });
 
+  // Sign-in inside the conversation: the guest asks in their own words or uses the account button,
+  // signs in on the card in place (no /login page), and the action started before signing in
+  // resumes in the same conversation. One live sign-in form at a time, at 390 and 1440.
+  await journey("in-chat-sign-in-continuity", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "authCardG"], [1440, "authCardH"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.21" : "198.18.202.22" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        const paths = [];
+        page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) paths.push(new URL(frame.url()).pathname); });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        let asked = await send(page, `ابحث عن ألواح شمسية ${token}`);
+        const jordan = asked.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) asked = await click(page, jordan);
+        check(asked.text.includes(token), "the guest search is answered", asked.text.slice(0, 200));
+        // An action that needs an account, then the guest's own words for signing up.
+        const sell = `ابي ابيع كاميرا كانون ${token}`;
+        await send(page, sell);
+        const register = await send(page, "ابي افتح حساب عندكم");
+        check((await register.locator.getByTestId("guest-sign-in-card").count()) === 1, "«ابي افتح حساب عندكم» opens the sign-in card in the conversation");
+        check(await register.locator.getByRole("heading", { name: "أنشئ حسابك" }).isVisible(), "a sign-up request opens the card on the register form");
+        // The guest's own words for signing in, then the account button: one live form, never a stack.
+        await send(page, "أبغى أدخل حسابي");
+        // Phone: the history drawer's account row. Desktop: the expanded sidebar's account row.
+        if (width < 1024) await page.getByTestId("button-toggle-conversation-history").click();
+        await page.getByTestId("link-history-account").click();
+        await page.waitForTimeout(400);
+        const live = await page.getByTestId("guest-sign-in-card").count();
+        const earlier = await page.getByTestId("guest-sign-in-card-earlier").count();
+        check(live === 1, `exactly one live sign-in form (found ${live}, earlier ${earlier})`);
+        check(!paths.includes("/login") && new URL(page.url()).pathname === "/", "the account button stays in the conversation", paths.join(","));
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        // A wrong password keeps the card in place with an error, then the real sign-in.
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill("wrong-password-000");
+        await card.getByTestId("button-auth-submit").click();
+        await card.getByRole("alert").first().waitFor({ timeout: 15_000 });
+        check(new URL(page.url()).pathname === "/", "a refused sign-in stays in the conversation");
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        const me = await context.request.get(`${apiOrigin}/api/auth/me`);
+        check(me.status() === 200 && (await me.json()).user.id === users[actor], `${actor} signed in from the card`);
+        // The pending action — not «سجلني» — is what resumes, with the whole transcript.
+        const handoff = handoffs[0];
+        // Guest-first: a guest's sale is a real draft before signing in; it returns as that draft
+        // (nothing to replay), and the sign-in request itself is never the action resumed.
+        check(/كانون/.test(String(handoff.draft?.draft?.title ?? "")) && handoff.continuation?.body !== "ابي افتح حساب عندكم", "the sale started before signing in returns as its draft", JSON.stringify({ draft: handoff.draft?.draft?.title, continuation: handoff.continuation }));
+        check(handoff.messages.some((message) => message.body.includes(`ابحث عن ألواح شمسية ${token}`)), "the guest search travels with the conversation");
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        await page.getByText(`ابحث عن ألواح شمسية ${token}`).first().waitFor({ timeout: 20_000 });
+        await page.getByText(sell).first().waitFor({ timeout: 20_000 });
+        check(!paths.includes("/login"), "signing in never left the conversation", paths.join(","));
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "no sign-in form remains once signed in");
+        await shot(page, `in-chat-sign-in-${width}`);
+        results.push({ width, live, earlier, overflowX, draftReturned: Boolean(handoff.draft) });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview, login and guest-handoff APIs with the production web UI" };
+  });
+
+  // Owner decision (Phase B): a guest conversation from another market keeps its words only. No
+  // result, card, price or pending action moves; the pending request is offered and runs again
+  // in the account's market only when the user asks. (Guests default to KW here; actors are JO.)
+  await journey("cross-market-guest-handoff", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "crossMarketI"], [1440, "crossMarketJ"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.31" : "198.18.202.32" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        const guestMarket = await page.evaluate(async () => (await (await fetch("/api/auth/me")).json()));
+        check(guestMarket.marketId === "KW" && guestMarket.marketChosen === false, "a new guest is on the default market, not a chosen one", JSON.stringify(guestMarket));
+        let pendingRequest = null;
+        if (width === 390) {
+          // A real default-market guest conversation.
+          await send(page, `ابي افتح حساب عندكم ${token}`);
+        } else {
+          // A pending request left in another market (the page re-reads it as this guest's record;
+          // the «chosen market» wording is covered by the unit tests).
+          pendingRequest = `ابحث عن ألواح شمسية ${token}`;
+          await page.evaluate(({ request }) => {
+            const user = { id: crypto.randomUUID(), role: "USER", body: request, createdAt: new Date().toISOString(), blocks: [] };
+            const reply = { id: crypto.randomUUID(), role: "ASSISTANT", body: "وجدت عرضين بسعر 30 د.ك", createdAt: new Date().toISOString(), blocks: [{ type: "LISTING_RESULTS", version: 1, payload: { listings: [] } }] };
+            sessionStorage.setItem("dinar-guest-handoff", JSON.stringify({ marketId: "KW", handoffId: crypto.randomUUID(), context: {}, messages: [user, reply], authIntent: { messageId: user.id, marketId: "KW" } }));
+          }, { request: pendingRequest });
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await ready(page);
+        }
+        await page.getByTestId(width < 1024 ? "button-toggle-conversation-history" : "link-history-account").click();
+        if (width < 1024) await page.getByTestId("link-history-account").click();
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        const handoff = handoffs[0];
+        check(handoff.marketId === "JO", "the words move under the account's market", handoff.marketId);
+        check(!handoff.continuation, "no pending action is resumed by itself", JSON.stringify(handoff.continuation));
+        check(!handoff.messages.some((m) => /30 د\.ك/.test(m.body)), "no earlier-market price moves");
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        await page.getByText(/نقلتُ نص محادثتك إلى سوق الأردن/).first().waitFor({ timeout: 20_000 });
+        if (pendingRequest) {
+          const offer = page.getByTestId("cross-market-offer");
+          await offer.waitFor({ timeout: 20_000 });
+          await shot(page, `cross-market-offer-${width}`);
+          const before = await assistants(page).count();
+          await offer.getByTestId("button-cross-market-continue").click();
+          await settle(page, before);
+          check((await page.getByTestId("cross-market-offer").count()) === 0, "the offer is gone once used");
+          const answered = (await assistants(page).last().innerText()).replace(/\s+/g, " ");
+          check(answered.includes(token) || /ألواح|لوح/.test(answered), "the request runs again in the account's market", answered.slice(0, 200));
+        } else {
+          check((await page.getByTestId("cross-market-offer").count()) === 0, "nothing is offered when nothing was pending");
+          await page.getByText(`ابي افتح حساب عندكم ${token}`).first().waitFor({ timeout: 20_000 });
+        }
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, moved: handoff.messages.length, offered: Boolean(pendingRequest), overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real login, guest-handoff and preview APIs with the production web UI" };
+  });
+
+  // B1: an operation survives a general question and a closed browser. The sale draft (390) and
+  // the purchase review (1440) are rebuilt from server rows when the user returns; the home page
+  // says what was left unfinished, and opening it shows the same card at the same step.
+  await journey("resume-after-browser-close", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor, kind] of [[390, "resumeK", "draft"], [1440, "resumeL", "review"]]) {
+      const size = { width, height: width === 390 ? 844 : 900 };
+      const first = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.41" : "198.18.202.42" });
+      let second;
+      try {
+        await first.page.setViewportSize(size);
+        await loginInBrowser(first.page, actor);
+        const page = first.page;
+        let cardText;
+        if (kind === "draft") {
+          const draft = await send(page, `ابي ابيع كاميرا كانون ${token}`);
+          await draft.locator.getByTestId("draft-review").waitFor({ timeout: 20_000 });
+          cardText = (await draft.locator.getByTestId("draft-review").innerText()).replace(/\s+/g, " ");
+        } else {
+          let found = await send(page, `ابحث عن ألواح شمسية ${token}`);
+          const jordan = found.locator.getByTestId("button-inline-market-JO");
+          if (await jordan.count()) found = await click(page, jordan);
+          const review = await send(page, "أبي الأول");
+          await review.locator.getByTestId("purchase-review").waitFor({ timeout: 20_000 });
+          cardText = (await review.locator.getByTestId("purchase-review").innerText()).replace(/\s+/g, " ");
+        }
+        // A general question in the middle of the operation.
+        const general = await send(page, "ما هي عاصمة الأردن؟");
+        const generalBlocks = await general.locator.locator('[data-testid="ai-workflow"], [data-testid="purchase-review"], [data-testid="draft-review"]').count();
+        const conversationId = new URL(page.url()).searchParams.get("c") ?? await page.evaluate(async () => {
+          const rows = await (await fetch("/api/ai/conversations")).json();
+          return rows[0]?.id;
+        });
+        const unfinishedBefore = await page.evaluate(async () => (await (await fetch("/api/ai/unfinished")).json()).items);
+        const shapeBefore = await page.evaluate(async (id) => {
+          const data = await (await fetch(`/api/ai/conversations/${id}`)).json();
+          return (data.messages ?? []).map((m) => `${String(m.role ?? m.actor ?? "?")[0]}:${(m.body ?? "").slice(0, 24)}|${(m.blocks ?? []).map((b) => `${b.type}/${b.payload?.surface ?? ""}/${String(b.payload?.resultSetId ?? "").slice(0, 8)}/${b.payload?.purchaseReview?.status ?? ""}`).join(",")}`);
+        }, conversationId);
+        // Close the browser: a new context that keeps only the session cookie.
+        const cookies = await first.context.cookies();
+        await first.context.close();
+        second = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.43" : "198.18.202.44" });
+        await second.context.addCookies(cookies);
+        await second.page.setViewportSize(size);
+        await second.page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(second.page);
+        if (kind === "draft") {
+          const strip = second.page.getByTestId("unfinished-operations");
+          try {
+            await strip.waitFor({ timeout: 20_000 });
+          } catch {
+            throw new Error(`no unfinished operation on return (${kind} ${width}): before=${JSON.stringify(unfinishedBefore)} generalReply=${general.text.slice(0, 80)} generalCards=${generalBlocks} shape=${JSON.stringify(shapeBefore)}`);
+          }
+          const entry = strip.getByTestId("unfinished-draft");
+          check(await entry.count() === 1, "the home page names the unfinished draft", JSON.stringify(unfinishedBefore));
+          await shot(second.page, `resume-unfinished-${width}`);
+          await entry.click();
+          const card = second.page.getByTestId("draft-review").last();
+          await card.waitFor({ timeout: 20_000 });
+          const restored = (await card.innerText()).replace(/\s+/g, " ");
+          let at = 0;
+          while (at < cardText.length && cardText[at] === restored[at]) at += 1;
+          check(restored === cardText, "the draft card is restored at the same step", `differs at ${at}: «${cardText.slice(Math.max(0, at - 40), at + 120)}» ≠ «${restored.slice(Math.max(0, at - 40), at + 120)}»`);
+          await second.page.getByText("ما هي عاصمة الأردن؟").first().waitFor();
+          // Back to the operation: the same draft, never a second one.
+          await send(second.page, "كمّل الإعلان");
+          const titles = await second.page.locator('[data-testid="draft-field-title"]').allInnerTexts();
+          check(new Set(titles.map((t) => t.replace(/\s+/g, " ").trim())).size <= 1, "no second draft was started", JSON.stringify(titles));
+        } else {
+          // A review the conversation moved past is no longer confirmable (safety invariant): it is not
+          // listed as unfinished, and its card offers to review the same request again.
+          check(!unfinishedBefore.some((item) => item.kind === "PENDING_REVIEW"), "an outdated review is not offered as confirmable", JSON.stringify(unfinishedBefore));
+          if (width < 1024) await second.page.getByTestId("button-toggle-conversation-history").click();
+          await second.page.getByTestId(`conversation-${conversationId}`).click();
+          const card = second.page.getByTestId("purchase-review").last();
+          try {
+            await card.waitFor({ timeout: 20_000 });
+          } catch {
+            await shot(second.page, `resume-review-missing-${width}`);
+            throw new Error(`review card missing after opening ${conversationId}: url=${second.page.url()} body=${(await second.page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 400)}`);
+          }
+          check(/انتهت صلاحية/.test(await card.innerText()), "the restored review says it expired, with nothing changed");
+          check((await card.getByTestId("purchase-confirm").count()) === 0, "an expired review offers no confirm button");
+          await shot(second.page, `resume-expired-review-${width}`);
+          const before = await assistants(second.page).count();
+          await second.page.getByTestId("purchase-reopen").click();
+          const fresh = await settle(second.page, before);
+          const review = fresh.locator.getByTestId("purchase-review");
+          await review.waitFor({ timeout: 20_000 });
+          const freshText = (await review.innerText()).replace(/\s+/g, " ");
+          check(freshText.slice(0, 120) === cardText.slice(0, 120), "the same item is reviewed again, re-read from the server", `${cardText.slice(0, 120)} ≠ ${freshText.slice(0, 120)}`);
+          const confirmBefore = await assistants(second.page).count();
+          await review.getByTestId("purchase-confirm").click();
+          await settle(second.page, confirmBefore);
+          const cart = await second.page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+          check(Array.isArray(cart) && cart.length === 1 && cart[0].quantity === 1, "confirming the fresh review adds the item once", JSON.stringify(cart).slice(0, 200));
+        }
+        const overflowX = await second.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, kind, conversationId, generalQuestionAddedCards: generalBlocks, unfinishedBefore, overflowX });
+      } finally {
+        await first.context.close().catch(() => {});
+        if (second) await second.context.close().catch(() => {});
+      }
+    }
+    return { results, source: "real conversation turns, a closed and reopened browser context, server-rebuilt cards" };
+  });
+
+  // Guest-first (G4/G5): a guest talks and searches with no sign-in in the way, is told the
+  // conversation is temporary, and meets the sign-in card only when adding to a cart, with the
+  // reason. After sign-in the same add resumes as a review: nothing is added until confirmed.
+  await journey("guest-first-cart", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "guestM"], [1440, "guestN"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.51" : "198.18.202.52" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        await send(page, "ما هي فوائد الطاقة الشمسية للمنزل؟");
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "a general question asks for no account");
+        await page.getByTestId("guest-temporary-notice").waitFor({ timeout: 10_000 });
+        let found = await send(page, `ابحث عن ألواح شمسية ${token}`);
+        const jordan = found.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) found = await click(page, jordan);
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "searching asks for no account");
+        const add = found.locator.locator('[data-testid^="button-add-to-cart-"]').first();
+        await add.waitFor({ timeout: 20_000 });
+        const listingId = (await add.getAttribute("data-testid")).replace("button-add-to-cart-", "");
+        await add.click();
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.waitFor({ timeout: 10_000 });
+        check(await page.getByText(/السلة مرتبطة بحسابك/).first().isVisible(), "the sign-in card says why an account is needed");
+        check(await card.count() === 1, "one sign-in form");
+        await shot(page, `guest-cart-auth-${width}`);
+        // The cart card opens on «create a free account»; this actor already has one.
+        await card.getByRole("link", { name: "سجّل الدخول" }).click();
+        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        check(handoffs[0].continuation?.listingId === listingId && handoffs[0].continuation?.body === "أبي هذا", "the add resumes for the same listing", JSON.stringify(handoffs[0].continuation));
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        const review = page.getByTestId("purchase-review").last();
+        try {
+          await review.waitFor({ timeout: 30_000 });
+        } catch {
+          const last = (await assistants(page).last().innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+          const cartNow = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+          throw new Error(`no review after sign-in: last=${last} cart=${JSON.stringify(cartNow).slice(0, 160)}`);
+        }
+        const cartBefore = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cartBefore) && cartBefore.length === 0, "signing in added nothing by itself", JSON.stringify(cartBefore).slice(0, 160));
+        const before = await assistants(page).count();
+        await review.getByTestId("purchase-confirm").click();
+        await settle(page, before);
+        const cart = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cart) && cart.length === 1 && cart[0].listingId === listingId && cart[0].quantity === 1, "confirming adds the item once", JSON.stringify(cart).slice(0, 200));
+        await page.getByText("ما هي فوائد الطاقة الشمسية للمنزل؟").first().waitFor();
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, listingId, overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview, login, guest-handoff and cart APIs with the production web UI" };
+  });
+
+  // Guest-first (G1): a guest prepares a real listing draft with Jassim, with no account. Publishing
+  // asks for a free account with the reason; after sign-in the same draft returns, nothing is
+  // published, and only the seller's explicit confirmation publishes it, once.
+  await journey("guest-first-sell", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    const ANSWERS = {
+      title: `كاميرا كانون مستعملة ${token}`,
+      description: "كاميرا كانون مستعملة بحالة جيدة مع الشاحن والحقيبة",
+      price: "200",
+      quantity: "قطعة واحدة",
+      area: "عمان، خلدا",
+      fulfilment: "استلام",
+      contact: "محادثة جاسم فقط",
+      payment_methods: "كاش",
+      category: "إلكترونيات",
+    };
+    const draftOf = (page) => page.evaluate(() => {
+      const record = JSON.parse(sessionStorage.getItem("dinar-guest-handoff") ?? "null");
+      for (const message of [...(record?.messages ?? [])].reverse())
+        for (const block of message.blocks ?? [])
+          if (block.payload?.surface === "SELL") return { step: block.payload.draftStep, draft: block.payload.draft };
+      return null;
+    });
+    for (const [width, actor] of [[390, "guestP"], [1440, "guestQ"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.61" : "198.18.202.62" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        page.on("request", (request) => {
+          if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/api/ai/conversations/guest-handoff"))
+            handoffs.push(JSON.parse(request.postData() ?? "{}"));
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        let turn = await send(page, `ابي ابيع كاميرا كانون ${token} مستعملة بسعر 200 دينار`);
+        const jordan = turn.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) turn = await click(page, jordan);
+        await page.getByTestId("draft-review").last().waitFor({ timeout: 20_000 });
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "preparing a draft asks for no account");
+        const steps = [];
+        for (let round = 0; round < 14; round += 1) {
+          const state = await draftOf(page);
+          if (!state || state.step === "review") break;
+          steps.push(state.step);
+          const answer = ANSWERS[state.step] ?? (state.step.startsWith("attr") ? "غير محدد" : "التالي");
+          await send(page, answer);
+        }
+        const finished = await draftOf(page);
+        check(finished?.step === "review", `the guest finishes the draft (steps: ${steps.join(" → ")})`, JSON.stringify(finished).slice(0, 300));
+        check(/كانون/.test(String(finished.draft.title)), "the draft holds the guest's own words");
+        await shot(page, `guest-sell-draft-${width}`);
+        // Publishing needs an account: the reason, the sign-in card, nothing published.
+        const before = await assistants(page).count();
+        await page.getByTestId("draft-publish").last().click();
+        await settle(page, before);
+        await page.getByText(/إعلانك أصبح جاهزًا/).first().waitFor({ timeout: 10_000 });
+        const card = page.getByTestId("guest-sign-in-card");
+        await card.waitFor();
+        await card.getByRole("link", { name: "سجّل الدخول" }).click();
+        await card.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await card.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await card.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await card.locator('input[name="password"]').fill(auth[actor].password);
+        await card.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        check(handoffs[0].draft?.draftStep === "review" && /كانون/.test(String(handoffs[0].draft?.draft?.title)), "the same draft travels with the conversation", JSON.stringify(handoffs[0].draft).slice(0, 200));
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        const mine = async () => page.evaluate(async (title) => {
+          const rows = await (await fetch("/api/listings?own=true")).json().catch(() => []);
+          return (Array.isArray(rows) ? rows : rows.listings ?? []).filter((row) => String(row.title).includes(title)).length;
+        }, token);
+        await page.getByText(/هذه مسودة إعلانك كما جهّزتها/).first().waitFor({ timeout: 20_000 });
+        const confirm = page.getByTestId("draft-publish-confirm").last();
+        await confirm.waitFor({ timeout: 20_000 });
+        check((await mine()) === 0, "signing in published nothing");
+        await shot(page, `guest-sell-review-after-sign-in-${width}`);
+        const confirmBefore = await assistants(page).count();
+        await confirm.click();
+        await settle(page, confirmBefore);
+        await expect.poll(mine, { timeout: 20_000 }).toBe(1);
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, steps, overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview (guest draft engine), login, guest-handoff and publish APIs with the production web UI" };
+  });
+
+  // Guest-first (G3): a guest opens the smart store card for their results with no account, sees the
+  // server's estimated total, and meets the sign-in card only at «add to cart», with the reason.
+  // After sign-in the same listing resumes as a review: nothing is added until confirmed.
+  await journey("guest-first-store", async () => {
+    const token = process.env.XP_TOKEN;
+    const results = [];
+    for (const [width, actor] of [[390, "guestR"], [1440, "guestS"]]) {
+      const { context, page } = await openRegisteredUserJourney(browser, { clientIp: width === 390 ? "198.18.202.71" : "198.18.202.72" });
+      try {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        const handoffs = [];
+        const stored = [];
+        page.on("request", (request) => {
+          const path = new URL(request.url()).pathname;
+          if (request.method() === "POST" && path.endsWith("/api/ai/conversations/guest-handoff")) handoffs.push(JSON.parse(request.postData() ?? "{}"));
+          if (path.includes("/api/smart-store/cards")) stored.push(path);
+        });
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+        await ready(page);
+        let found = await send(page, `ابحث عن ألواح شمسية ${token}`);
+        const jordan = found.locator.getByTestId("button-inline-market-JO");
+        if (await jordan.count()) found = await click(page, jordan);
+        const card = page.getByTestId("smart-store-card").last();
+        await card.waitFor({ timeout: 20_000 });
+        check((await page.getByTestId("guest-sign-in-card").count()) === 0, "opening a store asks for no account");
+        check(stored.length === 0, "a guest never touches the account card routes", stored.join(","));
+        const total = await card.getByTestId("smart-card-total").innerText().catch(() => "");
+        await shot(page, `guest-store-${width}`);
+        await card.getByTestId("smart-card-primary").click();
+        await page.getByTestId("guest-sign-in-card").waitFor({ timeout: 10_000 });
+        check(await page.getByText(/السلة مرتبطة بحسابك/).first().isVisible(), "the store's add asks for an account, with the reason");
+        const signIn = page.getByTestId("guest-sign-in-card");
+        await signIn.getByRole("link", { name: "سجّل الدخول" }).click();
+        await signIn.getByRole("heading", { name: "مرحبًا بعودتك" }).waitFor();
+        await signIn.getByTestId("select-dial-code").click();
+        await page.getByTestId("button-country-KW").click();
+        await signIn.locator('input[name="phoneNumber"]').fill(auth[actor].phoneNumber);
+        await signIn.locator('input[name="password"]').fill(auth[actor].password);
+        await signIn.getByTestId("button-auth-submit").click();
+        await expect.poll(() => handoffs.length, { timeout: 30_000 }).toBe(1);
+        const listingId = handoffs[0].continuation?.listingId;
+        check(Boolean(listingId) && handoffs[0].continuation?.body === "أبي هذا", "the store's choice resumes for that listing", JSON.stringify(handoffs[0].continuation));
+        await page.waitForFunction(() => !sessionStorage.getItem("dinar-guest-handoff"), undefined, { timeout: 30_000 });
+        await ready(page);
+        const review = page.getByTestId("purchase-review").last();
+        await review.waitFor({ timeout: 30_000 });
+        const cartBefore = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cartBefore) && cartBefore.length === 0, "signing in added nothing by itself");
+        const before = await assistants(page).count();
+        await review.getByTestId("purchase-confirm").click();
+        await settle(page, before);
+        const cart = await page.evaluate(async () => (await (await fetch("/api/cart")).json()));
+        check(Array.isArray(cart) && cart.length === 1 && cart[0].listingId === listingId, "confirming adds that listing once", JSON.stringify(cart).slice(0, 200));
+        const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+        check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
+        results.push({ width, total, overflowX });
+      } finally { await context.close(); }
+    }
+    return { results, source: "real preview, guest store card (live rebuild), login, guest-handoff and cart APIs with the production web UI" };
+  });
+
   await journey("login-safe-return-targets", async () => {
     const results = [];
     for (const [label, target, expected] of [["backslash", "/\\blocked.invalid", "/"], ["newline", "/\n/blocked.invalid", "/"], ["valid-relative", "/profile", "/profile"]]) {
@@ -1499,6 +1984,8 @@ try {
       try {
         await context.route("**://blocked.invalid/**", route => { external.push(route.request().url()); return route.abort(); });
         await page.goto(`/login?next=${encodeURIComponent(target)}`, { waitUntil: "domcontentloaded" });
+        await page.getByTestId("select-dial-code").click(); // the actor's number is Kuwaiti (+965)
+        await page.getByTestId("button-country-KW").click();
         await page.locator('input[name="phoneNumber"]').fill(auth.registeredA.phoneNumber);
         await page.locator('input[name="password"]').fill(auth.registeredA.password);
         await page.getByTestId("button-auth-submit").click();

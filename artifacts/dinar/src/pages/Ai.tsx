@@ -9,9 +9,12 @@ import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
 import { StreamStatusBanner } from "@/features/ai/StreamStatusBanner";
 import * as Dialog from "@radix-ui/react-dialog";
 import { ConversationSidebar } from "@/features/ai/ConversationSidebar";
+import { UnfinishedOperations } from "@/features/ai/UnfinishedOperations";
 import {
   clearGuestHandoff,
   decideGuestHandoff,
+  historyOnlyTranscript,
+  openGuestDraft,
   earlierGuestTopics,
   GUEST_HANDOFF_KEY,
   guestHandoffMessages,
@@ -64,7 +67,8 @@ const SearchRefinements = lazy(() =>
   })),
 );
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
+import { AuthPage } from "@/pages/Auth";
 import {
   ArrowDown,
   ChevronLeft,
@@ -187,11 +191,14 @@ export default function AiPage() {
   const {
     user,
     market,
+    marketChosen,
     refresh,
     refreshMarkets,
     loading: accountLoading,
     verifying: identityVerifying,
   } = useAccount();
+  const [routeLocation] = useLocation();
+  const authRoute = routeLocation === "/login" ? "login" : routeLocation === "/register" ? "register" : null;
   const queryClient = useQueryClient();
   const sending = useRef(false);
   const creating = useRef(false);
@@ -252,6 +259,8 @@ export default function AiPage() {
   >(null);
   const [error, setError] = useState("");
   const [guestHandoffFailed, setGuestHandoffFailed] = useState(false);
+  /** A request left behind by a move into another market: offered again, never resumed by itself. */
+  const [crossMarketOffer, setCrossMarketOffer] = useState<{ request: string } | null>(null);
   const [guestHandoffRetry, setGuestHandoffRetry] = useState(0);
   const [failedTurn, setFailedTurn] = useState<{
     text: string;
@@ -370,6 +379,9 @@ export default function AiPage() {
 
   useEffect(() => {
     if (accountLoading || !market) return;
+    // On the in-chat login/registration page nothing of the guest transcript is on screen: the
+    // handoff is decided by the conversation page the user returns to after signing in, as before.
+    if (authRoute) return;
     try {
       if (user) {
         // Decided once, when this identity appears: afterwards the messages on screen are the
@@ -386,7 +398,31 @@ export default function AiPage() {
           cameFromGuest,
           localMessages,
         });
-        if (decision.kind === "CAPTURE") {
+        if (decision.kind === "CAPTURE_HISTORY_ONLY") {
+          // Another market: only the words move, under the account's market. Nothing commercial
+          // (results, cards, prices, the pending action) moves or resumes; the action is offered.
+          const transcript = historyOnlyTranscript({
+            messages: decision.messages,
+            marketChosen: decision.marketChosen,
+            marketName: market.countryNameAr,
+            ...(decision.pendingRequest ? { pendingRequest: decision.pendingRequest } : {}),
+          });
+          const handoffId = crypto.randomUUID();
+          const snapshot: PendingGuestHandoff = {
+            handoffId,
+            marketId: market.id,
+            targetUserId: user.id,
+            messages: transcript,
+          };
+          guestHandoffId.current = handoffId;
+          guestHandoffToResume.current = snapshot;
+          setCrossMarketOffer(decision.pendingRequest ? { request: decision.pendingRequest } : null);
+          setLocalMessages(transcript);
+          sessionStorage.setItem(
+            GUEST_HANDOFF_KEY,
+            JSON.stringify({ marketId: market.id, handoffId, targetUserId: user.id, messages: transcript, context: {} }),
+          );
+        } else if (decision.kind === "CAPTURE") {
           const { messages: transcript, saved } = decision;
           const handoffId =
             saved?.handoffId ?? guestHandoffId.current ?? crypto.randomUUID();
@@ -475,6 +511,7 @@ export default function AiPage() {
           GUEST_HANDOFF_KEY,
           JSON.stringify({
             marketId: market.id,
+            marketChosen,
             messages: localMessages,
             context: guestContext.current,
             handoffId: guestHandoffId.current ?? crypto.randomUUID(),
@@ -490,7 +527,7 @@ export default function AiPage() {
     } catch {
       /* Private browsing/storage quota must not interrupt a live turn. */
     }
-  }, [user?.id, market?.id, accountLoading, localMessages, streaming]);
+  }, [user?.id, market?.id, accountLoading, localMessages, streaming, authRoute, marketChosen]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -540,9 +577,15 @@ export default function AiPage() {
   }, []);
 
   useEffect(() => {
-    const open = (surface: "ACCOUNT" | "SETTINGS") => {
+    // A guest's account button summons the sign-in card in this conversation (no page change),
+    // so the transcript and any pending action stay on screen and resume after sign-in.
+    const open = (surface: "ACCOUNT" | "SETTINGS" | "AUTH", authMode?: "LOGIN" | "REGISTER") => {
       shouldAutoFollow.current = true;
       userScrollUntil.current = 0;
+      // On a guest's screen ACCOUNT and AUTH are the same sign-in card: never stack a second one.
+      const same = (shown: string | undefined) =>
+        shown === surface ||
+        (surface !== "SETTINGS" && !user && (shown === "AUTH" || shown === "ACCOUNT"));
       setLocalMessages((prior) => {
         const list = prior ?? activeConversation?.messages ?? [];
         if (
@@ -550,7 +593,7 @@ export default function AiPage() {
             .at(-1)
             ?.blocks.some(
               (block) =>
-                block.type === "SURFACE" && block.payload.surface === surface,
+                block.type === "SURFACE" && same(block.payload.surface),
             )
         )
           return list;
@@ -559,7 +602,14 @@ export default function AiPage() {
           {
             id: crypto.randomUUID(),
             role: "ASSISTANT",
-            body: surface === "ACCOUNT" ? "حسابك" : "الإعدادات",
+            body:
+              surface === "AUTH"
+                ? authMode === "REGISTER"
+                  ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
+                  : "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
+                : surface === "ACCOUNT"
+                  ? "حسابك"
+                  : "الإعدادات",
             createdAt: new Date().toISOString(),
             blocks: [
               {
@@ -569,6 +619,7 @@ export default function AiPage() {
                   resultSetId: crypto.randomUUID(),
                   listings: [],
                   surface,
+                  ...(authMode ? { authMode } : {}),
                 },
               },
             ],
@@ -576,15 +627,24 @@ export default function AiPage() {
         ];
       });
     };
-    const account = () => open("ACCOUNT");
+    const account = () => (user ? open("ACCOUNT") : open("AUTH", "LOGIN"));
     const settings = () => open("SETTINGS");
+    // «dinar:auth» is cancelable: a handled event tells a link not to leave the conversation.
+    const auth = (event: Event) => {
+      const mode = (event as CustomEvent<{ mode?: string }>).detail?.mode === "REGISTER" ? "REGISTER" : "LOGIN";
+      event.preventDefault();
+      if (user) open("ACCOUNT");
+      else open("AUTH", mode);
+    };
     window.addEventListener("dinar:account", account);
     window.addEventListener("dinar:settings", settings);
+    window.addEventListener("dinar:auth", auth);
     return () => {
       window.removeEventListener("dinar:account", account);
       window.removeEventListener("dinar:settings", settings);
+      window.removeEventListener("dinar:auth", auth);
     };
-  }, [activeConversation]);
+  }, [activeConversation, user?.id]);
 
   const scope = `${user?.id ?? "guest"}:${market?.id ?? ""}`;
   useEffect(() => {
@@ -966,8 +1026,14 @@ export default function AiPage() {
           })),
         earlierUserTopics: earlierGuestTopics(historyMessages),
         ...requestContext,
+        ...(openGuestDraft(historyMessages) ? { sellDraft: openGuestDraft(historyMessages) } : {}),
       });
       if (epoch !== requestEpoch.current) return;
+      // «سجلني» after «أضف للسلة» opens the sign-in card for that same pending action: the
+      // action stays the one resumed after sign-in, not the sign-in request itself.
+      const opensAuthCard = (response.blocks ?? []).some(
+        (block: AiUiBlock) => block.type === "SURFACE" && block.payload.surface === "AUTH",
+      );
       authIntent.current =
         response.requiresAuth === true && isSafeGuestHandoffText(text)
           ? {
@@ -978,7 +1044,9 @@ export default function AiPage() {
                 ? { listingId: requestContext.resourceIds[0] }
                 : {}),
             }
-        : null;
+        : opensAuthCard && authIntent.current?.marketId === targetMarketId
+          ? authIntent.current
+          : null;
       const responseBlocks: AiUiBlock[] = (response.blocks ?? []).map(
         (block: AiUiBlock) =>
           block.type === "SURFACE" &&
@@ -992,6 +1060,14 @@ export default function AiPage() {
               }
             : block,
       );
+      // G5: a guest step that needs an account always shows the approved sign-in card in place,
+      // under the server's own explanation of why (never a bare line, never a second card).
+      if (response.requiresAuth === true && !responseBlocks.some((block) => block.type === "SURFACE"))
+        responseBlocks.push({
+          type: "SURFACE",
+          version: 1,
+          payload: { resultSetId: crypto.randomUUID(), listings: [], surface: "AUTH" },
+        } as AiUiBlock);
       if (
         resume &&
         responseBlocks.some(
@@ -1442,11 +1518,51 @@ export default function AiPage() {
     }
   };
 
+  // G5: a cart belongs to an account. The guest's choice stays in this conversation as their own
+  // words and resumes after sign-in as a review to confirm, never as an automatic add. Used by the
+  // results' add button and by a smart store card's add action alike.
+  const askAccountForCart = useStableCallback((listingId: string, rawTitle: string) => {
+    // «أبي هذا» with this listing in focus opens the item review after sign-in (buyer-turn's
+    // deictic selection), so the add waits for an explicit confirmation; an explicit «أضف …»
+    // command would add at once, and signing in is not that consent.
+    const title = rawTitle.slice(0, 80);
+    const request = "أبي هذا";
+    if (!market) {
+      window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER" } }));
+      return;
+    }
+    const now = new Date().toISOString();
+    const asked: AiMessage = { id: crypto.randomUUID(), role: "USER", body: request, createdAt: now, blocks: [] };
+    authIntent.current = { messageId: asked.id, marketId: market.id, message: request, listingId };
+    shouldAutoFollow.current = true;
+    setLocalMessages((prior) => [
+      ...(prior ?? []),
+      asked,
+      {
+        id: crypto.randomUUID(),
+        role: "ASSISTANT",
+        body: `السلة مرتبطة بحسابك. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة أدناه لإضافة «${title}»؛ تبقى محادثتك هنا، وبعد الدخول تراجع الإضافة قبل تنفيذها.`,
+        createdAt: now,
+        blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: crypto.randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } } as AiUiBlock],
+      },
+    ]);
+  });
+  useEffect(() => {
+    const onGuestAdd = (event: Event) => {
+      const detail = (event as CustomEvent<{ listingId?: string; title?: string }>).detail;
+      if (user || !detail?.listingId) return;
+      event.preventDefault();
+      askAccountForCart(detail.listingId, detail.title ?? "هذا العرض");
+    };
+    window.addEventListener("dinar:guest-add", onGuestAdd);
+    return () => window.removeEventListener("dinar:guest-add", onGuestAdd);
+  }, [user?.id, askAccountForCart]);
+
   const addListing = useStableCallback(
     async (listing: Listing, resultSetId: string) => {
       if (sending.current || streaming || verifyingActiveTurn) return false;
       if (!user) {
-        setError("سجّل الدخول لإضافة العرض إلى سلتك.");
+        askAccountForCart(listing.id, String(listing.title ?? "هذا العرض"));
         return false;
       }
       if (!activeId) {
@@ -1678,6 +1794,47 @@ export default function AiPage() {
   const latestWorkflowMessageId = [...messages]
     .reverse()
     .find((item) => item.blocks.some((block) => block.type === "SURFACE"))?.id;
+  // B1: an open listing draft stays workable after side questions, as the server resumes it
+  // (resumableDraftPayload): the newest SELL card, unless published, cancelled or replaced.
+  const latestSellMessage = [...messages]
+    .reverse()
+    .find((item) => item.blocks.some((block) => block.type === "SURFACE" && block.payload.surface === "SELL"));
+  const openDraftMessageId = latestSellMessage?.blocks.some(
+    (block) =>
+      block.type === "SURFACE" &&
+      block.payload.surface === "SELL" &&
+      Boolean(block.payload.draft) &&
+      !["published", "choose_draft", "cancelled"].includes(String(block.payload.draftStep ?? "")),
+  )
+    ? latestSellMessage.id
+    : undefined;
+  // A review still awaiting confirmation stays workable after a side question. The server marks a
+  // review the conversation has moved past as EXPIRED (pendingActionLapsed), so PENDING here is
+  // exactly what can still be confirmed.
+  // The newest review, when it expired, can be asked for again with the words it answered.
+  const newestReviewIndex = messages.findLastIndex((item) =>
+    item.blocks.some((block) => block.type === "SURFACE" && Boolean(block.payload.purchaseReview)),
+  );
+  const newestReview = newestReviewIndex >= 0 ? messages[newestReviewIndex] : undefined;
+  const reopenRequest =
+    newestReview &&
+    newestReview.blocks.some(
+      (block) => block.type === "SURFACE" && (block.payload.purchaseReview as { status?: unknown } | undefined)?.status === "EXPIRED",
+    )
+      ? (newestReview.replyToMessageId
+          ? messages.find((item) => item.id === newestReview.replyToMessageId && item.role === "USER")
+          : messages.slice(0, newestReviewIndex).findLast((item) => item.role === "USER")
+        )?.body.trim() || undefined
+      : undefined;
+  const openReviewMessageId = [...messages]
+    .reverse()
+    .find((item) =>
+      item.blocks.some(
+        (block) =>
+          block.type === "SURFACE" &&
+          (block.payload.purchaseReview as { status?: unknown } | undefined)?.status === "PENDING",
+      ),
+    )?.id;
   const latestContextBlock = [...messages]
     .reverse()
     .flatMap((message) => [...message.blocks].reverse())
@@ -1970,6 +2127,7 @@ export default function AiPage() {
             handoff.messages,
             handoff.authIntent?.messageId,
           ),
+          ...(openGuestDraft(handoff.messages) ? { draft: openGuestDraft(handoff.messages) } : {}),
           ...(handoff.authIntent
             ? {
                 continuation: {
@@ -2142,6 +2300,50 @@ export default function AiPage() {
               إعادة نقل المحادثة
             </button>
           )}
+        </div>
+      )}
+      {!user && !accountLoading && messages.length > 0 && (
+        // G4: a guest conversation lives only in this browser tab (sessionStorage).
+        <p className="px-4 pb-1.5 text-center text-xs text-muted-foreground" data-testid="guest-temporary-notice">
+          محادثة مؤقتة على هذا المتصفح، قد لا تبقى بعد إغلاقه.{" "}
+          <button
+            type="button"
+            className="font-semibold text-primary underline-offset-2 hover:underline"
+            onClick={() => window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER" } }))}
+          >
+            أنشئ حسابًا مجانيًا لحفظها
+          </button>
+        </p>
+      )}
+      {crossMarketOffer && user && activeId && !guestHandoffToResume.current && (
+        <div
+          className="mx-4 mb-2 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-sm md:mx-10"
+          role="group"
+          aria-label="متابعة طلب سابق في هذا السوق"
+          data-testid="cross-market-offer"
+        >
+          <p className="min-w-0 flex-1">أتابع «{crossMarketOffer.request}» في {market?.countryNameAr ?? "هذا السوق"}؟</p>
+          <button
+            type="button"
+            disabled={streaming || !online}
+            className={buttonClass("primary", "sm")}
+            data-testid="button-cross-market-continue"
+            onClick={() => {
+              const request = crossMarketOffer.request;
+              setCrossMarketOffer(null);
+              sendQuickReply(request);
+            }}
+          >
+            تابع هنا
+          </button>
+          <button
+            type="button"
+            className={buttonClass("ghost", "sm")}
+            data-testid="button-cross-market-dismiss"
+            onClick={() => setCrossMarketOffer(null)}
+          >
+            لا
+          </button>
         </div>
       )}
       {checkoutNotice && (
@@ -2586,13 +2788,28 @@ export default function AiPage() {
                 <Skeleton className="ms-auto h-24 w-2/3" />
                 <Skeleton className="h-36 w-full" />
               </div>
-            ) : messages.length === 0 ? (
+            ) : messages.length === 0 || authRoute ? (
               <>
                 <div
                   className="ai-home-scroll"
                   data-testid="home-scroll-region"
                 >
                   <div className="ai-home-stack">
+                    {authRoute ? (
+                      // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
+                      <AuthPage register={authRoute === "register"} frame="chat" />
+                    ) : (<>
+                    {user && !activeId && (
+                      <UnfinishedOperations
+                        userId={user.id}
+                        onOpen={(conversationId) => {
+                          if (streaming) return;
+                          shouldAutoFollow.current = true;
+                          setShowJumpToBottom(false);
+                          setActiveId(conversationId);
+                        }}
+                      />
+                    )}
                     <HeroSponsored />
                     <Welcome
                       onStarter={handleWelcomeStarter}
@@ -2601,6 +2818,7 @@ export default function AiPage() {
                       onImage={handleWelcomeImage}
                       footer={user ? <WelcomeSponsored key={activeId ?? "new"} conversationId={activeId} /> : undefined}
                     />
+                    </>)}
                   </div>
                 </div>
               </>
@@ -2713,11 +2931,16 @@ export default function AiPage() {
                               message={message}
                               onEdit={user && activeId ? editOwnMessage : undefined}
                               activeWorkflow={
-                                message.id === latestWorkflowMessageId
+                                message.id === latestWorkflowMessageId ||
+                                message.id === openDraftMessageId ||
+                                message.id === openReviewMessageId ||
+                                (Boolean(reopenRequest) && message.id === newestReview?.id)
                               }
+                              resumeRequest={message.id === newestReview?.id ? reopenRequest : undefined}
+                              // G5: a guest sees the newest results' buttons too; adding asks for an
+                              // account (addListing) and resumes after sign-in as a review.
                               activeResults={Boolean(
-                                user &&
-                                activeId &&
+                                (user ? activeId : true) &&
                                 message.id === latestResultMessageId,
                               )}
                               addingListingId={relevantAddingId}

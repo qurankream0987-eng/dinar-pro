@@ -10,6 +10,7 @@ import { SmartStoreCard, CardEvent } from "@workspace/api-zod/smart-store-card";
 import { SMART_STORE_FIXTURES } from "@workspace/api-zod/smart-store-card-fixtures";
 import app from "../src/app";
 import { applyCardEvent, computeQuote } from "../src/lib/smart-store-cards";
+import { classifyVertical } from "../src/lib/card-engine";
 import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
 import { resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -87,6 +88,11 @@ await test("SSC-03 server cards come from published listings; owner-only; stale 
   const card = SmartStoreCard.parse(issued.data);
   assert.equal(card.store.name, listing.sellerName.slice(0, 120), "the store's real name, not Jassim's");
   assert.equal(card.store.mode, "SELL_INSIDE_JASSIM");
+  // Card engine: the vertical from the listing's own category, one product, no stage without real options.
+  assert.equal(card.vertical, classifyVertical([listing]));
+  assert.equal(card.subject, card.vertical === "SERVICES" ? "SERVICE" : "PRODUCT");
+  assert.equal(card.presentation?.stage, "GALLERY", "listings carry no options yet (stage 1B), so no stage is drawn");
+  assert.ok(["COMPACT", "MEDIUM"].includes(card.presentation!.size));
   assert.ok(["INDIVIDUAL", "BUSINESS"].includes(card.store.kind));
   assert.equal(card.store.verified, card.store.kind === "BUSINESS", "only a verified business is marked verified; individuals sell without one");
   const detail = card.sections.find((section) => section.kind === "PRODUCT_DETAIL") as any;

@@ -2262,6 +2262,25 @@ await test("AI recognizes cart actions and uses the real logout surface", () => 
   );
 });
 
+await test("a guest asking to sign up or sign in gets one in-chat AUTH card on the right tab", async () => {
+  const card = async (message: string) => {
+    const response = await request("/ai/preview", "POST", { message, marketId: "KW" }, "");
+    assert.equal(response.status, 200, response.raw);
+    return response.data;
+  };
+  const register = await card("ابي افتح حساب عندكم");
+  assert.equal(register.blocks.length, 1);
+  assert.equal(register.blocks[0].payload.surface, "AUTH");
+  assert.equal(register.blocks[0].payload.authMode, "REGISTER");
+  assert.match(register.body, /أنشئ حسابك/);
+  const login = await card("أبغى أدخل حسابي");
+  assert.equal(login.blocks.length, 1);
+  assert.equal(login.blocks[0].payload.surface, "AUTH");
+  assert.equal(login.blocks[0].payload.authMode, "LOGIN");
+  const bank = await card("كيف افتح حساب بنكي؟");
+  assert.ok(!bank.blocks?.some((block: any) => block.payload?.surface === "AUTH"), JSON.stringify(bank));
+});
+
 await test("AI eligibility excludes wrong constraints, fully reserved stock, drafts, and other markets", async () => {
   const ids = Array.from({ length: 6 }, () => randomUUID());
   const [market] = await db.select().from(markets).where(eq(markets.id, "KW"));

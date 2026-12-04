@@ -123,6 +123,17 @@ export const SMART_STORE_FIXTURES: Record<SmartStoreCard["vertical"], SmartStore
     ],
     primaryAction: { kind: "BOOK_TEST_DRIVE", label: "احجز تجربة قيادة" },
   },
+  SERVICES: {
+    ...base("fx-services", "SERVICES", "شركة تجريبية للتنظيف المنزلي"),
+    sections: [
+      { kind: "HERO_GALLERY", media: [img("generic", "فريق تنظيف منزلي")] },
+      { kind: "PRODUCT_DETAIL", productId: "p-cleaning", title: "تنظيف شقة كامل", subtitle: "فريق من شخصين مع المعدات، حتى أربع ساعات", price: kwd(25000), media: [] },
+      { kind: "VARIANT_PICKER", groupId: "qty", label: "عدد الزيارات", style: "STEPPER", options: [{ id: "q1", label: "1", available: true, selected: true }] },
+      { kind: "POLICIES", items: [{ icon: "PAYMENT", label: "الدفع نقدًا بعد إتمام الخدمة" }] },
+    ],
+    primaryAction: { kind: "ADD_TO_CART", label: "اطلب الخدمة" },
+    quote: { total: kwd(25000), lines: [{ label: "تنظيف شقة كامل", amount: kwd(25000) }], final: false },
+  },
   GENERAL: {
     ...base("fx-general", "GENERAL", "متجر تجريبي عام", "BUY_ON_MERCHANT_WEBSITE"),
     sections: [{ kind: "PRODUCT_GRID", products: [{ id: "p-gen", title: "منتج تجريبي", price: usd(1999), media: img("generic", "منتج"), available: true }] }],

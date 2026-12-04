@@ -232,6 +232,11 @@ try {
       registrationPayload = request.postDataJSON();
   });
   await anonymous.page.locator('input[name="displayName"]').fill("Registration probe");
+  // The duplicate is a Kuwaiti number (+965): choose Kuwait, as a Kuwaiti user would. Without it the
+  // form keeps the launch country (JO, +962) and the server rightly answers «invalid number for the
+  // selected country» before any duplicate check.
+  await anonymous.page.getByTestId("select-country").click();
+  await anonymous.page.getByTestId("button-country-KW").click();
   await anonymous.page.locator('input[name="phoneNumber"]').fill(duplicatePhone);
   await anonymous.page.locator('input[name="password"]').fill(registrationPassword);
   await anonymous.page

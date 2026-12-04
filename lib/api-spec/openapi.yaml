@@ -1252,6 +1252,34 @@ paths:
           description: Guest preview rate limit reached
         "503":
           description: Guest rate-limit authority is unavailable
+  /ai/unfinished:
+    get:
+      operationId: getAiUnfinished
+      tags: [ai]
+      summary: What the signed-in user left unfinished in their recent conversations (read-only)
+      description: >
+        Derived from existing rows: a listing draft the draft engine would still resume (neither
+        published nor cancelled, even after side questions), or a review still awaiting the owner's
+        confirmation (the same lapse rule as confirming it). At most three, newest first.
+      responses:
+        "200":
+          description: Unfinished operations
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      required: [conversationId, kind, title]
+                      properties:
+                        conversationId: { type: string }
+                        kind: { type: string, enum: [LISTING_DRAFT, PENDING_REVIEW] }
+                        title: { type: string, maxLength: 80 }
   /ai/conversations:
     post:
       operationId: createAiConversation
@@ -4031,7 +4059,8 @@ paths:
   /connect/integrations/{id}/verify: {"post": {"operationId": "verifyConnectBinding", "tags": ["connect"], "description": "OWNER only. Calls one authorized READ tool with the sealed key; success moves the binding to VERIFIED, a provider refusal is recorded and nothing becomes usable.", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"200": {"description": "Verification outcome", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "Absent or foreign resource"}, "409": {"description": "No sealed key, tool not authorized, or binding changed"}}}}
   /smart-store/cards: {"post": {"operationId": "issueSmartStoreCard", "tags": ["smart-store"], "description": "Builds a smart store card from Jassim's own published listings (one store per card) and stores the server's copy. Prices, ratings and specs come only from persisted listings.", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"201": {"description": "SmartStoreCard", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "No published listing or foreign conversation"}, "409": {"description": "No priced listing"}}}, "get": {"operationId": "getSmartStoreCardForMessage", "tags": ["smart-store"], "description": "The owner's card attached to one assistant reply, or null.", "parameters": [{"name": "messageId", "in": "query", "required": true, "schema": {"type": "string", "maxLength": 80}}], "responses": {"200": {"description": "{ card: SmartStoreCard | null }", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}}}}
   /smart-store/cards/{id}: {"get": {"operationId": "getSmartStoreCard", "tags": ["smart-store"], "description": "The owner's current card (server copy).", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}], "responses": {"200": {"description": "SmartStoreCard", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "Absent or foreign card"}}}}
-  /smart-store/cards/{id}/events: {"post": {"operationId": "applySmartStoreCardEvent", "tags": ["smart-store"], "description": "One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices (no order, no payment). A stale revision returns 409 with the current card.", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"200": {"description": "Updated card", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "Absent or foreign card"}, "409": {"description": "Stale revision or action not available here", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}}}}
+  /smart-store/guest-cards: {"post": {"operationId": "guestSmartStoreCard", "tags": ["smart-store"], "description": "Guest-first: a smart store card for a guest, rebuilt from live published listings with the guest's taps replayed (max 30). Nothing is stored and nothing is added to a cart (PRIMARY_ACTION is never applied; adding needs an account). Shares the guest preview rate limit.", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"200": {"description": "{ card: SmartStoreCard }", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "Smart store cards disabled, or no published listing"}, "429": {"description": "Guest rate limit"}}}}
+  /smart-store/cards/{id}/events: {"post": {"operationId": "applySmartStoreCardEvent", "tags": ["smart-store"], "description": "One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices, only while those are still the prices shown (no order, no payment). A stale revision returns 409 with the current card.", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"200": {"description": "Updated card", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "Absent or foreign card"}, "409": {"description": "The tap did not apply: a stale revision (body.stale), prices or availability changed since the card was shown (body.priceChanged; the card is refreshed with current prices), options the cart cannot carry yet (OPTIONS_NOT_SUPPORTED_YET), or an action not available here. When a card is in the body it is the current server card.", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}}}}
   /connect/integrations/{id}/api-tools/{toolId}/card: {"post": {"operationId": "setConnectToolCard", "tags": ["connect"], "description": "OWNER only. Maps an authorized READ tool's answer to smart card products (JSON pointers, declared currency) and chooses whether customers may read through it.", "parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}, {"name": "toolId", "in": "path", "required": true, "schema": {"type": "string", "format": "uuid"}}], "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"200": {"description": "OK", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "Absent or foreign resource"}, "409": {"description": "Tool not authorized or not a read"}}}}
   /smart-store/cards/from-connector: {"post": {"operationId": "issueSmartStoreCardFromConnector", "tags": ["smart-store"], "description": "A smart card read live from a connected store's system through the binding law. Customers reach only owner-opened tools; mapped scalar fields only; marked MERCHANT_SYSTEM with its check time; the total is an estimate the store confirms.", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"201": {"description": "SmartStoreCard", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "Absent, foreign or not opened"}, "409": {"description": "Store system unavailable"}}}}
   /connect/workflows: {"post": {"operationId": "proposeConnectWorkflow", "tags": ["connect"], "description": "Proposes an ordered plan (2-4 steps) of tools the person may use, possibly at different stores; later steps may take scalar values from earlier answers. Stored PENDING; nothing is sent.", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "responses": {"202": {"description": "Plan summary for the person's confirmation", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ServerValidatedObject"}}}}, "404": {"description": "A tool is not available to this person"}, "429": {"description": "Rate limited"}}}}
@@ -5581,6 +5610,17 @@ components:
           items: { $ref: "#/components/schemas/AiGuestHandoffMessage" }
         continuation:
           $ref: "#/components/schemas/AiGuestHandoffContinuation"
+        draft:
+          type: object
+          additionalProperties: false
+          required: [draft, draftStep]
+          description: >
+            Guest-first: the guest's listing draft in progress. Re-validated server-side (guest
+            draftable fields only, no images or phone, provenance at most user-declared), given a
+            fresh draft id and restored for the seller's own review; never published by the handoff.
+          properties:
+            draft: { type: object, additionalProperties: true }
+            draftStep: { type: string, maxLength: 40 }
     AiGuestHandoffContinuation:
       type: object
       additionalProperties: false
@@ -6220,6 +6260,10 @@ components:
                 status: { type: string, enum: [PENDING, CONFIRMED, CANCELLED, EXPIRED] }
             surface: { type: string, enum: [CONNECT_RESULTS, CONNECT_TOOLS, CONNECT_TOOL_RESULT, CONNECT_WORKFLOW, CAPABILITIES, POLICIES, CART, CHECKOUT, AUTH, SETTINGS, ORDERS, ORDER, ORDERS_LIST, ORDER_SELECTOR, ORDER_STATUS, ORDER_TRACKING, SELL, MY_LISTINGS, DUES, MARKET, MARKET_SELECTOR, ACCOUNT, LOGOUT, CLARIFY, UNSUPPORTED, JOB_DRAFT, JOB_REVIEW, JOB_SEARCH_RESULTS, JOB_DETAILS, MY_JOBS, CV_PROFILE, CANDIDATE_SEARCH_RESULTS, CANDIDATE_DETAILS, APPLICATION_REVIEW, MY_APPLICATIONS, APPLICATION_LIST, EMPLOYMENT_ACTION, EMPLOYMENT_NOTICE, LOCATION_PERMISSION_REQUEST, LOCATION_PREVIEW, LOCATION_CONFIRMED, MANUAL_ADDRESS, DELIVERY_OPTIONS, DELIVERY_SUMMARY, DELIVERY_ACTION, DELIVERY_STATUS, PICKUP_DETAILS, DELIVERY_NOTICE, PROMOTION_OPTIONS, PROMOTION_REVIEW, PROMOTION_STATUS, MY_PROMOTIONS, PROMOTION_DETAILS, COMPARISON, PURCHASE_REVIEW, PAYMENT_REVIEW, DRIVER_ONBOARDING, DRIVER_ONBOARDING_REVIEW, DRIVER_STATUS, DRIVER_AVAILABILITY, DELIVERY_WORK_RESULTS, DRIVER_ASSIGNMENT_REVIEW, DRIVER_ASSIGNMENT_STATUS, DRIVER_EARNINGS_HISTORY, PROVIDER_CONNECTION_REVIEW, PROVIDER_SECRET_ONCE, PROVIDER_STATUS, ADVICE, NEGOTIATION_REVIEW, NEGOTIATION_STATUS, NEGOTIATION_LIST, MY_INTERESTS, MEMORY_SUMMARY, MEMORY_CONFIRMATION, MEMORY_UPDATED, COMMERCIAL_BALANCE, COMMERCIAL_LEDGER_SUMMARY, COMMERCIAL_TOPUP_REVIEW, COMMERCIAL_PRODUCTS, COMMERCIAL_PRODUCT_REVIEW, FEATURED_REVIEW, VIP_REVIEW, REFRESH_REVIEW, BUNDLE_REVIEW, BUNDLE_STATUS, PROMOTION_TYPE_OPTIONS, DEMAND_CAPTURE_REVIEW, CAMPAIGN_STATUS, CAMPAIGN_ANALYTICS, MARKET_PULSE, MARKET_OPPORTUNITY, BUSINESS_PLAN_REVIEW, BUSINESS_STATUS, BUSINESS_SETUP, BUSINESS_PROFILE_REVIEW, BUSINESS_PROFILE, BUSINESS_CATALOG, BUSINESS_CATALOG_DRAFT, BUSINESS_LISTING_REVIEW, BUSINESS_ORDERS, BUSINESS_INSIGHTS, COMMERCE_NOTICE, AI_USAGE, AI_PLANS, INQUIRY_DRAFT, INQUIRY_STATUS, INQUIRY_INCOMING, INQUIRY_LIST, INQUIRY_NOTICE, APP_THEME, MARKET_SWITCH_REVIEW, MARKET_SWITCH_STATUS, PROFILE_REVIEW, PROFILE_STATUS, CONTROL_NOTICE, PRIVACY_EXPORT, TUTORIAL_VIDEO_CARD, ACCOUNT_STATUS, DEAL_CARD, MERCHANT_POLICY_REVIEW] }
             tutorial: { $ref: "#/components/schemas/AiTutorialPayload" }
+            authMode:
+              type: string
+              enum: [LOGIN, REGISTER]
+              description: For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.
             guestSellerIntent:
               type: boolean
               description: Guest-only marker allowing same-market seller intent to be resumed after authentication.

@@ -537,7 +537,9 @@ await test("server truth behind the browser journeys", async () => {
     selectedMarketId: "JO",
     resumedMarketId: "JO",
     resumedUserMessageCount: 1,
-    sellerResumeRequiresAuth: true,
+    // Guest-first: the guest's draft starts with no account (publishing still needs one).
+    sellerResumeRequiresAuth: false,
+    sellerResumeStartedDraft: true,
     sellerResumeSurface: "SELL",
   });
   assert.equal(report.staleMarketSelection.staleChoiceStatus, 409);

@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AiGuestHandoffContinuation } from './aiGuestHandoffContinuation';
+import type { AiGuestHandoffInputDraft } from './aiGuestHandoffInputDraft';
 import type { AiGuestHandoffMessage } from './aiGuestHandoffMessage';
 
 export interface AiGuestHandoffInput {
@@ -25,4 +26,6 @@ export interface AiGuestHandoffInput {
   /** @maxItems 12 */
   messages: AiGuestHandoffMessage[];
   continuation?: AiGuestHandoffContinuation;
+  /** Guest-first: the guest's listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller's own review; never published by the handoff. */
+  draft?: AiGuestHandoffInputDraft;
 }

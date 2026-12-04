@@ -2,7 +2,7 @@
  * Unified Apple-Grade Preview Hub (UI-05 + UI-06 + UI-15 + Universal OS + Jassim Ads Go-Sell).
  * Zero-conflict integration of all interactive chat cards and studio fixtures.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SmartStoreCard } from "@workspace/api-zod/smart-store-card";
 import { UnifiedCardShell } from "../../features/ai/surface/UnifiedCardShell";
 import {
@@ -49,11 +49,44 @@ const PAYMENT_PREVIEW_STATES: { status: InChatPaymentState; label: string }[] = 
 
 function LiveCard({ initial }: { initial: SmartStoreCard }) {
   const live = useLiveSmartStoreCard(initial);
+  return <SmartStoreCardView card={live.card} onEvent={live.send} busy={live.busy} stale={live.stale} error={live.error || undefined} />;
+}
+
+/** `?cards=id1,id2`: the signed-in user's own server cards, live (every tap goes to the server). */
+function ServerCards() {
+  const ids = (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("cards") ?? "")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+  const [cards, setCards] = useState<SmartStoreCard[]>([]);
+  const key = ids.join(",");
+  useEffect(() => {
+    if (!key) return;
+    let stopped = false;
+    Promise.all(
+      key.split(",").map((id) =>
+        fetch(`/api/smart-store/cards/${encodeURIComponent(id)}`, { credentials: "include" })
+          .then((response) => (response.ok ? response.json() : null))
+          .then((body) => SmartStoreCard.safeParse(body?.card ?? body))
+          .catch(() => null),
+      ),
+    ).then((results) => {
+      if (!stopped) setCards(results.flatMap((result) => (result?.success ? [result.data] : [])));
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [key]);
+  if (!key) return null;
   return (
-    <>
-      <SmartStoreCardView card={live.card} onEvent={live.send} busy={live.busy} />
-      {live.error && <p role="alert" className="text-xs text-destructive">{live.error}</p>}
-    </>
+    <section aria-label="بطاقات من الخادم" data-testid="server-cards" data-loaded={cards.length} className="space-y-6">
+      {cards.map((card) => (
+        <div key={card.cardId} data-card-id={card.cardId}>
+          <LiveCard initial={card} />
+        </div>
+      ))}
+    </section>
   );
 }
 
@@ -658,6 +691,14 @@ export default function SmartStorePreview() {
     if (parsed.success) setLive(parsed.data);
     else setError("تعذر إنشاء البطاقة (سجّل الدخول واستخدم معرّف منتج منشور).");
   };
+
+  if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("cards")) {
+    return (
+      <main dir="rtl" className="mx-auto max-w-4xl space-y-8 px-4 py-8">
+        <ServerCards />
+      </main>
+    );
+  }
 
   return (
     <main dir="rtl" className="mx-auto max-w-4xl space-y-8 px-4 py-8">

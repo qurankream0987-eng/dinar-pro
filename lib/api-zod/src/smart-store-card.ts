@@ -23,7 +23,15 @@ export const SmartMedia = z
   })
   .strict();
 
-export const SMART_STORE_VERTICALS = ["FASHION", "FOOD", "FURNITURE", "OCCASION", "ACCESSORIES", "GIFTS", "ELECTRONICS", "VEHICLES", "GENERAL"] as const;
+export const SMART_STORE_VERTICALS = ["FASHION", "FOOD", "FURNITURE", "OCCASION", "ACCESSORIES", "GIFTS", "ELECTRONICS", "VEHICLES", "SERVICES", "GENERAL"] as const;
+
+/** Card engine v2: what the card is about, how big it renders, and which interactive stage it uses. */
+export const SMART_CARD_SUBJECTS = ["PRODUCT", "PRODUCT_SET", "STORE", "SERVICE"] as const;
+export const SMART_CARD_SIZES = ["COMPACT", "MEDIUM", "WIDE"] as const;
+export const SMART_CARD_STAGES = ["LAYERED_STACK", "MANNEQUIN", "PRODUCT_STUDIO", "GALLERY"] as const;
+export const SMART_LAYER_CATEGORIES = ["bun_top", "bun_bottom", "patty", "cheese", "lettuce", "tomato", "onion", "sauce", "extra"] as const;
+export const SMART_OUTFIT_SLOTS = ["headwear", "top", "outerwear", "bottom", "shoes"] as const;
+const hex = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 
 const option = z
   .object({ id, label: text(60), color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(), price: SmartMoney.optional(), delta: SmartMoney.optional(), available: z.boolean(), selected: z.boolean() })
@@ -77,6 +85,20 @@ export const SmartSection = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("RECOMMENDATIONS"), label: text(60), items: z.array(z.object({ id, title: text(120), media: SmartMedia }).strict()).min(1).max(12) }).strict(),
   z.object({ kind: z.literal("MEDIA_3D"), model: SmartMedia, arAvailable: z.boolean() }).strict(),
   z.object({ kind: z.literal("TRY_ON"), available: z.literal(false), reason: text(200) }).strict(),
+  /**
+   * Card engine v2 — the interactive stage. Every element points at a real option of a CUSTOMIZER or
+   * VARIANT_PICKER of this card (groupId + optionId); tapping it sends SELECT_OPTION and the server
+   * returns the card with `active` and the quote recomputed. The stage never carries a price.
+   */
+  z
+    .object({
+      kind: z.literal("STAGE"),
+      mode: z.enum(["LAYERED_STACK", "MANNEQUIN", "PRODUCT_STUDIO"]),
+      layers: z.array(z.object({ groupId: id, optionId: id, label: text(60), category: z.enum(SMART_LAYER_CATEGORIES), color: hex, required: z.boolean(), active: z.boolean() }).strict()).max(16).optional(),
+      outfit: z.array(z.object({ slot: z.enum(SMART_OUTFIT_SLOTS), groupId: id, label: text(40), options: z.array(z.object({ optionId: id, label: text(60), color: hex, active: z.boolean() }).strict()).min(1).max(12) }).strict()).max(5).optional(),
+      finishes: z.object({ groupId: id, label: text(40), options: z.array(z.object({ optionId: id, label: text(60), color: hex, active: z.boolean() }).strict()).min(1).max(12) }).strict().optional(),
+    })
+    .strict(),
 ]);
 
 export const SmartStoreCard = z
@@ -97,6 +119,9 @@ export const SmartStoreCard = z
       .optional(),
     status: z.enum(["READY", "LOADING", "STALE", "UNAVAILABLE", "ERROR"]),
     notice: z.string().max(300).optional(),
+    /** Card engine v2 (optional for older cards): the subject, the rendered size and the stage. */
+    subject: z.enum(SMART_CARD_SUBJECTS).optional(),
+    presentation: z.object({ size: z.enum(SMART_CARD_SIZES), stage: z.enum(SMART_CARD_STAGES) }).strict().optional(),
   })
   .strict();
 

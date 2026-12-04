@@ -25,6 +25,7 @@ import {
 } from "../lib/marketplace-categories";
 import type { ToolResult } from "./tool-registry";
 import { latestListingSet, normalizeBuyerText, notice } from "./buyer-turn";
+import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { draftListingQuestion } from "./inquiry-turn";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -285,17 +286,57 @@ function unrecordedAnswer(title: string, characteristic: Characteristic): string
   return `لم يذكر البائع ${characteristic.label} في إعلان «${title}». جهّزت سؤالًا للبائع:`;
 }
 
-export async function executeListingFactQuestion(input: {
+type FactInput = {
   conversationId: string;
   message: string;
   market: Market;
   actorId?: string;
-}): Promise<Turn | null> {
-  const { actorId } = input;
-  if (!actorId) return null;
+  /**
+   * Guest-first (G2): the results a guest has on screen, in place of the conversation's latest
+   * result set. Only published listings of this market are ever read for them.
+   */
+  guestResourceIds?: string[];
+};
+
+/** The results the question is about: the guest's on-screen ids, or the conversation's set. */
+async function listingSetFor(input: FactInput): Promise<{ resourceIds: string[] } | undefined> {
+  if (input.guestResourceIds) {
+    // The browser only names ids: keep each position, but only a listing the live search returns
+    // (published, this market) is ever read; anything else becomes an empty position.
+    const ids = input.guestResourceIds.slice(0, 24);
+    const live = await searchMarketplaceListings(input.market, { search: "", allowedIds: ids, limit: ids.length });
+    const published = new Set(live.map((listing) => listing.id));
+    return { resourceIds: ids.map((id) => (published.has(id) ? id : "")) };
+  }
+  return latestListingSet(input.conversationId, input.market.id);
+}
+
+/**
+ * Asking the seller sends a message in the asker's name, so it needs an account: a guest gets the
+ * record's answer (what is missing) and the reason, never an unsent inquiry.
+ */
+function askSeller(input: FactInput, listingId: string, body: string, lead: string): Promise<Turn> | Turn {
+  if (input.actorId && !input.guestResourceIds) return draftListingQuestion({ ...input, actorId: input.actorId }, listingId, body, lead);
+  return {
+    tool: "listingFactQuestion",
+    version: 1,
+    result: {
+      kind: "SURFACE",
+      surface: "AUTH",
+      query: {},
+      listings: [],
+      resourceIds: [listingId],
+      resourceId: listingId,
+      prompt: `${lead.split("جهّزت")[0]!.trim()} لسؤال البائع تحتاج حسابًا، لأن السؤال يصل إليه باسمك. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة.`,
+    },
+  };
+}
+
+export async function executeListingFactQuestion(input: FactInput): Promise<Turn | null> {
+  if (!input.actorId && !input.guestResourceIds) return null;
   const text = normalizeBuyerText(input.message);
   const referenced = text.split(/\s+/u).some((word) => ORDINALS[word] !== undefined || DEICTIC.has(word));
-  if (PRICE_QUESTION.test(text) || (PRICE_TAIL.test(text) && referenced)) return listingPriceAnswer({ ...input, actorId }, text);
+  if (PRICE_QUESTION.test(text) || (PRICE_TAIL.test(text) && referenced)) return listingPriceAnswer(input, text);
   const fact = FACTS.find((candidate) => candidate.test.test(text));
   const characteristicQuestion =
     !fact &&
@@ -304,7 +345,7 @@ export async function executeListingFactQuestion(input: {
     !wordsOf(text).some((word) => NOT_A_CHARACTERISTIC.has(word) || NOT_A_CHARACTERISTIC_STEM.test(stem(word)));
   if (!fact && !characteristicQuestion) return null;
 
-  const set = await latestListingSet(input.conversationId, input.market.id);
+  const set = await listingSetFor(input);
   if (!set?.resourceIds.length) return null;
   const position = positionIn(text.split(/\s+/u), set.resourceIds.length);
   if (position === undefined) return null;
@@ -328,8 +369,8 @@ export async function executeListingFactQuestion(input: {
         result: { kind: "SURFACE", surface: "CLARIFY", query: {}, listings: [], prompt: fact.answer(title, value) },
       };
     const question = input.message.trim().replace(/[.؟!]+$/u, "");
-    return draftListingQuestion(
-      { ...input, actorId },
+    return askSeller(
+      input,
       listingId,
       fact.draft?.(title, question) ?? `بخصوص «${title}»: ${question}؟`,
       fact.missing(title),
@@ -358,8 +399,8 @@ export async function executeListingFactQuestion(input: {
           prompt: recordedAnswer(title, characteristic, value),
         },
       };
-    return draftListingQuestion(
-      { ...input, actorId },
+    return askSeller(
+      input,
       listingId,
       `بخصوص «${title}»: ${question}؟`,
       unrecordedAnswer(title, characteristic),
@@ -370,14 +411,18 @@ export async function executeListingFactQuestion(input: {
   // offer the seller question. The item's own words are not characteristics. With nothing in the
   // record to anchor it, the question must point at the listing itself; «كم لوح يحتاج بيت …؟»
   // beside a single result is general reasoning and keeps the ordinary path.
-  if (!wordsOf(text).some((word) => REFERENCE.has(word) || LISTING_PRONOUNS.has(word))) return null;
+  // «ما هو/ما هي …» is a definitional question («ما هي عاصمة الأردن؟»): there «هو/هي» is a copula,
+  // not a pronoun for the listing. After any other lead («هل هي أصلية؟») it still points at it.
+  const words = wordsOf(text);
+  const copula = (index: number) => (words[index] === "هو" || words[index] === "هي") && (words[index - 1] === "ما" || words[index - 1] === "ماذا");
+  if (!words.some((word, index) => REFERENCE.has(word) || (LISTING_PRONOUNS.has(word) && !copula(index)))) return null;
   const titleStems = vocabularyOf(title);
   const asked = subject
     .filter((token) => !/^\d+(?:[.,]\d+)?$/u.test(token) && !UNIT_WORDS.has(token))
     .filter((token) => !titleStems.has(stem(token)));
   if (!asked.length) return null;
-  return draftListingQuestion(
-    { ...input, actorId },
+  return askSeller(
+    input,
     listingId,
     `بخصوص «${title}»: ${question}؟`,
     `لا أجد في سجل إعلان «${title}» حقلًا يوضّح «${asked.join(" ")}»، فلا أستطيع تأكيد ذلك من السجل. جهّزت سؤالًا للبائع:`,
@@ -385,8 +430,8 @@ export async function executeListingFactQuestion(input: {
 }
 
 /** The published price, from the record. A private agreed price is shown in the purchase review. */
-async function listingPriceAnswer(input: { conversationId: string; market: Market; actorId: string }, text: string): Promise<Turn | null> {
-  const set = await latestListingSet(input.conversationId, input.market.id);
+async function listingPriceAnswer(input: FactInput, text: string): Promise<Turn | null> {
+  const set = await listingSetFor(input);
   if (!set?.resourceIds.length) return null;
   const position = positionIn(text.split(/\s+/u), set.resourceIds.length);
   if (position === undefined)

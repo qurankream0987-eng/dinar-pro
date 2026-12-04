@@ -43,6 +43,8 @@ test("Remediation-04: Live conversation thread (RichText + ConversationContent) 
   const runtime = readFileSync(path.join(repoRoot, "artifacts/api-server/src/ai/conversation-runtime.ts"), "utf8");
 
   assert.ok(rich.includes("isLiveInteractiveCardLanguage") && rich.includes("LiveInteractiveCard"), "RichText must render LiveInteractiveCard");
-  assert.ok(conv.includes("LiveInteractiveCard"), "ConversationContent must integrate LiveInteractiveCard");
+  // Card engine 1A-3: model-written commercial cards are never drawn (RichText is the one renderer of model text).
+  assert.ok(rich.includes("isUntrustedCardLanguage"), "RichText must refuse model-written jassim-* cards");
+  assert.ok(conv.includes("RichText") || conv.includes("AssistantBody"), "ConversationContent renders replies through RichText");
   assert.ok(runtime.includes("classifyFastArabicIntent"), "conversation-runtime.ts must wire classifyFastArabicIntent");
 });

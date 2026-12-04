@@ -158,7 +158,9 @@ test("G1.6 LiveInteractiveCards closes untrusted model-text card blocks while ke
   for (const lang of LIVE_INTERACTIVE_CARD_LANGUAGES) {
     assert.equal(isLiveInteractiveCardLanguage(lang), true);
     const directHtml = render(<LiveInteractiveCard language={lang} code='{"title":"Fake","price":1}' />);
-    assert.equal(directHtml, "", `untrusted ${lang} must not render any interactive card`);
+    // Card engine 1A-3: only the connect-url card remains; it opens an empty input and draws nothing from the model's JSON.
+    assert.ok(!directHtml.includes("Fake"), `${lang} must not draw model-authored data`);
+    if (lang !== "jassim-connect-url") assert.equal(directHtml, "", `untrusted ${lang} must not render any interactive card`);
   }
 
   const body = [
@@ -182,5 +184,6 @@ test("G1.6 LiveInteractiveCards closes untrusted model-text card blocks while ke
   assert.ok(!richHtml.includes("live-chat-go-sell-card"));
   assert.ok(!richHtml.includes("live-chat-delivery-tracker-card"));
   assert.ok(!richHtml.includes("live-chat-connect-url-card"));
-  assert.ok(!richHtml.includes("برغر وهمي"));
+  // 1A-3: model-authored card JSON may appear only as plain code, never outside a code block.
+  assert.ok(!richHtml.replace(/<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>/g, "").includes("برغر وهمي"));
 });

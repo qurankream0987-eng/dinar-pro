@@ -53,9 +53,7 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await turn("اعرض السلة");
-  await page
-    .getByText("سجّل الدخول للوصول إلى بياناتك ومتابعة هذا الإجراء.")
-    .waitFor();
+  await page.getByTestId("auth-card-in-conversation").last().waitFor();
   checks.push("guest cart requires auth inside conversation");
   await page.goto("/");
   await turn("منتج غير موجود zzz987654");

@@ -88,7 +88,31 @@ export const InteractiveCircuitBg = memo(function InteractiveCircuitBg() {
           <path d="M920 -10 V70 L855 135 H795" stroke="url(#jassim-gold-trace)" />
         </g>
 
+        {/* Approved interface (29/11): denser traces on both sides and around the composer. */}
+        <g className="jassim-circuit-lines" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M-10 340 H60 L120 400 H205 L240 365" stroke="url(#jassim-blue-trace)" />
+          <path d="M-10 480 H70 L135 545 H190" stroke="url(#jassim-gold-trace)" className="jassim-pulse-path jassim-pulse-delay-2" />
+          <path d="M-10 805 H95 L160 740 H260 L300 780" stroke="url(#jassim-blue-trace)" />
+          <path d="M240 910 V840 L300 780 H400" stroke="url(#jassim-blue-trace)" className="jassim-pulse-path" />
+          <path d="M1450 240 H1395 L1340 295 H1250" stroke="url(#jassim-blue-trace)" className="jassim-pulse-path jassim-pulse-delay-1" />
+          <path d="M1450 420 H1380 L1320 480 H1230 L1195 445" stroke="url(#jassim-gold-trace)" />
+          <path d="M1450 600 H1365 L1300 665 H1240" stroke="url(#jassim-blue-trace)" />
+          <path d="M1450 760 H1340 L1285 815 H1180" stroke="url(#jassim-blue-trace)" className="jassim-pulse-path jassim-pulse-delay-2" />
+          <path d="M1170 910 V850 L1110 790 H1030" stroke="url(#jassim-gold-trace)" />
+          <path d="M700 -10 V40 L740 80 H820" stroke="url(#jassim-blue-trace)" />
+          <path d="M1060 -10 V55 L1010 105 H950" stroke="url(#jassim-blue-trace)" className="jassim-pulse-path jassim-pulse-delay-1" />
+        </g>
         <g className="jassim-circuit-nodes">
+          <circle cx="240" cy="365" r="3" fill="var(--circuit-blue)" />
+          <circle cx="190" cy="545" r="2.8" fill="var(--circuit-gold)" />
+          <circle cx="300" cy="780" r="3" fill="var(--circuit-blue)" />
+          <circle cx="1250" cy="295" r="3" fill="var(--circuit-blue)" />
+          <circle cx="1195" cy="445" r="2.8" fill="var(--circuit-gold)" />
+          <circle cx="1240" cy="665" r="3" fill="var(--circuit-blue)" />
+          <circle cx="1180" cy="815" r="3" fill="var(--circuit-blue)" />
+          <circle cx="1030" cy="790" r="2.8" fill="var(--circuit-gold)" />
+          <circle cx="820" cy="80" r="2.6" fill="var(--circuit-blue)" />
+          <circle cx="950" cy="105" r="2.6" fill="var(--circuit-blue)" />
           <circle cx="335" cy="190" r="3.2" fill="var(--circuit-blue)" />
           <circle cx="345" cy="205" r="3.6" fill="var(--circuit-gold)" />
           <circle cx="225" cy="325" r="2.8" fill="var(--circuit-blue)" />

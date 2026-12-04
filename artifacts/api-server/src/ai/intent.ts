@@ -21,6 +21,56 @@ function cartNavigationGoverns(text: string): boolean {
 const CHECKOUT_REQUEST =
   /(?:^|\s)(?:كمل|اكمل|اتمم|تمم|كملي|اكملي)\s+(?:لي\s+)?(?:ال)?(?:طلب|طلبي|شراء|دفع)(?:\s|$)|(?:^|\s)(?:اكمال|اتمام)\s+(?:ال)?(?:طلب|شراء|دفع)(?:\s|$)|(?:^|\s)متابعه\s+(?:ال)?(?:شراء|دفع)(?:\s|$)|^(?:ال)?دفع$|(?:^|\s)(?:صفحه|شاشه)\s+(?:ال)?دفع(?:\s|$)|(?:^|\s)(?:روح|ودني|خذني|افتح|افتحلي)\s+(?:لي\s+)?(?:على\s+|علي\s+|ل)?(?:ال)?(?:دفع|checkout)(?:\s|$)|(?:^|\s)(?:ابدا|ابدأ)\s+(?:ال)?دفع(?:\s|$)/u;
 
+// Sign-up and sign-in requests. A verb has to govern the account itself: «حساب» alone is also
+// arithmetic («احسب», «حساب الضريبة») or a bank account («افتح حساب بنكي», «رصيد حسابي»), so
+// «حساب» counts only at the end of the request, before «جديد», or before «عندكم / في جاسم».
+const AUTH_PLACE = String.raw`(?:(?:في|علي|ب|عند|مع|ل)\s*(?:ال)?(?:جاسم|دينار|موقع(?:كم)?|تطبيق(?:كم)?|منصه|منصتكم|سوق)|عندكم|معكم|لديكم|هنا)`;
+const ACCOUNT_OBJECT = String.raw`(?:لي\s+)?حساب(?:\s+(?:جديد|شخصي))?(?:\s+${AUTH_PLACE})?`;
+const AUTH_TAIL = String.raw`(?:\s+(?:يا\s+)?(?:جاسم|دينار))?(?:\s+(?:لو\s+سمحت|من\s+فضلك|الحين|الان|هلق|دحين|بسرعه))?\s*$`;
+const WISH = String.raw`(?:اريد|ابي|ابا|ابغي|ابغى|بغيت|بدي|ودي|عايز|عاوز|حاب|حابب|نفسي|ممكن|اقدر|كيف|وين|شلون|كيفيه)`;
+const REGISTER_REQUEST = new RegExp(
+  [
+    // «أنشئ لي حساب جديد», «افتحلي حساب بجاسم», «سوّي لي حساب», «ابي افتح حساب عندكم»
+    String.raw`(?:^|\s)(?:${WISH}\s+(?:ان\s+)?)?(?:انشئ|انشي|انشا|انشيء|نشئ|افتح|افتحلي|اعمل|اعملي|اعمللي|سوي|سو|سويلي|سولي|اسوي|اعمل|افتح|اسجل|سجل|نسجل|ابدا)\s+${ACCOUNT_OBJECT}${AUTH_TAIL}`,
+    // «إنشاء حساب», «فتح حساب جديد», «حساب جديد», «تسجيل حساب جديد»
+    String.raw`(?:^|\s)(?:انشاء|فتح|عمل|تسجيل|تكوين)\s+${ACCOUNT_OBJECT}${AUTH_TAIL}`,
+    String.raw`^(?:${WISH}\s+)?(?:ابي\s+|اريد\s+)?حساب\s+جديد(?:\s+${AUTH_PLACE})?${AUTH_TAIL}`,
+    String.raw`^(?:${WISH}\s+)(?:لي\s+)?حساب(?:\s+${AUTH_PLACE})?${AUTH_TAIL}`,
+    // «سجّلني», «سجلني عندكم», «ابي اسجل», «بدي سجّل بجاسم», «كيف أسجل؟», «أريد التسجيل»
+    String.raw`^(?:${WISH}\s+)?(?:سجلني|سجليني|سجلوني|تسجلني)(?:\s+(?:معكم|عندكم|${AUTH_PLACE}|كمستخدم|مستخدم\s+جديد))?${AUTH_TAIL}`,
+    String.raw`(?:^|\s)${WISH}\s+(?:ان\s+)?(?:اسجل|سجل|نسجل|اشترك|التسجيل|تسجيل\s+جديد)(?:\s+(?:معكم|عندكم|${AUTH_PLACE}|كمستخدم|مستخدم\s+جديد|حساب(?:\s+جديد)?))?${AUTH_TAIL}`,
+    String.raw`^(?:تسجيل\s+جديد|مستخدم\s+جديد|انا\s+مستخدم\s+جديد|اول\s+مره\s+اسجل)${AUTH_TAIL}`,
+    String.raw`(?:^|\s)(?:sign\s*up|signup|register|create\s+(?:an\s+)?account)(?:\s|$)`,
+  ].join("|"),
+  "u",
+);
+const LOGIN_REQUEST = new RegExp(
+  [
+    String.raw`سجلني\s+دخول|تسجيل\s+(?:ال)?دخول`,
+    // «سجل دخولي», «ابي اسجل دخول», «أبغى أدخل حسابي», «دخّلني على حسابي», «خش حسابي»
+    String.raw`(?:^|\s)(?:${WISH}\s+(?:ان\s+)?)?(?:سجل|اسجل|نسجل|سجلي)\s+(?:ال)?دخول(?:ي)?(?:\s+(?:علي|الي|ل|في)?\s*(?:ال)?حساب(?:ي)?)?${AUTH_TAIL}`,
+    String.raw`(?:^|\s)(?:${WISH}\s+(?:ان\s+)?)?(?:ادخل|دخلني|ادخلني|خش|اخش|افوت|فوت|فوتني)\s+(?:علي\s+|الي\s+|ل|في\s+)?حسابي${AUTH_TAIL}`,
+    String.raw`^(?:${WISH}\s+(?:ان\s+)?)?(?:دخلني|ادخلني|فوتني)${AUTH_TAIL}`,
+    String.raw`^(?:عندي\s+حساب|انا\s+مسجل|انا\s+عندي\s+حساب)(?:\s+(?:${AUTH_PLACE}|من\s+قبل|سابقا|اصلا))?(?:\s+(?:و\s*)?(?:${WISH}\s+)?(?:ادخل|ادخل\s+عليه|اسجل\s+دخول))?${AUTH_TAIL}`,
+    String.raw`(?:^|\s)(?:log\s*in|login|sign\s*in|signin)(?:\s|$)`,
+  ].join("|"),
+  "u",
+);
+// «لا تسجلني», «ما ابي حساب», «مو لازم أسجل»: a refused request is not one.
+const AUTH_REFUSED = /(?:^|\s)(?:لا|ما|مو|مش|بلاش|بدون|بدونه|مب|مافي\s+داعي)\s+(?:\S+\s+){0,2}?(?:ت|ا|ن)?(?:سجل|حساب|ادخل|دخلني|انشئ)/u;
+
+/**
+ * «REGISTER» for a request to create an account, «LOGIN» for a request to sign in, otherwise
+ * undefined. Both open the same in-chat AUTH card; the mode only chooses its first tab.
+ */
+export function authIntentMode(message: string): "LOGIN" | "REGISTER" | undefined {
+  const folded = contextText(message).replace(/[أإآ]/gu, "ا");
+  if (!folded || folded.length > 120 || AUTH_REFUSED.test(folded)) return undefined;
+  if (LOGIN_REQUEST.test(folded)) return "LOGIN";
+  if (REGISTER_REQUEST.test(folded)) return "REGISTER";
+  return undefined;
+}
+
 export function surfaceIntent(message: string): string | undefined {
   const text = message.replace(/[أإآ]/g, "ا");
   const folded = contextText(message);
@@ -49,6 +99,12 @@ export function surfaceIntent(message: string): string | undefined {
   if (/(?:^|\s)(?:ب|على\s+)?طلبي\s+(?:ا?ت?اخر|متاخر|تاخر)(?:\s|$)|(?:^|\s)(?:الاوردر|اوردري)(?:\s|$)|(?:شو|وش|ايش)\s+صار\s+(?:ب|على\s+|في\s+)?طلبي/u.test(folded))
     return "ORDERS";
   if (/سجلني دخول|تسجيل الدخول/.test(text)) return "AUTH";
+  // Published terms and account deletion keep their own path («شروط التسجيل», «حذف حسابي»).
+  if (
+    authIntentMode(message) &&
+    !/الشروط|شروط|سياس|خصوصي|حذف|الغاء\s+حساب|اغلاق\s+حساب|اقفال\s+حساب/u.test(folded)
+  )
+    return "AUTH";
   if (
     /الشروط|سياسة الخصوصية|سياسه الخصوصيه|قواعد السوق|المنتجات المحظورة|الممنوعات|سياسة الاسترداد|حذف حسابي|حذف الحساب|العمولة|عمولة بدينار|رسوم بدينار|عمولة بجاسم|رسوم بجاسم/.test(
       text,

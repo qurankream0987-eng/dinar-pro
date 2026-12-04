@@ -1,4 +1,5 @@
 import type { PolicyReview } from "./PolicyReviewPanel";
+const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard").then((m) => ({ default: m.GuestSmartStoreCard })));
 import { normalizeMemory } from "./memory-types";
 import { normalizeInquiry } from "./inquiry-types";
 import { ControlSurface, normalizeControl } from "./ControlSurface";
@@ -15,6 +16,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, ShoppingCart, SlidersHorizontal, Tag } from "lucide-react";
@@ -192,6 +194,80 @@ function SellerContactReleaseCard({ orderId }: { orderId: string }) {
   );
 }
 
+// One live sign-in form per conversation: when several sign-in cards are on screen (a reply and
+// the account button, or an older turn), only the lowest one in the transcript holds the form.
+const signInCards = new Set<HTMLElement>();
+const signInListeners = new Set<() => void>();
+let signInLatest: HTMLElement | null = null;
+function refreshSignInLatest() {
+  let latest: HTMLElement | null = null;
+  for (const card of signInCards)
+    if (!latest || latest.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) latest = card;
+  if (latest === signInLatest) return;
+  signInLatest = latest;
+  for (const listener of signInListeners) listener();
+}
+function useIsLiveSignInCard(ref: { current: HTMLElement | null }) {
+  const latest = useSyncExternalStore(
+    (listener) => {
+      signInListeners.add(listener);
+      return () => signInListeners.delete(listener);
+    },
+    () => signInLatest,
+    () => null,
+  );
+  useEffect(() => {
+    const card = ref.current;
+    if (!card) return;
+    signInCards.add(card);
+    refreshSignInLatest();
+    return () => {
+      signInCards.delete(card);
+      refreshSignInLatest();
+    };
+  }, [ref]);
+  return latest === null || latest === ref.current;
+}
+
+function GuestSignInCard() {
+  const ref = useRef<HTMLDivElement>(null);
+  const live = useIsLiveSignInCard(ref);
+  return (
+    <div ref={ref} data-testid={live ? "guest-sign-in-card" : "guest-sign-in-card-earlier"}>
+      {live ? (
+        <Switch>
+          <Route path="/register">
+            <AuthPage register embedded />
+          </Route>
+          <Route>
+            <AuthPage embedded />
+          </Route>
+        </Switch>
+      ) : (
+        <p className="px-4 py-3 text-center text-sm text-muted-foreground">بطاقة تسجيل الدخول في الأسفل.</p>
+      )}
+    </div>
+  );
+}
+
+/** What a sign-in card becomes once the account is signed in: the success state, in place. */
+function SignedInNotice() {
+  return (
+    <p className="flex items-center gap-2 p-4 text-sm" role="status" data-testid="auth-already-signed-in">
+      <Check size={18} className="shrink-0 text-success" aria-hidden />
+      <span>أنت مسجّل الدخول؛ تابع طلبك في هذه المحادثة.</span>
+    </p>
+  );
+}
+
+/** B2: the commercial surfaces the unified card frame applies to (see docs/handoff/gemini/TASK-B2). */
+const CARD_FRAME_SURFACES: Record<string, string | undefined> = {
+  CART: "cart",
+  CHECKOUT: "checkout",
+  ORDER: "order",
+  ORDERS: "order",
+};
+
 /** Existing workflows share domain providers, but navigation stays in this conversation card. */
 function Workflow({
   surface,
@@ -199,10 +275,12 @@ function Workflow({
   resourceId,
   selectedListingId,
   draftStep,
+  authMode,
   onSend,
   onBack,
 }: {
   surface: string;
+  authMode?: "LOGIN" | "REGISTER";
   resourceIds?: string[];
   resourceId?: string;
   selectedListingId?: string;
@@ -225,7 +303,9 @@ function Workflow({
           surface === "ORDER_STATUS" ||
           surface === "LISTING")
           ? `${SURFACES[surface]}/${encodeURIComponent(selectedOrderId)}`
-          : (SURFACES[surface] ?? "/"),
+          : surface === "AUTH" && authMode === "REGISTER"
+            ? "/register"
+            : (SURFACES[surface] ?? "/"),
     }),
   );
   useEffect(() => {
@@ -241,7 +321,7 @@ function Workflow({
     );
   if (surface === "ORDER_STATUS" && selectedOrderId)
     return (
-      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background">
+      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame="order">
         <OrderInlineSurface orderId={selectedOrderId} />
       </div>
     );
@@ -251,7 +331,7 @@ function Workflow({
     surface === "ORDER_STATUS"
   )
     return (
-      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background">
+      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame="order">
         <Router hook={router.hook} searchHook={router.searchHook}>
           <Route path="/orders">
             <OrderHistorySurface
@@ -271,7 +351,9 @@ function Workflow({
       </div>
     );
   if (surface === "LOGOUT") return <LogoutAction />;
-  if (surface === "SELL" && !user)
+  // Guest-first (G1): a guest's draft is shown and edited like any draft (its card above); only
+  // publishing asks for an account. A SELL card with no draft still explains why.
+  if (surface === "SELL" && !user && !draftStep)
     return (
       <p className="p-4">
         سجّل الدخول لمتابعة مسودة الإعلان.
@@ -294,7 +376,9 @@ function Workflow({
       </p>
     );
   return (
-    <div className="ai-workflow mt-3 rounded-xl border border-border bg-background">
+    // B2 contract: the commercial surfaces carry data-card-frame so the unified card frame can style
+    // exactly these (cart, checkout, order) and nothing else. Presentation hook only.
+    <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame={CARD_FRAME_SURFACES[surface]}>
       <Router hook={router.hook} searchHook={router.searchHook}>
         <Suspense fallback={
           <div className="space-y-3 p-4" aria-busy="true" aria-label="جارٍ التحميل">
@@ -312,19 +396,7 @@ function Workflow({
             <Route path="/policies/:key" component={PolicySurface} />
             <Route>
               {!user ? (
-                <>
-                  <p className="border-b border-border/60 px-4 py-2.5 text-center text-xs font-medium text-muted-foreground">
-                    سجّل الدخول للوصول إلى بياناتك ومتابعة هذا الإجراء.
-                  </p>
-                  <Switch>
-                    <Route path="/register">
-                      <AuthPage register embedded />
-                    </Route>
-                    <Route>
-                      <AuthPage embedded />
-                    </Route>
-                  </Switch>
-                </>
+                <GuestSignInCard />
               ) : (
                 <Switch>
                   <Route path="/cart" component={CartSurface} />
@@ -353,6 +425,8 @@ function Workflow({
                   </Route>
                   <Route path="/settings" component={SettingsSurface} />
                   <Route path="/profile" component={AccountSurface} />
+                  <Route path="/login"><SignedInNotice /></Route>
+                  <Route path="/register"><SignedInNotice /></Route>
                   <Route>
                     <p className="p-4">يمكنك متابعة طلبك في المحادثة.</p>
                   </Route>
@@ -913,9 +987,11 @@ function ResultBlock({
   addingListingId,
   activeWorkflow,
   activeResults,
+  resumeRequest,
 }: {
   activeWorkflow?: boolean;
   activeResults?: boolean;
+  resumeRequest?: string;
   addingListingId?: string;
   block: AiUiBlock;
   onAdd?: (listing: Listing, resultSetId: string) => Promise<boolean> | boolean;
@@ -1122,7 +1198,7 @@ function ResultBlock({
     ) : null;
   if (block.type === "SURFACE" && (block.payload.surface === "PURCHASE_REVIEW" || block.payload.surface === "PAYMENT_REVIEW"))
     return isPurchaseReview(block.payload.purchaseReview) ? (
-      <PurchaseReviewPanel review={block.payload.purchaseReview} active={Boolean(activeWorkflow)} onSend={onSend} />
+      <PurchaseReviewPanel review={block.payload.purchaseReview} active={Boolean(activeWorkflow)} onSend={onSend} resumeRequest={resumeRequest} />
     ) : null;
   if (block.type === "SURFACE" && block.payload.employment)
     return (
@@ -1188,6 +1264,7 @@ function ResultBlock({
             resourceId={block.payload.resourceId}
             selectedListingId={block.payload.resourceId}
             draftStep={block.payload.draftStep}
+            authMode={block.payload.authMode}
             onSend={onSend}
           />
         )}
@@ -1416,11 +1493,14 @@ const MessageTurn = memo(function MessageTurn({
   onAdd,
   addingListingId,
   activeWorkflow,
+  resumeRequest,
   activeResults,
   busy,
 }: {
   busy?: boolean;
   activeWorkflow?: boolean;
+  /** The user words an expired review answered: offered again as «راجع من جديد». */
+  resumeRequest?: string;
   activeResults?: boolean;
   addingListingId?: string;
   message: AiMessage;
@@ -1430,6 +1510,12 @@ const MessageTurn = memo(function MessageTurn({
   onSelectMarket?: (marketId: string, resumeMessageId: string) => Promise<void>;
 }) {
   const assistant = message.role === "ASSISTANT";
+  // Guest-first (G3): a guest's results carry the store their card shows; an account's card is
+  // fetched by message as before.
+  const { user: signedIn } = useAccount();
+  const guestCardSource = !signedIn
+    ? message.blocks?.find((block) => block.type === "LISTING_RESULTS" && block.payload.guestCard?.listingIds?.length)?.payload.guestCard
+    : undefined;
   // A provenance-only advice block («معلومة عامة…») is shown beside the copy action, not as a card.
   // An advice answer shown only as its provenance chip; one that carries an illustrative example
   // still renders its block (the example card).
@@ -1561,6 +1647,7 @@ const MessageTurn = memo(function MessageTurn({
                       <ResultBlock
                         block={block}
                         activeWorkflow={activeWorkflow}
+                        resumeRequest={resumeRequest}
                         activeResults={activeResults}
                         onAdd={onAdd}
                         addingListingId={addingListingId}
@@ -1577,7 +1664,7 @@ const MessageTurn = memo(function MessageTurn({
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
             <Suspense fallback={<SurfaceLoading />}>
-              <MessageSmartStoreCard messageId={message.id} />
+              {guestCardSource ? <GuestSmartStoreCard source={guestCardSource} /> : <MessageSmartStoreCard messageId={message.id} />}
             </Suspense>
           </BlockBoundary>
         )}

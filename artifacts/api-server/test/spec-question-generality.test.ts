@@ -16,7 +16,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { db, marketplaceInquiries } from "@workspace/db";
+import { db, marketplaceInquiries, offers } from "@workspace/db";
 import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -264,6 +264,70 @@ await focused("GEN-8", "a general question beside a single result is not drafted
   // A question that points at the listing still asks the seller.
   const pointed = await turn(buyer, conv, "هل عليها ضمان؟");
   assert.equal(pointed.payload?.surface, "INQUIRY_DRAFT", pointed.body);
+});
+
+await focused("GEN-9", "a definitional general question («ما هي …») beside a result is not a seller question", async () => {
+  // B1: a general question in the middle of an operation must not become a seller inquiry (it would
+  // also void the buyer's pending review). «هي» after «ما» is a copula, not the listing.
+  const conv = await newConversation();
+  const found = await turn(buyer, conv, `أريد خدمة تنظيف ${runId}`);
+  assert.deepEqual(listingIds(found.payload), [cleaning.id], found.body);
+  for (const message of ["ما هي عاصمة الأردن؟", "ما هو الفرق بين الطاقة الشمسية والرياح؟"]) {
+    const general = await turn(buyer, conv, message, false);
+    assert.notEqual(general.payload?.surface, "INQUIRY_DRAFT", `${message}: ${general.body}`);
+  }
+  assert.equal((await sentTo(cleaning.id)).length, 0);
+  // The listing pronoun after another lead still asks the seller.
+  const pointed = await turn(buyer, conv, "هل هي شاملة المواد؟");
+  assert.equal(pointed.payload?.surface, "INQUIRY_DRAFT", pointed.body);
+});
+
+await focused("GEN-10", "guest-first: a guest reads, compares and asks about results with no account; asking the seller needs one", async () => {
+  // A guest with a chosen market (cookie), no session.
+  const chosen = await request("/account/market", "PATCH", { marketId: "JO" });
+  assert.equal(chosen.status, 200, chosen.raw);
+  const guest = chosen.cookie;
+  const preview = async (message: string, resourceIds?: string[]) => {
+    const response = await request("/ai/preview", "POST", { message, marketId: "JO", ...(resourceIds ? { resourceIds } : {}) }, guest);
+    assert.equal(response.status, 200, `${message}: ${response.raw}`);
+    return response.data;
+  };
+  const found = await preview(`أريد شقة للإيجار ${runId}`);
+  const ids: string[] = found.blocks?.[0]?.payload?.listings?.map((listing: any) => listing.id) ?? [];
+  assert.ok(ids.includes(flat3.id) && ids.includes(flat2.id), JSON.stringify(found).slice(0, 300));
+  const ordered = [flat3.id, flat2.id];
+  // A recorded characteristic, from the record.
+  const bedrooms = await preview("كم غرفة نوم في الأولى؟", ordered);
+  assert.match(bedrooms.body, /3/, bedrooms.body);
+  assert.equal(bedrooms.requiresAuth, undefined);
+  // A comparison of the two on screen, from live records.
+  const compared = await preview("قارن الأول بالثاني", ordered);
+  assert.equal(compared.blocks?.[0]?.payload?.surface, "COMPARISON", JSON.stringify(compared).slice(0, 300));
+  assert.deepEqual(compared.blocks[0].payload.comparison.listings.map((listing: any) => listing.id), ordered);
+  // Nothing recorded: the record's answer and the reason; no inquiry is drafted or sent.
+  const bathrooms = await preview("كم حمام في الأولى؟", ordered);
+  assert.equal(bathrooms.requiresAuth, true, JSON.stringify(bathrooms));
+  assert.equal(bathrooms.blocks?.[0]?.payload?.surface, "AUTH");
+  assert.match(bathrooms.body, /لم يذكر البائع/);
+  assert.match(bathrooms.body, /باسمك/);
+  assert.equal((await sentTo(flat3.id)).length, 0);
+  // A listing that is no longer published is never read for a guest, even by its id.
+  await db.update(offers).set({ status: "PAUSED" }).where(eq(offers.id, flat2.id));
+  try {
+    const paused = await preview("كم غرفة نوم في الثانية؟", ordered);
+    assert.doesNotMatch(paused.body, /تلاع العلي/, paused.body);
+    assert.match(paused.body, /لا يوجد العرض رقم 2/, paused.body);
+  } finally {
+    await db.update(offers).set({ status: "PUBLISHED" }).where(eq(offers.id, flat2.id));
+  }
+  // Ids are only a request: an unpublished or unknown id is never read.
+  const unknown = await preview("قارن الأول بالثاني", [flat3.id, randomUUID()]);
+  assert.notEqual(unknown.blocks?.[0]?.payload?.surface, "COMPARISON", JSON.stringify(unknown).slice(0, 200));
+  // Protected actions stay protected for a guest, whatever the client claims.
+  assert.equal((await request("/cart", "PUT", { marketId: "JO", items: [{ listingId: flat3.id, quantity: 1 }] }, guest)).status, 401);
+  assert.equal((await request("/orders", "POST", { listingId: flat3.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: randomUUID() }, guest)).status, 401);
+  assert.equal((await request("/listings", "POST", { title: "x" }, guest)).status, 401);
+  assert.equal((await request("/ai/conversations", "POST", {}, guest)).status, 401);
 });
 
 console.log("GENERALITY_SUMMARY", JSON.stringify({

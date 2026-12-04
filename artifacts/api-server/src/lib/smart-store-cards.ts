@@ -17,6 +17,7 @@ import { searchMarketplaceListings } from "./marketplace-listings";
 import { addMarketplaceCartItem } from "./marketplace-cart";
 import { formatMinorAmount, scaleOfCurrency } from "./commercial-policy";
 import type { ListingRecord } from "./dinar-data";
+import { composeCard, type Subject } from "./card-engine";
 
 type Market = Parameters<typeof searchMarketplaceListings>[0];
 const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
@@ -115,6 +116,8 @@ export function applyCardEvent(card: SmartStoreCard, event: CardEvent): { card: 
         if (section.kind === "CUSTOMIZER" && section.groupId === event.groupId) {
           const option = section.options.find((item) => item.id === event.optionId);
           if (!option) continue;
+          // A single choice is changed by choosing another option, never emptied.
+          if (!section.multi && !event.selected) continue;
           if (section.multi) option.selected = event.selected;
           else section.options.forEach((item) => (item.selected = item.id === event.optionId && event.selected));
           changed = true;
@@ -150,13 +153,14 @@ export function applyCardEvent(card: SmartStoreCard, event: CardEvent): { card: 
   if (!changed) return { card, changed: false };
   next.revision = card.revision + 1;
   next.quote = computeQuote(next);
-  return { card: SmartStoreCard.parse(next), changed: true };
+  // The stage is re-projected from the new selection, so it always matches the options and the quote.
+  return { card: composeCard(next), changed: true };
 }
 
 // ─── Building from Jassim's own listings ────────────────────────────────────────────────────────
 
 /** One published listing → a product card; several → a grid card (one store per card). */
-export async function buildCardFromListings(market: Market, listingIds: readonly string[], understood: readonly string[] = []): Promise<SmartStoreCard> {
+export async function buildCardFromListings(market: Market, listingIds: readonly string[], understood: readonly string[] = [], subject?: Subject): Promise<SmartStoreCard> {
   const listings = (await searchMarketplaceListings(market, { search: "", allowedIds: [...listingIds], limit: Math.min(listingIds.length, 24) })) as ListingRecord[];
   if (!listings.length) throw fail(404, "لا توجد منتجات منشورة مطابقة", "LISTING_NOT_FOUND");
   const seller = listings[0]!.sellerId;
@@ -211,7 +215,7 @@ export async function buildCardFromListings(market: Market, listingIds: readonly
     status: "READY",
   };
   card.quote = computeQuote(card);
-  return SmartStoreCard.parse(card);
+  return composeCard(card, { listings: own, subject });
 }
 
 // ─── Persistence ────────────────────────────────────────────────────────────────────────────────
@@ -229,12 +233,36 @@ export function smartStoreCardsEnabled(env: NodeJS.ProcessEnv = process.env) {
  */
 export async function issueCardForSearchReply(input: { actorId: string; market: Market; conversationId: string; messageId: string; listings: readonly ListingRecord[]; search?: string }) {
   if (!smartStoreCardsEnabled()) return undefined;
-  const organic = input.listings.filter((listing) => !listing.isSponsored);
+  const source = cardSourceForResults(input.listings, input.search);
+  if (!source) return undefined;
+  return issueSmartStoreCard({ actorId: input.actorId, market: input.market, listingIds: source.listingIds, conversationId: input.conversationId, messageId: input.messageId, understood: source.understood });
+}
+
+/** The store a search reply's card shows: the first organic seller's listings (paid results never pick it). */
+export function cardSourceForResults(listings: readonly ListingRecord[], search?: string): { listingIds: string[]; understood: string[] } | undefined {
+  const organic = listings.filter((listing) => !listing.isSponsored);
   const seller = organic[0]?.sellerId;
   if (!seller) return undefined;
-  const ids = organic.filter((listing) => listing.sellerId === seller).slice(0, 8).map((listing) => listing.id);
-  const understood = input.search?.trim() ? [input.search.trim().slice(0, 60)] : [];
-  return issueSmartStoreCard({ actorId: input.actorId, market: input.market, listingIds: ids, conversationId: input.conversationId, messageId: input.messageId, understood });
+  return {
+    listingIds: organic.filter((listing) => listing.sellerId === seller).slice(0, 8).map((listing) => listing.id),
+    understood: search?.trim() ? [search.trim().slice(0, 60)] : [],
+  };
+}
+
+/**
+ * Guest-first (G3): a guest explores a smart store with nothing stored and nothing written. Each
+ * call rebuilds the card from the listings' live records and replays the guest's taps on it, so
+ * prices, availability and the estimated total are the server's own every time. The primary action
+ * (adding to a cart) is never applied here: it belongs to an account.
+ */
+export async function guestSmartStoreCard(input: { market: Market; cardId: string; listingIds: readonly string[]; understood?: readonly string[]; events?: readonly unknown[] }) {
+  let card = SmartStoreCard.parse({ ...(await buildCardFromListings(input.market, input.listingIds, input.understood ?? [])), cardId: input.cardId });
+  for (const raw of input.events ?? []) {
+    const event = CardEvent.safeParse({ ...(raw as object), cardId: input.cardId, revision: card.revision });
+    if (!event.success || event.data.type === "PRIMARY_ACTION" || event.data.type === "FAVORITE" || event.data.type === "SHARE") continue;
+    card = applyCardEvent(card, event.data).card;
+  }
+  return card;
 }
 
 export async function issueSmartStoreCard(input: { actorId: string; market: Market; listingIds: readonly string[]; conversationId?: string; messageId?: string; understood?: readonly string[] }) {
@@ -273,11 +301,36 @@ export async function handleSmartStoreEvent(input: { actorId: string; market: Ma
     if (event.revision !== card.revision) return { card, applied: false as const, stale: true as const };
     if (event.type === "PRIMARY_ACTION") {
       if (card.store.mode !== "SELL_INSIDE_JASSIM" || card.primaryAction.kind !== "ADD_TO_CART") throw fail(409, "هذا الإجراء يتم عبر المتجر نفسه", "ACTION_NOT_AVAILABLE_HERE");
+      // The cart holds listings at their own price; it cannot carry a size, colour or add-on yet
+      // (stage 1B). A card with options is never added at a price other than the one shown.
+      if (card.sections.some((section) => section.kind === "CUSTOMIZER" || (section.kind === "VARIANT_PICKER" && section.style !== "STEPPER")))
+        throw fail(409, "إضافة المنتج بخياراته إلى السلة غير متاحة بعد؛ تواصل مع المتجر لإتمام طلبك.", "OPTIONS_NOT_SUPPORTED_YET");
       const detail = card.sections.find((section) => section.kind === "PRODUCT_DETAIL") as Extract<SmartSection, { kind: "PRODUCT_DETAIL" }> | undefined;
       const grid = card.sections.find((section) => section.kind === "PRODUCT_GRID") as Extract<SmartSection, { kind: "PRODUCT_GRID" }> | undefined;
       const quantity = Number((card.sections.find((section) => section.kind === "VARIANT_PICKER" && section.style === "STEPPER") as Extract<SmartSection, { kind: "VARIANT_PICKER" }> | undefined)?.options.find((option) => option.selected)?.label ?? 1) || 1;
-      const items = detail ? [{ listingId: detail.productId, quantity }] : (grid?.products ?? []).filter((product) => product.selected && product.available).map((product) => ({ listingId: product.id, quantity: 1 }));
-      if (!items.length) throw fail(409, "اختر منتجًا أولًا", "NOTHING_SELECTED");
+      const chosen = detail ? [{ listingId: detail.productId, quantity, shown: detail.price }] : (grid?.products ?? []).filter((product) => product.selected && product.available).map((product) => ({ listingId: product.id, quantity: 1, shown: product.price }));
+      if (!chosen.length) throw fail(409, "اختر منتجًا أولًا", "NOTHING_SELECTED");
+      // The price shown must still be the listing's price now: otherwise the card is refreshed from the
+      // listings and the buyer decides again (nothing is added at a price they did not see).
+      const current = (await searchMarketplaceListings(input.market, { search: "", allowedIds: chosen.map((item) => item.listingId), limit: chosen.length })) as ListingRecord[];
+      const changed = chosen.some((item) => {
+        const listing = current.find((row) => row.id === item.listingId);
+        return !listing || listing.currency !== item.shown.currency || priceMinor(listing, input.market) !== item.shown.minor;
+      });
+      if (changed) {
+        const understood = (card.sections.find((section) => section.kind === "UNDERSTOOD_REQUEST") as Extract<SmartSection, { kind: "UNDERSTOOD_REQUEST" }> | undefined)?.chips.map((chip) => chip.label) ?? [];
+        const ids = detail ? [detail.productId] : (grid?.products ?? []).map((product) => product.id);
+        let fresh: SmartStoreCard;
+        try {
+          fresh = await buildCardFromListings(input.market, ids, understood, card.subject === "STORE" ? "STORE" : undefined);
+        } catch {
+          fresh = { ...card, status: "UNAVAILABLE", quote: undefined };
+        }
+        const next = SmartStoreCard.parse({ ...fresh, cardId: card.cardId, revision: card.revision + 1, notice: "تغيّر السعر أو التوفر منذ عرض البطاقة؛ هذه الأسعار الحالية. راجعها ثم أضف مجددًا." });
+        await tx.update(smartStoreCards).set({ revision: next.revision, card: next, updatedAt: new Date() }).where(eq(smartStoreCards.id, card.cardId));
+        return { card: next, applied: false as const, priceChanged: true as const };
+      }
+      const items = chosen.map(({ listingId, quantity: amount }) => ({ listingId, quantity: amount }));
       for (const item of items) await addMarketplaceCartItem({ userId: input.actorId, expectedMarketId: input.market.id, listingId: item.listingId, quantity: item.quantity });
       const next = { ...card, revision: card.revision + 1, notice: "أُضيف إلى سلتك بأسعار المتجر الحالية؛ المراجعة والدفع من السلة." };
       await tx.update(smartStoreCards).set({ revision: next.revision, card: next, updatedAt: new Date() }).where(eq(smartStoreCards.id, card.cardId));

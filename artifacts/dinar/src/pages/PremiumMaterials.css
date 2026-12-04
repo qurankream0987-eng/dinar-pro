@@ -392,10 +392,11 @@
 .listing-glimpse-text strong { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .listing-glimpse-text > span { font-size: 11px; color: var(--dinar-gold); }
 .listing-glimpse-text em { font-style: normal; opacity: .75; color: #cfd8e6; }
-.listing-glimpse.is-slot-a { top: 0; inset-inline-start: calc(50% + 80px); }
-.listing-glimpse.is-slot-b { top: 0; inset-inline-end: calc(50% + 80px); }
-.listing-glimpse.is-slot-c { top: 64px; inset-inline-start: calc(50% + 96px); }
-.listing-glimpse.is-slot-d { top: 64px; inset-inline-end: calc(50% + 96px); }
+/* Every slot stays beside the logo, never over the heading below it (the old 64px slots covered it). */
+.listing-glimpse.is-slot-a { top: 6px; inset-inline-start: calc(50% + 84px); }
+.listing-glimpse.is-slot-b { top: 6px; inset-inline-end: calc(50% + 84px); }
+.listing-glimpse.is-slot-c { top: 46px; inset-inline-start: calc(50% + 84px); }
+.listing-glimpse.is-slot-d { top: 46px; inset-inline-end: calc(50% + 84px); }
 @media (max-width: 640px) {
   .listing-glimpse { max-width: 150px; }
   .listing-glimpse.is-slot-a, .listing-glimpse.is-slot-c { top: 6px; inset-inline-start: auto; inset-inline-end: 4px; }
@@ -930,4 +931,84 @@
   background: var(--premium-gold);
   color: #172337;
   box-shadow: inset 0 1px 0 #fff8db, 0 2px 8px rgb(242 184 75 / .3);
+}
+/* Short screens keep the composer, not the ads (welcome-ads WS-B1). The royal welcome row above
+   re-declares `display: grid` after the original short-screen rule, so the rule is restated here,
+   after it. */
+@media (max-height: 620px) { .dinar-chatgpt .welcome-sponsored { display: none; } }
+
+
+/* ── Approved interface (owner, 29/11) ─────────────────────────────────────────────────────────────
+   1. The circuit ground (UI-04, InteractiveCircuitBg) shows: in dark mode the chat surfaces are
+      transparent over it (the atmosphere-wave image covered it), with cyan and gold traces.
+   2. The living mark is larger with a cyan-and-gold glow; short screens keep the compact mark so
+      the composer stays on screen. */
+.dark .dinar-chatgpt .ai-layout,
+.dark .dinar-chatgpt .ai-layout[data-history-open="true"],
+.dark .dinar-chatgpt .ai-home-content { background: transparent; }
+.dark .jassim-circuit-bg { --circuit-blue: rgba(34, 211, 238, .62); --circuit-gold: rgba(242, 184, 75, .62); }
+.dark .jassim-circuit-nodes circle { filter: drop-shadow(0 0 3px rgba(34, 211, 238, .75)); }
+@media (min-width: 768px) and (min-height: 761px) {
+  .premium-welcome .premium-logo { width: 124px; height: 124px; border-radius: 34px; }
+  .premium-welcome .premium-logo .ai-welcome-logo { width: 100px; height: 100px; }
+  .listing-glimpse.is-slot-a, .listing-glimpse.is-slot-c { inset-inline-start: calc(50% + 96px); }
+  .listing-glimpse.is-slot-b, .listing-glimpse.is-slot-d { inset-inline-end: calc(50% + 96px); }
+  .listing-glimpse.is-slot-c, .listing-glimpse.is-slot-d { top: 66px; }
+}
+.dark .premium-logo-halo { background: radial-gradient(circle at var(--glow-x) var(--glow-y), rgb(var(--chat-gold) / .42), rgb(34 211 238 / .26) 40%, transparent 70%); opacity: .85; }
+
+/* Login and registration inside the conversation (approved interface 29/11; evolved from the approved
+   login images 05/06 for the circuit ground): a glass card, gold rim, the glowing mark and the
+   features beside the form. One column on phones. */
+.ai-auth-panel { display: grid; place-items: center; width: 100%; padding: 8px 0 18px; }
+/* Inline: the same card inside a conversation message. Its columns follow the message column
+   (container query), not the window, so a narrow column or a phone gets one column with the mark
+   above the form. The surrounding workflow box steps back so it is never a card in a card. */
+.ai-auth-panel--inline { padding: 0; container-type: inline-size; }
+.ai-auth-panel--inline .ai-auth-card { max-width: none; border-radius: 22px; }
+.ai-workflow:has([data-auth-inline]) { border-color: transparent; background: transparent; }
+@media (min-width: 768px) {
+  .ai-auth-panel--inline .ai-auth-card { grid-template-columns: minmax(0, 1fr); }
+  .ai-auth-panel--inline .ai-auth-side { display: none; }
+  .ai-auth-panel--inline .ai-auth-form { padding: 24px 22px; }
+  @container (min-width: 620px) {
+    .ai-auth-panel--inline .ai-auth-card { grid-template-columns: minmax(0, 1fr) 236px; }
+    .ai-auth-panel--inline .ai-auth-side { display: flex; padding: 24px 18px; gap: 8px; }
+    .ai-auth-panel--inline .ai-auth-mark { width: 96px; height: 96px; border-radius: 28px; }
+    .ai-auth-panel--inline .ai-auth-brand { font-size: 22px; }
+    .ai-auth-panel--inline .ai-auth-inline-mark { display: none; }
+  }
+}
+.ai-auth-card {
+  display: grid; width: 100%; max-width: 780px; overflow: hidden; border-radius: 28px;
+  border: 1px solid rgb(var(--chat-gold) / .42);
+  background: linear-gradient(150deg, rgb(255 255 255 / .9), rgb(244 248 255 / .82));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .6), 0 24px 60px -24px rgb(var(--chat-shadow) / .35), 0 0 0 1px rgb(var(--chat-gold) / .08);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+}
+.dark .ai-auth-card {
+  background: linear-gradient(150deg, rgb(10 28 54 / .86), rgb(5 16 32 / .9));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .08), 0 28px 70px -26px rgb(0 0 0 / .7), 0 0 34px -10px rgb(var(--chat-gold) / .28);
+}
+.ai-auth-form { padding: 22px 18px; }
+.ai-auth-side { display: none; }
+@media (min-width: 768px) {
+  .ai-auth-card { grid-template-columns: minmax(0, 1fr) 290px; }
+  .ai-auth-form { padding: 30px 28px; }
+  .ai-auth-side {
+    position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    padding: 30px 24px; text-align: center; border-inline-start: 1px solid rgb(var(--chat-gold) / .22);
+    background: radial-gradient(circle at 50% 30%, rgb(34 211 238 / .16), transparent 62%), linear-gradient(180deg, rgb(13 40 78 / .92), rgb(6 18 36 / .96));
+    color: #e9f1ff;
+  }
+  .ai-auth-mark { display: grid; place-items: center; width: 116px; height: 116px; border-radius: 32px;
+    background: radial-gradient(circle, rgb(var(--chat-gold) / .3), rgb(34 211 238 / .14) 45%, transparent 70%);
+    filter: drop-shadow(0 12px 26px rgb(0 0 0 / .45)); }
+  .ai-auth-brand { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.01em; }
+  .ai-auth-brand span { color: rgb(var(--chat-gold)); }
+  .ai-auth-tagline { margin: 0; max-width: 24ch; font-size: 13px; line-height: 1.7; color: #c5d4ea; }
+  .ai-auth-features { display: grid; gap: 10px; width: 100%; margin: 10px 0 0; padding: 0; list-style: none; text-align: start; }
+  .ai-auth-features li { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #dbe6f6; }
+  .ai-auth-features svg { flex: none; width: 30px; height: 30px; padding: 6px; border-radius: 10px;
+    color: rgb(var(--chat-gold)); background: rgb(var(--chat-gold) / .12); border: 1px solid rgb(var(--chat-gold) / .3); }
 }

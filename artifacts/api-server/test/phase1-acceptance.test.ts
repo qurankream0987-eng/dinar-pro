@@ -43,6 +43,9 @@ import { ObjectStorageService } from "../src/lib/objectStorage";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { defaultMarketplaceCategoryRules } from "@workspace/api-zod/marketplace-schemas";
 import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
+import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+/** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
+const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
 requireSafeReplitDevelopmentDatabase("BDINAR_PHASE1_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -1530,16 +1533,17 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
       assert.equal(goldenOrder.marketId, "JO");
       assert.equal(goldenOrder.status, "COMPLETED");
       assert.equal(goldenOrder.subtotalMinor, 430_000);
-      assert.equal(goldenOrder.data.commissionRateBps, 1_000);
+      const goldenPolicyBps = await policyBpsAt(goldenOrder.marketId, goldenOrder.createdAt);
+      assert.equal(goldenOrder.data.commissionRateBps, goldenPolicyBps);
       assert.equal(goldenOrder.data.paymentMode, "TEST_NO_TRANSFER");
-      assert.equal(goldenOrder.platformFeeMinor, 43_000);
-      assert.equal(goldenOrder.sellerAmountMinor, 387_000);
+      assert.equal(goldenOrder.platformFeeMinor, calculateCommissionMinor(430_000, { rateBasisPoints: goldenPolicyBps }));
+      assert.equal(goldenOrder.sellerAmountMinor, 430_000 - goldenOrder.platformFeeMinor);
       const goldenDues = await db
         .select()
         .from(sellerDues)
         .where(eq(sellerDues.orderId, goldenOrderId));
       assert.equal(goldenDues.length, 1, "completion must create exactly one due");
-      assert.equal(goldenDues[0].amountMinor, goldenOrder.platformFeeMinor, "the due is the 10% platform fee (43.000)");
+      assert.equal(goldenDues[0].amountMinor, goldenOrder.platformFeeMinor, "the due is the platform fee of the approved policy");
       assert.equal(goldenDues[0].status, "PENDING");
     }
 

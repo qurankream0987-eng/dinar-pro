@@ -48,6 +48,11 @@ function draftChoices(drafts: { draft: Draft }[]) {
 
 const text = (message: string) => normalizeSearch(message).replace(/[؟?!،,.]+/g, " ").replace(/\s+/g, " ").trim();
 
+/** «انشره», «انشر الإعلان»: a request to publish the draft in focus (Guest-first reads it too). */
+export function isPublishDraftRequest(message: string): boolean {
+  return PUBLISH.test(text(message));
+}
+
 async function configured() {
   return (await listMarketplaceCategories()).map(categorySchema);
 }

@@ -1769,6 +1769,51 @@ export function isDraftInterruption(message: string): boolean {
   return isGeneralRequest(message) || hasExplicitMarketplaceSearchIntent(stripCorrectionPrefix(message));
 }
 
+/**
+ * Guest-first (G1): a guest's draft in progress, as the browser returns it each turn
+ * (sessionStorage). It is the guest's own words only, so it is re-validated here and trusted for
+ * nothing else: no images or phone (a guest has neither), every field's provenance is at most
+ * «declared by the user», and the draft id is the draft's own, never a reference to another row.
+ */
+export function guestDraftPayload(input: unknown): { surface: "SELL"; draft: z.infer<typeof ConversationDraft>; draftStep: string } | undefined {
+  const parsed = z.object({ draft: ConversationDraft, draftStep: z.string().max(40) }).safeParse(input);
+  if (!parsed.success) return undefined;
+  const { imageUrl: _image, imageUrls: _images, contactPhone: _phone, sources, ...draft } = parsed.data.draft;
+  const contactPreference = draft.contactPreference === "CHAT_ONLY" ? "CHAT_ONLY" : undefined;
+  return {
+    surface: "SELL",
+    draftStep: parsed.data.draftStep,
+    draft: {
+      ...draft,
+      ...(contactPreference ? { contactPreference } : { contactPreference: undefined }),
+      ...(sources
+        ? { sources: Object.fromEntries(Object.entries(sources).map(([field, source]) => [field, source === "UNKNOWN" ? "UNKNOWN" : "USER_DECLARED"])) }
+        : {}),
+    } as z.infer<typeof ConversationDraft>,
+  };
+}
+
+/**
+ * The guest's draft as it enters the account at sign-in (guest-handoff): re-validated like every
+ * guest turn, given a fresh draft id, and its review rebuilt here from the categories, never
+ * taken from the browser. Marked with the handoff id so a retried handoff never adds a second one.
+ */
+export async function guestDraftBlockPayload(input: unknown, handoffId: string): Promise<Record<string, unknown> | undefined> {
+  const guest = guestDraftPayload(input);
+  if (!guest || ["published", "cancelled", "choose_draft"].includes(guest.draftStep)) return undefined;
+  const draft = { ...guest.draft, draftId: randomUUID() };
+  const configured = (await listMarketplaceCategories()).map(schemaFromRow);
+  return {
+    resultSetId: randomUUID(),
+    listings: [],
+    surface: "SELL",
+    draft,
+    draftStep: guest.draftStep,
+    draftReview: buildDraftReview(draft, configured),
+    guestHandoffId: handoffId,
+  };
+}
+
 export async function listingDraft(
   conversationId: string,
   rawMessage: string,
@@ -1776,6 +1821,8 @@ export async function listingDraft(
   imageObjectPaths: readonly string[] = [],
   photoSuggestionProvider?: ListingPhotoSuggestionProvider,
   actorId?: string,
+  /** Guest-first (G1): no conversation rows; the previous draft is the guest's (guestDraftPayload). */
+  guest?: { previous?: Record<string, unknown> },
 ): Promise<ToolResult | undefined> {
   if (surface && surface !== "SELL") return;
   const originalMessage = rawMessage.trim();
@@ -1784,12 +1831,14 @@ export async function listingDraft(
   const categoryPrompt = configured.length
     ? `اختر تصنيف العرض: ${configured.map((category) => category.label).join("، ")}.`
     : "لا توجد تصنيفات نشطة متاحة لإنشاء مسودة.";
-  const [latest] = await db
-    .select()
-    .from(aiUiBlocks)
-    .where(eq(aiUiBlocks.conversationId, conversationId))
-    .orderBy(desc(aiUiBlocks.createdAt))
-    .limit(1);
+  const [latest] = guest
+    ? [{ payload: guest.previous ?? {} } as { payload: Record<string, any> }]
+    : await db
+        .select()
+        .from(aiUiBlocks)
+        .where(eq(aiUiBlocks.conversationId, conversationId))
+        .orderBy(desc(aiUiBlocks.createdAt))
+        .limit(1);
   // A published draft or a draft-choice list (Block F5) is not a draft in progress.
   const latestDraft =
     latest?.payload.surface === "SELL" && !["published", "choose_draft"].includes(String(latest.payload.draftStep ?? ""))
@@ -1797,7 +1846,7 @@ export async function listingDraft(
       : undefined;
   // An explicit field edit also reaches a draft that is not the last reply (another answer came in
   // between); bare answers keep the strict rule so they never hijack another conversation.
-  const previous = latestDraft ?? (draftFieldEdit(message) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
+  const previous = latestDraft ?? (!guest && draftFieldEdit(message) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
   const previousPhotoCandidates = previousSuggestions(previous);
   const priorPhotoUncertainties = previousPhotoUncertainties(previous);
   const photoAction = photoSuggestionCommand(originalMessage);

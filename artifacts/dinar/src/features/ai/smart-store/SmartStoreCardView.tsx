@@ -1,22 +1,29 @@
 /**
- * Smart Store Card visual renderer (Apple-Grade Royal Edition — UI-06 + Owner Mockup 3).
- * - Preserves 100% of the server Zod contract: all 13 section kinds in order, zero invented facts,
+ * Smart Store Card visual renderer (Apple-Grade Royal Edition — UI-06 + Owner Mockup 3), the one
+ * renderer of the smart card engine (docs/smart-card-engine/DESIGN-AR.md, 1A-4).
+ * - Preserves the server Zod contract: every section kind in order, zero invented facts,
  *   server-only pricing & quotes, event-driven updates with revision tracking.
- * - Features the Notched Royal Blue & Gold «جاسم كونيكت» crown header, specular inner hairlines,
- *   44px touch controls, and reserved In-Chat Payment slot.
+ * - The server decides the size (COMPACT / MEDIUM / WIDE) and the stage; a WIDE card with photos or
+ *   a stage opens into two columns when its own width allows (container query), one column on a phone.
+ * - The interactive stage (SmartStage) draws the option groups it covers; they are not repeated.
+ * - Notched Royal Blue & Gold header, 44px touch controls, reserved In-Chat Payment slot.
  */
 import { memo, useState } from "react";
 import {
   BadgeCheck,
+  CalendarCheck,
   Check,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
-  Heart,
   Link2,
+  Loader2,
+  MessageSquareText,
   Minus,
   Plus,
+  RefreshCw,
   ShieldCheck,
+  ShoppingBag,
   Sparkles,
   Star,
   Store,
@@ -26,6 +33,7 @@ import {
 import type { CardEvent, SmartSection, SmartStoreCard } from "@workspace/api-zod/smart-store-card";
 import { StoreThemeScope } from "./StoreThemeScope";
 import { resolveDomainBlueprint, type StoreThemePresetId } from "./domain-blueprints";
+import { SmartStage, stageGroupIds } from "./SmartStage";
 
 type Send = (event: CardEvent) => void;
 
@@ -118,9 +126,14 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
                   type="button"
                   aria-label={`إزالة ${chip.label}`}
                   onClick={() => send({ type: "REFINE_REMOVE", ...ref, chipId: chip.id })}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition hover:bg-amber-400/20 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                  data-testid={`chip-remove-${chip.id}`}
+                  // A 44×44 touch target (WCAG 2.5.5); the negative margins keep the chip's visual size,
+                  // and the visible circle stays 28px.
+                  className="group -my-1 -me-1.5 inline-flex size-11 shrink-0 items-center justify-center rounded-full focus-visible:outline-none"
                 >
-                  <X size={13} aria-hidden="true" />
+                  <span className="inline-flex size-7 items-center justify-center rounded-full text-muted-foreground transition group-hover:bg-amber-400/20 group-hover:text-foreground group-focus-visible:ring-2 group-focus-visible:ring-amber-400">
+                    <X size={13} aria-hidden="true" />
+                  </span>
                 </button>
               )}
             </span>
@@ -156,7 +169,7 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
 
     case "PRODUCT_GRID":
       return (
-        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-2.5 @[30rem]/card:grid-cols-3 @[40rem]/card:grid-cols-4">
           {section.products.map((product) => (
             <button
               key={product.id}
@@ -200,12 +213,12 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
     case "PRODUCT_DETAIL":
       return (
         <div className="space-y-2 rounded-2xl border border-border/70 bg-muted/25 p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] dark:border-sky-400/20 dark:bg-[#081729]/80">
-          <div className="flex items-start justify-between gap-2">
-            <h4 className="text-base font-bold leading-snug text-foreground">{section.title}</h4>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-              <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-              متوفر
-            </span>
+          <div className="flex items-start gap-3">
+            {/* The product's own photo when the card has no gallery (the picture always leads). */}
+            {section.media[0] && !card.sections.some((item) => item.kind === "HERO_GALLERY") && card.presentation?.stage !== "PRODUCT_STUDIO" && (
+              <img src={section.media[0].url} alt={section.media[0].alt} loading="lazy" className="size-20 shrink-0 rounded-xl border border-amber-400/25 object-cover" />
+            )}
+            <h4 className="min-w-0 text-base font-bold leading-snug text-foreground">{section.title}</h4>
           </div>
           {section.subtitle && (
             <p className="text-xs leading-relaxed text-muted-foreground">{section.subtitle}</p>
@@ -447,6 +460,9 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
     case "MEDIA_3D":
       return null;
 
+    case "STAGE":
+      return <SmartStage stage={section} card={card} send={send} />;
+
     case "TRY_ON":
       return (
         <p className="rounded-xl border border-dashed border-amber-400/35 bg-amber-500/8 px-3 py-2 text-xs text-muted-foreground">
@@ -456,21 +472,60 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
   }
 }
 
+const SIZE_CLASS = { COMPACT: "max-w-[22.5rem]", MEDIUM: "max-w-[30rem]", WIDE: "max-w-[42.5rem]" } as const;
+
+function ActionIcon({ kind }: { kind: SmartStoreCard["primaryAction"]["kind"] }) {
+  if (kind === "OPEN_MERCHANT_SITE") return <ExternalLink size={14} aria-hidden="true" />;
+  if (kind === "BOOK_TEST_DRIVE") return <CalendarCheck size={14} aria-hidden="true" />;
+  if (kind === "REQUEST_QUOTE") return <MessageSquareText size={14} aria-hidden="true" />;
+  return <ShoppingBag size={14} aria-hidden="true" />;
+}
+
+const STATUS_NOTE: Partial<Record<SmartStoreCard["status"], string>> = {
+  LOADING: "جارٍ تحميل البطاقة…",
+  STALE: "قد تكون هذه البيانات قديمة؛ تحقق من المتجر.",
+  UNAVAILABLE: "هذا العرض غير متاح الآن.",
+  ERROR: "تعذر تحميل هذه البطاقة.",
+};
+
 export const SmartStoreCardView = memo(function SmartStoreCardView({
   card,
   onEvent,
   busy = false,
   dir = "rtl",
   themeId,
+  stale = false,
+  error,
 }: {
   card: SmartStoreCard;
   onEvent?: Send;
   busy?: boolean;
   dir?: "rtl" | "ltr" | "auto";
   themeId?: StoreThemePresetId;
+  /** The server refused an out-of-date event and returned its current card (shown now). */
+  stale?: boolean;
+  error?: string;
 }) {
   const send = busy ? undefined : onEvent;
   const isBusiness = card.store.kind !== "INDIVIDUAL";
+  const size = card.presentation?.size ?? "MEDIUM";
+  const stage = card.sections.find((section): section is Extract<SmartSection, { kind: "STAGE" }> => section.kind === "STAGE");
+  const covered = stageGroupIds(stage);
+  // What is drawn: option groups the stage covers are drawn by the stage; a studio shows the photos itself.
+  const shown = card.sections.filter(
+    (section) =>
+      !((section.kind === "CUSTOMIZER" || section.kind === "VARIANT_PICKER") && covered.has(section.groupId)) &&
+      !(section.kind === "HERO_GALLERY" && stage?.mode === "PRODUCT_STUDIO"),
+  );
+  // The leading column (photo → name and price → stage) and the choices beside it on a wide card.
+  // On a phone the same two lists stack in that order: picture, product, stage, then the choices.
+  const leads = (section: SmartSection) => section.kind === "HERO_GALLERY" || section.kind === "STAGE" || section.kind === "PRODUCT_DETAIL";
+  const visual = shown.filter(leads);
+  const rest = shown.filter((section) => !leads(section));
+  const split = size === "WIDE" && visual.some((section) => section.kind !== "PRODUCT_DETAIL") && rest.length > 0;
+  const statusNote = card.status === "READY" ? undefined : STATUS_NOTE[card.status];
+  const renderSections = (list: SmartSection[]) =>
+    list.map((section) => <Section key={`${section.kind}-${card.sections.indexOf(section)}`} section={section} card={card} send={send} />);
   const blueprint = resolveDomainBlueprint(card.vertical);
   const scopeDir = dir === "ltr" ? "ltr" : "rtl";
 
@@ -484,7 +539,10 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
       data-vertical={card.vertical}
       data-revision={card.revision}
       data-status={card.status}
-      className="dinar-royal-store-card mt-3 w-full min-w-0 max-w-xl overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] [overflow-wrap:anywhere] [contain:layout_paint] dark:bg-[#07182e]/98"
+      data-size={size}
+      data-stage={card.presentation?.stage ?? "GALLERY"}
+      data-subject={card.subject}
+      className={`dinar-royal-store-card @container/card mt-3 w-full min-w-0 ${SIZE_CLASS[size]} overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] [overflow-wrap:anywhere] [contain:layout_paint] dark:bg-[#07182e]/98`}
       style={{ borderColor: "var(--store-border-tint)" }}
     >
       {/* Notched Royal Blue & Gold Crown Header matching Owner Mockup 3 */}
@@ -495,7 +553,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
         />
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-l from-amber-300 via-amber-400/70 to-sky-400/40"
+          className={`pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-l from-amber-300 via-amber-400/70 to-sky-400/40 ${busy ? "animate-pulse motion-reduce:animate-none" : ""}`}
         />
         <div className="relative z-10 flex items-center justify-between gap-2.5">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -551,9 +609,33 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
           </p>
         )}
 
-        {card.sections.map((section, index) => (
-          <Section key={`${section.kind}-${index}`} section={section} card={card} send={send} />
-        ))}
+        {split ? (
+          <div className="grid gap-3.5 @[37.5rem]/card:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] @[37.5rem]/card:items-start">
+            <div className="min-w-0 space-y-3.5">{renderSections(visual)}</div>
+            <div className="min-w-0 space-y-3.5">{renderSections(rest)}</div>
+          </div>
+        ) : (
+          renderSections(shown)
+        )}
+
+        {statusNote && (
+          <p role="status" className="rounded-xl border border-border/70 bg-muted/30 px-3 py-2 text-xs font-medium text-muted-foreground">
+            {statusNote}
+          </p>
+        )}
+
+        {stale && (
+          <p role="status" data-testid="smart-card-stale" className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs font-medium text-foreground">
+            <RefreshCw size={13} className="shrink-0 text-sky-400" aria-hidden="true" />
+            تغيّرت البطاقة قبل وصول اختيارك؛ هذه أحدث نسخة منها. اختر مجددًا إن أردت.
+          </p>
+        )}
+
+        {error && (
+          <p role="alert" className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-2 text-xs font-medium text-foreground">
+            {error}
+          </p>
+        )}
 
         {card.notice && (
           <p
@@ -616,8 +698,13 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
                   <span className="ms-1 text-[11px] text-muted-foreground">(تقديري — يؤكده المتجر)</span>
                 )}
               </p>
-              <p className="text-lg font-extrabold tabular-nums text-amber-700 dark:text-[#f5c451]">
+              <p
+                aria-live="polite"
+                data-testid="smart-card-total"
+                className={`inline-flex items-center gap-1.5 text-lg font-extrabold tabular-nums text-amber-700 transition-opacity dark:text-[#f5c451] ${busy ? "opacity-55" : ""}`}
+              >
                 <bdi>{card.quote.total.label}</bdi>
+                {busy && <Loader2 size={14} className="animate-spin motion-reduce:animate-none" aria-label="يُحدَّث الإجمالي" />}
               </p>
             </div>
           ) : (
@@ -627,6 +714,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              data-testid="smart-card-primary"
               disabled={!send || card.status !== "READY"}
               onClick={() =>
                 send?.({
@@ -638,7 +726,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
               className="pressable inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-amber-200/70 bg-gradient-to-l from-[#f7d47c] via-[#f1b944] to-[#e09c24] px-5 py-2 text-xs font-extrabold text-[#111c2d] shadow-[inset_0_1px_0_#fff9e2,0_8px_22px_rgba(241,185,68,0.34)] transition hover:brightness-105 disabled:opacity-50"
             >
               <span>{card.primaryAction.label}</span>
-              <ExternalLink size={14} aria-hidden="true" />
+              <ActionIcon kind={card.primaryAction.kind} />
             </button>
           </div>
         </footer>

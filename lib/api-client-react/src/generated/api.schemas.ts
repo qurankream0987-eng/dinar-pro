@@ -2692,6 +2692,17 @@ export interface AiTutorialPayload {
   steps: AiTutorialPayloadStepsItem[];
 }
 
+/**
+ * For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing.
+ */
+export type AiUiBlockPayloadAuthMode = typeof AiUiBlockPayloadAuthMode[keyof typeof AiUiBlockPayloadAuthMode];
+
+
+export const AiUiBlockPayloadAuthMode = {
+  LOGIN: 'LOGIN',
+  REGISTER: 'REGISTER',
+} as const;
+
 export type ConnectUniversalCardsPayloadCardsItemKind = typeof ConnectUniversalCardsPayloadCardsItemKind[keyof typeof ConnectUniversalCardsPayloadCardsItemKind];
 
 
@@ -3170,6 +3181,8 @@ export type AiUiBlockPayload = {
   managementPreview?: AiUiBlockPayloadManagementPreview;
   surface?: AiUiBlockPayloadSurface;
   tutorial?: AiTutorialPayload;
+  /** For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing. */
+  authMode?: AiUiBlockPayloadAuthMode;
   /** Guest-only marker allowing same-market seller intent to be resumed after authentication. */
   guestSellerIntent?: boolean;
   /** Allowlisted employment view (jobs, CV profile, candidates, applications, pending action), validated server-side. */
@@ -3244,6 +3257,17 @@ export interface AiGuestHandoffMessage {
   body: string;
 }
 
+export type AiGuestHandoffInputDraftDraft = { [key: string]: unknown };
+
+/**
+ * Guest-first: the guest's listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller's own review; never published by the handoff.
+ */
+export type AiGuestHandoffInputDraft = {
+  draft: AiGuestHandoffInputDraftDraft;
+  /** @maxLength 40 */
+  draftStep: string;
+};
+
 export interface AiGuestHandoffContinuation {
   messageId: string;
   /**
@@ -3275,6 +3299,8 @@ export interface AiGuestHandoffInput {
   /** @maxItems 12 */
   messages: AiGuestHandoffMessage[];
   continuation?: AiGuestHandoffContinuation;
+  /** Guest-first: the guest's listing draft in progress. Re-validated server-side (guest draftable fields only, no images or phone, provenance at most user-declared), given a fresh draft id and restored for the seller's own review; never published by the handoff. */
+  draft?: AiGuestHandoffInputDraft;
 }
 
 export type AiGuestHandoffResponseContinuationStatus = typeof AiGuestHandoffResponseContinuationStatus[keyof typeof AiGuestHandoffResponseContinuationStatus];
@@ -6939,6 +6965,26 @@ export const GetOrdersRole = {
 } as const;
 
 export type SetOrderSettlementPreference200 = { [key: string]: unknown };
+
+export type GetAiUnfinished200ItemsItemKind = typeof GetAiUnfinished200ItemsItemKind[keyof typeof GetAiUnfinished200ItemsItemKind];
+
+
+export const GetAiUnfinished200ItemsItemKind = {
+  LISTING_DRAFT: 'LISTING_DRAFT',
+  PENDING_REVIEW: 'PENDING_REVIEW',
+} as const;
+
+export type GetAiUnfinished200ItemsItem = {
+  conversationId: string;
+  kind: GetAiUnfinished200ItemsItemKind;
+  /** @maxLength 80 */
+  title: string;
+};
+
+export type GetAiUnfinished200 = {
+  /** @maxItems 3 */
+  items: GetAiUnfinished200ItemsItem[];
+};
 
 export type PreviewBusinessPlanChangeParams = {
 /**

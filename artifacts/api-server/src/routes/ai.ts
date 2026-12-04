@@ -1,7 +1,8 @@
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
+import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCard } from "../lib/deal-payments/service";
 import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
-import { issueCardForSearchReply } from "../lib/smart-store-cards";
+import { cardSourceForResults, issueCardForSearchReply, smartStoreCardsEnabled } from "../lib/smart-store-cards";
 import { isChatVideoPath, MAX_CHAT_VIDEOS, verifyChatVideo } from "../lib/chat-video";
 import { type AiCallRecord } from "../lib/ai-spend";
 import { getCommercialPolicy } from "../lib/commercial-policy";
@@ -35,9 +36,11 @@ import {
   isSafeGuestHandoffText,
   sanitizeGuestHandoffMessages,
 } from "../ai/guest-handoff";
-import { ConversationDraft, isGeneralRequest } from "../ai/listing-draft";
+import { ConversationDraft, guestDraftBlockPayload, guestDraftPayload, isGeneralRequest, listingDraft, resumableDraftPayload } from "../ai/listing-draft";
+import { draftFieldEdit } from "../ai/draft-field-edit";
+import { isPublishDraftRequest } from "../ai/draft-actions";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
-import { addToCartIntent, surfaceIntent } from "../ai/intent";
+import { addToCartIntent, authIntentMode, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
 import {
   hasExplicitMarketplaceSearchIntent,
@@ -54,18 +57,20 @@ import {
   refreshDeliveryPayload,
   storableDeliveryPayload,
 } from "../ai/delivery-turn";
-import { refreshPurchaseReview } from "../ai/buyer-turn";
+import { guestComparison, refreshPurchaseReview } from "../ai/buyer-turn";
 import {
   applyPromotionAction,
   promotionStateExpiry,
   refreshPromotionPayload,
 } from "../ai/promotion-turn";
 import { driverStateExpiry, refreshDriverPayload } from "../ai/driver-turn";
+import { pendingActionLapsed } from "../ai/action-foundation";
+import { executeListingFactQuestion } from "../ai/listing-fact-question";
 import { refreshBusinessPayload, type BusinessPayload } from "../ai/business-turn";
 import { recordSellerEmployeeDraftBindingTx } from "../lib/business-delegations";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import express, { Router } from "express";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   conversationSurfaceTokenSchema,
@@ -107,6 +112,7 @@ import {
   RenameAiConversationResponse,
   GetAiConversationResponse,
   GetAiConversationsResponse,
+  GetAiUnfinishedResponse,
   SendAiConversationTurnBody,
   SendAiConversationTurnParams,
   TranscribeAiVoiceMessageResponse,
@@ -638,7 +644,10 @@ async function freshBlocksForConversation(
     const byId = new Map(sets.map((set) => [set.id, set]));
     for (const item of purchaseBlocks) {
       const set = byId.get(item.block.payload.resultSetId);
-      item.block.payload.purchaseReview = await refreshPurchaseReview(item.block.payload.purchaseReview!, set?.query, set?.expiresAt);
+      // B1: a review the conversation has moved past is shown as expired, under the same rule
+      // its confirmation applies (pendingActionLapsed), so the card never offers a dead button.
+      const lapsed = set && (set.query as { status?: unknown } | null)?.status === "PENDING" && await pendingActionLapsed(set);
+      item.block.payload.purchaseReview = await refreshPurchaseReview(item.block.payload.purchaseReview!, set?.query, lapsed ? new Date(0) : set?.expiresAt);
     }
   }
   const previewBlocks = surfaceBlocks.filter(
@@ -1015,6 +1024,7 @@ router.post("/ai/preview", async (req, res) => {
     query: previous,
     resourceIds,
     searchState: previousState,
+    sellDraft,
   } = requestData(
     z
       .object({
@@ -1037,6 +1047,8 @@ router.post("/ai/preview", async (req, res) => {
         query: z.string().max(200).optional(),
         resourceIds: z.array(z.string().max(200)).max(24).optional(),
         searchState: SearchStateSchema.optional(),
+        // Guest-first (G1): the guest's draft in progress, re-validated by guestDraftPayload.
+        sellDraft: z.object({ draft: z.unknown(), draftStep: z.string().max(40) }).strict().optional(),
       })
       .strict(),
     req.body,
@@ -1053,19 +1065,21 @@ router.post("/ai/preview", async (req, res) => {
     explicitGuestSell && OPEN_GUEST_SELLER_QUESTION.test(message);
   const guestSurface =
     surface ?? (explicitGuestSell && !sellerAdviceQuestion ? "SELL" : undefined);
+  // Signing up or in needs no market: «ابي افتح حساب عندكم» is never a search.
   const marketBoundIntent =
+    surface !== "AUTH" && (
     (guestSurface === "SELL" && !sellerAdviceQuestion) ||
     surface === "CART" ||
     surface === "CHECKOUT" ||
     hasExplicitMarketplaceSearchIntent(message) ||
-    GUEST_BUY_INTENT.test(normalizeSearch(message));
+    GUEST_BUY_INTENT.test(normalizeSearch(message)));
   if (!req.actor && !req.cookies?.[GUEST_MARKET_COOKIE] && marketBoundIntent)
     return sendGuestPreview(res, marketSelectionPreview(market, true));
   if (!marketAvailable && marketBoundIntent)
     return sendGuestPreview(res, marketSelectionPreview(market));
   if (!req.actor && GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
     return sendGuestPreview(res, {
-      body: "سجّل الدخول أولًا لإرسال عرض سعر؛ لن يُرسل أي عرض قبل التحقق من حسابك ومراجعة المبلغ.",
+      body: "عرض السعر يصل إلى البائع باسمك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني أو سجّل دخولك؛ لن يُرسل أي عرض قبل مراجعتك للمبلغ.",
       requiresAuth: true,
       blocks: [
         {
@@ -1096,12 +1110,81 @@ router.post("/ai/preview", async (req, res) => {
         (isGeneralRequest(message) && !refinesSearch)));
   let modelSearchQuery: string | undefined;
 
+  // Guest-first (G1): a guest prepares a real listing draft with the same draft engine. The draft
+  // lives in the guest's browser and is re-validated every turn; nothing is saved or published.
+  // Publishing needs an account: the finished draft asks for one, and after sign-in the same
+  // draft returns for the seller's own review and explicit confirmation.
+  const guestDraft = sellDraft ? guestDraftPayload(sellDraft) : undefined;
+  const guestDraftOpen = Boolean(guestDraft && !["published", "cancelled", "choose_draft"].includes(guestDraft.draftStep));
+  // A message with its own surface («ابي افتح حساب», «سلتي») keeps that path while a draft is open.
+  if (marketAvailable && ((guestSurface === "SELL" && !sellerAdviceQuestion) || (guestDraftOpen && !guestSurface))) {
+    if (guestDraftOpen && guestDraft!.draftStep === "review" && isPublishDraftRequest(message))
+      return sendGuestPreview(res, {
+        body: "إعلانك أصبح جاهزًا. أنشئ حسابك المجاني حتى نحفظ الإعلان باسمك ونتمكن من نشره؛ بعد الدخول تراجعه وتؤكد النشر بنفسك.",
+        requiresAuth: true,
+        blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
+      });
+    // A question in the middle of a draft keeps the ordinary path; the draft waits.
+    const sideQuestion = guestDraftOpen && guestSurface !== "SELL" && OPEN_GUEST_SELLER_QUESTION.test(message) && !draftFieldEdit(message);
+    if (!sideQuestion) {
+      const drafted = await listingDraft("", message, guestSurface === "SELL" ? "SELL" : undefined, [], undefined, undefined, { previous: guestDraft });
+      if (drafted?.kind === "SURFACE" && drafted.draft)
+        return sendGuestPreview(res, {
+          body: String(drafted.prompt ?? ""),
+          blocks: [{
+            type: "SURFACE",
+            version: 1,
+            payload: {
+              resultSetId: randomUUID(),
+              listings: [],
+              surface: "SELL",
+              draft: drafted.draft,
+              draftStep: drafted.draftStep,
+              ...(drafted.draftReview ? { draftReview: drafted.draftReview } : {}),
+              ...(drafted.cardPresentation ? { cardPresentation: drafted.cardPresentation } : {}),
+            },
+          }],
+        });
+    }
+  }
+
+  // Guest-first (G2): reading the results on screen needs no account. A comparison and a question
+  // about a listing's price or characteristics are answered from published records only (the
+  // server reads the ids itself; the client only names them). Asking the seller is a message in
+  // the asker's name, so it shows the sign-in card with that reason.
+  if (resourceIds?.length && marketAvailable && !guestSurface) {
+    const read =
+      (await guestComparison(message, resourceIds, market)) ??
+      (await executeListingFactQuestion({ conversationId: "", message, market, guestResourceIds: resourceIds }));
+    if (read && read.result.kind === "SURFACE") {
+      const result = read.result;
+      const prompt = String(result.prompt ?? "");
+      if (result.surface === "AUTH")
+        return sendGuestPreview(res, {
+          body: prompt,
+          requiresAuth: true,
+          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH" } }],
+        });
+      return sendGuestPreview(res, {
+        body: prompt,
+        blocks: result.surface === "COMPARISON" && result.comparison
+          ? [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "COMPARISON", comparison: result.comparison, resourceIds: result.resourceIds } }]
+          : [],
+      });
+    }
+  }
+
   if (guestSurface && !sellerAdviceQuestion) {
     const privateSurface = GUEST_PRIVATE_SURFACES.has(guestSurface);
+    const authMode = guestSurface === "AUTH" ? (authIntentMode(message) ?? "LOGIN") : undefined;
     return sendGuestPreview(res, {
       body:
-        privateSurface
-          ? "سجّل الدخول لعرض سجلاتك الخاصة ومتابعة ما يخصك."
+        authMode === "REGISTER"
+          ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
+          : authMode === "LOGIN"
+          ? "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
+          : privateSurface
+          ? "طلباتك وسجلاتك محفوظة في حسابك. سجّل دخولك من البطاقة لعرضها هنا."
           : guestSurface === "UNSUPPORTED"
           ? "هذه الخدمة المتخصصة غير متاحة حاليًا."
           : "تفضل، تابع من البطاقة.",
@@ -1116,6 +1199,7 @@ router.post("/ai/preview", async (req, res) => {
             resultSetId: randomUUID(),
             listings: [],
             surface: guestSurface,
+            ...(authMode ? { authMode } : {}),
             ...(guestSurface === "SELL" ? { guestSellerIntent: true } : {}),
           },
         },
@@ -1236,7 +1320,7 @@ router.post("/ai/preview", async (req, res) => {
       turn.suggestedAction !== "NONE"
     ) {
       return sendGuestPreview(res, {
-        body: "سجّل الدخول لمراجعة هذا الإجراء. لم يُنفّذ أي إجراء.",
+        body: "هذا الإجراء يُنفَّذ باسمك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني أو سجّل دخولك من البطاقة؛ لم يُنفَّذ أي شيء، وستراجعه قبل تنفيذه.",
         requiresAuth: true,
         blocks: [],
       });
@@ -1341,6 +1425,10 @@ router.post("/ai/preview", async (req, res) => {
           searchState: activeSearchState,
           ...(reference ? { presentation: "DETAILS" } : {}),
           listings,
+          // Guest-first (G3): which store the guest's smart card shows (same rule as an account's).
+          ...(!reference && smartStoreCardsEnabled() && cardSourceForResults(listings as ListingRecord[], activeSearchState.search)
+            ? { guestCard: cardSourceForResults(listings as ListingRecord[], activeSearchState.search) }
+            : {}),
         },
       },
     ],
@@ -1555,8 +1643,9 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
       .from(messages)
       .where(eq(messages.conversationId, conversation.id))
       .orderBy(messages.createdAt);
+    // The restored guest draft's own note (below) is not part of the imported transcript.
     const existingHandoffRows = existingRows.filter(
-      (row) => row.metadata.guestHandoffId === input.handoffId,
+      (row) => row.metadata.guestHandoffId === input.handoffId && row.metadata.restoredGuestDraft !== true,
     );
     let importedRows = existingHandoffRows;
     if (existingHandoffRows.length) {
@@ -1621,6 +1710,41 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
             updatedAt: inserted.at(-1)!.createdAt,
           })
           .where(eq(conversations.id, conversation.id));
+      }
+    }
+
+    // Guest-first (G1): the guest's listing draft comes back as the same draft, for the seller's
+    // own review; nothing is published (publishing still needs «انشره» and an explicit «نعم»).
+    if (input.draft) {
+      const payload = await guestDraftBlockPayload(input.draft, input.handoffId);
+      if (!payload) throw fail(400, "مسودة الإعلان غير صالحة؛ لم أنقلها.");
+      const [restored] = await tx
+        .select({ id: aiUiBlocks.id })
+        .from(aiUiBlocks)
+        .where(and(eq(aiUiBlocks.conversationId, conversation.id), sql`${aiUiBlocks.payload} ->> 'guestHandoffId' = ${input.handoffId}`))
+        .limit(1);
+      if (!restored) {
+        const [draftMessage] = await tx
+          .insert(messages)
+          .values({
+            id: randomUUID(),
+            conversationId: conversation.id,
+            senderId: null,
+            actor: "ASSISTANT",
+            contentType: "TEXT",
+            body: "هذه مسودة إعلانك كما جهّزتها قبل التسجيل. راجعها وعدّلها؛ لن تُنشر قبل أن تؤكد النشر بنفسك.",
+            metadata: { guestHandoffId: input.handoffId, restoredGuestDraft: true },
+          })
+          .returning();
+        await tx.insert(aiUiBlocks).values({
+          id: randomUUID(),
+          conversationId: conversation.id,
+          messageId: draftMessage!.id,
+          blockType: "SURFACE",
+          version: 1,
+          payload,
+          ordinal: 0,
+        });
       }
     }
 
@@ -1749,6 +1873,49 @@ router.get("/ai/conversations", requireAuth, async (req, res) => {
     .orderBy(desc(conversations.updatedAt))
     .limit(100);
   res.json(GetAiConversationsResponse.parse(rows.map(conversationView)));
+});
+
+/**
+ * B1: what the signed-in user left unfinished, so returning to Jassim can offer to continue it.
+ * Read-only and derived from the rows that already hold each operation (no operations table):
+ * a listing draft the draft engine would still resume (resumableDraftPayload: neither published
+ * nor cancelled, even after side questions), and a review still awaiting the owner's confirmation under the same rule that the
+ * confirmation itself applies (pendingActionLapsed). Only the actor's own recent conversations.
+ */
+router.get("/ai/unfinished", requireAuth, async (req, res) => {
+  if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+  const recent = await db
+    .select({ id: conversations.id, title: conversations.title, updatedAt: conversations.updatedAt })
+    .from(conversations)
+    .where(and(eq(conversations.ownerUserId, req.actor!.id), eq(conversations.kind, "AI")))
+    .orderBy(desc(conversations.updatedAt))
+    .limit(10);
+  const items: { conversationId: string; kind: "LISTING_DRAFT" | "PENDING_REVIEW"; title: string }[] = [];
+  for (const conversation of recent) {
+    if (items.length >= 3) break;
+    // The same rule the draft engine uses to resume a draft after a side question.
+    const payload = (await resumableDraftPayload(conversation.id)) as { draft?: { title?: unknown } | null } | undefined;
+    if (payload?.draft) {
+      const title = typeof payload.draft.title === "string" && payload.draft.title.trim() ? payload.draft.title.trim().slice(0, 80) : "إعلان";
+      items.push({ conversationId: conversation.id, kind: "LISTING_DRAFT", title });
+      continue;
+    }
+    const pending = await db
+      .select({ id: aiResultSets.id, conversationId: aiResultSets.conversationId, expiresAt: aiResultSets.expiresAt })
+      .from(aiResultSets)
+      .where(and(
+        eq(aiResultSets.conversationId, conversation.id),
+        sql`${aiResultSets.query} ->> 'kind' = 'ACTION'`,
+        sql`${aiResultSets.query} ->> 'status' = 'PENDING'`,
+        sql`${aiResultSets.query} ->> 'ownerId' = ${req.actor!.id}`,
+      ))
+      .orderBy(desc(aiResultSets.createdAt))
+      .limit(1);
+    if (pending[0] && !(await pendingActionLapsed(pending[0])))
+      items.push({ conversationId: conversation.id, kind: "PENDING_REVIEW", title: (conversation.title ?? "").slice(0, 80) || "مراجعة" });
+  }
+  res.setHeader("Cache-Control", "no-store");
+  res.json(GetAiUnfinishedResponse.parse({ items }));
 });
 
 router.get("/ai/conversations/:id", requireAuth, async (req, res) => {
@@ -2648,7 +2815,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         : demandTrigger === "LOW_SUPPLY"
           ? `وجدت ${organicCount} ${organicCount === 1 ? "عرضًا عاديًا" : "عروض عادية"} مطابقة، وبعدها ${paidDemandCount === 1 ? "خيار ممول يطابق" : "خيارات ممولة تطابق"} شروطك (شارة «ممول»).`
           : undefined;
-    const finalAssistantText = withPlanNotice(demandTrigger === "USER_UNSATISFIED" || !demandText ? assistantText : demandText);
+    // Last gate before the reply is stored and sent: no model-authored commercial card, whatever produced the text.
+    const finalAssistantText = withoutModelCardFences(withPlanNotice(demandTrigger === "USER_UNSATISFIED" || !demandText ? assistantText : demandText)).text;
     const assistantMessageId = randomUUID();
     const messageCreatedAt = new Date();
     const presentation = toolResult.kind === "RESOURCE" ? "DETAILS" : "RESULTS";

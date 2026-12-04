@@ -131,6 +131,7 @@ import type {
   GetAdPlacementCardsParams,
   GetAdminConnectDiagnosticsParams,
   GetAdminConnectPartnerReportParams,
+  GetAiUnfinished200,
   GetConnectDiagnosticsParams,
   GetConnectPartnerReportParams,
   GetListingsParams,
@@ -6335,6 +6336,108 @@ export const usePreviewAiConversation = <TError = ErrorType<void>,
       > => {
       return useMutation(getPreviewAiConversationMutationOptions(options), queryClient);
     }
+
+export const getGetAiUnfinishedUrl = () => {
+
+
+
+
+  return `/api/ai/unfinished`
+}
+
+/**
+ * Derived from existing rows: a listing draft the draft engine would still resume (neither published nor cancelled, even after side questions), or a review still awaiting the owner's confirmation (the same lapse rule as confirming it). At most three, newest first.
+ * @summary What the signed-in user left unfinished in their recent conversations (read-only)
+ */
+export const getAiUnfinished = async ( options?: Parameters<typeof customFetch>[1]): Promise<GetAiUnfinished200> => {
+
+  return customFetch<GetAiUnfinished200>(getGetAiUnfinishedUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAiUnfinishedQueryKey = () => {
+    return [
+    `/api/ai/unfinished`
+    ] as const;
+    }
+
+
+export const getGetAiUnfinishedQueryOptions = <TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAiUnfinishedQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAiUnfinished>>> = ({ signal }) => getAiUnfinished({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAiUnfinishedQueryResult = NonNullable<Awaited<ReturnType<typeof getAiUnfinished>>>
+export type GetAiUnfinishedQueryError = ErrorType<unknown>
+
+
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiUnfinished>>,
+          TError,
+          Awaited<ReturnType<typeof getAiUnfinished>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiUnfinished>>,
+          TError,
+          Awaited<ReturnType<typeof getAiUnfinished>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary What the signed-in user left unfinished in their recent conversations (read-only)
+ */
+
+export function useGetAiUnfinished<TData = Awaited<ReturnType<typeof getAiUnfinished>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiUnfinished>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAiUnfinishedQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getCreateAiConversationUrl = () => {
 
@@ -22522,6 +22625,91 @@ export function useGetSmartStoreCard<TData = Awaited<ReturnType<typeof getSmartS
 
 
 
+export const getGuestSmartStoreCardUrl = () => {
+
+
+
+
+  return `/api/smart-store/guest-cards`
+}
+
+/**
+ * Guest-first: a smart store card for a guest, rebuilt from live published listings with the guest's taps replayed (max 30). Nothing is stored and nothing is added to a cart (PRIMARY_ACTION is never applied; adding needs an account). Shares the guest preview rate limit.
+ */
+export const guestSmartStoreCard = async (serverValidatedObject: ServerValidatedObject, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ServerValidatedObject>(getGuestSmartStoreCardUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(serverValidatedObject)
+  }
+);}
+
+
+
+
+
+export const getGuestSmartStoreCardMutationKey = () => ['guestSmartStoreCard'] as const;
+
+export const getGuestSmartStoreCardMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof guestSmartStoreCard>>, TError,GuestSmartStoreCardMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof guestSmartStoreCard>>, TError,GuestSmartStoreCardMutationVariables, TContext> => {
+
+const mutationKey = getGuestSmartStoreCardMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof guestSmartStoreCard>>, GuestSmartStoreCardMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  guestSmartStoreCard(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GuestSmartStoreCardMutationResult = NonNullable<Awaited<ReturnType<typeof guestSmartStoreCard>>>
+    export type GuestSmartStoreCardMutationBody = BodyType<ServerValidatedObject>
+    export type GuestSmartStoreCardMutationError = ErrorType<void>
+    export type GuestSmartStoreCardMutationVariables = {data: BodyType<ServerValidatedObject>}
+
+    export const useGuestSmartStoreCard = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof guestSmartStoreCard>>, TError,GuestSmartStoreCardMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof guestSmartStoreCard>>,
+        TError,
+        GuestSmartStoreCardMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGuestSmartStoreCardMutationOptions(options), queryClient);
+    }
+
 export const getApplySmartStoreCardEventUrl = (id: string,) => {
 
 
@@ -22531,7 +22719,7 @@ export const getApplySmartStoreCardEventUrl = (id: string,) => {
 }
 
 /**
- * One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices (no order, no payment). A stale revision returns 409 with the current card.
+ * One CardEvent applied to the server's copy at the expected revision; the quote is recomputed by the server. PRIMARY_ACTION adds Jassim listings to the cart at server prices, only while those are still the prices shown (no order, no payment). A stale revision returns 409 with the current card.
  */
 export const applySmartStoreCardEvent = async (id: string,
     serverValidatedObject: ServerValidatedObject, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
