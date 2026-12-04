@@ -53,7 +53,8 @@ export type DealTermsView = {
     lines: { key: string; label: string; value: string }[];
     proposedBy: "BUYER" | "SELLER";
     approvals: { buyer: boolean; seller: boolean };
-    awaiting: "BUYER" | "SELLER" | null;
+    /** Parties whose explicit approval of this version is still missing (the preparer included). */
+    awaiting: ("BUYER" | "SELLER")[];
     outdated: boolean;
     agreedAt: string | null;
   } | null;
@@ -84,10 +85,18 @@ export function DealTermsSection({ terms, viewerRole, reference, active, onSend 
               <div key={line.key} className="min-w-0"><dt className="text-xs text-muted-foreground">{line.label}</dt><dd className="[overflow-wrap:anywhere]"><bdi>{line.value}</bdi></dd></div>
             ))}
           </dl>
-          <p className="mt-2 text-xs text-muted-foreground" data-testid="deal-terms-approvals">
-            موافقة البائع: {current.approvals.seller ? "نعم" : "لا"} · موافقة المشتري: {current.approvals.buyer ? "نعم" : "لا"}
-            {current.awaiting ? ` · بانتظار ${party(current.awaiting)}` : ""}
-          </p>
+          <ul className="mt-2 grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-2" data-testid="deal-terms-approvals">
+            {(["SELLER", "BUYER"] as const).map((role) => {
+              const approved = role === "SELLER" ? current.approvals.seller : current.approvals.buyer;
+              return (
+                <li key={role} data-testid={`deal-terms-approval-${role.toLowerCase()}`} data-approved={approved ? "true" : "false"} className="flex items-center justify-between gap-2 rounded-lg border border-border/60 px-2 py-1">
+                  <span>{role === "SELLER" ? "البائع" : "المشتري"}{role === viewerRole ? " (أنت)" : ""}</span>
+                  <span className={`rounded-full px-2 py-0.5 font-medium ${approved ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>{approved ? "وافق على هذه النسخة" : "لم يوافق بعد"}</span>
+                </li>
+              );
+            })}
+          </ul>
+          {current.status === "PROPOSED" && <p className="mt-1 text-xs text-muted-foreground">لا يصبح الاتفاق نهائيًا إلا بموافقة صريحة من البائع والمشتري على النسخة {current.version} نفسها{current.awaiting.length ? ` — بانتظار: ${current.awaiting.map(party).join(" و")}` : ""}.</p>}
           {terms.changes.length > 0 && (
             <div className="mt-2 rounded-lg bg-muted/40 p-2" data-testid="deal-terms-changes">
               <p className="text-xs font-medium">ما تغيّر عن النسخة {terms.previousVersion}</p>

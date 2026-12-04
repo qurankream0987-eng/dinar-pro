@@ -7,8 +7,9 @@
  *
  *   - Terms come from the order's own records (items, total, fulfilment, agreed payment method)
  *     plus the place and time the parties wrote. The model never authors terms.
- *   - Proposing a version is the proposer's approval of it; the other party must approve it
- *     explicitly. AGREED needs both approvals (also a CHECK in 0085).
+ *   - Owner decision 04/12: no approval is implied. Preparing a version records no approval, not
+ *     even the preparer's; each party reviews and approves the same version explicitly. AGREED
+ *     needs both approvals on that version (also a CHECK in 0085).
  *   - A material change is a new version: the open version becomes SUPERSEDED and both approvals
  *     start empty. A version's terms never change after insert (trigger in 0085).
  *   - When the records change after a version was proposed, the version is shown as outdated and
@@ -163,9 +164,9 @@ export async function proposeTerms(tx: any, order: Order, role: Role, actorId: s
       termsHash,
       proposedByRole: role,
       proposedBy: actorId,
-      // Proposing is the proposer's own approval; the other party approves explicitly.
-      buyerApprovedAt: role === "BUYER" ? now : null,
-      sellerApprovedAt: role === "SELLER" ? now : null,
+      // No implied approval: both parties, the preparer included, approve this version explicitly.
+      buyerApprovedAt: null,
+      sellerApprovedAt: null,
       status: "PROPOSED",
       supersedesId: open?.id ?? null,
       createdAt: now,
@@ -228,7 +229,7 @@ export async function termsView(tx: any, order: Order, role: Role, agreement: Ag
   const previous = versions.find((v) => v.version < current.version);
   const approvals = { buyer: Boolean(current.buyerApprovedAt), seller: Boolean(current.sellerApprovedAt) };
   const mine = role === "BUYER" ? approvals.buyer : approvals.seller;
-  const awaiting = current.status === "PROPOSED" ? (!approvals.buyer ? "BUYER" : !approvals.seller ? "SELLER" : null) : null;
+  const awaiting: Role[] = current.status === "PROPOSED" ? [...(approvals.seller ? [] : ["SELLER" as const]), ...(approvals.buyer ? [] : ["BUYER" as const])] : [];
   return {
     current: {
       version: current.version,

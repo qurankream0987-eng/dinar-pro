@@ -760,13 +760,13 @@ export async function applyTermsAction(input: { actorId: string; orderId: string
         const out = await proposeTerms(tx, order, role, input.actorId, input.action);
         if (!out.created) return `الاتفاق الحالي (النسخة ${out.version.version}) مطابق للتفاصيل؛ لم أنشئ نسخة جديدة.`;
         const changed = out.changes.length ? ` ما تغيّر عن النسخة السابقة: ${out.changes.map((c) => `${c.label}: ${c.before} ← ${c.after}`).join("؛ ")}.` : "";
-        return `جهّزت الاتفاق النهائي (النسخة ${out.version.version}) وسُجّلت موافقتك بصفتك ${PARTY_AR[role]}. بانتظار موافقة ${other} الصريحة.${changed}`;
+        return `جهّزت الاتفاق النهائي (النسخة ${out.version.version}). لم تُسجَّل أي موافقة بعد: راجعه ثم اكتب «أوافق على الاتفاق»، ويوافق ${other} عليه بنفسه. لا يصبح نهائيًا إلا بموافقتكما الصريحتين على هذه النسخة.${changed}`;
       }
       const out = await approveTerms(tx, order, role, input.action.version);
       if (!out.changed) return `سبق أن وافقت على النسخة ${out.version.version}.`;
       return out.version.status === "AGREED"
         ? `تم الاتفاق النهائي (النسخة ${out.version.version}) بموافقة الطرفين. الدفع مباشر بينكما، ولا يستلم جاسم أي مبلغ.`
-        : `سجّلت موافقتك على النسخة ${out.version.version}. بانتظار موافقة ${other}.`;
+        : `سجّلت موافقتك على النسخة ${out.version.version}. الاتفاق ليس نهائيًا بعد: بانتظار موافقة ${other} الصريحة.`;
     });
   } catch (error) {
     if (error instanceof DealTermsError) throw new DealPaymentError(error.status, error.code, error.message);

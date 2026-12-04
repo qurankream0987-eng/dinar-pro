@@ -95,31 +95,38 @@ test("DT-01 no agreement before a payment method is agreed; strangers and guests
   assert.equal((await versions(id)).length, 0, "nothing recorded");
 });
 
-test("DT-02 one consolidated version, proposer approves by proposing, the other party approves explicitly → AGREED", async () => {
+test("DT-02 one consolidated version; each party, the preparer included, approves explicitly → AGREED only after both", async () => {
   const id = await order();
   await choose(id);
   const proposed = await terms(id, buyer, { type: "PROPOSE", place: "دوار الداخلية، عمّان", time: "الخميس 5 مساءً" });
   assert.equal(proposed.status, 200, proposed.raw);
   assert.match(proposed.cache, /no-store/);
   assert.match(proposed.data.message, /النسخة 1/);
-  assert.match(proposed.data.message, /بانتظار موافقة البائع/);
+  assert.match(proposed.data.message, /لم تُسجَّل أي موافقة بعد/);
   const view = proposed.data.card.terms;
   assert.equal(view.current.version, 1);
   assert.equal(view.current.status, "PROPOSED");
-  assert.deepEqual(view.current.approvals, { buyer: true, seller: false });
-  assert.equal(view.current.awaiting, "SELLER");
+  assert.deepEqual(view.current.approvals, { buyer: false, seller: false }, "preparing is not approving");
+  assert.deepEqual(view.current.awaiting, ["SELLER", "BUYER"]);
   assert.equal(line(view, "total"), "40.000 JOD");
   assert.equal(line(view, "place"), "دوار الداخلية، عمّان");
   assert.equal(line(view, "time"), "الخميس 5 مساءً");
   assert.match(line(view, "payment"), /كليك/);
-  assert.ok(!view.actions.includes("APPROVE_TERMS"), "the proposer does not approve twice");
+  assert.ok(view.actions.includes("APPROVE_TERMS"), "the preparer approves with their own explicit action");
 
   const again = await terms(id, buyer, { type: "PROPOSE" });
   assert.match(again.data.message, /مطابق للتفاصيل/, "the same terms create no new version");
   assert.equal((await versions(id)).length, 1);
 
+  const own = await terms(id, buyer, { type: "APPROVE", version: 1 });
+  assert.equal(own.status, 200, own.raw);
+  assert.match(own.data.message, /ليس نهائيًا بعد: بانتظار موافقة البائع/);
+  assert.equal(own.data.card.terms.current.status, "PROPOSED");
+  assert.deepEqual(own.data.card.terms.current.awaiting, ["SELLER"]);
+  assert.ok(!own.data.card.terms.actions.includes("APPROVE_TERMS"));
   const sellerCard = await card(id, seller);
   assert.ok(sellerCard.data.terms.actions.includes("APPROVE_TERMS"));
+  assert.deepEqual(sellerCard.data.terms.current.approvals, { buyer: true, seller: false }, "the seller sees each party's approval state");
   const approved = await terms(id, seller, { type: "APPROVE", version: 1 });
   assert.equal(approved.status, 200, approved.raw);
   assert.match(approved.data.message, /تم الاتفاق النهائي \(النسخة 1\) بموافقة الطرفين/);
@@ -139,6 +146,7 @@ test("DT-03 a material change is a new version: old one SUPERSEDED, approvals re
   const id = await order();
   await choose(id);
   await terms(id, buyer, { type: "PROPOSE", place: "خلدا", time: "السبت" });
+  await terms(id, buyer, { type: "APPROVE" });
   assert.equal((await terms(id, seller, { type: "APPROVE" })).data.card.terms.current.status, "AGREED");
   const changed = await terms(id, seller, { type: "PROPOSE", place: "مول تاج" });
   assert.equal(changed.status, 200, changed.raw);
@@ -146,7 +154,7 @@ test("DT-03 a material change is a new version: old one SUPERSEDED, approvals re
   assert.match(changed.data.message, /مكان التسليم: خلدا ← مول تاج/);
   const view = changed.data.card.terms;
   assert.equal(view.current.version, 2);
-  assert.deepEqual(view.current.approvals, { buyer: false, seller: true }, "approvals start again; the proposer's own counts");
+  assert.deepEqual(view.current.approvals, { buyer: false, seller: false }, "both earlier approvals lose effect on the new version");
   assert.equal(line(view, "time"), "السبت", "an unrestated time carries over");
   assert.equal(view.previousVersion, 1);
   assert.deepEqual(view.changes, [{ key: "place", label: "مكان التسليم", before: "خلدا", after: "مول تاج" }]);
@@ -158,7 +166,8 @@ test("DT-03 a material change is a new version: old one SUPERSEDED, approvals re
   assert.equal(stale.status, 409);
   assert.equal(stale.data.code, "TERMS_VERSION_CHANGED");
   const ok = await terms(id, buyer, { type: "APPROVE", version: 2 });
-  assert.equal(ok.data.card.terms.current.status, "AGREED");
+  assert.equal(ok.data.card.terms.current.status, "PROPOSED", "one approval is never enough");
+  assert.equal((await terms(id, seller, { type: "APPROVE", version: 2 })).data.card.terms.current.status, "AGREED");
 });
 
 test("DT-04 records changed after a version: shown outdated, approval refused, a new version carries the diff", async () => {
@@ -187,7 +196,7 @@ test("DT-04 records changed after a version: shown outdated, approval refused, a
   assert.deepEqual(diff.map((c: any) => c.key), ["payment"]);
   assert.match(diff[0].before, /كليك/);
   assert.notEqual(diff[0].after, diff[0].before);
-  assert.deepEqual(next.data.card.terms.current.approvals, { buyer: false, seller: true });
+  assert.deepEqual(next.data.card.terms.current.approvals, { buyer: false, seller: false });
 });
 
 test("DT-05 the database keeps every version: terms never rewritten, rows never deleted, closed versions final", async () => {
@@ -252,6 +261,9 @@ test("DT-07 conversation: the buyer prepares the agreement in their own words, t
   assert.match(prepared.body, /جهّزت الاتفاق النهائي \(النسخة 1\)/);
   assert.equal(line(prepared.deal.terms, "place"), "دوار الداخلية");
   assert.equal(line(prepared.deal.terms, "time"), "الخميس 5 مساءً");
+  assert.deepEqual(prepared.deal.terms.current.approvals, { buyer: false, seller: false });
+  const own = await b("أوافق على الاتفاق");
+  assert.match(own.body, /ليس نهائيًا بعد/, own.body);
   const s = await conversation(seller);
   const approved = await s(`أوافق على الاتفاق ${reference}`);
   assert.match(approved.body, /تم الاتفاق النهائي \(النسخة 1\) بموافقة الطرفين/, approved.body);
@@ -260,4 +272,26 @@ test("DT-07 conversation: the buyer prepares the agreement in their own words, t
   const probe = await outsider(`أوافق على الاتفاق ${reference}`);
   assert.notEqual(probe.payload.surface, "DEAL_CARD", "a stranger's words touch no one's agreement");
   assert.equal((await versions(id)).length, 1);
+});
+
+test("DT-08 one party can never make the agreement final: repeated, concurrent or forged single approvals stay PROPOSED", async () => {
+  const id = await order();
+  await choose(id);
+  await terms(id, seller, { type: "PROPOSE", place: "خلدا" });
+  // The preparer approves, then repeats, then fires approvals concurrently.
+  const results = await Promise.all([1, 2, 3].map(() => terms(id, seller, { type: "APPROVE" })));
+  assert.ok(results.every((r) => r.status === 200), results.map((r) => r.raw).join("|"));
+  assert.equal((await terms(id, seller, { type: "APPROVE", version: 1 })).data.message.match(/سبق أن وافقت/)?.length, 1);
+  const [row] = await versions(id);
+  assert.equal(row!.status, "PROPOSED");
+  assert.ok(row!.sellerApprovedAt && !row!.buyerApprovedAt);
+  // A stranger cannot add the missing approval.
+  assert.equal((await terms(id, stranger, { type: "APPROVE", version: 1 })).status, 404);
+  assert.equal((await versions(id))[0]!.status, "PROPOSED");
+  // The database itself refuses AGREED with a single approval.
+  await refusedByDb(db.update(dealTermsVersions).set({ status: "AGREED" }).where(eq(dealTermsVersions.id, row!.id)), /agreed_consistent/);
+  // The other party's approval of the same version is the only way to AGREED.
+  const final = await terms(id, buyer, { type: "APPROVE", version: 1 });
+  assert.equal(final.data.card.terms.current.status, "AGREED");
+  assert.deepEqual(final.data.card.terms.current.awaiting, []);
 });
