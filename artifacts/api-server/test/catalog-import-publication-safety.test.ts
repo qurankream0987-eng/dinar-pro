@@ -247,15 +247,17 @@ await test("PS-05 cancellation: the client aborts mid-approval; the outcome is a
   const pending = (send(seller, view, { type: "APPROVE", itemIds: "ALL_VALID" }, controller.signal) as Promise<Response>).catch((error) => error);
   setTimeout(() => controller.abort(), 5);
   await pending;
-  // The server finishes (or rolls back) on its own; wait until the review moved or the lock is free.
+  // An aborted client does not stop the server: the approval still runs to its end. A free row lock
+  // proves nothing (the abort can land before the server takes it), so wait for the outcome itself:
+  // the review's revision moves when the approval commits. Then wait for the post-commit resolution.
   let after: any;
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 200; i++) {
     after = await reload(seller, view.id);
-    const free = await db.execute(sql`SELECT id FROM catalog_imports WHERE id = ${view.id} FOR UPDATE SKIP LOCKED`);
-    if (after.revision !== view.revision || free.rows.length) break;
+    if (after.revision !== view.revision) break;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  await new Promise((resolve) => setTimeout(resolve, 200)); // post-commit resolution
+  assert.notEqual(after.revision, view.revision, "the approval completed on the server after the client left");
+  for (let i = 0; i < 100 && intentsOf(seller.id).length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
   const rows = await listingsOf(view.id);
   const published = after.items.filter((i: any) => i.state === "PUBLISHED");
   assert.equal(rows.length, published.length);
