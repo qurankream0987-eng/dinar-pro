@@ -14,6 +14,11 @@
  *   cleaned) are removed once older than `orphanMs`.
  * - Account deletion removes the records in the closing transaction and the files right after.
  *
+ * - Publication intents (`publish-<listing>.intent`, written before an approval seals a product photo)
+ *   are resolved right after the approval's transaction, and by the sweep for an approval that never
+ *   got there (a crash): a photo whose listing row was not committed is made private and removed, so
+ *   a rolled-back publication never leaves a public photo behind (§11).
+ *
  * Safety: only canonical paths under this prefix are touched; a path is never removed while a
  * REVIEW import names it, nor if any listing references it (defensive check); expiry is a guarded
  * UPDATE (status still REVIEW and still idle), so a merchant acting at the same moment wins.
@@ -30,6 +35,8 @@ export const CATALOG_IMPORT_RETENTION = {
   reviewIdleMs: 7 * DAY,
   finishedFilesMs: 7 * DAY,
   orphanMs: DAY,
+  /** An intent younger than this is left alone by the sweep (its approval may still be running). */
+  publishIntentMs: 10 * 60 * 1000,
   sweepIntervalMs: HOUR,
   batch: 200,
 } as const;
@@ -38,9 +45,16 @@ export const CATALOG_IMPORT_PREFIX = "catalog-imports";
 const uuid = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}";
 const canonical = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/(?:source\\.pdf|[A-Za-z0-9_-]{1,40}\\.png)$`, "i");
 const ownerPattern = new RegExp(`^${uuid}$`, "i");
+const intentPattern = new RegExp(`^/objects/${CATALOG_IMPORT_PREFIX}/(${uuid})/(${uuid})/publish-(${uuid})\\.intent$`, "i");
+
+/** Where an approval records, before sealing a photo, that this listing id may get one. */
+export const publishIntentPath = (ownerId: string, importId: string, listingId: string) =>
+  `/objects/${CATALOG_IMPORT_PREFIX}/${ownerId}/${importId}/publish-${listingId}.intent`;
+/** The sealed listing photo an approval creates for this listing id (one per attempt, never reused). */
+export const catalogPhotoSnapshotPath = (ownerId: string, listingId: string) => `/objects/listing-photos/${ownerId}/sealed-${listingId}.png`;
 
 type Row = typeof catalogImports.$inferSelect;
-type Storage = Pick<ObjectStorageService, "listObjectEntityFiles" | "getObjectEntityFile">;
+type Storage = Pick<ObjectStorageService, "listObjectEntityFiles" | "getObjectEntityFile" | "trySetObjectEntityAclPolicy">;
 type StoredItem = { imagePath?: string } & Record<string, unknown>;
 
 /** The canonical files a record names (its source and its items' photos), for this owner and import only. */
@@ -92,7 +106,79 @@ async function deletePaths(paths: string[], storage: Storage) {
 /** Items without their working-copy photos (the card then shows no image for them). */
 const withoutPhotos = (items: unknown) => ((items as StoredItem[]) ?? []).map(({ imagePath: _drop, ...item }) => item);
 
-export type CatalogImportSweepResult = { expired: number; finishedPurged: number; filesDeleted: number; orphansDeleted: number };
+export type CatalogImportSweepResult = { expired: number; finishedPurged: number; filesDeleted: number; orphansDeleted: number; intentsResolved: number; photosRemoved: number };
+
+export type PublishIntentResult = { resolved: number; photosRemoved: number; skipped: number };
+
+/**
+ * Resolves publication intents. For each: if the listing row exists, the photo belongs to it and only
+ * the intent goes; otherwise the publication was rolled back (or never committed), so the sealed photo
+ * is made private, then removed (unless, defensively, some listing references it), then the intent.
+ *
+ * `settled`: the caller knows the approval's transaction is over (the event handler, after it). The
+ * sweep does not, so it takes the import row with SKIP LOCKED: an approval still running holds that
+ * lock, and its intents are left for a later pass.
+ */
+export async function resolvePublishIntents(paths: string[], storage: Storage = new ObjectStorageService(), { settled = false } = {}): Promise<PublishIntentResult> {
+  const result: PublishIntentResult = { resolved: 0, photosRemoved: 0, skipped: 0 };
+  let firstError: unknown;
+  for (const path of new Set(paths)) {
+    const match = intentPattern.exec(path);
+    if (!match) continue;
+    const [, ownerId, importId, listingId] = match as unknown as [string, string, string, string];
+    try {
+      const done = await db.transaction(async (tx) => {
+        if (!settled) {
+          const locked = await tx.execute(sql`SELECT id FROM catalog_imports WHERE id = ${importId} FOR UPDATE SKIP LOCKED`);
+          if (!locked.rows.length) {
+            const exists = await tx.execute(sql`SELECT 1 FROM catalog_imports WHERE id = ${importId}`);
+            if (exists.rows.length) return false; // An approval on this import is running.
+          }
+        }
+        const [listed] = await tx.select({ id: offers.id }).from(offers).where(eq(offers.id, listingId)).limit(1);
+        if (!listed) {
+          const photo = catalogPhotoSnapshotPath(ownerId, listingId);
+          if (!(await referencedByListings([photo])).has(photo)) {
+            try {
+              await storage.trySetObjectEntityAclPolicy(photo, { owner: ownerId, visibility: "private" });
+              const file = await storage.getObjectEntityFile(photo);
+              await file.delete({ ignoreNotFound: true });
+              result.photosRemoved++;
+            } catch (error) {
+              if ((error as { name?: string })?.name !== "ObjectNotFoundError") throw error;
+            }
+          }
+        }
+        return true;
+      });
+      if (!done) {
+        result.skipped++;
+        continue;
+      }
+      const intent = await storage.getObjectEntityFile(path).catch(() => null);
+      await intent?.delete({ ignoreNotFound: true });
+      result.resolved++;
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  if (firstError) throw Object.assign(new Error("Some publication intents could not be resolved; the sweep retries.", { cause: firstError }), { result });
+  return result;
+}
+
+async function resolveStaleIntents(now: Date, storage: Storage, intentMs: number, ownerId?: string) {
+  const files = await storage.listObjectEntityFiles(`${CATALOG_IMPORT_PREFIX}/${ownerId ? `${ownerId}/` : ""}`);
+  const stale: string[] = [];
+  for (const file of files) {
+    const match = intentPattern.exec(file.name);
+    if (!match || (ownerId && match[1] !== ownerId)) continue;
+    const created = intentMs > 0 ? await createdAt(file).catch(() => Number.NaN) : 0;
+    // Unknown age is never treated as old (intentMs 0: every intent, for account deletion).
+    if (intentMs > 0 && (!Number.isFinite(created) || created > now.getTime() - intentMs)) continue;
+    stale.push(file.name);
+  }
+  return resolvePublishIntents(stale, storage);
+}
 
 /** One pass of the retention policy. Safe to run concurrently with merchants and with itself. */
 export async function sweepCatalogImports(
@@ -100,7 +186,7 @@ export async function sweepCatalogImports(
   storage: Storage = new ObjectStorageService(),
   limits: typeof CATALOG_IMPORT_RETENTION = CATALOG_IMPORT_RETENTION,
 ): Promise<CatalogImportSweepResult> {
-  const result: CatalogImportSweepResult = { expired: 0, finishedPurged: 0, filesDeleted: 0, orphansDeleted: 0 };
+  const result: CatalogImportSweepResult = { expired: 0, finishedPurged: 0, filesDeleted: 0, orphansDeleted: 0, intentsResolved: 0, photosRemoved: 0 };
   const toDelete: string[] = [];
   let firstError: unknown;
 
@@ -159,7 +245,21 @@ export async function sweepCatalogImports(
     firstError ??= error; // The orphan pass of a later sweep removes what is left.
   }
 
-  // 3. Orphans: canonical files no record names, older than orphanMs.
+  // 3. Publication intents an approval did not resolve itself (it crashed, or its cleanup failed).
+  try {
+    const intents = await resolveStaleIntents(now, storage, limits.publishIntentMs);
+    result.intentsResolved = intents.resolved;
+    result.photosRemoved = intents.photosRemoved;
+  } catch (error) {
+    const partial = (error as { result?: PublishIntentResult }).result;
+    if (partial) {
+      result.intentsResolved = partial.resolved;
+      result.photosRemoved = partial.photosRemoved;
+    }
+    firstError ??= error;
+  }
+
+  // 4. Orphans: canonical files no record names, older than orphanMs.
   try {
     result.orphansDeleted = await deleteOrphans(now, storage, limits.orphanMs);
   } catch (error) {
@@ -208,6 +308,8 @@ export async function deleteCatalogImportRecordsForOwner(tx: any, ownerId: strin
 /** Account deletion, after commit: every working-copy file under the owner's prefix goes. */
 export async function deleteCatalogImportFilesForOwner(ownerId: string, storage: Storage = new ObjectStorageService()) {
   if (!ownerPattern.test(ownerId)) throw new Error("Catalog import cleanup requires a valid account ID.");
+  // Intents first (their rolled-back photos go too); the records are already gone, so none is locked.
+  await resolveStaleIntents(new Date(), storage, 0, ownerId);
   const files = await storage.listObjectEntityFiles(`${CATALOG_IMPORT_PREFIX}/${ownerId}/`);
   return deletePaths(
     files.map((file) => file.name).filter((path) => canonical.exec(path)?.[1] === ownerId),

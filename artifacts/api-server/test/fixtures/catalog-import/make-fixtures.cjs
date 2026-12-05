@@ -57,14 +57,31 @@ const docs = {
 </body></html>`,
   "scanned.pdf": `<html><body><img src="${swatch(120, 120, 120)}" style="width:500px;height:700px"></body></html>`,
 };
+// A large menu as restaurants print it: 200 products in 10 sections, most with a name and a price
+// only. Every 3rd product prints a real description line, every 10th a short note ("حار"), every
+// 25th no price, every 40th "السعر عند الطلب". Deterministic, so the counts are known to the tests.
+const sections = ["المقبلات", "السلطات", "الشوربات", "المشاوي", "البرغر", "البيتزا", "المعجنات", "الحلويات", "العصائر", "المشروبات الساخنة"];
+const large = ['<html dir="rtl"><body><h1>مطعم القائمة الكبيرة</h1>'];
+for (let n = 1; n <= 200; n++) {
+  if ((n - 1) % 20 === 0) large.push(`<h2>${sections[(n - 1) / 20]}</h2>`);
+  const fils = 500 + ((n * 137) % 4000);
+  const price = n % 40 === 0 ? "السعر عند الطلب" : n % 25 === 0 ? "" : `${Math.floor(fils / 1000)}.${String(fils % 1000).padStart(3, "0")} د.أ`;
+  large.push(`<p>صنف رقم ${n} ........ ${price}</p>`);
+  if (n % 3 === 0) large.push(`<p>وصف الصنف ${n} كما طبعه المطعم في قائمته</p>`);
+  else if (n % 10 === 0) large.push(`<p>حار</p>`);
+}
+docs["large-menu.pdf"] = large.join("\n") + "</body></html>";
+const only = process.argv.slice(2);
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage();
   for (const [name, html] of Object.entries(docs)) {
+    if (only.length && !only.includes(name)) continue;
     await page.setContent(`<style>${css}</style>${html}`);
     await page.pdf({ path: `${__dirname}/${name}`, format: "A4" });
   }
   await browser.close();
+  if (only.length && !only.includes("encrypted.pdf")) return;
   execFileSync("python3", ["-c", `
 from reportlab.pdfgen import canvas
 from reportlab.lib import pdfencrypt

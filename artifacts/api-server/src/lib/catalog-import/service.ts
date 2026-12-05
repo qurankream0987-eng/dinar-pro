@@ -37,6 +37,8 @@ import { createListingForActor } from "../../routes/marketplace";
 import { readPdf, PDF_LIMITS, type RawImage, type PdfReadFailure } from "./pdf-reader";
 import { pageLines } from "./lines";
 import { extractProducts, type ExtractedItem } from "./extract";
+import { catalogPhotoSnapshotPath, publishIntentPath, resolvePublishIntents } from "./retention";
+import { logger } from "../logger";
 
 type Market = { id: string; currencyCode: string };
 type Row = typeof catalogImports.$inferSelect;
@@ -442,6 +444,8 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
   const event = CatalogImportEvent.parse(input.event);
   const { market, ownerId } = input;
   const removeAfter: string[] = [];
+  // Photos this approval sealed, by intent: resolved once the transaction is over, whatever its outcome.
+  const intents: string[] = [];
   const result = await db.transaction(async (tx) => {
     const row = await ownedImport(input.id, ownerId, market.id, tx, true);
     if (row.status !== "REVIEW") throw failure(409, "CATALOG_IMPORT_CLOSED", "انتهت مراجعة هذا الملف");
@@ -526,7 +530,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         for (const item of items) if (item.imagePath && item.state !== "SAVED" && item.state !== "PUBLISHED") removeAfter.push(item.imagePath);
         break;
       case "APPROVE": {
-        report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds });
+        report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds, intents });
         if (items.every((item) => item.state !== "PENDING")) status = "SAVED";
         break;
       }
@@ -537,12 +541,20 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
       .where(eq(catalogImports.id, row.id))
       .returning();
     return { view: catalogImportView(updated!, market), report };
+  }).finally(async () => {
+    // Committed or rolled back, the listing rows are now final: a photo whose row does not exist (a
+    // refused product, or every product of a rolled-back approval) is made private and removed. If
+    // this fails, the sweep resolves the same intents (retention.ts).
+    if (intents.length)
+      await resolvePublishIntents(intents, undefined, { settled: true }).catch((error) =>
+        logger.warn({ err: error }, "Catalog import: publication intents left for the sweep"),
+      );
   });
   if (removeAfter.length) await removeObjects(removeAfter);
   return result;
 }
 
-async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[] }): Promise<CatalogImportReport> {
+async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[]; intents: string[] }): Promise<CatalogImportReport> {
   const { items, market, ownerId, row } = input;
   const all = input.itemIds === "ALL_VALID";
   const requested = all ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
@@ -576,9 +588,15 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
     let photo: string | undefined;
     if (item.imagePath) {
       try {
-        const file = await new ObjectStorageService().getObjectEntityFile(item.imagePath);
+        const storage = new ObjectStorageService();
+        const file = await storage.getObjectEntityFile(item.imagePath);
         const [bytes] = await file.download();
-        photo = await createPrivateListingPhotoSnapshot(ownerId, "image/png", bytes as Buffer);
+        // The publication authority makes this photo public inside the savepoint, before the approval
+        // commits. The intent is written first, so a rollback (or a crash) can always find and remove it.
+        const intent = publishIntentPath(ownerId, row.id, listingId);
+        await storage.saveObjectEntityFromBuffer(intent, Buffer.from(catalogPhotoSnapshotPath(ownerId, listingId)), "text/plain");
+        input.intents.push(intent);
+        photo = await createPrivateListingPhotoSnapshot(ownerId, "image/png", bytes as Buffer, catalogPhotoSnapshotPath(ownerId, listingId));
       } catch {
         photo = undefined; // The product is still published; the report says the image was not kept.
       }
