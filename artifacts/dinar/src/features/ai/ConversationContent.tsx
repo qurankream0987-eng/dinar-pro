@@ -1256,8 +1256,9 @@ function ResultBlock({
         {isSellerInsight(block.payload.sellerInsight) && (
           <SellerInsightPanel insight={block.payload.sellerInsight} />
         )}
-        {/* A business answer is complete in its card; the full listings workflow would repeat it. */}
-        {!isBusinessInsight(block.payload.sellerInsight) && (
+        {/* A business answer is complete in its card; the full listings workflow would repeat it.
+            So is a business directory answer (entity cards): there is no workflow behind it. */}
+        {!isBusinessInsight(block.payload.sellerInsight) && block.payload.surface !== "BUSINESS_DIRECTORY" && (
           <Workflow
             surface={block.payload.surface ?? "UNSUPPORTED"}
             resourceIds={block.payload.resourceIds}

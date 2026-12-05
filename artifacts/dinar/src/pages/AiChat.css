@@ -2534,6 +2534,10 @@ body:has(.dinar-chatgpt) {
 .ds-notice[data-tone="SUCCESS"] { color: var(--ds-ok); background: color-mix(in srgb, var(--ds-ok) 10%, transparent); }
 
 /* Actions: footer row; on a narrow card every button takes the full row. */
+.ds-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.5rem), 1fr)); gap: var(--ds-2); margin: 0; padding: 0; list-style: none; }
+.ds-gallery > li { min-width: 0; overflow: hidden; border-radius: 12px; aspect-ratio: 4 / 3; background: var(--ds-surface-2, rgba(127,127,127,.08)); }
+.ds-gallery img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ds-actions a[href^="tel:"] bdi, .ds-option-action a[href^="tel:"] bdi { unicode-bidi: isolate; white-space: nowrap; }
 .ds-actions { display: flex; flex-wrap: wrap; gap: var(--ds-2); padding-top: var(--ds-1); }
 .ds-actions > * { flex: 0 1 auto; }
 .ds-card :is(.ds-actions, .ds-option-action) .dinar-button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--ds-gold-line); }

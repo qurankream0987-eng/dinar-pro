@@ -37,3 +37,11 @@ Classes: Reuse · Integrate · Complete · Improve · Replace.
 
 Estimated saving so far: the card shell, continuity, streaming banner, deal-card stages and agreement
 diff would otherwise be written in P1–P2; rough estimate 4–6 working days. Recorded as an estimate only.
+
+## Core readiness (`claude/core-readiness`, 05/12)
+
+| Google work | Where | Class | What happened | Proof |
+|---|---|---|---|---|
+| (existing) card contract and renderer | `surface-composition.ts`, `ComposedSurfaceView`, `primitives.tsx` | Reuse + Improve | Universal entity cards (`entity-card.ts`) compose the existing surface; added a validated `CALL` action (tel:, LTR `bdi`), a stored-photo `gallery` section and four icons. No second card system | core-entity-cards 15/15, CEW 7/7, CEB-01 |
+| (existing) D2/D3-A business identity and public page | `business-profiles.ts`, `business-catalog.ts` (`publicBusiness`) | Complete | Public phone only with owner consent (E.164, consent time, withdrawal); publish gate for kinds that need a public contact; directory search re-checks `publicBusiness` per row | CE-03…CE-11 |
+| (existing) generic Workflow fallback | `ConversationContent.tsx` | Improve | Suppressed for `BUSINESS_DIRECTORY` only (it showed «هذه الخدمة غير متاحة حاليًا» under real cards) | CEB-01 assertion |

@@ -80,7 +80,7 @@ export function clearBusinessIdentityFixtures(): void {
 const businessTypeForCategory = (key: string): D2BusinessType => {
   if (["RESTAURANT", "GRILL_RESTAURANT", "CAFE", "BAKERY"].includes(key)) return "RESTAURANT";
   if (["RETAIL", "FASHION", "ELECTRONICS", "GROCERY", "BEAUTY", "AUTOMOTIVE"].includes(key)) return "SHOP";
-  if (["HOME_SERVICES", "SERVICES"].includes(key)) return "SERVICE_PROVIDER";
+  if (["HOME_SERVICES", "SERVICES", "CLINIC", "MEDICAL_CENTER", "MEDICAL_SERVICES"].includes(key)) return "SERVICE_PROVIDER";
   return "OTHER";
 };
 

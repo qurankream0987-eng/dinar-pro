@@ -77,6 +77,7 @@ const LABELS: Record<string, string> = {
   BUSINESS_LISTING_REVIEW: "مراجعة تغيير المنتج",
   BUSINESS_ORDERS: "طلبات النشاط",
   BUSINESS_INSIGHTS: "أداء النشاط",
+  BUSINESS_DIRECTORY: "أنشطة وعيادات ومزودو خدمات",
 };
 
 function purchaseCapabilities(review: Record<string, unknown>): string[] {

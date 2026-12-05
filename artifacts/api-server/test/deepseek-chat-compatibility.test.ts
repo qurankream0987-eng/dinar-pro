@@ -235,6 +235,7 @@ await test("DS-01 general Arabic: canonical request reaches DeepSeek and the val
     "compareListings",
     "searchDomains",
     "searchPartnerOffers",
+    "searchBusinesses",
     "describeDinarCapabilities",
     "readBusinessOverview",
     "readOrderIssues",

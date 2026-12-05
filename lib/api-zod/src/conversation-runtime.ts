@@ -121,6 +121,8 @@ export const CONVERSATION_SURFACE_FAMILIES = {
     "BUSINESS_ORDERS",
     "BUSINESS_INSIGHTS",
   ],
+  /** Buyer-facing: published, verified businesses (clinics, stores, restaurants, providers). */
+  directory: ["BUSINESS_DIRECTORY"],
 } as const;
 
 export const TUTORIAL_IDS = [
@@ -241,6 +243,7 @@ export const CONVERSATION_SURFACE_TOKENS = [
   ...CONVERSATION_SURFACE_FAMILIES.inquiry,
   ...CONVERSATION_SURFACE_FAMILIES.control,
   ...CONVERSATION_SURFACE_FAMILIES.business,
+  ...CONVERSATION_SURFACE_FAMILIES.directory,
 ] as const;
 
 export type ConversationSurfaceToken =
@@ -395,6 +398,8 @@ export const CONVERSATION_SURFACE_REGISTRY = {
   BUSINESS_LISTING_REVIEW: surface(["BUSINESS_LISTING_REVIEW"], "business"),
   BUSINESS_ORDERS: surface(["BUSINESS_ORDERS"], "business"),
   BUSINESS_INSIGHTS: surface(["BUSINESS_INSIGHTS"], "business"),
+  /** Buyer-facing entity cards (clinic, store, restaurant, provider…) as a ComposedSurface. */
+  BUSINESS_DIRECTORY: surface(CONVERSATION_SURFACE_FAMILIES.directory, "entity-cards"),
 } as const;
 
 export type ConversationSemanticSurface =

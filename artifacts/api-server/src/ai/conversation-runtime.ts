@@ -2,6 +2,8 @@ import { classifyFastArabicIntent } from "./speed-optimizer";
 import { parseStructuredSearch } from "./search-query";
 import { claimsCompletedAction } from "./action-receipts";
 import { executeConnectReadTurn } from "../connect/conversation";
+import { businessDirectoryRequest } from "../lib/business-directory";
+import { businessDirectoryTurn } from "./business-directory-turn";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
   hasResumableListingDraft,
@@ -771,6 +773,19 @@ export async function executeAiConversationTurn(
       query: { kind: "CONVERSATION", ownerId: context.actorId ?? null },
       advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "MODEL", modelStatus: context.imageUnderstanding.status }, prompt,
     } };
+  }
+  // An explicit request for a place or provider («أبي عيادة أسنان في حولي», «find a restaurant»).
+  // Health requests always answer here (the marketplace sells no clinics); other kinds answer here
+  // only when a published business matches, and otherwise keep their existing marketplace route.
+  if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const directory = businessDirectoryRequest(context.message);
+    if (directory) {
+      const found = await businessDirectoryTurn(context.market, directory);
+      if (directory.health || (found.result.resourceIds?.length ?? 0) > 0) {
+        options.onToolSelected?.(found.tool);
+        return found;
+      }
+    }
   }
   if (!context.imageObjectPaths?.length && context.location === undefined) {
     const connected = await executeConnectReadTurn({ message: context.message, actorId: context.actorId, market: context.market, providers: options.domainSearchProviders, ...(options.planStep ? { deferWithoutDomain: true } : {}) });

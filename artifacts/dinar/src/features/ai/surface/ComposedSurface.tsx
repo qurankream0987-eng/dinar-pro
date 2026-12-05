@@ -12,6 +12,7 @@ import {
   ActionRow,
   BarList,
   FactList,
+  Gallery,
   MetricGrid,
   MoneyBreakdown,
   OptionList,
@@ -84,6 +85,8 @@ function Section({ section, onSend }: { section: SurfaceSection; onSend?: (text:
       return <SeriesChart kind={section.kind} label={section.label} unit={section.unit} period={section.period} source={section.source} points={section.points} />;
     case "options":
       return <OptionList label={section.label} layout={section.layout} items={section.items} onSend={onSend} />;
+    case "gallery":
+      return <Gallery label={section.label} items={section.items} />;
     case "notice":
       return <SurfaceNotice tone={section.tone} text={section.text} testId={section.testId} />;
     case "actions":

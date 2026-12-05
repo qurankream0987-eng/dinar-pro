@@ -3,7 +3,8 @@ import type { ReactNode } from "react";
 import { Link } from "wouter";
 import {
   ArrowDownRight, ArrowUpRight, BarChart3, Banknote, Briefcase, Check, Circle, Clock3, CreditCard, Gauge, Handshake,
-  Info, MapPin, Megaphone, Minus, PencilLine, Receipt, Send, ShoppingBag, Sparkles, Tag, Truck, User, X, type LucideIcon,
+  Info, MapPin, Megaphone, Minus, PencilLine, Phone, Receipt, Send, ShoppingBag, Sparkles, Stethoscope, Store, Tag, Truck, User,
+  UtensilsCrossed, X, type LucideIcon,
 } from "lucide-react";
 import { Button, buttonClass, type ButtonVariant } from "@/ui/Button";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   CHART: BarChart3, CART: ShoppingBag, TAG: Tag, TRUCK: Truck, PIN: MapPin, HANDSHAKE: Handshake, RECEIPT: Receipt,
   SPARKLE: Sparkles, GAUGE: Gauge, MEGAPHONE: Megaphone, BRIEFCASE: Briefcase, USER: User, INFO: Info, CLOCK: Clock3,
   SEND: Send, EDIT: PencilLine, CHECK: Check, CLOSE: X, CARD: CreditCard, CASH: Banknote,
+  PHONE: Phone, HEALTH: Stethoscope, FOOD: UtensilsCrossed, STORE: Store,
 };
 export function SurfaceIcon({ name, size = 18 }: { name?: IconName; size?: number }) {
   if (!name) return null;
@@ -276,6 +278,14 @@ const EMPHASIS: Record<SurfaceAction["emphasis"], ButtonVariant> = { PRIMARY: "p
  */
 export function SurfaceActionButton({ action, onSend }: { action: SurfaceAction; onSend?: (text: string) => void }) {
   if (action.kind === "EXTERNAL_LINK") return <ExternalLinkAction action={action} />;
+  // A real tel: link to a number its owner published; the number itself stays readable (LTR).
+  if (action.kind === "CALL")
+    return (
+      <a href={`tel:${action.phone}`} className={buttonClass(EMPHASIS[action.emphasis], "sm")} data-testid={action.testId} aria-label={action.label}>
+        <SurfaceIcon name={action.icon ?? "PHONE"} />
+        <bdi dir="ltr" className="tabular-nums">{action.display}</bdi>
+      </a>
+    );
   if (action.kind === "NAVIGATE")
     return (
       <Link href={action.path} className={buttonClass(EMPHASIS[action.emphasis], "sm")} data-testid={action.testId}>
@@ -297,6 +307,19 @@ export function SurfaceActionButton({ action, onSend }: { action: SurfaceAction;
     >
       {action.label}
     </Button>
+  );
+}
+
+/** Published photos of the subject; decorative beside the facts (alt is empty unless given). */
+export function Gallery({ label, items }: { label: string; items: Array<{ src: string; alt: string }> }) {
+  return (
+    <ul className="ds-gallery" aria-label={label} data-count={items.length}>
+      {items.map((item, index) => (
+        <li key={index}>
+          <img src={item.src} alt={item.alt} loading="lazy" decoding="async" />
+        </li>
+      ))}
+    </ul>
   );
 }
 

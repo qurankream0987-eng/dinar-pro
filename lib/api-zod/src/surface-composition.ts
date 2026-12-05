@@ -76,6 +76,7 @@ export const SURFACE_TONES = ["NEUTRAL", "INFO", "SUCCESS", "WARNING", "DANGER",
 export const SURFACE_ICONS = [
   "CHART", "CART", "TAG", "TRUCK", "PIN", "HANDSHAKE", "RECEIPT", "SPARKLE", "GAUGE", "MEGAPHONE",
   "BRIEFCASE", "USER", "INFO", "CLOCK", "SEND", "EDIT", "CHECK", "CLOSE", "CARD", "CASH",
+  "PHONE", "HEALTH", "FOOD", "STORE",
 ] as const;
 /** How a value reads: STRONG for the figure that matters, GOLD only for a verified or current amount. */
 export const VALUE_EMPHASES = ["STRONG", "GOLD", "MUTED"] as const;
@@ -118,6 +119,22 @@ export const SurfaceActionSchema = z.discriminatedUnion("kind", [
     testId: testId.optional(),
     /** The server capability this button stands for (e.g. CONFIRM); never invented by the model. */
     actionId: z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/).optional(),
+  }).strict(),
+  /**
+   * A tap-to-call link (tel:) to a number its owner published and consented to show. Built only
+   * by a server adapter from a stored, consented business contact; never from model text. Like
+   * NAVIGATE it changes no state, so it survives a terminal card.
+   */
+  z.object({
+    kind: z.literal("CALL"),
+    label: short,
+    /** E.164 only: the tel: target. */
+    phone: z.string().regex(/^\+[1-9][0-9]{6,14}$/),
+    /** The number as shown (national or international format); digits, spaces, + and - only. */
+    display: z.string().regex(/^\+?[0-9][0-9 \-]{5,22}$/),
+    emphasis: z.enum(["PRIMARY", "SECONDARY", "QUIET"]).default("SECONDARY"),
+    icon: icon.optional(),
+    testId: testId.optional(),
   }).strict(),
   z.object({
     kind: z.literal("NAVIGATE"),
@@ -268,6 +285,18 @@ export const SurfaceSectionSchema = z.discriminatedUnion("type", [
       testId: testId.optional(),
     }).strict()).min(1).max(6),
   }).strict(),
+  /**
+   * Published photos of the subject (listing photos already public). A same-origin path or an
+   * https URL from a stored record only; never model text. Decorative to the facts beside it.
+   */
+  z.object({
+    type: z.literal("gallery"),
+    label: short,
+    items: z.array(z.object({
+      src: z.string().regex(/^(?:\/(?!\/)[A-Za-z0-9/_\-.%]{1,300}|https:\/\/[A-Za-z0-9.\-]{1,253}(?::[0-9]{1,5})?\/[A-Za-z0-9/_\-.%?=&~+]{0,400})$/),
+      alt: z.string().trim().max(120).default(""),
+    }).strict()).min(1).max(4),
+  }).strict(),
   /** PENDING states that a reviewed action has not happened yet. */
   z.object({ type: z.literal("notice"), tone: z.enum([...SURFACE_TONES, "PENDING"]), text: paragraph, testId: testId.optional() }).strict(),
   z.object({ type: z.literal("actions"), items: z.array(SurfaceActionSchema).min(1).max(6) }).strict(),
@@ -328,10 +357,10 @@ export const ComposedSurfaceSchema = z.object({
   );
   if (actions.filter((action) => action.emphasis === "PRIMARY").length > 1)
     context.addIssue({ code: z.ZodIssueCode.custom, message: "one primary action per surface" });
-  if (!surfaceAllowsActions(surface.state) && actions.some((action) => action.kind !== "NAVIGATE"))
+  if (!surfaceAllowsActions(surface.state) && actions.some((action) => action.kind !== "NAVIGATE" && action.kind !== "CALL"))
     context.addIssue({ code: z.ZodIssueCode.custom, message: "a terminal surface must not offer a send action" });
   if (surface.illustrative) {
-    if (actions.some((action) => action.kind === "EXTERNAL_LINK" || action.actionId !== undefined || action.emphasis === "PRIMARY"))
+    if (actions.some((action) => action.kind === "EXTERNAL_LINK" || action.kind === "CALL" || ("actionId" in action && action.actionId !== undefined) || action.emphasis === "PRIMARY"))
       context.addIssue({ code: z.ZodIssueCode.custom, message: "an illustrative surface offers no capability" });
     if (surface.sections.some((section) => section.type === "money" && section.total?.verified))
       context.addIssue({ code: z.ZodIssueCode.custom, message: "an illustrative surface has no verified total" });
@@ -428,7 +457,7 @@ export function applyCardEnvelope(surface: ComposedSurface, envelope: CardEnvelo
   const base = envelope.surface ?? surface;
   const allowed = envelope.allowedActions;
   const keep = (action: SurfaceAction): boolean => {
-    if (action.kind === "NAVIGATE") return true;
+    if (action.kind === "NAVIGATE" || action.kind === "CALL") return true;
     if (!surfaceAllowsActions(envelope.status.lifecycle)) return false;
     if (allowed === undefined) return true;
     return action.actionId !== undefined && allowed.includes(action.actionId);

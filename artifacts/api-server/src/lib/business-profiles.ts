@@ -17,6 +17,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
+import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
 import {
   businessMemberships,
   businessProfiles,
@@ -53,8 +54,17 @@ export const BUSINESS_CATEGORIES: Record<string, string> = {
   AUTOMOTIVE: "سيارات وخدمات سيارات",
   HOME_SERVICES: "خدمات منزلية",
   SERVICES: "خدمات",
+  CLINIC: "عيادة",
+  MEDICAL_CENTER: "مركز طبي",
+  MEDICAL_SERVICES: "خدمات طبية",
   OTHER: "نشاط آخر",
 };
+/**
+ * Categories whose customers reach them by phone first (health and on-site services): such a
+ * business is published only with a public phone its owner chose to show. Others may publish
+ * without one; their card then simply has no call button.
+ */
+export const PUBLIC_CONTACT_REQUIRED_CATEGORIES: ReadonlySet<string> = new Set(["CLINIC", "MEDICAL_CENTER", "MEDICAL_SERVICES", "HOME_SERVICES", "SERVICES"]);
 export const LEGAL_FORMS = ["SOLE_PROPRIETORSHIP", "COMPANY", "PARTNERSHIP", "OTHER"] as const;
 export const LEGAL_FORM_LABELS: Record<(typeof LEGAL_FORMS)[number], string> = {
   SOLE_PROPRIETORSHIP: "مؤسسة فردية",
@@ -175,8 +185,53 @@ const Contact = z
     phone: z.string().regex(/^\+?[0-9 ]{6,20}$/).optional(),
     email: z.string().email().max(160).optional(),
     website: z.string().url().max(200).refine((url) => url.startsWith("https://"), "https فقط").optional(),
+    /**
+     * The owner's explicit choice to show `phone` publicly on the business card. Absent or
+     * PRIVATE keeps the number private (owner view only). Stored with the time of consent.
+     */
+    phoneVisibility: z.enum(["PUBLIC", "PRIVATE"]).optional(),
   })
   .strict();
+
+/**
+ * The stored contact: the number is validated for the business's market and kept in E.164;
+ * `phoneVisibility: PUBLIC` is accepted only with a valid number and records when the owner
+ * consented. Any other edit of the contact without PUBLIC withdraws the consent.
+ */
+export function storedBusinessContact(input: z.infer<typeof Contact>, market: MarketRef, now = new Date()): Record<string, string> {
+  const contact: Record<string, string> = {};
+  if (input.email) contact.email = input.email;
+  if (input.website) contact.website = input.website;
+  if (input.phone) {
+    const parsed = parsePhoneNumberFromString(input.phone.replace(/\s+/g, ""), (market.countryCode?.toUpperCase() as CountryCode | undefined) ?? undefined);
+    if (!parsed || !parsed.isValid() || parsed.ext)
+      throw fail(400, "رقم الهاتف غير صالح لهذا السوق؛ اكتبه مع رمز الدولة أو كما يُتصل به محليًا", "BUSINESS_PHONE_INVALID");
+    contact.phone = parsed.number;
+    contact.phoneDisplay = parsed.formatInternational();
+  }
+  if (input.phoneVisibility === "PUBLIC") {
+    if (!contact.phone) throw fail(400, "لا يمكن إظهار رقم للعامة قبل إضافة رقم صالح", "BUSINESS_PHONE_REQUIRED");
+    contact.phoneVisibility = "PUBLIC";
+    contact.phonePublicConsentAt = now.toISOString();
+  }
+  return contact;
+}
+
+/** The phone a stranger may see: only a valid E.164 number its owner made PUBLIC. */
+export function publicBusinessPhone(contact: Record<string, string> | null | undefined): { e164: string; display: string } | undefined {
+  if (!contact || contact.phoneVisibility !== "PUBLIC" || !contact.phonePublicConsentAt) return undefined;
+  if (typeof contact.phone !== "string" || !/^\+[1-9][0-9]{6,14}$/.test(contact.phone)) return undefined;
+  const display = typeof contact.phoneDisplay === "string" && /^\+?[0-9][0-9 \-]{5,22}$/.test(contact.phoneDisplay) ? contact.phoneDisplay : contact.phone;
+  return { e164: contact.phone, display };
+}
+
+/** What still blocks publication of a verified business (empty: it may be published). */
+export function publicationRequirements(profile: Pick<Profile, "categoryKey" | "contact">): string[] {
+  const missing: string[] = [];
+  if (PUBLIC_CONTACT_REQUIRED_CATEGORIES.has(profile.categoryKey) && !publicBusinessPhone(profile.contact))
+    missing.push("رقم هاتف عام توافق على إظهاره للعملاء");
+  return missing;
+}
 const Address = z.object({ city: plainText(60).optional(), area: plainText(60).optional(), line: plainText(160).optional() }).strict();
 const ServicePreferences = z
   .object({
@@ -295,6 +350,8 @@ export function businessOwnerView(profile: Profile, documents: readonly Document
     description: profile.description,
     address: profile.address,
     contact: profile.contact,
+    publicPhone: publicBusinessPhone(profile.contact) ?? null,
+    publicationRequirements: publicationRequirements(profile),
     openingHours: profile.openingHours,
     servicePreferences: profile.servicePreferences,
     registrationNumberLast4: profile.registrationNumberLast4,
@@ -328,6 +385,8 @@ export function businessPublicView(profile: Profile) {
     description: profile.description,
     city: profile.address.city ?? null,
     area: profile.address.area ?? null,
+    // Only a number its owner made public; any other contact detail stays private.
+    phone: publicBusinessPhone(profile.contact) ?? null,
     openingHours: profile.openingHours,
     servicePreferences: profile.servicePreferences,
     verified: true as const,
@@ -512,7 +571,7 @@ export async function updateBusinessProfile(actorId: string, market: MarketRef, 
         ...(input.legalForm ? { legalForm: input.legalForm } : {}),
         ...(registration ? { registrationNumberSha256: registration.sha256, registrationNumberLast4: registration.last4 } : {}),
         ...(input.address ? { address: { ...current.address, ...input.address } } : {}),
-        ...(input.contact ? { contact: input.contact as Record<string, string> } : {}),
+        ...(input.contact ? { contact: storedBusinessContact(input.contact, market) } : {}),
         ...(input.openingHours ? { openingHours: input.openingHours } : {}),
         ...(input.servicePreferences ? { servicePreferences: { ...current.servicePreferences, ...input.servicePreferences } } : {}),
         revision: current.revision + 1,
@@ -661,6 +720,8 @@ export async function setBusinessPublication(actorId: string, market: MarketRef,
   const profile = await db.transaction(async (tx) => {
     const current = await ownedProfile(actorId, market, businessId, tx, true);
     if (publish && current.verificationStatus !== "VERIFIED") throw fail(409, "النشر متاح للنشاط الموثّق فقط", "BUSINESS_NOT_VERIFIED");
+    const missing = publish ? publicationRequirements(current) : [];
+    if (missing.length) throw fail(409, `أضف قبل النشر: ${missing.join("، ")}. يصل العملاء إلى هذا النوع من الأنشطة بالاتصال أولًا.`, "PUBLIC_CONTACT_REQUIRED");
     const target = publish ? "PUBLISHED" : "UNPUBLISHED";
     if (current.publicationStatus === target) return current;
     const [row] = await tx.update(businessProfiles).set({ publicationStatus: target, revision: current.revision + 1, updatedAt: new Date() }).where(eq(businessProfiles.id, current.id)).returning();
