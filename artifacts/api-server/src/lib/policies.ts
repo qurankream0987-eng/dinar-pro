@@ -62,6 +62,12 @@ export const DATA_RETENTION_POLICY = [
     period: "IMMEDIATE",
   },
   {
+    record: "PDF catalog imports (uploaded file, extracted products, review state)",
+    handling: "DELETED_ON_DELETION",
+    reason: "Working copies for the merchant's review; approved products live on as listings. An untouched review expires after 7 days and working files are removed 7 days after the import ends.",
+    period: "IMMEDIATE",
+  },
+  {
     record: "active listings",
     handling: "ARCHIVED_ON_DELETION",
     reason: "Removed from discovery; rows kept because orders may reference them.",

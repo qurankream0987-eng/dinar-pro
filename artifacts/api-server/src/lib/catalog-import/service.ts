@@ -287,6 +287,8 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
   const extraction = extractProducts(lines, images);
   if (!lines.length) throw readFailure("NO_TEXT");
   if (!extraction.items.length) throw readFailure("NO_PRODUCTS");
+  // Photos left out by the per-document limits are said, never dropped silently.
+  if (read.skippedImages > 0) extraction.notes.push({ code: "IMAGES_SKIPPED", count: read.skippedImages });
 
   const existing = await db
     .select({ id: offers.id, data: offers.data })

@@ -20,6 +20,7 @@ import { and, count, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { z } from "zod";
 import {
   aiUsageCounters,
+  catalogImports,
   conversationSummaries,
   conversations,
   db,
@@ -399,6 +400,7 @@ const CATEGORY_LABELS = {
   policyConsents: "سجل قراراتك على السياسات",
   sharedLocations: "مواقع شاركتها لطلبات",
   privacyRequests: "طلبات الخصوصية",
+  catalogImports: "ملفات PDF استوردت منها منتجات",
 } as const;
 
 /** What DINAR holds about the user: own profile and per-category counts. No counterparty data. */
@@ -406,7 +408,7 @@ export async function personalDataSummary(userId: string) {
   const [user] = await db.select().from(users).where(eq(users.id, userId));
   if (!user) throw fail(404, "الحساب غير موجود");
   const n = async (query: Promise<Array<{ n: number }>>) => Number((await query)[0]?.n ?? 0);
-  const [listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, memories, derivedSummaries, reports, acceptances, consents, locations, requests] = await Promise.all([
+  const [listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, memories, derivedSummaries, reports, acceptances, consents, locations, requests, imports] = await Promise.all([
     n(db.select({ n: count() }).from(offers).where(eq(offers.sellerId, userId))),
     n(db.select({ n: count() }).from(orders).where(eq(orders.buyerId, userId))),
     n(db.select({ n: count() }).from(orders).where(eq(orders.sellerId, userId))),
@@ -419,8 +421,9 @@ export async function personalDataSummary(userId: string) {
     n(db.select({ n: count() }).from(policyConsentEvents).where(eq(policyConsentEvents.userId, userId))),
     n(db.select({ n: count() }).from(transactionLocations).where(and(eq(transactionLocations.sharedBy, userId), isNull(transactionLocations.redactedAt)))),
     n(db.select({ n: count() }).from(privacyRequests).where(eq(privacyRequests.userId, userId))),
+    n(db.select({ n: count() }).from(catalogImports).where(eq(catalogImports.ownerUserId, userId))),
   ]);
-  const counts = { listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, personalMemories: memories, conversationSummaries: derivedSummaries, reportsFiled: reports, policyAcceptances: acceptances, policyConsents: consents, sharedLocations: locations, privacyRequests: requests };
+  const counts = { listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, personalMemories: memories, conversationSummaries: derivedSummaries, reportsFiled: reports, policyAcceptances: acceptances, policyConsents: consents, sharedLocations: locations, privacyRequests: requests, catalogImports: imports };
   return {
     profile: {
       displayName: user.displayName,
@@ -446,6 +449,35 @@ export async function personalDataSummary(userId: string) {
   };
 }
 
+type CatalogImportRow = typeof catalogImports.$inferSelect;
+function catalogImportExport(row: CatalogImportRow) {
+  const items = (row.items as Array<Record<string, any>>) ?? [];
+  return {
+    id: row.id,
+    status: row.status,
+    marketId: row.marketId,
+    fileName: row.fileName,
+    byteSize: row.byteSize,
+    pageCount: row.pageCount,
+    sourceFileKept: row.sourceObjectPath !== "",
+    items: items.map((item) => ({
+      name: item.name,
+      ...(item.description ? { description: item.description } : {}),
+      ...(item.section ? { section: item.section } : {}),
+      ...(item.price ? { price: item.price } : {}),
+      options: item.options ?? [],
+      state: item.state,
+      ...(item.listingId ? { listingId: item.listingId } : {}),
+      sourcePage: item.source?.page,
+      sourceText: item.source?.lines ?? [],
+      photoKept: Boolean(item.imagePath),
+    })),
+    notes: row.notes,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 const EXPORT_LIMIT = 500;
 const bounded = <T>(rows: T[]) => ({ items: rows.slice(0, EXPORT_LIMIT), truncated: rows.length > EXPORT_LIMIT });
 
@@ -457,7 +489,7 @@ const bounded = <T>(rows: T[]) => ({ items: rows.slice(0, EXPORT_LIMIT), truncat
 export async function buildPersonalDataExport(userId: string) {
   const summary = await personalDataSummary(userId);
   const take = EXPORT_LIMIT + 1;
-  const [listingRows, orderRows, messageRows, conversationRows, memoryRows, summaryRows, reportRows, acceptanceRows, locationRows, usageRows, memoryControlRows] = await Promise.all([
+  const [listingRows, orderRows, messageRows, conversationRows, memoryRows, summaryRows, reportRows, acceptanceRows, locationRows, usageRows, memoryControlRows, importRows] = await Promise.all([
     db.select({ id: offers.id, status: offers.status, marketId: offers.marketId, unitPriceMinor: offers.unitPriceMinor, data: offers.data, createdAt: offers.createdAt }).from(offers).where(eq(offers.sellerId, userId)).orderBy(desc(offers.createdAt)).limit(take),
     db.select().from(orders).where(or(eq(orders.buyerId, userId), eq(orders.sellerId, userId))).orderBy(desc(orders.createdAt)).limit(take),
     db.select({ id: messages.id, conversationId: messages.conversationId, body: messages.body, createdAt: messages.createdAt }).from(messages).where(eq(messages.senderId, userId)).orderBy(desc(messages.createdAt)).limit(take),
@@ -470,6 +502,7 @@ export async function buildPersonalDataExport(userId: string) {
     db.select({ orderId: transactionLocations.orderId, purpose: transactionLocations.purpose, source: transactionLocations.source, city: transactionLocations.city, area: transactionLocations.area, addressText: transactionLocations.addressText, createdAt: transactionLocations.createdAt }).from(transactionLocations).where(and(eq(transactionLocations.sharedBy, userId), isNull(transactionLocations.redactedAt))).limit(take),
     db.select({ resource: aiUsageCounters.resource, periodStart: aiUsageCounters.periodStart, consumedRequests: aiUsageCounters.consumedRequests, consumedTokens: aiUsageCounters.consumedTokens }).from(aiUsageCounters).where(eq(aiUsageCounters.ownerKey, `user:${userId}`)).limit(take),
     db.select({ control: personalMemoryControls.control, enabled: personalMemoryControls.enabled }).from(personalMemoryControls).where(eq(personalMemoryControls.userId, userId)),
+    db.select().from(catalogImports).where(eq(catalogImports.ownerUserId, userId)).orderBy(desc(catalogImports.createdAt)).limit(take),
   ]);
   const ownAiConversationIds = conversationRows.filter((row) => row.kind === "AI").map((row) => row.id).slice(0, 100);
   const assistantRows = ownAiConversationIds.length
@@ -517,6 +550,9 @@ export async function buildPersonalDataExport(userId: string) {
     policyAcceptances: bounded(acceptanceRows.map((row) => ({ ...row, acceptedAt: row.acceptedAt.toISOString() }))),
     sharedLocations: bounded(locationRows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }))),
     aiUsage: bounded(usageRows.map((row) => ({ ...row, periodStart: row.periodStart.toISOString() }))),
+    // What was read from the merchant's PDFs, as stored; the files themselves are working copies
+    // (removed when the review ends or expires) and are referenced, not embedded.
+    catalogImports: bounded(importRows.map(catalogImportExport)),
     privacyRequests: await listOwnPrivacyRequests(userId),
     withheld: [
       { field: "sharedLocations.latitude/longitude", reason: "إحداثيات الجهاز الدقيقة تُعرض على الطلب نفسه لطرفيه؛ إدراجها في التصدير بانتظار المراجعة القانونية." },

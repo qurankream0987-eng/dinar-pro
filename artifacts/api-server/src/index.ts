@@ -13,6 +13,7 @@ import { expireChatVideos } from "./lib/chat-video";
 import { deploymentConfigurationProblems } from "./lib/deployment-configuration";
 import { installGracefulShutdown } from "./server-lifecycle";
 import { sweepDriverLocationShares } from "./lib/driver-location";
+import { startCatalogImportSweep } from "./lib/catalog-import/retention";
 import { registerPhoneVerificationProvider } from "./lib/phone-verification";
 import { providerDeploymentEnvironment } from "./lib/market-capability-registry";
 import { TWILIO_MESSAGING_PROVIDER_KEY, twilioMessagingRegistration } from "./lib/sms/twilio-messaging";
@@ -57,6 +58,12 @@ if (Number.isNaN(port) || port <= 0) {
 const stopVisualSearchExpirySweep = startVisualSearchExpirySweep({
   onDeleted: (count) => logger.info({ count }, "Expired visual-search photos removed"),
   onError: (err) => logger.error({ err }, "Failed to expire visual-search photos; the next sweep will retry"),
+});
+
+// PDF catalog imports: abandoned reviews expire after 7 days, working files go (lib/catalog-import/retention.ts).
+startCatalogImportSweep({
+  onResult: (r) => { if (r.expired || r.filesDeleted || r.orphansDeleted) logger.info(r, "Catalog import housekeeping"); },
+  onError: (err) => logger.error({ err }, "Catalog import housekeeping failed; the next sweep will retry"),
 });
 
 // Chat videos are kept for seven days, then removed (lib/chat-video.ts).

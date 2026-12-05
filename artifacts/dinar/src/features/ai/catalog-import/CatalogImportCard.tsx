@@ -108,7 +108,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
         </div>
         {view.status !== "REVIEW" && (
           <span className="rounded-full bg-muted px-2 py-1 text-xs" data-testid="catalog-import-status">
-            {view.status === "SAVED" ? "اكتملت المراجعة" : "أُلغي الاستيراد"}
+            {view.status === "SAVED" ? "اكتملت المراجعة" : view.notes.some((note) => note.code === "EXPIRED") ? "انتهت مدة المراجعة" : "أُلغي الاستيراد"}
           </span>
         )}
       </header>

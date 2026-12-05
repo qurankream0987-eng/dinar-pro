@@ -38,7 +38,7 @@ export type ExtractedItem = {
   source: { page: number; lines: string[] };
   issues: IssueCode[];
 };
-export type ExtractionNote = { code: "ADDONS_UNATTACHED" | "IMAGES_UNATTACHED" | "NO_TEXT" | "CURRENCY_STATEMENT"; page?: number; text?: string; count?: number };
+export type ExtractionNote = { code: "ADDONS_UNATTACHED" | "IMAGES_UNATTACHED" | "IMAGES_SKIPPED" | "NO_TEXT" | "CURRENCY_STATEMENT"; page?: number; text?: string; count?: number };
 export type Extraction = { items: ExtractedItem[]; notes: ExtractionNote[]; documentCurrency?: string };
 
 // ─── Numbers and currencies ─────────────────────────────────────────────────────────────────────

@@ -1,29 +1,34 @@
 /**
  * PDF reading for the catalog import (docs/catalog-import/PDF-CATALOG-IMPORT-DESIGN-AR.md §2).
  *
- * pdfjs-dist (Mozilla, Apache-2.0, no service, no cost) runs in a separate Worker thread with a
- * heap limit and a hard deadline; on overrun the worker is terminated, so a malformed, hostile or
- * huge PDF cannot block or exhaust the API process. pdfjs runs with eval off, no system fonts, no
- * font loading and no network. Only geometry, text and embedded raster images come back.
+ * pdfjs-dist (Mozilla, Apache-2.0, no service, no cost) runs in a separate, short-lived child
+ * process with a heap limit, a memory budget and a hard deadline; on overrun the child is killed,
+ * so a malformed, hostile or huge PDF cannot block or exhaust the API process. pdfjs runs with eval
+ * off, no system fonts, no font loading and no network. The child gets no environment (no secrets).
+ * Only geometry, text and embedded raster images (as PNG) come back.
  *
  * Review fixes (docs/catalog-import/PDF-CATALOG-IMPORT-REVIEW-AR.md):
  * - The V8 heap limit does not cover ArrayBuffers (decompressed streams, decoded images), so a
- *   ~10 MB "decompression bomb" grew the process by 4.4 GB. A watchdog now terminates the worker
- *   as soon as the process grows more than `memoryMb` beyond where the read started.
- * - Only one document is read at a time per process (a short queue, then CATALOG_BUSY), so the
- *   memory budget is real and a burst of uploads cannot multiply it.
- * - Images are encoded to PNG inside the worker (it blocked the API's event loop for ~0.8 s per
- *   large image), under a total pixel budget per document.
+ *   ~10 MB "decompression bomb" grew the process by 4.4 GB. The reader's own memory is now
+ *   watched and the reader is killed past `memoryMb`.
+ * - That budget is the child's own resident memory (/proc/<pid>/status on Linux, plus a self-check
+ *   inside the child elsewhere). A first fix measured the whole API process, so memory used by
+ *   unrelated requests during a read rejected valid PDFs (reproduced: 2 of 3 reads under 500 MB of
+ *   unrelated allocation); a separate process makes the budget independent of server load.
+ * - Only one document is read at a time per process (a short queue, then PDF_BUSY).
+ * - Images are reduced (longer side ≤ maxImageSide) and encoded to PNG inside the reader, under a
+ *   total PNG budget per document; photos left out are counted and reported to the merchant.
  */
-import { Worker } from "node:worker_threads";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 // Namespace import: bundles add their own top-level `createRequire` banner.
 import * as nodeModule from "node:module";
 
 export type RawTextItem = { str: string; x: number; y: number; w: number; size: number; dir: "ltr" | "rtl" | "ttb" };
-export type RawImage = { x: number; y: number; w: number; h: number; width: number; height: number; /** PNG bytes, encoded in the worker. */ png: Uint8Array };
+export type RawImage = { x: number; y: number; w: number; h: number; width: number; height: number; /** PNG bytes, encoded (and reduced) in the reader process. */ png: Uint8Array };
 export type RawPage = { page: number; width: number; height: number; items: RawTextItem[]; images: RawImage[] };
 export type PdfReadFailure = "PDF_ENCRYPTED" | "PDF_MALFORMED" | "PDF_TOO_MANY_PAGES" | "PDF_TIMEOUT" | "PDF_TOO_COMPLEX" | "PDF_BUSY";
-export type PdfReadResult = { ok: true; pageCount: number; pages: RawPage[] } | { ok: false; code: PdfReadFailure };
+export type PdfReadResult = { ok: true; pageCount: number; pages: RawPage[]; /** Product photos left out by the per-document limits (reported to the merchant). */ skippedImages: number } | { ok: false; code: PdfReadFailure };
 
 export const PDF_LIMITS = {
   maxBytes: 10 * 1024 * 1024,
@@ -33,44 +38,79 @@ export const PDF_LIMITS = {
   /** Images smaller than this on either side are decoration (bullets, lines). */
   minImageSide: 24,
   maxImagePixels: 4_000_000,
-  /** All kept images of one document together (decoded RGBA ≈ 4 bytes per pixel). */
-  maxTotalImagePixels: 24_000_000,
+  /** Photos are reduced to at most this many pixels on the longer side before encoding. */
+  maxImageSide: 800,
   maxPngBytes: 5 * 1024 * 1024,
-  timeoutMs: 20_000,
+  /** All kept images of one document together, as encoded PNG. */
+  maxTotalPngBytes: 64 * 1024 * 1024,
+  /** Measured: an 80-photo, 40-page catalog takes 12–17 s on one core; ordinary menus < 1 s. */
+  timeoutMs: 45_000,
   heapMb: 256,
-  /** Process growth (RSS) allowed while one document is read: heap + buffers + decoded images. */
-  memoryMb: 384,
+  /**
+   * Resident memory of the reader process. Measured peaks: ordinary menus ≈ 120 MB, 80-photo
+   * catalogs 300–450 MB; a decompression bomb or a page packed with 80 × 4 MP photos (pdfjs decodes a
+   * page's images together) passes 2 GB and is stopped here.
+   */
+  memoryMb: 640,
   /** Documents read at the same time in this process, and how many may wait for a turn. */
   concurrent: 1,
   queue: 6,
   queueWaitMs: 30_000,
 } as const;
 
-const WORKER_SOURCE = String.raw`
-const { parentPort, workerData } = require("node:worker_threads");
-(async () => {
+const READER_SOURCE = String.raw`
+const parentPort = { postMessage: (message) => process.send(message) };
+process.once("message", (workerData) => (async () => {
   const { pdfjsUrl, pngjsPath, bytes, limits } = workerData;
+  // Self-check (every platform): stop before the parent has to kill the process.
+  setInterval(() => { if (process.memoryUsage.rss() > limits.memoryMb * 1024 * 1024) process.exit(3); }, 20).unref();
   const { PNG } = require(pngjsPath);
-  // pdfjs ImageKind 1: 1-bit gray, 2: RGB, 3: RGBA → PNG bytes (undefined for anything else).
+  // pdfjs ImageKind 1: 1-bit gray, 2: RGB, 3: RGBA → PNG bytes (undefined for anything else),
+  // reduced (box average) so the longer side is at most limits.maxImageSide.
   const encode = (img) => {
     const { width, height, kind, data } = img;
-    const png = new PNG({ width, height });
+    const rowBytes = (width + 7) >> 3;
+    if (kind === 3 ? data.length < width * height * 4 : kind === 2 ? data.length < width * height * 3 : kind === 1 ? data.length < rowBytes * height : true) return undefined;
+    const scale = Math.max(1, Math.max(width, height) / limits.maxImageSide);
+    const w = Math.max(1, Math.round(width / scale));
+    const h = Math.max(1, Math.round(height / scale));
+    // One fixed filter and a mid compression level: adaptive filtering tripled the encoding time.
+    const png = new PNG({ width: w, height: h, filterType: 4, deflateLevel: 6 });
     const out = png.data;
-    if (kind === 3 && data.length >= width * height * 4) out.set(data.subarray(0, width * height * 4));
-    else if (kind === 2 && data.length >= width * height * 3) {
-      for (let i = 0, j = 0; i < width * height; i++, j += 3) { out[i * 4] = data[j]; out[i * 4 + 1] = data[j + 1]; out[i * 4 + 2] = data[j + 2]; out[i * 4 + 3] = 255; }
-    } else if (kind === 1) {
-      const rowBytes = (width + 7) >> 3;
-      if (data.length < rowBytes * height) return undefined;
-      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-        const v = ((data[y * rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1) ? 255 : 0;
-        const o = (y * width + x) * 4;
-        out[o] = out[o + 1] = out[o + 2] = v; out[o + 3] = 255;
+    const step = kind === 3 ? 4 : 3;
+    const sums = new Float64Array(w * 4);
+    const counts = new Uint32Array(w);
+    const colOf = new Uint32Array(width);
+    for (let x = 0; x < width; x++) colOf[x] = Math.min(w - 1, Math.floor(x * w / width));
+    let ty = 0;
+    for (let y = 0; y < height; y++) {
+      const target = Math.min(h - 1, Math.floor(y * h / height));
+      if (target !== ty) { flush(ty); ty = target; }
+      if (kind === 1) {
+        for (let x = 0; x < width; x++) {
+          const v = ((data[y * rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1) ? 255 : 0;
+          const c = colOf[x] * 4;
+          sums[c] += v; sums[c + 1] += v; sums[c + 2] += v; sums[c + 3] += 255; counts[colOf[x]]++;
+        }
+      } else {
+        for (let x = 0, i = y * width * step; x < width; x++, i += step) {
+          const c = colOf[x] * 4;
+          sums[c] += data[i]; sums[c + 1] += data[i + 1]; sums[c + 2] += data[i + 2]; sums[c + 3] += step === 4 ? data[i + 3] : 255; counts[colOf[x]]++;
+        }
       }
-    } else return undefined;
+    }
+    flush(ty);
+    function flush(row) {
+      for (let x = 0; x < w; x++) {
+        const n = counts[x] || 1, o = (row * w + x) * 4, c = x * 4;
+        out[o] = sums[c] / n; out[o + 1] = sums[c + 1] / n; out[o + 2] = sums[c + 2] / n; out[o + 3] = sums[c + 3] / n;
+      }
+      sums.fill(0); counts.fill(0);
+    }
     return PNG.sync.write(png);
   };
-  let pixels = 0;
+  let pngBytes = 0;
+  let skippedImages = 0;
   const pdfjs = await import(pdfjsUrl);
   let doc;
   try {
@@ -95,7 +135,6 @@ const { parentPort, workerData } = require("node:worker_threads");
   const pages = [];
   let textItems = 0;
   let images = 0;
-  const transfer = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
     const view = page.view;
@@ -118,7 +157,7 @@ const { parentPort, workerData } = require("node:worker_threads");
       else if (fn === pdfjs.OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
       else if (fn === pdfjs.OPS.transform) ctm = mul(ctm, args);
       else if (fn === pdfjs.OPS.paintImageXObject || fn === pdfjs.OPS.paintInlineImageXObject) {
-        if (images >= limits.maxImages) continue;
+        if (images >= limits.maxImages) { skippedImages++; continue; }
         let img;
         if (fn === pdfjs.OPS.paintInlineImageXObject) img = args[0];
         else {
@@ -130,25 +169,28 @@ const { parentPort, workerData } = require("node:worker_threads");
         }
         if (!img || !img.data || !img.width || !img.height) continue;
         if (img.width < limits.minImageSide || img.height < limits.minImageSide) continue;
-        if (img.width * img.height > limits.maxImagePixels) continue;
-        if (pixels + img.width * img.height > limits.maxTotalImagePixels) continue;
+        if (img.width * img.height > limits.maxImagePixels) { skippedImages++; continue; }
         const encoded = encode(img);
-        if (!encoded || encoded.length > limits.maxPngBytes) continue;
-        pixels += img.width * img.height;
+        if (!encoded) continue;
+        if (encoded.length > limits.maxPngBytes || pngBytes + encoded.length > limits.maxTotalPngBytes) { skippedImages++; continue; }
+        pngBytes += encoded.length;
+        // Decoding and encoding leave large temporary buffers: reclaim them before the next photo.
+        if (typeof gc === "function") gc();
         const xs = [ctm[4], ctm[4] + ctm[0], ctm[4] + ctm[2], ctm[4] + ctm[0] + ctm[2]];
         const ys = [ctm[5], ctm[5] + ctm[1], ctm[5] + ctm[3], ctm[5] + ctm[1] + ctm[3]];
         const png = new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.length).slice();
-        transfer.push(png.buffer);
         images++;
         found.push({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), width: img.width, height: img.height, png });
       }
     }
     pages.push({ page: n, width: view[2] - view[0], height: view[3] - view[1], items, images: found });
     page.cleanup();
+    // Decoded images of this page are garbage now: give the memory back before the next page.
+    if (typeof gc === "function") gc();
   }
   await doc.destroy();
-  parentPort.postMessage({ ok: true, pageCount: pages.length, pages }, transfer);
-})().catch(() => parentPort.postMessage({ ok: false, code: "PDF_MALFORMED" }));
+  parentPort.postMessage({ ok: true, pageCount: pages.length, pages, skippedImages });
+})().catch(() => parentPort.postMessage({ ok: false, code: "PDF_MALFORMED" })));
 `;
 
 let resolved: { pdfjsUrl: string; pngjsPath: string } | undefined;
@@ -197,47 +239,58 @@ export async function readPdf(bytes: Buffer, limits: typeof PDF_LIMITS = PDF_LIM
   if (bytes.length < 8 || bytes.length > limits.maxBytes || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") return { ok: false, code: "PDF_MALFORMED" };
   if (!(await acquire(limits))) return { ok: false, code: "PDF_BUSY" };
   try {
-    return await readInWorker(bytes, limits);
+    return await readInChild(bytes, limits);
   } finally {
     release();
   }
 }
 
-function readInWorker(bytes: Buffer, limits: typeof PDF_LIMITS): Promise<PdfReadResult> {
-  const copy = new Uint8Array(bytes).buffer;
-  const startRss = process.memoryUsage.rss();
+/** The reader's own resident memory in bytes (Linux); undefined where /proc is not available. */
+function residentBytes(pid: number): number | undefined {
+  try {
+    const kb = /VmRSS:\s+(\d+)\s+kB/.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1];
+    return kb ? Number(kb) * 1024 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+let peakReaderBytes = 0;
+/** Largest reader memory seen in this process (for tests and diagnostics). */
+export const readerMemoryPeak = () => peakReaderBytes;
+
+function readInChild(bytes: Buffer, limits: typeof PDF_LIMITS): Promise<PdfReadResult> {
   return new Promise((resolve) => {
     let settled = false;
-    const worker = new Worker(WORKER_SOURCE, {
-      eval: true,
-      workerData: { ...resolveModules(), bytes: copy, limits },
-      transferList: [copy],
-      resourceLimits: { maxOldGenerationSizeMb: limits.heapMb, maxYoungGenerationSizeMb: 32 },
-      stdout: true,
-      stderr: true,
+    const child = spawn(process.execPath, [`--max-old-space-size=${limits.heapMb}`, "--max-semi-space-size=16", "--expose-gc", "-e", READER_SOURCE], {
+      // No inherited environment: the reader never sees the server's settings or secrets.
+      env: {},
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      serialization: "advanced",
     });
-    // pdfjs warnings stay inside the worker (never logged with document text).
-    worker.stdout?.resume();
-    worker.stderr?.resume();
     const finish = (result: PdfReadResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       clearInterval(watchdog);
-      void worker.terminate();
+      child.kill("SIGKILL");
       resolve(result);
     };
     const timer = setTimeout(() => finish({ ok: false, code: "PDF_TIMEOUT" }), limits.timeoutMs);
-    // Buffers outside the V8 heap (decompressed streams, decoded images) are watched here.
+    // Buffers outside the V8 heap (decompressed streams, decoded images) count here; nothing else does.
     const watchdog = setInterval(() => {
-      if (process.memoryUsage.rss() - startRss > limits.memoryMb * 1024 * 1024) finish({ ok: false, code: "PDF_TOO_COMPLEX" });
+      const used = child.pid ? residentBytes(child.pid) : undefined;
+      if (used === undefined) return;
+      peakReaderBytes = Math.max(peakReaderBytes, used);
+      if (used > limits.memoryMb * 1024 * 1024) finish({ ok: false, code: "PDF_TOO_COMPLEX" });
     }, 20);
-    worker.once("message", (message: any) => {
-      if (message?.ok === true) finish({ ok: true, pageCount: message.pageCount, pages: message.pages });
+    child.once("message", (message: any) => {
+      if (message?.ok === true) finish({ ok: true, pageCount: message.pageCount, pages: message.pages, skippedImages: Number(message.skippedImages) || 0 });
       else finish({ ok: false, code: (["PDF_ENCRYPTED", "PDF_MALFORMED", "PDF_TOO_MANY_PAGES", "PDF_TOO_COMPLEX"] as const).includes(message?.code) ? message.code : "PDF_MALFORMED" });
     });
-    // Heap exhaustion (ERR_WORKER_OUT_OF_MEMORY) or any crash: the document is too complex or broken.
-    worker.once("error", (error: any) => finish({ ok: false, code: error?.code === "ERR_WORKER_OUT_OF_MEMORY" ? "PDF_TOO_COMPLEX" : "PDF_MALFORMED" }));
-    worker.once("exit", () => finish({ ok: false, code: "PDF_MALFORMED" }));
+    // A crash (including V8 heap exhaustion, which aborts the process) means too complex or broken.
+    child.once("error", () => finish({ ok: false, code: "PDF_MALFORMED" }));
+    child.once("exit", (code, signal) => finish({ ok: false, code: signal || (code !== null && code !== 0) ? "PDF_TOO_COMPLEX" : "PDF_MALFORMED" }));
+    child.send({ ...resolveModules(), bytes: new Uint8Array(bytes), limits });
   });
 }

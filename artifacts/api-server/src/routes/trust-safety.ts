@@ -40,6 +40,7 @@ import { PLATFORM_FEE_BASIS_POINTS } from "../lib/market-pricing";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { deleteVisualSearchImagesForOwner } from "../lib/visual-search-images";
 import { deleteChatVideosForOwner } from "../lib/chat-video";
+import { deleteCatalogImportFilesForOwner, deleteCatalogImportRecordsForOwner } from "../lib/catalog-import/retention";
 import { logger } from "../lib/logger";
 import { recordPrivacyRequest } from "../lib/privacy-rights";
 import { notifyUserAfterDecision } from "../lib/notifications";
@@ -343,6 +344,8 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     throw fail(400, "كلمة المرور الحالية غير صحيحة");
   const { previousAvatarObjectPath } = await db.transaction(async (tx) => {
     const outcome = await deactivateOwnAccount(tx, req.actor!.id);
+    // PDF catalog imports are the merchant's working copies: records go with the account.
+    await deleteCatalogImportRecordsForOwner(tx, req.actor!.id);
     // Tracked like every privacy right; required records are kept per DATA_RETENTION_POLICY.
     await recordPrivacyRequest(
       {
@@ -362,6 +365,13 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
   } catch (error) {
     // Account closure remains committed; the scheduled expiry sweep retries failed private-photo cleanup.
     logger.warn({ err: error }, "Closed account visual-search photos could not all be removed");
+  }
+  try {
+    const removedImports = await deleteCatalogImportFilesForOwner(req.actor!.id);
+    if (removedImports > 0) logger.info({ count: removedImports }, "Closed account catalog import files removed");
+  } catch (error) {
+    // Their records are gone, so the hourly catalog-import sweep removes any file left here as an orphan.
+    logger.warn({ err: error }, "Closed account catalog import files could not all be removed");
   }
   try {
     const removedVideos = await deleteChatVideosForOwner(req.actor!.id);

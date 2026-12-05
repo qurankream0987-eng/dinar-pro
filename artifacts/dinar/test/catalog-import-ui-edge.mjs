@@ -18,9 +18,19 @@ async function idle(page, card) {
 }
 async function attachAndSend(page, name, file) {
   const input = page.locator('form[aria-label="إرسال رسالة"] input[type="file"]');
-  await input.waitFor({ state: "attached" });
-  await input.setInputFiles([{ name, mimeType: "application/pdf", buffer: readFileSync(file) }]);
-  await page.getByTestId("composer-pdf-preview").waitFor();
+  await page.waitForLoadState("networkidle").catch(() => undefined);
+  // The composer can re-mount once while lazy parts of the page load; a selection made into the
+  // replaced input is lost, so the attach is retried (a person cannot pick a file that fast).
+  for (let attempt = 0; ; attempt++) {
+    await input.waitFor({ state: "attached" });
+    await input.setInputFiles([{ name, mimeType: "application/pdf", buffer: readFileSync(file) }]);
+    try {
+      await page.getByTestId("composer-pdf-preview").waitFor({ timeout: 5_000 });
+      break;
+    } catch (error) {
+      if (attempt >= 2) throw error;
+    }
+  }
   await page.getByTestId("button-send-ai-message").click();
 }
 async function fits(page, locator, width) {

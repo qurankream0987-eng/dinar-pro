@@ -10,7 +10,7 @@ import { CatalogImportView } from "@workspace/api-zod/catalog-import";
 import { normalizeMessage } from "../src/features/ai/ai-api";
 import { CatalogImportCard } from "../src/features/ai/catalog-import/CatalogImportCard";
 import { catalogPdfProblem, isCatalogPdf } from "../src/features/ai/catalog-import/upload";
-import { defaultSelection, normalizeAmountInput, priceText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
+import { NOTE_TEXT, defaultSelection, normalizeAmountInput, priceText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -118,4 +118,10 @@ test("PDF-UI-6 review fixes: every new blocker and skip reason has merchant text
   assert.match(text, /«عصير» \(قد يكون مكررًا/);
   assert.match(text, /«كنافة» \(تعذر حفظه/);
   assert.doesNotMatch(text, /PRICE_TOO_HIGH|POSSIBLE_DUPLICATE|SAVE_FAILED/);
+});
+
+test("PDF-UI-7 lifecycle notes: an expired review and photos left out are told to the merchant", () => {
+  assert.match(NOTE_TEXT.EXPIRED!({}), /مرّت 7 أيام دون مراجعة/);
+  assert.match(NOTE_TEXT.EXPIRED!({}), /لم يُحفظ شيء لم توافق عليه/);
+  assert.match(NOTE_TEXT.IMAGES_SKIPPED!({ count: 12 }), /لم أحتفظ بـ 12 صورة/);
 });

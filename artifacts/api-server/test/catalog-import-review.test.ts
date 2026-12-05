@@ -341,11 +341,13 @@ await test("RV-08 a decompression bomb is stopped by the memory budget, quickly,
   const started = Date.now();
   const res = await upload(other, "bomb.pdf", bytes);
   clearInterval(timer);
-  console.log("RV08_MEASURED", JSON.stringify({ fileBytes: bytes.length, ms: Date.now() - started, peakGrowthMB: Math.round((peak - before) / 1e6), status: res.status }));
+  const { readerMemoryPeak } = await import("../src/lib/catalog-import/pdf-reader");
+  console.log("RV08_MEASURED", JSON.stringify({ fileBytes: bytes.length, ms: Date.now() - started, apiGrowthMB: Math.round((peak - before) / 1e6), readerPeakMB: Math.round(readerMemoryPeak() / 1e6), status: res.status }));
   assert.equal(res.status, 422, res.raw);
   assert.equal(res.data.code, "CATALOG_PDF_TOO_COMPLEX");
   assert.ok(Date.now() - started < 15_000, `stopped in ${Date.now() - started} ms`);
-  assert.ok(peak - before < 700 * 1024 * 1024, `peak growth ${Math.round((peak - before) / 1e6)} MB`);
+  // The reader is a separate process: the API process itself barely grows (was 405 MB in-process, 4.4 GB before any fix).
+  assert.ok(peak - before < 150 * 1024 * 1024, `API process growth ${Math.round((peak - before) / 1e6)} MB`);
 });
 
 await test("RV-09 reading is limited process-wide: a burst of uploads is queued or refused, never run all at once", async () => {
@@ -359,6 +361,28 @@ await test("RV-09 reading is limited process-wide: a burst of uploads is queued 
   assert.ok(statuses.includes(201));
   for (const r of results.filter((r) => r.status === 503)) assert.equal(r.data.code, "CATALOG_PDF_BUSY");
   assert.ok(readerStats().maxRunning <= readerStats().limit, JSON.stringify(readerStats()));
+});
+
+await test("RV-13 unrelated load in the API process does not reject a valid PDF; photos left out by the limits are counted", async () => {
+  const { readPdf, PDF_LIMITS } = await import("../src/lib/catalog-import/pdf-reader");
+  const loaded = await register("تاجر تحت الضغط");
+  const results: number[] = [];
+  for (let round = 0; round < 3; round++) {
+    const hold: Buffer[] = [];
+    const reading = upload(loaded, `load-${round}.pdf`, textPdf(`Load Lamp ${round} ..... ${round + 2}.000 JOD`));
+    // Another request allocates 500 MB while this file is read (before the fix: 2 of 3 rejected).
+    for (let i = 0; i < 25; i++) { hold.push(Buffer.alloc(20 * 1024 * 1024, 1)); await new Promise((resolve) => setImmediate(resolve)); }
+    const res = await reading;
+    results.push(res.status);
+    hold.length = 0;
+  }
+  assert.deepEqual(results, [201, 201, 201]);
+  const limited = await readPdf(fixture("images.pdf"), { ...PDF_LIMITS, maxImages: 1 });
+  assert.ok(limited.ok);
+  if (limited.ok) {
+    assert.equal(limited.pages.flatMap((p) => p.images).length, 1);
+    assert.equal(limited.skippedImages, 2, "two photos left out, counted for the merchant's note");
+  }
 });
 
 await test("RV-10 rate limit: the 21st upload within an hour is refused before the file is read", async () => {
