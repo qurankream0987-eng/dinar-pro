@@ -18,7 +18,7 @@ const card = (page, id) => page.locator(`[data-card-id="${id}"] [data-testid="sm
 const revision = async (page, id) => Number(await card(page, id).getAttribute("data-revision"));
 async function waitRevision(page, id, value) {
   await page.waitForFunction(([cid, v]) => Number(document.querySelector(`[data-card-id="${cid}"] [data-testid="smart-store-card"]`)?.getAttribute("data-revision")) === v, [id, value]);
-  await page.waitForFunction((cid) => document.querySelector(`[data-card-id="${cid}"] [data-testid="smart-store-card"]`)?.getAttribute("aria-busy") === "false", id);
+  await page.waitForFunction((cid) => document.querySelector(`[data-card-id="${cid}"] [data-testid="smart-store-card"]`)?.getAttribute("aria-busy") !== "true", id); // idle: the renderer omits aria-busy (b7729ee)
 }
 async function serverCard(context, id) {
   const response = await context.request.get(`/api/smart-store/cards/${id}`);

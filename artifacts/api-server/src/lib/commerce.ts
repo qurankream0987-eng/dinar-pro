@@ -19,6 +19,11 @@ export type CheckoutLineInput = {
   listingId: string;
   quantity: number;
   fulfilmentType: string;
+  /** 1B: the line's selection fingerprint ('' = no options) and its server-priced options. */
+  selectionKey?: string;
+  selection?: string[];
+  optionDeltaMinor?: number;
+  options?: { groupId: string; groupLabel: string; valueId: string; valueLabel: string; deltaMinor: number }[];
 };
 
 export type CheckoutIssue = {
@@ -32,6 +37,11 @@ export type PlannedCheckoutLine = {
   listing: ListingRecord;
   quantity: number;
   fulfilmentType: string;
+  selectionKey: string;
+  selection: string[];
+  options: NonNullable<CheckoutLineInput["options"]>;
+  /** The listing's own unit price before option differences (equals unitPriceMinor without options). */
+  baseUnitPriceMinor: number;
   unitPriceFils: number;
   /** Integer minor units; unitPriceFils remains for legacy callers. */
   unitPriceMinor: number;
@@ -67,8 +77,11 @@ export function planCheckout(
       });
       continue;
     }
-    const existing = merged.get(line.listingId);
-    if (existing && existing.fulfilmentType !== line.fulfilmentType) {
+    // One line per listing and selection: the same burger with other add-ons is another line.
+    const mergeKey = line.selectionKey ? `${line.listingId}:${line.selectionKey}` : line.listingId;
+    const existing = merged.get(mergeKey);
+    const sameListing = [...merged.values()].find((other) => other.listingId === line.listingId);
+    if (sameListing && sameListing.fulfilmentType !== line.fulfilmentType) {
       issues.push({
         listingId: line.listingId,
         code: "FULFILMENT_UNAVAILABLE",
@@ -85,8 +98,11 @@ export function planCheckout(
       });
       continue;
     }
-    merged.set(line.listingId, { ...line, quantity: nextQuantity });
+    merged.set(mergeKey, { ...line, quantity: nextQuantity });
   }
+  // Stock is per listing: all of its lines (any selection) together.
+  const perListing = new Map<string, number>();
+  for (const line of merged.values()) perListing.set(line.listingId, (perListing.get(line.listingId) ?? 0) + line.quantity);
 
   const byId = new Map(listings.map((listing) => [listing.id, listing]));
   const planned: PlannedCheckoutLine[] = [];
@@ -123,7 +139,7 @@ export function planCheckout(
       const remaining = listing.availableQuantity === null
         ? 0
         : Math.max(0, listing.availableQuantity - listing.reservedQuantity);
-      if (line.quantity > remaining) {
+      if ((perListing.get(line.listingId) ?? line.quantity) > remaining) {
         issues.push({
           listingId: line.listingId,
           code: "OUT_OF_STOCK",
@@ -141,10 +157,16 @@ export function planCheckout(
       issues.push({ listingId: listing.id, code: "INVALID_QUANTITY", message: "سعر العرض غير صالح." });
       continue;
     }
+    const baseUnitPriceMinor = unitPriceMinor;
+    unitPriceMinor += line.optionDeltaMinor ?? 0;
     planned.push({
       listing,
       quantity: line.quantity,
       fulfilmentType: line.fulfilmentType,
+      selectionKey: line.selectionKey ?? "",
+      selection: line.selection ?? [],
+      options: line.options ?? [],
+      baseUnitPriceMinor,
       unitPriceFils: unitPriceMinor,
       unitPriceMinor,
       currencyCode,

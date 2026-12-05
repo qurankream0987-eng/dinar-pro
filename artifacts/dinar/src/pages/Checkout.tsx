@@ -103,7 +103,7 @@ export default function CheckoutPage() {
   );
   const hasReservation = cart.items.some((i) => i.inventoryMode === "LIMITED");
   const needsAgreement = cart.items.some((i) => i.requiresAgreement);
-  const blocked = hasStockIssue(cart.items) || needsAgreement;
+  const blocked = hasStockIssue(cart.items) || needsAgreement || cart.items.some((i) => Boolean(i.selectionIssue));
 
   const placeOrder = () => {
     if (!agreed) {
@@ -120,11 +120,17 @@ export default function CheckoutPage() {
         data: {
           idempotencyKey,
           deliveryInstructions,
-          items: cart.items.map(({ listingId, quantity, fulfilmentType }) => ({
+          items: cart.items.map(({ listingId, quantity, fulfilmentType, selection }) => ({
             listingId,
             quantity,
             fulfilmentType: fulfilmentType as Fulfilment,
+            // 1B: option value ids only; the server prices them again inside the order transaction.
+            ...(selection && selection.length ? { selection } : {}),
           })),
+          // The total this page showed (the server's own line prices); a different current total
+          // is refused and nothing is ordered or reserved.
+          expectedSubtotalMinor: getCartTotalMinor(cart.items),
+          expectedCurrency: currency,
         },
       },
       {
@@ -148,6 +154,15 @@ export default function CheckoutPage() {
             data?: CheckoutConflict;
           };
           const conflict = apiError.data;
+          const code = (conflict as { code?: string } | undefined)?.code;
+          if (apiError.status === 409 && (code === "CHECKOUT_TOTAL_CHANGED" || code?.startsWith("OPTION_"))) {
+            // Show the current cart (prices, options, availability) and ask again; never retry silently.
+            clearCheckoutRequestKey();
+            void cart.refreshFromServer();
+            setAgreed(false);
+            setError(conflict?.error ?? friendlyError(err));
+            return;
+          }
           if (apiError.status === 409 && conflict?.issues) {
             for (const issue of conflict.issues)
               if (

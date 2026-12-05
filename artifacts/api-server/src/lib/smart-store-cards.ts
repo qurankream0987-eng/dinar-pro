@@ -17,7 +17,9 @@ import { searchMarketplaceListings } from "./marketplace-listings";
 import { addMarketplaceCartItem } from "./marketplace-cart";
 import { formatMinorAmount, scaleOfCurrency } from "./commercial-policy";
 import type { ListingRecord } from "./dinar-data";
-import { composeCard, type Subject } from "./card-engine";
+import { classifyVertical, composeCard, type Subject } from "./card-engine";
+import { offeredGroups, priceSelection, type PricedSelection } from "./product-options";
+import type { ListingOptions } from "@workspace/api-zod/product-options";
 
 type Market = Parameters<typeof searchMarketplaceListings>[0];
 const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
@@ -116,6 +118,9 @@ export function applyCardEvent(card: SmartStoreCard, event: CardEvent): { card: 
         if (section.kind === "CUSTOMIZER" && section.groupId === event.groupId) {
           const option = section.options.find((item) => item.id === event.optionId);
           if (!option) continue;
+          // An out-of-stock value is never chosen; a group's maximum is never exceeded.
+          if (event.selected && option.available === false) continue;
+          if (event.selected && section.multi && section.max !== undefined && !option.selected && section.options.filter((item) => item.selected).length >= section.max) continue;
           // A single choice is changed by choosing another option, never emptied.
           if (!section.multi && !event.selected) continue;
           if (section.multi) option.selected = event.selected;
@@ -182,6 +187,7 @@ export async function buildCardFromListings(market: Market, listingIds: readonly
       ...(listing.reviewCount > 0 ? { rating: { value: Math.min(5, Math.max(0, listing.rating)), count: listing.reviewCount } } : {}),
       media: [],
     });
+    sections.push(...optionSectionsFor(listing.options, listing.currency, market, classifyVertical([listing]) === "FOOD"));
     sections.push({ kind: "VARIANT_PICKER", groupId: "qty", label: "الكمية", style: "STEPPER", options: [{ id: "q1", label: "1", available: true, selected: true }] });
     const attributes = Object.entries(listing.attributes ?? {}).slice(0, 16).map(([label, value]) => ({ label: label.slice(0, 40), value: String(value).slice(0, 80) })).filter((row) => row.label && row.value);
     if (attributes.length) sections.push({ kind: "SPECS", rows: attributes });
@@ -215,7 +221,80 @@ export async function buildCardFromListings(market: Market, listingIds: readonly
     status: "READY",
   };
   card.quote = computeQuote(card);
-  return composeCard(card, { listings: own, subject });
+  const composed = composeCard(card, { listings: own, subject });
+  return own.length === 1 && own[0]!.options ? withOptionsQuote(composed, own[0]!, market).card : composed;
+}
+
+// ─── 1B: real product options (offers.data.options) ────────────────────────────────────────────
+
+/**
+ * The card sections for a listing's stored options: a single choice is a picker (swatches for a
+ * colour, sizes for a size), several choices are a customizer. A food item's single choices (the
+ * patty, the bread) are customizers too, so the burger stage can draw them as layers. Only groups
+ * with something to choose are shown; out-of-stock values are shown as unavailable. Nothing is
+ * pre-selected: the buyer chooses, and the quote says what is still missing.
+ */
+export function optionSectionsFor(options: ListingOptions | undefined, currency: string, market: { currencyCode: string; minorUnitScale: number }, food = false): SmartSection[] {
+  return offeredGroups(options).map((group): SmartSection => {
+    const delta = (minor: number) => (minor > 0 ? { delta: money(minor, currency, market) } : {});
+    if (group.selection === "MULTI" || group.kind === "ADDON" || (food && group.kind === "VARIANT"))
+      return {
+        kind: "CUSTOMIZER",
+        groupId: group.id,
+        label: group.label,
+        multi: group.selection === "MULTI",
+        required: group.required,
+        max: group.max,
+        options: group.values.map((value) => ({ id: value.id, label: value.label, ...delta(value.deltaMinor), available: value.available, selected: false })),
+      };
+    return {
+      kind: "VARIANT_PICKER",
+      groupId: group.id,
+      label: group.label,
+      style: group.kind === "COLOR" ? "SWATCH" : group.kind === "SIZE" ? "SIZE" : "CHIP",
+      options: group.values.map((value) => ({ id: value.id, label: value.label, ...(value.colorHex ? { color: value.colorHex } : {}), ...delta(value.deltaMinor), available: value.available, selected: false })),
+    };
+  });
+}
+
+/** The value ids the card currently has selected (options sections only, never the quantity). */
+export function cardSelection(card: SmartStoreCard): string[] {
+  return card.sections.flatMap((section) =>
+    section.kind === "CUSTOMIZER" || (section.kind === "VARIANT_PICKER" && section.style !== "STEPPER") ? section.options.filter((option) => option.selected).map((option) => option.id) : [],
+  );
+}
+const cardQuantity = (card: SmartStoreCard) =>
+  Number((card.sections.find((section) => section.kind === "VARIANT_PICKER" && section.style === "STEPPER") as Extract<SmartSection, { kind: "VARIANT_PICKER" }> | undefined)?.options.find((option) => option.selected)?.label ?? 1) || 1;
+
+/**
+ * The quote of a product card with options, from the ONE pricing function on the listing's current
+ * stored options and price (the card's own copy is never the authority). Incomplete or unavailable
+ * choices give a non-final quote and say what is missing.
+ */
+export function withOptionsQuote(card: SmartStoreCard, listing: ListingRecord, market: { currencyCode: string; minorUnitScale: number }, now = new Date()): { card: SmartStoreCard; priced: PricedSelection } {
+  const base = priceMinor(listing, market) ?? 0;
+  const priced = priceSelection(listing.options, base, cardSelection(card));
+  const quantity = cardQuantity(card);
+  const amount = (minor: number) => money(minor, listing.currency, market);
+  // An incomplete choice shows the listing's own price (not final) until the buyer completes it.
+  const unit = priced.ok ? priced.unitMinor : base;
+  const chosen = priced.ok ? priced.options : [];
+  const lines = [{ label: listing.title.slice(0, 80), amount: amount(base) }, ...chosen.filter((option) => option.deltaMinor > 0).map((option) => ({ label: `${option.groupLabel}: ${option.valueLabel}`.slice(0, 80), amount: amount(option.deltaMinor) }))];
+  if (quantity > 1) lines.push({ label: `× ${quantity}`, amount: { ...amount(0), label: `× ${quantity}` } });
+  const next: SmartStoreCard = {
+    ...card,
+    quote: { total: amount(unit * quantity), lines: lines.slice(0, 24), final: priced.ok && card.store.mode === "SELL_INSIDE_JASSIM", expiresAt: new Date(now.getTime() + QUOTE_TTL_MS).toISOString() },
+  };
+  if (!priced.ok) next.notice = priced.message.slice(0, 300);
+  else if (card.notice && /^(?:اختر|يمكن اختيار|الخيار المختار|أحد الخيارات)/.test(card.notice)) delete next.notice;
+  return { card: SmartStoreCard.parse(next), priced };
+}
+
+async function listingForCard(market: Market, card: SmartStoreCard): Promise<ListingRecord | undefined> {
+  const detail = card.sections.find((section) => section.kind === "PRODUCT_DETAIL") as Extract<SmartSection, { kind: "PRODUCT_DETAIL" }> | undefined;
+  if (!detail) return undefined;
+  const [listing] = (await searchMarketplaceListings(market, { search: "", allowedIds: [detail.productId], limit: 1 })) as ListingRecord[];
+  return listing;
 }
 
 // ─── Persistence ────────────────────────────────────────────────────────────────────────────────
@@ -262,7 +341,8 @@ export async function guestSmartStoreCard(input: { market: Market; cardId: strin
     if (!event.success || event.data.type === "PRIMARY_ACTION" || event.data.type === "FAVORITE" || event.data.type === "SHARE") continue;
     card = applyCardEvent(card, event.data).card;
   }
-  return card;
+  const listing = await listingForCard(input.market, card);
+  return listing?.options ? withOptionsQuote(card, listing, input.market).card : card;
 }
 
 export async function issueSmartStoreCard(input: { actorId: string; market: Market; listingIds: readonly string[]; conversationId?: string; messageId?: string; understood?: readonly string[] }) {
@@ -301,22 +381,32 @@ export async function handleSmartStoreEvent(input: { actorId: string; market: Ma
     if (event.revision !== card.revision) return { card, applied: false as const, stale: true as const };
     if (event.type === "PRIMARY_ACTION") {
       if (card.store.mode !== "SELL_INSIDE_JASSIM" || card.primaryAction.kind !== "ADD_TO_CART") throw fail(409, "هذا الإجراء يتم عبر المتجر نفسه", "ACTION_NOT_AVAILABLE_HERE");
-      // The cart holds listings at their own price; it cannot carry a size, colour or add-on yet
-      // (stage 1B). A card with options is never added at a price other than the one shown.
-      if (card.sections.some((section) => section.kind === "CUSTOMIZER" || (section.kind === "VARIANT_PICKER" && section.style !== "STEPPER")))
-        throw fail(409, "إضافة المنتج بخياراته إلى السلة غير متاحة بعد؛ تواصل مع المتجر لإتمام طلبك.", "OPTIONS_NOT_SUPPORTED_YET");
       const detail = card.sections.find((section) => section.kind === "PRODUCT_DETAIL") as Extract<SmartSection, { kind: "PRODUCT_DETAIL" }> | undefined;
       const grid = card.sections.find((section) => section.kind === "PRODUCT_GRID") as Extract<SmartSection, { kind: "PRODUCT_GRID" }> | undefined;
-      const quantity = Number((card.sections.find((section) => section.kind === "VARIANT_PICKER" && section.style === "STEPPER") as Extract<SmartSection, { kind: "VARIANT_PICKER" }> | undefined)?.options.find((option) => option.selected)?.label ?? 1) || 1;
+      const quantity = cardQuantity(card);
+      const hasOptionSections = card.sections.some((section) => section.kind === "CUSTOMIZER" || (section.kind === "VARIANT_PICKER" && section.style !== "STEPPER"));
+      // 1B: a card with options is added only when its listing has stored options (the server prices
+      // them now) and the choice is complete; never at a price other than the one shown.
+      let optionsPriced: PricedSelection | undefined;
+      if (hasOptionSections) {
+        const live = detail ? await listingForCard(input.market, card) : undefined;
+        if (!live?.options) throw fail(409, "إضافة المنتج بخياراته إلى السلة غير متاحة الآن؛ تواصل مع المتجر لإتمام طلبك.", "OPTIONS_NOT_SUPPORTED_YET");
+        optionsPriced = withOptionsQuote(card, live, input.market).priced;
+        if (!optionsPriced.ok && (optionsPriced.code === "MISSING_REQUIRED" || optionsPriced.code === "TOO_FEW"))
+          throw fail(409, optionsPriced.message, "OPTIONS_INCOMPLETE");
+      }
       const chosen = detail ? [{ listingId: detail.productId, quantity, shown: detail.price }] : (grid?.products ?? []).filter((product) => product.selected && product.available).map((product) => ({ listingId: product.id, quantity: 1, shown: product.price }));
       if (!chosen.length) throw fail(409, "اختر منتجًا أولًا", "NOTHING_SELECTED");
       // The price shown must still be the listing's price now: otherwise the card is refreshed from the
       // listings and the buyer decides again (nothing is added at a price they did not see).
       const current = (await searchMarketplaceListings(input.market, { search: "", allowedIds: chosen.map((item) => item.listingId), limit: chosen.length })) as ListingRecord[];
-      const changed = chosen.some((item) => {
-        const listing = current.find((row) => row.id === item.listingId);
-        return !listing || listing.currency !== item.shown.currency || priceMinor(listing, input.market) !== item.shown.minor;
-      });
+      const changed =
+        chosen.some((item) => {
+          const listing = current.find((row) => row.id === item.listingId);
+          return !listing || listing.currency !== item.shown.currency || priceMinor(listing, input.market) !== item.shown.minor;
+        }) ||
+        // The options' current price or availability differs from what the card showed.
+        (optionsPriced !== undefined && (!optionsPriced.ok || card.quote?.total.minor !== optionsPriced.unitMinor * quantity || card.quote?.final !== true));
       if (changed) {
         const understood = (card.sections.find((section) => section.kind === "UNDERSTOOD_REQUEST") as Extract<SmartSection, { kind: "UNDERSTOOD_REQUEST" }> | undefined)?.chips.map((chip) => chip.label) ?? [];
         const ids = detail ? [detail.productId] : (grid?.products ?? []).map((product) => product.id);
@@ -331,13 +421,19 @@ export async function handleSmartStoreEvent(input: { actorId: string; market: Ma
         return { card: next, applied: false as const, priceChanged: true as const };
       }
       const items = chosen.map(({ listingId, quantity: amount }) => ({ listingId, quantity: amount }));
-      for (const item of items) await addMarketplaceCartItem({ userId: input.actorId, expectedMarketId: input.market.id, listingId: item.listingId, quantity: item.quantity });
+      // Inside the card's own transaction: the cart write and the card's new revision commit
+      // together, so a retry of the same revision can never add twice.
+      for (const item of items)
+        await addMarketplaceCartItem({ userId: input.actorId, expectedMarketId: input.market.id, listingId: item.listingId, quantity: item.quantity, ...(optionsPriced?.ok ? { selection: optionsPriced.selection } : {}) }, tx);
       const next = { ...card, revision: card.revision + 1, notice: "أُضيف إلى سلتك بأسعار المتجر الحالية؛ المراجعة والدفع من السلة." };
       await tx.update(smartStoreCards).set({ revision: next.revision, card: next, updatedAt: new Date() }).where(eq(smartStoreCards.id, card.cardId));
       return { card: SmartStoreCard.parse(next), applied: true as const, addedToCart: items.length };
     }
-    const result = applyCardEvent(card, event);
+    let result = applyCardEvent(card, event);
     if (!result.changed) return { card, applied: false as const };
+    // 1B: a product card with options is re-priced by the server's pricing function on every tap.
+    const live = result.card.sections.some((section) => section.kind === "CUSTOMIZER" || (section.kind === "VARIANT_PICKER" && section.style !== "STEPPER")) ? await listingForCard(input.market, result.card) : undefined;
+    if (live?.options) result = { ...result, card: withOptionsQuote(result.card, live, input.market).card };
     await tx.update(smartStoreCards).set({ revision: result.card.revision, card: result.card, updatedAt: new Date() }).where(eq(smartStoreCards.id, card.cardId));
     return { card: result.card, applied: true as const };
   });

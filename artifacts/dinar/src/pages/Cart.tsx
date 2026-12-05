@@ -7,7 +7,9 @@ import {
   AGREEMENT_REQUIRED_MESSAGE,
   formatMinorAmount,
   getCartTotalMinor,
+  hasSelectionIssue,
   isQuantityCapped,
+  lineKeyOf,
   parseAmountToMinor,
   type CartEntry,
 } from "@/cart/cart-domain";
@@ -63,7 +65,8 @@ function CartLine({
     (item.availableQuantity === null || item.quantity > item.availableQuantity);
   return (
     <article
-      data-testid={`row-cart-item-${item.listingId}`}
+      data-testid={`row-cart-item-${lineKeyOf(item)}`}
+      data-selection-key={item.selectionKey || undefined}
       className="flex gap-3 py-4 first:pt-1 last:pb-1"
     >
       <Link
@@ -93,7 +96,7 @@ function CartLine({
             size="sm"
             onClick={() => {
               onError(null);
-              cart.remove(item.listingId);
+              cart.remove(lineKeyOf(item));
             }}
             data-testid={`button-remove-${item.listingId}`}
             className="-me-1.5 -mt-1 hover:bg-destructive-soft hover:text-destructive"
@@ -107,6 +110,22 @@ function CartLine({
         >
           {money(item.unitPrice, item.currency)} × {item.quantity}
         </p>
+        {/* 1B: the chosen options exactly as the server priced them now (display only). */}
+        {item.chosenOptions && item.chosenOptions.length > 0 && (
+          <ul className="mt-1 flex flex-wrap gap-1.5" data-testid={`list-cart-options-${lineKeyOf(item)}`}>
+            {item.chosenOptions.map((option) => (
+              <li key={`${option.groupLabel}:${option.valueLabel}`} className="rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                {option.groupLabel}: {option.valueLabel}
+                {option.deltaMinor > 0 && <bdi className="num ms-1 font-semibold text-foreground">+{money(option.delta, item.currency)}</bdi>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {item.selectionIssue && (
+          <p className="mt-1 text-xs font-semibold text-destructive" data-testid={`status-cart-options-${lineKeyOf(item)}`}>
+            {item.selectionIssue.message} — احذفه ثم اختره من جديد.
+          </p>
+        )}
         {item.agreedPrice && (
           <p
             className="mt-1 text-xs font-medium text-primary"
@@ -147,7 +166,7 @@ function CartLine({
             disabled={unavailable}
             label={`كمية ${item.title}`}
             onChange={(n) => {
-              const result = cart.setQuantity(item.listingId, n);
+              const result = cart.setQuantity(lineKeyOf(item), n);
               onError(result.ok ? null : result.message);
             }}
             ids={{
@@ -217,11 +236,12 @@ export default function CartPage() {
   if (!currency) throw new Error("لا توجد عملة للسوق الحالي.");
   // A line still awaiting a price agreement has no payable price, so it is not in the total.
   const total = formatMinorAmount(
-    getCartTotalMinor(cart.items.filter((item) => !item.requiresAgreement)),
+    getCartTotalMinor(cart.items.filter((item) => !item.requiresAgreement && !item.selectionIssue)),
     currency,
   );
   const stockIssue = hasStockIssue(cart.items);
   const agreementIssue = cart.items.some((item) => item.requiresAgreement);
+  const optionIssue = hasSelectionIssue(cart.items);
 
   return (
     <div className="container-app" data-testid="page-cart">
@@ -278,7 +298,7 @@ export default function CartPage() {
               <div className="divide-y divide-border px-4">
                 {g.items.map((item) => (
                   <CartLine
-                    key={item.listingId}
+                    key={lineKeyOf(item)}
                     item={item}
                     onError={setError}
                   />
@@ -349,6 +369,11 @@ export default function CartPage() {
                 في سلتك عرض بسعر قابل للتفاوض لم تتفق عليه بعد. احذفه أو اتفق مع البائع قبل المتابعة.
               </InlineAlert>
             )}
+            {optionIssue && (
+              <InlineAlert tone="danger" className="mt-4" testId="alert-cart-options">
+                تغيّرت خيارات أحد المنتجات أو نفد اختيارك. احذف البند ثم اختره من جديد قبل المتابعة.
+              </InlineAlert>
+            )}
             {error && (
               <InlineAlert
                 tone="danger"
@@ -369,7 +394,7 @@ export default function CartPage() {
               <Button
                 block
                 size="lg"
-                disabled={stockIssue || agreementIssue}
+                disabled={stockIssue || agreementIssue || optionIssue}
                 onClick={() => navigate("/checkout")}
                 data-testid="button-cart-checkout"
                 className="flex-1"

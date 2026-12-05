@@ -13,4 +13,10 @@ export interface CheckoutLineInput {
   /** @minimum 1 */
   quantity: number;
   fulfilmentType: CheckoutLineInputFulfilmentType;
+  /**
+     * Chosen option value ids (never a price); the server prices them.
+     * @maxItems 64
+     * @items.pattern ^[A-Za-z0-9_-]{1,40}$
+     */
+  selection?: string[];
 }

@@ -334,12 +334,22 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
     case "CUSTOMIZER":
       return (
         <fieldset className="space-y-1.5 rounded-2xl border border-border/70 bg-muted/20 p-3 dark:border-sky-400/20 dark:bg-[#081729]/60">
-          <legend className="px-1 text-xs font-semibold text-foreground">{section.label}</legend>
+          <legend className="px-1 text-xs font-semibold text-foreground">
+            {section.label}
+            {/* The seller's own rule for this group, as the server sent it. */}
+            {section.required && <span className="ms-1.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">(مطلوب)</span>}
+            {section.multi && section.max !== undefined && section.max < section.options.length && (
+              <span className="ms-1.5 text-[11px] font-medium text-muted-foreground">حتى {section.max}</span>
+            )}
+          </legend>
           <div className="flex flex-wrap gap-2">
             {section.options.map((option) => (
               <label
                 key={option.id}
-                className={`pressable inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                data-available={String(option.available !== false)}
+                className={`pressable inline-flex min-h-11 items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
+                  option.available === false ? "cursor-not-allowed opacity-45 line-through" : "cursor-pointer"
+                } ${
                   option.selected
                     ? "border-amber-400 bg-amber-500/15 font-semibold text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
                     : "border-border/80 bg-card/70 text-muted-foreground hover:border-amber-400/40"
@@ -349,7 +359,8 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
                   type={section.multi ? "checkbox" : "radio"}
                   name={section.groupId}
                   checked={option.selected}
-                  disabled={!send}
+                  disabled={!send || (option.available === false && !option.selected)}
+                  aria-label={option.available === false ? `${option.label} — غير متاح` : undefined}
                   onChange={(event) =>
                     send?.({
                       type: "SELECT_OPTION",
@@ -362,7 +373,8 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
                   className="accent-amber-500"
                 />
                 <span>{option.label}</span>
-                {option.delta && (
+                {option.available === false && <span className="text-[10px] font-semibold no-underline">غير متاح</span>}
+                {option.available !== false && option.delta && (
                   <bdi className="text-[11px] font-bold tabular-nums text-amber-700 dark:text-amber-300">
                     +{option.delta.label}
                   </bdi>

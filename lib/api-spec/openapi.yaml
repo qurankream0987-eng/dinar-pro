@@ -634,6 +634,33 @@ paths:
           description: Listing not found
         "409":
           description: Listing has a reservation or an unresolved order
+  /listings/{id}/options:
+    put:
+      operationId: setListingOptions
+      tags: [marketplace]
+      summary: Define an owned listing's options (sizes, colours, add-ons…) with price differences
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ListingOptionsInput" }
+      responses:
+        "200":
+          description: Stored options (null when none)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ListingOptionsResult" }
+        "400":
+          description: Invalid options
+        "404":
+          description: Listing not found
+        "409":
+          description: Options switched off or listing not manageable
   /listings/{id}/status:
     patch:
       operationId: changeListingStatus
@@ -5240,6 +5267,20 @@ components:
         total: { type: string }
         currency: { type: string }
         fulfilmentType: { type: string, enum: [PICKUP, DELIVERY, DIGITAL, SERVICE] }
+        options:
+          description: 1B snapshot of the chosen options at order time (immutable).
+          type: array
+          items:
+            type: object
+            required: [groupLabel, valueLabel, delta, deltaMinor]
+            properties:
+              groupId: { type: string }
+              groupLabel: { type: string }
+              valueId: { type: string }
+              valueLabel: { type: string }
+              delta: { type: string }
+              deltaMinor: { type: integer }
+        baseUnitPrice: { type: string }
     Order:
       type: object
       required: [id, listingId, listingTitle, listingImageUrl, buyerName, sellerName, quantity, unitPrice, total, currency, fulfilmentType, status, createdAt, updatedAt, expiresAt, platformFeeMinor, sellerAmountMinor, minorUnitScale, commissionRateBps]
@@ -5436,6 +5477,11 @@ components:
         listingId: { type: string, minLength: 1 }
         quantity: { type: integer, minimum: 1 }
         fulfilmentType: { type: string, enum: [PICKUP, DELIVERY, DIGITAL, SERVICE] }
+        selection:
+          description: Chosen option value ids (never a price); the server prices them.
+          type: array
+          maxItems: 64
+          items: { type: string, pattern: "^[A-Za-z0-9_-]{1,40}$" }
     CheckoutInput:
       type: object
       required: [items, idempotencyKey]
@@ -5447,6 +5493,58 @@ components:
           items: { $ref: "#/components/schemas/CheckoutLineInput" }
         idempotencyKey: { type: string, minLength: 16, maxLength: 128 }
         deliveryInstructions: { type: string, maxLength: 1000 }
+        expectedSubtotalMinor:
+          description: The cart total the server last showed; a different current total is refused (CHECKOUT_TOTAL_CHANGED). Required when a line has options.
+          type: integer
+          minimum: 0
+        expectedCurrency: { type: string, pattern: "^[A-Z]{3}$" }
+    ListingOptionValueInput:
+      type: object
+      additionalProperties: false
+      required: [label, deltaMinor]
+      properties:
+        id: { type: string, pattern: "^[A-Za-z0-9_-]{1,40}$" }
+        label: { type: string, minLength: 1, maxLength: 60 }
+        colorHex: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+        imageUrl: { type: string, maxLength: 1000 }
+        deltaMinor: { type: integer, minimum: 0, maximum: 100000000 }
+        available: { type: boolean }
+    ListingOptionGroupInput:
+      type: object
+      additionalProperties: false
+      required: [kind, label, selection, required, values]
+      properties:
+        id: { type: string, pattern: "^[A-Za-z0-9_-]{1,40}$" }
+        kind: { type: string, enum: [SIZE, COLOR, VARIANT, CAPACITY, MATERIAL, DIMENSION, ADDON] }
+        label: { type: string, minLength: 1, maxLength: 40 }
+        selection: { type: string, enum: [SINGLE, MULTI] }
+        required: { type: boolean }
+        min: { type: integer, minimum: 0, maximum: 24 }
+        max: { type: integer, minimum: 1, maximum: 24 }
+        values:
+          type: array
+          minItems: 1
+          maxItems: 24
+          items: { $ref: "#/components/schemas/ListingOptionValueInput" }
+    ListingOptionsInput:
+      type: object
+      additionalProperties: false
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/ListingOptionGroupInput" }
+    ListingOptionsResult:
+      type: object
+      required: [listingId, options, updatedAt]
+      properties:
+        listingId: { type: string }
+        options:
+          nullable: true
+          type: object
+          additionalProperties: true
+        updatedAt: { type: string }
     CheckoutResponse:
       type: object
       required: [orders, total, currency]

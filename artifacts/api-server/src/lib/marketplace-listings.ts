@@ -1,4 +1,5 @@
 import { aliasStem, normalizeSearch } from "../ai/search-context";
+import { listingOptionsOf } from "./product-options";
 import {
   validateSearchFilters,
   type SearchFilter,
@@ -208,6 +209,11 @@ export function listing(
     // P2: the seller's own consent state, returned to the seller only (buyers get sellerContact).
     ...(includeSellerContact && contactSharingOf(row.data) ? { contactSharing: contactSharingOf(row.data) } : {}),
     negotiable: acceptsPriceProposals(representation),
+    // 1B: the option definition (no prices other than differences); omitted when there is none.
+    ...(() => {
+      const options = listingOptionsOf(row.data);
+      return options ? { options } : {};
+    })(),
     unitPrice:
       row.unitPriceMinor === null
         ? null

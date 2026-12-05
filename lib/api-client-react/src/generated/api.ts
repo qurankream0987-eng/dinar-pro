@@ -150,6 +150,8 @@ import type {
   ListBusinessVerificationQueueParams,
   Listing,
   ListingInput,
+  ListingOptionsInput,
+  ListingOptionsResult,
   ListingPhotoCompleteRequest,
   ListingPhotoCompleteResponse,
   ListingPhotoUploadRequest,
@@ -3197,6 +3199,95 @@ export const useArchiveListing = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getArchiveListingMutationOptions(options), queryClient);
+    }
+
+export const getSetListingOptionsUrl = (id: string,) => {
+
+
+
+
+  return `/api/listings/${id}/options`
+}
+
+/**
+ * @summary Define an owned listing's options (sizes, colours, add-ons…) with price differences
+ */
+export const setListingOptions = async (id: string,
+    listingOptionsInput: ListingOptionsInput, options?: Parameters<typeof customFetch>[1]): Promise<ListingOptionsResult> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ListingOptionsResult>(getSetListingOptionsUrl(id),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(listingOptionsInput)
+  }
+);}
+
+
+
+
+
+export const getSetListingOptionsMutationKey = () => ['setListingOptions'] as const;
+
+export const getSetListingOptionsMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setListingOptions>>, TError,SetListingOptionsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setListingOptions>>, TError,SetListingOptionsMutationVariables, TContext> => {
+
+const mutationKey = getSetListingOptionsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setListingOptions>>, SetListingOptionsMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  setListingOptions(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetListingOptionsMutationResult = NonNullable<Awaited<ReturnType<typeof setListingOptions>>>
+    export type SetListingOptionsMutationBody = BodyType<ListingOptionsInput>
+    export type SetListingOptionsMutationError = ErrorType<void>
+    export type SetListingOptionsMutationVariables = {id: string;data: BodyType<ListingOptionsInput>}
+
+    /**
+ * @summary Define an owned listing's options (sizes, colours, add-ons…) with price differences
+ */
+export const useSetListingOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setListingOptions>>, TError,SetListingOptionsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setListingOptions>>,
+        TError,
+        SetListingOptionsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetListingOptionsMutationOptions(options), queryClient);
     }
 
 export const getChangeListingStatusUrl = (id: string,) => {

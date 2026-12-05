@@ -42,6 +42,8 @@ export type ListingRecord = {
   reviewCount: number;
   imageUrl: string;
   imageUrls?: string[];
+  /** 1B: the seller's option definition (sizes, colours, add-ons…); prices only as differences. */
+  options?: import("@workspace/api-zod/product-options").ListingOptions;
   /** Universal negotiation: a buyer may propose a price on every listing with a known representation. */
   negotiable?: boolean;
   status: "DRAFT" | "PUBLISHED" | "PAUSED" | "ARCHIVED";

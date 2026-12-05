@@ -19,7 +19,22 @@ export type CartEntry = {
   listedUnitPrice?: string;
   /** A negotiable listing without a usable agreement: it stays visible but cannot be checked out or grow. */
   requiresAgreement?: boolean;
+  /** 1B: the server's identity of this line (listing + chosen options); the listing id without options. */
+  lineKey?: string;
+  selectionKey?: string;
+  /** Chosen option value ids, sent back unchanged (the server prices them; the browser never does). */
+  selection?: string[];
+  /** The chosen options as the server priced them now (labels and differences, for display only). */
+  chosenOptions?: { groupLabel: string; valueLabel: string; delta: string; deltaMinor: number }[];
+  /** The listing's own price before option differences (unitPrice already includes them). */
+  baseUnitPrice?: string | null;
+  /** A choice that lapsed (value removed or sold out, a new required group): fix before checkout. */
+  selectionIssue?: { code: string; message: string };
 };
+
+/** A cart line's identity: two choices of the same listing are two lines. */
+export const lineKeyOf = (item: Pick<CartEntry, "lineKey" | "listingId">) => item.lineKey ?? item.listingId;
+export const hasSelectionIssue = (items: CartEntry[]) => items.some((item) => Boolean(item.selectionIssue));
 
 /** Lines whose quantity has a ceiling: limited stock, or the quantity covered by an agreed price. */
 export const isQuantityCapped = (item: CartEntry) =>
@@ -57,7 +72,7 @@ function validQuantity(quantity: number): boolean {
 
 export function addCartEntry(items: CartEntry[], incoming: CartEntry, quantity: number): CartResult {
   if (!validQuantity(quantity)) return { ok: false, message: "أدخل كمية صحيحة لا تقل عن 1." };
-  const existingIndex = items.findIndex((item) => item.listingId === incoming.listingId);
+  const existingIndex = items.findIndex((item) => lineKeyOf(item) === lineKeyOf(incoming));
   if (existingIndex === -1 && items.length >= MAX_CART_LINES) {
     return { ok: false, message: `يمكن إضافة ${MAX_CART_LINES} عروض كحد أقصى في السلة.` };
   }
@@ -81,10 +96,10 @@ export function addCartEntry(items: CartEntry[], incoming: CartEntry, quantity: 
   };
 }
 
-export function setCartEntryQuantity(items: CartEntry[], listingId: string, quantity: number): CartResult {
-  if (quantity === 0) return { ok: true, items: items.filter((item) => item.listingId !== listingId) };
+export function setCartEntryQuantity(items: CartEntry[], lineKey: string, quantity: number): CartResult {
+  if (quantity === 0) return { ok: true, items: items.filter((item) => lineKeyOf(item) !== lineKey) };
   if (!validQuantity(quantity)) return { ok: false, message: "أدخل عددًا صحيحًا موجبًا." };
-  const entry = items.find((item) => item.listingId === listingId);
+  const entry = items.find((item) => lineKeyOf(item) === lineKey);
   if (!entry) return { ok: true, items };
   if (entry.requiresAgreement && quantity > entry.quantity) return { ok: false, message: AGREEMENT_REQUIRED_MESSAGE };
   if (isQuantityCapped(entry) && entry.availableQuantity !== null && quantity > entry.availableQuantity) {
@@ -96,7 +111,7 @@ export function setCartEntryQuantity(items: CartEntry[], listingId: string, quan
   }
   return {
     ok: true,
-    items: items.map((item) => item.listingId === listingId ? { ...item, quantity } : item),
+    items: items.map((item) => lineKeyOf(item) === lineKey ? { ...item, quantity } : item),
   };
 }
 

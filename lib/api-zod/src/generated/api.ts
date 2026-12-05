@@ -1621,6 +1621,63 @@ export const ArchiveListingResponse = zod.object({
 
 
 /**
+ * @summary Define an owned listing's options (sizes, colours, add-ons…) with price differences
+ */
+export const SetListingOptionsParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const setListingOptionsBodyGroupsItemIdRegExp = new RegExp('^[A-Za-z0-9_-]{1,40}$');
+export const setListingOptionsBodyGroupsItemLabelMax = 40;
+
+export const setListingOptionsBodyGroupsItemMinMin = 0;
+export const setListingOptionsBodyGroupsItemMinMax = 24;
+
+export const setListingOptionsBodyGroupsItemMaxMax = 24;
+
+export const setListingOptionsBodyGroupsItemValuesItemIdRegExp = new RegExp('^[A-Za-z0-9_-]{1,40}$');
+export const setListingOptionsBodyGroupsItemValuesItemLabelMax = 60;
+
+export const setListingOptionsBodyGroupsItemValuesItemColorHexRegExp = new RegExp('^#[0-9a-fA-F]{6}$');
+export const setListingOptionsBodyGroupsItemValuesItemImageUrlMax = 1000;
+
+export const setListingOptionsBodyGroupsItemValuesItemDeltaMinorMin = 0;
+export const setListingOptionsBodyGroupsItemValuesItemDeltaMinorMax = 100000000;
+
+export const setListingOptionsBodyGroupsItemValuesMax = 24;
+
+export const setListingOptionsBodyGroupsMax = 8;
+
+
+
+export const SetListingOptionsBody = zod.object({
+  "groups": zod.array(zod.object({
+  "id": zod.string().regex(setListingOptionsBodyGroupsItemIdRegExp).optional(),
+  "kind": zod.enum(['SIZE', 'COLOR', 'VARIANT', 'CAPACITY', 'MATERIAL', 'DIMENSION', 'ADDON']),
+  "label": zod.string().min(1).max(setListingOptionsBodyGroupsItemLabelMax),
+  "selection": zod.enum(['SINGLE', 'MULTI']),
+  "required": zod.boolean(),
+  "min": zod.int().min(setListingOptionsBodyGroupsItemMinMin).max(setListingOptionsBodyGroupsItemMinMax).optional(),
+  "max": zod.int().min(1).max(setListingOptionsBodyGroupsItemMaxMax).optional(),
+  "values": zod.array(zod.object({
+  "id": zod.string().regex(setListingOptionsBodyGroupsItemValuesItemIdRegExp).optional(),
+  "label": zod.string().min(1).max(setListingOptionsBodyGroupsItemValuesItemLabelMax),
+  "colorHex": zod.string().regex(setListingOptionsBodyGroupsItemValuesItemColorHexRegExp).optional(),
+  "imageUrl": zod.string().max(setListingOptionsBodyGroupsItemValuesItemImageUrlMax).optional(),
+  "deltaMinor": zod.int().min(setListingOptionsBodyGroupsItemValuesItemDeltaMinorMin).max(setListingOptionsBodyGroupsItemValuesItemDeltaMinorMax),
+  "available": zod.boolean().optional()
+})).min(1).max(setListingOptionsBodyGroupsItemValuesMax)
+})).max(setListingOptionsBodyGroupsMax)
+})
+
+export const SetListingOptionsResponse = zod.object({
+  "listingId": zod.string(),
+  "options": zod.record(zod.string(), zod.unknown()).nullable(),
+  "updatedAt": zod.string()
+})
+
+
+/**
  * @summary Pause or resume an owned listing
  */
 export const ChangeListingStatusParams = zod.object({
@@ -1782,7 +1839,16 @@ export const GetDashboardResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })),
   "sellerStats": zod.object({
@@ -1867,7 +1933,16 @@ export const GetOrdersResponseItem = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 export const GetOrdersResponse = zod.array(GetOrdersResponseItem)
@@ -1958,7 +2033,16 @@ export const CreateOrderResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -1968,6 +2052,9 @@ export const CreateOrderResponse = zod.object({
  */
 
 
+export const checkoutCartBodyItemsItemSelectionItemRegExp = new RegExp('^[A-Za-z0-9_-]{1,40}$');
+export const checkoutCartBodyItemsItemSelectionMax = 64;
+
 export const checkoutCartBodyItemsMax = 100;
 
 export const checkoutCartBodyIdempotencyKeyMin = 16;
@@ -1975,16 +2062,22 @@ export const checkoutCartBodyIdempotencyKeyMax = 128;
 
 export const checkoutCartBodyDeliveryInstructionsMax = 1000;
 
+export const checkoutCartBodyExpectedSubtotalMinorMin = 0;
+
+export const checkoutCartBodyExpectedCurrencyRegExp = new RegExp('^[A-Z]{3}$');
 
 
 export const CheckoutCartBody = zod.object({
   "items": zod.array(zod.object({
   "listingId": zod.string().min(1),
   "quantity": zod.int().min(1),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "selection": zod.array(zod.string().regex(checkoutCartBodyItemsItemSelectionItemRegExp)).max(checkoutCartBodyItemsItemSelectionMax).optional().describe('Chosen option value ids (never a price); the server prices them.')
 })).min(1).max(checkoutCartBodyItemsMax),
   "idempotencyKey": zod.string().min(checkoutCartBodyIdempotencyKeyMin).max(checkoutCartBodyIdempotencyKeyMax),
-  "deliveryInstructions": zod.string().max(checkoutCartBodyDeliveryInstructionsMax).optional()
+  "deliveryInstructions": zod.string().max(checkoutCartBodyDeliveryInstructionsMax).optional(),
+  "expectedSubtotalMinor": zod.int().min(checkoutCartBodyExpectedSubtotalMinorMin).optional().describe('The cart total the server last showed; a different current total is refused (CHECKOUT_TOTAL_CHANGED). Required when a line has options.'),
+  "expectedCurrency": zod.string().regex(checkoutCartBodyExpectedCurrencyRegExp).optional()
 })
 
 export const checkoutCartResponseOrdersItemPlatformFeeMinorMin = 0;
@@ -2054,7 +2147,16 @@ export const CheckoutCartResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })),
   "total": zod.string(),
@@ -2135,7 +2237,16 @@ export const GetOrderResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -2875,7 +2986,16 @@ export const AcceptOrderResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -2958,7 +3078,16 @@ export const MarkOrderDeliveredResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -3060,7 +3189,16 @@ export const ConfirmOrderResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -3146,7 +3284,16 @@ export const CancelOrderResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -3263,7 +3410,16 @@ export const EnterOrderHandoverCodeResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -3341,7 +3497,16 @@ export const SellOrderWithoutCodeResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 
@@ -3423,7 +3588,16 @@ export const ReportOrderNotCompletedResponse = zod.object({
   "unitPrice": zod.string(),
   "total": zod.string(),
   "currency": zod.string(),
-  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE'])
+  "fulfilmentType": zod.enum(['PICKUP', 'DELIVERY', 'DIGITAL', 'SERVICE']),
+  "options": zod.array(zod.object({
+  "groupId": zod.string().optional(),
+  "groupLabel": zod.string(),
+  "valueId": zod.string().optional(),
+  "valueLabel": zod.string(),
+  "delta": zod.string(),
+  "deltaMinor": zod.int()
+})).optional().describe('1B snapshot of the chosen options at order time (immutable).'),
+  "baseUnitPrice": zod.string().optional()
 })).optional()
 })
 

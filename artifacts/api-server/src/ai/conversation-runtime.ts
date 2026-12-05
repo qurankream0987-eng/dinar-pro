@@ -214,6 +214,7 @@ async function executeCartConversationTurn(input: {
 
   const cart = (await getMarketplaceCart(input.actorId, input.market)) as Array<{
     listingId: string;
+    selectionKey?: string;
     title: string;
     quantity: number;
   }>;
@@ -221,7 +222,7 @@ async function executeCartConversationTurn(input: {
     if (!cart.length)
       return { tool: "openSurface", version: 1, result: { kind: "SURFACE", surface: "CART", prompt: "سلتك فارغة أصلًا.", query: {}, listings: [] } };
     for (const line of cart)
-      await updateMarketplaceCartLine({ userId: input.actorId, expectedMarketId: input.market.id, listingId: line.listingId, quantity: null });
+      await updateMarketplaceCartLine({ userId: input.actorId, expectedMarketId: input.market.id, listingId: line.listingId, selectionKey: line.selectionKey, quantity: null });
     return { tool: "openSurface", version: 1, result: { kind: "SURFACE", surface: "CART", prompt: `أفرغت السلة (${cart.length} ${cart.length === 1 ? "عنصر" : "عناصر"}). لم يُلغَ أي طلب ولم يتغير أي دفع.`, query: {}, listings: [] } };
   }
   if (remove || quantityChange) {
@@ -273,6 +274,7 @@ async function executeCartConversationTurn(input: {
         userId: input.actorId,
         expectedMarketId: input.market.id,
         listingId: removed.listingId,
+        selectionKey: removed.selectionKey,
         quantity: remove ? null : quantity!,
       });
     } catch (error) {

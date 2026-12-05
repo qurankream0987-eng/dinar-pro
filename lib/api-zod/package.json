@@ -13,7 +13,8 @@
     "./connect": "./src/connect.ts",
     "./connect-platform": "./src/connect-platform.ts",
     "./smart-store-card": "./src/smart-store-card.ts",
-    "./smart-store-card-fixtures": "./src/smart-store-card-fixtures.ts"
+    "./smart-store-card-fixtures": "./src/smart-store-card-fixtures.ts",
+    "./product-options": "./src/product-options.ts"
   },
   "dependencies": {
     "zod": "catalog:"

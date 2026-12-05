@@ -438,14 +438,17 @@ async function reviewCheckout(context: ToolContext): Promise<ToolResult> {
     currency: context.market.currencyCode,
     availableQuantity: line.availableQuantity,
   }));
-  // The same planner checkout uses; an agreed price is applied for this buyer only.
+  const lapsed = lines.find((line) => "selectionIssue" in line && line.selectionIssue);
+  if (lapsed && "selectionIssue" in lapsed)
+    throw new ModelCapabilityRejected(`${(lapsed.selectionIssue as { message: string }).message} لم يُنشأ طلب ولم يُدفع شيء.`, "ACTION_UNAVAILABLE");
+  // The same planner checkout uses; an agreed price is applied for this buyer only. Each cart line
+  // (listing + chosen options) is planned at the unit price the server priced for it.
   const plan = planCheckout(
-    lines.map((line) => ({ listingId: line.listingId, quantity: line.quantity, fulfilmentType: line.fulfilmentType })),
-    lines.map((line) =>
-      "agreedPrice" in line && line.agreedPrice
-        ? { ...line, pricingMode: "FIXED" as const }
-        : line,
-    ),
+    lines.map((line) => ({ listingId: line.lineKey ?? line.listingId, quantity: line.quantity, fulfilmentType: line.fulfilmentType })),
+    lines.map((line) => ({
+      ...("agreedPrice" in line && line.agreedPrice ? { ...line, pricingMode: "FIXED" as const } : line),
+      id: line.lineKey ?? line.listingId,
+    })),
   );
   if (!plan.ok)
     throw new ModelCapabilityRejected(

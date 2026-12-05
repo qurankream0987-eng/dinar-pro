@@ -44,6 +44,16 @@ function moneyLabels(card: SmartStoreCard) {
   return labels;
 }
 
+/** Values the seller marked unavailable (1B): shown, never choosable unless already chosen. */
+function unavailableKeys(card: SmartStoreCard) {
+  const keys = new Set<string>();
+  for (const section of card.sections)
+    if (section.kind === "CUSTOMIZER" || section.kind === "VARIANT_PICKER")
+      for (const option of section.options) if (option.available === false) keys.add(`${section.groupId}/${option.id}`);
+  return keys;
+}
+const unavailableClass = "opacity-45 line-through";
+
 /** The product's real photos: the gallery, else the product's own media. */
 export function productPhotos(card: SmartStoreCard): SmartMedia[] {
   const gallery = card.sections.find((section) => section.kind === "HERO_GALLERY");
@@ -71,9 +81,17 @@ const chipBase =
 const chipOn = "border-amber-400 bg-amber-500/15 font-semibold text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_0_0_1px_rgba(242,184,75,0.35)] dark:text-amber-100";
 const chipOff = "border-border/80 bg-card/70 text-muted-foreground hover:border-amber-400/45 hover:text-foreground";
 
-function Swatch({ color, label, active, money, disabled, onPick }: { color: string; label: string; active: boolean; money?: string; disabled: boolean; onPick: () => void }) {
+function Swatch({ color, label, active, money, disabled, unavailable = false, onPick }: { color: string; label: string; active: boolean; money?: string; disabled: boolean; unavailable?: boolean; onPick: () => void }) {
   return (
-    <button type="button" aria-pressed={active} disabled={disabled} onClick={onPick} className={`${chipBase} ${active ? chipOn : chipOff}`}>
+    <button
+      type="button"
+      aria-pressed={active}
+      aria-label={unavailable ? `${label} — غير متاح` : undefined}
+      data-available={String(!unavailable)}
+      disabled={disabled || (unavailable && !active)}
+      onClick={onPick}
+      className={`${chipBase} ${active ? chipOn : chipOff} ${unavailable ? unavailableClass : ""}`}
+    >
       <span aria-hidden="true" className="relative inline-grid size-5 shrink-0 place-items-center rounded-full border border-white/40 shadow-[inset_0_1px_2px_rgba(0,0,0,0.25)]" style={{ background: color }}>
         {active && <Check size={11} strokeWidth={3} className="text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]" />}
       </span>
@@ -85,6 +103,7 @@ function Swatch({ color, label, active, money, disabled, onPick }: { color: stri
 
 function LayeredStack({ stage, card, send }: { stage: Stage; card: SmartStoreCard; send?: Send }) {
   const money = useMemo(() => moneyLabels(card), [card]);
+  const soldOut = useMemo(() => unavailableKeys(card), [card]);
   const layers = stage.layers ?? [];
   const active = layers.filter((layer) => layer.active).map<LayerItem>((layer) => ({ id: `${layer.groupId}/${layer.optionId}`, label: layer.label, category: layer.category, color: layer.color }));
   const hasBase = active.some((layer) => layer.category === "patty");
@@ -100,15 +119,18 @@ function LayeredStack({ stage, card, send }: { stage: Stage; card: SmartStoreCar
         <div className="flex flex-wrap gap-2">
           {layers.map((layer) => {
             const key = `${layer.groupId}/${layer.optionId}`;
+            const unavailable = soldOut.has(key);
             return (
               <button
                 key={key}
                 type="button"
                 aria-pressed={layer.active}
-                disabled={!send || (layer.required && layer.active)}
+                disabled={!send || (layer.required && layer.active) || (unavailable && !layer.active)}
+                aria-label={unavailable ? `${layer.label} — غير متاح` : undefined}
+                data-available={String(!unavailable)}
                 data-testid={`stage-layer-${layer.optionId}`}
                 onClick={() => send?.({ type: "SELECT_OPTION", cardId: card.cardId, revision: card.revision, groupId: layer.groupId, optionId: layer.optionId, selected: !layer.active })}
-                className={`${chipBase} ${layer.active ? chipOn : chipOff}`}
+                className={`${chipBase} ${layer.active ? chipOn : chipOff} ${unavailable ? unavailableClass : ""}`}
               >
                 <span aria-hidden="true" className="inline-block size-3.5 shrink-0 rounded-full border border-white/35" style={{ background: layer.color }} />
                 <span>{layer.label}</span>
@@ -125,6 +147,7 @@ function LayeredStack({ stage, card, send }: { stage: Stage; card: SmartStoreCar
 
 function Mannequin({ stage, card, send }: { stage: Stage; card: SmartStoreCard; send?: Send }) {
   const money = useMemo(() => moneyLabels(card), [card]);
+  const soldOut = useMemo(() => unavailableKeys(card), [card]);
   const outfit = stage.outfit ?? [];
   const slots: OutfitSlot[] = outfit.map((slot) => ({ slot: slot.slot, label: slot.label, options: slot.options.map((option) => ({ id: option.optionId, label: option.label, color: option.color })) }));
   const bySlot = Object.fromEntries(outfit.flatMap((slot) => {
@@ -149,6 +172,7 @@ function Mannequin({ stage, card, send }: { stage: Stage; card: SmartStoreCard; 
                 active={option.active}
                 money={money.get(`${slot.groupId}/${option.optionId}`)}
                 disabled={!send}
+                unavailable={soldOut.has(`${slot.groupId}/${option.optionId}`)}
                 onPick={() => send?.({ type: "SELECT_OPTION", cardId: card.cardId, revision: card.revision, groupId: slot.groupId, optionId: option.optionId, selected: true })}
               />
             ))}
@@ -162,6 +186,7 @@ function Mannequin({ stage, card, send }: { stage: Stage; card: SmartStoreCard; 
 function Studio({ stage, card, send }: { stage: Stage; card: SmartStoreCard; send?: Send }) {
   const reduced = useReducedMotion();
   const money = useMemo(() => moneyLabels(card), [card]);
+  const soldOut = useMemo(() => unavailableKeys(card), [card]);
   const finishes = stage.finishes!;
   const chosen = finishes.options.find((option) => option.active);
   const photos = productPhotos(card);
@@ -228,6 +253,7 @@ function Studio({ stage, card, send }: { stage: Stage; card: SmartStoreCard; sen
               active={option.active}
               money={money.get(`${finishes.groupId}/${option.optionId}`)}
               disabled={!send}
+              unavailable={soldOut.has(`${finishes.groupId}/${option.optionId}`)}
               onPick={() => send?.({ type: "SELECT_OPTION", cardId: card.cardId, revision: card.revision, groupId: finishes.groupId, optionId: option.optionId, selected: true })}
             />
           ))}

@@ -179,9 +179,12 @@ function CompletedBuyerReceipt({
       </p>
       <ul className="mt-3 divide-y divide-border">
         {items.map((item) => (
-          <li key={item.listingId} className="flex justify-between gap-3 py-2">
+          <li key={`${item.listingId}:${(item.options ?? []).map((option) => option.valueId ?? option.valueLabel).join(",")}`} className="flex justify-between gap-3 py-2">
             <span className="min-w-0">
               {item.listingTitle} <span className="text-muted-foreground">× {item.quantity}</span>
+              {item.options && item.options.length > 0 && (
+                <span className="block text-xs text-muted-foreground">{item.options.map((option) => `${option.groupLabel}: ${option.valueLabel}`).join(" · ")}</span>
+              )}
             </span>
             <strong className="num shrink-0">{money(item.total, item.currency)}</strong>
           </li>
@@ -674,7 +677,7 @@ function OrderView({ order }: { order: Detail }) {
             <CardTitle>ملخص الطلب</CardTitle>
             <ul className="space-y-3">
               {items.map((it) => (
-                <li key={it.listingId} className="flex gap-3">
+                <li key={`${it.listingId}:${(it.options ?? []).map((option) => option.valueId ?? option.valueLabel).join(",")}`} className="flex gap-3">
                   <Link
                     href={`/listings/${it.listingId}`}
                     className="h-14 w-14 shrink-0 overflow-hidden rounded-md"
@@ -694,6 +697,11 @@ function OrderView({ order }: { order: Detail }) {
                     >
                       {it.listingTitle}
                     </Link>
+                    {it.options && it.options.length > 0 && (
+                      <p className="text-xs text-muted-foreground" data-testid={`text-order-options-${it.listingId}`}>
+                        {it.options.map((option) => `${option.groupLabel}: ${option.valueLabel}`).join(" · ")}
+                      </p>
+                    )}
                     <p className="num text-xs text-muted-foreground">
                       {money(it.unitPrice, it.currency)} × {it.quantity}
                     </p>

@@ -20,4 +20,11 @@ export interface CheckoutInput {
   idempotencyKey: string;
   /** @maxLength 1000 */
   deliveryInstructions?: string;
+  /**
+     * The cart total the server last showed; a different current total is refused (CHECKOUT_TOTAL_CHANGED). Required when a line has options.
+     * @minimum 0
+     */
+  expectedSubtotalMinor?: number;
+  /** @pattern ^[A-Z]{3}$ */
+  expectedCurrency?: string;
 }

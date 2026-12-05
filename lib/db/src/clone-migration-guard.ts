@@ -101,6 +101,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0084_ad_placement_campaigns", sha256: "7cbe0edd26f6c6ed0d97778677e568d95d3aed4531788a865ef3abf72a6557f8" },
   // P2 (04/12): additive table for versioned deal terms; nothing existing changes.
   { tag: "0085_deal_terms_versions", sha256: "452ee474503b6efdbb6e125e7f9e3601287b21a6297c60f97af15d78fe80fb82" },
+  // 1B (05/12): cart lines carry the chosen option values; additive, existing lines unchanged.
+  { tag: "0086_cart_item_option_selection", sha256: "53db63eb224e51d872154aceb35769d8381cee6499ac5de8cb317ba12c2fc68d" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

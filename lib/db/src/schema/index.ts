@@ -1010,9 +1010,13 @@ export const cartItems = pgTable(
       .notNull()
       .references(() => offers.id),
     quantity: integer("quantity").notNull(),
+    /** 1B (0086): the buyer's chosen option value ids (sorted); [] for a listing without options. */
+    selection: jsonb("selection").$type<string[]>().notNull().default([]),
+    /** Stable fingerprint of `selection`; '' means no options. One line per listing and selection. */
+    selectionKey: text("selection_key").notNull().default(""),
     ...dates(),
   },
-  (t) => [uniqueIndex("cart_offer_unique").on(t.cartId, t.offerId)],
+  (t) => [uniqueIndex("cart_offer_selection_unique").on(t.cartId, t.offerId, t.selectionKey)],
 );
 export const orders = pgTable(
   "orders",

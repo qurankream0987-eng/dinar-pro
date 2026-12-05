@@ -36,11 +36,13 @@ function read(): StoredRequest | null {
 }
 
 export function checkoutFingerprint(
-  items: readonly { listingId: string; quantity: number; fulfilmentType: string }[],
+  items: readonly { listingId: string; quantity: number; fulfilmentType: string; selectionKey?: string; unitPrice?: string }[],
   instructions: string,
 ): string {
+  // Other options or another shown price (1B: the confirmed total is part of the request) is a
+  // different intent; a line without options keeps the same fingerprint as before.
   const lines = items
-    .map((item) => `${item.listingId}:${item.quantity}:${item.fulfilmentType}`)
+    .map((item) => `${item.listingId}:${item.quantity}:${item.fulfilmentType}${item.selectionKey ? `:${item.selectionKey}:${item.unitPrice ?? ""}` : ""}`)
     .sort()
     .join("|");
   return `${lines}#${instructions}`;

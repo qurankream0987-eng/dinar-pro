@@ -12,6 +12,7 @@ import {
   addCartEntry,
   getCartTotalMinor,
   getCartUnitCount,
+  lineKeyOf,
   setCartEntryQuantity,
   updateCartAvailability,
   type CartEntry,
@@ -29,8 +30,9 @@ type CartContextValue = {
   unitCount: number;
   add: (entry: CartEntry, quantity: number) => CartResult;
   addPersisted: (entry: CartEntry, quantity: number) => Promise<CartResult>;
-  setQuantity: (listingId: string, quantity: number) => CartResult;
-  remove: (listingId: string) => void;
+  /** By line key (lineKeyOf): the listing id for a line without options. */
+  setQuantity: (lineKey: string, quantity: number) => CartResult;
+  remove: (lineKey: string) => void;
   clear: () => void;
   updateAvailability: (
     listingId: string,
@@ -168,8 +170,8 @@ function ScopedCart({ children }: { children: ReactNode }) {
     }
   }, [user]);
 
-  const setQuantity = useCallback((listingId: string, quantity: number) => {
-    const result = setCartEntryQuantity(itemsRef.current, listingId, quantity);
+  const setQuantity = useCallback((lineKey: string, quantity: number) => {
+    const result = setCartEntryQuantity(itemsRef.current, lineKey, quantity);
     if (result.ok) {
       itemsRef.current = result.items;
       setItems(result.items);
@@ -177,9 +179,9 @@ function ScopedCart({ children }: { children: ReactNode }) {
     return result;
   }, []);
 
-  const remove = useCallback((listingId: string) => {
+  const remove = useCallback((lineKey: string) => {
     const next = itemsRef.current.filter(
-      (item) => item.listingId !== listingId,
+      (item) => lineKeyOf(item) !== lineKey,
     );
     itemsRef.current = next;
     setItems(next);

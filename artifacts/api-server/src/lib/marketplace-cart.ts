@@ -6,12 +6,16 @@ import { categoryById } from "./marketplace-categories";
 import { inactiveBusinessListingIds, listing, offerRowsByIds } from "./marketplace-listings";
 import { acceptedAgreementsByListing } from "./negotiations";
 import { directPurchaseAllowed, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
+import { listingOptionsOf, normalizeSelection, priceSelection, selectionKeyOf } from "./product-options";
 
 type ResolvedMarket = Awaited<ReturnType<typeof marketFor>>;
-type CartLine = { listingId: string; quantity: number };
+/** One cart line: a listing and (1B) the buyer's chosen option value ids. */
+type CartLine = { listingId: string; quantity: number; selection?: string[] };
 
-const fail = (status: number, message: string) =>
-  Object.assign(new Error(message), { status });
+const fail = (status: number, message: string, code?: string) =>
+  Object.assign(new Error(message), { status, ...(code ? { code, expose: true } : {}) });
+/** A line's identity: the listing and its selection (same listing, other options = another line). */
+export const cartLineKey = (listingId: string, selectionKey: string) => (selectionKey ? `${listingId}:${selectionKey}` : listingId);
 
 /** Same rule as checkout: only a definite asking price (FIXED) is bought without an agreement. */
 export const CART_NEEDS_AGREEMENT =
@@ -43,10 +47,14 @@ async function persistCart(
   const storedQuantities = new Map<string, number>(
     stored
       ? (await tx.select().from(cartItems).where(eq(cartItems.cartId, stored.id))).map(
-          (line: typeof cartItems.$inferSelect) => [line.offerId, line.quantity],
+          (line: typeof cartItems.$inferSelect) => [cartLineKey(line.offerId, line.selectionKey), line.quantity],
         )
       : [],
   );
+  // Selections are normalised once; stock is checked per listing across all of its lines.
+  const normalized = items.map((item) => ({ ...item, selection: normalizeSelection(item?.selection) }));
+  const perListing = new Map<string, number>();
+  for (const item of normalized) perListing.set(item.listingId, (perListing.get(item.listingId) ?? 0) + (Number(item.quantity) || 0));
   const agreements = await acceptedAgreementsByListing(
     actor.id,
     market.id,
@@ -54,8 +62,11 @@ async function persistCart(
     tx,
   );
   const seen = new Set<string>();
-  for (const item of items) {
+  for (const item of normalized) {
     const row = rows.find(({ offer }) => offer.id === item.listingId);
+    const selectionKey = selectionKeyOf(item.selection);
+    const lineKey = cartLineKey(item.listingId, selectionKey);
+    const grows = item.quantity > (storedQuantities.get(lineKey) ?? 0);
     const semantics = row
       ? (categories.get(String(row.offer.data.categoryId)) as any)?.rules?.inventory?.semantics
       : undefined;
@@ -64,7 +75,7 @@ async function persistCart(
     if (
       row &&
       row.offer.inventoryMode !== "UNLIMITED" &&
-      item.quantity >
+      (perListing.get(item.listingId) ?? 0) >
         Math.max(
           0,
           (row.offer.availableQuantity ?? 0) - row.offer.reservedQuantity,
@@ -75,7 +86,7 @@ async function persistCart(
       !Number.isSafeInteger(item.quantity) ||
       item.quantity < 1 ||
       item.quantity > 1000000 ||
-      seen.has(item.listingId) ||
+      seen.has(lineKey) ||
       !row ||
       inactive.has(item.listingId) ||
       row.offer.status !== "PUBLISHED" ||
@@ -84,17 +95,28 @@ async function persistCart(
     )
       throw fail(409, "عنصر غير صالح أو من سوق آخر");
     const agreement = agreements.get(item.listingId);
+    // 1B: a new or growing line must carry a valid, available selection priced by the server now.
+    // A line already in the cart may stay or shrink when its choice lapses (checkout refuses it).
+    const options = listingOptionsOf(row.offer.data);
+    if (grows && (options || item.selection.length)) {
+      if (agreement && item.selection.length)
+        throw fail(409, "السعر المتفق عليه يخص المنتج الأساسي؛ لا يُجمع مع خيارات مسعّرة في السلة", "OPTIONS_WITH_AGREEMENT");
+      if (!agreement) {
+        const priced = priceSelection(options, row.offer.unitPriceMinor ?? 0, item.selection);
+        if (!priced.ok) throw fail(409, priced.message, `OPTION_${priced.code}`);
+      }
+    }
     // An agreement prices any listing for this buyer (and caps its quantity); without one only a
     // definite asking price is purchasable.
     if (agreement || !directPurchaseAllowed(priceRepresentationOf(row.offer), row.offer.unitPriceMinor)) {
       // A line already in the cart may stay or shrink after its agreement lapses (checkout
       // refuses it with the reason); it can never be added or grow without an agreement.
-      if (!agreement && item.quantity > (storedQuantities.get(item.listingId) ?? 0))
+      if (!agreement && grows)
         throw fail(409, CART_NEEDS_AGREEMENT);
       if (agreement && item.quantity > agreement.quantity)
         throw fail(409, `السعر المتفق عليه يشمل ${agreement.quantity} فقط؛ عدّل الكمية`);
     }
-    seen.add(item.listingId);
+    seen.add(lineKey);
   }
 
   await tx
@@ -108,13 +130,15 @@ async function persistCart(
   if (!cart) throw fail(500, "تعذر حفظ السلة");
 
   await tx.delete(cartItems).where(eq(cartItems.cartId, cart.id));
-  if (items.length) {
+  if (normalized.length) {
     await tx.insert(cartItems).values(
-      items.map((item) => ({
+      normalized.map((item) => ({
         id: randomUUID(),
         cartId: cart.id,
         offerId: item.listingId,
         quantity: item.quantity,
+        selection: item.selection,
+        selectionKey: selectionKeyOf(item.selection),
       })),
     );
   }
@@ -150,14 +174,28 @@ export async function getMarketplaceCart(
       current.inventoryMode === "UNLIMITED"
         ? null
         : Math.max(0, current.availableQuantity! - current.reservedQuantity);
-    if (!agreement && directPurchaseAllowed(priceRepresentationOf(row.offer), row.offer.unitPriceMinor))
-      return [{ ...current, listingId: current.id, quantity: item.quantity, availableQuantity: available }];
+    const line = { lineKey: cartLineKey(item.offerId, item.selectionKey), selectionKey: item.selectionKey, selection: item.selection ?? [] };
+    if (!agreement && directPurchaseAllowed(priceRepresentationOf(row.offer), row.offer.unitPriceMinor)) {
+      // 1B: the line is priced from the listing's current options by the one server function; a
+      // lapsed choice stays visible with the reason and cannot be checked out until changed.
+      const options = listingOptionsOf(row.offer.data);
+      if (!options && !line.selection.length)
+        return [{ ...current, ...line, listingId: current.id, quantity: item.quantity, availableQuantity: available }];
+      const priced = priceSelection(options, row.offer.unitPriceMinor!, line.selection);
+      return [
+        priced.ok
+          ? { ...current, ...line, listingId: current.id, quantity: item.quantity, availableQuantity: available, unitPrice: money(priced.unitMinor, market.minorUnitScale), baseUnitPrice: current.unitPrice, chosenOptions: priced.options.map((option) => ({ ...option, delta: money(option.deltaMinor, market.minorUnitScale) })) }
+          : { ...current, ...line, listingId: current.id, quantity: item.quantity, availableQuantity: available, chosenOptions: [], selectionIssue: { code: priced.code, message: priced.message } },
+      ];
+    }
     // The cart shows exactly what checkout will charge: this buyer's agreed price, capped at the
     // agreed quantity, or a line that must be agreed first (never the public price as if buyable).
     return [
       agreement
         ? {
             ...current,
+            ...line,
+            ...(line.selection.length ? { selectionIssue: { code: "OPTIONS_WITH_AGREEMENT", message: "السعر المتفق عليه يخص المنتج الأساسي؛ احذف الخيارات أو هذا البند" } } : {}),
             listingId: current.id,
             quantity: item.quantity,
             unitPrice: money(agreement.agreedAmountMinor!, market.minorUnitScale),
@@ -168,6 +206,7 @@ export async function getMarketplaceCart(
           }
         : {
             ...current,
+            ...line,
             listingId: current.id,
             quantity: item.quantity,
             requiresAgreement: true,
@@ -227,7 +266,9 @@ async function cartItemsAfterAdd(
   row: any,
   listingId: string,
   quantity: number,
+  selection: string[] = [],
 ) {
+  const selectionKey = selectionKeyOf(selection);
   const [cart] = await tx
     .select()
     .from(carts)
@@ -238,11 +279,12 @@ async function cartItemsAfterAdd(
         .from(cartItems)
         .where(eq(cartItems.cartId, cart.id))
     : [];
-  const existing = currentItems.find((item: any) => item.offerId === listingId);
+  const existing = currentItems.find((item: any) => item.offerId === listingId && item.selectionKey === selectionKey);
   const nextQuantity = (existing?.quantity ?? 0) + quantity;
+  const otherLines = currentItems.filter((item: any) => item.offerId === listingId && item !== existing).reduce((sum: number, item: any) => sum + item.quantity, 0);
   if (
     row.offer.inventoryMode === "LIMITED" &&
-    nextQuantity >
+    nextQuantity + otherLines >
       Math.max(
         0,
         (row.offer.availableQuantity ?? 0) - row.offer.reservedQuantity,
@@ -252,9 +294,10 @@ async function cartItemsAfterAdd(
 
   const items: CartLine[] = currentItems.map((item: any) => ({
     listingId: item.offerId,
-    quantity: item.offerId === listingId ? nextQuantity : item.quantity,
+    quantity: item === existing ? nextQuantity : item.quantity,
+    selection: item.selection ?? [],
   }));
-  if (!existing) items.push({ listingId, quantity });
+  if (!existing) items.push({ listingId, quantity, selection });
   return { items, nextQuantity };
 }
 
@@ -263,12 +306,15 @@ export async function addMarketplaceCartItem(input: {
   expectedMarketId: string;
   listingId: string;
   quantity: number;
-}) {
+  /** 1B: chosen option value ids (validated and priced by the server). */
+  selection?: string[];
+}, outer?: any) {
   const { userId, expectedMarketId, listingId, quantity } = input;
+  const selection = normalizeSelection(input.selection);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100)
     throw fail(400, "الكمية غير صالحة");
 
-  return db.transaction(async (tx) => {
+  const run = async (tx: any) => {
     const [actor] = await tx
       .select()
       .from(users)
@@ -289,13 +335,16 @@ export async function addMarketplaceCartItem(input: {
       row,
       listingId,
       quantity,
+      selection,
     );
     await persistCart(tx, actor, market, items);
     return {
       listing: listing(row.offer, row.seller, market),
       quantity: nextQuantity,
     };
-  });
+  };
+  // A smart card adds inside its own transaction (card lock + cart write commit together).
+  return outer ? run(outer) : db.transaction(run);
 }
 
 /**
@@ -485,22 +534,19 @@ export async function addMarketplaceCartItems(input: {
     const existing = cart
       ? await tx.select().from(cartItems).where(eq(cartItems.cartId, cart.id))
       : [];
-    const quantities = new Map<string, number>(
+    // Lines are keyed by listing and selection: result-set adds carry no options, so a line with
+    // chosen options already in the cart stays its own line.
+    const quantities = new Map<string, CartLine>(
       existing.map((item: typeof cartItems.$inferSelect) => [
-        item.offerId,
-        item.quantity,
+        cartLineKey(item.offerId, item.selectionKey),
+        { listingId: item.offerId, quantity: item.quantity, selection: item.selection ?? [] },
       ]),
     );
     for (const item of input.items) {
-      quantities.set(
-        item.listingId,
-        (quantities.get(item.listingId) ?? 0) + item.quantity,
-      );
+      const prior = quantities.get(item.listingId);
+      quantities.set(item.listingId, { listingId: item.listingId, quantity: (prior?.quantity ?? 0) + item.quantity, selection: [] });
     }
-    const next = [...quantities].map(([listingId, quantity]) => ({
-      listingId,
-      quantity,
-    }));
+    const next = [...quantities.values()];
     const rows = await offerRowsByIds(market.id, input.items.map((item) => item?.listingId), tx);
     const inactive = await inactiveBusinessListingIds(market.id, tx);
     for (const item of input.items) {
@@ -528,7 +574,10 @@ export async function updateMarketplaceCartLine(input: {
   expectedMarketId: string;
   listingId: string;
   quantity: number | null;
+  /** 1B: which line of this listing ('' = the line without options). */
+  selectionKey?: string;
 }) {
+  const selectionKey = input.selectionKey ?? "";
   if (
     input.quantity !== null &&
     (!Number.isSafeInteger(input.quantity) ||
@@ -554,15 +603,16 @@ export async function updateMarketplaceCartLine(input: {
     const current = cart
       ? await tx.select().from(cartItems).where(eq(cartItems.cartId, cart.id))
       : [];
-    if (!current.some((item: typeof cartItems.$inferSelect) => item.offerId === input.listingId))
+    const target = (item: typeof cartItems.$inferSelect) => item.offerId === input.listingId && item.selectionKey === selectionKey;
+    if (!current.some(target))
       throw fail(409, "تغيرت السلة؛ راجع العناصر الحالية");
     const next: CartLine[] = current.flatMap((item: typeof cartItems.$inferSelect) => {
-      if (item.offerId !== input.listingId) {
-        return [{ listingId: item.offerId, quantity: item.quantity }];
+      if (!target(item)) {
+        return [{ listingId: item.offerId, quantity: item.quantity, selection: item.selection ?? [] }];
       }
       return input.quantity === null
         ? []
-        : [{ listingId: item.offerId, quantity: input.quantity }];
+        : [{ listingId: item.offerId, quantity: input.quantity, selection: item.selection ?? [] }];
     });
     await persistCart(tx, actor, market, next);
     return { items: await getMarketplaceCart(actor.id, market, tx) };

@@ -113,6 +113,7 @@ import {
   offerPolicyViolation,
 } from "../lib/publication-policy";
 import { ACCOUNT_STATUS } from "../lib/account-status";
+import { listingOptionsOf, normalizeSelection, priceSelection, selectionKeyOf, setListingOptions } from "../lib/product-options";
 import {
   archiveOwnedListing,
   changeOwnedListingStatus,
@@ -623,6 +624,11 @@ router.post("/listings", requireAuth, async (req, res) => {
   const created = await createListingForActor(req.actor!, req.body, req.get("Idempotency-Key"));
   res.status(created.status).json(created.listing);
 });
+// 1B: the owner defines the listing's options (value ids stay stable; prices are differences ≥ 0).
+router.put("/listings/:id/options", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  res.json(await setListingOptions({ listingId: String(req.params.id), ownerId: req.actor!.id, marketId: market.id, options: req.body }));
+});
 router.patch("/listings/:id", requireAuth, async (req, res) => {
   const { expectedUpdatedAt, ...body } = UpdateListingBody.parse(req.body);
   if ("marketId" in req.body || "sellerId" in req.body)
@@ -671,20 +677,28 @@ router.put("/cart", async (req, res) => {
 });
 async function checkout(
   req: any,
-  lines: any[],
+  requested: any[],
   idempotencyKey: string,
   deliveryInstructions?: string,
+  expected?: { subtotalMinor?: number; currency?: string },
 ) {
   const safeInstructions = deliveryInstructions?.trim().slice(0, 1000) || null;
+  // 1B: a line carries option value ids only (never a price); they are re-priced below.
+  const lines = requested.map((line) => {
+    const selection = normalizeSelection(line?.selection);
+    return { ...line, selection, selectionKey: selectionKeyOf(selection) };
+  });
   const requestHash = createHash("sha256")
     .update(
       JSON.stringify({
-        items: lines.map(({ listingId, quantity, fulfilmentType }) => ({
+        items: lines.map(({ listingId, quantity, fulfilmentType, selection }) => ({
           listingId,
           quantity,
           fulfilmentType,
+          ...(selection.length ? { selection } : {}),
         })),
         deliveryInstructions: safeInstructions,
+        ...(expected?.subtotalMinor !== undefined ? { expectedSubtotalMinor: expected.subtotalMinor, expectedCurrency: expected.currency ?? null } : {}),
       }),
     )
     .digest("hex");
@@ -832,6 +846,24 @@ async function checkout(
           throw fail(409, `السعر المتفق عليه يشمل ${accepted.quantity} فقط؛ عدّل الكمية`);
         negotiated.set(line.listingId, accepted);
       }
+      // 1B: options are priced here, from the locked listing's current options (one function for
+      // card, cart and checkout). An agreed price covers the base listing only.
+      const options = listingOptionsOf(offer!.data);
+      if (options || line.selection.length) {
+        if (accepted && line.selection.length)
+          throw Object.assign(fail(409, "السعر المتفق عليه يخص المنتج الأساسي؛ لا يُجمع مع خيارات مسعّرة"), { code: "OPTIONS_WITH_AGREEMENT", expose: true });
+        if (!accepted) {
+          const priced = priceSelection(options, offer!.unitPriceMinor ?? 0, line.selection);
+          if (!priced.ok)
+            throw Object.assign(fail(409, `«${item.title}»: ${priced.message}`), {
+              code: `OPTION_${priced.code}`,
+              expose: true,
+              issues: [{ listingId: line.listingId, code: "OPTION_UNAVAILABLE", message: priced.message }],
+            });
+          line.optionDeltaMinor = priced.deltaMinor;
+          line.options = priced.options;
+        }
+      }
       item.unitPrice = money(price.unitPriceMinor, market.minorUnitScale);
       // planCheckout validates that the cart is directly purchasable. An accepted
       // negotiation authorizes this one buyer to purchase at its private agreed price,
@@ -842,6 +874,22 @@ async function checkout(
     if (!plan.ok)
       throw Object.assign(fail(409, checkoutIssueMessage(plan.issues)), {
         issues: plan.issues,
+      });
+    // 1B: the buyer confirms the total the server last showed. A different total (a price, an
+    // option difference or availability changed) creates nothing — no order, no reservation, no
+    // financial event — and the buyer reviews the current cart. A cart with options must send it.
+    const withOptions = lines.some((line) => line.selection.length || listingOptionsOf(offerById.get(line.listingId)?.data));
+    if (expected?.subtotalMinor === undefined && withOptions)
+      throw Object.assign(fail(409, "راجع إجمالي السلة ثم أكد الطلب"), { code: "CHECKOUT_TOTAL_REQUIRED", expose: true });
+    if (
+      expected?.subtotalMinor !== undefined &&
+      (expected.subtotalMinor !== plan.plan.totalMinor || (expected.currency !== undefined && expected.currency !== plan.plan.currencyCode))
+    )
+      throw Object.assign(fail(409, `تغيّر إجمالي السلة إلى ${money(plan.plan.totalMinor, market.minorUnitScale)} ${plan.plan.currencyCode}؛ راجع السلة ثم أكد من جديد.`), {
+        code: "CHECKOUT_TOTAL_CHANGED",
+        expose: true,
+        currentSubtotalMinor: plan.plan.totalMinor,
+        currency: plan.plan.currencyCode,
       });
     // G2: a price this buyer agreed with the seller is resolved here, on the server, from
     // the negotiation authority; the request never carries a price. The public listing
@@ -900,6 +948,18 @@ async function checkout(
         fulfilmentType: l.fulfilmentType,
         inventoryMode: l.listing.inventoryMode,
         paymentMethods: l.listing.paymentMethods,
+        // 1B snapshot: what was chosen and what it cost at this moment. Immutable after creation
+        // (0056 triggers), so a later change to the listing's options never alters this order.
+        ...(l.options.length
+          ? {
+              options: l.options.map((option) => ({ ...option, delta: money(option.deltaMinor, market.minorUnitScale) })),
+              selection: l.selection,
+              selectionKey: l.selectionKey,
+              baseUnitPrice: money(l.baseUnitPriceMinor, market.minorUnitScale),
+              baseUnitPriceMinor: l.baseUnitPriceMinor,
+              unitPriceMinor: l.unitPriceMinor,
+            }
+          : {}),
       }));
       const [row] = await tx
         .insert(orders)
@@ -990,15 +1050,18 @@ async function checkout(
         conversationId: id,
         body: "تم إنشاء الطلب وحجز المخزون. هذه بيئة اختبار؛ لم يتم تحويل أي مبلغ.",
       });
+      // Several lines of one listing (other options) reserve together, never overwrite each other.
       for (const line of group)
-        if (line.listing.inventoryMode === "LIMITED")
+        if (line.listing.inventoryMode === "LIMITED") {
+          line.listing.reservedQuantity += line.quantity;
           await tx
             .update(offers)
             .set({
-              reservedQuantity: line.listing.reservedQuantity + line.quantity,
+              reservedQuantity: line.listing.reservedQuantity,
               updatedAt: new Date(),
             })
             .where(eq(offers.id, line.listing.id));
+        }
       created.push(row);
       grandTotal += subtotal;
     }
@@ -1006,12 +1069,14 @@ async function checkout(
       .select()
       .from(carts)
       .where(and(eq(carts.userId, actor.id), eq(carts.marketId, market.id)));
+    // Only the purchased lines leave the cart (the same listing with other options stays).
     if (cart)
-      await tx
-        .delete(cartItems)
-        .where(
-          and(eq(cartItems.cartId, cart.id), inArray(cartItems.offerId, ids)),
-        );
+      for (const line of new Map(lines.map((item) => [`${item.listingId}:${item.selectionKey}`, item])).values())
+        await tx
+          .delete(cartItems)
+          .where(
+            and(eq(cartItems.cartId, cart.id), eq(cartItems.offerId, line.listingId), eq(cartItems.selectionKey, line.selectionKey)),
+          );
     const response = {
       orders: await orderViews(created, tx),
       total: money(grandTotal, market.minorUnitScale),
@@ -1057,6 +1122,7 @@ router.post("/checkout", async (req, res) => {
         body.items,
         body.idempotencyKey,
         body.deliveryInstructions,
+        { subtotalMinor: body.expectedSubtotalMinor, currency: body.expectedCurrency },
       ),
     );
 });

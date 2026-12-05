@@ -69,7 +69,11 @@ export const SmartSection = z.discriminatedUnion("kind", [
       groupId: id,
       label: text(40),
       multi: z.boolean(),
-      options: z.array(z.object({ id, label: text(60), media: SmartMedia.optional(), delta: SmartMoney.optional(), selected: z.boolean() }).strict()).min(1).max(24),
+      // `available: false` (1B): the seller marked this value out of stock; shown, not selectable.
+      options: z.array(z.object({ id, label: text(60), media: SmartMedia.optional(), delta: SmartMoney.optional(), available: z.boolean().optional(), selected: z.boolean() }).strict()).min(1).max(24),
+      /** 1B: the seller's rule for this group (a stored listing option group). */
+      required: z.boolean().optional(),
+      max: z.number().int().min(1).max(24).optional(),
     })
     .strict(),
   z

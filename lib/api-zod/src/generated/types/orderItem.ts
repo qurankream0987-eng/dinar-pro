@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { OrderItemFulfilmentType } from './orderItemFulfilmentType';
+import type { OrderItemOptionsItem } from './orderItemOptionsItem';
 
 export interface OrderItem {
   listingId: string;
@@ -16,4 +17,7 @@ export interface OrderItem {
   total: string;
   currency: string;
   fulfilmentType: OrderItemFulfilmentType;
+  /** 1B snapshot of the chosen options at order time (immutable). */
+  options?: OrderItemOptionsItem[];
+  baseUnitPrice?: string;
 }

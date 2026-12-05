@@ -1,5 +1,4 @@
 import type { PolicyReview } from "./PolicyReviewPanel";
-const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard").then((m) => ({ default: m.GuestSmartStoreCard })));
 import { normalizeMemory } from "./memory-types";
 import { normalizeInquiry } from "./inquiry-types";
 import { ControlSurface, normalizeControl } from "./ControlSurface";
@@ -59,6 +58,7 @@ function isDealCard(value: unknown): value is DealCard {
   return Boolean(card && card.kind === "DEAL_CARD" && typeof card.orderId === "string" && Array.isArray(card.acceptedMethods) && Array.isArray(card.actions));
 }
 
+const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard").then((m) => ({ default: m.GuestSmartStoreCard })));
 const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
 const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
 const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));

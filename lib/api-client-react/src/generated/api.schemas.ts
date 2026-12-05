@@ -1696,6 +1696,15 @@ export const OrderItemFulfilmentType = {
   SERVICE: 'SERVICE',
 } as const;
 
+export type OrderItemOptionsItem = {
+  groupId?: string;
+  groupLabel: string;
+  valueId?: string;
+  valueLabel: string;
+  delta: string;
+  deltaMinor: number;
+};
+
 export interface OrderItem {
   listingId: string;
   listingTitle: string;
@@ -1705,6 +1714,9 @@ export interface OrderItem {
   total: string;
   currency: string;
   fulfilmentType: OrderItemFulfilmentType;
+  /** 1B snapshot of the chosen options at order time (immutable). */
+  options?: OrderItemOptionsItem[];
+  baseUnitPrice?: string;
 }
 
 export type OrderStatus = typeof OrderStatus[keyof typeof OrderStatus];
@@ -2065,6 +2077,12 @@ export interface CheckoutLineInput {
   /** @minimum 1 */
   quantity: number;
   fulfilmentType: CheckoutLineInputFulfilmentType;
+  /**
+     * Chosen option value ids (never a price); the server prices them.
+     * @maxItems 64
+     * @items.pattern ^[A-Za-z0-9_-]{1,40}$
+     */
+  selection?: string[];
 }
 
 export interface CheckoutInput {
@@ -2080,6 +2098,99 @@ export interface CheckoutInput {
   idempotencyKey: string;
   /** @maxLength 1000 */
   deliveryInstructions?: string;
+  /**
+     * The cart total the server last showed; a different current total is refused (CHECKOUT_TOTAL_CHANGED). Required when a line has options.
+     * @minimum 0
+     */
+  expectedSubtotalMinor?: number;
+  /** @pattern ^[A-Z]{3}$ */
+  expectedCurrency?: string;
+}
+
+export interface ListingOptionValueInput {
+  /** @pattern ^[A-Za-z0-9_-]{1,40}$ */
+  id?: string;
+  /**
+     * @minLength 1
+     * @maxLength 60
+     */
+  label: string;
+  /** @pattern ^#[0-9a-fA-F]{6}$ */
+  colorHex?: string;
+  /** @maxLength 1000 */
+  imageUrl?: string;
+  /**
+     * @minimum 0
+     * @maximum 100000000
+     */
+  deltaMinor: number;
+  available?: boolean;
+}
+
+export type ListingOptionGroupInputKind = typeof ListingOptionGroupInputKind[keyof typeof ListingOptionGroupInputKind];
+
+
+export const ListingOptionGroupInputKind = {
+  SIZE: 'SIZE',
+  COLOR: 'COLOR',
+  VARIANT: 'VARIANT',
+  CAPACITY: 'CAPACITY',
+  MATERIAL: 'MATERIAL',
+  DIMENSION: 'DIMENSION',
+  ADDON: 'ADDON',
+} as const;
+
+export type ListingOptionGroupInputSelection = typeof ListingOptionGroupInputSelection[keyof typeof ListingOptionGroupInputSelection];
+
+
+export const ListingOptionGroupInputSelection = {
+  SINGLE: 'SINGLE',
+  MULTI: 'MULTI',
+} as const;
+
+export interface ListingOptionGroupInput {
+  /** @pattern ^[A-Za-z0-9_-]{1,40}$ */
+  id?: string;
+  kind: ListingOptionGroupInputKind;
+  /**
+     * @minLength 1
+     * @maxLength 40
+     */
+  label: string;
+  selection: ListingOptionGroupInputSelection;
+  required: boolean;
+  /**
+     * @minimum 0
+     * @maximum 24
+     */
+  min?: number;
+  /**
+     * @minimum 1
+     * @maximum 24
+     */
+  max?: number;
+  /**
+     * @minItems 1
+     * @maxItems 24
+     */
+  values: ListingOptionValueInput[];
+}
+
+export interface ListingOptionsInput {
+  /** @maxItems 8 */
+  groups: ListingOptionGroupInput[];
+}
+
+/**
+ * @nullable
+ */
+export type ListingOptionsResultOptions = { [key: string]: unknown } | null;
+
+export interface ListingOptionsResult {
+  listingId: string;
+  /** @nullable */
+  options: ListingOptionsResultOptions;
+  updatedAt: string;
 }
 
 export interface CheckoutResponse {
