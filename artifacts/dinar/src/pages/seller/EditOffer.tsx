@@ -10,7 +10,7 @@ import {
   useGetMarketplaceCategories,
   useUpdateListing,
 } from "@workspace/api-client-react";
-import { useAccount } from "@/account/Account";
+import { api, useAccount } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { offerRepresentation, type Fulfilment, type Offer } from "@/lib/marketplace";
 import { Button, ButtonLink } from "@/ui/Button";
@@ -51,6 +51,7 @@ export default function EditOffer() {
   const [errors, setErrors] = useState<Errors>({});
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [editSnapshot, setEditSnapshot] = useState<{ id: string; owner: string; version: string } | null>(null);
   const selectedCategory = categories.data?.find(
     (category) =>
@@ -136,6 +137,10 @@ export default function EditOffer() {
       </div>
     );
   const data = listing.data as Offer;
+  // A draft saved from a PDF in the conversation: completing it publishes it through the same
+  // create path (every listing check runs; the server keeps its options). Nothing is published
+  // before the merchant presses «انشر العرض».
+  const isDraft = (data as Offer & { status?: string }).status === "DRAFT";
   if (data.sellerId !== user?.id)
     return (
       <div className="container-app">
@@ -168,6 +173,19 @@ export default function EditOffer() {
     }
     setError("");
     setConflict(false);
+    if (isDraft) {
+      setPublishing(true);
+      api("/listings", "POST", offerPayload(form, categories.data ?? []), { "Idempotency-Key": id })
+        .then(() => {
+          void qc.invalidateQueries({ queryKey: getGetListingQueryKey(id) });
+          void qc.invalidateQueries({ queryKey: getGetListingsQueryKey() });
+          toast.success("تم نشر العرض");
+          navigate(`/listings/${id}`);
+        })
+        .catch((err) => setError(friendlyError(err, "تعذر نشر العرض.")))
+        .finally(() => setPublishing(false));
+      return;
+    }
     update.mutate(
       { id, data: { ...offerPayload(form, categories.data ?? []), expectedUpdatedAt: editSnapshot.version } },
       {
@@ -189,7 +207,7 @@ export default function EditOffer() {
     <div className="container-app max-w-2xl">
       <PageHeader
         back="/seller/offers"
-        title="تعديل العرض"
+        title={isDraft ? "أكمل المسودة وانشرها" : "تعديل العرض"}
         subtitle={data.title}
         actions={
           <ButtonLink
@@ -203,6 +221,11 @@ export default function EditOffer() {
         }
       />
       <form noValidate onSubmit={save} className="space-y-4">
+        {isDraft && (
+          <InlineAlert tone="info" testId="status-edit-listing-draft">
+            هذه مسودة غير منشورة (من ملف PDF). أكمل التصنيف والموقع وطريقة التسليم، ثم انشرها. لن تظهر للمشترين قبل ذلك.
+          </InlineAlert>
+        )}
         <Section title="الأساسيات">
           <BasicsFields form={form} set={set} errors={errors} />
         </Section>
@@ -257,11 +280,11 @@ export default function EditOffer() {
             size="lg"
             block
             className="md:w-auto"
-            loading={update.isPending}
+            loading={update.isPending || publishing}
             icon={<Check size={18} />}
             data-testid="button-save-listing"
           >
-            حفظ التعديلات
+            {isDraft ? "انشر العرض" : "حفظ التعديلات"}
           </Button>
         </div>
       </form>

@@ -218,6 +218,7 @@ await test("CI-05 approve selected: DRAFT offers with exact prices, 1B options, 
   assert.equal(burger.data.description, "لحم بقري مشوي مع خس وطماطم");
   assert.deepEqual(burger.data.catalogImport, { importId: menu.id, itemId: classic.id, page: 1, section: "البرغر" });
   assert.match(burger.data.imageUrl, new RegExp(`^/objects/listing-photos/${merchant.id}/sealed-`));
+  assert.deepEqual(burger.data.imageUrls, [], "extra photos only (the main one is imageUrl)");
   assert.equal(stored.get(burger.data.imageUrl)?.contentType, "image/png");
   const addons = ListingOptions.parse(burger.data.options).groups[0]!;
   assert.deepEqual([addons.kind, addons.selection, addons.required], ["ADDON", "MULTI", false]);
@@ -241,9 +242,19 @@ await test("CI-06 approve all valid, then finish by removing what stays unclear"
   menu = res.data.view;
   const savedTitles = res.data.report.saved.map((s: any) => s.title).sort();
   assert.ok(savedTitles.includes("كنافة نابلسية") && savedTitles.includes("قهوة عربية") && savedTitles.includes("كيك الشوكولاتة"));
-  assert.deepEqual(res.data.report.skipped.map((s: any) => s.reasons), [["PRICE_ON_REQUEST"]]);
+  // «Save all valid» leaves likely duplicates to the merchant (review RV-03): the juice that exists
+  // already and the second classic burger are reported, not saved.
+  assert.deepEqual(
+    res.data.report.skipped.map((s: any) => [s.name, s.reasons]).sort(),
+    [["برغر كلاسيك", ["POSSIBLE_DUPLICATE"]], ["برغر نباتي", ["PRICE_ON_REQUEST"]], ["عصير برتقال 250 مل", ["POSSIBLE_DUPLICATE"]]].sort(),
+  );
+  assert.ok(!savedTitles.includes("عصير برتقال 250 مل"));
   assert.equal(menu.status, "REVIEW", "an unresolved item keeps the review open");
-  res = await send(merchant, menu, { type: "REMOVE", itemId: item(menu, "برغر نباتي").id });
+  for (const name of ["برغر نباتي", "عصير برتقال 250 مل"]) {
+    res = await send(merchant, menu, { type: "REMOVE", itemId: item(menu, name).id });
+    menu = res.data.view;
+  }
+  res = await send(merchant, menu, { type: "REMOVE", itemId: menu.items.find((i: any) => i.name === "برغر كلاسيك" && i.state === "PENDING").id });
   menu = res.data.view;
   res = await send(merchant, menu, { type: "APPROVE", itemIds: "ALL_VALID" });
   assert.equal(res.data.view.status, "SAVED");

@@ -102,3 +102,20 @@ test("PDF-UI-5 composer accepts one PDF within the server's limit", () => {
   const big = { name: "big.pdf", type: "application/pdf", size: 10 * 1024 * 1024 + 1 } as File;
   assert.match(catalogPdfProblem(big), /10 ميغابايت/);
 });
+
+test("PDF-UI-6 review fixes: every new blocker and skip reason has merchant text (no raw codes)", () => {
+  const text = reportText({
+    saved: [],
+    skipped: [
+      { itemId: "a", name: "ساعة", reasons: ["PRICE_TOO_HIGH"] },
+      { itemId: "b", name: "برغر", reasons: ["OPTION_PRICE_TOO_HIGH"] },
+      { itemId: "c", name: "عصير", reasons: ["POSSIBLE_DUPLICATE"] },
+      { itemId: "d", name: "كنافة", reasons: ["SAVE_FAILED"] },
+    ],
+  });
+  assert.match(text, /«ساعة» \(السعر أكبر مما يقبله/);
+  assert.match(text, /«برغر» \(سعر أحد الخيارات أكبر/);
+  assert.match(text, /«عصير» \(قد يكون مكررًا/);
+  assert.match(text, /«كنافة» \(تعذر حفظه/);
+  assert.doesNotMatch(text, /PRICE_TOO_HIGH|POSSIBLE_DUPLICATE|SAVE_FAILED/);
+});

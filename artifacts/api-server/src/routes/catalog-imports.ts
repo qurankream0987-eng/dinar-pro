@@ -20,14 +20,15 @@ const router: IRouter = Router();
 router.post(
   "/catalog-imports",
   requireAuth,
+  // The rate limit is checked before the body (up to 10 MB) is read.
+  async (req, res, next) => {
+    const limited = await consumeRateLimit([{ scope: "catalog-import-actor", value: req.actor!.id }], 3600, 20);
+    if (!limited) return next();
+    res.setHeader("Retry-After", String(limited.retryAfterSeconds));
+    res.status(429).json({ error: "أرسلت ملفات كثيرة خلال ساعة. حاول لاحقًا.", code: "CATALOG_RATE_LIMITED" });
+  },
   express.raw({ type: "application/pdf", limit: CATALOG_IMPORT_MAX_BYTES + 1 }),
   async (req, res) => {
-    const limited = await consumeRateLimit([{ scope: "catalog-import-actor", value: req.actor!.id }], 3600, 20);
-    if (limited) {
-      res.setHeader("Retry-After", String(limited.retryAfterSeconds));
-      res.status(429).json({ error: "أرسلت ملفات كثيرة خلال ساعة. حاول لاحقًا.", code: "CATALOG_RATE_LIMITED" });
-      return;
-    }
     const market = await marketFor(req);
     const rawName = req.get("X-File-Name");
     let fileName = "catalog.pdf";

@@ -536,6 +536,50 @@ export async function createListingForActor(
     .where(eq(offers.id, listingId))
     .limit(1)
     .then((rows) => rows[0]);
+  // A draft saved by the PDF catalog import (docs/catalog-import) is published by sending the full,
+  // reviewed listing with Idempotency-Key = the draft's id: every check above has run on that body,
+  // the draft's 1B options and its import trace are kept, and the same completePublish follows.
+  if (
+    existing &&
+    existing.status === "DRAFT" &&
+    existing.sellerId === actor.id &&
+    existing.marketId === market.id &&
+    existingFingerprint(existing) === undefined &&
+    (existing.data as Record<string, unknown>).catalogImport
+  ) {
+    const previous = existing.data as Record<string, unknown>;
+    const [adopted] = await executor
+      .update(offers)
+      .set({
+        unitPriceMinor: behavior.unitPriceMinor,
+        pricingMode: behavior.pricingMode,
+        inventoryMode: body.inventoryMode,
+        availableQuantity: body.inventoryMode === "LIMITED" ? body.availableQuantity! : null,
+        data: {
+          ...withPriceRepresentation(body, behavior.priceRepresentation),
+          pricingMode: behavior.pricingMode,
+          contactPhone,
+          contactSharing: body.contactSharing ? storedContactSharing(body.contactSharing, undefined) : null,
+          category: category.label,
+          categoryId: category.id,
+          city: body.city ?? "",
+          attributes: attributes.attributes,
+          negotiable: body.negotiable === true,
+          rating: 0,
+          reviewCount: 0,
+          ...(previous.options ? { options: previous.options } : {}),
+          catalogImport: previous.catalogImport,
+          __publishFingerprint: fingerprint,
+        },
+        updatedAt: new Date(),
+      })
+      .where(and(eq(offers.id, existing.id), eq(offers.sellerId, actor.id), eq(offers.status, "DRAFT")))
+      .returning();
+    if (adopted) {
+      const published = await completePublish(adopted, photoPaths, reviewedPhotos);
+      return { status: 200 as const, listing: listing(published, actor, market, true) };
+    }
+  }
   if (existing) {
     if (
       existing.sellerId !== actor.id ||

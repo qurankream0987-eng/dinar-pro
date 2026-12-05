@@ -14,6 +14,8 @@ export const BLOCKER_TEXT: Record<CatalogImportBlocker, string> = {
   CURRENCY_MISMATCH: "العملة تختلف عن عملة سوقك (لا أحوّل الأسعار)",
   OPTION_PRICE_UNCLEAR: "سعر أحد الخيارات غير واضح",
   OPTIONS_DISABLED: "خيارات المنتجات غير مفعّلة حاليًا",
+  PRICE_TOO_HIGH: "السعر أكبر مما يقبله جاسم لمنتج واحد: راجعه",
+  OPTION_PRICE_TOO_HIGH: "سعر أحد الخيارات أكبر من المسموح: راجعه",
 };
 
 const SKIP_TEXT: Record<string, string> = {
@@ -22,6 +24,8 @@ const SKIP_TEXT: Record<string, string> = {
   REMOVED: "محذوف من القائمة",
   NOT_FOUND: "غير موجود",
   IMAGE_NOT_KEPT: "حُفظ المنتج لكن تعذر حفظ صورته",
+  POSSIBLE_DUPLICATE: "قد يكون مكررًا: اختره بنفسك إن كان منتجًا آخر",
+  SAVE_FAILED: "تعذر حفظه؛ لم يتغير شيء فيه، حاول مرة أخرى",
 };
 export const skipReasonText = (reason: string) => SKIP_TEXT[reason] ?? reason;
 

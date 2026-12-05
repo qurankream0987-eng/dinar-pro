@@ -441,7 +441,9 @@ export async function archiveOwnedListing(
   if (input.expectedUpdatedAt && row.updatedAt.toISOString() !== input.expectedUpdatedAt)
     throw fail(409, "تغيّر العرض منذ المعاينة. حدّثه ثم أعد المحاولة.");
   if (row.status === "ARCHIVED") return row;
-  if (!["PUBLISHED", "PAUSED"].includes(row.status))
+  // A draft saved by the PDF catalog import is the merchant's to delete (it was never published).
+  const importedDraft = row.status === "DRAFT" && Boolean((row.data as Record<string, unknown>)?.catalogImport);
+  if (!["PUBLISHED", "PAUSED"].includes(row.status) && !importedDraft)
     throw fail(409, "لا يمكن أرشفة العرض في حالته الحالية");
   if (row.reservedQuantity > 0)
     throw fail(409, "لا يمكن أرشفة عرض عليه كمية محجوزة");

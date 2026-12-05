@@ -10,7 +10,6 @@
  *           path. The report says exactly what was saved and what was skipped and why.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { PNG } from "pngjs";
 import { and, eq, ne } from "drizzle-orm";
 import { db, catalogImports, conversations, messages, aiUiBlocks, offers } from "@workspace/db";
 import { decimalToMinor, currencyScale } from "@workspace/global";
@@ -62,6 +61,7 @@ const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT"
   PDF_TOO_MANY_PAGES: [422, `الملف أطول من ${PDF_LIMITS.maxPages} صفحة. قسّمه وأرسل كل جزء وحده.`],
   PDF_TIMEOUT: [422, "استغرقت قراءة الملف وقتًا أطول من المسموح فأوقفتها. جرّب ملفًا أبسط أو أصغر."],
   PDF_TOO_COMPLEX: [422, "الملف معقد جدًا للقراءة الآمنة. جرّب ملفًا أبسط أو أصغر."],
+  PDF_BUSY: [503, "أقرأ ملفات أخرى الآن. أعد إرسال الملف بعد دقيقة؛ لم يُحفظ منه شيء."],
   NO_TEXT: [422, "لم أجد نصًا قابلًا للقراءة في الملف؛ يبدو صورًا ممسوحة ضوئيًا. لا أقرأ الصور الممسوحة حاليًا، ولم أختلق أي منتج. أرسل ملف PDF فيه نص، أو أضف المنتجات بالمحادثة."],
   NO_PRODUCTS: [422, "قرأتُ الملف لكن لم أجد فيه منتجات بأسعار أو أسماء واضحة، ولم أختلق شيئًا. أرسل قائمة فيها اسم كل منتج وسعره."],
 };
@@ -81,42 +81,14 @@ const normalizeTitle = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
-// ─── Images ─────────────────────────────────────────────────────────────────────────────────────
-
-/** pdfjs raw image (ImageKind 1: 1-bit gray, 2: RGB, 3: RGBA) → PNG bytes; undefined if unknown. */
-export function encodePng(image: Pick<RawImage, "width" | "height" | "kind" | "data">): Buffer | undefined {
-  const { width, height, kind, data } = image;
-  const png = new PNG({ width, height });
-  const out = png.data;
-  if (kind === 3 && data.length >= width * height * 4) out.set(data.subarray(0, width * height * 4));
-  else if (kind === 2 && data.length >= width * height * 3) {
-    for (let i = 0, j = 0; i < width * height; i++, j += 3) {
-      out[i * 4] = data[j]!;
-      out[i * 4 + 1] = data[j + 1]!;
-      out[i * 4 + 2] = data[j + 2]!;
-      out[i * 4 + 3] = 255;
-    }
-  } else if (kind === 1) {
-    const rowBytes = (width + 7) >> 3;
-    if (data.length < rowBytes * height) return undefined;
-    for (let y = 0; y < height; y++)
-      for (let x = 0; x < width; x++) {
-        const on = (data[y * rowBytes + (x >> 3)]! >> (7 - (x & 7))) & 1;
-        const v = on ? 255 : 0;
-        const o = (y * width + x) * 4;
-        out[o] = out[o + 1] = out[o + 2] = v;
-        out[o + 3] = 255;
-      }
-  } else return undefined;
-  return PNG.sync.write(png);
-}
-
 const sourcePath = (ownerId: string, importId: string) => `/objects/catalog-imports/${ownerId}/${importId}/source.pdf`;
 const imagePath = (ownerId: string, importId: string, itemId: string) => `/objects/catalog-imports/${ownerId}/${importId}/${itemId}.png`;
 
 // ─── Rules on one item ──────────────────────────────────────────────────────────────────────────
 
 const FAMILY = new Set(["DINAR", "RIYAL", "LIRA"]);
+/** offers.unit_price_minor is a 32-bit integer; a larger price cannot be stored (review RV-04). */
+const MAX_PRICE_MINOR = 2_147_483_647;
 const priceCurrency = (price?: { currency?: string }) => (price?.currency && !FAMILY.has(price.currency) ? price.currency : undefined);
 
 /** The base price and per-value deltas the item would be saved with, in the market currency. */
@@ -155,10 +127,28 @@ export function blockersOf(item: StoredItem, market: Market, optionsOn = product
   const { baseMinor } = pricing(item, market);
   if (baseMinor === undefined && !blockers.has("PRICE_ON_REQUEST") && !blockers.has("MULTIPLE_PRICES") && !blockers.has("PRICE_UNREADABLE")) blockers.add("PRICE_MISSING");
   if (baseMinor !== undefined && baseMinor < 1) blockers.add("PRICE_MISSING");
+  if (baseMinor !== undefined && baseMinor > MAX_PRICE_MINOR) blockers.add("PRICE_TOO_HIGH");
+  if (baseMinor !== undefined && baseMinor <= MAX_PRICE_MINOR && optionDeltas(item, market, baseMinor).some((delta) => delta === undefined || delta > MAX_OPTION_DELTA_MINOR || baseMinor + delta > MAX_PRICE_MINOR))
+    blockers.add("OPTION_PRICE_TOO_HIGH");
   // An add-on or variant whose value carries no price is fine (delta 0); a priced value must be readable.
   if (item.options.some((group) => group.values.some((value) => value.price && priceCurrency(value.price) && value.price.amount === ""))) blockers.add("OPTION_PRICE_UNCLEAR");
   if (item.options.length && !optionsOn) blockers.add("OPTIONS_DISABLED");
   return [...blockers];
+}
+
+/** Each option value's delta from the base (undefined when its amount cannot be stored). */
+function optionDeltas(item: StoredItem, market: Market, baseMinor: number) {
+  return item.options.flatMap((group) =>
+    group.values.map((value) => {
+      if (!value.price || value.price.amount === "" || !priceCurrency(value.price)) return 0;
+      try {
+        const minor = decimalToMinor(value.price.amount, market.currencyCode);
+        return group.pricedVariants ? minor - baseMinor : minor;
+      } catch {
+        return undefined;
+      }
+    }),
+  );
 }
 
 /** 1B options input for one item: deltas are differences from the base price, never negative. */
@@ -286,6 +276,9 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
     .from(catalogImports)
     .where(and(eq(catalogImports.ownerUserId, ownerId), eq(catalogImports.sourceSha256, sha256), eq(catalogImports.status, "REVIEW")));
   if (open && open.marketId === market.id) return { view: catalogImportView(open, market), created: false };
+  // The open-import index is per owner and file (not per market): the same file under review in
+  // another market is named instead of failing on the unique index (review finding).
+  if (open) throw failure(409, "CATALOG_IMPORT_OTHER_MARKET", "هذا الملف قيد المراجعة في سوق آخر لديك. أكمل تلك المراجعة أو ألغها أولًا.");
 
   const read = await readPdf(bytes);
   if (!read.ok) throw readFailure(read.code);
@@ -313,8 +306,8 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
     for (const item of items) {
       const ref = extraction.items.find((candidate) => candidate.id === item.id)?.image;
       const image = ref && read.pages[ref.page - 1]?.images[ref.index];
-      const png = image ? encodePng(image) : undefined;
-      if (!png || png.length > 5 * 1024 * 1024) continue;
+      const png = image ? Buffer.from(image.png) : undefined;
+      if (!png || png.length > PDF_LIMITS.maxPngBytes) continue;
       const path = imagePath(ownerId, id, item.id);
       await storage.saveObjectEntityFromBuffer(path, png, "image/png");
       written.push(path);
@@ -506,7 +499,8 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
 
 async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[] }): Promise<CatalogImportReport> {
   const { items, market, ownerId, row } = input;
-  const requested = input.itemIds === "ALL_VALID" ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
+  const all = input.itemIds === "ALL_VALID";
+  const requested = all ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
   const report: CatalogImportReport = { saved: [], skipped: [] };
   currencyScale(market.currencyCode);
   for (const itemId of requested) {
@@ -524,6 +518,11 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       report.skipped.push({ itemId, name: item.name, reasons: blockers });
       continue;
     }
+    // «Save all valid» never decides on a likely duplicate: the merchant picks it explicitly (RV-03).
+    if (all && item.duplicate) {
+      report.skipped.push({ itemId, name: item.name, reasons: ["POSSIBLE_DUPLICATE"] });
+      continue;
+    }
     const { baseMinor } = pricing(item, market);
     const listingId = randomUUID();
     let photo: string | undefined;
@@ -536,29 +535,38 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
         photo = undefined; // The product is still saved; the report says the image was not kept.
       }
     }
-    await tx.insert(offers).values({
-      id: listingId,
-      sellerId: ownerId,
-      marketId: market.id,
-      status: "DRAFT",
-      unitPriceMinor: baseMinor!,
-      pricingMode: "FIXED",
-      // A PDF does not state stock: the draft starts without a quantity limit and the merchant sets it before publishing.
-      inventoryMode: "UNLIMITED",
-      availableQuantity: null,
-      data: {
-        title: item.name,
-        description: item.description ?? "",
-        category: "",
-        attributes: {},
-        pricingMode: "FIXED",
-        ...(photo ? { imageUrl: photo, imageUrls: [photo] } : {}),
-        rating: 0,
-        reviewCount: 0,
-        catalogImport: { importId: row.id, itemId: item.id, page: item.source.page, ...(item.section ? { section: item.section } : {}) },
-      },
-    });
-    if (item.options.length) await setListingOptions({ listingId, ownerId, marketId: market.id, options: optionsInput(item, market, baseMinor!) }, tx);
+    // Each product in its own savepoint: one that cannot be stored is reported, the others are kept (RV-04).
+    try {
+      await tx.transaction(async (one: any) => {
+        await one.insert(offers).values({
+          id: listingId,
+          sellerId: ownerId,
+          marketId: market.id,
+          status: "DRAFT",
+          unitPriceMinor: baseMinor!,
+          pricingMode: "FIXED",
+          // A PDF does not state stock: the draft starts without a quantity limit and the merchant sets it before publishing.
+          inventoryMode: "UNLIMITED",
+          availableQuantity: null,
+          data: {
+            title: item.name,
+            description: item.description ?? "",
+            category: "",
+            attributes: {},
+            pricingMode: "FIXED",
+            // imageUrls holds the extra photos only (the listing convention); the main one is imageUrl.
+            ...(photo ? { imageUrl: photo, imageUrls: [] } : {}),
+            rating: 0,
+            reviewCount: 0,
+            catalogImport: { importId: row.id, itemId: item.id, page: item.source.page, ...(item.section ? { section: item.section } : {}) },
+          },
+        });
+        if (item.options.length) await setListingOptions({ listingId, ownerId, marketId: market.id, options: optionsInput(item, market, baseMinor!) }, one);
+      });
+    } catch {
+      report.skipped.push({ itemId, name: item.name, reasons: ["SAVE_FAILED"] });
+      continue;
+    }
     item.state = "SAVED";
     item.listingId = listingId;
     report.saved.push({ itemId: item.id, listingId, title: item.name });

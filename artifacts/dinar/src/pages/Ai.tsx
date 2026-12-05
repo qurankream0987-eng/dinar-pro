@@ -259,6 +259,7 @@ export default function AiPage() {
     "understanding" | "searching" | "uploading" | null
   >(null);
   const [error, setError] = useState("");
+  const [pdfUploading, setPdfUploading] = useState("");
   const [guestHandoffFailed, setGuestHandoffFailed] = useState(false);
   /** A request left behind by a move into another market: offered again, never resumed by itself. */
   const [crossMarketOffer, setCrossMarketOffer] = useState<{ request: string } | null>(null);
@@ -1613,6 +1614,8 @@ export default function AiPage() {
     if (streaming || createConversation.isPending || sending.current) return;
     sending.current = true;
     setError("");
+    // Visible from the press until the card arrives (reading can take seconds; review RV journey).
+    setPdfUploading(file.name);
     try {
       let conversationId = activeId;
       if (!conversationId) {
@@ -1631,6 +1634,7 @@ export default function AiPage() {
       setError(friendlyError(cause, "تعذر قراءة الملف الآن."));
     } finally {
       sending.current = false;
+      setPdfUploading("");
     }
   };
 
@@ -2279,7 +2283,7 @@ export default function AiPage() {
       onPhotosChange={handleComposerPhotosChange}
       canUploadPhotos={Boolean(user)}
       busy={
-        streaming || createConversation.isPending || Boolean(addingListingId) || verifyingActiveTurn
+        streaming || createConversation.isPending || Boolean(addingListingId) || verifyingActiveTurn || Boolean(pdfUploading)
       }
       offline={!online}
       reasoningEffort={reasoningEffort}
@@ -2290,6 +2294,11 @@ export default function AiPage() {
   const composerRegion = (
     <div className="dinar-chat-dock">
       <p className="sr-only" role="status" aria-live="polite" data-testid="cart-confirmation-status">{cartNotice}</p>
+      {pdfUploading && (
+        <p className="mx-4 mb-2 rounded-lg bg-muted px-3 py-2 text-sm md:mx-10" role="status" aria-live="polite" data-testid="status-pdf-uploading">
+          استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.
+        </p>
+      )}
       {error && (
         <div
           className="mx-4 mb-2 rounded-lg bg-destructive-soft px-3 py-2 text-sm text-destructive md:mx-10"

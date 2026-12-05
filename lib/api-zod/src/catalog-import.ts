@@ -48,6 +48,8 @@ export const CATALOG_IMPORT_BLOCKERS = [
   "CURRENCY_MISMATCH",
   "OPTION_PRICE_UNCLEAR",
   "OPTIONS_DISABLED",
+  "PRICE_TOO_HIGH",
+  "OPTION_PRICE_TOO_HIGH",
 ] as const;
 export type CatalogImportBlocker = (typeof CATALOG_IMPORT_BLOCKERS)[number];
 

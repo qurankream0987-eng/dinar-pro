@@ -20,6 +20,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const [error, setError] = useState("");
   const [report, setReport] = useState<CatalogImportReport>();
   const [editing, setEditing] = useState<string>();
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const inFlight = useRef(false);
 
   const accept = useCallback((incoming: unknown, resetSelection = false) => {
@@ -85,6 +86,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const pending = pendingItems(view);
   const ready = readyItems(view);
   const chosen = savableSelection(view, selected);
+  const allValid = ready.filter((item) => !item.duplicate);
   const open = view.status === "REVIEW" && active;
   const unclearCurrency = pending.some((item) => item.blockers.includes("CURRENCY_UNCLEAR"));
 
@@ -181,13 +183,28 @@ export function CatalogImportCard({ importId, active = true }: Props) {
           <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => void send({ type: "APPROVE", itemIds: chosen })} data-testid="catalog-import-save-selected">
             احفظ المختار ({chosen.length})
           </Button>
-          <Button size="sm" variant="secondary" disabled={busy || ready.length === 0} onClick={() => void send({ type: "APPROVE", itemIds: "ALL_VALID" })} data-testid="catalog-import-save-all">
-            احفظ كل الصالح ({ready.length})
+          {/* «Save all» never includes a likely duplicate (the server skips it); the count says so. */}
+          <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => void send({ type: "APPROVE", itemIds: "ALL_VALID" })} data-testid="catalog-import-save-all">
+            احفظ كل الصالح ({allValid.length})
           </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={() => void send({ type: "DISCARD" })}>
-            ألغِ الاستيراد
-          </Button>
-          <p className="w-full text-xs text-muted-foreground">المحفوظ يصبح مسودة في منتجاتك ولا يُنشر حتى تنشره بنفسك.</p>
+          {confirmDiscard ? (
+            <span className="flex flex-wrap items-center gap-2" role="group" aria-label="تأكيد إلغاء الاستيراد">
+              <span className="text-xs">يُحذف الملف وكل ما لم يُحفظ. متأكد؟</span>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void send({ type: "DISCARD" }).then(() => setConfirmDiscard(false))} data-testid="catalog-import-discard-confirm">
+                نعم، ألغِ
+              </Button>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmDiscard(false)}>
+                تراجع
+              </Button>
+            </span>
+          ) : (
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmDiscard(true)} data-testid="catalog-import-discard">
+              ألغِ الاستيراد
+            </Button>
+          )}
+          <p className="w-full text-xs text-muted-foreground">
+            المحفوظ يصبح مسودة في «عروضي» ولا يُنشر حتى تكمله وتنشره بنفسك. «احفظ كل الصالح» لا يشمل ما يشبه منتجًا لديك؛ اختره بنفسك إن كان منتجًا آخر.
+          </p>
         </footer>
       )}
     </section>
