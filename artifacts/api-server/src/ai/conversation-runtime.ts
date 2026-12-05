@@ -58,6 +58,7 @@ import { displayInteraction } from "./display-preference";
 import {
   executeSellerAdviceTurn,
   executeSellerListingManagementTurn,
+  executeProductOptionsTurn,
   explicitMarketingTruthRefusal,
   isMarketingRequest,
   isSellerBusinessQuestion,
@@ -1889,6 +1890,19 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
         context.actorId,
       );
   if (draftResult) return { tool: "openSurface", version: 1, result: draftResult };
+  // Product options: the seller's own words become one reviewable card. Nothing is written here.
+  const productOptions = hasListingPhotos
+    ? null
+    : await executeProductOptionsTurn({
+        conversationId: context.conversationId,
+        message: context.message,
+        market: context.market,
+        actorId: context.actorId,
+      });
+  if (productOptions) {
+    options.onToolSelected?.(productOptions.tool);
+    return productOptions;
+  }
   const sellerManagement = await executeSellerListingManagementTurn({
     conversationId: context.conversationId,
     currentMessageId: context.currentMessageId,

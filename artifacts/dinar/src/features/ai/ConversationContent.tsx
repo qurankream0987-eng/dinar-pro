@@ -39,6 +39,7 @@ import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSur
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
 import { BusinessSummaryPanel, isBusinessInsight } from "./BusinessSummaryPanel";
+import { ProductOptionsReviewCard } from "./ProductOptionsReviewCard";
 import { RichText } from "./RichText";
 import { textDirection } from "./rich-text";
 import { ComparisonPanel, isComparison, isPurchaseReview, PurchaseReviewPanel } from "./BuyerPanels";
@@ -1226,7 +1227,12 @@ function ResultBlock({
         {block.payload.sellerContactRequested === true && typeof block.payload.resourceId === "string" && (
           <SellerContactReleaseCard orderId={block.payload.resourceId} />
         )}
-        {block.payload.managementPreview && (
+        {block.payload.optionsPreview && (
+          <Suspense fallback={<SurfaceLoading />}>
+            <ProductOptionsReviewCard preview={block.payload.optionsPreview} />
+          </Suspense>
+        )}
+        {block.payload.managementPreview && !block.payload.optionsPreview && (
           <Suspense fallback={<SurfaceLoading />}>
             <ListingManagementPreviewCard
               preview={block.payload.managementPreview}

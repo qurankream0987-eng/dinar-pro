@@ -63,9 +63,30 @@ import {
 
 export type AiRole = "USER" | "ASSISTANT";
 
+/** Product options: the reviewed draft the seller edits in the conversation (option-turn.ts). */
+export type AiOptionsPreview = {
+  previewId: string;
+  mode: "REVIEW" | "READ";
+  listingId: string;
+  listingTitle: string;
+  basePrice: { minor: number; scale: number; currency: string };
+  groups: {
+    id?: string;
+    kind: "SIZE" | "COLOR" | "VARIANT" | "CAPACITY" | "MATERIAL" | "DIMENSION" | "ADDON";
+    label: string;
+    selection: "SINGLE" | "MULTI";
+    required: boolean;
+    min: number;
+    max: number;
+    values: { id?: string; label: string; deltaMinor: number | null; available: boolean; colorHex?: string }[];
+  }[];
+  ask?: string;
+  status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+};
+
 export type AiListingManagementPreview = {
   previewId: string;
-  action: "UPDATE" | "PAUSE" | "RESUME" | "ARCHIVE";
+  action: "UPDATE" | "PAUSE" | "RESUME" | "ARCHIVE" | "OPTIONS";
   listingId: string;
   listingTitle: string;
   fieldLabel: string;
@@ -154,6 +175,7 @@ export type AiUiBlock = {
     /** Local guest transcript reference used to resume this exact turn after market selection. */
     resumeMessageId?: string;
     managementPreview?: AiListingManagementPreview;
+    optionsPreview?: AiOptionsPreview;
     resultSetId: string;
     listings: Listing[];
   };
@@ -421,7 +443,7 @@ function normalizeBlock(value: unknown): AiUiBlock | null {
     if (
       !preview ||
       typeof preview.previewId !== "string" ||
-      !["UPDATE", "PAUSE", "RESUME", "ARCHIVE"].includes(preview.action ?? "") ||
+      !["UPDATE", "PAUSE", "RESUME", "ARCHIVE", "OPTIONS"].includes(preview.action ?? "") ||
       typeof preview.listingId !== "string" ||
       typeof preview.listingTitle !== "string" ||
       typeof preview.fieldLabel !== "string" ||
@@ -430,6 +452,32 @@ function normalizeBlock(value: unknown): AiUiBlock | null {
       !["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"].includes(
         preview.status ?? "",
       )
+    )
+      return null;
+  }
+  if (payload.optionsPreview !== undefined) {
+    const preview = payload.optionsPreview as Partial<AiOptionsPreview> | undefined;
+    const base = preview?.basePrice;
+    if (
+      !preview ||
+      typeof preview.previewId !== "string" ||
+      !["REVIEW", "READ"].includes(preview.mode ?? "") ||
+      typeof preview.listingId !== "string" ||
+      typeof preview.listingTitle !== "string" ||
+      !base ||
+      typeof base.minor !== "number" ||
+      typeof base.scale !== "number" ||
+      typeof base.currency !== "string" ||
+      !Array.isArray(preview.groups) ||
+      preview.groups.some(
+        (group) =>
+          !group ||
+          typeof group.label !== "string" ||
+          !["SINGLE", "MULTI"].includes(group.selection) ||
+          !Array.isArray(group.values) ||
+          group.values.some((value) => !value || typeof value.label !== "string" || typeof value.available !== "boolean"),
+      ) ||
+      !["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"].includes(preview.status ?? "")
     )
       return null;
   }

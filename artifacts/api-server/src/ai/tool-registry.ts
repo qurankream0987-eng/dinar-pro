@@ -98,7 +98,7 @@ export type ToolResult = {
   hideMap?: boolean;
   managementPreview?: {
     previewId: string;
-    action: "UPDATE" | "PAUSE" | "RESUME" | "ARCHIVE";
+    action: "UPDATE" | "PAUSE" | "RESUME" | "ARCHIVE" | "OPTIONS";
     listingId: string;
     listingTitle: string;
     fieldLabel: string;
@@ -106,6 +106,8 @@ export type ToolResult = {
     afterValue: string;
     status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
   };
+  /** Product options: the reviewed draft the seller edits on its card (option-turn.ts). */
+  optionsPreview?: import("./option-turn").OptionsPreviewPayload;
   draft?: Record<string, unknown>;
   draftStep?: string;
   /** Block F typed draft review: values with provenance and every missing field. */

@@ -1,3 +1,5 @@
+import { ListingOptionsInput } from "@workspace/api-zod/product-options";
+import { saveOptionsPreview } from "../ai/option-turn";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCard } from "../lib/deal-payments/service";
@@ -283,10 +285,52 @@ const SurfaceBlock = z.object({
     resourceId: z.string().optional(),
     sellerContactRequested: z.boolean().optional(),
     hideMap: z.boolean().optional(),
+      optionsPreview: z
+        .object({
+          previewId: z.string().uuid(),
+          mode: z.enum(["REVIEW", "READ"]),
+          listingId: z.string().min(1),
+          listingTitle: z.string().min(1).max(250),
+          basePrice: z
+            .object({ minor: z.number().int().min(0), scale: z.number().int().min(0).max(4), currency: z.string().min(1).max(8) })
+            .strict(),
+          groups: z
+            .array(
+              z
+                .object({
+                  id: z.string().optional(),
+                  kind: z.enum(["SIZE", "COLOR", "VARIANT", "CAPACITY", "MATERIAL", "DIMENSION", "ADDON"]),
+                  label: z.string().min(1).max(40),
+                  selection: z.enum(["SINGLE", "MULTI"]),
+                  required: z.boolean(),
+                  min: z.number().int().min(0),
+                  max: z.number().int().min(1),
+                  values: z
+                    .array(
+                      z
+                        .object({
+                          id: z.string().optional(),
+                          label: z.string().min(1).max(60),
+                          deltaMinor: z.number().int().min(0).nullable(),
+                          available: z.boolean(),
+                          colorHex: z.string().optional(),
+                        })
+                        .strict(),
+                    )
+                    .max(24),
+                })
+                .strict(),
+            )
+            .max(8),
+          ask: z.string().max(300).optional(),
+          status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"]),
+        })
+        .strict()
+        .optional(),
       managementPreview: z
         .object({
           previewId: z.string().uuid(),
-          action: z.enum(["UPDATE", "PAUSE", "RESUME", "ARCHIVE"]),
+          action: z.enum(["UPDATE", "PAUSE", "RESUME", "ARCHIVE", "OPTIONS"]),
           listingId: z.string().min(1),
           listingTitle: z.string().min(1),
           fieldLabel: z.string().min(1),
@@ -2239,6 +2283,19 @@ router.post(
   },
 );
 
+// The product-options card saves the seller's EDITED draft: the engine validates and stores it
+// through setListingOptions (the same service PUT /listings/:id/options uses).
+router.put("/ai/options-previews/:id", requireAuth, async (req, res): Promise<void> => {
+  if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+  const market = await marketFor(req);
+  const groups = ListingOptionsInput.safeParse((req.body as { groups?: unknown } | null)?.groups);
+  if (!groups.success) throw fail(400, groups.error.issues[0]?.message ?? "بيانات الخيارات غير صالحة");
+  const previewId = String(req.params.id);
+  if (!/^[0-9a-f-]{36}$/i.test(previewId)) throw fail(400, "المعاينة غير صالحة");
+  const result = await saveOptionsPreview({ previewId, ownerId: req.actor!.id, market, groups: groups.data });
+  res.json(result);
+});
+
 // Promotion review/cancel cards: the same authority as typing «تأكيد» or «إلغاء».
 router.post("/ai/promotion-actions/:id/action", requireAuth, async (req, res) => {
   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
@@ -2515,6 +2572,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         sellerContactRequested: toolResult.sellerContactRequested,
         hideMap: toolResult.hideMap,
         managementPreview: toolResult.managementPreview,
+        optionsPreview: toolResult.optionsPreview,
         draft: toolResult.draft,
         draftStep: toolResult.draftStep,
         draftReview: toolResult.draftReview,

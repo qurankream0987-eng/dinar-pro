@@ -1,0 +1,387 @@
+/**
+ * Product options in the unified conversation — the seller's turn.
+ *
+ * UNDERSTAND → REVIEW → CONFIRM: this module reads the listing, shapes the draft with the pure rules
+ * in options-draft.ts, and returns ONE card. It writes nothing: the card's confirmation (or «أكد»
+ * after it) goes through the existing review path in seller-management.ts, which calls
+ * `setListingOptions` — the same service `PUT /listings/:id/options` uses. Prices and ids stay the
+ * engine's business (lib/product-options.ts); this file never computes a price.
+ */
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
+import { aiResultSets, db, offers } from "@workspace/db";
+import { ListingOptionsInput } from "@workspace/api-zod/product-options";
+import type { marketFor } from "../lib/markets";
+import { listingOptionsOf, productOptionsEnabled, setListingOptions } from "../lib/product-options";
+import type { ToolResult } from "./tool-registry";
+import {
+  applyOptionsEdits,
+  foldArabic,
+  namedKindsWithoutValues,
+  parseOptionsMessage,
+  questionFor,
+  summarizeDraft,
+  toListingOptionsInput,
+  validateDraft,
+  type OptionsDraft,
+  type StoredOptionGroup,
+} from "./options-draft";
+
+type Market = Awaited<ReturnType<typeof marketFor>>;
+type SurfaceTurn = { tool: string; version: 1; result: ToolResult };
+
+/** The card's payload: the draft the seller reviews, never a price the browser may trust. */
+export type OptionsPreviewPayload = {
+  previewId: string;
+  mode: "REVIEW" | "READ";
+  listingId: string;
+  listingTitle: string;
+  basePrice: { minor: number; scale: number; currency: string };
+  groups: {
+    id?: string;
+    kind: string;
+    label: string;
+    selection: "SINGLE" | "MULTI";
+    required: boolean;
+    min: number;
+    max: number;
+    values: { id?: string; label: string; deltaMinor: number | null; available: boolean; colorHex?: string }[];
+  }[];
+  ask?: string;
+  status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+};
+
+type OwnedListing = {
+  id: string;
+  title: string;
+  unitPriceMinor: number | null;
+  status: string;
+  data: unknown;
+};
+
+const OPTION_WORDS = /(?:خيار|خيارات|احجام|حجم|مقاس|مقاسات|الوان|لون|اضافات|اضافه|سعه|سعات|خامه|خامات|ابعاد|نوع|انواع)/;
+/** Managing options: a buyer asking «هل فيه سعة 256؟» is never a seller turn. */
+const MANAGEMENT_WORDS = /(?:اضف|اضيف|ضيف|احذف|امسح|شيل|اجعل|خلي|خلى|غير|عدل|اعرض|ورني|وريني|اريد|ابغى|بدي|حط|ابدل|خيارات)/;
+
+export function isProductOptionsRequest(message: string) {
+  const folded = foldArabic(message);
+  return OPTION_WORDS.test(folded) && MANAGEMENT_WORDS.test(folded);
+}
+
+async function ownedListings(market: Market, actorId: string): Promise<OwnedListing[]> {
+  const rows = await db
+    .select({ id: offers.id, unitPriceMinor: offers.unitPriceMinor, status: offers.status, data: offers.data })
+    .from(offers)
+    .where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), inArray(offers.status, ["PUBLISHED", "PAUSED", "DRAFT"])))
+    .orderBy(desc(offers.updatedAt))
+    .limit(24);
+  return rows.map((row) => ({
+    id: row.id,
+    title: typeof (row.data as { title?: unknown } | null)?.title === "string" ? String((row.data as { title: string }).title) : "إعلان",
+    unitPriceMinor: row.unitPriceMinor,
+    status: row.status,
+    data: row.data,
+  }));
+}
+
+/** «برغر اللحم» picks «برغر لحم كلاسيك» by the words the seller used. */
+function bestMatch(listings: OwnedListing[], wanted: string) {
+  const tokens = foldArabic(wanted).split(/\s+/).filter((token) => token.length > 2);
+  if (!tokens.length) return undefined;
+  const scored = listings
+    .map((listing) => ({ listing, score: tokens.filter((token) => foldArabic(listing.title).includes(token)).length }))
+    .filter((entry) => entry.score > 0)
+    .sort((left, right) => right.score - left.score);
+  if (!scored.length) return undefined;
+  if (scored.length > 1 && scored[0].score === scored[1].score) return { ambiguous: scored.map((entry) => entry.listing) };
+  return { listing: scored[0].listing };
+}
+
+/** The listing the conversation is about: the last card that named exactly one of the seller's. */
+async function contextualListing(conversationId: string, market: Market, owned: OwnedListing[]) {
+  const sets = await db
+    .select({ resourceIds: aiResultSets.resourceIds })
+    .from(aiResultSets)
+    .where(and(eq(aiResultSets.conversationId, conversationId), eq(aiResultSets.marketId, market.id)))
+    .orderBy(desc(aiResultSets.createdAt))
+    .limit(6);
+  for (const set of sets) {
+    if (Array.isArray(set.resourceIds) && set.resourceIds.length === 1) {
+      const found = owned.find((listing) => listing.id === set.resourceIds[0]);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+const emptyTurn = (prompt: string, ownerId: string, listings: OwnedListing[] = []): SurfaceTurn => ({
+  tool: "productOptions",
+  version: 1,
+  result: {
+    kind: "SURFACE",
+    surface: "MY_LISTINGS",
+    resultSetId: randomUUID(),
+    resourceIds: listings.map((listing) => listing.id),
+    query: { kind: "SELLER_CONTEXT", ownerId },
+    listings: [],
+    prompt,
+  },
+});
+
+const choicesTurn = (prompt: string, ownerId: string, listings: OwnedListing[]): SurfaceTurn => ({
+  tool: "productOptions",
+  version: 1,
+  result: {
+    kind: "SURFACE",
+    surface: "MY_LISTINGS",
+    resultSetId: randomUUID(),
+    resourceIds: listings.map((listing) => listing.id),
+    query: { kind: "SELLER_CONTEXT", ownerId },
+    listings: [],
+    prompt,
+  },
+});
+
+const cardPayload = (
+  input: { previewId: string; mode: "REVIEW" | "READ"; listing: OwnedListing; market: Market; draft: OptionsDraft; status: OptionsPreviewPayload["status"]; ask?: string },
+): OptionsPreviewPayload => ({
+  previewId: input.previewId,
+  mode: input.mode,
+  listingId: input.listing.id,
+  listingTitle: input.listing.title,
+  basePrice: { minor: input.listing.unitPriceMinor ?? 0, scale: input.market.minorUnitScale, currency: input.market.currencyCode },
+  groups: input.draft.groups.map((group) => ({
+    ...(group.id ? { id: group.id } : {}),
+    kind: group.kind,
+    label: group.label,
+    selection: group.selection,
+    required: group.required,
+    min: group.min,
+    max: group.max,
+    values: group.values.map((value) => ({
+      ...(value.id ? { id: value.id } : {}),
+      label: value.label,
+      deltaMinor: value.deltaMinor,
+      available: value.available,
+      ...(value.colorHex ? { colorHex: value.colorHex } : {}),
+    })),
+  })),
+  ...(input.ask ? { ask: input.ask } : {}),
+  status: input.status,
+});
+
+export async function executeProductOptionsTurn(input: {
+  conversationId: string;
+  message: string;
+  market: Market;
+  actorId?: string;
+}): Promise<SurfaceTurn | null> {
+  if (!input.actorId) return null;
+  if (!isProductOptionsRequest(input.message)) return null;
+  const parsed = parseOptionsMessage(input.message, { scale: input.market.minorUnitScale });
+  if (!parsed.read && !parsed.listProducts && !parsed.productTitle && !parsed.edits.length) return null;
+  if (!productOptionsEnabled()) return emptyTurn("خيارات المنتجات غير متاحة حاليًا في هذا السوق؛ لم يتغير شيء.", input.actorId);
+
+  const owned = await ownedListings(input.market, input.actorId);
+  if (!owned.length) return emptyTurn("لا تملك إعلانًا منشورًا أو متوقفًا في هذا السوق بعد. أنشئ إعلانًا أولًا، ثم نضيف خياراته.", input.actorId);
+
+  let listing: OwnedListing | undefined;
+  if (parsed.productTitle) {
+    const match = bestMatch(owned, parsed.productTitle);
+    if (match && "ambiguous" in match) {
+      const numbered = match.ambiguous.slice(0, 5);
+      return choicesTurn(
+        `أي منتج تقصد؟\n${numbered.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}\nاكتب رقمه أو اسمه.`,
+        input.actorId,
+        numbered,
+      );
+    }
+    if (match && "listing" in match) listing = match.listing;
+    if (!listing)
+      return choicesTurn(
+        `لم أجد إعلانًا باسم «${parsed.productTitle}» في إعلاناتك. اختر من إعلاناتك:\n${owned.slice(0, 5).map((item, index) => `${index + 1}. ${item.title}`).join("\n")}`,
+        input.actorId,
+        owned.slice(0, 5),
+      );
+  }
+  listing ??= await contextualListing(input.conversationId, input.market, owned);
+  if (!listing) {
+    if (parsed.listProducts || owned.length > 1) {
+      const listed = owned.slice(0, 5);
+      return choicesTurn(
+        `أي منتج تريد إدارة خياراته؟\n${listed.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}`,
+        input.actorId,
+        listed,
+      );
+    }
+    listing = owned[0];
+  }
+
+  const row = await db
+    .select({ id: offers.id, unitPriceMinor: offers.unitPriceMinor, data: offers.data })
+    .from(offers)
+    .where(and(eq(offers.id, listing.id), eq(offers.sellerId, input.actorId), eq(offers.marketId, input.market.id)))
+    .limit(1);
+  if (!row.length) return emptyTurn("لم يعد هذا الإعلان متاحًا للإدارة في سوقك الحالي.", input.actorId);
+  const current = listingOptionsOf(row[0].data);
+  const stored: StoredOptionGroup[] = (current?.groups ?? []).map((group) => ({
+    id: group.id,
+    kind: group.kind,
+    label: group.label,
+    selection: group.selection,
+    required: group.required,
+    min: group.min,
+    max: group.max,
+    values: group.values.map((value) => ({
+      id: value.id,
+      label: value.label,
+      deltaMinor: value.deltaMinor,
+      available: value.available,
+      ...(value.colorHex ? { colorHex: value.colorHex } : {}),
+    })),
+  }));
+  const baseMinor = row[0].unitPriceMinor ?? 0;
+  const scale = input.market.minorUnitScale;
+  const currency = input.market.currencyCode;
+  const previewId = randomUUID();
+
+  if (parsed.read) {
+    const draft: OptionsDraft = { groups: applyOptionsEdits(stored, [], { baseMinor, scale }).draft.groups };
+    return {
+      tool: "productOptions",
+      version: 1,
+      result: {
+        kind: "SURFACE",
+        surface: "MY_LISTINGS",
+        resultSetId: previewId,
+        resourceIds: [listing.id],
+        resourceId: listing.id,
+        query: { kind: "SELLER_CONTEXT", ownerId: input.actorId },
+        listings: [],
+        optionsPreview: cardPayload({ previewId, mode: "READ", listing, market: input.market, draft, status: "CONFIRMED" }),
+        prompt:
+          draft.groups.length
+            ? `هذه خيارات «${listing.title}» كما هي محفوظة الآن. قل مثلًا: «أضف لونا كحلي بلا فرق سعر» أو «غير سعر الحجم الكبير إلى 5».`
+            : `«${listing.title}» بلا خيارات بعد. قل مثلًا: «أضف أحجامًا: صغير بدينارين، كبير بأربعة».`,
+      },
+    };
+  }
+
+  const merged = applyOptionsEdits(stored, parsed.edits, { baseMinor, scale });
+  const kinds = namedKindsWithoutValues(parsed, input.message);
+
+  if (!parsed.edits.length) {
+    const asked = kinds.length ? kinds.map(questionFor).join("\n") : questionFor("SIZE");
+    return emptyTurn(asked, input.actorId, [listing]);
+  }
+  if (merged.problems.length) return emptyTurn(merged.problems.join("\n"), input.actorId, [listing]);
+
+  const validation = validateDraft(merged.draft);
+  const ask = merged.asks[0];
+  if (!validation.length && !ask) {
+    // A complete draft: stored as a PENDING review, shown as a card. Nothing is written yet.
+    await db.insert(aiResultSets).values({
+      id: previewId,
+      conversationId: input.conversationId,
+      marketId: input.market.id,
+      query: {
+        kind: "LISTING_PREVIEW",
+        ownerId: input.actorId,
+        listingId: listing.id,
+        operation: "OPTIONS",
+        status: "PENDING",
+        expectedUpdatedAt: new Date().toISOString(),
+        optionsBody: toListingOptionsInput(merged.draft),
+        fieldLabel: "خيارات المنتج",
+        beforeValue: summarizeDraft({ groups: applyOptionsEdits(stored, [], { baseMinor, scale }).draft.groups }, { scale, currency }),
+        afterValue: summarizeDraft(merged.draft, { scale, currency }),
+        listingTitle: listing.title,
+        request: input.message.slice(0, 2000),
+      },
+      resourceIds: [listing.id],
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+    });
+    return {
+      tool: "productOptions",
+      version: 1,
+      result: {
+        kind: "SURFACE",
+        surface: "MY_LISTINGS",
+        resultSetId: previewId,
+        resourceIds: [listing.id],
+        resourceId: listing.id,
+        query: { kind: "SELLER_CONTEXT", ownerId: input.actorId },
+        listings: [],
+        managementPreview: {
+          previewId,
+          action: "OPTIONS",
+          listingId: listing.id,
+          listingTitle: listing.title,
+          fieldLabel: "خيارات المنتج",
+          beforeValue: summarizeDraft({ groups: applyOptionsEdits(stored, [], { baseMinor, scale }).draft.groups }, { scale, currency }),
+          afterValue: summarizeDraft(merged.draft, { scale, currency }),
+          status: "PENDING",
+        },
+        optionsPreview: cardPayload({ previewId, mode: "REVIEW", listing, market: input.market, draft: merged.draft, status: "PENDING" }),
+        prompt: "راجع الخيارات وعدّل ما تريد، ثم احفظ. لا يتغير المنتج قبل حفظك.",
+      },
+    };
+  }
+
+  // Incomplete: the card carries what was understood, with the one question still open.
+  return {
+    tool: "productOptions",
+    version: 1,
+    result: {
+      kind: "SURFACE",
+      surface: "MY_LISTINGS",
+      resultSetId: previewId,
+      resourceIds: [listing.id],
+      resourceId: listing.id,
+      query: { kind: "SELLER_CONTEXT", ownerId: input.actorId },
+      listings: [],
+      optionsPreview: cardPayload({
+        previewId,
+        mode: "REVIEW",
+        listing,
+        market: input.market,
+        draft: merged.draft,
+        status: "PENDING",
+        ...(ask ?? validation[0] ? { ask: ask ?? validation[0] } : {}),
+      }),
+      prompt: ask ?? validation[0] ?? "أكمل الخيارات قبل الحفظ.",
+    },
+  };
+}
+
+/**
+ * The card's save: the seller's edited draft, reviewed and validated by the engine, written through
+ * `setListingOptions` in one transaction, and the review closed in the same transaction.
+ */
+export async function saveOptionsPreview(input: {
+  previewId: string;
+  ownerId: string;
+  market: Market;
+  groups: unknown;
+}) {
+  const body = ListingOptionsInput.parse(input.groups);
+  return db.transaction(async (tx) => {
+    const [set] = await tx
+      .select()
+      .from(aiResultSets)
+      .where(and(eq(aiResultSets.id, input.previewId), eq(aiResultSets.marketId, input.market.id)))
+      .for("update")
+      .limit(1);
+    if (!set) throw Object.assign(new Error("المعاينة غير موجودة"), { status: 404 });
+    const query = set.query as { kind?: string; ownerId?: string; listingId?: string; status?: string };
+    if (query.kind !== "LISTING_PREVIEW" || query.ownerId !== input.ownerId || query.status !== "PENDING")
+      throw Object.assign(new Error("المعاينة غير صالحة أو انتهت"), { status: 409 });
+    if (!query.listingId) throw Object.assign(new Error("المعاينة غير صالحة"), { status: 409 });
+    const saved = await setListingOptions({ listingId: query.listingId, ownerId: input.ownerId, marketId: input.market.id, options: body }, tx);
+    await tx
+      .update(aiResultSets)
+      .set({ query: { ...query, status: "CONFIRMED" } })
+      .where(eq(aiResultSets.id, set.id));
+    return { status: "CONFIRMED" as const, listingId: saved.listingId, options: saved.options, updatedAt: saved.updatedAt };
+  });
+}

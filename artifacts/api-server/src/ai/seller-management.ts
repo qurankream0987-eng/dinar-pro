@@ -19,6 +19,8 @@ import { SellerBusinessInsight } from "@workspace/api-zod/conversation-runtime";
 import { buildDraftReview, ConversationDraft } from "./listing-draft";
 import { listMarketplaceCategories } from "../lib/marketplace-categories";
 import { UpdateListingBody } from "@workspace/api-zod";
+import { ListingOptionsInput } from "@workspace/api-zod/product-options";
+import { setListingOptions } from "../lib/product-options";
 import {
   sellerEmployeeDraftBinding,
   sellerEmployeeDraftBindingMatches,
@@ -52,15 +54,18 @@ import { SALES_QUESTION, salesPrompt, sellerSalesInsight } from "./seller-sales"
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type SurfaceTurn = { tool: string; version: 1; result: ToolResult };
 
-const PreviewQuery = z
+export const PreviewQuery = z
   .object({
     kind: z.literal("LISTING_PREVIEW"),
     ownerId: z.string().min(1),
     listingId: z.string().min(1),
-    operation: z.enum(["UPDATE", "PAUSE", "RESUME", "ARCHIVE"]),
+    /** OPTIONS: the product's option groups (option-turn.ts), written by setListingOptions. */
+    operation: z.enum(["UPDATE", "PAUSE", "RESUME", "ARCHIVE", "OPTIONS"]),
     status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"]),
     expectedUpdatedAt: z.string().datetime(),
     updateBody: z.record(z.string(), z.unknown()).optional(),
+    /** The reviewed option definition; validated by ListingOptionsInput when it is applied. */
+    optionsBody: z.unknown().optional(),
     fieldLabel: z.string().min(1).max(40),
     beforeValue: z.string().max(500),
     afterValue: z.string().max(500),
@@ -80,7 +85,7 @@ const SellerContextQuery = z
 
 export type ListingManagementPreview = {
   previewId: string;
-  action: "UPDATE" | "PAUSE" | "RESUME" | "ARCHIVE";
+  action: "UPDATE" | "PAUSE" | "RESUME" | "ARCHIVE" | "OPTIONS";
   listingId: string;
   listingTitle: string;
   fieldLabel: string;
@@ -95,7 +100,7 @@ export function parseListingManagementPreview(
   const parsed = z
     .object({
       previewId: z.string().uuid(),
-      action: z.enum(["UPDATE", "PAUSE", "RESUME", "ARCHIVE"]),
+      action: z.enum(["UPDATE", "PAUSE", "RESUME", "ARCHIVE", "OPTIONS"]),
       listingId: z.string().min(1),
       listingTitle: z.string().min(1),
       fieldLabel: z.string().min(1),
@@ -791,7 +796,18 @@ export async function applyListingPreviewAction(input: {
       return { status: "CANCELLED" as const, listingId: preview.listingId };
     }
 
-    if (preview.operation === "UPDATE") {
+    if (preview.operation === "OPTIONS") {
+      // The seller's reviewed option groups: the engine validates and stores them; ids stay stable.
+      await setListingOptions(
+        {
+          listingId: preview.listingId,
+          ownerId: input.ownerId,
+          marketId: input.market.id,
+          options: ListingOptionsInput.parse(preview.optionsBody),
+        },
+        tx,
+      );
+    } else if (preview.operation === "UPDATE") {
       const body = UpdateListingBody.parse(preview.updateBody);
       await updateOwnedListing(
         {
