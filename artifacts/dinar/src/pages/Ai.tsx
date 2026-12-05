@@ -29,6 +29,7 @@ import type {
 import { ChatComposer, type ReasoningEffort } from "@/features/ai/ChatComposer";
 import { publishCardSync, useCardSync } from "@/features/ai/card-sync";
 import { isChatVideoFile, uploadChatVideo, uploadListingPhoto, uploadVisualSearchPhoto } from "@/features/listing-photo-upload";
+import { isCatalogPdf, uploadCatalogPdf } from "@/features/ai/catalog-import/upload";
 import { DEFAULT_PHOTO_SEARCH_MESSAGE, isSearchPhoto } from "@/features/ai/visual-search-photo";
 import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
@@ -1607,7 +1608,38 @@ export default function AiPage() {
     },
   );
 
+  /** PDF-to-Product-Catalog: the server reads the PDF and writes the review card into this conversation. */
+  const submitCatalogPdf = async (file: File) => {
+    if (streaming || createConversation.isPending || sending.current) return;
+    sending.current = true;
+    setError("");
+    try {
+      let conversationId = activeId;
+      if (!conversationId) {
+        const conversation = await createConversation.mutateAsync();
+        conversationId = conversation.id;
+        setActiveId(conversation.id);
+      }
+      await uploadCatalogPdf(file, conversationId);
+      setSelectedPhotos([]);
+      // The server wrote the merchant's message, the reply and the card: drop the local copy so the
+      // conversation is re-read from the server (no local message is invented for the upload).
+      initializedId.current = undefined;
+      setLocalMessages(null);
+      refreshConversationData(conversationId);
+    } catch (cause) {
+      setError(friendlyError(cause, "تعذر قراءة الملف الآن."));
+    } finally {
+      sending.current = false;
+    }
+  };
+
   const submit = async () => {
+    const pdf = selectedPhotos.find(isCatalogPdf);
+    if (pdf) {
+      await submitCatalogPdf(pdf);
+      return;
+    }
     const value =
       draft.trim() ||
       (selectedPhotos.some(isChatVideoFile) ? "أرفقت فيديو" : selectedPhotos.some(isSearchPhoto) ? DEFAULT_PHOTO_SEARCH_MESSAGE : selectedPhotos.length ? "أريد انشر إعلان" : "");

@@ -4462,3 +4462,35 @@ export const storePromotionEvents = pgTable(
     check("store_promotion_events_traffic_valid", sql`${t.trafficClass} IN ('LIVE', 'TEST')`),
   ],
 );
+
+/**
+ * PDF-to-Product-Catalog (0087): one merchant's PDF import under review. Candidates live in
+ * `items` (each traceable to its page and original text) until the merchant approves; approved
+ * items become ordinary DRAFT offers, so this table never holds listings itself.
+ */
+export const catalogImports = pgTable(
+  "catalog_imports",
+  {
+    id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull().references(() => users.id),
+    marketId: text("market_id").notNull().references(() => markets.id),
+    conversationId: text("conversation_id").references(() => conversations.id, { onDelete: "set null" }),
+    sourceObjectPath: text("source_object_path").notNull(),
+    sourceSha256: text("source_sha256").notNull(),
+    fileName: text("file_name").notNull(),
+    byteSize: integer("byte_size").notNull(),
+    pageCount: integer("page_count").notNull(),
+    status: text("status").default("REVIEW").notNull(),
+    revision: integer("revision").default(0).notNull(),
+    currencyCode: text("currency_code"),
+    items: jsonb("items").$type<Record<string, any>[]>().default([]).notNull(),
+    notes: jsonb("notes").$type<Record<string, any>[]>().default([]).notNull(),
+    result: jsonb("result").$type<Record<string, any>>(),
+    ...dates(),
+  },
+  (t) => [
+    index("catalog_imports_owner_created_idx").on(t.ownerUserId, t.createdAt),
+    uniqueIndex("catalog_imports_one_open_per_file").on(t.ownerUserId, t.sourceSha256).where(sql`${t.status} = 'REVIEW'`),
+    check("catalog_imports_status_valid", sql`${t.status} IN ('REVIEW', 'SAVED', 'DISCARDED')`),
+  ],
+);

@@ -35,6 +35,8 @@ async function buildAll() {
     external: [
       "*.node",
       "sharp",
+      // PDF catalog import: pdfjs loads its own module files inside a worker thread.
+      "pdfjs-dist",
       "better-sqlite3",
       "sqlite3",
       "canvas",

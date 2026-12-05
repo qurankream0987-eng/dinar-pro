@@ -1,0 +1,568 @@
+/**
+ * PDF-to-Product-Catalog service (docs/catalog-import/PDF-CATALOG-IMPORT-DESIGN-AR.md).
+ *
+ * create  → validate the file, read it in the isolated worker, extract candidates, keep the source
+ *           PDF and the embedded images privately, write the conversation card. Nothing is listed.
+ * events  → the merchant edits / removes / restores / sets the currency / approves / discards,
+ *           guarded by the import's revision (a stale card cannot overwrite a newer state).
+ * approve → each valid selected candidate becomes an ordinary DRAFT offer (never published); its
+ *           options go through the 1B `setListingOptions`, its image through the sealed listing-photo
+ *           path. The report says exactly what was saved and what was skipped and why.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { PNG } from "pngjs";
+import { and, eq, ne } from "drizzle-orm";
+import { db, catalogImports, conversations, messages, aiUiBlocks, offers } from "@workspace/db";
+import { decimalToMinor, currencyScale } from "@workspace/global";
+import {
+  CATALOG_IMPORT_SURFACE,
+  CatalogImportEvent,
+  type CatalogImportBlocker,
+  type CatalogImportItemView,
+  type CatalogImportOptionGroup,
+  type CatalogImportPrice,
+  type CatalogImportReport,
+  type CatalogImportView,
+} from "@workspace/api-zod/catalog-import";
+import { MAX_OPTION_DELTA_MINOR } from "@workspace/api-zod/product-options";
+import { ObjectStorageService } from "../objectStorage";
+import { createPrivateListingPhotoSnapshot } from "../listing-photos";
+import { productOptionsEnabled, setListingOptions } from "../product-options";
+import { readPdf, PDF_LIMITS, type RawImage, type PdfReadFailure } from "./pdf-reader";
+import { pageLines } from "./lines";
+import { extractProducts, type ExtractedItem } from "./extract";
+
+type Market = { id: string; currencyCode: string };
+type Row = typeof catalogImports.$inferSelect;
+export type StoredItem = {
+  id: string;
+  state: "PENDING" | "REMOVED" | "SAVED";
+  name: string;
+  description?: string;
+  section?: string;
+  price?: CatalogImportPrice;
+  options: CatalogImportOptionGroup[];
+  imagePath?: string;
+  source: { page: number; lines: string[] };
+  /** Extraction issues still standing (an edit of the price clears the price ones). */
+  issues: string[];
+  edited: boolean;
+  duplicate?: { kind: "EXISTING"; listingId: string; title: string } | { kind: "IN_FILE"; itemId: string };
+  listingId?: string;
+};
+
+const failure = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, code, expose: true });
+
+/** Merchant-facing explanation of each reading failure (honest about what was not done). */
+const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS", [number, string]> = {
+  NOT_PDF: [415, "الملف ليس PDF. أرسل ملف PDF لقائمة منتجاتك."],
+  TOO_LARGE: [413, "حجم الملف أكبر من 10 ميغابايت. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
+  PDF_ENCRYPTED: [422, "الملف محمي بكلمة مرور، فلا أستطيع قراءته. أرسل نسخة غير محمية منه. لا ترسل كلمة المرور في المحادثة."],
+  PDF_MALFORMED: [422, "تعذرت قراءة الملف: يبدو تالفًا أو ليس PDF سليمًا. جرّب حفظه من جديد بصيغة PDF."],
+  PDF_TOO_MANY_PAGES: [422, `الملف أطول من ${PDF_LIMITS.maxPages} صفحة. قسّمه وأرسل كل جزء وحده.`],
+  PDF_TIMEOUT: [422, "استغرقت قراءة الملف وقتًا أطول من المسموح فأوقفتها. جرّب ملفًا أبسط أو أصغر."],
+  PDF_TOO_COMPLEX: [422, "الملف معقد جدًا للقراءة الآمنة. جرّب ملفًا أبسط أو أصغر."],
+  NO_TEXT: [422, "لم أجد نصًا قابلًا للقراءة في الملف؛ يبدو صورًا ممسوحة ضوئيًا. لا أقرأ الصور الممسوحة حاليًا، ولم أختلق أي منتج. أرسل ملف PDF فيه نص، أو أضف المنتجات بالمحادثة."],
+  NO_PRODUCTS: [422, "قرأتُ الملف لكن لم أجد فيه منتجات بأسعار أو أسماء واضحة، ولم أختلق شيئًا. أرسل قائمة فيها اسم كل منتج وسعره."],
+};
+const readFailure = (code: keyof typeof READ_FAILURES) => {
+  const [status, message] = READ_FAILURES[code];
+  return failure(status, `CATALOG_${code}`, message);
+};
+
+const normalizeTitle = (text: string) =>
+  text
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[ً-ٰٟـ]/g, "")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+
+// ─── Images ─────────────────────────────────────────────────────────────────────────────────────
+
+/** pdfjs raw image (ImageKind 1: 1-bit gray, 2: RGB, 3: RGBA) → PNG bytes; undefined if unknown. */
+export function encodePng(image: Pick<RawImage, "width" | "height" | "kind" | "data">): Buffer | undefined {
+  const { width, height, kind, data } = image;
+  const png = new PNG({ width, height });
+  const out = png.data;
+  if (kind === 3 && data.length >= width * height * 4) out.set(data.subarray(0, width * height * 4));
+  else if (kind === 2 && data.length >= width * height * 3) {
+    for (let i = 0, j = 0; i < width * height; i++, j += 3) {
+      out[i * 4] = data[j]!;
+      out[i * 4 + 1] = data[j + 1]!;
+      out[i * 4 + 2] = data[j + 2]!;
+      out[i * 4 + 3] = 255;
+    }
+  } else if (kind === 1) {
+    const rowBytes = (width + 7) >> 3;
+    if (data.length < rowBytes * height) return undefined;
+    for (let y = 0; y < height; y++)
+      for (let x = 0; x < width; x++) {
+        const on = (data[y * rowBytes + (x >> 3)]! >> (7 - (x & 7))) & 1;
+        const v = on ? 255 : 0;
+        const o = (y * width + x) * 4;
+        out[o] = out[o + 1] = out[o + 2] = v;
+        out[o + 3] = 255;
+      }
+  } else return undefined;
+  return PNG.sync.write(png);
+}
+
+const sourcePath = (ownerId: string, importId: string) => `/objects/catalog-imports/${ownerId}/${importId}/source.pdf`;
+const imagePath = (ownerId: string, importId: string, itemId: string) => `/objects/catalog-imports/${ownerId}/${importId}/${itemId}.png`;
+
+// ─── Rules on one item ──────────────────────────────────────────────────────────────────────────
+
+const FAMILY = new Set(["DINAR", "RIYAL", "LIRA"]);
+const priceCurrency = (price?: { currency?: string }) => (price?.currency && !FAMILY.has(price.currency) ? price.currency : undefined);
+
+/** The base price and per-value deltas the item would be saved with, in the market currency. */
+function pricing(item: StoredItem, market: Market) {
+  const variants = item.options.find((group) => group.pricedVariants);
+  const readable = (price?: CatalogImportPrice) => (price && price.amount !== "" ? price : undefined);
+  const toMinor = (price: CatalogImportPrice) => {
+    try {
+      return decimalToMinor(price.amount, market.currencyCode);
+    } catch {
+      return undefined;
+    }
+  };
+  let baseMinor: number | undefined;
+  const base = readable(item.price);
+  if (base) baseMinor = toMinor(base);
+  else if (variants && variants.values.every((value) => readable(value.price))) {
+    const mins = variants.values.map((value) => toMinor(value.price!));
+    if (mins.every((value) => value !== undefined)) baseMinor = Math.min(...(mins as number[]));
+  }
+  return { baseMinor, variants };
+}
+
+export function blockersOf(item: StoredItem, market: Market, optionsOn = productOptionsEnabled()): CatalogImportBlocker[] {
+  const blockers = new Set<CatalogImportBlocker>();
+  if (!item.name.trim()) blockers.add("NAME_MISSING");
+  if (item.issues.includes("PRICE_ON_REQUEST")) blockers.add("PRICE_ON_REQUEST");
+  if (item.issues.includes("MULTIPLE_PRICES")) blockers.add("MULTIPLE_PRICES");
+  const prices = [item.price, ...item.options.flatMap((group) => group.values.map((value) => value.price))].filter(Boolean) as CatalogImportPrice[];
+  if (prices.some((price) => price.amount === "")) blockers.add("PRICE_UNREADABLE");
+  for (const price of prices) {
+    const currency = priceCurrency(price);
+    if (!currency) blockers.add("CURRENCY_UNCLEAR");
+    else if (currency !== market.currencyCode) blockers.add("CURRENCY_MISMATCH");
+  }
+  const { baseMinor } = pricing(item, market);
+  if (baseMinor === undefined && !blockers.has("PRICE_ON_REQUEST") && !blockers.has("MULTIPLE_PRICES") && !blockers.has("PRICE_UNREADABLE")) blockers.add("PRICE_MISSING");
+  if (baseMinor !== undefined && baseMinor < 1) blockers.add("PRICE_MISSING");
+  // An add-on or variant whose value carries no price is fine (delta 0); a priced value must be readable.
+  if (item.options.some((group) => group.values.some((value) => value.price && priceCurrency(value.price) && value.price.amount === ""))) blockers.add("OPTION_PRICE_UNCLEAR");
+  if (item.options.length && !optionsOn) blockers.add("OPTIONS_DISABLED");
+  return [...blockers];
+}
+
+/** 1B options input for one item: deltas are differences from the base price, never negative. */
+function optionsInput(item: StoredItem, market: Market, baseMinor: number) {
+  return {
+    groups: item.options.map((group) => ({
+      kind: group.kind,
+      label: group.label || ({ SIZE: "الحجم", COLOR: "اللون", VARIANT: "النوع", CAPACITY: "السعة", MATERIAL: "الخامة", DIMENSION: "المقاس", ADDON: "إضافات" } as const)[group.kind],
+      selection: group.selection,
+      required: group.pricedVariants ? true : group.required,
+      values: group.values.map((value) => {
+        const minor = value.price && value.price.amount !== "" ? decimalToMinor(value.price.amount, market.currencyCode) : 0;
+        const delta = group.pricedVariants ? minor - baseMinor : minor;
+        if (delta < 0 || delta > MAX_OPTION_DELTA_MINOR) throw failure(400, "CATALOG_OPTION_PRICE", "سعر أحد الخيارات غير صالح");
+        return { label: value.label.slice(0, 60), deltaMinor: delta };
+      }),
+    })),
+  };
+}
+
+// ─── Views ──────────────────────────────────────────────────────────────────────────────────────
+
+export function catalogImportView(row: Row, market: Market): CatalogImportView {
+  const items = (row.items as StoredItem[]).map((item): CatalogImportItemView => ({
+    id: item.id,
+    state: item.state,
+    name: item.name,
+    ...(item.description ? { description: item.description } : {}),
+    ...(item.section ? { section: item.section } : {}),
+    ...(item.price ? { price: item.price } : {}),
+    options: item.options,
+    hasImage: Boolean(item.imagePath),
+    source: item.source,
+    edited: item.edited,
+    blockers: item.state === "PENDING" ? blockersOf(item, market) : [],
+    ...(item.duplicate ? { duplicate: item.duplicate } : {}),
+    ...(item.listingId ? { listingId: item.listingId } : {}),
+  }));
+  return {
+    id: row.id,
+    status: row.status as CatalogImportView["status"],
+    revision: row.revision,
+    fileName: row.fileName,
+    pageCount: row.pageCount,
+    marketCurrency: market.currencyCode,
+    notes: row.notes as CatalogImportView["notes"],
+    items,
+    ...(row.result ? { lastReport: row.result as CatalogImportReport } : {}),
+  };
+}
+
+async function ownedImport(id: string, ownerId: string, marketId: string, tx: any = db, lock = false): Promise<Row> {
+  const query = tx.select().from(catalogImports).where(eq(catalogImports.id, id));
+  const [row] = await (lock ? query.for("update") : query);
+  // Another merchant's import reads exactly like a missing one (no existence oracle).
+  if (!row || row.ownerUserId !== ownerId || row.marketId !== marketId) throw failure(404, "CATALOG_IMPORT_NOT_FOUND", "الاستيراد غير موجود");
+  return row;
+}
+
+export async function getCatalogImport(input: { id: string; ownerId: string; market: Market }) {
+  return catalogImportView(await ownedImport(input.id, input.ownerId, input.market.id), input.market);
+}
+
+export async function catalogImportItemImage(input: { id: string; itemId: string; ownerId: string; market: Market }) {
+  const row = await ownedImport(input.id, input.ownerId, input.market.id);
+  const item = (row.items as StoredItem[]).find((candidate) => candidate.id === input.itemId);
+  if (!item?.imagePath) throw failure(404, "CATALOG_IMAGE_NOT_FOUND", "لا توجد صورة لهذا المنتج");
+  const file = await new ObjectStorageService().getObjectEntityFile(item.imagePath);
+  const [bytes] = await file.download();
+  return bytes as Buffer;
+}
+
+// ─── Create ─────────────────────────────────────────────────────────────────────────────────────
+
+function itemsFrom(extracted: ExtractedItem[], existing: { id: string; title: string }[]): StoredItem[] {
+  const byTitle = new Map(existing.map((row) => [normalizeTitle(row.title), row]));
+  const seen = new Map<string, string>();
+  return extracted.map((item) => {
+    const key = normalizeTitle(item.name);
+    const match = key ? byTitle.get(key) : undefined;
+    const twin = key ? seen.get(key) : undefined;
+    if (key && !twin) seen.set(key, item.id);
+    const options: CatalogImportOptionGroup[] = item.options.map((group) => ({
+      kind: group.kind,
+      label: group.label.slice(0, 40),
+      selection: group.selection,
+      required: group.required,
+      ...(group.pricedVariants ? { pricedVariants: true } : {}),
+      values: group.values.slice(0, 24).map((value) => ({ label: value.label.slice(0, 60), ...(value.price ? { price: value.price } : {}) })),
+    }));
+    return {
+      id: item.id,
+      state: "PENDING",
+      name: item.name.slice(0, 120),
+      ...(item.description ? { description: item.description.slice(0, 2000) } : {}),
+      ...(item.section ? { section: item.section.slice(0, 120) } : {}),
+      ...(item.price ? { price: item.price } : {}),
+      options: options.slice(0, 8),
+      source: { page: item.source.page, lines: item.source.lines.slice(0, 12).map((line) => line.slice(0, 300)) },
+      issues: [...item.issues],
+      edited: false,
+      ...(match ? { duplicate: { kind: "EXISTING" as const, listingId: match.id, title: match.title } } : twin ? { duplicate: { kind: "IN_FILE" as const, itemId: twin } } : {}),
+    };
+  });
+}
+
+/**
+ * The family currency of the document ("دينار" alone) is the market's own currency only when the
+ * merchant says so (SET_CURRENCY); here an item keeps exactly what its line printed.
+ */
+export async function createCatalogImport(input: { ownerId: string; market: Market; conversationId?: string; fileName: string; bytes: Buffer }) {
+  const { ownerId, market, bytes } = input;
+  if (bytes.length > PDF_LIMITS.maxBytes) throw readFailure("TOO_LARGE");
+  if (bytes.length < 8 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw readFailure("NOT_PDF");
+  const fileName = (input.fileName.normalize("NFKC").replace(/[\u0000-\u001f\u007f/\\]+/g, " ").trim() || "catalog.pdf").slice(0, 255);
+  if (input.conversationId) {
+    const [conversation] = await db.select().from(conversations).where(eq(conversations.id, input.conversationId));
+    if (!conversation || conversation.kind !== "AI" || conversation.ownerUserId !== ownerId || conversation.marketId !== market.id)
+      throw failure(404, "CONVERSATION_NOT_FOUND", "المحادثة غير موجودة");
+  }
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  // The same file already under review: the same import comes back (no second copy).
+  const [open] = await db
+    .select()
+    .from(catalogImports)
+    .where(and(eq(catalogImports.ownerUserId, ownerId), eq(catalogImports.sourceSha256, sha256), eq(catalogImports.status, "REVIEW")));
+  if (open && open.marketId === market.id) return { view: catalogImportView(open, market), created: false };
+
+  const read = await readPdf(bytes);
+  if (!read.ok) throw readFailure(read.code);
+  const lines = read.pages.flatMap((page) => pageLines(page.page, page.items, page.width));
+  const images = read.pages.flatMap((page) => page.images.map((image, index) => ({ ...image, page: page.page, index })));
+  const extraction = extractProducts(lines, images);
+  if (!lines.length) throw readFailure("NO_TEXT");
+  if (!extraction.items.length) throw readFailure("NO_PRODUCTS");
+
+  const existing = await db
+    .select({ id: offers.id, data: offers.data })
+    .from(offers)
+    .where(and(eq(offers.sellerId, ownerId), eq(offers.marketId, market.id), ne(offers.status, "ARCHIVED")))
+    .limit(2000);
+  const items = itemsFrom(
+    extraction.items.slice(0, 500),
+    existing.map((row) => ({ id: row.id, title: String(row.data?.title ?? "") })).filter((row) => row.title),
+  );
+  const id = randomUUID();
+  const storage = new ObjectStorageService();
+  const written: string[] = [];
+  try {
+    await storage.saveObjectEntityFromBuffer(sourcePath(ownerId, id), bytes, "application/pdf");
+    written.push(sourcePath(ownerId, id));
+    for (const item of items) {
+      const ref = extraction.items.find((candidate) => candidate.id === item.id)?.image;
+      const image = ref && read.pages[ref.page - 1]?.images[ref.index];
+      const png = image ? encodePng(image) : undefined;
+      if (!png || png.length > 5 * 1024 * 1024) continue;
+      const path = imagePath(ownerId, id, item.id);
+      await storage.saveObjectEntityFromBuffer(path, png, "image/png");
+      written.push(path);
+      item.imagePath = path;
+    }
+    const view = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .insert(catalogImports)
+        .values({
+          id,
+          ownerUserId: ownerId,
+          marketId: market.id,
+          conversationId: input.conversationId ?? null,
+          sourceObjectPath: sourcePath(ownerId, id),
+          sourceSha256: sha256,
+          fileName,
+          byteSize: bytes.length,
+          pageCount: read.pageCount,
+          items,
+          notes: extraction.notes,
+        })
+        .returning();
+      const view = catalogImportView(row!, market);
+      if (input.conversationId) await writeConversation(tx, input.conversationId, view, fileName);
+      return view;
+    });
+    return { view, created: true };
+  } catch (error) {
+    // Nothing half-made stays behind: the stored copies go when the import is not recorded.
+    await removeObjects(written);
+    if ((error as { code?: string })?.code === "23505") {
+      const [raced] = await db.select().from(catalogImports).where(and(eq(catalogImports.ownerUserId, ownerId), eq(catalogImports.sourceSha256, sha256), eq(catalogImports.status, "REVIEW")));
+      if (raced && raced.marketId === market.id) return { view: catalogImportView(raced, market), created: false };
+    }
+    throw error;
+  }
+}
+
+async function removeObjects(paths: string[]) {
+  const storage = new ObjectStorageService();
+  for (const path of paths) {
+    try {
+      const file = await storage.getObjectEntityFile(path);
+      await file.delete({ ignoreNotFound: true });
+    } catch {
+      /* already gone */
+    }
+  }
+}
+
+export function summaryText(view: CatalogImportView) {
+  const pending = view.items.filter((item) => item.state === "PENDING");
+  const ready = pending.filter((item) => !item.blockers.length).length;
+  const unclear = pending.length - ready;
+  const duplicates = pending.filter((item) => item.duplicate).length;
+  return [
+    `قرأتُ «${view.fileName}» (${view.pageCount} ${view.pageCount === 1 ? "صفحة" : "صفحات"}) ووجدتُ ${pending.length} منتجًا.`,
+    ready ? `${ready} جاهز للحفظ كمسودة.` : "",
+    unclear ? `${unclear} يحتاج توضيحًا منك قبل الحفظ (سعر أو عملة غير واضحة).` : "",
+    duplicates ? `${duplicates} يشبه منتجًا لديك أو مكررًا في الملف؛ لم أدمج شيئًا، راجعه.` : "",
+    "راجع البطاقات وعدّل ما يلزم. لن يُحفظ شيء قبل موافقتك، والمحفوظ يكون مسودة غير منشورة.",
+  ].filter(Boolean).join(" ");
+}
+
+async function writeConversation(tx: any, conversationId: string, view: CatalogImportView, fileName: string) {
+  const now = Date.now();
+  await tx.insert(messages).values({
+    id: randomUUID(),
+    conversationId,
+    senderId: null,
+    actor: "USER",
+    contentType: "TEXT",
+    body: `📄 ${fileName}`,
+    metadata: { catalogImportId: view.id, attachment: "PDF" },
+    createdAt: new Date(now),
+    updatedAt: new Date(now),
+  });
+  const [assistant] = await tx
+    .insert(messages)
+    .values({
+      id: randomUUID(),
+      conversationId,
+      senderId: null,
+      actor: "ASSISTANT",
+      contentType: "TEXT",
+      body: summaryText(view),
+      metadata: { catalogImportId: view.id },
+      createdAt: new Date(now + 1),
+      updatedAt: new Date(now + 1),
+    })
+    .returning();
+  await tx.insert(aiUiBlocks).values({
+    id: randomUUID(),
+    conversationId,
+    messageId: assistant.id,
+    blockType: "SURFACE",
+    version: 1,
+    // The conversation's block shape (resultSetId + listings) with no listings: the card reads the
+    // live import by id, so the block holds no product data of its own.
+    payload: { surface: CATALOG_IMPORT_SURFACE, importId: view.id, resultSetId: view.id, listings: [] },
+    ordinal: 0,
+  });
+  await tx.update(conversations).set({ updatedAt: new Date(now + 1) }).where(eq(conversations.id, conversationId));
+}
+
+// ─── Events ─────────────────────────────────────────────────────────────────────────────────────
+
+const PRICE_ISSUES = ["MISSING_PRICE", "PRICE_ON_REQUEST", "MULTIPLE_PRICES", "CURRENCY_UNCLEAR", "AMBIGUOUS_NUMBER"];
+
+export async function applyCatalogImportEvent(input: { id: string; ownerId: string; market: Market; event: unknown }) {
+  const event = CatalogImportEvent.parse(input.event);
+  const { market, ownerId } = input;
+  const removeAfter: string[] = [];
+  const result = await db.transaction(async (tx) => {
+    const row = await ownedImport(input.id, ownerId, market.id, tx, true);
+    if (row.status !== "REVIEW") throw failure(409, "CATALOG_IMPORT_CLOSED", "انتهت مراجعة هذا الملف");
+    if (event.revision !== row.revision) throw failure(409, "CATALOG_IMPORT_STALE", "تغيّرت المراجعة منذ آخر عرض. حدّث البطاقة ثم أعد المحاولة.");
+    const items = structuredClone(row.items as StoredItem[]);
+    const find = (itemId: string) => {
+      const item = items.find((candidate) => candidate.id === itemId);
+      if (!item) throw failure(404, "CATALOG_ITEM_NOT_FOUND", "المنتج غير موجود في هذا الملف");
+      if (item.state === "SAVED") throw failure(409, "CATALOG_ITEM_SAVED", "حُفظ هذا المنتج مسودة؛ عدّله من منتجاتك");
+      return item;
+    };
+    let status: Row["status"] = "REVIEW";
+    let report: CatalogImportReport | undefined;
+    switch (event.type) {
+      case "EDIT": {
+        const item = find(event.itemId);
+        const { patch } = event;
+        if (patch.name !== undefined) item.name = patch.name;
+        if (patch.description !== undefined) {
+          if (patch.description) item.description = patch.description;
+          else delete item.description;
+        }
+        if (patch.price) {
+          item.price = { raw: item.price?.raw ?? "", amount: patch.price.amount, currency: patch.price.currency };
+          item.issues = item.issues.filter((issue) => !PRICE_ISSUES.includes(issue));
+          // A product with its own price no longer takes it from a priced size list.
+          item.options = item.options.map((group) => ({ ...group, pricedVariants: undefined }));
+        }
+        if (patch.options) item.options = patch.options;
+        item.edited = true;
+        break;
+      }
+      case "REMOVE":
+        find(event.itemId).state = "REMOVED";
+        break;
+      case "RESTORE": {
+        const item = find(event.itemId);
+        if (item.state === "REMOVED") item.state = "PENDING";
+        break;
+      }
+      case "SET_CURRENCY": {
+        // Only fills what the document left open (no currency, or only "دينار"/"ريال"/"ليرة").
+        const fill = (price?: CatalogImportPrice) => {
+          if (price && !priceCurrency(price)) price.currency = event.currency;
+        };
+        for (const item of items) {
+          if (item.state !== "PENDING") continue;
+          fill(item.price);
+          for (const group of item.options) for (const value of group.values) fill(value.price);
+          if (item.issues.includes("CURRENCY_UNCLEAR")) item.issues = item.issues.filter((issue) => issue !== "CURRENCY_UNCLEAR");
+        }
+        break;
+      }
+      case "DISCARD":
+        status = "DISCARDED";
+        // Nothing was approved: the merchant's file and images are not kept.
+        if (!items.some((item) => item.state === "SAVED")) removeAfter.push(row.sourceObjectPath);
+        for (const item of items) if (item.imagePath && item.state !== "SAVED") removeAfter.push(item.imagePath);
+        break;
+      case "APPROVE": {
+        report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds });
+        if (items.every((item) => item.state !== "PENDING")) status = "SAVED";
+        break;
+      }
+    }
+    const [updated] = await tx
+      .update(catalogImports)
+      .set({ items, status, revision: row.revision + 1, ...(report ? { result: report } : {}), updatedAt: new Date() })
+      .where(eq(catalogImports.id, row.id))
+      .returning();
+    return { view: catalogImportView(updated!, market), report };
+  });
+  if (removeAfter.length) await removeObjects(removeAfter);
+  return result;
+}
+
+async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[] }): Promise<CatalogImportReport> {
+  const { items, market, ownerId, row } = input;
+  const requested = input.itemIds === "ALL_VALID" ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
+  const report: CatalogImportReport = { saved: [], skipped: [] };
+  currencyScale(market.currencyCode);
+  for (const itemId of requested) {
+    const item = items.find((candidate) => candidate.id === itemId);
+    if (!item) {
+      report.skipped.push({ itemId, name: "", reasons: ["NOT_FOUND"] });
+      continue;
+    }
+    if (item.state !== "PENDING") {
+      report.skipped.push({ itemId, name: item.name, reasons: [item.state === "SAVED" ? "ALREADY_SAVED" : "REMOVED"] });
+      continue;
+    }
+    const blockers = blockersOf(item, market);
+    if (blockers.length) {
+      report.skipped.push({ itemId, name: item.name, reasons: blockers });
+      continue;
+    }
+    const { baseMinor } = pricing(item, market);
+    const listingId = randomUUID();
+    let photo: string | undefined;
+    if (item.imagePath) {
+      try {
+        const file = await new ObjectStorageService().getObjectEntityFile(item.imagePath);
+        const [bytes] = await file.download();
+        photo = await createPrivateListingPhotoSnapshot(ownerId, "image/png", bytes as Buffer);
+      } catch {
+        photo = undefined; // The product is still saved; the report says the image was not kept.
+      }
+    }
+    await tx.insert(offers).values({
+      id: listingId,
+      sellerId: ownerId,
+      marketId: market.id,
+      status: "DRAFT",
+      unitPriceMinor: baseMinor!,
+      pricingMode: "FIXED",
+      // A PDF does not state stock: the draft starts without a quantity limit and the merchant sets it before publishing.
+      inventoryMode: "UNLIMITED",
+      availableQuantity: null,
+      data: {
+        title: item.name,
+        description: item.description ?? "",
+        category: "",
+        attributes: {},
+        pricingMode: "FIXED",
+        ...(photo ? { imageUrl: photo, imageUrls: [photo] } : {}),
+        rating: 0,
+        reviewCount: 0,
+        catalogImport: { importId: row.id, itemId: item.id, page: item.source.page, ...(item.section ? { section: item.section } : {}) },
+      },
+    });
+    if (item.options.length) await setListingOptions({ listingId, ownerId, marketId: market.id, options: optionsInput(item, market, baseMinor!) }, tx);
+    item.state = "SAVED";
+    item.listingId = listingId;
+    report.saved.push({ itemId: item.id, listingId, title: item.name });
+    if (item.imagePath && !photo) report.skipped.push({ itemId: item.id, name: item.name, reasons: ["IMAGE_NOT_KEPT"] });
+  }
+  return report;
+}

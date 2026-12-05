@@ -346,5 +346,9 @@
   {
     "tag": "0086_cart_item_option_selection",
     "sha256": "53db63eb224e51d872154aceb35769d8381cee6499ac5de8cb317ba12c2fc68d"
+  },
+  {
+    "tag": "0087_catalog_imports",
+    "sha256": "8063bdba43e3369b973c47f4ecaf26807e1008bc5fde30fcd30e8dd522d0953e"
   }
 ]

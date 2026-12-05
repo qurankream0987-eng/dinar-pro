@@ -225,6 +225,8 @@ const CORE_SURFACE_TOKENS = [
   "PAYMENT_REVIEW",
   "SELLER_INVENTORY",
   "TUTORIAL_VIDEO_CARD",
+  // PDF-to-Product-Catalog: the merchant's PDF import under review (server-owned, live by id).
+  "CATALOG_IMPORT",
 ] as const;
 
 export const CONVERSATION_SURFACE_TOKENS = [
@@ -383,6 +385,7 @@ export const CONVERSATION_SURFACE_REGISTRY = {
     "assistant-advice",
   ),
   TUTORIAL_VIDEO_CARD: surface(["TUTORIAL_VIDEO_CARD"], "local-tutorial"),
+  CATALOG_IMPORT_CARD: surface(["CATALOG_IMPORT"], "catalog-import"),
   PRODUCT_CONTROL_SURFACE: surface(
     CONVERSATION_SURFACE_FAMILIES.control,
     "product-control",

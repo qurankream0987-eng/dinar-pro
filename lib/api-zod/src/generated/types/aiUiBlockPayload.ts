@@ -70,6 +70,8 @@ export type AiUiBlockPayload = {
   managementPreview?: AiUiBlockPayloadManagementPreview;
   surface?: AiUiBlockPayloadSurface;
   tutorial?: AiTutorialPayload;
+  /** PDF-to-Product-Catalog only. The merchant's import the CATALOG_IMPORT card reads live from the owner-only GET /catalog-imports/{id}; the block carries no product data. */
+  importId?: string;
   /** For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing. */
   authMode?: AiUiBlockPayloadAuthMode;
   /** Guest-only marker allowing same-market seller intent to be resumed after authentication. */

@@ -24,6 +24,7 @@
     "./p2-contact-consent.test.tsx",
     "./p2-payment-recommendation.test.tsx",
     "./smart-card-sync.test.ts",
-    "./p1b-product-options.test.tsx"
+    "./p1b-product-options.test.tsx",
+    "./catalog-import-card.test.tsx"
   ]
 }

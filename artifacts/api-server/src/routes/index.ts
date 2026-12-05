@@ -33,6 +33,7 @@ import dealPayments from "./deal-payments";
 import merchantPolicies from "./merchant-policies";
 import securityIncidents from "./security-incidents";
 import whop from "./whop";
+import catalogImports from "./catalog-imports";
 const router: IRouter = Router();
 router.use(adminMarkets);
 router.use(adminDisputes);
@@ -49,6 +50,8 @@ router.use(smartStore);
 router.use(marketplace);
 router.use(profileAvatar);
 router.use(listingPhotos);
+// PDF-to-Product-Catalog: owner-only review of a merchant PDF; approved items become DRAFT offers.
+router.use(catalogImports);
 router.use(visualSearch);
 router.use(chatVideo);
 router.use(ai);

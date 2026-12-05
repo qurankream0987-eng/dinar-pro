@@ -1,0 +1,65 @@
+/**
+ * PDF-to-Product-Catalog routes (docs/catalog-import/PDF-CATALOG-IMPORT-DESIGN-AR.md).
+ * Owner-only: every read and write is scoped to the signed-in merchant and their market; another
+ * merchant's import answers 404. The PDF arrives as the raw request body (≤ 10 MB).
+ */
+import express, { Router, type IRouter } from "express";
+import { requireAuth } from "../lib/auth";
+import { marketFor } from "../lib/markets";
+import { consumeRateLimit } from "../lib/auth-rate-limiter";
+import { CATALOG_IMPORT_MAX_BYTES } from "@workspace/api-zod/catalog-import";
+import {
+  applyCatalogImportEvent,
+  catalogImportItemImage,
+  createCatalogImport,
+  getCatalogImport,
+} from "../lib/catalog-import/service";
+
+const router: IRouter = Router();
+
+router.post(
+  "/catalog-imports",
+  requireAuth,
+  express.raw({ type: "application/pdf", limit: CATALOG_IMPORT_MAX_BYTES + 1 }),
+  async (req, res) => {
+    const limited = await consumeRateLimit([{ scope: "catalog-import-actor", value: req.actor!.id }], 3600, 20);
+    if (limited) {
+      res.setHeader("Retry-After", String(limited.retryAfterSeconds));
+      res.status(429).json({ error: "أرسلت ملفات كثيرة خلال ساعة. حاول لاحقًا.", code: "CATALOG_RATE_LIMITED" });
+      return;
+    }
+    const market = await marketFor(req);
+    const rawName = req.get("X-File-Name");
+    let fileName = "catalog.pdf";
+    try {
+      if (rawName) fileName = decodeURIComponent(rawName);
+    } catch {
+      /* keep the default name */
+    }
+    const conversationId = typeof req.query.conversationId === "string" && req.query.conversationId ? req.query.conversationId.slice(0, 64) : undefined;
+    const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const { view, created } = await createCatalogImport({ ownerId: req.actor!.id, market, conversationId, fileName, bytes });
+    res.status(created ? 201 : 200).json(view);
+  },
+);
+
+router.get("/catalog-imports/:id", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  res.json(await getCatalogImport({ id: String(req.params.id), ownerId: req.actor!.id, market }));
+});
+
+router.get("/catalog-imports/:id/items/:itemId/image", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  const bytes = await catalogImportItemImage({ id: String(req.params.id), itemId: String(req.params.itemId), ownerId: req.actor!.id, market });
+  res.setHeader("Content-Type", "image/png");
+  res.setHeader("Cache-Control", "private, max-age=300");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.send(bytes);
+});
+
+router.post("/catalog-imports/:id/events", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  res.json(await applyCatalogImportEvent({ id: String(req.params.id), ownerId: req.actor!.id, market, event: req.body }));
+});
+
+export default router;

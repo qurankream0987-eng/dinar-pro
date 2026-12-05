@@ -99,6 +99,8 @@ export type AiUiBlock = {
     commerce?: CommercialPayload;
     tutorial?: TutorialPayload;
     surface?: ConversationSurfaceToken;
+    /** PDF-to-Product-Catalog: the import the CATALOG_IMPORT card reads live (owner-only route). */
+    importId?: string;
     /** Wave 03: the server's typed, versioned envelope governing this card. */
     card?: CardEnvelope;
     /** G2 server-built advice (scope-labelled) and negotiation views. */

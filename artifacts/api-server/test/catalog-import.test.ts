@@ -1,0 +1,298 @@
+/**
+ * PDF-to-Product-Catalog — real HTTP against an isolated local database (docs/catalog-import).
+ *
+ * The merchant uploads real PDFs (test/fixtures/catalog-import), reviews the candidates in the
+ * conversation card, edits / removes / approves, and only approved candidates become DRAFT offers
+ * (options through the 1B contract, images as sealed listing photos). Object storage is an
+ * in-memory stand-in on ObjectStorageService.prototype; no network, no model.
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { and, eq, inArray } from "drizzle-orm";
+import { aiUiBlocks, catalogImports, db, messages, offers, pool } from "@workspace/db";
+import { ListingOptions } from "@workspace/api-zod/product-options";
+import { CatalogImportView } from "@workspace/api-zod/catalog-import";
+import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+
+const stored = new Map<string, { bytes: Buffer; contentType: string; owner?: string; visibility?: string }>();
+const storage = ObjectStorageService.prototype as any;
+storage.saveObjectEntityFromBuffer = async (path: string, bytes: Buffer, contentType: string) => {
+  if (stored.has(path)) return false;
+  stored.set(path, { bytes: Buffer.from(bytes), contentType });
+  return true;
+};
+storage.getObjectEntityFile = async (path: string) => {
+  const entry = stored.get(path);
+  if (!entry) throw new ObjectNotFoundError();
+  return {
+    name: path,
+    getMetadata: async () => [{ size: String(entry.bytes.length), contentType: entry.contentType, generation: "1" }],
+    download: async () => [Buffer.from(entry.bytes)],
+    delete: async () => void stored.delete(path),
+  };
+};
+storage.trySetObjectEntityAclPolicy = async (path: string, policy: { owner: string; visibility: string }) => {
+  const entry = stored.get(path);
+  if (!entry) throw new ObjectNotFoundError();
+  Object.assign(entry, policy);
+  return path;
+};
+storage.canAccessObjectEntity = async ({ userId, objectFile }: { userId?: string; objectFile: { name: string } }) => {
+  const entry = stored.get(objectFile.name);
+  return Boolean(entry && (entry.visibility === "public" || entry.owner === userId));
+};
+
+const { default: app } = await import("../src/app");
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((resolve) => server.once("listening", resolve));
+const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
+const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`../test/fixtures/catalog-import/${name}`, import.meta.url)));
+
+let ip = 0;
+async function request(path: string, method = "GET", body?: unknown, cookie = "", raw?: { bytes: Buffer; name?: string; type?: string }) {
+  const response = await fetch(base + path, {
+    method,
+    headers: {
+      ...(raw ? { "content-type": raw.type ?? "application/pdf", ...(raw.name ? { "X-File-Name": encodeURIComponent(raw.name) } : {}) } : method !== "GET" ? { "content-type": "application/json" } : {}),
+      ...(cookie ? { cookie } : {}),
+      ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.71.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` } : {}),
+    },
+    body: method === "GET" ? undefined : raw ? new Uint8Array(raw.bytes) : JSON.stringify(body ?? {}),
+  });
+  const buffer = Buffer.from(await response.arrayBuffer());
+  let data: any;
+  try {
+    data = JSON.parse(buffer.toString("utf8"));
+  } catch {
+    data = undefined;
+  }
+  return { status: response.status, data, buffer, raw: buffer.toString("utf8").slice(0, 400), contentType: response.headers.get("content-type") ?? "", cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "" };
+}
+const phoneBase = 51_450_000 + ((Date.now() + process.pid + 17) % 150_000);
+let offset = 0;
+async function register(name: string) {
+  const phoneNumber = String(phoneBase + 3 * offset++);
+  const started = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const verified = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: started.data.challengeId, code: started.data.developmentCode });
+  const password = `Pdf-${randomUUID().slice(0, 10)}!`;
+  const registered = await request("/auth/register", "POST", { displayName: name, phoneCountryCode: "+965", phoneNumber, accountCountry: "KW", password, confirmPassword: password, acceptTerms: true, verificationToken: verified.data.verificationToken });
+  assert.equal(registered.status, 201, registered.raw);
+  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, registered.cookie)).status, 200);
+  return { id: registered.data.user.id as string, cookie: registered.cookie };
+}
+const upload = (actor: { cookie: string }, name: string, conversationId?: string, bytes = fixture(name)) =>
+  request(`/catalog-imports${conversationId ? `?conversationId=${conversationId}` : ""}`, "POST", undefined, actor.cookie, { bytes, name });
+const send = (actor: { cookie: string }, view: { id: string; revision: number }, event: Record<string, unknown>) =>
+  request(`/catalog-imports/${view.id}/events`, "POST", { revision: view.revision, ...event }, actor.cookie);
+const item = (view: any, name: string, nth = 0) => {
+  const found = view.items.filter((candidate: any) => candidate.name === name)[nth];
+  assert.ok(found, `missing ${name}`);
+  return found;
+};
+
+const merchant = await register("تاجر المنيو");
+const other = await register("تاجر آخر");
+const conversationId = (await request("/ai/conversations", "POST", {}, merchant.cookie)).data.id as string;
+// An existing product of this merchant: the import must flag it, not overwrite or merge it.
+const existing = await request("/listings", "POST", {
+  title: "عصير برتقال 250 مل", description: "عصير برتقال طازج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
+  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+}, merchant.cookie);
+assert.equal(existing.status, 201, existing.raw);
+const existingId: string = existing.data.id;
+
+let menu: any;
+
+await test("CI-01 Arabic menu PDF in the conversation: candidates, card block, nothing listed; same file returns the same import", async () => {
+  const before = await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id));
+  const created = await upload(merchant, "ar-menu.pdf", conversationId);
+  assert.equal(created.status, 201, created.raw);
+  menu = CatalogImportView.parse(created.data);
+  assert.equal(menu.status, "REVIEW");
+  assert.equal(menu.pageCount, 2);
+  assert.equal(menu.marketCurrency, "JOD");
+  assert.ok(menu.items.length >= 7);
+  const after = await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id));
+  assert.equal(after.length, before.length, "nothing becomes a product before approval");
+  // The conversation got the merchant's file message, Jassim's summary and the live card.
+  const rows = await db.select().from(messages).where(eq(messages.conversationId, conversationId));
+  assert.deepEqual(rows.map((row) => row.actor).sort(), ["ASSISTANT", "USER"]);
+  assert.ok(rows.find((row) => row.actor === "ASSISTANT")!.body.includes("لن يُحفظ شيء قبل موافقتك"));
+  const [block] = await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId));
+  assert.deepEqual(block!.payload, { surface: "CATALOG_IMPORT", importId: menu.id, resultSetId: menu.id, listings: [] });
+  // The conversation as the app reads it carries the card block (id only, no product data).
+  const read = await request(`/ai/conversations/${conversationId}`, "GET", undefined, merchant.cookie);
+  assert.equal(read.status, 200, read.raw);
+  const blocks = (read.data.messages ?? []).flatMap((message: any) => message.blocks ?? []);
+  const card = blocks.find((b: any) => b.payload?.surface === "CATALOG_IMPORT");
+  assert.ok(card, "the CATALOG_IMPORT block is served to the app");
+  assert.equal(card.payload.importId, menu.id);
+  // The source PDF is kept privately for traceability.
+  const [row] = await db.select().from(catalogImports).where(eq(catalogImports.id, menu.id));
+  assert.deepEqual(stored.get(row!.sourceObjectPath)?.bytes, fixture("ar-menu.pdf"));
+  assert.ok(row!.sourceObjectPath.startsWith(`/objects/catalog-imports/${merchant.id}/`));
+  const again = await upload(merchant, "ar-menu.pdf", conversationId);
+  assert.equal(again.status, 200);
+  assert.equal(again.data.id, menu.id);
+  assert.equal((await db.select().from(messages).where(eq(messages.conversationId, conversationId))).length, 2, "no second card");
+});
+
+await test("CI-02 review state: blockers explain what needs the merchant, duplicates are flagged and never merged", async () => {
+  const classic = item(menu, "برغر كلاسيك");
+  assert.deepEqual(classic.blockers, []);
+  assert.equal(classic.hasImage, true);
+  assert.deepEqual(classic.source.page, 1);
+  assert.equal(item(menu, "برغر كلاسيك", 1).duplicate.kind, "IN_FILE");
+  assert.equal(item(menu, "برغر كلاسيك", 1).duplicate.itemId, classic.id);
+  assert.deepEqual(item(menu, "برغر نباتي").blockers, ["PRICE_ON_REQUEST"]);
+  assert.deepEqual(item(menu, "قهوة عربية").blockers, ["CURRENCY_UNCLEAR"]);
+  assert.ok(menu.items.find((i: any) => i.name.startsWith("كيك")).blockers.includes("MULTIPLE_PRICES"));
+  assert.deepEqual(item(menu, "برغر دجاج").blockers, [], "a price per size is a valid price");
+  assert.deepEqual(item(menu, "عصير برتقال 250 مل").duplicate, { kind: "EXISTING", listingId: existingId, title: "عصير برتقال 250 مل" });
+});
+
+await test("CI-03 ownership: another merchant cannot read, see images of, or change this import", async () => {
+  const classic = item(menu, "برغر كلاسيك");
+  const image = await request(`/catalog-imports/${menu.id}/items/${classic.id}/image`, "GET", undefined, merchant.cookie);
+  assert.equal(image.status, 200);
+  assert.equal(image.contentType, "image/png");
+  assert.deepEqual([...image.buffer.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal((await request(`/catalog-imports/${menu.id}`, "GET", undefined, other.cookie)).status, 404);
+  assert.equal((await request(`/catalog-imports/${menu.id}/items/${classic.id}/image`, "GET", undefined, other.cookie)).status, 404);
+  assert.equal((await send(other, menu, { type: "REMOVE", itemId: classic.id })).status, 404);
+  assert.equal((await request(`/catalog-imports/${menu.id}`, "GET")).status, 401);
+  // Uploading into someone else's conversation is refused and nothing is kept.
+  const count = stored.size;
+  assert.equal((await upload(other, "images.pdf", conversationId)).status, 404);
+  assert.equal(stored.size, count);
+});
+
+await test("CI-04 edits, removal, restore, the merchant's currency, and stale revisions", async () => {
+  const cake = menu.items.find((i: any) => i.name.startsWith("كيك"));
+  const stale = { ...menu };
+  let res = await send(merchant, menu, { type: "EDIT", itemId: cake.id, patch: { name: "كيك الشوكولاتة", price: { amount: "4.500", currency: "JOD" } } });
+  assert.equal(res.status, 200, res.raw);
+  menu = res.data.view;
+  assert.equal(menu.revision, stale.revision + 1);
+  const edited = item(menu, "كيك الشوكولاتة");
+  assert.deepEqual([edited.price.amount, edited.edited, edited.blockers], ["4.500", true, []]);
+  res = await send(merchant, stale, { type: "REMOVE", itemId: cake.id });
+  assert.equal(res.status, 409, "an old card cannot overwrite a newer state");
+  assert.equal(res.data.code, "CATALOG_IMPORT_STALE");
+  res = await send(merchant, menu, { type: "SET_CURRENCY", currency: "JOD" });
+  menu = res.data.view;
+  assert.deepEqual(item(menu, "قهوة عربية").blockers, [], "«دينار» became JOD only because the merchant said so");
+  assert.equal(item(menu, "قهوة عربية").price.raw, "1.000 دينار", "the printed price is still kept");
+  const veggie = item(menu, "برغر نباتي");
+  res = await send(merchant, menu, { type: "REMOVE", itemId: veggie.id });
+  menu = res.data.view;
+  assert.equal(item(menu, "برغر نباتي").state, "REMOVED");
+  res = await send(merchant, menu, { type: "RESTORE", itemId: veggie.id });
+  menu = res.data.view;
+  assert.equal(item(menu, "برغر نباتي").state, "PENDING");
+  res = await send(merchant, menu, { type: "EDIT", itemId: veggie.id, patch: { price: { amount: "-1", currency: "JOD" } } });
+  assert.equal(res.status, 400, "an invalid price is refused");
+});
+
+await test("CI-05 approve selected: DRAFT offers with exact prices, 1B options, sealed image, traceability; report is exact", async () => {
+  const classic = item(menu, "برغر كلاسيك");
+  const chicken = item(menu, "برغر دجاج");
+  const veggie = item(menu, "برغر نباتي");
+  const res = await send(merchant, menu, { type: "APPROVE", itemIds: [classic.id, chicken.id, veggie.id] });
+  assert.equal(res.status, 200, res.raw);
+  menu = res.data.view;
+  const report = res.data.report;
+  assert.deepEqual(report.saved.map((s: any) => s.title), ["برغر كلاسيك", "برغر دجاج"]);
+  assert.deepEqual(report.skipped, [{ itemId: veggie.id, name: "برغر نباتي", reasons: ["PRICE_ON_REQUEST"] }]);
+  const drafts = await db.select().from(offers).where(inArray(offers.id, report.saved.map((s: any) => s.listingId)));
+  const byTitle = Object.fromEntries(drafts.map((row) => [row.data.title, row]));
+  const burger = byTitle["برغر كلاسيك"]!;
+  assert.equal(burger.status, "DRAFT", "never published");
+  assert.equal(burger.unitPriceMinor, 2500, "2.500 JOD exactly");
+  assert.equal(burger.sellerId, merchant.id);
+  assert.equal(burger.data.description, "لحم بقري مشوي مع خس وطماطم");
+  assert.deepEqual(burger.data.catalogImport, { importId: menu.id, itemId: classic.id, page: 1, section: "البرغر" });
+  assert.match(burger.data.imageUrl, new RegExp(`^/objects/listing-photos/${merchant.id}/sealed-`));
+  assert.equal(stored.get(burger.data.imageUrl)?.contentType, "image/png");
+  const addons = ListingOptions.parse(burger.data.options).groups[0]!;
+  assert.deepEqual([addons.kind, addons.selection, addons.required], ["ADDON", "MULTI", false]);
+  assert.deepEqual(addons.values.map((v) => [v.label, v.deltaMinor]), [["جبنة إضافية", 350], ["بيكون", 500]], "extra charges stay extra charges");
+  const sized = byTitle["برغر دجاج"]!;
+  assert.equal(sized.unitPriceMinor, 1750, "base = the cheapest size");
+  assert.deepEqual(ListingOptions.parse(sized.data.options).groups[0]!.values.map((v) => [v.label, v.deltaMinor]), [["صغير", 0], ["كبير", 1000]]);
+  assert.equal(item(menu, "برغر كلاسيك").state, "SAVED");
+  assert.equal(item(menu, "برغر كلاسيك").listingId, burger.id);
+  // A draft is not visible to buyers.
+  assert.notEqual((await request(`/listings/${burger.id}`, "GET", undefined, other.cookie)).data?.status, "PUBLISHED");
+  // Approving again does not duplicate.
+  const again = await send(merchant, menu, { type: "APPROVE", itemIds: [classic.id] });
+  assert.deepEqual(again.data.report, { saved: [], skipped: [{ itemId: classic.id, name: "برغر كلاسيك", reasons: ["ALREADY_SAVED"] }] });
+  menu = again.data.view;
+  assert.equal((await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).length, drafts.length + 1);
+});
+
+await test("CI-06 approve all valid, then finish by removing what stays unclear", async () => {
+  let res = await send(merchant, menu, { type: "APPROVE", itemIds: "ALL_VALID" });
+  menu = res.data.view;
+  const savedTitles = res.data.report.saved.map((s: any) => s.title).sort();
+  assert.ok(savedTitles.includes("كنافة نابلسية") && savedTitles.includes("قهوة عربية") && savedTitles.includes("كيك الشوكولاتة"));
+  assert.deepEqual(res.data.report.skipped.map((s: any) => s.reasons), [["PRICE_ON_REQUEST"]]);
+  assert.equal(menu.status, "REVIEW", "an unresolved item keeps the review open");
+  res = await send(merchant, menu, { type: "REMOVE", itemId: item(menu, "برغر نباتي").id });
+  menu = res.data.view;
+  res = await send(merchant, menu, { type: "APPROVE", itemIds: "ALL_VALID" });
+  assert.equal(res.data.view.status, "SAVED");
+  const coffee = (await db.select().from(offers).where(and(eq(offers.sellerId, merchant.id)))).find((row) => row.data.title === "قهوة عربية")!;
+  assert.equal(coffee.unitPriceMinor, 1000);
+  assert.ok(stored.has(`/objects/catalog-imports/${merchant.id}/${menu.id}/source.pdf`), "the source PDF of saved products is kept");
+});
+
+await test("CI-07 mixed multi-currency PDF: a USD price in a JOD market is never converted or saved", async () => {
+  const res = await upload(merchant, "mixed.pdf");
+  assert.equal(res.status, 201, res.raw);
+  const view = res.data;
+  assert.deepEqual(item(view, "Apple AirPods").blockers, ["CURRENCY_MISMATCH"]);
+  assert.deepEqual(item(view, "شاحن سريع Fast Charger").blockers, []);
+  const approved = await send(merchant, view, { type: "APPROVE", itemIds: "ALL_VALID" });
+  assert.ok(approved.data.report.skipped.some((s: any) => s.name === "Apple AirPods" && s.reasons.includes("CURRENCY_MISMATCH")));
+  const phone = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).find((row) => row.data.title === "Samsung Galaxy A54 سامسونج")!;
+  assert.equal(phone.unitPriceMinor, 289_000);
+  assert.deepEqual(ListingOptions.parse(phone.data.options).groups[0]!.values.map((v) => v.label), ["128GB", "256GB"]);
+});
+
+await test("CI-08 bad files fail honestly and leave nothing behind; discard removes the stored copies", async () => {
+  const count = stored.size;
+  const imports = (await db.select().from(catalogImports).where(eq(catalogImports.ownerUserId, other.id))).length;
+  const cases: Array<[string, Buffer, number, string]> = [
+    ["notes.txt", Buffer.from("burger 2.500"), 415, "CATALOG_NOT_PDF"],
+    ["fake.pdf", Buffer.from("\x89PNG\r\n\x1a\nnot a pdf at all"), 415, "CATALOG_NOT_PDF"],
+    ["broken.pdf", Buffer.from("%PDF-1.7\nbroken broken broken"), 422, "CATALOG_PDF_MALFORMED"],
+    ["encrypted.pdf", fixture("encrypted.pdf"), 422, "CATALOG_PDF_ENCRYPTED"],
+    ["scanned.pdf", fixture("scanned.pdf"), 422, "CATALOG_NO_TEXT"],
+  ];
+  for (const [name, bytes, status, code] of cases) {
+    const res = await upload(other, name, undefined, bytes);
+    assert.equal(res.status, status, `${name}: ${res.raw}`);
+    assert.equal(res.data.code, code, name);
+    assert.ok(typeof res.data.error === "string" && res.data.error.length > 10, `${name} explains itself`);
+  }
+  const big = await upload(other, "big.pdf", undefined, Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(10 * 1024 * 1024 + 10, 0x20)]));
+  assert.equal(big.status, 413);
+  assert.equal(stored.size, count, "no file kept for a failed import");
+  assert.equal((await db.select().from(catalogImports).where(eq(catalogImports.ownerUserId, other.id))).length, imports);
+  const res = await upload(other, "images.pdf");
+  assert.equal(res.status, 201, res.raw);
+  assert.equal(res.data.items.filter((i: any) => i.hasImage).length, 3);
+  const discarded = await send(other, res.data, { type: "DISCARD" });
+  assert.equal(discarded.data.view.status, "DISCARDED");
+  assert.equal([...stored.keys()].filter((key) => key.includes(res.data.id)).length, 0, "discarded file and images are deleted");
+  assert.equal((await send(other, discarded.data.view, { type: "APPROVE", itemIds: "ALL_VALID" })).status, 409);
+});
+
+server.close();
+await pool.end();

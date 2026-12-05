@@ -2854,6 +2854,7 @@ export const AiUiBlockPayloadSurface = {
   ACCOUNT_STATUS: 'ACCOUNT_STATUS',
   DEAL_CARD: 'DEAL_CARD',
   MERCHANT_POLICY_REVIEW: 'MERCHANT_POLICY_REVIEW',
+  CATALOG_IMPORT: 'CATALOG_IMPORT',
 } as const;
 
 export type AiTutorialPayloadId = typeof AiTutorialPayloadId[keyof typeof AiTutorialPayloadId];
@@ -3397,6 +3398,8 @@ export type AiUiBlockPayload = {
   managementPreview?: AiUiBlockPayloadManagementPreview;
   surface?: AiUiBlockPayloadSurface;
   tutorial?: AiTutorialPayload;
+  /** PDF-to-Product-Catalog only. The merchant's import the CATALOG_IMPORT card reads live from the owner-only GET /catalog-imports/{id}; the block carries no product data. */
+  importId?: string;
   /** For the AUTH surface only, which tab the in-chat sign-in card opens on. A display hint; it grants nothing. */
   authMode?: AiUiBlockPayloadAuthMode;
   /** Guest-only marker allowing same-market seller intent to be resumed after authentication. */

@@ -364,6 +364,8 @@ const SurfaceBlock = z.object({
     listings: z.array(z.record(z.string(), z.unknown())),
     surface: conversationSurfaceTokenSchema,
     card: CardEnvelopeSchema.optional(),
+    // PDF-to-Product-Catalog: the CATALOG_IMPORT card reads this import live (owner-only route).
+    importId: z.string().uuid().optional(),
   }),
 });
 const ListingBlock = z.object({

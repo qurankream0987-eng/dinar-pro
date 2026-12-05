@@ -7,6 +7,7 @@ const CameraCapture = lazy(() => import("./CameraCapture").then((module) => ({ d
 import { isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
 import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
+import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
 import { EffortPicker } from "./EffortPicker";
 
@@ -274,6 +275,16 @@ export const ChatComposer = memo(function ChatComposer({
       setHint("سجّل الدخول لإرفاق صور في المحادثة.");
       return;
     }
+    // PDF-to-Product-Catalog: one PDF per message, read into products the merchant reviews.
+    const pdfs = selected.filter(isCatalogPdf);
+    if (pdfs.length) {
+      if (pdfs.length > 1 || selected.length > 1) { setHint("أرسل ملف PDF واحدًا في كل رسالة، من دون صور."); return; }
+      const problem = catalogPdfProblem(pdfs[0]!);
+      if (problem) { setHint(problem); return; }
+      setHint("سأقرأ المنتجات من الملف وأعرضها لتراجعها. لن يُحفظ شيء قبل موافقتك.");
+      onPhotosChange([pdfs[0]!]);
+      return;
+    }
     const videos = selected.filter(isChatVideoFile);
     if (videos.length) {
       const video = videos[0]!;
@@ -286,7 +297,7 @@ export const ChatComposer = memo(function ChatComposer({
       onPhotosChange([video]);
       return;
     }
-    if (photos.some(isChatVideoFile)) photos = [];
+    if (photos.some((file) => isChatVideoFile(file) || isCatalogPdf(file))) photos = [];
     const valid = selected.filter(
       (file) =>
         ["image/jpeg", "image/png", "image/webp"].includes(file.type) &&
@@ -344,7 +355,12 @@ export const ChatComposer = memo(function ChatComposer({
               key={`${file.name}-${file.lastModified}-${index}`}
               className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-border bg-muted"
             >
-              {isChatVideoFile(file) ? (
+              {isCatalogPdf(file) ? (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 p-1 text-center" data-testid="composer-pdf-preview" title={file.name}>
+                  <span className="text-[11px] font-bold">PDF</span>
+                  <span className="w-full truncate text-[9px]" dir="auto">{file.name}</span>
+                </div>
+              ) : isChatVideoFile(file) ? (
                 <video
                   src={url}
                   muted
@@ -382,7 +398,7 @@ export const ChatComposer = memo(function ChatComposer({
       <input
         ref={fileInput}
         type="file"
-        accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime"
+        accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,application/pdf"
         multiple
         tabIndex={-1}
         aria-hidden="true"

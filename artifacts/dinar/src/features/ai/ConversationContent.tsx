@@ -70,6 +70,7 @@ const ListingManagementPreviewCard = lazy(() => import("./ListingManagementPrevi
 const ListingTable = lazy(() => import("./surface/ListingTable").then((m) => ({ default: m.ListingTable })));
 const SellerDraftHelper = lazy(() => import("./SellerDraftHelper").then((m) => ({ default: m.SellerDraftHelper })));
 const DealCardPanel = lazy(() => import("./DealCardPanel").then((m) => ({ default: m.DealCardPanel })));
+const CatalogImportCard = lazy(() => import("./catalog-import/CatalogImportCard").then((m) => ({ default: m.CatalogImportCard })));
 
 class BlockBoundary extends Component<
   { children: ReactNode },
@@ -1187,6 +1188,14 @@ function ResultBlock({
           <ComposedSurfaceView surface={block.payload.displaySurface} active={false} />
         )}
       </>
+    );
+  // PDF-to-Product-Catalog: the card reads the merchant's live import by id (no product data in the block).
+  if (block.type === "SURFACE" && block.payload.surface === "CATALOG_IMPORT" && typeof block.payload.importId === "string")
+    return (
+      <Suspense fallback={<SurfaceLoading />}>
+        {/* Live and revision-guarded on the server, so an older card stays usable. */}
+        <CatalogImportCard importId={block.payload.importId} />
+      </Suspense>
     );
   if (block.type === "SURFACE" && block.payload.surface === "COMPARISON")
     return isComparison(block.payload.comparison) ? <ComparisonPanel comparison={block.payload.comparison} /> : null;

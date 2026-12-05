@@ -67,6 +67,7 @@ const LABELS: Record<string, string> = {
   EMPTY_RESULT_CARD: "لا توجد نتائج",
   ERROR_CARD: "تنبيه",
   TUTORIAL_VIDEO_CARD: "شرح مصور",
+  CATALOG_IMPORT_CARD: "منتجات من ملف PDF",
   PRODUCT_CONTROL_SURFACE: "التحكم بالمنتج",
   VISION_SELLER_SURFACE: "مساعدة صور البائع",
   BUSINESS_SETUP: "إعداد النشاط",
