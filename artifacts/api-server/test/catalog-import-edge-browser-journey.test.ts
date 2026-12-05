@@ -1,7 +1,7 @@
 /**
  * PDF catalog import in a real browser, outside the happy path (review, axis 8): a dropped upload,
  * a stale card, a double press, logout/login, a PDF with no products, cancelling with confirmation,
- * and completing an imported draft from «عروضي» until it is published (390 and 1440, RTL).
+ * and editing a published imported product from «عروضي» with the existing edit page (390 and 1440, RTL).
  * Storage is an in-memory stand-in; no network.
  */
 import { test, after } from "node:test";
@@ -95,7 +95,7 @@ function noProductsPdf() {
   return Buffer.concat(parts);
 }
 
-await test("PDF catalog edge cases in a real browser: drop, stale, double press, logout/login, no products, cancel, publish a draft", async () => {
+await test("PDF catalog edge cases in a real browser: drop, stale, double press, logout/login, no products, cancel, edit a published import", async () => {
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
   const merchant = await register("مطعم الحالات");
   const web = await startDinarBrowserTestWeb(base.replace(/\/api$/, ""));
@@ -130,10 +130,15 @@ await test("PDF catalog edge cases in a real browser: drop, stale, double press,
     const discarded = imports.find((row) => row.status === "DISCARDED")!;
     assert.equal([...stored.keys()].filter((key) => key.includes(discarded.id)).length, 0, "the cancelled file is deleted");
     const offersNow = await db.select().from(offers).where(eq(offers.sellerId, merchant.id));
-    const published = offersNow.find((row) => row.id === report.draftId)!;
-    assert.equal(published.status, "PUBLISHED", "published only by the merchant's «انشر العرض»");
-    assert.ok((published.data as any).catalogImport, "trace kept");
-    assert.ok(offersNow.filter((row) => row.id !== report.draftId).every((row) => row.status === "DRAFT"), "nothing else published");
+    const published = offersNow.find((row) => row.id === report.listingId)!;
+    assert.equal(published.status, "PUBLISHED", "published by the merchant's confirmed approval");
+    assert.ok((published.data as any).catalogImport, "trace kept after the edit");
+    assert.match(String((published.data as any).description), /صوص البيت/, "the edit page changed the real product");
+    assert.equal(offersNow.filter((row) => row.status === "DRAFT").length, 0, "no draft is left behind");
+    // Exactly what the one approval published: the products still in review were never listed.
+    const [menu] = imports.filter((row) => row.status === "REVIEW");
+    const publishedItems = (menu!.items as any[]).filter((i) => i.state === "PUBLISHED").map((i) => i.listingId).sort();
+    assert.deepEqual(offersNow.map((row) => row.id).sort(), publishedItems);
   } finally {
     await web.stop();
     await unlink(resultPath).catch(() => undefined);

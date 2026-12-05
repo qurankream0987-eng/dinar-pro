@@ -1,8 +1,9 @@
 /**
  * PDF-to-Product-Catalog in a real browser (Chromium, 390 and 1440, RTL): the merchant attaches a
- * real Arabic two-page PDF in the JassimAI composer, reviews the products card, fixes a price,
- * removes a duplicate and saves the selection. The database then holds exactly the approved
- * products as DRAFT offers (none published). Storage is an in-memory stand-in; no network.
+ * real Arabic two-page PDF in the JassimAI composer, reviews every product as the marketplace
+ * product card, sets the publication data, fixes a price, removes a duplicate and confirms the
+ * publication. The database then holds exactly the approved products as PUBLISHED listings, and
+ * nothing the merchant did not approve. Storage is an in-memory stand-in; no network.
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -83,7 +84,7 @@ await test("PDF catalog in a real browser at 390 and 1440: composer upload, revi
         PDF_COOKIE: merchant.cookie,
         PDF_FILE: fileURLToPath(new URL("../test/fixtures/catalog-import/ar-menu.pdf", import.meta.url)),
         PDF_RESULT: resultPath,
-        ...(process.env.PDF_SHOT ? { PDF_SHOT: process.env.PDF_SHOT } : {}),
+        ...((process.env.PDF_SHOT ?? process.env.DINAR_PDF_SHOT) ? { PDF_SHOT: process.env.PDF_SHOT ?? process.env.DINAR_PDF_SHOT } : {}),
       },
       timeout: 300_000,
       maxBuffer: 2 * 1024 * 1024,
@@ -99,11 +100,17 @@ await test("PDF catalog in a real browser at 390 and 1440: composer upload, revi
     assert.ok(imported, "one import recorded");
     const drafts = await db.select().from(offers).where(eq(offers.sellerId, merchant.id));
     assert.ok(drafts.length >= 2);
-    assert.ok(drafts.every((row) => row.status === "DRAFT"), "nothing published");
+    assert.ok(drafts.every((row) => row.status === "PUBLISHED"), "approved products are published; no draft is left behind");
+    // What the merchant never approved, or the document left ambiguous, is not listed.
+    const titles = drafts.map((row) => row.data.title);
+    assert.ok(!titles.some((title) => String(title).startsWith("كيك")), "a line with two prices is never published");
+    assert.ok(!titles.includes("قهوة عربية"), "a price with an unclear currency is never published");
+    assert.match(report.liveHref, new RegExp(`^/listings/(${drafts.map((row) => row.id).join("|")})$`), "the live card links to the real listing");
+    assert.match(report.previewHref, /^\/listings\/catalog-preview-/, "a preview never links to a listing");
     const byTitle = Object.fromEntries(drafts.map((row) => [row.data.title, row]));
     assert.equal(byTitle["برغر نباتي"]?.unitPriceMinor, 2750, "the merchant's edited price, not a guess");
     assert.equal(byTitle["برغر كلاسيك"]?.unitPriceMinor, 2500);
-    assert.equal(drafts.filter((row) => row.data.title === "برغر كلاسيك").length, 1, "the removed duplicate was not saved");
+    assert.equal(drafts.filter((row) => row.data.title === "برغر كلاسيك").length, 1, "the removed duplicate was not published");
     assert.ok(drafts.every((row) => row.data.catalogImport?.importId === imported!.id));
   } finally {
     await web.stop();

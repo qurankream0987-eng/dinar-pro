@@ -1,8 +1,11 @@
 /**
- * Pure helpers for the PDF catalog import card (no React): labels, what can be saved, and the
- * honest report text. The server decides validity; this only explains what it returned.
+ * Pure helpers for the PDF catalog import card (no React): labels, what can be published, the
+ * product-card preview and the honest report text. The server decides validity and publication;
+ * this only explains what it returned. A preview card is never proof of publication: only an item
+ * the server reports PUBLISHED (with its listing id) is shown as live.
  */
 import type { CatalogImportBlocker, CatalogImportItemView, CatalogImportReport, CatalogImportView } from "@workspace/api-zod/catalog-import";
+import type { Offer } from "@/lib/marketplace";
 
 export const BLOCKER_TEXT: Record<CatalogImportBlocker, string> = {
   NAME_MISSING: "الاسم ناقص",
@@ -16,16 +19,23 @@ export const BLOCKER_TEXT: Record<CatalogImportBlocker, string> = {
   OPTIONS_DISABLED: "خيارات المنتجات غير مفعّلة حاليًا",
   PRICE_TOO_HIGH: "السعر أكبر مما يقبله جاسم لمنتج واحد: راجعه",
   OPTION_PRICE_TOO_HIGH: "سعر أحد الخيارات أكبر من المسموح: راجعه",
+  CATEGORY_MISSING: "اختر التصنيف",
+  AREA_MISSING: "اكتب المنطقة",
+  FULFILMENT_MISSING: "اختر طريقة التسليم",
+  DESCRIPTION_TOO_SHORT: "اكتب وصفًا (10 أحرف على الأقل)",
 };
 
 const SKIP_TEXT: Record<string, string> = {
   ...BLOCKER_TEXT,
-  ALREADY_SAVED: "محفوظ سابقًا",
+  ALREADY_SAVED: "محفوظ سابقًا مسودة",
+  ALREADY_PUBLISHED: "منشور سابقًا",
   REMOVED: "محذوف من القائمة",
   NOT_FOUND: "غير موجود",
-  IMAGE_NOT_KEPT: "حُفظ المنتج لكن تعذر حفظ صورته",
+  IMAGE_NOT_KEPT: "نُشر المنتج لكن تعذر حفظ صورته",
   POSSIBLE_DUPLICATE: "قد يكون مكررًا: اختره بنفسك إن كان منتجًا آخر",
   SAVE_FAILED: "تعذر حفظه؛ لم يتغير شيء فيه، حاول مرة أخرى",
+  PUBLISH_REFUSED: "رُفض النشر",
+  PUBLISH_FAILED: "تعذر نشره الآن؛ لم يُنشر شيء منه، حاول مرة أخرى",
 };
 export const skipReasonText = (reason: string) => SKIP_TEXT[reason] ?? reason;
 
@@ -41,7 +51,7 @@ export const NOTE_TEXT: Record<string, (note: { page?: number; text?: string; co
 export const pendingItems = (view: CatalogImportView) => view.items.filter((item) => item.state === "PENDING");
 export const readyItems = (view: CatalogImportView) => pendingItems(view).filter((item) => item.blockers.length === 0);
 
-/** Selected ids that can actually be saved now (selection survives refreshes; stale ids drop). */
+/** Selected ids that can actually be published now (selection survives refreshes; stale ids drop). */
 export function savableSelection(view: CatalogImportView, selected: ReadonlySet<string>) {
   return readyItems(view).filter((item) => selected.has(item.id)).map((item) => item.id);
 }
@@ -57,15 +67,65 @@ export function priceText(item: Pick<CatalogImportItemView, "price">) {
   return `${item.price.amount} ${item.price.currency ?? item.price.currencyRaw ?? ""}`.trim();
 }
 
-export function reportText(report: CatalogImportReport) {
+/** A report as stored (older reports have no `published`, the earliest had only `saved`). */
+type ReportLike = Omit<CatalogImportReport, "published" | "saved"> & Partial<Pick<CatalogImportReport, "published" | "saved">>;
+
+export function reportText(report: ReportLike) {
   const lines: string[] = [];
-  const saved = report.saved.length;
-  lines.push(saved ? `حُفظ ${saved} ${saved === 1 ? "منتج" : "منتجات"} كمسودات غير منشورة.` : "لم يُحفظ أي منتج.");
+  const published = report.published?.length ?? 0;
+  const saved = report.saved?.length ?? 0;
+  if (published) lines.push(`نُشر ${published} ${published === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين الآن.`);
+  if (saved) lines.push(`حُفظ ${saved} كمسودات غير منشورة.`);
+  if (!published && !saved) lines.push("لم يُنشر أي منتج.");
   const skipped = report.skipped.filter((entry) => !entry.reasons.includes("IMAGE_NOT_KEPT"));
-  if (skipped.length) lines.push(`لم يُحفظ ${skipped.length}: ${skipped.map((entry) => `«${entry.name || entry.itemId}» (${entry.reasons.map(skipReasonText).join("، ")})`).join("؛ ")}.`);
+  if (skipped.length)
+    lines.push(
+      `لم يُنشر ${skipped.length}: ${skipped
+        .map((entry) => `«${entry.name || entry.itemId}» (${[...entry.reasons.map(skipReasonText), ...(entry.message ? [entry.message] : [])].join("، ")})`)
+        .join("؛ ")}.`,
+    );
   const noImage = report.skipped.filter((entry) => entry.reasons.includes("IMAGE_NOT_KEPT"));
-  if (noImage.length) lines.push(`حُفظ بلا صورة: ${noImage.map((entry) => `«${entry.name}»`).join("، ")}.`);
+  if (noImage.length) lines.push(`نُشر بلا صورة: ${noImage.map((entry) => `«${entry.name}»`).join("، ")}.`);
   return lines.join(" ");
+}
+
+/** The amount the listing would carry (the item's price, or the cheapest priced variant). */
+export function baseAmount(item: Pick<CatalogImportItemView, "price" | "options">) {
+  if (item.price?.amount) return item.price.amount;
+  const variants = item.options.find((group) => group.pricedVariants);
+  const amounts = variants?.values.map((value) => value.price?.amount).filter((amount): amount is string => Boolean(amount)) ?? [];
+  if (!variants || amounts.length !== variants.values.length) return null;
+  return amounts.reduce((min, amount) => (Number(amount) < Number(min) ? amount : min));
+}
+
+/**
+ * The item as the marketplace product card shows it. The id is the real listing id only once the
+ * server published it; before that it is a preview id that opens nothing.
+ */
+export function previewOffer(item: CatalogImportItemView, importId: string, currency: string, sellerName = ""): Offer {
+  const live = item.state === "PUBLISHED" && item.listingId;
+  return {
+    id: live ? item.listingId! : `catalog-preview-${item.id}`,
+    title: item.name || "بلا اسم",
+    description: item.description ?? "",
+    category: item.category?.label ?? "",
+    categoryId: item.category?.id,
+    area: item.area ?? "",
+    unitPrice: baseAmount(item),
+    pricingMode: "FIXED",
+    currency,
+    availableQuantity: null,
+    reservedQuantity: 0,
+    inventoryMode: "UNLIMITED",
+    fulfilmentType: item.fulfilmentType ?? "PICKUP",
+    sellerName,
+    rating: 0,
+    reviewCount: 0,
+    imageUrl: item.hasImage ? `/api/catalog-imports/${encodeURIComponent(importId)}/items/${encodeURIComponent(item.id)}/image` : "",
+    imageUrls: [],
+    contactPhone: null,
+    status: live ? "PUBLISHED" : "DRAFT",
+  } as unknown as Offer;
 }
 
 /** Arabic-Indic digits and "٫" accepted from the merchant; the server receives ASCII. */

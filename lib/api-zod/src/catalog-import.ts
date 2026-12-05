@@ -2,8 +2,10 @@
  * PDF-to-Product-Catalog contract (docs/catalog-import/PDF-CATALOG-IMPORT-DESIGN-AR.md).
  *
  * A merchant's PDF becomes candidate products the merchant reviews in the conversation. Nothing is
- * saved before an explicit APPROVE; approved candidates become DRAFT listings (never published) and
- * their options go through the 1B options contract unchanged.
+ * published before the merchant's explicit APPROVE. Approved candidates become ordinary published
+ * listings through the one listing publication authority (createListingForActor, every check it
+ * runs), their options through the 1B options contract unchanged. Unapproved, ambiguous or removed
+ * candidates are never listed. Items approved by an earlier version stay "SAVED" (drafts).
  */
 import { z } from "zod";
 import { OPTION_GROUP_KINDS } from "./product-options";
@@ -50,18 +52,30 @@ export const CATALOG_IMPORT_BLOCKERS = [
   "OPTIONS_DISABLED",
   "PRICE_TOO_HIGH",
   "OPTION_PRICE_TOO_HIGH",
+  // Publication needs what a listing needs (the seller form's rules); the merchant sets them in the card.
+  "CATEGORY_MISSING",
+  "AREA_MISSING",
+  "FULFILMENT_MISSING",
+  "DESCRIPTION_TOO_SHORT",
 ] as const;
+
+export const CATALOG_IMPORT_FULFILMENT = ["PICKUP", "DELIVERY", "DIGITAL", "SERVICE"] as const;
+/** The listing contract's minimum description (CreateListingBody). */
+export const CATALOG_IMPORT_DESCRIPTION_MIN = 10;
 export type CatalogImportBlocker = (typeof CATALOG_IMPORT_BLOCKERS)[number];
 
 export const CatalogImportItemView = z.object({
   id: z.string(),
-  state: z.enum(["PENDING", "REMOVED", "SAVED"]),
+  state: z.enum(["PENDING", "REMOVED", "SAVED", "PUBLISHED"]),
   name: z.string(),
   description: z.string().optional(),
   section: z.string().optional(),
   price: CatalogImportPrice.optional(),
   options: z.array(CatalogImportOptionGroup),
   hasImage: z.boolean(),
+  category: z.object({ id: z.string(), label: z.string() }).optional(),
+  area: z.string().optional(),
+  fulfilmentType: z.enum(CATALOG_IMPORT_FULFILMENT).optional(),
   source: z.object({ page: z.number().int(), lines: z.array(z.string()) }),
   edited: z.boolean(),
   blockers: z.array(z.enum(CATALOG_IMPORT_BLOCKERS)),
@@ -76,8 +90,12 @@ export const CatalogImportItemView = z.object({
 export type CatalogImportItemView = z.infer<typeof CatalogImportItemView>;
 
 export const CatalogImportReport = z.object({
-  saved: z.array(z.object({ itemId: z.string(), listingId: z.string(), title: z.string() })),
-  skipped: z.array(z.object({ itemId: z.string(), name: z.string(), reasons: z.array(z.string()) })),
+  /** Published listings (live in discovery and shopping). */
+  published: z.array(z.object({ itemId: z.string(), listingId: z.string(), title: z.string() })).default([]),
+  /** Drafts saved by the earlier version of this feature (read-only history). */
+  saved: z.array(z.object({ itemId: z.string(), listingId: z.string(), title: z.string() })).default([]),
+  /** `message` is the listing authority's own refusal when publication was refused (nothing was kept). */
+  skipped: z.array(z.object({ itemId: z.string(), name: z.string(), reasons: z.array(z.string()), message: z.string().optional() })),
 });
 export type CatalogImportReport = z.infer<typeof CatalogImportReport>;
 
@@ -101,8 +119,23 @@ export const CatalogImportItemPatch = z
     description: z.string().trim().max(2000).optional(),
     price: z.object({ amount: Amount, currency: Currency }).optional(),
     options: z.array(CatalogImportOptionGroup).max(8).optional(),
+    categoryId: z.string().trim().min(1).max(80).optional(),
+    area: text(100).optional(),
+    fulfilmentType: z.enum(CATALOG_IMPORT_FULFILMENT).optional(),
+    /** Drops the photo found in the PDF (the product is published without it). */
+    removeImage: z.literal(true).optional(),
   })
   .strict();
+
+/** Publication settings for every pending item at once (an item's own edit can still differ). */
+export const CatalogImportDefaults = z
+  .object({
+    categoryId: z.string().trim().min(1).max(80).optional(),
+    area: text(100).optional(),
+    fulfilmentType: z.enum(CATALOG_IMPORT_FULFILMENT).optional(),
+  })
+  .strict()
+  .refine((value) => Object.keys(value).length > 0);
 
 export const CatalogImportEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("EDIT"), revision: z.number().int().min(0), itemId: z.string().max(40), patch: CatalogImportItemPatch }).strict(),
@@ -110,6 +143,8 @@ export const CatalogImportEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("RESTORE"), revision: z.number().int().min(0), itemId: z.string().max(40) }).strict(),
   /** One currency for every item that printed none or only "دينار"/"ريال"/"ليرة". */
   z.object({ type: z.literal("SET_CURRENCY"), revision: z.number().int().min(0), currency: Currency }).strict(),
+  z.object({ type: z.literal("SET_DEFAULTS"), revision: z.number().int().min(0), defaults: CatalogImportDefaults }).strict(),
+  /** The merchant's explicit approval: the chosen items are published. */
   z.object({ type: z.literal("APPROVE"), revision: z.number().int().min(0), itemIds: z.union([z.literal("ALL_VALID"), z.array(z.string().max(40)).min(1).max(500)]) }).strict(),
   z.object({ type: z.literal("DISCARD"), revision: z.number().int().min(0) }).strict(),
 ]);

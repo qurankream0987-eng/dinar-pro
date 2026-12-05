@@ -1,8 +1,9 @@
 /**
  * Browser half of api-server/test/catalog-import-edge-browser-journey.test.ts (review, axis 8): the cases a
  * merchant meets outside the happy path — the upload drops, another tab changes the card, a double
- * press on save, logout and login, cancelling, a PDF with no products — and completing an imported
- * draft from «عروضي» until it is published. 390 for the conversation, 1440 for the edit page.
+ * press on the publish confirmation, logout and login, cancelling, a PDF with no products — and
+ * managing a published imported product from «عروضي» with the existing edit page. 390 for the
+ * conversation, 1440 for the edit page.
  */
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -112,18 +113,28 @@ try {
   assert.equal(await card.locator(`[data-item-id="${ids[2]}"]`).getAttribute("data-state"), "PENDING", "the stale tap changed nothing");
   check("E2 stale card refused and reloaded");
 
-  // E3 — a double press on save sends one approval.
+  // E3 — the merchant sets the publication data; a double press on the confirmation sends one approval.
   await idle(page, card);
-  const save = card.getByTestId("catalog-import-save-selected");
-  await save.dblclick();
+  await card.getByTestId("catalog-import-settings-category").selectOption("other");
+  await card.getByTestId("catalog-import-settings-area").fill("خلدا");
+  await card.getByTestId("catalog-import-settings-fulfilment").selectOption("PICKUP");
+  await card.getByTestId("catalog-import-settings-apply").click();
+  await idle(page, card);
+  const publish = card.getByTestId("catalog-import-publish-selected");
+  await page.waitForFunction((el) => !el.disabled, await publish.elementHandle());
+  await publish.dblclick();
+  const confirm = card.getByTestId("catalog-import-publish-confirm");
+  await confirm.waitFor();
+  assert.equal(report.approvePosts, 0, "a double press on «انشر» only asks");
+  await confirm.dblclick();
   await card.getByTestId("catalog-import-report").waitFor();
   await idle(page, card);
   assert.equal(report.approvePosts, 1, "one approval request");
   report.reportLine = await card.getByTestId("catalog-import-report").innerText();
-  check("E3 double press → one save");
+  check("E3 double press → one publication");
 
-  // E4 — logout and login: the card and its saved state come back from the server.
-  const savedBefore = await card.locator('[data-state="SAVED"]').count();
+  // E4 — logout and login: the card and its published state come back from the server.
+  const savedBefore = await card.locator('[data-state="PUBLISHED"]').count();
   assert.ok(savedBefore >= 1);
   assert.equal(await page.evaluate(async () => (await fetch("/api/auth/logout", { method: "POST", credentials: "include", headers: { "content-type": "application/json" }, body: "{}" })).status), 200);
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -136,7 +147,7 @@ try {
   if (!(await cards(page).first().isVisible().catch(() => false)) && (await history.count())) await history.click();
   await cards(page).first().waitFor({ timeout: 60_000 });
   await idle(page, cards(page).first());
-  assert.equal(await cards(page).first().locator('[data-state="SAVED"]').count(), savedBefore, "saved state survives logout/login");
+  assert.equal(await cards(page).first().locator('[data-state="PUBLISHED"]').count(), savedBefore, "published state survives logout/login");
   check("E4 logout/login");
 
   // E5 — a PDF with no products: an honest message, no card, nothing stored.
@@ -161,49 +172,42 @@ try {
   await second.getByTestId("catalog-import-discard-confirm").click();
   await second.getByTestId("catalog-import-status").waitFor();
   assert.match(await second.getByTestId("catalog-import-status").innerText(), /أُلغي الاستيراد/);
-  assert.equal(await second.getByTestId("catalog-import-save-selected").count(), 0, "no actions on a cancelled import");
+  assert.equal(await second.getByTestId("catalog-import-publish-selected").count(), 0, "no actions on a cancelled import");
   check("E6 cancel with confirmation");
 
-  // E7 — 1440: «عروضي» shows the draft; completing it publishes it through the create path.
+  // E7 — 1440: «عروضي» lists the published imported product; the existing edit page changes it.
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto("/seller/offers", { waitUntil: "domcontentloaded" });
-  await page.getByText("مسودة").first().waitFor();
-  const draftId = await page.evaluate(async () => {
+  const listingId = await page.evaluate(async () => {
     const own = await (await fetch("/api/listings?own=true", { credentials: "include" })).json();
-    return own.find((row) => row.status === "DRAFT" && row.title === "برغر كلاسيك")?.id ?? own.find((row) => row.status === "DRAFT")?.id;
+    return own.find((row) => row.status === "PUBLISHED" && row.title === "برغر كلاسيك")?.id ?? own.find((row) => row.status === "PUBLISHED")?.id;
   });
-  assert.ok(draftId, "a draft in «عروضي»");
-  report.draftId = draftId;
-  await page.getByTestId(`chat-edit-listing-${draftId}`).click();
-  // In the conversation the edit page opens as a surface inside the chat (the address stays /ai).
-  await page.getByTestId("status-edit-listing-draft").waitFor();
-  assert.ok(await page.getByText("أكمل المسودة وانشرها").first().isVisible(), "draft title");
-  assert.match(await page.getByTestId("button-save-listing").innerText(), /انشر العرض/);
-  await page.getByTestId("button-category-option-أخرى").click();
+  assert.ok(listingId, "a published imported product");
+  report.listingId = listingId;
+  await page.goto("/seller/offers", { waitUntil: "domcontentloaded" });
+  await page.getByTestId(`chat-edit-listing-${listingId}`).click();
   const description = page.getByTestId("input-listing-description");
-  if ((await description.inputValue()).length < 10) await description.fill("برغر لحم بقري مشوي مع خس وطماطم");
-  await page.getByTestId("input-listing-city").fill("عمان");
-  await page.getByTestId("input-listing-area").fill("خلدا");
-  await page.getByTestId("button-fulfilment-PICKUP").click().catch(() => undefined);
-  const published = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/api/listings", { timeout: 30_000 });
+  await description.waitFor();
+  assert.equal(await page.getByTestId("status-edit-listing-draft").count(), 0, "it is not a draft");
+  await description.fill("برغر لحم بقري مشوي مع خس وطماطم وصوص البيت");
+  // Published without a phone: the form shows «محادثة جاسم فقط»; the merchant confirms it.
+  await page.getByTestId("button-contact-chat-only").click();
+  const saved = page.waitForResponse((r) => r.request().method() === "PATCH" && new URL(r.url()).pathname === `/api/listings/${listingId}`, { timeout: 30_000 });
   await page.getByTestId("button-save-listing").click();
-  const response = await published;
-  report.publishStatus = response.status();
-  if (response.status() >= 300) {
-    report.alerts.push(...(await page.locator('[role="alert"], [data-testid="status-edit-listing-error"]').allInnerTexts()));
-    throw new Error(`publish failed: ${response.status()} ${(await response.text()).slice(0, 300)}`);
-  }
-  await page.getByText("تم نشر العرض").first().waitFor();
-  await page.getByTestId("status-edit-listing-draft").waitFor({ state: "detached" });
-  const status = await page.evaluate(async (id) => (await (await fetch(`/api/listings/${id}`, { credentials: "include" })).json()).status, draftId);
-  assert.equal(status, "PUBLISHED", "the draft is published");
-  check("E7 draft completed and published at 1440");
+  const response = await saved;
+  report.editStatus = response.status();
+  if (response.status() >= 300) throw new Error(`edit failed: ${response.status()} ${(await response.text()).slice(0, 300)}`);
+  await page.getByText("تم حفظ التعديلات").first().waitFor();
+  const after = await page.evaluate(async (id) => await (await fetch(`/api/listings/${id}`, { credentials: "include" })).json(), listingId);
+  assert.equal(after.status, "PUBLISHED");
+  assert.match(after.description, /صوص البيت/);
+  check("E7 published imported product edited from «عروضي» at 1440");
 } catch (error) {
   report.failure = String(error?.stack ?? error).slice(0, 2000);
   try {
     const page = browser?.contexts()[0]?.pages()[0];
     if (page) {
       report.alerts.push(...(await page.locator('[role="alert"]').allInnerTexts()));
+      report.invalid = await page.locator('[aria-invalid="true"], .text-destructive').evaluateAll((els) => els.map((el) => `${el.getAttribute("data-testid") ?? el.tagName}: ${el.textContent?.slice(0, 80)}`));
       report.url = page.url();
       await page.screenshot({ path: process.env.PDF_FAIL_SHOT ?? `${process.env.PDF_RESULT}.png` });
     }

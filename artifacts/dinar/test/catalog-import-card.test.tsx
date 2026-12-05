@@ -1,16 +1,18 @@
 /**
- * PDF-to-Product-Catalog card in the browser: what can be saved comes from the server's blockers,
- * likely duplicates are not pre-selected, the report says exactly what was saved and skipped, and
- * the conversation keeps the CATALOG_IMPORT block (by id only).
+ * PDF-to-Product-Catalog card in the browser: what can be published comes from the server's
+ * blockers, likely duplicates are not pre-selected, products are previewed in the marketplace
+ * product card and shown live only when the server published them, the report says exactly what
+ * was published and skipped, and the conversation keeps the CATALOG_IMPORT block (by id only).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CatalogImportView } from "@workspace/api-zod/catalog-import";
 import { normalizeMessage } from "../src/features/ai/ai-api";
 import { CatalogImportCard } from "../src/features/ai/catalog-import/CatalogImportCard";
 import { catalogPdfProblem, isCatalogPdf } from "../src/features/ai/catalog-import/upload";
-import { NOTE_TEXT, defaultSelection, normalizeAmountInput, priceText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
+import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -57,21 +59,24 @@ test("PDF-UI-2 prices are shown as printed; unreadable numbers are not guessed",
   assert.equal(normalizeAmountInput("abc"), undefined);
 });
 
-test("PDF-UI-3 the report names every saved and skipped product and why", () => {
+test("PDF-UI-3 the report names every published and skipped product and why", () => {
   const text = reportText({
-    saved: [{ itemId: "a", listingId: "l9", title: "برغر" }],
+    published: [{ itemId: "a", listingId: "l9", title: "برغر" }],
+    saved: [],
     skipped: [
       { itemId: "b", name: "برغر نباتي", reasons: ["PRICE_ON_REQUEST"] },
       { itemId: "x", name: "AirPods", reasons: ["CURRENCY_MISMATCH"] },
       { itemId: "a", name: "برغر", reasons: ["IMAGE_NOT_KEPT"] },
     ],
   });
-  assert.match(text, /حُفظ 1 منتج كمسودات غير منشورة/);
-  assert.match(text, /لم يُحفظ 2/);
+  assert.match(text, /نُشر 1 منتج في متجرك ويظهر للمشترين الآن/);
+  assert.match(text, /لم يُنشر 2/);
   assert.match(text, /«برغر نباتي» \(السعر «عند الطلب»: اكتب السعر\)/);
   assert.match(text, /«AirPods» \(العملة تختلف عن عملة سوقك/);
-  assert.match(text, /حُفظ بلا صورة: «برغر»/);
-  assert.equal(reportText({ saved: [], skipped: [] }), "لم يُحفظ أي منتج.");
+  assert.match(text, /نُشر بلا صورة: «برغر»/);
+  assert.equal(reportText({ published: [], saved: [], skipped: [] }), "لم يُنشر أي منتج.");
+  // A report stored by the earlier draft-only version still reads honestly.
+  assert.match(reportText({ saved: [{ itemId: "a", listingId: "l1", title: "x" }], skipped: [] }), /حُفظ 1 كمسودات غير منشورة/);
 });
 
 test("PDF-UI-4 the conversation keeps the CATALOG_IMPORT block; the card starts by loading the server's import", () => {
@@ -86,7 +91,11 @@ test("PDF-UI-4 the conversation keeps the CATALOG_IMPORT block; the card starts 
   assert.equal(message.blocks.length, 1);
   assert.equal(message.blocks[0]!.payload.surface, "CATALOG_IMPORT");
   assert.equal(message.blocks[0]!.payload.importId, "imp1");
-  const html = renderToStaticMarkup(<CatalogImportCard importId="imp1" />);
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={new QueryClient()}>
+      <CatalogImportCard importId="imp1" />
+    </QueryClientProvider>,
+  );
   assert.match(html, /data-testid="catalog-import-card"/);
   assert.match(html, /aria-busy="true"/);
   assert.match(html, /أجهّز المنتجات من الملف/);
@@ -105,6 +114,7 @@ test("PDF-UI-5 composer accepts one PDF within the server's limit", () => {
 
 test("PDF-UI-6 review fixes: every new blocker and skip reason has merchant text (no raw codes)", () => {
   const text = reportText({
+    published: [],
     saved: [],
     skipped: [
       { itemId: "a", name: "ساعة", reasons: ["PRICE_TOO_HIGH"] },
@@ -124,4 +134,28 @@ test("PDF-UI-7 lifecycle notes: an expired review and photos left out are told t
   assert.match(NOTE_TEXT.EXPIRED!({}), /مرّت 7 أيام دون مراجعة/);
   assert.match(NOTE_TEXT.EXPIRED!({}), /لم يُحفظ شيء لم توافق عليه/);
   assert.match(NOTE_TEXT.IMAGES_SKIPPED!({ count: 12 }), /لم أحتفظ بـ 12 صورة/);
+});
+
+test("PDF-UI-8 product-card first: a preview is never shown as published; a published item is the real listing", () => {
+  const pending = view.items[0]!;
+  const preview = previewOffer(pending, "imp1", "JOD");
+  assert.equal(preview.id, "catalog-preview-a", "an unpublished product has no listing id");
+  assert.equal((preview as unknown as { status: string }).status, "DRAFT");
+  assert.equal(preview.unitPrice, "2.500");
+  assert.equal(preview.currency, "JOD");
+  const live = previewOffer({ ...pending, state: "PUBLISHED", listingId: "l77" }, "imp1", "JOD");
+  assert.equal(live.id, "l77");
+  // Saved-as-draft (earlier version) is not live either.
+  assert.equal(previewOffer({ ...pending, state: "SAVED", listingId: "l2" }, "imp1", "JOD").id, "catalog-preview-a");
+  // The card price is the item price, or the cheapest priced variant; never a guess.
+  const sized = { price: undefined, options: [{ kind: "SIZE" as const, label: "الحجم", selection: "SINGLE" as const, required: true, pricedVariants: true, values: [{ label: "كبير", price: { raw: "3", amount: "3.000", currency: "JOD" } }, { label: "صغير", price: { raw: "2", amount: "2.000", currency: "JOD" } }] }] };
+  assert.equal(baseAmount(sized), "2.000");
+  assert.equal(baseAmount({ price: undefined, options: [] }), null);
+});
+
+test("PDF-UI-9 publication needs what a listing needs; refusals carry the listing authority's message", () => {
+  for (const code of ["CATEGORY_MISSING", "AREA_MISSING", "FULFILMENT_MISSING", "DESCRIPTION_TOO_SHORT"] as const) assert.ok(BLOCKER_TEXT[code]);
+  const text = reportText({ published: [], saved: [], skipped: [{ itemId: "a", name: "برغر", reasons: ["PUBLISH_REFUSED"], message: "أكمل خصائص العرض المطلوبة: الحالة" }] });
+  assert.match(text, /«برغر» \(رُفض النشر، أكمل خصائص العرض المطلوبة: الحالة\)/);
+  assert.doesNotMatch(text, /PUBLISH_REFUSED/);
 });

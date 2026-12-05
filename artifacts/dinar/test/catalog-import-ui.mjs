@@ -1,8 +1,9 @@
 /**
  * Browser half of api-server/test/catalog-import-browser-journey.test.ts. A signed-in merchant
- * attaches a real PDF in the JassimAI composer, sends it, reviews the products card (RTL), edits a
- * price the PDF did not give, saves the selected products and reads the exact report — at 390 and
- * 1440. Writes a JSON report; the server half checks the database.
+ * attaches a real PDF in the JassimAI composer, sends it, reviews every product as the marketplace
+ * product card (RTL), sets the publication data, edits a price the PDF did not give, confirms the
+ * publication explicitly and sees the published products as the real listings — at 390 and 1440.
+ * Writes a JSON report; the server half checks the database.
  */
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -14,7 +15,8 @@ const report = { widths: [], checks: [], pageErrors: [], consoleErrors: [], unex
 const check = (name) => report.checks.push(name);
 const settle = (page) => page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
 const card = (page) => page.getByTestId("catalog-import-card");
-const itemByName = (page, name) => card(page).locator('[data-testid="catalog-import-item"]', { has: page.locator("p.font-semibold", { hasText: new RegExp(`^${name}$`) }) }).first();
+const itemByName = (page, name) => card(page).locator('[data-testid="catalog-import-item"]', { has: page.locator("h3.ai-result-card-title", { hasText: new RegExp(`^${name}$`) }) }).first();
+const ownPublished = (page) => page.evaluate(async () => (await (await fetch("/api/listings?own=true", { credentials: "include" })).json()).filter((row) => row.status === "PUBLISHED").map((row) => row.title));
 async function idle(page) {
   await page.waitForFunction(() => {
     const el = document.querySelector('[data-testid="catalog-import-card"]');
@@ -72,47 +74,86 @@ try {
 
   const items = card(page).locator('[data-testid="catalog-import-item"]');
   assert.ok((await items.count()) >= 7, "every product from both pages is listed");
+  // Every product is the marketplace product card (the one buyers see), marked as an unpublished preview.
+  assert.equal(await card(page).locator(".ai-result-card").count(), await items.count(), "one product card per product");
+  assert.equal(await card(page).getByTestId("catalog-import-live").count(), 0, "nothing is live before approval");
+  assert.ok((await card(page).getByText("معاينة — غير منشور").count()) >= 7);
   const classic = itemByName(page, "برغر كلاسيك");
-  assert.match(await classic.innerText(), /2\.500 JOD/);
-  assert.equal(await classic.locator("img").count(), 1, "the product's own image from the PDF");
-  assert.ok(await classic.locator("img").evaluate((img) => img.complete && img.naturalWidth > 0), "the image loads from the owner-only route");
+  assert.match(await classic.locator(".ai-result-card-price").innerText(), /2[.٫,]500/);
+  const photo = classic.locator(".ai-result-card img").first();
+  await photo.scrollIntoViewIfNeeded();
+  await photo.evaluate((img) => (img.complete && img.naturalWidth > 0) || new Promise((resolve, reject) => { img.addEventListener("load", resolve, { once: true }); img.addEventListener("error", () => reject(new Error(`photo failed: ${img.src}`)), { once: true }); }));
+  report.photoSrc = await photo.getAttribute("src");
+  assert.ok(await photo.evaluate((img) => img.naturalWidth > 0), "the product's own photo from the PDF, from the owner-only route");
+  report.previewHref = await classic.locator("a.ai-result-card").getAttribute("href");
+  assert.match(await classic.innerText(), /اختر التصنيف/, "publication data is not guessed");
+  assert.equal(await classic.locator('input[type="checkbox"]').isDisabled(), true);
   const veggie = itemByName(page, "برغر نباتي");
   assert.match(await veggie.innerText(), /السعر «عند الطلب»/, "the unclear price is flagged, not guessed");
-  assert.equal(await veggie.locator('input[type="checkbox"]').isDisabled(), true, "it cannot be selected until fixed");
   assert.match(await card(page).innerText(), /مكرر في الملف نفسه/, "the second classic burger is flagged, not merged");
   await fits(page, 390);
-  check("390: review state, flags and layout");
+  if (process.env.PDF_SHOT) await card(page).screenshot({ path: process.env.PDF_SHOT.replace(/\.png$/, "-390-review.png") });
+  check("390: product cards, preview state, flags and layout");
 
-  // Edit: the merchant gives the price the PDF left open.
-  await veggie.getByRole("button", { name: "عدّل" }).click();
-  const priceInput = card(page).getByLabel(/السعر \(JOD\)/);
-  await priceInput.fill("٢٫٧٥٠");
-  await card(page).getByRole("button", { name: "احفظ التعديل" }).click();
+  // Publication data for the whole batch, chosen by the merchant.
+  await card(page).getByTestId("catalog-import-settings-category").selectOption("other");
+  await card(page).getByTestId("catalog-import-settings-area").fill("خلدا");
+  await card(page).getByTestId("catalog-import-settings-fulfilment").selectOption("PICKUP");
+  await card(page).getByTestId("catalog-import-settings-apply").click();
   await idle(page);
-  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="catalog-import-item"]')].some((el) => el.textContent.includes("برغر نباتي") && el.textContent.includes("2.750 JOD")));
+  await page.waitForFunction(() => {
+    const el = [...document.querySelectorAll('[data-testid="catalog-import-item"]')].find((node) => node.querySelector("h3")?.textContent === "برغر كلاسيك");
+    return el && !el.querySelector('input[type="checkbox"]')?.disabled;
+  });
+  check("publication settings for the batch");
+
+  // Edit: the merchant gives the price the PDF left open, and a description.
+  await itemByName(page, "برغر نباتي").getByRole("button", { name: "عدّل" }).click();
+  const editor = card(page).getByTestId("catalog-import-editor");
+  await editor.getByLabel(/السعر \(JOD\)/).fill("٢٫٧٥٠");
+  await editor.getByTestId("catalog-import-editor-description").fill("برغر نباتي بالفطر والخضار المشوية");
+  await editor.getByTestId("catalog-import-editor-save").click();
+  await idle(page);
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="catalog-import-item"]')].some((el) => el.querySelector("h3")?.textContent === "برغر نباتي" && /2[.٫,]750/.test(el.querySelector(".ai-result-card-price")?.textContent ?? "")));
   const veggieAfter = itemByName(page, "برغر نباتي");
   assert.match(await veggieAfter.innerText(), /عدّلتَه/);
   assert.equal(await veggieAfter.locator('input[type="checkbox"]').isDisabled(), false);
   await veggieAfter.locator('input[type="checkbox"]').check();
-  check("edit fixes a missing price (Arabic digits accepted)");
+  check("edit fixes a missing price (Arabic digits accepted) and writes a description");
 
-  // Remove the duplicate from the file, then save only the selection.
+  // Remove the duplicate from the file, then publish only the selection, after an explicit confirmation.
   const duplicate = card(page).locator('[data-testid="catalog-import-item"]', { has: page.getByTestId("catalog-import-duplicate") }).first();
   await duplicate.getByRole("button", { name: "احذف" }).click();
   await idle(page);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid="catalog-import-item"][data-state="REMOVED"]').length === 1);
   check("remove");
-  const saveSelected = card(page).getByTestId("catalog-import-save-selected");
-  const selectedLabel = await saveSelected.innerText();
-  await saveSelected.click();
+  const publishSelected = card(page).getByTestId("catalog-import-publish-selected");
+  const selectedLabel = await publishSelected.innerText();
+  const postsBefore = report.eventPosts;
+  await publishSelected.click();
+  const confirm = card(page).getByTestId("catalog-import-publish-confirm");
+  await confirm.waitFor();
+  assert.match(await card(page).getByTestId("catalog-import-publish-confirm-group").innerText(), /يظهر للمشترين فورًا/);
+  assert.equal(report.eventPosts, postsBefore, "the first press only asks; nothing is sent");
+  assert.deepEqual(await ownPublished(page), [], "nothing published before the merchant confirms");
+  check("publish asks for explicit confirmation first");
+  await confirm.click();
   await card(page).getByTestId("catalog-import-report").waitFor();
   await idle(page);
   const reportLine = await card(page).getByTestId("catalog-import-report").innerText();
-  assert.match(reportLine, /كمسودات غير منشورة/);
+  assert.match(reportLine, /نُشر \d+ منتج/);
   report.selectedLabel = selectedLabel;
   report.reportLine = reportLine;
-  assert.ok((await card(page).locator('[data-state="SAVED"]').count()) >= 2);
-  check("save selected → exact report");
+  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 2);
+  // A published product is shown as the real listing read back from the catalog, linking to its page.
+  const live = itemByName(page, "برغر كلاسيك");
+  await live.getByTestId("catalog-import-published").waitFor();
+  const href = await live.locator("a.ai-result-card").getAttribute("href");
+  assert.match(href, /^\/listings\/[0-9a-f-]{36}$/, "a real listing link");
+  report.liveHref = href;
+  const published = await ownPublished(page);
+  assert.ok(published.includes("برغر كلاسيك") && published.includes("برغر نباتي"));
+  check("confirm → published products, exact report, live cards");
   await fits(page, 390);
 
   // ── 1440: the same card, after a reload, from the server ──
@@ -122,19 +163,23 @@ try {
   await card(page).waitFor({ timeout: 60_000 });
   await idle(page);
   await settle(page);
-  assert.ok((await card(page).locator('[data-state="SAVED"]').count()) >= 2, "saved state survives a reload");
+  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 2, "published state survives a reload");
+  assert.ok((await card(page).getByTestId("catalog-import-live").count()) >= 2);
   assert.equal(await card(page).locator('[data-state="REMOVED"]').count(), 1);
   await fits(page, 1440);
+  if (process.env.PDF_SHOT) await card(page).screenshot({ path: process.env.PDF_SHOT.replace(/\.png$/, "-1440-published.png") });
   check("1440: same server state after reload");
 
-  // A save of all remaining valid products closes nothing silently: the report names the rest.
-  const saveAll = card(page).getByTestId("catalog-import-save-all");
-  if (await saveAll.isEnabled()) {
-    await saveAll.click();
+  // «Publish all ready» also asks first, and the report names what stays and why.
+  const publishAll = card(page).getByTestId("catalog-import-publish-all");
+  if (await publishAll.isEnabled()) {
+    await publishAll.click();
+    await card(page).getByTestId("catalog-import-publish-confirm").click();
     await idle(page);
     report.reportAll = await card(page).getByTestId("catalog-import-report").innerText();
   }
-  check("save all valid");
+  check("publish all ready (confirmed)");
+
   await page.screenshot({ path: process.env.PDF_SHOT ?? "/dev/null", fullPage: false }).catch(() => undefined);
 } catch (error) {
   report.failure = String(error?.stack ?? error).slice(0, 2000);

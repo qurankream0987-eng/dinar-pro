@@ -5,15 +5,20 @@
  *           PDF and the embedded images privately, write the conversation card. Nothing is listed.
  * events  → the merchant edits / removes / restores / sets the currency / approves / discards,
  *           guarded by the import's revision (a stale card cannot overwrite a newer state).
- * approve → each valid selected candidate becomes an ordinary DRAFT offer (never published); its
- *           options go through the 1B `setListingOptions`, its image through the sealed listing-photo
- *           path. The report says exactly what was saved and what was skipped and why.
+ * approve → the merchant's explicit approval publishes each valid selected candidate as an
+ *           ordinary listing: inside one savepoint per product, a draft row carries its 1B options
+ *           (`setListingOptions`) and its sealed listing photo, then the one listing publication
+ *           authority (`createListingForActor`, the seller form's checks: category, attributes,
+ *           policies, contact text, photos, publication policy, seller eligibility) adopts and
+ *           publishes it. A refusal rolls the savepoint back: nothing of that product is kept, the
+ *           candidate stays in review and the report carries the authority's own message.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, ne } from "drizzle-orm";
-import { db, catalogImports, conversations, messages, aiUiBlocks, offers } from "@workspace/db";
-import { decimalToMinor, currencyScale } from "@workspace/global";
+import { db, catalogImports, conversations, messages, aiUiBlocks, offers, users } from "@workspace/db";
+import { decimalToMinor, currencyScale, minorToDecimal } from "@workspace/global";
 import {
+  CATALOG_IMPORT_DESCRIPTION_MIN,
   CATALOG_IMPORT_SURFACE,
   CatalogImportEvent,
   type CatalogImportBlocker,
@@ -27,6 +32,8 @@ import { MAX_OPTION_DELTA_MINOR } from "@workspace/api-zod/product-options";
 import { ObjectStorageService } from "../objectStorage";
 import { createPrivateListingPhotoSnapshot } from "../listing-photos";
 import { productOptionsEnabled, setListingOptions } from "../product-options";
+import { resolveMarketplaceCategory } from "../marketplace-categories";
+import { createListingForActor } from "../../routes/marketplace";
 import { readPdf, PDF_LIMITS, type RawImage, type PdfReadFailure } from "./pdf-reader";
 import { pageLines } from "./lines";
 import { extractProducts, type ExtractedItem } from "./extract";
@@ -35,13 +42,18 @@ type Market = { id: string; currencyCode: string };
 type Row = typeof catalogImports.$inferSelect;
 export type StoredItem = {
   id: string;
-  state: "PENDING" | "REMOVED" | "SAVED";
+  /** SAVED = a draft from the earlier version of this feature; PUBLISHED = live listing. */
+  state: "PENDING" | "REMOVED" | "SAVED" | "PUBLISHED";
   name: string;
   description?: string;
   section?: string;
   price?: CatalogImportPrice;
   options: CatalogImportOptionGroup[];
   imagePath?: string;
+  /** Publication settings chosen by the merchant (never guessed from the document). */
+  category?: { id: string; label: string };
+  area?: string;
+  fulfilmentType?: "PICKUP" | "DELIVERY" | "DIGITAL" | "SERVICE";
   source: { page: number; lines: string[] };
   /** Extraction issues still standing (an edit of the price clears the price ones). */
   issues: string[];
@@ -133,6 +145,10 @@ export function blockersOf(item: StoredItem, market: Market, optionsOn = product
   // An add-on or variant whose value carries no price is fine (delta 0); a priced value must be readable.
   if (item.options.some((group) => group.values.some((value) => value.price && priceCurrency(value.price) && value.price.amount === ""))) blockers.add("OPTION_PRICE_UNCLEAR");
   if (item.options.length && !optionsOn) blockers.add("OPTIONS_DISABLED");
+  if (!item.category) blockers.add("CATEGORY_MISSING");
+  if (!item.area?.trim()) blockers.add("AREA_MISSING");
+  if (!item.fulfilmentType) blockers.add("FULFILMENT_MISSING");
+  if ((item.description ?? "").trim().length < CATALOG_IMPORT_DESCRIPTION_MIN) blockers.add("DESCRIPTION_TOO_SHORT");
   return [...blockers];
 }
 
@@ -181,6 +197,9 @@ export function catalogImportView(row: Row, market: Market): CatalogImportView {
     ...(item.price ? { price: item.price } : {}),
     options: item.options,
     hasImage: Boolean(item.imagePath),
+    ...(item.category ? { category: item.category } : {}),
+    ...(item.area ? { area: item.area } : {}),
+    ...(item.fulfilmentType ? { fulfilmentType: item.fulfilmentType } : {}),
     source: item.source,
     edited: item.edited,
     blockers: item.state === "PENDING" ? blockersOf(item, market) : [],
@@ -367,10 +386,10 @@ export function summaryText(view: CatalogImportView) {
   const duplicates = pending.filter((item) => item.duplicate).length;
   return [
     `قرأتُ «${view.fileName}» (${view.pageCount} ${view.pageCount === 1 ? "صفحة" : "صفحات"}) ووجدتُ ${pending.length} منتجًا.`,
-    ready ? `${ready} جاهز للحفظ كمسودة.` : "",
-    unclear ? `${unclear} يحتاج توضيحًا منك قبل الحفظ (سعر أو عملة غير واضحة).` : "",
+    ready ? `${ready} جاهز للنشر.` : "",
+    unclear ? `${unclear} يحتاج منك توضيحًا أو إكمالًا قبل النشر (سعر أو عملة أو تصنيف أو منطقة أو وصف).` : "",
     duplicates ? `${duplicates} يشبه منتجًا لديك أو مكررًا في الملف؛ لم أدمج شيئًا، راجعه.` : "",
-    "راجع البطاقات وعدّل ما يلزم. لن يُحفظ شيء قبل موافقتك، والمحفوظ يكون مسودة غير منشورة.",
+    "راجع بطاقات المنتجات وعدّل ما يلزم. لن يُنشر أي منتج قبل موافقتك الصريحة، وما توافق عليه يُنشر في متجرك ويظهر للمشترين.",
   ].filter(Boolean).join(" ");
 }
 
@@ -432,7 +451,13 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
       const item = items.find((candidate) => candidate.id === itemId);
       if (!item) throw failure(404, "CATALOG_ITEM_NOT_FOUND", "المنتج غير موجود في هذا الملف");
       if (item.state === "SAVED") throw failure(409, "CATALOG_ITEM_SAVED", "حُفظ هذا المنتج مسودة؛ عدّله من منتجاتك");
+      if (item.state === "PUBLISHED") throw failure(409, "CATALOG_ITEM_PUBLISHED", "نُشر هذا المنتج؛ عدّله من منتجاتك");
       return item;
+    };
+    const category = async (categoryId: string) => {
+      const row = await resolveMarketplaceCategory(categoryId, undefined, tx);
+      if (!row) throw failure(400, "CATALOG_CATEGORY_INVALID", "التصنيف غير صالح أو غير نشط");
+      return { id: row.id, label: row.label };
     };
     let status: Row["status"] = "REVIEW";
     let report: CatalogImportReport | undefined;
@@ -452,7 +477,25 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
           item.options = item.options.map((group) => ({ ...group, pricedVariants: undefined }));
         }
         if (patch.options) item.options = patch.options;
+        if (patch.categoryId) item.category = await category(patch.categoryId);
+        if (patch.area) item.area = patch.area;
+        if (patch.fulfilmentType) item.fulfilmentType = patch.fulfilmentType;
+        if (patch.removeImage && item.imagePath) {
+          removeAfter.push(item.imagePath);
+          delete item.imagePath;
+        }
         item.edited = true;
+        break;
+      }
+      case "SET_DEFAULTS": {
+        const { defaults } = event;
+        const chosen = defaults.categoryId ? await category(defaults.categoryId) : undefined;
+        for (const item of items) {
+          if (item.state !== "PENDING") continue;
+          if (chosen) item.category = chosen;
+          if (defaults.area) item.area = defaults.area;
+          if (defaults.fulfilmentType) item.fulfilmentType = defaults.fulfilmentType;
+        }
         break;
       }
       case "REMOVE":
@@ -479,8 +522,8 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
       case "DISCARD":
         status = "DISCARDED";
         // Nothing was approved: the merchant's file and images are not kept.
-        if (!items.some((item) => item.state === "SAVED")) removeAfter.push(row.sourceObjectPath);
-        for (const item of items) if (item.imagePath && item.state !== "SAVED") removeAfter.push(item.imagePath);
+        if (!items.some((item) => item.state === "SAVED" || item.state === "PUBLISHED")) removeAfter.push(row.sourceObjectPath);
+        for (const item of items) if (item.imagePath && item.state !== "SAVED" && item.state !== "PUBLISHED") removeAfter.push(item.imagePath);
         break;
       case "APPROVE": {
         report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds });
@@ -503,8 +546,11 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
   const { items, market, ownerId, row } = input;
   const all = input.itemIds === "ALL_VALID";
   const requested = all ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
-  const report: CatalogImportReport = { saved: [], skipped: [] };
+  const report: CatalogImportReport = { published: [], saved: [], skipped: [] };
   currencyScale(market.currencyCode);
+  // The listing authority takes the account row itself (as the seller form and the conversation do).
+  const [actor] = await tx.select().from(users).where(eq(users.id, ownerId));
+  if (!actor) throw failure(404, "CATALOG_IMPORT_NOT_FOUND", "الاستيراد غير موجود");
   for (const itemId of requested) {
     const item = items.find((candidate) => candidate.id === itemId);
     if (!item) {
@@ -512,7 +558,7 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       continue;
     }
     if (item.state !== "PENDING") {
-      report.skipped.push({ itemId, name: item.name, reasons: [item.state === "SAVED" ? "ALREADY_SAVED" : "REMOVED"] });
+      report.skipped.push({ itemId, name: item.name, reasons: [item.state === "PUBLISHED" ? "ALREADY_PUBLISHED" : item.state === "SAVED" ? "ALREADY_SAVED" : "REMOVED"] });
       continue;
     }
     const blockers = blockersOf(item, market);
@@ -520,7 +566,7 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       report.skipped.push({ itemId, name: item.name, reasons: blockers });
       continue;
     }
-    // «Save all valid» never decides on a likely duplicate: the merchant picks it explicitly (RV-03).
+    // «Publish all valid» never decides on a likely duplicate: the merchant picks it explicitly (RV-03).
     if (all && item.duplicate) {
       report.skipped.push({ itemId, name: item.name, reasons: ["POSSIBLE_DUPLICATE"] });
       continue;
@@ -534,12 +580,14 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
         const [bytes] = await file.download();
         photo = await createPrivateListingPhotoSnapshot(ownerId, "image/png", bytes as Buffer);
       } catch {
-        photo = undefined; // The product is still saved; the report says the image was not kept.
+        photo = undefined; // The product is still published; the report says the image was not kept.
       }
     }
-    // Each product in its own savepoint: one that cannot be stored is reported, the others are kept (RV-04).
+    // Each product in its own savepoint: one that is refused leaves nothing behind, the others stand (RV-04).
     try {
       await tx.transaction(async (one: any) => {
+        // Internal persistence only: the draft row carries the 1B options and the import trace into
+        // the publication authority's adoption path, and is published in this same savepoint.
         await one.insert(offers).values({
           id: listingId,
           sellerId: ownerId,
@@ -547,16 +595,15 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
           status: "DRAFT",
           unitPriceMinor: baseMinor!,
           pricingMode: "FIXED",
-          // A PDF does not state stock: the draft starts without a quantity limit and the merchant sets it before publishing.
           inventoryMode: "UNLIMITED",
           availableQuantity: null,
           data: {
             title: item.name,
             description: item.description ?? "",
-            category: "",
+            category: item.category!.label,
+            categoryId: item.category!.id,
             attributes: {},
             pricingMode: "FIXED",
-            // imageUrls holds the extra photos only (the listing convention); the main one is imageUrl.
             ...(photo ? { imageUrl: photo, imageUrls: [] } : {}),
             rating: 0,
             reviewCount: 0,
@@ -564,14 +611,43 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
           },
         });
         if (item.options.length) await setListingOptions({ listingId, ownerId, marketId: market.id, options: optionsInput(item, market, baseMinor!) }, one);
+        await createListingForActor(
+          actor,
+          {
+            title: item.name,
+            description: item.description ?? "",
+            category: item.category!.label,
+            categoryId: item.category!.id,
+            area: item.area,
+            attributes: {},
+            unitPrice: minorToDecimal(baseMinor!, market.currencyCode),
+            pricingMode: "FIXED",
+            // A PDF does not state stock: published without a quantity limit; the merchant can set one later.
+            inventoryMode: "UNLIMITED",
+            availableQuantity: null,
+            fulfilmentType: item.fulfilmentType,
+            imageUrl: photo ?? "",
+            imageUrls: [],
+            contactPhone: null,
+          },
+          listingId,
+          { tx: one },
+        );
       });
-    } catch {
-      report.skipped.push({ itemId, name: item.name, reasons: ["SAVE_FAILED"] });
+    } catch (error) {
+      const refusal = error as { name?: string; status?: number; message?: string };
+      const message =
+        refusal?.name === "ZodError"
+          ? "بيانات المنتج لا تطابق شروط العرض (الاسم أو الوصف أو السعر)."
+          : refusal?.status && refusal.status < 500 && typeof refusal.message === "string"
+            ? refusal.message.slice(0, 300)
+            : undefined;
+      report.skipped.push({ itemId, name: item.name, reasons: [message ? "PUBLISH_REFUSED" : "PUBLISH_FAILED"], ...(message ? { message } : {}) });
       continue;
     }
-    item.state = "SAVED";
+    item.state = "PUBLISHED";
     item.listingId = listingId;
-    report.saved.push({ itemId: item.id, listingId, title: item.name });
+    report.published.push({ itemId: item.id, listingId, title: item.name });
     if (item.imagePath && !photo) report.skipped.push({ itemId: item.id, name: item.name, reasons: ["IMAGE_NOT_KEPT"] });
   }
   return report;

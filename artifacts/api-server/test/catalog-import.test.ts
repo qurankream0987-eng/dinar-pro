@@ -2,9 +2,10 @@
  * PDF-to-Product-Catalog — real HTTP against an isolated local database (docs/catalog-import).
  *
  * The merchant uploads real PDFs (test/fixtures/catalog-import), reviews the candidates in the
- * conversation card, edits / removes / approves, and only approved candidates become DRAFT offers
- * (options through the 1B contract, images as sealed listing photos). Object storage is an
- * in-memory stand-in on ObjectStorageService.prototype; no network, no model.
+ * conversation card, edits / removes / approves, and only explicitly approved candidates become
+ * published listings through the listing publication authority (options through the 1B contract,
+ * images as sealed listing photos). Unapproved, ambiguous and removed candidates are never listed.
+ * Object storage is an in-memory stand-in on ObjectStorageService.prototype; no network, no model.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -89,6 +90,23 @@ const upload = (actor: { cookie: string }, name: string, conversationId?: string
   request(`/catalog-imports${conversationId ? `?conversationId=${conversationId}` : ""}`, "POST", undefined, actor.cookie, { bytes, name });
 const send = (actor: { cookie: string }, view: { id: string; revision: number }, event: Record<string, unknown>) =>
   request(`/catalog-imports/${view.id}/events`, "POST", { revision: view.revision, ...event }, actor.cookie);
+const PUBLICATION = ["CATEGORY_MISSING", "AREA_MISSING", "FULFILMENT_MISSING", "DESCRIPTION_TOO_SHORT"];
+/** What the document itself left unclear (publication settings are the merchant's, checked apart). */
+const docBlockers = (found: any) => found.blockers.filter((blocker: string) => !PUBLICATION.includes(blocker));
+const SETTINGS = { categoryId: "other", area: "خلدا", fulfilmentType: "PICKUP" };
+/** The merchant sets publication data for the batch and writes a description where the PDF had none. */
+async function completeForPublication(actor: { cookie: string }, view: any) {
+  let res = await send(actor, view, { type: "SET_DEFAULTS", defaults: SETTINGS });
+  assert.equal(res.status, 200, res.raw);
+  view = res.data.view;
+  for (const candidate of view.items) {
+    if (candidate.state !== "PENDING" || (candidate.description ?? "").length >= 10) continue;
+    res = await send(actor, view, { type: "EDIT", itemId: candidate.id, patch: { description: `${candidate.name}: وصف كتبه التاجر` } });
+    assert.equal(res.status, 200, res.raw);
+    view = res.data.view;
+  }
+  return view;
+}
 const item = (view: any, name: string, nth = 0) => {
   const found = view.items.filter((candidate: any) => candidate.name === name)[nth];
   assert.ok(found, `missing ${name}`);
@@ -122,7 +140,7 @@ await test("CI-01 Arabic menu PDF in the conversation: candidates, card block, n
   // The conversation got the merchant's file message, Jassim's summary and the live card.
   const rows = await db.select().from(messages).where(eq(messages.conversationId, conversationId));
   assert.deepEqual(rows.map((row) => row.actor).sort(), ["ASSISTANT", "USER"]);
-  assert.ok(rows.find((row) => row.actor === "ASSISTANT")!.body.includes("لن يُحفظ شيء قبل موافقتك"));
+  assert.ok(rows.find((row) => row.actor === "ASSISTANT")!.body.includes("لن يُنشر أي منتج قبل موافقتك الصريحة"));
   const [block] = await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId));
   assert.deepEqual(block!.payload, { surface: "CATALOG_IMPORT", importId: menu.id, resultSetId: menu.id, listings: [] });
   // The conversation as the app reads it carries the card block (id only, no product data).
@@ -144,16 +162,29 @@ await test("CI-01 Arabic menu PDF in the conversation: candidates, card block, n
 
 await test("CI-02 review state: blockers explain what needs the merchant, duplicates are flagged and never merged", async () => {
   const classic = item(menu, "برغر كلاسيك");
-  assert.deepEqual(classic.blockers, []);
+  // Publication data is never guessed from the PDF: the merchant chooses it.
+  assert.deepEqual(classic.blockers, ["CATEGORY_MISSING", "AREA_MISSING", "FULFILMENT_MISSING"]);
+  assert.equal(classic.category, undefined);
+  assert.deepEqual(docBlockers(classic), []);
   assert.equal(classic.hasImage, true);
   assert.deepEqual(classic.source.page, 1);
   assert.equal(item(menu, "برغر كلاسيك", 1).duplicate.kind, "IN_FILE");
   assert.equal(item(menu, "برغر كلاسيك", 1).duplicate.itemId, classic.id);
-  assert.deepEqual(item(menu, "برغر نباتي").blockers, ["PRICE_ON_REQUEST"]);
-  assert.deepEqual(item(menu, "قهوة عربية").blockers, ["CURRENCY_UNCLEAR"]);
+  assert.deepEqual(docBlockers(item(menu, "برغر نباتي")), ["PRICE_ON_REQUEST"]);
+  assert.deepEqual(docBlockers(item(menu, "قهوة عربية")), ["CURRENCY_UNCLEAR"]);
   assert.ok(menu.items.find((i: any) => i.name.startsWith("كيك")).blockers.includes("MULTIPLE_PRICES"));
-  assert.deepEqual(item(menu, "برغر دجاج").blockers, [], "a price per size is a valid price");
+  assert.deepEqual(docBlockers(item(menu, "برغر دجاج")), [], "a price per size is a valid price");
   assert.deepEqual(item(menu, "عصير برتقال 250 مل").duplicate, { kind: "EXISTING", listingId: existingId, title: "عصير برتقال 250 مل" });
+  // An unknown or inactive category is refused; the batch settings apply to every pending product.
+  const bad = await send(merchant, menu, { type: "SET_DEFAULTS", defaults: { categoryId: "no-such-category" } });
+  assert.equal(bad.status, 400, bad.raw);
+  assert.equal(bad.data.code, "CATALOG_CATEGORY_INVALID");
+  menu = await completeForPublication(merchant, menu);
+  const ready = item(menu, "برغر كلاسيك");
+  assert.deepEqual(ready.blockers, []);
+  assert.deepEqual([ready.category, ready.area, ready.fulfilmentType], [{ id: "other", label: "أخرى" }, "خلدا", "PICKUP"]);
+  assert.equal(ready.description, "لحم بقري مشوي مع خس وطماطم", "the PDF's own description is kept");
+  assert.equal((await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id))).length, 1, "settings and edits publish nothing");
 });
 
 await test("CI-03 ownership: another merchant cannot read, see images of, or change this import", async () => {
@@ -199,7 +230,7 @@ await test("CI-04 edits, removal, restore, the merchant's currency, and stale re
   assert.equal(res.status, 400, "an invalid price is refused");
 });
 
-await test("CI-05 approve selected: DRAFT offers with exact prices, 1B options, sealed image, traceability; report is exact", async () => {
+await test("CI-05 explicit approval of selected products publishes them: exact prices, 1B options, public photo, traceability, discovery; report is exact", async () => {
   const classic = item(menu, "برغر كلاسيك");
   const chicken = item(menu, "برغر دجاج");
   const veggie = item(menu, "برغر نباتي");
@@ -207,32 +238,46 @@ await test("CI-05 approve selected: DRAFT offers with exact prices, 1B options, 
   assert.equal(res.status, 200, res.raw);
   menu = res.data.view;
   const report = res.data.report;
-  assert.deepEqual(report.saved.map((s: any) => s.title), ["برغر كلاسيك", "برغر دجاج"]);
+  assert.deepEqual(report.published.map((s: any) => s.title), ["برغر كلاسيك", "برغر دجاج"]);
+  assert.deepEqual(report.saved, []);
   assert.deepEqual(report.skipped, [{ itemId: veggie.id, name: "برغر نباتي", reasons: ["PRICE_ON_REQUEST"] }]);
-  const drafts = await db.select().from(offers).where(inArray(offers.id, report.saved.map((s: any) => s.listingId)));
+  const drafts = await db.select().from(offers).where(inArray(offers.id, report.published.map((s: any) => s.listingId)));
   const byTitle = Object.fromEntries(drafts.map((row) => [row.data.title, row]));
   const burger = byTitle["برغر كلاسيك"]!;
-  assert.equal(burger.status, "DRAFT", "never published");
+  assert.equal(burger.status, "PUBLISHED", "the merchant approved it: it is a real catalog product");
+  assert.equal(burger.data.categoryId, "other");
+  assert.equal(burger.data.area, "خلدا");
+  assert.ok(burger.data.__publishFingerprint, "published by the listing authority (fingerprinted body)");
   assert.equal(burger.unitPriceMinor, 2500, "2.500 JOD exactly");
   assert.equal(burger.sellerId, merchant.id);
   assert.equal(burger.data.description, "لحم بقري مشوي مع خس وطماطم");
   assert.deepEqual(burger.data.catalogImport, { importId: menu.id, itemId: classic.id, page: 1, section: "البرغر" });
-  assert.match(burger.data.imageUrl, new RegExp(`^/objects/listing-photos/${merchant.id}/sealed-`));
+  assert.match(burger.data.imageUrl, new RegExp(`^/objects/listing-photos/${merchant.id}/`));
   assert.deepEqual(burger.data.imageUrls, [], "extra photos only (the main one is imageUrl)");
   assert.equal(stored.get(burger.data.imageUrl)?.contentType, "image/png");
+  assert.equal(stored.get(burger.data.imageUrl)?.visibility, "public", "a published product's photo is public like any listing photo");
   const addons = ListingOptions.parse(burger.data.options).groups[0]!;
   assert.deepEqual([addons.kind, addons.selection, addons.required], ["ADDON", "MULTI", false]);
   assert.deepEqual(addons.values.map((v) => [v.label, v.deltaMinor]), [["جبنة إضافية", 350], ["بيكون", 500]], "extra charges stay extra charges");
   const sized = byTitle["برغر دجاج"]!;
   assert.equal(sized.unitPriceMinor, 1750, "base = the cheapest size");
   assert.deepEqual(ListingOptions.parse(sized.data.options).groups[0]!.values.map((v) => [v.label, v.deltaMinor]), [["صغير", 0], ["كبير", 1000]]);
-  assert.equal(item(menu, "برغر كلاسيك").state, "SAVED");
+  assert.equal(item(menu, "برغر كلاسيك").state, "PUBLISHED");
   assert.equal(item(menu, "برغر كلاسيك").listingId, burger.id);
-  // A draft is not visible to buyers.
-  assert.notEqual((await request(`/listings/${burger.id}`, "GET", undefined, other.cookie)).data?.status, "PUBLISHED");
+  // Buyers see it through the existing listing read and discovery, with its options.
+  const seen = await request(`/listings/${burger.id}`, "GET", undefined, other.cookie);
+  assert.equal(seen.status, 200, seen.raw);
+  assert.deepEqual([seen.data.status, seen.data.title, seen.data.unitPrice, seen.data.fulfilmentType], ["PUBLISHED", "برغر كلاسيك", "2.500", "PICKUP"]);
+  const found = await request(`/listings?search=${encodeURIComponent("برغر كلاسيك")}`, "GET", undefined, other.cookie);
+  assert.equal(found.status, 200, found.raw);
+  assert.ok(found.data.some((row: any) => row.id === burger.id), "discoverable in search");
+  // The product the merchant could not approve (price on request) is not listed anywhere.
+  const stray = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).filter((row) => row.data.catalogImport?.itemId === veggie.id);
+  assert.deepEqual(stray, [], "an unapproved product leaves no row, not even a draft");
+  assert.ok(!found.data.some((row: any) => row.title === "برغر نباتي"));
   // Approving again does not duplicate.
   const again = await send(merchant, menu, { type: "APPROVE", itemIds: [classic.id] });
-  assert.deepEqual(again.data.report, { saved: [], skipped: [{ itemId: classic.id, name: "برغر كلاسيك", reasons: ["ALREADY_SAVED"] }] });
+  assert.deepEqual(again.data.report, { published: [], saved: [], skipped: [{ itemId: classic.id, name: "برغر كلاسيك", reasons: ["ALREADY_PUBLISHED"] }] });
   menu = again.data.view;
   assert.equal((await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).length, drafts.length + 1);
 });
@@ -240,7 +285,7 @@ await test("CI-05 approve selected: DRAFT offers with exact prices, 1B options, 
 await test("CI-06 approve all valid, then finish by removing what stays unclear", async () => {
   let res = await send(merchant, menu, { type: "APPROVE", itemIds: "ALL_VALID" });
   menu = res.data.view;
-  const savedTitles = res.data.report.saved.map((s: any) => s.title).sort();
+  const savedTitles = res.data.report.published.map((s: any) => s.title).sort();
   assert.ok(savedTitles.includes("كنافة نابلسية") && savedTitles.includes("قهوة عربية") && savedTitles.includes("كيك الشوكولاتة"));
   // «Save all valid» leaves likely duplicates to the merchant (review RV-03): the juice that exists
   // already and the second classic burger are reported, not saved.
@@ -260,20 +305,43 @@ await test("CI-06 approve all valid, then finish by removing what stays unclear"
   assert.equal(res.data.view.status, "SAVED");
   const coffee = (await db.select().from(offers).where(and(eq(offers.sellerId, merchant.id)))).find((row) => row.data.title === "قهوة عربية")!;
   assert.equal(coffee.unitPriceMinor, 1000);
+  assert.equal(coffee.status, "PUBLISHED");
+  // Removed products never became listings.
+  const titles = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).map((row) => row.data.title);
+  assert.equal(titles.filter((title) => title === "برغر نباتي").length, 0);
+  assert.equal(titles.filter((title) => title === "عصير برتقال 250 مل").length, 1, "only the merchant's existing juice");
   assert.ok(stored.has(`/objects/catalog-imports/${merchant.id}/${menu.id}/source.pdf`), "the source PDF of saved products is kept");
 });
 
-await test("CI-07 mixed multi-currency PDF: a USD price in a JOD market is never converted or saved", async () => {
+await test("CI-07 mixed multi-currency PDF: a USD price is never converted or published; a refusal by the listing authority leaves nothing", async () => {
   const res = await upload(merchant, "mixed.pdf");
   assert.equal(res.status, 201, res.raw);
-  const view = res.data;
+  let view = await completeForPublication(merchant, res.data);
   assert.deepEqual(item(view, "Apple AirPods").blockers, ["CURRENCY_MISMATCH"]);
   assert.deepEqual(item(view, "شاحن سريع Fast Charger").blockers, []);
+  // A phone number in the text is refused by the existing listing contact rule, at publication.
+  const charger = item(view, "شاحن سريع Fast Charger");
+  const edited = await send(merchant, view, { type: "EDIT", itemId: charger.id, patch: { description: "شاحن أصلي، للطلب اتصل على 0791234567" } });
+  view = edited.data.view;
+  const before = (await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id))).length;
   const approved = await send(merchant, view, { type: "APPROVE", itemIds: "ALL_VALID" });
+  assert.equal(approved.status, 200, approved.raw);
   assert.ok(approved.data.report.skipped.some((s: any) => s.name === "Apple AirPods" && s.reasons.includes("CURRENCY_MISMATCH")));
-  const phone = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).find((row) => row.data.title === "Samsung Galaxy A54 سامسونج")!;
+  const refused = approved.data.report.skipped.find((s: any) => s.itemId === charger.id);
+  assert.deepEqual(refused?.reasons, ["PUBLISH_REFUSED"]);
+  assert.ok(typeof refused.message === "string" && refused.message.length > 5, "the listing authority's own explanation");
+  assert.equal(item(approved.data.view, "شاحن سريع Fast Charger").state, "PENDING", "a refused product stays in review to fix");
+  const rows = await db.select().from(offers).where(eq(offers.sellerId, merchant.id));
+  assert.equal(rows.filter((row) => row.data.catalogImport?.itemId === charger.id && row.data.catalogImport?.importId === view.id).length, 0, "the refused product's savepoint left no draft and no options");
+  assert.equal(rows.length, before + approved.data.report.published.length);
+  const phone = rows.find((row) => row.data.title === "Samsung Galaxy A54 سامسونج")!;
+  assert.equal(phone.status, "PUBLISHED");
   assert.equal(phone.unitPriceMinor, 289_000);
   assert.deepEqual(ListingOptions.parse(phone.data.options).groups[0]!.values.map((v) => v.label), ["128GB", "256GB"]);
+  // Fixed by the merchant, it publishes.
+  const fixed = await send(merchant, approved.data.view, { type: "EDIT", itemId: charger.id, patch: { description: "شاحن أصلي سريع بقوة 25 واط" } });
+  const retry = await send(merchant, fixed.data.view, { type: "APPROVE", itemIds: [charger.id] });
+  assert.deepEqual(retry.data.report.published.map((s: any) => s.title), ["شاحن سريع Fast Charger"]);
 });
 
 await test("CI-08 bad files fail honestly and leave nothing behind; discard removes the stored copies", async () => {

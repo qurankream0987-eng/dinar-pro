@@ -1,17 +1,43 @@
 /**
- * PDF catalog import card in the conversation. It always shows the server's import (by id from the
- * block) and sends one event at a time with the shown revision; a stale tap reloads the import
- * instead of overwriting it. Nothing is saved before the merchant presses a save button, and the
- * saved products are drafts (never published from here).
+ * PDF catalog import in the conversation, product-card first: every product read from the PDF is
+ * shown as the marketplace product card (OfferCard, the same card buyers see), with its review
+ * controls under it. The card always shows the server's import (by id from the block) and sends
+ * one event at a time with the shown revision; a stale tap reloads instead of overwriting.
+ *
+ * Nothing is published before the merchant confirms «انشر». Then the server publishes through the
+ * one listing authority; a product is shown as live only when the server reports it PUBLISHED, and
+ * its card is then the real listing read back from the catalog (never the preview).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, FileText, Pencil, RotateCcw, Trash2, X } from "lucide-react";
-import { CatalogImportView, type CatalogImportItemView, type CatalogImportReport } from "@workspace/api-zod/catalog-import";
+import { getGetListingQueryKey, useGetListing, useGetMarketplaceCategories } from "@workspace/api-client-react";
+import {
+  CATALOG_IMPORT_DESCRIPTION_MIN,
+  CATALOG_IMPORT_FULFILMENT,
+  CatalogImportView,
+  type CatalogImportItemView,
+  type CatalogImportOptionGroup,
+  type CatalogImportReport,
+} from "@workspace/api-zod/catalog-import";
+import { OfferCard } from "@/features/OfferCard";
+import { fulfilment, type Offer } from "@/lib/marketplace";
 import { Button } from "@/ui/Button";
 import { cn } from "@/lib/utils";
-import { BLOCKER_TEXT, NOTE_TEXT, defaultSelection, normalizeAmountInput, pendingItems, priceText, readyItems, reportText, savableSelection } from "./catalog-import-model";
+import {
+  BLOCKER_TEXT,
+  NOTE_TEXT,
+  defaultSelection,
+  normalizeAmountInput,
+  pendingItems,
+  previewOffer,
+  readyItems,
+  reportText,
+  savableSelection,
+} from "./catalog-import-model";
 
 type Props = { importId: string; active?: boolean };
+type Categories = { id: string; label: string }[];
+const fieldClass = "mt-1 w-full rounded-lg border bg-background p-2 text-sm";
 
 export function CatalogImportCard({ importId, active = true }: Props) {
   const [view, setView] = useState<CatalogImportView>();
@@ -21,14 +47,26 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const [report, setReport] = useState<CatalogImportReport>();
   const [editing, setEditing] = useState<string>();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [confirmPublish, setConfirmPublish] = useState<{ itemIds: "ALL_VALID" | string[]; count: number }>();
   const inFlight = useRef(false);
+  /** Items already offered for selection: an item that becomes ready later (e.g. after the merchant's
+   * publication settings) is pre-selected once; one the merchant unticked stays unticked. */
+  const offered = useRef(new Set<string>());
+  const categoryQuery = useGetMarketplaceCategories();
+  const categories: Categories = (categoryQuery.data ?? []).map((category) => ({ id: category.id, label: category.label }));
 
   const accept = useCallback((incoming: unknown, resetSelection = false) => {
     const parsed = CatalogImportView.safeParse(incoming);
     if (!parsed.success) return false;
     setView((shown) => (shown && shown.id === parsed.data.id && shown.revision > parsed.data.revision ? shown : parsed.data));
-    // The merchant's choices survive refreshes; saved or removed items drop out of the selection.
-    setSelected((current) => (resetSelection ? defaultSelection(parsed.data) : new Set([...current].filter((id) => parsed.data.items.some((item) => item.id === id && item.state === "PENDING")))));
+    // The merchant's choices survive refreshes; published or removed items drop out of the selection.
+    const fresh = [...defaultSelection(parsed.data)].filter((id) => !offered.current.has(id));
+    for (const id of defaultSelection(parsed.data)) offered.current.add(id);
+    setSelected((current) =>
+      resetSelection
+        ? defaultSelection(parsed.data)
+        : new Set([...[...current].filter((id) => parsed.data.items.some((item) => item.id === id && item.state === "PENDING")), ...fresh]),
+    );
     return true;
   }, []);
 
@@ -47,7 +85,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   }, [load]);
 
   const send = useCallback(async (event: Record<string, unknown>) => {
-    if (!view || inFlight.current) return;
+    if (!view || inFlight.current) return false;
     inFlight.current = true;
     setBusy(true);
     setError("");
@@ -87,8 +125,10 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const ready = readyItems(view);
   const chosen = savableSelection(view, selected);
   const allValid = ready.filter((item) => !item.duplicate);
+  const published = view.items.filter((item) => item.state === "PUBLISHED").length;
   const open = view.status === "REVIEW" && active;
   const unclearCurrency = pending.some((item) => item.blockers.includes("CURRENCY_UNCLEAR"));
+  const needsSettings = pending.some((item) => item.blockers.some((blocker) => blocker === "CATEGORY_MISSING" || blocker === "AREA_MISSING" || blocker === "FULFILMENT_MISSING"));
 
   return (
     <section
@@ -103,7 +143,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
         <div className="min-w-0 flex-1">
           <h3 className="truncate font-bold" title={view.fileName}>{view.fileName}</h3>
           <p className="text-xs text-muted-foreground">
-            {view.pageCount} {view.pageCount === 1 ? "صفحة" : "صفحات"} · {pending.length} بانتظار المراجعة · {ready.length} جاهز · عملة سوقك {view.marketCurrency}
+            {view.pageCount} {view.pageCount === 1 ? "صفحة" : "صفحات"} · {pending.length} بانتظار المراجعة · {ready.length} جاهز للنشر · {published} منشور · عملة سوقك {view.marketCurrency}
           </p>
         </div>
         {view.status !== "REVIEW" && (
@@ -130,13 +170,31 @@ export function CatalogImportCard({ importId, active = true }: Props) {
         </div>
       )}
 
-      <ol className="divide-y">
+      {open && pending.length > 0 && (
+        <PublicationSettings
+          key={view.id}
+          categories={categories}
+          initial={pending.find((item) => item.category || item.area || item.fulfilmentType)}
+          highlight={needsSettings}
+          busy={busy}
+          onApply={(defaults) => send({ type: "SET_DEFAULTS", defaults })}
+        />
+      )}
+
+      <ol className="grid grid-cols-1 gap-3 p-3 sm:grid-cols-2" aria-label="المنتجات من الملف">
         {view.items.map((item) => (
-          <li key={item.id} className={cn("p-3", item.state === "REMOVED" && "opacity-60")} data-testid="catalog-import-item" data-item-id={item.id} data-state={item.state}>
+          <li
+            key={item.id}
+            className={cn("min-w-0 rounded-2xl border p-2", item.state === "REMOVED" && "opacity-60", editing === item.id && "sm:col-span-2")}
+            data-testid="catalog-import-item"
+            data-item-id={item.id}
+            data-state={item.state}
+          >
             {editing === item.id ? (
               <ItemEditor
                 item={item}
                 currency={view.marketCurrency}
+                categories={categories}
                 busy={busy}
                 onCancel={() => setEditing(undefined)}
                 onSave={async (patch) => {
@@ -144,9 +202,10 @@ export function CatalogImportCard({ importId, active = true }: Props) {
                 }}
               />
             ) : (
-              <ItemRow
+              <ItemTile
                 item={item}
                 importId={view.id}
+                currency={view.marketCurrency}
                 open={open}
                 busy={busy}
                 checked={chosen.includes(item.id)}
@@ -180,30 +239,52 @@ export function CatalogImportCard({ importId, active = true }: Props) {
 
       {open && (
         <footer className="flex flex-wrap gap-2 border-t p-3">
-          <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => void send({ type: "APPROVE", itemIds: chosen })} data-testid="catalog-import-save-selected">
-            احفظ المختار ({chosen.length})
-          </Button>
-          {/* «Save all» never includes a likely duplicate (the server skips it); the count says so. */}
-          <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => void send({ type: "APPROVE", itemIds: "ALL_VALID" })} data-testid="catalog-import-save-all">
-            احفظ كل الصالح ({allValid.length})
-          </Button>
-          {confirmDiscard ? (
-            <span className="flex flex-wrap items-center gap-2" role="group" aria-label="تأكيد إلغاء الاستيراد">
-              <span className="text-xs">يُحذف الملف وكل ما لم يُحفظ. متأكد؟</span>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => void send({ type: "DISCARD" }).then(() => setConfirmDiscard(false))} data-testid="catalog-import-discard-confirm">
-                نعم، ألغِ
+          {confirmPublish ? (
+            <span className="flex w-full flex-wrap items-center gap-2" role="group" aria-label="تأكيد النشر" data-testid="catalog-import-publish-confirm-group">
+              <span className="text-sm">
+                سيُنشر {confirmPublish.count} {confirmPublish.count === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين فورًا. توافق؟
+              </span>
+              <Button
+                size="sm"
+                disabled={busy}
+                data-testid="catalog-import-publish-confirm"
+                onClick={() => void send({ type: "APPROVE", itemIds: confirmPublish.itemIds }).then(() => setConfirmPublish(undefined))}
+              >
+                نعم، انشر
               </Button>
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmDiscard(false)}>
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmPublish(undefined)}>
                 تراجع
               </Button>
             </span>
           ) : (
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmDiscard(true)} data-testid="catalog-import-discard">
-              ألغِ الاستيراد
-            </Button>
+            <>
+              <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length })} data-testid="catalog-import-publish-selected">
+                انشر المختار ({chosen.length})
+              </Button>
+              {/* «Publish all» never includes a likely duplicate (the server skips it); the count says so. */}
+              <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => setConfirmPublish({ itemIds: "ALL_VALID", count: allValid.length })} data-testid="catalog-import-publish-all">
+                انشر كل الجاهز ({allValid.length})
+              </Button>
+            </>
           )}
+          {!confirmPublish &&
+            (confirmDiscard ? (
+              <span className="flex flex-wrap items-center gap-2" role="group" aria-label="تأكيد إلغاء الاستيراد">
+                <span className="text-xs">يُحذف الملف وكل ما لم يُنشر. متأكد؟</span>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => void send({ type: "DISCARD" }).then(() => setConfirmDiscard(false))} data-testid="catalog-import-discard-confirm">
+                  نعم، ألغِ
+                </Button>
+                <Button size="sm" variant="secondary" disabled={busy} onClick={() => setConfirmDiscard(false)}>
+                  تراجع
+                </Button>
+              </span>
+            ) : (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmDiscard(true)} data-testid="catalog-import-discard">
+                ألغِ الاستيراد
+              </Button>
+            ))}
           <p className="w-full text-xs text-muted-foreground">
-            المحفوظ يصبح مسودة في «عروضي» ولا يُنشر حتى تكمله وتنشره بنفسك. «احفظ كل الصالح» لا يشمل ما يشبه منتجًا لديك؛ اختره بنفسك إن كان منتجًا آخر.
+            لا يُنشر أي منتج قبل موافقتك. ما تنشره يظهر في متجرك وفي البحث والشراء مثل أي منتج لديك، وتعدّله لاحقًا من «عروضي». «انشر كل الجاهز» لا يشمل ما يشبه منتجًا لديك؛ اختره بنفسك إن كان منتجًا آخر.
           </p>
         </footer>
       )}
@@ -211,9 +292,86 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   );
 }
 
-function ItemRow(props: {
+function PublicationSettings(props: {
+  categories: Categories;
+  initial?: CatalogImportItemView;
+  highlight: boolean;
+  busy: boolean;
+  onApply: (defaults: Record<string, string>) => Promise<boolean>;
+}) {
+  const [categoryId, setCategoryId] = useState(props.initial?.category?.id ?? "");
+  const [area, setArea] = useState(props.initial?.area ?? "");
+  const [how, setHow] = useState<string>(props.initial?.fulfilmentType ?? "");
+  const defaults: Record<string, string> = {};
+  if (categoryId) defaults.categoryId = categoryId;
+  if (area.trim()) defaults.area = area.trim();
+  if (how) defaults.fulfilmentType = how;
+  return (
+    <form
+      className={cn("grid gap-2 border-b p-3 text-sm sm:grid-cols-4 sm:items-end", props.highlight && "bg-amber-50 dark:bg-amber-950/30")}
+      data-testid="catalog-import-settings"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (Object.keys(defaults).length) void props.onApply(defaults);
+      }}
+    >
+      <p className="text-xs font-semibold sm:col-span-4">بيانات النشر لكل المنتجات (يمكنك تغييرها لمنتج بعينه من «عدّل»):</p>
+      <CategorySelect categories={props.categories} value={categoryId} onChange={setCategoryId} testId="catalog-import-settings-category" />
+      <label className="block text-xs font-semibold">
+        المنطقة
+        <input className={fieldClass} dir="auto" value={area} maxLength={100} onChange={(event) => setArea(event.target.value)} data-testid="catalog-import-settings-area" />
+      </label>
+      <FulfilmentSelect value={how} onChange={setHow} testId="catalog-import-settings-fulfilment" />
+      <Button size="sm" type="submit" variant="secondary" disabled={props.busy || !Object.keys(defaults).length} data-testid="catalog-import-settings-apply">
+        طبّق على كل المنتجات
+      </Button>
+    </form>
+  );
+}
+
+function CategorySelect(props: { categories: Categories; value: string; onChange: (value: string) => void; testId: string }) {
+  return (
+    <label className="block text-xs font-semibold">
+      التصنيف
+      <select className={fieldClass} value={props.value} onChange={(event) => props.onChange(event.target.value)} data-testid={props.testId}>
+        <option value="">اختر التصنيف</option>
+        {props.categories.map((category) => (
+          <option key={category.id} value={category.id}>
+            {category.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function FulfilmentSelect(props: { value: string; onChange: (value: string) => void; testId: string }) {
+  return (
+    <label className="block text-xs font-semibold">
+      التسليم
+      <select className={fieldClass} value={props.value} onChange={(event) => props.onChange(event.target.value)} data-testid={props.testId}>
+        <option value="">اختر طريقة التسليم</option>
+        {CATALOG_IMPORT_FULFILMENT.map((type) => (
+          <option key={type} value={type}>
+            {fulfilment(type).label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/** A published product: the real listing read back from the catalog, in the buyers' product card. */
+function LiveProductCard({ listingId }: { listingId: string }) {
+  const listing = useGetListing(listingId, { query: { queryKey: getGetListingQueryKey(listingId), enabled: Boolean(listingId) } });
+  if (!listing.data) return <div className="ai-result-card h-40 animate-pulse rounded-2xl bg-muted" aria-busy="true" />;
+  return <OfferCard offer={listing.data as Offer} conversational />;
+}
+
+function ItemTile(props: {
   item: CatalogImportItemView;
   importId: string;
+  currency: string;
   open: boolean;
   busy: boolean;
   checked: boolean;
@@ -225,42 +383,42 @@ function ItemRow(props: {
   const { item, open, busy } = props;
   const pending = item.state === "PENDING";
   const ready = pending && item.blockers.length === 0;
+  const live = item.state === "PUBLISHED" && item.listingId;
   return (
-    <div className="flex min-w-0 gap-3">
-      {item.hasImage ? (
-        <img
-          src={`/api/catalog-imports/${encodeURIComponent(props.importId)}/items/${encodeURIComponent(item.id)}/image`}
-          alt=""
-          loading="lazy"
-          className="h-16 w-16 shrink-0 rounded-xl border object-cover"
-        />
-      ) : null}
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex min-w-0 items-start gap-2">
-          {open && pending && (
+    <div className="min-w-0 space-y-2" data-testid={live ? "catalog-import-live" : "catalog-import-preview"}>
+      {live ? (
+        <LiveProductCard listingId={item.listingId!} />
+      ) : (
+        <div className="relative">
+          {/* Preview only: opens the editor, never a listing page (it is not published). */}
+          <OfferCard offer={previewOffer(item, props.importId, props.currency)} conversational onOpen={open && pending ? props.onEdit : () => undefined} />
+          <span className="absolute start-2 top-2 rounded-full bg-background/90 px-2 py-0.5 text-[11px] font-semibold shadow">
+            {item.state === "SAVED" ? "مسودة" : item.state === "REMOVED" ? "محذوف" : "معاينة — غير منشور"}
+          </span>
+        </div>
+      )}
+      <div className="space-y-1 px-1">
+        {open && pending && (
+          <label className="flex items-center gap-2 text-sm font-semibold">
             <input
               type="checkbox"
-              className="mt-1 h-4 w-4 shrink-0"
+              className="h-4 w-4 shrink-0"
               aria-label={`اختر ${item.name}`}
               checked={props.checked}
               disabled={!ready || busy}
               onChange={(event) => props.onToggle(event.target.checked)}
             />
-          )}
-          <p className="min-w-0 flex-1 break-words font-semibold" dir="auto">
-            {item.name || "بلا اسم"}
-          </p>
-          <span className="shrink-0 text-sm font-bold" dir="auto">{priceText(item)}</span>
-        </div>
-        {item.description && <p className="break-words text-sm text-muted-foreground" dir="auto">{item.description}</p>}
+            {ready ? "اختره للنشر" : "يحتاج إكمالًا قبل النشر"}
+          </label>
+        )}
         {item.options.map((group, index) => (
           <p key={index} className="break-words text-xs" dir="auto">
             <span className="font-semibold">{group.label || group.kind}:</span>{" "}
-            {group.values.map((value) => (value.price && value.price.amount ? `${value.label} (${group.kind === "ADDON" ? "+" : ""}${value.price.amount})` : value.label)).join("، ")}
+            {group.values.map((value) => (value.price && value.price.amount ? `${value.label} (${group.kind === "ADDON" || !group.pricedVariants ? "+" : ""}${value.price.amount})` : value.label)).join("، ")}
           </p>
         ))}
         <p className="text-[11px] text-muted-foreground">
-          صفحة {item.source.page}
+          من الصفحة {item.source.page}
           {item.section ? ` · ${item.section}` : ""}
           {item.edited ? " · عدّلتَه" : ""}
         </p>
@@ -275,12 +433,12 @@ function ItemRow(props: {
         )}
         {item.duplicate && pending && (
           <p className="text-[11px] text-amber-800 dark:text-amber-200" data-testid="catalog-import-duplicate">
-            {item.duplicate.kind === "EXISTING" ? `يشبه منتجًا لديك: «${item.duplicate.title}». لن أدمجهما؛ احفظه فقط إن كان منتجًا آخر.` : "مكرر في الملف نفسه. لن أدمجهما؛ احذف أحدهما إن كانا المنتج نفسه."}
+            {item.duplicate.kind === "EXISTING" ? `يشبه منتجًا لديك: «${item.duplicate.title}». لن أدمجهما؛ انشره فقط إن كان منتجًا آخر.` : "مكرر في الملف نفسه. لن أدمجهما؛ احذف أحدهما إن كانا المنتج نفسه."}
           </p>
         )}
-        {item.state === "SAVED" && (
-          <p className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300">
-            <Check className="h-3 w-3" aria-hidden /> حُفظ مسودة
+        {live && (
+          <p className="flex items-center gap-1 text-xs text-emerald-700 dark:text-emerald-300" data-testid="catalog-import-published">
+            <Check className="h-3 w-3" aria-hidden /> منشور في متجرك
           </p>
         )}
         {open && (
@@ -307,9 +465,12 @@ function ItemRow(props: {
   );
 }
 
+type EditableGroup = { group: CatalogImportOptionGroup; values: { label: string; amount: string; hadPrice: boolean }[] };
+
 function ItemEditor(props: {
   item: CatalogImportItemView;
   currency: string;
+  categories: Categories;
   busy: boolean;
   onCancel: () => void;
   onSave: (patch: Record<string, unknown>) => void;
@@ -318,7 +479,20 @@ function ItemEditor(props: {
   const [name, setName] = useState(item.name);
   const [description, setDescription] = useState(item.description ?? "");
   const [amount, setAmount] = useState(item.price?.amount ?? "");
+  const [categoryId, setCategoryId] = useState(item.category?.id ?? "");
+  const [area, setArea] = useState(item.area ?? "");
+  const [how, setHow] = useState<string>(item.fulfilmentType ?? "");
+  const [removeImage, setRemoveImage] = useState(false);
+  const [groups, setGroups] = useState<EditableGroup[]>(() =>
+    item.options.map((group) => ({ group, values: group.values.map((value) => ({ label: value.label, amount: value.price?.amount ?? "", hadPrice: Boolean(value.price) })) })),
+  );
   const [invalid, setInvalid] = useState("");
+  const optionsChanged = () =>
+    groups.length !== item.options.length ||
+    groups.some(({ group, values }, index) => {
+      const original = item.options[index]!;
+      return group !== original || values.length !== original.values.length || values.some((value, i) => value.label !== original.values[i]!.label || value.amount !== (original.values[i]!.price?.amount ?? ""));
+    });
   const save = () => {
     const patch: Record<string, unknown> = {};
     if (!name.trim()) return setInvalid("اكتب اسم المنتج.");
@@ -329,13 +503,40 @@ function ItemEditor(props: {
       if (!normalized) return setInvalid("اكتب السعر رقمًا، مثل 2.500");
       patch.price = { amount: normalized, currency: props.currency };
     }
+    if (categoryId && categoryId !== item.category?.id) patch.categoryId = categoryId;
+    if (area.trim() && area.trim() !== (item.area ?? "")) patch.area = area.trim();
+    if (how && how !== item.fulfilmentType) patch.fulfilmentType = how;
+    if (removeImage) patch.removeImage = true;
+    if (optionsChanged()) {
+      const options: CatalogImportOptionGroup[] = [];
+      for (const { group, values } of groups) {
+        const kept = values.filter((value) => value.label.trim());
+        if (!kept.length) continue;
+        const mapped = [];
+        for (const value of kept) {
+          if (!value.amount.trim()) {
+            mapped.push({ label: value.label.trim().slice(0, 60) });
+            continue;
+          }
+          const normalized = normalizeAmountInput(value.amount);
+          if (!normalized) return setInvalid(`اكتب سعر «${value.label}» رقمًا، مثل 0.500`);
+          mapped.push({ label: value.label.trim().slice(0, 60), price: { raw: value.amount.trim(), amount: normalized, currency: props.currency } });
+        }
+        options.push({ ...group, values: mapped });
+      }
+      patch.options = options;
+    }
     if (!Object.keys(patch).length) return props.onCancel();
+    if (description.trim() && description.trim().length < CATALOG_IMPORT_DESCRIPTION_MIN) return setInvalid(`اكتب وصفًا من ${CATALOG_IMPORT_DESCRIPTION_MIN} أحرف على الأقل.`);
     setInvalid("");
     props.onSave(patch);
   };
+  const updateValue = (groupIndex: number, valueIndex: number, change: Partial<{ label: string; amount: string }>) =>
+    setGroups((current) => current.map((entry, gi) => (gi !== groupIndex ? entry : { ...entry, values: entry.values.map((value, vi) => (vi === valueIndex ? { ...value, ...change } : value)) })));
   return (
     <form
-      className="space-y-2"
+      className="space-y-2 p-1"
+      data-testid="catalog-import-editor"
       onSubmit={(event) => {
         event.preventDefault();
         save();
@@ -343,23 +544,54 @@ function ItemEditor(props: {
     >
       <label className="block text-xs font-semibold">
         الاسم
-        <input className="mt-1 w-full rounded-lg border bg-background p-2 text-sm" dir="auto" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
+        <input className={fieldClass} dir="auto" value={name} maxLength={120} onChange={(event) => setName(event.target.value)} />
       </label>
       <label className="block text-xs font-semibold">
         الوصف
-        <textarea className="mt-1 w-full rounded-lg border bg-background p-2 text-sm" dir="auto" rows={2} value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} />
+        <textarea className={fieldClass} dir="auto" rows={2} value={description} maxLength={2000} onChange={(event) => setDescription(event.target.value)} data-testid="catalog-import-editor-description" />
       </label>
       <label className="block text-xs font-semibold">
         السعر ({props.currency})
-        <input className="mt-1 w-full rounded-lg border bg-background p-2 text-sm" inputMode="decimal" dir="ltr" value={amount} onChange={(event) => setAmount(event.target.value)} />
+        <input className={fieldClass} inputMode="decimal" dir="ltr" value={amount} onChange={(event) => setAmount(event.target.value)} />
       </label>
       {item.price?.raw && <p className="text-[11px] text-muted-foreground">في الملف: «{item.price.raw}»</p>}
+      <div className="grid gap-2 sm:grid-cols-3">
+        <CategorySelect categories={props.categories} value={categoryId} onChange={setCategoryId} testId="catalog-import-editor-category" />
+        <label className="block text-xs font-semibold">
+          المنطقة
+          <input className={fieldClass} dir="auto" value={area} maxLength={100} onChange={(event) => setArea(event.target.value)} />
+        </label>
+        <FulfilmentSelect value={how} onChange={setHow} testId="catalog-import-editor-fulfilment" />
+      </div>
+      {groups.map(({ group, values }, groupIndex) => (
+        <fieldset key={groupIndex} className="space-y-1 rounded-xl border p-2" data-testid="catalog-import-editor-options">
+          <legend className="px-1 text-xs font-semibold">
+            خيار: {group.label || group.kind} {group.pricedVariants ? "(سعر كل خيار)" : "(زيادة على السعر)"}
+          </legend>
+          {values.map((value, valueIndex) => (
+            <div key={valueIndex} className="flex items-center gap-2">
+              <input className="min-w-0 flex-1 rounded-lg border bg-background p-1.5 text-sm" dir="auto" aria-label="اسم الخيار" value={value.label} maxLength={60} onChange={(event) => updateValue(groupIndex, valueIndex, { label: event.target.value })} />
+              <input className="w-24 rounded-lg border bg-background p-1.5 text-sm" dir="ltr" inputMode="decimal" aria-label={`سعر ${value.label}`} value={value.amount} onChange={(event) => updateValue(groupIndex, valueIndex, { amount: event.target.value })} />
+              <Button size="sm" variant="ghost" type="button" aria-label={`احذف ${value.label}`} icon={<X className="h-3 w-3" />} onClick={() => setGroups((current) => current.map((entry, gi) => (gi !== groupIndex ? entry : { ...entry, values: entry.values.filter((_, vi) => vi !== valueIndex) })))} />
+            </div>
+          ))}
+          <Button size="sm" variant="ghost" type="button" onClick={() => setGroups((current) => current.filter((_, gi) => gi !== groupIndex))}>
+            احذف هذا الخيار كله
+          </Button>
+        </fieldset>
+      ))}
+      {item.hasImage && (
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={removeImage} onChange={(event) => setRemoveImage(event.target.checked)} />
+          لا تستخدم صورة الملف لهذا المنتج (أضف صورته لاحقًا من صفحة المنتج)
+        </label>
+      )}
       {invalid && <p role="alert" className="text-xs text-destructive">{invalid}</p>}
       <div className="flex gap-2">
-        <Button size="sm" type="submit" disabled={props.busy}>
+        <Button size="sm" type="submit" disabled={props.busy} data-testid="catalog-import-editor-save">
           احفظ التعديل
         </Button>
-        <Button size="sm" variant="ghost" icon={<X className="h-3 w-3" />} onClick={props.onCancel}>
+        <Button size="sm" variant="ghost" type="button" icon={<X className="h-3 w-3" />} onClick={props.onCancel}>
           إلغاء
         </Button>
       </div>

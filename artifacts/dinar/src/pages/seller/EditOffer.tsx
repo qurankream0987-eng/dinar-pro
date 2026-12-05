@@ -83,7 +83,9 @@ export default function EditOffer() {
         (d as typeof d & { imageUrls?: string[] }).imageUrls ?? []
       ).join("\n"),
       inventoryMode: d.inventoryMode,
-      availableQuantity: String(d.availableQuantity ?? 1),
+      // An unlimited listing has no quantity: "1" here made validateOffer refuse every save of it
+      // («أزل الكمية…») on a field the form hides for UNLIMITED (pre-existing; found by the PDF E7 journey).
+      availableQuantity: d.inventoryMode === "LIMITED" ? String(d.availableQuantity ?? 1) : "",
       fulfilmentType: d.fulfilmentType as Fulfilment,
       city: d.city ?? "",
       area: d.area,
