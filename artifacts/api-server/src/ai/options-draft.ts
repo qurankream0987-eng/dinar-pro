@@ -16,7 +16,7 @@
  * only shapes the seller's words into the `ListingOptionsInput` that engine already accepts.
  */
 
-export const OPTION_KINDS = ["SIZE", "COLOR", "VARIANT", "CAPACITY", "MATERIAL", "DIMENSION", "ADDON"] as const;
+export const OPTION_KINDS = ["SIZE", "COLOR", "VARIANT", "CAPACITY", "MATERIAL", "DIMENSION", "ADDON", "CUSTOM"] as const;
 export type OptionKind = (typeof OPTION_KINDS)[number];
 export const MAX_GROUPS = 8;
 export const MAX_VALUES = 24;
@@ -141,18 +141,20 @@ const NUMBER_WORDS: Record<string, number> = {
   ثلاثه: 3, ثلاث: 3, اربعه: 4, اربع: 4, خمسه: 5, خمس: 5,
   سته: 6, ست: 6, سبعه: 7, سبع: 7, ثمانيه: 8, ثمان: 8,
   تسعه: 9, تسع: 9, عشره: 10, عشر: 10,
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
 };
 
 /** «نصف دينار» = 0.5, «دينار ونصف» = 1.5 — a fraction is never rounded up to a whole unit. */
 function parseAmount(raw: string): number | null {
-  const text = foldArabic(raw);
+  // Not foldArabic: it separates «.», and «0.5» would become 5. Decimals are a real price.
+  const text = loose(raw).toLowerCase();
   if (!text) return null;
   const digits = text.match(/(\d+(?:[.,]\d+)?)/);
   if (digits) return Number(digits[1].replace(",", "."));
-  const fraction = text.match(/(?:^|\s)(نصف|ربع)(?:\s|$)/);
+  const fraction = text.match(/(?:^|\s)(نصف|ربع|half|quarter)(?:\s|$)/);
   const whole = Object.entries(NUMBER_WORDS).find(([word]) => new RegExp(`(?:^|\\s)${word}(?:\\s|$)`).test(text));
   if (fraction) {
-    const part = fraction[1] === "نصف" ? 0.5 : 0.25;
+    const part = fraction[1] === "نصف" || fraction[1] === "half" ? 0.5 : 0.25;
     // «نصف دينار» is half a unit; «دينار ونصف» is one and a half.
     const currencyFirst = whole ? text.indexOf(whole[0]) < (fraction.index ?? 0) : false;
     return currencyFirst ? 1 + part : part;
@@ -177,14 +179,14 @@ export function formatMinorAmount(minor: number, scale: number): string {
 type KindWord = { kind: OptionKind; label: string; words: string[] };
 
 const KIND_WORDS: KindWord[] = [
-  { kind: "SIZE", label: "الحجم", words: ["حجم", "احجام", "مقاس", "مقاسات", "سايز", "قياس"] },
-  { kind: "COLOR", label: "اللون", words: ["لون", "الوان"] },
-  { kind: "ADDON", label: "إضافات", words: ["اضافه", "اضافات", "توبينج", "اكسترا", "زيادات"] },
-  { kind: "CAPACITY", label: "السعة", words: ["سعه", "سعات", "ذاكره", "تخزين", "رام"] },
+  { kind: "SIZE", label: "الحجم", words: ["حجم", "احجام", "مقاس", "مقاسات", "سايز", "قياس", "size", "fit"] },
+  { kind: "COLOR", label: "اللون", words: ["لون", "الوان", "color", "colour"] },
+  { kind: "ADDON", label: "إضافات", words: ["اضافه", "اضافات", "توبينج", "اكسترا", "زيادات", "addon", "add-on", "extra", "topping"] },
+  { kind: "CAPACITY", label: "السعة", words: ["سعه", "سعات", "ذاكره", "تخزين", "رام", "storage", "capacity", "memory"] },
   // Value names (خشب، قماش، أحمر…) are deliberately not group words: they name a value, not a group.
-  { kind: "MATERIAL", label: "الخامة", words: ["خامه", "خامات", "ماده", "مواد"] },
-  { kind: "DIMENSION", label: "الأبعاد", words: ["ابعاد", "قياسات", "ابعاده"] },
-  { kind: "VARIANT", label: "النوع", words: ["نوع", "انواع", "نسخه", "اصدار", "موديل"] },
+  { kind: "MATERIAL", label: "الخامة", words: ["خامه", "خامات", "ماده", "مواد", "material", "fabric"] },
+  { kind: "DIMENSION", label: "الأبعاد", words: ["ابعاد", "قياسات", "ابعاده", "dimension", "measurement", "weight"] },
+  { kind: "VARIANT", label: "النوع", words: ["نوع", "انواع", "نسخه", "اصدار", "موديل", "model", "version", "configuration", "config"] },
 ];
 
 const KIND_LABEL: Record<OptionKind, string> = {
@@ -195,41 +197,49 @@ const KIND_LABEL: Record<OptionKind, string> = {
   MATERIAL: "الخامة",
   DIMENSION: "الأبعاد",
   ADDON: "الإضافة",
+  CUSTOM: "الخيار",
 };
 
 const COLORS: Record<string, string> = {
   كحلي: "#1E293B", ازرق: "#2563EB", احمر: "#DC2626", اسود: "#111827", ابيض: "#FFFFFF",
   رمادي: "#6B7280", اخضر: "#16A34A", اصفر: "#EAB308", بني: "#92400E", بيج: "#D6C7A1",
   وردي: "#EC4899", برتقالي: "#F97316", بنفسجي: "#7C3AED", ذهبي: "#D4AF37", فضي: "#C0C0C0",
+  black: "#111827", white: "#FFFFFF", red: "#DC2626", blue: "#2563EB", green: "#16A34A",
+  gray: "#6B7280", grey: "#6B7280", brown: "#92400E", beige: "#D6C7A1", pink: "#EC4899",
+  orange: "#F97316", purple: "#7C3AED", navy: "#1E293B", gold: "#D4AF37", silver: "#C0C0C0",
+  yellow: "#EAB308",
 };
 
-const SIZE_WORDS = ["صغير", "وسط", "متوسط", "كبير", "عائلي", "صغيره", "كبيره", "وسطه", "s", "m", "l", "xl", "xxl"];
+const SIZE_WORDS = ["صغير", "وسط", "متوسط", "كبير", "عائلي", "صغيره", "كبيره", "وسطه", "small", "medium", "large", "s", "m", "l", "xl", "xxl"];
 
 /** «بلا فرق سعر» is an explicit zero, not an assumption. */
-const ZERO_PHRASES = ["بلا فرق سعر", "بلا زياده", "نفس السعر", "بلا فرق", "بدون زياده", "بدون فرق", "بلا سعر اضافي"];
+const ZERO_PHRASES = [
+  "بلا فرق سعر", "بلا زياده", "نفس السعر", "بلا فرق", "بدون زياده", "بدون فرق", "بلا سعر اضافي",
+  "no extra", "no additional", "same price", "free", "no charge", "as listed",
+];
 
-const LIST_WORDS = ["خيارات", "خيار", ...KIND_WORDS.flatMap((entry) => entry.words)];
-const READ_VERBS = ["اعرض", "ورني", "وريني", "شو", "ما هي", "ايش", "اظهر", "عرض", "شوف"];
-const ADD_VERBS = ["اضف", "اضيف", "ضيف", "زايد", "زود", "اعمل", "سوي", "ابدا", "اريد", "ابغى", "بدي", "خلي", "حط"];
-const REMOVE_VERBS = ["احذف", "امسح", "شيل", "ازل", "الغي", "وقفه", "شيله"];
-const UNAVAILABLE_WORDS = ["غير متاح", "غير متوفره", "غير متوفر", "نافد", "خلص", "مباع", "متوقف", "موقوف"];
-const AVAILABLE_WORDS = ["متاح", "متوفر", "رجع", "رجعها", "فعل", "شغل"];
+const LIST_WORDS = ["خيارات", "خيار", "option", "options", ...KIND_WORDS.flatMap((entry) => entry.words)];
+const READ_VERBS = ["اعرض", "ورني", "وريني", "شو", "ما هي", "ايش", "اظهر", "عرض", "شوف", "show", "list", "display", "what are"];
+const ADD_VERBS = ["اضف", "اضيف", "ضيف", "زايد", "زود", "اعمل", "سوي", "ابدا", "اريد", "ابغى", "بدي", "خلي", "حط", "add", "include", "want", "need", "put", "make", "insert"];
+const REMOVE_VERBS = ["احذف", "امسح", "شيل", "ازل", "الغي", "وقفه", "شيله", "remove", "delete", "drop"];
+const UNAVAILABLE_WORDS = ["غير متاح", "غير متوفره", "غير متوفر", "نافد", "خلص", "مباع", "متوقف", "موقوف", "unavailable", "out of stock", "sold out"];
+const AVAILABLE_WORDS = ["متاح", "متوفر", "رجع", "رجعها", "فعل", "شغل", "available", "in stock", "back in stock"];
 
 const hasAny = (text: string, words: string[]) => words.some((word) => text.includes(foldArabic(word)));
-const colorHexFor = (label: string) => COLORS[bare(label)];
+const colorHexFor = (label: string) => COLORS[bare(label).toLowerCase()];
 const isColorLabel = (label: string) => colorHexFor(label) !== undefined;
 const isSizeLabel = (label: string) => SIZE_WORDS.some((word) => bare(word) === bare(label));
 
 // ─── Values: label + amount ─────────────────────────────────────────────────────────────────────
 
-const AMOUNT = String.raw`(\d+(?:[.,]\d+)?|نصف|ربع|دينارين|ديناران|دينار|واحد|اثنين|اثنتين|ثلاثه|ثلاث|اربعه|اربع|خمسه|خمس|سته|ست|سبعه|سبع|ثمانيه|ثمان|تسعه|تسع|عشره|عشر)(?:\s*(?:دينار|دنانير|ليره|ريال))?`;
-/** "بدينارين", "بأربعة" and "ب 4" are the same: the ب may be attached or separate. */
-const AMOUNT_MATCH = new RegExp(String.raw`(?:^|[\s،,])(?:ب|بـ)?\s*${AMOUNT}`, "g");
+const AMOUNT = String.raw`(\d+(?:[.,]\d+)?|نصف|ربع|half|quarter|دينارين|ديناران|دينار|واحد|اثنين|اثنتين|ثلاثه|ثلاث|اربعه|اربع|خمسه|خمس|سته|ست|سبعه|سبع|ثمانيه|ثمان|تسعه|تسع|عشره|عشر)(?:\s*(?:دينار|دنانير|ليره|ريال|dinar|dinars|jod|jd|kd))?`;
+/** "بدينارين", "بأربعة", "ب 4" and "extra 2" are the same: the amount is stated, not guessed. */
+const AMOUNT_MATCH = new RegExp(String.raw`(?:^|[\s،,])(?:ب|بـ|extra|for|plus|\+)?\s*${AMOUNT}`, "g");
 
 /** Words that are never a value name: the seller's verb, a pronoun or a filler. */
-const NOT_A_VALUE = /^(?:هذا|هذه|هذي|لهذا|لهذه|لي|ل|من|في|على|المنتج|الاعلان|العرض|جديد|جديده|جدا|خيارات|خيار|مجموعه|مجموعات|لي|كل|بعض|هنا|هناك|عندي|عند|جميع|الكترونيات|ملابس|اثاث|طعام|مطعم)$/u;
+const NOT_A_VALUE = /^(?:هذا|هذه|هذي|لهذا|لهذه|لي|ل|من|في|على|المنتج|الاعلان|العرض|جديد|جديده|جدا|خيارات|خيار|مجموعه|مجموعات|لي|كل|بعض|هنا|هناك|عندي|عند|جميع|الكترونيات|ملابس|اثاث|طعام|مطعم|this|that|the|these|product|listing|option|options|group|add|for|to|with|and|please)$/u;
 
-const FILLER = /^(?:جديد|جديده|جديدا|كذلك|ايضا|كمان|ثم|بعد|لي|ل|من|في|على|و|ب|بـ|بسعر|سعره|سعرها|سعر|هو|هي|يكون|تكون)$/u;
+const FILLER = /^(?:جديد|جديده|جديدا|كذلك|ايضا|كمان|ثم|بعد|لي|ل|من|في|على|و|ب|بـ|بسعر|سعره|سعرها|سعر|هو|هي|يكون|تكون|is|are|costs|cost|each|per|at|as|with|for|of|to|and|the|a|an)$/u;
 const GROUP_WORDS = /^(?:حجم|مقاس|مقاسات|احجام|لون|الوان|اضافه|اضافات|سعه|سعات|ذاكره|خامه|خامات|ماده|مواد|ابعاد|قياسات|نوع|انواع|نسخه|اصدار|موديل)$/u;
 /** «حجما»، «الألوان»، «بالأحجام»: a group word with its Arabic inflection, never a value's name. */
 const isGroupWord = (word: string) => {
@@ -261,7 +271,9 @@ const cleanLabel = (raw: string) => {
   while (start < words.length && (VERB_OR_MARKER.test(spoken[start]) || FILLER.test(spoken[start]) || (isGroupWord(spoken[start]) && start < words.length - 1))) start += 1;
   let end = words.length;
   while (end > start && (STATE_TAIL.test(spoken[end - 1]) || FILLER.test(spoken[end - 1]) || isGroupWord(spoken[end - 1]))) end -= 1;
-  return words.slice(start, end).slice(-2).join(" ").replace(/^ال/u, "").trim();
+  const label = words.slice(start, end).slice(-2).join(" ").replace(/^ال/u, "").trim();
+  // «small» → «Small»: a Latin name keeps its readable form, an Arabic name keeps the seller's letters.
+  return /^[a-z]/.test(label) ? label[0]!.toUpperCase() + label.slice(1) : label;
 };
 
 /**
@@ -272,16 +284,18 @@ export function valuePairs(body: string, scale: number): { label: string; amount
   const text = loose(body);
   const usable = (label: string) => label.length > 0 && label.length <= 28 && !NOT_A_VALUE.test(label) && !hasAny(label, ["خيارات", "منتجات", "منتج", "اعلانات"]);
   // One scan over prices AND «بلا فرق سعر», in the order the seller said them: the text between two
-  // prices is the next value's name.
-  const token = new RegExp(String.raw`(?:^|[\s،,])(?:(?:بلا|بدون)\s+(?:فرق|زياده)(?:\s+سعر)?|(?:ب|بـ)?\s*${AMOUNT})`, "gi");
-  const matches = [...text.matchAll(token)];
+  // prices is the next value's name. Latin words are matched case-insensitively; the label is still
+  // sliced from the seller's own letters.
+  const search = text.toLowerCase();
+  const token = new RegExp(String.raw`(?:^|[\s،,])(?:(?:بلا|بدون|no|without)\s+(?:فرق|زياده|extra|charge|additional)(?:\s+سعر)?|(?:ب|بـ|extra|for|plus|\+)?\s*${AMOUNT}|free)`, "gi");
+  const matches = [...search.matchAll(token)];
   const pairs: { label: string; amount: number | null }[] = [];
   let cursor = 0;
   // The seller's own letters: fold only for comparison, slice labels from the original text.
   const slice = (from: number, to: number) => (body.length === text.length ? body.slice(from, to) : text.slice(from, to));
   const partsOf = (raw: string) =>
     raw
-      .split(/[،,]|\s+و\s+|\s+و(?=[\u0621-\u064A]{3,})/u)
+      .split(/[،,]|\s+و\s+|\s+و(?=[\u0621-\u064A]{3,})|\s+and\s+/iu)
       .map((part) => cleanLabel(part))
       .filter(usable);
   for (const match of matches) {
@@ -307,17 +321,41 @@ export function valuePairs(body: string, scale: number): { label: string; amount
 
 // ─── Group sections ────────────────────────────────────────────────────────────────────────────
 
-type Chunk = { kind?: OptionKind; groupLabel?: string; body: string; start: number; end: number };
+type Chunk = { kind?: OptionKind; groupLabel?: string; body: string; start: number; bodyStart: number; end: number };
+
+/** "weight" → "Weight"; Arabic passes through unchanged. */
+const capLatin = (value: string) => (/^[a-z]/.test(value) ? value[0]!.toUpperCase() + value.slice(1) : value);
+/** Colons that introduce prose, not a seller-defined group. */
+const CUSTOM_HEADER_STOP = /^(?:ملاحظه|ملاحظات|مثال|امثله|سعر|اسعار|السعر|الاسعار|اجمالي|المجموع|خيار|خيارات|مجموعه|مجموعات|منتج|تفاصيل|total|price|prices|note|notes|example|summary|details|option|options|group|groups|product)$/u;
 
 /** Splits the message at each option-group word, in order («الأحجام: … والإضافات: …»). */
 function sectionsOf(text: string): Chunk[] {
   const matches: { index: number; end: number; entry: KindWord }[] = [];
   for (const entry of KIND_WORDS) {
     for (const word of entry.words) {
-      const pattern = new RegExp(String.raw`(?:^|[\s:،,.])(?:و)?(?:ال){0,2}${foldArabic(word)}(?:ا|ات|ين|ها|ه)?(?=[\s:،,.]|$)`, "g");
+      const pattern = new RegExp(String.raw`(?:^|[\s:،,.])(?:و)?(?:ال){0,2}${foldArabic(word)}(?:ا|ات|ين|ها|ه|s|es)?(?=[\s:،,.]|$)`, "gi");
       let match: RegExpExecArray | null;
-      while ((match = pattern.exec(text))) matches.push({ index: match.index, end: match.index + match[0].length, entry });
+      while ((match = pattern.exec(text))) {
+        // An English group word carries the seller's own word («Weight», «Flavour»), not our Arabic default.
+        const latin = /[a-z]/i.test(match[0]);
+        const written = latin ? capLatin(match[0].replace(/^[\s:،,.]+/u, "").trim()) : undefined;
+        matches.push({ index: match.index, end: match.index + match[0].length, entry: written ? { ...entry, label: written } : entry });
+      }
     }
+  }
+  // A group the seller names in their own words: «النكهة: فراولة، شوكولاتة» / «Flavour: vanilla, chocolate».
+  // The engine has no list of these; the header itself becomes the group's label (kind CUSTOM).
+  for (const header of text.matchAll(/(?<=^|[^\p{L}\p{N}])([^\s:،,.;]{2,24})\s*:\s*/gu)) {
+    const label = header[1]!;
+    const index = header.index!;
+    // A header starts a section: «النكهة: …» or «، الوزن: …», never a colon inside a running value list.
+    const before = text.slice(0, index).trimEnd();
+    if (before && !/[،,.;:]$/u.test(before)) continue;
+    // The seller's own group name is kept as they said it («النكهة», «Flavour»).
+    const raw = label.replace(/^و/u, "").trim();
+    const spoken = foldArabic(raw);
+    if (!raw || CUSTOM_HEADER_STOP.test(spoken) || isGroupWord(raw) || FILLER.test(spoken) || NOT_A_VALUE.test(spoken)) continue;
+    matches.push({ index, end: header.index! + header[0].length, entry: { kind: "CUSTOM", label: capLatin(raw), words: [] } });
   }
   matches.sort((left, right) => left.index - right.index || right.end - left.end);
   const kept: typeof matches = [];
@@ -326,20 +364,33 @@ function sectionsOf(text: string): Chunk[] {
     if (last && match.index < last.end) continue;
     kept.push(match);
   }
-  if (!kept.length) return [{ body: text, start: 0, end: text.length }];
+  if (!kept.length) return [{ body: text, start: 0, bodyStart: 0, end: text.length }];
   const chunks: Chunk[] = [];
   const preamble = text.slice(0, kept[0].index).trim();
-  if (preamble) chunks.push({ body: preamble, start: 0, end: kept[0].index });
+  if (preamble) chunks.push({ body: preamble, start: 0, bodyStart: 0, end: kept[0].index });
   kept.forEach((match, position) => {
     const end = kept[position + 1]?.index ?? text.length;
-    chunks.push({ kind: match.entry.kind, groupLabel: match.entry.label, body: text.slice(match.end, end).trim(), start: match.index, end });
+    const raw = text.slice(match.end, end).trim();
+    // «sizes to Burger Classic: small 2» — the product reference before the colon is not a value.
+    const lead = raw.match(/^([^:：]{0,60})[:：]\s*/u);
+    const strip = lead && !/[,،]/u.test(lead[1]!) ? lead[0].length : 0;
+    chunks.push({
+      kind: match.entry.kind,
+      groupLabel: match.entry.label,
+      body: raw.slice(strip).trim(),
+      start: match.index,
+      bodyStart: match.end + strip,
+      end,
+    });
   });
   return chunks;
 }
 
 /** The product the seller named: «خيارات برغر اللحم» → برغر اللحم. */
 function productTitleOf(text: string): string | undefined {
-  const match = text.match(/(?:خيارات|احجام|مقاسات|الوان|اضافات)\s+(?:ال)?(?:منتج|عرض|اعلان)?\s*(?:ل|لـ)?\s*([^\s،,:].{2,60})$/u);
+  const match =
+    text.match(/(?:خيارات|احجام|مقاسات|الوان|اضافات)\s+(?:ال)?(?:منتج|عرض|اعلان)?\s*(?:ل|لـ)?\s*([^\s،,:].{2,60})$/u) ??
+    text.match(/(?:options?|sizes?|colou?rs?|add-?ons?)\s+(?:for|of|to)\s+(.{2,60}?)(?=\s*[:：]|$)/iu);
   if (!match) return undefined;
   const title = match[1].replace(/\s+(?:هذا|هذه|المنتج)$/u, "").trim();
   if (!title || NOT_A_VALUE.test(bare(title)) || /^(?:لهذا|لهذه|لمنتجاتي|لكل)/u.test(title)) return undefined;
@@ -379,10 +430,27 @@ function singleTargetCommand(text: string, scale: number): OptionsEdit[] | null 
     const { groupLabel, valueLabel } = groupHint(on[1]);
     if (valueLabel) return [{ op: "SET_AVAILABLE", valueLabel, ...(groupLabel ? { groupLabel } : {}), available: true }];
   }
-  const remove = text.match(/(?:احذف|امسح|شيل|ازل|الغي)\s+(.+)$/u);
+  const remove = text.match(/(?:احذف|امسح|شيل|ازل|الغي)\s+(.+)$/u) ?? text.match(/(?:remove|delete|drop)\s+(.+)$/iu);
   if (remove) {
     const { groupLabel, valueLabel } = groupHint(remove[1]);
     if (valueLabel) return [{ op: "REMOVE_VALUE", valueLabel, ...(groupLabel ? { groupLabel } : {}) }];
+  }
+  // English:
+  //   "change the price of large to 3" / "make white +1" / "mark medium unavailable".
+  const priceEn = text.match(/(?:change|set|make|update)\s+(?:the\s+)?(?:price|extra|difference)\s+(?:of\s+)?(.+?)\s+(?:to|at|=)\s*(\d+(?:[.,]\d+)?)/iu);
+  if (priceEn) {
+    const { groupLabel, valueLabel } = groupHint(priceEn[1]);
+    if (valueLabel) return [{ op: "SET_PRICE", valueLabel, ...(groupLabel ? { groupLabel } : {}), deltaMinor: toMinor(Number(priceEn[2]!.replace(",", ".")), scale) }];
+  }
+  const offEn = text.match(/(?:make|set|mark|put)\s+(.+?)\s+(?:as\s+)?(?:unavailable|out\s+of\s+stock|sold\s+out)/iu);
+  if (offEn) {
+    const { groupLabel, valueLabel } = groupHint(offEn[1]);
+    if (valueLabel) return [{ op: "SET_AVAILABLE", valueLabel, ...(groupLabel ? { groupLabel } : {}), available: false }];
+  }
+  const onEn = text.match(/(?:make|set|mark|put|bring)\s+(.+?)\s+(?:as\s+)?(?:available|in\s+stock|back)/iu);
+  if (onEn) {
+    const { groupLabel, valueLabel } = groupHint(onEn[1]);
+    if (valueLabel) return [{ op: "SET_AVAILABLE", valueLabel, ...(groupLabel ? { groupLabel } : {}), available: true }];
   }
   return null;
 }
@@ -390,8 +458,11 @@ function singleTargetCommand(text: string, scale: number): OptionsEdit[] | null 
 // ─── Parsing ───────────────────────────────────────────────────────────────────────────────────
 
 export function parseOptionsMessage(message: string, options: { scale: number; baseMinor?: number }): ParsedOptionsMessage {
-  const { text, map } = foldWithMap(message);
-  const folded = foldArabic(message);
+  // Latin is matched case-insensitively; labels are still sliced from `message`, so the seller's own
+  // letters survive («Cappuccino» stays as typed).
+  const lowered = message.toLowerCase();
+  const { text, map } = foldWithMap(lowered);
+  const folded = foldArabic(lowered);
   const result: ParsedOptionsMessage = { read: false, listProducts: false, edits: [], asks: [], notes: [] };
   // A command on one known value («اجعل الجبنة غير متاحة») need not repeat the word «خيارات».
   const command = singleTargetCommand(text, options.scale);
@@ -414,7 +485,12 @@ export function parseOptionsMessage(message: string, options: { scale: number; b
   for (const chunk of chunks) {
     const earlier = text.slice(0, chunk.start);
     // Labels come from the seller's own letters, never from the folded form used for matching.
-    const written = message.slice(map[chunk.start] ?? 0, map[chunk.end] ?? message.length);
+    const written = message.slice(map[chunk.bodyStart] ?? 0, map[chunk.end] ?? message.length);
+    // A seller-defined group keeps the letters they typed («النكهة», not the folded «النكهه»).
+    const ownLabel =
+      chunk.kind === "CUSTOM"
+        ? message.slice(map[chunk.start] ?? 0, map[chunk.bodyStart] ?? 0).replace(/[:：\s]+$/u, "").replace(/^و/u, "").trim()
+        : "";
     const context = `${earlier} ${chunk.body}`;
     const pairs = valuePairs(written, options.scale);
     // «أريد إضافة خيارات لبرغر اللحم» is a request, not an add-on value.
@@ -424,7 +500,7 @@ export function parseOptionsMessage(message: string, options: { scale: number; b
     const available = hasAny(context, AVAILABLE_WORDS) && !unavailable;
     for (const pair of pairs) {
       const inferred: OptionKind | undefined = chunk.kind ?? (isColorLabel(pair.label) ? "COLOR" : isSizeLabel(pair.label) ? "SIZE" : undefined);
-      const groupLabel = chunk.groupLabel ?? KIND_WORDS.find((entry) => entry.kind === inferred)?.label;
+      const groupLabel = ownLabel || (chunk.groupLabel ?? KIND_WORDS.find((entry) => entry.kind === inferred)?.label);
       if (!inferred || !groupLabel) {
         if (pair.amount !== null || zeroStated) result.asks.push(`أي مجموعة تخص «${pair.label}»: الحجم، اللون، الإضافات، السعة…؟`);
         continue;
@@ -664,11 +740,41 @@ export function summarizeDraft(draft: OptionsDraft, options: { scale: number; cu
 
 /** The question the turn asks when the seller has not given values yet. */
 export function questionFor(kind: OptionKind): string {
-  return kind === "ADDON"
+  return kind === "CUSTOM"
+    ? "ما اسم المجموعة وقيمها؟ مثال: «النكهة: فراولة، شوكولاتة» — واذكر سعر أي قيمة تختلف، أو «بلا فرق سعر»."
+    : kind === "ADDON"
     ? "ما الإضافات وأسعارها؟ مثال: «جبنة بنصف دينار، لحم إضافي بدينار»."
     : kind === "COLOR"
       ? "ما الألوان؟ مثال: «كحلي، رمادي» — واذكر سعر أي لون يغيّر السعر، أو «بلا فرق سعر»."
       : `ما ${KIND_LABEL[kind]} وأسعارها؟ مثال: «صغير بدينارين، كبير بأربعة».`;
+}
+
+/**
+ * A preview applies only to the product it was built from. If the listing changed after the card was
+ * opened (a new price, a new title, options saved from another tab), the review is stale: the seller
+ * is asked to reopen it instead of applying a draft against a product they no longer saw.
+ */
+export function previewIsStale(expectedUpdatedAt: string | undefined, currentUpdatedAt: Date | string | undefined): boolean {
+  if (!expectedUpdatedAt || !currentUpdatedAt) return false;
+  const expected = new Date(expectedUpdatedAt).getTime();
+  const current = new Date(currentUpdatedAt).getTime();
+  return Number.isFinite(expected) && Number.isFinite(current) && expected !== current;
+}
+
+/**
+ * Category-aware suggestions, never a restriction: the words only shape the question the turn asks
+ * when the seller has not said which groups they want. Any group the seller names is accepted.
+ */
+export function suggestGroupLabels(seed: { category?: string | null; title?: string | null }): string[] {
+  const text = foldArabic(`${seed.category ?? ""} ${seed.title ?? ""}`);
+  const rules: [RegExp, string[]][] = [
+    [/(ملابس|قميص|تيشيرت|بنطلون|فستان|عبايه|حذاء|جاكيت|shirt|dress|pants|jeans|jacket|shoe|cloth|apparel|fashion)/u, ["المقاس", "اللون", "الخامة"]],
+    [/(هاتف|جوال|لابتوب|كمبيوتر|تابلت|ساعه|سماعه|phone|laptop|tablet|computer|electronic|console|camera)/u, ["السعة", "اللون", "الموديل"]],
+    [/(اثاث|كرسي|طاوله|سرير|كنبه|خزانه|furniture|chair|table|bed|sofa|shelf)/u, ["الأبعاد", "الخامة", "اللون"]],
+    [/(طعام|برغر|بيتزا|حلويات|قهوه|عصير|مطعم|food|burger|pizza|coffee|juice|restaurant|dessert)/u, ["الحجم", "الإضافات"]],
+    [/(سياره|اطار|زيت|قطع|بطاريه|car|auto|tire|oil|battery|vehicle)/u, ["الموديل", "الأبعاد"]],
+  ];
+  return rules.find(([pattern]) => pattern.test(text))?.[1] ?? ["الحجم", "اللون", "الإضافات"];
 }
 
 /** Groups the seller named but gave no values for. */
@@ -676,6 +782,6 @@ export function namedKindsWithoutValues(parsed: ParsedOptionsMessage, message: s
   if (parsed.edits.length) return [];
   const text = foldArabic(message);
   return KIND_WORDS.filter((entry) =>
-    entry.words.some((word) => new RegExp(`(?:^|\\s)(?:ب|و)?(?:ال)?${foldArabic(word)}(?:ا|ات|ه)?(?:\\s|$)`).test(text)),
+    entry.words.some((word) => new RegExp(`(?:^|\\s)(?:ب|و)?(?:ال)?${foldArabic(word)}(?:ا|ات|ه|s|es)?(?:\\s|$)`, "i").test(text)),
   ).map((entry) => entry.kind);
 }

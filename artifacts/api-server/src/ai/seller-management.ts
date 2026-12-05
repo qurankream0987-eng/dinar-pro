@@ -21,6 +21,7 @@ import { listMarketplaceCategories } from "../lib/marketplace-categories";
 import { UpdateListingBody } from "@workspace/api-zod";
 import { ListingOptionsInput } from "@workspace/api-zod/product-options";
 import { setListingOptions } from "../lib/product-options";
+import { previewIsStale } from "./options-draft";
 import {
   sellerEmployeeDraftBinding,
   sellerEmployeeDraftBindingMatches,
@@ -797,6 +798,21 @@ export async function applyListingPreviewAction(input: {
     }
 
     if (preview.operation === "OPTIONS") {
+      // The review applies to the product state it was built from: a later change makes it stale.
+      const [product] = await tx
+        .select({ updatedAt: offers.updatedAt })
+        .from(offers)
+        .where(eq(offers.id, preview.listingId))
+        .for("update")
+        .limit(1);
+      if (!product) throw Object.assign(new Error("هذا الإعلان غير موجود"), { status: 404 });
+      if (previewIsStale(preview.expectedUpdatedAt, product.updatedAt)) {
+        await tx
+          .update(aiResultSets)
+          .set({ query: { ...preview, status: "EXPIRED" } })
+          .where(eq(aiResultSets.id, set.id));
+        return { status: "EXPIRED" as const, listingId: preview.listingId };
+      }
       // The seller's reviewed option groups: the engine validates and stores them; ids stay stable.
       await setListingOptions(
         {

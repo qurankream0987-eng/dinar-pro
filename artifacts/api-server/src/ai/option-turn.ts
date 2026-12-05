@@ -19,7 +19,9 @@ import {
   foldArabic,
   namedKindsWithoutValues,
   parseOptionsMessage,
+  previewIsStale,
   questionFor,
+  suggestGroupLabels,
   summarizeDraft,
   toListingOptionsInput,
   validateDraft,
@@ -56,6 +58,7 @@ type OwnedListing = {
   title: string;
   unitPriceMinor: number | null;
   status: string;
+  category?: string;
   data: unknown;
 };
 
@@ -80,6 +83,11 @@ async function ownedListings(market: Market, actorId: string): Promise<OwnedList
     title: typeof (row.data as { title?: unknown } | null)?.title === "string" ? String((row.data as { title: string }).title) : "إعلان",
     unitPriceMinor: row.unitPriceMinor,
     status: row.status,
+    // The category is used only to suggest group labels; it never restricts the model.
+    category:
+      typeof (row.data as { category?: unknown } | null)?.category === "string"
+        ? String((row.data as { category: string }).category)
+        : undefined,
     data: row.data,
   }));
 }
@@ -180,10 +188,18 @@ export async function executeProductOptionsTurn(input: {
   if (!isProductOptionsRequest(input.message)) return null;
   const parsed = parseOptionsMessage(input.message, { scale: input.market.minorUnitScale });
   if (!parsed.read && !parsed.listProducts && !parsed.productTitle && !parsed.edits.length) return null;
-  if (!productOptionsEnabled()) return emptyTurn("خيارات المنتجات غير متاحة حاليًا في هذا السوق؛ لم يتغير شيء.", input.actorId);
+  // The seller writes Arabic or English; the answers follow the language they wrote in.
+  const arabic = /[\u0600-\u06FF]/u.test(input.message);
+  const t = (ar: string, en: string) => (arabic ? ar : en);
+  if (!productOptionsEnabled())
+    return emptyTurn(t("خيارات المنتجات غير متاحة حاليًا في هذا السوق؛ لم يتغير شيء.", "Product options are not available in this market yet; nothing changed."), input.actorId);
 
   const owned = await ownedListings(input.market, input.actorId);
-  if (!owned.length) return emptyTurn("لا تملك إعلانًا منشورًا أو متوقفًا في هذا السوق بعد. أنشئ إعلانًا أولًا، ثم نضيف خياراته.", input.actorId);
+  if (!owned.length)
+    return emptyTurn(
+      t("لا تملك إعلانًا منشورًا أو متوقفًا في هذا السوق بعد. أنشئ إعلانًا أولًا، ثم نضيف خياراته.", "You have no published or paused listing in this market yet. Create one first, then we can add its options."),
+      input.actorId,
+    );
 
   let listing: OwnedListing | undefined;
   if (parsed.productTitle) {
@@ -191,7 +207,7 @@ export async function executeProductOptionsTurn(input: {
     if (match && "ambiguous" in match) {
       const numbered = match.ambiguous.slice(0, 5);
       return choicesTurn(
-        `أي منتج تقصد؟\n${numbered.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}\nاكتب رقمه أو اسمه.`,
+        `${t("أي منتج تقصد؟", "Which product do you mean?")}\n${numbered.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}\n${t("اكتب رقمه أو اسمه.", "Reply with its number or its name.")}`,
         input.actorId,
         numbered,
       );
@@ -209,7 +225,7 @@ export async function executeProductOptionsTurn(input: {
     if (parsed.listProducts || owned.length > 1) {
       const listed = owned.slice(0, 5);
       return choicesTurn(
-        `أي منتج تريد إدارة خياراته؟\n${listed.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}`,
+        `${t("أي منتج تريد إدارة خياراته؟", "Which product's options do you want to manage?")}\n${listed.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}`,
         input.actorId,
         listed,
       );
@@ -218,11 +234,12 @@ export async function executeProductOptionsTurn(input: {
   }
 
   const row = await db
-    .select({ id: offers.id, unitPriceMinor: offers.unitPriceMinor, data: offers.data })
+    .select({ id: offers.id, unitPriceMinor: offers.unitPriceMinor, data: offers.data, updatedAt: offers.updatedAt })
     .from(offers)
     .where(and(eq(offers.id, listing.id), eq(offers.sellerId, input.actorId), eq(offers.marketId, input.market.id)))
     .limit(1);
-  if (!row.length) return emptyTurn("لم يعد هذا الإعلان متاحًا للإدارة في سوقك الحالي.", input.actorId);
+  if (!row.length)
+    return emptyTurn(t("لم يعد هذا الإعلان متاحًا للإدارة في سوقك الحالي.", "This listing is no longer available to manage in your current market."), input.actorId);
   const current = listingOptionsOf(row[0].data);
   const stored: StoredOptionGroup[] = (current?.groups ?? []).map((group) => ({
     id: group.id,
@@ -271,8 +288,17 @@ export async function executeProductOptionsTurn(input: {
   const kinds = namedKindsWithoutValues(parsed, input.message);
 
   if (!parsed.edits.length) {
-    const asked = kinds.length ? kinds.map(questionFor).join("\n") : questionFor("SIZE");
-    return emptyTurn(asked, input.actorId, [listing]);
+    if (kinds.length) return emptyTurn(kinds.map(questionFor).join("\n"), input.actorId, [listing]);
+    // No group named: suggest what this product usually needs, never restrict it to that.
+    const suggested = suggestGroupLabels({ category: listing.category, title: listing.title });
+    return emptyTurn(
+      t(
+        `أي خيارات تريد لـ«${listing.title}»؟ مثال: ${suggested.map((label) => `«${label}»`).join("، ")} — أو أي مجموعة تسميها بنفسك مثل «النكهة: فراولة، شوكولاتة». اذكر القيم وسعر كل قيمة تختلف، أو «بلا فرق سعر».`,
+        `Which options do you want for «${listing.title}»? For example: ${suggested.join(", ")} — or any group you name yourself, like "Flavour: vanilla, chocolate". Give the values and the price of any value that differs, or say "no extra".`,
+      ),
+      input.actorId,
+      [listing],
+    );
   }
   if (merged.problems.length) return emptyTurn(merged.problems.join("\n"), input.actorId, [listing]);
 
@@ -290,7 +316,8 @@ export async function executeProductOptionsTurn(input: {
         listingId: listing.id,
         operation: "OPTIONS",
         status: "PENDING",
-        expectedUpdatedAt: new Date().toISOString(),
+        // The exact product state the card was built from; a later change makes the review stale.
+        expectedUpdatedAt: new Date(row[0].updatedAt).toISOString(),
         optionsBody: toListingOptionsInput(merged.draft),
         fieldLabel: "خيارات المنتج",
         beforeValue: summarizeDraft({ groups: applyOptionsEdits(stored, [], { baseMinor, scale }).draft.groups }, { scale, currency }),
@@ -323,7 +350,7 @@ export async function executeProductOptionsTurn(input: {
           status: "PENDING",
         },
         optionsPreview: cardPayload({ previewId, mode: "REVIEW", listing, market: input.market, draft: merged.draft, status: "PENDING" }),
-        prompt: "راجع الخيارات وعدّل ما تريد، ثم احفظ. لا يتغير المنتج قبل حفظك.",
+        prompt: t("راجع الخيارات وعدّل ما تريد، ثم احفظ. لا يتغير المنتج قبل حفظك.", "Review and edit the options, then save. Nothing changes on the product before you save."),
       },
     };
   }
@@ -349,7 +376,7 @@ export async function executeProductOptionsTurn(input: {
         status: "PENDING",
         ...(ask ?? validation[0] ? { ask: ask ?? validation[0] } : {}),
       }),
-      prompt: ask ?? validation[0] ?? "أكمل الخيارات قبل الحفظ.",
+      prompt: ask ?? validation[0] ?? t("أكمل الخيارات قبل الحفظ.", "Complete the options before saving."),
     },
   };
 }
@@ -373,10 +400,20 @@ export async function saveOptionsPreview(input: {
       .for("update")
       .limit(1);
     if (!set) throw Object.assign(new Error("المعاينة غير موجودة"), { status: 404 });
-    const query = set.query as { kind?: string; ownerId?: string; listingId?: string; status?: string };
+    const query = set.query as { kind?: string; ownerId?: string; listingId?: string; status?: string; expectedUpdatedAt?: string };
     if (query.kind !== "LISTING_PREVIEW" || query.ownerId !== input.ownerId || query.status !== "PENDING")
       throw Object.assign(new Error("المعاينة غير صالحة أو انتهت"), { status: 409 });
     if (!query.listingId) throw Object.assign(new Error("المعاينة غير صالحة"), { status: 409 });
+    // Ownership and the product's own state, checked inside the write's transaction.
+    const [product] = await tx
+      .select({ sellerId: offers.sellerId, updatedAt: offers.updatedAt })
+      .from(offers)
+      .where(and(eq(offers.id, query.listingId), eq(offers.marketId, input.market.id)))
+      .for("update")
+      .limit(1);
+    if (!product || product.sellerId !== input.ownerId) throw Object.assign(new Error("هذا الإعلان ليس لك"), { status: 403 });
+    if (previewIsStale(query.expectedUpdatedAt, product.updatedAt))
+      throw Object.assign(new Error("تغيّر الإعلان بعد فتح البطاقة؛ اطلب الخيارات من جديد لتراجع أحدث نسخة."), { status: 409 });
     const saved = await setListingOptions({ listingId: query.listingId, ownerId: input.ownerId, marketId: input.market.id, options: body }, tx);
     await tx
       .update(aiResultSets)

@@ -23,6 +23,7 @@ const KIND_LABELS: Record<AiOptionsPreview["groups"][number]["kind"], string> = 
   MATERIAL: "خامة",
   DIMENSION: "أبعاد",
   ADDON: "إضافة",
+  CUSTOM: "مجموعة خاصة",
 };
 
 const STATUS_LABEL: Record<AiOptionsPreview["status"], string> = {
@@ -142,7 +143,8 @@ export function ProductOptionsReviewCard({ preview }: { preview: AiOptionsPrevie
   const addGroup = () =>
     setGroups((current) => [
       ...current,
-      { kind: "SIZE", label: "الحجم", selection: "SINGLE", required: true, min: 1, max: 1, values: [{ label: "", delta: "0", available: true }] },
+      // A new group is the seller's own: they name it in the field, the engine needs no new kind.
+      { kind: "CUSTOM", label: "", selection: "SINGLE", required: true, min: 1, max: 1, values: [{ label: "", delta: "0", available: true }] },
     ]);
 
   const save = async () => {
@@ -215,7 +217,7 @@ export function ProductOptionsReviewCard({ preview }: { preview: AiOptionsPrevie
       className="ai-surface my-3 w-full max-w-xl overflow-hidden rounded-xl border border-primary/30 bg-primary-soft/20 p-3 sm:p-4"
       aria-label={`خيارات ${preview.listingTitle}`}
       data-testid={`product-options-card-${preview.previewId}`}
-      dir="rtl"
+      dir="auto"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="min-w-0 break-words font-semibold">{preview.listingTitle}</h3>

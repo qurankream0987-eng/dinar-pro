@@ -11,7 +11,12 @@
  */
 import { z } from "zod";
 
-export const OPTION_GROUP_KINDS = ["SIZE", "COLOR", "VARIANT", "CAPACITY", "MATERIAL", "DIMENSION", "ADDON"] as const;
+/**
+ * `kind` is a presentation hint, never a closed list of what a seller may define: a group's own
+ * `label` is authoritative. `CUSTOM` is a group the seller named in their own words (flavour,
+ * weight, warranty, model compatibility…), so no new code is needed for a new kind of option.
+ */
+export const OPTION_GROUP_KINDS = ["SIZE", "COLOR", "VARIANT", "CAPACITY", "MATERIAL", "DIMENSION", "ADDON", "CUSTOM"] as const;
 export const MAX_OPTION_GROUPS = 8;
 export const MAX_OPTION_VALUES = 24;
 /** Upper bound of one value's price difference, in minor units (keeps every sum a safe integer). */

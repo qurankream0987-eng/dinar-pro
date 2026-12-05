@@ -13,6 +13,8 @@ import {
   formatMinorAmount,
   namedKindsWithoutValues,
   parseOptionsMessage,
+  previewIsStale,
+  suggestGroupLabels,
   summarizeDraft,
   toListingOptionsInput,
   validateDraft,
@@ -261,5 +263,89 @@ describe("what the engine receives", () => {
 
   it("lists the groups a seller named without values, to ask about them", () => {
     assert.deepEqual(namedKindsWithoutValues(parse("أريد خيارات بالأحجام والألوان"), "أريد خيارات بالأحجام والألوان"), ["SIZE", "COLOR"]);
+  });
+});
+
+describe("English, and groups the engine never heard of", () => {
+  it("reads an English size list with absolute prices", () => {
+    const { draft, asks } = merge([], "Add sizes to Burger Classic: small 2, medium 3, large 4", 2000);
+    assert.deepEqual(asks, []);
+    const sizes = draft.groups.find((group) => group.kind === "SIZE")!;
+    assert.deepEqual(labels(sizes), [["Small", 0], ["Medium", 1000], ["Large", 2000]]);
+    assert.equal(sizes.required, true);
+  });
+
+  it("reads an English colour list and keeps the swatches", () => {
+    const { draft } = merge([], "Add colors: black, white and blue", 2000);
+    const colors = draft.groups.find((group) => group.kind === "COLOR")!;
+    assert.deepEqual(colors.values.map((value) => [value.label, value.colorHex]), [["Black", "#111827"], ["White", "#FFFFFF"], ["Blue", "#2563EB"]]);
+  });
+
+  it("uses the seller's own group name in English, not our Arabic default", () => {
+    const { draft } = merge([], "Add options: Weight: 1kg 0, 2kg 0", 2000);
+    const weight = draft.groups.find((group) => group.kind === "DIMENSION")!;
+    assert.equal(weight.label, "Weight");
+  });
+
+  it("accepts a group the seller invents, in Arabic, with no kind of its own", () => {
+    const { draft, asks } = merge([], "أضف خيارات، النكهة: فراولة بلا فرق سعر، شوكولاتة بنصف دينار", 2000);
+    assert.deepEqual(asks, []);
+    assert.equal(draft.groups.length, 1);
+    assert.equal(draft.groups[0].kind, "CUSTOM");
+    assert.equal(draft.groups[0].label, "النكهة");
+    assert.deepEqual(labels(draft.groups[0]), [["فراولة", 0], ["شوكولاتة", 500]]);
+  });
+
+  it("asks for the price of an invented value it was not given", () => {
+    const { draft, asks } = merge([], "أضف خيارات، النكهة: فراولة، شوكولاتة بنصف دينار", 2000);
+    assert.deepEqual(labels(draft.groups[0]!), [["فراولة", null], ["شوكولاتة", 500]]);
+    assert.ok(asks.some((ask) => ask.includes("فراولة")), "the missing price is asked, not invented");
+  });
+
+  it("accepts a group the seller invents, in English", () => {
+    const { draft } = merge([], "Add options for my product: Flavour: vanilla 0, chocolate 0.5", 2000);
+    const flavour = draft.groups.find((group) => group.kind === "CUSTOM")!;
+    assert.equal(flavour.label, "Flavour");
+    assert.deepEqual(labels(flavour), [["Vanilla", 0], ["Chocolate", 500]]);
+  });
+
+  it("never invents a price in English either", () => {
+    const { draft, asks } = merge([], "Add options: Flavour: vanilla, chocolate", 2000);
+    const flavour = draft.groups.find((group) => group.kind === "CUSTOM")!;
+    assert.deepEqual(labels(flavour), [["Vanilla", null], ["Chocolate", null]]);
+    assert.ok(asks.length >= 2);
+  });
+
+  it("removes and disables values in English", () => {
+    const stored: StoredOptionGroup[] = [
+      { id: "g", kind: "SIZE", label: "الحجم", selection: "SINGLE", required: true, min: 1, max: 1, values: [
+        { id: "v1", label: "Small", deltaMinor: 0, available: true },
+        { id: "v2", label: "Large", deltaMinor: 1000, available: true },
+      ] },
+    ];
+    const off = merge(stored, "make Large unavailable");
+    assert.equal(off.draft.groups[0]!.values[1]!.available, false);
+    assert.equal(off.draft.groups[0]!.values.length, 2, "a disabled value is kept, not deleted");
+    const removed = merge(stored, "remove Large");
+    assert.equal(removed.draft.groups[0]!.values.length, 1);
+    assert.equal(removed.draft.groups[0]!.values[0]!.label, "Small");
+  });
+});
+
+describe("suggestions and stale reviews", () => {
+  it("suggests groups by category without restricting them", () => {
+    assert.deepEqual(suggestGroupLabels({ category: "ملابس", title: "قميص كتان" }), ["المقاس", "اللون", "الخامة"]);
+    assert.deepEqual(suggestGroupLabels({ category: "إلكترونيات", title: "هاتف" }), ["السعة", "اللون", "الموديل"]);
+    assert.deepEqual(suggestGroupLabels({ category: "furniture", title: "Chair" }), ["الأبعاد", "الخامة", "اللون"]);
+    assert.deepEqual(suggestGroupLabels({ category: "طعام", title: "برغر" }), ["الحجم", "الإضافات"]);
+    assert.deepEqual(suggestGroupLabels({ category: "هدايا", title: "صندوق" }), ["الحجم", "اللون", "الإضافات"]);
+  });
+
+  it("treats a review as stale only when the product actually changed", () => {
+    const moment = "2026-12-05T10:00:00.000Z";
+    assert.equal(previewIsStale(moment, new Date(moment)), false);
+    assert.equal(previewIsStale(moment, new Date("2026-12-05T10:00:01.000Z")), true);
+    assert.equal(previewIsStale(undefined, new Date(moment)), false, "an old review without a stamp is not refused");
+    assert.equal(previewIsStale(moment, undefined), false);
   });
 });

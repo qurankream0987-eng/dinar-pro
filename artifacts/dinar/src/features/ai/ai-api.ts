@@ -72,7 +72,7 @@ export type AiOptionsPreview = {
   basePrice: { minor: number; scale: number; currency: string };
   groups: {
     id?: string;
-    kind: "SIZE" | "COLOR" | "VARIANT" | "CAPACITY" | "MATERIAL" | "DIMENSION" | "ADDON";
+    kind: "SIZE" | "COLOR" | "VARIANT" | "CAPACITY" | "MATERIAL" | "DIMENSION" | "ADDON" | "CUSTOM";
     label: string;
     selection: "SINGLE" | "MULTI";
     required: boolean;

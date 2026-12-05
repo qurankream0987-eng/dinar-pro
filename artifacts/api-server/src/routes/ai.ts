@@ -299,7 +299,7 @@ const SurfaceBlock = z.object({
               z
                 .object({
                   id: z.string().optional(),
-                  kind: z.enum(["SIZE", "COLOR", "VARIANT", "CAPACITY", "MATERIAL", "DIMENSION", "ADDON"]),
+                  kind: z.enum(["SIZE", "COLOR", "VARIANT", "CAPACITY", "MATERIAL", "DIMENSION", "ADDON", "CUSTOM"]),
                   label: z.string().min(1).max(40),
                   selection: z.enum(["SINGLE", "MULTI"]),
                   required: z.boolean(),

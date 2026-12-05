@@ -150,6 +150,38 @@ await test("PO-C5 an invalid draft is refused and the stored options do not chan
   assert.deepEqual((await storedOptions())?.options, before);
 });
 
+await test("PO-C6 English input becomes the same card, with the seller's own words", async () => {
+  const turn = await say(seller, conversationId, "Add options for this product: Flavour: Vanilla 0, Chocolate 0.5");
+  const preview = turn.payload.optionsPreview;
+  assert.ok(preview, `no options card: ${JSON.stringify(turn.payload).slice(0, 400)}`);
+  const flavour = preview.groups.find((group: any) => group.kind === "CUSTOM");
+  assert.equal(flavour.label, "Flavour", "a group the engine has no kind for keeps its own name");
+  assert.deepEqual(flavour.values.map((value: any) => [value.label, value.deltaMinor]), [["Vanilla", 0], ["Chocolate", 500]]);
+  const saved = await request(`/ai/options-previews/${preview.previewId}`, "PUT", { groups: preview.groups }, seller.cookie);
+  assert.equal(saved.status, 200, saved.raw);
+});
+
+await test("PO-C7 another seller cannot save this seller's preview", async () => {
+  const turn = await say(seller, conversationId, "اعرض لي خيارات هذا المنتج");
+  const preview = turn.payload.optionsPreview;
+  assert.ok(preview);
+  const intruder = await account("intruder");
+  const attempt = await request(`/ai/options-previews/${preview.previewId}`, "PUT", { groups: preview.groups }, intruder.cookie);
+  assert.ok([403, 404].includes(attempt.status), `expected a refusal, got ${attempt.status}: ${attempt.raw}`);
+});
+
+await test("PO-C8 a review is refused once the product changed under it", async () => {
+  const turn = await say(seller, conversationId, "اعرض لي خيارات هذا المنتج");
+  const preview = turn.payload.optionsPreview;
+  assert.ok(preview);
+  // The seller edits the listing in another tab before confirming this card.
+  await db.update(offers).set({ updatedAt: new Date() }).where(eq(offers.id, listingId));
+  const stale = await request(`/ai/options-previews/${preview.previewId}`, "PUT", { groups: preview.groups }, seller.cookie);
+  assert.equal(stale.status, 409, stale.raw);
+  const replay = await request(`/ai/options-previews/${preview.previewId}`, "PUT", { groups: preview.groups }, seller.cookie);
+  assert.equal(replay.status, 409, "a refused review stays refused");
+});
+
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await pool.end();
