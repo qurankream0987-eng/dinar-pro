@@ -4462,3 +4462,5 @@ export const storePromotionEvents = pgTable(
     check("store_promotion_events_traffic_valid", sql`${t.trafficClass} IN ('LIVE', 'TEST')`),
   ],
 );
+
+export * from "./catalog";

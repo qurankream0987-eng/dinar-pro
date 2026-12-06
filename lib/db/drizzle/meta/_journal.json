@@ -610,6 +610,13 @@
       "when": 1795940000000,
       "tag": "0086_cart_item_option_selection",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1795970000000,
+      "tag": "0087_catalog_pdf_ocr",
+      "breakpoints": true
     }
   ]
 }

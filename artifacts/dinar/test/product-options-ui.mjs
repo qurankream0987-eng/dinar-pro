@@ -9,7 +9,20 @@ import { chromium } from "@playwright/test";
 const base = process.env.OPT_WEB_BASE;
 const cardId = process.env.OPT_CARD;
 const ids = JSON.parse(process.env.OPT_IDS);
-const report = { widths: [], checks: [], pageErrors: [], consoleErrors: [], unexpectedExternalRequests: [], eventPosts: 0 };
+const report = { widths: [], checks: [], pageErrors: [], consoleErrors: [], unexpectedExternalRequests: [], eventPosts: 0, screenshots: [] };
+/** OPT_SHOTS turns on PNG capture (opt-in; the assertions are identical with or without it). */
+const shots = process.env.OPT_SHOTS;
+async function capture(page, name) {
+  if (!shots) return;
+  // Evidence capture is best-effort: a screenshot must never decide the journey's result.
+  try {
+    await page.screenshot({ path: `${shots}/${name}.page.png` });
+    await cardEl(page).screenshot({ path: `${shots}/${name}.card.png` }).catch(() => undefined);
+    report.screenshots.push(name);
+  } catch (error) {
+    report.screenshotFailures = [...(report.screenshotFailures ?? []), `${name}: ${String(error?.message ?? error).slice(0, 120)}`];
+  }
+}
 const check = (name) => report.checks.push(name);
 const settle = (page) => page.evaluate(async () => { await document.fonts.ready; await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))); });
 const cardEl = (page) => page.locator(`[data-card-id="${cardId}"] [data-testid="smart-store-card"]`);
@@ -105,6 +118,15 @@ try {
     await settle(page);
     await noOverflow(page, width);
     report.widths.push(width);
+    await capture(page, `options-${width}-rtl`);
+    // The same card with direction forced to LTR: captured, never asserted (visual review input).
+    // The `dir` attribute is not enough — src/index.css declares `html { direction: rtl }`, which wins
+    // over the attribute's UA rule, so the inline style is what actually flips the layout.
+    await page.evaluate(() => document.documentElement.style.setProperty("direction", "ltr"));
+    await settle(page);
+    await capture(page, `options-${width}-ltr`);
+    await page.evaluate(() => document.documentElement.style.removeProperty("direction"));
+    await settle(page);
   }
   await page.setViewportSize({ width: 390, height: 1000 });
   check("card-fits-390-1440");
@@ -126,6 +148,7 @@ try {
     assert.match(text, /صوص خاص/);
     assert.match(await page.locator('[data-testid^="text-cart-unit-price-"]').first().innerText(), /4[.,٫]250/);
     assert.equal(await page.locator('[data-testid="alert-cart-options"]').count(), 0, "no option issue on a valid line");
+    await capture(page, `cart-${width}-rtl`);
   }
   check("cart-shows-options");
 } catch (error) {

@@ -212,6 +212,12 @@ app.use((req, res, next) => {
     const voiceTranscriptionUpload =
       req.path === "/api/ai/voice-transcription" &&
       ["audio/webm", "audio/mp4", "audio/ogg", "audio/wav"].includes(contentType ?? "");
+    // A catalog PDF is uploaded as the file itself (the parser needs the bytes, not a re-encoded
+    // JSON copy); the route bounds the size and the catalog parser validates the file.
+    const catalogPdfUpload =
+      req.method === "POST" &&
+      req.path === "/api/catalog/documents" &&
+      contentType === "application/pdf";
     // RFC 8058 unsubscribe POSTs carry a signed token in the URL. The signature is
     // bound to the account's current email and the route accepts only the one-click body.
     const emailUnsubscribePost =
@@ -226,7 +232,7 @@ app.use((req, res, next) => {
         (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) &&
         !emailUnsubscribePost) ||
       (req.headers["sec-fetch-site"] === "cross-site" && !emailUnsubscribePost) ||
-      (!req.is("application/json") && !voiceTranscriptionUpload && !emailUnsubscribePost && !signedWebhook)
+      (!req.is("application/json") && !voiceTranscriptionUpload && !catalogPdfUpload && !emailUnsubscribePost && !signedWebhook)
     ) {
       res.status(403).json({ error: "طلب غير مسموح" });
       return;

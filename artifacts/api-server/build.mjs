@@ -58,6 +58,11 @@ async function buildAll() {
       "handlebars",
       "knex",
       "typeorm",
+      // PDF/OCR engines load their own worker scripts, wasm and standard fonts by path at runtime.
+      "pdfjs-dist",
+      "pdfjs-dist/*",
+      "tesseract.js",
+      "tesseract.js-core",
       "protobufjs",
       "onnxruntime-node",
       "@tensorflow/*",

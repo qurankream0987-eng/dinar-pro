@@ -28,6 +28,7 @@ import smartStore from "./smart-store";
 import businessProfiles from "./business-profiles";
 import businessDelegations from "./business-delegations";
 import businesses from "./businesses";
+import catalog from "./catalog";
 import cash from "./cash";
 import dealPayments from "./deal-payments";
 import merchantPolicies from "./merchant-policies";
@@ -61,6 +62,7 @@ router.use(integrations);
 router.use(businessProfiles);
 router.use(businessDelegations);
 router.use(businesses);
+router.use(catalog);
 // Whop routes stay ahead of the payments router's simulation gate.
 router.use(whop);
 // Before payments: its router-wide simulation gate would hide every later route.
