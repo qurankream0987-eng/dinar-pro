@@ -9,6 +9,10 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, disputes, markets, messages, offers, orderClosureEvents, orderFulfillments, orderHandoverCodes, orders, pool, sellerDues } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 const { default: app } = await import("../src/app");
@@ -53,7 +57,7 @@ const [seller, buyer, stranger] = await Promise.all(["بائع الإغلاق", 
 async function acceptedOrder(available = 5) {
   const listing = await request("/listings", "POST", {
     title: `مصباح ${randomUUID().slice(0, 4)}`, description: "مصباح مكتبي للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: available, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], contactPhone: "+962790000321",
+    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: available, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321",
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `close-${randomUUID()}` }, buyer.cookie);

@@ -15,6 +15,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import { eq } from "drizzle-orm";
 import { db, offers, orders, orderItems, pool } from "@workspace/db";
+import { localObjectStorage } from "./local-object-storage"; // the seller's photo is uploaded in the UI
 import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
@@ -24,6 +25,9 @@ import {observePool} from "./followup-pool-observer";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 observePool(pool);
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 const execFileAsync = promisify(execFile);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -70,6 +74,7 @@ await test("SC01 REAL_E2E: seller's words → published listing → another user
         SC01_BUYER_COOKIE: buyer,
         SC01_CITY: CITY,
         SC01_UI_RESULT_PATH: resultPath,
+        DINAR_TEST_STORAGE_HOST: localObjectStorage ? new URL(localObjectStorage.endpoint).host : "",
       },
       timeout: 900_000,
       maxBuffer: 20 * 1024 * 1024,
@@ -128,4 +133,5 @@ await test("SC01 REAL_E2E: seller's words → published listing → another user
 after(async () => {
   server.close();
   await pool.end();
+  await localObjectStorage?.close();
 });

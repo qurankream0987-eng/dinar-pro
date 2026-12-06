@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { checkoutMode } from "@/lib/commerce-mode";
 import { Link, useLocation } from "wouter";
 import {
   Bell,
@@ -423,7 +424,7 @@ export function TopBar({ location, minimal }: { location: string; minimal: boole
           {!minimal && !chat && (
             <div className="flex items-center gap-0.5">
               <BellButton />
-              <CartButton />
+              {checkoutMode && <CartButton />}
             </div>
           )}
           <div className={cn("hidden md:ms-2 lg:hidden", !minimal && !chat && "md:block")}>

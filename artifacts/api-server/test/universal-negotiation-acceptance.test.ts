@@ -41,6 +41,10 @@ import { decideNegotiation, negotiationForParty, negotiationView, openNegotiatio
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import * as actionReceipts from "../src/ai/action-receipts";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_G2_ACCEPTANCE");
 process.env.DINAR_MODEL_TIMEOUT_MS = "400";
 
@@ -154,7 +158,7 @@ async function openInChat(actor: Actor, conversationId: string, search: string, 
 async function publish(actor: Actor, title: string, price: string | null, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "", imageUrls: [], ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data as { id: string; pricingMode: string; priceRepresentation?: string; negotiable?: boolean; unitPrice: string | null };
@@ -223,12 +227,12 @@ await test("setup: five price representations through the canonical listing rout
   // A quotation listing never carries a price; a starting price needs one.
   const pricedQuote = await request("/listings", "POST", {
     title: `تسعيرة بسعر ${TOKEN}`, description: `وصف مفصل للاختبار ${runId}`, category: "خدمات", categoryId: "services", area: "الهاشمي", city: "عمان",
-    attributes: {}, unitPrice: "10", inventoryMode: "UNLIMITED", availableQuantity: null, fulfilmentType: "SERVICE", imageUrl: "", imageUrls: [], priceRepresentation: "QUOTE_REQUIRED",
+    attributes: {}, unitPrice: "10", inventoryMode: "UNLIMITED", availableQuantity: null, fulfilmentType: "SERVICE", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, priceRepresentation: "QUOTE_REQUIRED",
   }, seller.cookie);
   assert.equal(pricedQuote.status, 400, pricedQuote.raw);
   const unpricedStart = await request("/listings", "POST", {
     title: `يبدأ بلا سعر ${TOKEN}`, description: `وصف مفصل للاختبار ${runId}`, category: "خدمات", categoryId: "services", area: "الهاشمي", city: "عمان",
-    attributes: {}, unitPrice: null, inventoryMode: "UNLIMITED", availableQuantity: null, fulfilmentType: "SERVICE", imageUrl: "", imageUrls: [], priceRepresentation: "STARTING_FROM",
+    attributes: {}, unitPrice: null, inventoryMode: "UNLIMITED", availableQuantity: null, fulfilmentType: "SERVICE", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, priceRepresentation: "STARTING_FROM",
   }, seller.cookie);
   assert.equal(unpricedStart.status, 400, unpricedStart.raw);
   // The public listing record carries the representation for every viewer.

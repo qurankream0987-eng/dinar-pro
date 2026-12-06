@@ -83,7 +83,7 @@ async function publishCar(seller: Actor, spec: { title: string; year: number; pr
     category: "سيارات", categoryId: "cars", area: "خلدا", city: "عمان",
     attributes: { make: "تويوتا", model: "برادو", year: spec.year, condition: "مستعمل", ...(spec.mileage ? { mileage: spec.mileage } : {}) },
     unitPrice: spec.price, inventoryMode: "LIMITED", availableQuantity: 1,
-    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

@@ -145,8 +145,10 @@ export async function seedSearchFixture() {
         area: spec.area ?? "",
         attributes: spec.attributes ?? {},
         fulfilmentType: spec.category === "خدمات" ? "SERVICE" : "PICKUP",
-        imageUrl: index % 2 ? "https://images.example.test/x.png" : "",
+        // Public listings now need a real photo and a consented number (hidden at read time otherwise).
+        imageUrl: "https://images.example.test/x.png",
         imageUrls: [],
+        contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
       },
       createdAt,
       updatedAt: createdAt,

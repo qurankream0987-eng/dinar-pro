@@ -30,9 +30,9 @@ test("H-MT-014 «ضيف الأول» adds the first result; H-MATH-005 a stated 
   const seller = await mk(); const sellerId = (await req("/auth/me", "GET", undefined, seller.cookie)).data.user.id;
   const tag = randomUUID().slice(0, 5);
   await db.insert(offers).values({ id: `pr_${tag}`, sellerId, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 14000, inventoryMode: "LIMITED", availableQuantity: 5, reservedQuantity: 0,
-    data: { id: `pr_${tag}`, title: `عطر قرنفلي ${tag}`, description: "عطر", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "14", pricingMode: "FIXED", currency: "JOD", fulfilmentType: "PICKUP", imageUrl: "" } as any } as any);
+    data: { id: `pr_${tag}`, title: `عطر قرنفلي ${tag}`, description: "عطر", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "14", pricingMode: "FIXED", currency: "JOD", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } } as any } as any);
   await db.insert(offers).values({ id: `ip_${tag}`, sellerId, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 420000, inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0,
-    data: { id: `ip_${tag}`, title: `ايفون 13 برو ${tag}`, description: "جوال", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "420", pricingMode: "FIXED", currency: "JOD", fulfilmentType: "PICKUP", imageUrl: "" } as any } as any);
+    data: { id: `ip_${tag}`, title: `ايفون 13 برو ${tag}`, description: "جوال", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "420", pricingMode: "FIXED", currency: "JOD", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } } as any } as any);
   const b = await mk(); await req("/account/market", "PATCH", { marketId: "JO" }, b.cookie);
   const conv = (await req("/ai/conversations", "POST", {}, b.cookie)).data.id;
   const [, add] = await turnsOf(b.cookie, conv, [`ابحث عن عطر قرنفلي ${tag}`, "ضيف الأول"]);

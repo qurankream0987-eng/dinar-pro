@@ -12,6 +12,7 @@ import type { ListingInventoryMode } from './listingInventoryMode';
 import type { ListingPaymentMethodsItem } from './listingPaymentMethodsItem';
 import type { ListingPriceRepresentation } from './listingPriceRepresentation';
 import type { ListingPricingMode } from './listingPricingMode';
+import type { ListingPublicationGapsItem } from './listingPublicationGapsItem';
 import type { ListingSellerContact } from './listingSellerContact';
 import type { ListingSponsoredTier } from './listingSponsoredTier';
 import type { ListingStatus } from './listingStatus';
@@ -75,6 +76,16 @@ export interface Listing {
      * @nullable
      */
   contactPhone: string | null;
+  /**
+     * @maxItems 2
+     * @items.maxLength 30
+     */
+  extraContactPhones?: string[];
+  /**
+     * Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).
+     * @maxItems 2
+     */
+  publicationGaps?: ListingPublicationGapsItem[];
   /** A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes. */
   negotiable?: boolean;
   contactSharing?: ListingContactSharing;

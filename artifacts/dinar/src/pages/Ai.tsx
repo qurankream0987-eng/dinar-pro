@@ -1,4 +1,5 @@
 import { COMPOSE_EVENT, ActiveConversationContext } from "@/features/ai/active-conversation-context";
+import { checkoutMode } from "@/lib/commerce-mode";
 import "./AiChat.css";
 import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
@@ -2408,6 +2409,7 @@ export default function AiPage() {
       >
         <DinarMark size={27} aria-hidden />
       </button>
+{checkoutMode && (
       <Link
         href="/cart"
         onClick={stashDraft}
@@ -2426,6 +2428,7 @@ export default function AiPage() {
           </span>
         )}
       </Link>
+)}
       <div className="ai-home-content flex h-full min-h-0 flex-col" inert={identityVerifying || undefined}>
         <div
           className="ai-layout"
@@ -2487,6 +2490,7 @@ export default function AiPage() {
                   </TooltipTrigger>
                   {tip("البحث في المحادثات")}
                 </Tooltip>
+{checkoutMode && (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Link
@@ -2510,6 +2514,7 @@ export default function AiPage() {
                   </TooltipTrigger>
                   {tip("السلة")}
                 </Tooltip>
+)}
               </div>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -2698,6 +2703,7 @@ export default function AiPage() {
                   ))}
                 </nav>
               )}
+{checkoutMode && (
               <Link
                 href="/cart"
         onClick={stashDraft}
@@ -2716,6 +2722,7 @@ export default function AiPage() {
                   </span>
                 )}
               </Link>
+)}
               <MarketChip className="ai-sidebar-market w-full justify-between" />
               <div className="ai-sidebar-account-row">
                 <button

@@ -1,4 +1,5 @@
 import { contactSharingOf, storedContactSharing } from "./listing-contact-consent";
+import { assertListingPublicationRequirements } from "./publication-requirements";
 import {
   validateCategoryAttributesAgainstSchema,
   type ListingPricingMode,
@@ -39,7 +40,7 @@ import {
   replaceListingPhotoReferences,
   validateListingPhotoPathsForOwner,
 } from "./listing-photos";
-import { findListingContactText, listingContactTextRefusal, normalizeListingContactPhone } from "./listing-contact";
+import { findListingContactText, listingContactTextRefusal, normalizeExtraContactPhones, normalizeListingContactPhone } from "./listing-contact";
 import { listing } from "./marketplace-listings";
 import { assertMarketActive, resolveMarket } from "./markets";
 import { assertListingPublicationPolicy } from "./publication-policy";
@@ -325,6 +326,12 @@ export async function updateOwnedListing(
         ...withPriceRepresentation(updatedData, behavior.priceRepresentation),
         pricingMode: behavior.pricingMode,
         contactPhone,
+        // Extra public numbers: kept unless the edit sends a new list (an empty list removes them).
+        // Withdrawing consent or removing every photo is always allowed: the listing then simply
+        // stops being public (publication-requirements), it is never blocked from changing.
+        extraContactPhones: (body as { extraContactPhones?: string[] }).extraContactPhones === undefined
+          ? (Array.isArray(row.data.extraContactPhones) ? row.data.extraContactPhones : [])
+          : normalizeExtraContactPhones((body as { extraContactPhones?: string[] }).extraContactPhones),
         // P2: consent is stored by the server (timestamped here), never as the caller sent it.
         contactSharing: body.contactSharing === undefined
           ? contactSharingOf(row.data) ?? null
@@ -385,6 +392,9 @@ export async function changeOwnedListingStatus(
       tx,
     );
     if (!category) throw fail(409, "تصنيف العرض لم يعد نشطًا");
+    // Contact-first release: a listing returns to the public only with a photo and a consented phone.
+    const [owner] = await tx.select({ normalizedPhone: users.normalizedPhone }).from(users).where(eq(users.id, input.ownerId));
+    assertListingPublicationRequirements(row.data, owner, input.market.id);
     const reviewedPhotos = await assertListingPublicationPolicy(
       {
         market: input.market,

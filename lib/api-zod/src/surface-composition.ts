@@ -155,6 +155,12 @@ export const SERIES_MAX_POINTS = 24;
 /** A value shown as-is; `ltr` isolates codes, identifiers and amounts in Arabic text. */
 const value = z.string().trim().min(1).max(120);
 
+/** A published photo: a same-origin path or an https URL from a stored record, never model text. */
+export const SurfaceImageSchema = z.object({
+  src: z.string().regex(/^(?:\/(?!\/)[A-Za-z0-9/_\-.%]{1,300}|https:\/\/[A-Za-z0-9.\-]{1,253}(?::[0-9]{1,5})?\/[A-Za-z0-9/_\-.%?=&~+]{0,400})$/),
+  alt: z.string().trim().max(120).default(""),
+}).strict();
+
 export const SurfaceSectionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("header"),
@@ -278,6 +284,8 @@ export const SurfaceSectionSchema = z.discriminatedUnion("type", [
       subtitleMuted: z.boolean().optional(),
       badge: z.object({ label: short, tone }).strict().optional(),
       highlighted: z.boolean().optional(),
+      /** The option's main stored photo (same rule as the gallery). */
+      image: SurfaceImageSchema.optional(),
       facts: z.array(z.object({ label: short, value, ltr: z.boolean().optional(), emphasis: emphasis.optional(), testId: testId.optional() }).strict()).max(8).optional(),
       actions: z.array(SurfaceActionSchema).max(2).optional(),
       /** Machine state of the option's resource (e.g. OPEN), exposed as data-status. */
@@ -292,10 +300,8 @@ export const SurfaceSectionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("gallery"),
     label: short,
-    items: z.array(z.object({
-      src: z.string().regex(/^(?:\/(?!\/)[A-Za-z0-9/_\-.%]{1,300}|https:\/\/[A-Za-z0-9.\-]{1,253}(?::[0-9]{1,5})?\/[A-Za-z0-9/_\-.%?=&~+]{0,400})$/),
-      alt: z.string().trim().max(120).default(""),
-    }).strict()).min(1).max(4),
+    /** In the owner's order; the first is the main image. */
+    items: z.array(SurfaceImageSchema).min(1).max(6),
   }).strict(),
   /** PENDING states that a reviewed action has not happened yet. */
   z.object({ type: z.literal("notice"), tone: z.enum([...SURFACE_TONES, "PENDING"]), text: paragraph, testId: testId.optional() }).strict(),

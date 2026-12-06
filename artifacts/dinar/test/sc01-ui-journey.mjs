@@ -35,7 +35,8 @@ let listingId;
 let orderId;
 const contexts = [];
 const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
-const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+if (process.env.DINAR_TEST_STORAGE_HOST) allowedHosts.add(process.env.DINAR_TEST_STORAGE_HOST); // the loopback photo store
+const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 
 async function settle() {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -195,6 +196,13 @@ try {
   const corrected = await sendTurn("لا، البطارية 89٪");
   assert.doesNotMatch(await corrected.innerText(), /MODEL_FALLBACK/u, "the correction is handled by DINAR");
   await finishDraft();
+  // Contact-first release: a public listing needs a real photo (uploaded through the composer to
+  // the seller's storage) and a number the seller chose to show.
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: "iphone.png", mimeType: "image/png", buffer: PNG }]);
+  await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
+  await sendTurn("هذه صورة الجهاز");
+  await sendTurn("استخدم رقم حسابي المسجل");
   const reviewed = await sendTurn("اعرض الإعلان قبل النشر");
   const draftCard = reviewed.getByTestId("draft-review");
   await draftCard.waitFor();

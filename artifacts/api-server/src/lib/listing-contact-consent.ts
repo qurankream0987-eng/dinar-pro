@@ -24,6 +24,8 @@ export type ContactSharing = z.infer<typeof ContactSharingSchema>;
 export type SellerContact = {
   phone: string | null;
   whatsapp: string | null;
+  /** Extra numbers the seller added, under the same phone consent (contact-first release). */
+  additionalPhones?: string[];
   phoneVerified: boolean;
   consentedAt: string;
 };
@@ -62,9 +64,13 @@ export function consentedSellerContact(input: {
   const own = typeof listingPhone === "string" && listingPhone.trim() ? listingPhone.trim() : undefined;
   const number = own ?? input.seller.normalizedPhone ?? undefined;
   if (!number) return undefined;
+  const extras = sharing.phone && Array.isArray((input.data as { extraContactPhones?: unknown }).extraContactPhones)
+    ? ((input.data as { extraContactPhones: unknown[] }).extraContactPhones.filter((value): value is string => typeof value === "string" && value !== number).slice(0, 2))
+    : [];
   return {
     phone: sharing.phone ? number : null,
     whatsapp: sharing.whatsapp ? number : null,
+    ...(extras.length ? { additionalPhones: extras } : {}),
     // Only the verified account number counts as verified; any other number never does.
     phoneVerified: number === input.seller.normalizedPhone && input.seller.phoneVerified,
     consentedAt: sharing.grantedAt,

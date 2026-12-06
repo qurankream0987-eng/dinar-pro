@@ -44,6 +44,10 @@ import { marketFor } from "../src/lib/markets";
 import { DEFAULT_AI_USAGE_POLICY, type AiUsagePolicy } from "../src/lib/ai-usage-policy";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE4_D10D12");
 const run = `ن${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 5)}`;
 
@@ -182,7 +186,8 @@ async function publish(owner: { cookie: string }, key: string, title: string, pr
     availableQuantity: 20,
     fulfilmentType: "PICKUP",
     pricingMode: "FIXED",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     clientRequestId: randomUUID(),
   }, owner.cookie);

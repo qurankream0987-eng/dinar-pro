@@ -116,8 +116,12 @@ for (const market of configured)
         reservedQuantity: 0,
         data: {
           ...l,
-          // Sample fixture media must remain local/unknown; never depend on an external CDN.
-          imageUrl: l.imageUrl?.startsWith("/") && !l.imageUrl.startsWith("//") ? l.imageUrl : "",
+          // Sample fixture media must remain local/unknown; never depend on an external CDN. A public
+          // listing needs a real photo (https or a stored listing photo; the bundled sample SVGs are not)
+          // and a consented number (hidden at read time otherwise), so samples use the reserved host (RFC 2606 «.test»: never resolvable
+          // outside; the isolated browser runs serve it locally).
+          imageUrl: l.imageUrl?.startsWith("/objects/listing-photos/") ? l.imageUrl : "https://images.example.test/seed.jpg",
+          contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
           area:
             l.fulfilmentType === "DIGITAL" ? "عن بُعد" : market.countryNameAr,
           rating: 0,

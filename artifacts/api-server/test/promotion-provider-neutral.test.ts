@@ -17,6 +17,10 @@ import { applyPromotionProviderEvent, promotionPaymentAvailability } from "../sr
 import { expireStalePromotions } from "../src/lib/promotions";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS_PAYMENTS = "true";
@@ -95,7 +99,7 @@ const product = await request("/admin/markets/JO/commercial-products", "POST", {
 assert.equal(product.status, 201, product.raw);
 const listing = await request("/listings", "POST", {
   title: `سماعة ${run}`, description: "سماعة بحالة ممتازة مع العلبة", category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-  attributes: { condition: "مستعمل" }, unitPrice: "30.000", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"],
+  attributes: { condition: "مستعمل" }, unitPrice: "30.000", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
 }, seller.cookie);
 assert.equal(listing.status, 201, listing.raw);
 const row = async (id: string) => (await db.select().from(listingPromotions).where(eq(listingPromotions.id, id)))[0]!;

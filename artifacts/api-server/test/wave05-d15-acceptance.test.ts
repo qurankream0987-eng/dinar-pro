@@ -35,6 +35,10 @@ import { MODEL_TOOL } from "../src/ai/model-turn";
 import { MODEL_CLAIM_WITHHELD } from "../src/ai/action-receipts";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE05_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -98,7 +102,8 @@ async function publish(actor: Actor, overrides: Record<string, unknown> = {}) {
     inventoryMode: "LIMITED",
     availableQuantity: 3,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     clientRequestId: randomUUID(),
     ...overrides,

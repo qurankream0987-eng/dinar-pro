@@ -59,6 +59,11 @@ export const ProviderListingInput = z
     attributes: Attributes.optional(),
     /** Photos already uploaded to the owner's DINAR listing storage; no external URLs. */
     images: z.array(z.string().max(500)).max(4).optional(),
+    /**
+     * Contact-first release: the store owner's explicit consent to show its account number on this
+     * listing (a public listing needs a real photo and a consented number). Absent = no consent.
+     */
+    contactSharing: z.object({ phone: z.boolean(), whatsapp: z.boolean().optional() }).strict().optional(),
   })
   .strict();
 export type ProviderListingInput = z.infer<typeof ProviderListingInput>;
@@ -181,6 +186,7 @@ async function canonicalBody(context: ProviderContext, raw: unknown) {
     imageUrl: images[0] ?? "",
     imageUrls: images.slice(1),
     contactPhone: null,
+    ...(input.contactSharing ? { contactSharing: { phone: input.contactSharing.phone, whatsapp: input.contactSharing.whatsapp ?? false } } : {}),
   };
   const payloadHash = createHash("sha256").update(JSON.stringify(body)).digest("hex");
   return { body, payloadHash, market };

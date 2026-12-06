@@ -68,7 +68,7 @@ async function register(name: string) {
   assert.equal(created.status, 201, created.text);
   return { cookie: created.cookie, id: created.data.user.id as string };
 }
-const listing = () => ({ title: `طاولة ${randomUUID().slice(0, 6)}`, description: "طاولة خشب بحالة جيدة جدًا", category: "منزل", categoryId: "home", area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" }, unitPrice: "60", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "", imageUrls: [], clientRequestId: randomUUID() });
+const listing = () => ({ title: `طاولة ${randomUUID().slice(0, 6)}`, description: "طاولة خشب بحالة جيدة جدًا", category: "منزل", categoryId: "home", area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" }, unitPrice: "60", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID() });
 async function say(conv: string, message: string, cookie: string) {
   const response = await fetch(`${origin}/api/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie, origin }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
   const raw = await response.text();

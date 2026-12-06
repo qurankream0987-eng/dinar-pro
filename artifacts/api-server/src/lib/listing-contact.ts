@@ -24,6 +24,20 @@ export function normalizeListingContactPhone(
   return phone;
 }
 
+/** Up to two more public numbers, normalized like contactPhone; duplicates dropped. */
+export function normalizeExtraContactPhones(values: readonly unknown[] | null | undefined): string[] {
+  if (values == null) return [];
+  if (!Array.isArray(values) || values.length > 2)
+    throw Object.assign(new Error("يمكن إضافة رقمين إضافيين على الأكثر."), { status: 400 });
+  const phones: string[] = [];
+  for (const value of values) {
+    if (typeof value !== "string") throw Object.assign(new Error("أدخل رقم تواصل صالحًا."), { status: 400 });
+    const phone = normalizeListingContactPhone(value);
+    if (phone && !phones.includes(phone)) phones.push(phone);
+  }
+  return phones;
+}
+
 export function extractListingContactPhone(text: string) {
   const match = contactPattern.exec(text);
   if (!match?.[1]) return { text, phone: undefined };

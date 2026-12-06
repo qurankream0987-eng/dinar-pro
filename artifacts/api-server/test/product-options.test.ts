@@ -15,6 +15,10 @@ import { ListingOptions } from "@workspace/api-zod/product-options";
 import { SmartStoreCard } from "@workspace/api-zod/smart-store-card";
 import { buildListingOptions, priceSelection, selectionKeyOf } from "../src/lib/product-options";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 const { default: app } = await import("../src/app");
@@ -48,7 +52,7 @@ async function register(name: string) {
 async function publish(seller: { cookie: string }, input: { title: string; description: string; categoryId: string; category: string; unitPrice: string; quantity?: number }) {
   const created = await request("/listings", "POST", {
     title: input.title, description: input.description, category: input.category, categoryId: input.categoryId, area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: input.unitPrice, inventoryMode: "LIMITED", availableQuantity: input.quantity ?? 20, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: input.unitPrice, inventoryMode: "LIMITED", availableQuantity: input.quantity ?? 20, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

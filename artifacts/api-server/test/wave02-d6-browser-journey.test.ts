@@ -24,6 +24,9 @@ const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommiss
 
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE02_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 const execFileAsync = promisify(execFile);
 
 const server = app.listen(0);
@@ -85,7 +88,8 @@ async function publish(actor: Actor, title: string, price: string) {
     inventoryMode: "LIMITED",
     availableQuantity: 5,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, actor.cookie);
   assert.equal(created.status, 201, created.raw);

@@ -28,7 +28,7 @@ let page;
 let activeConversationId;
 
 const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
-const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 
 async function settle() {
   await page.evaluate(
@@ -231,7 +231,9 @@ try {
   await latestAssistant().getByTestId("status-listing-inventory").waitFor();
   checks.push("ordinal opens the exact second listing with details expanded");
   await mobile("listing details", latestAssistant().getByTestId("status-listing-inventory"), false);
-  await mobile("listing details action", latestAssistant().getByTestId("button-add-to-cart"));
+  // Contact-first release (default mode): the listing's action is «تواصل مع البائع», never a cart.
+  assert.equal(await latestAssistant().getByTestId("button-add-to-cart").count(), 0, "no cart in the contact-first release");
+  await mobile("listing details action", latestAssistant().getByTestId("button-contact-seller"));
 
   // A07 back to the same ordered set.
   await sendTurn("رجعني");

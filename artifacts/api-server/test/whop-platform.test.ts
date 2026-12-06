@@ -26,6 +26,10 @@ import {
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 if (process.env.BDINAR_DISPOSABLE_TEST_DATABASE !== "1") {
   throw new Error(
     "Whop acceptance writes append-only ledger rows and requires a disposable database",
@@ -128,7 +132,8 @@ async function publish(price: string): Promise<string> {
       fulfilmentType: "PICKUP",
       unitPrice: price,
       availableQuantity: 20,
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       clientRequestId: randomUUID(),
     },
@@ -246,7 +251,8 @@ const offboardedListingId = await (async () => {
       fulfilmentType: "PICKUP",
       unitPrice: "20",
       availableQuantity: 5,
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       clientRequestId: randomUUID(),
     },

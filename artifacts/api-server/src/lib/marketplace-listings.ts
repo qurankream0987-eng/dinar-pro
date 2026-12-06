@@ -16,6 +16,7 @@ import {
 import { and, asc, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import type { ListingRecord } from "./dinar-data";
 import { contactSharingOf } from "./listing-contact-consent";
+import { listingPublicationGaps, publicListingCompliant, publicListingCompliantSql } from "./publication-requirements";
 import { acceptsPriceProposals, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { marketError, type marketFor } from "./markets";
 import {
@@ -208,6 +209,9 @@ export function listing(
     contactPhone: includeSellerContact && typeof row.data.contactPhone === "string" ? row.data.contactPhone : null,
     // P2: the seller's own consent state, returned to the seller only (buyers get sellerContact).
     ...(includeSellerContact && contactSharingOf(row.data) ? { contactSharing: contactSharingOf(row.data) } : {}),
+    ...(includeSellerContact && Array.isArray(row.data.extraContactPhones) ? { extraContactPhones: row.data.extraContactPhones.filter((value: unknown): value is string => typeof value === "string") } : {}),
+    // Contact-first release: what the owner still has to add before buyers can see the listing.
+    ...(includeSellerContact ? { publicationGaps: listingPublicationGaps(row.data, seller, row.marketId) } : {}),
     negotiable: acceptsPriceProposals(representation),
     // 1B: the option definition (no prices other than differences); omitted when there is none.
     ...(() => {
@@ -368,6 +372,7 @@ export async function searchMarketplaceListings(
         (options.ownSellerId
           ? offer.sellerId === options.ownSellerId
           : offer.status === "PUBLISHED" &&
+            publicListingCompliant(offer, seller) &&
             !offerPolicyViolation(policyRules, offer, categoriesById)) &&
         (!category ||
           offer.data.categoryId === categoryRow?.id ||
@@ -671,7 +676,7 @@ async function sqlCandidates(input: {
   // (market, status, created_at, id) index in order and stop at the batch size. The active-seller
   // rule stays in `accepted` (sellers are loaded per batch by id).
   const conditions: SQL[] = [eq(offers.marketId, market.id)];
-  conditions.push(options.ownSellerId ? eq(offers.sellerId, options.ownSellerId) : eq(offers.status, "PUBLISHED"));
+  conditions.push(options.ownSellerId ? eq(offers.sellerId, options.ownSellerId) : and(eq(offers.status, "PUBLISHED"), publicListingCompliantSql())!);
   // Same rule as `accepted`: a listing whose business is not ACTIVE is not a candidate.
   conditions.push(sql`NOT EXISTS (
     SELECT 1

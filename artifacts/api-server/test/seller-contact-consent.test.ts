@@ -4,8 +4,9 @@
  *   - consent only through the seller's own confirmed review in the conversation; nothing changes before «أكد»;
  *   - consented details only for a signed-in buyer on the product page; never for a guest, never in search;
  *   - the number is labelled verified only when it is the verified account number;
- *   - an unverified account number may be published; the draft's number choice is order-scoped
- *     (CONTACT-02), so the product card shows it only after the separate «أظهر رقمي» consent.
+ *   - an unverified account number may be published, labelled unverified. Contact-first release
+ *     (05/12): the draft's explicit number choice is the card consent; a listing is not published
+ *     without it, and a legacy listing without consent is hidden from buyers until completed.
  * Scripted model gateway (no provider, no outbound); contact never needs the model.
  */
 import { test, after } from "node:test";
@@ -13,6 +14,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, offers, orders, pool } from "@workspace/db";
+import { localObjectStorage } from "./local-object-storage";
+import { ObjectStorageService } from "../src/lib/objectStorage";
 import app from "../src/app";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { contactSharingRequest } from "../src/ai/seller-management";
@@ -58,9 +61,9 @@ async function account(label: string): Promise<Actor> {
   return { id: c.data.user.id, cookie: c.cookie };
 }
 type Turn = { body: string; type: string; payload: any; modelCalls: number };
-async function say(actor: Actor, conversationId: string, message: string): Promise<Turn> {
+async function say(actor: Actor, conversationId: string, message: string, imageObjectPaths: string[] = []): Promise<Turn> {
   const before = modelCalls;
-  const r = await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie }, body: JSON.stringify({ message }) });
+  const r = await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie }, body: JSON.stringify(imageObjectPaths.length ? { message, imageObjectPaths } : { message }) });
   const raw = await r.text();
   const done = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
   assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
@@ -71,7 +74,7 @@ const conversation = async (actor: Actor) => (await request("/ai/conversations",
 async function publish(seller: Actor, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;
@@ -82,14 +85,22 @@ const buyer = await account("buyer");
 const sellerRow = async () => (await db.select().from(users).where(eq(users.id, seller.id)))[0]!;
 const title = `ثلاجة موافقة ${run}`;
 const listingId = await publish(seller, title, "120");
+// Contact-first release: a new listing cannot be published without consent. CC-01/02 start from a
+// record published before the rule (consent removed in the database, as a legacy row would be).
+{
+  const [row] = await db.select().from(offers).where(eq(offers.id, listingId));
+  const { contactSharing: _consent, ...legacy } = row!.data as Record<string, unknown>;
+  await db.update(offers).set({ data: legacy }).where(eq(offers.id, listingId));
+}
 const detail = (cookie = "") => request(`/listings/${listingId}`, "GET", undefined, cookie);
 
 await test("CC-01 without consent no buyer sees a number", async () => {
   const asBuyer = await detail(buyer.cookie);
-  assert.equal(asBuyer.status, 200, asBuyer.raw);
-  assert.equal(asBuyer.data.sellerContact, undefined);
-  assert.equal(asBuyer.data.contactPhone, null);
-  assert.equal(asBuyer.data.contactSharing, undefined, "the consent state is the seller's own");
+  // A legacy listing without consent is hidden from buyers until its seller completes it.
+  assert.equal(asBuyer.status, 404, asBuyer.raw);
+  assert.equal(asBuyer.data?.sellerContact, undefined);
+  assert.equal(asBuyer.raw.includes("+965"), false, "no number anywhere");
+  assert.equal((await detail(seller.cookie)).status, 200, "the seller still sees and can fix its own listing");
 });
 
 await test("CC-02 consent is a reviewed change: nothing before «أكد», shown after", async () => {
@@ -99,7 +110,7 @@ await test("CC-02 consent is a reviewed change: nothing before «أكد», shown
   const review = await say(seller, conv, "أظهر رقمي وواتساب للمشترين");
   assert.equal(review.payload.managementPreview?.fieldLabel, "إظهار التواصل للمشترين", JSON.stringify(review.payload).slice(0, 400));
   assert.match(JSON.stringify(review.payload.managementPreview), /لا تعني أن الرقم متحقق منه/u);
-  assert.equal((await detail(buyer.cookie)).data.sellerContact, undefined, "nothing changes before confirmation");
+  assert.equal((await detail(buyer.cookie)).data?.sellerContact, undefined, "nothing changes before confirmation");
   assert.equal(review.modelCalls, 0);
 
   const done = await say(seller, conv, "أكد");
@@ -193,12 +204,22 @@ await test("CC-08 an unverified account number can be published with consent, sh
     assert.match(JSON.stringify(view.payload.draftReview?.fields ?? []), /محادثة جاسم فقط/u);
     view = await say(seller, conv, "استخدم رقم حسابي للتواصل");
     assert.match(JSON.stringify(view.payload.draftReview?.fields ?? []), /رقم الحساب — موافقة صريحة/u, view.body);
+    // Contact-first release: a public listing needs a real photo (stored through the real object storage).
+    const photo = `/objects/listing-photos/${seller.id}/${randomUUID()}.jpg`;
+    const storage = new ObjectStorageService();
+    assert.equal(await storage.saveObjectEntityFromBuffer(photo, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0]), "image/jpeg"), true);
+    await storage.trySetObjectEntityAclPolicy(photo, { owner: seller.id, visibility: "private" });
+    view = await say(seller, conv, "هذه صورة الكنبة", [photo]);
+    assert.ok(view.payload.draft?.imageUrl, view.body);
     const review = await say(seller, conv, "انشره");
     const published = await say(seller, conv, "نعم");
     assert.match(published.body, /تم نشر الإعلان/u, JSON.stringify({ review: review.body, published: published.body }));
     const created = (await db.select().from(offers).where(eq(offers.sellerId, seller.id))).find((offer) => String((offer.data as any).title).includes("كنبة"));
     assert.ok(created);
-    assert.equal((await request(`/listings/${created!.id}`, "GET", undefined, buyer.cookie)).data.sellerContact, undefined, "the draft choice alone shows nothing in the card");
+    // Contact-first release: choosing «رقم حسابي» in the draft IS the seller's consent for the card.
+    const direct = (await request(`/listings/${created!.id}`, "GET", undefined, buyer.cookie)).data.sellerContact;
+    assert.equal(direct?.phone, (await sellerRow()).normalizedPhone, "the draft's explicit number choice shows on the card");
+    assert.equal(direct?.phoneVerified, false, "shown as unverified");
     const manage = await conversation(seller);
     const opened = await say(seller, manage, `افتح اعلان ${String((created!.data as any).title)}`);
     assert.equal(opened.payload.surface, "MY_LISTINGS", opened.body);
@@ -213,4 +234,4 @@ await test("CC-08 an unverified account number can be published with consent, sh
   assert.equal((await db.select().from(orders).where(eq(orders.buyerId, buyer.id))).length, 0);
 });
 
-after(async () => { server.close(); await pool.end(); });
+after(async () => { server.close(); await pool.end(); await localObjectStorage?.close(); });

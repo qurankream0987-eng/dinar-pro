@@ -16,6 +16,10 @@ import { resolveMarket } from "../src/lib/markets";
 import { testOnlyPaymentAdapter } from "../src/lib/payments/test-adapter";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE4_ACCEPTANCE");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -68,7 +72,7 @@ const rival = await register("مشتري منافس");
 const intruder = await register("طرف ثالث");
 const listingBody = (overrides: Record<string, unknown>) => ({
   description: `وصف تفصيلي لعرض رحلة الموجة الأولى ${runId}`, category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان",
-  attributes: {}, pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], ...overrides,
+  attributes: {}, pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...overrides,
 });
 let product: { id: string };
 let service: { id: string };

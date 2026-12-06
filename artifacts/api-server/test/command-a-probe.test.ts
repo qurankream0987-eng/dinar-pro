@@ -44,7 +44,7 @@ test("probe", async () => {
   const cookie = await register();
   if (process.env.PROBE_SEED) {
     for (const [title, price] of [[`طاولة ${process.env.PROBE_SEED} أولى`, "10"], [`طاولة ${process.env.PROBE_SEED} ثانية`, "20"], [`طاولة ${process.env.PROBE_SEED} ثالثة`, "30"]])
-      await request("/listings", "POST", { title, description: `probe ${title}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [] }, sellerCookie);
+      await request("/listings", "POST", { title, description: `probe ${title}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false } }, sellerCookie);
   }
   const messages = (process.env.PROBE_MESSAGES ?? "").split("|").filter(Boolean);
   for (const lengthCase of [1500]) {

@@ -31,6 +31,11 @@ export function SellerContactPanel({ contact, sellerName }: { contact: ListingSe
             {contact.phone}
           </a>
         )}
+        {(contact.additionalPhones ?? []).map((phone, index) => (
+          <a key={phone} href={`tel:${phone}`} dir="ltr" aria-label={`اتصل بالبائع ${sellerName} على رقم إضافي`} className="rounded-lg bg-primary-soft px-3 py-2 text-sm font-semibold text-primary-soft-foreground" data-testid={`seller-contact-phone-${index + 2}`}>
+            {phone}
+          </a>
+        ))}
         {contact.whatsapp && (
           <a href={whatsappHref(contact.whatsapp)} target="_blank" rel="noopener noreferrer" aria-label={`واتساب البائع ${sellerName}`} className="rounded-lg border border-border px-3 py-2 text-sm font-semibold" data-testid="seller-contact-whatsapp">
             واتساب

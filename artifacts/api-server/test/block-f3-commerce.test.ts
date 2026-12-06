@@ -31,6 +31,10 @@ import {
 } from "../src/lib/marketplace-cart";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -110,7 +114,7 @@ async function publish(seller: Actor, title: string, price: string, fulfilmentTy
     description: `${title} — قطن مريح وخياطة متينة للاختبار`,
     category: "أزياء", categoryId: "fashion", area: "خلدا", city: "عمان",
     attributes: { condition: "جديد" },
-    unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType, imageUrl: "", imageUrls: [],
+    unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     paymentMethods: ["CASH_DIRECT", "CARD"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
@@ -124,7 +128,7 @@ async function publishSingleVehicle(seller: Actor) {
     category: "سيارات", categoryId: "cars", area: "خلدا", city: "عمان",
     attributes: { make: "Toyota", model: "Corolla", year: 2020, condition: "مستعمل" },
     unitPrice: "5000", inventoryMode: "LIMITED", availableQuantity: 1,
-    fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

@@ -142,7 +142,7 @@ for (const code of ARAB) {
     const title = `منتج اختبار ${code} ${run}`;
     const published = await request("/listings", "POST", {
       title, description: `${title} — وصف كامل للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "المركز", city: "العاصمة",
-      attributes: { condition: "جديد" }, unitPrice: priceFor(scale), inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"],
+      attributes: { condition: "جديد" }, unitPrice: priceFor(scale), inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
     }, seller.cookie);
     row.publication = published.status === 201 ? "PUBLISHED" : `REFUSED ${published.status} ${published.data?.code ?? published.data?.error ?? ""}`;
     assert.equal(published.status, 201, `${code}: seller publishes (${published.raw.slice(0, 200)})`);
@@ -153,7 +153,7 @@ for (const code of ARAB) {
     row.storedPrice = `${stored!.unitPriceMinor} minor`;
     const wrongPrecision = await request("/listings", "POST", {
       title: `${title} دقة`, description: `${title} — دقة خاطئة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "المركز",
-      attributes: { condition: "جديد" }, unitPrice: scale === 3 ? "1.2345" : scale === 2 ? "1.234" : "1.5", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"],
+      attributes: { condition: "جديد" }, unitPrice: scale === 3 ? "1.2345" : scale === 2 ? "1.234" : "1.5", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
     }, seller.cookie);
     assert.equal(wrongPrecision.status, 400, `${code}: a price finer than the currency precision is refused`);
     row.precisionGuard = "REFUSED_FINER_PRICE";

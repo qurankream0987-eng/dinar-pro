@@ -4,11 +4,16 @@ import { execFile, spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { promisify } from "node:util";
 import { readFile, unlink } from "node:fs/promises";
+import { localObjectStorage } from "./local-object-storage"; // the seller's photo is uploaded in the UI
 import app from "../src/app";
 import { aiUiBlocks, db, messages, offers, orders, paymentIntents, pool, users } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 
 requireSafeReplitDevelopmentDatabase("BDINAR_G3_ACCEPTANCE");
 const execFileAsync = promisify(execFile);
@@ -297,5 +302,6 @@ await test("authenticated contact browser microclosure", async () => {
     }
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await pool.end();
+    await localObjectStorage?.close();
   }
 });

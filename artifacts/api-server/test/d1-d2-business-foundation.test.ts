@@ -48,6 +48,10 @@ import { marketFor } from "../src/lib/markets";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_D1D2_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 
@@ -435,7 +439,7 @@ await test("D1-12 a subscription never changes organic ranking", async () => {
   const market = await marketFor({ actor: { activeMarketId: "KW" } });
   const at = new Date("2026-09-01T00:00:00Z");
   for (const [index, seller] of [owner, other, joUser].entries())
-    await db.insert(offers).values({ id: `d12-rank-${runId}-${index}`, sellerId: seller.id, marketId: "KW", status: "PUBLISHED", unitPriceMinor: 5_000 + index, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `شواية فحم ${runId} ${index}`, description: "", category: "أخرى", categoryId: "other", city: "الكويت", area: "", attributes: {} }, createdAt: new Date(at.getTime() + index), updatedAt: at });
+    await db.insert(offers).values({ id: `d12-rank-${runId}-${index}`, sellerId: seller.id, marketId: "KW", status: "PUBLISHED", unitPriceMinor: 5_000 + index, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `شواية فحم ${runId} ${index}`, description: "", category: "أخرى", categoryId: "other", city: "الكويت", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } }, createdAt: new Date(at.getTime() + index), updatedAt: at });
   const ids = async () => (await searchMarketplaceListings(market, { search: `شواية فحم ${runId}`, conversational: true, limit: 20, sponsoredSlots: 0 })).map((item) => item.id);
   const before = await ids();
   assert.equal(before.length, 3);
@@ -625,6 +629,11 @@ await test("D2-07/08 documents are private, owner-scoped, type-checked and never
   }
   // Published, verified business: the public view has no legal or document data.
   const verifiedId = samraa.verifiedSibling;
+  // Contact-first release: a public business carries a real photo and a consented public phone.
+  const ownView = await request(`/business/profiles/${verifiedId}`, "GET", undefined, owner.cookie);
+  assert.equal(ownView.status, 200, ownView.raw);
+  const card = await request(`/business/profiles/${verifiedId}`, "PATCH", { expectedRevision: ownView.data.revision, photos: ["https://images.example.test/business-front.jpg"], contact: { phone: "+96551234567", phoneVisibility: "PUBLIC" } }, owner.cookie);
+  assert.equal(card.status, 200, card.raw);
   assert.equal((await request(`/business/profiles/${verifiedId}/publication`, "POST", { publish: true }, owner.cookie)).status, 200);
   const publicView = await request(`/businesses/${verifiedId}`);
   assert.equal(publicView.status, 200);

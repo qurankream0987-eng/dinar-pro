@@ -13,7 +13,7 @@
 import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { businessOperatingProfiles, businessProfiles, db, users } from "@workspace/db";
 import type { EntityCardInput, EntityKind } from "@workspace/api-zod/entity-card";
-import { BUSINESS_CATEGORIES, publicBusinessPhone } from "./business-profiles";
+import { BUSINESS_CATEGORIES, businessPhotos, publicBusinessPhones } from "./business-profiles";
 import { businessPublicListingIds, publicBusiness } from "./business-catalog";
 import { searchMarketplaceListings } from "./marketplace-listings";
 
@@ -40,12 +40,23 @@ const CATEGORY_KIND: Record<string, EntityKind> = {
 };
 const TYPE_KIND: Record<string, EntityKind> = { RESTAURANT: "RESTAURANT", SHOP: "STORE", SERVICE_PROVIDER: "SERVICE_PROVIDER", OTHER: "OTHER" };
 
-/** Words that name a kind of business, and the stored categories they mean. */
-const KIND_WORDS: Array<{ pattern: RegExp; categories: string[]; kind: EntityKind }> = [
-  { pattern: /عياد|طبي|طبيب|دكتور|اسنان|أسنان|مستوصف|مختبر|\bclinic|\bdoctor|\bdentist|\bdental|\bmedical/iu, categories: ["CLINIC", "MEDICAL_CENTER", "MEDICAL_SERVICES"], kind: "CLINIC" },
-  { pattern: /مطعم|مطاعم|مشاوي|مقهى|كافيه|كوفي|مخبز|حلويات|\brestaurant|\bcafe|\bbakery/iu, categories: ["RESTAURANT", "GRILL_RESTAURANT", "CAFE", "BAKERY"], kind: "RESTAURANT" },
-  { pattern: /متجر|متاجر|محل|محلات|بقالة|تموينات|\bstore|\bshop\b/iu, categories: ["RETAIL", "FASHION", "ELECTRONICS", "GROCERY"], kind: "STORE" },
-  { pattern: /مزود خدم|مقدم خدم|صيانة|سباك|كهربائي|تنظيف|صالون|ورشة|\bprovider|\bplumber|\belectrician|\bcleaning|\brepair/iu, categories: ["HOME_SERVICES", "SERVICES", "BEAUTY", "AUTOMOTIVE"], kind: "SERVICE_PROVIDER" },
+/** Words that name a kind of business, and the stored categories they mean. Arabic stems match only
+ *  at the start of a word (after an optional «ال/بال/لل/وال»), so «طبي» never matches inside
+ *  «قرطبية». For a conversation request the kind word must also head what is asked for (after an
+ *  optional «أقرب/أفضل/مركز…»): «أبي مختبر تحاليل» is a business, «ابحث عن كيبل مختبر» is a product. */
+const arabicWordStart = (stems: string) => `(?:^|[\\s«"(،,])(?:ال|بال|لل|وال|و)?(?:${stems})`;
+const kindPattern = (arabicStems: string, english: string) =>
+  new RegExp(`${arabicWordStart(arabicStems)}|${english.split("|").map((word) => `\\b${word}`).join("|")}`, "iu");
+const HEAD_QUALIFIER = "(?:(?:أقرب|اقرب|أفضل|افضل|أحسن|احسن|أرخص|ارخص|مركز|مراكز|best|nearest|closest|good|cheap|a|an|the)\\s+)*";
+const headPattern = (arabicStems: string, english: string) =>
+  new RegExp(`^${HEAD_QUALIFIER}(?:(?:ال|بال|لل|وال|و)?(?:${arabicStems})|(?:${english})\\b)`, "iu");
+const kindEntry = (arabicStems: string, english: string, categories: string[], kind: EntityKind) =>
+  ({ pattern: kindPattern(arabicStems, english), head: headPattern(arabicStems, english), categories, kind });
+const KIND_WORDS: Array<{ pattern: RegExp; head: RegExp; categories: string[]; kind: EntityKind }> = [
+  kindEntry("عياد|طبي|طبيب|دكتور|اسنان|أسنان|مستوصف|مختبر", "clinic|doctor|dentist|dental|medical", ["CLINIC", "MEDICAL_CENTER", "MEDICAL_SERVICES"], "CLINIC"),
+  kindEntry("مطعم|مطاعم|مشاوي|مقهى|كافيه|كوفي|مخبز|حلويات", "restaurant|cafe|bakery", ["RESTAURANT", "GRILL_RESTAURANT", "CAFE", "BAKERY"], "RESTAURANT"),
+  kindEntry("متجر|متاجر|محل|محلات|بقالة|تموينات", "store|shop", ["RETAIL", "FASHION", "ELECTRONICS", "GROCERY"], "STORE"),
+  kindEntry("مزود خدم|مقدم خدم|صيانة|سباك|كهربائي|تنظيف|صالون|ورشة", "provider|plumber|electrician|cleaning|repair", ["HOME_SERVICES", "SERVICES", "BEAUTY", "AUTOMOTIVE"], "SERVICE_PROVIDER"),
 ];
 /** The explicit phrases that open this directory from the conversation (not every search). */
 const DIRECTORY_REQUEST =
@@ -59,7 +70,7 @@ export function businessDirectoryRequest(message: string): DirectoryRequest | nu
   const match = DIRECTORY_REQUEST.exec(message.trim().replace(/[؟?!.]+$/u, ""));
   if (!match) return null;
   const query = match[1]!.trim();
-  const kind = KIND_WORDS.find((entry) => entry.pattern.test(query));
+  const kind = KIND_WORDS.find((entry) => entry.head.test(query));
   if (!kind) return null;
   return { query, kind: kind.kind, categories: kind.categories, health: kind.kind === "CLINIC" };
 }
@@ -135,7 +146,13 @@ export async function searchPublicBusinesses(market: Market, request: { query: s
     const listings = ids.length ? await searchMarketplaceListings(market, { search: "", allowedIds: ids, limit: 12, sponsoredPlacement: false }) : [];
     const profile = (row.operating.profile ?? {}) as Record<string, unknown>;
     const address = row.identity.address ?? {};
-    const phone = publicBusinessPhone(row.identity.contact);
+    const phones = publicBusinessPhones(row.identity.contact);
+    // Contact-first release: a public card needs a real image and a consented phone. Businesses
+    // published before the rule without them are skipped (never shown with a placeholder).
+    const images = [...businessPhotos(row.identity), ...listings.map((listing) => listing.imageUrl)]
+      .filter((src, index, all): src is string => typeof src === "string" && /^(?:\/(?!\/)|https:\/\/)/.test(src) && all.indexOf(src) === index)
+      .slice(0, 6);
+    if (!phones.length || !images.length) continue;
     const area = typeof address.area === "string" && address.area ? address.area : typeof profile.area === "string" && profile.area ? profile.area : undefined;
     const city = typeof address.city === "string" && address.city ? address.city : undefined;
     const description = (row.operating.description || row.identity.description || "").trim();
@@ -148,13 +165,10 @@ export async function searchPublicBusinesses(market: Market, request: { query: s
       ...(typeof profile.specialty === "string" && profile.specialty.trim() ? { specialty: profile.specialty.trim().slice(0, 80) } : {}),
       ...(description ? { description: description.slice(0, 700) } : {}),
       services: listings.slice(0, 12).map((listing) => ({ key: listing.id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "item", name: listing.title.slice(0, 120), price: priceText(listing) })),
-      images: listings
-        .map((listing) => listing.imageUrl)
-        .filter((src): src is string => typeof src === "string" && /^(?:\/(?!\/)|https:\/\/)/.test(src))
-        .slice(0, 4)
-        .map((src) => ({ src, alt: "" })),
+      images: images.map((src) => ({ src, alt: "" })),
       ...(area || city ? { location: { ...(city ? { city } : {}), ...(area ? { area } : {}) } } : {}),
-      ...(phone ? { phone } : {}),
+      phone: phones[0]!,
+      additionalPhones: phones.slice(1, 3),
       ...(typeof profile.hours === "string" && profile.hours.trim() ? { hours: profile.hours.trim().slice(0, 120) } : {}),
       profilePath: `/business/${row.operating.id}`,
       verified: true,

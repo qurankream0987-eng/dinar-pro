@@ -21,6 +21,10 @@ import { CAPABILITY_NAMES, CAPABILITY_REGISTRY } from "../src/ai/capability-regi
 import { modelCapabilityToolDefinitions } from "../src/ai/model-capability-tools";
 import { ACTION_REGISTRY } from "../src/ai/action-foundation";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 test("the model sees the three F01 reads plus every F02 prepare/read, and no direct writer", () => {
   const names = modelToolDefinitions().map((definition: any) => definition.function?.name ?? definition.name).sort();
   assert.deepEqual(names, [

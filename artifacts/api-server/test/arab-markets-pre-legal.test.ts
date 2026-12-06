@@ -38,6 +38,10 @@ import { ARAB_MARKET_IDS, verifyMarketTechnicalReadiness } from "../src/lib/mark
 import { isMarketAvailable, resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const ARAB = [...ARAB_MARKET_IDS];
 const run = randomUUID().slice(0, 5);
@@ -176,7 +180,7 @@ for (const code of ARAB) {
     const title = `منتج تقني ${code} ${run}`;
     const published = await request("/listings", "POST", {
       title, description: `${title} — وصف كامل للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "المركز", city: "العاصمة",
-      attributes: { condition: "جديد" }, unitPrice: priceFor(view.minorUnitScale), inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"],
+      attributes: { condition: "جديد" }, unitPrice: priceFor(view.minorUnitScale), inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
     }, seller.cookie);
     assert.equal(published.status, 201, `${code}: publish (${published.raw.slice(0, 200)})`);
     row.publication = "PUBLISHED";

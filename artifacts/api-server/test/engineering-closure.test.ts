@@ -31,6 +31,10 @@ import {
 } from "../src/ai/task-plan";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const run = `ن${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 5)}`;
 
@@ -128,7 +132,7 @@ async function publish(key: string, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `${title} بحالة جيدة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
     attributes: { condition: "مستعمل" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
-    pricingMode: "FIXED", imageUrl: "", imageUrls: [], clientRequestId: randomUUID(),
+    pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);
   ids[key] = created.data.id;

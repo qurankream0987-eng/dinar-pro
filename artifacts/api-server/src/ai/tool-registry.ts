@@ -1,4 +1,5 @@
 import type { UniversalCardsPayload } from "@workspace/api-zod/connect";
+import { complementListings, complementNote } from "../lib/complements";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { DinarCapabilityCatalog } from "./dinar-capabilities";
@@ -515,10 +516,16 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
         }
       }
       const sponsoredIds = listings.filter((item) => item.isSponsored).map((item) => item.id);
+      // Contact-first release: real complementary listings after the direct results, labelled.
+      const complements = listings.length && input.query && !broadenedFrom
+        ? await complementListings(context.market, `${input.query} ${context.userMessage ?? ""}`, new Set(listings.map((item) => item.id)))
+        : [];
+      if (complements.length) listings = [...listings, ...complements.map((entry) => entry.listing)];
       return {
         kind: "SEARCH",
         query: {
           search: input.query,
+          ...(complements.length ? { complements: complements.map((entry) => ({ id: entry.listing.id, label: entry.label, reason: entry.reason })), complementNote: complementNote(complements) } : {}),
           category: input.category ?? null,
           categoryId: input.categoryId ?? null,
           filters: input.filters ?? [],

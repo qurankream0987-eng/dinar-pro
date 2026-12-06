@@ -216,6 +216,32 @@ export interface BusinessListingLinkRequest {
   linked: boolean;
 }
 
+export type SaleReportAnswerInputAnswer = typeof SaleReportAnswerInputAnswer[keyof typeof SaleReportAnswerInputAnswer];
+
+
+export const SaleReportAnswerInputAnswer = {
+  YES: 'YES',
+  NO: 'NO',
+} as const;
+
+export interface SaleReportAnswerInput {
+  answer: SaleReportAnswerInputAnswer;
+}
+
+export interface DriverPublicContactInput {
+  publish: boolean;
+  /**
+     * @minLength 6
+     * @maxLength 32
+     */
+  phone?: string;
+  /**
+     * @maxLength 200
+     * @nullable
+     */
+  priceNote?: string | null;
+}
+
 /**
  * W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server's own view.
  */
@@ -840,6 +866,14 @@ export const ListingFulfilmentType = {
   SERVICE: 'SERVICE',
 } as const;
 
+export type ListingPublicationGapsItem = typeof ListingPublicationGapsItem[keyof typeof ListingPublicationGapsItem];
+
+
+export const ListingPublicationGapsItem = {
+  IMAGE: 'IMAGE',
+  PHONE: 'PHONE',
+} as const;
+
 /**
  * The seller's explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller's own confirmed change; returned only to the seller. Consent to share is not verification of the number.
  */
@@ -867,6 +901,11 @@ export interface ListingSellerContact {
      * @nullable
      */
   whatsapp: string | null;
+  /**
+     * @maxItems 2
+     * @items.maxLength 30
+     */
+  additionalPhones?: string[];
   phoneVerified: boolean;
   /** @maxLength 40 */
   consentedAt: string;
@@ -942,6 +981,16 @@ export interface Listing {
      * @nullable
      */
   contactPhone: string | null;
+  /**
+     * @maxItems 2
+     * @items.maxLength 30
+     */
+  extraContactPhones?: string[];
+  /**
+     * Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).
+     * @maxItems 2
+     */
+  publicationGaps?: ListingPublicationGapsItem[];
   /** A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes. */
   negotiable?: boolean;
   contactSharing?: ListingContactSharing;
@@ -1602,6 +1651,12 @@ export interface ListingInput {
      * @nullable
      */
   contactPhone?: string | null;
+  /**
+     * Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.
+     * @maxItems 2
+     * @items.maxLength 30
+     */
+  extraContactPhones?: string[];
   negotiable?: boolean;
   contactSharing?: ListingContactSharing;
 }
@@ -1682,6 +1737,12 @@ export interface ListingUpdate {
      * @nullable
      */
   contactPhone?: string | null;
+  /**
+     * Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.
+     * @maxItems 2
+     * @items.maxLength 30
+     */
+  extraContactPhones?: string[];
   negotiable?: boolean;
   contactSharing?: ListingContactSharing;
 }
@@ -2836,6 +2897,9 @@ export const AiUiBlockPayloadSurface = {
   BUSINESS_ORDERS: 'BUSINESS_ORDERS',
   BUSINESS_INSIGHTS: 'BUSINESS_INSIGHTS',
   BUSINESS_DIRECTORY: 'BUSINESS_DIRECTORY',
+  SELLER_CONTACT: 'SELLER_CONTACT',
+  DRIVER_DIRECTORY: 'DRIVER_DIRECTORY',
+  SALE_CONFIRMATION: 'SALE_CONFIRMATION',
   COMMERCE_NOTICE: 'COMMERCE_NOTICE',
   AI_USAGE: 'AI_USAGE',
   AI_PLANS: 'AI_PLANS',
@@ -7167,6 +7231,25 @@ export const GetListingsStatus = {
   PAUSED: 'PAUSED',
   ARCHIVED: 'ARCHIVED',
 } as const;
+
+export type ListSaleReportsParams = {
+pending?: ListSaleReportsPending;
+};
+
+export type ListSaleReportsPending = typeof ListSaleReportsPending[keyof typeof ListSaleReportsPending];
+
+
+export const ListSaleReportsPending = {
+  true: 'true',
+  false: 'false',
+} as const;
+
+export type ListAvailableDriversParams = {
+/**
+ * @maxLength 60
+ */
+city?: string;
+};
 
 export type GetOrdersParams = {
 role?: GetOrdersRole;

@@ -17,7 +17,7 @@ try {
   // provider prices/availability and is not evidence of a live provider integration.
   // The isolation runner maps this origin to its logged local HTTPS navigation fixture.
   await context.addInitScript(()=>{globalThis.__connectFlights=0;document.addEventListener("dinar:cart-flight-start",()=>globalThis.__connectFlights++);});
-  context.on("request",request=>{const url=new URL(request.url());if(/^https?:$/.test(url.protocol)&&url.host!==new URL(base).host&&!['fonts.googleapis.com','fonts.gstatic.com','dash.cloudflare.com'].includes(url.hostname))report.unexpectedExternalRequests.push(url.hostname);});
+  context.on("request",request=>{const url=new URL(request.url());if(/^https?:$/.test(url.protocol)&&url.host!==new URL(base).host&&!['fonts.googleapis.com','fonts.gstatic.com','images.example.test','dash.cloudflare.com'].includes(url.hostname))report.unexpectedExternalRequests.push(url.hostname);});
   const page=await context.newPage();page.on("pageerror",e=>report.pageErrors.push(e.message));page.on("console",m=>{if(m.type()==="error")report.consoleErrors.push(m.text());});
   page.on("request",r=>{if(r.method()==="POST"&&/\/conversations\/[^/]+\/turns$/.test(new URL(r.url()).pathname))report.turns++;});
   await page.goto("/");const input=page.getByTestId("input-ai-composer");await input.fill("دينار أريد دومين myshop.com بأرخص سعر.");await page.getByTestId("button-send-ai-message").click();

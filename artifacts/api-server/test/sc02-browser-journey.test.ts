@@ -20,6 +20,8 @@ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // exercises the dormant purchase review / cart authority
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 const execFileAsync = promisify(execFile);
 const server = app.listen(0, "127.0.0.1");
@@ -70,7 +72,7 @@ async function publishCar(seller: Actor, spec: { title: string; year: number; pr
     category: "سيارات", categoryId: "cars", area: "خلدا", city: "عمان",
     attributes: { make: "تويوتا", model: "برادو", year: spec.year, condition: "مستعمل", ...(spec.mileage ? { mileage: spec.mileage } : {}) },
     unitPrice: spec.price, inventoryMode: "LIMITED", availableQuantity: 1,
-    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;

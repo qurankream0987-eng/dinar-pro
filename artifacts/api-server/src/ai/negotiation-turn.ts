@@ -26,6 +26,7 @@ import { priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { confirmPendingAction, createPendingAction, parseCommandNumbers, proposeAction, resolveReference, type ActionReview } from "./action-foundation";
 import { normalizeBuyerText, notice, purchaseReviewTurn } from "./buyer-turn";
 import { hasActiveListingDraft } from "./listing-draft";
+import { directResultIds } from "../lib/complements";
 import { isBareShowNumber, priceProposal } from "./price-proposal";
 import { namesPrice, priceEdit, quoteRequest, statusQuestion } from "./context-intent";
 import { reviewListingPriceChange } from "./seller-management";
@@ -174,7 +175,12 @@ export async function focusedListing(input: { conversationId: string; market: Ma
   const block = await focusBlockPayload(input.conversationId);
   const payload = (block?.payload ?? {}) as Record<string, unknown>;
   if (block?.blockType === "LISTING_RESULTS") {
-    const ids = Array.isArray(payload.resourceIds) ? (payload.resourceIds as string[]) : [];
+    let ids = Array.isArray(payload.resourceIds) ? (payload.resourceIds as string[]) : [];
+    // Complementary suggestions appended after the direct results never make «the» listing ambiguous.
+    if (ids.length > 1 && typeof payload.resultSetId === "string") {
+      const [set] = await db.select({ query: aiResultSets.query }).from(aiResultSets).where(eq(aiResultSets.id, payload.resultSetId)).limit(1);
+      ids = directResultIds({ resourceIds: ids, query: set?.query });
+    }
     if (payload.presentation === "DETAILS" || ids.length === 1) return ids[0];
     return undefined;
   }

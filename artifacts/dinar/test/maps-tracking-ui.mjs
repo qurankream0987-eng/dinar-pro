@@ -18,7 +18,7 @@ const check = (name, ok, detail) => {
 };
 const SYNTH_A = { latitude: 31.9521, longitude: 35.9061 };
 const SYNTH_B = { latitude: 31.9532, longitude: 35.9083 };
-const allowed = new Set([new URL(WEB).host, new URL(API).host, "fonts.googleapis.com", "fonts.gstatic.com"]);
+const allowed = new Set([new URL(WEB).host, new URL(API).host, "fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 
 const browser = await chromium.launch({ headless: true, executablePath: env.CHROMIUM_PATH ?? env.REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE });
 

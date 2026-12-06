@@ -103,6 +103,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0085_deal_terms_versions", sha256: "452ee474503b6efdbb6e125e7f9e3601287b21a6297c60f97af15d78fe80fb82" },
   // 1B (05/12): cart lines carry the chosen option values; additive, existing lines unchanged.
   { tag: "0086_cart_item_option_selection", sha256: "53db63eb224e51d872154aceb35769d8381cee6499ac5de8cb317ba12c2fc68d" },
+  // Core readiness (06/12): additive driver public contact, sale reports and publication audit;
+  // 0087 is reserved by the PDF catalog branches and is not in this journal.
+  { tag: "0088_contact_first_readiness", sha256: "fbbe01d1ea60e9b75f8b45d36556256196b7912bc7dfb592ed30933bd56c9ef6" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

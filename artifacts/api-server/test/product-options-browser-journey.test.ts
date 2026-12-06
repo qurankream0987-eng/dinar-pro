@@ -16,6 +16,10 @@ import { SmartStoreCard } from "@workspace/api-zod/smart-store-card";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const { default: app } = await import("../src/app");
 const server = app.listen(0, "127.0.0.1");
@@ -51,7 +55,7 @@ await test("1B options in a real browser at 390 and 1440: card choices, server t
   const [seller, buyer] = await Promise.all(["مطعم المتصفح", "مشتري المتصفح"].map(register));
   const created = await request("/listings", "POST", {
     title: `برغر كلاسيك ${randomUUID().slice(0, 4)}`, description: "برغر للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "2.500", inventoryMode: "LIMITED", availableQuantity: 10, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "2.500", inventoryMode: "LIMITED", availableQuantity: 10, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   const listingId = created.data.id as string;

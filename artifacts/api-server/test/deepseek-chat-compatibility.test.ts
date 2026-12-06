@@ -23,6 +23,10 @@ import { addModelPrice } from "../src/lib/ai-spend";
 import { DEFAULT_AI_USAGE_POLICY, type AiUsagePolicy } from "../src/lib/ai-usage-policy";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_DEEPSEEK_CHAT_ACCEPTANCE");
 process.env.DINAR_AI_SPEND_REQUIRED = "true";
 process.env.DINAR_AI_MAX_RETRIES = "1";
@@ -821,7 +825,7 @@ await test("DS-14 browser: receipt cards follow the ledger through review, confi
   await db.update(users).set({ city }).where(eq(users.id, seller.id));
   const created = await request("/listings", "POST", {
     title: `قطعة إيصال ${token}`, description: `قطعة إيصال ${token} — وصف مفصل للاختبار`, category: "أخرى", categoryId: "other", area: "الهاشمي", city,
-    attributes: {}, unitPrice: "50", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "50", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   const shopper = await register("Receipt Buyer");
@@ -1038,7 +1042,7 @@ await test("DS-16 R3 live replies (replay) in the canonical route: context, rece
   await db.update(users).set({ city }).where(eq(users.id, seller.id));
   const listing = await request("/listings", "POST", {
     title: `كرسي خشب ${token}`, description: `كرسي خشب مستعمل ${token} — وصف للاختبار`, category: "أخرى", categoryId: "other", area: "الهاشمي", city,
-    attributes: {}, unitPrice: "20", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "20", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const outcomes: Record<string, unknown> = {};

@@ -40,13 +40,12 @@ test("CEW-02 the call link is offered even on an inactive (older) card: it chang
   assert.match(html, /href="tel:\+962791234567"/);
 });
 
-test("CEW-03 no consented phone: no call button, and a clinic says the number is not published", () => {
-  const clinic = render(composeEntitySurface(card("CLINIC")));
-  assert.equal(clinic.includes("tel:"), false);
-  assert.match(clinic, /data-testid="entity-no-phone"/);
-  const store = render(composeEntitySurface(card("STORE")));
-  assert.equal(store.includes("tel:"), false);
-  assert.equal(store.includes("entity-no-phone"), false);
+test("CEW-03 no consented phone: no call button, and every kind says the number is not published (contact-first)", () => {
+  for (const kind of ["CLINIC", "STORE", "PRODUCT", "RESTAURANT", "SERVICE_PROVIDER", "COMPANY", "OTHER", "MEDICAL_SERVICE"] as const) {
+    const html = render(composeEntitySurface(card(kind)));
+    assert.equal(html.includes("tel:"), false, kind);
+    assert.match(html, /data-testid="entity-no-phone"/, kind);
+  }
 });
 
 test("CEW-04 every required kind renders with its own services label and honest prices", () => {
@@ -86,4 +85,39 @@ test("CEW-07 a directory of several kinds keeps each phone visible and each call
   assert.match(html, /entity-call-c1/);
   assert.match(html, /entity-call-p1/);
   assert.equal(html.includes("entity-call-r1"), false);
+});
+
+// ─── Contact-first release ─────────────────────────────────────────────────────────────────────
+
+test("CEW-10 several photos render as a carousel: main image first, thumbnails, previous/next", () => {
+  const images = ["a", "b", "c"].map((name) => ({ src: `https://images.example.test/${name}.jpg`, alt: "" }));
+  const html = render(composeEntitySurface(card("PRODUCT", { phone: PHONE, images })));
+  assert.match(html, /aria-roledescription="carousel"/);
+  assert.match(html, /data-testid="surface-gallery-main"[^>]*>|src="https:\/\/images\.example\.test\/a\.jpg"[^>]*data-testid="surface-gallery-main"/);
+  const main = /<img[^>]*data-testid="surface-gallery-main"[^>]*>/.exec(html)?.[0] ?? "";
+  assert.match(main, /a\.jpg/, "the first (main) image is shown first");
+  assert.match(html, /data-testid="surface-gallery-thumb-3"/);
+  assert.match(html, /data-testid="surface-gallery-next"/);
+  assert.match(html, /1 \/ 3/);
+});
+
+test("CEW-11 one photo: no carousel controls; Arabic file names are percent-encoded, never dropped", () => {
+  const html = render(composeEntitySurface(card("PRODUCT", { phone: PHONE, images: [{ src: "https://images.example.test/شامبو.jpg", alt: "" }] })));
+  assert.match(html, /data-testid="surface-gallery-main"/);
+  assert.equal(html.includes("surface-gallery-next"), false);
+  assert.match(html, /%D8%B4/);
+});
+
+test("CEW-12 a product card offers «اتصل بالبائع» and each extra number as its own tel: link", () => {
+  const html = render(composeEntitySurface(card("PRODUCT", { phone: PHONE, additionalPhones: [{ e164: "+962781112233", display: "+962 7 8111 2233" }] })));
+  assert.match(html, /اتصل بالبائع/);
+  assert.equal((html.match(/href="tel:/g) ?? []).length, 2);
+});
+
+test("CEW-13 directory options show their main photo", () => {
+  const html = render(composeEntityDirectory([
+    card("STORE", { id: "s1", phone: PHONE, images: [{ src: "https://images.example.test/s1.jpg", alt: "" }] }),
+    card("RESTAURANT", { id: "r2", phone: PHONE, images: [{ src: "https://images.example.test/r2.jpg", alt: "" }] }),
+  ]));
+  assert.equal((html.match(/class="ds-option-image"/g) ?? []).length, 2);
 });

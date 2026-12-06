@@ -103,7 +103,9 @@ import {
   makeListingPhotosPublic,
   replaceListingPhotoReferences,
 } from "../lib/listing-photos";
-import { findListingContactText, listingContactTextRefusal, normalizeListingContactPhone } from "../lib/listing-contact";
+import { findListingContactText, listingContactTextRefusal, normalizeExtraContactPhones, normalizeListingContactPhone } from "../lib/listing-contact";
+import { assertListingPublicationRequirements, publicListingCompliant } from "../lib/publication-requirements";
+import { assertCheckoutAvailable } from "../lib/commerce-mode";
 import { getAuthorizedSellerContacts } from "../lib/contact-release";
 import { assertPoliciesAccepted } from "../lib/policy-gate";
 import { recordOrderDisputeOpened } from "../lib/payments/disputes";
@@ -345,6 +347,9 @@ router.get("/listings/:id", async (req, res) => {
     // A suspended or closed business's listings are not public, even by direct id.
     if ((await inactiveBusinessListingIds(market.id)).has(row.offer.id))
       throw fail(404, "العرض غير موجود");
+    // Published before the contact-first rule without a photo or a consented phone: not public.
+    if (!publicListingCompliant(row.offer, row.seller))
+      throw fail(404, "العرض غير موجود");
     const categoriesById = new Map(
       (await listMarketplaceCategories(true)).map((item) => [item.id, item]),
     );
@@ -445,6 +450,14 @@ export async function createListingForActor(
     market.currencyCode,
   );
   const contactPhone = normalizeListingContactPhone(body.contactPhone);
+  const extraContactPhones = normalizeExtraContactPhones(body.extraContactPhones);
+  const storedSharing = body.contactSharing ? storedContactSharing(body.contactSharing, undefined) : null;
+  // Contact-first release: a public listing carries a real image and a consented public phone.
+  assertListingPublicationRequirements(
+    { imageUrl: body.imageUrl, imageUrls: body.imageUrls, contactPhone, extraContactPhones, contactSharing: storedSharing },
+    actor,
+    market.id,
+  );
   const rawKey = idempotencyKey?.trim();
   if (rawKey && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawKey))
     throw fail(400, "مفتاح نشر العرض غير صالح");
@@ -470,7 +483,8 @@ export async function createListingForActor(
           imageUrl: body.imageUrl,
           imageUrls: body.imageUrls ?? [],
           contactPhone,
-          ...(body.contactSharing ? { contactSharing: storedContactSharing(body.contactSharing, undefined) } : {}),
+          ...(extraContactPhones.length ? { extraContactPhones } : {}),
+          ...(body.contactSharing ? { contactSharing: { phone: body.contactSharing.phone, whatsapp: body.contactSharing.whatsapp } } : {}),
           paymentMethods: body.paymentMethods ?? [],
           negotiable: body.negotiable === true,
           businessId: business?.id ?? null,
@@ -573,8 +587,9 @@ export async function createListingForActor(
         ...withPriceRepresentation(body, behavior.priceRepresentation),
         pricingMode: behavior.pricingMode,
         contactPhone,
+        ...(extraContactPhones.length ? { extraContactPhones } : {}),
         // P2: consent timestamped by the server; the caller's grantedAt is never stored.
-        contactSharing: body.contactSharing ? storedContactSharing(body.contactSharing, undefined) : null,
+        contactSharing: storedSharing,
         category: category.label,
         categoryId: category.id,
         city: body.city ?? "",
@@ -682,6 +697,8 @@ async function checkout(
   deliveryInstructions?: string,
   expected?: { subtotalMinor?: number; currency?: string },
 ) {
+  // Contact-first release: no order or payment is created through Jassim (owner decision 05/12).
+  assertCheckoutAvailable();
   const safeInstructions = deliveryInstructions?.trim().slice(0, 1000) || null;
   // 1B: a line carries option value ids only (never a price); they are re-priced below.
   const lines = requested.map((line) => {
@@ -1113,6 +1130,7 @@ export function checkoutForActor(
   return checkout({ actor: { id: actorId } }, lines, idempotencyKey);
 }
 router.post("/checkout", async (req, res) => {
+  assertCheckoutAvailable();
   const body = CheckoutCartBody.parse(req.body);
   res
     .status(201)

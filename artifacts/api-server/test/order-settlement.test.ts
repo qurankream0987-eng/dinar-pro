@@ -5,6 +5,10 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, markets, orders, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 const { default: app } = await import("../src/app");
@@ -41,7 +45,7 @@ await test("contact appears only after the seller accepts; payment preference is
   const [seller, buyer, stranger] = await Promise.all(["بائع التسوية", "مشتري التسوية", "غريب"].map(register));
   const listing = await request("/listings", "POST", {
     title: `ساعة ${randomUUID().slice(0, 4)}`, description: "ساعة للاختبار فقط لا تباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "20.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], contactPhone: "+962790000123",
+    attributes: {}, unitPrice: "20.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactPhone: "+962790000123",
     // P2: product-card consent; it does not release the number inside an order by itself.
     contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
@@ -102,7 +106,7 @@ await test("P2: without the seller's consent, accepting an order shares no selle
   const [seller, buyer] = await Promise.all(["بائع بلا موافقة", "مشتري بلا موافقة"].map(register));
   const listing = await request("/listings", "POST", {
     title: `قلم ${randomUUID().slice(0, 4)}`, description: "قلم للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "2.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "2.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `settle-${randomUUID()}` }, buyer.cookie);

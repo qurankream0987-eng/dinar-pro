@@ -676,7 +676,19 @@ export function promptForDraftStep(
       ? "ما الكمية المتاحة؟ اكتب عددًا صحيحًا، أو اكتب «غير محدود»."
       : "كم وحدة متاحة؟ اكتب عددًا صحيحًا.";
   }
+  if (step === "review") return `${prompts.review}${publicationReminder(draft)}`;
   return prompts[step] ?? prompts.review;
+}
+
+/**
+ * Contact-first release: a public listing needs a real photo and a number the seller agreed to
+ * show. The review names what is still missing; publishing refuses until both are present.
+ */
+export function publicationReminder(draft: z.infer<typeof ConversationDraft>): string {
+  const needs: string[] = [];
+  if (![draft.imageUrl, ...(draft.imageUrls ?? [])].some((image) => typeof image === "string" && image.trim())) needs.push("أرسل صورة حقيقية للمنتج");
+  if (draft.contactPreference !== "ACCOUNT_PHONE" && draft.contactPreference !== "LISTING_PHONE") needs.push("اختر رقمًا يظهر للمشترين («استخدم رقم حسابي المسجل» أو أرسل رقمًا للإعلان)");
+  return needs.length ? ` قبل النشر: ${needs.join("، ثم ")}.` : "";
 }
 
 function consumeDraftAnswer(
@@ -908,6 +920,11 @@ function consumeDraftAnswer(
     }
   }
   return false;
+}
+
+/** The owner's own words choosing the number buyers see (account number consent or a listing number). */
+export function isDraftContactChoice(message: string): boolean {
+  return explicitAccountPhoneConsent(message) || Boolean(extractListingContactPhone(message).phone);
 }
 
 function explicitAccountPhoneConsent(message: string) {

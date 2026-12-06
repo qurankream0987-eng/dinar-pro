@@ -15,6 +15,10 @@ import type { ConversationModelGateway, ModelMessage } from "../src/ai/model-gat
 import { unsupportedCopyClaims } from "../src/ai/seller-management";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_G2_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 
@@ -106,7 +110,7 @@ async function say(actor: Actor, conversationId: string, message: string): Promi
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -236,7 +240,9 @@ await test("C5 authorized inventory, orders and performance from real rows; anot
   assert.match(perf.body, /لا يسجّل جاسم مشاهدات/u, "absent analytics are stated, not invented");
   const improve = await say(seller, conv, "اقترح كيف أحسن الإعلان الأول");
   assert.match(improve.body, /اقتراحات لتحسين/u);
-  assert.match(improve.body, /لا توجد صور/u);
+  // Publication now requires a real photo, so «no photos» is no longer a suggestion; the short description still is.
+  assert.doesNotMatch(improve.body, /لا توجد صور/u);
+  assert.match(improve.body, /الوصف قصير/u);
   // The rival's view of its own business.
   const rconv = await conversation(rival);
   const rivalStock = await say(rival, rconv, "أرني بضاعتي");

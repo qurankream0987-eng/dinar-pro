@@ -13,6 +13,10 @@ import { blockedAddress, checkUrl, linkedUrl, nativeTransport, pageText, pinnedL
 import { createServer } from "node:net";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const scope = { actorId: "u1", conversationId: "c1", marketId: "JO", turnId: "t1" };
 type Page = { status?: number; type?: string; body?: string; location?: string; encoding?: string; slowMs?: number };

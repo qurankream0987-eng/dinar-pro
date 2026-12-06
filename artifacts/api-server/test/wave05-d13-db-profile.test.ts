@@ -25,6 +25,10 @@ import { receiptViews } from "../src/ai/action-receipts";
 import { refreshSearchDocuments } from "../src/lib/marketplace-search-index";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE05_PROFILE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.DINAR_SEARCH_ENGINE = "SQL";
@@ -186,7 +190,8 @@ await test("PF-02 a buyer order and a conversation to point the predicates at", 
       inventoryMode: "LIMITED",
       availableQuantity: 25,
       fulfilmentType: "PICKUP",
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       paymentMethods: ["CASH_DIRECT"],
     }),

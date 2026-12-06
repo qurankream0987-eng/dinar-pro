@@ -61,7 +61,7 @@ async function register(label: string): Promise<Actor> {
 async function publish(seller: Actor, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
     area: "خلدا", city: "عمان", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
-    pricingMode: "FIXED", imageUrl: "", imageUrls: [], ...body,
+    pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...body,
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;

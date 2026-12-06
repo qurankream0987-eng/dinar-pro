@@ -61,6 +61,10 @@ import { DEFAULT_AI_USAGE_POLICY, usagePeriod } from "../src/lib/ai-usage-policy
 import { marketFor } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_AI_FOUNDATION");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -231,7 +235,8 @@ async function publish(key: string, title: string, price: string, description = 
     availableQuantity: 5,
     fulfilmentType: "PICKUP",
     pricingMode: "FIXED",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     clientRequestId: randomUUID(),
   }, seller.cookie);
@@ -546,7 +551,7 @@ test("W04-11-06 every capability carries its full security contract and names a 
     return existsSync(file) ? readFileSync(file, "utf8") : undefined;
   };
   assert.equal(LIVE_PROVIDER_STATUS, "LIVE_PROVIDER_NOT_VERIFIED");
-  assert.equal(CAPABILITY_NAMES.length, 29);
+  assert.equal(CAPABILITY_NAMES.length, 30);
   for (const name of CAPABILITY_NAMES) {
     const definition = CAPABILITY_REGISTRY[name];
     assert.equal(definition.name, name);

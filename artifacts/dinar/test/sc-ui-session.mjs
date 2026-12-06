@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
  */
 export function createRecorder(webBase, apiOrigin) {
   const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
-  const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+  const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
   return { allowedHosts, fontHosts, checks: [], steps: [], modelFallbacks: [], pageErrors: [], consoleErrors: [], externalRequests: [], horizontalOverflow: 0 };
 }
 

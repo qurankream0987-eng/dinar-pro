@@ -40,6 +40,10 @@ import { listingSource } from "../src/lib/provider-source";
 import { providerListingId } from "../src/lib/provider-sync";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_G1_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -173,7 +177,8 @@ const sellerBody = (over: Record<string, unknown> = {}) => ({
   availableQuantity: 5,
   inventoryMode: "LIMITED",
   fulfilmentType: "PICKUP",
-  imageUrl: "",
+  imageUrl: "https://images.example.test/listing.jpg",
+  contactSharing: { phone: true, whatsapp: false },
   imageUrls: [],
   contactPhone: null,
   ...over,
@@ -254,7 +259,7 @@ await test("setup: accounts, admin, JO courier policy", async () => {
 await focused("G1-01", "self-service product still creates a canonical Listing", async () => {
   const created = await request("/listings", "POST", {
     title: "حذاء رياضي أبيض", description: `حذاء رياضي أبيض مقاس 42 ${runId}`, category: "أزياء", categoryId: "fashion", area: "الحصن", city: CITY,
-    attributes: { condition: "جديد" }, unitPrice: "10", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: { condition: "جديد" }, unitPrice: "10", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, ownerA.cookie);
   assert.equal(created.status, 201, created.raw);
   L.selfA = created.data.id;
@@ -268,7 +273,7 @@ await focused("G1-01", "self-service product still creates a canonical Listing",
 await focused("G1-02", "self-service selling requires no ProviderConnection", async () => {
   const created = await request("/listings", "POST", {
     title: "قميص قطن أحمر", description: `قميص قطن أحمر للبيع ${runId}`, category: "أزياء", categoryId: "fashion", area: "الحصن", city: CITY,
-    attributes: {}, unitPrice: "10", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "10", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, selfSeller.cookie);
   assert.equal(created.status, 201, created.raw);
   L.selfOnly = created.data.id;
@@ -590,7 +595,7 @@ await focused("G1-16", "a provider cannot reach a resource outside its connectio
   assert.equal((await request("/account/market", "PATCH", { marketId: "KW" }, ownerA.cookie)).status, 200);
   const kw = await request("/listings", "POST", {
     title: "مكتب خشبي صغير", description: `مكتب خشبي صغير ${runId}`, category: "أخرى", categoryId: "other", area: "حولي", city: "الكويت",
-    attributes: {}, unitPrice: "8", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "8", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, ownerA.cookie);
   assert.equal(kw.status, 201, kw.raw);
   L.kwA = kw.data.id;
@@ -771,7 +776,7 @@ await focused("G1-26", "a buyer purchases a provider listing through the existin
   assert.equal(providerOrder.status, 201, providerOrder.raw);
   const twin = await request("/listings", "POST", {
     title: "سماعات سلكية", description: `سماعات سلكية ${runId}`, category: "إلكترونيات", categoryId: "electronics", area: "الحصن", city: CITY,
-    attributes: {}, unitPrice: "25", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "25", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, selfSeller.cookie);
   const selfOrder = await request("/orders", "POST", { listingId: twin.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `g1-${randomUUID()}` }, buyer.cookie);
   assert.equal(selfOrder.status, 201, selfOrder.raw);

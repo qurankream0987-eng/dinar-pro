@@ -414,6 +414,23 @@ async function answerDraftQuestions(conversationId, userTurns, answers, publishB
   await publishButton.waitFor();
 }
 
+/**
+ * Contact-first release: a public listing needs a real photo and a number the seller chose. Adds
+ * both through the composer (a real upload to the loopback store, then «استخدم رقم حسابي المسجل»)
+ * and returns the fresh publish button of the updated draft.
+ */
+async function addPhotoAndChosenNumber() {
+  await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([
+    new URL("../../../docs/visual-qa/create-390.png", import.meta.url).pathname,
+  ]);
+  await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
+  await sendTurn("هذه صورة المنتج");
+  await sendTurn("استخدم رقم حسابي المسجل");
+  const publishButton = page.getByRole("button", { name: "نشر العرض", exact: true }).last();
+  await publishButton.waitFor();
+  return publishButton;
+}
+
 async function publishGenericListing(initialPrompt, answers, expectedTitle) {
   const conversationId = await startNewConversation();
   await sendTurn(initialPrompt);
@@ -422,8 +439,9 @@ async function publishGenericListing(initialPrompt, answers, expectedTitle) {
     exact: true,
   });
   await answerDraftQuestions(conversationId, 1, answers, publishButton);
-  await publishButton.scrollIntoViewIfNeeded();
-  const id = await publishThroughConversation(publishButton, { tap: true });
+  const readyButton = await addPhotoAndChosenNumber();
+  await readyButton.scrollIntoViewIfNeeded();
+  const id = await publishThroughConversation(readyButton, { tap: true });
   assert.ok(id, "generic publish should return a persisted offer id");
   const opened = await context.request.get(`${apiOrigin}/api/listings/${id}`);
   assert.equal(opened.status(), 200, await opened.text());
@@ -556,11 +574,8 @@ try {
   ])
     await sendTurn(text);
 
-  const publishButton = page.getByRole("button", {
-    name: "نشر العرض",
-    exact: true,
-  });
-  await publishButton.waitFor();
+  await page.getByRole("button", { name: "نشر العرض", exact: true }).waitFor();
+  const publishButton = await addPhotoAndChosenNumber();
   await assertResponsive("desktop review", 1440, 900);
   await assertMobileWidths("seller listing review", publishButton);
   await publishButton.scrollIntoViewIfNeeded();

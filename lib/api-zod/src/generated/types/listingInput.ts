@@ -56,6 +56,12 @@ export interface ListingInput {
      * @nullable
      */
   contactPhone?: string | null;
+  /**
+     * Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.
+     * @maxItems 2
+     * @items.maxLength 30
+     */
+  extraContactPhones?: string[];
   negotiable?: boolean;
   contactSharing?: ListingContactSharing;
 }

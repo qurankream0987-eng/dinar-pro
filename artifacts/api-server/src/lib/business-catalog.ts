@@ -11,6 +11,7 @@ import type { z } from "zod";
 import type { UpdateListingBody } from "@workspace/api-zod";
 import {
   businessOperatingProfiles,
+  businessProfiles,
   db,
   offers,
   orderItems,
@@ -35,6 +36,8 @@ import {
 } from "./business-access";
 import type { BusinessCapability } from "./business-capabilities";
 import { d2BusinessIdentity } from "./d2-business-identity";
+import { businessPhotos, publicBusinessPhone, publicationRequirements } from "./business-profiles";
+import { isOwnedListingPhotoPath } from "./listing-photos";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type ListingUpdate = z.infer<typeof UpdateListingBody>;
@@ -166,6 +169,29 @@ function requireCapabilities(access: BusinessAccess, capabilities: readonly Busi
       throw fail(403, "لا تملك صلاحية تنفيذ هذا الإجراء على هذا النشاط");
 }
 
+/**
+ * Contact-first release: a business item is reached through its business. When the item names no
+ * number, it carries the number the business made PUBLIC with consent; when it has no photo of its
+ * own, the business's main photo (https, or the publisher's own stored photo). Nothing is invented:
+ * a business without both stays unpublishable and createListingForActor refuses as for anyone.
+ */
+async function withBusinessCardDefaults(tx: Pick<typeof db, "select">, d2BusinessId: string, actorId: string, body: unknown): Promise<unknown> {
+  if (!body || typeof body !== "object") return body;
+  const record = body as Record<string, unknown>;
+  const [card] = await tx.select({ contact: businessProfiles.contact, photos: businessProfiles.photos }).from(businessProfiles).where(eq(businessProfiles.id, d2BusinessId)).limit(1);
+  if (!card) return body;
+  const next: Record<string, unknown> = { ...record };
+  const hasImage = [record.imageUrl, ...(Array.isArray(record.imageUrls) ? record.imageUrls : [])].some((value) => typeof value === "string" && value.trim());
+  if (!hasImage) {
+    const photo = businessPhotos(card).find((path) => path.startsWith("https://") || isOwnedListingPhotoPath(path, actorId));
+    if (photo) Object.assign(next, { imageUrl: photo, imageUrls: [] });
+  }
+  const phone = publicBusinessPhone(card.contact as Record<string, string> | null);
+  if (phone && !record.contactSharing && !record.contactPhone)
+    Object.assign(next, { contactPhone: phone.e164, contactSharing: { phone: true, whatsapp: false } });
+  return next;
+}
+
 /** Creates and publishes one typed business draft through the canonical listing authority. */
 export async function publishBusinessDraft(input: {
   businessId: string;
@@ -184,7 +210,7 @@ export async function publishBusinessDraft(input: {
     assertPublishable(access);
     const created = await createListingForActor(
       input.actor,
-      input.body,
+      await withBusinessCardDefaults(tx, business.d2BusinessId, input.actor.id, input.body),
       input.idempotencyKey,
       { businessId: business.id, tx },
     );
@@ -506,5 +532,8 @@ export async function publicBusiness(businessId: string, marketId: string) {
     identity.publicationEligibility !== "ELIGIBLE" ||
     identity.businessStatus !== "ACTIVE"
   ) return undefined;
+  // Contact-first release: a public business carries a real photo and a consented phone.
+  const [card] = await db.select({ categoryKey: businessProfiles.categoryKey, contact: businessProfiles.contact, photos: businessProfiles.photos }).from(businessProfiles).where(eq(businessProfiles.id, row.d2BusinessId)).limit(1);
+  if (!card || publicationRequirements(card).length) return undefined;
   return businessWithD2Identity(row);
 }

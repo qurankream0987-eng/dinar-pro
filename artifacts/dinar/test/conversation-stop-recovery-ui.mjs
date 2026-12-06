@@ -18,7 +18,7 @@ try {
   page.on("console", message => { if (message.type() === "error") report.consoleErrors.push(message.text()); });
   page.on("request", request => {
     const url = new URL(request.url());
-    if (/^https?:$/.test(url.protocol) && url.host !== new URL(base).host && !["fonts.googleapis.com", "fonts.gstatic.com"].includes(url.hostname)) report.externalRequests.push(url.hostname);
+    if (/^https?:$/.test(url.protocol) && url.host !== new URL(base).host && !["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"].includes(url.hostname)) report.externalRequests.push(url.hostname);
     if (request.method() === "POST" && /\/ai\/conversations\/[^/]+\/turns$/.test(url.pathname)) report.turns.push(request.postDataJSON().clientMessageId);
   });
   await page.goto("/");

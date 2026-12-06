@@ -30,6 +30,18 @@ import {
 import { foldArabicLetters, normalizeDigits } from "../ai/arabic-normalization";
 import { ObjectNotFoundError, ObjectStorageService } from "./objectStorage";
 import { logger } from "./logger";
+import { listingImages } from "./publication-requirements";
+import { makeListingPhotosPublic, validateListingPhotoPathsForOwner } from "./listing-photos";
+
+/** The owner's photos for the business card: unique, image-shaped, the owner's own when stored. */
+async function validateBusinessPhotos(raw: readonly string[], ownerId: string): Promise<string[]> {
+  const photos = listingImages({ imageUrls: raw });
+  if (photos.length !== new Set(raw.map((value) => value.trim())).size) throw fail(400, "رابط صورة النشاط غير صالح", "BUSINESS_PHOTO_INVALID");
+  // Stored photos must exist and belong to the owner (validateListingPhoto refuses others with 403).
+  const stored = photos.filter((path) => path.startsWith("/objects/"));
+  await validateListingPhotoPathsForOwner(stored, ownerId);
+  return photos;
+}
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Profile = typeof businessProfiles.$inferSelect;
@@ -60,9 +72,9 @@ export const BUSINESS_CATEGORIES: Record<string, string> = {
   OTHER: "نشاط آخر",
 };
 /**
- * Categories whose customers reach them by phone first (health and on-site services): such a
- * business is published only with a public phone its owner chose to show. Others may publish
- * without one; their card then simply has no call button.
+ * Categories whose customers reach them by phone first (health and on-site services). Since the
+ * contact-first release EVERY published business needs a public phone and a photo
+ * (publicationRequirements); this set now only shapes the wording shown to the owner.
  */
 export const PUBLIC_CONTACT_REQUIRED_CATEGORIES: ReadonlySet<string> = new Set(["CLINIC", "MEDICAL_CENTER", "MEDICAL_SERVICES", "HOME_SERVICES", "SERVICES"]);
 export const LEGAL_FORMS = ["SOLE_PROPRIETORSHIP", "COMPANY", "PARTNERSHIP", "OTHER"] as const;
@@ -183,6 +195,8 @@ const Hours = z
 const Contact = z
   .object({
     phone: z.string().regex(/^\+?[0-9 ]{6,20}$/).optional(),
+    /** Up to two more public numbers, shown only under the same PUBLIC consent. */
+    additionalPhones: z.array(z.string().regex(/^\+?[0-9 ]{6,20}$/)).max(2).optional(),
     email: z.string().email().max(160).optional(),
     website: z.string().url().max(200).refine((url) => url.startsWith("https://"), "https فقط").optional(),
     /**
@@ -209,6 +223,15 @@ export function storedBusinessContact(input: z.infer<typeof Contact>, market: Ma
     contact.phone = parsed.number;
     contact.phoneDisplay = parsed.formatInternational();
   }
+  (input.additionalPhones ?? []).forEach((raw, index) => {
+    const parsed = parsePhoneNumberFromString(raw.replace(/\s+/g, ""), (market.countryCode?.toUpperCase() as CountryCode | undefined) ?? undefined);
+    if (!parsed || !parsed.isValid() || parsed.ext)
+      throw fail(400, "رقم الهاتف الإضافي غير صالح لهذا السوق", "BUSINESS_PHONE_INVALID");
+    if (!contact.phone) throw fail(400, "أضف الرقم الرئيسي قبل الأرقام الإضافية", "BUSINESS_PHONE_REQUIRED");
+    if (parsed.number === contact.phone || Object.values(contact).includes(parsed.number)) return;
+    contact[`phone${index + 2}`] = parsed.number;
+    contact[`phone${index + 2}Display`] = parsed.formatInternational();
+  });
   if (input.phoneVisibility === "PUBLIC") {
     if (!contact.phone) throw fail(400, "لا يمكن إظهار رقم للعامة قبل إضافة رقم صالح", "BUSINESS_PHONE_REQUIRED");
     contact.phoneVisibility = "PUBLIC";
@@ -225,11 +248,30 @@ export function publicBusinessPhone(contact: Record<string, string> | null | und
   return { e164: contact.phone, display };
 }
 
+/** Every public number in order (main first), all under the one PUBLIC consent. */
+export function publicBusinessPhones(contact: Record<string, string> | null | undefined): Array<{ e164: string; display: string }> {
+  const main = publicBusinessPhone(contact);
+  if (!main || !contact) return [];
+  const phones = [main];
+  for (const key of ["phone2", "phone3"]) {
+    const value = contact[key];
+    if (typeof value !== "string" || !/^\+[1-9][0-9]{6,14}$/.test(value) || phones.some((phone) => phone.e164 === value)) continue;
+    const display = contact[`${key}Display`];
+    phones.push({ e164: value, display: typeof display === "string" && /^\+?[0-9][0-9 \-]{5,22}$/.test(display) ? display : value });
+  }
+  return phones;
+}
+
+/** The business's own stored photos, in order (main first); only image-shaped values. */
+export function businessPhotos(profile: Pick<Profile, "photos">): string[] {
+  return listingImages({ imageUrls: Array.isArray(profile.photos) ? profile.photos : [] });
+}
+
 /** What still blocks publication of a verified business (empty: it may be published). */
-export function publicationRequirements(profile: Pick<Profile, "categoryKey" | "contact">): string[] {
+export function publicationRequirements(profile: Pick<Profile, "categoryKey" | "contact" | "photos">): string[] {
   const missing: string[] = [];
-  if (PUBLIC_CONTACT_REQUIRED_CATEGORIES.has(profile.categoryKey) && !publicBusinessPhone(profile.contact))
-    missing.push("رقم هاتف عام توافق على إظهاره للعملاء");
+  if (!publicBusinessPhone(profile.contact)) missing.push("رقم هاتف عام توافق على إظهاره للعملاء");
+  if (!businessPhotos(profile).length) missing.push("صورة حقيقية واحدة على الأقل للنشاط");
   return missing;
 }
 const Address = z.object({ city: plainText(60).optional(), area: plainText(60).optional(), line: plainText(160).optional() }).strict();
@@ -264,6 +306,8 @@ export const BusinessUpdateInput = z
     registrationNumber: z.string().trim().min(4).max(60).optional(),
     address: Address.optional(),
     contact: Contact.optional(),
+    /** The business's own photos (stored listing photos of the owner, or https); first = main. */
+    photos: z.array(z.string().trim().min(1).max(2000)).max(6).optional(),
     openingHours: Hours.optional(),
     servicePreferences: ServicePreferences.optional(),
   })
@@ -351,6 +395,8 @@ export function businessOwnerView(profile: Profile, documents: readonly Document
     address: profile.address,
     contact: profile.contact,
     publicPhone: publicBusinessPhone(profile.contact) ?? null,
+    publicPhones: publicBusinessPhones(profile.contact),
+    photos: businessPhotos(profile),
     publicationRequirements: publicationRequirements(profile),
     openingHours: profile.openingHours,
     servicePreferences: profile.servicePreferences,
@@ -387,6 +433,8 @@ export function businessPublicView(profile: Profile) {
     area: profile.address.area ?? null,
     // Only a number its owner made public; any other contact detail stays private.
     phone: publicBusinessPhone(profile.contact) ?? null,
+    phones: publicBusinessPhones(profile.contact),
+    photos: businessPhotos(profile),
     openingHours: profile.openingHours,
     servicePreferences: profile.servicePreferences,
     verified: true as const,
@@ -462,7 +510,8 @@ export async function publicBusiness(businessId: string) {
     .select()
     .from(businessProfiles)
     .where(and(eq(businessProfiles.id, businessId), eq(businessProfiles.publicationStatus, "PUBLISHED"), eq(businessProfiles.verificationStatus, "VERIFIED")));
-  if (!row) throw notFound();
+  // Published before the contact-first rule without a photo or a consented phone: not public.
+  if (!row || publicationRequirements(row).length) throw notFound();
   return businessPublicView(row);
 }
 
@@ -561,6 +610,8 @@ export async function updateBusinessProfile(actorId: string, market: MarketRef, 
     if (touchesIdentity && !EDITABLE_STATUSES.includes(status))
       throw fail(409, "لا يمكن تغيير الاسم أو البيانات القانونية بعد إرسال الطلب للتحقق", "IDENTITY_FROZEN");
     const registration = input.registrationNumber ? registrationDigest(input.registrationNumber) : undefined;
+    // Photos: the owner's own stored listing photos (checked in storage) or https images.
+    const photos = input.photos === undefined ? undefined : await validateBusinessPhotos(input.photos, actorId);
     const [row] = await tx
       .update(businessProfiles)
       .set({
@@ -573,6 +624,7 @@ export async function updateBusinessProfile(actorId: string, market: MarketRef, 
         ...(input.address ? { address: { ...current.address, ...input.address } } : {}),
         ...(input.contact ? { contact: storedBusinessContact(input.contact, market) } : {}),
         ...(input.openingHours ? { openingHours: input.openingHours } : {}),
+        ...(photos ? { photos } : {}),
         ...(input.servicePreferences ? { servicePreferences: { ...current.servicePreferences, ...input.servicePreferences } } : {}),
         revision: current.revision + 1,
         updatedAt: new Date(),
@@ -721,7 +773,8 @@ export async function setBusinessPublication(actorId: string, market: MarketRef,
     const current = await ownedProfile(actorId, market, businessId, tx, true);
     if (publish && current.verificationStatus !== "VERIFIED") throw fail(409, "النشر متاح للنشاط الموثّق فقط", "BUSINESS_NOT_VERIFIED");
     const missing = publish ? publicationRequirements(current) : [];
-    if (missing.length) throw fail(409, `أضف قبل النشر: ${missing.join("، ")}. يصل العملاء إلى هذا النوع من الأنشطة بالاتصال أولًا.`, "PUBLIC_CONTACT_REQUIRED");
+    if (missing.length) throw fail(409, `أضف قبل النشر: ${missing.join("، ")}. لا تُنشر بطاقة نشاط للعامة دون صورة حقيقية ورقم يتصل به العملاء.`, "PUBLIC_CONTACT_REQUIRED");
+    if (publish) await makeListingPhotosPublic(businessPhotos(current).filter((path) => path.startsWith("/objects/")), actorId);
     const target = publish ? "PUBLISHED" : "UNPUBLISHED";
     if (current.publicationStatus === target) return current;
     const [row] = await tx.update(businessProfiles).set({ publicationStatus: target, revision: current.revision + 1, updatedAt: new Date() }).where(eq(businessProfiles.id, current.id)).returning();

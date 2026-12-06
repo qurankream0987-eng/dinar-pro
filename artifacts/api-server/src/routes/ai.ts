@@ -1,4 +1,5 @@
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
+import { withTurnText } from "../lib/complements";
 import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCard } from "../lib/deal-payments/service";
 import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
@@ -2439,7 +2440,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   try {
     // Receipts are the ledger rows this turn opened or settled (stamped through the turn
     // context), read by the server; no handler claims them.
-    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => executeAiConversationTurn(
+    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnText(turnMessage, () => executeAiConversationTurn(
       {
         conversationId: conversation.id,
         currentMessageId: userMessageId,
@@ -2483,7 +2484,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           ));
         },
       },
-    ));
+    )));
     let execution = await runTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
@@ -2802,6 +2803,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             ? `لم أجد عروضًا مطابقة في تصنيف «${toolResult.query.widenedFromCategory}»، فعرضت ${toolResult.listings.length} عروض من تصنيفات أخرى تطابق كلماتك.`
           : toolResult.listings.length && Array.isArray(toolResult.query.broadenedFrom)
             ? `لم أجد عروضًا تذكر «${toolResult.query.broadenedFrom.join(" ")}» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت ${toolResult.listings.length} عروض تطابق بقية طلبك.`
+          : toolResult.listings.length && typeof toolResult.query.complementNote === "string" && Array.isArray(toolResult.query.complements)
+            // Contact-first release: the direct count stays separate from the labelled complements.
+            ? `وجدت ${toolResult.listings.length - toolResult.query.complements.length} ${toolResult.listings.length - toolResult.query.complements.length === 1 ? "عرضًا منشورًا يطابق" : "عروض منشورة تطابق"} طلبك. ${toolResult.query.complementNote}`
           : toolResult.listings.length
             ? `وجدت ${toolResult.listings.length} عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
             : searchState?.filters.length

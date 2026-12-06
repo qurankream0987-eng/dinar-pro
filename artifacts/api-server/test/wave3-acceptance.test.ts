@@ -28,6 +28,10 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE3_ACCEPTANCE");
 
 const runId = randomUUID().replaceAll("-", "").slice(0, 10);
@@ -124,7 +128,8 @@ function listingBody(title: string, overrides: Record<string, unknown> = {}) {
     inventoryMode: "LIMITED",
     availableQuantity: 50,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     ...overrides,
   };

@@ -20,7 +20,7 @@ const pageErrors = [];
 const consoleErrors = [];
 const externalRequests = [];
 const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
-const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 const widths = [320, 375, 430, 768, 1024, 1440, 1600];
 
 async function open(role) {

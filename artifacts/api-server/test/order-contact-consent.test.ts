@@ -9,6 +9,10 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, markets, orders, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 const { default: app } = await import("../src/app");
@@ -54,7 +58,7 @@ const stranger = await register("طرف ثالث");
 async function listing(extra: Record<string, unknown> = {}) {
   const res = await request("/listings", "POST", {
     title: `مصباح ${randomUUID().slice(0, 4)}`, description: "مصباح للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "12.000", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], contactPhone: "+962790000777", ...extra,
+    attributes: {}, unitPrice: "12.000", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000777", ...extra,
   }, seller.cookie);
   assert.equal(res.status, 201, res.raw);
   return res.data.id as string;
@@ -125,6 +129,8 @@ test("OC-02 the buyer's explicit consent: confirmation required, shown to this s
 });
 
 test("OC-03 the seller side: only the seller's consent for this order; the product-card consent is separate (both ways)", async () => {
+  // Contact-first release: every public listing carries its own card consent; capture it before the order.
+  const cardBefore = await request(`/listings/${plainListing}`, "GET", undefined, buyer.cookie);
   const id = await acceptedOrder(plainListing, "CASH_DIRECT");
   assert.equal((await request(`/orders/${id}/contact`, "GET", undefined, buyer.cookie)).status, 404, "the draft number alone is not released");
   assert.equal((await share(id, seller, { phone: true, whatsapp: false, confirmed: true })).status, 200);
@@ -136,11 +142,10 @@ test("OC-03 the seller side: only the seller's consent for this order; the produ
   assert.equal(release.data.contacts[0].phone, "+962790000777");
   assert.equal((await request(`/orders/${id}/contact`, "GET", undefined, seller.cookie)).status, 404);
   assert.equal((await request(`/orders/${id}/contact`, "GET", undefined, stranger.cookie)).status, 404);
-  // Order consent does not put the number on the product card.
+  // Order consent does not change the product card: it shows only what the card's own consent shows.
   const card = await request(`/listings/${plainListing}`, "GET", undefined, buyer.cookie);
   assert.equal(card.status, 200, card.raw);
-  assert.equal(card.data.sellerContact, undefined, "order consent never shows the number on the listing");
-  assert.ok(!card.raw.includes("+962790000777"));
+  assert.deepEqual(card.data.sellerContact, cardBefore.data.sellerContact, "order consent never changes the number on the listing");
 
   // Owner decision 2026-12-04: the product-card consent alone releases nothing inside an order.
   const consented = await listing({ contactSharing: { phone: true, whatsapp: true } });

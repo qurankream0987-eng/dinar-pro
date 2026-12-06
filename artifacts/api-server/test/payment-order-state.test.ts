@@ -14,6 +14,10 @@ import { releaseExpiredReservations } from "../src/routes/marketplace";
 import { testOnlyPaymentAdapter } from "../src/lib/payments/test-adapter";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE4_ACCEPTANCE");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -56,7 +60,7 @@ const listing = await request("/listings", "POST", {
   title: `ساعة جدارية حالة الدفع ${runId}`, description: `وصف تفصيلي لاختبار حالة الدفع والطلب ${runId}`,
   category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان", attributes: {},
   pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: "20", availableQuantity: 5,
-  imageUrl: "", imageUrls: [], clientRequestId: randomUUID(),
+  imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
 }, seller);
 assert.equal(listing.status, 201, listing.text);
 

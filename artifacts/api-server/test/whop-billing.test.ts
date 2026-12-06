@@ -17,6 +17,10 @@ import { aiPlanFor } from "../src/lib/business";
 import { unwrapWebhook } from "@whop/sdk/helpers";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WHOP_BILLING");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 const SECRET = `ws_${"ab12".repeat(16)}`;

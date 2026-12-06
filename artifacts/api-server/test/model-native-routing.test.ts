@@ -32,6 +32,10 @@ import {
 } from "../src/ai/task-plan";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const run = `ن${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 5)}`;
 const FREE_MODEL_PROVIDER = "OPENROUTER";
@@ -158,7 +162,7 @@ async function publish(key: string, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `${title} بحالة جيدة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
     attributes: { condition: "مستعمل" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
-    pricingMode: "FIXED", imageUrl: "", imageUrls: [], clientRequestId: randomUUID(),
+    pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);
   ids[key] = created.data.id;
@@ -511,7 +515,7 @@ await test("D6-AI-01 scripted read-only tool results ground the final comparison
 
     const reply = await say(user.cookie, user.conv, text, clientMessageId);
     assert.equal(matchedScriptKey, text, "the scripted request must match the model's user context");
-    assert.deepEqual(observedToolNames.sort(), ["compareListings", "describeDinarCapabilities", "dinarConversationTurn", "findConnectTools", "getResource", "prepareCartChange", "prepareInquiryMessage", "prepareNegotiationProposal", "proposeConnectWorkflow", "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readSellerDues", "reviewCheckout", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool"]);
+    assert.deepEqual(observedToolNames.sort(), ["compareListings", "describeDinarCapabilities", "dinarConversationTurn", "findConnectTools", "getResource", "prepareCartChange", "prepareInquiryMessage", "prepareNegotiationProposal", "proposeConnectWorkflow", "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readSellerDues", "reviewCheckout", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool"]);
     assert.equal(calls, 3, "search, a canonical live result lookup, then a final answer");
     assert.equal(sawToolFeedback, true, "the second and final model calls receive canonical tool results");
     assert.equal(sawUntrustedToolFeedbackRule, true, "listing text is explicitly framed as untrusted");

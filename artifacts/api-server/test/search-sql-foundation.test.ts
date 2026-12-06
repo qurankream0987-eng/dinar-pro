@@ -148,7 +148,7 @@ await test("SF-05 a refresh racing an edit never stores text for an older revisi
 await test("SF-06 rows with an equal creation time are ordered by id (deterministic)", async () => {
   const at = new Date("2026-09-30T00:00:00.000Z");
   for (const suffix of ["zz-b", "zz-a", "zz-c"])
-    await db.insert(offers).values({ id: `sf-tie-${suffix}`, sellerId: "sf-seller-a", marketId: "JO", status: "PUBLISHED", unitPriceMinor: 5_000, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `قطعة تعادل ${suffix}`, description: "", category: "أخرى", categoryId: "other", city: "عمان", area: "", attributes: {} }, createdAt: at, updatedAt: at });
+    await db.insert(offers).values({ id: `sf-tie-${suffix}`, sellerId: "sf-seller-a", marketId: "JO", status: "PUBLISHED", unitPriceMinor: 5_000, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `قطعة تعادل ${suffix}`, description: "", category: "أخرى", categoryId: "other", city: "عمان", area: "", attributes: {}, imageUrl: "https://images.example.test/x.png", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } }, createdAt: at, updatedAt: at });
   process.env.DINAR_SEARCH_ENGINE = "SQL";
   const found = (await searchMarketplaceListings(market, { search: "تعادل", conversational: true })).map((listing) => listing.id);
   assert.deepEqual(found, ["sf-tie-zz-a", "sf-tie-zz-b", "sf-tie-zz-c"]);

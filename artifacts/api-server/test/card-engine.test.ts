@@ -17,6 +17,10 @@ import { SMART_STORE_FIXTURES } from "@workspace/api-zod/smart-store-card-fixtur
 import { classifyVertical, composeCard, deriveStage } from "../src/lib/card-engine";
 import { applyCardEvent } from "../src/lib/smart-store-cards";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 type Stage = Extract<SmartSection, { kind: "STAGE" }>;
 const stageOf = (card: SmartStoreCard) => card.sections.find((section): section is Stage => section.kind === "STAGE");
 const optionIds = (card: SmartStoreCard) =>

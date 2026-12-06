@@ -18,6 +18,10 @@ import app from "../src/app";
 import { verifyMarketTechnicalReadiness } from "../src/lib/market-technical-readiness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.WHOP_ENABLED = "true";
 process.env.WHOP_ENVIRONMENT = "sandbox";
@@ -77,7 +81,7 @@ await db.insert(whopAccounts).values({ id: randomUUID(), sellerUserId: seller.id
 async function publish(actor: Actor, price: string) {
   const created = await request("/listings", "POST", {
     title: `سلعة اختبار الاعتماد ${run} ${randomUUID().slice(0, 4)}`, description: `وصف تفصيلي لاختبار الدفع قبل الاعتماد ${run}`, category: "أخرى", categoryId: "other",
-    area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: price, availableQuantity: 20, imageUrl: "", imageUrls: [], clientRequestId: randomUUID(),
+    area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: price, availableQuantity: 20, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   }, actor);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;

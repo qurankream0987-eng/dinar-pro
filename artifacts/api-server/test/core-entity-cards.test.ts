@@ -95,7 +95,7 @@ async function conversation(actor: Actor) {
 
 const listingBody = (title: string, price: string, extra: Record<string, unknown> = {}) => ({
   title, description: `وصف ${title} كما أعلنه النشاط`, category: "أخرى", categoryId: "other", area: "عمان", attributes: {},
-  unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], ...extra,
+  unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
 });
 
 type Made = { d2Id: string; operatingId: string };
@@ -104,14 +104,19 @@ let reviewer: Actor;
 async function makeBusiness(owner: Actor, spec: {
   name: string; category: string; type: "RESTAURANT" | "SHOP" | "SERVICE_PROVIDER" | "OTHER"; description: string; area: string;
   phone?: string; visibility?: "PUBLIC" | "PRIVATE"; email?: string; services?: Array<[string, string]>; publish?: boolean; specialty?: string;
+  /** Contact-first release: every published business carries at least one real photo. */
+  photos?: string[];
 }): Promise<Made> {
   const { business: draft } = await createBusinessDraft(owner.id, JO, { displayName: spec.name, categoryKey: spec.category, description: spec.description, address: { city: "عمان", area: spec.area, line: "شارع خاص 12 الطابق 3" }, idempotencyKey: `ce-${randomUUID()}` });
   await db.update(businessProfiles).set({ verificationStatus: "VERIFIED", verifiedAt: new Date(), verifiedBy: reviewer.id }).where(eq(businessProfiles.id, draft.id));
-  if (spec.phone || spec.email) {
+  {
     const current = await getOwnBusiness(owner.id, JO, draft.id);
     await updateBusinessProfile(owner.id, JO, draft.id, {
       expectedRevision: current.revision,
-      contact: { ...(spec.phone ? { phone: spec.phone } : {}), ...(spec.email ? { email: spec.email } : {}), ...(spec.visibility ? { phoneVisibility: spec.visibility } : {}) },
+      photos: spec.photos ?? [`https://images.example.test/business-${encodeURIComponent(spec.area)}-${randomUUID().slice(0, 8)}.jpg`],
+      ...(spec.phone || spec.email
+        ? { contact: { ...(spec.phone ? { phone: spec.phone } : {}), ...(spec.email ? { email: spec.email } : {}), ...(spec.visibility ? { phoneVisibility: spec.visibility } : {}) } }
+        : {}),
     });
   }
   if (spec.publish !== false) await setBusinessPublication(owner.id, JO, draft.id, true);
@@ -177,8 +182,9 @@ await focused("CE-02", "a consented phone is a tel: CALL action and a visible LT
   const without = composeEntitySurface(sample("CLINIC"));
   assert.equal(actions(without).some((action) => action.kind === "CALL"), false);
   assert.ok(without.sections.some((section) => section.type === "notice" && section.testId === "entity-no-phone"), "a clinic without a public phone says so");
+  // Contact-first release: every kind needs a public phone; a card without one says so.
   const store = composeEntitySurface(sample("STORE"));
-  assert.equal(store.sections.some((section) => section.type === "notice"), false, "a store is not nagged for a phone");
+  assert.ok(store.sections.some((section) => section.type === "notice" && section.testId === "entity-no-phone"), "a store without a phone says so too");
   const noServices = composeEntitySurface(sample("RESTAURANT", { services: [] }));
   assert.ok(noServices.sections.some((section) => section.type === "text" && section.testId === "entity-no-services"));
   assert.equal(noServices.sections.some((section) => section.type === "table"), false);
@@ -252,10 +258,10 @@ await focused("CE-06", "setup: verified businesses of each kind through the real
   await db.update(users).set({ role: "ADMIN" }).where(eq(users.id, reviewer.id));
   clinic = await makeBusiness(clinicOwner, { name: "عيادة الابتسامة لطب الأسنان", category: "CLINIC", type: "SERVICE_PROVIDER", description: "عيادة أسنان: تنظيف وحشوات وتقويم", area: "عبدون", phone: CLINIC_PHONE, visibility: "PUBLIC", email: "private-clinic@example.com", specialty: "طب الأسنان", services: [["تنظيف أسنان", "25.000"], ["حشوة تجميلية", "40.000"]] });
   medical = await makeBusiness(clinicOwner, { name: "مختبر الشفاء للتحاليل", category: "MEDICAL_SERVICES", type: "SERVICE_PROVIDER", description: "تحاليل دم وفحوصات مخبرية", area: "الشميساني", phone: "0797654321", visibility: "PUBLIC", services: [["تحليل دم شامل", "15.000"]] });
-  restaurant = await makeBusiness(restaurantOwner, { name: "مطعم الياسمين", category: "RESTAURANT", type: "RESTAURANT", description: "مشاوي ومقبلات شامية", area: "جبل عمان", services: [["مشاوي مشكلة", "8.500"], ["حمص", "1.750"]] });
-  store = await makeBusiness(storeOwner, { name: "متجر الأمل للإلكترونيات", category: "ELECTRONICS", type: "SHOP", description: "هواتف وإكسسوارات", area: "الصويفية", services: [["سماعة لاسلكية", "19.990"]] });
+  restaurant = await makeBusiness(restaurantOwner, { name: "مطعم الياسمين", category: "RESTAURANT", type: "RESTAURANT", description: "مشاوي ومقبلات شامية", area: "جبل عمان", phone: "0790001111", visibility: "PUBLIC", services: [["مشاوي مشكلة", "8.500"], ["حمص", "1.750"]] });
+  store = await makeBusiness(storeOwner, { name: "متجر الأمل للإلكترونيات", category: "ELECTRONICS", type: "SHOP", description: "هواتف وإكسسوارات", area: "الصويفية", phone: "0790002222", visibility: "PUBLIC", services: [["سماعة لاسلكية", "19.990"]] });
   provider = await makeBusiness(providerOwner, { name: "صيانة النور المنزلية", category: "HOME_SERVICES", type: "SERVICE_PROVIDER", description: "صيانة كهرباء وسباكة في المنازل", area: "خلدا", phone: "0771234567", visibility: "PUBLIC", services: [["كشف صيانة", "10.000"]] });
-  privatePhone = await makeBusiness(privateOwner, { name: "متجر الورد", category: "RETAIL", type: "SHOP", description: "ورود وهدايا", area: "عبدون", phone: PRIVATE_PHONE, visibility: "PRIVATE", email: "owner-private@example.com", services: [["باقة ورد", "12.000"]] });
+  privatePhone = await makeBusiness(privateOwner, { name: "متجر الورد", category: "RETAIL", type: "SHOP", description: "ورود وهدايا", area: "عبدون", phone: PRIVATE_PHONE, visibility: "PRIVATE", email: "owner-private@example.com", services: [["باقة ورد", "12.000"]], publish: false });
   unpublished = await makeBusiness(hiddenOwner, { name: "عيادة مخفية غير منشورة", category: "RESTAURANT", type: "RESTAURANT", description: "مطعم غير منشور", area: "عبدون", publish: false });
   buyerConv = await conversation(buyer);
 });
@@ -278,11 +284,15 @@ await focused("CE-08", "publishing a clinic without a public phone is refused wi
   const { business: draft } = await createBusinessDraft(owner.id, JO, { displayName: "عيادة بلا هاتف", categoryKey: "CLINIC", description: "عيادة عامة", idempotencyKey: `ce-${randomUUID()}` });
   await db.update(businessProfiles).set({ verificationStatus: "VERIFIED", verifiedAt: new Date(), verifiedBy: reviewer.id }).where(eq(businessProfiles.id, draft.id));
   const before = await getOwnBusiness(owner.id, JO, draft.id);
-  assert.deepEqual(before.publicationRequirements, ["رقم هاتف عام توافق على إظهاره للعملاء"]);
+  assert.deepEqual(before.publicationRequirements, ["رقم هاتف عام توافق على إظهاره للعملاء", "صورة حقيقية واحدة على الأقل للنشاط"]);
   await assert.rejects(setBusinessPublication(owner.id, JO, draft.id, true), (error: any) => error.status === 409 && error.code === "PUBLIC_CONTACT_REQUIRED" && /رقم هاتف عام/u.test(error.message));
   const [stillHidden] = await db.select().from(businessProfiles).where(eq(businessProfiles.id, draft.id));
   assert.equal(stillHidden!.publicationStatus, "UNPUBLISHED");
   await updateBusinessProfile(owner.id, JO, draft.id, { expectedRevision: before.revision, contact: { phone: "+962 79 555 1234", phoneVisibility: "PUBLIC" } });
+  const withPhone = await getOwnBusiness(owner.id, JO, draft.id);
+  assert.deepEqual(withPhone.publicationRequirements, ["صورة حقيقية واحدة على الأقل للنشاط"], "a phone alone is not enough");
+  await assert.rejects(setBusinessPublication(owner.id, JO, draft.id, true), (error: any) => error.status === 409 && /صورة حقيقية/u.test(error.message));
+  await updateBusinessProfile(owner.id, JO, draft.id, { expectedRevision: withPhone.revision, photos: ["https://images.example.test/clinic-front.jpg"] });
   const published = await setBusinessPublication(owner.id, JO, draft.id, true);
   assert.equal(published.publicationStatus, "PUBLISHED");
   assert.deepEqual(published.publicationRequirements, []);
@@ -290,7 +300,7 @@ await focused("CE-08", "publishing a clinic without a public phone is refused wi
   await updateBusinessProfile(owner.id, JO, draft.id, { expectedRevision: published.revision, contact: { phone: "+962795551234" } });
   assert.equal((await request(`/businesses/${draft.id}`)).data?.phone ?? null, null);
   const [restaurantRow] = await db.select().from(businessProfiles).where(eq(businessProfiles.id, restaurant.d2Id));
-  assert.equal(restaurantRow!.publicationStatus, "PUBLISHED", "a restaurant may publish without a phone");
+  assert.equal(restaurantRow!.publicationStatus, "PUBLISHED", "a restaurant publishes with its photo and public phone");
 });
 
 await focused("CE-09", "buyer: «أبي عيادة أسنان في عمان» returns the clinic card with its published phone as a tel: link", async () => {
@@ -333,11 +343,10 @@ await focused("CE-10", "buyer: restaurant, store, medical service and service pr
 });
 
 await focused("CE-11", "privacy: a private phone, an unpublished business and another market never appear", async () => {
+  // Contact-first release: a business whose number is private cannot be public at all.
   const { payload, raw } = await turnRaw(buyer, await conversation(buyer), "أبي محل ورد في عبدون");
-  assert.equal(payload.surface, "BUSINESS_DIRECTORY");
-  const surface = parseComposedSurface(payload.displaySurface)!;
-  assert.match(JSON.stringify(surface), /متجر الورد/u);
-  assert.equal(actions(surface).some((action) => action.kind === "CALL"), false, "a private number gives no call button");
+  assert.equal(JSON.stringify(payload).includes("متجر الورد"), false, "a business without a public phone is not shown");
+  await assert.rejects(setBusinessPublication(privateOwner.id, JO, privatePhone.d2Id, true), (error: any) => error.status === 409 && error.code === "PUBLIC_CONTACT_REQUIRED");
   for (const secret of ["+962781112233", "+962 7 8111 2233", "0781112233", "owner-private@example.com"]) assert.equal(raw.includes(secret), false, secret);
   const restaurants = await turnRaw(buyer, await conversation(buyer), "أبي مطعم في عبدون");
   assert.equal(JSON.stringify(restaurants.payload).includes("مطعم غير منشور"), false, "unpublished is invisible");
@@ -368,8 +377,7 @@ await focused("CE-13", "public endpoints: phone only when PUBLIC; owner records 
   assert.equal(clinicPublic.raw.includes("private-clinic@example.com"), false);
   assert.equal(clinicPublic.raw.includes("شارع خاص"), false);
   const privatePublic = await request(`/businesses/${privatePhone.d2Id}`);
-  assert.equal(privatePublic.status, 200);
-  assert.equal(privatePublic.data.phone, null);
+  assert.equal(privatePublic.status, 404, "unpublished: a private number keeps the business off the public pages");
   assert.equal(privatePublic.raw.includes("2233"), false);
   assert.equal((await request(`/businesses/${unpublished.d2Id}`)).status, 404);
   // Another account cannot read or change the owner's record, nor learn it exists.

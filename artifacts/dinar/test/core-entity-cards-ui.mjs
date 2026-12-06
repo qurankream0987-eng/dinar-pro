@@ -28,6 +28,11 @@ try {
   browser = await chromium.launch({ executablePath: process.env.DINAR_CHROMIUM || undefined });
   const buyer = await openUser(browser, { webBase, apiOrigin, cookie: env("CE_BUYER_COOKIE"), label: "buyer", recorder });
   const page = buyer.page;
+  // Contact-first release: every card has a real photo. The fixture photo host is served locally
+  // (a 1×1 PNG), so nothing leaves the machine and the gallery shows a loaded image.
+  recorder.allowedHosts.add("images.example.test");
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await page.context().route("https://images.example.test/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   await buyer.newConversation();
 
   // 1. Clinic: the published phone is a real tel: link and a visible fact.
@@ -39,6 +44,9 @@ try {
   assert.match(await call.innerText(), /\+962 7 9123 4567/);
   assert.equal(await call.locator("bdi").getAttribute("dir"), "ltr");
   assert.equal(await clinicReply.locator('a[href^="tel:"]', { hasText: "8111" }).count(), 0, "a private number never shows");
+  const clinicPhoto = clinicCard.locator("img").first();
+  await clinicPhoto.waitFor({ timeout: 10_000 });
+  assert.ok(await clinicPhoto.evaluate((img) => img.complete && img.naturalWidth > 0), "the card's real photo is loaded");
   const clinicText = await clinicCard.innerText();
   assert.match(clinicText, /عيادة الابتسامة لطب الأسنان/);
   assert.match(clinicText, /\d+\.000 JOD/);
@@ -54,17 +62,17 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
 
-  // 2. Restaurant: menu with declared prices, no call button (none published).
+  // 2. Restaurant: menu with declared prices and its own published number.
   const restaurantReply = await buyer.say("أبي مطعم مشاوي");
   const restaurantCard = restaurantReply.locator('[data-testid^="entity-card-"], [data-testid="entity-directory"]').first();
   await restaurantCard.waitFor({ timeout: 30_000 });
   const restaurantText = await restaurantCard.innerText();
   assert.match(restaurantText, /مطعم الياسمين/);
   assert.match(restaurantText, /قائمة الطعام/);
-  assert.equal(await restaurantCard.locator('a[href^="tel:"]').count(), 0);
+  assert.equal(await restaurantReply.locator('a[href="tel:+962790001111"]').count() > 0, true, "the restaurant's consented number is a tel: link");
   assert.equal(await restaurantReply.getByText("هذه الخدمة غير متاحة حاليًا").count(), 0, "no generic unavailable notice under a directory answer");
   assert.equal(await clinicReply.getByText("هذه الخدمة غير متاحة حاليًا").count(), 0);
-  outcome.cards.push({ request: "أبي مطعم مشاوي", tel: null, text: restaurantText.replace(/\s+/g, " ").slice(0, 300) });
+  outcome.cards.push({ request: "أبي مطعم مشاوي", tel: "tel:+962790001111", text: restaurantText.replace(/\s+/g, " ").slice(0, 300) });
   await buyer.widths("restaurant card", restaurantCard, [320, 390, 768, 1440]);
   await restaurantCard.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${shots}/restaurant-390.png` });

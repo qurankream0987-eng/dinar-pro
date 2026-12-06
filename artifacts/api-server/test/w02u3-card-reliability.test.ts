@@ -22,6 +22,10 @@ import app from "../src/app";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_W02U3_TEST_DATABASE");
 const parseCardEnvelope = (Surfaces as any).parseCardEnvelope as (value: unknown) => any;
 let modelCalls = 0;
@@ -107,7 +111,8 @@ async function publish(key: string, title: string, price: string, quantity = 5) 
     availableQuantity: quantity,
     fulfilmentType: "PICKUP",
     pricingMode: "FIXED",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   };
   const created = await request("/listings", "POST", bodies[key], seller.cookie);

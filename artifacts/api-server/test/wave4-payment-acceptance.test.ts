@@ -21,6 +21,10 @@ import {
 } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 if (process.env.BDINAR_DISPOSABLE_TEST_DATABASE !== "1") {
   throw new Error(
     "Wave 4 acceptance writes append-only records and requires a disposable database",
@@ -304,7 +308,8 @@ test("Wave 4 payment core remains simulation-only and enforces payment boundarie
         inventoryMode: "LIMITED",
         availableQuantity: 5,
         fulfilmentType: "PICKUP",
-        imageUrl: "",
+        imageUrl: "https://images.example.test/listing.jpg",
+        contactSharing: { phone: true, whatsapp: false },
       },
       seller.cookie,
     );

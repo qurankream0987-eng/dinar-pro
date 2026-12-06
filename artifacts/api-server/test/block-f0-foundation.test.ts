@@ -25,6 +25,8 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // F0-07 exercises the dormant cart authority
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 
 const server = app.listen(0);
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -84,7 +86,7 @@ async function turn(actor: Actor, conversationId: string, message: string) {
 async function publish(seller: Actor, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `اختبار F0 ${runId} ${title}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

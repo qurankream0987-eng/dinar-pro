@@ -18,7 +18,9 @@ import {
   db,
 } from "@workspace/db";
 import { eq, inArray } from "drizzle-orm";
+import { localObjectStorage } from "./local-object-storage";
 import app from "../src/app";
+import { ObjectStorageService } from "../src/lib/objectStorage";
 import { refreshInquiryPayload, sellerEmployeeInquiryModelContext } from "../src/ai/inquiry-turn";
 import {
   resolveSellerEmployeeSession,
@@ -83,11 +85,20 @@ async function conversation(actor: Actor): Promise<string> {
   return created.data.id as string;
 }
 
-async function say(actor: Actor, conversationId: string, message: string) {
+/** A real photo the actor owns, stored in the disposable local object store. */
+async function listingPhotoFor(actor: { id: string }) {
+  const path = `/objects/listing-photos/${actor.id}/${randomUUID()}.jpg`;
+  const storage = new ObjectStorageService();
+  assert.equal(await storage.saveObjectEntityFromBuffer(path, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0]), "image/jpeg"), true);
+  await storage.trySetObjectEntityAclPolicy(path, { owner: actor.id, visibility: "private" });
+  return path;
+}
+
+async function say(actor: Actor, conversationId: string, message: string, imageObjectPaths?: string[]) {
   const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: actor.cookie },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(imageObjectPaths ? { message, imageObjectPaths } : { message }),
   });
   const raw = await response.text();
   const complete = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5))).find((event) => event.type === "complete");
@@ -122,7 +133,8 @@ async function publish(actor: Actor, title: string, quantity: number, negotiable
     availableQuantity: quantity,
     negotiable,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, actor.cookie);
   assert.equal(created.status, 201, created.raw);
@@ -461,6 +473,13 @@ await test("D5 owner approves one model-drafted G2 reply grounded in the assigne
       assert.equal(categoryDraft.draftReview?.missingFields?.length, 0,
         `${scenario.categoryId} owner journey must collect all required fields: ${JSON.stringify(categoryDraft.draftReview?.missingFields)}`);
 
+      // Publication needs a real photo and a consented public number; the owner adds both.
+      employeeAction = "NONE";
+      await resetConversationModelLimit();
+      const categoryPhoto = await say(owner, categoryConversationId, "هذه صورة المنتج", [await listingPhotoFor(owner)]);
+      assert.ok(categoryPhoto.blocks.find((block) => block.payload?.surface === "SELL")?.payload?.draft?.imageUrl, categoryPhoto.body);
+      const categoryNumber = await say(owner, categoryConversationId, "استخدم رقم حسابي المسجل");
+      assert.equal(categoryNumber.blocks.find((block) => block.payload?.surface === "SELL")?.payload?.draft?.contactPreference, "ACCOUNT_PHONE", categoryNumber.body);
       employeeAction = "REQUEST_PUBLICATION_REVIEW";
       await resetConversationModelLimit();
       const ownerReview = await say(owner, categoryConversationId, "أرسل المسودة لي للمراجعة");
@@ -581,6 +600,12 @@ await test("D5 owner approves one model-drafted G2 reply grounded in the assigne
   assert.equal(unconfirmedStaleAction?.query.status, "EXPIRED",
     "an approval tied to the previous draft version must be expired, not left reusable");
 
+  // Publication needs a real photo and a consented public number; the owner adds both here.
+  employeeAction = "NONE";
+  const photographed = await say(owner, sellerConversationId, "هذه صورة المنتج", [await listingPhotoFor(owner)]);
+  assert.ok(photographed.blocks.find((block) => block.payload?.surface === "SELL")?.payload?.draft?.imageUrl, photographed.body);
+  const numbered = await say(owner, sellerConversationId, "استخدم رقم حسابي المسجل");
+  assert.equal(numbered.blocks.find((block) => block.payload?.surface === "SELL")?.payload?.draft?.contactPreference, "ACCOUNT_PHONE", numbered.body);
   employeeAction = "REQUEST_PUBLICATION_REVIEW";
   await resetConversationModelLimit();
   const refreshedPublicationReview = await say(owner, sellerConversationId, "أرسل المسودة لي للمراجعة");
@@ -1058,3 +1083,4 @@ await test("D5 withholds inquiry context when multiple buyer threads are unselec
 await new Promise<void>((resolve, reject) =>
   server.close((error) => (error ? reject(error) : resolve())),
 );
+await localObjectStorage?.close();

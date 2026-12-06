@@ -17,6 +17,10 @@ import {
 } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_W08_ACCEPTANCE");
 
 const origin = process.env.BDINAR_TEST_API_BASE;
@@ -137,7 +141,8 @@ await test("Docker app completes a mixed-price cash journey and survives restart
         fulfilmentType: "PICKUP",
         unitPrice,
         availableQuantity: 3,
-        imageUrl: "",
+        imageUrl: "https://images.example.test/listing.jpg",
+        contactSharing: { phone: true, whatsapp: false },
         imageUrls: [],
         clientRequestId: randomUUID(),
       },

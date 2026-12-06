@@ -2169,6 +2169,11 @@ export const driverProfiles = pgTable(
     vehicleType: text("vehicle_type"),
     // Coarse operating city; never a coordinate.
     serviceCity: text("service_city"),
+    /** 0088: a number the driver consented to show to buyers (E.164), with its consent time. */
+    publicPhone: text("public_phone"),
+    publicPhoneConsentAt: timestamp("public_phone_consent_at", { withTimezone: true }),
+    /** 0088: the driver's own declared delivery price, as text («من 2 دينار داخل عمان»); never computed. */
+    deliveryPriceNote: text("delivery_price_note"),
     reviewedBy: text("reviewed_by").references(() => users.id),
     version: integer("version").default(1).notNull(),
     ...dates(),
@@ -2602,6 +2607,35 @@ export const marketplaceInquiries = pgTable(
   ],
 );
 
+/**
+ * 0088: the lightweight post-contact sale confirmation. Each party answers separately
+ * («هل اشتريت هذا المنتج؟» / «هل بعت هذا المنتج؟»). Not an order, not a payment, not proof of
+ * delivery: only both YES answers read as «reported completed by both parties».
+ */
+export const saleReports = pgTable(
+  "sale_reports",
+  {
+    id: text("id").primaryKey(),
+    listingId: text("listing_id").notNull().references(() => offers.id),
+    marketId: text("market_id").notNull().references(() => markets.id),
+    buyerId: text("buyer_id").notNull().references(() => users.id),
+    sellerId: text("seller_id").notNull().references(() => users.id),
+    source: text("source").$type<"CONTACT_REVEAL" | "INQUIRY">().notNull(),
+    buyerAnswer: text("buyer_answer").$type<"YES" | "NO">(),
+    buyerAnsweredAt: timestamp("buyer_answered_at", { withTimezone: true }),
+    sellerAnswer: text("seller_answer").$type<"YES" | "NO">(),
+    sellerAnsweredAt: timestamp("seller_answered_at", { withTimezone: true }),
+    ...dates(),
+  },
+  (t) => [
+    uniqueIndex("sale_reports_listing_buyer_unique").on(t.listingId, t.buyerId),
+    index("sale_reports_seller_idx").on(t.sellerId, t.createdAt),
+    index("sale_reports_buyer_idx").on(t.buyerId, t.createdAt),
+    check("sale_reports_parties_distinct", sql`${t.buyerId} <> ${t.sellerId}`),
+    check("sale_reports_source_valid", sql`${t.source} IN ('CONTACT_REVEAL', 'INQUIRY')`),
+  ],
+);
+
 export const marketplaceInquiryEvents = pgTable(
   "marketplace_inquiry_events",
   {
@@ -2924,6 +2958,8 @@ export const businessProfiles = pgTable(
     openingHours: jsonb("opening_hours").$type<Array<{ day: number; opens: string; closes: string }>>().default([]).notNull(),
     servicePreferences: jsonb("service_preferences").$type<Record<string, unknown>>().default({}).notNull(),
     integrationPreferences: jsonb("integration_preferences").$type<Record<string, unknown>>().default({}).notNull(),
+    /** 0088: the business's own stored photos (object paths, first = main). A published card needs one. */
+    photos: jsonb("photos").$type<string[]>().default([]).notNull(),
     /** sha256 of the normalised registration number the owner typed (never the number itself in logs). */
     registrationNumberSha256: text("registration_number_sha256"),
     registrationNumberLast4: text("registration_number_last4"),

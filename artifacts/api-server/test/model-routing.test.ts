@@ -250,7 +250,8 @@ async function publishCar(seller: { cookie: string }, title: string, price: stri
     inventoryMode: "LIMITED",
     availableQuantity: 1,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);

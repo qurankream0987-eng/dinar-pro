@@ -18,6 +18,10 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { registrationAcceptancePolicies } from "../src/lib/policies";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 let modelCalls = 0;
 const gateway: ConversationModelGateway = {
@@ -61,7 +65,7 @@ assert.ok(required.length >= 2, "terms and privacy require acceptance");
 const listing = () => ({
   title: `مكتب للبيع ${randomUUID().slice(0, 6)}`, description: "مكتب خشب مستعمل بحالة جيدة", category: "منزل", categoryId: "home",
   area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" }, unitPrice: "60", inventoryMode: "LIMITED", availableQuantity: 1,
-  fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "", imageUrls: [], clientRequestId: randomUUID(),
+  fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
 });
 const acceptances = async (userId: string) =>
   (await db.select().from(policyAcceptances).where(eq(policyAcceptances.userId, userId))).map((row) => `${row.policyKey}@${row.policyVersion}`).sort();

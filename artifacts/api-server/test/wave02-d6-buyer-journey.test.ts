@@ -36,6 +36,10 @@ import { getMarketplaceCart } from "../src/lib/marketplace-cart";
 import { resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE02_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -134,7 +138,8 @@ async function publish(actor: Actor, spec: { title: string; price: string; quant
     inventoryMode: "LIMITED",
     availableQuantity: spec.quantity ?? 4,
     fulfilmentType: spec.fulfilmentType ?? "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, actor.cookie);
   assert.equal(created.status, 201, created.raw);

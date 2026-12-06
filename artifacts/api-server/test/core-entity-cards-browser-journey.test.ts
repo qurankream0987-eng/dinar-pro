@@ -68,21 +68,27 @@ test("CEB-01 a buyer finds a clinic, a restaurant and an English result as entit
   const make = async (owner: Actor, spec: { name: string; category: string; type: "RESTAURANT" | "SHOP" | "SERVICE_PROVIDER"; description: string; area: string; phone?: string; visibility?: "PUBLIC" | "PRIVATE"; services: Array<[string, string]> }) => {
     const { business } = await createBusinessDraft(owner.id, JO, { displayName: spec.name, categoryKey: spec.category, description: spec.description, address: { city: "عمان", area: spec.area }, idempotencyKey: `ceb-${randomUUID()}` });
     await db.update(businessProfiles).set({ verificationStatus: "VERIFIED", verifiedAt: new Date(), verifiedBy: reviewer.id }).where(eq(businessProfiles.id, business.id));
-    if (spec.phone) {
+    {
+      // Contact-first release: every public business carries a real photo and a consented phone.
       const current = await getOwnBusiness(owner.id, JO, business.id);
-      await updateBusinessProfile(owner.id, JO, business.id, { expectedRevision: current.revision, contact: { phone: spec.phone, ...(spec.visibility ? { phoneVisibility: spec.visibility } : {}) } });
+      await updateBusinessProfile(owner.id, JO, business.id, {
+        expectedRevision: current.revision,
+        photos: [`https://images.example.test/business-${encodeURIComponent(spec.area)}.jpg`],
+        ...(spec.phone ? { contact: { phone: spec.phone, ...(spec.visibility ? { phoneVisibility: spec.visibility } : {}) } } : {}),
+      });
     }
     await setBusinessPublication(owner.id, JO, business.id, true);
     const operatingId = randomUUID();
     await db.insert(businessOperatingProfiles).values({ id: operatingId, d2BusinessId: business.id, ownerUserId: owner.id, marketId: "JO", businessType: spec.type, displayName: spec.name, description: spec.description, status: "ACTIVE", profile: {} });
     const [ownerRow] = await db.select().from(users).where(eq(users.id, owner.id));
     for (const [title, price] of spec.services)
-      await publishBusinessDraft({ businessId: operatingId, actor: ownerRow!, market: JO, idempotencyKey: randomUUID(), body: { title, description: `وصف ${title} كما أعلنه النشاط`, category: "أخرى", categoryId: "other", area: "عمان", attributes: {}, unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [] } });
+      await publishBusinessDraft({ businessId: operatingId, actor: ownerRow!, market: JO, idempotencyKey: randomUUID(), body: { title, description: `وصف ${title} كما أعلنه النشاط`, category: "أخرى", categoryId: "other", area: "عمان", attributes: {}, unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false } } });
   };
   await make(clinicOwner, { name: "عيادة الابتسامة لطب الأسنان", category: "CLINIC", type: "SERVICE_PROVIDER", description: "عيادة أسنان: تنظيف وحشوات", area: "عبدون", phone: "0791234567", visibility: "PUBLIC", services: [["تنظيف أسنان", "25.000"], ["حشوة تجميلية", "40.000"]] });
-  await make(restaurantOwner, { name: "مطعم الياسمين", category: "RESTAURANT", type: "RESTAURANT", description: "مشاوي ومقبلات شامية", area: "جبل عمان", services: [["مشاوي مشكلة", "8.500"]] });
+  await make(restaurantOwner, { name: "مطعم الياسمين", category: "RESTAURANT", type: "RESTAURANT", description: "مشاوي ومقبلات شامية", area: "جبل عمان", phone: "0790001111", visibility: "PUBLIC", services: [["مشاوي مشكلة", "8.500"]] });
   await make(privateOwner, { name: "عيادة الهدوء للأسنان", category: "CLINIC", type: "SERVICE_PROVIDER", description: "عيادة أسنان عائلية", area: "خلدا", phone: "0781112233", visibility: "PUBLIC", services: [["كشف", "10.000"]] });
-  // The second clinic withdraws consent after publishing: it stays listed, its number disappears.
+  // The second clinic withdraws consent after publishing: its number disappears at once, and with it
+  // the public card (contact-first release: no public card without a consented phone).
   const [second] = await db.select().from(businessProfiles).where(eq(businessProfiles.displayName, "عيادة الهدوء للأسنان"));
   await updateBusinessProfile(privateOwner.id, JO, second!.id, { expectedRevision: second!.revision, contact: { phone: "0781112233", phoneVisibility: "PRIVATE" } });
 
