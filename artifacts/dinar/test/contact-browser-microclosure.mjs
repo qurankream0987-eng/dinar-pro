@@ -202,15 +202,20 @@ try {
   assert.match(await latest().innerText(), /محادثة جاسم فقط/);
   await sendTurn("التواصل على رقمي");
   assert.match(await latest().innerText(), /موافقتك الصريحة/);
-  await sendTurn("لا، استخدم هذا الرقم 60000001");
+  await sendTurn("لا، استخدم هذا الرقم 0791234570");
   let alternateHistory = await history(secondConversationId);
   assert.equal(alternateHistory.status, 200);
   let alternateDraft = draftBlocks(alternateHistory.body).at(-1)?.payload.draft;
   assert.ok(alternateDraft, "alternate-phone draft remains active");
   assert.equal(alternateDraft.contactPreference, "LISTING_PHONE");
-  assert.equal(alternateDraft.contactPhone, "60000001");
+  assert.equal(alternateDraft.contactPhone, "0791234570");
   assert.notEqual(alternateDraft.contactPhone, accountPhone);
   assert.equal(alternateDraft.draftId, draftBlocks(alternateHistory.body)[0].payload.draft.draftId);
+  // Contact-first release: a public listing needs a real photo (uploaded through the composer to
+  // the seller's storage) and a number valid for the market (the Jordanian alternate number above).
+  await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: "headset.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") }]);
+  await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
+  await sendTurn("هذه صورة السماعة");
   await sendTurn("كاش");
   const sellerPublishSummary = await latest().innerText();
   assert.match(sellerPublishSummary, /كاش/);
@@ -229,7 +234,7 @@ try {
     return response.json();
   });
   assert.equal(myListings.length, 1);
-  assert.equal(myListings[0].contactPhone, "60000001");
+  assert.equal(myListings[0].contactPhone, "0791234570");
   assert.deepEqual(myListings[0].paymentMethods, ["CASH_DIRECT"]);
   assert.ok(!String(myListings[0].description).includes(accountPhone));
 
@@ -259,7 +264,7 @@ try {
 
   const authPhoneInConsole = consoleTexts.some((text) => text.includes(accountPhone));
   assert.equal(authPhoneInConsole, false, "auth phone absent from browser console");
-  assert.equal(consoleTexts.some((text) => text.includes("60000001")), false, "alternate phone absent from browser console");
+  assert.equal(consoleTexts.some((text) => text.includes("0791234570")), false, "alternate phone absent from browser console");
   assert.deepEqual(providerRequests, [], "no live AI/payment/SMS provider requests");
   assert.deepEqual(consoleErrors, [], "browser console and page errors");
   report = {
@@ -267,7 +272,7 @@ try {
     draftSurvivedReload: true,
     accountDraftIds,
     firstConversationId,
-    alternateNumber: "60000001",
+    alternateNumber: "0791234570",
     alternatePublishedCorrectly: true,
     accountPhonePublishedDescription: false,
     accountPhoneCopiedToDraftText: false,

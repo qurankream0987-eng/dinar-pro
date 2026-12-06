@@ -10,11 +10,17 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, negotiations, offers, orders } from "@workspace/db";
+import { localObjectStorage } from "./local-object-storage";
 import app from "../src/app";
+import { ObjectStorageService } from "../src/lib/objectStorage";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { surfaceIntent } from "../src/ai/intent";
 import { calculatePlatformFeeMinor } from "../src/lib/market-pricing";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 
 requireSafeReplitDevelopmentDatabase("BDINAR_G2_ACCEPTANCE");
 
@@ -69,11 +75,11 @@ async function conversation(actor: Actor): Promise<string> {
 }
 
 type Turn = { body: string; payload: any; surface?: string; blockType?: string };
-async function say(actor: Actor, conversationId: string, message: string): Promise<Turn> {
+async function say(actor: Actor, conversationId: string, message: string, imageObjectPaths?: string[]): Promise<Turn> {
   const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: actor.cookie },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(imageObjectPaths ? { message, imageObjectPaths } : { message }),
   });
   const raw = await response.text();
   const complete = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5))).find((event) => event.type === "complete");
@@ -86,10 +92,19 @@ async function say(actor: Actor, conversationId: string, message: string): Promi
   return turn;
 }
 
+/** A real photo the seller owns, stored in the disposable local object store. */
+async function listingPhotoFor(actor: { id: string }) {
+  const path = `/objects/listing-photos/${actor.id}/${randomUUID()}.jpg`;
+  const storage = new ObjectStorageService();
+  assert.equal(await storage.saveObjectEntityFromBuffer(path, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0]), "image/jpeg"), true);
+  await storage.trySetObjectEntityAclPolicy(path, { owner: actor.id, visibility: "private" });
+  return path;
+}
+
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -148,7 +163,7 @@ await test("B2 no-price listing: offered options are understood, absent price is
     [/كيف تريد التسعير/u, "قدّم عرضك"],
     [/الكمية/u, "1"],
     [/المنطقة/u, "خلدا"],
-    [/تواصل/u, "محادثة جاسم فقط"],
+    [/تواصل/u, "استخدم رقم حسابي المسجل"],
     [/دفع/u, "كاش"],
   ];
   const seen: string[] = [];
@@ -162,6 +177,11 @@ await test("B2 no-price listing: offered options are understood, absent price is
   assert.equal(draftOf(view).categoryId, "home", "«منزل» as offered is the Home category, not real estate");
   assert.equal(draftOf(view).pricingMode, "OPEN_TO_OFFERS");
   assert.equal(draftOf(view).unitPrice, undefined, "no price was invented");
+  // Publication requires a real photo and a consented public number (the account number above).
+  const photographed = await say(seller, conv, "هذه صورة الكنبة", [await listingPhotoFor(seller)]);
+  assert.ok((draftOf(photographed) as { imageUrl?: string }).imageUrl, photographed.body);
+  const numbered = await say(seller, conv, "استخدم رقم حسابي المسجل");
+  assert.equal((draftOf(numbered) as { contactPreference?: string }).contactPreference, "ACCOUNT_PHONE", numbered.body);
   const confirm = await say(seller, conv, "انشره");
   assert.match(confirm.body, /بسعر بالاتفاق/u);
   assert.equal((await sellerOffers()).length, 1, "nothing is published before «نعم»");
@@ -337,3 +357,4 @@ test("B: every path above was deterministic (no model call)", () => {
 
 await new Promise((resolve) => setTimeout(resolve, 10));
 server.close();
+await localObjectStorage?.close();

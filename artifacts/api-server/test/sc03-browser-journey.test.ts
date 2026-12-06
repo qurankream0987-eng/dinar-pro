@@ -19,6 +19,8 @@ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // exercises the dormant purchase review / cart authority
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 const execFileAsync = promisify(execFile);
 const server = app.listen(0, "127.0.0.1");
@@ -52,7 +54,7 @@ await test("SC03 REAL_E2E: 80 → 85 → counter 90 → agreement → one order 
   const stranger = await register(`غريب ${runId}`);
   const created = await request("/listings", "POST", {
     title: `طاولة سنديان مستعملة ${runId}`, description: "طاولة طعام مستعملة بحالة ممتازة", category: "منزل", categoryId: "home",
-    area: "خلدا", city: "عمان", imageUrl: "", imageUrls: [], inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
+    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
     pricingMode: "NEGOTIABLE", unitPrice: "100", attributes: { condition: "مستعمل" }, paymentMethods: ["CASH_DIRECT"], clientRequestId: randomUUID(),
   }, heba);
   assert.equal(created.status, 201, created.text);

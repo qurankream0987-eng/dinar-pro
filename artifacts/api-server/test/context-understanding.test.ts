@@ -20,6 +20,10 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { genericTokens } from "../src/lib/arabic-search-terms";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 /**
  * First-contact rates, each recorded before the code was changed for that set (2026-10-30):
  * C 3/16 (0.188), H 9/14 (0.643), G 3/10 (0.30). After W04's general fixes all three are 1.0.
@@ -67,7 +71,7 @@ const ids: Record<string, string> = {};
 const prices: Record<string, string> = {};
 async function publish(key: string, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
-    area: "خلدا", city: "عمان", imageUrl: "", imageUrls: [], inventoryMode: "LIMITED", availableQuantity: 1,
+    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);

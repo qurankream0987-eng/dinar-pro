@@ -1,4 +1,5 @@
 import type { UniversalCardsPayload } from "@workspace/api-zod/connect";
+import { complementListings, complementNote } from "../lib/complements";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { DinarCapabilityCatalog } from "./dinar-capabilities";
@@ -515,10 +516,16 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
         }
       }
       const sponsoredIds = listings.filter((item) => item.isSponsored).map((item) => item.id);
+      // Contact-first release: real complementary listings after the direct results, labelled.
+      const complements = listings.length && input.query && !broadenedFrom
+        ? await complementListings(context.market, `${input.query} ${context.userMessage ?? ""}`, new Set(listings.map((item) => item.id)))
+        : [];
+      if (complements.length) listings = [...listings, ...complements.map((entry) => entry.listing)];
       return {
         kind: "SEARCH",
         query: {
           search: input.query,
+          ...(complements.length ? { complements: complements.map((entry) => ({ id: entry.listing.id, label: entry.label, reason: entry.reason })), complementNote: complementNote(complements) } : {}),
           category: input.category ?? null,
           categoryId: input.categoryId ?? null,
           filters: input.filters ?? [],
@@ -879,6 +886,45 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       (await (await import("../connect/conversation")).connectPartnerSearchTurn(context.market, input.query)).result,
   },
 
+  searchBusinesses: {
+    name: "searchBusinesses",
+    version: 1,
+    description:
+      "Find published, verified businesses in DINAR (clinics, medical services, restaurants, stores, service providers) and show them as entity cards. Read only.",
+    permissions: ["marketplace.read"],
+    riskLevel: "LOW",
+    idempotency: "READ_ONLY",
+    auditPolicy: "REDACTED_TURN_METADATA",
+    exposedToModel: true,
+    inputSchema: z.object({
+      query: z.string().trim().min(2).max(120),
+      kind: z.enum(["CLINIC", "MEDICAL_SERVICE", "STORE", "RESTAURANT", "SERVICE_PROVIDER", "COMPANY", "OTHER"]).optional(),
+    }).strict(),
+    modelDefinition: {
+      name: "searchBusinesses",
+      description:
+        "Call when the user looks for a place or provider (a clinic, doctor, medical centre, restaurant, shop, maintenance or other service provider) rather than an item for sale. Returns only published, verified businesses with their declared services and prices; a phone appears only if its owner published it. Never state a phone, price, address or opening hour that the result does not contain, and never claim a booking was made.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "What and where, in the user's language (e.g. «عيادة أسنان في حولي»)" },
+          kind: { type: "string", enum: ["CLINIC", "MEDICAL_SERVICE", "STORE", "RESTAURANT", "SERVICE_PROVIDER", "COMPANY", "OTHER"] },
+        },
+        required: ["query"],
+        additionalProperties: false,
+      },
+    },
+    execute: async (input: { query: string; kind?: "CLINIC" | "MEDICAL_SERVICE" | "STORE" | "RESTAURANT" | "SERVICE_PROVIDER" | "COMPANY" | "OTHER" }, context) => {
+      const { businessDirectoryRequest } = await import("../lib/business-directory");
+      const recognised = businessDirectoryRequest(`ابحث عن ${input.query}`);
+      return (await (await import("./business-directory-turn")).businessDirectoryTurn(context.market, {
+        query: input.query,
+        ...(recognised?.categories.length ? { categories: recognised.categories } : {}),
+        ...(input.kind ? { kind: input.kind } : {}),
+      })).result;
+    },
+  },
+
   describeDinarCapabilities: {
     name: "describeDinarCapabilities",
     version: 1,
@@ -1134,6 +1180,7 @@ export const MODEL_LOOP_TOOL_ALLOWLIST = [
   "compareListings",
   "searchDomains",
   "searchPartnerOffers",
+  "searchBusinesses",
   "describeDinarCapabilities",
   "readBusinessOverview",
   "readOrderIssues",

@@ -64,7 +64,7 @@ async function publish(
   const created = await request("/listings", "POST", {
     title: `${title} ${runId}`, description: `${title} probe ${runId}`, category, categoryId,
     area: "خلدا", city: "عمان", attributes, unitPrice: options.price ?? "5", inventoryMode: "LIMITED",
-    availableQuantity: options.quantity ?? 3, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    availableQuantity: options.quantity ?? 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -106,7 +106,7 @@ test("narrow VIP, sponsored relevance, and natural-language entry probes", async
       condition: "مستعمل", fuel: "بنزين", transmission: "أوتوماتيك", color: "أبيض",
     },
     unitPrice: "5", inventoryMode: "LIMITED", availableQuantity: 3,
-    fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   };
   const rejectedCar = await request("/listings", "POST", carPayload, otherSeller.cookie);
   assert.equal(rejectedCar.status, 400, rejectedCar.raw);

@@ -35,7 +35,8 @@ let browser;
 const contexts = [];
 let page;
 const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
-const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+if (process.env.DINAR_TEST_STORAGE_HOST) allowedHosts.add(process.env.DINAR_TEST_STORAGE_HOST); // the loopback photo store
+const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 
 async function settle() {
   await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -199,6 +200,12 @@ try {
   await newConversation();
   await sendTurn(`أريد أبيع آيفون 13 نظيف بـ200`);
   for (const answer of ["قطعة واحدة", city, "محادثة فقط", "كاش"]) await sendTurn(answer);
+  // Contact-first release: a public listing needs a real photo (uploaded through the composer to
+  // the seller's storage) and a number the seller chose to show.
+  await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: "iphone.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") }]);
+  await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
+  await sendTurn("هذه صورة الجهاز");
+  await sendTurn("استخدم رقم حسابي المسجل");
   const draft = latestAssistant().getByTestId("draft-review");
   await draft.waitFor();
   await mobile("SELL draft review (provenance, missing fields)", latestAssistant());

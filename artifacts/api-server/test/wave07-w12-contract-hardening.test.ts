@@ -22,6 +22,10 @@ import {
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_W12C_ACCEPTANCE");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -106,7 +110,8 @@ async function publish(label: string): Promise<string> {
       fulfilmentType: "PICKUP",
       unitPrice: "20",
       availableQuantity: 50,
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       clientRequestId: randomUUID(),
     },

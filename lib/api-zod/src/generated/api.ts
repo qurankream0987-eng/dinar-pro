@@ -454,11 +454,21 @@ export const getListingsResponseImageUrlsMax = 6;
 
 export const getListingsResponseContactPhoneMax = 30;
 
+export const getListingsResponseExtraContactPhonesItemMax = 30;
+
+export const getListingsResponseExtraContactPhonesMax = 2;
+
+export const getListingsResponsePublicationGapsMax = 2;
+
 export const getListingsResponseContactSharingGrantedAtMax = 40;
 
 export const getListingsResponseSellerContactPhoneMax = 30;
 
 export const getListingsResponseSellerContactWhatsappMax = 30;
+
+export const getListingsResponseSellerContactAdditionalPhonesItemMax = 30;
+
+export const getListingsResponseSellerContactAdditionalPhonesMax = 2;
 
 export const getListingsResponseSellerContactConsentedAtMax = 40;
 
@@ -495,6 +505,8 @@ export const GetListingsResponseItem = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(getListingsResponseImageUrlsItemMax)).max(getListingsResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getListingsResponseContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(getListingsResponseExtraContactPhonesItemMax)).max(getListingsResponseExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getListingsResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -504,6 +516,7 @@ export const GetListingsResponseItem = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(getListingsResponseSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(getListingsResponseSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(getListingsResponseSellerContactAdditionalPhonesItemMax)).max(getListingsResponseSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(getListingsResponseSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -536,6 +549,10 @@ export const createListingBodyImageUrlsMax = 6;
 
 export const createListingBodyContactPhoneMax = 30;
 
+export const createListingBodyExtraContactPhonesItemMax = 30;
+
+export const createListingBodyExtraContactPhonesMax = 2;
+
 export const createListingBodyContactSharingGrantedAtMax = 40;
 
 
@@ -558,6 +575,7 @@ export const CreateListingBody = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(createListingBodyImageUrlsItemMax)).max(createListingBodyImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createListingBodyContactPhoneMax).nullish(),
+  "extraContactPhones": zod.array(zod.string().max(createListingBodyExtraContactPhonesItemMax)).max(createListingBodyExtraContactPhonesMax).optional().describe('Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.'),
   "negotiable": zod.boolean().optional(),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -582,11 +600,21 @@ export const createListingResponseImageUrlsMax = 6;
 
 export const createListingResponseContactPhoneMax = 30;
 
+export const createListingResponseExtraContactPhonesItemMax = 30;
+
+export const createListingResponseExtraContactPhonesMax = 2;
+
+export const createListingResponsePublicationGapsMax = 2;
+
 export const createListingResponseContactSharingGrantedAtMax = 40;
 
 export const createListingResponseSellerContactPhoneMax = 30;
 
 export const createListingResponseSellerContactWhatsappMax = 30;
+
+export const createListingResponseSellerContactAdditionalPhonesItemMax = 30;
+
+export const createListingResponseSellerContactAdditionalPhonesMax = 2;
 
 export const createListingResponseSellerContactConsentedAtMax = 40;
 
@@ -623,6 +651,8 @@ export const CreateListingResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(createListingResponseImageUrlsItemMax)).max(createListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createListingResponseContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(createListingResponseExtraContactPhonesItemMax)).max(createListingResponseExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(createListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -632,6 +662,7 @@ export const CreateListingResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(createListingResponseSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(createListingResponseSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(createListingResponseSellerContactAdditionalPhonesItemMax)).max(createListingResponseSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(createListingResponseSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -1346,11 +1377,21 @@ export const getListingResponseImageUrlsMax = 6;
 
 export const getListingResponseContactPhoneMax = 30;
 
+export const getListingResponseExtraContactPhonesItemMax = 30;
+
+export const getListingResponseExtraContactPhonesMax = 2;
+
+export const getListingResponsePublicationGapsMax = 2;
+
 export const getListingResponseContactSharingGrantedAtMax = 40;
 
 export const getListingResponseSellerContactPhoneMax = 30;
 
 export const getListingResponseSellerContactWhatsappMax = 30;
+
+export const getListingResponseSellerContactAdditionalPhonesItemMax = 30;
+
+export const getListingResponseSellerContactAdditionalPhonesMax = 2;
 
 export const getListingResponseSellerContactConsentedAtMax = 40;
 
@@ -1387,6 +1428,8 @@ export const GetListingResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(getListingResponseImageUrlsItemMax)).max(getListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getListingResponseContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(getListingResponseExtraContactPhonesItemMax)).max(getListingResponseExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1396,6 +1439,7 @@ export const GetListingResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(getListingResponseSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(getListingResponseSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(getListingResponseSellerContactAdditionalPhonesItemMax)).max(getListingResponseSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(getListingResponseSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -1433,6 +1477,10 @@ export const updateListingBodyImageUrlsMax = 6;
 
 export const updateListingBodyContactPhoneMax = 30;
 
+export const updateListingBodyExtraContactPhonesItemMax = 30;
+
+export const updateListingBodyExtraContactPhonesMax = 2;
+
 export const updateListingBodyContactSharingGrantedAtMax = 40;
 
 
@@ -1455,6 +1503,7 @@ export const UpdateListingBody = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(updateListingBodyImageUrlsItemMax)).max(updateListingBodyImageUrlsMax).optional(),
   "contactPhone": zod.string().max(updateListingBodyContactPhoneMax).nullish(),
+  "extraContactPhones": zod.array(zod.string().max(updateListingBodyExtraContactPhonesItemMax)).max(updateListingBodyExtraContactPhonesMax).optional().describe('Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.'),
   "negotiable": zod.boolean().optional(),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1479,11 +1528,21 @@ export const updateListingResponseImageUrlsMax = 6;
 
 export const updateListingResponseContactPhoneMax = 30;
 
+export const updateListingResponseExtraContactPhonesItemMax = 30;
+
+export const updateListingResponseExtraContactPhonesMax = 2;
+
+export const updateListingResponsePublicationGapsMax = 2;
+
 export const updateListingResponseContactSharingGrantedAtMax = 40;
 
 export const updateListingResponseSellerContactPhoneMax = 30;
 
 export const updateListingResponseSellerContactWhatsappMax = 30;
+
+export const updateListingResponseSellerContactAdditionalPhonesItemMax = 30;
+
+export const updateListingResponseSellerContactAdditionalPhonesMax = 2;
 
 export const updateListingResponseSellerContactConsentedAtMax = 40;
 
@@ -1520,6 +1579,8 @@ export const UpdateListingResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(updateListingResponseImageUrlsItemMax)).max(updateListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(updateListingResponseContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(updateListingResponseExtraContactPhonesItemMax)).max(updateListingResponseExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(updateListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1529,6 +1590,7 @@ export const UpdateListingResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(updateListingResponseSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(updateListingResponseSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(updateListingResponseSellerContactAdditionalPhonesItemMax)).max(updateListingResponseSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(updateListingResponseSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -1561,11 +1623,21 @@ export const archiveListingResponseImageUrlsMax = 6;
 
 export const archiveListingResponseContactPhoneMax = 30;
 
+export const archiveListingResponseExtraContactPhonesItemMax = 30;
+
+export const archiveListingResponseExtraContactPhonesMax = 2;
+
+export const archiveListingResponsePublicationGapsMax = 2;
+
 export const archiveListingResponseContactSharingGrantedAtMax = 40;
 
 export const archiveListingResponseSellerContactPhoneMax = 30;
 
 export const archiveListingResponseSellerContactWhatsappMax = 30;
+
+export const archiveListingResponseSellerContactAdditionalPhonesItemMax = 30;
+
+export const archiveListingResponseSellerContactAdditionalPhonesMax = 2;
 
 export const archiveListingResponseSellerContactConsentedAtMax = 40;
 
@@ -1602,6 +1674,8 @@ export const ArchiveListingResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(archiveListingResponseImageUrlsItemMax)).max(archiveListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(archiveListingResponseContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(archiveListingResponseExtraContactPhonesItemMax)).max(archiveListingResponseExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(archiveListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1611,6 +1685,7 @@ export const ArchiveListingResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(archiveListingResponseSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(archiveListingResponseSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(archiveListingResponseSellerContactAdditionalPhonesItemMax)).max(archiveListingResponseSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(archiveListingResponseSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -1704,11 +1779,21 @@ export const changeListingStatusResponseImageUrlsMax = 6;
 
 export const changeListingStatusResponseContactPhoneMax = 30;
 
+export const changeListingStatusResponseExtraContactPhonesItemMax = 30;
+
+export const changeListingStatusResponseExtraContactPhonesMax = 2;
+
+export const changeListingStatusResponsePublicationGapsMax = 2;
+
 export const changeListingStatusResponseContactSharingGrantedAtMax = 40;
 
 export const changeListingStatusResponseSellerContactPhoneMax = 30;
 
 export const changeListingStatusResponseSellerContactWhatsappMax = 30;
+
+export const changeListingStatusResponseSellerContactAdditionalPhonesItemMax = 30;
+
+export const changeListingStatusResponseSellerContactAdditionalPhonesMax = 2;
 
 export const changeListingStatusResponseSellerContactConsentedAtMax = 40;
 
@@ -1745,6 +1830,8 @@ export const ChangeListingStatusResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(changeListingStatusResponseImageUrlsItemMax)).max(changeListingStatusResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(changeListingStatusResponseContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(changeListingStatusResponseExtraContactPhonesItemMax)).max(changeListingStatusResponseExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(changeListingStatusResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1754,6 +1841,7 @@ export const ChangeListingStatusResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(changeListingStatusResponseSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(changeListingStatusResponseSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(changeListingStatusResponseSellerContactAdditionalPhonesItemMax)).max(changeListingStatusResponseSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(changeListingStatusResponseSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -1761,6 +1849,83 @@ export const ChangeListingStatusResponse = zod.object({
   "createdAt": zod.string().optional(),
   "updatedAt": zod.string().optional().describe('Server edit version; send unchanged as expectedUpdatedAt when saving an editor snapshot.')
 })
+
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Returns the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. Nothing is bought or paid.
+ */
+export const contactListingSellerPathIdMax = 120;
+
+
+
+export const ContactListingSellerParams = zod.object({
+  "id": zod.coerce.string().max(contactListingSellerPathIdMax)
+})
+
+export const ContactListingSellerResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. The actor's own sale questions (as buyer or seller); pending=true keeps those awaiting the actor.
+ */
+export const ListSaleReportsQueryParams = zod.object({
+  "pending": zod.enum(['true', 'false']).optional()
+})
+
+export const ListSaleReportsResponseItem = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+export const ListSaleReportsResponse = zod.array(ListSaleReportsResponseItem)
+
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. One party's own Yes/No answer; the role comes from the record. Strangers get 404.
+ */
+export const answerSaleReportPathIdMax = 120;
+
+
+
+export const AnswerSaleReportParams = zod.object({
+  "id": zod.coerce.string().max(answerSaleReportPathIdMax)
+})
+
+export const AnswerSaleReportBody = zod.object({
+  "answer": zod.enum(['YES', 'NO'])
+})
+
+export const AnswerSaleReportResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. An approved driver publishes (with consent) or withdraws a public number and a declared price note.
+ */
+export const putDriverPublicContactBodyPhoneMin = 6;
+export const putDriverPublicContactBodyPhoneMax = 32;
+
+export const putDriverPublicContactBodyPriceNoteMax = 200;
+
+
+
+export const PutDriverPublicContactBody = zod.object({
+  "publish": zod.boolean(),
+  "phone": zod.string().min(putDriverPublicContactBodyPhoneMin).max(putDriverPublicContactBodyPhoneMax).optional(),
+  "priceNote": zod.string().max(putDriverPublicContactBodyPriceNoteMax).nullish()
+})
+
+export const PutDriverPublicContactResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Approved, available drivers who published a number. No dispatch, tracking or guarantee.
+ */
+export const listAvailableDriversQueryCityMax = 60;
+
+
+
+export const ListAvailableDriversQueryParams = zod.object({
+  "city": zod.coerce.string().max(listAvailableDriversQueryCityMax).optional()
+})
+
+export const ListAvailableDriversResponseItem = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+export const ListAvailableDriversResponse = zod.array(ListAvailableDriversResponseItem)
 
 
 /**
@@ -3946,11 +4111,21 @@ export const previewAiConversationResponseBlocksItemPayloadListingsItemImageUrls
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const previewAiConversationResponseBlocksItemPayloadListingsItemExtraContactPhonesItemMax = 30;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+
 export const previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax = 30;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax = 2;
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
 
@@ -4021,7 +4196,7 @@ export const PreviewAiConversationResponse = zod.object({
   "afterValue": zod.string(),
   "status": zod.enum(['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'])
 }).optional(),
-  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
+  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'BUSINESS_DIRECTORY', 'SELLER_CONTACT', 'DRIVER_DIRECTORY', 'SALE_CONFIRMATION', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
   "tutorial": zod.object({
   "id": zod.enum(['SELL_FIRST_LISTING', 'PHOTO_FIRST_SELLING', 'PROMOTION_OVERVIEW', 'FEATURED_EXPLAINER', 'VIP_EXPLAINER', 'DEMAND_CAPTURE_EXPLAINER']),
   "title": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadTutorialTitleMax),
@@ -4161,6 +4336,8 @@ export const PreviewAiConversationResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemImageUrlsItemMax)).max(previewAiConversationResponseBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(previewAiConversationResponseBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(previewAiConversationResponseBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -4170,6 +4347,7 @@ export const PreviewAiConversationResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax)).max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -4467,11 +4645,21 @@ export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsIt
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax = 30;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax = 30;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax = 2;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
 
@@ -4560,7 +4748,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "afterValue": zod.string(),
   "status": zod.enum(['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'])
 }).optional(),
-  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
+  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'BUSINESS_DIRECTORY', 'SELLER_CONTACT', 'DRIVER_DIRECTORY', 'SALE_CONFIRMATION', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
   "tutorial": zod.object({
   "id": zod.enum(['SELL_FIRST_LISTING', 'PHOTO_FIRST_SELLING', 'PROMOTION_OVERVIEW', 'FEATURED_EXPLAINER', 'VIP_EXPLAINER', 'DEMAND_CAPTURE_EXPLAINER']),
   "title": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadTutorialTitleMax),
@@ -4700,6 +4888,8 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -4709,6 +4899,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax)).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -4885,11 +5076,21 @@ export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemI
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax = 30;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax = 30;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax = 2;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
 
@@ -4978,7 +5179,7 @@ export const GetAiConversationResponse = zod.object({
   "afterValue": zod.string(),
   "status": zod.enum(['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'])
 }).optional(),
-  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
+  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'BUSINESS_DIRECTORY', 'SELLER_CONTACT', 'DRIVER_DIRECTORY', 'SALE_CONFIRMATION', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
   "tutorial": zod.object({
   "id": zod.enum(['SELL_FIRST_LISTING', 'PHOTO_FIRST_SELLING', 'PROMOTION_OVERVIEW', 'FEATURED_EXPLAINER', 'VIP_EXPLAINER', 'DEMAND_CAPTURE_EXPLAINER']),
   "title": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadTutorialTitleMax),
@@ -5118,6 +5319,8 @@ export const GetAiConversationResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -5127,6 +5330,7 @@ export const GetAiConversationResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax)).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -5341,11 +5545,21 @@ export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItem
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax = 30;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax = 30;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax = 2;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
 
@@ -5434,7 +5648,7 @@ export const CopyAiConversationResponse = zod.object({
   "afterValue": zod.string(),
   "status": zod.enum(['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'])
 }).optional(),
-  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
+  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'BUSINESS_DIRECTORY', 'SELLER_CONTACT', 'DRIVER_DIRECTORY', 'SALE_CONFIRMATION', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
   "tutorial": zod.object({
   "id": zod.enum(['SELL_FIRST_LISTING', 'PHOTO_FIRST_SELLING', 'PROMOTION_OVERVIEW', 'FEATURED_EXPLAINER', 'VIP_EXPLAINER', 'DEMAND_CAPTURE_EXPLAINER']),
   "title": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadTutorialTitleMax),
@@ -5574,6 +5788,8 @@ export const CopyAiConversationResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -5583,6 +5799,7 @@ export const CopyAiConversationResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax)).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -5820,11 +6037,21 @@ export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListings
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactPhoneMax = 30;
 
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemExtraContactPhonesItemMax = 30;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax = 30;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax = 2;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactConsentedAtMax = 40;
 
@@ -5905,7 +6132,7 @@ export const AddAiListingToCartResponse = zod.object({
   "afterValue": zod.string(),
   "status": zod.enum(['PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED'])
 }).optional(),
-  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
+  "surface": zod.enum(['CONNECT_RESULTS', 'CONNECT_TOOLS', 'CONNECT_TOOL_RESULT', 'CONNECT_WORKFLOW', 'CAPABILITIES', 'POLICIES', 'CART', 'CHECKOUT', 'AUTH', 'SETTINGS', 'ORDERS', 'ORDER', 'ORDERS_LIST', 'ORDER_SELECTOR', 'ORDER_STATUS', 'ORDER_TRACKING', 'SELL', 'MY_LISTINGS', 'DUES', 'MARKET', 'MARKET_SELECTOR', 'ACCOUNT', 'LOGOUT', 'CLARIFY', 'UNSUPPORTED', 'JOB_DRAFT', 'JOB_REVIEW', 'JOB_SEARCH_RESULTS', 'JOB_DETAILS', 'MY_JOBS', 'CV_PROFILE', 'CANDIDATE_SEARCH_RESULTS', 'CANDIDATE_DETAILS', 'APPLICATION_REVIEW', 'MY_APPLICATIONS', 'APPLICATION_LIST', 'EMPLOYMENT_ACTION', 'EMPLOYMENT_NOTICE', 'LOCATION_PERMISSION_REQUEST', 'LOCATION_PREVIEW', 'LOCATION_CONFIRMED', 'MANUAL_ADDRESS', 'DELIVERY_OPTIONS', 'DELIVERY_SUMMARY', 'DELIVERY_ACTION', 'DELIVERY_STATUS', 'PICKUP_DETAILS', 'DELIVERY_NOTICE', 'PROMOTION_OPTIONS', 'PROMOTION_REVIEW', 'PROMOTION_STATUS', 'MY_PROMOTIONS', 'PROMOTION_DETAILS', 'COMPARISON', 'PURCHASE_REVIEW', 'PAYMENT_REVIEW', 'DRIVER_ONBOARDING', 'DRIVER_ONBOARDING_REVIEW', 'DRIVER_STATUS', 'DRIVER_AVAILABILITY', 'DELIVERY_WORK_RESULTS', 'DRIVER_ASSIGNMENT_REVIEW', 'DRIVER_ASSIGNMENT_STATUS', 'DRIVER_EARNINGS_HISTORY', 'PROVIDER_CONNECTION_REVIEW', 'PROVIDER_SECRET_ONCE', 'PROVIDER_STATUS', 'ADVICE', 'NEGOTIATION_REVIEW', 'NEGOTIATION_STATUS', 'NEGOTIATION_LIST', 'MY_INTERESTS', 'MEMORY_SUMMARY', 'MEMORY_CONFIRMATION', 'MEMORY_UPDATED', 'COMMERCIAL_BALANCE', 'COMMERCIAL_LEDGER_SUMMARY', 'COMMERCIAL_TOPUP_REVIEW', 'COMMERCIAL_PRODUCTS', 'COMMERCIAL_PRODUCT_REVIEW', 'FEATURED_REVIEW', 'VIP_REVIEW', 'REFRESH_REVIEW', 'BUNDLE_REVIEW', 'BUNDLE_STATUS', 'PROMOTION_TYPE_OPTIONS', 'DEMAND_CAPTURE_REVIEW', 'CAMPAIGN_STATUS', 'CAMPAIGN_ANALYTICS', 'MARKET_PULSE', 'MARKET_OPPORTUNITY', 'BUSINESS_PLAN_REVIEW', 'BUSINESS_STATUS', 'BUSINESS_SETUP', 'BUSINESS_PROFILE_REVIEW', 'BUSINESS_PROFILE', 'BUSINESS_CATALOG', 'BUSINESS_CATALOG_DRAFT', 'BUSINESS_LISTING_REVIEW', 'BUSINESS_ORDERS', 'BUSINESS_INSIGHTS', 'BUSINESS_DIRECTORY', 'SELLER_CONTACT', 'DRIVER_DIRECTORY', 'SALE_CONFIRMATION', 'COMMERCE_NOTICE', 'AI_USAGE', 'AI_PLANS', 'INQUIRY_DRAFT', 'INQUIRY_STATUS', 'INQUIRY_INCOMING', 'INQUIRY_LIST', 'INQUIRY_NOTICE', 'APP_THEME', 'MARKET_SWITCH_REVIEW', 'MARKET_SWITCH_STATUS', 'PROFILE_REVIEW', 'PROFILE_STATUS', 'CONTROL_NOTICE', 'PRIVACY_EXPORT', 'TUTORIAL_VIDEO_CARD', 'ACCOUNT_STATUS', 'DEAL_CARD', 'MERCHANT_POLICY_REVIEW', 'CATALOG_IMPORT']).optional(),
   "tutorial": zod.object({
   "id": zod.enum(['SELL_FIRST_LISTING', 'PHOTO_FIRST_SELLING', 'PROMOTION_OVERVIEW', 'FEATURED_EXPLAINER', 'VIP_EXPLAINER', 'DEMAND_CAPTURE_EXPLAINER']),
   "title": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadTutorialTitleMax),
@@ -6045,6 +6272,8 @@ export const AddAiListingToCartResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemImageUrlsItemMax)).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -6054,6 +6283,7 @@ export const AddAiListingToCartResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactAdditionalPhonesItemMax)).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),
@@ -7768,11 +7998,21 @@ export const getBusinessStorefrontResponseListingsItemImageUrlsMax = 6;
 
 export const getBusinessStorefrontResponseListingsItemContactPhoneMax = 30;
 
+export const getBusinessStorefrontResponseListingsItemExtraContactPhonesItemMax = 30;
+
+export const getBusinessStorefrontResponseListingsItemExtraContactPhonesMax = 2;
+
+export const getBusinessStorefrontResponseListingsItemPublicationGapsMax = 2;
+
 export const getBusinessStorefrontResponseListingsItemContactSharingGrantedAtMax = 40;
 
 export const getBusinessStorefrontResponseListingsItemSellerContactPhoneMax = 30;
 
 export const getBusinessStorefrontResponseListingsItemSellerContactWhatsappMax = 30;
+
+export const getBusinessStorefrontResponseListingsItemSellerContactAdditionalPhonesItemMax = 30;
+
+export const getBusinessStorefrontResponseListingsItemSellerContactAdditionalPhonesMax = 2;
 
 export const getBusinessStorefrontResponseListingsItemSellerContactConsentedAtMax = 40;
 
@@ -7830,6 +8070,8 @@ export const GetBusinessStorefrontResponse = zod.object({
   "imageUrl": zod.string(),
   "imageUrls": zod.array(zod.string().max(getBusinessStorefrontResponseListingsItemImageUrlsItemMax)).max(getBusinessStorefrontResponseListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getBusinessStorefrontResponseListingsItemContactPhoneMax).nullable(),
+  "extraContactPhones": zod.array(zod.string().max(getBusinessStorefrontResponseListingsItemExtraContactPhonesItemMax)).max(getBusinessStorefrontResponseListingsItemExtraContactPhonesMax).optional(),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getBusinessStorefrontResponseListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -7839,6 +8081,7 @@ export const GetBusinessStorefrontResponse = zod.object({
   "sellerContact": zod.object({
   "phone": zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactPhoneMax).nullable(),
   "whatsapp": zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactWhatsappMax).nullable(),
+  "additionalPhones": zod.array(zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactAdditionalPhonesItemMax)).max(getBusinessStorefrontResponseListingsItemSellerContactAdditionalPhonesMax).optional(),
   "phoneVerified": zod.boolean(),
   "consentedAt": zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactConsentedAtMax)
 }).optional().describe('Contact details the seller explicitly agreed to show, for a signed-in buyer who opened the listing. phoneVerified is true only when ownership of this exact number was verified; otherwise the number is shown labelled as unverified. Never present without consent.'),

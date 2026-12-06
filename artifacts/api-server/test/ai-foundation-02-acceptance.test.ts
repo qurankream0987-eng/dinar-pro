@@ -32,6 +32,10 @@ import { confirmPendingAction } from "../src/ai/action-foundation";
 import { marketFor } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_AI_FOUNDATION");
 const run = `ن${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 5)}`;
 
@@ -129,7 +133,8 @@ async function publish(owner: { cookie: string }, key: string, title: string, pr
     availableQuantity: 5,
     fulfilmentType: "PICKUP",
     pricingMode: "FIXED",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     clientRequestId: randomUUID(),
   }, owner.cookie);
@@ -226,11 +231,11 @@ test("F02-01 roles and advertised tools come from server rows, never from the me
     "compareListings", "listingFacts", "prepareCartMutation", "prepareInquiryReply", "prepareListingDraft",
     "prepareNegotiationProposal", "readAuthorizedOrders", "readBusinessInquiries", "readBuyerCart",
     "readFulfillmentStatus", "readInventory", "readNegotiationStatus", "requestPublicationReview",
-    "reviewCheckout", "searchListings", "searchExternalDomains", "searchConnectPartners", "describeCapabilities", "readOwnBusinessOverview", "readOwnOrderIssues", "prepareBusinessListingChange", "readOwnSellerDues", "readOwnAiUsage", "readOwnAccountStatus", "readOwnConnectPartnership", "findOwnConnectTools", "useOwnConnectTool", "proposeConnectWorkflow", "readPublishedPolicy",
+    "reviewCheckout", "searchListings", "searchExternalDomains", "searchConnectPartners", "searchBusinesses", "describeCapabilities", "readOwnBusinessOverview", "readOwnOrderIssues", "prepareBusinessListingChange", "readOwnSellerDues", "readOwnAiUsage", "readOwnAccountStatus", "readOwnConnectPartnership", "findOwnConnectTools", "useOwnConnectTool", "proposeConnectWorkflow", "readPublishedPolicy",
   ].sort());
   assert.equal(MODEL_CAPABILITY_TOOL_NAMES.length, 13);
   const advertised = modelToolDefinitions(contextFor(seller, sellerConversation), ["BUYER", "SELLER"]).map((tool) => tool.name);
-  assert.equal(new Set(advertised).size, 29);
+  assert.equal(new Set(advertised).size, 30);
   assert.equal(advertised.includes("addToCart"), false);
 });
 

@@ -55,7 +55,7 @@ const buyer = await register("مشتري اختبار");
 const ids: Record<string, string> = {};
 async function publish(cookie: string, key: string, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
-    area: "خلدا", city: "عمان", imageUrl: "", imageUrls: [], inventoryMode: "LIMITED", availableQuantity: 1,
+    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
   }, cookie);
   assert.equal(created.status, 201, created.text);

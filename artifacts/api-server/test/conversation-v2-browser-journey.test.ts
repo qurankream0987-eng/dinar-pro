@@ -11,6 +11,9 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 const exec = promisify(execFile);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>(resolve => server.once("listening", resolve));
@@ -48,7 +51,7 @@ await test("Conversation V2: four real products, owned photos, authoritative bas
     const created = await call("/listings", seller.cookie, {
       title, description: `${title} وصف اصطناعي لاختبار الواجهة`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
       attributes: {}, unitPrice: String(20 + index), pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 10,
-      fulfilmentType: "PICKUP", paymentMethods: ["CASH_DIRECT"], imageUrl: sealed.data.objectPath, imageUrls: [],
+      fulfilmentType: "PICKUP", paymentMethods: ["CASH_DIRECT"], imageUrl: sealed.data.objectPath, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     });
     assert.equal(created.response.status, 201, JSON.stringify(created.data));
     listings.push({ id: created.data.id, title, price: String(20 + index) });

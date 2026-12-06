@@ -175,7 +175,8 @@ async function publish(key: string, title: string, price: string, description = 
     availableQuantity: 5,
     fulfilmentType: "PICKUP",
     pricingMode: "FIXED",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     clientRequestId: randomUUID(),
   }, seller.cookie);

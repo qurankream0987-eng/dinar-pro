@@ -41,6 +41,9 @@ requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKE_ACCEPTANCE");
 // Any model call would throw and be counted; deterministic Block E flows must make none.
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 const providerConfigured = Boolean(
   process.env.AI_INTEGRATIONS_OPENAI_API_KEY ||
     process.env.AI_INTEGRATIONS_OPENAI_BASE_URL ||
@@ -225,7 +228,8 @@ async function publish(seller: Actor, spec: ListingSpec): Promise<string> {
       inventoryMode: spec.service ? "UNLIMITED" : "LIMITED",
       availableQuantity: spec.service ? null : spec.quantity ?? 5,
       fulfilmentType: spec.service ? "SERVICE" : "PICKUP",
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
     },
     seller.cookie,
@@ -741,7 +745,8 @@ await acceptance("E32", "a client-supplied sponsored flag never makes a listing 
       inventoryMode: "LIMITED",
       availableQuantity: 3,
       fulfilmentType: "PICKUP",
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       isSponsored: true,
       sponsored: true,

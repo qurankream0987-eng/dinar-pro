@@ -1,0 +1,101 @@
+/**
+ * Contact-first release — «تواصل مع البائع» replaces add-to-cart and buy-now.
+ *
+ * A guest is sent to sign in (the seller consented to show the number to signed-in buyers only).
+ * A signed-in buyer asks the server (POST /listings/:id/contact), which checks consent and the
+ * publication rules and returns only the seller's consented numbers; each is a tel: link. Nothing
+ * is added to a cart, ordered or paid: the two parties agree directly.
+ */
+import { useState } from "react";
+import { useLocation } from "wouter";
+import { useContactListingSeller } from "@workspace/api-client-react";
+import { Button } from "@/ui/Button";
+
+type ContactCard = {
+  listingId: string;
+  sellerName: string;
+  unitPrice: string | null;
+  currency: string;
+  phones: Array<{ e164: string; display: string }>;
+  whatsapp: string | null;
+  phoneVerified: boolean;
+};
+
+const whatsappHref = (phone: string) => `https://wa.me/${phone.replace(/[^\d]/g, "")}`;
+
+export function ContactSellerAction({
+  listingId,
+  sellerName,
+  signedIn,
+  onMessage,
+}: {
+  listingId: string;
+  sellerName: string;
+  signedIn: boolean;
+  /** Opens a Jassim message to the seller (the existing inquiry) where the page offers it. */
+  onMessage?: () => void;
+}) {
+  const [, navigate] = useLocation();
+  const [card, setCard] = useState<ContactCard | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const contact = useContactListingSeller();
+
+  const reveal = () => {
+    setError(null);
+    if (!signedIn) {
+      navigate(`/login?next=${encodeURIComponent(`/listings/${listingId}`)}`);
+      return;
+    }
+    contact.mutate(
+      { id: listingId },
+      {
+        onSuccess: (data) => setCard(data as unknown as ContactCard),
+        onError: () => setError("تعذّر عرض رقم البائع لهذا العرض الآن. لم يُعرض أي رقم."),
+      },
+    );
+  };
+
+  return (
+    <div className="space-y-2" data-testid="contact-seller">
+      {!card && (
+        <Button block size="lg" onClick={reveal} disabled={contact.isPending} data-testid="button-contact-seller">
+          {signedIn ? "تواصل مع البائع" : "سجّل الدخول للتواصل مع البائع"}
+        </Button>
+      )}
+      {card && (
+        <div className="space-y-2 rounded-2xl border border-border/85 bg-card/95 p-4" data-testid="contact-seller-card" data-verified={card.phoneVerified ? "true" : "false"}>
+          <p className="text-sm font-bold">أرقام {sellerName}</p>
+          <div className="flex flex-wrap gap-2">
+            {card.phones.map((phone, index) => (
+              <a
+                key={phone.e164}
+                href={`tel:${phone.e164}`}
+                dir="ltr"
+                aria-label={`اتصل بالبائع ${sellerName} على ${phone.display}`}
+                className="rounded-lg bg-primary-soft px-3 py-2 text-sm font-semibold text-primary-soft-foreground"
+                data-testid={`contact-seller-phone-${index + 1}`}
+              >
+                {phone.display}
+              </a>
+            ))}
+            {card.whatsapp && (
+              <a href={whatsappHref(card.whatsapp)} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-border px-3 py-2 text-sm font-semibold" data-testid="contact-seller-whatsapp">
+                واتساب
+              </a>
+            )}
+          </div>
+          {!card.phoneVerified && <p className="text-xs font-semibold text-warning">رقم غير متحقق منه</p>}
+          <p className="text-xs text-muted-foreground" data-testid="contact-seller-note">
+            تتفق مع البائع مباشرة على السعر والكمية وطريقة الدفع والتسليم. جاسم لا يستلم مالًا ولا يضمن التسليم، ولم يُنشأ طلب.
+          </p>
+        </div>
+      )}
+      {onMessage && (
+        <Button block variant="secondary" onClick={onMessage} data-testid="button-message-seller">
+          راسل البائع عبر جاسم
+        </Button>
+      )}
+      {error && <p role="alert" className="text-sm text-destructive" data-testid="contact-seller-error">{error}</p>}
+    </div>
+  );
+}

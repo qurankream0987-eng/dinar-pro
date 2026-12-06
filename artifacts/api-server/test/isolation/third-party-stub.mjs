@@ -1,6 +1,6 @@
 // Local stand-in for the third-party origins the web app loads at runtime: the Google Fonts
 // stylesheet in artifacts/dinar/index.html, and the sample photos of the development seed
-// (images.unsplash.com, src/lib/dinar-data.ts). Inside the sandbox the real hosts are
+// (images.unsplash.com, src/lib/dinar-data.ts) and the reserved fixture photo host images.example.test. Inside the sandbox the real hosts are
 // unreachable, and the browser suites assert a clean console, so the sandbox's Chromium resolves
 // those hosts here (--host-resolver-rules) and receives an empty stylesheet or a 1×1 transparent
 // PNG. Every request is logged, so the evidence shows exactly what was stubbed.

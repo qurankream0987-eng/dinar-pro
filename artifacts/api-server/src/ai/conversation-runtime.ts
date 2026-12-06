@@ -2,10 +2,14 @@ import { classifyFastArabicIntent } from "./speed-optimizer";
 import { parseStructuredSearch } from "./search-query";
 import { claimsCompletedAction } from "./action-receipts";
 import { executeConnectReadTurn } from "../connect/conversation";
+import { businessDirectoryRequest } from "../lib/business-directory";
+import { businessDirectoryTurn } from "./business-directory-turn";
+import { executeContactFirstTurn } from "./contact-first-turns";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
   hasResumableListingDraft,
   hasActiveListingDraft,
+  isDraftContactChoice,
   hasPendingListingPhotoSuggestions,
   isListingPhotoSuggestionCommand,
   isGeneralRequest,
@@ -772,11 +776,40 @@ export async function executeAiConversationTurn(
       advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "MODEL", modelStatus: context.imageUnderstanding.status }, prompt,
     } };
   }
+  // Contact-first release: «تواصل مع البائع», «ابحث عن مندوب توصيل», «تأكيدات البيع» and the
+  // Yes/No answers of the sale questions. Narrow phrases; everything else continues below.
+  if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const contactFirst = await executeContactFirstTurn({ conversationId: context.conversationId, market: context.market, actorId: context.actorId, message: context.message });
+    if (contactFirst) {
+      options.onToolSelected?.(contactFirst.tool);
+      return contactFirst;
+    }
+  }
+  // An explicit request for a place or provider («أبي عيادة أسنان في حولي», «find a restaurant»).
+  // Health requests always answer here (the marketplace sells no clinics); other kinds answer here
+  // only when a published business matches, and otherwise keep their existing marketplace route.
+  if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const directory = businessDirectoryRequest(context.message);
+    if (directory) {
+      const found = await businessDirectoryTurn(context.market, directory);
+      if (directory.health || (found.result.resourceIds?.length ?? 0) > 0) {
+        options.onToolSelected?.(found.tool);
+        return found;
+      }
+    }
+  }
   if (!context.imageObjectPaths?.length && context.location === undefined) {
     const connected = await executeConnectReadTurn({ message: context.message, actorId: context.actorId, market: context.market, providers: options.domainSearchProviders, ...(options.planStep ? { deferWithoutDomain: true } : {}) });
     if (connected) { options.onToolSelected?.(connected.tool); return connected; }
   }
-  if ((!options.noModel && !options.planStep) &&
+  // The owner's own photo, or the owner's own choice of the number buyers see, for the owner's open
+  // listing draft (publication requires both): the draft path applies it deterministically. The
+  // delegated employee never processes images and never decides phone consent, so these turns are
+  // not handed to it.
+  const ownerDraftInput = Boolean(context.actorId) && context.location === undefined &&
+    (Boolean(context.imageObjectPaths?.length) || isDraftContactChoice(context.message)) &&
+    !isExplicitSellerEmployeeInvocation(context.message) && await hasActiveListingDraft(context.conversationId);
+  if ((!options.noModel && !options.planStep) && !ownerDraftInput &&
       (Boolean(context.actorId) || isExplicitSellerEmployeeInvocation(context.message))) {
     const employee = await executeSellerEmployeeTurn(
       {

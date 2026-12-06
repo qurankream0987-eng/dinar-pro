@@ -92,7 +92,7 @@ const inquiryOf = (turn: { blocks: any[] }) => turn.blocks.find((block) => block
 async function publish(actor: Actor, title: string, quantity: number, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], ...extra,
+    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;

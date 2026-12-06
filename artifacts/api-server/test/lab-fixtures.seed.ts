@@ -146,7 +146,7 @@ for (const [key, title, description, category, condition, price, qty, fulfilment
       unitPrice: price, pricingMode: key === "price_open" ? "NEGOTIABLE" : "FIXED",
       currency: "JOD", availableQuantity: qty, reservedQuantity: 0,
       inventoryMode: limited ? "LIMITED" : "UNLIMITED", fulfilmentType,
-      sellerName, sellerId, rating: 0, reviewCount: 0, imageUrl: "", status,
+      sellerName, sellerId, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status,
       paymentMethods: ["CASH_DIRECT"], negotiable: true,
       createdAt: new Date("2026-10-01T00:00:00.000Z").toISOString(),
       labFixture: true, testOwned: true,

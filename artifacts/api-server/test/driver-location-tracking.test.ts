@@ -21,6 +21,10 @@ import {
 } from "../src/lib/driver-location";
 import { resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -112,7 +116,7 @@ async function becomeDriver(actor: Actor) {
 async function courierOrder(who: Actor = buyer) {
   const listing = await request("/listings", "POST", {
     title: `طاولة تتبع ${runId}`, description: `اختبار التتبع المباشر ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: CITY,
-    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "DELIVERY", idempotencyKey: `gps-${randomUUID()}` }, who.cookie);

@@ -1,5 +1,7 @@
 import { ReportButton } from "@/features/ReportButton";
 import { SellerContactPanel } from "@/features/listing/SellerContactPanel";
+import { ContactSellerAction } from "@/features/listing/ContactSellerAction";
+import { checkoutMode } from "@/lib/commerce-mode";
 import { useState } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { toast } from "sonner";
@@ -417,6 +419,17 @@ function OfferView({
                   className="mt-4 rounded-md bg-muted p-3 text-center text-sm font-medium text-muted-foreground"
                   data-testid="status-requires-agreement"
                 >
+                  {/* Contact-first release: every buyer can contact the seller, whatever the price form. */}
+                  {!own && (
+                    <div className="mb-3 text-start">
+                      <ContactSellerAction
+                        listingId={offer.id}
+                        sellerName={offer.sellerName}
+                        signedIn={!!user}
+                        {...(onSend ? { onMessage: () => onSend("اسأل البائع هل ما زال متوفرًا") } : {})}
+                      />
+                    </div>
+                  )}
                   <p>
                     {representation === "STARTING_FROM"
                       ? "المبلغ المعروض سعر بداية وليس سعرًا نهائيًا. اتفق مع البائع على السعر قبل الشراء."
@@ -471,41 +484,52 @@ function OfferView({
                       {money(total!, offer.currency)}
                     </span>
                   </div>
-                  <div className="flex gap-2 md:flex-col">
-                    <Button
-                      block
-                      size="lg"
-                      icon={<ShoppingCart size={19} />}
-                      onClick={() => {
-                        if (addToCart())
-                          toast.success(
-                            `أُضيفت ${unitsLabel(quantity)} إلى السلة`,
-                            {
-                              action: {
-                                label: "عرض السلة",
-                                onClick: () => navigate("/cart"),
+                  {/* Contact-first release: the buyer contacts the seller; no cart, order or payment.
+                      The cart returns only in the dormant checkout mode (VITE_BDINAR_COMMERCE_MODE). */}
+                  {checkoutMode ? (
+                    <div className="flex gap-2 md:flex-col">
+                      <Button
+                        block
+                        size="lg"
+                        icon={<ShoppingCart size={19} />}
+                        onClick={() => {
+                          if (addToCart())
+                            toast.success(
+                              `أُضيفت ${unitsLabel(quantity)} إلى السلة`,
+                              {
+                                action: {
+                                  label: "عرض السلة",
+                                  onClick: () => navigate("/cart"),
+                                },
                               },
-                            },
-                          );
-                      }}
-                      data-testid="button-add-to-cart"
-                      className="md:order-first"
-                    >
-                      أضف للسلة
-                    </Button>
-                    <Button
-                      block
-                      size="lg"
-                      variant="secondary"
-                      icon={<Zap size={18} />}
-                      onClick={() => {
-                        if (addToCart()) navigate("/checkout");
-                      }}
-                      data-testid="button-create-order"
-                    >
-                      شراء بالسعر المعروض
-                    </Button>
-                  </div>
+                            );
+                        }}
+                        data-testid="button-add-to-cart"
+                        className="md:order-first"
+                      >
+                        أضف للسلة
+                      </Button>
+                      <Button
+                        block
+                        size="lg"
+                        variant="secondary"
+                        icon={<Zap size={18} />}
+                        onClick={() => {
+                          if (addToCart()) navigate("/checkout");
+                        }}
+                        data-testid="button-create-order"
+                      >
+                        شراء بالسعر المعروض
+                      </Button>
+                    </div>
+                  ) : (
+                    <ContactSellerAction
+                      listingId={offer.id}
+                      sellerName={offer.sellerName}
+                      signedIn={!!user}
+                      {...(onSend ? { onMessage: () => onSend("اسأل البائع هل ما زال متوفرًا") } : {})}
+                    />
+                  )}
                   {/* Universal negotiation: a definite price can still be proposed against. */}
                   {buyerActions.includes("MAKE_OFFER") && (
                     onSend ? (

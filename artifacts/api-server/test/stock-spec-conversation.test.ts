@@ -93,7 +93,7 @@ async function publish(seller: Actor, spec: {
     attributes: spec.attributes,
     unitPrice: spec.price, inventoryMode: spec.inventoryMode ?? "LIMITED",
     availableQuantity: limited ? (spec.quantity ?? 1) : undefined,
-    fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, `${spec.title}: ${created.raw}`);
   return { id: created.data.id as string, title };

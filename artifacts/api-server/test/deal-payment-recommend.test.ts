@@ -10,6 +10,10 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, markets, users } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 delete process.env.DINAR_DEAL_PAYMENTS;
 
@@ -58,7 +62,7 @@ for (const id of ["JO", "SA"]) await db.update(markets).set({ isActive: true, st
 async function listing(owner: Actor, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: "إعلان للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "المنطقة", city: "المدينة",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, owner.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

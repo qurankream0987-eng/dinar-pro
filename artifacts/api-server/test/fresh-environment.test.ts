@@ -215,7 +215,7 @@ await test("a seller cannot publish while country intake keeps the market inacti
     session: seller,
     body: {
       title: "مكتب خشبي للبيع", description: "مكتب خشبي بحالة جيدة جاهز للاستلام من عمّان", category: "أخرى", categoryId: "other", area: "عبدون", city: "عمّان",
-      attributes: {}, unitPrice: "45", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+      attributes: {}, unitPrice: "45", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     },
   });
   assert.equal(blocked.status, 409, blocked.text);

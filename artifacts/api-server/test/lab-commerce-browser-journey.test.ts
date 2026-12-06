@@ -15,6 +15,9 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 
 const { default: app } = await import("../src/app");
 const server = app.listen(0, "127.0.0.1");
@@ -46,7 +49,7 @@ test("lab commerce journey in a real browser: cards, review, stale tab, quantity
   const cable = `lc_${tag}_cable`;
   await db.insert(offers).values({
     id: cable, sellerId: seller.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 2250, inventoryMode: "LIMITED", availableQuantity: 15, reservedQuantity: 0,
-    data: { id: cable, title: `كيبل مختبر ${tag}`, description: "عرض اختبار متصفح.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "2.250", pricingMode: "FIXED", currency: "JOD", availableQuantity: 15, reservedQuantity: 0, inventoryMode: "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: "", status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
+    data: { id: cable, title: `كيبل مختبر ${tag}`, description: "عرض اختبار متصفح.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "2.250", pricingMode: "FIXED", currency: "JOD", availableQuantity: 15, reservedQuantity: 0, inventoryMode: "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
   });
   const web = await startDinarBrowserTestWeb(origin);
   const reportPath = `/tmp/dinar-lab-commerce-${randomUUID()}.json`;

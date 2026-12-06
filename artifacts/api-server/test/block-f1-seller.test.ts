@@ -99,7 +99,7 @@ async function imageTurn(actor: Actor, conversationId: string, message: string, 
 async function publish(seller: Actor, title: string, price: string, categoryId = "other", category = "أخرى", extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `اختبار F1 ${runId} ${title}`, category, categoryId, area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;
@@ -288,7 +288,10 @@ await focused("F1-08", "price guidance and «why not selling» use DINAR facts o
   assert.equal(why.payload.sellerInsight.listingId, L[0]);
   assert.equal(why.payload.sellerInsight.kind, "LISTING_FACTORS");
   assert.match(why.body, /لا يمكنني تأكيد سبب عدم البيع/);
-  assert.match(why.body, /قد يكون أحد العوامل: لا توجد صور/);
+  // Publication now requires a real photo, so «no photos» can no longer be a factor; the short
+  // description (a DINAR fact about this listing) still is.
+  assert.doesNotMatch(why.body, /لا توجد صور/);
+  assert.match(why.body, /قد يكون أحد العوامل: الوصف قصير/);
   assert.match(why.body, /لا يوجد ترويج نشط حاليًا/);
   assert.match(why.body, /لا تتوفر لدي بيانات مشاهدات/);
   assert.doesNotMatch(why.body, /بسبب|السبب هو|لأن سعرك/);

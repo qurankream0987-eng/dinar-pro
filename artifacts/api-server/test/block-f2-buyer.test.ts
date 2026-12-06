@@ -10,6 +10,10 @@ import { markets } from "@workspace/db";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -79,7 +83,7 @@ async function publish(spec: Spec) {
     description: `${spec.title} — قطن مريح وخياطة متينة، اختبار ${runId}`,
     category: "أزياء", categoryId: "fashion", area: "خلدا", city: "عمان",
     attributes: spec.condition ? { condition: spec.condition } : {},
-    unitPrice: spec.price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    unitPrice: spec.price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, spec.seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;
@@ -182,7 +186,7 @@ await focused("F2-09", "paid placement stays labelled and never makes a listing 
   assert.ok(best.payload.listings.every((listing: any) => !listing.isSponsored));
   assert.notEqual(best.payload.listings[0].id, T.blackL7, "payment is not a ranking signal");
   assert.match(best.body, /العروض الممولة لا تحصل على أي أفضلية/);
-  for (const listing of best.payload.listings) assert.ok(!listing.recommendationReasons.some((reason: string) => /ممول|إعلان/.test(reason)));
+  for (const listing of best.payload.listings) assert.ok(!listing.recommendationReasons.some((reason: string) => /ممول|إعلان/.test(reason)), JSON.stringify(listing.recommendationReasons));
 });
 
 await focused("F2-05", "an explicit priority overrides the default ranking", async () => {

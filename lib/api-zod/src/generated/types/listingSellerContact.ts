@@ -20,6 +20,11 @@ export interface ListingSellerContact {
      * @nullable
      */
   whatsapp: string | null;
+  /**
+     * @maxItems 2
+     * @items.maxLength 30
+     */
+  additionalPhones?: string[];
   phoneVerified: boolean;
   /** @maxLength 40 */
   consentedAt: string;

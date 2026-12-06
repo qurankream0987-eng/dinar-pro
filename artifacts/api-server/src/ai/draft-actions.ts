@@ -14,6 +14,7 @@ import { aiResultSets, aiUiBlocks, conversations, db, users } from "@workspace/d
 import type { marketFor } from "../lib/markets";
 import { categorySchema, listMarketplaceCategories } from "../lib/marketplace-categories";
 import { createListingForActor } from "../routes/marketplace";
+import { listingImages } from "../lib/publication-requirements";
 import { confirmPendingAction, createPendingAction, proposeAction, type DelegatedActionAuthority } from "./action-foundation";
 import { findOrdinalMention, parseResultReference } from "./arabic-normalization";
 import { ConversationDraft, buildDraftReview, promptForDraftStep } from "./listing-draft";
@@ -103,6 +104,12 @@ export function draftCreateBody(draft: Draft, accountPhone?: string) {
           ? (draft.contactPhone ?? null)
           : null,
     attributes: draft.attributes ?? {},
+    // Contact-first release: choosing «رقمي» or a listing number in the draft IS the seller's
+    // consent to show that number to signed-in buyers (the server stamps grantedAt). CHAT_ONLY
+    // gives no consent, so such a draft cannot be published publicly.
+    ...(draft.contactPreference === "ACCOUNT_PHONE" || draft.contactPreference === "LISTING_PHONE"
+      ? { contactSharing: { phone: true, whatsapp: false } }
+      : {}),
     ...(draft.paymentMethods?.length
       ? { paymentMethods: draft.paymentMethods }
       : {}),
@@ -159,6 +166,14 @@ export async function publishDraft(input: { actionId: string; actorId: string; d
       new Error("لا يوجد رقم في حسابك. أرسل رقمًا لهذا الإعلان أو اختر محادثة جاسم فقط."),
       { status: 409 },
     );
+  // Contact-first release: a public card needs a real photo and a consented number. Said here in
+  // the conversation's words; createListingForActor enforces the same rule for every path.
+  const missing: string[] = [];
+  if (!listingImages({ imageUrl: read.draft.imageUrl, imageUrls: read.draft.imageUrls }).length) missing.push("أرسل صورة حقيقية للمنتج");
+  if (read.draft.contactPreference !== "ACCOUNT_PHONE" && read.draft.contactPreference !== "LISTING_PHONE")
+    missing.push("اختر رقمًا يظهر للمشترين («استخدم رقمي» أو اكتب رقمًا للإعلان)");
+  if (missing.length)
+    throw Object.assign(new Error(`لا يمكن نشر العرض بعد: ${missing.join("، ثم ")}. لم يُنشر شيء وبقيت المسودة كما هي`), { status: 409, code: "PUBLICATION_REQUIREMENTS", expose: true });
   // The reviewed action id is the publish idempotency key: a retry returns the same listing.
   const created = await createListingForActor(
     actor,

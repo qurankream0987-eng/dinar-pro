@@ -39,7 +39,7 @@ async function business(cookie: string, name: string) {
   return created.data.business.id as string;
 }
 async function listing(cookie: string) {
-  const created = await request("/listings", "POST", { title: `وجبة ${randomUUID().slice(0, 6)}`, description: "وجبة مشاوي مشكلة لشخصين", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "8", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "", imageUrls: [], clientRequestId: randomUUID() }, cookie);
+  const created = await request("/listings", "POST", { title: `وجبة ${randomUUID().slice(0, 6)}`, description: "وجبة مشاوي مشكلة لشخصين", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "8", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID() }, cookie);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;
 }

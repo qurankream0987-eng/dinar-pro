@@ -86,7 +86,7 @@ async function publishMachine(seller: Actor, spec: { title: string; price: strin
     category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
     attributes: { condition: "مستعمل", ...spec.attributes },
     unitPrice: spec.price, inventoryMode: "LIMITED", availableQuantity: 1,
-    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return { id: created.data.id as string, title: `${spec.title} ${runId}` };

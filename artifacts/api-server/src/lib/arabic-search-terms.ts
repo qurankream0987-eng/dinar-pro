@@ -26,6 +26,8 @@ const REQUEST_WORDS = new Set([
   "مو", "مش", "ليس", "ليست",
   // «سامسونج ابو الالترا» (the one with…), «موديل ٢٠١٩»: framing words, never the item.
   "ابو", "موديل", "موديله", "موديلها",
+  // The same request framing in English: «find …», «show me …», «I want a …» (never the item).
+  "find", "search", "show", "me", "look", "looking", "for", "i", "want", "need", "please", "a", "an", "the",
 ]);
 
 /**

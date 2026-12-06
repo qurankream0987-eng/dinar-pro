@@ -18,6 +18,10 @@ import { operationStateFor } from "../src/ai/operation-state";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_SC06_ACCEPTANCE");
 
 const server = app.listen(0);
@@ -192,7 +196,7 @@ await test("GF-S1 a guest explores a smart store: live prices, taps replayed by 
     const created = await request("/listings", "POST", {
       title: `${title} ${runId}`, description: `${title} للبيع ${runId} وصف للاختبار`, category: "إلكترونيات", categoryId: "electronics",
       area: "خلدا", city: "عمان", attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5,
-      fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "", imageUrls: [],
+      fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     }, seller.cookie);
     assert.equal(created.status, 201, created.raw);
     return created.data.id as string;

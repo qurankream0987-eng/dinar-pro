@@ -15,7 +15,8 @@
     "./smart-store-card": "./src/smart-store-card.ts",
     "./smart-store-card-fixtures": "./src/smart-store-card-fixtures.ts",
     "./product-options": "./src/product-options.ts",
-    "./catalog-import": "./src/catalog-import.ts"
+    "./catalog-import": "./src/catalog-import.ts",
+    "./entity-card": "./src/entity-card.ts"
   },
   "dependencies": {
     "zod": "catalog:"

@@ -19,6 +19,9 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 const execFileAsync = promisify(execFile);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -56,7 +59,7 @@ await test("W03 real browser: an envelope-driven card keeps its identity, lifecy
   const purchaseTitle = `أكواب موجة ثابتة ${runId}`;
   const listing = {
     description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: CITY,
-    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   };
   const published = await request("/listings", "POST", { ...listing, title, pricingMode: "NEGOTIABLE" }, seller);
   assert.equal(published.status, 201, published.text);

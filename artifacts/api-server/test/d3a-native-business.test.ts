@@ -26,7 +26,7 @@ import {
 } from "@workspace/db";
 import { buildListingUpdateBody } from "../src/lib/listing-management";
 import { resolveMarket } from "../src/lib/markets";
-import { createBusinessDraft } from "../src/lib/business-profiles";
+import { createBusinessDraft, getOwnBusiness, updateBusinessProfile } from "../src/lib/business-profiles";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import {
@@ -43,6 +43,10 @@ import {
   type BusinessCapability,
 } from "../src/lib/business-capabilities";
 import { businessAnalytics, businessOrders, publishBusinessDraft, updateBusinessListing } from "../src/lib/business-catalog";
+
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 
 requireSafeReplitDevelopmentDatabase("BDINAR_D3A_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -159,6 +163,15 @@ const businessOffers = async (sellerId: string) =>
 
 async function registerVerifiedD2Identity(id: string, owner: Actor) {
   const business = await businessOf(id);
+  // Contact-first release: the owner gives the business a real photo and a public phone (with
+  // consent) through the canonical profile authority; its catalog items are reached through them.
+  const own = await getOwnBusiness(owner.id, JO, business.d2BusinessId).catch(() => undefined);
+  if (own && own.publicationRequirements.length)
+    await updateBusinessProfile(owner.id, JO, business.d2BusinessId, {
+      expectedRevision: own.revision,
+      photos: ["https://images.example.test/business-front.jpg"],
+      contact: { phone: "+962791112244", phoneVisibility: "PUBLIC" },
+    });
   await db.update(businessProfiles).set({
     verificationStatus: "VERIFIED",
     publicationStatus: "PUBLISHED",
@@ -802,7 +815,8 @@ const listingBody = (title: string, price: string, extra: Record<string, unknown
   unitPrice: price,
   inventoryMode: "UNLIMITED",
   fulfilmentType: "PICKUP",
-  imageUrl: "",
+  imageUrl: "https://images.example.test/listing.jpg",
+  contactSharing: { phone: true, whatsapp: false },
   imageUrls: [],
   ...extra,
 });

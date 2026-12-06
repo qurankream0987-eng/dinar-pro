@@ -25,7 +25,7 @@ const browser = await chromium.launch({
 const contexts = {};
 const pages = {};
 const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
-const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 
 async function open(role) {
   const context = await browser.newContext({

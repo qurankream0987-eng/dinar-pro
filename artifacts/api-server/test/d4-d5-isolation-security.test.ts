@@ -134,7 +134,8 @@ function listingBody(title: string, quantity: number, extra: Record<string, unkn
     availableQuantity: quantity,
     negotiable: false,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     ...extra,
   };

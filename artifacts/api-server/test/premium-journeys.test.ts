@@ -17,6 +17,10 @@ import app from "../src/app";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 const run = randomUUID().slice(0, 5);
@@ -83,7 +87,7 @@ const conversation = async (actor: Actor) => (await request("/ai/conversations",
 async function publish(seller: Actor, title: string, price: string, condition: string, city = "عمان") {
   const created = await request("/listings", "POST", {
     title, description: `${title} — للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city,
-    attributes: { condition }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

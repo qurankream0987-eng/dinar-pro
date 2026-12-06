@@ -47,7 +47,7 @@ const listingBody = (overrides: Record<string, unknown>) => ({
   title: `مكتب للبيع ${randomUUID().slice(0, 6)}`, description: "مكتب خشب مستعمل بحالة جيدة",
   category: "منزل", categoryId: "home", area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" },
   unitPrice: "60", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", pricingMode: "FIXED",
-  imageUrl: "", imageUrls: [], clientRequestId: randomUUID(), ...overrides,
+  imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(), ...overrides,
 });
 
 await test("contact detection reads phones for the market, not every long number", () => {

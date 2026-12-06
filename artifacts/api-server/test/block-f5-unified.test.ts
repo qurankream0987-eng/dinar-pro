@@ -10,7 +10,9 @@ import { execFile } from "node:child_process";
 import { readFile, readdir, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { localObjectStorage } from "./local-object-storage"; // before the app: routes build storage at import
 import app from "../src/app";
+import { ObjectStorageService } from "../src/lib/objectStorage";
 import {
   aiResultSets,
   aiUiBlocks,
@@ -31,6 +33,8 @@ import {
   paymentIntents,
   pool,
   promotionProducts,
+  saleReports,
+  conversations,
   transactionLocations,
   users,
 } from "@workspace/db";
@@ -44,6 +48,10 @@ import { resolveMarket } from "../src/lib/markets";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 /** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
 const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
@@ -191,7 +199,7 @@ async function imageTurn(actor: Actor, message: string, suggestions: unknown[]) 
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: CITY,
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "", imageUrls: [], ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -321,6 +329,15 @@ await focused("F5-01", "seller: image draft → complete facts → «انشره�
   // A text draft in the same conversation goes all the way to publication.
   await turn(seller, "أريد أبيع آيفون 14 برو 256 نظيف بـ290");
   for (const answer of ["قطعة واحدة", CITY, "محادثة فقط", "كاش"]) await turn(seller, answer);
+  // Publication requires a real photo the seller owns and a consented public number.
+  const photoPath = `/objects/listing-photos/${seller.id}/${randomUUID()}.jpg`;
+  const storage = new ObjectStorageService();
+  assert.equal(await storage.saveObjectEntityFromBuffer(photoPath, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0]), "image/jpeg"), true);
+  await storage.trySetObjectEntityAclPolicy(photoPath, { owner: seller.id, visibility: "private" });
+  const photographed = await turn(seller, "هذه صورة الجهاز", { imageObjectPaths: [photoPath] });
+  assert.ok(photographed.payload.draft?.imageUrl, photographed.body);
+  const numbered = await turn(seller, "استخدم رقم حسابي المسجل");
+  assert.equal(numbered.payload.draft?.contactPreference, "ACCOUNT_PHONE", numbered.body);
   const review = await turn(seller, "انشره");
   assert.match(review.body, /هل تريد نشر الإعلان/);
   assert.equal((await db.select().from(offers).where(eq(offers.sellerId, seller.id))).length, 0, "nothing before «نعم»");
@@ -880,8 +897,19 @@ await focused("F5-24", "privacy audit over every stored conversation row", async
   const people = [seller, buyer, promoter, shopper, multi, driver, rival, candidate, employer, sideSeller];
   const userRows = await db.select().from(users).where(inArray(users.id, people.map((person) => person.id)));
   const intents = await db.select().from(paymentIntents);
+  // Contact-first release: a seller's consented public number reaches the conversation of a buyer
+  // who asked to contact that seller (recorded as a sale report). That number may appear in those
+  // buyers' conversations only; every other account number must appear nowhere.
+  const reveals = await db.select().from(saleReports);
+  const owners = new Map((await db.select({ id: conversations.id, owner: conversations.ownerUserId }).from(conversations)).map((row) => [row.id, row.owner]));
+  const rowsOutside = (sellerId: string) => {
+    // The seller's own conversations (their own listing in their own search) are theirs to see.
+    const allowed = new Set([sellerId, ...reveals.filter((row) => row.sellerId === sellerId).map((row) => row.buyerId)]);
+    return JSON.stringify([blocks, sets, assistant].map((rows) => rows.filter((row: { conversationId: string }) => !allowed.has(owners.get(row.conversationId) ?? ""))));
+  };
+  const phonesOf = (person: Actor) => [person.phone, userRows.find((row) => row.id === person.id)?.normalizedPhone].filter((value): value is string => Boolean(value));
   const leaks = {
-    authPhones: [...people.map((person) => person.phone), ...userRows.map((row) => row.normalizedPhone)].filter((value) => value && stored.includes(value)).length,
+    authPhones: people.flatMap((person) => phonesOf(person).filter((value) => rowsOutside(person.id).includes(value))).length,
     preciseLocation: ["31.955555", "35.944444"].filter((value) => stored.includes(value)).length,
     privateAddress: stored.includes(`شارع خاص ${runId}`) ? 1 : 0,
     paymentSecrets: intents.filter((row) => stored.includes(row.providerIntentId)).length,
@@ -892,7 +920,14 @@ await focused("F5-24", "privacy audit over every stored conversation row", async
   if (JSON.stringify(found.payload).includes(candidate.id) || /مصمم جرافيك/.test(JSON.stringify(found.payload.employment?.candidates ?? []))) leaks.candidatePrivate++;
   const locations = await db.select().from(transactionLocations).where(eq(transactionLocations.orderId, orderId));
   assert.equal(locations.length, 1, "the precise reading lives only on its order");
-  console.log("F5_PRIVACY", JSON.stringify(leaks));
+  // Where an account number leaked (owner, row kind and the text around it), so a failure names it.
+  const leakRows = people.flatMap((person) => phonesOf(person).flatMap((phone) => {
+    const allowed = new Set([person.id, ...reveals.filter((row) => row.sellerId === person.id).map((row) => row.buyerId)]);
+    return (["block", "set", "message"] as const).flatMap((kind, index) => ([blocks, sets, assistant][index] as Array<{ conversationId: string }>)
+      .filter((row) => !allowed.has(owners.get(row.conversationId) ?? "") && JSON.stringify(row).includes(phone))
+      .map((row) => { const text = JSON.stringify(row); const at = text.indexOf(phone); return { phoneOwner: person.id, rowOwner: owners.get(row.conversationId), kind, near: text.slice(Math.max(0, at - 160), at + 20) }; }));
+  }));
+  console.log("F5_PRIVACY", JSON.stringify(leaks), JSON.stringify(leakRows).slice(0, 3000));
   assert.deepEqual(leaks, { authPhones: 0, preciseLocation: 0, privateAddress: 0, paymentSecrets: 0, candidatePrivate: 0 });
 });
 
@@ -923,6 +958,7 @@ await focused("F5-25", "deterministic commands use no model; connected UI journe
       env: {
         ...process.env,
         F5_WEB_BASE: web.baseUrl,
+        DINAR_TEST_STORAGE_HOST: localObjectStorage ? new URL(localObjectStorage.endpoint).host : "",
         F5_API_ORIGIN: `http://127.0.0.1:${port}`,
         F5_BUYER_COOKIE: uiBuyer.cookie,
         F5_SELLER_COOKIE: uiSeller.cookie,
@@ -994,4 +1030,5 @@ await test("summary", async () => {
   assert.equal(summary.externalCalls, 0);
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await pool.end();
+  await localObjectStorage?.close();
 });

@@ -31,6 +31,8 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_D16_ACCEPTANCE");
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // exercises the dormant purchase review / cart authority
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 const execFileAsync = promisify(execFile);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -743,7 +745,8 @@ await test("country suspension blocks new commerce but preserves existing order 
       inventoryMode: "LIMITED",
       availableQuantity: 2,
       fulfilmentType: "PICKUP",
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       clientRequestId: randomUUID(),
     },

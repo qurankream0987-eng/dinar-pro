@@ -1,0 +1,108 @@
+/**
+ * Complementary suggestions for a buyer's search (contact-first release).
+ *
+ * A short, reviewed list of "goes with" relations (shampoo → conditioner, loofah; phone → case,
+ * charger …). For each relation the buyer's request triggers, the marketplace is searched for REAL
+ * published listings of the complement; only those are suggested, at most three, each with the
+ * reason it may help. Nothing is suggested when no listing exists, when the buyer asked for only
+ * the item («فقط», «بدون اقتراحات»), or when the complement is already among the direct results.
+ * Suggestions are labelled as complementary, never mixed into what the buyer asked for, and carry
+ * no invented price, stock or specification: the listing card shows what the seller declared.
+ */
+import { AsyncLocalStorage } from "node:async_hooks";
+import { normalizeSearch } from "../ai/search-context";
+import type { ListingRecord } from "./dinar-data";
+import { searchMarketplaceListings } from "./marketplace-listings";
+
+export type ComplementRule = { trigger: RegExp; items: Array<{ search: string; label: string; reason: string }> };
+
+export const COMPLEMENT_RULES: readonly ComplementRule[] = [
+  {
+    trigger: /(?:^|\s)(?:ال)?شامب[وو]|(?:^|\s)shampoo/iu,
+    items: [
+      { search: "بلسم", label: "بلسم", reason: "يكمل الشامبو بترطيب الشعر بعد الغسل، ويفيد خصوصًا مع الشعر الجاف" },
+      { search: "ليفة", label: "ليفة استحمام", reason: "أداة استحمام تُستخدم مع منتجات العناية" },
+    ],
+  },
+  {
+    trigger: /(?:^|\s)(?:ال)?(?:جوال|هاتف|موبايل|ايفون|آيفون|سامسونج)|(?:^|\s)(?:phone|iphone)/iu,
+    items: [
+      { search: "كفر جوال", label: "كفر حماية", reason: "يحمي الجوال من الخدوش والسقوط" },
+      { search: "شاحن", label: "شاحن", reason: "مفيد إن لم يأتِ الجوال مع شاحن أو احتجت شاحنًا إضافيًا" },
+    ],
+  },
+  {
+    trigger: /(?:^|\s)(?:ال)?(?:لابتوب|لاب توب)|(?:^|\s)laptop/iu,
+    items: [
+      { search: "شنطة لابتوب", label: "حقيبة لابتوب", reason: "لحمل الجهاز وحمايته في التنقل" },
+      { search: "ماوس", label: "فأرة", reason: "تسهّل العمل الطويل على اللابتوب" },
+    ],
+  },
+  {
+    trigger: /(?:^|\s)(?:ال)?كاميرا|(?:^|\s)camera/iu,
+    items: [{ search: "بطاقة ذاكرة", label: "بطاقة ذاكرة", reason: "لتخزين الصور والفيديو" }],
+  },
+  {
+    trigger: /(?:^|\s)(?:ال)?(?:بلايستيشن|بلاستيشن)|(?:^|\s)playstation/iu,
+    items: [{ search: "يد تحكم", label: "يد تحكم إضافية", reason: "للعب مع شخص آخر" }],
+  },
+];
+
+/**
+ * The buyer's own words for the current turn. Search paths pass a cleaned query («شامبو») that has
+ * lost «فقط» / «بدون اقتراحات»; the opt-out is read from what the buyer actually typed.
+ */
+const turnText = new AsyncLocalStorage<string>();
+export function withTurnText<T>(text: string, run: () => T): T {
+  return turnText.run(text, run);
+}
+
+const ONLY_THE_ITEM = /(?:^|\s)(?:فقط|بس|بدون اقتراحات|بلا اقتراحات|لا تقترح)(?:\s|$)|\bonly\b|no suggestions/iu;
+
+/** The relations a request triggers (empty when the buyer asked for the item only). */
+export function complementRulesFor(request: string): ComplementRule["items"] {
+  const text = ` ${normalizeSearch(request)} `;
+  const typed = turnText.getStore() ?? "";
+  if (ONLY_THE_ITEM.test(text) || ONLY_THE_ITEM.test(request) || ONLY_THE_ITEM.test(typed) || ONLY_THE_ITEM.test(` ${normalizeSearch(typed)} `)) return [];
+  const items: ComplementRule["items"] = [];
+  for (const rule of COMPLEMENT_RULES) if (rule.trigger.test(text) || rule.trigger.test(request)) items.push(...rule.items);
+  // The buyer already asked for the complement itself («شامبو وبلسم»): it is not a suggestion.
+  return items.filter((item) => {
+    const head = normalizeSearch(item.search).split(/\s+/u)[0]!;
+    return !text.includes(` ${head} `) && !text.includes(` و${head} `);
+  }).slice(0, 4);
+}
+
+/**
+ * Up to three REAL published listings that complement the request (one per relation, never one of
+ * the direct results), each carrying the reason it is suggested. Empty when nothing real exists.
+ */
+export async function complementListings(
+  market: Parameters<typeof searchMarketplaceListings>[0],
+  request: string,
+  direct: ReadonlySet<string>,
+): Promise<Array<{ listing: ListingRecord; label: string; reason: string }>> {
+  const picked: Array<{ listing: ListingRecord; label: string; reason: string }> = [];
+  for (const item of complementRulesFor(request)) {
+    if (picked.length >= 3) break;
+    const found = (await searchMarketplaceListings(market, { search: item.search, conversational: true, sponsoredPlacement: false, limit: 3 }).catch((): ListingRecord[] => [])) as ListingRecord[];
+    const listing = found.find((candidate) => !direct.has(candidate.id) && !picked.some((entry) => entry.listing.id === candidate.id));
+    if (listing)
+      picked.push({ listing: { ...listing, recommendationReasons: [`مكمّل مقترح — ${item.label}: ${item.reason}`.slice(0, 120)] }, label: item.label, reason: item.reason });
+  }
+  return picked;
+}
+
+/** The sentence that introduces the suggestions; never part of what the buyer asked for. */
+export function complementNote(picked: ReadonlyArray<{ label: string; reason: string }>): string {
+  if (!picked.length) return "";
+  return `وأضفت بعدها ${picked.length === 1 ? "اقتراحًا مكمّلًا اختياريًا" : "اقتراحات مكمّلة اختيارية"} موجودة فعلًا في جاسم: ${picked.map((entry) => `${entry.label} (${entry.reason})`).join("؛ ")}. ليست جزءًا من طلبك؛ قل «بدون اقتراحات» إن لم تردها.`;
+}
+
+/** A result set's direct results: complementary suggestions appended after them are left out. */
+export function directResultIds(set: { resourceIds: readonly string[]; query?: unknown }): string[] {
+  const complements = (set.query as { complements?: Array<{ id?: unknown }> } | null | undefined)?.complements;
+  if (!Array.isArray(complements) || !complements.length) return [...set.resourceIds];
+  const extra = new Set(complements.map((entry) => entry?.id).filter((id): id is string => typeof id === "string"));
+  return set.resourceIds.filter((id) => !extra.has(id));
+}

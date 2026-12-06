@@ -116,7 +116,7 @@ export const SmartStoreCard = z
       .strict(),
     source: z.object({ kind: z.literal("MERCHANT_SYSTEM"), checkedAt: z.string().datetime() }).strict().optional(),
     sections: z.array(SmartSection).max(16),
-    primaryAction: z.object({ kind: z.enum(["ADD_TO_CART", "REVIEW_ORDER", "REQUEST_QUOTE", "BOOK_TEST_DRIVE", "OPEN_MERCHANT_SITE"]), label: text(40) }).strict(),
+    primaryAction: z.object({ kind: z.enum(["ADD_TO_CART", "REVIEW_ORDER", "REQUEST_QUOTE", "BOOK_TEST_DRIVE", "OPEN_MERCHANT_SITE", "CONTACT_SELLER"]), label: text(40) }).strict(),
     quote: z
       .object({ total: SmartMoney, lines: z.array(z.object({ label: text(80), amount: SmartMoney }).strict()).max(24), final: z.boolean(), expiresAt: z.string().datetime().optional() })
       .strict()

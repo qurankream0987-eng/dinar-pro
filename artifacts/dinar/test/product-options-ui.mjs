@@ -50,7 +50,7 @@ try {
   await context.route("https://fonts.gstatic.com/**", (r) => r.fulfill({ status: 200, body: "" }));
   context.on("request", (request) => {
     const url = new URL(request.url());
-    if (/^https?:$/.test(url.protocol) && url.host !== new URL(base).host && !["fonts.googleapis.com", "fonts.gstatic.com"].includes(url.hostname)) report.unexpectedExternalRequests.push(url.hostname);
+    if (/^https?:$/.test(url.protocol) && url.host !== new URL(base).host && !["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"].includes(url.hostname)) report.unexpectedExternalRequests.push(url.hostname);
     if (request.method() === "POST" && /\/api\/smart-store\/cards\/[^/]+\/events$/.test(url.pathname)) report.eventPosts++;
   });
   const page = await context.newPage();

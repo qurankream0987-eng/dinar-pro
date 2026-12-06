@@ -404,7 +404,7 @@ await test("G1-05 exhausted AI never blocks ordinary marketplace actions", async
   const before = modelCalls;
   const listing = await request("/listings", "POST", {
     title: `مصباح طاولة ${runId}`, description: `مصباح طاولة للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "9", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "9", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, free.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const search = await say(other, await conversation(other), `ابحث عن مصباح طاولة ${runId}`);

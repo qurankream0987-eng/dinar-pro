@@ -20,6 +20,10 @@ import app from "../src/app";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 let modelCalls = 0;
 const gateway: ConversationModelGateway = {
@@ -61,7 +65,7 @@ const ids: Record<string, string> = {};
 const bodies: Record<string, Record<string, unknown>> = {};
 async function publish(key: string, body: Record<string, unknown>) {
   bodies[key] = {
-    area: "خلدا", city: "عمان", imageUrl: "", imageUrls: [], inventoryMode: "LIMITED", availableQuantity: 3,
+    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 3,
     fulfilmentType: "PICKUP", pricingMode: "FIXED", attributes: {}, ...body,
   };
   const created = await request("/listings", "POST", { ...bodies[key], clientRequestId: randomUUID() }, seller.cookie);

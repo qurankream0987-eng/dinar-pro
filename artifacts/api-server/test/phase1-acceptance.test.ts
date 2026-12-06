@@ -44,6 +44,10 @@ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { defaultMarketplaceCategoryRules } from "@workspace/api-zod/marketplace-schemas";
 import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 /** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
 const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
@@ -602,7 +606,9 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
         inventoryMode: draftPayload.draft.inventoryMode,
         availableQuantity: Number(draftPayload.draft.availableQuantity),
         fulfilmentType: draftPayload.draft.fulfilmentType,
-        imageUrl: draftPayload.draft.imageUrl ?? "",
+        // Contact-first release: a public listing needs a photo and the seller's consented number.
+        imageUrl: draftPayload.draft.imageUrl || "https://images.example.test/listing.jpg",
+        contactSharing: { phone: true, whatsapp: false },
       },
       cookie,
     );
@@ -770,7 +776,9 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
           ? null
           : Number(payload.draft.availableQuantity ?? "1"),
         fulfilmentType: payload.draft.fulfilmentType,
-        imageUrl: payload.draft.imageUrl ?? "",
+        // Contact-first release: a public listing needs a photo and the seller's consented number.
+        imageUrl: payload.draft.imageUrl || "https://images.example.test/listing.jpg",
+        contactSharing: { phone: true, whatsapp: false },
       };
       const created = await request("/listings", "POST", body, cookie);
       assert.equal(created.status, 201, created.raw);
@@ -1489,6 +1497,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
           availableQuantity: Number(confirmed.availableQuantity),
           imageUrls: confirmed.imageUrls ?? [],
           contactPhone: null,
+          contactSharing: { phone: true, whatsapp: false },
         }, cookie);
         assert.equal(correctedPublication.status, 201, correctedPublication.raw);
         ownedOfferIds.push(correctedPublication.data.id);

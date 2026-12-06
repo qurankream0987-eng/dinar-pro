@@ -16,7 +16,9 @@ import { createServer } from "node:net";
 import { readFile, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import { and, eq, sql } from "drizzle-orm";
+import { localObjectStorage } from "./local-object-storage"; // before the app: routes build storage at import
 import app from "../src/app";
+import { ObjectStorageService } from "../src/lib/objectStorage";
 import {
   db,
   markets,
@@ -37,6 +39,10 @@ import { getModelGatewayCallCount, type ConversationModelGateway } from "../src/
 import { attachTransactionLocation, selectDeliveryMethod } from "../src/lib/delivery";
 import { resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 
 requireSafeReplitDevelopmentDatabase("BDINAR_G3_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -135,7 +141,7 @@ async function register(label: string, activeMarketId = "JO"): Promise<Actor> {
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "الصويفية", city: CITY,
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "", imageUrls: [], ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -225,7 +231,7 @@ await test("setup: accounts, catalogue, a delivery with a precise location, a ma
     category: "أزياء", categoryId: "fashion", area: "الصويفية", city: CITY,
     attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
     inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY",
-    imageUrl: "", imageUrls: [],
+    imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller!.cookie);
   assert.equal(sponsoredUnpriced.status, 201, sponsoredUnpriced.raw);
   ids.sponsoredUnpriced = sponsoredUnpriced.data.id;
@@ -240,7 +246,14 @@ await test("setup: accounts, catalogue, a delivery with a precise location, a ma
   // A provider listing whose title is markup.
   const connection = await request("/provider-connections", "POST", { name: `مزود ${runId}` }, providerHostile!.cookie);
   assert.equal(connection.status, 201);
+  // Contact-first release: a connected store's listing needs a real photo from the owner's storage
+  // and the owner's consent to show its number.
+  const providerPhoto = `/objects/listing-photos/${providerHostile!.id}/${randomUUID()}.jpg`;
+  const storage = new ObjectStorageService();
+  assert.equal(await storage.saveObjectEntityFromBuffer(providerPhoto, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0]), "image/jpeg"), true);
+  await storage.trySetObjectEntityAclPolicy(providerPhoto, { owner: providerHostile!.id, visibility: "private" });
   const pushed = await request("/provider/listings/x-1", "PUT", {
+    images: [providerPhoto], contactSharing: { phone: true },
     title: `<script>window.__xss='provider'</script> فنجان ${TOKEN}`, description: `منتج من نظام متصل ${runId}`, categoryId: "other", unitPrice: "3", currency: "JOD", quantity: 4, fulfilmentType: "PICKUP", area: "الحصن", city: CITY,
   }, "", { Authorization: `Bearer ${connection.data.key}` });
   assert.equal(pushed.status, 201, pushed.raw);
@@ -466,6 +479,7 @@ await test("G3 browser acceptance (production build, real API, Chromium)", async
       env: {
         ...process.env,
         G3_WEB_BASE: web.baseUrl,
+        DINAR_TEST_STORAGE_HOST: localObjectStorage ? new URL(localObjectStorage.endpoint).host : "",
         G3_API_ORIGIN: `http://127.0.0.1:${port}`,
         G3_COOKIES: JSON.stringify(cookies),
         G3_IDS: JSON.stringify(ids),
@@ -604,4 +618,5 @@ await test("server truth behind the browser journeys", async () => {
 await test("teardown", async () => {
   server.close();
   await pool.end();
+  await localObjectStorage?.close();
 });

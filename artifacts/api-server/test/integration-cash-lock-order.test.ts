@@ -21,6 +21,10 @@ import { cashRefundCases, db, orderFinancialEvents, pool } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_INTEGRATION_ACCEPTANCE");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -63,7 +67,7 @@ const seller = await register("بائع ترتيب الأقفال");
 const buyer = await register("مشتري ترتيب الأقفال");
 
 async function confirmedCashOrder(label: string) {
-  const listing = await request("/listings", "POST", { title: `${label} ${runId}`, description: `وصف اختبار ترتيب الأقفال ${label} ${runId}`, category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: "20", availableQuantity: 50, imageUrl: "", imageUrls: [], clientRequestId: randomUUID() }, seller);
+  const listing = await request("/listings", "POST", { title: `${label} ${runId}`, description: `وصف اختبار ترتيب الأقفال ${label} ${runId}`, category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: "20", availableQuantity: 50, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID() }, seller);
   assert.equal(listing.status, 201, listing.text);
   const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: key("order") }, buyer);
   assert.equal(order.status, 201, order.text);

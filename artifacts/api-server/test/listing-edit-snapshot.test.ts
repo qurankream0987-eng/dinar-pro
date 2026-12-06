@@ -14,6 +14,10 @@ import { decideNegotiation, openNegotiation } from "../src/lib/negotiations";
 import { resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -58,7 +62,7 @@ async function publish(label: string, pricingMode: "FIXED" | "NEGOTIABLE") {
     title: `سجادة يدوية ${label} ${runId}`, description: `وصف تفصيلي لاختبار ثبات لقطة الطلب ${label} ${runId}`,
     category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان", attributes: {},
     pricingMode, inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: "50", availableQuantity: 5,
-    imageUrl: "", imageUrls: [], clientRequestId: randomUUID(),
+    imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   }, seller);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;
@@ -69,7 +73,7 @@ async function edit(listingId: string, pricingMode: string, unitPrice: string) {
   return request(`/listings/${listingId}`, "PATCH", {
     title: offer!.data.title, description: offer!.data.description, category: "أخرى", categoryId: "other",
     area: "الصويفية", city: "عمّان", attributes: {}, pricingMode, inventoryMode: "LIMITED",
-    fulfilmentType: "PICKUP", unitPrice, availableQuantity: 3, imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", unitPrice, availableQuantity: 3, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller);
 }
 
@@ -110,7 +114,7 @@ await test("H: simultaneous versioned edits and repeated stale saves cannot over
   const body = {
     title: original!.data.title, description: original!.data.description, category: "أخرى", categoryId: "other",
     area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED",
-    fulfilmentType: "PICKUP", unitPrice: "81", availableQuantity: 3, imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", unitPrice: "81", availableQuantity: 3, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     expectedUpdatedAt: original!.updatedAt.toISOString(),
   };
   const edits = await Promise.all(["أولى", "ثانية"].map(label => request(`/listings/${listingId}`, "PATCH", { ...body, title: `نسخة ${label} ${runId}` }, seller)));

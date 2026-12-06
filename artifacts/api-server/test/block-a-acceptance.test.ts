@@ -24,6 +24,7 @@ import { normalizeSearch } from "../src/ai/search-context";
 import { executeRegisteredTool, ToolRejectedError } from "../src/ai/tool-registry";
 import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
 import { ObjectStorageService } from "../src/lib/objectStorage";
+import { directResultIds } from "../src/lib/complements";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 
@@ -327,7 +328,8 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
         city: fixture.city,
         area: "",
         attributes: fixture.attributes ?? {},
-        imageUrl: "",
+        imageUrl: "https://images.example.test/listing.jpg",
+        contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
         imageUrls: [],
         fulfilmentType: fixture.categoryId === "services" ? "SERVICE" : "PICKUP",
         sellerName: "DINAR Block A Seller",
@@ -357,7 +359,15 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
       .filter((offer) => offer.data.categoryId === "electronics")
       .filter((offer) => ["سماع", "ايفون", "اسود"].every((word) => text(offer).includes(word)))
       .map((offer) => offer.id);
-    assert.deepEqual([...set.resourceIds].sort(), [...expected].sort());
+    assert.deepEqual(directResultIds(set).sort(), [...expected].sort());
+    // Contact-first release: optional complementary suggestions come after the direct results,
+    // each labelled and each a real discoverable listing (never invented).
+    const complementIds = set.resourceIds.filter((id: string) => !directResultIds(set).includes(id));
+    const known = new Set((await discoverable()).map((offer) => offer.id));
+    for (const id of complementIds) assert.ok(known.has(id), `complement ${id} is a real discoverable listing`);
+    assert.deepEqual(set.resourceIds.slice(0, expected.length).sort(), [...expected].sort(), "direct results come first");
+    for (const entry of ((set.query as { complements?: Array<{ id: string; label?: string }> }).complements ?? []))
+      assert.ok(entry.label && complementIds.includes(entry.id), `complement ${entry.id} is labelled`);
     assert.ok(set.resourceIds.includes(id("headsetBlack")));
     for (const excluded of ["headsetWhite", "phoneBlack", "headsetPaused"])
       assert.ok(!set.resourceIds.includes(id(excluded)), `${excluded} must not match`);
@@ -395,7 +405,7 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
       pool = pool.filter(keep);
       const set = await latestSet(conversationId);
       assert.equal(set.query.categoryId, "cars", phrase);
-      assert.deepEqual([...set.resourceIds].sort(), pool.map((offer) => offer.id).sort(), phrase);
+      assert.deepEqual(directResultIds(set).sort(), pool.map((offer) => offer.id).sort(), phrase);
       assertReal(set.resourceIds);
     }
     const sorted = await turn(buyer.cookie, conversationId, "وريني الأرخص");
@@ -436,7 +446,7 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
         normalizeSearch(String(attr(offer, "propertyType"))).includes("شقة") &&
         normalizeSearch(String(offer.data.city)).includes("عمان"),
     );
-    assert.deepEqual([...set.resourceIds].sort(), expected.map((offer) => offer.id).sort());
+    assert.deepEqual(directResultIds(set).sort(), expected.map((offer) => offer.id).sort());
     assert.ok(set.resourceIds.includes(id("flatRent3")));
     assertReal(set.resourceIds);
     accepted.A03 = "PASS";
@@ -454,7 +464,7 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
         text(offer).includes("كنب") &&
         priceOf(offer) < 300,
     );
-    assert.deepEqual([...set.resourceIds].sort(), expected.map((offer) => offer.id).sort());
+    assert.deepEqual(directResultIds(set).sort(), expected.map((offer) => offer.id).sort());
     assert.ok(set.resourceIds.includes(id("sofaCheap")));
     for (const excluded of ["sofaDear", "lamp"])
       assert.ok(!set.resourceIds.includes(id(excluded)), `${excluded} must not match`);

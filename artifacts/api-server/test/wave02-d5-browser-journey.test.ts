@@ -113,7 +113,8 @@ async function publish(actor: Actor, title: string, quantity: number) {
     inventoryMode: "LIMITED",
     availableQuantity: quantity,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, actor.cookie);
   assert.equal(created.status, 201, created.raw);

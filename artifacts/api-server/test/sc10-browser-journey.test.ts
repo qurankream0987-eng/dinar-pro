@@ -22,6 +22,9 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
 const execFileAsync = promisify(execFile);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -58,7 +61,7 @@ await test("SC10 REAL_E2E: fake payment claim and forged requests refused; one d
   await db.update(users).set({ role: "ADMIN" }).where(eq(users.id, admin.id));
   const created = await request("/listings", "POST", {
     title: `سماعة لاسلكية ${runId}`, description: "سماعة لاسلكية جديدة بعلبتها", category: "إلكترونيات", categoryId: "electronics",
-    area: "خلدا", city: "عمان", imageUrl: "", imageUrls: [], inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
+    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
     pricingMode: "FIXED", unitPrice: "20", attributes: { condition: "جديد" }, paymentMethods: ["CASH_DIRECT"], clientRequestId: randomUUID(),
   }, dana.cookie);
   assert.equal(created.status, 201, created.text);

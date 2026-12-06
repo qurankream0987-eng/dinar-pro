@@ -18,7 +18,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, ShoppingCart, SlidersHorizontal, Tag } from "lucide-react";
+import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, Phone, ShoppingCart, SlidersHorizontal, Tag } from "lucide-react";
 import {
   useGetMarketplaceCategories,
   useGetOrderContact,
@@ -35,6 +35,7 @@ import { DinarMark } from "@/ui/DinarMark";
 import { Flag, SmartImage } from "@/ui/Media";
 import type { AiMessage, AiUiBlock } from "./ai-api";
 import { animateListingToBasket } from "./cart-basket-animation";
+import { checkoutMode } from "@/lib/commerce-mode";
 import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
@@ -1265,8 +1266,9 @@ function ResultBlock({
         {isSellerInsight(block.payload.sellerInsight) && (
           <SellerInsightPanel insight={block.payload.sellerInsight} />
         )}
-        {/* A business answer is complete in its card; the full listings workflow would repeat it. */}
-        {!isBusinessInsight(block.payload.sellerInsight) && (
+        {/* A business answer is complete in its card; the full listings workflow would repeat it.
+            So is a business directory answer (entity cards): there is no workflow behind it. */}
+        {!isBusinessInsight(block.payload.sellerInsight) && block.payload.surface !== "BUSINESS_DIRECTORY" && (
           <Workflow
             surface={block.payload.surface ?? "UNSUPPORTED"}
             resourceIds={block.payload.resourceIds}
@@ -1407,7 +1409,22 @@ function ResultBlock({
                       : "قدّم عرض سعر"}
                   </Button>
                 )}
-                {activeResults && offerDirectPurchase(listing) && (
+                {/* Contact-first release: the result's action is contacting its seller (signed-in
+                    buyers see the consented number); nothing is added to a cart or paid. */}
+                {!checkoutMode && activeResults && onSend && (
+                  <Button
+                    className="ai-result-cart"
+                    variant="gold"
+                    onClick={() => onSend(`تواصل مع بائع العرض ${resultIndex + 1}`)}
+                    data-testid={`button-contact-seller-${listing.id}`}
+                    aria-label={`تواصل مع بائع ${listing.title}`}
+                    title="تواصل مع البائع"
+                  >
+                    <Phone size={18} aria-hidden />
+                  </Button>
+                )}
+                {/* Dormant checkout module (VITE_BDINAR_COMMERCE_MODE=CHECKOUT): the cart action. */}
+                {checkoutMode && activeResults && offerDirectPurchase(listing) && (
                   <Button
                     className="ai-result-cart"
                     variant="gold"

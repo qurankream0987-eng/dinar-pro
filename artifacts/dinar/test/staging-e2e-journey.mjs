@@ -126,6 +126,7 @@ try {
   const listing = await seller.api("POST", "/listings", {
     title, description: `منتج تجريبي لاختبار بيئة ستيجنغ فقط (${run}). لا يُباع.`, category: "إلكترونيات", area: "عبدون", city: "عمّان", attributes: { condition: "جديد" },
     unitPrice: "10", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: complete.json.objectPath, imageUrls: [],
+    contactSharing: { phone: true, whatsapp: false }, // the seller consents to show the account number (required to publish)
   });
   check("seller: listing created", listing.status === 201, listing);
   const published = listing.json.status === "PUBLISHED" ? listing : await seller.api("PATCH", `/listings/${listing.json.id}/status`, { action: "RESUME" });

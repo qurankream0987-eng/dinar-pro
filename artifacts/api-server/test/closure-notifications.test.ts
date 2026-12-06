@@ -173,7 +173,7 @@ await test("N-05 privacy, appeal and report decisions notify the person owed the
   const listingId = `notify_${randomUUID().slice(0, 8)}`;
   await db.insert(offers).values({
     id: listingId, sellerId: user.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 10_000, inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0,
-    data: { title: "طاولة للاختبار", description: "طاولة خشبية لاختبار البلاغات.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: "", imageUrls: [], fulfilmentType: "PICKUP", sellerName: "DINAR notify", rating: 0, reviewCount: 0 },
+    data: { title: "طاولة للاختبار", description: "طاولة خشبية لاختبار البلاغات.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, fulfilmentType: "PICKUP", sellerName: "DINAR notify", rating: 0, reviewCount: 0 },
   });
   const [reason] = await db.select().from(moderationReasonCodes).limit(1);
   const report = await request("/reports", "POST", { targetType: "LISTING", targetId: listingId, reasonCode: reason!.code }, reporter.cookie);

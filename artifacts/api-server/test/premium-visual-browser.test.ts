@@ -59,7 +59,7 @@ async function account(name: string) {
 const run = randomUUID().slice(0, 5);
 const sellerCookie = await account("متجر سارة");
 for (const [title, price, condition] of [[`سماعة سوني لاسلكية ${run}`, "85", "جديد"], [`سماعة جي بي ال رياضية ${run}`, "42", "مستعمل"], [`سماعة أبل إيربودز برو ${run}`, "160", "جديد"]] as const) {
-  const created = await request("/listings", "POST", { title, description: `${title} — أصلية مع الضمان والعلبة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"] }, sellerCookie);
+  const created = await request("/listings", "POST", { title, description: `${title} — أصلية مع الضمان والعلبة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, sellerCookie);
   assert.equal(created.status, 201, created.raw);
 }
 

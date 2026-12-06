@@ -1,3 +1,4 @@
+import { assertCheckoutAvailable } from "./commerce-mode";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiResultSets, aiUiBlocks, cartItems, carts, conversations, db, messages, users } from "@workspace/db";
@@ -221,6 +222,7 @@ export async function replaceMarketplaceCart(
   requestedMarketId: string,
   items: CartLine[],
 ) {
+  assertCheckoutAvailable(); // contact-first release: the cart is dormant
   await db.transaction(async (tx) => {
     const [actor] = await tx
       .select()
@@ -309,6 +311,7 @@ export async function addMarketplaceCartItem(input: {
   /** 1B: chosen option value ids (validated and priced by the server). */
   selection?: string[];
 }, outer?: any) {
+  assertCheckoutAvailable(); // contact-first release: the cart is dormant
   const { userId, expectedMarketId, listingId, quantity } = input;
   const selection = normalizeSelection(input.selection);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100)
@@ -401,6 +404,7 @@ export async function addMarketplaceCartItemOnce(input: {
   listingId: string;
   quantity: number;
 }) {
+  assertCheckoutAvailable(); // contact-first release: the cart is dormant
   const { userId, expectedMarketId, conversationId, resultSetId, listingId, quantity } = input;
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100)
     throw fail(400, "الكمية غير صالحة");
@@ -500,6 +504,7 @@ export async function addMarketplaceCartItems(input: {
   expectedMarketId: string;
   items: CartLine[];
 }) {
+  assertCheckoutAvailable(); // contact-first release: the cart is dormant
   if (
     !Array.isArray(input.items) ||
     input.items.length < 1 ||
@@ -577,6 +582,7 @@ export async function updateMarketplaceCartLine(input: {
   /** 1B: which line of this listing ('' = the line without options). */
   selectionKey?: string;
 }) {
+  assertCheckoutAvailable(); // contact-first release: the cart is dormant
   const selectionKey = input.selectionKey ?? "";
   if (
     input.quantity !== null &&

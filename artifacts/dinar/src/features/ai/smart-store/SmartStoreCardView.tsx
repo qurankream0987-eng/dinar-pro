@@ -9,6 +9,7 @@
  * - Notched Royal Blue & Gold header, 44px touch controls, reserved In-Chat Payment slot.
  */
 import { memo, useState } from "react";
+import { Link } from "wouter";
 import {
   BadgeCheck,
   CalendarCheck,
@@ -19,6 +20,7 @@ import {
   Link2,
   Loader2,
   MessageSquareText,
+  Phone,
   Minus,
   Plus,
   RefreshCw,
@@ -486,6 +488,19 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
 
 const SIZE_CLASS = { COMPACT: "max-w-[22.5rem]", MEDIUM: "max-w-[30rem]", WIDE: "max-w-[42.5rem]" } as const;
 
+/** The listing a CONTACT_SELLER action opens: the detailed product, else the first in the grid. */
+function contactTarget(card: SmartStoreCard): string | undefined {
+  for (const section of card.sections) {
+    if (section.kind === "PRODUCT_DETAIL") return section.productId;
+  }
+  for (const section of card.sections) {
+    if (section.kind === "PRODUCT_GRID") {
+      return section.products[0]?.id;
+    }
+  }
+  return undefined;
+}
+
 function ActionIcon({ kind }: { kind: SmartStoreCard["primaryAction"]["kind"] }) {
   if (kind === "OPEN_MERCHANT_SITE") return <ExternalLink size={14} aria-hidden="true" />;
   if (kind === "BOOK_TEST_DRIVE") return <CalendarCheck size={14} aria-hidden="true" />;
@@ -724,6 +739,19 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
           )}
 
           <div className="flex items-center gap-2">
+            {card.primaryAction.kind === "CONTACT_SELLER" ? (
+              contactTarget(card) ? (
+                <Link
+                  href={`/listings/${contactTarget(card)}`}
+                  data-testid="smart-card-primary"
+                  data-action="CONTACT_SELLER"
+                  className="pressable inline-flex min-h-11 items-center justify-center gap-2 rounded-full border border-amber-200/70 bg-gradient-to-l from-[#f7d47c] via-[#f1b944] to-[#e09c24] px-5 py-2 text-xs font-extrabold text-[#111c2d] shadow-[inset_0_1px_0_#fff9e2,0_8px_22px_rgba(241,185,68,0.34)] transition hover:brightness-105"
+                >
+                  <span>{card.primaryAction.label}</span>
+                  <Phone size={14} aria-hidden="true" />
+                </Link>
+              ) : null
+            ) : (
             <button
               type="button"
               data-testid="smart-card-primary"
@@ -740,6 +768,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
               <span>{card.primaryAction.label}</span>
               <ActionIcon kind={card.primaryAction.kind} />
             </button>
+            )}
           </div>
         </footer>
       </div>

@@ -123,6 +123,7 @@ import type {
   DriverLocationSharing,
   DriverLocationUpdateInput,
   DriverLocationUpdateResult,
+  DriverPublicContactInput,
   EmailVerificationChallenge,
   EmailVerificationConfirmation,
   EmailVerificationRequest,
@@ -147,7 +148,9 @@ import type {
   HealthStatus,
   LegalReadinessMarket,
   ListAdminSecurityIncidentsParams,
+  ListAvailableDriversParams,
   ListBusinessVerificationQueueParams,
+  ListSaleReportsParams,
   Listing,
   ListingInput,
   ListingOptionsInput,
@@ -199,6 +202,7 @@ import type {
   ReadinessStatus,
   RemoveConnectReadOnlyTeamBody,
   ResolveAdminDisputeInput,
+  SaleReportAnswerInput,
   SearchConnectCatalogParams,
   SecurityIncident,
   SecurityIncidentDetails,
@@ -3378,6 +3382,473 @@ export const useChangeListingStatus = <TError = ErrorType<void>,
       > => {
       return useMutation(getChangeListingStatusMutationOptions(options), queryClient);
     }
+
+export const getContactListingSellerUrl = (id: string,) => {
+
+
+
+
+  return `/api/listings/${id}/contact`
+}
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Returns the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. Nothing is bought or paid.
+ */
+export const contactListingSeller = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+  return customFetch<ServerValidatedObject>(getContactListingSellerUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getContactListingSellerMutationKey = () => ['contactListingSeller'] as const;
+
+export const getContactListingSellerMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof contactListingSeller>>, TError,ContactListingSellerMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof contactListingSeller>>, TError,ContactListingSellerMutationVariables, TContext> => {
+
+const mutationKey = getContactListingSellerMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof contactListingSeller>>, ContactListingSellerMutationVariables> = (props) => {
+          const {id} = props ?? {};
+
+          return  contactListingSeller(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ContactListingSellerMutationResult = NonNullable<Awaited<ReturnType<typeof contactListingSeller>>>
+
+    export type ContactListingSellerMutationError = ErrorType<void>
+    export type ContactListingSellerMutationVariables = {id: string}
+
+    /**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Returns the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. Nothing is bought or paid.
+ */
+export const useContactListingSeller = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof contactListingSeller>>, TError,ContactListingSellerMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof contactListingSeller>>,
+        TError,
+        ContactListingSellerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getContactListingSellerMutationOptions(options), queryClient);
+    }
+
+export const getListSaleReportsUrl = (params?: ListSaleReportsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/sale-reports?${stringifiedParams}` : `/api/sale-reports`
+}
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. The actor's own sale questions (as buyer or seller); pending=true keeps those awaiting the actor.
+ */
+export const listSaleReports = async (params?: ListSaleReportsParams, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject[]> => {
+
+  return customFetch<ServerValidatedObject[]>(getListSaleReportsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListSaleReportsQueryKey = (params?: ListSaleReportsParams,) => {
+    return [
+    `/api/sale-reports`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListSaleReportsQueryOptions = <TData = Awaited<ReturnType<typeof listSaleReports>>, TError = ErrorType<void>>(params?: ListSaleReportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSaleReports>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListSaleReportsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listSaleReports>>> = ({ signal }) => listSaleReports(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listSaleReports>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListSaleReportsQueryResult = NonNullable<Awaited<ReturnType<typeof listSaleReports>>>
+export type ListSaleReportsQueryError = ErrorType<void>
+
+
+export function useListSaleReports<TData = Awaited<ReturnType<typeof listSaleReports>>, TError = ErrorType<void>>(
+ params: undefined |  ListSaleReportsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSaleReports>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSaleReports>>,
+          TError,
+          Awaited<ReturnType<typeof listSaleReports>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSaleReports<TData = Awaited<ReturnType<typeof listSaleReports>>, TError = ErrorType<void>>(
+ params?: ListSaleReportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSaleReports>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listSaleReports>>,
+          TError,
+          Awaited<ReturnType<typeof listSaleReports>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListSaleReports<TData = Awaited<ReturnType<typeof listSaleReports>>, TError = ErrorType<void>>(
+ params?: ListSaleReportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSaleReports>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. The actor's own sale questions (as buyer or seller); pending=true keeps those awaiting the actor.
+ */
+
+export function useListSaleReports<TData = Awaited<ReturnType<typeof listSaleReports>>, TError = ErrorType<void>>(
+ params?: ListSaleReportsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listSaleReports>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListSaleReportsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getAnswerSaleReportUrl = (id: string,) => {
+
+
+
+
+  return `/api/sale-reports/${id}/answer`
+}
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. One party's own Yes/No answer; the role comes from the record. Strangers get 404.
+ */
+export const answerSaleReport = async (id: string,
+    saleReportAnswerInput: SaleReportAnswerInput, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ServerValidatedObject>(getAnswerSaleReportUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(saleReportAnswerInput)
+  }
+);}
+
+
+
+
+
+export const getAnswerSaleReportMutationKey = () => ['answerSaleReport'] as const;
+
+export const getAnswerSaleReportMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof answerSaleReport>>, TError,AnswerSaleReportMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof answerSaleReport>>, TError,AnswerSaleReportMutationVariables, TContext> => {
+
+const mutationKey = getAnswerSaleReportMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof answerSaleReport>>, AnswerSaleReportMutationVariables> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  answerSaleReport(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AnswerSaleReportMutationResult = NonNullable<Awaited<ReturnType<typeof answerSaleReport>>>
+    export type AnswerSaleReportMutationBody = BodyType<SaleReportAnswerInput>
+    export type AnswerSaleReportMutationError = ErrorType<void>
+    export type AnswerSaleReportMutationVariables = {id: string;data: BodyType<SaleReportAnswerInput>}
+
+    /**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. One party's own Yes/No answer; the role comes from the record. Strangers get 404.
+ */
+export const useAnswerSaleReport = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof answerSaleReport>>, TError,AnswerSaleReportMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof answerSaleReport>>,
+        TError,
+        AnswerSaleReportMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAnswerSaleReportMutationOptions(options), queryClient);
+    }
+
+export const getPutDriverPublicContactUrl = () => {
+
+
+
+
+  return `/api/drivers/me/public-contact`
+}
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. An approved driver publishes (with consent) or withdraws a public number and a declared price note.
+ */
+export const putDriverPublicContact = async (driverPublicContactInput: DriverPublicContactInput, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ServerValidatedObject>(getPutDriverPublicContactUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(driverPublicContactInput)
+  }
+);}
+
+
+
+
+
+export const getPutDriverPublicContactMutationKey = () => ['putDriverPublicContact'] as const;
+
+export const getPutDriverPublicContactMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDriverPublicContact>>, TError,PutDriverPublicContactMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putDriverPublicContact>>, TError,PutDriverPublicContactMutationVariables, TContext> => {
+
+const mutationKey = getPutDriverPublicContactMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putDriverPublicContact>>, PutDriverPublicContactMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putDriverPublicContact(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutDriverPublicContactMutationResult = NonNullable<Awaited<ReturnType<typeof putDriverPublicContact>>>
+    export type PutDriverPublicContactMutationBody = BodyType<DriverPublicContactInput>
+    export type PutDriverPublicContactMutationError = ErrorType<void>
+    export type PutDriverPublicContactMutationVariables = {data: BodyType<DriverPublicContactInput>}
+
+    /**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. An approved driver publishes (with consent) or withdraws a public number and a declared price note.
+ */
+export const usePutDriverPublicContact = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putDriverPublicContact>>, TError,PutDriverPublicContactMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putDriverPublicContact>>,
+        TError,
+        PutDriverPublicContactMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutDriverPublicContactMutationOptions(options), queryClient);
+    }
+
+export const getListAvailableDriversUrl = (params?: ListAvailableDriversParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/drivers/available?${stringifiedParams}` : `/api/drivers/available`
+}
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Approved, available drivers who published a number. No dispatch, tracking or guarantee.
+ */
+export const listAvailableDrivers = async (params?: ListAvailableDriversParams, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject[]> => {
+
+  return customFetch<ServerValidatedObject[]>(getListAvailableDriversUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAvailableDriversQueryKey = (params?: ListAvailableDriversParams,) => {
+    return [
+    `/api/drivers/available`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAvailableDriversQueryOptions = <TData = Awaited<ReturnType<typeof listAvailableDrivers>>, TError = ErrorType<void>>(params?: ListAvailableDriversParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAvailableDrivers>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAvailableDriversQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAvailableDrivers>>> = ({ signal }) => listAvailableDrivers(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAvailableDrivers>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAvailableDriversQueryResult = NonNullable<Awaited<ReturnType<typeof listAvailableDrivers>>>
+export type ListAvailableDriversQueryError = ErrorType<void>
+
+
+export function useListAvailableDrivers<TData = Awaited<ReturnType<typeof listAvailableDrivers>>, TError = ErrorType<void>>(
+ params: undefined |  ListAvailableDriversParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAvailableDrivers>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAvailableDrivers>>,
+          TError,
+          Awaited<ReturnType<typeof listAvailableDrivers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAvailableDrivers<TData = Awaited<ReturnType<typeof listAvailableDrivers>>, TError = ErrorType<void>>(
+ params?: ListAvailableDriversParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAvailableDrivers>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAvailableDrivers>>,
+          TError,
+          Awaited<ReturnType<typeof listAvailableDrivers>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAvailableDrivers<TData = Awaited<ReturnType<typeof listAvailableDrivers>>, TError = ErrorType<void>>(
+ params?: ListAvailableDriversParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAvailableDrivers>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Approved, available drivers who published a number. No dispatch, tracking or guarantee.
+ */
+
+export function useListAvailableDrivers<TData = Awaited<ReturnType<typeof listAvailableDrivers>>, TError = ErrorType<void>>(
+ params?: ListAvailableDriversParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAvailableDrivers>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAvailableDriversQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetDashboardUrl = () => {
 

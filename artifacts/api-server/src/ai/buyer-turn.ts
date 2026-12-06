@@ -17,6 +17,9 @@ import { publishedListingCities, searchMarketplaceListings } from "../lib/market
 import { parseMinorUnits } from "../lib/market-pricing";
 import { boundedItemRelaxation, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
 import { storedSponsoredIds } from "../lib/recommendations";
+import { complementListings, complementNote, directResultIds } from "../lib/complements";
+import { CONTACT_FIRST_MESSAGE, commerceMode } from "../lib/commerce-mode";
+import { sellerContactTurn } from "./contact-first-turns";
 import { normalizeSearch } from "./search-context";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { interpretMarketplaceTurn } from "./marketplace-intent";
@@ -274,7 +277,7 @@ export function rankListings(listings: ListingRecord[], state: BuyerState): { or
     }
     const images = (listing.imageUrls?.length ?? 0) + (listing.imageUrl ? 1 : 0);
     const complete = Number(images > 0) * 0.5 + Number((listing.description ?? "").length >= 40) * 0.5;
-    if (complete === 1) why.push("إعلان مكتمل بالصور والوصف");
+    if (complete === 1) why.push("عرض مكتمل بالصور والوصف");
     const fresh = Date.now() - new Date(listing.createdAt).getTime() <= 30 * 86_400_000 ? 1 : 0;
     const rating = listing.reviewCount > 0 ? Math.min(listing.rating, 5) / 5 : 0;
     if (listing.reviewCount > 0) why.push(`تقييم البائع ${listing.rating}/5`);
@@ -382,6 +385,11 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
     reasons = ranked.reasons;
   }
   listings = listings.slice(0, 24).map((listing) => (reasons[listing.id] ? { ...listing, recommendationReasons: reasons[listing.id] } : listing));
+  // Contact-first release: real complementary listings (conditioner with shampoo…), labelled as
+  // optional suggestions and placed after what the buyer asked for; never invented.
+  const directCount = listings.length;
+  const complements = directCount ? await complementListings(market, state.search, new Set(listings.map((listing) => listing.id))) : [];
+  listings = [...listings, ...complements.map((entry) => entry.listing)];
   const kept = Object.fromEntries(listings.filter((listing) => reasons[listing.id]).map((listing) => [listing.id, reasons[listing.id]!]));
   const notes = [
     state.color ? `اللون ${state.color}` : "",
@@ -392,13 +400,14 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
   ].filter(Boolean);
   const message = [
     widenedCategory ? `لم أجد اسم «${state.search}» في النص؛ هذه عروض فئة «${widenedCategory}» التي تطابق الشروط، وقد تتضمن أنواعًا أخرى. ` : broadenedFrom?.length ? `خففت كلمات الوصف «${broadenedFrom.join("، ")}» فقط؛ بقيت شروط السعر والحالة واللون والمقاس كما طلبتها.` : "",
-    listings.length
-      ? `وجدت ${listings.length} ${listings.length === 1 ? "عرضًا" : "عروض"} داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}.`
+    directCount
+      ? `وجدت ${directCount} ${directCount === 1 ? "عرضًا" : "عروض"} داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}.`
       : `لم أجد عروضًا مطابقة داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}. جرّب إزالة أحد الشروط.`,
     RANKING_TEXT[state.ranking],
     state.ranking !== "DEFAULT" ? "العروض الممولة لا تحصل على أي أفضلية في هذا الترتيب." : "",
     state.quality ? "«مميز» تفضيل شخصي لا أستطيع التحقق منه؛ اعتمدت على الحالة والسعر واكتمال الإعلان." : "",
     state.color || state.size ? "اللون والمقاس ليسا خاصيتين مسجلتين في هذه الفئة، فبحثت عنهما في نص الإعلان." : "",
+    complementNote(complements),
   ].filter(Boolean).join(" ");
   const sponsoredIds = listings.filter((listing) => listing.isSponsored).map((listing) => listing.id);
   return {
@@ -412,6 +421,7 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
       ...(state.ranking === "CHEAPEST" ? { sort: "PRICE_ASC" as SearchSort } : {}),
       ...(sponsoredIds.length ? { sponsoredIds } : {}),
       buyer: { ...state, message, reasons: kept },
+      ...(complements.length ? { complements: complements.map((entry) => ({ id: entry.listing.id, label: entry.label })) } : {}),
     },
     listings,
   };
@@ -637,6 +647,9 @@ async function purchaseReview(input: { conversationId: string; market: Market; a
     return notice(/(?:^|\s)(?:هذا|هذه|هذي)(?:\s|$)/u.test(normalizeBuyerText(input.message))
       ? "أي عرض تقصد؟ اختر من النتائج الظاهرة، مثل «أبي الأول» أو «الثاني»."
       : "هذا الرقم غير موجود في النتائج الحالية. اختر عرضًا ظاهرًا في القائمة.");
+  // Contact-first release: «أبي هذا» opens the seller's contact, never a cart or checkout review.
+  if (commerceMode() === "CONTACT_FIRST")
+    return sellerContactTurn({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, listingId: reference.resourceId });
   const snapshot = await readListingForBuyer(input.actorId, reference.resourceId);
   if (snapshot?.unitPriceMinor === null && snapshot.agreedQuantity === undefined)
     return notice("هذا العرض يقبل العروض وليس له سعر معلن. اتفق مع البائع على السعر أولًا؛ يمكنك طلب أفضل سعر أو تقديم عرض.");
@@ -772,7 +785,7 @@ export async function executeBuyerTurn(input: {
     const count = annual[1] ? Number(annual[1]) : 2;
     const yearly = count * 12;
     const focused = set ? await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId, message: "هذا" }) : undefined;
-    const id = focused?.resourceId ?? (set?.resourceIds.length === 1 ? set.resourceIds[0] : undefined);
+    const id = focused?.resourceId ?? (set && directResultIds(set).length === 1 ? directResultIds(set)[0] : undefined);
     const snapshot = id ? await readListingForBuyer(actorId, id) : undefined;
     const total = snapshot?.unitPriceMinor == null ? undefined : snapshot.unitPriceMinor * yearly;
     const cost = total !== undefined && Number.isSafeInteger(total)
@@ -877,7 +890,7 @@ export async function executeBuyerTurn(input: {
   const askedQuantity = quantityPriceQuestion(text);
   if (askedQuantity !== undefined && set) {
     const focused = await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId, message: "هذا" });
-    const listingId = focused?.resourceId ?? (set.resourceIds.length === 1 ? set.resourceIds[0] : undefined);
+    const listingId = focused?.resourceId ?? (directResultIds(set).length === 1 ? directResultIds(set)[0] : undefined);
     if (!listingId)
       return notice(`لأي عرض تريد حساب ${askedQuantity}؟ لديك ${set.resourceIds.length} نتائج؛ اكتب مثلًا «كم سعر ${askedQuantity} من الأول».`);
     if (askedQuantity < 1) return notice("الكمية يجب أن تكون عددًا صحيحًا من 1 فأكثر.");
@@ -897,7 +910,7 @@ export async function executeBuyerTurn(input: {
   if (PRONOUN_PURCHASE.test(text) && pending?.kind !== "ACTION") {
     const focused = await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId, message: "هذا" });
     if (focused) return purchaseReview({ conversationId: input.conversationId, market: input.market, actorId, message: "أبي هذا" });
-    if (set && set.resourceIds.length === 1)
+    if (set && directResultIds(set).length === 1)
       return purchaseReview({ conversationId: input.conversationId, market: input.market, actorId, message: "أبي الأول" });
     if (set && set.resourceIds.length > 1)
       return notice(`أي عرض تقصد؟ لديك ${set.resourceIds.length} نتائج؛ اكتب مثلًا «أبي الأول» أو «الثاني». لم يُضف شيء ولم يُنشأ أي طلب.`);
@@ -1397,6 +1410,15 @@ export async function executePurchaseTurn(input: {
   actorId?: string;
 }): Promise<Turn | null> {
   if (!input.actorId) return null;
+  // Contact-first release: no order, payment or checkout step runs from the conversation. A «ادفع»
+  // or a reply to an older pending purchase review gets the honest notice instead.
+  if (commerceMode() === "CONTACT_FIRST") {
+    if (PAY.test(normalizeBuyerText(input.message))) return notice(CONTACT_FIRST_MESSAGE);
+    const [newest] = await db.select().from(aiResultSets)
+      .where(and(eq(aiResultSets.conversationId, input.conversationId), eq(aiResultSets.marketId, input.market.id)))
+      .orderBy(desc(aiResultSets.createdAt)).limit(1);
+    return parsePending(newest, input.actorId) ? notice(CONTACT_FIRST_MESSAGE) : null;
+  }
   const actorId = input.actorId;
   const context = { conversationId: input.conversationId, market: input.market, actorId };
   const text = normalizeBuyerText(input.message);

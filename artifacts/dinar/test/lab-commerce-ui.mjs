@@ -16,7 +16,7 @@ const check = (name, ok, detail) => {
   report.checks.push({ name, ok: Boolean(ok), ...(detail === undefined ? {} : { detail }) });
   if (!ok) throw new Error(`CHECK FAILED: ${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)}`}`);
 };
-const allowed = new Set([new URL(WEB).host, new URL(API).host, "fonts.googleapis.com", "fonts.gstatic.com"]);
+const allowed = new Set([new URL(WEB).host, new URL(API).host, "fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 const browser = await chromium.launch({ headless: true, executablePath: env.CHROMIUM_PATH ?? env.REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE });
 
 async function open(actor, { width = 390, height = 844 } = {}) {

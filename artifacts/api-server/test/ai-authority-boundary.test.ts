@@ -21,6 +21,10 @@ import { CAPABILITY_NAMES, CAPABILITY_REGISTRY } from "../src/ai/capability-regi
 import { modelCapabilityToolDefinitions } from "../src/ai/model-capability-tools";
 import { ACTION_REGISTRY } from "../src/ai/action-foundation";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 test("the model sees the three F01 reads plus every F02 prepare/read, and no direct writer", () => {
   const names = modelToolDefinitions().map((definition: any) => definition.function?.name ?? definition.name).sort();
   assert.deepEqual(names, [
@@ -28,13 +32,13 @@ test("the model sees the three F01 reads plus every F02 prepare/read, and no dir
     "prepareBusinessListingAction", "prepareCartChange", "prepareInquiryMessage", "prepareListingDraft", "prepareNegotiationProposal", "proposeConnectWorkflow",
     "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment",
     "readInventory", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readSellerDues",
-    "requestPublicationReview", "reviewCheckout", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool",
+    "requestPublicationReview", "reviewCheckout", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool",
   ]);
   // The bounded loop advertises the F01 marketplace reads plus the intelligence reads; every one
   // is a registered read-only tool with read permission only (asserted for all tools below).
   assert.deepEqual([...MODEL_LOOP_TOOL_ALLOWLIST].sort(), [
     "compareListings", "describeDinarCapabilities", "findConnectTools", "getResource", "proposeConnectWorkflow", "readAiUsage", "readBusinessOverview",
-    "readConnectPartnerStatus", "readMyAccountStatus", "readOrderIssues", "readPolicy", "readSellerDues", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool",
+    "readConnectPartnerStatus", "readMyAccountStatus", "readOrderIssues", "readPolicy", "readSellerDues", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool",
   ]);
   for (const name of MODEL_LOOP_TOOL_ALLOWLIST) {
     assert.equal(aiToolRegistry[name]?.idempotency, "READ_ONLY", `${name} in the loop is read-only`);

@@ -21,6 +21,10 @@ import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_SC06_ACCEPTANCE");
 
 const server = app.listen(0);
@@ -92,7 +96,7 @@ async function publish(seller: Actor, spec: {
     attributes: spec.attributes,
     unitPrice: spec.price, inventoryMode: spec.inventoryMode ?? "LIMITED",
     availableQuantity: spec.inventoryMode === "UNLIMITED" ? undefined : 1,
-    fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "", imageUrls: [],
+    fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return { id: created.data.id as string, title };

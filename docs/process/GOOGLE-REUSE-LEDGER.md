@@ -45,3 +45,15 @@ Classes: Reuse · Integrate · Complete · Improve · Replace.
 
 Estimated saving so far: the card shell, continuity, streaming banner, deal-card stages and agreement
 diff would otherwise be written in P1–P2; rough estimate 4–6 working days. Recorded as an estimate only.
+
+## Core readiness (`claude/core-readiness`, 05/12)
+
+| Google work | Where | Class | What happened | Proof |
+|---|---|---|---|---|
+| (existing) card contract and renderer | `surface-composition.ts`, `ComposedSurfaceView`, `primitives.tsx` | Reuse + Improve | Universal entity cards (`entity-card.ts`) compose the existing surface; added a validated `CALL` action (tel:, LTR `bdi`), a stored-photo `gallery` section and four icons. No second card system | core-entity-cards 15/15, CEW 7/7, CEB-01 |
+| (existing) D2/D3-A business identity and public page | `business-profiles.ts`, `business-catalog.ts` (`publicBusiness`) | Complete | Public phone only with owner consent (E.164, consent time, withdrawal); publish gate for kinds that need a public contact; directory search re-checks `publicBusiness` per row | CE-03…CE-11 |
+| (existing) generic Workflow fallback | `ConversationContent.tsx` | Improve | Suppressed for `BUSINESS_DIRECTORY` only (it showed «هذه الخدمة غير متاحة حاليًا» under real cards) | CEB-01 assertion |
+| (existing) card contract and renderer | `surface-composition.ts`, `primitives.tsx`, `ComposedSurfaceView` | Reuse + Improve | Contact-first release (06/12): the seller-contact card and the offer gallery (main photo first, next/thumbnails/position) compose the existing surface; `CALL` links reused for consented numbers | CF-03, CFB-01 |
+| (existing) smart store card | `smart-store-card.ts`, `SmartStoreCardView.tsx` | Improve | Added `CONTACT_SELLER` primary action; in the default mode a Jassim seller's card leads to «تواصل مع البائع», not a cart | CF-18 |
+| (existing) cart/checkout UI in the conversation and offer page | `ConversationContent.tsx`, `OfferDetails.tsx` | Integrate | Kept intact and dormant behind `VITE_BDINAR_COMMERCE_MODE=CHECKOUT`; default shows «تواصل مع البائع» (also added for offers that need agreement) | block-e 46/46, wave03-d7, lab-commerce (CHECKOUT); block-a, CFB-01 (default) |
+| (existing) G3 seller draft UI journeys | `g3-ui-acceptance.mjs` | Improve | Publish journeys now upload a real photo and choose the account number before publishing; owner view shows that consented number | g3 matches base (only G3-03, pre-existing) |

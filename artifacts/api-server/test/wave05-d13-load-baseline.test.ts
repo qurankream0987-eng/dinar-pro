@@ -26,6 +26,10 @@ import { resolveMarket } from "../src/lib/markets";
 import { submitInquiryMessage } from "../src/lib/inquiries";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE05_LOAD");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -460,7 +464,8 @@ await test("LD-12 write workloads: seller catalog, cart write, checkout, inquiry
         inventoryMode: "LIMITED",
         availableQuantity: 500,
         fulfilmentType: "PICKUP",
-        imageUrl: "",
+        imageUrl: "https://images.example.test/listing.jpg",
+        contactSharing: { phone: true, whatsapp: false },
         imageUrls: [],
         paymentMethods: ["CASH_DIRECT"],
       }),

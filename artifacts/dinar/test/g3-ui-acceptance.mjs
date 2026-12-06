@@ -59,7 +59,8 @@ const contexts = [];
 const consoleTexts = [];
 const urlsSeen = [];
 const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
-const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com"]);
+if (process.env.DINAR_TEST_STORAGE_HOST) allowedHosts.add(process.env.DINAR_TEST_STORAGE_HOST); // the loopback photo store
+const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 
 /** Only a native resource error for this exact injected URL/status may consume its budget. */
 function unexpectedConsoleMessages(messages, injected) {
@@ -819,6 +820,11 @@ try {
       if (!(await missing.count())) break;
       edited = await sendTurn(answerFor(await textOf(missing)));
     }
+    // Contact-first release: a public listing needs a real photo and a number the seller chose.
+    await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: "coat.png", mimeType: "image/png", buffer: PNG }]);
+    await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
+    await sendTurn("هذه صورة المعطف");
+    edited = await sendTurn("استخدم رقم حسابي المسجل");
     const publish = edited.getByTestId("draft-publish");
     await publish.waitFor();
     const review = await clickTurn(publish);
@@ -855,6 +861,11 @@ try {
       await sendTurn(answer);
     }
     await sendTurn("خله بدون سعر، يستقبل عروض");
+    // Contact-first release: a public listing needs a real photo and a number the seller chose.
+    await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: `${id}.png`, mimeType: "image/png", buffer: PNG }]);
+    await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
+    await sendTurn("هذه صورة المنتج");
+    await sendTurn("استخدم رقم حسابي المسجل");
     const draft = latestAssistant().getByTestId("draft-review");
     await draft.waitFor();
     const conversation = await serverConversation();
@@ -880,11 +891,13 @@ try {
     const listing = own.find((row) => !beforeIds.has(row.id));
     assert.ok(listing, "the seller published one new listing through the conversation");
     uiSellerListingIds[id] = listing.id;
-    assert.equal(listing.pricingMode, "OPEN_TO_OFFERS");
-    assert.equal(listing.unitPrice, null);
+    assert.equal(listing.pricingMode, "OPEN_TO_OFFERS", `pricingMode ${listing.pricingMode}`);
+    assert.equal(listing.unitPrice, null, `unitPrice ${listing.unitPrice}`);
     assert.deepEqual(listing.paymentMethods, ["CASH_DIRECT"]);
-    assert.equal(listing.city, city);
-    assert.equal(listing.contactPhone ?? null, null);
+    assert.equal(listing.city, city, `city ${listing.city}`);
+    // Contact-first release: the seller chose «استخدم رقم حسابي المسجل», so the owner's own view shows
+    // that consented account number (buyers see it only through «تواصل مع البائع»).
+    assert.match(listing.contactPhone ?? "", /^\+965\d{8}$/, `contactPhone ${listing.contactPhone}`);
     await page.reload();
     await page.getByTestId("input-ai-composer").waitFor();
     const refreshed = await page.evaluate(async () => (await (await fetch("/api/listings?own=true", { credentials: "include" })).json()));

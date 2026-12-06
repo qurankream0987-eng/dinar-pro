@@ -107,6 +107,16 @@ await test("D3A REAL_UI: one business is created, activated, published, managed 
   assert.ok(businessId, "the intro created the operating profile");
   const [operatingProfile] = await db.select().from(businessOperatingProfiles).where(eq(businessOperatingProfiles.id, businessId));
   const d2BusinessId = operatingProfile!.d2BusinessId;
+  // Contact-first release: the owner gives the business a real photo and a public phone (with
+  // consent) through the profile route; catalog items published from the conversation use them.
+  const own = await request(`/business/profiles/${d2BusinessId}`, "GET", undefined, owner.cookie);
+  assert.equal(own.status, 200, own.raw);
+  const edited = await request(`/business/profiles/${d2BusinessId}`, "PATCH", {
+    expectedRevision: own.data.revision,
+    photos: ["https://images.example.test/business-front.jpg"],
+    contact: { phone: "+962791112255", phoneVisibility: "PUBLIC" },
+  }, owner.cookie);
+  assert.equal(edited.status, 200, edited.raw);
   // Verification is promoted only in this disposable acceptance database. Leave D2 reads backed
   // by the canonical row so profile edits use its real revision and owner membership.
   await db.update(businessProfiles).set({

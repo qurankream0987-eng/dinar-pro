@@ -47,6 +47,10 @@ import { countryByCode, currencies } from "@workspace/global";
 import { defaultMarketplaceCategoryRules } from "@workspace/api-zod/marketplace-schemas";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 const p01TestName =
@@ -292,7 +296,8 @@ const offer = {
   inventoryMode: "LIMITED",
   availableQuantity: 5,
   fulfilmentType: "PICKUP",
-  imageUrl: "",
+  imageUrl: "https://images.example.test/listing.jpg",
+  contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
 };
 await test("A01 verified registration establishes a real session", async () => {
   const r = await request(
@@ -739,7 +744,8 @@ await test("Block B listings keep service availability, contact privacy, and sel
       inventoryMode: "LIMITED",
       availableQuantity: 3,
       fulfilmentType: "PICKUP",
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
       imageUrls: [],
       contactPhone: publicPhone,
       attributes: { condition: "مستعمل" },
@@ -844,7 +850,8 @@ await test("Block B listings keep service availability, contact privacy, and sel
       city: "الكويت",
       unitPrice: "40",
       fulfilmentType: "SERVICE",
-      imageUrl: "",
+      imageUrl: "https://images.example.test/listing.jpg",
+      contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
       imageUrls: [],
       contactPhone: null,
     };

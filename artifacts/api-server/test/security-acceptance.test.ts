@@ -43,6 +43,10 @@ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { startS3CompatibleTestServer } from "./s3-compatible-test-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_SECURITY_ACCEPTANCE");
 
 type TestStoredObject = {
@@ -601,7 +605,8 @@ function listingBody(title: string, price: string, quantity: number) {
     inventoryMode: "LIMITED",
     availableQuantity: quantity,
     fulfilmentType: "PICKUP",
-    imageUrl: "",
+    imageUrl: "https://images.example.test/listing.jpg",
+    contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   };
 }

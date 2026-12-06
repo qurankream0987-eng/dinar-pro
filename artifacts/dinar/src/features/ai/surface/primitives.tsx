@@ -1,9 +1,10 @@
 import { ExternalLinkAction } from "./ExternalLinkAction";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
   ArrowDownRight, ArrowUpRight, BarChart3, Banknote, Briefcase, Check, Circle, Clock3, CreditCard, Gauge, Handshake,
-  Info, MapPin, Megaphone, Minus, PencilLine, Receipt, Send, ShoppingBag, Sparkles, Tag, Truck, User, X, type LucideIcon,
+  Info, MapPin, Megaphone, Minus, PencilLine, Phone, Receipt, Send, ShoppingBag, Sparkles, Stethoscope, Store, Tag, Truck, User,
+  UtensilsCrossed, X, type LucideIcon,
 } from "lucide-react";
 import { Button, buttonClass, type ButtonVariant } from "@/ui/Button";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   CHART: BarChart3, CART: ShoppingBag, TAG: Tag, TRUCK: Truck, PIN: MapPin, HANDSHAKE: Handshake, RECEIPT: Receipt,
   SPARKLE: Sparkles, GAUGE: Gauge, MEGAPHONE: Megaphone, BRIEFCASE: Briefcase, USER: User, INFO: Info, CLOCK: Clock3,
   SEND: Send, EDIT: PencilLine, CHECK: Check, CLOSE: X, CARD: CreditCard, CASH: Banknote,
+  PHONE: Phone, HEALTH: Stethoscope, FOOD: UtensilsCrossed, STORE: Store,
 };
 export function SurfaceIcon({ name, size = 18 }: { name?: IconName; size?: number }) {
   if (!name) return null;
@@ -276,6 +278,14 @@ const EMPHASIS: Record<SurfaceAction["emphasis"], ButtonVariant> = { PRIMARY: "p
  */
 export function SurfaceActionButton({ action, onSend }: { action: SurfaceAction; onSend?: (text: string) => void }) {
   if (action.kind === "EXTERNAL_LINK") return <ExternalLinkAction action={action} />;
+  // A real tel: link to a number its owner published; the number itself stays readable (LTR).
+  if (action.kind === "CALL")
+    return (
+      <a href={`tel:${action.phone}`} className={buttonClass(EMPHASIS[action.emphasis], "sm")} data-testid={action.testId} aria-label={action.label}>
+        <SurfaceIcon name={action.icon ?? "PHONE"} />
+        <bdi dir="ltr" className="tabular-nums">{action.display}</bdi>
+      </a>
+    );
   if (action.kind === "NAVIGATE")
     return (
       <Link href={action.path} className={buttonClass(EMPHASIS[action.emphasis], "sm")} data-testid={action.testId}>
@@ -300,6 +310,77 @@ export function SurfaceActionButton({ action, onSend }: { action: SurfaceAction;
   );
 }
 
+/**
+ * Published photos of the subject as a carousel: the main image (first, as the owner ordered
+ * them) shown large, thumbnails to switch, previous/next buttons and arrow keys. A photo that
+ * fails to load is dropped from view (never replaced by a placeholder that looks like a product).
+ */
+export function Gallery({ label, items }: { label: string; items: Array<{ src: string; alt: string }> }) {
+  const [broken, setBroken] = useState<ReadonlySet<string>>(() => new Set());
+  const [selected, setSelected] = useState(0);
+  const shown = items.filter((item) => !broken.has(item.src));
+  if (!shown.length) return null;
+  const index = Math.min(selected, shown.length - 1);
+  const current = shown[index]!;
+  const drop = (src: string) => setBroken((known) => new Set([...known, src]));
+  const go = (step: number) => setSelected((index + step + shown.length) % shown.length);
+  return (
+    <div
+      className="ds-gallery"
+      role="group"
+      aria-roledescription="carousel"
+      aria-label={label}
+      data-count={shown.length}
+      data-testid="surface-gallery"
+      tabIndex={shown.length > 1 ? 0 : undefined}
+      onKeyDown={(event) => {
+        if (shown.length < 2) return;
+        // RTL-aware: the arrow that points "forward" in the reading direction moves forward.
+        const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+        if (event.key === "ArrowLeft") { event.preventDefault(); go(rtl ? 1 : -1); }
+        if (event.key === "ArrowRight") { event.preventDefault(); go(rtl ? -1 : 1); }
+      }}
+    >
+      <figure className="ds-gallery-main" aria-live="polite">
+        <img src={current.src} alt={current.alt} decoding="async" onError={() => drop(current.src)} data-testid="surface-gallery-main" />
+        {shown.length > 1 && (
+          <figcaption className="ds-gallery-count" data-testid="surface-gallery-position">{index + 1} / {shown.length}</figcaption>
+        )}
+      </figure>
+      {shown.length > 1 && (
+        <>
+          <div className="ds-gallery-nav">
+            <button type="button" className="ds-gallery-step" aria-label="الصورة السابقة" onClick={() => go(-1)} data-testid="surface-gallery-prev">‹</button>
+            <button type="button" className="ds-gallery-step" aria-label="الصورة التالية" onClick={() => go(1)} data-testid="surface-gallery-next">›</button>
+          </div>
+          <ul className="ds-gallery-thumbs">
+            {shown.map((item, position) => (
+              <li key={item.src}>
+                <button
+                  type="button"
+                  aria-label={`الصورة ${position + 1} من ${shown.length}`}
+                  aria-current={position === index ? "true" : undefined}
+                  onClick={() => setSelected(position)}
+                  data-testid={`surface-gallery-thumb-${position + 1}`}
+                >
+                  <img src={item.src} alt="" loading="lazy" decoding="async" onError={() => drop(item.src)} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** An option's main photo; hidden when it fails to load. */
+function OptionImage({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return <img className="ds-option-image" src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+}
+
 export function ActionRow({ items, onSend }: { items: SurfaceAction[]; onSend?: (text: string) => void }) {
   const offered = items.filter((action) => action.kind !== "SEND" || onSend);
   if (!offered.length) return null;
@@ -317,6 +398,7 @@ export function OptionList({ label, layout, items, onSend }: Omit<Section<"optio
     <ul className="ds-options" data-layout={layout} data-count={items.length} aria-label={label}>
       {items.map((item) => (
         <li key={item.key} className="ds-option" data-highlighted={item.highlighted || undefined} data-status={item.status} data-testid={item.testId}>
+          {item.image && <OptionImage src={item.image.src} alt={item.image.alt} />}
           <div className="ds-option-head">
             <h4 className="ds-option-title">{item.title}</h4>
             {item.badge && <SurfaceBadge {...item.badge} />}

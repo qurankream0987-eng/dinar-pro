@@ -2534,6 +2534,20 @@ body:has(.dinar-chatgpt) {
 .ds-notice[data-tone="SUCCESS"] { color: var(--ds-ok); background: color-mix(in srgb, var(--ds-ok) 10%, transparent); }
 
 /* Actions: footer row; on a narrow card every button takes the full row. */
+.ds-gallery { position: relative; display: grid; gap: var(--ds-2); min-width: 0; outline-offset: 3px; }
+.ds-gallery-main { position: relative; margin: 0; overflow: hidden; border-radius: 14px; aspect-ratio: 4 / 3; max-height: 22rem; background: var(--ds-surface-2, rgba(127,127,127,.08)); }
+.ds-gallery-main img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.ds-gallery-count { position: absolute; inset-block-end: 8px; inset-inline-end: 8px; padding: 2px 8px; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font-size: .75rem; direction: ltr; }
+.ds-gallery-nav { position: absolute; inset-inline: 0; top: 0; display: flex; justify-content: space-between; align-items: center; aspect-ratio: 4 / 3; max-height: 22rem; padding-inline: 6px; pointer-events: none; }
+.ds-gallery-step { pointer-events: auto; width: 2.25rem; height: 2.25rem; border: 0; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff; font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.ds-gallery-step:focus-visible, .ds-gallery-thumbs button:focus-visible { outline: 2px solid var(--ds-accent, #c9a227); outline-offset: 2px; }
+.ds-gallery-thumbs { display: flex; gap: var(--ds-2); margin: 0; padding: 0 0 2px; list-style: none; overflow-x: auto; scroll-snap-type: x mandatory; }
+.ds-gallery-thumbs > li { flex: 0 0 auto; scroll-snap-align: start; }
+.ds-gallery-thumbs button { display: block; width: 3.5rem; height: 3.5rem; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; background: none; cursor: pointer; }
+.ds-gallery-thumbs button[aria-current="true"] { border-color: var(--ds-accent, #c9a227); }
+.ds-gallery-thumbs img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.ds-option-image { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; margin-block-end: var(--ds-2); background: var(--ds-surface-2, rgba(127,127,127,.08)); }
+.ds-actions a[href^="tel:"] bdi, .ds-option-action a[href^="tel:"] bdi { unicode-bidi: isolate; white-space: nowrap; }
 .ds-actions { display: flex; flex-wrap: wrap; gap: var(--ds-2); padding-top: var(--ds-1); }
 .ds-actions > * { flex: 0 1 auto; }
 .ds-card :is(.ds-actions, .ds-option-action) .dinar-button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--ds-gold-line); }

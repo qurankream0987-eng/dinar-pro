@@ -26,6 +26,10 @@ import { execFile } from "node:child_process";
 import { readFile, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 const FLOOR = Number(process.env.DINAR_MULTITURN_FLOOR ?? "1");
 const HELD_OUT_FLOOR = Number(process.env.DINAR_MULTITURN_HELD_OUT_FLOOR ?? "1");
 
@@ -69,7 +73,7 @@ const ids: Record<string, string> = {};
 const prices: Record<string, string> = {};
 async function publish(key: string, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
-    area: "خلدا", city: "عمان", imageUrl: "", imageUrls: [], inventoryMode: "LIMITED", availableQuantity: 1,
+    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);

@@ -1903,13 +1903,45 @@ try {
         await confirm.waitFor({ timeout: 20_000 });
         check((await mine()) === 0, "signing in published nothing");
         await shot(page, `guest-sell-review-after-sign-in-${width}`);
+        // Contact-first release: a public listing needs a real photo and a number the seller
+        // chose. Signed in now, the seller adds both (a real upload to the loopback store, then
+        // the account's own number) and only then confirms.
+        await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([
+          new URL("../../../docs/visual-qa/create-390.png", import.meta.url).pathname,
+        ]);
+        await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor({ timeout: 20_000 });
+        await send(page, "هذه صورة المنتج");
+        await send(page, "استخدم رقم حسابي المسجل");
+        check((await mine()) === 0, "adding the photo and number published nothing");
+        // Same path as a signed-in seller: «نشر العرض» on the updated draft opens the publish
+        // review, and only «تأكيد النشر» publishes.
+        // The review opened right after sign-in went stale when the draft changed; the server
+        // expires it and asks for a fresh review (nothing published), so the seller presses
+        // «نشر العرض» on the current card again.
+        const staleNotices = [];
+        for (let round = 0; round < 3; round += 1) {
+          const latestReply = assistants(page).last();
+          if (await latestReply.getByTestId("draft-publish-confirm").count()) break;
+          const publishAgain = latestReply.getByTestId("draft-publish");
+          if (!(await publishAgain.count())) break;
+          const publishBefore = await assistants(page).count();
+          await publishAgain.click();
+          const reply = await settle(page, publishBefore);
+          if (/تغيّرت/.test(reply.text)) staleNotices.push(round);
+          check((await mine()) === 0, "a stale or fresh review alone published nothing");
+        }
+        const confirmNow = assistants(page).last().getByTestId("draft-publish-confirm");
+        await confirmNow.waitFor({ timeout: 45_000 }).catch(async (error) => {
+          await shot(page, `guest-sell-no-confirm-${width}`);
+          throw new Error(`${error.message}\nlast reply: ${(await assistants(page).last().innerText()).slice(0, 600)}`);
+        });
         const confirmBefore = await assistants(page).count();
-        await confirm.click();
+        await confirmNow.click();
         await settle(page, confirmBefore);
         await expect.poll(mine, { timeout: 20_000 }).toBe(1);
         const overflowX = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         check(overflowX <= 0, `no horizontal overflow at ${width}`, String(overflowX));
-        results.push({ width, steps, overflowX });
+        results.push({ width, steps, overflowX, staleReviewNotices: staleNotices.length });
       } finally { await context.close(); }
     }
     return { results, source: "real preview (guest draft engine), login, guest-handoff and publish APIs with the production web UI" };

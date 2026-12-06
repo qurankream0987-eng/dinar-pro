@@ -18,6 +18,10 @@ import { resolveMarket } from "../src/lib/markets";
 import { saveDemandRequest } from "../src/lib/demand-requests";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
@@ -84,21 +88,22 @@ const search = await product({ name: "إبراز في البحث", productType: 
 const demand = await product({ name: "روح بيع لي", productType: "DEMAND_CAPTURE", categoryId: "electronics", priceMinor: 4_000, durationDays: 10 });
 const serviceSearch = await product({ name: "إبراز خدمة", productType: "SPONSORED_SEARCH", categoryId: "services", priceMinor: 3_000, durationDays: 7 });
 
-const PHOTO = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmYTAiLz48L3N2Zz4=";
+// A real-photo form (publication accepts https or stored listing photos only; not data: URIs).
+const PHOTO = "https://images.example.test/ads-product.png";
 async function publish(seller: { cookie: string }, title: string, categoryId = "electronics", category = "إلكترونيات", withImage = true) {
   const service = categoryId === "services";
   const r = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة مع الضمان والكرتونة الأصلية وتوصيل داخل عمان`, category, categoryId, area: "خلدا", city: "عمان",
     ...(service ? { attributes: {}, inventoryMode: "UNLIMITED", availableQuantity: null, fulfilmentType: "SERVICE" } : { attributes: { condition: "جديد" }, inventoryMode: "LIMITED", availableQuantity: 100, fulfilmentType: "PICKUP" }),
-    unitPrice: "40.000", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"],
+    unitPrice: "40.000", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(r.status, 201, r.raw);
   const id = r.data.id as string;
   // The product photo (hero and sidebar show it); tests that need a listing without one say so.
-  if (withImage) {
-    const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, id));
-    await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), imageUrl: PHOTO, imageUrls: [PHOTO] } }).where(eq(offers.id, id));
-  }
+  const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, id));
+  // A listing without a photo can no longer be published; «without a photo» is a legacy record,
+  // simulated after a real publication by removing the photo (as an old row would have none).
+  await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), ...(withImage ? { imageUrl: PHOTO, imageUrls: [PHOTO] } : { imageUrl: "", imageUrls: [] }) } }).where(eq(offers.id, id));
   return id;
 }
 const subjectL = (listingId: string) => ({ kind: "LISTING", listingId });
@@ -164,7 +169,7 @@ test("CMP-03 prices differ by market: the same placement is priced by each marke
   const seller = await account("kw");
   assert.equal((await request("/account/market", "PATCH", { marketId: "KW" }, seller.cookie)).status, 200);
   const listingId = await (async () => {
-    const res = await request("/listings", "POST", { title: `هاتف كويت ${run}`, description: "هاتف جديد بالكرتونة الأصلية مع ضمان سنة كاملة وتوصيل", category: "إلكترونيات", categoryId: "electronics", area: "السالمية", city: "الكويت", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [], paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
+    const res = await request("/listings", "POST", { title: `هاتف كويت ${run}`, description: "هاتف جديد بالكرتونة الأصلية مع ضمان سنة كاملة وتوصيل", category: "إلكترونيات", categoryId: "electronics", area: "السالمية", city: "الكويت", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
     return res.status === 201 ? (res.data.id as string) : undefined;
   })();
   if (!listingId) return; // KW listing rules may differ in this environment; the JO/KW catalogs are still separate rows.

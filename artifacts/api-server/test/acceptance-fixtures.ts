@@ -131,8 +131,11 @@ export async function seedAcceptanceFixtures(requested: AcceptanceFixtureModule[
           reservedQuantity: 0,
           data: {
             ...listing,
-            // Sample fixture media must remain local/unknown; never depend on an external CDN.
-            imageUrl: listing.imageUrl?.startsWith("/") && !listing.imageUrl.startsWith("//") ? listing.imageUrl : "",
+            // Sample fixture media must remain local/unknown; never depend on an external CDN. Public
+            // listings need a photo and a consented number, so non-local samples use the reserved
+            // fixture host (RFC 2606 «.test»; served locally in the isolated browser runs).
+            imageUrl: listing.imageUrl?.startsWith("/objects/listing-photos/") ? listing.imageUrl : "https://images.example.test/seed.jpg",
+            contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
             area: listing.fulfilmentType === "DIGITAL" ? "عن بُعد" : market.countryNameAr,
             rating: 0,
             reviewCount: 0,
