@@ -164,3 +164,21 @@ test("G11-6 DINAR_DEAL_TERMS=false: card and terms 404; nothing recorded (rollba
     process.env.DINAR_DEAL_TERMS = "true";
   }
 });
+
+test("G11-7 recalling the deal in words opens the terms record (payments OFF), never a payment row", async () => {
+  const token = randomUUID().slice(0, 4);
+  const lamp = await request("/listings", "POST", {
+    title: `ثريا نحاسية ${token}`, description: "منتج للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
+    attributes: {}, unitPrice: "90.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+  }, seller.cookie);
+  assert.equal(lamp.status, 201, lamp.raw);
+  const placed = await request("/orders", "POST", { listingId: lamp.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `g11r-${randomUUID()}` }, buyer.cookie);
+  assert.equal(placed.status, 201, placed.raw);
+  assert.equal((await terms(placed.data.id, seller, { type: "PROPOSE", place: "الشميساني" })).status, 200);
+  const recalled = await (await conversation(buyer))(`وين وصلت صفقة الثريا النحاسية ${token}؟`);
+  assert.equal(recalled.payload.surface, "DEAL_CARD", recalled.body);
+  assert.equal(recalled.deal.termsOnly, true);
+  assert.match(recalled.body, /سجل الاتفاق/);
+  assert.match(recalled.body, /بانتظار موافقتك/);
+  assert.equal(await paymentRows(placed.data.id), 0);
+});

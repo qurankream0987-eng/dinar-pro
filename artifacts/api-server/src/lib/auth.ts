@@ -284,6 +284,9 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     phoneSignup: !phoneVerificationRequired() || getPhoneVerificationProvider() !== undefined,
     // G-13: whether the client may offer PDF catalog upload (DINAR_CATALOG_IMPORT, off by default).
     catalogImport: catalogImportEnabled(),
+    // G-10: email signup (deferred-phone launch mode) and password reset by email code.
+    emailSignup: emailAuthEnabled() && phoneVerificationDeferred(),
+    passwordReset: emailAuthEnabled(),
   });
 });
 const phoneVerificationChallengeLimit = createAuthRateLimitMiddleware((req) => {
