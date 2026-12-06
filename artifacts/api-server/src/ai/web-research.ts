@@ -4,24 +4,38 @@
  * the query (Codex's publicResearchQuery: no personal data, no secrets), asks the provider, reads at
  * most three result pages through the hardened reader (web-reader.ts), and returns them as
  * UNTRUSTED_EVIDENCE_ONLY. Search snippets are labelled as snippets, never as verified page text.
- * No provider is registered in this repository: activation needs a provider choice, key and budget.
+ * G-09: a provider comes from configuration (search-providers.ts) unless a test registered one; it
+ * is OFF unless the flag, provider and credential are all set (and, in production, Owner approval).
  */
 import { publicResearchQuery } from "./research-source-contract";
 import { checkUrl, readWebPage, type WebPage } from "./web-reader";
 import type { ResearchScope } from "./research-source-contract";
 import type { ModelToolDefinition } from "./model-gateway";
+import { searchConfigurationFromEnv, withDailyLimit } from "./search-providers";
 
 export type SearchHit = { url: string; title: string; snippet: string };
 export type SearchProvider = { name: string; search(query: string, limit: number, signal: AbortSignal): Promise<SearchHit[]> };
 
-let provider: SearchProvider | undefined;
-/** Registration point for an approved provider (and the test seam). Returns the previous one. */
+let registered: SearchProvider | undefined;
+/** Registration point for an explicitly supplied provider (and the test seam). Returns the previous one. */
 export function registerSearchProvider(next: SearchProvider | undefined): SearchProvider | undefined {
-  const previous = provider;
-  provider = next;
+  const previous = registered;
+  registered = next;
   return previous;
 }
-export const webSearchEnabled = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_WEB_SEARCH_ENABLED === "true" && Boolean(provider);
+// The configured provider is built once per configuration, so its daily counter persists.
+let configured: { signature: string; provider?: SearchProvider } | undefined;
+function configuredProvider(env: NodeJS.ProcessEnv): SearchProvider | undefined {
+  const signature = ["DINAR_WEB_SEARCH_ENABLED", "DINAR_WEB_SEARCH_PROVIDER", "DINAR_WEB_SEARCH_PRODUCTION_APPROVED", "DINAR_WEB_SEARCH_DAILY_LIMIT", "DINAR_DEPLOYMENT_ENV", "NODE_ENV", "DINAR_SEARXNG_URL"]
+    .map((name) => `${name}=${env[name] ?? ""}`).join("|") + `|keys=${["DINAR_BRAVE_SEARCH_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_GOOGLE_CSE_API_KEY", "DINAR_GOOGLE_CSE_ENGINE_ID"].map((name) => (env[name] ? "1" : "0")).join("")}`;
+  if (configured?.signature !== signature) {
+    const config = searchConfigurationFromEnv(env);
+    configured = { signature, ...(config.status === "READY" ? { provider: withDailyLimit(config.provider, config.dailyLimit) } : {}) };
+  }
+  return configured.provider;
+}
+const activeProvider = (env: NodeJS.ProcessEnv = process.env) => registered ?? configuredProvider(env);
+export const webSearchEnabled = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_WEB_SEARCH_ENABLED === "true" && Boolean(activeProvider(env));
 
 export const SEARCH_WEB_TOOL: ModelToolDefinition = {
   name: "searchWeb",
@@ -44,6 +58,7 @@ const MAX_HITS = 6;
 const MAX_PAGES = 3;
 
 export async function runWebResearch(rawQuery: unknown, scope: ResearchScope, deadlineAt: number): Promise<ResearchOutcome> {
+  const provider = activeProvider();
   if (!provider || !webSearchEnabled()) return { status: "REJECTED", code: "SEARCH_DISABLED" };
   const query = publicResearchQuery((rawQuery as { query?: unknown } | undefined)?.query);
   if (!query) return { status: "REJECTED", code: "QUERY_NOT_PUBLIC" };
