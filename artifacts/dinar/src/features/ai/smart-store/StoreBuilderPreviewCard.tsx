@@ -142,6 +142,21 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
             </div>
           )}
 
+          {/* Server-Provided Review Details (never client-invented checklists) */}
+          {business.reviewLines && business.reviewLines.length > 0 && (
+            <ul
+              className="space-y-1.5 rounded-xl border border-border/60 bg-background/60 p-3 text-xs"
+              data-testid="store-builder-server-review-lines"
+              aria-label={isEn ? "Business details from server" : "تفاصيل النشاط من الخادم"}
+            >
+              {business.reviewLines.map((line, index) => (
+                <li key={index} className="text-foreground">
+                  {line}
+                </li>
+              ))}
+            </ul>
+          )}
+
           {/* Real Draft / Catalog Counts */}
           <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
             <span>

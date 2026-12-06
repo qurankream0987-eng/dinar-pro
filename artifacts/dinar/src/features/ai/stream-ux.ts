@@ -58,7 +58,8 @@ export function dedupeBlocks(blocks: AiUiBlock[]): AiUiBlock[] {
 export function mergeStreamDelta(currentBody: string, delta: string): string {
   if (!delta) return currentBody;
   if (!currentBody) return delta;
-  if (delta === currentBody) return currentBody;
+  // Guard only against multi-word full-body replay snapshots, never single repeated tokens (e.g. "ها" + "ها").
+  if (delta.length >= 12 && /\s/.test(delta) && delta === currentBody) return currentBody;
   return currentBody + delta;
 }
 

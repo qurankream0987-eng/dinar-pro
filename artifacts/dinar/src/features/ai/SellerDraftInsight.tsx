@@ -4,6 +4,7 @@ import { Button } from "@/ui/Button";
 import { SmartImage } from "@/ui/Media";
 import { PendingNotice } from "./SmartSurfaces";
 import { conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
+import { adaptDraftReviewToUniversalCard } from "./universal-engine/entity-adapters";
 /** Block F1: server-built draft review (provenance, missing fields) and seller insight. The client only renders them. */
 type ReviewField = { field: string; label: string; value: string | number | null; source: string; needsConfirmation: boolean };
 export type DraftReview = { fields: ReviewField[]; missingFields: { field: string; label: string }[]; actions: string[] };
@@ -49,6 +50,7 @@ const HERO_FIELDS = new Set(["title", "unitPrice", "images"]);
  */
 export function DraftReviewPanel({ review, step, active = false, onSend, photos = [], presentation }: { review: DraftReview; step?: string; active?: boolean; onSend?: (text: string) => void; photos?: string[]; presentation?: DraftPresentation }) {
   const [preview, setPreview] = useState(false);
+  const universalCard = adaptDraftReviewToUniversalCard({ review, step, photos, active });
   const publishReview = step === "publish_review";
   const known = review.fields.filter((field) => field.value !== null && field.value !== "");
   const byField = (name: string) => known.find((field) => field.field === name);
@@ -70,6 +72,8 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
       className="ai-surface draft-card mt-3 text-sm"
       aria-label={preview ? "معاينة الإعلان كما يراه المشتري" : "مراجعة المسودة"}
       data-testid="draft-review"
+      data-entity-type={universalCard.entityType}
+      data-publication-status={universalCard.publicationStatus}
       data-image={image}
       data-density={compact ? "COMPACT" : "FULL"}
       data-details={presentation?.details ?? "BESIDE"}
@@ -102,6 +106,7 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
       <div className="draft-card-body">
         <div className="draft-card-status">
           <span className="draft-card-badge" data-testid="draft-status-badge">{preview ? "معاينة" : "مسودة · غير منشورة"}</span>
+          <span className="draft-card-source" data-testid="draft-entity-badge">{universalCard.entityLabelAr}</span>
         </div>
         {presentation?.price === "TOP" && priceLine}
         <h3 className="draft-card-title" data-testid="draft-field-title" data-source={title?.source}>
