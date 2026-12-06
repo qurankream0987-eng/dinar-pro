@@ -128,14 +128,36 @@ const REPLIT_OPENAI_MODEL = "gpt-5-mini";
  * (DINAR_AI_BASE_URL + DINAR_AI_MODEL + DINAR_AI_API_KEY); nothing is chosen for the owner.
  * `slot: "FALLBACK"` reads the DINAR_AI_FALLBACK_* variables; a fallback exists only when set.
  */
+/** Owner decision (2026-12-06): the production model family is Google Gemma 4. */
+export const APPROVED_PRODUCTION_MODEL_FAMILY = /^google\/gemma-4-[a-z0-9.-]+$/i;
+
 export function resolveAIProviderConfiguration(
   env: NodeJS.ProcessEnv = process.env,
   slot: "PRIMARY" | "FALLBACK" | "HEAVY" = "PRIMARY",
+): AIProviderConfiguration {
+  const configuration = resolveProviderSlot(env, slot);
+  // No silent substitution: in staging/production every slot (primary, fallback, heavy) must be a
+  // Gemma 4 model unless the owner explicitly allows another family.
+  if (
+    deploymentRequiresProviderSafety(env) &&
+    env.DINAR_AI_ALLOW_NON_GEMMA !== "true" &&
+    !APPROVED_PRODUCTION_MODEL_FAMILY.test(configuration.requestedModel)
+  )
+    throw new Error(`${slot} model must be a Google Gemma 4 model in staging/production (DINAR_AI_ALLOW_NON_GEMMA is not set).`);
+  return configuration;
+}
+
+function resolveProviderSlot(
+  env: NodeJS.ProcessEnv,
+  slot: "PRIMARY" | "FALLBACK" | "HEAVY",
 ): AIProviderConfiguration {
   const deploymentRestricted = deploymentRequiresProviderSafety(env);
   if (env.DINAR_GEMMA_FREE_ONLY === "true" && slot !== "PRIMARY")
     throw new Error("DINAR_GEMMA_FREE_ONLY does not allow fallback providers.");
   const prefix = slot === "PRIMARY" ? "DINAR_AI_" : slot === "FALLBACK" ? "DINAR_AI_FALLBACK_" : "DINAR_AI_HEAVY_";
+  // Development keeps its Groq default; staging/production never get a default model.
+  if (deploymentRestricted && !env[`${prefix}PROVIDER`]?.trim())
+    throw new Error(`${prefix}PROVIDER must be set explicitly in staging/production; there is no default model.`);
   const configured = (env[`${prefix}PROVIDER`] ?? (slot === "PRIMARY" ? "GROQ" : "")).trim().toUpperCase();
   const model = env[`${prefix}MODEL`]?.trim();
   if (configured === "GROQ") {
@@ -1301,7 +1323,12 @@ export async function transcribeVoiceRecording(
   mimeType: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ text: string; durationSeconds?: number }> {
-  const configuration = resolveAIProviderConfiguration(env);
+  let configuration: AIProviderConfiguration;
+  try {
+    configuration = resolveAIProviderConfiguration(env);
+  } catch {
+    throw new AIProviderError("GROQ", "NOT_CONFIGURED", GROQ_TRANSCRIPTION_MODEL);
+  }
   if (configuration.provider !== "GROQ")
     throw new AIProviderError(
       configuration.provider,

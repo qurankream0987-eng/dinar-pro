@@ -750,6 +750,17 @@ export const MAX_MODEL_INPUT_CHARS =
   SYSTEM_PROMPT.length + CANONICAL_REQUEST_INSTRUCTION.length + 1 + MAX_HISTORY_CHARS + MAX_CONTEXT + MAX_SERVER_CONTEXT + MAX_ACTION_RECEIPTS_CHARS + MAX_CONVERSATION_MEMORY_CHARS + ACTION_RECEIPTS_FRAMING + MAX_TOOL_FEEDBACK_CHARS + TOOL_FEEDBACK_FRAMING + MAX_MESSAGE + CONTEXT_FRAMING + 600 + HISTORY_TURNS + 3;
 
 let sharedGateway: Promise<ConversationModelGateway> | undefined;
+/**
+ * A configuration error (missing provider, non-Gemma model in production, invalid OpenRouter
+ * routing) becomes a typed NOT_CONFIGURED failure, so the turn degrades honestly instead of failing.
+ */
+function configuredGateway(): Promise<ConversationModelGateway> {
+  return createConversationModelGateway().catch((error: unknown) => {
+    if (error instanceof AIProviderError) throw error;
+    logger.error({ event: "dinar_ai_configuration_invalid", reason: error instanceof Error ? error.message.slice(0, 200) : "invalid" }, "AI configuration invalid");
+    throw new AIProviderError("UNKNOWN" as AIProvider, "NOT_CONFIGURED", "UNCONFIGURED");
+  });
+}
 const modelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
   family: "AI_TEXT",
   providerKey: "configured-development-ai",
@@ -757,7 +768,7 @@ const modelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
   environments: ["development"],
   marketIds: ["*"],
   create: () => {
-    sharedGateway ??= createConversationModelGateway();
+    sharedGateway ??= configuredGateway();
     return sharedGateway;
   },
 };
@@ -775,7 +786,20 @@ const stagingModelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
   environments: ["staging"],
   marketIds: ["JO"],
   create: () => {
-    sharedGateway ??= createConversationModelGateway();
+    sharedGateway ??= configuredGateway();
+    return sharedGateway;
+  },
+};
+
+/** Production (owner-approved markets only, see productionAiApprovedFor): the same configured gateway. */
+const productionModelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
+  family: "AI_TEXT",
+  providerKey: "configured-production-ai",
+  mode: "LIVE",
+  environments: ["production"],
+  marketIds: ["*"],
+  create: () => {
+    sharedGateway ??= configuredGateway();
     return sharedGateway;
   },
 };
@@ -797,7 +821,7 @@ export async function modelGatewayFor(
     family: "AI_TEXT",
     market,
     environment,
-    registrations: [modelGatewayRegistration, stagingModelGatewayRegistration],
+    registrations: [modelGatewayRegistration, stagingModelGatewayRegistration, productionModelGatewayRegistration],
   });
 }
 
