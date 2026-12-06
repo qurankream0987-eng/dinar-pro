@@ -11,7 +11,7 @@ mkdirSync('.test-build', { recursive: true });
 // One bundle per run (same folder, so paths relative to the bundle still resolve): suites that run in
 // parallel and share an entry (seed, fixtures) never read a bundle another run is still writing.
 const bundle = `.test-build/${entry}.${process.pid}.mjs`;
-await build({ entryPoints: [`test/${entry}.ts`], bundle: true, platform: 'node', format: 'esm', outfile: bundle, external: ['pg-native', 'pino', 'pino-http'], logLevel: 'warning', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
+await build({ entryPoints: [`test/${entry}.ts`], bundle: true, platform: 'node', format: 'esm', outfile: bundle, external: ['pg-native', 'pino', 'pino-http', 'pdfjs-dist', 'pdfjs-dist/*', 'tesseract.js', 'tesseract.js-core'], logLevel: 'warning', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
 // Opt-in log privacy scan: the suite writes its fixture sentinels to a file; everything the process
 // prints (server logs included) is captured and must contain none of them.
 const sentinelFile = process.env.BDINAR_LOG_SCAN === '1' ? `.test-build/${entry}.${process.pid}.log-sentinels.json` : undefined;

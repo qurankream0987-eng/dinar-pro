@@ -362,5 +362,9 @@
   {
     "tag": "0090_top_bar_placement",
     "sha256": "3dd7bd9562591b11a2a276c84d7ac9aacc720ba917f61f8078f3eeecd90708b6"
+  },
+  {
+    "tag": "0091_catalog_pdf_ocr",
+    "sha256": "6607882717a6b725b6989a95377921de6da7132b4c253cf28e05e6f2a018353a"
   }
 ]

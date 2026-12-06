@@ -4531,3 +4531,4 @@ export const catalogImports = pgTable(
   ],
 );
 export * from "./push";
+export * from "./catalog";
