@@ -57,7 +57,21 @@ import { DEFAULT_MARKET } from "@workspace/global";
 import {
   AUTH_RATE_LIMIT_SCOPE,
   createAuthRateLimitMiddleware,
+  consumeRateLimit,
 } from "./auth-rate-limiter";
+import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
+import { renderVerificationEmail } from "./resend-notifications";
+import {
+  EMAIL_CODE_TTL_MS,
+  EMAIL_VERIFIED_TTL_MS,
+  emailAuthEnabled,
+  issueEmailTicket,
+  normalizeEmail,
+  passwordFingerprint,
+  readEmailTicket,
+  renderAccountExistsEmail,
+  renderPasswordResetEmail,
+} from "./email-auth-tickets";
 import {
   getPhoneVerificationProvider,
   matchesPhoneVerificationCode,
@@ -534,11 +548,26 @@ router.post("/auth/register", registrationLimit, async (req, res) => {
     return;
   }
   const { country, activeMarketId } = signupMarket;
+  // G-10: an email-verification ticket is honoured only with the flag on and the deferred-phone
+  // mode; otherwise the field is ignored and today's phone rules apply unchanged.
+  let emailSignup: string | undefined;
+  const emailToken = (req.body as { emailVerificationToken?: unknown })?.emailVerificationToken;
+  if (emailToken !== undefined && emailAuthEnabled() && phoneVerificationDeferred()) {
+    const ticket = readEmailTicket(emailToken, "signup-verified");
+    const confirm = (req.body as { phoneNumberConfirm?: unknown })?.phoneNumberConfirm;
+    let confirmed = false;
+    try { confirmed = normalizePhone(b.phoneCountryCode, confirm).normalizedPhone === phone.normalizedPhone; } catch { confirmed = false; }
+    if (!ticket) { res.status(400).json({ error: "رمز التحقق من البريد غير صالح أو منتهي الصلاحية" }); return; }
+    if (!confirmed) { res.status(400).json({ error: "اكتب رقم الهاتف مرتين بالشكل نفسه" }); return; }
+    emailSignup = ticket.email;
+  }
   const passwordHash = await hashPassword(b.password);
   const user = await db.transaction(async (tx) => {
     const now = new Date();
     let phoneVerified = false;
-    if (b.verificationToken) {
+    if (emailSignup) {
+      // G-10: verified email + phone typed twice (unverified), only in the deferred-phone launch mode.
+    } else if (b.verificationToken) {
       if (!(await consumePhoneVerification(tx, b.verificationToken, phone.normalizedPhone, now))) return { kind: "unverified" as const };
       phoneVerified = true;
     } else if (phoneVerificationRequired()) {
@@ -555,8 +584,9 @@ router.post("/auth/register", registrationLimit, async (req, res) => {
         activeMarketId,
         passwordHash,
         phoneVerified,
+        ...(emailSignup ? { email: emailSignup, emailVerifiedAt: now } : {}),
       })
-      .onConflictDoNothing({ target: users.normalizedPhone })
+      .onConflictDoNothing()
       .returning();
     if (!created) return { kind: "duplicate" as const };
     await grantPremiumTrialAtSignup(tx, created.id, now);
@@ -982,4 +1012,95 @@ router.post(
   res.json({ ok: true });
   },
 );
+// ─── G-10: email signup code and password reset (DINAR_EMAIL_SIGNUP; 404 when off) ─────────────
+const EMAIL_SIGNUP_COOKIE = "bdinar_email_signup";
+const EMAIL_RESET_COOKIE = "bdinar_email_reset";
+const emailCookieOptions = { ...cookieOptions, sameSite: "strict" as const, maxAge: EMAIL_CODE_TTL_MS };
+const EMAIL_ACCEPTED = { ok: true, message: "إذا كان البريد صالحًا فسيصلك رمز خلال دقائق." };
+const emailLimit = createAuthRateLimitMiddleware((req) => {
+  const email = normalizeEmail(req.body?.email);
+  return email ? { scope: "email-auth", value: email } : undefined;
+});
+/** Tests replace the sender; production keeps the Resend gate (staging allowlist only). */
+let emailSender: (input: Parameters<typeof sendResendEmail>[0]) => Promise<unknown> = (input) => sendResendEmail(input);
+export function setEmailSenderForTests(sender: typeof emailSender) { emailSender = sender; }
+async function sendQuietly(input: Parameters<typeof sendResendEmail>[0]) {
+  try { await emailSender(input); } catch (error) {
+    // Never revealed to the caller: the response is identical whether or not delivery happened.
+    console.warn("[auth] email delivery failed", (error as { code?: string })?.code ?? "EMAIL_DELIVERY");
+  }
+}
+/** Six-digit code attempts per email: far below the 10^6 code space. */
+async function codeAttemptAllowed(email: string) {
+  return (await consumeRateLimit([{ scope: "email-code", value: email }], 900, 5)) === null;
+}
+const emailFeatureGate: RequestHandler = (_req, res, next) => {
+  if (!emailAuthEnabled()) { res.status(404).json({ error: "غير متاح" }); return; }
+  next();
+};
+const EmailBody = z.object({ email: z.string().max(320) }).strict();
+const EmailCodeBody = z.object({ email: z.string().max(320), code: z.string().regex(/^\d{6}$/) }).strict();
+const ResetBody = z.object({ email: z.string().max(320), code: z.string().regex(/^\d{6}$/), password: z.string().min(12).max(128), confirmPassword: z.string().max(128) }).strict();
+
+router.post("/auth/email/challenge", emailFeatureGate, emailLimit, async (req, res): Promise<void> => {
+  const parsed = EmailBody.safeParse(req.body);
+  const email = parsed.success ? normalizeEmail(parsed.data.email) : undefined;
+  if (!email || !phoneVerificationDeferred()) { res.status(400).json({ error: "البريد الإلكتروني غير صالح" }); return; }
+  const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, email));
+  const code = newEmailVerificationCode();
+  res.cookie(EMAIL_SIGNUP_COOKIE, issueEmailTicket({ purpose: "signup-code", email, code, ttlMs: EMAIL_CODE_TTL_MS }), emailCookieOptions);
+  const message = existing ? renderAccountExistsEmail() : renderVerificationEmail(code);
+  await sendQuietly({ to: email, ...message, idempotencyKey: `signup:${randomUUID()}` });
+  res.status(202).json(EMAIL_ACCEPTED);
+});
+
+router.post("/auth/email/verify", emailFeatureGate, emailLimit, async (req, res): Promise<void> => {
+  const parsed = EmailCodeBody.safeParse(req.body);
+  const email = parsed.success ? normalizeEmail(parsed.data.email) : undefined;
+  if (!parsed.success || !email) { res.status(400).json({ error: "الرمز غير صالح" }); return; }
+  if (!(await codeAttemptAllowed(email))) { res.status(429).json({ error: "محاولات كثيرة. حاول لاحقًا." }); return; }
+  const ticket = readEmailTicket(req.cookies?.[EMAIL_SIGNUP_COOKIE], "signup-code", { email, code: parsed.data.code });
+  if (!ticket) { res.status(400).json({ error: "رمز التحقق غير صالح أو منتهي الصلاحية" }); return; }
+  res.clearCookie(EMAIL_SIGNUP_COOKIE, { ...cookieOptions, sameSite: "strict" as const });
+  res.json({ emailVerificationToken: issueEmailTicket({ purpose: "signup-verified", email, ttlMs: EMAIL_VERIFIED_TTL_MS }) });
+});
+
+router.post("/auth/password/reset-request", emailFeatureGate, emailLimit, async (req, res): Promise<void> => {
+  const parsed = EmailBody.safeParse(req.body);
+  const email = parsed.success ? normalizeEmail(parsed.data.email) : undefined;
+  if (!email) { res.status(400).json({ error: "البريد الإلكتروني غير صالح" }); return; }
+  const [user] = await db.select().from(users).where(and(eq(users.email, email), isNotNull(users.emailVerifiedAt)));
+  const eligible = user && user.passwordHash && canHoldSession(user.status) ? user : undefined;
+  const code = newEmailVerificationCode();
+  // An unknown address still gets a well-formed ticket, bound to a fingerprint that matches nothing.
+  const fingerprint = eligible ? passwordFingerprint(eligible.passwordHash!) : randomBytes(24).toString("base64url");
+  res.cookie(EMAIL_RESET_COOKIE, issueEmailTicket({ purpose: "reset-code", email, code, fingerprint, ttlMs: EMAIL_CODE_TTL_MS }), emailCookieOptions);
+  if (eligible) await sendQuietly({ to: email, ...renderPasswordResetEmail(code), idempotencyKey: `reset:${randomUUID()}` });
+  res.status(202).json(EMAIL_ACCEPTED);
+});
+
+router.post("/auth/password/reset", emailFeatureGate, emailLimit, async (req, res): Promise<void> => {
+  const parsed = ResetBody.safeParse(req.body);
+  const email = parsed.success ? normalizeEmail(parsed.data.email) : undefined;
+  if (!parsed.success || !email || parsed.data.password !== parsed.data.confirmPassword) {
+    res.status(400).json({ error: "راجع الرمز وكلمة المرور (12 حرفًا على الأقل) وتأكيدها" }); return;
+  }
+  if (!(await codeAttemptAllowed(email))) { res.status(429).json({ error: "محاولات كثيرة. حاول لاحقًا." }); return; }
+  const ticket = readEmailTicket(req.cookies?.[EMAIL_RESET_COOKIE], "reset-code", { email, code: parsed.data.code });
+  const invalid = () => res.status(400).json({ error: "رمز الاستعادة غير صالح أو منتهي الصلاحية" });
+  if (!ticket?.fingerprint) { invalid(); return; }
+  const passwordHash = await hashPassword(parsed.data.password);
+  const done = await db.transaction(async (tx) => {
+    const [user] = await tx.select().from(users).where(and(eq(users.email, email), isNotNull(users.emailVerifiedAt))).for("update");
+    if (!user?.passwordHash || !canHoldSession(user.status) || passwordFingerprint(user.passwordHash) !== ticket.fingerprint) return undefined;
+    await tx.update(users).set({ passwordHash, updatedAt: new Date() }).where(eq(users.id, user.id));
+    await tx.delete(sessions).where(eq(sessions.userId, user.id));
+    return user;
+  });
+  if (!done) { invalid(); return; }
+  await invalidateSellerEmployeeSessionsForActor(done.id, "LOGOUT").catch(() => undefined);
+  res.clearCookie(EMAIL_RESET_COOKIE, { ...cookieOptions, sameSite: "strict" as const });
+  res.json({ ok: true });
+});
+
 export default router;
