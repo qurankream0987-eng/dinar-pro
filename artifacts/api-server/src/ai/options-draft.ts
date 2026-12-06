@@ -386,6 +386,8 @@ function sectionsOf(text: string): Chunk[] {
   return chunks;
 }
 
+const DEICTIC_TITLE = /^(?:(?:this|that|the|my|our)\s+)?(?:products?|items?|listings?|offers?|ones?)$|^(?:هذا|هذه|ذلك|تلك|المنتج|الاعلان|العرض|السلعه|المنتجات|الاعلانات)$/iu;
+
 /** The product the seller named: «خيارات برغر اللحم» → برغر اللحم. */
 function productTitleOf(text: string): string | undefined {
   const match =
@@ -394,6 +396,9 @@ function productTitleOf(text: string): string | undefined {
   if (!match) return undefined;
   const title = match[1].replace(/\s+(?:هذا|هذه|المنتج)$/u, "").trim();
   if (!title || NOT_A_VALUE.test(bare(title)) || /^(?:لهذا|لهذه|لمنتجاتي|لكل)/u.test(title)) return undefined;
+  // A deictic reference («this product», «هذا المنتج») names no product: the conversation's own
+  // context decides, exactly as it does when no name is given at all.
+  if (DEICTIC_TITLE.test(title)) return undefined;
   return title;
 }
 

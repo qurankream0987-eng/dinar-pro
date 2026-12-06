@@ -9,7 +9,7 @@
  */
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
-import { aiResultSets, db, offers } from "@workspace/db";
+import { aiResultSets, conversations, db, offers } from "@workspace/db";
 import { ListingOptionsInput } from "@workspace/api-zod/product-options";
 import type { marketFor } from "../lib/markets";
 import { listingOptionsOf, productOptionsEnabled, setListingOptions } from "../lib/product-options";
@@ -65,10 +65,16 @@ type OwnedListing = {
 const OPTION_WORDS = /(?:خيار|خيارات|احجام|حجم|مقاس|مقاسات|الوان|لون|اضافات|اضافه|سعه|سعات|خامه|خامات|ابعاد|نوع|انواع)/;
 /** Managing options: a buyer asking «هل فيه سعة 256؟» is never a seller turn. */
 const MANAGEMENT_WORDS = /(?:اضف|اضيف|ضيف|احذف|امسح|شيل|اجعل|خلي|خلى|غير|عدل|اعرض|ورني|وريني|اريد|ابغى|بدي|حط|ابدل|خيارات)/;
+// English: the same two conditions (a group noun AND a managing verb), so an English buyer's
+// «does it come in size 44?» stays a buyer turn.
+const OPTION_WORDS_EN = /\b(?:options?|sizes?|colou?rs?|variants?|capacit(?:y|ies)|materials?|dimensions?|add ons?|flavou?rs?)\b/;
+const MANAGEMENT_WORDS_EN = /\b(?:add|adding|remove|removing|delete|set|change|edit|update|make|show|list|create|disable|enable|options?)\b/;
 
 export function isProductOptionsRequest(message: string) {
   const folded = foldArabic(message);
-  return OPTION_WORDS.test(folded) && MANAGEMENT_WORDS.test(folded);
+  const arabic = OPTION_WORDS.test(folded) && MANAGEMENT_WORDS.test(folded);
+  const english = OPTION_WORDS_EN.test(folded) && MANAGEMENT_WORDS_EN.test(folded);
+  return arabic || english;
 }
 
 async function ownedListings(market: Market, actorId: string): Promise<OwnedListing[]> {
@@ -204,8 +210,9 @@ export async function executeProductOptionsTurn(input: {
   let listing: OwnedListing | undefined;
   if (parsed.productTitle) {
     const match = bestMatch(owned, parsed.productTitle);
-    if (match && "ambiguous" in match) {
-      const numbered = match.ambiguous.slice(0, 5);
+    const ambiguous = match && "ambiguous" in match ? match.ambiguous : undefined;
+    if (ambiguous) {
+      const numbered = ambiguous.slice(0, 5);
       return choicesTurn(
         `${t("أي منتج تقصد؟", "Which product do you mean?")}\n${numbered.map((item, index) => `${index + 1}. ${item.title}`).join("\n")}\n${t("اكتب رقمه أو اسمه.", "Reply with its number or its name.")}`,
         input.actorId,
@@ -305,29 +312,11 @@ export async function executeProductOptionsTurn(input: {
   const validation = validateDraft(merged.draft);
   const ask = merged.asks[0];
   if (!validation.length && !ask) {
-    // A complete draft: stored as a PENDING review, shown as a card. Nothing is written yet.
-    await db.insert(aiResultSets).values({
-      id: previewId,
-      conversationId: input.conversationId,
-      marketId: input.market.id,
-      query: {
-        kind: "LISTING_PREVIEW",
-        ownerId: input.actorId,
-        listingId: listing.id,
-        operation: "OPTIONS",
-        status: "PENDING",
-        // The exact product state the card was built from; a later change makes the review stale.
-        expectedUpdatedAt: new Date(row[0].updatedAt).toISOString(),
-        optionsBody: toListingOptionsInput(merged.draft),
-        fieldLabel: "خيارات المنتج",
-        beforeValue: summarizeDraft({ groups: applyOptionsEdits(stored, [], { baseMinor, scale }).draft.groups }, { scale, currency }),
-        afterValue: summarizeDraft(merged.draft, { scale, currency }),
-        listingTitle: listing.title,
-        request: input.message.slice(0, 2000),
-      },
-      resourceIds: [listing.id],
-      expiresAt: new Date(Date.now() + 30 * 60 * 1000),
-    });
+    // A complete draft: a PENDING review, shown as a card. Nothing is written yet. The turn's own
+    // transaction persists this result set (routes/ai.ts) — the same path every other review card
+    // uses — so the review cannot be written twice.
+    const beforeValue = summarizeDraft({ groups: applyOptionsEdits(stored, [], { baseMinor, scale }).draft.groups }, { scale, currency });
+    const afterValue = summarizeDraft(merged.draft, { scale, currency });
     return {
       tool: "productOptions",
       version: 1,
@@ -337,7 +326,21 @@ export async function executeProductOptionsTurn(input: {
         resultSetId: previewId,
         resourceIds: [listing.id],
         resourceId: listing.id,
-        query: { kind: "SELLER_CONTEXT", ownerId: input.actorId },
+        query: {
+          kind: "LISTING_PREVIEW",
+          ownerId: input.actorId,
+          listingId: listing.id,
+          operation: "OPTIONS",
+          status: "PENDING",
+          // The exact product state the card was built from; a later change makes the review stale.
+          expectedUpdatedAt: new Date(row[0].updatedAt).toISOString(),
+          optionsBody: toListingOptionsInput(merged.draft),
+          fieldLabel: "خيارات المنتج",
+          beforeValue,
+          afterValue,
+          listingTitle: listing.title,
+          request: input.message.slice(0, 2000),
+        },
         listings: [],
         managementPreview: {
           previewId,
@@ -345,8 +348,8 @@ export async function executeProductOptionsTurn(input: {
           listingId: listing.id,
           listingTitle: listing.title,
           fieldLabel: "خيارات المنتج",
-          beforeValue: summarizeDraft({ groups: applyOptionsEdits(stored, [], { baseMinor, scale }).draft.groups }, { scale, currency }),
-          afterValue: summarizeDraft(merged.draft, { scale, currency }),
+          beforeValue,
+          afterValue,
           status: "PENDING",
         },
         optionsPreview: cardPayload({ previewId, mode: "REVIEW", listing, market: input.market, draft: merged.draft, status: "PENDING" }),
@@ -400,6 +403,14 @@ export async function saveOptionsPreview(input: {
       .for("update")
       .limit(1);
     if (!set) throw Object.assign(new Error("المعاينة غير موجودة"), { status: 404 });
+    // Ownership through the conversation that owns the review — the same rule the confirmation path
+    // in seller-management.ts applies, so another seller's preview is a plain 404.
+    const [owner] = await tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.id, set.conversationId), eq(conversations.ownerUserId, input.ownerId), eq(conversations.marketId, input.market.id)))
+      .limit(1);
+    if (!owner) throw Object.assign(new Error("المعاينة غير موجودة"), { status: 404 });
     const query = set.query as { kind?: string; ownerId?: string; listingId?: string; status?: string; expectedUpdatedAt?: string };
     if (query.kind !== "LISTING_PREVIEW" || query.ownerId !== input.ownerId || query.status !== "PENDING")
       throw Object.assign(new Error("المعاينة غير صالحة أو انتهت"), { status: 409 });

@@ -924,7 +924,8 @@ export async function executeSellerListingManagementTurn(input: {
         await expire();
         // The listing changed since the review: the old confirmation is void; review again
         // with the current values instead of applying what the seller saw before.
-        if (status === 409 && preview.request) {
+        // An options review is re-opened by asking for the options again, not by this path.
+        if (status === 409 && preview.request && preview.operation !== "OPTIONS") {
           const fresh = await createListingPreview(context, preview.listingId, preview.operation, preview.request);
           fresh.result.prompt = `تغيّر الإعلان منذ المعاينة، فألغيت التأكيد السابق. هذه معاينة جديدة بالقيم الحالية؛ أكّد أو ألغِ.`;
           return fresh;

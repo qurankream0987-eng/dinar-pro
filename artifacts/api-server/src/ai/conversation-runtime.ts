@@ -58,12 +58,12 @@ import { displayInteraction } from "./display-preference";
 import {
   executeSellerAdviceTurn,
   executeSellerListingManagementTurn,
-  executeProductOptionsTurn,
   explicitMarketingTruthRefusal,
   isMarketingRequest,
   isSellerBusinessQuestion,
   isBareRemainingQuestion,
 } from "./seller-management";
+import { executeProductOptionsTurn } from "./option-turn";
 import { executeEmploymentTurn, isEmploymentQuery } from "./employment-turn";
 import { deliveryIntent, normalizeDeliveryText, executeDeliveryTurn, isDeliveryQuery } from "./delivery-turn";
 import { executePromotionTurn, explainSponsoredPlacement, isPromotionQuery } from "./promotion-turn";

@@ -14,6 +14,7 @@ const ACTION_LABEL: Record<AiListingManagementPreview["action"], string> = {
   PAUSE: "تأكيد الإيقاف",
   RESUME: "تأكيد الاستئناف",
   ARCHIVE: "تأكيد الأرشفة",
+  OPTIONS: "تأكيد الخيارات",
 };
 
 const STATUS_LABEL: Record<AiListingManagementPreview["status"], string> = {

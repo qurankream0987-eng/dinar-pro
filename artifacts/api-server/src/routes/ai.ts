@@ -2288,7 +2288,7 @@ router.post(
 router.put("/ai/options-previews/:id", requireAuth, async (req, res): Promise<void> => {
   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
   const market = await marketFor(req);
-  const groups = ListingOptionsInput.safeParse((req.body as { groups?: unknown } | null)?.groups);
+  const groups = ListingOptionsInput.safeParse({ groups: (req.body as { groups?: unknown } | null)?.groups });
   if (!groups.success) throw fail(400, groups.error.issues[0]?.message ?? "بيانات الخيارات غير صالحة");
   const previewId = String(req.params.id);
   if (!/^[0-9a-f-]{36}$/i.test(previewId)) throw fail(400, "المعاينة غير صالحة");
