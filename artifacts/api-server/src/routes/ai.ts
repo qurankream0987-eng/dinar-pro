@@ -1,4 +1,5 @@
 import { withReplyDraftSink } from "../ai/reply-draft-stream";
+import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCard } from "../lib/deal-payments/service";
@@ -2283,6 +2284,17 @@ router.post("/ai/employment-actions/:id/action", requireAuth, async (req, res) =
   );
 });
 
+// G-06: the composer's Stop. Only the caller's own in-flight turn in their own conversation;
+// the turn ends as failed (retryable with the same message id) and its usage settles as CANCELLED.
+router.post("/ai/conversations/:id/turns/:messageId/cancel", requireAuth, async (req, res) => {
+  if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+  const { id } = requestData(SendAiConversationTurnParams, { id: req.params.id });
+  const messageId = String(req.params.messageId ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(messageId)) throw fail(400, "معرّف الرسالة غير صالح");
+  const { conversation } = await ownedConversation(req, id);
+  res.json({ cancelled: cancelTurn({ turnId: messageId, actorId: req.actor!.id, conversationId: conversation.id }) });
+});
+
 router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
   const { id } = requestData(SendAiConversationTurnParams, req.params);
@@ -2490,7 +2502,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
     let draftSeq = 0;
     const draftTurn = (message: string) =>
-      withReplyDraftSink((text) => send(res, { type: "draft", seq: ++draftSeq, text }), () => runTurn(message));
+      runCancellableTurn({ turnId: userMessageId, actorId: req.actor!.id, conversationId: conversation.id }, () =>
+        withReplyDraftSink((text) => send(res, { type: "draft", seq: ++draftSeq, text }), () => runTurn(message)));
     let execution = await draftTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
@@ -2979,7 +2992,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         }).where(eq(messages.id, userMessageId));
     });
     const code =
-      error instanceof ToolRejectedError
+      error instanceof TurnCancelledError
+        ? "AI_TURN_CANCELLED"
+        : error instanceof ToolRejectedError
         ? "AI_TOOL_REJECTED"
         : error instanceof AIProviderError
           ? "AI_PROVIDER_ERROR"

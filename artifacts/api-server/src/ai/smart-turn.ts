@@ -1,3 +1,4 @@
+import { throwIfTurnCancelled, TurnCancelledError } from "./turn-cancel";
 import { operationStateFor } from "./operation-state";
 import { normalizeMarketplaceText } from "./arabic-normalization";
 import { parseStructuredSearch } from "./search-query";
@@ -2314,6 +2315,7 @@ export async function executeModelFallback(
       toolFeedback,
     };
     for (let round = 0; round <= limits.maxToolCalls; round += 1) {
+      throwIfTurnCancelled();
       drafted = await draftWithClaimGuard(gateway, input.message, loopContext, tiering, deadlineAt);
       const settledRound = await settleAiUsage(currentReservationId, {
         outcome: usageOutcome(drafted.outcome),
@@ -2488,7 +2490,10 @@ export async function executeModelFallback(
     }
   } catch (error) {
     if (!currentReservationSettled)
-      await settleAiUsage(currentReservationId, { outcome: "PROVIDER_FAILED", providerCalls: 1 }).catch(() => undefined);
+      await settleAiUsage(currentReservationId, {
+        outcome: error instanceof TurnCancelledError ? "CANCELLED" : "PROVIDER_FAILED",
+        providerCalls: 1,
+      }).catch(() => undefined);
     throw error;
   }
   if (!drafted) throw new Error("The model turn did not run.");

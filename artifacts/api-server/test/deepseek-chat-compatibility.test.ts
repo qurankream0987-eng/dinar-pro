@@ -557,6 +557,55 @@ await test("DS-12 disconnect mid-turn: one provider call, settled reservation, n
   console.log("DS-12", JSON.stringify({ providerRequests: deepseekRequests.length - before, reservation: reservations[0]?.status, retryStatus: retry.status }));
 });
 
+await test("DS-12C explicit Stop (G-06): only the owner stops, the turn ends at once, usage settles CANCELLED, same id retries", async () => {
+  const actor = await register("Stop");
+  const stranger = await register("StopStranger");
+  const conv = await conversation(actor);
+  const message = "اشرح لي باختصار ما هي الفائدة المركبة.";
+  const reply = "الفائدة المركبة هي فائدة تُحسب على الأصل وعلى الفوائد السابقة.";
+  script(message,
+    { delayMs: 3_000, body: turn({ responseKind: "CONVERSATIONAL_RESPONSE", goal: "GENERAL", confidence: 0.9, conversationalReply: reply }) },
+    { body: turn({ responseKind: "CONVERSATIONAL_RESPONSE", goal: "GENERAL", confidence: 0.9, conversationalReply: reply }) });
+  const clientMessageId = randomUUID();
+  const before = deepseekRequests.length;
+  const startedAt = Date.now();
+  const response = await fetch(`${base}/ai/conversations/${conv}/turns`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", Cookie: actor.cookie },
+    body: JSON.stringify({ message, clientMessageId }),
+  });
+  const reader = response.body!.getReader();
+  assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"status"/u);
+  for (let waited = 0; waited < 3_000 && deepseekRequests.length === before; waited += 20) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(deepseekRequests.length - before, 1, "the model call is in flight");
+  const foreign = await request(`/ai/conversations/${conv}/turns/${clientMessageId}/cancel`, "POST", {}, stranger.cookie);
+  assert.notEqual(foreign.data?.cancelled, true, "another user cannot stop this turn");
+  const own = await request(`/ai/conversations/${conv}/turns/${clientMessageId}/cancel`, "POST", {}, actor.cookie);
+  assert.equal(own.status, 200, own.raw);
+  assert.equal(own.data.cancelled, true);
+  while (!(await reader.read()).done) { /* drain */ }
+  const stoppedAfterMs = Date.now() - startedAt;
+  assert.ok(stoppedAfterMs < 2_500, `the turn ended without waiting for the model (${stoppedAfterMs} ms)`);
+  const [stopped] = await db.select().from(messages).where(eq(messages.id, clientMessageId));
+  assert.equal(stopped?.metadata.turnStatus, "failed", "a stopped turn is retryable");
+  const reservations = await reservationsOf(actor.id);
+  assert.deepEqual(reservations.map((row) => [row.status, row.outcome]), [["RELEASED", "CANCELLED"]], "the reservation is released as CANCELLED, nothing left reserved");
+  assert.equal(deepseekRequests.length - before, 1, "no retry or fallback after a stop");
+  const again = await request(`/ai/conversations/${conv}/turns/${clientMessageId}/cancel`, "POST", {}, actor.cookie);
+  assert.equal(again.data.cancelled, false, "a finished turn cannot be stopped twice");
+  const retry = await fetch(`${base}/ai/conversations/${conv}/turns`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", Cookie: actor.cookie },
+    body: JSON.stringify({ message, clientMessageId }),
+  });
+  assert.equal(retry.status, 200);
+  assert.match(await retry.text(), /"type":"complete"/u);
+  const [completed] = await db.select().from(messages).where(eq(messages.id, clientMessageId));
+  assert.equal(completed?.metadata.turnStatus, "completed");
+  assert.equal(deepseekRequests.length - before, 2, "the retry is one new call");
+  console.log("DS-12C", JSON.stringify({ stoppedAfterMs, reservation: reservations.map((r) => r.outcome), retry: completed?.metadata.turnStatus }));
+});
+
 
 await test("DS-05 failure classification: output limit, invalid action, credential and quota faults", async () => {
   const conv = await conversation(buyer);

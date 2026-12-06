@@ -663,6 +663,21 @@ export async function transcribeAiVoiceRecording(recording: Blob): Promise<strin
   return result.transcript;
 }
 
+/** G-06: the composer's Stop. Best effort: a turn the server already finished stays finished. */
+export async function cancelAiConversationTurn(conversationId: string, messageId: string): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `${getSendAiConversationTurnUrl(encodeURIComponent(conversationId))}/${encodeURIComponent(messageId)}/cancel`,
+      { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true },
+    );
+    if (!response.ok) return false;
+    const body = (await response.json().catch(() => ({}))) as { cancelled?: unknown };
+    return body.cancelled === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendAiConversationTurn(
   id: string,
   message: string,

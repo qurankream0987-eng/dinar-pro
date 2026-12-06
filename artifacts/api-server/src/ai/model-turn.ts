@@ -10,6 +10,7 @@
  * Context is bounded and redacted before it leaves the server: no auth phone, provider
  * key, payment number, coordinates or address; listing text is quoted as data.
  */
+import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
 import { compressConversationWindow } from "./context-compressor";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
 import { z } from "zod";
@@ -928,9 +929,13 @@ export async function interpretWithModel(
   let onFallback = false;
   let retriesLeft = maxRetries;
   let call: ProposedToolCall | "TIMEOUT" | undefined;
+  const turnSignal = currentTurnSignal();
   while (call === undefined) {
+    if (turnSignal?.aborted) throw new TurnCancelledError();
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
+    const stopAttempt = () => controller.abort();
+    turnSignal?.addEventListener("abort", stopAttempt, { once: true });
     const kind: AiCallRecord["kind"] = onFallback ? "FALLBACK" : issuedCalls === 0 ? "PRIMARY" : "RETRY";
     const attemptModel = { provider: active.providerInfo?.provider ?? "UNKNOWN", model: active.providerInfo?.requestedModel ?? "UNKNOWN" };
     try {
@@ -942,6 +947,10 @@ export async function interpretWithModel(
         }),
         new Promise<"TIMEOUT">((resolve) => {
           timer = setTimeout(() => resolve("TIMEOUT"), Math.max(1, deadline - Date.now()));
+        }),
+        // A gateway that ignores its signal still releases the turn the moment the user stops.
+        new Promise<never>((_, reject) => {
+          if (turnSignal) controller.signal.addEventListener("abort", () => { if (turnSignal.aborted) reject(new TurnCancelledError()); }, { once: true });
         }),
       ]);
       if (call === "TIMEOUT") {
@@ -964,6 +973,11 @@ export async function interpretWithModel(
           ...(call.providerRequestId ? { providerRequestId: call.providerRequestId } : {}),
         });
     } catch (error) {
+      // A user stop is final: never retried, never sent to a fallback model.
+      if (turnSignal?.aborted) {
+        attempts.push({ kind, outcome: "FAILED", ...attemptModel });
+        throw new TurnCancelledError();
+      }
       // A request refused locally (provider disabled, circuit open) was never sent: no attempt, no cost.
       const notSent = error instanceof AIProviderError && error.detail !== undefined && LOCAL_REFUSAL_DETAILS.includes(error.detail);
       if (notSent) issuedCalls -= 1;
@@ -1021,6 +1035,7 @@ export async function interpretWithModel(
       };
     } finally {
       if (timer) clearTimeout(timer);
+      turnSignal?.removeEventListener("abort", stopAttempt);
     }
   }
   if (call === "TIMEOUT") {
