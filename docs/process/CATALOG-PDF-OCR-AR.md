@@ -1,6 +1,6 @@
 # تقرير تسليم — كتالوج PDF/OCR والعقد الذكي
 
-> الفرع: `freebuff/product-options` · الالتزام: يُذكر في آخر التقرير بعد الإيداع · لم يُنفَّذ push ولا merge ولا deploy.
+> الفرع: `freebuff/product-options` · التزام الكود: `f37bb0b318ebbc627c99a3b596e529161b04322e` (فوق `c60cfb25`) · لم يُنفَّذ push ولا merge ولا deploy.
 
 ## ١. ما بُني
 
