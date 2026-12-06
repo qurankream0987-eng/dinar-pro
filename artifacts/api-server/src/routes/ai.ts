@@ -1,3 +1,4 @@
+import { withReplyDraftSink } from "../ai/reply-draft-stream";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCard } from "../lib/deal-payments/service";
@@ -2486,11 +2487,15 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         },
       },
     ));
-    let execution = await runTurn(runtimeMessage);
+    // G-05: provisional reply text while the model writes; the validated final text replaces it.
+    let draftSeq = 0;
+    const draftTurn = (message: string) =>
+      withReplyDraftSink((text) => send(res, { type: "draft", seq: ++draftSeq, text }), () => runTurn(message));
+    let execution = await draftTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
     if (broader && execution.result.kind === "SEARCH" && !execution.result.listings.length)
-      execution = await runTurn(`ابحث عن ${broader}`);
+      execution = await draftTurn(`ابحث عن ${broader}`);
     toolName = execution.tool;
     const actionReceipts = await receiptsForTurn(conversation.id, req.actor!.id, userMessageId);
     execution.result = enforceModelAuthority(execution.result, actionReceipts);

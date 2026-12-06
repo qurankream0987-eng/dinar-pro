@@ -241,6 +241,7 @@ export type AiGuestHandoffResult = AiConversationDetail & {
 export type AiStreamEvent =
   | { type: "status"; stage: "understanding" | "searching" }
   | { type: "delta"; content: string }
+  | { type: "draft"; seq: number; text: string }
   | {
       type: "complete";
       conversation: AiConversationSummary;
@@ -793,6 +794,8 @@ function normalizeStreamEvent(value: unknown): AiStreamEvent | null {
     (event.stage === "understanding" || event.stage === "searching")
   )
     return { type: "status", stage: event.stage };
+  if (event.type === "draft" && typeof event.text === "string" && typeof event.seq === "number" && Number.isFinite(event.seq))
+    return { type: "draft", seq: event.seq, text: event.text };
   if (event.type === "delta" && typeof event.content === "string")
     return { type: "delta", content: event.content };
   if (event.type === "error" && typeof event.message === "string")

@@ -1405,18 +1405,31 @@ export default function AiPage() {
       }
       if (epoch !== requestEpoch.current || controller.signal.aborted) return;
       transport.dispatched = true;
+      // G-05: a provisional draft replaces itself; the final delta always replaces the draft.
+      let lastDraftSeq = 0;
       await sendAiConversationTurn(
         conversationId,
         text,
         (event: AiStreamEvent) => {
           if (epoch !== requestEpoch.current) return;
           if (event.type === "status") setStage(event.stage);
-          if (event.type === "delta") {
+          if (event.type === "draft") {
+            if (event.seq <= lastDraftSeq) return;
+            lastDraftSeq = event.seq;
             setStage(null);
             setLocalMessages((current) =>
               (current ?? []).map((message) =>
+                message.id === assistantId ? { ...message, body: event.text } : message,
+              ),
+            );
+          }
+          if (event.type === "delta") {
+            setStage(null);
+            const replaceDraft = lastDraftSeq > 0;
+            setLocalMessages((current) =>
+              (current ?? []).map((message) =>
                 message.id === assistantId
-                  ? { ...message, body: mergeStreamDelta(message.body, event.content) }
+                  ? { ...message, body: replaceDraft ? event.content : mergeStreamDelta(message.body, event.content) }
                   : message,
               ),
             );
