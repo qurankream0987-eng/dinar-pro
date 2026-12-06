@@ -37,6 +37,7 @@ import { animateListingToBasket } from "./cart-basket-animation";
 import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
+import { adaptListingToUniversalCard } from "./universal-engine/entity-adapters";
 import { BusinessSummaryPanel, isBusinessInsight } from "./BusinessSummaryPanel";
 import { RichText } from "./RichText";
 import { textDirection } from "./rich-text";
@@ -1240,6 +1241,12 @@ function ResultBlock({
         {listings.map((listing, index) => {
           const storedIndex = resourceIds.indexOf(listing.id);
           const resultIndex = storedIndex >= 0 ? storedIndex : index;
+          const universalCard = adaptListingToUniversalCard(listing);
+          const offerClassification = universalCard.pricing?.classification;
+          const showVerifiedOfferBadge =
+            (offerClassification === "VERIFIED_DISCOUNT" && universalCard.pricing?.referencePriceVerified) ||
+            offerClassification === "WHOLESALE_PRICE" ||
+            offerClassification === "BUNDLE_OFFER";
           const stock = stockOf(listing);
           const place = placeOf(listing);
           const detailLabel =
@@ -1289,6 +1296,23 @@ function ResultBlock({
                 eager={activeResults && index < 2}
                 onOpen={() => setSelected(listing.id)}
               />
+              {showVerifiedOfferBadge && universalCard.pricing && (
+                <div
+                  className="mt-1.5 flex flex-wrap items-center gap-1.5 px-1 text-[11px]"
+                  data-testid={`result-offer-badge-${listing.id}`}
+                  data-pricing-classification={offerClassification}
+                >
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                    {offerClassification === "VERIFIED_DISCOUNT" && universalCard.pricing.verifiedDiscountPercent
+                      ? `خصم موثّق ${universalCard.pricing.verifiedDiscountPercent}%`
+                      : offerClassification === "WHOLESALE_PRICE"
+                        ? universalCard.pricing.minOrderQuantity
+                          ? `جملة · أقل كمية ${universalCard.pricing.minOrderQuantity}`
+                          : "سعر جملة"
+                        : "عرض حزمة"}
+                  </span>
+                </div>
+              )}
               <div className="ai-result-actions">
                 <Button
                   className="min-w-0"

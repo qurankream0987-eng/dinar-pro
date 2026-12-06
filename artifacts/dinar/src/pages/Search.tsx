@@ -205,7 +205,6 @@ export default function SearchPage() {
           id: o.id,
           title: o.title,
           sellerName: o.sellerName || "بائع",
-          provenance: "NATIVE_STORE" as const,
           priceLabel: o.unitPrice ? `${o.unitPrice} ${o.currency ?? ""}`.trim() : "حسب الاتفاق",
           city: o.city || undefined,
           available: remainingOf(o) !== 0,

@@ -63,15 +63,21 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
     business.publicationEligibility === "PUBLISHED";
 
   const allowed = new Set(business.allowedActions ?? []);
+  const publishActionCommand = allowed.has("PUBLISH")
+    ? "انشر المتجر"
+    : allowed.has("ACTIVATE") || allowed.has("CONFIRM")
+      ? "أكد"
+      : null;
   const canConfirmPublish =
     active &&
     Boolean(onSend) &&
     !isPublished &&
-    (allowed.has("PUBLISH") || allowed.has("CONFIRM") || Boolean(business.canPublish));
+    publishActionCommand !== null;
 
   const missingKey = business.missingField?.trim();
   const quickEdits = isEn ? blueprint.quickEditPromptsEn : blueprint.quickEditPromptsAr;
-  const listingsCount = business.summary?.total ?? business.listings?.length ?? 0;
+  const totalCount = business.summary?.total ?? business.listings?.length ?? 0;
+  const publishedCount = business.summary?.published;
   const draftsCount = business.drafts?.length ?? 0;
 
   return (
@@ -116,11 +122,11 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
                 ? "Publishing requires explicit owner confirmation."
                 : "النشر يتم فقط بعد تأكيد صاحب النشاط صراحةً."}
             </span>
-            {canConfirmPublish && (
+            {canConfirmPublish && publishActionCommand && (
               <button
                 type="button"
                 data-testid="store-builder-confirm-publish"
-                onClick={() => onSend?.(allowed.has("PUBLISH") ? "انشر المتجر" : "تأكيد")}
+                onClick={() => onSend?.(publishActionCommand)}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2"
                 style={{
                   backgroundColor: "var(--store-accent)",
@@ -128,7 +134,13 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
                 }}
               >
                 <CheckCircle2 size={14} aria-hidden="true" />
-                {isEn ? "Confirm & Publish Store" : "تأكيد ونشر المتجر"}
+                {allowed.has("ACTIVATE") && !allowed.has("PUBLISH")
+                  ? isEn
+                    ? "Activate Business"
+                    : "تشغيل النشاط"
+                  : isEn
+                    ? "Confirm & Publish Store"
+                    : "تأكيد ونشر المتجر"}
               </button>
             )}
           </div>
@@ -145,22 +157,7 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
             dir={dir}
           />
 
-          {/* Active Sector Traits (Services never show physical inventory/shipping) */}
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]" data-testid="store-builder-traits">
-            <span className="font-semibold text-muted-foreground">
-              {isEn ? "Enabled capabilities:" : "السمات المفعّلة للقطاع:"}
-            </span>
-            {blueprint.traits.map((trait) => (
-              <span
-                key={trait}
-                className="rounded-lg border border-border/70 bg-muted/40 px-2 py-0.5 font-mono text-[11px]"
-              >
-                {trait}
-              </span>
-            ))}
-          </div>
-
-          {/* Progressive Missing Information Prompt */}
+          {/* Progressive Missing Information Prompt (server-sourced only) */}
           {missingKey && (
             <div
               role="status"
@@ -174,37 +171,33 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
             </div>
           )}
 
-          {/* Sector-Specific Progressive Checklist */}
-          <ul className="grid grid-cols-1 gap-1.5 text-xs sm:grid-cols-2" aria-label={isEn ? "Store setup fields" : "حقول تجهيز المتجر"}>
-            {blueprint.builderFields.map((field) => {
-              const isMissing = missingKey?.toLowerCase() === field.key.toLowerCase();
-              return (
-                <li
-                  key={field.key}
-                  className={`flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2 ${
-                    isMissing ? "border-amber-500/50 bg-amber-500/10" : "border-border/60 bg-background/60"
-                  }`}
-                >
-                  <div>
-                    <div className="font-semibold text-foreground">
-                      {isEn ? field.labelEn : field.labelAr}
-                      {field.required && <span className="ms-1 text-amber-600">*</span>}
-                    </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {isEn ? field.exampleEn : field.exampleAr}
-                    </div>
-                  </div>
+          {/* Server-Provided Review Details (never client-invented checklists) */}
+          {business.reviewLines && business.reviewLines.length > 0 && (
+            <ul
+              className="space-y-1.5 rounded-xl border border-border/60 bg-background/60 p-3 text-xs"
+              data-testid="store-builder-server-review-lines"
+              aria-label={isEn ? "Business details from server" : "تفاصيل النشاط من الخادم"}
+            >
+              {business.reviewLines.map((line, index) => (
+                <li key={index} className="text-foreground">
+                  {line}
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          )}
 
-          {/* Real Draft / Catalog Counts */}
+          {/* Real Server Draft / Catalog Counts */}
           <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
             <span>
-              {isEn ? "Published items:" : "العناصر المسجّلة:"}{" "}
-              <strong className="text-foreground tabular-nums">{listingsCount}</strong>
+              {isEn ? "Total items:" : "إجمالي العناصر:"}{" "}
+              <strong className="text-foreground tabular-nums">{totalCount}</strong>
             </span>
+            {publishedCount !== undefined && (
+              <span>
+                {isEn ? "Published items:" : "العناصر المنشورة:"}{" "}
+                <strong className="text-foreground tabular-nums">{publishedCount}</strong>
+              </span>
+            )}
             <span>
               {isEn ? "Saved drafts:" : "المسودات المحفوظة:"}{" "}
               <strong className="text-foreground tabular-nums">{draftsCount}</strong>

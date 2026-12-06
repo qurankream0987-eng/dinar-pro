@@ -6,7 +6,8 @@ export interface ComparableSearchItem {
   id: string;
   title: string;
   sellerName: string;
-  provenance: CommerceSourceProvenance;
+  /** Shown only when the server explicitly supplies a verified seller/source provenance. */
+  provenance?: CommerceSourceProvenance;
   priceLabel: string;
   city?: string;
   available: boolean;
@@ -85,7 +86,7 @@ export const SearchCompareDrawer = memo(function SearchCompareDrawer({
           >
             <div className="space-y-1.5">
               <div className="flex items-start justify-between gap-2">
-                <FactProvenanceBadge source={item.provenance} dir={dir} />
+                {item.provenance ? <FactProvenanceBadge source={item.provenance} dir={dir} /> : <span />}
                 <button
                   type="button"
                   aria-label={isEn ? `Remove ${item.title}` : `إزالة ${item.title}`}
