@@ -18,6 +18,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
+import { dealPaymentsEnabled, dealTermsEnabled } from "./flag";
 import { dealPaymentAgreements, dealTermsVersions, orderFulfillments, orders } from "@workspace/db";
 import { methodLabel } from "./catalog";
 
@@ -53,6 +54,8 @@ const HANDOVER_LABELS: Record<string, string> = { PICKUP: "استلام شخصي
 const STATUS_LABELS: Record<string, string> = { PROPOSED: "بانتظار موافقة الطرفين", AGREED: "اتفاق نهائي بموافقة الطرفين", SUPERSEDED: "نسخة سابقة", CANCELLED: "ملغى" };
 const TERMS_OPEN_ORDER = new Set(["CREATED", "PAYMENT_PENDING", "ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED", "BUYER_CONFIRMED"]);
 const CLOSED_ORDER = new Set(["CANCELLED", "NOT_COMPLETED", "REJECTED", "EXPIRED", "REFUNDED"]);
+/** G-11 (payments off): a non-binding record of agreed details, never a payment contract. */
+export const TERMS_RECORD_NOTICE = "هذا سجل غير ملزم لتفاصيل اتفقتما عليها (المنتج والكمية والسعر والتسليم)، وليس عقد دفع. الدفع والتسليم بينكما مباشرة، ولا يستلم جاسم أي مبلغ.";
 export const TERMS_NOTICE = "الاتفاق سجل لما وافق عليه الطرفان. الدفع مباشر بينكما، ولا يستلم جاسم الأموال ولا يحتفظ بها ولا يحوّلها.";
 
 /** Free text for place or time: short, one line, and never a phone, account or IBAN number. */
@@ -126,6 +129,8 @@ async function versionsOf(tx: any, orderId: string): Promise<Version[]> {
 }
 
 async function agreementOf(tx: any, orderId: string): Promise<Agreement | undefined> {
+  // G-11: with payments off the record carries no payment method and never reads or creates one.
+  if (!dealPaymentsEnabled()) return undefined;
   const [row] = await tx.select().from(dealPaymentAgreements).where(eq(dealPaymentAgreements.orderId, orderId));
   return row;
 }
@@ -137,7 +142,8 @@ async function agreementOf(tx: any, orderId: string): Promise<Agreement | undefi
 export async function proposeTerms(tx: any, order: Order, role: Role, actorId: string, input: { place?: string | null; time?: string | null }) {
   if (!TERMS_OPEN_ORDER.has(order.status)) refuse(409, "TERMS_ORDER_CLOSED", "لا يمكن تعديل الاتفاق بعد إغلاق الطلب أو اكتماله.");
   const agreement = await agreementOf(tx, order.id);
-  if (!agreement?.agreedMethod) refuse(409, "TERMS_NEED_PAYMENT_METHOD", "اتفقا أولًا على طريقة الدفع في بطاقة الصفقة، ثم أجهّز الاتفاق النهائي.");
+  if (!dealTermsEnabled()) refuse(404, "TERMS_DISABLED", "سجل الاتفاق غير متاح حاليًا.");
+  if (dealPaymentsEnabled() && !agreement?.agreedMethod) refuse(409, "TERMS_NEED_PAYMENT_METHOD", "اتفقا أولًا على طريقة الدفع في بطاقة الصفقة، ثم أجهّز الاتفاق النهائي.");
   const versions = await versionsOf(tx, order.id);
   const open = versions.find((v) => v.status === "PROPOSED" || v.status === "AGREED");
   const openTerms = open ? asTerms(open.terms) : undefined;
@@ -178,6 +184,7 @@ export async function proposeTerms(tx: any, order: Order, role: Role, actorId: s
 
 /** One party's explicit approval of a named version. Refused for a superseded or outdated version. */
 export async function approveTerms(tx: any, order: Order, role: Role, expectedVersion?: number) {
+  if (!dealTermsEnabled()) refuse(404, "TERMS_DISABLED", "سجل الاتفاق غير متاح حاليًا.");
   const versions = await versionsOf(tx, order.id);
   const open = versions.find((v) => v.status === "PROPOSED" || v.status === "AGREED");
   if (!open) refuse(409, "TERMS_NONE", "لا يوجد اتفاق مقترح بعد. اكتب «جهز الاتفاق النهائي» لعرضه على الطرفين.");
@@ -203,6 +210,9 @@ export async function approveTerms(tx: any, order: Order, role: Role, expectedVe
 
 /** The terms section of the deal card for one party. Read-only except closing a version of a closed order. */
 export async function termsView(tx: any, order: Order, role: Role, agreement: Agreement | undefined) {
+  const payments = dealPaymentsEnabled();
+  if (!payments) agreement = undefined;
+  const notice = payments ? TERMS_NOTICE : TERMS_RECORD_NOTICE;
   let versions = await versionsOf(tx, order.id);
   const openIndex = versions.findIndex((v) => v.status === "PROPOSED" || v.status === "AGREED");
   if (openIndex >= 0 && CLOSED_ORDER.has(order.status) && versions[openIndex]!.status === "PROPOSED") {
@@ -212,15 +222,15 @@ export async function termsView(tx: any, order: Order, role: Role, agreement: Ag
   }
   const current = versions.find((v) => v.status === "PROPOSED" || v.status === "AGREED") ?? versions[0];
   const orderOpen = TERMS_OPEN_ORDER.has(order.status);
-  const canPropose = orderOpen && Boolean(agreement?.agreedMethod);
+  const canPropose = dealTermsEnabled() && orderOpen && (!payments || Boolean(agreement?.agreedMethod));
   if (!current) {
     return {
       current: null,
       previousVersion: null,
       changes: [] as TermsDiffItem[],
       actions: canPropose ? ["PROPOSE_TERMS"] : [],
-      hint: canPropose ? "اطلب «جهز الاتفاق النهائي» لجمع الشروط في نسخة واحدة يوافق عليها الطرفان." : agreement?.agreedMethod ? null : "يُجهَّز الاتفاق النهائي بعد الاتفاق على طريقة الدفع.",
-      notice: TERMS_NOTICE,
+      hint: canPropose ? "اطلب «جهز الاتفاق النهائي» لجمع الشروط في نسخة واحدة يوافق عليها الطرفان." : !payments || agreement?.agreedMethod ? null : "يُجهَّز الاتفاق النهائي بعد الاتفاق على طريقة الدفع.",
+      notice,
     };
   }
   const terms = asTerms(current.terms);
@@ -254,6 +264,6 @@ export async function termsView(tx: any, order: Order, role: Role, agreement: Ag
       : canPropose
         ? "تغيّرت تفاصيل الطلب أو الدفع منذ هذه النسخة؛ اكتب «جهز الاتفاق النهائي» لإصدار نسخة جديدة."
         : "تغيّرت طريقة الدفع منذ هذه النسخة؛ بعد اتفاقكما على الطريقة الجديدة يُصدر الاتفاق في نسخة جديدة.",
-    notice: TERMS_NOTICE,
+    notice,
   };
 }

@@ -9,10 +9,10 @@ import { requireAuth } from "../lib/auth";
 import { marketFor } from "../lib/markets";
 import { COUNTRY_SEED, resolveCountry } from "../lib/deal-payments/catalog";
 import { recordCatalogChange } from "../lib/deal-payments/admin";
-import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
+import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
 import { adminDecideClassification, CLASSIFICATION_LABELS_AR, declareSellerClassification, resolveSellerClassification } from "../lib/seller-classification";
 import { db } from "@workspace/db";
-import { adminSetDealStatus, applyDealAction, applyTermsAction, dealCard, dealInstructions, sellerMethodsView, setSellerMethods } from "../lib/deal-payments/service";
+import { adminSetDealStatus, applyDealAction, applyTermsAction, dealCardFor, dealInstructions, sellerMethodsView, setSellerMethods } from "../lib/deal-payments/service";
 
 const router = Router();
 const id = (value: unknown) => String(value).slice(0, 80);
@@ -78,8 +78,24 @@ router.put("/deal-payments/seller-methods", enabled, requireAuth, noStore, async
   res.json(await setSellerMethods({ sellerId: req.actor!.id, market: await marketFor(req), methods: body.methods, replace: body.replace }));
 });
 
-router.get("/orders/:id/deal-card", enabled, requireAuth, noStore, async (req, res) => {
-  res.json(await dealCard({ actorId: req.actor!.id, orderId: id(req.params.id), market: await marketFor(req) }));
+// G-11: with payments off the card is the terms-only record (when DINAR_DEAL_TERMS is on).
+const cardEnabled: RequestHandler = (_req, res, next) => {
+  if (!dealPaymentsEnabled() && !dealTermsEnabled()) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  next();
+};
+const termsEnabled: RequestHandler = (_req, res, next) => {
+  if (!dealTermsEnabled()) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  next();
+};
+
+router.get("/orders/:id/deal-card", cardEnabled, requireAuth, noStore, async (req, res) => {
+  res.json(await dealCardFor({ actorId: req.actor!.id, orderId: id(req.params.id), market: await marketFor(req) }));
 });
 
 const Action = z.discriminatedUnion("type", [
@@ -107,7 +123,7 @@ const TermsBody = z.discriminatedUnion("type", [
   z.object({ type: z.literal("PROPOSE"), place: z.string().max(200).nullish(), time: z.string().max(200).nullish() }).strict(),
   z.object({ type: z.literal("APPROVE"), version: z.number().int().positive().optional() }).strict(),
 ]);
-router.post("/orders/:id/deal-card/terms", enabled, requireAuth, noStore, async (req, res) => {
+router.post("/orders/:id/deal-card/terms", termsEnabled, requireAuth, noStore, async (req, res) => {
   const action = TermsBody.parse(req.body);
   res.json(await applyTermsAction({ actorId: req.actor!.id, orderId: id(req.params.id), market: await marketFor(req), action }));
 });

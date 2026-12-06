@@ -2,8 +2,8 @@ import { withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withoutModelCardFences } from "../ai/model-card-fences";
-import { dealCard } from "../lib/deal-payments/service";
-import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
+import { dealCardFor } from "../lib/deal-payments/service";
+import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
 import { cardSourceForResults, issueCardForSearchReply, smartStoreCardsEnabled } from "../lib/smart-store-cards";
 import { isChatVideoPath, MAX_CHAT_VIDEOS, verifyChatVideo } from "../lib/chat-video";
 import { type AiCallRecord } from "../lib/ai-spend";
@@ -538,8 +538,8 @@ async function freshBlocksForConversation(
   const dealBlocks = surfaceBlocks.filter((item) => item.block.payload.dealCard);
   for (const item of dealBlocks) {
     const orderId = (item.block.payload.dealCard as { orderId?: unknown }).orderId;
-    item.block.payload.dealCard = typeof orderId === "string" && dealPaymentsEnabled()
-      ? await dealCard({ actorId, orderId, market }).catch(() => ({ kind: "DEAL_CARD", orderId, unavailable: true }))
+    item.block.payload.dealCard = typeof orderId === "string" && (dealPaymentsEnabled() || dealTermsEnabled())
+      ? await dealCardFor({ actorId, orderId, market }).catch(() => ({ kind: "DEAL_CARD", orderId, unavailable: true }))
       : { kind: "DEAL_CARD", unavailable: true };
   }
   // Driver blocks show the profile, review and assignment state as they are now (Block F4).

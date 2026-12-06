@@ -19,6 +19,8 @@ export type DealPaymentRecommendation = {
 
 export type DealCard = {
   kind: "DEAL_CARD";
+  /** G-11: payments off: a non-binding record of agreed details only (no payment section). */
+  termsOnly?: boolean;
   orderId: string;
   orderReference: string;
   viewerRole: "BUYER" | "SELLER";
@@ -249,12 +251,13 @@ export function DealCardPanel({
       data-testid="deal-card-panel"
       data-deal-status={card.status}
       data-viewer-role={card.viewerRole}
+      data-terms-only={card.termsOnly ? "true" : undefined}
       className="ai-deal-card w-full min-w-0 max-w-xl rounded-2xl border bg-card p-4 text-card-foreground shadow-sm [overflow-wrap:anywhere]"
     >
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-base font-semibold">تفاصيل الصفقة</h3>
+            <h3 className="text-base font-semibold">{card.termsOnly ? "سجل الاتفاق" : "تفاصيل الصفقة"}</h3>
             <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-muted-foreground" data-testid="deal-viewer-role">
               {viewerLabel}
             </span>
@@ -268,10 +271,12 @@ export function DealCardPanel({
         </span>
       </header>
 
+      {!card.termsOnly && (<>
       {/* Visual Deal Stage Timeline */}
       <div className="mt-3 rounded-xl border border-border/60 bg-muted/25 p-3" data-testid="deal-stages-timeline">
         <Timeline label="مراحل الصفقة" steps={stages.map((s) => ({ label: s.label, state: s.state }))} />
       </div>
+      </>)}
 
       {/* Product & Total Summary */}
       <div className="mt-3 flex gap-3">
@@ -284,6 +289,7 @@ export function DealCardPanel({
         </div>
       </div>
 
+      {!card.termsOnly && (<>
       {/* Parties & Approval Status */}
       <div className="mt-3 grid grid-cols-1 gap-2 rounded-xl border border-border/60 bg-muted/20 p-3 text-xs sm:grid-cols-2" data-testid="deal-parties-summary">
         <div className="flex items-center justify-between gap-2">
@@ -299,6 +305,7 @@ export function DealCardPanel({
           </span>
         </div>
       </div>
+      </>)}
 
       {card.items.length > 1 && (
         <ul className="mt-3 space-y-1 text-sm">
@@ -313,6 +320,7 @@ export function DealCardPanel({
         <div><dt className="text-muted-foreground">التسليم</dt><dd>{card.delivery ? DELIVERY_LABELS[card.delivery.method] ?? card.delivery.method : "لم يُحدد بعد"}</dd></div>
       </dl>
 
+      {!card.termsOnly && (<>
       <div className="mt-4">
         <p className="text-sm font-medium">طرق الدفع التي وافق عليها البائع</p>
         {card.acceptedMethods.length ? (
@@ -386,6 +394,7 @@ export function DealCardPanel({
           {can("CANCEL") && <button type="button" className={`${button} text-red-600`} onClick={() => send(`الغاء اتفاق الدفع ${ref}`)}>إلغاء اتفاق الدفع</button>}
         </div>
       )}
+      </>)}
 
       {card.terms && <DealTermsSection terms={card.terms} viewerRole={card.viewerRole} reference={ref} active={active} onSend={onSend} />}
 

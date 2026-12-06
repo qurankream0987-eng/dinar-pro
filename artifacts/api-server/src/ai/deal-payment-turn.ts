@@ -12,14 +12,14 @@ import { aiResultSets, aiUiBlocks, db, orders } from "@workspace/db";
 import type { ToolResult } from "./tool-registry";
 import { normalizeBuyerText } from "./buyer-turn";
 import { declaredCode, METHODS, methodLabel, methodsInText, offerableMethods, resolveCountry } from "../lib/deal-payments/catalog";
-import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
+import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
 import { applyDealAction, applyTermsAction, dealCard, DealPaymentError, sellerMethodsView, setSellerMethods, type DealAction } from "../lib/deal-payments/service";
 
 type Turn = { tool: string; version: number; result: ToolResult };
 type MarketRef = { id: string; countryCode: string; currencyCode: string; minorUnitScale: number };
 
 const notice = (prompt: string): Turn => ({ tool: "dealPayment", version: 1, result: { kind: "SURFACE", surface: "CLARIFY", query: {}, listings: [], prompt } });
-const cardTurn = (card: Awaited<ReturnType<typeof dealCard>>, prompt: string): Turn => ({
+const cardTurn = (card: { orderId: string }, prompt: string): Turn => ({
   tool: "dealPayment",
   version: 1,
   result: { kind: "SURFACE", surface: "DEAL_CARD" as never, resourceId: card.orderId, resourceIds: [card.orderId], query: {}, listings: [], dealCard: card, prompt },
@@ -113,8 +113,10 @@ export async function orderInView(conversationId: string, actorId: string, marke
 }
 
 export async function executeDealPaymentTurn(input: { conversationId: string; message: string; market: MarketRef; actorId?: string }): Promise<Turn | null> {
-  if (!input.actorId || !dealPaymentsEnabled()) return null;
+  if (!input.actorId) return null;
   const text = normalizeBuyerText(input.message);
+  // G-11: with payments off only the non-financial record («جهز الاتفاق النهائي» / «أوافق على الاتفاق») is handled.
+  if (!dealPaymentsEnabled() && !(dealTermsEnabled() && (TERMS_PROPOSE.test(text) || TERMS_APPROVE.test(text)))) return null;
   if (![PAYMENT_WORDS, AGREE, DISAGREE, RECEIVED, SHOW, PRIVACY, PAY_AFTER, TERMS_PROPOSE, TERMS_APPROVE].some((pattern) => pattern.test(text)) && !(SELLER_ACCEPTS.test(text) && methodsInText(input.message, Object.keys(METHODS)).codes.length)) return null;
   // A bare «موافق»/«أرفض» belongs to the deal card only when the deal card is the latest thing shown.
   if (!PAYMENT_WORDS.test(text) && (AGREE.test(text) || DISAGREE.test(text)) && !(await latestIsDealCard(input.conversationId))) return null;
