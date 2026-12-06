@@ -1,4 +1,5 @@
 import { additionalAppOrigins } from "./lib/deployment-configuration";
+import { catalogImportEnabled } from "./lib/catalog-import/flag";
 import express, { type Express, type Request } from "express";
 import { installWhopBillingFromEnv, whopWebhookHandler } from "./lib/billing/whop";
 import cookieParser from "cookie-parser";
@@ -213,7 +214,7 @@ app.use((req, res, next) => {
       req.path === "/api/ai/voice-transcription" &&
       ["audio/webm", "audio/mp4", "audio/ogg", "audio/wav"].includes(contentType ?? "");
     // PDF-to-Product-Catalog: the merchant's PDF is the raw body (origin rules above still apply).
-    const catalogPdfUpload = req.method === "POST" && req.path === "/api/catalog-imports" && contentType === "application/pdf";
+    const catalogPdfUpload = catalogImportEnabled() && req.method === "POST" && req.path === "/api/catalog-imports" && contentType === "application/pdf";
     // RFC 8058 unsubscribe POSTs carry a signed token in the URL. The signature is
     // bound to the account's current email and the route accepts only the one-click body.
     const emailUnsubscribePost =

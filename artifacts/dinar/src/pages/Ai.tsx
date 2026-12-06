@@ -331,6 +331,16 @@ export default function AiPage() {
     setModelPreference("DEFAULT");
   }, [user?.id, market?.id]);
 
+  // G-13: whether the server offers PDF catalog import (off by default in 1.0).
+  const [catalogImportOn, setCatalogImportOn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/auth/me", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { catalogImport?: boolean } | null) => alive && setCatalogImportOn(data?.catalogImport === true))
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   const conversationList = useMemo(
     () => conversations.data ?? [],
     [conversations.data],
@@ -2293,6 +2303,7 @@ export default function AiPage() {
 
   const chatComposer = (
     <ChatComposer
+      allowCatalogPdf={catalogImportOn}
       draft={draft}
       onDraftChange={setDraft}
       onSubmit={handleComposerSubmit}

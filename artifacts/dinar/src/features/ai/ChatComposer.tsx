@@ -90,7 +90,10 @@ export const ChatComposer = memo(function ChatComposer({
   offline,
   reasoningEffort,
   onReasoningEffortChange,
+  allowCatalogPdf = false,
 }: {
+  /** G-13: PDF catalog import is offered only when the server reports it on (DINAR_CATALOG_IMPORT). */
+  allowCatalogPdf?: boolean;
   draft: string;
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
@@ -277,6 +280,7 @@ export const ChatComposer = memo(function ChatComposer({
     }
     // PDF-to-Product-Catalog: one PDF per message, read into products the merchant reviews.
     const pdfs = selected.filter(isCatalogPdf);
+    if (pdfs.length && !allowCatalogPdf) { setHint("استيراد المنتجات من ملف PDF غير متاح حاليًا. أرسل صور المنتج أو اكتب تفاصيله."); return; }
     if (pdfs.length) {
       if (pdfs.length > 1 || selected.length > 1) { setHint("أرسل ملف PDF واحدًا في كل رسالة، من دون صور."); return; }
       const problem = catalogPdfProblem(pdfs[0]!);
@@ -398,7 +402,7 @@ export const ChatComposer = memo(function ChatComposer({
       <input
         ref={fileInput}
         type="file"
-        accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,application/pdf"
+        accept={`image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime${allowCatalogPdf ? ",application/pdf" : ""}`}
         multiple
         tabIndex={-1}
         aria-hidden="true"

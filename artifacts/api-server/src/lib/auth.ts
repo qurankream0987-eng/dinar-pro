@@ -61,6 +61,7 @@ import {
 } from "./auth-rate-limiter";
 import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
+import { catalogImportEnabled } from "./catalog-import/flag";
 import {
   EMAIL_CODE_TTL_MS,
   EMAIL_VERIFIED_TTL_MS,
@@ -281,6 +282,8 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     // Whether a new account can be created with a phone number (SMS available, or development).
     // False in deferred mode: new accounts are created with Google instead.
     phoneSignup: !phoneVerificationRequired() || getPhoneVerificationProvider() !== undefined,
+    // G-13: whether the client may offer PDF catalog upload (DINAR_CATALOG_IMPORT, off by default).
+    catalogImport: catalogImportEnabled(),
   });
 });
 const phoneVerificationChallengeLimit = createAuthRateLimitMiddleware((req) => {

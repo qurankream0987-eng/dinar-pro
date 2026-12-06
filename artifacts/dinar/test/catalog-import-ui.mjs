@@ -61,6 +61,8 @@ try {
   await page.goto("/", { waitUntil: "domcontentloaded" });
   const fileInput = page.locator('form[aria-label="إرسال رسالة"] input[type="file"]');
   await fileInput.waitFor({ state: "attached" });
+  // G-13: PDF upload is offered once /auth/me reports the switch on (DINAR_CATALOG_IMPORT).
+  await page.waitForFunction(() => document.querySelector('form[aria-label="إرسال رسالة"] input[type="file"]')?.getAttribute("accept")?.includes("application/pdf"), null, { timeout: 15000 });
   assert.match(await fileInput.getAttribute("accept"), /application\/pdf/);
   await fileInput.setInputFiles([{ name: "منيو المطعم.pdf", mimeType: "application/pdf", buffer: readFileSync(pdfPath) }]);
   await page.getByTestId("composer-pdf-preview").waitFor();

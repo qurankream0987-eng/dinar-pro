@@ -14,8 +14,14 @@ import {
   createCatalogImport,
   getCatalogImport,
 } from "../lib/catalog-import/service";
+import { catalogImportEnabled } from "../lib/catalog-import/flag";
 
 const router: IRouter = Router();
+// G-13: every catalog-import route is 404 while DINAR_CATALOG_IMPORT is off (the default in 1.0).
+router.use((req, res, next) => {
+  if (req.path.startsWith("/catalog-imports") && !catalogImportEnabled()) { res.status(404).json({ error: "Not found" }); return; }
+  next();
+});
 
 router.post(
   "/catalog-imports",

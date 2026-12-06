@@ -2,6 +2,7 @@ import { withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { merchantPoliciesEnabled } from "../lib/merchant-policies/enforcement";
+import { catalogImportEnabled } from "../lib/catalog-import/flag";
 import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCardFor } from "../lib/deal-payments/service";
 import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
@@ -539,6 +540,9 @@ async function freshBlocksForConversation(
       ? await refreshMerchantPolicyPayload(item.block.payload.merchantPolicy as Record<string, unknown>, actorId)
       : { unavailable: true };
   // Deal cards are rebuilt for this reader from the agreement; a non-party sees nothing.
+  // G-13: with PDF catalog import off, an earlier import card is not offered (its routes are 404).
+  if (!catalogImportEnabled())
+    for (const item of surfaceBlocks.filter((entry) => entry.block.payload.surface === "CATALOG_IMPORT")) delete item.block.payload.importId;
   const dealBlocks = surfaceBlocks.filter((item) => item.block.payload.dealCard);
   for (const item of dealBlocks) {
     const orderId = (item.block.payload.dealCard as { orderId?: unknown }).orderId;
