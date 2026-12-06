@@ -1,6 +1,7 @@
 import { withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
+import { merchantPoliciesEnabled } from "../lib/merchant-policies/enforcement";
 import { withoutModelCardFences } from "../ai/model-card-fences";
 import { dealCardFor } from "../lib/deal-payments/service";
 import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
@@ -533,7 +534,10 @@ async function freshBlocksForConversation(
   }
   // Merchant policy reviews show the proposal's current status (confirmed, cancelled, pending).
   for (const item of surfaceBlocks.filter((entry) => entry.block.payload.merchantPolicy))
-    item.block.payload.merchantPolicy = await refreshMerchantPolicyPayload(item.block.payload.merchantPolicy as Record<string, unknown>, actorId);
+    // G-12: with the kill switch off, an old policy card is hidden rather than implying enforcement.
+    item.block.payload.merchantPolicy = merchantPoliciesEnabled()
+      ? await refreshMerchantPolicyPayload(item.block.payload.merchantPolicy as Record<string, unknown>, actorId)
+      : { unavailable: true };
   // Deal cards are rebuilt for this reader from the agreement; a non-party sees nothing.
   const dealBlocks = surfaceBlocks.filter((item) => item.block.payload.dealCard);
   for (const item of dealBlocks) {

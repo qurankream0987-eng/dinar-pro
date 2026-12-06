@@ -19,6 +19,8 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { businessProfiles, db, MERCHANT_POLICY_SCOPES, merchantPolicies, merchantPolicyEvents, merchantPolicyGrants, users } from "@workspace/db";
+import { lockBusinessForPolicyChange, PAYMENT_POLICY_KINDS } from "./enforcement";
+import { dealPaymentsEnabled } from "../deal-payments/flag";
 import { isPolicyKind, maskRule, POLICY_KINDS, type PolicyKind, type PolicyScope, type ScopeKind, type Sensitivity } from "./kinds";
 
 type Policy = typeof merchantPolicies.$inferSelect;
@@ -169,6 +171,8 @@ export type ProposalInput = {
 
 export async function proposePolicy(input: ProposalInput) {
   if (!isPolicyKind(input.kind)) reject(400, "UNKNOWN_POLICY_KIND", "نوع السياسة غير معروف.");
+  // G-12: payment-related policies follow the payment switch (off in 1.0): nothing enforces them otherwise.
+  if (PAYMENT_POLICY_KINDS.has(input.kind) && !dealPaymentsEnabled()) reject(409, "POLICY_KIND_DISABLED", "سياسات الدفع غير مفعّلة حاليًا؛ اتفق مع المشتري على الدفع مباشرة.");
   const kind = input.kind as PolicyKind;
   const definition = POLICY_KINDS[kind];
   const scopeKind = input.scope?.kind ?? "STORE";
@@ -248,6 +252,7 @@ export async function confirmPolicy(input: { actorId: string; policyId: string; 
   return db.transaction(async (tx) => {
     const [policy]: Policy[] = await tx.select().from(merchantPolicies).where(eq(merchantPolicies.id, input.policyId)).for("update");
     if (!policy) reject(404, "POLICY_NOT_FOUND", "السياسة غير موجودة");
+    await lockBusinessForPolicyChange(tx, policy!.businessId);
     const authority = await authorityFor(tx, input.actorId, policy!.businessId);
     const kind = policy!.kind as PolicyKind;
     requireScope(authority, kind);
@@ -290,6 +295,7 @@ export async function revokePolicy(input: { actorId: string; policyId: string; r
   return db.transaction(async (tx) => {
     const [policy]: Policy[] = await tx.select().from(merchantPolicies).where(eq(merchantPolicies.id, input.policyId)).for("update");
     if (!policy) reject(404, "POLICY_NOT_FOUND", "السياسة غير موجودة");
+    await lockBusinessForPolicyChange(tx, policy!.businessId);
     const authority = await authorityFor(tx, input.actorId, policy!.businessId);
     requireScope(authority, policy!.kind as PolicyKind);
     if (policy!.status !== "ACTIVE") reject(409, "NOT_ACTIVE", "السياسة غير فعّالة.");

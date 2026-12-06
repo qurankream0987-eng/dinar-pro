@@ -588,6 +588,12 @@ function OfferView({
               )}
             </div>
             {!own && <SellerContactPanel contact={offer.sellerContact} sellerName={offer.sellerName} />}
+            {/* G-12: a paused store or a sold-out listing under the merchant's policy (server-enforced). */}
+            {!own && contactBlockedOf(offer) && (
+              <p role="status" data-testid="contact-blocked" className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-800 dark:text-amber-200">
+                {contactBlockedOf(offer)!.message}
+              </p>
+            )}
             {!own && (
               <div className="flex justify-end">
                 <ReportButton targetType="LISTING" targetId={offer.id} label="الإبلاغ عن هذا العرض" />
@@ -691,4 +697,10 @@ function OfferDetailsSkeleton() {
       </div>
     </div>
   );
+}
+
+/** G-12: the server's reason the seller's contact is withheld (paused store, sold out), if any. */
+function contactBlockedOf(offer: unknown): { code: string; message: string } | null {
+  const value = (offer as { contactBlocked?: unknown } | null)?.contactBlocked as { code?: unknown; message?: unknown } | undefined;
+  return value && typeof value.code === "string" && typeof value.message === "string" ? { code: value.code, message: value.message } : null;
 }

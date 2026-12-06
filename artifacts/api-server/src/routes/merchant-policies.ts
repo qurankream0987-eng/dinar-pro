@@ -8,9 +8,15 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, MERCHANT_POLICY_SCOPES, sessions } from "@workspace/db";
 import { requireAuth } from "../lib/auth";
+import { merchantPoliciesEnabled } from "../lib/merchant-policies/enforcement";
 import { cancelProposal, confirmPolicy, listPolicies, policyHistory, proposePolicy, revokePolicy, setGrant } from "../lib/merchant-policies/engine";
 
 const router = Router();
+// G-12 kill switch: every merchant-policy route is 404 while DINAR_MERCHANT_POLICIES is off.
+router.use((req, res, next) => {
+  if (/\/merchant-polic(?:y|ies)/u.test(req.path) && !merchantPoliciesEnabled()) { res.status(404).json({ error: "Not found" }); return; }
+  next();
+});
 const id = (value: unknown) => String(value).slice(0, 80);
 const noStore: RequestHandler = (_req, res, next) => {
   res.set("Cache-Control", "private, no-store, no-cache, max-age=0");
