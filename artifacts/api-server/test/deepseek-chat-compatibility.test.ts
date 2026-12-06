@@ -20,6 +20,7 @@ import { aiCostEvents, aiUsageReservations, commercialPolicies, db, messages, ne
 import app from "../src/app";
 import { createConversationModelGateway, getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { addModelPrice } from "../src/lib/ai-spend";
+import { isSafeReadOnlyTool } from "../src/ai/read-only-agent-loop";
 import { DEFAULT_AI_USAGE_POLICY, type AiUsagePolicy } from "../src/lib/ai-usage-policy";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -434,6 +435,39 @@ await test("DS-09 universal selling: any proposed sale stays a draft or a questi
  * model's own entity («تلفون مستعمل») must be grounded in «تلفوني المستعمل» (R3 fix) and only
  * open the canonical draft flow; an item the user never wrote opens nothing.
  */
+await test("DS-08L G-08 read-only agent loop: flag ON offers and executes reads only; a prepare/write tool is refused; OFF is unchanged", async () => {
+  const actor = await register("AgentLoop");
+  const reply = { responseKind: "CONVERSATIONAL_RESPONSE", goal: "GENERAL", confidence: 0.9, conversationalReply: "أستطيع البحث والمقارنة فقط في هذا الوضع." };
+  const toolNames = (index: number) => ((deepseekRequests[index]?.body.tools ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
+  // OFF (default): the established tool set, including capability tools that prepare reviews.
+  const offMessage = "اشرح لي كيف أختار جوالًا مناسبًا للتصوير";
+  script(offMessage, { body: turn(reply) });
+  let before = deepseekRequests.length;
+  await say(actor, await conversation(actor), offMessage, "agent-loop-off");
+  const offTools = toolNames(before);
+  assert.ok(offTools.some((name) => name.startsWith("prepare")), `OFF keeps today's tools: ${offTools.join(",")}`);
+  // ON: the model is offered reads only, and a requested prepare tool is refused before execution.
+  process.env.DINAR_AI_AGENT_LOOP = "true";
+  try {
+    const rows = await marketplaceRows(actor.id);
+    const onMessage = "اشرح لي كيف أختار لابتوبًا مناسبًا للبرمجة";
+    script(onMessage,
+      { body: completion({ tool_calls: [{ id: "call_write", type: "function", function: { name: "prepareCartChange", arguments: JSON.stringify({ listingId: "00000000-0000-4000-8000-000000000001", quantity: 1 }) } }] }) },
+      { body: turn(reply) });
+    before = deepseekRequests.length;
+    const result = await say(actor, await conversation(actor), onMessage, "agent-loop-on");
+    // dinarConversationTurn is the structured reply itself (model-turn.ts MODEL_TOOL), not an action.
+    const onTools = toolNames(before).filter((name) => name !== "dinarConversationTurn");
+    assert.ok(onTools.length > 0 && onTools.every((name) => isSafeReadOnlyTool(name)), `ON offers reads only: ${onTools.join(",")}`);
+    assert.ok(!onTools.some((name) => name.startsWith("prepare") || name === "useConnectTool" || name === "proposeConnectWorkflow"));
+    assert.deepEqual(await marketplaceRows(actor.id), rows, "no order, offer, negotiation or payment row");
+    assert.ok(!result.blocks.some((block) => block.payload?.preparedAction || block.payload?.surface === "CART"), "no prepared action or cart review was produced");
+    console.log("DS-08L", JSON.stringify({ offTools: offTools.length, onTools, modelCalls: deepseekRequests.length - before, body: result.body.slice(0, 80) }));
+  } finally {
+    delete process.env.DINAR_AI_AGENT_LOOP;
+  }
+});
+
 await test("DS-10 a model-proposed seller draft is grounded across Arabic word forms and stays a draft", async () => {
   const rows = await marketplaceRows(buyer.id);
   const message = "تلفوني المستعمل للبيع، شو بتنصحني أكتب؟";

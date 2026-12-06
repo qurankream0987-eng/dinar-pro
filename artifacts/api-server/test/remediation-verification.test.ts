@@ -46,5 +46,7 @@ test("Remediation-04: Live conversation thread (RichText + ConversationContent) 
   // Card engine 1A-3: model-written commercial cards are never drawn (RichText is the one renderer of model text).
   assert.ok(rich.includes("isUntrustedCardLanguage"), "RichText must refuse model-written jassim-* cards");
   assert.ok(conv.includes("RichText") || conv.includes("AssistantBody"), "ConversationContent renders replies through RichText");
-  assert.ok(runtime.includes("classifyFastArabicIntent"), "conversation-runtime.ts must wire classifyFastArabicIntent");
+  // G-08: the hint was computed and discarded (`void fastIntentHint`); the pure classifier is kept
+  // (speed-optimizer.test.ts) but the runtime no longer carries a call whose result nothing reads.
+  assert.ok(!runtime.includes("void fastIntentHint"), "conversation-runtime.ts carries no discarded intent hint");
 });

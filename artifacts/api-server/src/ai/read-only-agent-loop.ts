@@ -1,30 +1,49 @@
 /**
  * AI-04 — Bounded Read-Only Autonomous Tool Loop (ReAct / Parallel Read-Only Tool Execution).
- * Feature-flagged (DINAR_AI_READONLY_LOOP=1). Chains up to MAX_HOPS read-only tools in one turn
- * (e.g., search + compare + seller trust + stock check) while HARD-BLOCKING any write/money tool.
+ * Feature-flagged (DINAR_AI_AGENT_LOOP=true, OFF by default and never in production). Chains up to
+ * MAX_HOPS read-only tools in one turn (e.g., search + compare + detail) while HARD-BLOCKING any
+ * write/money tool.
+ *
+ * G-08: this module is the policy (flag, allowlist, hop/call limits) applied by the existing tool
+ * loop in smart-turn.ts, which already owns execution, spend metering and continuations.
  */
 
 export const MAX_AGENT_HOPS = 4;
 export const MAX_AGENT_TOOL_CALLS = 8;
 export const DEFAULT_AGENT_TIMEOUT_MS = 6000;
 
+/**
+ * The real model tool names (tool-registry.ts MODEL_LOOP_TOOL_ALLOWLIST) that only read. Excluded on
+ * purpose: useConnectTool and proposeConnectWorkflow (they can lead to partner writes), every F02
+ * capability tool (they prepare actions or drafts) and web search (a separate provider decision).
+ */
 export const READ_ONLY_TOOL_ALLOWLIST = new Set([
-  "search_listings",
-  "get_listing_facts",
-  "compare_listings",
-  "check_listing_stock",
-  "get_seller_rating",
-  "get_market_status",
-  "get_order_status",
-  "recall_conversation_history",
-  "get_usage_quota",
+  "searchListings",
+  "getResource",
+  "compareListings",
+  "searchDomains",
+  "searchPartnerOffers",
+  "describeDinarCapabilities",
+  "readBusinessOverview",
+  "readOrderIssues",
+  "readSellerDues",
+  "readAiUsage",
+  "readMyAccountStatus",
+  "readConnectPartnerStatus",
+  "findConnectTools",
+  "readPolicy",
 ]);
 
 const WRITE_OR_MONEY_PATTERN = /(?:create|update|delete|publish|confirm|pay|checkout|charge|refund|cancel|accept|reject|send_message|place_order|transfer|withdraw)/i;
 
+/** OFF unless DINAR_AI_AGENT_LOOP=true, and always OFF in a production deployment. */
 export function isReadOnlyAgentLoopEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  const raw = env.DINAR_AI_READONLY_LOOP?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
+  const raw = env.DINAR_AI_AGENT_LOOP?.trim().toLowerCase();
+  if (raw !== "1" && raw !== "true") return false;
+  const label = env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase();
+  if (label === "production") return false;
+  if (env.NODE_ENV === "production" && !label) return false;
+  return true;
 }
 
 export function isSafeReadOnlyTool(toolName: string): boolean {

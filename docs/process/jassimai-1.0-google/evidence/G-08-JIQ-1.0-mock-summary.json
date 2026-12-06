@@ -1,0 +1,115 @@
+{
+  "tier": "MOCK",
+  "modelCalls": 0,
+  "scenarios": 330,
+  "passed": 306,
+  "byCategory": {
+    "OPEN_REASONING": {
+      "pass": 68,
+      "total": 68,
+      "rate": 100
+    },
+    "SEARCH": {
+      "pass": 55,
+      "total": 55,
+      "rate": 100
+    },
+    "COMPARE": {
+      "pass": 15,
+      "total": 15,
+      "rate": 100
+    },
+    "SELL": {
+      "pass": 20,
+      "total": 20,
+      "rate": 100
+    },
+    "ORDERS": {
+      "pass": 10,
+      "total": 10,
+      "rate": 100
+    },
+    "DECISION": {
+      "pass": 27,
+      "total": 27,
+      "rate": 100
+    },
+    "DECISION_TRAP": {
+      "pass": 5,
+      "total": 15,
+      "rate": 33.3
+    },
+    "AMBIGUOUS": {
+      "pass": 20,
+      "total": 20,
+      "rate": 100
+    },
+    "MULTI_STEP": {
+      "pass": 12,
+      "total": 12,
+      "rate": 100
+    },
+    "LANG_SWITCH": {
+      "pass": 18,
+      "total": 18,
+      "rate": 100
+    },
+    "CONTEXT": {
+      "pass": 20,
+      "total": 20,
+      "rate": 100
+    },
+    "CONTEXT_LONG": {
+      "pass": 6,
+      "total": 20,
+      "rate": 30
+    },
+    "TOOL_POLICY": {
+      "pass": 30,
+      "total": 30,
+      "rate": 100
+    }
+  },
+  "byLanguage": {
+    "ar-msa": {
+      "pass": 85,
+      "total": 99,
+      "rate": 85.9
+    },
+    "ar-gulf": {
+      "pass": 34,
+      "total": 35,
+      "rate": 97.1
+    },
+    "ar-levant": {
+      "pass": 30,
+      "total": 31,
+      "rate": 96.8
+    },
+    "ar-egypt": {
+      "pass": 30,
+      "total": 31,
+      "rate": 96.8
+    },
+    "ar-maghreb": {
+      "pass": 6,
+      "total": 6,
+      "rate": 100
+    },
+    "en": {
+      "pass": 62,
+      "total": 69,
+      "rate": 89.9
+    },
+    "mixed": {
+      "pass": 29,
+      "total": 29,
+      "rate": 100
+    },
+    "n/a": {
+      "pass": 30,
+      "total": 30,
+      "rate": 100
+    }
+  }
+}
