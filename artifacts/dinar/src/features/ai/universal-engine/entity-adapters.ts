@@ -253,10 +253,13 @@ export function adaptListingToUniversalCard(listing: AdaptableListing): Universa
     currentPriceMinor: currentMinor,
     originalPriceMinor: originalMinor,
     currency: listing.currency ?? undefined,
-    referencePriceVerified: attrs.referencePriceVerified === true,
+    // G-07 S1: the server keeps no price history yet, so no reference price is ever "verified".
+    // Seller-entered attributes (referencePriceVerified, originalPrice) are claims, never evidence.
+    referencePriceVerified: false,
     minOrderQuantity: moq,
     quantityLimit: qtyLimit,
-    isWholesale: entityType === "WHOLESALE_OFFER",
+    // G-07 S2: wholesale comes from the seller's structured minimum order, never from free-text words.
+    isWholesale: moq !== undefined,
     bundleExtras,
     pricingModel:
       listing.pricingMode === "NEGOTIABLE"

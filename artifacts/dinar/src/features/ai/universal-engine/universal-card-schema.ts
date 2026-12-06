@@ -99,6 +99,8 @@ export const UniversalPricingSchema = z
     verifiedDiscountPercent: z.number().int().min(1).max(99).optional(),
     unitLabel: z.string().max(40).optional(),
     minOrderQuantity: z.number().int().positive().optional(),
+    /** Total for the minimum order, computed by the server only (never in the browser). */
+    serverTotalMinor: z.number().int().nonnegative().optional(),
     quantityLimit: z.number().int().positive().optional(),
     note: z.string().max(200).optional(),
   })

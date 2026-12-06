@@ -304,3 +304,23 @@ test("D2. Real conversation adapters (DraftReviewPanel, Listing, BusinessPayload
   // m3 regression: short repeated tokens are never dropped by mergeStreamDelta.
   assert.equal(mergeStreamDelta("ها", "ها"), "هاها");
 });
+
+test("G-07 seller claims never become verified offers; totals are never computed in the browser", async () => {
+  const { adaptListingToUniversalCard } = await import("../src/features/ai/universal-engine/entity-adapters");
+  const { compareUniversalOffers } = await import("../src/features/ai/universal-engine/offer-integrity");
+  // S1: a seller claiming a verified original price gets no verified discount.
+  const claimed = adaptListingToUniversalCard({
+    id: "s1", title: "خصم كبير على سماعة", unitPrice: "20.00", currency: "JOD",
+    attributes: { originalPrice: "40.00", referencePriceVerified: true },
+  });
+  assert.notEqual(claimed.pricing?.classification, "VERIFIED_DISCOUNT");
+  assert.equal(claimed.pricing?.referencePriceVerified, false);
+  assert.equal(claimed.pricing?.verifiedDiscountPercent, undefined);
+  // S2: the word «جملة» in free text alone is not a wholesale offer.
+  const wordOnly = adaptListingToUniversalCard({ id: "s2", title: "شامبو جملة رخيص", unitPrice: "2.00", currency: "JOD" });
+  assert.notEqual(wordOnly.pricing?.classification, "WHOLESALE_PRICE");
+  // S3: no client price × quantity total without a server total.
+  const moq = adaptListingToUniversalCard({ id: "s3", title: "شامبو", unitPrice: "2.50", currency: "JOD", attributes: { minOrderQuantity: 100 } });
+  const cmp = compareUniversalOffers([moq, wordOnly]);
+  assert.ok(cmp.rows.every((r) => r.calculableTotalMinor === undefined));
+});

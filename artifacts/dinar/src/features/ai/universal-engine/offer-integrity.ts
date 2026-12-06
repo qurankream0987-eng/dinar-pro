@@ -290,8 +290,8 @@ export function compareUniversalOffers(cards: readonly UniversalCardSpec[]): Off
     const p = card.pricing;
     const moq = p?.minOrderQuantity;
     const scale = p?.minorUnitScale ?? 2;
-    const calculableTotalMinor =
-      p?.currentPriceMinor !== undefined && moq && moq > 0 ? p.currentPriceMinor * moq : undefined;
+    // Totals are server facts (G-07 S3): the browser never multiplies price × quantity.
+    const calculableTotalMinor = p?.serverTotalMinor;
     return {
       cardId: card.id,
       title: card.title,
