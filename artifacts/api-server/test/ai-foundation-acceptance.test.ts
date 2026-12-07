@@ -387,7 +387,8 @@ test("AI-F04 another conversation's result set and a foreign market are rejected
   assert.ok(producerSet);
 
   const victim = await fresh();
-  const text = `افتح لي عرضًا من محادثة أخرى ${randomUUID().slice(0, 4)}`;
+  // Worded so the deterministic deal-recall turn (which owns «محادثة» questions) does not answer first.
+  const text = `اعرض لي تفاصيل الجوال الأول ${randomUUID().slice(0, 4)}`;
   script.unshift({
     key: text,
     reply: "FOREIGN_DATA_LEAK",

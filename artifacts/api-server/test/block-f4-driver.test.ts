@@ -2136,6 +2136,7 @@ await focused("F4-21", "tracking enforces market authorization before and after 
             ...Object.fromEntries([
               ["BUYER", journeyBuyer],
               ["COURIER", journeyCourier],
+              ["SELLER", seller],
             ].flatMap(([role, actor]) => [
               [`W63_${role}_COOKIE`, actor.cookie],
               [`W63_${role}_USER_ID`, actor.id],
