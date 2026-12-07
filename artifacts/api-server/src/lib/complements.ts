@@ -86,7 +86,10 @@ export async function complementListings(
   for (const item of complementRulesFor(request)) {
     if (picked.length >= 3) break;
     const found = (await searchMarketplaceListings(market, { search: item.search, conversational: true, sponsoredPlacement: false, limit: 3 }).catch((): ListingRecord[] => [])) as ListingRecord[];
-    const listing = found.find((candidate) => !direct.has(candidate.id) && !picked.some((entry) => entry.listing.id === candidate.id));
+    // A complement is a different kind of item: a phone whose text mentions «شاحن» is not a charger.
+    const sameKind = (candidate: ListingRecord) =>
+      COMPLEMENT_RULES.some((rule) => (rule.trigger.test(` ${normalizeSearch(request)} `) || rule.trigger.test(request)) && rule.trigger.test(` ${normalizeSearch(String(candidate.title ?? ""))} `));
+    const listing = found.find((candidate) => !direct.has(candidate.id) && !picked.some((entry) => entry.listing.id === candidate.id) && !sameKind(candidate));
     if (listing)
       picked.push({ listing: { ...listing, recommendationReasons: [`مكمّل مقترح — ${item.label}: ${item.reason}`.slice(0, 120)] }, label: item.label, reason: item.reason });
   }
