@@ -1103,11 +1103,15 @@ export const ReadinessStatusChecksConfiguration = {
   invalid: 'invalid',
 } as const;
 
+/**
+ * deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.
+ */
 export type ReadinessStatusChecksPhoneVerification = typeof ReadinessStatusChecksPhoneVerification[keyof typeof ReadinessStatusChecksPhoneVerification];
 
 
 export const ReadinessStatusChecksPhoneVerification = {
   ready: 'ready',
+  deferred: 'deferred',
   not_configured: 'not_configured',
 } as const;
 
@@ -1115,6 +1119,7 @@ export type ReadinessStatusChecks = {
   database: ReadinessStatusChecksDatabase;
   migrations: ReadinessStatusChecksMigrations;
   configuration: ReadinessStatusChecksConfiguration;
+  /** deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready. */
   phoneVerification: ReadinessStatusChecksPhoneVerification;
 };
 

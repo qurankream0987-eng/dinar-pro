@@ -83,8 +83,14 @@ export function getPhoneVerificationProvider():
   return active.provider;
 }
 
-export function phoneVerificationStatus(): "ready" | "not_configured" {
-  return getPhoneVerificationProvider() ? "ready" : "not_configured";
+/**
+ * G-14: with DINAR_PHONE_VERIFICATION_MODE=DEFERRED_WITH_VERIFIED_EMAIL and no SMS provider,
+ * sessions come from a verified email instead, so the service can take traffic ("deferred").
+ * A registered provider always wins ("ready"); any other mode without one stays not_configured.
+ */
+export function phoneVerificationStatus(): "ready" | "deferred" | "not_configured" {
+  if (getPhoneVerificationProvider()) return "ready";
+  return process.env.DINAR_PHONE_VERIFICATION_MODE === "DEFERRED_WITH_VERIFIED_EMAIL" ? "deferred" : "not_configured";
 }
 
 export function newPhoneVerificationCode(): string {

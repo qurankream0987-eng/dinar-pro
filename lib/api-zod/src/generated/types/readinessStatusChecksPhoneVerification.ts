@@ -6,10 +6,14 @@
  * OpenAPI spec version: 0.1.0
  */
 
+/**
+ * deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.
+ */
 export type ReadinessStatusChecksPhoneVerification = typeof ReadinessStatusChecksPhoneVerification[keyof typeof ReadinessStatusChecksPhoneVerification];
 
 
 export const ReadinessStatusChecksPhoneVerification = {
   ready: 'ready',
+  deferred: 'deferred',
   not_configured: 'not_configured',
 } as const;

@@ -4911,7 +4911,10 @@ components:
               type: string
               enum: [current, pending, unavailable, unchecked]
             configuration: { type: string, enum: [ready, invalid] }
-            phoneVerification: { type: string, enum: [ready, not_configured] }
+            phoneVerification:
+              type: string
+              enum: [ready, deferred, not_configured]
+              description: deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.
     CategoryAttributeDefinition:
       type: object
       required: [label, type, operators]

@@ -232,6 +232,40 @@ await test("deployed readiness: ready only with valid configuration and a matchi
   }
 });
 
+await test("G-14 deferred phone verification: unset 503, deferred 200, deferred+pending 503, provider ready, email flag needs Resend", async () => {
+  scenario = "current";
+  const unset = await deployedReadiness({ DINAR_PHONE_VERIFICATION_MODE: undefined });
+  assert.equal(unset.response.status, 503);
+  assert.equal(unset.body.checks?.phoneVerification, "not_configured");
+  const deferred = await deployedReadiness({ DINAR_PHONE_VERIFICATION_MODE: "DEFERRED_WITH_VERIFIED_EMAIL" });
+  assert.equal(deferred.response.status, 200);
+  assert.deepEqual(deferred.body, {
+    status: "ready",
+    checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "deferred" },
+  });
+  // Email signup on without a Resend sender is invalid configuration; with one it is ready.
+  const noSender = await deployedReadiness({ DINAR_PHONE_VERIFICATION_MODE: "DEFERRED_WITH_VERIFIED_EMAIL", DINAR_EMAIL_SIGNUP: "true", RESEND_API_KEY: undefined, RESEND_FROM_EMAIL: undefined });
+  assert.equal(noSender.response.status, 503);
+  assert.equal(noSender.body.checks?.configuration, "invalid");
+  const withSender = await deployedReadiness({ DINAR_PHONE_VERIFICATION_MODE: "DEFERRED_WITH_VERIFIED_EMAIL", DINAR_EMAIL_SIGNUP: "true", RESEND_API_KEY: "re_not_real_readiness", RESEND_FROM_EMAIL: "noreply@dinar.example" });
+  assert.equal(withSender.response.status, 200);
+  assert.ok(!JSON.stringify(withSender.body).includes("re_not_real_readiness"));
+  scenario = "pending";
+  const pending = await deployedReadiness({ DINAR_PHONE_VERIFICATION_MODE: "DEFERRED_WITH_VERIFIED_EMAIL" });
+  assert.equal(pending.response.status, 503);
+  assert.equal(pending.body.checks?.migrations, "pending");
+  scenario = "current";
+  const { registerPhoneVerificationProvider, unregisterPhoneVerificationProvider } = await import("../src/lib/phone-verification");
+  registerPhoneVerificationProvider({ family: "SMS", providerKey: "g14-sms", marketIds: ["*"], mode: "SANDBOX", environments: ["staging"], create: () => ({ sendCode: async () => ({}) }) });
+  try {
+    const provider = await deployedReadiness({ DINAR_PHONE_VERIFICATION_MODE: "DEFERRED_WITH_VERIFIED_EMAIL", DINAR_PHONE_VERIFICATION_PROVIDER: "g14-sms" });
+    assert.equal(provider.response.status, 200);
+    assert.equal(provider.body.checks?.phoneVerification, "ready");
+  } finally {
+    unregisterPhoneVerificationProvider("g14-sms");
+  }
+});
+
 await test("deployed readiness reports every failing area even when the database is down", async () => {
   scenario = "database-unavailable";
   const { response, body } = await deployedReadiness({ SESSION_SECRET: undefined });
