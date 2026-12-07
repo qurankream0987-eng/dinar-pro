@@ -36,10 +36,18 @@ export const READ_ONLY_TOOL_ALLOWLIST = new Set([
 
 const WRITE_OR_MONEY_PATTERN = /(?:create|update|delete|publish|confirm|pay|checkout|charge|refund|cancel|accept|reject|send_message|place_order|transfer|withdraw)/i;
 
-/** OFF by default; requires explicit owner approval (DINAR_AI_AGENT_LOOP=true) to enable. */
+/**
+ * OFF unless DINAR_AI_AGENT_LOOP=true, and always OFF in a production deployment
+ * (owner decision D4 keeps the production hard-off until the real-model acceptance passes).
+ * Development and isolated staging/acceptance enable it explicitly through the flag.
+ */
 export function isReadOnlyAgentLoopEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.DINAR_AI_AGENT_LOOP?.trim().toLowerCase();
-  return raw === "1" || raw === "true";
+  if (raw !== "1" && raw !== "true") return false;
+  const label = env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase();
+  if (label === "production") return false;
+  if (env.NODE_ENV === "production" && !label) return false;
+  return true;
 }
 
 export function isConfirmationProposalTool(toolName: string): boolean {

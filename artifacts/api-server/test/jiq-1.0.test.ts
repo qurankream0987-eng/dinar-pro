@@ -17,7 +17,7 @@ import { dirname, join } from "node:path";
 import { resolveConversationActionId } from "@workspace/api-zod/conversation-runtime";
 import { isDecisionUtterance } from "../src/ai/routing-mode";
 import { conversationHistory } from "../src/ai/model-turn";
-import { isSafeReadOnlyTool, isReadOnlyAgentLoopEnabled } from "../src/ai/read-only-agent-loop";
+import { isSafeReadOnlyTool, isReadOnlyAgentLoopEnabled, isConfirmationProposalTool } from "../src/ai/read-only-agent-loop";
 import { MODEL_LOOP_TOOL_ALLOWLIST } from "../src/ai/tool-registry";
 
 type Scenario = {
@@ -100,4 +100,13 @@ test("JIQ-1.0: DINAR_AI_AGENT_LOOP is OFF by default and can never turn on in pr
   assert.equal(isReadOnlyAgentLoopEnabled({ DINAR_AI_AGENT_LOOP: "true", NODE_ENV: "production" }), false);
   assert.equal(isReadOnlyAgentLoopEnabled({ DINAR_AI_AGENT_LOOP: "true", NODE_ENV: "production", DINAR_DEPLOYMENT_ENV: "qa-lab" }), true);
   assert.equal(isReadOnlyAgentLoopEnabled({ DINAR_AI_AGENT_LOOP: "true" }), true);
+});
+
+test("JIQ-1.0: the loop may only propose prepare* confirmation cards, never execute writes or money moves", () => {
+  for (const name of ["prepareListingDraft", "prepareInquiryMessage", "prepareNegotiationProposal", "prepareCartChange"])
+    assert.equal(isConfirmationProposalTool(name), true, `${name} is a confirmation proposal`);
+  for (const name of ["preparePayment", "prepareCheckout", "prepareRefund", "prepareTransfer", "publishListing", "createOrder", "prepare", "prepared_payment", "sendMessage"])
+    assert.equal(isConfirmationProposalTool(name), false, `${name} must not be offered to the loop`);
+  for (const name of ["prepareListingDraft", "prepareInquiryMessage"])
+    assert.equal(isSafeReadOnlyTool(name), false, `${name} is not a read tool`);
 });
