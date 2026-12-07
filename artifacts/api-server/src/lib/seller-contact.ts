@@ -18,6 +18,7 @@ import { db, offers, saleReports, users } from "@workspace/db";
 import { consentedSellerContact } from "./listing-contact-consent";
 import { listingImages, listingPublicPhones, publicListingCompliant } from "./publication-requirements";
 import { inactiveBusinessListingIds } from "./marketplace-listings";
+import { contactBlock } from "./merchant-policies/enforcement";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -50,6 +51,10 @@ export async function revealSellerContact(input: { listingId: string; buyerId: s
     throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
   if ((await inactiveBusinessListingIds(input.market.id)).has(row.offer.id)) throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
   if (row.offer.sellerId === input.buyerId) throw fail(409, "هذا عرضك؛ لا تحتاج إلى التواصل مع نفسك.", "OWN_LISTING");
+  // G-12 in contact-first: a paused store or an out-of-stock listing with the merchant's message
+  // withholds the number here exactly as on the offer page (kill switch DINAR_MERCHANT_POLICIES).
+  const blocked = await contactBlock(row.offer);
+  if (blocked) throw fail(409, blocked.message, blocked.code);
   const consented = consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: input.buyerId, countryCode: row.offer.marketId });
   const phones = listingPublicPhones(row.offer.data, row.seller, row.offer.marketId);
   if (!consented || !phones.length) throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");

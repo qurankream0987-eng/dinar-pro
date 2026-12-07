@@ -74,6 +74,8 @@ export async function sellerContactTurn(input: { conversationId: string; market:
     contact = await revealSellerContact({ listingId: input.listingId, buyerId: input.actorId, market: input.market });
   } catch (error) {
     const code = (error as { code?: string }).code;
+    // G-12: a paused store / out-of-stock listing answers with the merchant's own message, no number.
+    if (code === "STORE_PAUSED" || code === "OUT_OF_STOCK") return notice(`${(error as Error).message} لم أعرض رقم البائع.`);
     return notice(code === "OWN_LISTING" ? "هذا عرضك؛ لا تحتاج إلى التواصل مع نفسك." : "هذا العرض لم يعد متاحًا للتواصل. لم أعرض أي رقم.");
   }
   const surface = sellerContactSurface(contact, input.market);
