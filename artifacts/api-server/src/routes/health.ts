@@ -6,6 +6,8 @@ import {
 import { pool } from "@workspace/db";
 import { deploymentConfigurationProblems } from "../lib/deployment-configuration";
 import { phoneVerificationStatus } from "../lib/phone-verification";
+import { emailAuthEnabled } from "../lib/email-auth-tickets";
+import { resendEmailConfiguration } from "../lib/resend-email";
 import {
   assessMigrationLedger,
   readExpectedMigrationJournal,
@@ -23,14 +25,17 @@ router.get("/readyz", async (_req, res): Promise<void> => {
   res.setHeader("Cache-Control", "no-store");
   // Configuration and phone verification are checked even when the database is down, so one
   // probe names every area that blocks traffic.
-  const configuration = deploymentConfigurationProblems().length ? "invalid" : "ready";
+  // Email signup and password reset send codes through Resend, so when that flag is on the
+  // sender is required configuration, exactly like the deployment settings.
+  const emailMissing = emailAuthEnabled() && !resendEmailConfiguration();
+  const configuration = deploymentConfigurationProblems().length || emailMissing ? "invalid" : "ready";
   const phoneVerification = phoneVerificationStatus();
   const respond = (checks: { database: "ready" | "unavailable"; migrations: "current" | "pending" | "unavailable" | "unchecked" }) => {
     const ready =
       checks.database === "ready" &&
       checks.migrations === "current" &&
       configuration === "ready" &&
-      phoneVerification === "ready";
+      phoneVerification !== "not_configured";
     res.status(ready ? 200 : 503).json(
       ReadinessCheckResponse.parse({
         status: ready ? "ready" : "not_ready",

@@ -1,8 +1,12 @@
+import { withReplyDraftSink } from "../ai/reply-draft-stream";
+import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withTurnText } from "../lib/complements";
+import { merchantPoliciesEnabled } from "../lib/merchant-policies/enforcement";
+import { catalogImportEnabled } from "../lib/catalog-import/flag";
 import { withoutModelCardFences } from "../ai/model-card-fences";
-import { dealCard } from "../lib/deal-payments/service";
-import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
+import { dealCardFor } from "../lib/deal-payments/service";
+import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
 import { cardSourceForResults, issueCardForSearchReply, smartStoreCardsEnabled } from "../lib/smart-store-cards";
 import { isChatVideoPath, MAX_CHAT_VIDEOS, verifyChatVideo } from "../lib/chat-video";
 import { type AiCallRecord } from "../lib/ai-spend";
@@ -532,13 +536,19 @@ async function freshBlocksForConversation(
   }
   // Merchant policy reviews show the proposal's current status (confirmed, cancelled, pending).
   for (const item of surfaceBlocks.filter((entry) => entry.block.payload.merchantPolicy))
-    item.block.payload.merchantPolicy = await refreshMerchantPolicyPayload(item.block.payload.merchantPolicy as Record<string, unknown>, actorId);
+    // G-12: with the kill switch off, an old policy card is hidden rather than implying enforcement.
+    item.block.payload.merchantPolicy = merchantPoliciesEnabled()
+      ? await refreshMerchantPolicyPayload(item.block.payload.merchantPolicy as Record<string, unknown>, actorId)
+      : { unavailable: true };
   // Deal cards are rebuilt for this reader from the agreement; a non-party sees nothing.
+  // G-13: with PDF catalog import off, an earlier import card is not offered (its routes are 404).
+  if (!catalogImportEnabled())
+    for (const item of surfaceBlocks.filter((entry) => entry.block.payload.surface === "CATALOG_IMPORT")) delete item.block.payload.importId;
   const dealBlocks = surfaceBlocks.filter((item) => item.block.payload.dealCard);
   for (const item of dealBlocks) {
     const orderId = (item.block.payload.dealCard as { orderId?: unknown }).orderId;
-    item.block.payload.dealCard = typeof orderId === "string" && dealPaymentsEnabled()
-      ? await dealCard({ actorId, orderId, market }).catch(() => ({ kind: "DEAL_CARD", orderId, unavailable: true }))
+    item.block.payload.dealCard = typeof orderId === "string" && (dealPaymentsEnabled() || dealTermsEnabled())
+      ? await dealCardFor({ actorId, orderId, market }).catch(() => ({ kind: "DEAL_CARD", orderId, unavailable: true }))
       : { kind: "DEAL_CARD", unavailable: true };
   }
   // Driver blocks show the profile, review and assignment state as they are now (Block F4).
@@ -2283,6 +2293,17 @@ router.post("/ai/employment-actions/:id/action", requireAuth, async (req, res) =
   );
 });
 
+// G-06: the composer's Stop. Only the caller's own in-flight turn in their own conversation;
+// the turn ends as failed (retryable with the same message id) and its usage settles as CANCELLED.
+router.post("/ai/conversations/:id/turns/:messageId/cancel", requireAuth, async (req, res) => {
+  if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+  const { id } = requestData(SendAiConversationTurnParams, { id: req.params.id });
+  const messageId = String(req.params.messageId ?? "");
+  if (!/^[0-9a-f-]{36}$/i.test(messageId)) throw fail(400, "معرّف الرسالة غير صالح");
+  const { conversation } = await ownedConversation(req, id);
+  res.json({ cancelled: cancelTurn({ turnId: messageId, actorId: req.actor!.id, conversationId: conversation.id }) });
+});
+
 router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
   const { id } = requestData(SendAiConversationTurnParams, req.params);
@@ -2487,11 +2508,16 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         },
       },
     )));
-    let execution = await runTurn(runtimeMessage);
+    // G-05: provisional reply text while the model writes; the validated final text replaces it.
+    let draftSeq = 0;
+    const draftTurn = (message: string) =>
+      runCancellableTurn({ turnId: userMessageId, actorId: req.actor!.id, conversationId: conversation.id }, () =>
+        withReplyDraftSink((text) => send(res, { type: "draft", seq: ++draftSeq, text }), () => runTurn(message)));
+    let execution = await draftTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
     if (broader && execution.result.kind === "SEARCH" && !execution.result.listings.length)
-      execution = await runTurn(`ابحث عن ${broader}`);
+      execution = await draftTurn(`ابحث عن ${broader}`);
     toolName = execution.tool;
     const actionReceipts = await receiptsForTurn(conversation.id, req.actor!.id, userMessageId);
     execution.result = enforceModelAuthority(execution.result, actionReceipts);
@@ -2978,7 +3004,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         }).where(eq(messages.id, userMessageId));
     });
     const code =
-      error instanceof ToolRejectedError
+      error instanceof TurnCancelledError
+        ? "AI_TURN_CANCELLED"
+        : error instanceof ToolRejectedError
         ? "AI_TOOL_REJECTED"
         : error instanceof AIProviderError
           ? "AI_PROVIDER_ERROR"

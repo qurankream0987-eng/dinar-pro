@@ -57,10 +57,10 @@ test("AI-03: 3-tier context compression keeps 50-turn chats O(1) bounded with lo
 
 test("AI-04: Bounded read-only ReAct loop chains parallel read tools and HARD-BLOCKS write/payment tools", async () => {
   assert.equal(isReadOnlyAgentLoopEnabled({}), false);
-  assert.equal(isSafeReadOnlyTool("search_listings"), true);
+  assert.equal(isSafeReadOnlyTool("searchListings"), true);
   assert.equal(isSafeReadOnlyTool("place_order"), false);
   const ok = await runBoundedReadOnlyLoop({
-    planNext: async (hop) => hop === 1 ? { kind: "TOOLS", calls: [{ id: "c1", name: "search_listings", args: { q: "سامسونج" } }, { id: "c2", name: "get_seller_rating", args: { sellerId: "s1" } }] } : { kind: "FINAL", reply: "هذه أفضل 3 هواتف سامسونج." },
+    planNext: async (hop) => hop === 1 ? { kind: "TOOLS", calls: [{ id: "c1", name: "searchListings", args: { q: "سامسونج" } }, { id: "c2", name: "compareListings", args: { ids: ["l1", "l2"] } }] } : { kind: "FINAL", reply: "هذه أفضل 3 هواتف سامسونج." },
     executeReadOnlyTool: async (call) => ({ ok: true, tool: call.name }),
   });
   assert.equal(ok.status, "COMPLETED");

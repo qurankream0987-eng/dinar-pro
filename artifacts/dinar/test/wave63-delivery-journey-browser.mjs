@@ -200,6 +200,13 @@ try {
   // authenticated buyer's real application endpoint, without bypassing auth.
   const receipt = await api(buyer, `/api/orders/${orderId}/confirm`, "POST", { received: true });
   assert.equal(receipt.status, 200, JSON.stringify(receipt.body));
+  // Owner decision 2026-12-04: a deal completes only when BOTH parties confirm. The buyer's receipt
+  // alone leaves it waiting; the seller's «تم البيع بدون رمز» is the second confirmation.
+  const waiting = await api(buyer, `/api/orders/${orderId}`);
+  assert.notEqual(waiting.body?.status, "COMPLETED", "one party's confirmation never completes the deal");
+  const sellerSide = await open("SELLER");
+  const sold = await api(sellerSide, `/api/orders/${orderId}/sold-without-code`, "POST", {});
+  assert.equal(sold.status, 200, JSON.stringify(sold.body));
   const completedOrder = await api(buyer, `/api/orders/${orderId}`);
   assert.equal(completedOrder.body?.status, "COMPLETED", JSON.stringify(completedOrder.body));
   const persistedReceipt = await api(buyer, `/api/orders/${orderId}/tracking`);

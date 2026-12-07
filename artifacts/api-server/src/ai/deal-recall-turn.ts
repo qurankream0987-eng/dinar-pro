@@ -13,12 +13,12 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, or, sql } from "drizzle-orm";
-import { aiResultSets, aiUiBlocks, db, dealPaymentAgreements, marketplaceInquiries, negotiations, offers, orders } from "@workspace/db";
+import { aiResultSets, aiUiBlocks, db, dealPaymentAgreements, dealTermsVersions, marketplaceInquiries, negotiations, offers, orders } from "@workspace/db";
 import type { ToolResult } from "./tool-registry";
 import { normalizeBuyerText } from "./buyer-turn";
 import { composeInquiryPayload } from "./inquiry-turn";
-import { dealPaymentsEnabled } from "../lib/deal-payments/flag";
-import { dealCard } from "../lib/deal-payments/service";
+import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
+import { dealCard, dealTermsCard } from "../lib/deal-payments/service";
 import type { marketFor } from "../lib/markets";
 
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -152,6 +152,20 @@ async function openDeal(deal: RecalledDeal, actorId: string, market: MarketRef):
       version: 1,
       result: { kind: "SURFACE", surface: "DEAL_CARD" as never, resourceId: deal.orderId, resourceIds: [deal.orderId], query: {}, listings: [], dealCard: card, prompt: `${summary} حالة الدفع: ${card.statusLabel}.${next}` } as ToolResult,
     };
+  }
+  // G-11: with payments off, an order whose parties already prepared terms opens as the terms record
+  // (read-only: the terms-only card never creates a payment agreement).
+  if (deal.orderId && !dealPaymentsEnabled() && dealTermsEnabled()) {
+    const [version] = await db.select({ id: dealTermsVersions.id }).from(dealTermsVersions).where(eq(dealTermsVersions.orderId, deal.orderId)).limit(1);
+    if (version) {
+      const card = await dealTermsCard({ actorId, orderId: deal.orderId, market });
+      const next = card.terms?.current?.status === "PROPOSED" && card.terms.current.awaiting?.includes(card.viewerRole) ? " الاتفاق بانتظار موافقتك." : "";
+      return {
+        tool: "dealRecall",
+        version: 1,
+        result: { kind: "SURFACE", surface: "DEAL_CARD" as never, resourceId: deal.orderId, resourceIds: [deal.orderId], query: {}, listings: [], dealCard: card, prompt: `${summary} سجل الاتفاق: ${card.statusLabel}.${next}` } as ToolResult,
+      };
+    }
   }
   if (deal.orderId) return { tool: "dealRecall", version: 1, result: { kind: "SURFACE", surface: "ORDER", resourceId: deal.orderId, resourceIds: [deal.orderId], query: {}, listings: [], prompt: summary } as ToolResult };
   const inquiry = await composeInquiryPayload({ view: "STATUS", inquiryId: deal.id }, actorId, market);

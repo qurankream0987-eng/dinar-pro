@@ -92,7 +92,7 @@ await test("SH-05 a non-HTTPS remote endpoint is not configured; the provider ca
   assert.ok(ready.valid);
   assert.deepEqual([ready.primary.configured, ready.primary.thinking, ready.primary.credentialPresent], [true, "disabled", true]);
   assert.doesNotMatch(JSON.stringify(ready), /local-test-key/u, "readiness never contains the key");
-  assert.equal(resolveAIProviderConfiguration(env({ NODE_ENV: "production", DINAR_AI_BASE_URL: baseURL })).baseURL, undefined, "loopback HTTP is development only");
+  assert.equal(resolveAIProviderConfiguration(env({ NODE_ENV: "production", DINAR_AI_BASE_URL: baseURL, DINAR_AI_ALLOW_NON_GEMMA: "true" })).baseURL, undefined, "loopback HTTP is development only");
   assert.equal(isProviderDisabled("OPENAI_COMPATIBLE", MODEL, { DINAR_AI_DISABLED_PROVIDERS: `OPENAI_COMPATIBLE:${MODEL}` } as NodeJS.ProcessEnv), true);
   assert.equal(isProviderDisabled("OPENAI_COMPATIBLE", MODEL, { DINAR_AI_DISABLED_PROVIDERS: "*" } as NodeJS.ProcessEnv), true);
 });

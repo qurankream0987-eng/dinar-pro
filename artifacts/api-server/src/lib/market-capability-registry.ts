@@ -217,6 +217,17 @@ export function providerDeploymentEnvironment():
   return undefined;
 }
 
+/**
+ * Production AI is an explicit owner decision per market: DINAR_AI_PRODUCTION_APPROVED=true and
+ * the country listed in DINAR_AI_PRODUCTION_MARKETS (e.g. "JO,KW"). Absent either, production
+ * stays model-free (the deterministic core answers alone). Live providers must also be enabled.
+ */
+export function productionAiApprovedFor(countryCode: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (env.DINAR_AI_PRODUCTION_APPROVED !== "true") return false;
+  const markets = (env.DINAR_AI_PRODUCTION_MARKETS ?? "").split(",").map((m) => m.trim().toUpperCase()).filter(Boolean);
+  return markets.includes(countryCode.toUpperCase());
+}
+
 export function marketProviderPolicyAllows(
   countryCode: string,
   family: ProviderFamily,
@@ -234,6 +245,8 @@ export function marketProviderKey(
     const staged = STAGING_PROVIDER_POLICY_BY_COUNTRY[countryCode]?.[family];
     if (staged) return staged;
   }
+  if (environment === "production" && family === "AI_TEXT" && productionAiApprovedFor(countryCode))
+    return "configured-production-ai";
   const explicit = MARKET_PROVIDER_POLICY_BY_COUNTRY[countryCode]?.[family];
   if (explicit !== undefined) return explicit || undefined;
 

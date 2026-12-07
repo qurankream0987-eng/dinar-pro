@@ -112,6 +112,7 @@ import {
   addAiListingToCartAction,
   normalizeDetail,
   sendAiConversationTurn,
+  cancelAiConversationTurn,
   aiQueryKeys,
   useCreateAiConversation,
   useCopyAiConversation,
@@ -294,7 +295,7 @@ export default function AiPage() {
   const lastScrollGeometry = useRef<{ top: number; height: number; client: number } | null>(null);
   const touchOrigin = useRef<{ x: number; y: number } | null>(null);
   const requestEpoch = useRef(0);
-  const activeStream = useRef<{ controller: AbortController; dispatched: boolean; stoppable: boolean } | null>(null);
+  const activeStream = useRef<{ controller: AbortController; dispatched: boolean; stoppable: boolean; turn?: { conversationId: string; messageId: string } } | null>(null);
   useEffect(() => () => {
     requestEpoch.current++;
     activeStream.current?.controller.abort();
@@ -331,6 +332,16 @@ export default function AiPage() {
     setModelPreference("DEFAULT");
   }, [user?.id, market?.id]);
 
+  // G-13: whether the server offers PDF catalog import (off by default in 1.0).
+  const [catalogImportOn, setCatalogImportOn] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/auth/me", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { catalogImport?: boolean } | null) => alive && setCatalogImportOn(data?.catalogImport === true))
+      .catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   const conversationList = useMemo(
     () => conversations.data ?? [],
     [conversations.data],
@@ -1353,7 +1364,7 @@ export default function AiPage() {
     if (!text || streaming || createConversation.isPending || sending.current || verifyingTurn?.conversationId === conversationId)
       return;
     const controller = new AbortController();
-    const transport = { controller, dispatched: false, stoppable: !location };
+    const transport: { controller: AbortController; dispatched: boolean; stoppable: boolean; turn?: { conversationId: string; messageId: string } } = { controller, dispatched: false, stoppable: !location };
     activeStream.current = transport;
     sending.current = true;
     const epoch = requestEpoch.current;
@@ -1406,18 +1417,32 @@ export default function AiPage() {
       }
       if (epoch !== requestEpoch.current || controller.signal.aborted) return;
       transport.dispatched = true;
+      transport.turn = { conversationId, messageId: userMessage.id };
+      // G-05: a provisional draft replaces itself; the final delta always replaces the draft.
+      let lastDraftSeq = 0;
       await sendAiConversationTurn(
         conversationId,
         text,
         (event: AiStreamEvent) => {
           if (epoch !== requestEpoch.current) return;
           if (event.type === "status") setStage(event.stage);
-          if (event.type === "delta") {
+          if (event.type === "draft") {
+            if (event.seq <= lastDraftSeq) return;
+            lastDraftSeq = event.seq;
             setStage(null);
             setLocalMessages((current) =>
               (current ?? []).map((message) =>
+                message.id === assistantId ? { ...message, body: event.text } : message,
+              ),
+            );
+          }
+          if (event.type === "delta") {
+            setStage(null);
+            const replaceDraft = lastDraftSeq > 0;
+            setLocalMessages((current) =>
+              (current ?? []).map((message) =>
                 message.id === assistantId
-                  ? { ...message, body: mergeStreamDelta(message.body, event.content) }
+                  ? { ...message, body: replaceDraft ? event.content : mergeStreamDelta(message.body, event.content) }
                   : message,
               ),
             );
@@ -2264,6 +2289,9 @@ export default function AiPage() {
     void submit();
   });
   const handleComposerStop = useStableCallback(() => {
+    // G-06: only an explicit Stop cancels the server turn; leaving the page or a network drop does not.
+    const turn = activeStream.current?.dispatched ? activeStream.current.turn : undefined;
+    if (turn) void cancelAiConversationTurn(turn.conversationId, turn.messageId);
     activeStream.current?.controller.abort();
   });
   const handleComposerPhotosChange = useStableCallback((files: File[]) => {
@@ -2276,6 +2304,7 @@ export default function AiPage() {
 
   const chatComposer = (
     <ChatComposer
+      allowCatalogPdf={catalogImportOn}
       draft={draft}
       onDraftChange={setDraft}
       onSubmit={handleComposerSubmit}

@@ -20,6 +20,7 @@ import { aiCostEvents, aiUsageReservations, commercialPolicies, db, messages, ne
 import app from "../src/app";
 import { createConversationModelGateway, getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { addModelPrice } from "../src/lib/ai-spend";
+import { isSafeReadOnlyTool } from "../src/ai/read-only-agent-loop";
 import { DEFAULT_AI_USAGE_POLICY, type AiUsagePolicy } from "../src/lib/ai-usage-policy";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -439,6 +440,39 @@ await test("DS-09 universal selling: any proposed sale stays a draft or a questi
  * model's own entity («تلفون مستعمل») must be grounded in «تلفوني المستعمل» (R3 fix) and only
  * open the canonical draft flow; an item the user never wrote opens nothing.
  */
+await test("DS-08L G-08 read-only agent loop: flag ON offers and executes reads only; a prepare/write tool is refused; OFF is unchanged", async () => {
+  const actor = await register("AgentLoop");
+  const reply = { responseKind: "CONVERSATIONAL_RESPONSE", goal: "GENERAL", confidence: 0.9, conversationalReply: "أستطيع البحث والمقارنة فقط في هذا الوضع." };
+  const toolNames = (index: number) => ((deepseekRequests[index]?.body.tools ?? []) as { function: { name: string } }[]).map((tool) => tool.function.name);
+  // OFF (default): the established tool set, including capability tools that prepare reviews.
+  const offMessage = "اشرح لي كيف أختار جوالًا مناسبًا للتصوير";
+  script(offMessage, { body: turn(reply) });
+  let before = deepseekRequests.length;
+  await say(actor, await conversation(actor), offMessage, "agent-loop-off");
+  const offTools = toolNames(before);
+  assert.ok(offTools.some((name) => name.startsWith("prepare")), `OFF keeps today's tools: ${offTools.join(",")}`);
+  // ON: the model is offered reads only, and a requested prepare tool is refused before execution.
+  process.env.DINAR_AI_AGENT_LOOP = "true";
+  try {
+    const rows = await marketplaceRows(actor.id);
+    const onMessage = "اشرح لي كيف أختار لابتوبًا مناسبًا للبرمجة";
+    script(onMessage,
+      { body: completion({ tool_calls: [{ id: "call_write", type: "function", function: { name: "prepareCartChange", arguments: JSON.stringify({ listingId: "00000000-0000-4000-8000-000000000001", quantity: 1 }) } }] }) },
+      { body: turn(reply) });
+    before = deepseekRequests.length;
+    const result = await say(actor, await conversation(actor), onMessage, "agent-loop-on");
+    // dinarConversationTurn is the structured reply itself (model-turn.ts MODEL_TOOL), not an action.
+    const onTools = toolNames(before).filter((name) => name !== "dinarConversationTurn");
+    assert.ok(onTools.length > 0 && onTools.every((name) => isSafeReadOnlyTool(name)), `ON offers reads only: ${onTools.join(",")}`);
+    assert.ok(!onTools.some((name) => name.startsWith("prepare") || name === "useConnectTool" || name === "proposeConnectWorkflow"));
+    assert.deepEqual(await marketplaceRows(actor.id), rows, "no order, offer, negotiation or payment row");
+    assert.ok(!result.blocks.some((block) => block.payload?.preparedAction || block.payload?.surface === "CART"), "no prepared action or cart review was produced");
+    console.log("DS-08L", JSON.stringify({ offTools: offTools.length, onTools, modelCalls: deepseekRequests.length - before, body: result.body.slice(0, 80) }));
+  } finally {
+    delete process.env.DINAR_AI_AGENT_LOOP;
+  }
+});
+
 await test("DS-10 a model-proposed seller draft is grounded across Arabic word forms and stays a draft", async () => {
   const rows = await marketplaceRows(buyer.id);
   const message = "تلفوني المستعمل للبيع، شو بتنصحني أكتب؟";
@@ -560,6 +594,55 @@ await test("DS-12 disconnect mid-turn: one provider call, settled reservation, n
   assert.equal(deepseekRequests.length - before, 1, "the retry is not billed");
   assert.equal((await reservationsOf(actor.id)).length, 1);
   console.log("DS-12", JSON.stringify({ providerRequests: deepseekRequests.length - before, reservation: reservations[0]?.status, retryStatus: retry.status }));
+});
+
+await test("DS-12C explicit Stop (G-06): only the owner stops, the turn ends at once, usage settles CANCELLED, same id retries", async () => {
+  const actor = await register("Stop");
+  const stranger = await register("StopStranger");
+  const conv = await conversation(actor);
+  const message = "اشرح لي باختصار ما هي الفائدة المركبة.";
+  const reply = "الفائدة المركبة هي فائدة تُحسب على الأصل وعلى الفوائد السابقة.";
+  script(message,
+    { delayMs: 3_000, body: turn({ responseKind: "CONVERSATIONAL_RESPONSE", goal: "GENERAL", confidence: 0.9, conversationalReply: reply }) },
+    { body: turn({ responseKind: "CONVERSATIONAL_RESPONSE", goal: "GENERAL", confidence: 0.9, conversationalReply: reply }) });
+  const clientMessageId = randomUUID();
+  const before = deepseekRequests.length;
+  const startedAt = Date.now();
+  const response = await fetch(`${base}/ai/conversations/${conv}/turns`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", Cookie: actor.cookie },
+    body: JSON.stringify({ message, clientMessageId }),
+  });
+  const reader = response.body!.getReader();
+  assert.match(new TextDecoder().decode((await reader.read()).value), /"type":"status"/u);
+  for (let waited = 0; waited < 3_000 && deepseekRequests.length === before; waited += 20) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(deepseekRequests.length - before, 1, "the model call is in flight");
+  const foreign = await request(`/ai/conversations/${conv}/turns/${clientMessageId}/cancel`, "POST", {}, stranger.cookie);
+  assert.notEqual(foreign.data?.cancelled, true, "another user cannot stop this turn");
+  const own = await request(`/ai/conversations/${conv}/turns/${clientMessageId}/cancel`, "POST", {}, actor.cookie);
+  assert.equal(own.status, 200, own.raw);
+  assert.equal(own.data.cancelled, true);
+  while (!(await reader.read()).done) { /* drain */ }
+  const stoppedAfterMs = Date.now() - startedAt;
+  assert.ok(stoppedAfterMs < 2_500, `the turn ended without waiting for the model (${stoppedAfterMs} ms)`);
+  const [stopped] = await db.select().from(messages).where(eq(messages.id, clientMessageId));
+  assert.equal(stopped?.metadata.turnStatus, "failed", "a stopped turn is retryable");
+  const reservations = await reservationsOf(actor.id);
+  assert.deepEqual(reservations.map((row) => [row.status, row.outcome]), [["RELEASED", "CANCELLED"]], "the reservation is released as CANCELLED, nothing left reserved");
+  assert.equal(deepseekRequests.length - before, 1, "no retry or fallback after a stop");
+  const again = await request(`/ai/conversations/${conv}/turns/${clientMessageId}/cancel`, "POST", {}, actor.cookie);
+  assert.equal(again.data.cancelled, false, "a finished turn cannot be stopped twice");
+  const retry = await fetch(`${base}/ai/conversations/${conv}/turns`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", Cookie: actor.cookie },
+    body: JSON.stringify({ message, clientMessageId }),
+  });
+  assert.equal(retry.status, 200);
+  assert.match(await retry.text(), /"type":"complete"/u);
+  const [completed] = await db.select().from(messages).where(eq(messages.id, clientMessageId));
+  assert.equal(completed?.metadata.turnStatus, "completed");
+  assert.equal(deepseekRequests.length - before, 2, "the retry is one new call");
+  console.log("DS-12C", JSON.stringify({ stoppedAfterMs, reservation: reservations.map((r) => r.outcome), retry: completed?.metadata.turnStatus }));
 });
 
 

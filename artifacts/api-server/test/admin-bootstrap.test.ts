@@ -86,6 +86,7 @@ test("input is validated before any database change", async () => {
 test("two concurrent bootstraps produce exactly one administrator", async () => {
   const promotable = await insertUser("ACTIVE");
   const otherPromotable = await insertUser("ACTIVE");
+  const marketsBefore = new Map((await db.select().from(markets)).map((m) => [m.id, m.isActive]));
   // Hold the bootstrap lock from another session so both runs genuinely overlap: each must
   // wait at the lock, and only then read the administrator count.
   const holder = await pool.connect();
@@ -137,9 +138,10 @@ test("two concurrent bootstraps produce exactly one administrator", async () => 
   } else {
     assert.equal(winner.outcome, "PROMOTED");
   }
-  // The market is attached, never activated.
+  // The market is attached, never activated: its state is exactly what it was before the
+  // bootstrap (migrations may already have activated it; the bootstrap must not change that).
   const [market] = await db.select().from(markets).where(eq(markets.id, winner.marketId));
-  assert.equal(market!.isActive, false);
+  assert.equal(market!.isActive, marketsBefore.get(winner.marketId));
 });
 
 test("one audit row without credentials; re-running is a no-op; a second admin is refused", async () => {

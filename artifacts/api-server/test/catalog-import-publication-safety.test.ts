@@ -21,6 +21,8 @@ import { eq, sql } from "drizzle-orm";
 import { catalogImports, db, offers, pool } from "@workspace/db";
 import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+// G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
+process.env.DINAR_CATALOG_IMPORT = "true";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 const stored = new Map<string, { bytes: Buffer; contentType: string; owner?: string; visibility?: string; created?: Date }>();

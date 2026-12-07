@@ -422,7 +422,7 @@ export const ReadinessCheckResponse = zod.object({
   "database": zod.enum(['ready', 'unavailable']),
   "migrations": zod.enum(['current', 'pending', 'unavailable', 'unchecked']),
   "configuration": zod.enum(['ready', 'invalid']),
-  "phoneVerification": zod.enum(['ready', 'not_configured'])
+  "phoneVerification": zod.enum(['ready', 'deferred', 'not_configured']).describe('deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.')
 })
 })
 

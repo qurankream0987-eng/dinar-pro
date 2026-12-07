@@ -235,7 +235,7 @@ test("VS-07 match labels are deterministic from persisted listings, not model te
 
 test("a dedicated vision slot is configured apart from the text chat model", async () => {
   const { visionEnv, visionModel } = await import("../src/ai/visual-search");
-  const base = { NODE_ENV: "production", DINAR_DEPLOYMENT_ENV: "staging", DINAR_AI_PROVIDER: "DEEPSEEK", DINAR_AI_MODEL: "deepseek-flash", DINAR_DEEPSEEK_API_KEY: "x" } as any;
+  const base = { NODE_ENV: "production", DINAR_DEPLOYMENT_ENV: "staging", DINAR_AI_ALLOW_NON_GEMMA: "true", DINAR_AI_PROVIDER: "DEEPSEEK", DINAR_AI_MODEL: "deepseek-flash", DINAR_DEEPSEEK_API_KEY: "x" } as any;
   // Without a vision slot the text model is used and is not image-capable.
   assert.equal(visionModel(base), undefined);
   const env = {
@@ -255,6 +255,8 @@ test("a dedicated vision slot is configured apart from the text chat model", asy
   assert.equal(mapped.DINAR_AI_IMAGE_INPUT, "true");
   assert.equal(mapped.DINAR_DEEPSEEK_API_KEY, "x", "other keys pass through unchanged");
   assert.deepEqual(visionModel(env), { provider: "OPENAI_COMPATIBLE", model: "google/gemini-2.5-flash-lite" });
+  // G-04 guard still applies to vision: without the Owner's exception a non-Gemma vision model is refused in staging.
+  assert.equal(visionModel({ ...env, DINAR_AI_ALLOW_NON_GEMMA: undefined }), undefined);
   // Staging/production refuse an unpinned OpenRouter route for vision as for chat.
   assert.equal(visionModel({ ...env, DINAR_AI_VISION_PROVIDER_ORDER: "" }), undefined);
 });

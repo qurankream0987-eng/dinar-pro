@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -43,15 +44,40 @@ type CartContextValue = {
 const CartContext = createContext<CartContextValue | null>(null);
 const cartActorHeaders = (userId?: string): Record<string, string> => userId ? { "X-Dinar-Cart-Actor": userId } : {};
 
+const SIGN_IN_FIRST: CartResult = { ok: false, message: "سجّل الدخول وانتظر تحميل سلتك أولًا." } as CartResult;
+/** The cart before the account-scoped cart has reported its first value: empty and inert. */
+const INERT_CART: CartContextValue = {
+  items: [],
+  loading: false,
+  error: "",
+  retry: () => undefined,
+  refreshFromServer: async () => undefined,
+  totalMinor: 0,
+  unitCount: 0,
+  add: () => SIGN_IN_FIRST,
+  addPersisted: async () => SIGN_IN_FIRST,
+  setQuantity: () => SIGN_IN_FIRST,
+  remove: () => undefined,
+  clear: () => undefined,
+  updateAvailability: () => undefined,
+};
+
+/**
+ * The cart state is reset for every account and market by remounting ScopedCart (its key), but the
+ * application is NOT its child: keying the app itself remounted every page when the account finished
+ * loading, which wiped text typed into the conversation during the first second (G-18A).
+ */
 export function CartProvider({ children }: { children: ReactNode }) {
   const { user } = useAccount();
+  const [value, setValue] = useState<CartContextValue>(INERT_CART);
   return (
-    <ScopedCart key={`${user?.id ?? "guest"}:${user?.activeMarketId ?? "KW"}`}>
+    <CartContext.Provider value={value}>
+      <ScopedCart key={`${user?.id ?? "guest"}:${user?.activeMarketId ?? "KW"}`} onValue={setValue} />
       {children}
-    </ScopedCart>
+    </CartContext.Provider>
   );
 }
-function ScopedCart({ children }: { children: ReactNode }) {
+function ScopedCart({ onValue }: { onValue: (value: CartContextValue) => void }) {
   const { user } = useAccount();
   const [items, setItems] = useState<CartEntry[]>([]);
   const [ready, setReady] = useState(false);
@@ -259,8 +285,9 @@ function ScopedCart({ children }: { children: ReactNode }) {
     ],
   );
 
+  useLayoutEffect(() => onValue(value), [onValue, value]);
   return (
-    <CartContext.Provider value={value}>
+    <>
       {error && (
         <div
           role="alert"
@@ -269,8 +296,7 @@ function ScopedCart({ children }: { children: ReactNode }) {
           {error}
         </div>
       )}
-      {children}
-    </CartContext.Provider>
+    </>
   );
 }
 

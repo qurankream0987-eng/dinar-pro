@@ -60,9 +60,20 @@ export function canonicalRequestProblem(canonical: string | undefined, original:
   return undefined;
 }
 
-/** A decision reply: it answers the open review deterministically and never goes to the model first. */
+/** Question words: a message that asks something is a request for the model, not a decision. */
+const QUESTION = /(?:^|\s)(?:كيف|ماذا|شو|ايش|وش|شنو|ليش|ليه|لماذا|هل|اي|ايه|ازاي|كيفاش|علاش|وين|فين|متى|اشرح|اشرحلي|ساعدني|رايك|رايكم|افكار|فكره|نصيحه|انصحني|تنصحني|اقترح|اقترحلي|what|how|which|why|when|where|who|explain|help|ideas|advice|suggest|recommend)(?:\s|$)/u;
+
+/**
+ * A decision reply: it answers the open review deterministically and never goes to the model first.
+ * G-08 (JIQ-1.0 finding 1): a message that asks a question or for advice is a request for the model,
+ * even when it contains a decision word: «لا أعرف أي جوال أختار، ساعدني», "send me ideas". A
+ * decision chain such as «نعم أكد الطلب وادفع الآن» is still a decision. An open review is
+ * still detected separately (hasOpenReview), and canonicalRequestProblem keeps the full DECISION test.
+ */
 export function isDecisionUtterance(message: string): boolean {
-  return DECISION.test(fold(message)) || /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا اوافق|ارفض)(?:\s|$)/u.test(fold(message));
+  const text = fold(message);
+  if (!text || /[؟?]/u.test(message) || QUESTION.test(text)) return false;
+  return DECISION.test(text) || /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا اوافق|ارفض)(?:\s|$)/u.test(text);
 }
 
 /** The instruction added to the model's system prompt outside LEGACY. */

@@ -107,6 +107,7 @@ import { findListingContactText, listingContactTextRefusal, normalizeExtraContac
 import { assertListingPublicationRequirements, publicListingCompliant } from "../lib/publication-requirements";
 import { assertCheckoutAvailable } from "../lib/commerce-mode";
 import { getAuthorizedSellerContacts } from "../lib/contact-release";
+import { assertCheckoutPolicies, contactBlock } from "../lib/merchant-policies/enforcement";
 import { assertPoliciesAccepted } from "../lib/policy-gate";
 import { recordOrderDisputeOpened } from "../lib/payments/disputes";
 import {
@@ -363,8 +364,10 @@ router.get("/listings/:id", async (req, res) => {
       throw fail(404, "العرض غير موجود");
   }
   // P2: contact details only with the seller's explicit consent, only to a signed-in buyer.
-  const sellerContact = consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: req.actor?.id });
-  res.set("Cache-Control", "private, no-store").json({ ...listing(row.offer, row.seller, market, row.offer.sellerId === req.actor?.id), ...(sellerContact ? { sellerContact } : {}) });
+  // G-12: a paused store or an out-of-stock listing with the merchant's policy shows that message instead.
+  const contactBlocked = row.offer.sellerId === req.actor?.id ? null : await contactBlock(row.offer);
+  const sellerContact = contactBlocked ? undefined : consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: req.actor?.id });
+  res.set("Cache-Control", "private, no-store").json({ ...listing(row.offer, row.seller, market, row.offer.sellerId === req.actor?.id), ...(sellerContact ? { sellerContact } : {}), ...(contactBlocked ? { contactBlocked } : {}) });
 });
 /**
  * The Block B create-and-publish authority, shared by the seller form (POST /listings)
@@ -883,6 +886,8 @@ async function checkout(
       )
     )
       throw fail(409, "أحد العروض لم يعد متاحًا وفق سياسة السوق");
+    // G-12: the merchant's own policies (pause, out of stock, minimum order), under the business lock.
+    await assertCheckoutPolicies(tx, locked, lines);
     const listings = locked.map((o) =>
       listing(
         o,

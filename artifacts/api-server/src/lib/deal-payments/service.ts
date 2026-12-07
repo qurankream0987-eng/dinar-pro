@@ -22,7 +22,8 @@ import {
   transactionLocations,
   users,
 } from "@workspace/db";
-import { approveTerms, DealTermsError, proposeTerms, termsView } from "./terms";
+import { approveTerms, DealTermsError, proposeTerms, TERMS_RECORD_NOTICE, termsView } from "./terms";
+import { dealPaymentsEnabled } from "./flag";
 import { recommendPayment } from "./recommend";
 import { definitionFor, isDeclared, METHODS, methodLabel, methodStanding, negotiable, offerableMethods, resolveCountry, STANDING_LABELS_AR, type InstructionField, type ResolvedCountry, type ResolvedMethod } from "./catalog";
 
@@ -794,5 +795,66 @@ export async function applyTermsAction(input: { actorId: string; orderId: string
     if (error instanceof DealTermsError) throw new DealPaymentError(error.status, error.code, error.message);
     throw error;
   }
-  return { message, card: await dealCard({ actorId: input.actorId, orderId: input.orderId, market: input.market }) };
+  return { message, card: await dealCardFor({ actorId: input.actorId, orderId: input.orderId, market: input.market }) };
+}
+
+/** The card for this order under the current switches: the payment card, or the terms-only record. */
+export async function dealCardFor(input: { actorId: string; orderId: string; market: MarketRef }) {
+  return dealPaymentsEnabled() ? dealCard(input) : dealTermsCard(input);
+}
+
+/**
+ * G-11: the deal card with payments off. Same order scoping (404 for a non-party), the same
+ * versioned terms with dual approval, and no payment section: it never reads, creates or changes
+ * a payment agreement, never offers a method, instructions or AWAITING_PAYMENT states.
+ */
+export async function dealTermsCard(input: { actorId: string; orderId: string; market: MarketRef }) {
+  return db.transaction(async (tx) => {
+    const { order, role } = await lockOrder(tx, input.orderId, input.actorId, input.market.id);
+    const scale = order.minorUnitScale;
+    const money = (minor: number) => (minor / 10 ** scale).toFixed(scale);
+    const country = await resolveCountry(order.countryCode, tx);
+    const [fulfilment] = await tx.select().from(orderFulfillments).where(eq(orderFulfillments.orderId, order.id));
+    const [buyer] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, order.buyerId));
+    const items = (Array.isArray(order.data?.items) ? order.data.items : []) as { listingTitle?: string; quantity?: number; unitPrice?: string; total?: string }[];
+    const terms = await termsView(tx, order, role, undefined);
+    const status = terms.current?.status === "AGREED" && !terms.current.outdated ? "TERMS_AGREED" : OPEN_ORDER.has(order.status) ? "TERMS_RECORD" : "CANCELLED";
+    return {
+      kind: "DEAL_CARD" as const,
+      termsOnly: true as const,
+      orderId: order.id,
+      orderReference: order.id.replace(/-/g, "").slice(0, 8).toUpperCase(),
+      viewerRole: role,
+      status,
+      statusLabel: status === "TERMS_AGREED" ? "اتفاق مسجَّل بموافقة الطرفين (غير ملزم)" : status === "CANCELLED" ? "الطلب مغلق" : "سجل اتفاق غير ملزم",
+      countryCode: order.countryCode,
+      countryName: country?.nameAr ?? order.countryCode,
+      currency: order.currencyCode,
+      title: String(order.data?.listingTitle ?? items[0]?.listingTitle ?? ""),
+      imageUrl: typeof order.data?.imageUrl === "string" ? order.data.imageUrl : null,
+      sellerName: String(order.data?.sellerName ?? ""),
+      buyerName: role === "SELLER" ? buyer?.name ?? null : null,
+      items: items.map((item) => ({ title: item.listingTitle ?? "", quantity: item.quantity ?? 0, unitPrice: item.unitPrice ?? null, total: item.total ?? null })),
+      quantity: order.quantity,
+      subtotal: money(order.subtotalMinor),
+      delivery: fulfilment ? { method: fulfilment.method, status: fulfilment.status } : null,
+      total: money(order.subtotalMinor),
+      orderStatus: order.status,
+      acceptedMethods: [] as never[],
+      proposal: null,
+      agreedMethod: null,
+      approvals: { seller: false, buyer: false },
+      instructions: null,
+      instructionsAvailable: false,
+      instructionsState: "NOT_APPLICABLE" as const,
+      instructionFields: [] as string[],
+      cod: null,
+      payment: { state: status, verification: "NONE" as const, platformVerified: false as const },
+      commission: null,
+      actions: [] as string[],
+      terms,
+      recommendation: null,
+      notice: TERMS_RECORD_NOTICE,
+    };
+  });
 }

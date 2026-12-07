@@ -1,3 +1,5 @@
+import { isReadOnlyAgentLoopEnabled, isSafeReadOnlyTool, MAX_AGENT_HOPS } from "./read-only-agent-loop";
+import { throwIfTurnCancelled, TurnCancelledError } from "./turn-cancel";
 import { operationStateFor } from "./operation-state";
 import { normalizeMarketplaceText } from "./arabic-normalization";
 import { parseStructuredSearch } from "./search-query";
@@ -1532,9 +1534,10 @@ function boundedPositiveInteger(value: string | undefined, fallback: number, max
   return Number.isInteger(parsed) ? Math.max(1, Math.min(maximum, parsed)) : fallback;
 }
 
-function modelToolLoopLimits() {
+function modelToolLoopLimits(agentLoop = false) {
   return {
-    maxToolCalls: boundedPositiveInteger(process.env.DINAR_MODEL_TOOL_MAX_CALLS, 3, 3),
+    // G-08: the read-only agent loop may chain up to MAX_AGENT_HOPS reads; otherwise unchanged.
+    maxToolCalls: agentLoop ? MAX_AGENT_HOPS : boundedPositiveInteger(process.env.DINAR_MODEL_TOOL_MAX_CALLS, 3, 3),
     toolTimeoutMs: boundedPositiveInteger(process.env.DINAR_MODEL_TOOL_TIMEOUT_MS, 3500, 10000),
     totalTimeoutMs: boundedPositiveInteger(process.env.DINAR_MODEL_TOOL_LOOP_TIMEOUT_MS, 25000, 25000),
   };
@@ -2268,7 +2271,9 @@ export async function executeModelFallback(
     });
   const seenToolCalls = new Set<string>(resumedContinuation?.signatures ?? []);
   let toolCallCount = seenToolCalls.size;
-  const limits = modelToolLoopLimits();
+  // G-08: DINAR_AI_AGENT_LOOP (OFF by default, never in production) turns this loop read-only.
+  const agentLoop = isReadOnlyAgentLoopEnabled();
+  const limits = modelToolLoopLimits(agentLoop);
   const deadlineAt = Date.now() + limits.totalTimeoutMs;
   let currentReservationId = reserved.reservation.id;
   let currentReservationSettled = false;
@@ -2303,8 +2308,12 @@ export async function executeModelFallback(
       // Structural injection defence: a turn that carries web page text offers the model no tools,
       // so nothing written in a page can lead to a read, a cart change or any other action.
       !premiumTrialSelected && !input.sellerEmployeeMode && input.currentMessageId && !webPage
-        ? [...modelToolDefinitions(toolContext, toolRoles), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : [])]
+        ? agentLoop
+          ? modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
+          : [...modelToolDefinitions(toolContext, toolRoles), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : [])]
         : [];
+    if (agentLoop)
+      logger.info({ event: "dinar_ai_agent_loop", conversationId: input.conversationId, tools: availableTools.map((tool) => tool.name) }, "read-only agent loop active");
     const loopContext: ModelContext = {
       ...context,
       reasoningEffort: input.reasoningEffort,
@@ -2314,6 +2323,7 @@ export async function executeModelFallback(
       toolFeedback,
     };
     for (let round = 0; round <= limits.maxToolCalls; round += 1) {
+      throwIfTurnCancelled();
       drafted = await draftWithClaimGuard(gateway, input.message, loopContext, tiering, deadlineAt);
       const settledRound = await settleAiUsage(currentReservationId, {
         outcome: usageOutcome(drafted.outcome),
@@ -2345,6 +2355,13 @@ export async function executeModelFallback(
       }
       if (seenToolCalls.has(signature)) {
         toolFeedback.push({ tool: request.name, status: "REJECTED", code: "REPEATED_READ_BLOCKED" });
+        toolLoopStopReason = "DUPLICATE";
+        break;
+      }
+      // G-08: even a tool the model was not offered is refused before execution in agent mode.
+      if (agentLoop && !isSafeReadOnlyTool(request.name)) {
+        toolFeedback.push({ tool: request.name, status: "REJECTED", code: "AGENT_LOOP_READ_ONLY" });
+        logger.warn({ event: "dinar_ai_agent_loop_blocked", conversationId: input.conversationId, tool: request.name }, "agent loop refused a non-read tool");
         toolLoopStopReason = "DUPLICATE";
         break;
       }
@@ -2488,7 +2505,10 @@ export async function executeModelFallback(
     }
   } catch (error) {
     if (!currentReservationSettled)
-      await settleAiUsage(currentReservationId, { outcome: "PROVIDER_FAILED", providerCalls: 1 }).catch(() => undefined);
+      await settleAiUsage(currentReservationId, {
+        outcome: error instanceof TurnCancelledError ? "CANCELLED" : "PROVIDER_FAILED",
+        providerCalls: 1,
+      }).catch(() => undefined);
     throw error;
   }
   if (!drafted) throw new Error("The model turn did not run.");

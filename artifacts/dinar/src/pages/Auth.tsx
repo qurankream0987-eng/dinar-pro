@@ -20,6 +20,7 @@ import { PhoneInput } from "@/ui/PhoneInput";
 
 import { CountrySelector } from "@/ui/CountrySelector";
 import { GoogleSignIn, googleSignInConfigured } from "./GoogleSignIn";
+import { EmailSignupPanel, PasswordResetPanel } from "@/features/auth/EmailAuthPanels";
 /** Only allow same-app relative redirects. */
 const safeNext = (value: string | null) => {
   if (!value?.startsWith("/") || value.startsWith("//")) return "/";
@@ -141,11 +142,18 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
   const [error, setError] = useState("");
   // Deferred mode (no SMS): new accounts are created with Google only.
   const [phoneSignup, setPhoneSignup] = useState<boolean | undefined>(undefined);
+  // G-10: email signup and password reset, when the server reports them on.
+  const [emailAuth, setEmailAuth] = useState<{ signup: boolean; reset: boolean }>({ signup: false, reset: false });
+  const [resetting, setResetting] = useState(false);
   useEffect(() => {
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data: { phoneSignup?: boolean } | null) => alive && setPhoneSignup(data?.phoneSignup))
+      .then((data: { phoneSignup?: boolean; emailSignup?: boolean; passwordReset?: boolean } | null) => {
+        if (!alive) return;
+        setPhoneSignup(data?.phoneSignup);
+        setEmailAuth({ signup: data?.emailSignup === true, reset: data?.passwordReset === true });
+      })
       .catch(() => undefined);
     return () => {
       alive = false;
@@ -356,7 +364,14 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
             </div>
           </div>
         )}
-        {register && phoneSignup === false ? (
+        {!register && resetting ? (
+          <PasswordResetPanel
+            onCancel={() => setResetting(false)}
+            onDone={() => { setResetting(false); toast.success("تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة."); }}
+          />
+        ) : register && phoneSignup === false && emailAuth.signup ? (
+          <EmailSignupPanel onSignedIn={() => { toast.success("أهلًا بك في JassimAI"); window.location.assign(target); }} />
+        ) : register && phoneSignup === false ? (
           <InlineAlert tone="info" title="أنشئ حسابك عبر Google">
             التسجيل برقم الهاتف غير متاح حاليًا. اضغط زر «المتابعة بحساب Google» أعلاه، ثم اكتب رقم هاتفك مرتين.
           </InlineAlert>
@@ -540,6 +555,11 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
 
           {error && <InlineAlert tone="danger">{error}</InlineAlert>}
 
+          {!register && emailAuth.reset && (
+            <button type="button" className="justify-self-start text-sm font-medium text-primary underline-offset-4 hover:underline" onClick={() => setResetting(true)} data-testid="button-forgot-password">
+              نسيت كلمة المرور؟
+            </button>
+          )}
           <Button type="submit" size="lg" block loading={busy} className="mt-1" data-testid="button-auth-submit">
             {register
               ? !phoneVerificationEnabled

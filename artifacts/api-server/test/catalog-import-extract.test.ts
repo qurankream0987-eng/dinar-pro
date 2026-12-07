@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import { readPdf, PDF_LIMITS } from "../src/lib/catalog-import/pdf-reader";
 import { pageLines } from "../src/lib/catalog-import/lines";
 import { extractProducts } from "../src/lib/catalog-import/extract";
+// G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
+process.env.DINAR_CATALOG_IMPORT = "true";
 
 const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`../test/fixtures/catalog-import/${name}`, import.meta.url)));
 

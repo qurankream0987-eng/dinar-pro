@@ -241,6 +241,7 @@ export type AiGuestHandoffResult = AiConversationDetail & {
 export type AiStreamEvent =
   | { type: "status"; stage: "understanding" | "searching" }
   | { type: "delta"; content: string }
+  | { type: "draft"; seq: number; text: string }
   | {
       type: "complete";
       conversation: AiConversationSummary;
@@ -662,6 +663,21 @@ export async function transcribeAiVoiceRecording(recording: Blob): Promise<strin
   return result.transcript;
 }
 
+/** G-06: the composer's Stop. Best effort: a turn the server already finished stays finished. */
+export async function cancelAiConversationTurn(conversationId: string, messageId: string): Promise<boolean> {
+  try {
+    const response = await fetch(
+      `${getSendAiConversationTurnUrl(encodeURIComponent(conversationId))}/${encodeURIComponent(messageId)}/cancel`,
+      { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}", keepalive: true },
+    );
+    if (!response.ok) return false;
+    const body = (await response.json().catch(() => ({}))) as { cancelled?: unknown };
+    return body.cancelled === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendAiConversationTurn(
   id: string,
   message: string,
@@ -793,6 +809,8 @@ function normalizeStreamEvent(value: unknown): AiStreamEvent | null {
     (event.stage === "understanding" || event.stage === "searching")
   )
     return { type: "status", stage: event.stage };
+  if (event.type === "draft" && typeof event.text === "string" && typeof event.seq === "number" && Number.isFinite(event.seq))
+    return { type: "draft", seq: event.seq, text: event.text };
   if (event.type === "delta" && typeof event.content === "string")
     return { type: "delta", content: event.content };
   if (event.type === "error" && typeof event.message === "string")

@@ -9,3 +9,15 @@ export function dealPaymentsEnabled() {
   if (value === "false") return false;
   return process.env.NODE_ENV !== "production";
 }
+
+/**
+ * G-11: the non-financial deal record (versioned terms, dual approval, status) has its own switch,
+ * independent of payments: on in development and tests unless "false"; in production only when
+ * DINAR_DEAL_TERMS=true. With payments off it never creates a payment agreement row.
+ */
+export function dealTermsEnabled() {
+  const value = process.env.DINAR_DEAL_TERMS;
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return process.env.NODE_ENV !== "production";
+}

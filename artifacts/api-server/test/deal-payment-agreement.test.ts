@@ -450,9 +450,16 @@ test("DP-15 switched off: no routes and no chat turn", async () => {
   process.env.DINAR_DEAL_PAYMENTS = "false";
   try {
     assert.equal((await request("/deal-payments/countries")).status, 404);
+    // G-11: with the separate DINAR_DEAL_TERMS switch on, the card is the terms-only record.
+    const termsOnly = await card(direct, buyer);
+    assert.equal(termsOnly.status, 200, termsOnly.raw);
+    assert.equal(termsOnly.data.termsOnly, true);
+    assert.deepEqual(termsOnly.data.actions, []);
+    process.env.DINAR_DEAL_TERMS = "false";
     assert.equal((await card(direct, buyer)).status, 404);
   } finally {
     delete process.env.DINAR_DEAL_PAYMENTS;
+    delete process.env.DINAR_DEAL_TERMS;
   }
 });
 

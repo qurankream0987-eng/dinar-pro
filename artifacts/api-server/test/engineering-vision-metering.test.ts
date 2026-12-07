@@ -6,7 +6,7 @@ import { DEFAULT_AI_USAGE_POLICY } from "../src/lib/ai-usage-policy";
 import { holdPlatformAiSpend, settlePlatformAiSpend, type AiCallRecord } from "../src/lib/ai-spend";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
-const env={NODE_ENV:"production",DINAR_DEPLOYMENT_ENV:"staging",DINAR_AI_VISION_PROVIDER:"OPENAI_COMPATIBLE",DINAR_AI_VISION_BASE_URL:"https://openrouter.ai/api/v1",DINAR_AI_VISION_MODEL:"google/gemini-2.5-flash-lite",DINAR_AI_VISION_PROVIDER_ORDER:"google-vertex",DINAR_AI_VISION_DATA_COLLECTION:"deny",DINAR_AI_VISION_ZDR:"true",DINAR_AI_VISION_REQUIRE_PARAMETERS:"true",DINAR_AI_VISION_API_KEY:"synthetic-vision-only",DINAR_DEEPSEEK_API_KEY:"synthetic-text-only"};
+const env={NODE_ENV:"production",DINAR_DEPLOYMENT_ENV:"staging",DINAR_AI_ALLOW_NON_GEMMA:"true",DINAR_AI_VISION_PROVIDER:"OPENAI_COMPATIBLE",DINAR_AI_VISION_BASE_URL:"https://openrouter.ai/api/v1",DINAR_AI_VISION_MODEL:"google/gemini-2.5-flash-lite",DINAR_AI_VISION_PROVIDER_ORDER:"google-vertex",DINAR_AI_VISION_DATA_COLLECTION:"deny",DINAR_AI_VISION_ZDR:"true",DINAR_AI_VISION_REQUIRE_PARAMETERS:"true",DINAR_AI_VISION_API_KEY:"synthetic-vision-only",DINAR_DEEPSEEK_API_KEY:"synthetic-text-only"};
 const image={contentType:"image/jpeg",bytes:Buffer.from([255,216,255,224])};
 test("vision uses only its dedicated credential, pinned private routing and provider-reported usage",async()=>{
  const calls:AiCallRecord[]=[];let sent=0;

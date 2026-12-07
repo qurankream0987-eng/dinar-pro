@@ -1,4 +1,3 @@
-import { classifyFastArabicIntent } from "./speed-optimizer";
 import { parseStructuredSearch } from "./search-query";
 import { claimsCompletedAction } from "./action-receipts";
 import { executeConnectReadTurn } from "../connect/conversation";
@@ -77,6 +76,7 @@ import { executeOrderContactConsentTurn } from "./order-contact-turn";
 import { executeDealRecallTurn } from "./deal-recall-turn";
 import { executeSellerClassificationTurn } from "./seller-classification-turn";
 import { executeMerchantPolicyTurn } from "./merchant-policy-turn";
+import { merchantPoliciesEnabled } from "../lib/merchant-policies/enforcement";
 import { executeListingFactQuestion } from "./listing-fact-question";
 import { executeStockQuestion } from "./stock-question";
 import { modelRolesForActor } from "./model-capability-tools";
@@ -764,8 +764,6 @@ export async function executeAiConversationTurn(
   // services, not an address followed by a request.
   const addressed = context.message.replace(/^\s*(?:يا\s+)?جاسم\s*[،,:!]?\s+(?=\S)(?!(?:بزنس|بيزنس|business|جو|go|برو|pro|كونكت|كونيكت|connect)(?:\s|[؟?!.،,]|$))/iu, "");
   if (addressed !== context.message) context = { ...context, message: addressed };
-  const fastIntentHint = classifyFastArabicIntent(context.message);
-  void fastIntentHint;
   if (context.imageUnderstanding) {
     const prompt = claimsCompletedAction(context.imageUnderstanding.answer)
       ? "أستطيع شرح محتوى الصورة فقط؛ لم أنفّذ أي إجراء أو أؤكد شراءً أو دفعًا."
@@ -1533,7 +1531,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     return classified;
   }
   // Merchant policies (M1): «لا تقبل طلبات أقل من 3 قطع», «نعم» under a policy review.
-  const merchantPolicy = !context.imageObjectPaths?.length && isMarketAvailable(context.market)
+  const merchantPolicy = merchantPoliciesEnabled() && !context.imageObjectPaths?.length && isMarketAvailable(context.market)
     ? await executeMerchantPolicyTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId })
     : null;
   if (merchantPolicy) {

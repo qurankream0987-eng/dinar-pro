@@ -39,6 +39,7 @@ import { checkoutMode } from "@/lib/commerce-mode";
 import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
+import { adaptListingToUniversalCard } from "./universal-engine/entity-adapters";
 import { BusinessSummaryPanel, isBusinessInsight } from "./BusinessSummaryPanel";
 import { RichText } from "./RichText";
 import { textDirection } from "./rich-text";
@@ -1328,6 +1329,12 @@ function ResultBlock({
         {listings.map((listing, index) => {
           const storedIndex = resourceIds.indexOf(listing.id);
           const resultIndex = storedIndex >= 0 ? storedIndex : index;
+          const universalCard = adaptListingToUniversalCard(listing);
+          const offerClassification = universalCard.pricing?.classification;
+          // G-07: only seller-declared structured terms (minimum order, bundle items) are shown,
+          // labelled as the seller's statement. No "verified discount" exists without server price history.
+          const showSellerOfferBadge =
+            offerClassification === "WHOLESALE_PRICE" || offerClassification === "BUNDLE_OFFER";
           const stock = stockOf(listing);
           const place = placeOf(listing);
           const detailLabel =
@@ -1377,6 +1384,21 @@ function ResultBlock({
                 eager={activeResults && index < 2}
                 onOpen={() => setSelected(listing.id)}
               />
+              {showSellerOfferBadge && universalCard.pricing && (
+                <div
+                  className="mt-1.5 flex flex-wrap items-center gap-1.5 px-1 text-[11px]"
+                  data-testid={`result-offer-badge-${listing.id}`}
+                  data-pricing-classification={offerClassification}
+                >
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 font-medium text-foreground">
+                    {offerClassification === "WHOLESALE_PRICE"
+                      ? universalCard.pricing.minOrderQuantity
+                        ? `جملة حسب البائع · أقل كمية ${universalCard.pricing.minOrderQuantity}`
+                        : "سعر جملة حسب البائع"
+                      : "عرض حزمة حسب البائع"}
+                  </span>
+                </div>
+              )}
               <div className="ai-result-actions">
                 <Button
                   className="min-w-0"

@@ -10,6 +10,7 @@
  * Context is bounded and redacted before it leaves the server: no auth phone, provider
  * key, payment number, coordinates or address; listing text is quoted as data.
  */
+import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
 import { compressConversationWindow } from "./context-compressor";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
 import { z } from "zod";
@@ -750,6 +751,17 @@ export const MAX_MODEL_INPUT_CHARS =
   SYSTEM_PROMPT.length + CANONICAL_REQUEST_INSTRUCTION.length + 1 + MAX_HISTORY_CHARS + MAX_CONTEXT + MAX_SERVER_CONTEXT + MAX_ACTION_RECEIPTS_CHARS + MAX_CONVERSATION_MEMORY_CHARS + ACTION_RECEIPTS_FRAMING + MAX_TOOL_FEEDBACK_CHARS + TOOL_FEEDBACK_FRAMING + MAX_MESSAGE + CONTEXT_FRAMING + 600 + HISTORY_TURNS + 3;
 
 let sharedGateway: Promise<ConversationModelGateway> | undefined;
+/**
+ * A configuration error (missing provider, non-Gemma model in production, invalid OpenRouter
+ * routing) becomes a typed NOT_CONFIGURED failure, so the turn degrades honestly instead of failing.
+ */
+function configuredGateway(): Promise<ConversationModelGateway> {
+  return createConversationModelGateway().catch((error: unknown) => {
+    if (error instanceof AIProviderError) throw error;
+    logger.error({ event: "dinar_ai_configuration_invalid", reason: error instanceof Error ? error.message.slice(0, 200) : "invalid" }, "AI configuration invalid");
+    throw new AIProviderError("UNKNOWN" as AIProvider, "NOT_CONFIGURED", "UNCONFIGURED");
+  });
+}
 const modelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
   family: "AI_TEXT",
   providerKey: "configured-development-ai",
@@ -757,7 +769,7 @@ const modelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
   environments: ["development"],
   marketIds: ["*"],
   create: () => {
-    sharedGateway ??= createConversationModelGateway();
+    sharedGateway ??= configuredGateway();
     return sharedGateway;
   },
 };
@@ -775,7 +787,20 @@ const stagingModelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
   environments: ["staging"],
   marketIds: ["JO"],
   create: () => {
-    sharedGateway ??= createConversationModelGateway();
+    sharedGateway ??= configuredGateway();
+    return sharedGateway;
+  },
+};
+
+/** Production (owner-approved markets only, see productionAiApprovedFor): the same configured gateway. */
+const productionModelGatewayRegistration: ProviderRegistration<"AI_TEXT"> = {
+  family: "AI_TEXT",
+  providerKey: "configured-production-ai",
+  mode: "LIVE",
+  environments: ["production"],
+  marketIds: ["*"],
+  create: () => {
+    sharedGateway ??= configuredGateway();
     return sharedGateway;
   },
 };
@@ -797,7 +822,7 @@ export async function modelGatewayFor(
     family: "AI_TEXT",
     market,
     environment,
-    registrations: [modelGatewayRegistration, stagingModelGatewayRegistration],
+    registrations: [modelGatewayRegistration, stagingModelGatewayRegistration, productionModelGatewayRegistration],
   });
 }
 
@@ -904,9 +929,13 @@ export async function interpretWithModel(
   let onFallback = false;
   let retriesLeft = maxRetries;
   let call: ProposedToolCall | "TIMEOUT" | undefined;
+  const turnSignal = currentTurnSignal();
   while (call === undefined) {
+    if (turnSignal?.aborted) throw new TurnCancelledError();
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
+    const stopAttempt = () => controller.abort();
+    turnSignal?.addEventListener("abort", stopAttempt, { once: true });
     const kind: AiCallRecord["kind"] = onFallback ? "FALLBACK" : issuedCalls === 0 ? "PRIMARY" : "RETRY";
     const attemptModel = { provider: active.providerInfo?.provider ?? "UNKNOWN", model: active.providerInfo?.requestedModel ?? "UNKNOWN" };
     try {
@@ -918,6 +947,10 @@ export async function interpretWithModel(
         }),
         new Promise<"TIMEOUT">((resolve) => {
           timer = setTimeout(() => resolve("TIMEOUT"), Math.max(1, deadline - Date.now()));
+        }),
+        // A gateway that ignores its signal still releases the turn the moment the user stops.
+        new Promise<never>((_, reject) => {
+          if (turnSignal) controller.signal.addEventListener("abort", () => { if (turnSignal.aborted) reject(new TurnCancelledError()); }, { once: true });
         }),
       ]);
       if (call === "TIMEOUT") {
@@ -940,6 +973,11 @@ export async function interpretWithModel(
           ...(call.providerRequestId ? { providerRequestId: call.providerRequestId } : {}),
         });
     } catch (error) {
+      // A user stop is final: never retried, never sent to a fallback model.
+      if (turnSignal?.aborted) {
+        attempts.push({ kind, outcome: "FAILED", ...attemptModel });
+        throw new TurnCancelledError();
+      }
       // A request refused locally (provider disabled, circuit open) was never sent: no attempt, no cost.
       const notSent = error instanceof AIProviderError && error.detail !== undefined && LOCAL_REFUSAL_DETAILS.includes(error.detail);
       if (notSent) issuedCalls -= 1;
@@ -997,6 +1035,7 @@ export async function interpretWithModel(
       };
     } finally {
       if (timer) clearTimeout(timer);
+      turnSignal?.removeEventListener("abort", stopAttempt);
     }
   }
   if (call === "TIMEOUT") {

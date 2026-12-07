@@ -14,5 +14,6 @@ export type ReadinessStatusChecks = {
   database: ReadinessStatusChecksDatabase;
   migrations: ReadinessStatusChecksMigrations;
   configuration: ReadinessStatusChecksConfiguration;
+  /** deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready. */
   phoneVerification: ReadinessStatusChecksPhoneVerification;
 };

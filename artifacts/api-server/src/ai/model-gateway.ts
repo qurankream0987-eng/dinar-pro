@@ -1,5 +1,6 @@
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
+import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
 
 export type AIProvider = "GROQ" | "OPENROUTER" | "OPENAI" | "REPLIT_OPENAI" | "OPENAI_COMPATIBLE" | "GEMINI" | "DEEPSEEK";
@@ -128,14 +129,36 @@ const REPLIT_OPENAI_MODEL = "gpt-5-mini";
  * (DINAR_AI_BASE_URL + DINAR_AI_MODEL + DINAR_AI_API_KEY); nothing is chosen for the owner.
  * `slot: "FALLBACK"` reads the DINAR_AI_FALLBACK_* variables; a fallback exists only when set.
  */
+/** Owner decision (2026-12-06): the production model family is Google Gemma 4. */
+export const APPROVED_PRODUCTION_MODEL_FAMILY = /^google\/gemma-4-[a-z0-9.-]+$/i;
+
 export function resolveAIProviderConfiguration(
   env: NodeJS.ProcessEnv = process.env,
   slot: "PRIMARY" | "FALLBACK" | "HEAVY" = "PRIMARY",
+): AIProviderConfiguration {
+  const configuration = resolveProviderSlot(env, slot);
+  // No silent substitution: in staging/production every slot (primary, fallback, heavy) must be a
+  // Gemma 4 model unless the owner explicitly allows another family.
+  if (
+    deploymentRequiresProviderSafety(env) &&
+    env.DINAR_AI_ALLOW_NON_GEMMA !== "true" &&
+    !APPROVED_PRODUCTION_MODEL_FAMILY.test(configuration.requestedModel)
+  )
+    throw new Error(`${slot} model must be a Google Gemma 4 model in staging/production (DINAR_AI_ALLOW_NON_GEMMA is not set).`);
+  return configuration;
+}
+
+function resolveProviderSlot(
+  env: NodeJS.ProcessEnv,
+  slot: "PRIMARY" | "FALLBACK" | "HEAVY",
 ): AIProviderConfiguration {
   const deploymentRestricted = deploymentRequiresProviderSafety(env);
   if (env.DINAR_GEMMA_FREE_ONLY === "true" && slot !== "PRIMARY")
     throw new Error("DINAR_GEMMA_FREE_ONLY does not allow fallback providers.");
   const prefix = slot === "PRIMARY" ? "DINAR_AI_" : slot === "FALLBACK" ? "DINAR_AI_FALLBACK_" : "DINAR_AI_HEAVY_";
+  // Development keeps its Groq default; staging/production never get a default model.
+  if (deploymentRestricted && !env[`${prefix}PROVIDER`]?.trim())
+    throw new Error(`${prefix}PROVIDER must be set explicitly in staging/production; there is no default model.`);
   const configured = (env[`${prefix}PROVIDER`] ?? (slot === "PRIMARY" ? "GROQ" : "")).trim().toUpperCase();
   const model = env[`${prefix}MODEL`]?.trim();
   if (configured === "GROQ") {
@@ -807,7 +830,7 @@ function cacheWriteUsage(details: unknown): { cacheWriteInputTokens?: number; ca
   };
 }
 
-class OpenAICompatibleChatGateway implements ConversationModelGateway {
+export class OpenAICompatibleChatGateway implements ConversationModelGateway {
   constructor(
     private readonly client: OpenAI,
     readonly providerInfo: ModelGatewayProviderInfo,
@@ -823,6 +846,88 @@ class OpenAICompatibleChatGateway implements ConversationModelGateway {
   /** Only Groq's gpt-oss applies a per-call effort; DeepSeek ignores one (its turn stays non-thinking). */
   get perCallReasoningEffort(): boolean {
     return this.providerInfo.provider === "GROQ" && this.providerInfo.requestedModel === "openai/gpt-oss-120b";
+  }
+
+  /**
+   * G-05: the same request with `stream: true`, reassembled into the non-streaming result shape so
+   * every existing check (pinned model, finish reason, tool-call validation, usage) runs unchanged.
+   * Only the provisional reply text leaves early, through the draft sink.
+   */
+  private async streamedCompletion(
+    params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+    requestOptions: { timeout: number; maxRetries: number; signal?: AbortSignal },
+    sink: ReplyDraftSink,
+  ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+    const stream = await this.client.chat.completions.create(
+      { ...params, stream: true, stream_options: { include_usage: true } },
+      requestOptions,
+    );
+    let id = "";
+    let model = "";
+    let usage: OpenAI.Completions.CompletionUsage | undefined;
+    let finishReason: OpenAI.Chat.Completions.ChatCompletion.Choice["finish_reason"] | null = null;
+    let content = "";
+    let refusal: string | null = null;
+    const calls = new Map<number, { id: string; name: string; args: string }>();
+    let lastDraft = "";
+    let lastSentAt = 0;
+    const emit = (text: string, force = false) => {
+      if (!text || text === lastDraft) return;
+      const now = Date.now();
+      if (!force && now - lastSentAt < 40 && text.length - lastDraft.length < 24) return;
+      lastDraft = text;
+      lastSentAt = now;
+      try { sink(text); } catch { /* a closed client never breaks the model call */ }
+    };
+    for await (const chunk of stream) {
+      if (!id && chunk.id) id = chunk.id;
+      if (!model && chunk.model) model = chunk.model;
+      if (chunk.usage) usage = chunk.usage;
+      const choice = chunk.choices?.[0];
+      if (!choice) continue;
+      if (choice.finish_reason) finishReason = choice.finish_reason;
+      const delta = choice.delta;
+      if (delta?.content) content += delta.content;
+      if (delta?.refusal) refusal = (refusal ?? "") + delta.refusal;
+      for (const part of delta?.tool_calls ?? []) {
+        const slot = calls.get(part.index) ?? { id: "", name: "", args: "" };
+        if (part.id) slot.id = part.id;
+        if (part.function?.name) slot.name += part.function.name;
+        if (part.function?.arguments) slot.args += part.function.arguments;
+        calls.set(part.index, slot);
+        if (part.function?.arguments) {
+          const draft = extractReplyDraft(slot.args);
+          if (draft !== undefined) emit(draft);
+        }
+      }
+    }
+    const first = [...calls.values()][0];
+    if (first) {
+      const draft = extractReplyDraft(first.args);
+      if (draft !== undefined) emit(draft, true);
+    }
+    return {
+      id,
+      object: "chat.completion",
+      created: Math.floor(Date.now() / 1000),
+      model,
+      ...(usage ? { usage } : {}),
+      choices: [
+        {
+          index: 0,
+          finish_reason: finishReason as OpenAI.Chat.Completions.ChatCompletion.Choice["finish_reason"],
+          logprobs: null,
+          message: {
+            role: "assistant",
+            content: content || null,
+            refusal,
+            ...(calls.size
+              ? { tool_calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, c]) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: c.args } })) }
+              : {}),
+          },
+        },
+      ],
+    };
   }
 
   async proposeToolCall(
@@ -843,8 +948,7 @@ class OpenAICompatibleChatGateway implements ConversationModelGateway {
     if (this.providerInfo.provider === "DEEPSEEK" && this.policy.toolChoice !== "AUTO" && this.policy.reasoningEffort !== "none")
       throw new AIProviderError(this.providerInfo.provider, "NOT_CONFIGURED", this.providerInfo.requestedModel);
     try {
-      const result = await this.client.chat.completions.create(
-        {
+      const params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming = {
           model: this.providerInfo.requestedModel,
           // Follow the provider guidance; the schema, not a low token cap,
           // bounds the structured turn.
@@ -903,9 +1007,13 @@ class OpenAICompatibleChatGateway implements ConversationModelGateway {
               zdr: true,
             },
           } : {}),
-        },
-        { timeout: this.requestTimeoutMs, maxRetries: 0, signal: options.signal },
-      );
+      };
+      const requestOptions = { timeout: this.requestTimeoutMs, maxRetries: 0, signal: options.signal };
+      // Only the approved Gemma route (OpenRouter) streams; other providers keep their canonical request contract.
+      const draftSink = this.providerInfo.provider === "OPENROUTER" ? currentReplyDraftSink() : undefined;
+      const result = draftSink
+        ? await this.streamedCompletion(params, requestOptions, draftSink)
+        : await this.client.chat.completions.create(params, requestOptions);
       const latencyMs = Date.now() - startedAt;
       const actualModel =
         typeof result.model === "string" &&
@@ -1301,7 +1409,12 @@ export async function transcribeVoiceRecording(
   mimeType: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ text: string; durationSeconds?: number }> {
-  const configuration = resolveAIProviderConfiguration(env);
+  let configuration: AIProviderConfiguration;
+  try {
+    configuration = resolveAIProviderConfiguration(env);
+  } catch {
+    throw new AIProviderError("GROQ", "NOT_CONFIGURED", GROQ_TRANSCRIPTION_MODEL);
+  }
   if (configuration.provider !== "GROQ")
     throw new AIProviderError(
       configuration.provider,

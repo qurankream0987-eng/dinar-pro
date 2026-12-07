@@ -75,13 +75,15 @@ function extractHeuristicDigest(olderTurns: ConversationTurn[], existing: Conver
   const settledDecisions: string[] = [...(existing?.settledDecisions ?? [])];
 
   for (const text of userTexts) {
-    if (/(?:ميزانية|اقل من|أقل من|حد اقصى|حد أقصى|مقاس|حجم|لون|توصيل|نقد|كاش)/u.test(text)) {
+    // G-08 (JIQ-1.0 finding 2): numbers, budgets, requirements and preferences in the user's own
+    // words, in Arabic dialects and English, not only the MSA keywords.
+    if (/(?:\d|ميزاني|اقل من|أقل من|حد اقصى|حد أقصى|مقاس|حجم|لون|ألوان|الوان|توصيل|استلام|نقد|كاش|ضمان|ماركة|لازم|يجب|أحتاج|احتاج|فقط|أفضل|افضل|budget|under |less than|max|at most|must|need|prefer|only|warranty|size|colou?r|delivery|pickup|brand|before)/iu.test(text)) {
       constraints.push(text.slice(0, 120));
     }
-    if (/(?:لا اريد|لا أريد|بدون|مو عاجبني|ارفض|أرفض|ما بدي|بلاش)/u.test(text)) {
+    if (/(?:لا اريد|لا أريد|بدون|مو عاجبني|ارفض|أرفض|رفضت|ما بدي|ما أبي|ما ابي|ما أبغى|مش عايز|بلاش|don't want|do not want|without|avoid|no more)/iu.test(text)) {
       rejectedOptions.push(text.slice(0, 140));
     }
-    if (/(?:اخترت|اعتمد|مناسب|تمام خلينا على)/u.test(text)) {
+    if (/(?:اخترت|اعتمد|مناسب|تمام خلينا على|اتفقنا|agreed|let's go with|i'll take)/iu.test(text)) {
       settledDecisions.push(text.slice(0, 140));
     }
   }

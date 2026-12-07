@@ -352,7 +352,7 @@ export function TopBar({ location, minimal }: { location: string; minimal: boole
           <BrandMark
             size={34}
             className={cn(
-              "[&_.text-lg]:text-md md:[&_.text-lg]:text-lg max-[390px]:[&>span]:hidden",
+              "[&_.text-lg]:text-md md:[&_.text-lg]:text-lg max-[430px]:[&>span]:hidden",
               chat && "max-[480px]:[&>span]:hidden",
             )}
           />
