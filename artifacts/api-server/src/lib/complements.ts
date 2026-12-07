@@ -216,7 +216,14 @@ export async function complementListings(
       if (picked.some((entry) => entry.listing.id === candidate.id)) return false;
       if (isSameProductTypeOrAlternative(candidate, item, request)) return false;
       if (ceilingMinor !== null) {
-        const priceMinor = typeof candidate.unitPriceMinor === "number" ? candidate.unitPriceMinor : null;
+        const rawMinor = (candidate as { unitPriceMinor?: unknown }).unitPriceMinor;
+        const parsedUnit = Number(candidate.unitPrice);
+        const priceMinor =
+          typeof rawMinor === "number"
+            ? rawMinor
+            : Number.isFinite(parsedUnit) && parsedUnit > 0
+              ? Math.round(parsedUnit * 10 ** (market.minorUnitScale ?? 3))
+              : null;
         if (priceMinor === null || priceMinor > ceilingMinor) return false;
       }
       return true;

@@ -61,8 +61,10 @@ async function defaultFirebaseTokenGetter(
   registration: ServiceWorkerRegistration,
 ): Promise<string | null> {
   if (!config.clientConfigured || !config.firebaseConfig || !config.vapidKey) return null;
-  const appMod = await import("firebase/app");
-  const msgMod = await import("firebase/messaging");
+  const appSpecifier = "firebase/app";
+  const msgSpecifier = "firebase/messaging";
+  const appMod = (await import(/* @vite-ignore */ appSpecifier)) as any;
+  const msgMod = (await import(/* @vite-ignore */ msgSpecifier)) as any;
   const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(config.firebaseConfig);
   const messaging = msgMod.getMessaging(app);
   return msgMod.getToken(messaging, {
@@ -112,11 +114,13 @@ export async function subscribeForegroundPush(
   const config = await getPushConfig();
   if (!config?.enabled || !config.clientConfigured || !config.firebaseConfig) return () => {};
   try {
-    const appMod = await import("firebase/app");
-    const msgMod = await import("firebase/messaging");
+    const appSpecifier = "firebase/app";
+    const msgSpecifier = "firebase/messaging";
+    const appMod = (await import(/* @vite-ignore */ appSpecifier)) as any;
+    const msgMod = (await import(/* @vite-ignore */ msgSpecifier)) as any;
     const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(config.firebaseConfig);
     const messaging = msgMod.getMessaging(app);
-    return msgMod.onMessage(messaging, (payload) => {
+    return msgMod.onMessage(messaging, (payload: { notification?: { title?: string; body?: string }; data?: { link?: string } }) => {
       onNotification({
         title: payload.notification?.title || "جاسم",
         body: payload.notification?.body || "",
