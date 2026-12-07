@@ -2,10 +2,17 @@
 
 Read-only audit. Baseline: `claude/jassimai-1.0-integration` @ `33f49266c64173685b25fa11f60b9df98c99cafe` (approved by the owner on 2026-12-07 as the temporary authoritative integration baseline; not a release approval).
 
-Start here: `JASSIMAI_UNIFIED_PROJECT_CONTROL.md`.
+Google / any new agent: start with `GOOGLE_START_HERE.md`. Owner: `JASSIMAI_UNIFIED_PROJECT_CONTROL.md`.
+
+Update: integration HEAD is now `0f85d6b5bc2f7bf176ed564bd63dbf27cc96d9dc` (Google push; pending owner decision D1).
 
 | Document | Purpose |
 |---|---|
+| GOOGLE_START_HERE.md | Start-here handoff for the 1.0 implementation owner, with review of the latest push |
+| JASSIMAI_SYSTEM_READINESS_MATRIX.md | 20 subsystems: location, status, evidence, acceptance |
+| JASSIMAI_TEST_ACCEPTANCE_MATRIX.md | The 32 failing suites now, plus acceptance journeys J1–J11 |
+| JASSIMAI_MASTER_EXECUTION_BACKLOG.md | Ordered backlog with blocker register |
+| JASSIMAI_OWNER_DECISION_REGISTER.md | Decided and pending owner decisions |
 | JASSIMAI_UNIFIED_PROJECT_CONTROL.md | Single operational reference: baseline, ownership, scope, rules, decisions, roadmap |
 | JASSIMAI_INTEGRATION_EXECUTION_PLAN.md | What is done, what is missing, who does what, approval gates |
 | JASSIMAI_UNIQUE_WORK_BRANCHES.md | The 22 branches with unique work, plus 23 with never-landed versions; preservation proposal |

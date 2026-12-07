@@ -194,3 +194,13 @@ Details in `JASSIMAI_RAILWAY_INFRASTRUCTURE_AUDIT.md`.
 | 16 | Unification sequence | §13 G1–G11 |
 | 17 | Minimum evidence for "release-ready" | Full suite on the release SHA with 0 unexplained failures; browser acceptance of all journeys (AR+EN, 390 and 1440); real OpenRouter/Gemma 4 tests (tool call, stream, cancel, continuity); Resend test send; Firebase device test on a test project; Production-copy migration rehearsal; restore test; security and performance passes; this document updated |
 | 18 | Owner approvals | §12 |
+
+## 16. Update: 2026-12-07 (later the same day)
+- `claude/jassimai-1.0-integration` moved by fast-forward to **`0f85d6b5bc2f7bf176ed564bd63dbf27cc96d9dc`**. Google pushed `83033d1` and `0f85d6b` directly, not to a Google-owned branch.
+- Claude's independent re-run (Linux, PG16): typechecks pass; 13 suites pass.
+- **Two problems found:**
+  - **jiq-1.0 regression**: the agent-loop production hard-off was removed.
+  - **wave3-acceptance 10/11**.
+- **Push is not functional**: `firebase-admin` and `firebase` are not dependencies.
+- Details: `GOOGLE_START_HERE.md` §3. Pending owner decision D1 (`JASSIMAI_OWNER_DECISION_REGISTER.md`).
+- Ownership model: Google is the sole 1.0 implementation owner after approval of the handoff (D2). Backlog: `JASSIMAI_MASTER_EXECUTION_BACKLOG.md`.
