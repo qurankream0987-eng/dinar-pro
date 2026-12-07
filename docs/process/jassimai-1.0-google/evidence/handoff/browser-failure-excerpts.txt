@@ -1,0 +1,94 @@
+=== conversation-stream-recovery-browser-journey
+not ok 2 - the real browser stops reception and recovers the authoritative completed outcome
+not ok 3 - the real browser stops reception and recovers the authoritative failed outcome
+  error: |-
+    locator.waitFor: Timeout 45000ms exceeded.
+    Call log:
+      - waiting for getByTestId('button-verify-ai-turn') to be visible
+    + actual - expected
+  error: |-
+    locator.waitFor: Timeout 45000ms exceeded.
+    Call log:
+=== w02u3-card-accessibility-browser-journey
+not ok 1 - W02U3 accessibility real browser: keyboard, announcements, focus and 320px card
+  error: |-
+    progress is announced through a status region
+    null !== 'status'
+    AssertionError [ERR_ASSERTION]: progress is announced through a status region
+=== command-e-ui
+not ok 2 - browser: screenshots and layout metrics at 8 widths, light and dark
+  error: |-
+    every journey step completed
+    + actual - expected
+    + [
+    +   'premium 390/no-preference: motion preference must control visible entrance',
+    +   'premium 844/no-preference: motion preference must control visible entrance',
+=== g3-ui
+not ok 4 - G3 browser acceptance (production build, real API, Chromium)
+not ok 5 - server truth behind the browser journeys
+  error: |-
+    {
+     "G3-03": "a neutral processing status was shown; saw [\"جارٍ التحقق من الجلسة…\",\"جاسم يفهم طلبك ويجهّز الرد…استلامفهمبحث وتحقق\"] @ at file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-9
+    }
+    + actual - expected
+    + '{\n' +
+  error: '{"G3-31":"PASS","G3-32":"PASS","G3-04":"PASS","G3-03":"FAIL","G3-05":"PASS","G3-06":"PASS","J-A":"PASS","UI-SG-IPHONE":"PASS","UI-SG-TABLE":"PASS","UI-SG-SERVICE":"PASS","UI-N04":"PASS","UI-N36":"PASS","G3-07":"PASS","G3-15":"PASS","G3-14":"PASS","G3
+  expected: true
+=== experience-upgrade-acceptance
+not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at 11 widths × 2 themes
+  error: |-
+    [{"name":"in-chat-sign-in-continuity","error":"Error: «ابي افتح حساب عندكم» opens the sign-in card in the conversation\n    at check (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/dinar/tes
+    + actual - expected
+    + [
+    +   'in-chat-sign-in-continuity',
+    +   'registered-phone-signup'
+=== welcome-ads-browser
+not ok 1 - WS-B1 every required viewport: ≤2 labelled cards when there is room, composer visible, six starters, no overflow
+  error: |-
+    Expected values to be strictly deep-equal:
+    + actual - expected
+    + [
+    +   "Executing inline event handler violates the following Content Security Policy directive 'script-src 'self''. Either the 'unsafe-inline' keyword, a hash ('sha256-...'), or a nonce ('nonce-...') is required to enable inline execution. Note that hashes d
+    +   `Loading the image 'https://images.example.test/listing.jpg' violates the following Content Security Policy directive: "img-src 'self' data: blob:". The action has been blocked.`,
+=== google-oauth-public-pages-browser
+not ok 1 - G1-G5 home, privacy and terms answer 200 without login and carry their text without JavaScript
+not ok 2 - G6/G15 the published policy API and the sign-in routes are unchanged
+not ok 3 - G7-G12 browser: links on the home page, policy pages render, RTL, no horizontal overflow at 320/390/1440
+  error: |-
+    Expected values to be strictly equal:
+    + actual - expected
+    + '2026-11-18'
+    - '2026-11-13'
+                ^
+  error: |-
+    the app shows the same version as the public page
+=== contact-browser-microclosure
+not ok 1 - authenticated contact browser microclosure
+  error: |-
+    {"error":"بيانات التواصل غير متاحة"}
+    404 !== 200
+=== contact-first-browser-journey
+not ok 1 - CFB-01 a buyer finds an offer, sees its photos, contacts the seller by tel: and answers the sale question in the real UI
+  error: |-
+    browserType.launch: Executable doesn't exist at /tmp/tmp.TLuYtedkIS/.cache/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just installed or updated.       ║
+    ║ Please run the following command to download new browsers: ║
+    ║                                                            ║
+    ║     npx playwright install                                 ║
+=== core-entity-cards-browser-journey
+not ok 1 - CEB-01 a buyer finds a clinic, a restaurant and an English result as entity cards in the real UI
+  error: |-
+    browserType.launch: Executable doesn't exist at /tmp/tmp.rwvcS7qsrZ/.cache/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell
+    ╔════════════════════════════════════════════════════════════╗
+    ║ Looks like Playwright was just installed or updated.       ║
+    ║ Please run the following command to download new browsers: ║
+    ║                                                            ║
+    ║     npx playwright install                                 ║
+=== premium-ux-browser-journey
+=== wave3-acceptance
+not ok 2 - private account data never becomes public through listings
+  error: 'listing leaked 55136052'
+  expected: true
+  actual: false
+  operator: '=='

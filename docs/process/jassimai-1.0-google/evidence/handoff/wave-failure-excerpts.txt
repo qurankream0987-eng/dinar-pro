@@ -1,0 +1,50 @@
+=== wave05-d15-money-model
+not ok 2 - MM-10 one seller, two listings at the SAME price: one order, exact money
+not ok 3 - MM-11 one seller, two listings at DIFFERENT prices: the candidate's strategy decides
+not ok 4 - MM-12 two sellers: one order each, and the cart total is their sum
+not ok 5 - MM-13 commission precision: every order splits exactly and matches its own snapshot
+not ok 7 - MM-15 idempotency: one key returns one order set and a reused key cannot re-price
+not ok 8 - MM-16 concurrent confirmation of one key produces one order set
+not ok 10 - MM-18 two businesses under one owner settle to that owner
+not ok 11 - MM-20 relaxed money constraint cannot create new version-0 orders
+  error: 'الشراء والدفع عبر جاسم غير متاحين في هذا الإصدار. تواصل مع البائع مباشرة واتفقا على السعر والكمية وطريقة الدفع والتسليم. 
+    assertCheckoutAvailable (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d15-money-model.test.mjs:183763:25)
+    checkout (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d15-money-model.test.mjs:198042:3)
+    checkoutForActor (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d15-money-model.test.mjs:198383:10)
+  error: |-
+    a mixed-price cart is split into strict per-price orders: {"kind":"rejected","message":"الشراء والدفع عبر جاسم غير متاحين في هذا الإصدار. تواصل مع البائع مباشرة وات
+    + actual - expected
+    + 'rejected'
+    - 'created'
+  error: 'الشراء والدفع عبر جاسم غير متاحين في هذا الإصدار. تواصل مع البائع مباشرة واتفقا على السعر والكمية وطريقة الدفع والتسليم. 
+    assertCheckoutAvailable (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d15-money-model.test.mjs:183763:25)
+    checkout (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d15-money-model.test.mjs:198042:3)
+=== wave05-d13-load-baseline
+not ok 3 - LD-10 public browsing and marketplace search
+not ok 6 - LD-13 the connection pool ceiling under a burst
+not ok 7 - LD-14 recovery after the database drops every connection
+  error: 'anonymous JO browse returns the synthetic catalog, not the default empty market'
+  expected: true
+  actual: false
+  operator: '=='
+  error: "Cannot read properties of undefined (reading '24')"
+    cellOf (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d13-load-baseline.test.mjs:305027:56)
+    TestContext.<anonymous> (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d13-load-baseline.test.mjs:305410:18)
+  error: "Cannot read properties of undefined (reading '10')"
+    cellOf (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d13-load-baseline.test.mjs:305027:56)
+    TestContext.<anonymous> (file:///tmp/claude-0/-home-user/062bab8e-2006-50f1-a3f3-93dc51be737f/scratchpad/gint/artifacts/api-server/.test-build/wave05-d13-load-baseline.test.mjs:305444:20)
+=== wave04-d10-d12-acceptance
+not ok 18 - W04-18 unapproved tools, admin names and loose schemas are unreachable from the model
+  error: |-
+    Expected values to be strictly equal:
+    30 !== 29
+=== w06-d16-adversarial
+not ok 14 - D16-D14 no external AI or payment provider is reachable behind the legal gate
+  error: |-
+    payment simulation is unavailable unless the wave-4 fixture switch is set
+    true !== false
+=== wave09-policy-consent-compliance
+not ok 15 - the buyer side of checkout is gated by the same declaration
+  error: |-
+    {"error":"الشراء والدفع عبر جاسم غير متاحين في هذا الإصدار. تواصل مع البائع مباشرة واتفقا على السعر والكمية وطريقة الدفع والتسلي
+    409 !== 403
