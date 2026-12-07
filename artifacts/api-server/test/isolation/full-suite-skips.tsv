@@ -1,0 +1,3 @@
+g33-docker-acceptance	BLOCKED_BY_ENVIRONMENT: needs a Docker daemon; run in CI with Docker
+listing-image-policy-review	DEFERRED (OCR is out of 1.0 scope) and needs the tesseract binary
+whop-platform	DEFERRED (payments out of 1.0 scope); needs a disposable Whop sandbox
