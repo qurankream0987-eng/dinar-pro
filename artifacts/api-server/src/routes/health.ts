@@ -6,6 +6,7 @@ import {
 import { pool } from "@workspace/db";
 import { deploymentConfigurationProblems } from "../lib/deployment-configuration";
 import { phoneVerificationStatus } from "../lib/phone-verification";
+import { pushStatus } from "../lib/push";
 import { emailAuthEnabled } from "../lib/email-auth-tickets";
 import { resendEmailConfiguration } from "../lib/resend-email";
 import {
@@ -39,7 +40,7 @@ router.get("/readyz", async (_req, res): Promise<void> => {
     res.status(ready ? 200 : 503).json(
       ReadinessCheckResponse.parse({
         status: ready ? "ready" : "not_ready",
-        checks: { ...checks, configuration, phoneVerification },
+        checks: { ...checks, configuration, phoneVerification, push: pushStatus() },
       }),
     );
   };

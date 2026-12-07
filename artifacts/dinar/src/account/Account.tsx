@@ -225,6 +225,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   }, [qc]);
   const logout = useCallback(async () => {
     const leavingEmail = (me.data?.user as { email?: string | null } | null | undefined)?.email;
+    // G-15: this device stops receiving the leaving account's pushes.
+    await import("../push/pushClient").then((m) => m.forgetPushTokenOnLogout()).catch(() => undefined);
     await api("/auth/logout", "POST", {});
     // Make the Google button forget the account that is leaving, so the next sign-in shows the
     // account chooser instead of "Continue as <previous account>".

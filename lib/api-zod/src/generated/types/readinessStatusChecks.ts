@@ -9,6 +9,7 @@ import type { ReadinessStatusChecksConfiguration } from './readinessStatusChecks
 import type { ReadinessStatusChecksDatabase } from './readinessStatusChecksDatabase';
 import type { ReadinessStatusChecksMigrations } from './readinessStatusChecksMigrations';
 import type { ReadinessStatusChecksPhoneVerification } from './readinessStatusChecksPhoneVerification';
+import type { ReadinessStatusChecksPush } from './readinessStatusChecksPush';
 
 export type ReadinessStatusChecks = {
   database: ReadinessStatusChecksDatabase;
@@ -16,4 +17,6 @@ export type ReadinessStatusChecks = {
   configuration: ReadinessStatusChecksConfiguration;
   /** deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready. */
   phoneVerification: ReadinessStatusChecksPhoneVerification;
+  /** Informational only (G-15, flag DINAR_PUSH); never affects readiness. */
+  push?: ReadinessStatusChecksPush;
 };

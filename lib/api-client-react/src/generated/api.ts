@@ -199,6 +199,9 @@ import type {
   PromotionProduct,
   PromotionProductInput,
   PromotionProductUpdate,
+  PushPreferencesInput,
+  PushTokenDeleteInput,
+  PushTokenInput,
   ReadinessStatus,
   RemoveConnectReadOnlyTeamBody,
   ResolveAdminDisputeInput,
@@ -3455,6 +3458,371 @@ export const useContactListingSeller = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getContactListingSellerMutationOptions(options), queryClient);
+    }
+
+export const getRegisterPushTokenUrl = () => {
+
+
+
+
+  return `/api/push/tokens`
+}
+
+/**
+ * @summary G-15 (push.ts). Access: AUTHENTICATED. Registers this device's push token for the actor (moves it if another account held it); max 10 devices; rate limited. 404 PUSH_DISABLED while DINAR_PUSH is off.
+ */
+export const registerPushToken = async (pushTokenInput: PushTokenInput, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ServerValidatedObject>(getRegisterPushTokenUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(pushTokenInput)
+  }
+);}
+
+
+
+
+
+export const getRegisterPushTokenMutationKey = () => ['registerPushToken'] as const;
+
+export const getRegisterPushTokenMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerPushToken>>, TError,RegisterPushTokenMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof registerPushToken>>, TError,RegisterPushTokenMutationVariables, TContext> => {
+
+const mutationKey = getRegisterPushTokenMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof registerPushToken>>, RegisterPushTokenMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  registerPushToken(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RegisterPushTokenMutationResult = NonNullable<Awaited<ReturnType<typeof registerPushToken>>>
+    export type RegisterPushTokenMutationBody = BodyType<PushTokenInput>
+    export type RegisterPushTokenMutationError = ErrorType<void>
+    export type RegisterPushTokenMutationVariables = {data: BodyType<PushTokenInput>}
+
+    /**
+ * @summary G-15 (push.ts). Access: AUTHENTICATED. Registers this device's push token for the actor (moves it if another account held it); max 10 devices; rate limited. 404 PUSH_DISABLED while DINAR_PUSH is off.
+ */
+export const useRegisterPushToken = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof registerPushToken>>, TError,RegisterPushTokenMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof registerPushToken>>,
+        TError,
+        RegisterPushTokenMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRegisterPushTokenMutationOptions(options), queryClient);
+    }
+
+export const getDeletePushTokenUrl = () => {
+
+
+
+
+  return `/api/push/tokens`
+}
+
+/**
+ * @summary G-15. Access: AUTHENTICATED. Deletes the token only if it belongs to the actor (used on logout).
+ */
+export const deletePushToken = async (pushTokenDeleteInput: PushTokenDeleteInput, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ServerValidatedObject>(getDeletePushTokenUrl(),
+  {
+    ...options,
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(pushTokenDeleteInput)
+  }
+);}
+
+
+
+
+
+export const getDeletePushTokenMutationKey = () => ['deletePushToken'] as const;
+
+export const getDeletePushTokenMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePushToken>>, TError,DeletePushTokenMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deletePushToken>>, TError,DeletePushTokenMutationVariables, TContext> => {
+
+const mutationKey = getDeletePushTokenMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deletePushToken>>, DeletePushTokenMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  deletePushToken(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeletePushTokenMutationResult = NonNullable<Awaited<ReturnType<typeof deletePushToken>>>
+    export type DeletePushTokenMutationBody = BodyType<PushTokenDeleteInput>
+    export type DeletePushTokenMutationError = ErrorType<void>
+    export type DeletePushTokenMutationVariables = {data: BodyType<PushTokenDeleteInput>}
+
+    /**
+ * @summary G-15. Access: AUTHENTICATED. Deletes the token only if it belongs to the actor (used on logout).
+ */
+export const useDeletePushToken = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deletePushToken>>, TError,DeletePushTokenMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deletePushToken>>,
+        TError,
+        DeletePushTokenMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeletePushTokenMutationOptions(options), queryClient);
+    }
+
+export const getGetPushPreferencesUrl = () => {
+
+
+
+
+  return `/api/push/preferences`
+}
+
+/**
+ * @summary G-15. Access: AUTHENTICATED. Per-category push preferences (missing = enabled) and whether push is enabled.
+ */
+export const getPushPreferences = async ( options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+  return customFetch<ServerValidatedObject>(getGetPushPreferencesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPushPreferencesQueryKey = () => {
+    return [
+    `/api/push/preferences`
+    ] as const;
+    }
+
+
+export const getGetPushPreferencesQueryOptions = <TData = Awaited<ReturnType<typeof getPushPreferences>>, TError = ErrorType<void>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPushPreferences>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPushPreferencesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPushPreferences>>> = ({ signal }) => getPushPreferences({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPushPreferences>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetPushPreferencesQueryResult = NonNullable<Awaited<ReturnType<typeof getPushPreferences>>>
+export type GetPushPreferencesQueryError = ErrorType<void>
+
+
+export function useGetPushPreferences<TData = Awaited<ReturnType<typeof getPushPreferences>>, TError = ErrorType<void>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPushPreferences>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPushPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getPushPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetPushPreferences<TData = Awaited<ReturnType<typeof getPushPreferences>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPushPreferences>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPushPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getPushPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetPushPreferences<TData = Awaited<ReturnType<typeof getPushPreferences>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPushPreferences>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary G-15. Access: AUTHENTICATED. Per-category push preferences (missing = enabled) and whether push is enabled.
+ */
+
+export function useGetPushPreferences<TData = Awaited<ReturnType<typeof getPushPreferences>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPushPreferences>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetPushPreferencesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPutPushPreferencesUrl = () => {
+
+
+
+
+  return `/api/push/preferences`
+}
+
+/**
+ * @summary G-15. Access: AUTHENTICATED. Sets per-category opt-in/out.
+ */
+export const putPushPreferences = async (pushPreferencesInput: PushPreferencesInput, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<ServerValidatedObject>(getPutPushPreferencesUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(pushPreferencesInput)
+  }
+);}
+
+
+
+
+
+export const getPutPushPreferencesMutationKey = () => ['putPushPreferences'] as const;
+
+export const getPutPushPreferencesMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putPushPreferences>>, TError,PutPushPreferencesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putPushPreferences>>, TError,PutPushPreferencesMutationVariables, TContext> => {
+
+const mutationKey = getPutPushPreferencesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putPushPreferences>>, PutPushPreferencesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  putPushPreferences(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutPushPreferencesMutationResult = NonNullable<Awaited<ReturnType<typeof putPushPreferences>>>
+    export type PutPushPreferencesMutationBody = BodyType<PushPreferencesInput>
+    export type PutPushPreferencesMutationError = ErrorType<void>
+    export type PutPushPreferencesMutationVariables = {data: BodyType<PushPreferencesInput>}
+
+    /**
+ * @summary G-15. Access: AUTHENTICATED. Sets per-category opt-in/out.
+ */
+export const usePutPushPreferences = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putPushPreferences>>, TError,PutPushPreferencesMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putPushPreferences>>,
+        TError,
+        PutPushPreferencesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutPushPreferencesMutationOptions(options), queryClient);
     }
 
 export const getListSaleReportsUrl = (params?: ListSaleReportsParams,) => {

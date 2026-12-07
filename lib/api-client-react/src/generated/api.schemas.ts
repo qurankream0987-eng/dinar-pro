@@ -1164,17 +1164,66 @@ export const ReadinessStatusChecksPhoneVerification = {
   not_configured: 'not_configured',
 } as const;
 
+/**
+ * Informational only (G-15, flag DINAR_PUSH); never affects readiness.
+ */
+export type ReadinessStatusChecksPush = typeof ReadinessStatusChecksPush[keyof typeof ReadinessStatusChecksPush];
+
+
+export const ReadinessStatusChecksPush = {
+  disabled: 'disabled',
+  not_configured: 'not_configured',
+  configured: 'configured',
+} as const;
+
 export type ReadinessStatusChecks = {
   database: ReadinessStatusChecksDatabase;
   migrations: ReadinessStatusChecksMigrations;
   configuration: ReadinessStatusChecksConfiguration;
   /** deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready. */
   phoneVerification: ReadinessStatusChecksPhoneVerification;
+  /** Informational only (G-15, flag DINAR_PUSH); never affects readiness. */
+  push?: ReadinessStatusChecksPush;
 };
 
 export interface ReadinessStatus {
   status: ReadinessStatusStatus;
   checks: ReadinessStatusChecks;
+}
+
+export type PushTokenInputPlatform = typeof PushTokenInputPlatform[keyof typeof PushTokenInputPlatform];
+
+
+export const PushTokenInputPlatform = {
+  WEB: 'WEB',
+  ANDROID: 'ANDROID',
+  IOS: 'IOS',
+} as const;
+
+export interface PushTokenInput {
+  /**
+     * @minLength 20
+     * @maxLength 4096
+     */
+  token: string;
+  platform: PushTokenInputPlatform;
+}
+
+export interface PushTokenDeleteInput {
+  /**
+     * @minLength 1
+     * @maxLength 4096
+     */
+  token: string;
+}
+
+export interface PushPreferencesInput {
+  ACCOUNT?: boolean;
+  TRUST?: boolean;
+  SUPPORT?: boolean;
+  BUYER_INTEREST?: boolean;
+  LISTINGS?: boolean;
+  BILLING?: boolean;
 }
 
 export type CategoryAttributeDefinitionType = typeof CategoryAttributeDefinitionType[keyof typeof CategoryAttributeDefinitionType];

@@ -76,7 +76,7 @@ async function request(path: string) {
     response,
     body: (await response.json()) as {
       status: string;
-      checks?: { database: string; migrations: string; configuration: string; phoneVerification: string };
+      checks?: { database: string; migrations: string; configuration: string; phoneVerification: string; push?: string };
     },
   };
 }
@@ -101,7 +101,7 @@ await test("readiness fails closed when the database is unreachable", async () =
   assert.equal(response.status, 503);
   assert.deepEqual(body, {
     status: "not_ready",
-    checks: { database: "unavailable", migrations: "unchecked", configuration: "ready", phoneVerification: "ready" },
+    checks: { database: "unavailable", migrations: "unchecked", configuration: "ready", phoneVerification: "ready", push: "disabled" },
   });
   assert.deepEqual(queries, ["SELECT 1"]);
 });
@@ -112,7 +112,7 @@ await test("readiness fails closed while canonical migrations are pending", asyn
   assert.equal(response.status, 503);
   assert.deepEqual(body, {
     status: "not_ready",
-    checks: { database: "ready", migrations: "pending", configuration: "ready", phoneVerification: "ready" },
+    checks: { database: "ready", migrations: "pending", configuration: "ready", phoneVerification: "ready", push: "disabled" },
   });
 });
 
@@ -122,7 +122,7 @@ await test("readiness returns success only when the full migration journal is re
   assert.equal(response.status, 200);
   assert.deepEqual(body, {
     status: "ready",
-    checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready" },
+    checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready", push: "disabled" },
   });
 });
 
@@ -132,7 +132,7 @@ await test("readiness fails closed when migration metadata is unavailable", asyn
   assert.equal(response.status, 503);
   assert.deepEqual(body, {
     status: "not_ready",
-    checks: { database: "ready", migrations: "unavailable", configuration: "ready", phoneVerification: "ready" },
+    checks: { database: "ready", migrations: "unavailable", configuration: "ready", phoneVerification: "ready", push: "disabled" },
   });
 });
 
@@ -142,7 +142,7 @@ await test("readiness fails closed when migration metadata is inconsistent", asy
   assert.equal(response.status, 503);
   assert.deepEqual(body, {
     status: "not_ready",
-    checks: { database: "ready", migrations: "unavailable", configuration: "ready", phoneVerification: "ready" },
+    checks: { database: "ready", migrations: "unavailable", configuration: "ready", phoneVerification: "ready", push: "disabled" },
   });
 });
 
@@ -181,7 +181,7 @@ await test("deployed readiness: current schema without an SMS adapter is not rea
   assert.equal(response.status, 503);
   assert.deepEqual(body, {
     status: "not_ready",
-    checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "not_configured" },
+    checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "not_configured", push: "disabled" },
   });
 });
 
@@ -221,7 +221,7 @@ await test("deployed readiness: ready only with valid configuration and a matchi
     assert.equal(ready.response.status, 200);
     assert.deepEqual(ready.body, {
       status: "ready",
-      checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready" },
+      checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready", push: "disabled" },
     });
     // Production needs a LIVE registration and the explicit live switch.
     registerPhoneVerificationProvider({ ...base, mode: "LIVE", environments: ["production"] });
@@ -241,7 +241,7 @@ await test("G-14 deferred phone verification: unset 503, deferred 200, deferred+
   assert.equal(deferred.response.status, 200);
   assert.deepEqual(deferred.body, {
     status: "ready",
-    checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "deferred" },
+    checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "deferred", push: "disabled" },
   });
   // Email signup on without a Resend sender is invalid configuration; with one it is ready.
   const noSender = await deployedReadiness({ DINAR_PHONE_VERIFICATION_MODE: "DEFERRED_WITH_VERIFIED_EMAIL", DINAR_EMAIL_SIGNUP: "true", RESEND_API_KEY: undefined, RESEND_FROM_EMAIL: undefined });
@@ -270,7 +270,7 @@ await test("deployed readiness reports every failing area even when the database
   scenario = "database-unavailable";
   const { response, body } = await deployedReadiness({ SESSION_SECRET: undefined });
   assert.equal(response.status, 503);
-  assert.deepEqual(body.checks, { database: "unavailable", migrations: "unchecked", configuration: "invalid", phoneVerification: "not_configured" });
+  assert.deepEqual(body.checks, { database: "unavailable", migrations: "unchecked", configuration: "invalid", phoneVerification: "not_configured", push: "disabled" });
 });
 
 await test("migration expectation fails closed when the source journal cannot be resolved", () => {
@@ -293,8 +293,9 @@ await test("migration ledger assessment distinguishes current, behind, and incon
 });
 
 await test("readiness derives its expected head from the current migration journal", () => {
-  assert.equal(expectedJournal.at(-2)?.tag, "0087_catalog_imports");
-  assert.equal(expectedJournal.at(-1)?.tag, "0088_contact_first_readiness");
+  assert.equal(expectedJournal.at(-3)?.tag, "0087_catalog_imports");
+  assert.equal(expectedJournal.at(-2)?.tag, "0088_contact_first_readiness");
+  assert.equal(expectedJournal.at(-1)?.tag, "0089_push_tokens");
   assert.equal(
     String(expectedJournal.at(-1)?.when),
     expectedApplied.at(-1)?.created_at,

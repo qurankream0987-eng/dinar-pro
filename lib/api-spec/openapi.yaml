@@ -704,6 +704,54 @@ paths:
         "401": { description: Not signed in }
         "404": { description: "Listing not public, not compliant or without consented contact" }
         "409": { description: Own listing }
+  /push/tokens:
+    post:
+      operationId: registerPushToken
+      tags: [account]
+      summary: "G-15 (push.ts). Access: AUTHENTICATED. Registers this device's push token for the actor (moves it if another account held it); max 10 devices; rate limited. 404 PUSH_DISABLED while DINAR_PUSH is off."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushTokenInput" }
+      responses:
+        "200": { description: Registered, content: { application/json: { schema: { $ref: "#/components/schemas/ServerValidatedObject" } } } }
+        "401": { description: Not signed in }
+        "404": { description: Push disabled }
+        "429": { description: Rate limited }
+    delete:
+      operationId: deletePushToken
+      tags: [account]
+      summary: "G-15. Access: AUTHENTICATED. Deletes the token only if it belongs to the actor (used on logout)."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushTokenDeleteInput" }
+      responses:
+        "200": { description: Deletion result, content: { application/json: { schema: { $ref: "#/components/schemas/ServerValidatedObject" } } } }
+        "401": { description: Not signed in }
+  /push/preferences:
+    get:
+      operationId: getPushPreferences
+      tags: [account]
+      summary: "G-15. Access: AUTHENTICATED. Per-category push preferences (missing = enabled) and whether push is enabled."
+      responses:
+        "200": { description: Preferences, content: { application/json: { schema: { $ref: "#/components/schemas/ServerValidatedObject" } } } }
+        "401": { description: Not signed in }
+    put:
+      operationId: putPushPreferences
+      tags: [account]
+      summary: "G-15. Access: AUTHENTICATED. Sets per-category opt-in/out."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PushPreferencesInput" }
+      responses:
+        "200": { description: Preferences, content: { application/json: { schema: { $ref: "#/components/schemas/ServerValidatedObject" } } } }
+        "401": { description: Not signed in }
+        "404": { description: Push disabled }
   /sale-reports:
     get:
       operationId: listSaleReports
@@ -5013,6 +5061,33 @@ components:
               type: string
               enum: [ready, deferred, not_configured]
               description: deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.
+            push:
+              type: string
+              enum: [disabled, not_configured, configured]
+              description: Informational only (G-15, flag DINAR_PUSH); never affects readiness.
+    PushTokenInput:
+      type: object
+      additionalProperties: false
+      required: [token, platform]
+      properties:
+        token: { type: string, minLength: 20, maxLength: 4096 }
+        platform: { type: string, enum: [WEB, ANDROID, IOS] }
+    PushTokenDeleteInput:
+      type: object
+      additionalProperties: false
+      required: [token]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 4096 }
+    PushPreferencesInput:
+      type: object
+      additionalProperties: false
+      properties:
+        ACCOUNT: { type: boolean }
+        TRUST: { type: boolean }
+        SUPPORT: { type: boolean }
+        BUYER_INTEREST: { type: boolean }
+        LISTINGS: { type: boolean }
+        BILLING: { type: boolean }
     CategoryAttributeDefinition:
       type: object
       required: [label, type, operators]

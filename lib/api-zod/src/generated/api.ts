@@ -422,7 +422,8 @@ export const ReadinessCheckResponse = zod.object({
   "database": zod.enum(['ready', 'unavailable']),
   "migrations": zod.enum(['current', 'pending', 'unavailable', 'unchecked']),
   "configuration": zod.enum(['ready', 'invalid']),
-  "phoneVerification": zod.enum(['ready', 'deferred', 'not_configured']).describe('deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.')
+  "phoneVerification": zod.enum(['ready', 'deferred', 'not_configured']).describe('deferred = no SMS provider, sessions require a verified email (DEFERRED_WITH_VERIFIED_EMAIL); counts as ready.'),
+  "push": zod.enum(['disabled', 'not_configured', 'configured']).optional().describe('Informational only (G-15, flag DINAR_PUSH); never affects readiness.')
 })
 })
 
@@ -1863,6 +1864,57 @@ export const ContactListingSellerParams = zod.object({
 })
 
 export const ContactListingSellerResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary G-15 (push.ts). Access: AUTHENTICATED. Registers this device's push token for the actor (moves it if another account held it); max 10 devices; rate limited. 404 PUSH_DISABLED while DINAR_PUSH is off.
+ */
+export const registerPushTokenBodyTokenMin = 20;
+export const registerPushTokenBodyTokenMax = 4096;
+
+
+
+export const RegisterPushTokenBody = zod.object({
+  "token": zod.string().min(registerPushTokenBodyTokenMin).max(registerPushTokenBodyTokenMax),
+  "platform": zod.enum(['WEB', 'ANDROID', 'IOS'])
+})
+
+export const RegisterPushTokenResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary G-15. Access: AUTHENTICATED. Deletes the token only if it belongs to the actor (used on logout).
+ */
+export const deletePushTokenBodyTokenMax = 4096;
+
+
+
+export const DeletePushTokenBody = zod.object({
+  "token": zod.string().min(1).max(deletePushTokenBodyTokenMax)
+})
+
+export const DeletePushTokenResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary G-15. Access: AUTHENTICATED. Per-category push preferences (missing = enabled) and whether push is enabled.
+ */
+export const GetPushPreferencesResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary G-15. Access: AUTHENTICATED. Sets per-category opt-in/out.
+ */
+export const PutPushPreferencesBody = zod.object({
+  "ACCOUNT": zod.boolean().optional(),
+  "TRUST": zod.boolean().optional(),
+  "SUPPORT": zod.boolean().optional(),
+  "BUYER_INTEREST": zod.boolean().optional(),
+  "LISTINGS": zod.boolean().optional(),
+  "BILLING": zod.boolean().optional()
+})
+
+export const PutPushPreferencesResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
 
 
 /**

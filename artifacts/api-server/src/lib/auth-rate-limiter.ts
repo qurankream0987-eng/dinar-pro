@@ -23,6 +23,7 @@ export const AUTH_RATE_LIMIT_SCOPE = {
   conversationModelHeavyActor: "conversation-model-heavy-actor",
   inquiryActor: "inquiry-actor",
   privacyUser: "privacy-user",
+  pushTokenUser: "push-token-user",
 } as const;
 
 export type AuthRateLimitIdentity = {

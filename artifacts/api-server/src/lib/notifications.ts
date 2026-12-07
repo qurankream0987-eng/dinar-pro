@@ -19,6 +19,7 @@ import { logger, serializeSafeError } from "./logger";
 import { providerDeploymentEnvironment, resolveMarketProvider } from "./market-capability-registry";
 import type { AnyProviderRegistration, NotificationChannel, NotificationProvider } from "./provider-boundaries";
 import { resendNotificationRegistration } from "./resend-notifications";
+import { sendPushForNotification } from "./push";
 
 /** Vendor adapters are registered here only after the owner selects and contracts a provider. */
 const resendRegistration = resendNotificationRegistration();
@@ -73,6 +74,8 @@ export async function notifyUser(
   };
   try {
     if (!validData(input.templateKey, input.data)) return finish({ status: "INVALID" });
+    // G-15: push is a parallel, flag-gated channel; it never changes this outcome.
+    void sendPushForNotification(input);
     const channel = deps.channel ?? notificationChannel();
     if (!channel) return finish({ status: "NOT_CONFIGURED" });
     const [recipient] = await db

@@ -1,0 +1,168 @@
+/**
+ * G-15 push notifications. OFF unless DINAR_PUSH=true; with it off nothing here reads the database
+ * or loads a transport. firebase-admin is never imported at boot: the real transport is loaded on
+ * first send, only when the flag is on and FIREBASE_SERVICE_ACCOUNT_JSON is set, and the server
+ * keeps working when the package is absent (readiness reports push as informational only).
+ *
+ * The payload is minimal: a generic Arabic title/body per category and a deep link built here from
+ * an allowlist — never free text, contact data, prices or the template's record values beyond the
+ * one id the link needs. Tokens the transport reports invalid are deleted, never retried.
+ */
+import { randomUUID } from "node:crypto";
+import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import { db, pushPreferences, pushTokens } from "@workspace/db";
+import { logger, serializeSafeError } from "./logger";
+import type { NotificationTemplateKey } from "./notifications";
+
+export const PUSH_DEVICE_CAP = 10;
+export const PUSH_PLATFORMS = ["WEB", "ANDROID", "IOS"] as const;
+export type PushPlatform = (typeof PUSH_PLATFORMS)[number];
+export const PUSH_CATEGORIES = ["ACCOUNT", "TRUST", "SUPPORT", "BUYER_INTEREST", "LISTINGS", "BILLING"] as const;
+export type PushCategory = (typeof PUSH_CATEGORIES)[number];
+
+const TOKEN = /^[^\s]{20,4096}$/;
+
+/** Category, generic text and in-app link per template. The link uses at most one validated id. */
+const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; title: string; body: string; link: (data: Record<string, string>) => string }> = {
+  PRIVACY_REQUEST_UPDATED: { category: "ACCOUNT", title: "جاسم", body: "تحديث على طلب الخصوصية", link: () => "/account" },
+  TRUST_APPEAL_UPDATED: { category: "TRUST", title: "جاسم", body: "تحديث على اعتراضك", link: () => "/account" },
+  REPORT_RESOLVED: { category: "TRUST", title: "جاسم", body: "تمت مراجعة بلاغك", link: () => "/account" },
+  SUPPORT_CASE_UPDATED: { category: "SUPPORT", title: "جاسم", body: "تحديث على طلب الدعم", link: () => "/account" },
+  BUYER_INTEREST: { category: "BUYER_INTEREST", title: "جاسم", body: "مشترٍ مهتم بعرضك", link: () => "/account" },
+  SUBSCRIPTION_RENEWAL_REMINDER: { category: "BILLING", title: "جاسم", body: "تذكير بتجديد الاشتراك", link: () => "/account" },
+  OFFER_PUBLISHED: { category: "LISTINGS", title: "جاسم", body: "نُشر عرضك", link: (d) => `/offers/${d.listingId}` },
+};
+
+/** Only allowlisted same-origin app paths; anything else falls back to the home screen. */
+export function safeDeepLink(path: string): string {
+  return /^\/(?:account|offers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(path) ? path : "/";
+}
+
+export type PushMessage = { title: string; body: string; link: string; category: PushCategory };
+export type PushTransport = {
+  /** Returns the tokens the push service reported as permanently invalid (to be pruned). */
+  send(tokens: string[], message: PushMessage): Promise<{ sent: number; invalidTokens: string[] }>;
+};
+
+export function pushEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DINAR_PUSH === "true";
+}
+
+/** Informational readiness: never makes the server unready. */
+export function pushStatus(env: NodeJS.ProcessEnv = process.env): "disabled" | "not_configured" | "configured" {
+  if (!pushEnabled(env)) return "disabled";
+  return env.FIREBASE_SERVICE_ACCOUNT_JSON ? "configured" : "not_configured";
+}
+
+const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
+
+function requireEnabled() {
+  if (!pushEnabled()) throw fail(404, "الإشعارات غير مفعّلة", "PUSH_DISABLED");
+}
+
+export async function registerPushToken(input: { userId: string; token: string; platform: PushPlatform }) {
+  requireEnabled();
+  if (!TOKEN.test(input.token)) throw fail(400, "رمز الجهاز غير صالح", "INVALID_TOKEN");
+  return db.transaction(async (tx) => {
+    // A token names one device; registering it under this account moves it here.
+    const [row] = await tx
+      .insert(pushTokens)
+      .values({ id: randomUUID(), userId: input.userId, token: input.token, platform: input.platform })
+      .onConflictDoUpdate({ target: pushTokens.token, set: { userId: input.userId, platform: input.platform, lastSeenAt: sql`now()` } })
+      .returning({ id: pushTokens.id });
+    const keep = await tx
+      .select({ id: pushTokens.id })
+      .from(pushTokens)
+      .where(eq(pushTokens.userId, input.userId))
+      .orderBy(sql`${pushTokens.lastSeenAt} DESC`, asc(pushTokens.id))
+      .limit(PUSH_DEVICE_CAP);
+    await tx.delete(pushTokens).where(and(eq(pushTokens.userId, input.userId), notInArray(pushTokens.id, keep.map((k) => k.id))));
+    return { registered: true, deviceCount: keep.length, id: row!.id };
+  });
+}
+
+/** Deletes the token only if it belongs to this account; another account's token is untouched. */
+export async function deletePushToken(input: { userId: string; token: string }) {
+  if (!TOKEN.test(input.token)) return { deleted: false };
+  const rows = await db.delete(pushTokens).where(and(eq(pushTokens.userId, input.userId), eq(pushTokens.token, input.token))).returning({ id: pushTokens.id });
+  return { deleted: rows.length > 0 };
+}
+
+export async function getPushPreferences(userId: string): Promise<Record<PushCategory, boolean>> {
+  const rows = await db.select().from(pushPreferences).where(eq(pushPreferences.userId, userId));
+  const result = Object.fromEntries(PUSH_CATEGORIES.map((c) => [c, true])) as Record<PushCategory, boolean>;
+  for (const row of rows) if ((PUSH_CATEGORIES as readonly string[]).includes(row.category)) result[row.category as PushCategory] = row.enabled;
+  return result;
+}
+
+export async function setPushPreferences(userId: string, changes: Partial<Record<PushCategory, boolean>>) {
+  requireEnabled();
+  const entries = Object.entries(changes).filter(([c, v]) => (PUSH_CATEGORIES as readonly string[]).includes(c) && typeof v === "boolean");
+  for (const [category, enabled] of entries) {
+    await db.insert(pushPreferences).values({ userId, category, enabled: enabled! })
+      .onConflictDoUpdate({ target: [pushPreferences.userId, pushPreferences.category], set: { enabled: enabled!, updatedAt: sql`now()` } });
+  }
+  return getPushPreferences(userId);
+}
+
+let cachedTransport: PushTransport | null | undefined;
+/** Loads firebase-admin lazily. Absent package or credentials → no transport (nothing is sent). */
+async function firebaseTransport(): Promise<PushTransport | null> {
+  if (cachedTransport !== undefined) return cachedTransport;
+  const credentials = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+  if (!credentials) return (cachedTransport = null);
+  try {
+    const specifier = "firebase-admin";
+    const admin = (await import(specifier)) as any;
+    const app = admin.initializeApp({ credential: admin.credential.cert(JSON.parse(credentials)) }, "dinar-push");
+    const messaging = admin.messaging(app);
+    cachedTransport = {
+      async send(tokens, message) {
+        const response = await messaging.sendEachForMulticast({
+          tokens,
+          notification: { title: message.title, body: message.body },
+          data: { link: message.link, category: message.category },
+          webpush: { fcmOptions: { link: message.link } },
+        });
+        const invalidTokens = tokens.filter((_, i) => {
+          const code = response.responses[i]?.error?.code;
+          return code === "messaging/registration-token-not-registered" || code === "messaging/invalid-registration-token";
+        });
+        return { sent: response.successCount, invalidTokens };
+      },
+    };
+  } catch (error) {
+    logger.warn({ event: "dinar_push_transport_unavailable", ...serializeSafeError(error) }, "Push transport unavailable");
+    cachedTransport = null;
+  }
+  return cachedTransport;
+}
+
+export type PushOutcome = { status: "DISABLED" | "OPTED_OUT" | "NO_DEVICES" | "NOT_CONFIGURED" | "INVALID" } | { status: "SENT"; sent: number; pruned: number } | { status: "FAILED" };
+
+/** Called from notifyUser after the template data is validated. Never throws. */
+export async function sendPushForNotification(
+  input: { recipientId: string; templateKey: NotificationTemplateKey; data: Record<string, string> },
+  deps: { transport?: PushTransport; env?: NodeJS.ProcessEnv } = {},
+): Promise<PushOutcome> {
+  if (!pushEnabled(deps.env)) return { status: "DISABLED" };
+  try {
+    const template = PUSH_TEMPLATES[input.templateKey];
+    if (!template) return { status: "INVALID" };
+    const prefs = await getPushPreferences(input.recipientId);
+    if (!prefs[template.category]) return { status: "OPTED_OUT" };
+    const rows = await db.select({ token: pushTokens.token }).from(pushTokens).where(eq(pushTokens.userId, input.recipientId));
+    if (!rows.length) return { status: "NO_DEVICES" };
+    const transport = deps.transport ?? (await firebaseTransport());
+    if (!transport) return { status: "NOT_CONFIGURED" };
+    const message: PushMessage = { title: template.title, body: template.body, link: safeDeepLink(template.link(input.data)), category: template.category };
+    const result = await transport.send(rows.map((r) => r.token), message);
+    const invalid = result.invalidTokens.filter((t) => rows.some((r) => r.token === t));
+    if (invalid.length) await db.delete(pushTokens).where(and(eq(pushTokens.userId, input.recipientId), inArray(pushTokens.token, invalid)));
+    logger.info({ event: "dinar_push", template: input.templateKey, sent: result.sent, pruned: invalid.length }, "DINAR push");
+    return { status: "SENT", sent: result.sent, pruned: invalid.length };
+  } catch (error) {
+    logger.warn({ event: "dinar_push_failed", ...serializeSafeError(error) }, "DINAR push failed");
+    return { status: "FAILED" };
+  }
+}
