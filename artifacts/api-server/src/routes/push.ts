@@ -50,7 +50,9 @@ router.get("/push/tokens", requireAuth, async (req, res) => {
 });
 
 router.delete("/push/tokens/:id", requireAuth, async (req, res) => {
-  res.json(await deletePushTokenById({ userId: req.actor!.id, id: String(req.params.id) }));
+  // The id is a token row UUID; deletion is scoped to the signed-in owner (no cross-account delete).
+  const id = z.string().uuid().parse(String(req.params.id));
+  res.json(await deletePushTokenById({ userId: req.actor!.id, id }));
 });
 
 router.put("/push/preferences", requireAuth, async (req, res) => {

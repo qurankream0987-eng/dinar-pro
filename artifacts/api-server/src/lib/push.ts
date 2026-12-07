@@ -161,10 +161,12 @@ async function firebaseTransport(): Promise<PushTransport | null> {
   const credentials = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   if (!credentials) return (cachedTransport = null);
   try {
-    const specifier = "firebase-admin";
-    const admin = (await import(specifier)) as any;
-    const app = admin.initializeApp({ credential: admin.credential.cert(JSON.parse(credentials)) }, "dinar-push");
-    const messaging = admin.messaging(app);
+    // Modular firebase-admin entry points (a runtime dependency, externalized by build.mjs).
+    const { initializeApp, getApps, cert } = await import("firebase-admin/app");
+    const { getMessaging } = await import("firebase-admin/messaging");
+    const existing = getApps().find((candidate) => candidate.name === "dinar-push");
+    const app = existing ?? initializeApp({ credential: cert(JSON.parse(credentials)) }, "dinar-push");
+    const messaging = getMessaging(app);
     cachedTransport = {
       async send(tokens, message) {
         const response = await messaging.sendEachForMulticast({

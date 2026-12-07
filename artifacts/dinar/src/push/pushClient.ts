@@ -61,10 +61,10 @@ async function defaultFirebaseTokenGetter(
   registration: ServiceWorkerRegistration,
 ): Promise<string | null> {
   if (!config.clientConfigured || !config.firebaseConfig || !config.vapidKey) return null;
-  const appSpecifier = "firebase/app";
-  const msgSpecifier = "firebase/messaging";
-  const appMod = (await import(/* @vite-ignore */ appSpecifier)) as any;
-  const msgMod = (await import(/* @vite-ignore */ msgSpecifier)) as any;
+  // Static specifiers so Vite bundles the Firebase SDK as a lazy chunk, loaded only after a user action.
+  const appMod = await import("firebase/app");
+  const msgMod = await import("firebase/messaging");
+  if (!(await msgMod.isSupported())) return null;
   const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(config.firebaseConfig);
   const messaging = msgMod.getMessaging(app);
   return msgMod.getToken(messaging, {
@@ -114,10 +114,9 @@ export async function subscribeForegroundPush(
   const config = await getPushConfig();
   if (!config?.enabled || !config.clientConfigured || !config.firebaseConfig) return () => {};
   try {
-    const appSpecifier = "firebase/app";
-    const msgSpecifier = "firebase/messaging";
-    const appMod = (await import(/* @vite-ignore */ appSpecifier)) as any;
-    const msgMod = (await import(/* @vite-ignore */ msgSpecifier)) as any;
+    const appMod = await import("firebase/app");
+    const msgMod = await import("firebase/messaging");
+    if (!(await msgMod.isSupported())) return () => {};
     const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(config.firebaseConfig);
     const messaging = msgMod.getMessaging(app);
     return msgMod.onMessage(messaging, (payload: { notification?: { title?: string; body?: string }; data?: { link?: string } }) => {

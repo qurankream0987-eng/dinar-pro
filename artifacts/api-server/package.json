@@ -116,6 +116,7 @@
     "cors": "^2.8.6",
     "drizzle-orm": "catalog:",
     "express": "^5.2.1",
+    "firebase-admin": "14.5.1",
     "google-auth-library": "^11.1.0",
     "libphonenumber-js": "^1.13.14",
     "openai": "^6.49.0",
