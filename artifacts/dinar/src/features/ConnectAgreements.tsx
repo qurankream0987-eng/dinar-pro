@@ -206,18 +206,17 @@ export function ConnectAgreements({ partnerId }: { partnerId: string }) {
     setError("");
     setMessage("");
     try {
-      const accepted = ConnectAgreementViewSchema.parse(
-        await api(
-          `/connect/partners/${partnerId}/agreements/${row.id}/accept`,
-          "POST",
-          {
-            termsDigest: row.termsDigest,
-            explicitConsent: true,
-          },
-        ),
-      );
-      setAgreements((list) =>
-        list.map((item) => (item.id === row.id ? accepted : item)),
+      // Server contract (routes/connect.ts → ConnectAgreementAcceptInput): the exact digest the owner
+      // read, an explicit accept, and an idempotency key. The answer is a receipt; the rows are re-read.
+      const receipt = await api(`/connect/agreements/${row.id}/accept`, "POST", {
+        expectedDigest: row.termsDigest,
+        accept: true,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      if (receipt?.accepted !== true) throw new Error("تعذر التحقق من دليل القبول");
+      const rows = await api(`/connect/partners/${partnerId}/agreements`);
+      setAgreements(
+        (Array.isArray(rows) ? rows : []).map((item) => ConnectAgreementViewSchema.parse(item)),
       );
       setSelected(null);
       setMessage(
