@@ -80,7 +80,10 @@ const TOOL = {
 export function visionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   if (!env.DINAR_AI_VISION_PROVIDER?.trim()) return env;
   const mapped: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(env)) if (!key.startsWith("DINAR_AI_")) mapped[key] = value;
+  // Slot settings are replaced by their VISION_ twins; the deployment-wide model policy is not a
+  // slot setting, so it carries over (otherwise the Owner's non-Gemma exception could never reach vision).
+  for (const [key, value] of Object.entries(env))
+    if (!key.startsWith("DINAR_AI_") || key === "DINAR_AI_ALLOW_NON_GEMMA") mapped[key] = value;
   for (const [key, value] of Object.entries(env))
     if (key.startsWith("DINAR_AI_VISION_")) mapped[`DINAR_AI_${key.slice("DINAR_AI_VISION_".length)}`] = value;
   mapped.DINAR_AI_IMAGE_INPUT = "true";
