@@ -240,13 +240,21 @@ await test("private account data never becomes public through listings", async (
     const results = await request(`/listings?search=${encodeURIComponent(runId)}`, "GET", undefined, actor("BUYER").cookie);
     assert.ok(!results.text.includes(privateEmail));
   });
-  await check("security", "an intentionally set listing contact is still not public", async () => {
-    // Contact consent is stored on the listing, but buyers receive it only through the
-    // order-bound release authority (lib/contact-release.ts), never from the public listing.
+  await check("security", "a consented listing phone reaches only signed-in buyers, through sellerContact", async () => {
+    // Contact-first (P2, routes/marketplace.ts GET /listings/:id): the seller's consented phone is
+    // returned only as `sellerContact`, only to a signed-in viewer. It is never a public listing
+    // field, never in search results, and never shown to anonymous visitors.
     const detail = await request(`/listings/${withContact.id}`, "GET", undefined, actor("BUYER").cookie);
-    assert.equal(detail.data.contactPhone, null);
-    assert.ok(!detail.text.includes("551234567"));
-    assert.ok(!detail.text.includes(seller.phone));
+    assert.equal(detail.status, 200, detail.text);
+    assert.equal(detail.data.contactPhone, null, "no public contactPhone field");
+    assert.ok(JSON.stringify(detail.data.sellerContact ?? {}).includes("551234567"), "signed-in buyer gets the consented phone via sellerContact");
+    const { sellerContact: _consented, ...publicPart } = detail.data;
+    assert.ok(!JSON.stringify(publicPart).includes("551234567"), "consented phone appears only inside sellerContact");
+    assert.ok(!detail.text.includes(seller.phone), "account phone never leaks");
+    const anonymous = await request(`/listings/${withContact.id}`, "GET");
+    assert.ok(!anonymous.text.includes("551234567"), "anonymous visitors never see the phone");
+    const results = await request(`/listings?search=${encodeURIComponent(runId)}`, "GET", undefined, actor("BUYER").cookie);
+    assert.ok(!results.text.includes("551234567"), "search results never carry the phone");
   });
   await check("security", "another user cannot read private profile data", async () => {
     const me = await request("/auth/me", "GET", undefined, actor("BUYER").cookie);
