@@ -3,7 +3,18 @@ import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
 import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "../lib/auth-rate-limiter";
-import { deletePushToken, getPushPreferences, PUSH_CATEGORIES, PUSH_PLATFORMS, pushEnabled, registerPushToken, setPushPreferences } from "../lib/push";
+import {
+  deletePushToken,
+  deletePushTokenById,
+  getPushClientConfig,
+  getPushPreferences,
+  listPushTokens,
+  PUSH_CATEGORIES,
+  PUSH_PLATFORMS,
+  pushEnabled,
+  registerPushToken,
+  setPushPreferences,
+} from "../lib/push";
 
 const router: IRouter = Router();
 const TokenBody = z.object({ token: z.string().min(20).max(4096), platform: z.enum(PUSH_PLATFORMS) }).strict();
@@ -28,6 +39,18 @@ router.delete("/push/tokens", requireAuth, async (req, res) => {
 
 router.get("/push/preferences", requireAuth, async (req, res) => {
   res.json({ enabled: pushEnabled(), categories: await getPushPreferences(req.actor!.id) });
+});
+
+router.get("/push/config", requireAuth, async (_req, res) => {
+  res.json(getPushClientConfig());
+});
+
+router.get("/push/tokens", requireAuth, async (req, res) => {
+  res.json({ devices: await listPushTokens(req.actor!.id) });
+});
+
+router.delete("/push/tokens/:id", requireAuth, async (req, res) => {
+  res.json(await deletePushTokenById({ userId: req.actor!.id, id: String(req.params.id) }));
 });
 
 router.put("/push/preferences", requireAuth, async (req, res) => {

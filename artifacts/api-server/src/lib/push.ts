@@ -88,6 +88,55 @@ export async function deletePushToken(input: { userId: string; token: string }) 
   return { deleted: rows.length > 0 };
 }
 
+/** Lists registered devices for Settings UI without ever exposing raw FCM tokens. */
+export async function listPushTokens(userId: string) {
+  const rows = await db
+    .select({
+      id: pushTokens.id,
+      platform: pushTokens.platform,
+      token: pushTokens.token,
+      createdAt: pushTokens.createdAt,
+      lastSeenAt: pushTokens.lastSeenAt,
+    })
+    .from(pushTokens)
+    .where(eq(pushTokens.userId, userId))
+    .orderBy(sql`${pushTokens.lastSeenAt} DESC`, asc(pushTokens.id));
+  return rows.map((r) => ({
+    id: r.id,
+    platform: r.platform,
+    tokenSuffix: r.token.slice(-6),
+    createdAt: r.createdAt,
+    lastSeenAt: r.lastSeenAt,
+  }));
+}
+
+export async function deletePushTokenById(input: { userId: string; id: string }) {
+  const rows = await db
+    .delete(pushTokens)
+    .where(and(eq(pushTokens.userId, input.userId), eq(pushTokens.id, input.id)))
+    .returning({ id: pushTokens.id });
+  return { deleted: rows.length > 0 };
+}
+
+export function getPushClientConfig(env: NodeJS.ProcessEnv = process.env) {
+  const apiKey = env.VITE_FIREBASE_API_KEY?.trim() || "";
+  const authDomain = env.VITE_FIREBASE_AUTH_DOMAIN?.trim() || "";
+  const projectId = env.VITE_FIREBASE_PROJECT_ID?.trim() || "";
+  const messagingSenderId = env.VITE_FIREBASE_MESSAGING_SENDER_ID?.trim() || "";
+  const appId = env.VITE_FIREBASE_APP_ID?.trim() || "";
+  const vapidKey = env.VITE_FIREBASE_VAPID_KEY?.trim() || "";
+  const clientConfigured = Boolean(apiKey && projectId && messagingSenderId && appId && vapidKey);
+  return {
+    enabled: pushEnabled(env),
+    status: pushStatus(env),
+    clientConfigured,
+    vapidKey: clientConfigured ? vapidKey : null,
+    firebaseConfig: clientConfigured
+      ? { apiKey, authDomain, projectId, messagingSenderId, appId }
+      : null,
+  };
+}
+
 export async function getPushPreferences(userId: string): Promise<Record<PushCategory, boolean>> {
   const rows = await db.select().from(pushPreferences).where(eq(pushPreferences.userId, userId));
   const result = Object.fromEntries(PUSH_CATEGORIES.map((c) => [c, true])) as Record<PushCategory, boolean>;

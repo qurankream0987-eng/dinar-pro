@@ -5,7 +5,9 @@
  * charger …). For each relation the buyer's request triggers, the marketplace is searched for REAL
  * published listings of the complement; only those are suggested, at most three, each with the
  * reason it may help. Nothing is suggested when no listing exists, when the buyer asked for only
- * the item («فقط», «بدون اقتراحات»), or when the complement is already among the direct results.
+ * the item («فقط», «بدون اقتراحات», «لحاله», «no extras»…), when the candidate is the same
+ * product type / an alternative rather than a complement (checked across title, category, and
+ * description), when it exceeds a stated budget ceiling, or when it is already among direct results.
  * Suggestions are labelled as complementary, never mixed into what the buyer asked for, and carry
  * no invented price, stock or specification: the listing card shows what the seller declared.
  */
@@ -14,37 +16,92 @@ import { normalizeSearch } from "../ai/search-context";
 import type { ListingRecord } from "./dinar-data";
 import { searchMarketplaceListings } from "./marketplace-listings";
 
-export type ComplementRule = { trigger: RegExp; items: Array<{ search: string; label: string; reason: string }> };
+export type ComplementItem = {
+  search: string;
+  label: string;
+  reason: string;
+  /** Product types that represent the primary item / alternative, never a complement. */
+  excludePrimary: RegExp;
+};
+
+export type ComplementRule = {
+  trigger: RegExp;
+  items: ComplementItem[];
+};
 
 export const COMPLEMENT_RULES: readonly ComplementRule[] = [
   {
     trigger: /(?:^|\s)(?:ال)?شامب[وو]|(?:^|\s)shampoo/iu,
     items: [
-      { search: "بلسم", label: "بلسم", reason: "يكمل الشامبو بترطيب الشعر بعد الغسل، ويفيد خصوصًا مع الشعر الجاف" },
-      { search: "ليفة", label: "ليفة استحمام", reason: "أداة استحمام تُستخدم مع منتجات العناية" },
+      {
+        search: "بلسم",
+        label: "بلسم",
+        reason: "يكمل الشامبو بترطيب الشعر بعد الغسل، ويفيد خصوصًا مع الشعر الجاف",
+        excludePrimary: /(?:^|\s)(?:ال)?شامب[وو]|shampoo/iu,
+      },
+      {
+        search: "ليفة",
+        label: "ليفة استحمام",
+        reason: "أداة استحمام تُستخدم مع منتجات العناية",
+        excludePrimary: /(?:^|\s)(?:ال)?شامب[وو]|shampoo/iu,
+      },
     ],
   },
   {
     trigger: /(?:^|\s)(?:ال)?(?:جوال|هاتف|موبايل|ايفون|آيفون|سامسونج)|(?:^|\s)(?:phone|iphone)/iu,
     items: [
-      { search: "كفر جوال", label: "كفر حماية", reason: "يحمي الجوال من الخدوش والسقوط" },
-      { search: "شاحن", label: "شاحن", reason: "مفيد إن لم يأتِ الجوال مع شاحن أو احتجت شاحنًا إضافيًا" },
+      {
+        search: "كفر جوال",
+        label: "كفر حماية",
+        reason: "يحمي الجوال من الخدوش والسقوط",
+        excludePrimary: /(?:^|\s)(?:ال)?(?:جوال|هاتف|موبايل|ايفون|آيفون|سامسونج)|(?:^|\s)(?:phone|iphone|smartphone)/iu,
+      },
+      {
+        search: "شاحن",
+        label: "شاحن",
+        reason: "مفيد إن لم يأتِ الجوال مع شاحن أو احتجت شاحنًا إضافيًا",
+        excludePrimary: /(?:^|\s)(?:ال)?(?:جوال|هاتف|موبايل|ايفون|آيفون|سامسونج)|(?:^|\s)(?:phone|iphone|smartphone)/iu,
+      },
     ],
   },
   {
     trigger: /(?:^|\s)(?:ال)?(?:لابتوب|لاب توب)|(?:^|\s)laptop/iu,
     items: [
-      { search: "شنطة لابتوب", label: "حقيبة لابتوب", reason: "لحمل الجهاز وحمايته في التنقل" },
-      { search: "ماوس", label: "فأرة", reason: "تسهّل العمل الطويل على اللابتوب" },
+      {
+        search: "شنطة لابتوب",
+        label: "حقيبة لابتوب",
+        reason: "لحمل الجهاز وحمايته في التنقل",
+        excludePrimary: /(?:^|\s)(?:ال)?(?:لابتوب|لاب توب)|(?:^|\s)laptop/iu,
+      },
+      {
+        search: "ماوس",
+        label: "فأرة",
+        reason: "تسهّل العمل الطويل على اللابتوب",
+        excludePrimary: /(?:^|\s)(?:ال)?(?:لابتوب|لاب توب)|(?:^|\s)laptop/iu,
+      },
     ],
   },
   {
     trigger: /(?:^|\s)(?:ال)?كاميرا|(?:^|\s)camera/iu,
-    items: [{ search: "بطاقة ذاكرة", label: "بطاقة ذاكرة", reason: "لتخزين الصور والفيديو" }],
+    items: [
+      {
+        search: "بطاقة ذاكرة",
+        label: "بطاقة ذاكرة",
+        reason: "لتخزين الصور والفيديو",
+        excludePrimary: /(?:^|\s)(?:ال)?كاميرا|(?:^|\s)camera/iu,
+      },
+    ],
   },
   {
     trigger: /(?:^|\s)(?:ال)?(?:بلايستيشن|بلاستيشن)|(?:^|\s)playstation/iu,
-    items: [{ search: "يد تحكم", label: "يد تحكم إضافية", reason: "للعب مع شخص آخر" }],
+    items: [
+      {
+        search: "يد تحكم",
+        label: "يد تحكم إضافية",
+        reason: "للعب مع شخص آخر",
+        excludePrimary: /(?:^|\s)(?:ال)?(?:بلايستيشن|بلاستيشن)|(?:^|\s)playstation/iu,
+      },
+    ],
   },
 ];
 
@@ -57,41 +114,123 @@ export function withTurnText<T>(text: string, run: () => T): T {
   return turnText.run(text, run);
 }
 
-const ONLY_THE_ITEM = /(?:^|\s)(?:فقط|بس|بدون اقتراحات|بلا اقتراحات|لا تقترح)(?:\s|$)|\bonly\b|no suggestions/iu;
+const ONLY_THE_ITEM =
+  /(?:^|\s)(?:فقط|بس|لحاله|لوحده|بدون اقتراحات|بلا اقتراحات|بدون إضافات|بدون اضافات|لا تقترح|لا تضيف|ما أبي غيره|ما ابي غيره)(?:\s|$)|\bonly\b|\bjust the\b|\bno suggestions\b|\bno extras\b|\bwithout suggestions\b/iu;
+
+const BUDGET_CEILING_RE =
+  /(?:بحد أقصى|لا يتجاوز|أقل من|اقل من|تحت|ميزانيتي|حدي|max(?:imum)?|under|below|budget(?:\s+of)?)\s*(\d+(?:[.,]\d+)?)/iu;
+
+/** Extracts an explicit buyer budget ceiling in minor units, if stated. */
+export function extractBudgetCeilingMinor(text: string, minorUnitScale = 3): number | null {
+  const match = BUDGET_CEILING_RE.exec(text);
+  if (!match) return null;
+  const amount = Number.parseFloat(match[1]!.replace(",", "."));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  return Math.round(amount * 10 ** minorUnitScale);
+}
+
+/** Returns true when the candidate listing is the primary product type / alternative, not a complement. */
+export function isSameProductTypeOrAlternative(
+  candidate: Pick<ListingRecord, "title" | "category" | "description">,
+  item: ComplementItem,
+  request: string,
+): boolean {
+  const titleNorm = ` ${normalizeSearch(String(candidate.title ?? ""))} `;
+  const categoryNorm = ` ${normalizeSearch(String(candidate.category ?? ""))} `;
+  const descNorm = ` ${normalizeSearch(String(candidate.description ?? ""))} `;
+  // Note: a case/charger title like "كفر جوال" intentionally contains "جوال" — only reject if the
+  // candidate's *leading* product noun or category/description is the primary item itself rather than
+  // the complement ("شاحن" / "كفر" / "بلسم" / "شنطة").
+  const complementHead = normalizeSearch(item.search).split(/\s+/u)[0]!;
+  const titleStartsWithComplement = titleNorm.trimStart().startsWith(complementHead);
+  if (!titleStartsWithComplement && (item.excludePrimary.test(titleNorm) || item.excludePrimary.test(categoryNorm))) {
+    return true;
+  }
+  if (
+    !titleStartsWithComplement &&
+    COMPLEMENT_RULES.some(
+      (rule) =>
+        (rule.trigger.test(` ${normalizeSearch(request)} `) || rule.trigger.test(request)) &&
+        (rule.trigger.test(titleNorm) || rule.trigger.test(descNorm)),
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
 
 /** The relations a request triggers (empty when the buyer asked for the item only). */
-export function complementRulesFor(request: string): ComplementRule["items"] {
+export function complementRulesFor(request: string, userMessage?: string): ComplementItem[] {
   const text = ` ${normalizeSearch(request)} `;
-  const typed = turnText.getStore() ?? "";
-  if (ONLY_THE_ITEM.test(text) || ONLY_THE_ITEM.test(request) || ONLY_THE_ITEM.test(typed) || ONLY_THE_ITEM.test(` ${normalizeSearch(typed)} `)) return [];
-  const items: ComplementRule["items"] = [];
-  for (const rule of COMPLEMENT_RULES) if (rule.trigger.test(text) || rule.trigger.test(request)) items.push(...rule.items);
+  const typed = turnText.getStore() ?? userMessage ?? "";
+  if (
+    ONLY_THE_ITEM.test(text) ||
+    ONLY_THE_ITEM.test(request) ||
+    ONLY_THE_ITEM.test(typed) ||
+    ONLY_THE_ITEM.test(` ${normalizeSearch(typed)} `)
+  ) {
+    return [];
+  }
+  const items: ComplementItem[] = [];
+  for (const rule of COMPLEMENT_RULES) {
+    if (rule.trigger.test(text) || rule.trigger.test(request)) items.push(...rule.items);
+  }
   // The buyer already asked for the complement itself («شامبو وبلسم»): it is not a suggestion.
-  return items.filter((item) => {
-    const head = normalizeSearch(item.search).split(/\s+/u)[0]!;
-    return !text.includes(` ${head} `) && !text.includes(` و${head} `);
-  }).slice(0, 4);
+  return items
+    .filter((item) => {
+      const head = normalizeSearch(item.search).split(/\s+/u)[0]!;
+      return !text.includes(` ${head} `) && !text.includes(` و${head} `);
+    })
+    .slice(0, 4);
 }
 
 /**
  * Up to three REAL published listings that complement the request (one per relation, never one of
- * the direct results), each carrying the reason it is suggested. Empty when nothing real exists.
+ * the direct results, never an alternative of the primary product type, and within any stated
+ * budget ceiling), each carrying the reason it is suggested. Empty when nothing real exists.
  */
 export async function complementListings(
   market: Parameters<typeof searchMarketplaceListings>[0],
   request: string,
   direct: ReadonlySet<string>,
+  options?: { maxBudgetMinor?: number | null; userMessage?: string },
 ): Promise<Array<{ listing: ListingRecord; label: string; reason: string }>> {
   const picked: Array<{ listing: ListingRecord; label: string; reason: string }> = [];
-  for (const item of complementRulesFor(request)) {
+  const typed = turnText.getStore() ?? options?.userMessage ?? request;
+  const ceilingMinor =
+    options?.maxBudgetMinor && options.maxBudgetMinor > 0
+      ? options.maxBudgetMinor
+      : extractBudgetCeilingMinor(typed, market.minorUnitScale ?? 3);
+
+  for (const item of complementRulesFor(request, options?.userMessage)) {
     if (picked.length >= 3) break;
-    const found = (await searchMarketplaceListings(market, { search: item.search, conversational: true, sponsoredPlacement: false, limit: 3 }).catch((): ListingRecord[] => [])) as ListingRecord[];
-    // A complement is a different kind of item: a phone whose text mentions «شاحن» is not a charger.
-    const sameKind = (candidate: ListingRecord) =>
-      COMPLEMENT_RULES.some((rule) => (rule.trigger.test(` ${normalizeSearch(request)} `) || rule.trigger.test(request)) && rule.trigger.test(` ${normalizeSearch(String(candidate.title ?? ""))} `));
-    const listing = found.find((candidate) => !direct.has(candidate.id) && !picked.some((entry) => entry.listing.id === candidate.id) && !sameKind(candidate));
-    if (listing)
-      picked.push({ listing: { ...listing, recommendationReasons: [`مكمّل مقترح — ${item.label}: ${item.reason}`.slice(0, 120)] }, label: item.label, reason: item.reason });
+    const found = (await searchMarketplaceListings(market, {
+      search: item.search,
+      conversational: true,
+      sponsoredPlacement: false,
+      limit: 5,
+    }).catch((): ListingRecord[] => [])) as ListingRecord[];
+
+    const listing = found.find((candidate) => {
+      if (direct.has(candidate.id)) return false;
+      if (picked.some((entry) => entry.listing.id === candidate.id)) return false;
+      if (isSameProductTypeOrAlternative(candidate, item, request)) return false;
+      if (ceilingMinor !== null) {
+        const priceMinor = typeof candidate.unitPriceMinor === "number" ? candidate.unitPriceMinor : null;
+        if (priceMinor === null || priceMinor > ceilingMinor) return false;
+      }
+      return true;
+    });
+    if (listing) {
+      picked.push({
+        listing: {
+          ...listing,
+          recommendationReasons: [`مكمّل مقترح — ${item.label}: ${item.reason}`.slice(0, 120)],
+        },
+        label: item.label,
+        reason: item.reason,
+      });
+    }
   }
   return picked;
 }

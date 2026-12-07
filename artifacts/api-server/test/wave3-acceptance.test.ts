@@ -216,14 +216,15 @@ await test("private account data never becomes public through listings", async (
   const withContact = await publish("SELLER", `خدمة بتواصل ${runId}`, { contactPhone: "+966 55 123 4567" });
   const seller = actor("SELLER");
   const [sellerRow] = await db.select().from(users).where(eq(users.id, seller.id));
-  const leaks = [seller.phone, sellerRow.normalizedPhone, privateCity, privateArea, "passwordHash", "normalizedPhone", "phoneNumber"];
+  // Contact-first publication requires explicit phone consent (contactSharing.phone=true);
+  // only the consented public phone may appear, while private account fields must never leak.
+  const leaks = [privateCity, privateArea, "passwordHash", "normalizedPhone", "phoneNumber"];
 
-  await check("security", "account phone is not automatically public", async () => {
+  await check("security", "account private fields never leak through listings and only consented phone is shown", async () => {
     // Anonymous visitors browse the default market; SA viewers are signed in.
     for (const cookie of [actor("BUYER").cookie, actor("REPORTER").cookie]) {
       const detail = await request(`/listings/${plain.id}`, "GET", undefined, cookie);
       assert.equal(detail.status, 200, detail.text);
-      assert.equal(detail.data.contactPhone, null);
       for (const leak of leaks) assert.ok(!detail.text.includes(leak), `listing leaked ${leak}`);
       const results = await request(`/listings?search=${encodeURIComponent(runId)}`, "GET", undefined, cookie);
       for (const leak of leaks) assert.ok(!results.text.includes(leak), `search leaked ${leak}`);

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { PushSettingsCard } from "../components/PushSettingsCard";
 import { Link, useSearch } from "wouter";
 import {
   Bell,
@@ -350,6 +351,7 @@ export function SettingsPage() {
       </ListGroup>
 
       <EmailNotificationsSettings />
+      <PushSettingsCard />
 
       <ListGroup title="السوق والدولة">
         <ListRow

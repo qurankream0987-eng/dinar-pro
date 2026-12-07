@@ -235,6 +235,8 @@ await test("LD-01 grow the synthetic market the load runs against", async () => 
              'description', 'عرض صناعي لقياس الحمل في جاسم — بحالة جيدة وسعر واضح',
              'category', 'أزياء', 'categoryId', 'fashion', 'city', 'عمان', 'area', 'الاباء',
              'attributes', jsonb_build_object('condition', 'جديد'),
+             'imageUrl', 'https://images.example.test/load-listing.jpg',
+             'contactSharing', jsonb_build_object('phone', true, 'whatsapp', false, 'grantedAt', '2026-01-01T00:00:00Z'),
              'fulfilmentType', 'PICKUP',
              'paymentMethods', jsonb_build_array('CASH_DIRECT')),
            timestamptz '2026-01-01' + g * interval '1 second', timestamptz '2026-01-01' + g * interval '1 second'
