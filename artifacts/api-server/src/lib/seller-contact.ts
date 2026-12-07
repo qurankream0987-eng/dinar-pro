@@ -50,7 +50,7 @@ export async function revealSellerContact(input: { listingId: string; buyerId: s
     throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
   if ((await inactiveBusinessListingIds(input.market.id)).has(row.offer.id)) throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
   if (row.offer.sellerId === input.buyerId) throw fail(409, "هذا عرضك؛ لا تحتاج إلى التواصل مع نفسك.", "OWN_LISTING");
-  const consented = consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: input.buyerId });
+  const consented = consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: input.buyerId, countryCode: row.offer.marketId });
   const phones = listingPublicPhones(row.offer.data, row.seller, row.offer.marketId);
   if (!consented || !phones.length) throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
   const id = randomUUID();

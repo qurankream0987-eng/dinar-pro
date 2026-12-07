@@ -62,6 +62,7 @@ import {
 import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
 import { catalogImportEnabled } from "./catalog-import/flag";
+import { commerceMode } from "./commerce-mode";
 import {
   EMAIL_CODE_TTL_MS,
   EMAIL_VERIFIED_TTL_MS,
@@ -284,6 +285,8 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     phoneSignup: !phoneVerificationRequired() || getPhoneVerificationProvider() !== undefined,
     // G-13: whether the client may offer PDF catalog upload (DINAR_CATALOG_IMPORT, off by default).
     catalogImport: catalogImportEnabled(),
+    // G-16: CONTACT_FIRST (1.0 default) hides order-only entries such as «طلباتي».
+    commerceMode: commerceMode(),
     // G-10: email signup (deferred-phone launch mode) and password reset by email code.
     emailSignup: emailAuthEnabled() && phoneVerificationDeferred(),
     passwordReset: emailAuthEnabled(),

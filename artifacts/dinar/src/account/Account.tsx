@@ -93,6 +93,8 @@ type AccountContext = {
   market?: Market;
   /** A guest picked this market themselves (false: the default shown to new visitors). */
   marketChosen: boolean;
+  /** G-16: orders exist only in CHECKOUT mode; contact-first (1.0 default) hides «طلباتي». */
+  checkoutEnabled: boolean;
   loading: boolean;
   /**
    * True from the moment this tab becomes visible again until the server says who is signed in:
@@ -117,10 +119,10 @@ const sessionScoped = { predicate: (query: { queryKey: readonly unknown[] }) => 
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean }>({
+  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string }>({
     queryKey: ["identity"],
     queryFn: async () => {
-      const next: { user: User | null; marketId?: string; marketChosen?: boolean } = await api("/auth/me");
+      const next: { user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string } = await api("/auth/me");
       const previous = qc.getQueryState<{ user: User | null }>(["identity"])?.data;
       // Another tab signed out or in as someone else: drop every session-scoped cache before the
       // new identity renders, so this tab never pairs one account's identity with another's data.
@@ -248,6 +250,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         markets: markets.data ?? [],
         market: markets.data?.find((m) => m.id === currentMarketId),
         marketChosen: me.data?.marketChosen === true,
+        checkoutEnabled: me.data?.commerceMode === "CHECKOUT",
         loading: me.isLoading,
         verifying,
         registerPrivateScreen,

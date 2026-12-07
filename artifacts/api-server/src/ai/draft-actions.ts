@@ -422,3 +422,49 @@ async function reviewTurn(input: { market: Market }, draft: Draft, actionId: str
     { resultSetId: actionId, draftReview: review },
   );
 }
+
+/**
+ * G-16 (1): the seller's open publish review, if the latest card is one. Read before a draft edit
+ * so the edit reply can carry a fresh review (one «نعم» publishes) instead of a stale card.
+ */
+export async function openPublishReview(input: { conversationId: string; market: Market; actorId?: string }) {
+  if (!input.actorId) return null;
+  const [latestBlock] = await db.select({ payload: aiUiBlocks.payload }).from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, input.conversationId)).orderBy(desc(aiUiBlocks.createdAt)).limit(1);
+  if (latestBlock?.payload.surface !== "SELL" || latestBlock.payload.draftStep !== "publish_review" || typeof latestBlock.payload.resultSetId !== "string") return null;
+  const [set] = await db.select().from(aiResultSets).where(and(
+    eq(aiResultSets.id, latestBlock.payload.resultSetId),
+    eq(aiResultSets.conversationId, input.conversationId),
+    eq(aiResultSets.marketId, input.market.id),
+  )).limit(1);
+  const q = set?.query as { kind?: unknown; ownerId?: unknown; status?: unknown; action?: unknown; targetResource?: unknown } | undefined;
+  if (q?.kind !== "ACTION" || q.ownerId !== input.actorId || q.status !== "PENDING" || q.action !== "PUBLISH_LISTING") return null;
+  return { actionId: set!.id, draftId: String(q.targetResource) };
+}
+
+/**
+ * G-16 (1): after an edit of a draft that had an open review, retire the old review through the
+ * action authority (CANCEL: it can never publish the pre-edit draft) and open a fresh one on the
+ * current stored draft, in the same reply. Incomplete drafts keep the normal edit reply.
+ */
+export async function renewPublishReviewAfterEdit(
+  input: { conversationId: string; market: Market; actorId: string; delegatedAuthority?: DelegatedActionAuthority },
+  previous: { actionId: string; draftId: string },
+  edited: unknown,
+) {
+  const parsed = ConversationDraft.safeParse(edited);
+  if (!parsed.success || parsed.data.draftId !== previous.draftId) return null;
+  const read = await readDraftSnapshot(input.actorId, previous.draftId);
+  if (!read?.draft) return null;
+  if (buildDraftReview(parsed.data, await configured()).missingFields.length) return null;
+  await confirmPendingAction({ actionId: previous.actionId, actorId: input.actorId, market: input.market, decision: "CANCEL" });
+  const action = await createPendingAction({
+    conversationId: input.conversationId,
+    actorId: input.actorId,
+    market: input.market,
+    proposal: proposeAction({ action: "PUBLISH_LISTING", targetResource: previous.draftId }),
+    // Same digest readDraftSnapshot computes once this turn stores the edited draft.
+    expectedVersion: createHash("sha256").update(JSON.stringify(parsed.data)).digest("hex"),
+    ...(input.delegatedAuthority ? { delegatedAuthority: input.delegatedAuthority } : {}),
+  });
+  return reviewTurn(input, parsed.data, action.actionId, "حدّثت المسودة وجهّزت مراجعة جديدة بالبيانات الحالية. ");
+}

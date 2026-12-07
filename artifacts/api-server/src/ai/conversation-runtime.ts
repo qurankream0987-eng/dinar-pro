@@ -82,7 +82,7 @@ import { executeStockQuestion } from "./stock-question";
 import { modelRolesForActor } from "./model-capability-tools";
 import { isAiUsageQuestion } from "./usage-intent";
 import { executeDriverTurn, isDriverOnboardingIntent, isDriverQuery } from "./driver-turn";
-import { executeDraftActionTurn } from "./draft-actions";
+import { executeDraftActionTurn, openPublishReview, renewPublishReviewAfterEdit } from "./draft-actions";
 import { executeProviderTurn, isExplicitProviderManagementIntent } from "./provider-turn";
 import {
   SMART_STATE_KINDS,
@@ -1475,8 +1475,17 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     draftFieldEdit(context.message) &&
     (await hasResumableListingDraft(context.conversationId))
   ) {
+    const openReview = await openPublishReview({ conversationId: context.conversationId, market: context.market, actorId: context.actorId });
     const result = await listingDraft(context.conversationId, context.message, "SELL", [], options.photoSuggestionProvider, context.actorId);
-    if (result) return { tool: "openSurface", version: 1, result };
+    if (result) {
+      // G-16: an edit of a reviewed draft answers with a fresh review, so one «نعم» publishes.
+      const editedId = (result as { draft?: { draftId?: unknown } }).draft?.draftId;
+      if (openReview && editedId === openReview.draftId && (result as { draftStep?: unknown }).draftStep === "review") {
+        const renewed = await renewPublishReviewAfterEdit({ conversationId: context.conversationId, market: context.market, actorId: context.actorId }, openReview, (result as { draft?: unknown }).draft);
+        if (renewed) return renewed;
+      }
+      return { tool: "openSurface", version: 1, result };
+    }
   }
   const addToCart = addToCartIntent(context.message);
   const hasListingPhotos = Boolean(context.imageObjectPaths?.length);

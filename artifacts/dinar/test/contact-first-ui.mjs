@@ -50,6 +50,8 @@ try {
   await contactButton.waitFor({ timeout: 30_000 });
   assert.equal(await results.locator('[data-testid^="button-add-to-cart"]').count(), 0, "no cart in the contact-first release");
   assert.equal(await page.locator('[data-testid="link-cart"], [data-testid="sidebar-cart"], [data-testid="footer-cart"]').count(), 0, "no cart link in the header or sidebar");
+  // G-16: orders exist only in CHECKOUT mode; the navigation offers no «طلباتي».
+  assert.equal(await page.locator('nav a[href="/orders"]').count(), 0, "no «طلباتي» in the contact-first navigation");
   outcome.steps.push("search: «تواصل مع البائع» offered, no cart");
 
   // 2. Contact from the result: the offer card with carousel and tel: links.

@@ -1215,6 +1215,12 @@ export async function createPendingAction(input: {
   market: Market;
   proposal: ActionProposal;
   delegatedAuthority?: DelegatedActionAuthority;
+  /**
+   * G-16: the review shows content that is stored by this same turn (a draft edit plus its fresh
+   * review). The pending action then expects exactly that content: confirmation succeeds only when
+   * the stored resource equals what the reviewer saw; anything else asks for a new review.
+   */
+  expectedVersion?: string;
 }): Promise<ActionReview> {
   const { proposal } = input;
   const definition = Object.prototype.hasOwnProperty.call(ACTION_REGISTRY, proposal.action) ? ACTION_REGISTRY[proposal.action] : undefined;
@@ -1226,7 +1232,8 @@ export async function createPendingAction(input: {
     .from(conversations)
     .where(and(eq(conversations.id, input.conversationId), eq(conversations.ownerUserId, input.actorId), eq(conversations.marketId, input.market.id)));
   if (!conversation) throw fail(404, "المحادثة غير موجودة");
-  const snapshot = await readFor(definition)(input.actorId, proposal.targetResource);
+  const read = await readFor(definition)(input.actorId, proposal.targetResource);
+  const snapshot = read && input.expectedVersion ? { ...read, version: input.expectedVersion } : read;
   const values = Object.fromEntries(Object.entries(proposal.structuredInput).map(([key, fact]) => [key, fact.value]));
   const reason = invalidReason(snapshot, input.actorId, input.market, definition, values);
   if (reason) throw fail(409, reason);

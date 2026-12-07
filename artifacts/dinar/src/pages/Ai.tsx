@@ -195,6 +195,7 @@ export default function AiPage() {
     user,
     market,
     marketChosen,
+    checkoutEnabled,
     refresh,
     refreshMarkets,
     loading: accountLoading,
@@ -2026,12 +2027,15 @@ export default function AiPage() {
           testId: "nav-my-listings",
           onSelect: () => runCommand("اعرض إعلاناتي"),
         },
-        {
-          label: "طلباتي",
-          icon: ShoppingBag,
-          testId: "nav-my-orders",
-          onSelect: () => runCommand("طلباتي"),
-        },
+        // G-16: orders exist only in CHECKOUT mode.
+        ...(checkoutEnabled
+          ? [{
+              label: "طلباتي",
+              icon: ShoppingBag,
+              testId: "nav-my-orders",
+              onSelect: () => runCommand("طلباتي"),
+            }]
+          : []),
       ]
     : [];
   const openConversationSearch = () => {

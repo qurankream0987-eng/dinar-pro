@@ -366,7 +366,7 @@ router.get("/listings/:id", async (req, res) => {
   // P2: contact details only with the seller's explicit consent, only to a signed-in buyer.
   // G-12: a paused store or an out-of-stock listing with the merchant's policy shows that message instead.
   const contactBlocked = row.offer.sellerId === req.actor?.id ? null : await contactBlock(row.offer);
-  const sellerContact = contactBlocked ? undefined : consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: req.actor?.id });
+  const sellerContact = contactBlocked ? undefined : consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: req.actor?.id, countryCode: row.offer.marketId });
   res.set("Cache-Control", "private, no-store").json({ ...listing(row.offer, row.seller, market, row.offer.sellerId === req.actor?.id), ...(sellerContact ? { sellerContact } : {}), ...(contactBlocked ? { contactBlocked } : {}) });
 });
 /**

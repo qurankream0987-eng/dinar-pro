@@ -56,7 +56,14 @@ const NAV = [
   },
 ];
 
+/** G-16: «طلباتي» only when the server runs CHECKOUT; standalone UI tests have no provider. */
+function useVisibleNav() {
+  const checkout = useAccount()?.checkoutEnabled === true;
+  return checkout ? NAV : NAV.filter((item) => item.href !== "/orders");
+}
+
 export function SiteSidebar({ location }: { location: string }) {
+  const visibleNav = useVisibleNav();
   const { user } = useAccount();
   return (
     <aside
@@ -140,7 +147,7 @@ export function SiteSidebar({ location }: { location: string }) {
         aria-label="التنقل الرئيسي"
         className="flex min-h-0 flex-1 flex-col items-center gap-2.5 overflow-y-auto py-1"
       >
-        {NAV.map(({ href, label, icon: Icon, match }) => {
+        {visibleNav.map(({ href, label, icon: Icon, match }) => {
           const active =
             href === "/profile" ? location === "/profile" : match(location);
           return (
@@ -320,6 +327,7 @@ function DesktopSearch() {
 }
 
 export function TopBar({ location, minimal }: { location: string; minimal: boolean }) {
+  const visibleNav = useVisibleNav();
   const chat = location === "/" || location === "/ai";
   const { user } = useAccount();
   return (
@@ -365,7 +373,7 @@ export function TopBar({ location, minimal }: { location: string; minimal: boole
             aria-label="التنقل الرئيسي"
             className="ms-4 hidden items-center gap-1 min-[960px]:flex lg:hidden"
           >
-            {NAV.slice(0, 4).map((n) => (
+            {visibleNav.slice(0, 4).map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
@@ -458,6 +466,7 @@ export function TopBar({ location, minimal }: { location: string; minimal: boole
 }
 
 export function BottomNav({ location }: { location: string }) {
+  const visibleNav = useVisibleNav();
   return (
     <nav
       aria-label="التنقل السفلي"
@@ -465,8 +474,8 @@ export function BottomNav({ location }: { location: string }) {
       className="site-nav-dark site-bottomnav fixed inset-x-0 bottom-0 z-[var(--z-nav)] border-t border-white/10 backdrop-blur-xl lg:hidden"
       style={{ paddingBottom: "var(--safe-bottom)" }}
     >
-      <div className="mx-auto grid h-[var(--bottomnav-h)] max-w-lg grid-cols-5">
-        {NAV.map(({ href, label, icon: Icon, match }) => {
+      <div className={`mx-auto grid h-[var(--bottomnav-h)] max-w-lg ${visibleNav.length === 5 ? "grid-cols-5" : "grid-cols-4"}`}>
+        {visibleNav.map(({ href, label, icon: Icon, match }) => {
           const active = match(location);
           const sell = href === "/seller";
           return (

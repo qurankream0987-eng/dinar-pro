@@ -1,3 +1,4 @@
+import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
 /**
  * P2 — the seller's explicit consent to show contact details on a listing (owner policy 04/12).
  *
@@ -56,23 +57,26 @@ export function consentedSellerContact(input: {
   sellerId: string;
   seller: { normalizedPhone: string | null; phoneVerified: boolean };
   viewerId: string | undefined;
+  /** The listing's market (ISO country): local numbers are shown in the same E.164 form (G-16). */
+  countryCode?: string;
 }): SellerContact | undefined {
   if (!input.viewerId || input.viewerId === input.sellerId) return undefined;
   const sharing = contactSharingOf(input.data);
   if (!sharing || (!sharing.phone && !sharing.whatsapp) || !sharing.grantedAt) return undefined;
   const listingPhone = (input.data as { contactPhone?: unknown }).contactPhone;
   const own = typeof listingPhone === "string" && listingPhone.trim() ? listingPhone.trim() : undefined;
-  const number = own ?? input.seller.normalizedPhone ?? undefined;
-  if (!number) return undefined;
+  const raw = own ?? input.seller.normalizedPhone ?? undefined;
+  if (!raw) return undefined;
+  const number = displayPhone(raw, input.countryCode);
   const extras = sharing.phone && Array.isArray((input.data as { extraContactPhones?: unknown }).extraContactPhones)
-    ? ((input.data as { extraContactPhones: unknown[] }).extraContactPhones.filter((value): value is string => typeof value === "string" && value !== number).slice(0, 2))
+    ? [...new Set((input.data as { extraContactPhones: unknown[] }).extraContactPhones.filter((value): value is string => typeof value === "string").map((value) => displayPhone(value, input.countryCode)))].filter((value) => value !== number).slice(0, 2)
     : [];
   return {
     phone: sharing.phone ? number : null,
     whatsapp: sharing.whatsapp ? number : null,
     ...(extras.length ? { additionalPhones: extras } : {}),
     // Only the verified account number counts as verified; any other number never does.
-    phoneVerified: number === input.seller.normalizedPhone && input.seller.phoneVerified,
+    phoneVerified: number === (input.seller.normalizedPhone ? displayPhone(input.seller.normalizedPhone, input.countryCode) : null) && input.seller.phoneVerified,
     consentedAt: sharing.grantedAt,
   };
 }
@@ -85,3 +89,14 @@ export function contactSharingLabel(sharing: { phone: boolean; whatsapp: boolean
 }
 
 export const UNVERIFIED_PHONE_LABEL = "رقم غير متحقق منه";
+
+/**
+ * G-16: one phone format on the offer page. A valid number becomes E.164 (+9627…), read in the
+ * listing's country when it is written locally (07…); anything unparseable is shown as stored.
+ */
+export function displayPhone(value: string, countryCode?: string): string {
+  const digits = value.trim().replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
+  const cleaned = digits.replace(/^00/, "+").replace(/[^\d+]/g, "");
+  const parsed = parsePhoneNumberFromString(cleaned, (countryCode && /^[A-Z]{2}$/.test(countryCode) ? countryCode : undefined) as CountryCode | undefined);
+  return parsed?.isValid() ? parsed.number : value.trim();
+}
