@@ -5,7 +5,8 @@
 | Author | FreeBuff |
 | Date | 2026-12-10 |
 | Audience | Owner, Claude (review), Google |
-| Status | Proposal complete. Implementation not started. Waiting for owner approval. |
+| Revision | 2 — owner review applied: FreeBuff owns the complete product including Jassim Ads; Connect frozen |
+| Status | Documents revised. Implementation started on `freebuff/jassimai-1.0-build` (Phase 0 and the first Ads step). |
 | Reports | 9 companion documents in this folder |
 
 ---
@@ -47,7 +48,7 @@ No file outside this folder was changed. No provider was called. No service was 
 
 | # | Decision | Why it blocks | FreeBuff's recommendation |
 |---|---|---|---|
-| D-1 | Push FreeBuff's branch to GitHub | review and merge are impossible otherwise | approve |
+| D-1 | ~~Push FreeBuff's branch to GitHub~~ **cleared** | review was impossible otherwise | the docs branch `freebuff/jassimai-1.0-docs` was pushed on owner instruction; the build branch is pushed too |
 | D-2 | Rebase FreeBuff onto `0d781aab` | prevents a second integration line | approve |
 | D-3 | Withdraw `0087_catalog_pdf_ocr`, introduce `0089` and `0090` | one linear schema is required | approve |
 | D-4 | One search stack (recommend Google's, keep FreeBuff's quota discipline) | avoids double spend and double maintenance | approve |
@@ -59,6 +60,11 @@ No file outside this folder was changed. No provider was called. No service was 
 | D-10 | Accept the multi-integration limit, or allow a server-side comparison step | affects scenario 16 | allow a server-side step that reads typed results |
 | D-11 | Diagram primitive for scenarios 20–21 | no such capability exists | approve a declarative node/edge primitive |
 | D-12 | Keep A2UI as inspiration, not as the wire format | a replacement would touch 49 surfaces | keep the current contract |
+| D-13 | Who may be an advertiser (any authenticated seller, or only a published store) | it decides AD-01 | published store, matching the existing campaign rules |
+| D-14 | The prohibited-claims list for ad text | validation stays empty without it | supply the policy; the code already accepts it as data |
+| D-15 | Who moderates ads, and the rejection reasons | AD-06 needs a queue owner | a named admin role; reasons from a fixed vocabulary |
+| D-16 | Invalid-traffic thresholds (burst size, click window) | AD-10 rules need numbers | start strict, record, then tune with the owner |
+| D-17 | Ads budget and wallet interfaces before Claude's financial phase | the shapes become a contract | approve interfaces with the payment gate off |
 
 ---
 
@@ -157,6 +163,7 @@ This is the roadmap in `JASSIMAI_IMPLEMENTATION_ROADMAP.md`, with its stop condi
 | 7 | `JASSIMAI_ADMIN_AND_INTEGRATIONS_READINESS.md` |
 | 8 | `JASSIMAI_SECURITY_PERFORMANCE_AND_RELIABILITY_PLAN.md` |
 | 9 | `JASSIMAI_IMPLEMENTATION_ROADMAP.md` |
-| 10 | `JASSIMAI_COMPLETE_ENGINEERING_HANDOFF.md` (this file) |
+| 11 | `JASSIM_ADS_SOURCE_PRESERVATION_AND_BUILD_MAP.md` |
+| 12 | `IMPLEMENTATION_EVIDENCE_LOG.md` |
 
-**Stop here.** No further implementation starts before the owner reviews these documents and answers decisions D-1 to D-12.
+**Implementation has started.** Phase 0 (isolated build branch and baseline) and the first Ads step (creative validation, AD-03) are on `freebuff/jassimai-1.0-build`; the evidence is in `IMPLEMENTATION_EVIDENCE_LOG.md`. Nothing is merged, deployed or charged. Claude's independent review and the owner's approval still gate integration, production, paid services and release.
