@@ -4,7 +4,10 @@
 |---|---|
 | Author | FreeBuff |
 | Date | 2026-12-10 |
-| Status | Proposal for owner review. No code is changed by this document. |
+| Revision | 2 — scope corrected by owner review: the complete product, including Jassim Ads |
+| Status | Proposal for owner review. Implementation follows the roadmap in controlled phases. |
+| Scope | Unified Arabic conversation, context, routing, tools, search, maps, voice, files, PDF and OCR, seller and buyer journeys, smart cards, administration, security, and the **complete Jassim Ads technical product** |
+| Out of scope | payments, charging, collection, refunds, subscriptions, settlements (Claude's phase) and Jassim Connect (frozen) |
 | Base proposed | `origin/release/jassimai-1.0` `0d781aab` |
 | Contribution merged on top | `freebuff/integrations-1.0` `13d5bb81`, plus Google `4db5d563` |
 
@@ -116,10 +119,52 @@ This is the architecture FreeBuff would deliver. It reuses the existing conversa
 | 10 | Cards | `surface-composition.ts`, `card-envelope.ts`, `ComposedSurfaceView` | Claude | same | **Reuse** | add surfaces only | `composed-surface`, safelist |
 | 11 | Card shell and continuity | `surface/UnifiedCardShell.tsx`, `card-continuity.tsx` | Google | same | **Reuse as adapter** | none | g1 tests |
 | 12 | Universal card engine | `4db5d563` | Google | merge after G-03 conflict review | **Include, adapted** | 3 conflicts | card-engine-integrity |
-| 13 | Connect | `src/connect/*` | Claude | same | **Reuse** | none for 1.0 | connect suites |
+| 13 | Connect | `src/connect/*` | Claude | unchanged, **frozen** | **Preserve only** | none; no development, no activation, no integration into the conversation, no acceptance run | connect suites are not run in this assignment |
 | 14 | Push | `integrations/push.ts` + G-15 `0089` | FreeBuff + Google | one sender, one table | **Merge** | add `push_tokens`, call from `lib/notifications.ts` | push, notifications |
 | 15 | Usage and tracing | `integrations/usage-counters.ts`, `tracing.ts` | FreeBuff | same + table | **Extend** | durable store | usage tests |
 | 16 | Admin | `routes/integrations.ts`, `routes/admin-*` | Claude + FreeBuff | same | **Reuse** | add traces view | admin tests |
+
+---
+
+## B.2 Jassim Ads — the product layer on the existing campaign engine
+
+Ads is not a new system. It is the **advertiser-facing product** on top of the campaign engine that already exists on the release line.
+
+```
+┌────────────────────────────────────────────────────────────────────────────┐
+│ ADVERTISER — one page + the conversational builder                         │
+│ onboarding · dashboard · campaign list · creative editor and preview       │
+└───────────────────────────┬────────────────────────────────────────────────┘
+┌───────────────────────────▼────────────────────────────────────────────────┐
+│ ADS SERVICE — src/lib/ads/* (new, thin)                                    │
+│ advertiser profile · creative validation · moderation state · reporting    │
+│ budget contract (interfaces only) · invalid-traffic rules                   │
+└───────┬───────────────────────────────┬────────────────────┬───────────────┘
+        │ REUSE                         │ REUSE              │ REUSE
+┌───────▼───────────────┐ ┌─────────────▼──────────┐ ┌───────▼───────────────┐
+│ promotion-campaigns   │ │ promotion-attribution   │ │ AdminAdPlacements     │
+│ quote · confirm ·     │ │ impressions · clicks ·  │ │ AdminPromotions       │
+│ windows · capacity    │ │ HMAC viewer key         │ │ placement pricing     │
+└───────┬───────────────┘ └─────────────┬──────────┘ └───────┬───────────────┘
+┌───────▼───────────────┐ ┌─────────────▼──────────┐ ┌───────▼───────────────┐
+│ promotion-payments    │ │ promotion-policy        │ │ lib/db schema +       │
+│ (simulation only)     │ │ what may serve          │ │ 0084 tables           │
+└───────────────────────┘ └─────────────────────────┘ └───────────────────────┘
+```
+
+| Piece | Decision | Reason |
+|---|---|---|
+| Campaign engine, quote, confirm, capacity, per-placement window | **Reuse** `promotion-campaigns.ts` (951) | already proven by CMP-01..CMP-11 |
+| Placement catalog and pricing | **Reuse** `promotion_products`, `AdminAdPlacements` | prices are data per market and version; nothing is hard-coded |
+| Attribution | **Reuse** `promotion-attribution.ts` | HMAC viewer key, never an identity |
+| Advertiser profile | **Build new, thin** | no advertiser concept exists today; it sits on the account and business profile, not a second account system |
+| Creative validation | **Build new** `lib/ads/creative-validation.ts` | pure rules; no policy or price invented; the prohibited-claims list is supplied by the owner and is empty by default |
+| Moderation | **Build new state, reuse rows** | no ad moderation queue exists; the queue reads existing campaign and creative rows |
+| Reporting | **Build new read models** | events exist; aggregates do not |
+| Invalid traffic | **Build new rules** | no IVT code exists; deterministic rules first |
+| Wallet and budget | **Interfaces only** | Claude owns money; FreeBuff delivers typed contracts plus fail-closed stubs, gate off |
+
+Boundary conditions: no second campaign engine, no second billing source, no second ledger, no live payment in any environment FreeBuff controls, no invented commercial term.
 
 ---
 
@@ -129,7 +174,7 @@ This is the architecture FreeBuff would deliver. It reuses the existing conversa
 
 | Fact | Evidence |
 |---|---|
-| Migrations `0000`..`0087` on the release line; `0088_contact_first_readiness.sql` added by G-02 | `git ls-tree origin/release/jassimai-1.0 lib/db/drizzle` |
+| Migrations `0000`..`0088` on the release line; the journal has 89 entries and the last is `0088_contact_first_readiness` | `meta/_journal.json` parsed from the release tree |
 | FreeBuff's tree has `0087_catalog_pdf_ocr.sql` instead of `0087_catalog_imports.sql` | `ls lib/db/drizzle` on branch |
 | `0088` writes: `business_profiles.photos` (jsonb, ≤6), `driver_profiles.public_phone` + consent + price note, table `sale_reports` with checks | file content |
 | Production runs through `0079` | Claude branch map §1 **[R]** |
@@ -219,6 +264,8 @@ Two different files claim `0087`. If FreeBuff merges by number, one of them sile
 - It does not replace `smart-turn.ts`.
 - It does not add a second card contract or a second renderer.
 - It does not add a second Connect framework.
-- It does not implement payment, checkout, wallet, subscription or advertising charging.
+- It does not implement payment, checkout, wallet, subscription or advertising charging; the Ads budget and ledger work stops at typed interfaces with the payment gate off.
+- It does not activate, extend or integrate Jassim Connect.
+- It does not replace the existing advertising stack with a second one.
 - It does not activate any paid provider.
 - It does not change `origin/main`.
