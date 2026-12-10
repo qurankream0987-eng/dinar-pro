@@ -3,6 +3,10 @@
   "compilerOptions": {
     "incremental": true,
     "tsBuildInfoFile": ".tsbuildinfo",
+    // Pure modules are run directly by `node --test file.ts`, so they import each other with
+    // their real `.ts` path; the emitted JavaScript gets the `.js` path.
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
     "outDir": "dist",
     "rootDir": "src",
     "types": [
