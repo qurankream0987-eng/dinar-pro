@@ -230,3 +230,45 @@ test("IVT-04 an address or a user agent flood is counted across visitors", () =>
   assert.ok(verdict.flags.includes("USER_AGENT_FLOOD"));
   assert.equal(verdict.invalid, true);
 });
+
+test("IVT-05 clicks of another campaign are not counted against this one", () => {
+  const history = [
+    click("c1", 1, { campaignId: "c-2" }),
+    click("c2", 2, { campaignId: "c-2" }),
+    click("c3", 3, { campaignId: "c-2" }),
+  ];
+  const verdict = evaluateAdClick(click("c4", 4, { campaignId: "c-1" }), history, {
+    ...policy,
+    maxClicksPerIp: 1,
+  });
+  assert.deepEqual(verdict, { invalid: false, flags: [] });
+});
+
+test("IVT-06 a later click is not evidence for an earlier one, and order of input does not matter", () => {
+  const old = { impressionAt: at(-30) };
+  const clicks = [click("c1", 0, { visitorId: "v-1", ...old }), click("c2", 5, { visitorId: "v-1", ...old })];
+  const reversed = [...clicks].reverse();
+  const first = classifyAdClicks(clicks, { ...policy, maxClicksPerVisitor: 1 });
+  const second = classifyAdClicks(reversed, { ...policy, maxClicksPerVisitor: 1 });
+  assert.equal(first.valid.length, 1);
+  assert.deepEqual(
+    first.invalid.map((entry) => entry.click.clickId),
+    second.invalid.map((entry) => entry.click.clickId),
+  );
+  assert.equal(first.invalid[0]!.click.clickId, "c2", "the earlier click stays valid");
+});
+
+test("IVT-07 unknown facts stay unknown, and valid and invalid clicks are reported apart", () => {
+  const old = { impressionAt: at(-30) };
+  const clicks = [
+    click("c1", 0, { ipHash: null, ...old }),
+    click("c2", 5, { ipHash: "ip-1", ...old }),
+    click("c3", 10, { ipHash: "ip-1", ...old }),
+    click("c4", 15, { ipHash: "ip-1", ...old }),
+  ];
+  const { valid, invalid } = classifyAdClicks(clicks, { ...policy, maxClicksPerIp: 2 });
+  // The first click has no address fact, and an unknown fact is not evidence: it stays valid.
+  assert.deepEqual(valid.map((entry) => entry.clickId), ["c1", "c2", "c3"]);
+  assert.deepEqual(invalid.map((entry) => entry.click.clickId), ["c4"]);
+  assert.ok(invalid[0]!.verdict.flags.includes("IP_FLOOD"));
+});

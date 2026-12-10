@@ -10,8 +10,14 @@
  *
  * Rules held here, not in the model:
  *  - the model may only dispatch an event that is in `TASK_ACTION_REGISTRY`;
- *  - a stage only moves forward, one step, inside the task's own pipeline;
- *  - a publication stays pending until the owner's own approval event;
+ *  - the actor is passed in by the server (`TaskActor`), never read from the event: a model or a
+ *    client cannot name itself the seller, the owner or the other party;
+ *  - `requiresOwner` in the registry is enforced here, centrally, before any stage logic runs;
+ *  - a person who is not a participant of the task cannot act on it or switch to it;
+ *  - a stage only moves forward, one step, inside the task's own pipeline, and the gated stages
+ *    (review, counteroffer, agreement, published) are reached only by their own event;
+ *  - a listing reaches the owner's review only from PREVIEW, by its verified owner;
+ *  - the seller may accept the buyer's original offer directly, without a counteroffer;
  *  - a change of task never resets another task's stage, facts or results;
  *  - an invalid event is rejected whole: the state is returned unchanged.
  *
@@ -45,6 +51,25 @@ export type TaskStatus = (typeof TASK_STATUSES)[number];
 export const TASK_ACTOR_ROLES = ["BUYER", "SELLER"] as const;
 export type TaskActorRole = (typeof TASK_ACTOR_ROLES)[number];
 
+/**
+ * The authenticated actor of one turn. The server builds this from its own session and records
+ * (`ownsListing` is true only when the server verified that this person owns the listing the task
+ * is about). It is a separate argument on purpose: an event has no actor field to forge.
+ */
+export type TaskActor = {
+  actorId: string;
+  role: TaskActorRole;
+  ownsListing?: boolean;
+};
+
+/**
+ * Server-read context for opening a task. `listingOwnerActorId` comes from the listing record, not
+ * from the model: without it, a negotiation has no verified seller and the seller's events fail.
+ */
+export type TaskContext = {
+  listingOwnerActorId?: string;
+};
+
 export type TaskRecord = {
   taskId: string;
   kind: TaskKind;
@@ -53,6 +78,12 @@ export type TaskRecord = {
   status: TaskStatus;
   createdAtSeq: number;
   updatedAtSeq: number;
+  /** The person who opened the task; always a participant. */
+  ownerActorId: string;
+  /** Everyone the server admitted to this task. Any other actor is refused. */
+  participants: string[];
+  /** Verified seller of the listing under negotiation, when the server read one. */
+  listingOwnerActorId?: string;
   /** Result sets the server read for this task; kept across stage changes and task switches. */
   resultSetIds: string[];
   /** Options the person chose (listing ids, product option ids, amounts stay in facts). */
@@ -74,25 +105,26 @@ export type TaskSessionState = {
   tasks: TaskRecord[];
 };
 
+/** Events carry intent only. Who is acting is the server's `TaskActor`, never an event field. */
 export type TaskEvent =
-  | { type: "OPEN_TASK"; kind: TaskKind; title: string; facts?: Record<string, string>; actorRole: TaskActorRole }
-  | { type: "SWITCH_TASK"; taskId: string; actorRole: TaskActorRole }
-  | { type: "RENAME_TASK"; title: string; actorRole: TaskActorRole }
-  | { type: "SET_FACT"; key: string; value: string; actorRole: TaskActorRole }
-  | { type: "ATTACH_RESULT_SET"; resultSetId: string; actorRole: TaskActorRole }
-  | { type: "REJECT_OPTION"; optionId: string; actorRole: TaskActorRole }
-  | { type: "APPLY_FILTER"; label: string; actorRole: TaskActorRole }
-  | { type: "COMPARE"; optionIds: string[]; actorRole: TaskActorRole }
-  | { type: "SELECT_OPTION"; optionId: string; actorRole: TaskActorRole }
-  | { type: "RECOMMEND"; optionIds: string[]; actorRole: TaskActorRole }
-  | { type: "SKIP_RECOMMENDATIONS"; actorRole: TaskActorRole }
-  | { type: "ADVANCE_STAGE"; stage: string; actorRole: TaskActorRole }
-  | { type: "REQUEST_PUBLICATION"; actorRole: TaskActorRole; ownerActorId: string }
-  | { type: "APPROVE_PUBLICATION"; actorId: string; actorRole: TaskActorRole }
-  | { type: "SEND_OFFER"; amountMinor: number; actorRole: TaskActorRole; actorId: string }
-  | { type: "SEND_COUNTEROFFER"; amountMinor: number; actorRole: TaskActorRole; actorId: string }
-  | { type: "ACCEPT_TERMS"; actorRole: TaskActorRole; actorId: string }
-  | { type: "CLOSE_TASK"; outcome: "DONE" | "CANCELLED"; actorRole: TaskActorRole };
+  | { type: "OPEN_TASK"; kind: TaskKind; title: string; facts?: Record<string, string> }
+  | { type: "SWITCH_TASK"; taskId: string }
+  | { type: "RENAME_TASK"; title: string }
+  | { type: "SET_FACT"; key: string; value: string }
+  | { type: "ATTACH_RESULT_SET"; resultSetId: string }
+  | { type: "REJECT_OPTION"; optionId: string }
+  | { type: "APPLY_FILTER"; label: string }
+  | { type: "COMPARE"; optionIds: string[] }
+  | { type: "SELECT_OPTION"; optionId: string }
+  | { type: "RECOMMEND"; optionIds: string[] }
+  | { type: "SKIP_RECOMMENDATIONS" }
+  | { type: "ADVANCE_STAGE"; stage: string }
+  | { type: "REQUEST_PUBLICATION" }
+  | { type: "APPROVE_PUBLICATION" }
+  | { type: "SEND_OFFER"; amountMinor: number }
+  | { type: "SEND_COUNTEROFFER"; amountMinor: number }
+  | { type: "ACCEPT_TERMS" }
+  | { type: "CLOSE_TASK"; outcome: "DONE" | "CANCELLED" };
 
 export type TaskEventType = TaskEvent["type"];
 
@@ -113,7 +145,7 @@ export const TASK_ACTION_REGISTRY: Record<TaskEventType, { capability: string; r
   REQUEST_PUBLICATION: { capability: "business.catalog.publishReview", requiresOwner: true },
   APPROVE_PUBLICATION: { capability: "business.catalog.publish", requiresOwner: true },
   SEND_OFFER: { capability: "negotiation.offer", requiresOwner: false },
-  SEND_COUNTEROFFER: { capability: "negotiation.counter", requiresOwner: false },
+  SEND_COUNTEROFFER: { capability: "negotiation.counter", requiresOwner: true },
   ACCEPT_TERMS: { capability: "negotiation.accept", requiresOwner: false },
   CLOSE_TASK: { capability: "conversation.closeTask", requiresOwner: false },
 };
@@ -134,6 +166,7 @@ export type TaskRejectionCode =
   | "NOT_ENOUGH_TO_COMPARE"
   | "OWNER_REQUIRED"
   | "NOT_OWNER"
+  | "NOT_PARTICIPANT"
   | "ROLE_NOT_ALLOWED"
   | "AMOUNT_INVALID"
   | "NO_OPEN_OFFER"
@@ -142,10 +175,10 @@ export type TaskRejectionCode =
 const reject = (code: TaskRejectionCode, message: string): TaskEventOutcome => ({ status: "REJECTED", code, message });
 
 /**
- * Stages that no stage event may jump into. They are reached only by their own
- * server-checked event: a review by the owner, or a mutual agreement.
+ * Stages that no stage event may jump into. They are reached only by their own server-checked
+ * event: an owner's review, a seller's counteroffer, an acceptance, or a publication.
  */
-const GATED_STAGES = new Set<string>(["PUBLISHED", "AGREEMENT"]);
+const GATED_STAGES = new Set<string>(["AWAITING_OWNER", "PUBLISHED", "COUNTEROFFER", "AGREEMENT"]);
 
 export function emptyTaskSession(conversationId: string): TaskSessionState {
   return { version: TASK_SESSION_VERSION, conversationId, activeTaskId: null, seq: 0, tasks: [] };
@@ -159,6 +192,11 @@ export function activeTask(state: TaskSessionState): TaskRecord | null {
 export function stageIndex(task: TaskRecord): number {
   const pipeline: readonly string[] = TASK_PIPELINES[task.kind];
   return pipeline.indexOf(task.stage);
+}
+
+/** The person must be a participant of the task: a stranger can neither see nor change it. */
+function participant(task: TaskRecord, actor: TaskActor): boolean {
+  return task.participants.includes(actor.actorId);
 }
 
 function withTask(state: TaskSessionState, task: TaskRecord): TaskSessionState {
@@ -181,17 +219,38 @@ const applied = (state: TaskSessionState, task: TaskRecord): TaskEventOutcome =>
 /**
  * Applies one event. A rejected event returns the state unchanged, so the caller can persist
  * nothing and tell the person what the server did not do.
+ *
+ * The actor is trusted input from the server session. A model that proposes `APPROVE_PUBLICATION`
+ * with a forged role still fails: the role and the ownership flag never come from the event.
  */
 export function applyTaskEvent(
   state: TaskSessionState,
   event: TaskEvent,
+  actor: TaskActor,
+  context: TaskContext = {},
 ): { state: TaskSessionState; outcome: TaskEventOutcome } {
   if (!Object.prototype.hasOwnProperty.call(TASK_ACTION_REGISTRY, event.type)) {
     return { state, outcome: reject("UNREGISTERED_ACTION", "إجراء غير مسجل في محرّك المهام.") };
   }
+  if (!actor.actorId) return { state, outcome: reject("ROLE_NOT_ALLOWED", "لا هوية موثّقة لهذا الإجراء.") };
+
+  const meta = TASK_ACTION_REGISTRY[event.type];
+  // A4: the registry's owner requirement is enforced here for every owner-only event.
+  if (meta.requiresOwner && !(actor.role === "SELLER" && actor.ownsListing === true)) {
+    return { state, outcome: reject("OWNER_REQUIRED", "هذا الإجراء يحتاج صاحب الإعلان الموثّق.") };
+  }
 
   if (event.type === "OPEN_TASK") {
+    if (event.kind === "SELLER_LISTING" && !(actor.role === "SELLER" && actor.ownsListing === true)) {
+      return { state, outcome: reject("ROLE_NOT_ALLOWED", "إعلان البيع يُفتح من صاحب الإعلان.") };
+    }
+    if (event.kind === "NEGOTIATION" && actor.role !== "BUYER" && actor.role !== "SELLER") {
+      return { state, outcome: reject("ROLE_NOT_ALLOWED", "التفاوض من أحد طرفَي العرض.") };
+    }
     const taskId = newTaskId(state, event.kind, event.title);
+    const listingOwner =
+      event.kind === "SELLER_LISTING" ? actor.actorId : context.listingOwnerActorId?.trim() || undefined;
+    const participants = [...new Set([actor.actorId, ...(listingOwner ? [listingOwner] : [])])];
     const task: TaskRecord = {
       taskId,
       kind: event.kind,
@@ -200,10 +259,16 @@ export function applyTaskEvent(
       status: "ACTIVE",
       createdAtSeq: state.seq + 1,
       updatedAtSeq: state.seq + 1,
+      ownerActorId: actor.actorId,
+      participants,
+      ...(listingOwner ? { listingOwnerActorId: listingOwner } : {}),
       resultSetIds: [],
       selectedIds: [],
       rejectedIds: [],
-      facts: { ...(event.facts ?? {}) },
+      facts: {
+        ...(event.facts ?? {}),
+        ...(listingOwner ? { listingOwnerActorId: listingOwner } : {}),
+      },
       pendingOwnerApproval: false,
     };
     // The task this person left stays in the session with its own stage and facts.
@@ -222,6 +287,9 @@ export function applyTaskEvent(
   if (event.type === "SWITCH_TASK") {
     const target = state.tasks.find((task) => task.taskId === event.taskId);
     if (!target) return { state, outcome: reject("TASK_NOT_FOUND", "لا توجد مهمة بهذا المعرّف.") };
+    if (!participant(target, actor)) {
+      return { state, outcome: reject("NOT_PARTICIPANT", "هذه المهمة ليست لك.") };
+    }
     if (target.status === "CANCELLED") return { state, outcome: reject("TASK_CLOSED", "هذه المهمة ملغاة.") };
     const tasks = state.tasks.map((task) => {
       if (task.taskId === target.taskId) return { ...task, status: "ACTIVE" as TaskStatus, updatedAtSeq: state.seq + 1 };
@@ -234,6 +302,9 @@ export function applyTaskEvent(
 
   const task = activeTask(state);
   if (!task) return { state, outcome: reject("NO_ACTIVE_TASK", "لا توجد مهمة نشطة.") };
+  if (!participant(task, actor)) {
+    return { state, outcome: reject("NOT_PARTICIPANT", "هذه المهمة ليست لك.") };
+  }
   if (task.status === "CANCELLED" || task.status === "DONE")
     return { state, outcome: reject("TASK_CLOSED", "هذه المهمة مغلقة؛ افتح مهمة جديدة.") };
   const pipeline: readonly string[] = TASK_PIPELINES[task.kind];
@@ -269,7 +340,8 @@ export function applyTaskEvent(
       if (task.kind !== "SEARCH") return { state, outcome: reject("STAGE_NOT_ALLOWED", "التصفية تخص البحث فقط.") };
       if (task.resultSetIds.length === 0)
         return { state, outcome: reject("MISSING_RESULTS", "لا توجد نتائج مسجّلة لتصفيتها.") };
-      if (position > pipeline.indexOf("FILTER")) return { state, outcome: reject("STAGE_BACKWARDS", "لا تعود المهمة إلى مرحلة سابقة.") };
+      if (position > pipeline.indexOf("FILTER"))
+        return { state, outcome: reject("STAGE_BACKWARDS", "لا تعود المهمة إلى مرحلة سابقة.") };
       const filters = task.facts.filters ? `${task.facts.filters} • ${event.label}` : event.label;
       const next = withTask(state, {
         ...task,
@@ -296,13 +368,18 @@ export function applyTaskEvent(
     case "SELECT_OPTION": {
       if (task.kind !== "PRODUCT_SELECTION")
         return { state, outcome: reject("STAGE_NOT_ALLOWED", "الاختيار يخص مهمة المنتج.") };
-      if (task.stage === "RECOMMENDED") return { state, outcome: reject("STAGE_BACKWARDS", "العرض أصبح نهائيًا في هذه المهمة.") };
-      const selectedIds = [event.optionId];
+      if (task.stage === "RECOMMENDED")
+        return { state, outcome: reject("STAGE_BACKWARDS", "العرض أصبح نهائيًا في هذه المهمة.") };
+      const selectedIds = task.selectedIds.includes(event.optionId)
+        ? task.selectedIds
+        : [...task.selectedIds, event.optionId];
       const next = withTask(state, { ...task, stage: "SELECTED", selectedIds });
       return { state: next, outcome: applied(next, activeTask(next)!) };
     }
     case "RECOMMEND": {
-      if (task.kind !== "PRODUCT_SELECTION" || task.stage !== "SELECTED")
+      if (task.kind !== "PRODUCT_SELECTION")
+        return { state, outcome: reject("STAGE_NOT_ALLOWED", "الاقتراحات تخص مهمة المنتج.") };
+      if (task.stage !== "SELECTED")
         return { state, outcome: reject("STAGE_NOT_ALLOWED", "الاقتراحات تأتي بعد اختيار المنتج.") };
       const options = event.optionIds.filter(
         (id) => !task.selectedIds.includes(id) && !task.rejectedIds.includes(id),
@@ -323,9 +400,12 @@ export function applyTaskEvent(
     case "ADVANCE_STAGE": {
       if (!pipeline.includes(event.stage))
         return { state, outcome: reject("STAGE_NOT_ALLOWED", "المرحلة غير معروفة لهذه المهمة.") };
-      const target = pipeline.indexOf(event.stage);
       if (GATED_STAGES.has(event.stage))
         return { state, outcome: reject("STAGE_NOT_ALLOWED", "هذه المرحلة تحتاج حدثها الخاص لا التقدّم المباشر.") };
+      // A listing task is advanced only by its verified owner.
+      if (task.kind === "SELLER_LISTING" && actor.actorId !== task.ownerActorId)
+        return { state, outcome: reject("NOT_OWNER", "هذا الإعلان ليس لك.") };
+      const target = pipeline.indexOf(event.stage);
       if (target < position) return { state, outcome: reject("STAGE_BACKWARDS", "لا تعود المهمة إلى مرحلة سابقة.") };
       if (target > position + 1) return { state, outcome: reject("STAGE_SKIP", "تُتجاوز المراحل واحدة واحدة.") };
       if (target === position) return { state, outcome: applied(state, task) };
@@ -339,13 +419,16 @@ export function applyTaskEvent(
     case "REQUEST_PUBLICATION": {
       if (task.kind !== "SELLER_LISTING")
         return { state, outcome: reject("STAGE_NOT_ALLOWED", "طلب النشر يخص إعلان البائع.") };
-      if (task.stage === "PUBLISHED")
-        return { state, outcome: reject("STAGE_BACKWARDS", "الإعلان منشور بالفعل.") };
+      // A1: review opens from PREVIEW only; onboarding and draft cannot jump to the owner.
+      if (task.stage !== "PREVIEW")
+        return { state, outcome: reject("STAGE_NOT_ALLOWED", "طلب المراجعة يأتي بعد المعاينة.") };
+      if (actor.actorId !== task.ownerActorId || task.listingOwnerActorId !== actor.actorId)
+        return { state, outcome: reject("NOT_OWNER", "هذا الإعلان ليس لك.") };
       const next = withTask(state, {
         ...task,
         stage: "AWAITING_OWNER",
         pendingOwnerApproval: true,
-        facts: { ...task.facts, ownerActorId: event.ownerActorId },
+        facts: { ...task.facts, ownerActorId: actor.actorId },
       });
       return { state: next, outcome: applied(next, activeTask(next)!) };
     }
@@ -354,15 +437,17 @@ export function applyTaskEvent(
         return { state, outcome: reject("STAGE_NOT_ALLOWED", "الموافقة على النشر تخص إعلان البائع.") };
       if (task.stage !== "AWAITING_OWNER" || !task.pendingOwnerApproval)
         return { state, outcome: reject("STAGE_NOT_ALLOWED", "لا يوجد طلب نشر بانتظار موافقتك.") };
-      if (event.actorRole !== "SELLER") return { state, outcome: reject("OWNER_REQUIRED", "الموافقة تكون من صاحب الإعلان.") };
-      if (!task.facts.ownerActorId || task.facts.ownerActorId !== event.actorId)
+      if (actor.role !== "SELLER") return { state, outcome: reject("OWNER_REQUIRED", "الموافقة تكون من صاحب الإعلان.") };
+      if (!task.facts.ownerActorId || task.facts.ownerActorId !== actor.actorId)
         return { state, outcome: reject("NOT_OWNER", "هذا الإعلان ليس لك.") };
       const next = withTask(state, { ...task, stage: "PUBLISHED", pendingOwnerApproval: false });
       return { state: next, outcome: applied(next, activeTask(next)!) };
     }
     case "SEND_OFFER": {
       if (task.kind !== "NEGOTIATION") return { state, outcome: reject("STAGE_NOT_ALLOWED", "العرض يخص مهمة التفاوض.") };
-      if (event.actorRole !== "BUYER") return { state, outcome: reject("ROLE_NOT_ALLOWED", "العرض الأول من المشتري.") };
+      if (actor.role !== "BUYER") return { state, outcome: reject("ROLE_NOT_ALLOWED", "العرض الأول من المشتري.") };
+      if (task.ownerActorId !== actor.actorId)
+        return { state, outcome: reject("NOT_OWNER", "العرض الأول من المشتري صاحب الاستفسار.") };
       if (!Number.isInteger(event.amountMinor) || event.amountMinor <= 0)
         return { state, outcome: reject("AMOUNT_INVALID", "قيمة العرض غير صالحة.") };
       if (task.stage !== "INQUIRY" && task.stage !== "OFFER")
@@ -370,7 +455,8 @@ export function applyTaskEvent(
       const next = withTask(state, {
         ...task,
         stage: "OFFER",
-        facts: { ...task.facts, offerMinor: String(event.amountMinor), offerBy: event.actorId, openOfferBy: "BUYER" },
+        pendingOwnerApproval: false,
+        facts: { ...task.facts, offerMinor: String(event.amountMinor), offerBy: actor.actorId, openOfferBy: "BUYER" },
       });
       return { state: next, outcome: applied(next, activeTask(next)!) };
     }
@@ -378,29 +464,45 @@ export function applyTaskEvent(
       if (task.kind !== "NEGOTIATION") return { state, outcome: reject("STAGE_NOT_ALLOWED", "المضادّة تخص مهمة التفاوض.") };
       if (task.stage !== "OFFER" || task.facts.openOfferBy !== "BUYER")
         return { state, outcome: reject("NO_OPEN_OFFER", "لا يوجد عرض مفتوح للمضادّة.") };
-      if (event.actorRole !== "SELLER") return { state, outcome: reject("ROLE_NOT_ALLOWED", "المضادّة من البائع.") };
+      if (actor.role !== "SELLER") return { state, outcome: reject("ROLE_NOT_ALLOWED", "المضادّة من البائع.") };
+      if (!task.listingOwnerActorId || task.listingOwnerActorId !== actor.actorId)
+        return { state, outcome: reject("NOT_OWNER", "المضادّة من صاحب الإعلان الموثّق.") };
       if (!Number.isInteger(event.amountMinor) || event.amountMinor <= 0)
         return { state, outcome: reject("AMOUNT_INVALID", "قيمة المضادّة غير صالحة.") };
       const next = withTask(state, {
         ...task,
         stage: "COUNTEROFFER",
-        facts: { ...task.facts, counterMinor: String(event.amountMinor), counterBy: event.actorId, openOfferBy: "SELLER" },
+        facts: { ...task.facts, counterMinor: String(event.amountMinor), counterBy: actor.actorId, openOfferBy: "SELLER" },
       });
       return { state: next, outcome: applied(next, activeTask(next)!) };
     }
     case "ACCEPT_TERMS": {
       if (task.kind !== "NEGOTIATION") return { state, outcome: reject("STAGE_NOT_ALLOWED", "الموافقة تخص مهمة التفاوض.") };
-      if (task.stage !== "COUNTEROFFER" || !task.facts.openOfferBy)
-        return { state, outcome: reject("NO_OPEN_OFFER", "لا يوجد عرض مفتوح للموافقة.") };
-      // Only the party the open offer is not from may accept it.
-      const acceptor: TaskActorRole = task.facts.openOfferBy === "SELLER" ? "BUYER" : "SELLER";
-      if (event.actorRole !== acceptor)
-        return { state, outcome: reject("ROLE_NOT_ALLOWED", "الطرف الآخر هو من يوافق على العرض المفتوح.") };
+      if (!task.facts.openOfferBy) return { state, outcome: reject("NO_OPEN_OFFER", "لا يوجد عرض مفتوح للموافقة.") };
+      // A2: at OFFER the verified seller may accept the buyer's original offer directly.
+      if (task.stage === "OFFER" && task.facts.openOfferBy === "BUYER") {
+        if (actor.role !== "SELLER") return { state, outcome: reject("ROLE_NOT_ALLOWED", "القبول المباشر من البائع.") };
+        if (!task.listingOwnerActorId || task.listingOwnerActorId !== actor.actorId)
+          return { state, outcome: reject("NOT_OWNER", "القبول من صاحب الإعلان الموثّق.") };
+        const next = withTask(state, {
+          ...task,
+          stage: "AGREEMENT",
+          status: "DONE",
+          facts: { ...task.facts, agreedMinor: task.facts.offerMinor!, openOfferBy: "" },
+        });
+        return { state: next, outcome: applied(next, activeTask(next)!) };
+      }
+      if (task.stage !== "COUNTEROFFER" || task.facts.openOfferBy !== "SELLER")
+        return { state, outcome: reject("NO_OPEN_OFFER", "لا يوجد عرض مفتوح من البائع للموافقة.") };
+      // The buyer accepts the seller's counteroffer; the seller cannot accept their own offer.
+      if (actor.role !== "BUYER") return { state, outcome: reject("ROLE_NOT_ALLOWED", "الطرف الآخر هو من يوافق على العرض المفتوح.") };
+      if (task.ownerActorId !== actor.actorId)
+        return { state, outcome: reject("NOT_OWNER", "القبول من المشتري صاحب الاستفسار.") };
       const next = withTask(state, {
         ...task,
         stage: "AGREEMENT",
         status: "DONE",
-        facts: { ...task.facts, agreedMinor: task.facts.openOfferBy === "SELLER" ? task.facts.counterMinor! : task.facts.offerMinor!, openOfferBy: "" },
+        facts: { ...task.facts, agreedMinor: task.facts.counterMinor!, openOfferBy: "" },
       });
       return { state: next, outcome: applied(next, activeTask(next)!) };
     }
@@ -414,17 +516,19 @@ export function applyTaskEvent(
 }
 
 /**
- * Runs a sequence of events. The first rejection stops the run: a caller never sees a partially
- * applied plan, and nothing after the rejected step is persisted.
+ * Runs a sequence of events for one authenticated actor. The first rejection stops the run: a
+ * caller never sees a partially applied plan, and nothing after the rejected step is persisted.
  */
 export function runTaskEvents(
   state: TaskSessionState,
   events: readonly TaskEvent[],
+  actor: TaskActor,
+  context: TaskContext = {},
 ): { state: TaskSessionState; outcomes: TaskEventOutcome[] } {
   let current = state;
   const outcomes: TaskEventOutcome[] = [];
   for (const event of events) {
-    const result = applyTaskEvent(current, event);
+    const result = applyTaskEvent(current, event, actor, context);
     outcomes.push(result.outcome);
     current = result.state;
     if (result.outcome.status === "REJECTED") break;
@@ -473,6 +577,7 @@ export function serializeTaskSession(state: TaskSessionState): StoredTaskSession
     seq: state.seq,
     tasks: state.tasks.map((task) => ({
       ...task,
+      participants: [...task.participants],
       resultSetIds: [...task.resultSetIds],
       selectedIds: [...task.selectedIds],
       rejectedIds: [...task.rejectedIds],
@@ -491,8 +596,12 @@ function parseTask(value: unknown): TaskRecord | null {
   if (!TASK_STATUSES.includes(raw.status as TaskStatus)) return null;
   const pipeline: readonly string[] = TASK_PIPELINES[raw.kind as TaskKind];
   if (!pipeline.includes(raw.stage)) return null;
+  // A stored task without its opener cannot be authorised; refuse it instead of half-reading it.
+  if (!isString(raw.ownerActorId)) return null;
   const stringList = (input: unknown): string[] =>
     Array.isArray(input) ? input.filter((item): item is string => typeof item === "string") : [];
+  const participants = [...new Set([raw.ownerActorId, ...stringList(raw.participants)])];
+  const owner = isString(raw.listingOwnerActorId) ? raw.listingOwnerActorId : undefined;
   const facts = raw.facts && typeof raw.facts === "object" && !Array.isArray(raw.facts)
     ? Object.fromEntries(
         Object.entries(raw.facts as Record<string, unknown>).filter(
@@ -508,6 +617,9 @@ function parseTask(value: unknown): TaskRecord | null {
     status: raw.status as TaskStatus,
     createdAtSeq: typeof raw.createdAtSeq === "number" ? raw.createdAtSeq : 0,
     updatedAtSeq: typeof raw.updatedAtSeq === "number" ? raw.updatedAtSeq : 0,
+    ownerActorId: raw.ownerActorId,
+    participants,
+    ...(owner ? { listingOwnerActorId: owner } : {}),
     resultSetIds: stringList(raw.resultSetIds),
     selectedIds: stringList(raw.selectedIds),
     rejectedIds: stringList(raw.rejectedIds),

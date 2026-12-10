@@ -49,8 +49,13 @@ export type IvtVerdict = {
 export function evaluateAdClick(click: AdClickFacts, history: readonly AdClickFacts[], policy: IvtPolicy): IvtVerdict {
   const flags: IvtFlag[] = [];
   const windowMs = Math.max(0, policy.windowSeconds) * 1000;
+  // Scope: one campaign, and only clicks that already happened. A click in another campaign is
+  // not evidence, and a later click is not evidence either.
   const inWindow = (other: AdClickFacts) =>
-    Math.abs(other.at.getTime() - click.at.getTime()) <= windowMs && other.clickId !== click.clickId;
+    other.campaignId === click.campaignId &&
+    other.clickId !== click.clickId &&
+    other.at.getTime() <= click.at.getTime() &&
+    click.at.getTime() - other.at.getTime() <= windowMs;
 
   if (click.impressionAt) {
     const gap = click.at.getTime() - click.impressionAt.getTime();
@@ -72,15 +77,24 @@ export function evaluateAdClick(click: AdClickFacts, history: readonly AdClickFa
   return { invalid: flags.length > 0, flags };
 }
 
-/** Splits recorded clicks into the two honest totals. */
+/**
+ * Splits recorded clicks into the two honest totals.
+ *
+ * The input order does not change the result: the rows are read in time order first, so a stored
+ * export in any order gives the same verdict for the same click. Only earlier clicks of the same
+ * campaign are evidence.
+ */
 export function classifyAdClicks(
   clicks: readonly AdClickFacts[],
   policy: IvtPolicy,
 ): { valid: AdClickFacts[]; invalid: Array<{ click: AdClickFacts; verdict: IvtVerdict }> } {
+  const ordered = [...clicks].sort(
+    (a, b) => a.at.getTime() - b.at.getTime() || a.clickId.localeCompare(b.clickId),
+  );
   const valid: AdClickFacts[] = [];
   const invalid: Array<{ click: AdClickFacts; verdict: IvtVerdict }> = [];
   const seen: AdClickFacts[] = [];
-  for (const click of clicks) {
+  for (const click of ordered) {
     const verdict = evaluateAdClick(click, seen, policy);
     if (verdict.invalid) invalid.push({ click, verdict });
     else valid.push(click);
