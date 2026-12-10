@@ -1,170 +1,166 @@
-# JassimAI 1.0 — Implementation Roadmap
+# JassimAI 1.0 — Implementation Roadmap (revised after owner review)
 
 | Field | Value |
 |---|---|
 | Author | FreeBuff |
 | Date | 2026-12-10 |
+| Revision | 2 — scope corrected by owner review: FreeBuff owns the complete JassimAI product, including Jassim Ads. Connect frozen. |
 | Base | `origin/release/jassimai-1.0` `0d781aab` |
-| Rule | Nothing starts without owner approval. Each phase ends with a check and a stop. |
+| Working branch | `freebuff/jassimai-1.0-build` (isolated, never merged by FreeBuff) |
+| Rule | Each phase ends with evidence and a short written record. Owner approves before a phase closes. |
 
-Sequence logic in one sentence: **rebase before building, reconcile migrations before any schema work, make one provider stack per need, then prove each capability in an isolated staging environment in the order the scenarios depend on it.**
+Sequence in one sentence: **isolate and prove the base, reconcile schema with rehearsal, then finish the Ads product and the conversation product on the same existing engines, with no live money and no Connect.**
 
 ---
 
-## Phase 0 — Make the work reviewable (blocking, no code)
+## 0. Scope correction (binding)
+
+| Item | Before | Now |
+|---|---|---|
+| FreeBuff's mandate | integrations + 31 scenarios | the complete unified JassimAI product, built from the best existing work of every contributor |
+| Jassim Ads | "deferred" | **in scope as a technical product** |
+| Ads payments, charging, refunds, subscriptions, settlements | excluded | **still excluded**; interfaces and testable architecture only; Claude owns the financial phase |
+| Jassim Connect | in scope (scenarios 28–31) | **frozen**; preserved, not developed, not activated, not in acceptance |
+| Acceptance scope | 31 scenarios | 27 conversation and platform scenarios + 12 Ads scenarios; Connect removed |
+
+Decision order for every component: **REUSE → COMPLETE → CONNECT → FIX → IMPROVE → REFACTOR → BUILD NEW ONLY IF NECESSARY.** Every replacement needs the files, the migration plan, the rollback plan and regression evidence, in writing, before it starts.
+
+---
+
+## Phase 0 — Isolation and baseline (done in this delivery)
 
 | Field | Value |
 |---|---|
-| Objective | Another agent can fetch and diff FreeBuff's commits |
-| Existing code | `freebuff/integrations-1.0` `13d5bb81` |
-| Changes | push the branch (owner approval), or rebase onto `0d781aab` and push the rebased branch |
-| Tests | branch contains `97ed0221` and `13d5bb81`; `git merge-base --is-ancestor 0d781aab HEAD` |
-| Acceptance | the two SHAs are reachable from `origin` |
-| Dependency | owner push approval |
-| Risk | low; no production ref touched |
-| Rollback | delete the remote branch |
-| **Stop** | do not continue until this is done |
+| Objective | An isolated branch on the approved release line, with a baseline that proves what already compiles and what already passes |
+| Source | `0d781aab` only |
+| Branch | `freebuff/jassimai-1.0-build` |
+| Work | branch created from the release line; no file changed yet; baseline typecheck and baseline Ads tests recorded |
+| Evidence | branch head, typecheck exit code, test output saved under `docs/process/jassimai-1.0-freebuff/evidence/` |
+| Stop condition | a baseline failure that comes from the base itself. Record it, do not fix it silently |
 
 ---
 
-## Phase 1 — Rebase FreeBuff's layer onto the release line
+## Phase 1 — Schema reconciliation with rehearsal (blocking for every schema step)
 
 | Field | Value |
 |---|---|
-| Objective | One tree: release line + integrations + Maps |
-| Existing code | `src/integrations/*`, `ai/maps-turn.ts`, tests, `docs/dinar-next/FREEBUFF_1.0_*` |
-| Files | `artifacts/api-server/src/integrations/*`, `src/ai/{tool-registry,smart-turn,card-envelope,maps-turn}.ts`, `lib/api-zod/src/conversation-runtime.ts`, `routes/integrations.ts` |
-| Backend work | resolve the catalog registry entry (`src/catalog/*` no longer exists on the release line), re-point `FILES_PDF_OCR.files` to `lib/catalog-import/*`, re-add `NEARBY_PLACES` to the release-line token list |
-| Frontend work | none |
-| DB | none |
-| Security | gates and allowlist unchanged |
-| Tests | the 6 FreeBuff suites (37 tests) + `ai-authority-boundary` + `card-engine-integrity` + `block-f5-unified` |
-| Acceptance | both typechecks clean; all six suites pass **on the release base** |
-| Dependency | phase 0 |
-| Risk | medium: `conversation-runtime.ts` and `smart-turn.ts` changed on both sides |
-| Rollback | revert the rebase commit; the branch is not merged |
+| Objective | One linear migration history; no collision; no guesswork about numbers |
+| Facts checked | journal on `0d781aab` has 89 entries; last is `0088_contact_first_readiness`; `0087` is `0087_catalog_imports`; `0087_catalog_pdf_ocr` exists only on FreeBuff's old branch and is withdrawn, never merged |
+| Proposed additions | `0089_catalog_intake_ocr` (FreeBuff's OCR content re-expressed against release `catalog_imports`), `0090_push_tokens`, `0091_ads_advertiser_creative_moderation` |
+| Not approved yet | the numbers are the next free journal indexes, not a licence to write them. Each is approved only after its rehearsal |
+| Rehearsal | fresh PostgreSQL 16 **and** 18: apply `0000..0088`, snapshot schema, apply the new file, snapshot, diff, run the paired rollback file, diff again |
+| Evidence | `schema-diff` before/after, rollback diff, both engines identical, journal entries appended only |
+| Safety | `CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`; no `DROP`, no renumber, no edit of an applied file, no destructive backfill |
+| Unknown to resolve | development, staging and production database states are **not** assumed equal. The applied version of each environment must be read from that environment before any deploy. Today: Production runs through `0079` (Claude's map), staging is older. Re-verify, do not trust |
+
+**A database already carrying FreeBuff's old `0087_catalog_pdf_ocr` out of band gets a forward repair migration guarded by existence checks. Nothing is dropped.**
 
 ---
 
-## Phase 2 — Migration reconciliation
+## Phase 2 — Jassim Ads product (new scope)
+
+Reuse the whole existing stack. The base already has the campaign engine, quote/confirm, per-placement windows, capacity, attribution and admin placement pricing (see `JASSIM_ADS_SOURCE_PRESERVATION_AND_BUILD_MAP.md`).
+
+| Step | Objective | Reuse | New | Evidence |
+|---|---|---|---|---|
+| 2.1 | Advertiser identity | account, business profile, seller classification | advertiser profile + role gate, no second account system | unit + route tests |
+| 2.2 | Creative creation, preview, validation | campaign builder surface | pure validation module: lengths, characters, URL host, image rules, prohibited-claims list empty until owner supplies policy | deterministic tests, no DB |
+| 2.3 | Campaign lifecycle and moderation | campaign states, per-placement status | moderation state + admin queue over existing rows | state-machine tests, admin route tests |
+| 2.4 | Impressions, clicks, reporting, analytics | `promotion-attribution`, `store_promotion_events` | read-only aggregates: impressions, clicks, CTR, per placement, per day | aggregate tests on fixtures |
+| 2.5 | Fraud and invalid traffic | HMAC viewer key, rate limiter | deterministic rules: duplicate viewer, impossible timing, burst, self-view | rule tests |
+| 2.6 | Wallet and budget **interfaces** | `promotion-payments`, `promotion-billing`, action ledger | typed budget contract, ledger entry shape, fail-closed stubs | contract tests; no provider call; gate off |
+| 2.7 | Advertiser dashboard and admin views | `AdminAdPlacements`, `AdminPromotions` | advertiser page, moderation queue view, reporting view | build + one rendered check |
+
+Rules: one campaign engine, one billing source, one attribution path, one ledger. No new commercial price, refund rule or advertising policy is invented. `DINAR_JASSIM_ADS_PAYMENTS` stays off.
+
+---
+
+## Phase 3 — Unified conversation and general intelligence
 
 | Field | Value |
 |---|---|
-| Objective | One linear history, no collision |
-| Files | `lib/db/drizzle/0089_catalog_intake_ocr.sql` (new), `0090_push_tokens.sql` (new, from G-15), `meta/_journal.json`, `release-manifest.json` |
-| Work | withdraw `0087_catalog_pdf_ocr`; express its additive content as `0089` against `catalog_imports`; add push tokens as `0090`; append journal entries |
-| DB | additive only; `IF NOT EXISTS` everywhere |
-| Tests | apply `0000..0088` then `0089`, `0090` on fresh PG16 and PG18; schema diff empty except the intended additions |
-| Acceptance | no pre-existing journal entry changed; both rehearsals identical |
-| Dependency | phase 1 |
-| Risk | high if a database already has the withdrawn file applied out of band → forward repair migration |
-| Rollback | drop the two new tables/columns in a rollback file, never by editing history |
+| Objective | One engine, one loop, one tool gate, one card contract |
+| Reuse | `conversation-runtime.ts`, `smart-turn.ts`, `model-gateway.ts`, `tool-registry.ts`, `action-foundation.ts`, `surface-composition.ts` |
+| Work | merge FreeBuff's provider boundary and Maps turn onto the release line; wire the existing streaming and cancellation modules; one voice path |
+| Not done | no second engine, no second renderer, no weakened allowlist |
+| Evidence | `block-f5-unified`, `ai-authority-boundary`, `card-engine-integrity`, FreeBuff's 6 suites on the new base |
 
 ---
 
-## Phase 3 — One provider stack per need
+## Phase 4 — Documents, files, OCR and catalog
 
 | Field | Value |
 |---|---|
-| Objective | Remove duplication D1 and D4 |
-| Files | `ai/web-research.ts` (keep Google's providers), `integrations/web-search.ts` (retire or keep as a thin adapter), `routes/voice.ts` + `ChatComposer.tsx` |
-| Work | one search stack; one voice endpoint |
-| Tests | `closure-integrations`, voice test, `integrations-foundation` |
-| Acceptance | exactly one registered search provider set; exactly one client voice call |
-| Dependency | phase 1 |
-| Risk | low |
-| Rollback | env gate per provider |
+| Objective | One catalog pipeline: release journey + FreeBuff OCR and layout port |
+| Work | port `src/catalog/*` OCR/layout/projection into `lib/catalog-import/*`; join import items to the existing publish step; progress per import |
+| Evidence | catalog suites, OCR fixture with recorded accuracy, no invented price |
+| Connects to | Phase 1 `0089` |
 
 ---
 
-## Phase 4 — Isolated staging, then runtime verification, capability by capability
-
-Order follows the scenario dependencies. Each capability is verified in staging with a real key and a recorded trace.
-
-| Step | Capability | Gate | Verification |
-|---|---|---|---|
-| 4.1 | Model routing (free models) | `DINAR_LIVE_PROVIDERS_ENABLED` | one turn, recorded provider + model + latency |
-| 4.2 | Web search | `DINAR_WEB_SEARCH_ENABLED` | scenario 15, sources listed |
-| 4.3 | Maps | `DINAR_MAPS_ENABLED` | coordinates given by the user, real places, nulls stay null |
-| 4.4 | Voice | `DINAR_VOICE_ENABLED` | spoken request → same conversation → typed follow-up |
-| 4.5 | Email | `DINAR_EMAIL_ENABLED` | verification mail arrives, one send per request |
-| 4.6 | Push | `DINAR_PUSH_ENABLED` + `0090` | one device token, one notification, dead token removed |
-| 4.7 | Catalog import | `DINAR_CATALOG_IMPORT` | scenarios 1, 4, 8 |
-| 4.8 | OCR | `DINAR_OCR_TESSDATA` | scenario 2, accuracy recorded |
-| 4.9 | Connect scope and revoke | existing | scenarios 28–30 |
-| 4.10 | Vercel gateway | owner approval | one echo call, cost recorded |
-
-**Stop after each step** and record: pass, or a typed blocker. A step that passes becomes `RUNTIME_VERIFIED`; nothing becomes `ACCEPTANCE VERIFIED` without the owner's acceptance run.
-
----
-
-## Phase 5 — Conversation and UI gaps
+## Phase 5 — Provider consolidation
 
 | Field | Value |
 |---|---|
-| Objective | Close U1–U5 from the smart-UI report |
-| Files | `routes/ai.ts` (streaming import), `surface-composition.ts` (+ `DIAGRAM` primitive, section patch), `dinar/src/features/ai/surface/DiagramDrawing.tsx` |
-| Tests | `composed-surface`, `generative-ui`, `phase1-ui-harness`, new diagram schema test |
-| Acceptance | «بسّط الرسم» patches the same card; a diagram has typed nodes only; script injection still rejected |
-| Dependency | phase 1 |
-| Risk | medium: a new primitive touches schema and renderer |
-| Rollback | keep the primitive unreferenced |
+| Objective | One stack per need |
+| Work | one search stack (Google's providers, FreeBuff's quota and error discipline), one voice endpoint, one push sender with one table |
+| Evidence | exactly one registered provider set; one client voice call; one sender |
 
 ---
 
-## Phase 6 — Administration and durability
+## Phase 6 — UI and generative-UI gaps
 
 | Field | Value |
 |---|---|
-| Objective | Operator can see and revoke |
-| Files | `routes/integrations.ts` (readiness + traces view), new counters table, Connect revoke route, admin panel page |
-| Tests | admin suites, usage suites |
-| Acceptance | counters survive restart; a revoked scope fails the next action |
-| Dependency | phase 2 |
+| Objective | Cards that answer follow-up edits |
+| Work | declarative `DIAGRAM` primitive (typed nodes and edges); section patching so «بسّط الرسم» edits the same card |
+| Evidence | schema validation, injection rejection, renderer snapshot |
 
 ---
 
-## Phase 7 — Acceptance run (owner-driven)
+## Phase 7 — Administration and observability
 
 | Field | Value |
 |---|---|
-| Objective | Execute the 31-scenario matrix on staging |
-| Evidence | per scenario: request id, trace, DB before/after, card snapshot, viewport captures 320/390/768/1440, RTL/LTR |
-| Metrics | completion rate, extraction accuracy, search precision, continuity, tool correctness, permission enforcement, latency, error rate, recovery |
-| Acceptance | owner signs the matrix; FreeBuff does not self-certify |
-| Dependency | phases 3–6 |
+| Objective | Operators can see, and durably |
+| Work | durable usage and trace store; ad moderation queue; readiness view in a panel; Ads reporting view |
+| Evidence | counters survive restart; a revoked action fails the next call |
 
 ---
 
-## Work classification (as required)
+## Phase 8 — Isolated staging runtime verification
+
+Each capability gets a real key, a real call and a recorded trace: model routing, search, maps, voice, email, push, catalog, OCR, Ads serving with simulated payment only, Ads reporting.
+
+A capability becomes `RUNTIME_VERIFIED` only with that trace. Nothing becomes `ACCEPTANCE VERIFIED` without the owner.
+
+---
+
+## Phase 9 — Owner acceptance
+
+39 scenarios: 27 conversation and platform, 12 Ads. Connect excluded. Financial operations excluded. Owner signs; FreeBuff does not self-certify.
+
+---
+
+## Evidence format for every phase
+
+| Field | Content |
+|---|---|
+| Source commits reused | exact SHAs |
+| Files changed | path and one-line purpose |
+| Files created | path and technical justification |
+| Tests run | command and real output, pass and fail |
+| Blockers | typed, with the owner action needed |
+| Runtime evidence | trace id, environment, timestamp — or "none" |
+
+## Classification after the scope change
 
 | Class | Items |
 |---|---|
-| **1. Implemented and verified (mock/integration)** | conversation runtime, tool allowlist, card contract, envelope, connect core, seller/buyer/commerce turns, PDF review and publish behind switch |
-| **2. Implemented but disconnected** | Vercel gateway, voice routes, token streaming, catalog OCR on the release line, push sender, infinite-card schema |
-| **3. Implemented but not sufficiently tested** | Maps conversation read (mock only), cancellation, agent loop, counters durability |
-| **4. Missing** | `push_tokens`, diagram primitive, file queue, durable traces, chat location grant, live-quality evidence |
-| **5. Duplicated, needs consolidation** | web search (two stacks), catalog pipeline (two trees), migration `0087` (two files), voice (two paths) |
-| **6. Deferred by product decision** | payments/checkout/wallets/subscriptions, advertising charging, Connect per-company adapters, universal commerce engine branch, Ads branches |
-
----
-
-## Dependency graph
-
-```
-Phase 0 (push)
-   └─► Phase 1 (rebase) ──┬─► Phase 2 (migrations) ──┬─► Phase 4.6 push
-                          │                          └─► Phase 6 durability
-                          ├─► Phase 3 (one stack)
-                          ├─► Phase 4.1–4.5, 4.7–4.9 (staging)
-                          └─► Phase 5 (UI gaps)
-                                   └─► Phase 7 (acceptance, owner)
-```
-
-## Why this order
-
-- **Rebase before build**: every hour spent on the old base creates merge work.
-- **Migrations before schema features**: push and OCR both need a table; the collision must be gone first.
-- **One stack before verification**: verifying two search stacks doubles cost and proves nothing.
-- **Staging before scenarios**: a scenario run on a mock is not evidence.
-- **Acceptance last and by the owner**: the same rule that stopped FreeBuff from claiming ACCEPTANCE VERIFIED before.
+| Implemented and tested (deterministic) | conversation runtime, tool gate, card contract, Connect core, seller/buyer/commerce turns, Ads campaign engine, quote/confirm, attribution, admin placement pricing |
+| Implemented but disconnected | Vercel gateway, voice routes, token streaming, push sender, OCR port, infinite-card schema |
+| Partially tested | Maps read, cancellation, agent loop, counters durability |
+| Missing | `push_tokens`, diagram primitive, import queue, durable traces, **advertiser profile, creative validation, moderation queue, reporting aggregates, invalid-traffic rules, budget interfaces, advertiser dashboard** |
+| Duplicated | web search (two stacks), catalog pipeline (two trees), migration `0087`, voice (two paths) |
+| Frozen | Jassim Connect |
+| Out of scope | payments, charging, collection, refunds, subscriptions, settlements |

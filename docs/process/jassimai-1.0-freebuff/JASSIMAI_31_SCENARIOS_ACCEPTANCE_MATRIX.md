@@ -1,18 +1,28 @@
-# JassimAI 1.0 — The 31 End-to-End Scenarios: Design and Acceptance Matrix
+# JassimAI 1.0 — End-to-End Scenarios: Design and Acceptance Matrix (revised)
 
 | Field | Value |
 |---|---|
 | Author | FreeBuff |
 | Date | 2026-12-10 |
+| Revision | 2 — Connect removed from scope, Jassim Ads added, financial operations excluded |
+| Scope | 27 conversation and platform scenarios (1–27) + 12 Ads scenarios (AD-01..AD-12) = **39** |
 | Status | Design and acceptance plan. **No scenario is ACCEPTANCE VERIFIED.** |
-| Column meaning | "Now" = the state on `origin/release/jassimai-1.0` + FreeBuff `13d5bb81`, read from code. |
+| "Now" column | state on `origin/release/jassimai-1.0` `0d781aab`, read from code |
 
 ### Status vocabulary
 
-`READY-DESIGN` = the code path exists and a plan can be executed once staging exists.
-`PARTIAL` = some steps exist, at least one does not.
-`MISSING` = no code path.
-`BLOCKED` = needs an owner decision, a migration, or a credential before any test.
+`READY-DESIGN` code path exists, a plan can run once staging exists.
+`PARTIAL` some steps exist, at least one does not.
+`MISSING` no code path.
+`BLOCKED` needs an owner decision, a migration or a credential first.
+
+### Removed from scope
+
+Scenarios 28–31 (Universal Connect) are **removed**. Owner decision: Connect is completely deferred. No Connect activation or integration test runs in this assignment. Numbers are not reused, so older references stay valid.
+
+---
+
+## Part 1 — Conversation and platform (1–27)
 
 | # | Scenario | Now | Main gap |
 |---|---|---|---|
@@ -22,14 +32,14 @@
 | 4 | Large catalog import | PARTIAL | no queue or progress surface |
 | 5 | Vegetable seller onboarding | READY-DESIGN | none known |
 | 6 | Sports-shoe store creation | READY-DESIGN | none known |
-| 7 | Edit an existing product | READY-DESIGN | verification of saved row must be shown |
-| 8 | PDF import → store catalog | PARTIAL | the join between import and publish |
+| 7 | Edit an existing product | READY-DESIGN | saved row must be re-read and shown |
+| 8 | PDF import → store catalog | PARTIAL | join between import and publish |
 | 9 | Search black sports shoe | READY-DESIGN | real inventory data |
 | 10 | Change options on a product | READY-DESIGN | server quote path exists |
-| 11 | Compare three products | READY-DESIGN | incomplete specs must stay empty |
+| 11 | Compare three products | READY-DESIGN | unknown specs must stay empty |
 | 12 | Contextual references | READY-DESIGN | ordinal parser exists |
 | 13 | Contact the seller | READY-DESIGN | auth gate and consent |
-| 14 | Multi-round negotiation | READY-DESIGN | non-binding language |
+| 14 | Multi-round negotiation | READY-DESIGN | non-binding language only |
 | 15 | General question → shopping | READY-DESIGN | context carry-over |
 | 16 | Multi-step research and compare | BLOCKED | tool withdrawal after provider text |
 | 17 | Restore context on return | PARTIAL | browser-only state |
@@ -43,199 +53,108 @@
 | 25 | Integration management | PARTIAL | JSON only, no revocation UI |
 | 26 | System observability | PARTIAL | counters in-process |
 | 27 | Audit and permissions | PARTIAL | ledger exists; UI incomplete |
-| 28 | Connect: discover from URL | READY-DESIGN | none known |
-| 29 | Permission selection and revoke | READY-DESIGN | scope UI |
-| 30 | Authorized Connect task | READY-DESIGN | sandbox only |
-| 31 | Connect across service categories | READY-DESIGN | per-category adapters deferred |
+
+Detail for 1–27 is unchanged from revision 1 and remains valid. The blocker, success check and negative cases for each scenario are the ones already recorded in this folder's revision 1, with these two additions:
+
+- Scenario 16: owner decision pending. FreeBuff recommends a server-owned comparison step that reads typed search results, never model text.
+- Scenarios 20–21: a declarative `DIAGRAM` primitive (typed nodes and edges only) is the proposal. No free SVG, no image generation.
 
 ---
 
-## Group A — PDF, OCR and catalog import
+## Part 2 — Jassim Ads (AD-01..AD-12)
 
-### Scenario 1 — Arabic PDF catalog import
-- **Input:** «استخرج لي المنتجات والأسعار والكميات والمواصفات من هذا الكتالوج.» + PDF.
-- **Understood:** document intent, extraction, review-before-create.
-- **Steps:** composer attach (flag `DINAR_CATALOG_IMPORT`) → `lib/catalog-import/pdf-reader` → `extract` → item drafts with provenance (page, line) → `catalog_imports` row in `REVIEW` → review surface → explicit approve → publish.
-- **Services:** object storage, `catalog_imports`, option engine, card engine. No model is required for extraction; a model may not invent a price.
-- **Permissions:** authenticated seller, ownership of the import row.
-- **State:** `RECEIVED → EXTRACTED → REVIEW → APPROVED → PUBLISHED` (or `DISCARDED`), with retention timers.
-- **Card:** item review surface; product cards first, publish after approval (`23d1b4ec`).
-- **Continue:** «احذف الثاني»، «صحّح سعر الثالث» → draft field edit.
-- **Success check:** approved items exist as offers with the same title/price/currency as the draft; provenance matches the PDF line.
-- **Failure:** unreadable PDF → typed error, no partial publish; ambiguous price → item stays unpriced and blocks approval.
-- **Tests:** catalog import 8, review 13, lifecycle 5, publication-safety 7, extract 5, browser journeys **[V-test]**.
+Business rules are **not** invented here. Prices, refunds and advertising policies come from the database and from the owner. Every Ads scenario runs with **simulated payment only**.
 
-### Scenario 2 — Scanned Arabic and English catalog
-- **Input:** same request, scanned PDF.
-- **Steps:** detect scanned page → `resolveOcrPort` → local tesseract `ara+eng` → word boxes → `text-layout` columns → per-field confidence.
-- **Permissions:** same; document never leaves the machine (`assertLocalOcrEngine`).
-- **Card:** review surface with confidence per field; low confidence is visually marked, not guessed.
-- **Success check:** no field above the confidence floor is published without human confirmation.
-- **Failure:** models missing → `OCR_UNAVAILABLE` with a reason; no cloud fallback exists.
-- **Blocker:** `DINAR_OCR_TESSDATA` must contain `ara.traineddata` and `eng.traineddata` — not provisioned anywhere yet.
+### AD-01 — Advertiser joins and sees a dashboard
+- **Input:** «أريد أن أعلن عن متجري في جاسم.»
+- **Understood:** advertiser intent, distinct from a buyer or a plain seller.
+- **Steps:** auth → advertiser profile on the existing account and business profile (no second account system) → dashboard with placement catalog for the advertiser's market.
+- **Permissions:** authenticated; the advertiser sees only their own campaigns.
+- **Success check:** profile row exists; dashboard lists 0 campaigns for a new advertiser; no price is shown that is absent from `promotion_products`.
+- **Failure:** user without a published store → told what is missing, no campaign can be created.
+- **Now:** MISSING (no advertiser concept).
 
-### Scenario 3 — Shoe catalog with images, colours, sizes
-- **Steps:** product blocks → image region per page → group id per item → option groups SIZE/COLOR through `toListingOptions` (caps: `MAX_OPTION_VALUES`, `MAX_OPTION_DELTA_MINOR`).
-- **Card:** item card with image, colours, sizes; size/colour values become option groups, never separate products.
-- **Success check:** image belongs to the same block as the item; neighbouring items never share a photo.
-- **Failure:** image without an item → unassigned, listed for review.
-- **Gap:** association quality is unproven; needs a fixture set and a measured score.
+### AD-02 — Campaign creation with one or more placements
+- **Steps:** choose subject (listing or store) → choose placements → choose days within the product's `min_days..max_days` → server quote → review → confirm.
+- **Reuse:** `promotion-campaigns.ts`, `/promotion-products`, quote and confirm routes, CMP-02..CMP-05.
+- **Success check:** the reviewed total equals the confirmed total; each placement gets its own window; capacity is enforced; nothing serves before the payment state allows it.
+- **Failure:** stale or forged quote refused; withdrawn version not sold.
+- **Now:** READY-DESIGN (simulation only).
 
-### Scenario 4 — Large catalog import
-- **Steps:** batch per page range → resumable item statuses → duplicate check by title+price+page → retry failed batch → seller approves a subset.
-- **State:** progress queryable per import row.
-- **Card:** progress + error list + selective approve.
-- **Success check:** approved count equals created offers; duplicates = 0.
-- **Gap:** no queue and no progress surface today.
+### AD-03 — Creative creation, preview and validation
+- **Steps:** creative title, body, image, destination URL → validation → preview in the chosen placement → attach to the campaign.
+- **Validation:** lengths, allowed characters, URL host, image type and size, required product photo where the placement shows it (IMG-01), empty prohibited-claims list until the owner supplies the policy.
+- **Success check:** an invalid creative cannot reach a servable campaign; the preview uses the same renderer as the live placement.
+- **Failure:** typed error per rule, never a silent truncation.
+- **Now:** MISSING (no creative module).
 
----
+### AD-04 — Placement delivery and targeting
+- **Reuse:** `promotion-policy.ts`, `promotion-attribution.ts`, TGT-01..05, CTX-01.
+- **Success check:** relevance first; every sponsored card is labelled; no viewer identity reaches the advertiser; organic results appear when nothing is relevant.
+- **Now:** READY-DESIGN.
 
-## Group B — Seller and store creation
+### AD-05 — Campaign lifecycle
+- **States:** draft → pending payment → active → paused → expired → cancelled, with per-placement status inside one campaign.
+- **Success check:** a pause stops serving on the next request; an expiry stops serving at `expires_at`; a partially failing campaign keeps the running placements and flags the failed one.
+- **Now:** PARTIAL (states exist; no advertiser-facing control surface).
 
-### Scenario 5 — Traditional vegetable seller
-- **Input:** «أنا أبيع الخضار على بسطة وأريد أن أصل إلى زبائن أكثر، لكن لا أعرف كيف أبدأ.»
-- **Understood:** new seller, needs guidance, no data yet.
-- **Steps:** business intent → conversational collection (name, city, what he sells, prices, one photo) → draft store → preview → explicit create.
-- **Permissions:** create only after auth; nothing published before confirmation.
-- **Card:** store preview + draft card; progress preserved in conversation.
-- **Failure:** missing photo → the release line refuses publication honestly (`business_profiles.photos` must exist; `0088`).
-- **Tests:** `block-f1-seller`, contact-first suites.
+### AD-06 — Moderation
+- **Steps:** new or edited creative enters a moderation queue → approve, reject with a typed reason, or request a change → only approved creative serves.
+- **Success check:** no creative serves without an approval record; the advertiser sees the reason; the reviewer identity is in the audit log.
+- **Now:** MISSING (no ad moderation queue).
 
-### Scenario 6 — Sports-shoe store
-- **Steps:** same, with a catalogue step; each product becomes a draft, not a live offer.
-- **Success check:** store row + N draft offers + 0 published without approval.
+### AD-07 — Impressions and clicks
+- **Reuse:** `store_promotion_events`, HMAC viewer key.
+- **Success check:** one impression per genuine render; a click is recorded once per viewer and placement window; the viewer key is not reversible to a user.
+- **Now:** PARTIAL (events exist; no click contract confirmed end to end — must be verified before building).
 
-### Scenario 7 — Edit an existing product
-- **Input:** «غيّر سعر هذا الحذاء إلى 35 ديناراً وأضف اللون الأبيض والمقاس 42.»
-- **Steps:** resolve product (`resolveReference`) → validate price and options → pending action → ledger → **re-read the row** → receipt.
-- **Card:** updated product card rendered from the re-read row, not from the request.
-- **Success check:** DB row shows 35000 minor units and the new option values; the receipt id is in the reply.
-- **Failure:** if the write fails, the text must not claim success (`enforceModelAuthority`).
+### AD-08 — Reporting and analytics
+- **Steps:** per campaign and per placement: impressions, clicks, CTR, days served, remaining capacity.
+- **Success check:** totals equal the sum of events; a date range filters consistently; no revenue figure is produced while payments are simulated, and any monetary figure is labelled simulated.
+- **Now:** MISSING (no reporting endpoint).
 
-### Scenario 8 — PDF import → store catalog
-- **Steps:** import → approve → `toSmartCatalogContract` → option engine → offers → store catalog surface.
-- **Success check:** one continuous conversation; the seller never re-types a title.
-- **Gap:** the join between `catalog_imports` items and offer creation is the release line's publish step; the contract projection is FreeBuff's. They must be joined by one adapter.
+### AD-09 — Admin advertising management
+- **Reuse:** `AdminAdPlacements`, `AdminPromotions`, `/admin/commercial-products`.
+- **Work:** moderation queue view, campaign search, forced pause with reason, reporting view.
+- **Success check:** a price change creates a new version and stops the old one; every admin action is audited.
+- **Now:** PARTIAL.
 
----
+### AD-10 — Fraud and invalid traffic
+- **Rules (deterministic):** duplicate viewer key inside a window, impossible click timing, burst from one key, self-view by the owner, click with no preceding impression.
+- **Success check:** flagged events are excluded from reporting and kept for audit; no legitimate event is dropped without a recorded reason.
+- **Now:** MISSING.
 
-## Group C — Search, buying, cards
+### AD-11 — Wallet interfaces and budget controls (no live money)
+- **Work:** typed budget contract (total, spent-simulated, remaining), ledger entry shape, fail-closed stubs, gate `DINAR_JASSIM_ADS_PAYMENTS` off.
+- **Success check:** with the gate off, no charge path can be reached; contracts compile and are covered by tests; no provider call is made.
+- **Now:** PARTIAL (payment state exists; no budget interface).
+- **Boundary:** live payments, collection, refunds, subscriptions and settlements are Claude's phase and are not implemented here.
 
-### Scenario 9 — Black sports shoe under 50
-- **Steps:** intent → `search-query.ts` parse (colour, price ceiling, currency) → SQL search → result set stored.
-- **Card:** product result cards + comparison rail. Prices from rows only.
-- **Success check:** every returned price ≤ ceiling; colour filter is real, not cosmetic.
-- **Failure:** empty → `EMPTY_RESULT_CARD`, never a fabricated product.
-
-### Scenario 10 — Change options
-- **Steps:** option interaction → server quote (`product-options` pricing) → cart line update.
-- **Success check:** server total equals displayed total; availability checked per value.
-
-### Scenario 11 — Compare three
-- **Steps:** selection from result set → comparison surface.
-- **Card:** table ≤ 8 columns; unknown spec → «غير متوفر».
-- **Success check:** no invented rating, no invented delivery time.
-
-### Scenario 12 — Contextual references
-- **Tests:** `arabic-normalization` ordinal and negation cases; `parseContextualReference` correction.
-- **Success check:** «الثاني» maps to the same listing id as the card the user saw.
-
-### Scenario 13 — Contact the seller
-- **Steps:** identify product and seller → auth check → consent-first contact (`0088` public phone + consent) → reveal.
-- **Failure:** guest → explanation, conversation preserved.
-
-### Scenario 14 — Negotiation
-- **Steps:** offer → seller counter → accept/reject, recorded as non-financial deal terms (`DINAR_DEAL_TERMS`).
-- **Rule:** a chat message is never a financial approval. Settlement is out of scope.
+### AD-12 — Ads in the unified conversation, Arabic and RTL
+- **Input:** «روّج لمتجري» / «أعلن عن هذا المنتج».
+- **Steps:** campaign builder inside the conversation → same campaign APIs as AD-02 → result card.
+- **Success check:** one conversation, one campaign, same ids as the dashboard; RTL and LTR at 320/390/768/1440 with no clipped card.
+- **Now:** READY-DESIGN (GSFM-01/02).
 
 ---
 
-## Group D — Unified conversation
-
-### Scenario 15 — General → shopping
-- **Success check:** the product search uses the technical constraints from the previous answer.
-
-### Scenario 16 — Multi-step research and compare
-- **Blocker:** after `searchWeb` the model receives no further tools (trust boundary). One turn cannot research then compare.
-- **Options for the owner:** (a) accept two turns — the assistant says «سأقارن الآن» and continues; (b) allow a server-side comparison step that takes typed search results, not model text; (c) keep the limit and document it.
-- **FreeBuff recommends (b)** with a server-owned summariser that reads only structured fields.
-
-### Scenario 17 — Restore on return
-- **Truth:** conversation, blocks, drafts and result sets are server-side. Composer text, scroll position and open panels are browser-only.
-- **Success check:** after reload, the last result set still answers «الثاني».
-
-### Scenario 18 — Voice, image, file in one task
-- **Current:** voice transcription exists at `/ai/voice-transcription`; the new `/ai/voice/*` has no consumer.
-- **Success check:** a spoken request and a typed follow-up share one conversation id and one result set.
-
----
-
-## Group E — Generative UI
-
-### Scenario 19 — Sales chart
-- **Steps:** data upload → typed rows → series primitive (≤ 24 points) → narrative.
-- **Success check:** chart values equal source values; no smoothing that changes totals.
-
-### Scenarios 20–21 — Architecture diagram, flowchart
-- **State:** MISSING. No diagram primitive.
-- **Proposal:** `DIAGRAM` primitive with typed nodes/edges (see U5 in the smart-UI report). No arbitrary SVG, no image generation, no text rendering inside the graphic.
-
-### Scenario 22 — Dashboard and follow-up edits
-- **Current:** display directives exist (`display-preference.ts:54`), section patching does not.
-- **Success check:** «حوّله جدول» replaces the chart section and keeps the data.
-
----
-
-## Group F — Administration
-
-### Scenario 23 — Users
-- **State:** `routes/admin-*` exist; role and status changes are server-enforced. UI coverage is partial.
-
-### Scenario 24 — Models and providers
-- **State:** routing policy and breakers exist; `/admin/ai/model-prices` exists; no policy UI.
-- **Gap:** no durable provider-health history.
-
-### Scenario 25 — Integrations
-- **State:** `/admin/integrations/readiness` and `/catalog` return `state`, `configured`, `enabled`, `blockedBy`, `costClass`. No revoke or disconnect action for Connect scopes in the panel.
-
-### Scenario 26 — Observability
-- **State:** structured logs, traces and counters exist; counters are in-process and lost on restart.
-
-### Scenario 27 — Audit
-- **State:** action ledger and receipts identify actor, action, time and outcome. Credentials are never logged (`IntegrationError`).
-
----
-
-## Group G — Universal Connect
-
-### Scenario 28 — Discover from URL
-- **State:** `connect/universal-site-ingestor.ts`, `connect/partners.ts`, `routes/connect.ts`.
-
-### Scenario 29 — Permission selection
-- **State:** scopes are stored per connection; discovery is separate from authorization.
-
-### Scenario 30 — Authorized task
-- **State:** action runs through the same ledger and receipt path as marketplace writes.
-
-### Scenario 31 — Service categories
-- **State:** one architecture (discovery → scope → action → receipt). Per-company adapters are explicitly deferred.
-
----
-
-## Acceptance measurements (to run once staging exists)
+## Acceptance measurements
 
 | Metric | How measured | Target |
 |---|---|---|
-| Task completion rate | scenario runs / attempts | ≥ 95% for group A–F |
-| Extraction accuracy | field-by-field comparison to a hand-written fixture | ≥ 98% digital, ≥ 90% OCR |
-| Search accuracy | precision of colour/price filters | 100% (deterministic) |
-| Context continuity | correct id after reload and reference | 100% |
-| Tool correctness | expected tool called, no extra tool | 100% |
-| Permission enforcement | denied write leaves 0 rows | 100% |
-| Card render correctness | SSR snapshot + schema validation | 100% |
+| Task completion rate | scenario runs / attempts | ≥ 95 % for parts 1 and 2 |
+| Extraction accuracy | field-by-field against a hand-written fixture | ≥ 98 % digital, ≥ 90 % OCR |
+| Search accuracy | colour and price filter precision | 100 % (deterministic) |
+| Context continuity | correct id after reload and reference | 100 % |
+| Tool correctness | expected tool called, no extra tool | 100 % |
+| Permission enforcement | denied write leaves 0 rows | 100 % |
+| Ads serving correctness | only approved, paid-or-simulated, in-window creative serves | 100 % |
+| Ads reporting correctness | totals equal event sums | 100 % |
+| Invalid traffic | flagged set matches the fixture set exactly | 100 % |
+| Card render correctness | schema validation plus snapshot | 100 % |
 | Latency | p50/p95 per turn from traces | record, then set |
 | Error rate | typed errors / turns | record |
-| Recovery | retry after provider failure | 100% |
+| Recovery | retry after provider failure | 100 % |
 | Responsive | 320/390/768/1440, RTL/LTR, light/dark | all render, no clipped card |
 
-Negative and hostile cases to include in every run: unauthorized write, malicious URL, duplicate request, malformed model output, provider 500, provider timeout, cancelled turn, expired draft.
+Negative cases in every run: unauthorized write, malicious URL, duplicate request, malformed model output, provider 500, provider timeout, cancelled turn, expired draft, invalid creative, creative awaiting moderation, campaign past `expires_at`, flagged traffic.
