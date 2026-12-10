@@ -137,6 +137,8 @@ export type CardEnvelopeSource = {
   token?: string;
   presentation?: string;
   resultSetId: string;
+  /** The task the card belongs to. Comes from the stored task snapshot, never from the model. */
+  taskId?: string;
   payload: Record<string, unknown>;
   sourceTimestamp: Date;
   expiresAt?: Date | null;
@@ -287,6 +289,7 @@ export function buildCardEnvelope(source: CardEnvelopeSource): CardEnvelope | nu
     surfaceId: `${source.resultSetId}:${surfaceType}`,
     resource,
     conversationId: source.conversationId,
+    ...(source.taskId ? { taskId: source.taskId } : {}),
     context: {
       ...(role ? { role } : {}),
       marketId: source.marketId,
