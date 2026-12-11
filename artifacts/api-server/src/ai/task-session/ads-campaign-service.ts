@@ -37,6 +37,7 @@ import { changePromotion } from "../../lib/promotions.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
 import { adsCampaignAction, type AdsConversationAction } from "./ads-conversation-intent.ts";
+import { gateCampaignCreative } from "./ads-creative-gate.ts";
 import { serializeTaskSession, type TaskActor, type TaskSessionState } from "./task-session.ts";
 import type { ConversationMessageRow } from "./task-session-store.ts";
 
@@ -499,13 +500,41 @@ export async function adsCampaignConversationTurn(input: {
     role: "SELLER",
     ownsListing: Boolean(draft.subjectId) && (await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind: draft.campaignType === "STORE" ? "STORE" : "LISTING", subjectId: draft.subjectId })).subject !== null,
   };
+  // Creative rules and moderation (lib/ads): a campaign is prepared only for a creative that passes
+  // the content rules, and a prepared campaign waits for a reviewer before it may serve.
+  const preparing = resolved.kind === "PREPARE" || resolved.kind === "APPROVE";
+  let review: { state: string; servable: boolean } | null = null;
+  if (preparing && quote.status === "QUOTED" && draft.subjectId && draft.campaignType !== "STORE") {
+    const gate = await gateCampaignCreative({
+      campaignId: draft.draftId,
+      advertiserId: input.actorId,
+      marketId: input.market.id,
+      listingId: draft.subjectId,
+      slot: draft.slot,
+    });
+    if (gate && !gate.ok) {
+      return {
+        turn: surfaceTurn({
+          resultSetId: randomUUID(),
+          resourceIds: [draft.subjectId],
+          prompt: `لم أجهز الحملة: ${gate.message} عدّل إعلانك ثم قل «جهّز الإعلان». لم يتغير أي شيء.`,
+          query: { kind: "ADS_CAMPAIGN", ownerId: input.actorId, view: "REFUSED", code: "CREATIVE_INVALID", issues: gate.issues.map((issue) => ({ field: issue.field, code: issue.code })) },
+        }),
+        taskSession: null,
+        pendingStop: null,
+        card: null,
+        refusal: "CREATIVE_INVALID",
+      };
+    }
+    if (gate?.ok) review = { state: gate.review.state, servable: gate.servable };
+  }
   const turn = applyAdsCampaignTurn({
     conversationId: input.conversationId,
     state: restored?.state ?? null,
     actor,
     draft,
     quote,
-    prepare: resolved.kind === "PREPARE" || resolved.kind === "APPROVE",
+    prepare: preparing,
     approve: resolved.kind === "APPROVE",
   });
   const card = adsSellerCard({ draft, quote, turn });
@@ -547,6 +576,7 @@ export async function adsCampaignConversationTurn(input: {
         : "لم تُجهّز الحملة بعد. قل «جهّز الإعلان» بعد اكتمال الاختيارات.",
     "يمكنك تغيير الموضع أو المدة في أي وقت دون إعادة بقية الاختيارات.",
   );
+  if (review) lines.push("الإعلان اجتاز قواعد المحتوى، وسيُراجَع قبل أن يظهر لأي أحد.");
 
   return {
     turn: surfaceTurn({
@@ -561,6 +591,7 @@ export async function adsCampaignConversationTurn(input: {
         stage: turn.stage,
         campaignState: turn.campaignState,
         card,
+        ...(review ? { creativeReview: review } : {}),
         // The route stores this beside the assistant message; the next turn restores from it.
         taskSession: serializeTaskSession(turn.state),
       },

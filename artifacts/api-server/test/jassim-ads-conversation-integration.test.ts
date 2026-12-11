@@ -294,3 +294,32 @@ test("JC-15 «موافق» outside a campaign draft is not an Ads approval", asy
   assert.equal(reply.card, null, "no campaign draft is created from an approval word");
   assert.equal((await storedSnapshot(fresh)).count, 0, "no Ads task was stored");
 });
+
+test("JC-16 a valid creative passes the content rules and waits for review before it may serve", async () => {
+  const fresh = await conversation(seller);
+  await turn(seller, fresh, "جاسم، أريد أن أروج بضاعتي");
+  await turn(seller, fresh, "اجعل الحملة لمدة أسبوع");
+  const reply = await turn(seller, fresh, "جهّز الإعلان");
+  assert.equal(reply.status, 200, reply.raw);
+  assert.match(reply.body, /اجتاز قواعد المحتوى، وسيُراجَع قبل أن يظهر/, reply.raw);
+  assert.notEqual(reply.card?.state, "ACTIVE");
+});
+
+test("JC-17 a creative that breaks the content rules is refused and nothing is prepared", async () => {
+  const third = await account("creative");
+  const listingId = await publish(third, `سماعة ${run}`, "20.000");
+  const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
+  // A phone number in the ad title breaks the content rules (contact details stay behind the card).
+  await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), title: "سماعة اتصل 0791234567" } }).where(eq(offers.id, listingId));
+  const fresh = await conversation(third);
+  await turn(third, fresh, "جاسم، أريد أن أروج بضاعتي");
+  await turn(third, fresh, "اجعل الحملة لمدة أسبوع");
+  const before = await storedSnapshot(fresh);
+  const reply = await turn(third, fresh, "جهّز الإعلان");
+  assert.equal(reply.status, 200, reply.raw);
+  assert.match(reply.body, /لم أجهز الحملة/, reply.raw);
+  assert.match(reply.body, /رقم هاتف/, reply.raw);
+  assert.equal(reply.card, null, "a refused creative shows no prepared card");
+  const after = await storedSnapshot(fresh);
+  assert.equal(after.count, before.count, "the refusal stored no new campaign state");
+});
