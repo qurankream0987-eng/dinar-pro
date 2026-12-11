@@ -13,6 +13,7 @@ import { and, eq } from "drizzle-orm";
 import { db, messages, offers, pool, users } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -115,6 +116,10 @@ async function turn(actor: Actor, conversationId: string, message: string) {
   const payload = blocks.find((block: any) => block?.payload?.card || block?.payload?.resultSetId)?.payload ?? {};
   return { status: response.status, data, raw, payload, card: payload.adsCampaign ?? null, body: String(data?.assistantMessage?.body ?? "") };
 }
+
+// The suite seeds the approved catalog cells itself (insert-only, idempotent), so a fresh database
+// passes without an external step.
+await seedApprovedAdCatalog({ marketCode: "JO" });
 
 const seller = await account("seller");
 const other = await account("other");
@@ -269,4 +274,23 @@ test("JC-13 the Ads turn uses the signed-in actor, never a client-sent owner id"
   const sellerRows = await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, seller.id));
   assert.ok(sellerRows.length >= 2);
   assert.equal((await db.select({ id: users.id }).from(users).where(eq(users.id, intruder.id))).length, 1);
+});
+
+test("JC-14 a bare «نعم» with no pending stop is not claimed by Ads", async () => {
+  const fresh = await conversation(seller);
+  for (const word of ["نعم", "تمام", "لا"]) {
+    const reply = await turn(seller, fresh, word);
+    assert.equal(reply.status, 200, reply.raw);
+    assert.doesNotMatch(reply.body, /طلب إيقاف معلّق|لم يتغير شيء\.$/, `«${word}» must reach the other handlers`);
+    assert.equal(reply.card, null, `«${word}» opens no Ads card`);
+  }
+  assert.equal((await storedSnapshot(fresh)).count, 0, "no Ads task was stored");
+});
+
+test("JC-15 «موافق» outside a campaign draft is not an Ads approval", async () => {
+  const fresh = await conversation(seller);
+  const reply = await turn(seller, fresh, "موافق على السعر");
+  assert.equal(reply.status, 200, reply.raw);
+  assert.equal(reply.card, null, "no campaign draft is created from an approval word");
+  assert.equal((await storedSnapshot(fresh)).count, 0, "no Ads task was stored");
 });

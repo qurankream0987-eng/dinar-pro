@@ -376,7 +376,12 @@ export async function adsCampaignConversationTurn(input: {
   const restored = restoreAdsTurn({ conversationId: input.conversationId, rows });
   // A slot, a duration or a budget question is an Ads turn only inside a campaign this
   // conversation already holds: outside it, the rest of the conversation keeps its routing.
-  if (!restored && action && ["SLOT", "DAYS", "BUDGET"].includes(action.kind)) return null;
+  // An approval word («موافق», «اعتمد») is an Ads approval only inside a campaign this conversation
+  // already holds; elsewhere it belongs to a negotiation, a deal or another review.
+  if (!restored && action && ["SLOT", "DAYS", "BUDGET", "APPROVE"].includes(action.kind)) return null;
+  // A bare yes/no («نعم», «تمام», «لا») answers a stop question only when one is pending in this
+  // conversation; otherwise the other handlers (promotion payment review, negotiation…) get it.
+  if (action && (action.kind === "CONFIRM_STOP" || action.kind === "CANCEL_STOP") && !pendingStopFromMessages(rows)) return null;
   const lifecycle = ["LIST_CAMPAIGNS", "CAMPAIGN_DETAILS", "STOP_CAMPAIGN", "CONFIRM_STOP", "CANCEL_STOP"].includes(action?.kind ?? "");
   if (lifecycle && action) {
     return lifecycleTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, action, rows, state: restored?.state ?? null });
