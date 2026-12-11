@@ -108,6 +108,7 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // Core readiness (06/12): additive driver public contact, sale reports and publication audit.
   { tag: "0088_contact_first_readiness", sha256: "fbbe01d1ea60e9b75f8b45d36556256196b7912bc7dfb592ed30933bd56c9ef6" },
   { tag: "0089_push_tokens", sha256: "8a446824ddd84be143065a3415fc57d28d12b13ff7aa1bdc8cadc0b5efd0e528" },
+  { tag: "0090_top_bar_placement", sha256: "3dd7bd9562591b11a2a276c84d7ac9aacc720ba917f61f8078f3eeecd90708b6" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

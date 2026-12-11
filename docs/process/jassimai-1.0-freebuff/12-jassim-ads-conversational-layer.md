@@ -15,7 +15,7 @@ after that commit. Nothing here is marked VERIFIED without a run that was actual
 | `src/ai/conversation-runtime.ts` | One early gate: a sentence the Ads layer reads deterministically is answered by it, not by search or advice | Runtime routing, unchanged for every other sentence |
 | `src/routes/ai.ts` | Stores and serves the Ads block: `payload.adsCampaign` beside `resultSetId`, surface token `PROMOTION` | Existing `SURFACE` block, `CardEnvelope` |
 | `lib/api-zod`, `lib/api-spec/openapi.yaml` | The history response and the block schema carry `adsCampaign` and the `PROMOTION` surface token | Generated schema, one optional field |
-| `lib/db/drizzle/0089_top_bar_placement.sql` | Widens the placement and promotion-type checks so `TOP_BAR` / `TOP_BAR_AD` are legal rows | Existing constraints, widening only |
+| `lib/db/drizzle/0090_top_bar_placement.sql (renumbered from 0089 on integration: 0089 is push_tokens)` | Widens the placement and promotion-type checks so `TOP_BAR` / `TOP_BAR_AD` are legal rows | Existing constraints, widening only |
 | `src/scripts/seed-dev-ad-catalog.ts` | Seeds the approved price cells as `promotion_products` rows (PERIOD rows, one per duration) | The catalog table, no price in code |
 
 No second campaign engine, no second action system, no price literal, no new table.

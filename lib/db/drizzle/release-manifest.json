@@ -358,5 +358,9 @@
   {
     "tag": "0089_push_tokens",
     "sha256": "8a446824ddd84be143065a3415fc57d28d12b13ff7aa1bdc8cadc0b5efd0e528"
+  },
+  {
+    "tag": "0090_top_bar_placement",
+    "sha256": "3dd7bd9562591b11a2a276c84d7ac9aacc720ba917f61f8078f3eeecd90708b6"
   }
 ]
