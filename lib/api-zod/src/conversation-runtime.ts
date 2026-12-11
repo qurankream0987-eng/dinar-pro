@@ -80,6 +80,7 @@ export const CONVERSATION_SURFACE_FAMILIES = {
     "DELIVERY_NOTICE",
   ],
   promotion: [
+    "PROMOTION",
     "PROMOTION_OPTIONS",
     "PROMOTION_REVIEW",
     "PROMOTION_STATUS",

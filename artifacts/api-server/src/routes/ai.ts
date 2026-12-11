@@ -344,6 +344,8 @@ const SurfaceBlock = z.object({
     dealCard: z.record(z.string(), z.unknown()).optional(),
     merchantPolicy: z.record(z.string(), z.unknown()).optional(),
     promotion: z.record(z.string(), z.unknown()).optional(),
+    // Jassim Ads: the conversational campaign card (draft, price from the catalog, honesty state).
+    adsCampaign: z.record(z.string(), z.unknown()).optional(),
     driver: z.record(z.string(), z.unknown()).optional(),
     provider: z.record(z.string(), z.unknown()).optional(),
     advice: z.record(z.string(), z.unknown()).optional(),
@@ -2544,6 +2546,11 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         employment: toolResult.employment,
         delivery: toolResult.delivery,
         promotion: toolResult.promotion,
+        // Jassim Ads: the seller-builder card the Ads turn built from the stored task snapshot.
+        adsCampaign:
+          (toolResult.query as { kind?: unknown; card?: unknown } | null)?.kind === "ADS_CAMPAIGN"
+            ? (toolResult.query as { card?: unknown }).card
+            : undefined,
         commerce: toolResult.commerce,
         tutorial: toolResult.tutorial,
         driver: toolResult.driver,
@@ -2572,6 +2579,11 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             currency: market.currencyCode,
             token: toolResult.surface,
             resultSetId,
+            // The task comes from the server's own turn (the stored task snapshot), never the model.
+            ...(typeof (toolResult.query as { taskId?: unknown } | null)?.taskId === "string" &&
+            /^[A-Za-z0-9:_-]{4,80}$/.test(String((toolResult.query as { taskId: string }).taskId))
+              ? { taskId: String((toolResult.query as { taskId: string }).taskId) }
+              : {}),
             payload: surfacePayload,
             sourceTimestamp: new Date(),
           }) ?? undefined,
@@ -2593,7 +2605,19 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             body,
             contentType: "TEXT",
             // NEXT G2: inquiry answers quote the other party's words; they never become model history.
-            metadata: { replyToMessageId: userMessageId, ...(toolResult.inquiry ? { inquiryContent: true } : {}), ...(actionReceipts.length ? { actionReceipts } : {}) },
+            // Jassim Ads: the task snapshot beside this message is what the next turn restores from,
+            // and a pending stop is remembered until the seller confirms or cancels it.
+            metadata: {
+              replyToMessageId: userMessageId,
+              ...(toolResult.inquiry ? { inquiryContent: true } : {}),
+              ...(actionReceipts.length ? { actionReceipts } : {}),
+              ...((toolResult.query as { taskSession?: unknown } | null)?.taskSession
+                ? { taskSession: (toolResult.query as { taskSession: unknown }).taskSession }
+                : {}),
+              ...((toolResult.query as { adsPendingStop?: unknown } | null)?.adsPendingStop
+                ? { adsPendingStop: (toolResult.query as { adsPendingStop: unknown }).adsPendingStop }
+                : {}),
+            },
           })
           .returning();
         await tx
