@@ -84,6 +84,21 @@ pass on a freshly seeded database and fail if the same database already holds pa
 earlier run (CMP-10, TGT). This is test data residue, not a code path: each run below used a freshly
 seeded database.
 
+### Four tests that failed earlier in this round, and why
+
+All four failed after the wiring and TOP_BAR changes of this round. None of them failed before the
+round started. Each was fixed; none is skipped or hidden.
+
+| Suite | Test | Error seen | Cause | Fix |
+| --- | --- | --- | --- | --- |
+| `ads-conversational-campaign` | ADS-CQ-05: a slot with no serving product is reported, never priced by guess | `'TOP_BAR' !== null` | the test asserted TOP_BAR had no catalog placement; the round maps it to a sold placement | the test now checks `BELOW_ANSWER` (no placement) and asserts TOP_BAR is mapped |
+| `ads-conversational-campaign` | ADS-CQ-08: a listing slot does not silently take a store campaign | `'DURATION_NOT_PRICED' !== 'SUBJECT_NOT_ELIGIBLE'` | the engine now picks a PERIOD row by the draft's days, so 3 days on a 7-day row is refused before the subject rule is read | the fixture uses 7 days on the listing-only TOP_BAR row, so the subject rule is the one under test |
+| `jassim-ads-campaigns` | GSFM-01: Jassim Go Sell for Me in the conversation | `undefined !== 'CAMPAIGN_ANALYTICS'` for `report.commerce.view` | the new route gate read «كيف تسير حملاتي» as an Ads list turn | report phrasing (`كيف تسير`, `تسير`, `أداء`) is excluded from the Ads list intent; commerce analytics keeps that turn |
+| `jassim-ads-campaigns` | GSFM-02: a store owner: «روّج لمتجري» opens the store builder | body did not match `/خطة ترويج متجر/` | the new bridge took the store sentence | the bridge declines `STORE`; the existing store plan keeps its routing |
+
+`CMP-10` and `TGT-01..05` also appeared in one run on a reused database (after earlier runs had
+filled the display slots). They pass on a freshly seeded database and were not changed.
+
 ### The 25 required scenarios — honest status
 
 | # | Scenario | Status |
