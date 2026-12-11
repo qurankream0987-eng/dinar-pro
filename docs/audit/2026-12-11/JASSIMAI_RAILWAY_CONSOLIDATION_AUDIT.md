@@ -1,5 +1,7 @@
 # JassimAI — Railway infrastructure discovery and consolidation audit
 
+> **Superseded in part by `JASSIMAI_RAILWAY_AUDIT_PHASE2.md`.** The qa-lab database is **not empty**: it is a restored copy of production (151 tables, 80 migrations, per its own backup job). The row counts below are PostgreSQL statistics estimates. Where the two documents differ, Phase 2 is authoritative.
+
 **Date:** 2026-12-11. **Mode:** read-only. Nothing in Railway was created, changed, deployed, restarted or deleted.
 
 **Evidence sources:**
