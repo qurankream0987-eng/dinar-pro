@@ -73,6 +73,7 @@ export * from './aiTutorialPayloadId';
 export * from './aiTutorialPayloadStepsItem';
 export * from './aiUiBlock';
 export * from './aiUiBlockPayload';
+export * from './aiUiBlockPayloadAdsCampaign';
 export * from './aiUiBlockPayloadAdvice';
 export * from './aiUiBlockPayloadAttributes';
 export * from './aiUiBlockPayloadAuthMode';

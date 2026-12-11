@@ -2974,6 +2974,7 @@ export const AiUiBlockPayloadSurface = {
   DEAL_CARD: 'DEAL_CARD',
   MERCHANT_POLICY_REVIEW: 'MERCHANT_POLICY_REVIEW',
   CATALOG_IMPORT: 'CATALOG_IMPORT',
+  PROMOTION: 'PROMOTION',
 } as const;
 
 export type AiTutorialPayloadId = typeof AiTutorialPayloadId[keyof typeof AiTutorialPayloadId];
@@ -3334,6 +3335,11 @@ export const AiUiBlockPayloadMemoryView = {
   MEMORY_UPDATED: 'MEMORY_UPDATED',
 } as const;
 
+/**
+ * The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.
+ */
+export type AiUiBlockPayloadAdsCampaign = { [key: string]: unknown };
+
 export type AiUiBlockPayloadDraft = { [key: string]: unknown };
 
 /**
@@ -3488,6 +3494,8 @@ export type AiUiBlockPayloadControl = { [key: string]: unknown };
 export type AiUiBlockPayloadCommerce = { [key: string]: unknown };
 
 export type AiUiBlockPayload = {
+  /** The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage. */
+  adsCampaign?: AiUiBlockPayloadAdsCampaign;
   draft?: AiUiBlockPayloadDraft;
   draftStep?: string;
   /** Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL). */
