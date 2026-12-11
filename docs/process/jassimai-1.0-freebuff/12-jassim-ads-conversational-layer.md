@@ -1,7 +1,7 @@
 # Jassim Ads — conversational layer, final evidence and limits
 
-Branch: `freebuff/jassimai-1.0-build`. Final commit: `PENDING_SHA` (the commit that contains this
-file). Nothing here is marked VERIFIED without a run that was actually made.
+Branch: `freebuff/jassimai-1.0-build`. Code commit under test: `5cd4c31`. Only this note changed
+after that commit. Nothing here is marked VERIFIED without a run that was actually made.
 
 ## 1. What is wired (reuse first)
 
