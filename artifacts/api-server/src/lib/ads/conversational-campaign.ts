@@ -59,7 +59,7 @@ export const SLOT_LABELS: Record<AdSlot, string> = {
 export const SLOT_CATALOG_PLACEMENT: Record<AdSlot, string | null> = {
   MAIN: "HERO",
   SIDEBAR: "SIDEBAR",
-  TOP_BAR: null,
+  TOP_BAR: "TOP_BAR",
   BELOW_ANSWER: null,
   IN_CONVERSATION: "SPONSORED_RECOMMENDATION",
 };
@@ -271,23 +271,42 @@ export function quoteCampaignDraft(input: {
   }
   const slot = draft.slot as AdSlot;
   const placement = SLOT_CATALOG_PLACEMENT[slot];
+  const openSlots = (Object.keys(SLOT_CATALOG_PLACEMENT) as AdSlot[]).filter((key) => {
+    const id = SLOT_CATALOG_PLACEMENT[key];
+    return id !== null && catalog.some((candidate) => candidate.placement === id && candidate.available);
+  });
   if (!placement) {
     return {
       status: "NOT_QUOTABLE",
       draftId: draft.draftId,
       code: "SLOT_NOT_CONFIGURED",
-      message: `${SLOT_LABELS[slot]} غير مهيأ للبيع بعد. المواضع المتاحة الآن: الرئيسي والجانبي.`,
+      message: `${SLOT_LABELS[slot]} غير مهيأ للبيع بعد.${openSlots.length ? ` المواضع المتاحة الآن: ${openSlots.map((key) => SLOT_LABELS[key]).join("، ")}.` : ""}`,
       missing: ["slot"],
     };
   }
-  const row = catalog.find((candidate) => candidate.placement === placement);
-  if (!row) {
+  // A placement may sell one row per approved duration (PERIOD) or one per-day row (DAY). The row
+  // is chosen by the seller's own duration; a duration the catalog does not sell is never priced.
+  const placementRows = catalog.filter((candidate) => candidate.placement === placement);
+  if (!placementRows.length) {
     return {
       status: "NOT_QUOTABLE",
       draftId: draft.draftId,
       code: "PLACEMENT_NOT_SOLD",
       message: "لا يوجد سعر معتمد لهذا الموضع في سوقك. لم أحسب أي مبلغ.",
       missing: ["slot"],
+    };
+  }
+  const wantedDays = draft.days as number;
+  const row =
+    placementRows.find((candidate) => candidate.pricingUnit === "DAY") ??
+    placementRows.find((candidate) => candidate.durationDays === wantedDays);
+  if (!row) {
+    return {
+      status: "NOT_QUOTABLE",
+      draftId: draft.draftId,
+      code: "DURATION_NOT_PRICED",
+      message: `${SLOT_LABELS[slot]} يُباع للمدد: ${[...new Set(placementRows.map((candidate) => candidate.durationDays))].sort((a, b) => a - b).map((days) => `${days}`).join("، ")} يومًا. اختر إحدى هذه المدد.`,
+      missing: ["days"],
     };
   }
   if (!row.available) {

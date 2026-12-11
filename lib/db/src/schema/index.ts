@@ -490,20 +490,20 @@ export const promotionProducts = pgTable(
     ),
     check(
       "promotion_products_placement_valid",
-      sql`${t.placement} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR', 'NONE')`,
+              sql`${t.placement} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR', 'TOP_BAR', 'NONE')`,
     ),
     check(
       "promotion_products_type_valid",
-      sql`${t.productType} IN ('STANDARD_PROMOTION', 'FEATURED_LISTING', 'VIP_LISTING', 'REFRESH_LISTING', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND_CAPTURE', 'PROMOTION_BUNDLE', 'EXTRA_LISTING_QUOTA', 'DINAR_BUSINESS', 'SPONSORED_SURFACE', 'HERO_BANNER', 'SIDEBAR_AD')`,
+              sql`${t.productType} IN ('STANDARD_PROMOTION', 'FEATURED_LISTING', 'VIP_LISTING', 'REFRESH_LISTING', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND_CAPTURE', 'PROMOTION_BUNDLE', 'EXTRA_LISTING_QUOTA', 'DINAR_BUSINESS', 'SPONSORED_SURFACE', 'HERO_BANNER', 'SIDEBAR_AD', 'TOP_BAR_AD')`,
     ),
     // Each product type has exactly one placement; listing products need a category.
     check(
       "promotion_products_type_placement",
-      sql`(${t.productType}, ${t.placement}) IN (('STANDARD_PROMOTION', 'SEARCH_AND_CHAT'), ('FEATURED_LISTING', 'FEATURED'), ('VIP_LISTING', 'VIP'), ('REFRESH_LISTING', 'REFRESH'), ('SPONSORED_SEARCH', 'SPONSORED_SEARCH'), ('SPONSORED_RECOMMENDATION', 'SPONSORED_RECOMMENDATION'), ('DEMAND_CAPTURE', 'DEMAND'), ('PROMOTION_BUNDLE', 'NONE'), ('EXTRA_LISTING_QUOTA', 'NONE'), ('DINAR_BUSINESS', 'NONE'), ('SPONSORED_SURFACE', 'NONE'), ('HERO_BANNER', 'HERO'), ('SIDEBAR_AD', 'SIDEBAR'))`,
+              sql`(${t.productType}, ${t.placement}) IN (('STANDARD_PROMOTION', 'SEARCH_AND_CHAT'), ('FEATURED_LISTING', 'FEATURED'), ('VIP_LISTING', 'VIP'), ('REFRESH_LISTING', 'REFRESH'), ('SPONSORED_SEARCH', 'SPONSORED_SEARCH'), ('SPONSORED_RECOMMENDATION', 'SPONSORED_RECOMMENDATION'), ('DEMAND_CAPTURE', 'DEMAND'), ('PROMOTION_BUNDLE', 'NONE'), ('EXTRA_LISTING_QUOTA', 'NONE'), ('DINAR_BUSINESS', 'NONE'), ('SPONSORED_SURFACE', 'NONE'), ('HERO_BANNER', 'HERO'), ('SIDEBAR_AD', 'SIDEBAR'), ('TOP_BAR_AD', 'TOP_BAR'))`,
     ),
     check(
       "promotion_products_category_scope",
-      sql`(${t.placement} = 'NONE' AND ${t.categoryId} IS NULL) OR ${t.placement} IN ('HERO', 'SIDEBAR') OR (${t.placement} NOT IN ('NONE', 'HERO', 'SIDEBAR') AND ${t.categoryId} IS NOT NULL)`,
+              sql`(${t.placement} = 'NONE' AND ${t.categoryId} IS NULL) OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR') OR (${t.placement} NOT IN ('NONE', 'HERO', 'SIDEBAR', 'TOP_BAR') AND ${t.categoryId} IS NOT NULL)`,
     ),
     check("promotion_products_pricing_unit_valid", sql`${t.pricingUnit} IN ('PERIOD', 'DAY')`),
     check(
@@ -512,7 +512,7 @@ export const promotionProducts = pgTable(
     ),
     check(
       "promotion_products_subject_kinds_valid",
-      sql`jsonb_typeof(${t.subjectKinds}) = 'array' AND jsonb_array_length(${t.subjectKinds}) >= 1 AND ${t.subjectKinds} <@ '["LISTING", "STORE"]'::jsonb AND (NOT (${t.subjectKinds} ? 'STORE') OR ${t.placement} IN ('HERO', 'SIDEBAR'))`,
+              sql`jsonb_typeof(${t.subjectKinds}) = 'array' AND jsonb_array_length(${t.subjectKinds}) >= 1 AND ${t.subjectKinds} <@ '["LISTING", "STORE"]'::jsonb AND (NOT (${t.subjectKinds} ? 'STORE') OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR'))`,
     ),
     check("promotion_products_capacity_valid", sql`${t.capacity} IS NULL OR (${t.capacity} >= 1 AND ${t.capacity} <= 1000)`),
     check("promotion_products_description_length", sql`char_length(${t.description}) <= 300`),

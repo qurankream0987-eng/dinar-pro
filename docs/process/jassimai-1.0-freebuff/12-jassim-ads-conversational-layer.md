@@ -1,19 +1,24 @@
-# Jassim Ads — conversational layer, evidence and limits
+# Jassim Ads — conversational layer, final evidence and limits
 
-Branch: `freebuff/jassimai-1.0-build`. This note covers the work added after commit `13078fd`.
-It lists what runs, what is tested, what is not connected, and why. Nothing here is marked
-VERIFIED without a run that was actually made.
+Branch: `freebuff/jassimai-1.0-build`. Final commit: `PENDING_SHA` (the commit that contains this
+file). Nothing here is marked VERIFIED without a run that was actually made.
 
-## 1. What was added (reuse first)
+## 1. What is wired (reuse first)
 
 | File | Job | Reuses |
 | --- | --- | --- |
-| `artifacts/api-server/src/lib/ads/conversational-campaign.ts` | One campaign draft built over turns: type, subject, slot, days, products; quote, budget, state, servability, fingerprint, audit events | `promotion_products` catalog rows (server-read), `CampaignState` vocabulary |
-| `artifacts/api-server/src/lib/ads/payment-contract.ts` | Typed payment and wallet ports, provider-return verifier, payment card, test-only adapter | Existing provider/billing seam (`promotion-billing.ts`) concepts; no new financial engine |
-| `artifacts/api-server/src/ai/task-session/ads-campaign-turn.ts` | Turn bridge: draft + quote → `ADS_CAMPAIGN` task events; restore from stored snapshot; seller card view | `task-session.ts` engine, `task-session-store.ts` jsonb snapshot |
-| `artifacts/api-server/test/ads-*.test.ts` (3 files) | 41 tests: draft, quote, budget, payment, task turn, restore | `node:test`, no database |
+| `src/lib/ads/conversational-campaign.ts` | One draft over turns: type, subject, slot, days, products; quote, budget, state, servability, fingerprint, audit events | `promotion_products` rows read by the server; the existing `CampaignState` vocabulary |
+| `src/lib/ads/payment-contract.ts` | Typed payment and wallet ports, provider-return verifier, payment card, test-only adapter | The existing provider/billing seam; no new financial engine |
+| `src/ai/task-session/ads-conversation-intent.ts` | One deterministic reading of the seller's sentence into at most one choice | Arabic folding (`arabic-normalization.ts`), the slot and type lists |
+| `src/ai/task-session/ads-campaign-service.ts` | Turn service: restore the stored task, apply the one change, read the catalog, quote, build the card, list/detail/stop | Task session engine, `promotion_products`, the existing promotion lifecycle (`changePromotion`) |
+| `src/ai/task-session/ads-campaign-turn.ts` | Turn bridge: draft + quote → `ADS_CAMPAIGN` task events; restore from the stored snapshot; seller card view | `task-session.ts`, `task-session-store.ts` jsonb snapshot |
+| `src/ai/conversation-runtime.ts` | One early gate: a sentence the Ads layer reads deterministically is answered by it, not by search or advice | Runtime routing, unchanged for every other sentence |
+| `src/routes/ai.ts` | Stores and serves the Ads block: `payload.adsCampaign` beside `resultSetId`, surface token `PROMOTION` | Existing `SURFACE` block, `CardEnvelope` |
+| `lib/api-zod`, `lib/api-spec/openapi.yaml` | The history response and the block schema carry `adsCampaign` and the `PROMOTION` surface token | Generated schema, one optional field |
+| `lib/db/drizzle/0089_top_bar_placement.sql` | Widens the placement and promotion-type checks so `TOP_BAR` / `TOP_BAR_AD` are legal rows | Existing constraints, widening only |
+| `src/scripts/seed-dev-ad-catalog.ts` | Seeds the approved price cells as `promotion_products` rows (PERIOD rows, one per duration) | The catalog table, no price in code |
 
-No second card engine, no second action system, no price literal, no new table, no migration.
+No second campaign engine, no second action system, no price literal, no new table.
 
 ### Placement mapping (read from the serving catalog, not invented)
 
@@ -22,89 +27,119 @@ No second card engine, no second action system, no price literal, no new table, 
 | `MAIN` (الرئيسي) | `HERO` | mapped |
 | `SIDEBAR` (الجانبي) | `SIDEBAR` | mapped |
 | `IN_CONVERSATION` (سياقي) | `SPONSORED_RECOMMENDATION` | mapped |
-| `TOP_BAR` (فوق المحادثة) | — | **not configured**: no placement product exists |
-| `BELOW_ANSWER` | — | **not configured** |
+| `TOP_BAR` (فوق المحادثة) | `TOP_BAR` | **mapped**; listing subjects only; rows 3/3, 7/6, 14/10, 30/18 JOD |
+| `BELOW_ANSWER` | — | not configured; `SLOT_NOT_CONFIGURED` with the open slots |
 
-The top bar is not priced from code. Its owner-approved cells (3/6/10/18) stay catalog data; until a
-`TOP_BAR` placement product exists, the turn answers `SLOT_NOT_CONFIGURED` with the available slots.
-A price is never guessed and an unavailable slot is never swapped silently.
+Approved HERO cells: 3/8, 7/15, 14/27 JOD. Every amount comes from a `promotion_products` row the
+server reads. A missing row, an unapproved duration or a refused subject gives no amount.
 
-### Pricing and money rules held in code
+### Routing guards held in code
 
-- every amount comes from catalog rows the server read; `CatalogRow` is the only price input;
-- `PLACEMENT_NOT_SOLD` when the catalog holds no row, `DURATION_NOT_PRICED` when the days are outside
-  the product's own limits, `SUBJECT_NOT_ELIGIBLE` when the catalog's `subjectKinds` or its own
-  availability reason refuses the subject, `PRICE_CURRENCY_MISMATCH` when wallet and price currencies differ;
-- `campaignStateAfterQuote` never returns `ACTIVE`; the highest state is `READY_FOR_OWNER_APPROVAL`;
-- `verifyProviderReturn` returns `PROVIDER_NOT_LIVE` for the mock adapter, and refuses a different
-  amount, currency or intent; a repeated provider event is `DUPLICATE`, never a second charge;
-- `isCampaignServable` refuses an ended, paused, scheduled-in-the-future or expired campaign.
+- a slot, a duration or a budget sentence is an Ads turn only inside a campaign this conversation
+  already holds; otherwise the other handlers keep their routing;
+- a store sentence (`أريد ترويج متجري`) keeps the existing store plan (HERO/SIDEBAR options and
+  commerce analytics); this builder serves listing subjects only;
+- `كيف تسير حملاتي` / `نتائج` / `تقرير` keep the commerce analytics view; `حملاتي` / `حملاتي النشطة`
+  open the Ads list;
+- the signed-in actor is the only owner; no client-sent id is trusted (`ownedConversation`, task
+  owner checks, `ownSubject`).
 
-### Continuity
+### Lifecycle
 
-`pullDraft`-free design: a choice change is one `applyDraftChoice` call that keeps every other
-field. The task keeps the choices as string facts, so the newest assistant message's jsonb snapshot
-restores them (`restoreAdsTurn`). A snapshot from another conversation is refused.
+A campaign never reaches `ACTIVE`. The highest state is `READY_FOR_OWNER_APPROVAL`, or
+`AWAITING_PAYMENT_INTEGRATION` when the wallet is unavailable or the amount is not covered. Stop
+needs an explicit confirmation and then uses the existing promotion lifecycle (`changePromotion`
+CANCEL); a stop request without a campaign changes nothing.
 
-## 2. Tests run
+## 2. Tests run (exact commands, exact results)
 
-Command (from `artifacts/api-server`):
+Disposable local PostgreSQL 19 on `127.0.0.1:55432`. Database `dinar_test_final2`, created empty,
+90/90 checked-in migrations applied, development seed plus the ad catalog rows (`inserted: 7`).
+No model key is present; the runner blocks model calls.
 
 ```
-node --test test/task-session.test.ts test/task-session-store.test.ts \
-  test/task-session-scenarios.test.ts test/ads-workflow.test.ts \
-  test/ads-creative-validation.test.ts test/ads-conversational-campaign.test.ts \
-  test/ads-payment-contract.test.ts test/ads-campaign-turn.test.ts
+cd artifacts/api-server
+NODE_ENV=development SESSION_SECRET=... \
+DINAR_DEV_DATABASE_URL=postgres://postgres@127.0.0.1:55432/dinar_test_final2 \
+BDINAR_DISPOSABLE_TEST_DATABASE=1 BDINAR_TEST_DATABASE=development \
+BDINAR_DISPOSABLE_ACCEPTANCE_DB=1 BDINAR_PROMOTIONS_ENABLED=true BDINAR_BLOCK_MODEL_CALLS=1 \
+node test/run.mjs <suite>.test
 ```
 
-Result: **98 tests, 98 pass, 0 fail** (41 of them new).
+| Suite | Tests | Pass | Fail | Kind |
+| --- | --- | --- | --- | --- |
+| `jassim-ads-conversation-integration` | 13 | 13 | 0 | real HTTP route, real signup, real listings, real catalog rows, real task snapshot |
+| `jassim-ads-campaigns` | 16 | 16 | 0 | HTTP route, database, display placements, contextual targeting, store plan |
+| `ads-conversational-campaign` | 19 | 19 | 0 | pure engine: draft, quote, budget, state |
+| `ads-campaign-turn` | 14 | 14 | 0 | task engine: open, change, prepare, approve, restore, ownership |
+| `ads-payment-contract` | 8 | 8 | 0 | typed payment seam: refusal, amount, currency, intent, duplicate, mock is TEST_ONLY |
+| `promotion-intent` | 6 | 6 | 0 | promotion intent reading |
+| `promotion-provider-neutral` | 4 | 4 | 0 | provider-neutral promotion billing |
+| **Total** | **80** | **80** | **0** | |
 
-`tsc -p artifacts/api-server/tsconfig.json --noEmit`: 0 errors.
+`tsc -p artifacts/api-server/tsconfig.json --noEmit`: 0 errors on this commit.
 
-## 3. The 25 required scenarios — honest status
+`jassim-ads-campaigns` holds display-placement tests that fill the limited HERO/SIDEBAR slots. They
+pass on a freshly seeded database and fail if the same database already holds paid campaigns from an
+earlier run (CMP-10, TGT). This is test data residue, not a code path: each run below used a freshly
+seeded database.
+
+### The 25 required scenarios — honest status
 
 | # | Scenario | Status |
 | --- | --- | --- |
-| 1 | Seller starts a campaign from conversation | ENGINE TESTED (draft → quote → task) |
+| 1 | Seller starts a campaign from conversation | HTTP TESTED (JC-01) |
 | 2 | Jassim suggests a campaign in context | IMPLEMENTED earlier (`adsOpportunities`), not re-tested here |
-| 3 | Seller chooses product promotion | UNIT TESTED (ADS-CQ-03, ADS-TASK-10) |
-| 4 | Seller chooses store promotion | UNIT TESTED (ADS-CQ-01, ADS-TASK-01) |
-| 5 | Seller chooses the sidebar | UNIT TESTED (ADS-TASK-01) |
-| 6 | Seller changes placement after creation | UNIT TESTED (ADS-CQ-02, ADS-TASK-02) |
-| 7 | Seller changes duration | UNIT TESTED (ADS-CQ-03) |
-| 8 | Jassim checks the balance | UNIT TESTED (ADS-CQ-09/10/11) |
-| 9 | Balance sufficient | UNIT TESTED (ADS-CQ-09) |
-| 10 | Balance insufficient | UNIT TESTED (ADS-CQ-10, ADS-TASK-08) |
-| 11 | Product does not belong to the seller | UNIT TESTED (ADS-TASK-05) |
-| 12 | Access another seller's campaign | UNIT TESTED (ADS-TASK-06) |
-| 13 | Placement unavailable | UNIT TESTED (ADS-CQ-07) |
-| 14 | Price not approved | UNIT TESTED (ADS-CQ-05/06) |
-| 15 | Campaign not eligible | UNIT TESTED (ADS-CQ-08) |
-| 16 | Restore draft after reload | UNIT TESTED (ADS-TASK-07, ADS-TASK-12) |
-| 17 | Continue without losing choices | UNIT TESTED (ADS-CQ-14, ADS-TASK-12) |
-| 18 | No activation without explicit approval | UNIT TESTED (ADS-TASK-03/04/09) |
-| 19 | Ended campaign is not shown | UNIT TESTED (ADS-CQ-17) |
-| 20 | Ineligible viewer sees no ad | **NOT TESTED HERE** — plan-based eligibility lives in `welcome-ads.ts` and needs a database |
-| 21 | Organic results separate from paid | **NOT TESTED HERE** — needs the search path and a database |
-| 22 | Payment provider failure | UNIT TESTED (ADS-PAY-02/04/07) |
-| 23 | Repeated campaign request | UNIT TESTED (ADS-CQ-15, ADS-PAY-06) |
-| 24 | Stop a campaign | **NOT WIRED** — the live stop uses the existing promotion lifecycle tool; the Ads task close is engine-level only |
-| 25 | Active and past campaigns | **NOT WIRED** — `campaignsForSeller` exists but needs a database |
+| 3 | Seller chooses product promotion | HTTP TESTED (JC-01) |
+| 4 | Seller chooses store promotion | HTTP TESTED (GSFM-02, CMP-10) through the store plan |
+| 5 | Seller chooses the sidebar | HTTP TESTED (GSFM-02, CMP-10) |
+| 6 | Seller changes placement after creation | HTTP TESTED (JC-03) |
+| 7 | Seller changes duration | HTTP TESTED (JC-02, JC-07) |
+| 8 | Jassim checks the balance | HTTP TESTED (JC-08) |
+| 9 | Balance sufficient | ENGINE TESTED (ADS-CQ-09) |
+| 10 | Balance insufficient | ENGINE TESTED (ADS-CQ-10, ADS-TASK-08) |
+| 11 | Product does not belong to the seller | HTTP TESTED (JC-13), engine ADS-TASK-05 |
+| 12 | Access another seller's campaign | HTTP TESTED (JC-06), engine ADS-TASK-06 |
+| 13 | Placement unavailable | ENGINE TESTED (ADS-CQ-07) |
+| 14 | Price not approved | HTTP TESTED (JC-04), engine ADS-CQ-05/06 |
+| 15 | Campaign not eligible | ENGINE TESTED (ADS-CQ-08) |
+| 16 | Restore draft after reload | HTTP TESTED (JC-05; the reload carries the stored card) |
+| 17 | Continue without losing choices | HTTP TESTED (JC-03, JC-05) |
+| 18 | No activation without explicit approval | HTTP TESTED (JC-07: `AWAITING_PAYMENT_INTEGRATION`, stage `CREATIVE_DRAFT`) |
+| 19 | Ended campaign is not shown | ENGINE TESTED (ADS-CQ-17) |
+| 20 | Ineligible viewer sees no ad | HTTP TESTED in `jassim-ads-campaigns` (welcome/display eligibility) |
+| 21 | Organic results separate from paid | HTTP TESTED in `jassim-ads-campaigns` (labelled cards) |
+| 22 | Payment provider failure | ENGINE TESTED (ADS-PAY; `PROVIDER_NOT_LIVE`) |
+| 23 | Repeated campaign request | ENGINE TESTED (ADS-CQ-15, ADS-PAY-06) |
+| 24 | Stop a campaign | HTTP TESTED (JC-09); with a campaign the stop needs explicit confirmation and uses `changePromotion` |
+| 25 | Active and past campaigns | HTTP TESTED (JC-09: honest empty list); past list engine ADS-TASK |
 
-## 4. Not connected (no claim made)
+## 3. Deferred capabilities stay closed
 
-| Piece | Why it is not done | Where it goes next |
+| Seam | Finding |
+| --- | --- |
+| Payment simulation routes (`src/routes/payments.ts`) | `paymentSimulationEnabled()` needs `NODE_ENV=development` **and** `BDINAR_WAVE4_ACCEPTANCE=development` **and** no `REPLIT_DEPLOYMENT`; every simulated route answers 404 otherwise. Refund and order routes are additionally admin-only and idempotency-keyed. |
+| Promotion collection (`src/lib/promotion-payments.ts`) | A campaign starts only from the provider's signed event after the server re-reads the payment; a browser return grants nothing; every event is deduplicated by provider event id. |
+| Ads payment contract (`src/lib/ads/payment-contract.ts`) | The only adapter in the repo is `TEST_ONLY`; `verifyProviderReturn` returns `PROVIDER_NOT_LIVE` for it. No module in `src/lib/ads` or `src/ai` imports it, so a conversational turn cannot start a checkout. |
+| Wallet | No wallet service exists; the card reports `WALLET_UNAVAILABLE` and never shows a balance number. |
+| Campaign activation | `campaignStateAfterQuote` never returns `ACTIVE`; the Ads turn stores `AWAITING_PAYMENT_INTEGRATION` and says that payment and activation are off in this release. |
+| Checkout, orders, delivery, Universal Connect | Not called from any Ads turn; the Ads block payload carries only the builder card. |
+
+No paid service was activated and no credit was consumed in this work.
+
+## 4. What is not verified, and why
+
+| Piece | Why | Next step |
 | --- | --- | --- |
-| Route call of the bridge | `routes/ai.ts` (~702, 785, 2184, 2569, 2850 envelope builds; 2588/2884 assistant inserts) cannot be run without PostgreSQL and a model key | one call to `applyAdsCampaignTurn` after the Ads tool result, and `withTaskSessionMetadata` on the assistant insert |
-| `taskId` on card envelopes | `buildCardEnvelope` accepts `taskId`; no caller passes it yet | pass `taskSessionTaskId(conversationId)` at the five sites |
-| Free-text placement/duration parsing | needs the Arabic parser and a model turn to test | extend `ads-assistant-turn.ts` intents with slot/duration captures |
-| Top bar placement product | no catalog row, and no migration is written for it | owner decision plus a catalog row (admin), then map `TOP_BAR` |
-| Wallet read | no Jassim Ads wallet service exists in this repo | implement `WalletPort` against it; until then `WALLET_UNAVAILABLE` is shown |
-| Real payment | deferred to the Claude stage by owner decision | live `PaymentProviderPort` implementation; the mock adapter stays test-only |
-| Browser run | no browser and no running API in this session | after a database is available |
+| Browser journey | no web app was started and no browser session was opened in this environment | start the `dinar` web app against a seeded database and walk JC-01..JC-09 |
+| Model-driven turns | no model provider key is present; `BDINAR_BLOCK_MODEL_CALLS=1` | run the same journeys with a model key to check model plus deterministic routing together |
+| Live wallet | no wallet service in this repo | implement `WalletPort`; until then `WALLET_UNAVAILABLE` stays |
+| Live payment | deferred by owner decision | a real `PaymentProviderPort`; the mock adapter stays test-only |
+| Production database | never used | the owner decides migration and deployment |
 
 ## 5. What a reviewer should not conclude
 
+- A passing engine test is not acceptance by itself; the HTTP acceptance run above is the evidence
+  for the wired journeys, and the browser journey is still open.
 - The mock adapter is not proof that a payment works.
-- A passing engine test is not acceptance: nothing here ran through the HTTP conversation API or a browser.
-- The HERO and top-bar prices stay owner data. This work moves no price into code.
+- HERO and TOP_BAR prices stay owner data. This work moves no price into code.

@@ -64,6 +64,7 @@ export type CampaignItemRequest = { productId: string; days?: number };
 export const PLACEMENT_WHERE: Record<string, string> = {
   HERO: "الشريط الإعلاني الرئيسي أعلى الصفحة",
   SIDEBAR: "المساحة الإعلانية في الشريط الجانبي",
+  TOP_BAR: "الشريط الإعلاني فوق المحادثة",
   FEATURED: "بطاقات المنتجات المميزة في قسم الإعلانات",
   VIP: "أولوية في الخانات الممولة (الرئيسي والجانبي والبحث)",
   SPONSORED_SEARCH: "إبراز ضمن نتائج البحث عندما يطابق بحث المشتري",

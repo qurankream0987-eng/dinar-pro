@@ -49,6 +49,17 @@ const SIDEBAR: CatalogRow = {
   available: true,
 };
 
+/** The owner-approved top-bar price list, listing-only: 3/3, 7/6, 14/10, 30/18. */
+const TOP_BAR_PRICED: CatalogRow = {
+  ...HERO,
+  productId: "prod-top-bar",
+  placement: "TOP_BAR",
+  subjectKinds: ["LISTING"],
+  pricingUnit: "PERIOD",
+  priceMinor: 600,
+  durationDays: 7,
+};
+
 const CATALOG: CatalogRow[] = [HERO_PRICED, SIDEBAR];
 
 const WALLET_OK: WalletSnapshot = { status: "AVAILABLE", availableMinor: 2000, heldMinor: 0, currencyCode: "JOD" };
@@ -113,9 +124,11 @@ test("ADS-CQ-04: an incomplete draft asks only for what is missing", () => {
 });
 
 test("ADS-CQ-05: a slot with no serving product is reported, never priced by guess", () => {
-  assert.equal(SLOT_CATALOG_PLACEMENT.TOP_BAR, null);
+  // BELOW_ANSWER has no catalog placement; TOP_BAR is now a sold listing slot (owner-approved rows).
+  assert.equal(SLOT_CATALOG_PLACEMENT.BELOW_ANSWER, null);
+  assert.equal(SLOT_CATALOG_PLACEMENT.TOP_BAR, "TOP_BAR");
   const quote = quoteCampaignDraft({
-    draft: draftWith({ campaignType: "MULTI_PRODUCT", slot: "TOP_BAR", productIds: ["p1"] }),
+    draft: draftWith({ campaignType: "MULTI_PRODUCT", slot: "BELOW_ANSWER", productIds: ["p1"] }),
     catalog: CATALOG,
     wallet: WALLET_OK,
   });
@@ -150,8 +163,8 @@ test("ADS-CQ-07: an unavailable placement keeps its own server reason", () => {
 
 test("ADS-CQ-08: a listing slot does not silently take a store campaign", () => {
   const quote = quoteCampaignDraft({
-    draft: draftWith({ campaignType: "STORE", slot: "MAIN", days: 3 }),
-    catalog: [{ ...HERO_PRICED, subjectKinds: ["LISTING"] }],
+    draft: draftWith({ campaignType: "STORE", slot: "TOP_BAR", days: 7 }),
+    catalog: [TOP_BAR_PRICED],
     wallet: WALLET_OK,
   });
   assert.equal(quote.status, "NOT_QUOTABLE");

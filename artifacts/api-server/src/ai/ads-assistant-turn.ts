@@ -15,6 +15,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { campaignResults } from "../lib/promotion-campaigns";
 import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerce-turn";
+import { adsCampaignConversationTurn } from "./task-session/ads-campaign-service.ts";
 
 /** The seller's own listing currently in view in this conversation (latest card), if any. */
 async function listingInView(conversationId: string, ownedIds: string[]) {
@@ -67,6 +68,21 @@ export function adsIntent(message: string): "OVERVIEW" | "COPY" | "REPORT" | "PL
 
 export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }) {
   if (!jassimAdsEnabled() || !input.actorId) return null;
+  // The campaign builder (draft → price → eligibility → card) runs on the conversation's own
+  // stored state. It reads the catalog, the subject and the task snapshot on the server; the
+  // sentence only names a choice. A refused turn changes nothing.
+  const campaign = await adsCampaignConversationTurn({
+    conversationId: input.conversationId,
+    actorId: input.actorId,
+    market: input.market,
+    message: input.message,
+  });
+  if (campaign) {
+    // The stop request is stored beside the same assistant message that asked for confirmation.
+    return campaign.pendingStop
+      ? { ...campaign.turn, result: { ...campaign.turn.result, query: { ...campaign.turn.result.query, adsPendingStop: campaign.pendingStop } } }
+      : campaign.turn;
+  }
   const intent = adsIntent(input.message);
   if (!intent) return null;
   const context = { conversationId: input.conversationId, market: input.market, actorId: input.actorId };

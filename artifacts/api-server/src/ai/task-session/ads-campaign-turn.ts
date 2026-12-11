@@ -205,6 +205,8 @@ export type AdsSellerCard = {
     | { status: "WALLET_UNAVAILABLE"; reason: string };
   eligibility: { status: "QUOTE_READY" | "INCOMPLETE" | "NOT_ELIGIBLE"; reason?: string };
   missing: string[];
+  /** The task stage the engine actually reached; the card never shows a stage above CAMPAIGN_READY. */
+  stage: string | null;
   state: CampaignState;
   allowedActions: string[];
   disclosure: "SELLER_BUILDER";
@@ -241,6 +243,7 @@ export function adsSellerCard(input: {
       ? { status: "QUOTE_READY" }
       : { status: quote.code === "CAMPAIGN_INCOMPLETE" ? "INCOMPLETE" : "NOT_ELIGIBLE", reason: quote.message },
     missing: quote.missing,
+    stage: input.turn.stage,
     state: input.turn.campaignState,
     allowedActions,
     disclosure: "SELLER_BUILDER",
