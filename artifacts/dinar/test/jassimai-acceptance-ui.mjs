@@ -147,11 +147,15 @@ try {
     const again = await buyer.say("تأكيدات البيع");
     // The card lists only questions awaiting the viewer, so a settled conflict leaves it; the
     // stored outcome must be UNRESOLVED and the screen must never claim a completed sale.
-    // (Gap recorded in the H8 matrix: the unresolved outcome itself is not shown in the conversation.)
     const stored = await (await fetch(`${apiOrigin}/api/sale-reports`, { headers: { Cookie: env("AJ_BUYER_COOKIE") } })).json();
     const mine = stored.find((row) => row.id === reportId);
     assert.equal(mine?.status, "UNRESOLVED", "conflicting answers stay unresolved");
     assert.match(mine?.statusText ?? "", /غير محسومة/u);
+    assert.match(await again.innerText(), /غير محسومة/u, "the buyer sees the unresolved outcome");
+    await seller.newConversation();
+    const sellerView = await seller.say("تأكيدات البيع");
+    assert.match(await sellerView.innerText(), /غير محسومة/u, "the seller sees the unresolved outcome");
+    await seller.widths("J15 seller unresolved", sellerView, WIDTHS);
     assert.doesNotMatch(await again.innerText(), /أفاد الطرفان بإتمام البيع|تم البيع/u, "no completed sale is claimed");
     await buyer.widths("J15 unresolved", again, WIDTHS);
     await buyer.page.screenshot({ path: `${shots}/J15-390.png` });

@@ -245,7 +245,12 @@ function saleSurface(views: SaleReportView[], title: string): ComposedSurface {
 
 export async function saleConfirmationListTurn(input: { conversationId: string; market: Market; actorId?: string }): Promise<Turn> {
   if (!input.actorId) return notice("سجّل الدخول لترى أسئلة البيع والشراء الخاصة بك.", "AUTH");
-  const views = await listSaleReports({ actorId: input.actorId, marketId: input.market.id, pending: true, limit: 6 });
+  const pending = await listSaleReports({ actorId: input.actorId, marketId: input.market.id, pending: true, limit: 6 });
+  // Settled conflicts stay visible to both parties: the answers differ, so the outcome is «غير محسومة».
+  const unresolved = (await listSaleReports({ actorId: input.actorId, marketId: input.market.id, limit: 20 }))
+    .filter((view) => view.status === "UNRESOLVED")
+    .slice(0, 3);
+  const views = [...pending, ...unresolved];
   const resultSetId = await storeSet(input.conversationId, input.market.id, "SALE_CONFIRMATION", views.map((view) => view.id), { ownerId: input.actorId });
   return {
     tool: "saleConfirmations", version: 1,
@@ -253,7 +258,10 @@ export async function saleConfirmationListTurn(input: { conversationId: string; 
       kind: "SURFACE", surface: "SALE_CONFIRMATION", resultSetId, resourceIds: views.map((view) => view.id),
       displaySurface: saleSurface(views, "أسئلة البيع والشراء"),
       query: { kind: "SALE_CONFIRMATION", count: views.length }, listings: [],
-      prompt: views.length ? `لديك ${views.length} ${views.length === 1 ? "سؤال" : "أسئلة"} بانتظار إجابتك. أجب بنعم أو لا لكل سؤال.` : "لا توجد أسئلة بيع أو شراء بانتظارك.",
+      prompt: [
+        pending.length ? `لديك ${pending.length} ${pending.length === 1 ? "سؤال" : "أسئلة"} بانتظار إجابتك. أجب بنعم أو لا لكل سؤال.` : "لا توجد أسئلة بيع أو شراء بانتظارك.",
+        unresolved.length ? `${unresolved.length === 1 ? "حالة واحدة" : `${unresolved.length} حالات`} غير محسومة لأن إجابتي الطرفين مختلفتان.` : "",
+      ].filter(Boolean).join(" "),
     },
   };
 }
