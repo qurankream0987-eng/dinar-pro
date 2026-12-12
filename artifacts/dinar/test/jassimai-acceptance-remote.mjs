@@ -1,7 +1,7 @@
 /**
  * JassimAI 1.0 journeys against the live Acceptance deployment (not part of the local suite).
  *
- * Synthetic accounts only: numbers in the reserved range +965 5999 0000-0999, verified through the
+ * Synthetic accounts only: numbers in the reserved range +965 5599 0000-0999, verified through the
  * Acceptance-only synthetic provider (sends nothing; needs the server secret). Every request goes
  * through the protected gate with its Basic login. No secret is printed.
  *
@@ -51,7 +51,7 @@ const run = randomUUID().slice(0, 4);
 const used = new Set();
 async function register(label) {
   let local;
-  do local = `59990${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}`; while (used.has(local));
+  do local = `55990${String(Math.floor(Math.random() * 1000)).padStart(3, "0")}`; while (used.has(local));
   used.add(local);
   const started = await call("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber: local });
   assert.equal(started.status, 201, `challenge ${label}: ${started.status} ${started.raw}`);

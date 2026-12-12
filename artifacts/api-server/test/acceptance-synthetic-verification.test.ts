@@ -5,6 +5,7 @@ import {
   acceptanceSyntheticRegistration,
   resetSyntheticCodesForTests,
   takeSyntheticCode,
+  SYNTHETIC_PHONE_PATTERN,
 } from "../src/lib/sms/acceptance-synthetic";
 import {
   getPhoneVerificationProvider,
@@ -23,7 +24,7 @@ const full = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
   DINAR_ACCEPTANCE_SYNTHETIC_SECRET: SECRET,
   ...extra,
 });
-const SYNTHETIC = "+96559990123";
+const SYNTHETIC = "+96555990123";
 
 function withEnv<T>(vars: Record<string, string | undefined>, run: () => T): T {
   const saved: Record<string, string | undefined> = {};
@@ -100,6 +101,15 @@ test("AS-05 a code is read once, only with the server secret, only on staging", 
   assert.equal(read(full({ DINAR_ACCEPTANCE_SYNTHETIC_PHONE_VERIFICATION: "false" }), "staging", SECRET), undefined);
   assert.equal(read(full(), "staging", SECRET), "111222");
   assert.equal(read(full(), "staging", SECRET), undefined, "read once");
+});
+
+test("AS-07 the reserved range is a valid Kuwaiti mobile range, so registration accepts it", async () => {
+  const { parsePhoneNumberFromString } = await import("libphonenumber-js/max");
+  for (const suffix of ["000", "123", "999"]) {
+    const phone = `+96555990${suffix}`;
+    assert.match(phone, SYNTHETIC_PHONE_PATTERN);
+    assert.equal(parsePhoneNumberFromString(phone)?.isValid(), true, phone);
+  }
 });
 
 await test("AS-06 the operator endpoint answers 404 outside an enabled staging deployment", async () => {

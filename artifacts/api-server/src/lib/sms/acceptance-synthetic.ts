@@ -7,7 +7,7 @@ import type { PhoneVerificationProvider } from "../phone-verification";
  * accounts on the Acceptance deployment without a paid SMS vendor, and it cannot serve real users:
  *
  *  1. It sends nothing. A code is held in memory for a reserved synthetic number range only
- *     (+965 5999 0000 – +965 5999 0999); any other number is refused, so no real person is reached.
+ *     (+965 5599 0000 – +965 5599 0999); any other number is refused, so no real person is reached.
  *  2. It registers only when the deployment is labelled DINAR_DEPLOYMENT_ENV=staging, the explicit
  *     switch DINAR_ACCEPTANCE_SYNTHETIC_PHONE_VERIFICATION=true is set, the provider is selected by
  *     DINAR_PHONE_VERIFICATION_PROVIDER, and a server secret of 32+ characters exists.
@@ -17,7 +17,7 @@ import type { PhoneVerificationProvider } from "../phone-verification";
  *     secret in a header; nothing a browser sends can enable it or read a code without that secret.
  */
 export const ACCEPTANCE_SYNTHETIC_PROVIDER_KEY = "acceptance-synthetic";
-export const SYNTHETIC_PHONE_PATTERN = /^\+96559990\d{3}$/;
+export const SYNTHETIC_PHONE_PATTERN = /^\+96555990\d{3}$/;
 const CODE_TTL_MS = 10 * 60 * 1000;
 const MIN_SECRET_LENGTH = 32;
 
