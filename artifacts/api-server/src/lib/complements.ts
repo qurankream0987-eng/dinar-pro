@@ -185,6 +185,84 @@ export function complementRulesFor(request: string, userMessage?: string): Compl
 }
 
 /**
+ * H7 — smart complements: a model may PROPOSE relations; the server decides.
+ *
+ * The proposer is a port (no provider ships with it; wiring a model is an owner decision). It is
+ * consulted only when DINAR_SMART_COMPLEMENTS=true and one is registered. Every proposal is
+ * validated here: bounded strings, at most three, no figures in the reason (so no invented price,
+ * size or spec), not the requested item itself, not already asked for. Each surviving proposal then
+ * goes through the same real-listing search, alternative check and budget ceiling as the fixed
+ * rules. The opt-out always wins, and a failing, slow or empty proposer falls back to the rules.
+ */
+export type ComplementProposal = { search: string; label: string; reason: string };
+export type ComplementProposer = (input: { request: string }) => Promise<unknown>;
+
+let complementProposer: ComplementProposer | undefined;
+export function setComplementProposer(proposer: ComplementProposer | undefined): void {
+  complementProposer = proposer;
+}
+export function smartComplementsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DINAR_SMART_COMPLEMENTS === "true" && complementProposer !== undefined;
+}
+
+const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Validates raw proposer output; returns only proposals the server accepts. */
+export function validateComplementProposals(raw: unknown, request: string): ComplementProposal[] {
+  if (!Array.isArray(raw)) return [];
+  const requestText = ` ${normalizeSearch(request)} `;
+  const seen = new Set<string>();
+  const out: ComplementProposal[] = [];
+  for (const entry of raw.slice(0, 12)) {
+    if (!entry || typeof entry !== "object") continue;
+    const { search, label, reason } = entry as Record<string, unknown>;
+    if (typeof search !== "string" || typeof label !== "string" || typeof reason !== "string") continue;
+    const s = search.trim(), l = label.trim(), r = reason.trim();
+    if (s.length < 2 || s.length > 40 || l.length < 2 || l.length > 30 || r.length < 5 || r.length > 120) continue;
+    if (/[\d٠-٩]/u.test(r) || /[<>{}]|https?:/iu.test(`${s} ${l} ${r}`)) continue;
+    const head = normalizeSearch(s).split(/\s+/u)[0] ?? "";
+    if (head.length < 2 || requestText.includes(` ${head} `) || requestText.includes(` و${head} `)) continue;
+    if (seen.has(head)) continue;
+    seen.add(head);
+    out.push({ search: s, label: l, reason: r });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+/** The primary item's own words, used to reject a proposed "complement" that is an alternative. */
+function primaryPattern(request: string): RegExp {
+  const rule = COMPLEMENT_RULES.find((candidate) => candidate.trigger.test(` ${normalizeSearch(request)} `) || candidate.trigger.test(request));
+  if (rule) return rule.items[0]!.excludePrimary;
+  const words = normalizeSearch(request).split(/\s+/u).filter((word) => word.length >= 3).slice(0, 4);
+  return words.length ? new RegExp(`(?:^|\\s)(?:ال)?(?:${words.map(escapeRe).join("|")})`, "iu") : /$^/u;
+}
+
+/** Relations for this request: validated model proposals when enabled, else the fixed rules. */
+export async function complementItemsFor(request: string, userMessage?: string, env: NodeJS.ProcessEnv = process.env): Promise<ComplementItem[]> {
+  const rules = complementRulesFor(request, userMessage);
+  const typed = turnText.getStore() ?? userMessage ?? "";
+  if (ONLY_THE_ITEM.test(` ${normalizeSearch(request)} `) || ONLY_THE_ITEM.test(request) || ONLY_THE_ITEM.test(typed) || ONLY_THE_ITEM.test(` ${normalizeSearch(typed)} `)) return [];
+  const proposer = complementProposer;
+  if (!smartComplementsEnabled(env) || !proposer) return rules;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const raw = await Promise.race([
+      proposer({ request }),
+      new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), 1500); }),
+    ]);
+    const proposals = validateComplementProposals(raw, request);
+    if (!proposals.length) return rules;
+    const excludePrimary = primaryPattern(request);
+    return proposals.map((proposal) => ({ ...proposal, excludePrimary }));
+  } catch {
+    return rules;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/**
  * Up to three REAL published listings that complement the request (one per relation, never one of
  * the direct results, never an alternative of the primary product type, and within any stated
  * budget ceiling), each carrying the reason it is suggested. Empty when nothing real exists.
@@ -202,7 +280,7 @@ export async function complementListings(
       ? options.maxBudgetMinor
       : extractBudgetCeilingMinor(typed, market.minorUnitScale ?? 3);
 
-  for (const item of complementRulesFor(request, options?.userMessage)) {
+  for (const item of await complementItemsFor(request, options?.userMessage)) {
     if (picked.length >= 3) break;
     const found = (await searchMarketplaceListings(market, {
       search: item.search,
