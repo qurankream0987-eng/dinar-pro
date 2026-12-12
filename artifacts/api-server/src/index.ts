@@ -17,6 +17,7 @@ import { startCatalogImportSweep } from "./lib/catalog-import/retention";
 import { registerPhoneVerificationProvider } from "./lib/phone-verification";
 import { providerDeploymentEnvironment } from "./lib/market-capability-registry";
 import { TWILIO_MESSAGING_PROVIDER_KEY, twilioMessagingRegistration } from "./lib/sms/twilio-messaging";
+import { ACCEPTANCE_SYNTHETIC_PROVIDER_KEY, acceptanceSyntheticRegistration } from "./lib/sms/acceptance-synthetic";
 import { startNotificationEmailWorker } from "./lib/notification-email-outbox";
 import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 
@@ -33,6 +34,13 @@ if (process.env.DINAR_PHONE_VERIFICATION_PROVIDER === TWILIO_MESSAGING_PROVIDER_
   const twilio = twilioMessagingRegistration(process.env, providerDeploymentEnvironment());
   if ("registration" in twilio) registerPhoneVerificationProvider(twilio.registration);
   else logger.warn({ settings: twilio.problems }, "Twilio SMS adapter is not configured; phone verification stays not_configured");
+}
+
+// Acceptance-only synthetic verification (sends nothing; staging + explicit switch + server secret).
+if (process.env.DINAR_PHONE_VERIFICATION_PROVIDER === ACCEPTANCE_SYNTHETIC_PROVIDER_KEY) {
+  const synthetic = acceptanceSyntheticRegistration(process.env, providerDeploymentEnvironment());
+  if ("registration" in synthetic) registerPhoneVerificationProvider(synthetic.registration);
+  else logger.warn({ settings: synthetic.problems }, "Acceptance synthetic verification is not enabled; phone verification stays not_configured");
 }
 
 validateObjectStorageConfiguration();

@@ -1,3 +1,4 @@
+import acceptanceSynthetic from "./acceptance-synthetic";
 import connect from "./connect";
 import { Router, type IRouter } from "express";
 import auth from "../lib/auth";
@@ -43,6 +44,7 @@ router.use(adminDisputes);
 router.use(adminDrivers);
 router.use(categories);
 router.use(auth);
+router.use(acceptanceSynthetic);
 router.use(email);
 // Cash attestations live beside orders and must mount before the marketplace router, whose
 // generic POST /orders/:id/:action would otherwise swallow /orders/:id/cash-refunds.
