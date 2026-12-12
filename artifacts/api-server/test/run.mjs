@@ -8,12 +8,15 @@ const entry = process.argv[2] || 'commerce.test';
 if (process.env.DINAR_ISOLATION_SESSION !== undefined) await (await import('./isolation/preflight.mjs')).runIsolationPreflight();
 validateAcceptanceDatabase(process.env, { entry });
 mkdirSync('.test-build', { recursive: true });
-await build({ entryPoints: [`test/${entry}.ts`], bundle: true, platform: 'node', format: 'esm', outfile: `.test-build/${entry}.mjs`, external: ['pg-native', 'pino', 'pino-http'], logLevel: 'warning', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
+// One bundle per run (same folder, so paths relative to the bundle still resolve): suites that run in
+// parallel and share an entry (seed, fixtures) never read a bundle another run is still writing.
+const bundle = `.test-build/${entry}.${process.pid}.mjs`;
+await build({ entryPoints: [`test/${entry}.ts`], bundle: true, platform: 'node', format: 'esm', outfile: bundle, external: ['pg-native', 'pino', 'pino-http'], logLevel: 'warning', banner: { js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);" } });
 // Opt-in log privacy scan: the suite writes its fixture sentinels to a file; everything the process
 // prints (server logs included) is captured and must contain none of them.
-const sentinelFile = process.env.BDINAR_LOG_SCAN === '1' ? `.test-build/${entry}.log-sentinels.json` : undefined;
+const sentinelFile = process.env.BDINAR_LOG_SCAN === '1' ? `.test-build/${entry}.${process.pid}.log-sentinels.json` : undefined;
 if (sentinelFile) rmSync(sentinelFile, { force: true });
-const child = spawn(process.execPath, [`.test-build/${entry}.mjs`], {
+const child = spawn(process.execPath, [bundle], {
   stdio: ['inherit', sentinelFile ? 'pipe' : 'inherit', sentinelFile ? 'pipe' : 'inherit'],
   env: (() => {
     const isolatedEnv = {
@@ -42,6 +45,7 @@ for (const [source, sink] of [[child.stdout, process.stdout], [child.stderr, pro
   });
 }
 let status = await new Promise((resolve) => child.on('close', (code) => resolve(code ?? 1)));
+rmSync(bundle, { force: true });
 if (sentinelFile) {
   if (!existsSync(sentinelFile)) {
     console.error('LOG_SCAN failed: the suite did not record its sentinels');

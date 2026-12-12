@@ -1,0 +1,9 @@
+# suite	requirements the suite asserts for itself (space separated; DINAR_SUITE_DB=prefix_* names its database)	dedicated runner (optional)
+fresh-environment	DINAR_SUITE_DB=dinar_test_fresh_* DINAR_SUITE_SEED=none	
+listing-pricing-invariants	DINAR_SUITE_DB=dinar_test_blockb_*	
+listing-image-publication-acceptance	DINAR_SUITE_DB=dinar_test_image_review_*	
+market-legal-acceptance		legal-market-suite.sh
+wave07-financial-journal	BDINAR_WAVE4_ACCEPTANCE=development	
+g2-smart-conversation	BDINAR_WAVE4_ACCEPTANCE=development	
+pre-switch	DINAR_SUITE_SEED=development	
+phase2-commission-acceptance	DINAR_SUITE_SEED=development	

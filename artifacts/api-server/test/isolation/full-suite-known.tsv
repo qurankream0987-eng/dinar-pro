@@ -1,0 +1,22 @@
+# suite	category	reason (a KNOWN failure is still a failure: counted, listed and owned; it is not skipped)
+catalog-import	PRODUCT_DECISION	imported PDF products without a photo cannot publish under the mandatory-photo rule; the import has no step to add a photo (owner decision: add a photo step, or keep them as drafts)
+catalog-import-lifecycle	PRODUCT_DECISION	same as catalog-import: publication of photo-less imported products
+catalog-import-review	PRODUCT_DECISION	same as catalog-import: publication of photo-less imported products
+catalog-import-publication-safety	PRODUCT_DECISION	same as catalog-import: the 200-product menu has no photos, so none publish
+catalog-import-browser-journey	PRODUCT_DECISION	same as catalog-import, in the browser
+g-final	CONTACT_FIRST_DRIFT	J01 publishes a listing through the conversation without a photo and a chosen public phone, which contact-first now requires
+g1-provider	CONTACT_FIRST_DRIFT	listings created through the provider API are refused by the photo/phone publication rule; the provider path needs a consent field
+sc01-browser-journey	DEFERRED_CHECKOUT	REAL_E2E order journey; the web build is contact-first (no cart, no order button)
+sc03-browser-journey	DEFERRED_CHECKOUT	negotiation to an order at the agreed price; orders are deferred in contact-first
+sc10-browser-journey	DEFERRED_CHECKOUT	payment-claim and dispute journey; payments are deferred
+followup-sc01-observed-browser	DEFERRED_CHECKOUT	same journey as sc01 with observation
+phase1-acceptance	CONTACT_FIRST_DRIFT	car search expects acceptance fixtures that do not meet the photo/phone visibility rule
+contact-browser-microclosure	NEEDS_INVESTIGATION	contact reveal answers «بيانات التواصل غير متاحة» in the browser journey
+listing-image-publication-acceptance	ENVIRONMENT	needs the image review provider; offline it answers IMAGE_REVIEW_UNAVAILABLE (fails closed, as designed)
+g3-ui	UI_DRIFT	G3-03 expects one neutral status; the current UI shows the session check and the staged progress text
+w02u3-card-accessibility-browser-journey	UI_DRIFT	progress region no longer carries role=status
+welcome-ads-browser	UI_DRIFT	welcome cards/starters layout changed since the test was written
+experience-upgrade-acceptance	UI_DRIFT	«ابي افتح حساب عندكم» no longer opens the in-chat sign-in card
+google-oauth-public-pages-browser	UI_DRIFT	public home/privacy/terms server-rendered text changed
+command-e-ui	UI_DRIFT	one journey step at the 8-width sweep no longer completes
+conversation-stream-recovery-browser-journey	UI_DRIFT	the verify-turn button (button-verify-ai-turn) is no longer rendered

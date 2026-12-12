@@ -135,10 +135,11 @@ fi
 # run: the suite itself, with its switches.
 base() {
   env -i PATH="$PATH" HOME="$WORK" LANG=C.UTF-8 TZ=UTC NODE_ENV=development \
-    DATABASE_URL="$URL" DINAR_DEV_DATABASE_URL="$URL" \
+    DATABASE_URL="$URL" DINAR_DEV_DATABASE_URL="$URL" DINAR_PERSONAL_TEST_DATABASE_URL="$URL" \
     BDINAR_DISPOSABLE_ACCEPTANCE_DB=1 BDINAR_DISPOSABLE_TEST_DATABASE=1 \
     SESSION_SECRET="$SECRET" BDINAR_SEED_PASSWORD="$SEEDPW" \
     ${CHROMIUM:+REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE="$CHROMIUM" CHROMIUM_PATH="$CHROMIUM"} \
+    ${PLAYWRIGHT_BROWSERS_PATH:+PLAYWRIGHT_BROWSERS_PATH="$PLAYWRIGHT_BROWSERS_PATH"} \
     DINAR_ISOLATION_NET_LOG="$NETLOG" NODE_OPTIONS="--import=file://$HERE/net-guard.mjs" \
     "$@"
 }
@@ -181,6 +182,12 @@ c.connect().then(() => c.query('DROP DATABASE IF EXISTS \"' + process.argv[2] + 
 trap cleanup EXIT
 
 if [ -n "$CHROMIUM" ]; then
+  # One host, one loopback :443: browser suites run in parallel elsewhere (run-full-suite.sh), so
+  # each holds this lock for its whole run instead of failing with EADDRINUSE.
+  if command -v flock >/dev/null 2>&1; then
+    exec 9>"${TMPDIR:-/tmp}/dinar-local-suite-stub443.lock"
+    flock 9
+  fi
   # Keep browser traffic local too: the web app's Google Fonts origin is served by this
   # HTTPS stub, and the wrapper trusts only this one-day certificate's public key.
   openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=local-suite-third-party" \
