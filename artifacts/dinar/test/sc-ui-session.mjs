@@ -18,11 +18,12 @@ export function createRecorder(webBase, apiOrigin) {
  */
 export const MODEL_FALLBACK_REPLY = /الدردشة الذكية غير متاحة|وصل مزود المساعد الذكي|تعذر عليّ التفكير في هذا الآن|لم أفهم طلبك بدقة|MODEL_FALLBACK/u;
 
-export async function openUser(browser, { webBase, apiOrigin, cookie, label, recorder }) {
-  const context = await browser.newContext({ baseURL: webBase, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "ar" });
+export async function openUser(browser, { webBase, apiOrigin, cookie, label, recorder, basicAuth }) {
+  // basicAuth: optional {username, password} for a protected deployment gate (Acceptance runs only).
+  const context = await browser.newContext({ baseURL: webBase, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: "ar", ...(basicAuth ? { httpCredentials: basicAuth } : {}) });
   const separator = cookie.indexOf("=");
   await context.addCookies([
-    { name: cookie.slice(0, separator), value: cookie.slice(separator + 1), domain: new URL(webBase).hostname, path: "/", httpOnly: true, sameSite: "Lax", secure: false },
+    { name: cookie.slice(0, separator), value: cookie.slice(separator + 1), domain: new URL(webBase).hostname, path: "/", httpOnly: true, sameSite: "Lax", secure: new URL(webBase).protocol === "https:" },
   ]);
   await context.route("**/api/**", async (route) => {
     const request = route.request();
@@ -31,6 +32,7 @@ export async function openUser(browser, { webBase, apiOrigin, cookie, label, rec
     for (const header of ["host", "origin", "referer", "content-length", "sec-fetch-site"]) delete headers[header];
     headers.origin = apiOrigin;
     headers.referer = `${apiOrigin}/`;
+    if (basicAuth) headers.authorization = `Basic ${Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString("base64")}`;
     await route.fulfill({ response: await route.fetch({ url: `${apiOrigin}${url.pathname}${url.search}`, headers }) });
   });
   const page = await context.newPage();

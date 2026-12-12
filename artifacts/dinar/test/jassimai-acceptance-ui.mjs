@@ -30,6 +30,8 @@ const shots = env("AJ_SHOTS");
 const ids = JSON.parse(env("AJ_IDS"));
 const titles = JSON.parse(env("AJ_TITLES"));
 const recorder = createRecorder(webBase, apiOrigin);
+const basicAuth = process.env.AJ_BASIC_USER ? { username: process.env.AJ_BASIC_USER, password: process.env.AJ_BASIC_PASS ?? "" } : undefined;
+const gateHeaders = basicAuth ? { Authorization: `Basic ${Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString("base64")}` } : {};
 const outcome = { journeys: [] };
 const WIDTHS = [390, 1440];
 let browser;
@@ -60,8 +62,8 @@ async function journey(id, title, user, run) {
 
 try {
   browser = await chromium.launch({ executablePath: process.env.DINAR_CHROMIUM || undefined });
-  const buyer = await openUser(browser, { webBase, apiOrigin, cookie: env("AJ_BUYER_COOKIE"), label: "buyer", recorder });
-  const seller = await openUser(browser, { webBase, apiOrigin, cookie: env("AJ_SELLER_COOKIE"), label: "seller", recorder });
+  const buyer = await openUser(browser, { webBase, apiOrigin, cookie: env("AJ_BUYER_COOKIE"), label: "buyer", recorder, basicAuth });
+  const seller = await openUser(browser, { webBase, apiOrigin, cookie: env("AJ_SELLER_COOKIE"), label: "seller", recorder, basicAuth });
   recorder.allowedHosts.add("images.example.test");
   for (const user of [buyer, seller]) await user.context.route("https://images.example.test/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
 
@@ -132,14 +134,14 @@ try {
     await card.waitFor({ timeout: 30_000 });
     await buyer.click(card.locator('[data-testid^="sale-yes-"]').first());
     const reportId = await (async () => {
-      const response = await fetch(`${apiOrigin}/api/sale-reports?pending=true`, { headers: { Cookie: env("AJ_SELLER_COOKIE") } });
+      const response = await fetch(`${apiOrigin}/api/sale-reports?pending=true`, { headers: { ...gateHeaders, Cookie: env("AJ_SELLER_COOKIE") } });
       const rows = await response.json();
       return (rows.find((row) => row.listingId === ids.vacuum) ?? rows[0])?.id;
     })();
     assert.ok(reportId, "the seller has the question");
     const answer = await fetch(`${apiOrigin}/api/sale-reports/${reportId}/answer`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: env("AJ_SELLER_COOKIE"), Origin: apiOrigin },
+      headers: { ...gateHeaders, "Content-Type": "application/json", Cookie: env("AJ_SELLER_COOKIE"), Origin: apiOrigin },
       body: JSON.stringify({ answer: "NO" }),
     });
     assert.equal(answer.status, 200, `seller answer: ${answer.status}`);
@@ -147,7 +149,7 @@ try {
     const again = await buyer.say("تأكيدات البيع");
     // The card lists only questions awaiting the viewer, so a settled conflict leaves it; the
     // stored outcome must be UNRESOLVED and the screen must never claim a completed sale.
-    const stored = await (await fetch(`${apiOrigin}/api/sale-reports`, { headers: { Cookie: env("AJ_BUYER_COOKIE") } })).json();
+    const stored = await (await fetch(`${apiOrigin}/api/sale-reports`, { headers: { ...gateHeaders, Cookie: env("AJ_BUYER_COOKIE") } })).json();
     const mine = stored.find((row) => row.id === reportId);
     assert.equal(mine?.status, "UNRESOLVED", "conflicting answers stay unresolved");
     assert.match(mine?.statusText ?? "", /غير محسومة/u);
@@ -162,13 +164,13 @@ try {
   });
 
   await journey("K", "بائع يكتب «أبيع …»: مسودة للمراجعة، ولا نشر دون موافقته", seller, async () => {
-    const before = await (await fetch(`${apiOrigin}/api/listings/mine`, { headers: { Cookie: env("AJ_SELLER_COOKIE") } })).text();
+    const before = await (await fetch(`${apiOrigin}/api/listings/mine`, { headers: { ...gateHeaders, Cookie: env("AJ_SELLER_COOKIE") } })).text();
     await seller.newConversation();
     const reply = await seller.say(`أبيع غسالة ${ids.tag} مستعملة بسعر 90 دينار`);
     const text = await reply.innerText();
     assert.match(text, /مسودة|راجع|مراجعة|أكمل|صورة|انشر/u, `a draft or the next missing field, not a publication: ${text.slice(0, 300)}`);
     assert.doesNotMatch(text, /نُشر إعلانك|تم النشر/u, "nothing is published by a sentence");
-    const after = await (await fetch(`${apiOrigin}/api/listings/mine`, { headers: { Cookie: env("AJ_SELLER_COOKIE") } })).text();
+    const after = await (await fetch(`${apiOrigin}/api/listings/mine`, { headers: { ...gateHeaders, Cookie: env("AJ_SELLER_COOKIE") } })).text();
     assert.equal(after.includes(`غسالة ${ids.tag}`) && /"status":"ACTIVE"/.test(after) && !before.includes(`غسالة ${ids.tag}`) ? "published" : "not published", "not published");
     await seller.widths("K draft", reply, WIDTHS);
     await seller.page.screenshot({ path: `${shots}/K-390.png` });
