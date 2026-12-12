@@ -5402,9 +5402,9 @@ components:
         extraContactPhones: { type: array, maxItems: 2, items: { type: string, maxLength: 30 } }
         publicationGaps:
           type: array
-          maxItems: 2
-          items: { type: string, enum: [IMAGE, PHONE] }
-          description: Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).
+          maxItems: 3
+          items: { type: string, enum: [IMAGE, PHONE, PRICE] }
+          description: Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).
         negotiable:
           type: boolean
           description: A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.

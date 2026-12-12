@@ -1,12 +1,15 @@
 /**
  * Core readiness (contact-first release) — what every PUBLIC card must carry.
  *
- *   1. At least one real image: a stored listing photo (validated in object storage when it is
- *      published) or an https image the existing listing-image rule accepts. An empty string, a
- *      relative path that is not a stored photo, or any other form never counts.
+ *   1. At least one photo uploaded to Jassim (`/objects/listing-photos/...`, validated in object
+ *      storage for its owner when it is published). Owner decision 2026-12-12: an external https
+ *      image may be shown as an extra image but never satisfies the requirement on its own.
  *   2. At least one public contact phone the owner consented to show (listings:
  *      `contactSharing.phone` with its server-stamped `grantedAt`; businesses: `phoneVisibility`
- *      PUBLIC with `phonePublicConsentAt`). The number is the owner's own; nothing is invented.
+ *      PUBLIC with `phonePublicConsentAt`). Owner decision 2026-12-12: at launch the seller may
+ *      show any valid number they choose (no SMS verification is required to publish).
+ *   3. A fixed price (`unit_price_minor` >= 1) in the market currency. "Open to offers", "quote
+ *      required" or "starting from" without an amount is not publishable (owner decision).
  *
  * Enforced on the server: by the one listing create-and-publish authority (createListingForActor,
  * used by the seller form, the conversation, business catalogs, catalog imports and provider sync),
@@ -19,7 +22,12 @@ import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js"
 import { offers } from "@workspace/db";
 import { contactSharingOf } from "./listing-contact-consent";
 
-export type PublicationGap = "IMAGE" | "PHONE";
+export type PublicationGap = "IMAGE" | "PHONE" | "PRICE";
+
+/** The seller field the rule reads: the account number (used when the listing names none). */
+export type PublicationSeller = { normalizedPhone: string | null };
+/** The listing's stored price (minor units of the market currency; null when it has no amount). */
+export type PublicationPrice = { unitPriceMinor: number | null };
 
 const IMAGE_FORM = /^(?:https:\/\/[^\s"'<>]{4,1990}|\/objects\/listing-photos\/[A-Za-z0-9/_.-]{3,400})$/u;
 export const MAX_EXTRA_CONTACT_PHONES = 2;
@@ -56,7 +64,7 @@ export function publicPhoneOf(raw: unknown, marketId: string): { e164: string; d
  */
 export function listingPublicPhones(
   data: unknown,
-  seller: { normalizedPhone: string | null } | undefined,
+  seller: PublicationSeller | undefined,
   marketId: string,
 ): Array<{ e164: string; display: string }> {
   const sharing = contactSharingOf(data);
@@ -72,27 +80,37 @@ export function listingPublicPhones(
   return phones;
 }
 
+const STORED_PHOTO = /^\/objects\/listing-photos\//u;
+
+/** The listing's photos uploaded to Jassim (the images that satisfy the publication rule). */
+export function listingStoredPhotos(data: unknown): string[] {
+  return listingImages(data).filter((url) => STORED_PHOTO.test(url));
+}
+
 export function listingPublicationGaps(
   data: unknown,
-  seller: { normalizedPhone: string | null } | undefined,
+  seller: PublicationSeller | undefined,
   marketId: string,
+  price: PublicationPrice,
 ): PublicationGap[] {
   const gaps: PublicationGap[] = [];
-  if (!listingImages(data).length) gaps.push("IMAGE");
+  if (!listingStoredPhotos(data).length) gaps.push("IMAGE");
   if (!listingPublicPhones(data, seller, marketId).length) gaps.push("PHONE");
+  if (!(Number.isSafeInteger(price.unitPriceMinor) && (price.unitPriceMinor as number) >= 1)) gaps.push("PRICE");
   return gaps;
 }
 
 export function publicListingCompliant(
-  offer: { data: unknown; marketId: string },
-  seller: { normalizedPhone: string | null } | undefined,
+  offer: { data: unknown; marketId: string; unitPriceMinor: number | null },
+  seller: PublicationSeller | undefined,
 ): boolean {
-  return listingPublicationGaps(offer.data, seller, offer.marketId).length === 0;
+  return listingPublicationGaps(offer.data, seller, offer.marketId, offer).length === 0;
 }
 
 export const PUBLICATION_GAP_TEXT: Record<PublicationGap, string> = {
-  IMAGE: "صورة حقيقية واحدة على الأقل للعرض",
+  IMAGE: "صورة حقيقية واحدة على الأقل ترفعها إلى جاسم",
   PHONE: "رقم هاتف عام توافق على إظهاره للمشترين",
+  PRICE: "سعر محدد بعملة السوق",
 };
 
 export function publicationRequirementsError(gaps: PublicationGap[], subject = "العرض") {
@@ -104,22 +122,24 @@ export function publicationRequirementsError(gaps: PublicationGap[], subject = "
 
 export function assertListingPublicationRequirements(
   data: unknown,
-  seller: { normalizedPhone: string | null } | undefined,
+  seller: PublicationSeller | undefined,
   marketId: string,
+  price: PublicationPrice,
 ) {
-  const gaps = listingPublicationGaps(data, seller, marketId);
+  const gaps = listingPublicationGaps(data, seller, marketId, price);
   if (gaps.length) throw publicationRequirementsError(gaps);
 }
 
 /**
  * SQL superset of `publicListingCompliant` for candidate scans (the JavaScript predicate decides):
- * some image-shaped value and a phone consent with its grant time.
+ * some uploaded-photo-shaped value, a phone consent with its grant time and a stored price.
  */
 export function publicListingCompliantSql(): SQL {
   return sql`(
-    (coalesce(${offers.data}->>'imageUrl', '') <> ''
-      OR (jsonb_typeof(${offers.data}->'imageUrls') = 'array' AND jsonb_array_length(${offers.data}->'imageUrls') > 0))
+    (coalesce(${offers.data}->>'imageUrl', '') LIKE '/objects/listing-photos/%'
+      OR (jsonb_typeof(${offers.data}->'imageUrls') = 'array' AND (${offers.data}->'imageUrls')::text LIKE '%"/objects/listing-photos/%'))
     AND ${offers.data}->'contactSharing'->>'phone' = 'true'
     AND coalesce(${offers.data}->'contactSharing'->>'grantedAt', '') <> ''
+    AND ${offers.unitPriceMinor} IS NOT NULL AND ${offers.unitPriceMinor} >= 1
   )`;
 }

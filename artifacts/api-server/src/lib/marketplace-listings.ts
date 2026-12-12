@@ -212,7 +212,7 @@ export function listing(
     ...(includeSellerContact && contactSharingOf(row.data) ? { contactSharing: contactSharingOf(row.data) } : {}),
     ...(includeSellerContact && Array.isArray(row.data.extraContactPhones) ? { extraContactPhones: row.data.extraContactPhones.filter((value: unknown): value is string => typeof value === "string") } : {}),
     // Contact-first release: what the owner still has to add before buyers can see the listing.
-    ...(includeSellerContact ? { publicationGaps: listingPublicationGaps(row.data, seller, row.marketId) } : {}),
+    ...(includeSellerContact ? { publicationGaps: listingPublicationGaps(row.data, seller, row.marketId, row) } : {}),
     negotiable: acceptsPriceProposals(representation),
     // 1B: the option definition (no prices other than differences); omitted when there is none.
     ...(() => {

@@ -467,8 +467,8 @@ function missingDraftSteps(
       missing.push("description");
     if (
       field === "PRICE" &&
-      !(isUnpricedMode(draft.pricingMode) &&
-        pricing.allowedModes.includes(draft.pricingMode!)) &&
+      // Owner decision (publication requirements): every published listing carries a definite
+      // price in the market currency, whatever its pricing mode.
       !draft.unitPrice
     )
       missing.push("price");

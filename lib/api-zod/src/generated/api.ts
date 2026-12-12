@@ -459,7 +459,7 @@ export const getListingsResponseExtraContactPhonesItemMax = 30;
 
 export const getListingsResponseExtraContactPhonesMax = 2;
 
-export const getListingsResponsePublicationGapsMax = 2;
+export const getListingsResponsePublicationGapsMax = 3;
 
 export const getListingsResponseContactSharingGrantedAtMax = 40;
 
@@ -507,7 +507,7 @@ export const GetListingsResponseItem = zod.object({
   "imageUrls": zod.array(zod.string().max(getListingsResponseImageUrlsItemMax)).max(getListingsResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getListingsResponseContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(getListingsResponseExtraContactPhonesItemMax)).max(getListingsResponseExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getListingsResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(getListingsResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -605,7 +605,7 @@ export const createListingResponseExtraContactPhonesItemMax = 30;
 
 export const createListingResponseExtraContactPhonesMax = 2;
 
-export const createListingResponsePublicationGapsMax = 2;
+export const createListingResponsePublicationGapsMax = 3;
 
 export const createListingResponseContactSharingGrantedAtMax = 40;
 
@@ -653,7 +653,7 @@ export const CreateListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(createListingResponseImageUrlsItemMax)).max(createListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createListingResponseContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(createListingResponseExtraContactPhonesItemMax)).max(createListingResponseExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(createListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(createListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1382,7 +1382,7 @@ export const getListingResponseExtraContactPhonesItemMax = 30;
 
 export const getListingResponseExtraContactPhonesMax = 2;
 
-export const getListingResponsePublicationGapsMax = 2;
+export const getListingResponsePublicationGapsMax = 3;
 
 export const getListingResponseContactSharingGrantedAtMax = 40;
 
@@ -1430,7 +1430,7 @@ export const GetListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(getListingResponseImageUrlsItemMax)).max(getListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getListingResponseContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(getListingResponseExtraContactPhonesItemMax)).max(getListingResponseExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(getListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1533,7 +1533,7 @@ export const updateListingResponseExtraContactPhonesItemMax = 30;
 
 export const updateListingResponseExtraContactPhonesMax = 2;
 
-export const updateListingResponsePublicationGapsMax = 2;
+export const updateListingResponsePublicationGapsMax = 3;
 
 export const updateListingResponseContactSharingGrantedAtMax = 40;
 
@@ -1581,7 +1581,7 @@ export const UpdateListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(updateListingResponseImageUrlsItemMax)).max(updateListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(updateListingResponseContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(updateListingResponseExtraContactPhonesItemMax)).max(updateListingResponseExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(updateListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(updateListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1628,7 +1628,7 @@ export const archiveListingResponseExtraContactPhonesItemMax = 30;
 
 export const archiveListingResponseExtraContactPhonesMax = 2;
 
-export const archiveListingResponsePublicationGapsMax = 2;
+export const archiveListingResponsePublicationGapsMax = 3;
 
 export const archiveListingResponseContactSharingGrantedAtMax = 40;
 
@@ -1676,7 +1676,7 @@ export const ArchiveListingResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(archiveListingResponseImageUrlsItemMax)).max(archiveListingResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(archiveListingResponseContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(archiveListingResponseExtraContactPhonesItemMax)).max(archiveListingResponseExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(archiveListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(archiveListingResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -1784,7 +1784,7 @@ export const changeListingStatusResponseExtraContactPhonesItemMax = 30;
 
 export const changeListingStatusResponseExtraContactPhonesMax = 2;
 
-export const changeListingStatusResponsePublicationGapsMax = 2;
+export const changeListingStatusResponsePublicationGapsMax = 3;
 
 export const changeListingStatusResponseContactSharingGrantedAtMax = 40;
 
@@ -1832,7 +1832,7 @@ export const ChangeListingStatusResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(changeListingStatusResponseImageUrlsItemMax)).max(changeListingStatusResponseImageUrlsMax).optional(),
   "contactPhone": zod.string().max(changeListingStatusResponseContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(changeListingStatusResponseExtraContactPhonesItemMax)).max(changeListingStatusResponseExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(changeListingStatusResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(changeListingStatusResponsePublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -4197,7 +4197,7 @@ export const previewAiConversationResponseBlocksItemPayloadListingsItemExtraCont
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
 
-export const previewAiConversationResponseBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+export const previewAiConversationResponseBlocksItemPayloadListingsItemPublicationGapsMax = 3;
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
@@ -4420,7 +4420,7 @@ export const PreviewAiConversationResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemImageUrlsItemMax)).max(previewAiConversationResponseBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(previewAiConversationResponseBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(previewAiConversationResponseBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(previewAiConversationResponseBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -4732,7 +4732,7 @@ export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsIt
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
 
-export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 3;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
@@ -4973,7 +4973,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -5164,7 +5164,7 @@ export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemE
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
 
-export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 3;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
@@ -5405,7 +5405,7 @@ export const GetAiConversationResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -5634,7 +5634,7 @@ export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItem
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
 
-export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 3;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
@@ -5875,7 +5875,7 @@ export const CopyAiConversationResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax)).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -6127,7 +6127,7 @@ export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListings
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemExtraContactPhonesMax = 2;
 
-export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPublicationGapsMax = 2;
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPublicationGapsMax = 3;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
@@ -6360,7 +6360,7 @@ export const AddAiListingToCartResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemImageUrlsItemMax)).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemExtraContactPhonesItemMax)).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
@@ -8089,7 +8089,7 @@ export const getBusinessStorefrontResponseListingsItemExtraContactPhonesItemMax 
 
 export const getBusinessStorefrontResponseListingsItemExtraContactPhonesMax = 2;
 
-export const getBusinessStorefrontResponseListingsItemPublicationGapsMax = 2;
+export const getBusinessStorefrontResponseListingsItemPublicationGapsMax = 3;
 
 export const getBusinessStorefrontResponseListingsItemContactSharingGrantedAtMax = 40;
 
@@ -8158,7 +8158,7 @@ export const GetBusinessStorefrontResponse = zod.object({
   "imageUrls": zod.array(zod.string().max(getBusinessStorefrontResponseListingsItemImageUrlsItemMax)).max(getBusinessStorefrontResponseListingsItemImageUrlsMax).optional(),
   "contactPhone": zod.string().max(getBusinessStorefrontResponseListingsItemContactPhoneMax).nullable(),
   "extraContactPhones": zod.array(zod.string().max(getBusinessStorefrontResponseListingsItemExtraContactPhonesItemMax)).max(getBusinessStorefrontResponseListingsItemExtraContactPhonesMax).optional(),
-  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE'])).max(getBusinessStorefrontResponseListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).'),
+  "publicationGaps": zod.array(zod.enum(['IMAGE', 'PHONE', 'PRICE'])).max(getBusinessStorefrontResponseListingsItemPublicationGapsMax).optional().describe('Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).'),
   "negotiable": zod.boolean().optional().describe('A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),

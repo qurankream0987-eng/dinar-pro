@@ -14,7 +14,7 @@ import { aiResultSets, aiUiBlocks, conversations, db, users } from "@workspace/d
 import type { marketFor } from "../lib/markets";
 import { categorySchema, listMarketplaceCategories } from "../lib/marketplace-categories";
 import { createListingForActor } from "../routes/marketplace";
-import { listingImages } from "../lib/publication-requirements";
+import { listingStoredPhotos } from "../lib/publication-requirements";
 import { confirmPendingAction, createPendingAction, proposeAction, type DelegatedActionAuthority } from "./action-foundation";
 import { findOrdinalMention, parseResultReference } from "./arabic-normalization";
 import { ConversationDraft, buildDraftReview, promptForDraftStep } from "./listing-draft";
@@ -158,18 +158,20 @@ export async function publishDraft(input: { actionId: string; actorId: string; d
   if (!read?.draft) throw Object.assign(new Error("المسودة غير موجودة"), { status: 404 });
   const [actor] = await db.select().from(users).where(eq(users.id, input.actorId));
   if (!actor) throw Object.assign(new Error("الحساب غير موجود"), { status: 404 });
-  // Owner phone policy 04/12: a phone is mandatory (every account has one) and its format was
-  // validated at registration; an unverified account number may be shown with the seller's
-  // consent, labelled «رقم غير متحقق منه» to the buyer. Verification is never claimed here.
+  // Owner phone policy 04/12 (confirmed 2026-12-12): a phone is mandatory (every account has one)
+  // and its format was validated at registration; the seller may show any valid number they choose,
+  // with consent. Verification is never claimed here.
   if (read.draft.contactPreference === "ACCOUNT_PHONE" && !actor.normalizedPhone)
     throw Object.assign(
       new Error("لا يوجد رقم في حسابك. أرسل رقمًا لهذا الإعلان أو اختر محادثة جاسم فقط."),
       { status: 409 },
     );
-  // Contact-first release: a public card needs a real photo and a consented number. Said here in
-  // the conversation's words; createListingForActor enforces the same rule for every path.
+  // Publication requirements (owner decision 2026-12-12): a photo uploaded to Jassim, a consented
+  // number and a definite price. Said here in the conversation's words; createListingForActor
+  // enforces the same rule for every path (lib/publication-requirements.ts).
   const missing: string[] = [];
-  if (!listingImages({ imageUrl: read.draft.imageUrl, imageUrls: read.draft.imageUrls }).length) missing.push("أرسل صورة حقيقية للمنتج");
+  if (!listingStoredPhotos({ imageUrl: read.draft.imageUrl, imageUrls: read.draft.imageUrls }).length) missing.push("أرسل صورة حقيقية للمنتج");
+  if (!read.draft.unitPrice) missing.push("اكتب سعرًا محددًا بعملة السوق");
   if (read.draft.contactPreference !== "ACCOUNT_PHONE" && read.draft.contactPreference !== "LISTING_PHONE")
     missing.push("اختر رقمًا يظهر للمشترين («استخدم رقمي» أو اكتب رقمًا للإعلان)");
   if (missing.length)

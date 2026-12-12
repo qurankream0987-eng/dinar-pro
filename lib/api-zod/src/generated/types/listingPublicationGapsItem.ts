@@ -12,4 +12,5 @@ export type ListingPublicationGapsItem = typeof ListingPublicationGapsItem[keyof
 export const ListingPublicationGapsItem = {
   IMAGE: 'IMAGE',
   PHONE: 'PHONE',
+  PRICE: 'PRICE',
 } as const;

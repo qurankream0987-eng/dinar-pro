@@ -10,8 +10,8 @@ import { listingPublicationGaps } from "./publication-requirements";
 import { publicationRequirements } from "./business-profiles";
 
 export type PublicationAudit = {
-  listings: { published: number; hidden: number; missingImage: number; missingPhone: number; byMarket: Record<string, number> };
-  businesses: { published: number; hidden: number; missingImage: number; missingPhone: number; byMarket: Record<string, number> };
+  listings: { published: number; hidden: number; missingImage: number; missingPhone: number; missingPrice?: number; byMarket: Record<string, number> };
+  businesses: { published: number; hidden: number; missingImage: number; missingPhone: number; missingPrice?: number; byMarket: Record<string, number> };
 };
 
 export async function auditPublicationRequirements(): Promise<PublicationAudit> {
@@ -20,17 +20,18 @@ export async function auditPublicationRequirements(): Promise<PublicationAudit> 
     businesses: { published: 0, hidden: 0, missingImage: 0, missingPhone: 0, byMarket: {} },
   };
   const listings = await db
-    .select({ data: offers.data, marketId: offers.marketId, normalizedPhone: users.normalizedPhone })
+    .select({ data: offers.data, marketId: offers.marketId, unitPriceMinor: offers.unitPriceMinor, normalizedPhone: users.normalizedPhone })
     .from(offers)
     .innerJoin(users, eq(users.id, offers.sellerId))
     .where(eq(offers.status, "PUBLISHED"));
   for (const row of listings) {
     audit.listings.published += 1;
-    const gaps = listingPublicationGaps(row.data, { normalizedPhone: row.normalizedPhone }, row.marketId);
+    const gaps = listingPublicationGaps(row.data, { normalizedPhone: row.normalizedPhone }, row.marketId, row);
     if (!gaps.length) continue;
     audit.listings.hidden += 1;
     if (gaps.includes("IMAGE")) audit.listings.missingImage += 1;
     if (gaps.includes("PHONE")) audit.listings.missingPhone += 1;
+    if (gaps.includes("PRICE")) audit.listings.missingPrice = (audit.listings.missingPrice ?? 0) + 1;
     audit.listings.byMarket[row.marketId] = (audit.listings.byMarket[row.marketId] ?? 0) + 1;
   }
   const businesses = await db

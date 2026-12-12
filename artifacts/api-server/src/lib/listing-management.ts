@@ -394,7 +394,7 @@ export async function changeOwnedListingStatus(
     if (!category) throw fail(409, "تصنيف العرض لم يعد نشطًا");
     // Contact-first release: a listing returns to the public only with a photo and a consented phone.
     const [owner] = await tx.select({ normalizedPhone: users.normalizedPhone }).from(users).where(eq(users.id, input.ownerId));
-    assertListingPublicationRequirements(row.data, owner, input.market.id);
+    assertListingPublicationRequirements(row.data, owner, input.market.id, row);
     const reviewedPhotos = await assertListingPublicationPolicy(
       {
         market: input.market,

@@ -82,8 +82,8 @@ export interface Listing {
      */
   extraContactPhones?: string[];
   /**
-     * Owner view only. What this listing lacks to be shown publicly (a photo, a consented public phone).
-     * @maxItems 2
+     * Owner view only. What this listing lacks to be shown publicly (a photo uploaded to Jassim, a consented public phone, a definite price).
+     * @maxItems 3
      */
   publicationGaps?: ListingPublicationGapsItem[];
   /** A buyer may propose a price on this listing (true for every listing with a known price representation). An agreed price is private to that buyer; the public price never changes. */

@@ -1,0 +1,34 @@
+/**
+ * Publication requirements (owner decision 2026-12-12): a public listing needs a photo uploaded to
+ * Jassim. Tests that publish listings upload one through the real path a seller uses
+ * (upload-url -> PUT -> complete) and use the returned `/objects/listing-photos/...` path.
+ */
+import assert from "node:assert/strict";
+
+/** A minimal valid 1x1 PNG. */
+export const TEST_PNG = Buffer.from(
+  "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082",
+  "hex",
+);
+
+/** `apiBase` is the API root including `/api` (as the suites name it). */
+export async function uploadListingPhoto(apiBase: string, cookie: string): Promise<string> {
+  const headers = { "Content-Type": "application/json", Cookie: cookie, Origin: new URL(apiBase).origin };
+  const ticket = await fetch(`${apiBase}/account/listing-photos/upload-url`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ size: TEST_PNG.length, contentType: "image/png" }),
+  });
+  assert.equal(ticket.status, 200, `listing photo upload-url: ${ticket.status}`);
+  const { uploadURL, objectPath } = (await ticket.json()) as { uploadURL: string; objectPath: string };
+  const put = await fetch(uploadURL, { method: "PUT", headers: { "Content-Type": "image/png" }, body: TEST_PNG });
+  assert.equal(put.status, 200, `listing photo PUT: ${put.status}`);
+  const done = await fetch(`${apiBase}/account/listing-photos/complete`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ objectPath }),
+  });
+  assert.equal(done.status, 200, `listing photo complete: ${done.status}`);
+  return ((await done.json()) as { objectPath: string }).objectPath;
+}
