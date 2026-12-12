@@ -41,6 +41,7 @@ import { offerSearchDocuments, listingPromotions } from "@workspace/db";
 import { SEARCH_PLACEMENTS, SERVING_PAYMENT_STATUSES } from "./promotions";
 import { redactListingContactText } from "./listing-contact";
 import { assertMarketLegalCapability } from "./d16-readiness";
+import { semanticRerank } from "../ai/hybrid-search";
 
 export type OfferRow = {
   offer: typeof offers.$inferSelect;
@@ -466,6 +467,14 @@ export async function searchMarketplaceListings(
         return direction === "ASC" ? av - bv : bv - av;
       return b.offer.createdAt.getTime() - a.offer.createdAt.getTime();
     });
+  }
+  // H6 hybrid stage: reorders only what the lexical search admitted; off unless enabled with an adapter.
+  if (!sortField && !options.allowedIds && term.trim() && matchedRows.length > 1) {
+    const hybrid = await semanticRerank({ query: term, marketId: market.id, lexicalIds: matchedRows.map((row) => row.offer.id) });
+    if (hybrid.applied) {
+      const position = new Map(hybrid.order.map((id, index) => [id, index]));
+      matchedRows.sort((a, b) => (position.get(a.offer.id) ?? Number.MAX_SAFE_INTEGER) - (position.get(b.offer.id) ?? Number.MAX_SAFE_INTEGER));
+    }
   }
   const toRecord = ({ offer, seller }: OfferRow, sponsored: boolean | PaidSlot): ListingRecord => {
     const categoryId =

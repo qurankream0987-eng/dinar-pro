@@ -98,3 +98,63 @@ export function rerankHybridCandidates(input: {
   }
   return out.sort((a, b) => b.finalScore - a.finalScore);
 }
+
+/**
+ * H6 — the hybrid ranking stage inside marketplace search.
+ *
+ * Rules that keep it safe to ship switched off:
+ *   - Off unless DINAR_HYBRID_SEARCH=true AND a semantic adapter has been registered. No adapter
+ *     ships with the app: embeddings are a separate, owner-approved decision (cost/provider).
+ *   - It only REORDERS the lexical candidates the SQL search already admitted. A semantic hit
+ *     outside that set is dropped, so market, eligibility, filters, own-listing and contact-first
+ *     rules can never be bypassed by a vector neighbour.
+ *   - Any adapter error or timeout leaves the lexical order untouched.
+ */
+let semanticAdapter: VectorIndexAdapter | undefined;
+
+export function setSemanticSearchAdapter(adapter: VectorIndexAdapter | undefined): void {
+  semanticAdapter = adapter;
+}
+
+export function hybridSearchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DINAR_HYBRID_SEARCH === "true" && semanticAdapter !== undefined;
+}
+
+export type HybridStageOutcome =
+  | { applied: true; order: string[] }
+  | { applied: false; reason: "DISABLED" | "NO_QUERY" | "NO_CANDIDATES" | "ADAPTER_FAILED" | "TIMEOUT" };
+
+export async function semanticRerank(input: {
+  query: string;
+  marketId: string;
+  lexicalIds: readonly string[];
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+}): Promise<HybridStageOutcome> {
+  const adapter = semanticAdapter;
+  if (!hybridSearchEnabled(input.env) || !adapter) return { applied: false, reason: "DISABLED" };
+  const query = input.query.trim();
+  if (!query) return { applied: false, reason: "NO_QUERY" };
+  if (input.lexicalIds.length < 2) return { applied: false, reason: "NO_CANDIDATES" };
+  const allowed = new Set(input.lexicalIds);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<"TIMEOUT">((resolve) => { timer = setTimeout(() => resolve("TIMEOUT"), input.timeoutMs ?? 400); });
+  try {
+    const work = (async () => {
+      const vector = await adapter.embedQuery(query);
+      return adapter.searchNearest({ marketId: input.marketId, vector, limit: Math.min(200, input.lexicalIds.length * 2) });
+    })();
+    const nearest = await Promise.race([work, timeout]);
+    if (nearest === "TIMEOUT") return { applied: false, reason: "TIMEOUT" };
+    const semantic = nearest
+      .filter((item) => allowed.has(item.listingId))
+      .map((item, index) => ({ listingId: item.listingId, rank: index + 1 }));
+    const lexical = input.lexicalIds.map((listingId, index) => ({ listingId, rank: index + 1 }));
+    const order = reciprocalRankFusion(lexical, semantic).map((item) => item.listingId);
+    return { applied: true, order };
+  } catch {
+    return { applied: false, reason: "ADAPTER_FAILED" };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
