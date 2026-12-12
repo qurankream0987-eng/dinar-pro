@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { and, eq } from "drizzle-orm";
 import app from "../src/app";
-import { db, pool, saleReports, users } from "@workspace/db";
+import { db, negotiations, pool, saleReports, users } from "@workspace/db";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -114,5 +114,8 @@ test("CFB-01 a buyer finds an offer, sees its photos, contacts the seller by tel
   assert.ok(report_, "the contact opened one sale question");
   assert.equal(report_!.buyerAnswer, "YES", "the buyer's answer from the UI");
   assert.equal(report_!.sellerAnswer, null, "the seller has not answered: not «reported by both»");
+  // Direct contact is a complete journey on its own: no negotiation or agreement was needed.
+  const negotiationRows = await db.select({ id: negotiations.id }).from(negotiations).where(eq(negotiations.listingId, listingId));
+  assert.equal(negotiationRows.length, 0, "contacting the seller never requires an in-chat negotiation or agreement");
   assert.equal(getModelGatewayCallCount(), calls, "no model call");
 });

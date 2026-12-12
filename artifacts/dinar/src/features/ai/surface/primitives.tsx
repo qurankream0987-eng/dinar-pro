@@ -7,6 +7,7 @@ import {
   UtensilsCrossed, X, type LucideIcon,
 } from "lucide-react";
 import { Button, buttonClass, type ButtonVariant } from "@/ui/Button";
+import { CopyPhoneButton } from "@/ui/CopyPhoneButton";
 import { cn } from "@/lib/utils";
 import type { SURFACE_ICONS, SurfaceAction, SurfaceSection, VALUE_EMPHASES } from "@workspace/api-zod/surface-composition";
 
@@ -279,12 +280,16 @@ const EMPHASIS: Record<SurfaceAction["emphasis"], ButtonVariant> = { PRIMARY: "p
 export function SurfaceActionButton({ action, onSend }: { action: SurfaceAction; onSend?: (text: string) => void }) {
   if (action.kind === "EXTERNAL_LINK") return <ExternalLinkAction action={action} />;
   // A real tel: link to a number its owner published; the number itself stays readable (LTR).
+  // «نسخ الرقم» copies the same consented number already on this card; it reveals nothing new.
   if (action.kind === "CALL")
     return (
-      <a href={`tel:${action.phone}`} className={buttonClass(EMPHASIS[action.emphasis], "sm")} data-testid={action.testId} aria-label={action.label}>
-        <SurfaceIcon name={action.icon ?? "PHONE"} />
-        <bdi dir="ltr" className="tabular-nums">{action.display}</bdi>
-      </a>
+      <>
+        <a href={`tel:${action.phone}`} className={buttonClass(EMPHASIS[action.emphasis], "sm")} data-testid={action.testId} aria-label={action.label}>
+          <SurfaceIcon name={action.icon ?? "PHONE"} />
+          <bdi dir="ltr" className="tabular-nums">{action.display}</bdi>
+        </a>
+        <CopyPhoneButton phone={action.phone} display={action.display} variant="ghost" {...(action.testId ? { testId: `${action.testId}-copy` } : {})} />
+      </>
     );
   if (action.kind === "NAVIGATE")
     return (

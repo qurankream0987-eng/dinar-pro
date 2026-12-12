@@ -10,6 +10,7 @@ import { useState } from "react";
 import { useLocation } from "wouter";
 import { useContactListingSeller } from "@workspace/api-client-react";
 import { Button } from "@/ui/Button";
+import { CopyPhoneButton } from "@/ui/CopyPhoneButton";
 
 type ContactCard = {
   listingId: string;
@@ -67,16 +68,18 @@ export function ContactSellerAction({
           <p className="text-sm font-bold">أرقام {sellerName}</p>
           <div className="flex flex-wrap gap-2">
             {card.phones.map((phone, index) => (
-              <a
-                key={phone.e164}
-                href={`tel:${phone.e164}`}
-                dir="ltr"
-                aria-label={`اتصل بالبائع ${sellerName} على ${phone.display}`}
-                className="rounded-lg bg-primary-soft px-3 py-2 text-sm font-semibold text-primary-soft-foreground"
-                data-testid={`contact-seller-phone-${index + 1}`}
-              >
-                {phone.display}
-              </a>
+              <span key={phone.e164} className="inline-flex items-center gap-1">
+                <a
+                  href={`tel:${phone.e164}`}
+                  dir="ltr"
+                  aria-label={`اتصل بالبائع ${sellerName} على ${phone.display}`}
+                  className="rounded-lg bg-primary-soft px-3 py-2 text-sm font-semibold text-primary-soft-foreground"
+                  data-testid={`contact-seller-phone-${index + 1}`}
+                >
+                  {phone.display}
+                </a>
+                <CopyPhoneButton phone={phone.e164} display={phone.display} variant="ghost" testId={`contact-seller-phone-${index + 1}-copy`} />
+              </span>
             ))}
             {card.whatsapp && (
               <a href={whatsappHref(card.whatsapp)} target="_blank" rel="noopener noreferrer" className="rounded-lg border border-border px-3 py-2 text-sm font-semibold" data-testid="contact-seller-whatsapp">

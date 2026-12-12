@@ -74,6 +74,24 @@ try {
   assert.match(await main.getAttribute("src"), /vacuum-box/);
   assert.match(await card.innerText(), /65\.000 JOD|65 JOD/u, "the declared price");
   outcome.steps.push("contact card: carousel (1/3 → 2/3 → 3), two tel: links, declared price");
+
+  // 2b. «نسخ الرقم» beside each tel: link copies exactly that consented number (E.164).
+  await buyer.context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(webBase).origin });
+  const copyFor = async (scope, phone) => {
+    const link = scope.locator(`a[href="tel:${phone}"]`).first();
+    const id = await link.getAttribute("data-testid");
+    assert.ok(id, `the tel: link for ${phone} has a test id`);
+    const copy = scope.locator(`[data-testid="${id}-copy"]`).first();
+    await copy.waitFor();
+    await page.evaluate(() => navigator.clipboard.writeText(""));
+    await copy.click();
+    await scope.locator(`[data-testid="${id}-copy"][data-state="copied"]`).first().waitFor({ timeout: 5_000 });
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), phone, `copied ${phone}`);
+  };
+  await copyFor(card, sellerPhone);
+  await copyFor(card, extraPhone);
+  recorder.checks.push("conversation contact card: «نسخ الرقم» copies each consented number");
+  outcome.steps.push("contact card: copy number works for both numbers");
   for (const width of WIDTHS) {
     await buyer.widths("seller contact card", card, [width]);
     await page.setViewportSize({ width, height: width >= 768 ? 1000 : 844 });
@@ -98,6 +116,8 @@ try {
   await pageCard.waitFor({ timeout: 30_000 });
   assert.equal(await pageCard.getByTestId("contact-seller-phone-1").getAttribute("href"), `tel:${sellerPhone}`);
   assert.ok(await pageCard.locator(`a[href="tel:${extraPhone}"]`).count() > 0);
+  await copyFor(pageCard, sellerPhone);
+  recorder.checks.push("offer page contact card: «نسخ الرقم» copies the consented number");
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: width >= 768 ? 1000 : 844 });
     await pageCard.scrollIntoViewIfNeeded();
