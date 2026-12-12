@@ -27,7 +27,77 @@ export type PublicDriver = {
   phone: { e164: string; display: string };
   priceNote: string | null;
   avatar: string | null;
+  /** H7 (0092): the driver's own card, in their words. */
+  serviceAreas: string[];
+  workingHours: string | null;
+  bio: string | null;
 };
+
+/**
+ * H7 — the independent driver edits their own public card: coarse areas served, working hours and
+ * a short bio. Text is the driver's own and bounded; a phone number or link inside it is refused
+ * (contact goes only through the consented public number). The edit is optimistic: a stale
+ * `expectedVersion` gets DRIVER_CARD_STALE instead of overwriting a newer card.
+ */
+const CONTACT_IN_TEXT = /(?:https?:|www\.|@[a-z0-9_]{3,}|(?:\+|00)?[\d٠-٩][\d٠-٩\s-]{6,})/iu;
+const cleanText = (value: string, max: number) => value.trim().replace(/[<>]/g, "").replace(/\s+/g, " ").slice(0, max);
+
+export function normalizeDriverCard(input: { serviceAreas?: string[]; workingHours?: string | null; bio?: string | null }) {
+  const out: { serviceAreas?: string[]; workingHoursNote?: string | null; bioText?: string | null } = {};
+  if (input.serviceAreas !== undefined) {
+    const seen = new Set<string>();
+    const areas: string[] = [];
+    for (const raw of input.serviceAreas) {
+      const area = cleanText(String(raw ?? ""), 60);
+      if (!area || seen.has(area.toLocaleLowerCase("ar"))) continue;
+      seen.add(area.toLocaleLowerCase("ar"));
+      areas.push(area);
+    }
+    if (areas.length > 5) throw fail(400, "يمكن ذكر خمس مناطق على الأكثر", "DRIVER_CARD_INVALID");
+    out.serviceAreas = areas;
+  }
+  for (const [key, value, max] of [["workingHoursNote", input.workingHours, 120], ["bioText", input.bio, 280]] as const) {
+    if (value === undefined) continue;
+    const text = value === null ? "" : cleanText(value, max);
+    if (text && CONTACT_IN_TEXT.test(text)) throw fail(400, "لا تضع رقمًا أو رابطًا في البطاقة؛ يظهر رقمك المنشور بموافقتك فقط", "DRIVER_CARD_CONTACT_IN_TEXT");
+    out[key] = text || null;
+  }
+  return out;
+}
+
+export async function updateDriverPublicCard(input: { userId: string; market: Market; expectedVersion: number; serviceAreas?: string[]; workingHours?: string | null; bio?: string | null }) {
+  const card = normalizeDriverCard(input);
+  const [profile] = await db.select().from(driverProfiles).where(and(eq(driverProfiles.userId, input.userId), eq(driverProfiles.marketId, input.market.id))).limit(1);
+  if (!profile) throw fail(404, "لا يوجد ملف سائق لهذا الحساب في هذا السوق", "DRIVER_NOT_FOUND");
+  const [row] = await db
+    .update(driverProfiles)
+    .set({
+      ...(card.serviceAreas !== undefined ? { serviceAreas: card.serviceAreas } : {}),
+      ...(card.workingHoursNote !== undefined ? { workingHoursNote: card.workingHoursNote } : {}),
+      ...(card.bioText !== undefined ? { bio: card.bioText } : {}),
+      updatedAt: new Date(),
+      version: sql`${driverProfiles.version} + 1`,
+    })
+    .where(and(eq(driverProfiles.id, profile.id), eq(driverProfiles.version, input.expectedVersion)))
+    .returning();
+  if (!row) throw fail(409, "تغيّرت بطاقتك من مكان آخر؛ راجع النسخة الأحدث ثم عدّل", "DRIVER_CARD_STALE");
+  return row;
+}
+
+/** The driver's own card as they see it (including the version to edit against). */
+export function driverCardView(row: typeof driverProfiles.$inferSelect) {
+  return {
+    version: row.version,
+    status: row.status,
+    availability: row.availability,
+    serviceCity: row.serviceCity,
+    serviceAreas: Array.isArray(row.serviceAreas) ? row.serviceAreas : [],
+    workingHours: row.workingHoursNote,
+    bio: row.bio,
+    published: Boolean(row.publicPhone && row.publicPhoneConsentAt),
+    priceNote: row.deliveryPriceNote,
+  };
+}
 
 /** The driver's own choice: publish a number (with consent) and a price note, or withdraw both. */
 export async function setDriverPublicContact(input: { userId: string; market: Market; publish: boolean; phone?: string; priceNote?: string | null }) {
@@ -63,7 +133,9 @@ export async function searchAvailableDrivers(market: Market, input: { city?: str
       eq(users.status, "ACTIVE"),
       isNotNull(driverProfiles.publicPhone),
       isNotNull(driverProfiles.publicPhoneConsentAt),
-      ...(city ? [sql`lower(${driverProfiles.serviceCity}) = lower(${city})`] : []),
+      ...(city
+        ? [sql`(lower(${driverProfiles.serviceCity}) = lower(${city}) OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(${driverProfiles.serviceAreas}) AS served(served_area) WHERE lower(served.served_area) = lower(${city})))`]
+        : []),
     ))
     .orderBy(asc(driverProfiles.updatedAt), asc(driverProfiles.id))
     .limit(Math.min(input.limit ?? 6, 6));
@@ -79,6 +151,9 @@ export async function searchAvailableDrivers(market: Market, input: { city?: str
       phone,
       priceNote: profile.deliveryPriceNote,
       avatar: typeof avatar === "string" && /^\/objects\//.test(avatar) ? avatar : null,
+      serviceAreas: Array.isArray(profile.serviceAreas) ? profile.serviceAreas : [],
+      workingHours: profile.workingHoursNote,
+      bio: profile.bio,
     });
   }
   return drivers;

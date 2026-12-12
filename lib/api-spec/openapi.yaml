@@ -806,6 +806,38 @@ paths:
         "400": { description: Invalid phone }
         "401": { description: Not signed in }
         "404": { description: No driver profile }
+  /drivers/me/card:
+    get:
+      operationId: getDriverPublicCard
+      tags: [marketplace]
+      summary: "Contact-first (contact-first.ts). Access: AUTHENTICATED. The driver's own public card (areas, hours, bio) and the version to edit against."
+      responses:
+        "200":
+          description: Driver card
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerValidatedObject" }
+        "401": { description: Not signed in }
+        "404": { description: No driver profile }
+    patch:
+      operationId: patchDriverPublicCard
+      tags: [marketplace]
+      summary: "Contact-first (contact-first.ts). Access: AUTHENTICATED. The driver edits their own card; a stale version is refused, and a phone number or link in the text is refused."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DriverPublicCardInput" }
+      responses:
+        "200":
+          description: Updated driver card
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerValidatedObject" }
+        "400": { description: Invalid card text }
+        "401": { description: Not signed in }
+        "404": { description: No driver profile }
+        "409": { description: Stale version }
   /drivers/available:
     get:
       operationId: listAvailableDrivers
@@ -4707,6 +4739,15 @@ components:
         publish: { type: boolean }
         phone: { type: string, minLength: 6, maxLength: 32 }
         priceNote: { type: string, maxLength: 200, nullable: true }
+    DriverPublicCardInput:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      properties:
+        expectedVersion: { type: integer, minimum: 1 }
+        serviceAreas: { type: array, maxItems: 8, items: { type: string, maxLength: 80 } }
+        workingHours: { type: string, maxLength: 200, nullable: true }
+        bio: { type: string, maxLength: 400, nullable: true }
     ServerValidatedObject:
       type: object
       additionalProperties: true

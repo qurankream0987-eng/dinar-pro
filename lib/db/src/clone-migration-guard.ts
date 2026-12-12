@@ -110,6 +110,7 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0089_push_tokens", sha256: "8a446824ddd84be143065a3415fc57d28d12b13ff7aa1bdc8cadc0b5efd0e528" },
   { tag: "0090_top_bar_placement", sha256: "3dd7bd9562591b11a2a276c84d7ac9aacc720ba917f61f8078f3eeecd90708b6" },
   { tag: "0091_catalog_pdf_ocr", sha256: "6607882717a6b725b6989a95377921de6da7132b4c253cf28e05e6f2a018353a" },
+  { tag: "0092_driver_public_card", sha256: "8c8a8989af57a3c25b1b87595aa97b32d2eb2ab3ab8ed209850589d2f7d7f2e1" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

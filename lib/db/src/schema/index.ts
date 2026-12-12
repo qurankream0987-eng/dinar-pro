@@ -2174,6 +2174,10 @@ export const driverProfiles = pgTable(
     publicPhoneConsentAt: timestamp("public_phone_consent_at", { withTimezone: true }),
     /** 0088: the driver's own declared delivery price, as text («من 2 دينار داخل عمان»); never computed. */
     deliveryPriceNote: text("delivery_price_note"),
+    /** 0092: the driver's own public card — coarse areas served, hours and a short bio, in their words. */
+    serviceAreas: jsonb("service_areas").$type<string[]>().default([]).notNull(),
+    workingHoursNote: text("working_hours_note"),
+    bio: text("bio"),
     reviewedBy: text("reviewed_by").references(() => users.id),
     version: integer("version").default(1).notNull(),
     ...dates(),

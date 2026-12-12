@@ -8,7 +8,9 @@ import { z } from "zod";
 import { requireAuth } from "../lib/auth";
 import { marketFor } from "../lib/markets";
 import { revealSellerContact, listSaleReports, answerSaleReport } from "../lib/seller-contact";
-import { searchAvailableDrivers, setDriverPublicContact } from "../lib/driver-directory";
+import { driverCardView, searchAvailableDrivers, setDriverPublicContact, updateDriverPublicCard } from "../lib/driver-directory";
+import { and, eq } from "drizzle-orm";
+import { db, driverProfiles } from "@workspace/db";
 
 const router: IRouter = Router();
 
@@ -40,6 +42,26 @@ router.put("/drivers/me/public-contact", requireAuth, async (req, res) => {
   const body = DriverContactBody.parse(req.body);
   const row = await setDriverPublicContact({ userId: req.actor!.id, market, publish: body.publish, ...(body.phone ? { phone: body.phone } : {}), ...(body.priceNote !== undefined ? { priceNote: body.priceNote } : {}) });
   res.json({ published: Boolean(row.publicPhone), phone: row.publicPhone, priceNote: row.deliveryPriceNote, consentedAt: row.publicPhoneConsentAt?.toISOString() ?? null });
+});
+
+const DriverCardBody = z.object({
+  expectedVersion: z.number().int().min(1),
+  serviceAreas: z.array(z.string().max(80)).max(8).optional(),
+  workingHours: z.string().max(200).nullable().optional(),
+  bio: z.string().max(400).nullable().optional(),
+}).strict();
+
+router.get("/drivers/me/card", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  const [row] = await db.select().from(driverProfiles).where(and(eq(driverProfiles.userId, req.actor!.id), eq(driverProfiles.marketId, market.id))).limit(1);
+  if (!row) { res.status(404).json({ error: "لا يوجد ملف سائق لهذا الحساب في هذا السوق", code: "DRIVER_NOT_FOUND" }); return; }
+  res.json(driverCardView(row));
+});
+
+router.patch("/drivers/me/card", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  const body = DriverCardBody.parse(req.body);
+  res.json(driverCardView(await updateDriverPublicCard({ userId: req.actor!.id, market, ...body })));
 });
 
 router.get("/drivers/available", requireAuth, async (req, res) => {

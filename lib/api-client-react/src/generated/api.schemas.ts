@@ -242,6 +242,26 @@ export interface DriverPublicContactInput {
   priceNote?: string | null;
 }
 
+export interface DriverPublicCardInput {
+  /** @minimum 1 */
+  expectedVersion: number;
+  /**
+     * @maxItems 8
+     * @items.maxLength 80
+     */
+  serviceAreas?: string[];
+  /**
+     * @maxLength 200
+     * @nullable
+     */
+  workingHours?: string | null;
+  /**
+     * @maxLength 400
+     * @nullable
+     */
+  bio?: string | null;
+}
+
 /**
  * W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server's own view.
  */

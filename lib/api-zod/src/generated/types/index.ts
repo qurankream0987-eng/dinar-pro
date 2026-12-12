@@ -358,6 +358,7 @@ export * from './driverLocationSharingEndReason';
 export * from './driverLocationUpdateInput';
 export * from './driverLocationUpdateResult';
 export * from './driverLocationUpdateResultReason';
+export * from './driverPublicCardInput';
 export * from './driverPublicContactInput';
 export * from './emailVerificationChallenge';
 export * from './emailVerificationConfirmation';

@@ -1966,6 +1966,36 @@ export const PutDriverPublicContactResponse = zod.record(zod.string(), zod.unkno
 
 
 /**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. The driver's own public card (areas, hours, bio) and the version to edit against.
+ */
+export const GetDriverPublicCardResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. The driver edits their own card; a stale version is refused, and a phone number or link in the text is refused.
+ */
+
+export const patchDriverPublicCardBodyServiceAreasItemMax = 80;
+
+export const patchDriverPublicCardBodyServiceAreasMax = 8;
+
+export const patchDriverPublicCardBodyWorkingHoursMax = 200;
+
+export const patchDriverPublicCardBodyBioMax = 400;
+
+
+
+export const PatchDriverPublicCardBody = zod.object({
+  "expectedVersion": zod.int().min(1),
+  "serviceAreas": zod.array(zod.string().max(patchDriverPublicCardBodyServiceAreasItemMax)).max(patchDriverPublicCardBodyServiceAreasMax).optional(),
+  "workingHours": zod.string().max(patchDriverPublicCardBodyWorkingHoursMax).nullish(),
+  "bio": zod.string().max(patchDriverPublicCardBodyBioMax).nullish()
+})
+
+export const PatchDriverPublicCardResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
  * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Approved, available drivers who published a number. No dispatch, tracking or guarantee.
  */
 export const listAvailableDriversQueryCityMax = 60;
