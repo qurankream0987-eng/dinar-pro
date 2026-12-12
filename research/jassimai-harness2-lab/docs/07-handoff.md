@@ -7,6 +7,8 @@
 | branch | `research/jassimai-harness2-lab` |
 | base commit | `9a2cae78ebedbdec01379fc71033949000eeb0ab` (`freebuff/jassimai-1.0-build`, inspected head) |
 | lab commit | `710b7af0eb46fd88d7c09c64ebe94417bbee270d` |
+| handoff commit (this document) | `54a33870f3d682e1f0a9cdc00706c5f74d58031c` |
+| pushed head at handoff | `54a3387` — `git ls-remote --heads origin research/jassimai-harness2-lab` |
 | worktree | `harness-lab/`, a separate git worktree of the same repository |
 | merged | **no** |
 | deployed | **no** |
