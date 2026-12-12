@@ -3262,3 +3262,14 @@ body:has(.dinar-chatgpt) {
     min-width: 100%;
   }
 }
+
+/* P5 (Batch 1): the TOP_BAR strip above an open conversation. The region becomes a column only while
+   the strip is present, so the thread keeps its full height otherwise and nothing overlaps. */
+.ai-thread-region:has(> .ai-top-bar-ad) { display: flex; flex-direction: column; }
+.ai-thread-region:has(> .ai-top-bar-ad) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
+.ai-top-bar-ad { flex: none; margin: 8px auto 0; width: min(780px, calc(100% - 32px)); border: 1px solid rgb(252 211 77 / 0.6); border-radius: 14px; background: hsl(var(--card)); }
+.ai-top-bar-ad__link { display: flex; min-height: 44px; align-items: center; gap: 10px; padding: 6px 10px; min-width: 0; }
+.ai-top-bar-ad__image { width: 32px; height: 32px; flex: none; overflow: hidden; border-radius: 8px; background: hsl(var(--muted)); }
+.ai-top-bar-ad__label { flex: none; border-radius: 999px; background: #fef3c7; color: #78350f; padding: 2px 8px; font-size: 11px; font-weight: 600; }
+.ai-top-bar-ad__title { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.ai-top-bar-ad__price { flex: none; font-size: 12px; font-weight: 600; color: #b45309; }

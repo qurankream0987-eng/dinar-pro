@@ -266,13 +266,14 @@ await test("C4 sponsored placement is labelled, explained truthfully, and organi
   const conv = await conversation(buyer);
   const found = await say(buyer, conv, `أبي مروحة ${TOKEN}`);
   const listings = found.payload.listings as any[];
-  const paid = listings.filter((listing) => listing.isSponsored);
-  assert.deepEqual(paid.map((listing) => listing.id), [L.rivalFan]);
+  // P2 (2026-12-12): both fans are on the organic page, so the paid fan keeps its organic place,
+  // shown once and unlabelled (a labelled ad copy is only for paid listings outside the page), and
+  // the explanation tells the truth about the current results: nothing here is placed by payment.
+  assert.equal(listings.filter((listing) => listing.id === L.rivalFan).length, 1, "the paid fan is shown once, organically");
+  assert.ok(listings.every((listing) => !listing.isSponsored), "no paid label on an organic position");
   assert.ok(listings.some((listing) => listing.id === L.fan && !listing.isSponsored), "the organic alternative is shown");
   const why = await say(buyer, conv, "ليش هذا ممول؟");
-  assert.equal(why.surface, "ADVICE", why.body);
-  assert.match(why.body, new RegExp(`«مروحة عمود ${TOKEN}» يظهر بشارة «ممول»`, "u"));
-  assert.match(why.body, /لا يستخدم ملفك الشخصي/u);
+  assert.match(why.body, /لا يوجد عرض ممول في نتائجك الحالية/u, why.body);
   const cheapest = await say(buyer, conv, "الأرخص أولًا");
   assert.ok((cheapest.payload.listings as any[]).every((listing) => !listing.isSponsored), "a sort the buyer chose is never lifted by payment");
   const plain = await conversation(buyer);

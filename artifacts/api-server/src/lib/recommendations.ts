@@ -213,11 +213,14 @@ export async function recommendListings(
     return age || a.listing.id.localeCompare(b.listing.id);
   });
 
-  // A serving campaign may lift one already-recommended listing into a labelled slot,
-  // only when there is a listing to be similar to: payment never creates relevance.
-  // Only listings that already satisfy the recommendation need can take a paid slot; the
-  // slot count is versioned commercial policy and money orders, never admits, candidates.
+  // P2: the organic recommendation page is never reordered, shortened or labelled by payment.
+  // A serving campaign may fill a separate, labelled ad slot after it, only when there is a
+  // listing to be similar to (payment never creates relevance), only for a listing that already
+  // satisfies the recommendation need, and only if the organic page does not already show it.
+  // The slot count is versioned commercial policy; money orders, never admits, candidates.
   const sponsoredIds: string[] = [];
+  const organicPage = scored.slice(0, RECOMMENDATION_LIMIT);
+  const organicShown = new Set(organicPage.map((item) => item.listing.id));
   const paidCampaigns = new Map<string, { promotionId: string; placement: string }>();
   if (anchor && (!request.sort || request.sort === "RELEVANCE")) {
     const slots = (await getCommercialPolicy(market.id)).recommendationSponsoredSlots;
@@ -228,7 +231,7 @@ export async function recommendListings(
     const ranked = rankSponsored(
       scored.flatMap((item, organicIndex) => {
         const campaign = representativeCampaign(campaigns, item.listing.id);
-        if (!campaign) return [];
+        if (!campaign || organicShown.has(item.listing.id)) return [];
         return [{
           id: item.listing.id,
           campaign,
@@ -250,9 +253,9 @@ export async function recommendListings(
     }
   }
   const ordered = [
+    ...organicPage,
     ...scored.filter((item) => sponsoredIds.includes(item.listing.id)),
-    ...scored.filter((item) => !sponsoredIds.includes(item.listing.id)),
-  ].slice(0, RECOMMENDATION_LIMIT);
+  ];
 
   return {
     listings: ordered.map((item) => ({

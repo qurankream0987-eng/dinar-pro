@@ -541,10 +541,13 @@ await focused("F5-09", "«روّج الثاني» → real plans → «أسبو�
 
 await focused("F5-10", "sponsored results are labelled and never «best» because they paid", async () => {
   const found = await turn(shopper, "أريد ثريا");
-  const sponsored = found.payload.listings.filter((listing: any) => listing.isSponsored).map((listing: any) => listing.id);
-  assert.ok(sponsored.includes(promotedId), found.body);
-  const labelled = found.payload.listings.filter((listing: any) => listing.id === promotedId).every((listing: any) => listing.isSponsored === true);
-  assert.ok(labelled, "paid slot carries its label");
+  // P2 (2026-12-12): with two matching offers the paid one is already on the organic page, so it
+  // keeps its organic place unlabelled; a labelled copy is shown only for ads outside the page.
+  const listed = found.payload.listings as any[];
+  assert.ok(listed.some((listing) => listing.id === promotedId), found.body);
+  assert.equal(listed.filter((listing) => listing.id === promotedId).length, 1, "shown once");
+  const firstAd = listed.findIndex((listing) => listing.isSponsored);
+  assert.ok(firstAd === -1 || listed.slice(firstAd).every((listing) => listing.isSponsored), "labelled ads only trail the organic page");
   const best = await turn(shopper, "أي واحد أفضل؟");
   assert.match(best.body, /الممولة لا تحصل على أي أفضلية/);
   assert.ok(best.payload.listings.every((listing: any) => !listing.isSponsored), "no paid slot in a chosen ranking");

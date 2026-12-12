@@ -210,7 +210,7 @@ async function placementAvailability(product: ProductRow, subject: ResolvedSubje
   if (!subject.available) return subject.reason ?? "غير متاح للترويج";
   if (!(product.subjectKinds ?? ["LISTING"]).includes(subject.kind)) return subject.kind === "STORE" ? "هذا الموضع يعرض منتجات فقط، لا المتاجر" : "هذا الموضع للمتاجر فقط";
   if (subject.kind === "LISTING" && product.categoryId && product.categoryId !== subject.categoryId) return "هذا الموضع لا يخص فئة إعلانك";
-  if ((product.placement === "HERO" || product.placement === "SIDEBAR") && !subject.imagePath)
+  if ((product.placement === "HERO" || product.placement === "SIDEBAR" || product.placement === "TOP_BAR") && !subject.imagePath)
     return subject.kind === "STORE" ? "أضف صورة لمنتج واحد على الأقل في متجرك؛ هذا الموضع يعرض صورة" : "أضف صورة للمنتج أولًا؛ هذا الموضع يعرض صورة المنتج";
   if (await subjectHolds(subject, product.placement, tx)) return "لديك حملة قائمة أو دفع قيد الإتمام على هذا الموضع";
   if (product.capacity != null && (await usedCapacity(product.id, tx)) >= product.capacity) return "هذا الموضع ممتلئ حاليًا في سوقك";
@@ -674,7 +674,7 @@ function listingImageOf(data: { imageUrl?: unknown; imageUrls?: unknown }): stri
   return typeof first === "string" ? first : null;
 }
 
-export async function servingStoreItems(marketId: string, placement: "HERO" | "SIDEBAR", now: Date, viewerId?: string) {
+export async function servingStoreItems(marketId: string, placement: "HERO" | "SIDEBAR" | "TOP_BAR", now: Date, viewerId?: string) {
   const rows: StoreItem[] = await db
     .select()
     .from(storePromotions)

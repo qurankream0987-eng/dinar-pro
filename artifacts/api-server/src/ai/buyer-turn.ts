@@ -13,7 +13,10 @@ import type { SearchFilter, SearchSort } from "@workspace/api-zod/marketplace-sc
 import type { marketFor } from "../lib/markets";
 import type { ListingRecord } from "../lib/dinar-data";
 import { categorySchema, listMarketplaceCategories } from "../lib/marketplace-categories";
-import { publishedListingCities, searchMarketplaceListings } from "../lib/marketplace-listings";
+import { composeSearchPage, publishedListingCities, searchMarketplaceListings, searchMarketplaceListingsSplit } from "../lib/marketplace-listings";
+
+/** How many organic results a conversational search shows; the labelled ad unit is extra. */
+const ORGANIC_PAGE = 24;
 import { parseMinorUnits } from "../lib/market-pricing";
 import { boundedItemRelaxation, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
 import { storedSponsoredIds } from "../lib/recommendations";
@@ -317,14 +320,20 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
     ...(state.maxPrice ? [{ field: "price", operator: "lte", value: state.maxPrice } as SearchFilter] : []),
   ];
   const sponsoredView = state.ranking === "DEFAULT";
-  const search = (query: string) => searchMarketplaceListings(market, {
-    search: query,
-    conversational: true,
-    ...(state.categoryId ? { categoryId: state.categoryId } : {}),
-    filters,
-    ...(sponsoredView ? {} : { sponsoredPlacement: false as const }),
-    limit: 200,
-  });
+  // P2: organic and ad unit come apart; a listing may be in both (its organic copy is unlabelled).
+  let adSlots = 0;
+  const search = async (query: string) => {
+    const split = await searchMarketplaceListingsSplit(market, {
+      search: query,
+      conversational: true,
+      ...(state.categoryId ? { categoryId: state.categoryId } : {}),
+      filters,
+      ...(sponsoredView ? {} : { sponsoredPlacement: false as const }),
+      limit: 200,
+    });
+    adSlots = Math.max(adSlots, split.adSlots);
+    return [...split.organic, ...split.sponsored];
+  };
   // Colour and size are matched as whole words in the listing's own text when the
   // category has no such attribute; nothing is assumed about listings that omit them.
   const matchesPreferences = (found: ListingRecord[]) => found.filter((listing) => {
@@ -370,26 +379,29 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
   let listings: ListingRecord[];
   let reasons: Record<string, string[]> = {};
   if (sponsoredView) {
-    // Default view keeps Block A's capped, labelled paid slots; the organic rest is
-    // ordered by closeness to a stated target price.
+    // P2: the organic page is ranked on its own (closeness to a stated target price when there
+    // is one); the capped, labelled ad unit follows it and never lifts or removes an organic row.
     const paid = matching.filter((listing) => listing.isSponsored);
     const organic = matching.filter((listing) => !listing.isSponsored);
     const ranked = state.targetPrice ? rankListings(organic, state) : { ordered: organic, reasons: {} };
     if (state.targetPrice)
       ranked.ordered.sort((a, b) => Math.abs((priceOf(a) ?? Infinity) - state.targetPrice!) - Math.abs((priceOf(b) ?? Infinity) - state.targetPrice!));
-    listings = [...paid, ...ranked.ordered];
+    listings = composeSearchPage({ organic: ranked.ordered, sponsored: paid, adSlots }, ORGANIC_PAGE, ORGANIC_PAGE);
     reasons = ranked.reasons;
   } else {
     const ranked = rankListings(matching, state);
     listings = ranked.ordered;
     reasons = ranked.reasons;
   }
-  listings = listings.slice(0, 24).map((listing) => (reasons[listing.id] ? { ...listing, recommendationReasons: reasons[listing.id] } : listing));
+  listings = (sponsoredView ? listings : listings.slice(0, ORGANIC_PAGE)).map((listing) => (reasons[listing.id] ? { ...listing, recommendationReasons: reasons[listing.id] } : listing));
   // Contact-first release: real complementary listings (conditioner with shampoo…), labelled as
   // optional suggestions and placed after what the buyer asked for; never invented.
+  // The ad unit stays last: organic results, then organic complements, then the labelled ads.
+  const adUnit = listings.filter((listing) => listing.isSponsored);
+  listings = listings.filter((listing) => !listing.isSponsored);
   const directCount = listings.length;
-  const complements = directCount ? await complementListings(market, state.search, new Set(listings.map((listing) => listing.id))) : [];
-  listings = [...listings, ...complements.map((entry) => entry.listing)];
+  const complements = directCount ? await complementListings(market, state.search, new Set([...listings, ...adUnit].map((listing) => listing.id))) : [];
+  listings = [...listings, ...complements.map((entry) => entry.listing), ...adUnit];
   const kept = Object.fromEntries(listings.filter((listing) => reasons[listing.id]).map((listing) => [listing.id, reasons[listing.id]!]));
   const notes = [
     state.color ? `اللون ${state.color}` : "",

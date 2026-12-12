@@ -25,7 +25,7 @@ import {
 import { getModelGatewayCallCount, resetModelGatewayCallCount } from "../src/ai/model-gateway";
 import { marketFor, resolveMarket } from "../src/lib/markets";
 import { deactivateOwnAccount } from "../src/lib/moderation";
-import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
+import { searchMarketplaceListings, searchMarketplaceListingsSplit } from "../src/lib/marketplace-listings";
 import { calculatePlatformFeeMinor } from "../src/lib/market-pricing";
 import { expireStalePromotions, servingCampaignsFor } from "../src/lib/promotions";
 import { testOnlyPaymentAdapter } from "../src/lib/payments/test-adapter";
@@ -267,6 +267,18 @@ async function marketRow(id: string) {
 }
 const search = (term: string, options: Record<string, unknown> = {}, market = JO) =>
   searchMarketplaceListings(market, { search: term, conversational: true, ...options });
+/**
+ * P2 (2026-12-12): organic order is never changed by payment. A serving campaign is a labelled ad
+ * candidate for a query (shown in the trailing ad unit when its listing is outside the organic page);
+ * a paid listing already on the organic page keeps its organic place, once and unlabelled.
+ */
+async function servesAsAd(term: string, listingId: string, options: Record<string, unknown> = {}, market = JO) {
+  const split = await searchMarketplaceListingsSplit(market, { search: term, conversational: true, ...options });
+  return split.sponsored.some((item) => item.id === listingId && item.isSponsored === true);
+}
+async function organicIds(term: string, options: Record<string, unknown> = {}) {
+  return (await search(term, { ...options, sponsoredPlacement: false })).map((item) => item.id);
+}
 
 async function campaignsFor(listingId: string) {
   return db.select().from(listingPromotions).where(eq(listingPromotions.listingId, listingId));
@@ -471,9 +483,14 @@ await acceptance("E10", "a relevant promoted listing is labelled sponsored in se
   const found = await search(`مصباح ${runId}`);
   const lamp1 = found.find((item) => item.id === L.lamp1);
   assert.ok(lamp1, "promoted listing is found");
-  assert.equal(lamp1.isSponsored, true);
-  assert.equal(found[0]!.id, L.lamp1, "the one sponsored listing takes the first slot");
-  assert.ok(found.filter((item) => item.id !== L.lamp1).every((item) => item.isSponsored !== true));
+  assert.ok(await servesAsAd(`مصباح ${runId}`, L.lamp1!), "its campaign is a labelled ad candidate for the query");
+  // It no longer takes the first slot: the page starts with the organic page, in organic order.
+  const organic = await organicIds(`مصباح ${runId}`);
+  assert.deepEqual(found.slice(0, organic.length).map((item) => item.id), organic);
+  assert.ok(found.slice(0, organic.length).every((item) => item.isSponsored !== true), "no paid label on an organic position");
+  // A small page leaves the lamp outside it: it is then shown in the labelled unit after the page.
+  const small = await search(`مصباح ${runId}`, { limit: 1 });
+  if (small[0]!.id !== L.lamp1) assert.ok(small.slice(1).some((item) => item.id === L.lamp1 && item.isSponsored === true), "labelled in the ad unit");
 });
 
 await acceptance("E18", "a listing that is both organic and sponsored appears once", async () => {
@@ -493,7 +510,7 @@ await acceptance("E11", "payment does not create relevance", async () => {
   // It still serves where it is genuinely relevant.
   const relevant = await search(`فلافل ${runId}`);
   assert.equal(relevant[0]?.id, L.sandwich);
-  assert.equal(relevant[0]?.isSponsored, true);
+  assert.ok(await servesAsAd(`فلافل ${runId}`, L.sandwich!));
 });
 
 await acceptance("E12", "an explicit hard filter always wins over promotion", async () => {
@@ -520,11 +537,15 @@ await acceptance("E19", "the sponsored slot cap keeps organic results", async ()
     assert.equal(bought.status, 201, bought.raw);
     promo[key] = bought.data.id;
   }
-  const found = await search(`مصباح ${runId}`);
-  const sponsored = found.filter((item) => item.isSponsored);
+  // P2: with a page of two, the other paid lamps form a labelled unit capped at two, after the page.
+  const organic = await organicIds(`مصباح ${runId}`, { limit: 2 });
+  const found = await search(`مصباح ${runId}`, { limit: 2 });
+  assert.deepEqual(found.slice(0, organic.length).map((item) => item.id), organic, "the organic page is untouched");
+  const sponsored = found.slice(organic.length);
   assert.equal(sponsored.length, 2, "at most two paid slots per page");
-  assert.deepEqual(found.slice(0, 2).map((item) => item.isSponsored), [true, true], "paid slots lead and are labelled");
-  assert.ok(found.length >= 6, "organic lamps remain");
+  assert.ok(sponsored.every((item) => item.isSponsored === true), "paid slots trail the page and are labelled");
+  assert.ok(sponsored.every((item) => !organic.includes(item.id)));
+  assert.ok((await search(`مصباح ${runId}`)).length >= 6, "organic lamps remain");
   assert.equal(new Set(found.map((item) => item.id)).size, found.length);
   // A user-chosen order (not the default view) is never reordered or labelled by payment.
   const sorted = await search(`مصباح ${runId}`, { sort: "PRICE_ASC" });
@@ -535,8 +556,9 @@ await acceptance("E19", "the sponsored slot cap keeps organic results", async ()
   // labelled slots; a user-chosen order does not.
   const web = await request(`/listings?search=${encodeURIComponent(runId)}&sort=NEWEST`, "GET", undefined, buyer.cookie);
   const webPaid = web.data.filter((item: any) => item.isSponsored);
-  assert.equal(webPaid.length, 2);
-  assert.deepEqual(web.data.slice(0, 2).map((item: any) => item.isSponsored), [true, true]);
+  assert.ok(webPaid.length <= 2, "at most two labelled slots on the web page");
+  const firstWebAd = web.data.findIndex((item: any) => item.isSponsored);
+  assert.ok(firstWebAd === -1 || web.data.slice(firstWebAd).every((item: any) => item.isSponsored), "labelled slots only trail the page");
   for (const item of webPaid) assert.equal((await servingCampaignsFor("JO", [item.id])).length, 1);
   const cheapest = await request(`/listings?search=${encodeURIComponent(runId)}&sort=PRICE_ASC`, "GET", undefined, buyer.cookie);
   assert.ok(cheapest.data.every((item: any) => item.isSponsored !== true));
@@ -648,7 +670,7 @@ await acceptance("E14", "moderation stops sponsored and organic serving; history
   assert.equal(restored.status, 200, restored.raw);
   const back = await search(`مكتب خشبي ${runId}`);
   assert.equal(back[0]?.id, L.lamp1);
-  assert.equal(back[0]?.isSponsored, true, "restored resource with a still-valid campaign may serve again");
+  assert.ok(await servesAsAd(`مكتب خشبي ${runId}`, L.lamp1!), "restored resource with a still-valid campaign may serve again");
   security.moderatedActivePromotion = "HIDDEN";
 });
 
@@ -656,7 +678,7 @@ await acceptance("E15", "a deactivated seller's campaign stops serving; history 
   const bought = await purchase(sellerC, L.lampC!, plan.other7!);
   assert.equal(bought.data.status, "ACTIVE");
   promo.lampC = bought.data.id;
-  assert.equal((await search(`مصباح نحاسي ${runId}`))[0]?.isSponsored, true);
+  assert.ok(await servesAsAd(`مصباح نحاسي ${runId}`, L.lampC!));
   await db.transaction((tx) => deactivateOwnAccount(tx, sellerC.id));
   assert.equal((await search(`مصباح نحاسي ${runId}`)).length, 0);
   assert.ok(!(await search(`مصباح ${runId}`)).some((item) => item.id === L.lampC));
@@ -969,8 +991,7 @@ await acceptance("E07", "explicit confirmation pays through the simulation and a
   // Another seller cannot use this action.
   const foreign = await request(`/ai/promotion-actions/${reviewActionId}/action`, "POST", { action: "CONFIRM" }, sellerB.cookie);
   assert.equal(foreign.status, 404);
-  const found = await search(`${(await db.select().from(offers).where(eq(offers.id, row!.listingId)))[0]!.data.title} ${runId}`);
-  assert.equal(found[0]?.isSponsored, true);
+  assert.ok(await servesAsAd(`${(await db.select().from(offers).where(eq(offers.id, row!.listingId)))[0]!.data.title} ${runId}`, row!.listingId));
 });
 
 await acceptance("E-MANAGE", "«اعرض حملاتي», pause, resume and cancel by persisted ordinals", async () => {
@@ -1152,13 +1173,17 @@ await acceptance("E27", "a relevant promoted listing may take one labelled recom
   await turn(buyer, conv, "الأول");
   const alternatives = await turn(buyer, conv, "أرني بدائل");
   assert.ok(alternatives.listings.some((item: any) => item.id === L.plumb2), "relevant promoted service is recommended");
-  // One labelled slot, taken by a relevant serving campaign (earlier runs in the same
-  // disposable database may own an identical relevant listing with its own campaign).
+  // P2 (2026-12-12): the organic recommendations are never reordered by payment. A labelled slot
+  // (at most one, relevant, serving) may only follow the organic page, and only for a paid listing
+  // the organic page does not already show.
   const sponsored = alternatives.listings.filter((item: any) => item.isSponsored);
-  assert.equal(sponsored.length, 1);
-  assert.equal(alternatives.listings[0].id, sponsored[0].id);
-  assert.match(sponsored[0].title, /سباكة/);
-  assert.equal((await servingCampaignsFor("JO", [sponsored[0].id])).length, 1);
+  assert.ok(sponsored.length <= 1);
+  const firstAd = alternatives.listings.findIndex((item: any) => item.isSponsored);
+  assert.ok(firstAd === -1 || firstAd === alternatives.listings.length - 1, "a paid slot only trails the organic recommendations");
+  for (const item of sponsored) {
+    assert.match(item.title, /سباكة/);
+    assert.equal((await servingCampaignsFor("JO", [item.id])).length, 1);
+  }
   assert.ok(!alternatives.listings.some((item: any) => /رياضيات/.test(item.title)), "paid irrelevant service never appears");
 });
 

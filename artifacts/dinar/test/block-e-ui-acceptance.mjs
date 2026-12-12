@@ -269,15 +269,18 @@ try {
   await sendTurn(`ابحث عن ثريا ${runId}`);
   const results = latestAssistant().getByTestId("ai-results-list");
   await results.waitFor();
+  // P2 (2026-12-12): payment never moves or relabels an organic result. The promoted chandelier is
+  // already on the organic page, so it is shown there once, unlabelled, and no ad unit is added.
   const promotedCard = results.locator('[data-testid^="card-ai-result-"]').filter({ hasText: listingTitle });
-  await promotedCard.locator('[data-testid^="label-sponsored-"]').waitFor();
+  await promotedCard.first().waitFor();
+  assert.equal(await promotedCard.count(), 1, "the promoted listing is shown once");
   await page.waitForTimeout(300);
   const labels = await sponsoredLabelsAccurate(results, "search");
-  assert.ok(serverSponsored.size >= 1, "the server marked the paid placement");
-  assert.equal(labels.labelled, 1, "exactly the one relevant campaign is labelled");
+  assert.equal(labels.labelled, 0, "no paid label on an organic position");
   assert.ok(labels.count >= 3, "organic results remain");
-  await mobile("SEARCH with sponsored result", results);
-  checks.push("buyer search shows the relevant sponsored listing once, with a visible text label");
+  assert.equal(await latestAssistant().locator('[data-testid^="ai-results-ad-unit-"]').count(), 0, "no empty ad unit");
+  await mobile("SEARCH with promoted listing in organic place", results);
+  checks.push("buyer search shows the promoted listing once at its organic place, with no ad unit");
 
   await sendTurn("الأول");
   await latestAssistant().getByTestId("ai-results-details").waitFor();
@@ -314,15 +317,16 @@ try {
   assert.deepEqual(await readCart(), [], "the new buyer's canonical cart starts empty");
   await newConversation();
   await sendTurn(`ابحث عن ثريا ${runId}`);
+  // The promoted offer is reached at its organic place (P2: no label where payment changed nothing).
   const advertised = latestAssistant().locator(`[data-testid="card-ai-result-${promotedListingId}"]`);
-  await advertised.locator('[data-testid^="label-sponsored-"]').waitFor();
+  await advertised.waitFor();
   const addReceipt = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/actions/add-to-cart"));
   await clickTurn(advertised.getByTestId(`button-add-to-cart-${promotedListingId}`));
   const added = await addReceipt;
   assert.equal(added.status(), 200);
   assert.ok((await added.json()).assistantMessage?.id, "addition returns the authoritative assistant receipt");
   await expect.poll(async () => (await readCart()).map(item => ({ listingId: item.listingId, quantity: item.quantity }))).toEqual([{ listingId: promotedListingId, quantity: 1 }]);
-  checks.push("the exact disclosed sponsored item entered the canonical persistent cart after its backend receipt");
+  checks.push("the exact promoted item entered the canonical persistent cart after its backend receipt");
   await sendTurn("اعرض السلة");
   await latestAssistant().getByTestId("page-cart").waitFor();
   await latestAssistant().getByTestId(`row-cart-item-${promotedListingId}`).waitFor();

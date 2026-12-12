@@ -14,6 +14,7 @@ import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } 
 import { applyPromotionProviderEvent } from "../src/lib/promotion-payments";
 import { campaignResults } from "../src/lib/promotion-campaigns";
 import { displayPlacementCards } from "../src/lib/welcome-ads";
+import { searchMarketplaceListingsSplit } from "../src/lib/marketplace-listings";
 import { resolveMarket } from "../src/lib/markets";
 import { saveDemandRequest } from "../src/lib/demand-requests";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -371,10 +372,14 @@ test("TGT-01..05 contextual targeting: relevance first, labelled, organic when n
   const { checkout: c } = await checkout(phoneSeller, subjectL(phone), [{ productId: search.id }, { productId: sidebar.id, days: 3 }]);
   await pay(c.data.campaignId, phoneSeller.id, `tg_${run}`, "12.000");
   const buyer = await account("tbuyer");
-  // 1. a search for the phone lifts the paid phone into a labelled sponsored slot.
+  // 1. P2 (2026-12-12): a search for the phone finds it at its organic place (it is the only match,
+  // so it is on the organic page and shown once, unlabelled); its campaign serves as a labelled ad
+  // candidate for this query, which the ad unit shows whenever the phone is outside the organic page.
   const phoneSearch = await request(`/listings?search=${encodeURIComponent(`جوال بكسل ${run}`)}`, "GET", undefined, buyer.cookie);
   const hit = (phoneSearch.data as any[]).find((row) => row.id === phone);
-  assert.ok(hit?.isSponsored, JSON.stringify(phoneSearch.data).slice(0, 400));
+  assert.ok(hit && !hit.isSponsored, JSON.stringify(phoneSearch.data).slice(0, 400));
+  const split = await searchMarketplaceListingsSplit(JO, { search: `جوال بكسل ${run}`, conversational: true });
+  assert.ok(split.sponsored.some((row) => row.id === phone && row.isSponsored), "the paid phone is a labelled ad candidate for its own query");
   // 2. a laptop search never shows the paid phone.
   const laptopSearch = await request(`/listings?search=${encodeURIComponent(`حاسوب لينوفو ${run}`)}`, "GET", undefined, buyer.cookie);
   assert.ok(!(laptopSearch.data as any[]).some((row) => row.id === phone), "payment never creates relevance");

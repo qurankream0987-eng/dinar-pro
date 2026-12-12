@@ -215,7 +215,10 @@ export async function dismissWelcomeCards(input: { actorId: string; welcomeKey: 
  * placements serve at all (`isSponsoredServingEnabled`: simulation in development/test, or Whop when live).
  */
 // 0084: HERO/SIDEBAR are also explicit placements (HERO_BANNER, SIDEBAR_AD) and accept stores.
-export const DISPLAY_PLACEMENTS = { HERO: { sources: ["VIP", "HERO"], max: 5 }, SIDEBAR: { sources: ["FEATURED", "VIP", "SIDEBAR"], max: 3 } } as const;
+// P5 (Batch 1, 2026-12-12): TOP_BAR (0090) is the strip above an open conversation — one card, only
+// from TOP_BAR campaigns, market-wide like HERO. No new table or price: the catalog rows and the
+// delivery rows already accept TOP_BAR; until now it was sellable but never served.
+export const DISPLAY_PLACEMENTS = { HERO: { sources: ["VIP", "HERO"], max: 5 }, SIDEBAR: { sources: ["FEATURED", "VIP", "SIDEBAR"], max: 3 }, TOP_BAR: { sources: ["TOP_BAR"], max: 1 } } as const;
 export type DisplayPlacement = keyof typeof DISPLAY_PLACEMENTS;
 
 /**

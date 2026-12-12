@@ -210,13 +210,18 @@ test("narrow VIP, sponsored relevance, and natural-language entry probes", async
   assert.ok(ids.includes(organicShirt) && ids.includes(sponsoredShirt), "relevant organic and sponsored clothing are eligible");
   assert.ok(!ids.includes(sponsoredCar), "unrelated sponsored car is excluded despite active campaign");
   assert.ok(rows.length > 0);
-  assert.equal(rows.find((row) => row.id === sponsoredShirt)?.isSponsored, true, "canonical campaign metadata labels sponsored clothing");
+  // P2 (2026-12-12): the sponsored shirt is relevant and already on the organic page, so it keeps its
+  // organic place (shown once, unlabelled); labelled ads only ever trail the organic page.
+  assert.equal(ids.filter((id) => id === sponsoredShirt).length, 1, "the sponsored clothing is shown once");
+  const firstAd = rows.findIndex((row) => row.isSponsored);
+  assert.ok(firstAd === -1 || rows.slice(firstAd).every((row) => row.isSponsored), "labelled ads only trail the organic page");
   assert.notEqual(rows.find((row) => row.id === organicShirt)?.isSponsored, true, "organic clothing is not labeled sponsored");
   const carConv = await conversation(buyer.cookie);
   const carSearch = await turn(buyer.cookie, carConv, `أبي سيارة مستعملة ${runId}`);
   const carResult = (carSearch.payload.listings as Array<{ id: string; isSponsored?: boolean }>).find((row) => row.id === sponsoredCar);
   assert.ok(carResult, `the car is eligible under matching intent (runId ${runId}; query ${JSON.stringify(carSearch.payload.query)}; ${carSearch.body.slice(0, 160)})`);
-  assert.equal(carResult.isSponsored, true, "its active car campaign serves under matching intent");
+  // P2 (2026-12-12): the car is on the organic page for its own query, so it keeps that place unlabelled.
+  assert.notEqual(carResult.isSponsored, true, "a paid car already on the organic page keeps its organic place");
   } finally {
     for (const id of campaignIds)
       await db.delete(listingPromotions).where(eq(listingPromotions.id, id));

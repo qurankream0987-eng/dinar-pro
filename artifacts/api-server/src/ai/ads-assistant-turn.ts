@@ -9,13 +9,13 @@
  */
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { makeSellerContextResult, resolveCurrentOwnedListings } from "./seller-management";
-import { adCopyDrafts, adsOpportunities, jassimAdsEnabled, sellerAdsListings, sellerAdsReport } from "../lib/jassim-ads";
+import { adCopyDrafts, adsOpportunities, jassimAdsEnabled, legacyCampaignBuilderEnabled, sellerAdsListings, sellerAdsReport } from "../lib/jassim-ads";
 import type { marketFor } from "../lib/markets";
 import { and, desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { campaignResults } from "../lib/promotion-campaigns";
 import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerce-turn";
-import { adsCampaignConversationTurn } from "./task-session/ads-campaign-service.ts";
+import { adsCampaignConversationTurn, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
 
 /** The seller's own listing currently in view in this conversation (latest card), if any. */
 async function listingInView(conversationId: string, ownedIds: string[]) {
@@ -66,6 +66,13 @@ export function adsIntent(message: string): "OVERVIEW" | "COPY" | "REPORT" | "PL
   return undefined;
 }
 
+/** The SURFACE turn as the route stores it; a stop request rides beside the same message. */
+function storedAdsTurn(campaign: AdsTurnOutcome) {
+  return campaign.pendingStop
+    ? { ...campaign.turn, result: { ...campaign.turn.result, query: { ...campaign.turn.result.query, adsPendingStop: campaign.pendingStop } } }
+    : campaign.turn;
+}
+
 export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }) {
   if (!jassimAdsEnabled() || !input.actorId) return null;
   // The campaign builder (draft → price → eligibility → card) runs on the conversation's own
@@ -77,16 +84,20 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     market: input.market,
     message: input.message,
   });
-  if (campaign) {
-    // The stop request is stored beside the same assistant message that asked for confirmation.
-    return campaign.pendingStop
-      ? { ...campaign.turn, result: { ...campaign.turn.result, query: { ...campaign.turn.result.query, adsPendingStop: campaign.pendingStop } } }
-      : campaign.turn;
-  }
+  if (campaign) return storedAdsTurn(campaign);
   const intent = adsIntent(input.message);
   if (!intent) return null;
   const context = { conversationId: input.conversationId, market: input.market, actorId: input.actorId };
-  if (intent === "STORE") return storePlanTurn(input.actorId, input.market);
+  // P1: with the legacy CampaignBuilder off, its sentences are answered by the SURFACE campaign card.
+  const surfaceOnly = !legacyCampaignBuilderEnabled();
+  if (intent === "STORE")
+    return surfaceOnly
+      ? adsNoticeTurn(input.actorId, "ترويج المتجر غير متاح في بطاقة الحملة بعد. أستطيع تجهيز حملة لأحد منتجاتك المنشورة: قل «أريد أن أروج بضاعتي». لم يتغير أي شيء.", "STORE_UNAVAILABLE")
+      : storePlanTurn(input.actorId, input.market);
+  if (surfaceOnly && intent === "REPORT") {
+    const listed = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "LIST_CAMPAIGNS", scope: "ALL" } });
+    if (listed) return storedAdsTurn(listed);
+  }
   const listings = await sellerAdsListings(input.actorId, input.market);
   if (!listings.length)
     return makeSellerContextResult(context, [], "لا توجد لديك إعلانات منشورة في هذا السوق بعد. انشر منتجك أولًا (قل «أبي أبيع …»)، ثم أساعدك في تسويقه.");
@@ -131,6 +142,10 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
       ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
       : `خطة ترويج «${target.title}» داخل جاسم.`;
     const stock = quantity || /مخزون|ابيع|بيع/.test(t);
+    if (surfaceOnly) {
+      const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
+      if (opened) return storedAdsTurn(opened);
+    }
     return promotionPlanTurn(target.id, input.actorId, input.market, lead, stock ? "SELL_STOCK" : "VISIBILITY", quantity ? Number(quantity) : undefined);
   }
 

@@ -2857,9 +2857,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             ? `لم أجد عروضًا تذكر «${toolResult.query.broadenedFrom.join(" ")}» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت ${toolResult.listings.length} عروض تطابق بقية طلبك.`
           : toolResult.listings.length && typeof toolResult.query.complementNote === "string" && Array.isArray(toolResult.query.complements)
             // Contact-first release: the direct count stays separate from the labelled complements.
-            ? `وجدت ${toolResult.listings.length - toolResult.query.complements.length} ${toolResult.listings.length - toolResult.query.complements.length === 1 ? "عرضًا منشورًا يطابق" : "عروض منشورة تطابق"} طلبك. ${toolResult.query.complementNote}`
+            ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length} ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length === 1 ? "عرضًا منشورًا يطابق" : "عروض منشورة تطابق"} طلبك. ${toolResult.query.complementNote}`
           : toolResult.listings.length
-            ? `وجدت ${toolResult.listings.length} عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
+            // P2: the count is the organic results; the labelled ad unit is not one of them.
+            ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length} عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
             : searchState?.filters.length
               ? "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
               : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."

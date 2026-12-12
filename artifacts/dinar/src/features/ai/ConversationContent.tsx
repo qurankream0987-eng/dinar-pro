@@ -1286,47 +1286,9 @@ function ResultBlock({
   if (block.type !== "LISTING_RESULTS" || block.version !== 1)
     return null;
   const resourceIds = block.payload.resourceIds ?? listings.map((listing) => listing.id);
-  return (
-    <section
-      className="mt-4 max-w-[960px]"
-      aria-label="نتائج العروض"
-      data-testid={`ai-results-${block.payload.presentation === "DETAILS" ? "details" : "list"}`}
-      data-result-set-id={block.payload.resultSetId}
-    >
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <p className="text-sm font-semibold text-foreground">
-          {listings.length === 0
-            ? "لا توجد نتائج مطابقة"
-            : block.payload.presentation === "DETAILS"
-              ? "العرض الذي اخترته"
-              : listings.some((listing) => listing.recommendationReasons?.length)
-                ? "اقتراحات من عروض جاسم"
-                : "وجدت لك هذه الخيارات"}
-        </p>
-        <span className="num text-xs text-muted-foreground">
-          {listings.length} {listings.length === 1 ? "نتيجة" : "نتائج"}
-          {listings.length > 1 && block.payload.presentation !== "DETAILS" && <span data-testid="ai-results-more"> · اسحب للمزيد</span>}
-        </span>
-      </div>
-      {block.payload.searchState && (
-        <div className="ai-inline-refinements">
-          <SearchRefinements state={block.payload.searchState} />
-        </div>
-      )}
-      {listings.length === 0 ? (
-        <div className="ai-results-empty" role="status" data-testid="ai-results-empty">
-          <p>لا توجد عروض مطابقة لهذه المعايير حاليًا.</p>
-          <span>يمكنك تعديل طلبك أو تجربة بحث أوسع.</span>
-        </div>
-      ) : (
-      <>
-      {block.payload.composition?.layout === "TABLE" && (
-        <Suspense fallback={<SurfaceLoading />}>
-          <ListingTable listings={listings} />
-        </Suspense>
-      )}
-      <ResultLayout resultSetId={block.payload.resultSetId} layout={block.payload.composition?.layout === "TABLE" ? undefined : block.payload.composition?.layout}>
-        {listings.map((listing, index) => {
+  const organicListings = listings.filter((listing) => !listing.isSponsored);
+  const adListings = listings.filter((listing) => listing.isSponsored);
+  const renderResult = (listing: Listing, index: number) => {
           const storedIndex = resourceIds.indexOf(listing.id);
           const resultIndex = storedIndex >= 0 ? storedIndex : index;
           const universalCard = adaptListingToUniversalCard(listing);
@@ -1499,8 +1461,58 @@ function ResultBlock({
               )}
             </div>
           );
-        })}
+  };
+  return (
+    <section
+      className="mt-4 max-w-[960px]"
+      aria-label="نتائج العروض"
+      data-testid={`ai-results-${block.payload.presentation === "DETAILS" ? "details" : "list"}`}
+      data-result-set-id={block.payload.resultSetId}
+    >
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="text-sm font-semibold text-foreground">
+          {listings.length === 0
+            ? "لا توجد نتائج مطابقة"
+            : block.payload.presentation === "DETAILS"
+              ? "العرض الذي اخترته"
+              : listings.some((listing) => listing.recommendationReasons?.length)
+                ? "اقتراحات من عروض جاسم"
+                : "وجدت لك هذه الخيارات"}
+        </p>
+        <span className="num text-xs text-muted-foreground">
+          {organicListings.length} {organicListings.length === 1 ? "نتيجة" : "نتائج"}
+          {listings.length > 1 && block.payload.presentation !== "DETAILS" && <span data-testid="ai-results-more"> · اسحب للمزيد</span>}
+        </span>
+      </div>
+      {block.payload.searchState && (
+        <div className="ai-inline-refinements">
+          <SearchRefinements state={block.payload.searchState} />
+        </div>
+      )}
+      {listings.length === 0 ? (
+        <div className="ai-results-empty" role="status" data-testid="ai-results-empty">
+          <p>لا توجد عروض مطابقة لهذه المعايير حاليًا.</p>
+          <span>يمكنك تعديل طلبك أو تجربة بحث أوسع.</span>
+        </div>
+      ) : (
+      <>
+      {block.payload.composition?.layout === "TABLE" && (
+        <Suspense fallback={<SurfaceLoading />}>
+          <ListingTable listings={organicListings} />
+        </Suspense>
+      )}
+      {/* P2: organic results and the paid ad unit are two separate, labelled groups. */}
+      <ResultLayout resultSetId={block.payload.resultSetId} layout={block.payload.composition?.layout === "TABLE" ? undefined : block.payload.composition?.layout}>
+        {organicListings.map((listing, index) => renderResult(listing, index))}
       </ResultLayout>
+      {adListings.length > 0 && (
+        <div className="ai-results-ad-unit mt-4 rounded-2xl border border-accent/40 p-3" role="region" aria-label="إعلانات ممولة" data-testid={`ai-results-ad-unit-${block.payload.resultSetId}`}>
+          <p className="mb-2 text-xs font-bold text-muted-foreground" data-testid="ai-results-ad-unit-label">إعلانات ممولة · ظهرت لأنها تطابق بحثك، وليست جزءًا من ترتيب النتائج</p>
+      <ResultLayout resultSetId={`${block.payload.resultSetId}-ads`} layout={block.payload.composition?.layout === "TABLE" ? undefined : block.payload.composition?.layout}>
+            {adListings.map((listing, index) => renderResult(listing, organicListings.length + index))}
+          </ResultLayout>
+        </div>
+      )}
       </>
       )}
       {selected && (

@@ -134,13 +134,14 @@ try {
   assert.equal(hidden.status, 404, "hidden listing leaves buyer view");
   checks.push("admin hides reported listing from the admin surface");
 
-  // 4. Sponsored results carry a visible disclosure.
+  // 4. P2 (2026-12-12): a promoted listing that is the only match sits at its organic place, shown
+  // once and unlabelled; payment never moves or relabels an organic result.
   const buyer = await openContext(buyerCookie, { fullRoutes: true });
   await buyer.goto(`/search?q=${encodeURIComponent(sponsoredTerm)}`);
-  const label = buyer.getByTestId(`label-sponsored-${sponsoredListingId}`);
-  await label.waitFor({ timeout: 30_000 });
-  assert.equal((await label.innerText()).trim(), "إعلان ممول");
-  checks.push("promoted result shows the sponsored label");
+  await buyer.getByTestId(`card-listing-${sponsoredListingId}`).first().waitFor({ timeout: 30_000 });
+  assert.equal(await buyer.getByTestId(`card-listing-${sponsoredListingId}`).count(), 1, "shown once");
+  assert.equal(await buyer.getByTestId(`label-sponsored-${sponsoredListingId}`).count(), 0, "no paid label on an organic place");
+  checks.push("promoted result keeps its organic place without a paid label");
 
   // 5. Account deletion from settings.
   const deleter = await openContext(deleterCookie, { fullRoutes: true });

@@ -71,10 +71,33 @@ function assertPreservedAgainstGolden(actual: Run, label: string) {
     const expectedFull = usedOnly ? ((expected as any).full as unknown[][]).filter((row) => !isNew(row[0])) : (expected as any).full;
     assert.deepEqual(got.full, expectedFull, `${where}: the complete matching set changed`);
     if (usedOnly) continue; // its bounded page changes with the removed rows; the full set is asserted above
-    if (ordered(expected.options)) assert.deepEqual(got.result, expected.result, `${where}: an ordered result changed`);
+    const options = expected.options as any;
+    if (ordered(options) && (!options.sort || options.sort === "NEWEST") && !options.allowedIds) {
+      // P2 (2026-12-12): NEWEST (a category default, or sent by the web page) was a default view whose paid slots led
+      // the page. Now the organic order is the NEWEST order itself and labelled ads only trail it: the
+      // historical non-paid rows keep their exact order, and no paid label sits on an organic position.
+      const historicalPaid = new Set((expected.result as unknown[][]).filter((row) => row[4]).map((row) => row[0]));
+      const historicalOrganic = (expected.result as unknown[][]).filter((row) => !row[4]);
+      const firstPaid = got.result!.findIndex((row) => row[4]);
+      const organicPage = firstPaid === -1 ? got.result! : got.result!.slice(0, firstPaid);
+      assert.ok(firstPaid === -1 || got.result!.slice(firstPaid).every((row) => row[4]), `${where}: the ad unit only trails the organic page`);
+      assert.deepEqual(organicPage.filter((row) => !historicalPaid.has(row[0])).slice(0, historicalOrganic.length), historicalOrganic, `${where}: the organic order changed`);
+    } else if (ordered(options)) assert.deepEqual(got.result, expected.result, `${where}: an ordered result changed`);
     else {
-      assert.equal(got.result!.length, (expected.result as unknown[]).length, `${where}: result count`);
-      assert.equal(paidCount(got.result), paidCount(expected.result as unknown[][]), `${where}: number of paid slots`);
+      // P2 (2026-12-12): paid slots no longer take organic positions. The organic page keeps the
+      // whole historical page size, free of paid labels; the labelled ad unit (no larger than the
+      // historical paid-slot count) only follows it, and never repeats an organic row.
+      const firstPaid = got.result!.findIndex((row) => row[4]);
+      const organicPage = firstPaid === -1 ? got.result! : got.result!.slice(0, firstPaid);
+      const adUnit = firstPaid === -1 ? [] : got.result!.slice(firstPaid);
+      // A conversation page (limit ≤ 24) is one stored result set: organic + ads fit 24, so a full
+      // organic page ends earlier by the ad unit's size (as many organic rows as the historical page).
+      const historicalSize = Math.min((expected.result as unknown[]).length, (expected as any).full.length);
+      const conversationCap = (options as { conversational?: boolean }).conversational && ((options as { limit?: number }).limit ?? 24) <= 24 ? 24 : Infinity;
+      assert.equal(organicPage.length, Math.min(historicalSize, conversationCap - adUnit.length), `${where}: organic page size`);
+      assert.ok(adUnit.every((row) => row[4]), `${where}: the ad unit only trails the organic page`);
+      assert.ok(adUnit.length <= paidCount(expected.result as unknown[][]), `${where}: number of paid slots`);
+      assert.ok(adUnit.every((row) => !organicPage.some((organic) => organic[0] === row[0])), `${where}: no duplicate`);
       if (JSON.stringify(got.result) !== JSON.stringify(expected.result)) unsortedOrderDiffers += 1;
     }
   }

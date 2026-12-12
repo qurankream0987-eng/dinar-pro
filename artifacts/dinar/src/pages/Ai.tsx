@@ -39,7 +39,7 @@ import {
 } from "@/features/ai/ConversationHistory";
 import { WelcomeSponsored, retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
-import { HeroSponsored, SidebarSponsored } from "@/features/ai/DisplaySponsored";
+import { HeroSponsored, SidebarSponsored, TopBarSponsored } from "@/features/ai/DisplaySponsored";
 import {
   lazy,
   Suspense,
@@ -2905,6 +2905,7 @@ export default function AiPage() {
               </>
             ) : (
               <div className="ai-thread-region">
+                <TopBarSponsored conversationId={activeId ?? undefined} />
                 <div
                   ref={conversationViewportRef}
                   role="log"

@@ -287,7 +287,8 @@ await test("D7 conversation cart: confirmed flight, truthful failure, reduced mo
   );
   assert.deepEqual(report.externalRequests, []);
   assert.ok(report.checks.length >= 4, `expected the four cart passes, got ${report.checks.length}`);
-  assert.equal(report.observations.normal.sponsoredDisclosure, "إعلان ممول");
+  // P2 (2026-12-12): the promoted listing keeps its organic place without a paid label.
+  assert.equal(report.observations.normal.sponsoredDisclosure, "ORGANIC_PLACE_UNLABELLED");
   assert.match(report.observations.normal.imageSrc, /\/api\/storage\/objects\/listing-photos\//);
   assert.equal(report.observations.normal.busyObserved, true);
   assert.equal(report.observations.normal.flightStarted, true);

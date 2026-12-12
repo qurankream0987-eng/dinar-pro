@@ -180,8 +180,13 @@ await focused("F2-04", "best value is explained, deterministic and not a claimed
 await focused("F2-09", "paid placement stays labelled and never makes a listing «best»", async () => {
   const paidConv = await newConversation();
   const found = await turn(buyer, paidConv, `أبي تيشرت نايكي أسود ${runId}`);
-  assert.equal(found.payload.listings[0].id, T.blackL7);
-  assert.equal(found.payload.listings[0].isSponsored, true, "the default view labels the paid slot");
+  // P2 (2026-12-12): payment never moves a listing to the top. The paid listing keeps its organic
+  // place, unlabelled while the organic page already shows it; labelled ads only trail the page.
+  const listed = found.payload.listings as any[];
+  assert.ok(listed.some((listing) => listing.id === T.blackL7), "the paid listing is still found organically");
+  const firstAd = listed.findIndex((listing) => listing.isSponsored);
+  assert.ok(firstAd === -1 || listed.slice(firstAd).every((listing) => listing.isSponsored), "labelled ads only form the trailing unit");
+  assert.ok(!listed.slice(0, firstAd === -1 ? listed.length : firstAd).some((listing) => listing.isSponsored));
   const best = await turn(buyer, paidConv, "الأفضل مقابل السعر");
   assert.ok(best.payload.listings.every((listing: any) => !listing.isSponsored));
   assert.notEqual(best.payload.listings[0].id, T.blackL7, "payment is not a ranking signal");

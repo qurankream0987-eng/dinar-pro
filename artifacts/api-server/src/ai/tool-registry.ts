@@ -520,7 +520,11 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       const complements = listings.length && input.query && !broadenedFrom
         ? await complementListings(context.market, `${input.query} ${context.userMessage ?? ""}`, new Set(listings.map((item) => item.id)))
         : [];
-      if (complements.length) listings = [...listings, ...complements.map((entry) => entry.listing)];
+      // P2: the labelled ad unit stays last, after the organic results and their complements.
+      if (complements.length) {
+        const adUnit = listings.filter((item) => item.isSponsored);
+        listings = [...listings.filter((item) => !item.isSponsored), ...complements.map((entry) => entry.listing), ...adUnit];
+      }
       return {
         kind: "SEARCH",
         query: {

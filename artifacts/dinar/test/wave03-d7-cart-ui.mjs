@@ -220,10 +220,11 @@ try {
       naturalWidth: node.naturalWidth,
     }));
     assert.match(image.src, /\/api\/storage\/objects\/listing-photos\//, "the card renders the canonical stored photo");
-    const sponsored = card.getByTestId(`label-sponsored-${normalListing.id}`);
-    assert.equal(await sponsored.innerText(), "إعلان ممول", "the sponsored result is disclosed");
+    // P2 (2026-12-12): the promoted listing is on the organic page, so it keeps its organic place
+    // without a paid label (a labelled copy is only for ads outside the page).
+    assert.equal(await card.getByTestId(`label-sponsored-${normalListing.id}`).count(), 0, "no paid label on an organic place");
     observations.normal.imageSrc = image.src;
-    observations.normal.sponsoredDisclosure = "إعلان ممول";
+    observations.normal.sponsoredDisclosure = "ORGANIC_PLACE_UNLABELLED";
 
     await installProbes(page, `button-add-to-cart-${normalListing.id}`);
     await addAndWait(page, { add, conversationId, label: "normal" });

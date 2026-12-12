@@ -149,6 +149,11 @@ export function pendingStopFromMessages(rows: readonly ConversationMessageRow[])
   return null;
 }
 
+/** A plain SURFACE answer on the Ads card path (no draft, nothing stored or changed). */
+export function adsNoticeTurn(actorId: string, prompt: string, view = "NOTICE") {
+  return surfaceTurn({ resultSetId: randomUUID(), resourceIds: [], prompt, query: { kind: "ADS_CAMPAIGN", ownerId: actorId, view } });
+}
+
 const surfaceTurn = (input: { resultSetId: string; resourceIds: string[]; prompt: string; query: Record<string, unknown> }) => ({
   tool: "sellerListingManagement",
   version: 1,
@@ -371,8 +376,14 @@ export async function adsCampaignConversationTurn(input: {
   actorId: string;
   market: Market;
   message: string;
+  /**
+   * P1: a choice the caller already read from the sentence (a legacy path's intent routed here), and
+   * the seller's own listing it named. Ownership is still re-read from the database below.
+   */
+  forced?: AdsConversationAction;
+  subjectId?: string;
 }): Promise<AdsTurnOutcome | null> {
-  const action = adsCampaignAction(input.message);
+  const action = input.forced ?? adsCampaignAction(input.message);
   const rows = await conversationRows(input.conversationId);
   const restored = restoreAdsTurn({ conversationId: input.conversationId, rows });
   // A slot, a duration or a budget question is an Ads turn only inside a campaign this
@@ -437,7 +448,7 @@ export async function adsCampaignConversationTurn(input: {
   if (resolved.kind === "OPEN") {
     draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
     const kind = resolved.campaignType === "STORE" ? "STORE" : "LISTING";
-    const subjectId = kind === "STORE" ? draft.subjectId : draft.subjectId;
+    const subjectId = input.subjectId ?? draft.subjectId;
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind, subjectId });
     if (!owned.others.length)
       return {

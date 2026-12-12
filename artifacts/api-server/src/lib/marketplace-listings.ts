@@ -231,7 +231,59 @@ export function listing(
 
 type ResolvedMarket = Awaited<ReturnType<typeof marketFor>>;
 
-export async function searchMarketplaceListings(
+/**
+ * P2 (owner rule, 2026-12-12): organic results and paid placements are two separate outputs.
+ * `organic` is the search's own order (relevance, the user's sort, the hybrid stage) and is never
+ * reordered, shortened or labelled by payment. `sponsored` is a separate, labelled ad unit chosen
+ * only among listings that already passed every organic gate; a listing may appear in both, and
+ * its organic copy keeps its organic position and carries no paid label.
+ */
+export type SearchSplit = {
+  organic: ListingRecord[];
+  /** Every eligible paid candidate, labelled, in ad-score order (not yet capped). */
+  sponsored: ListingRecord[];
+  /** The market's ad-unit size for this view (0 outside the default view). */
+  adSlots: number;
+};
+
+/**
+ * One page for callers that read a single list: the organic page exactly as ranked, then the ad
+ * unit after it. The ad unit is filled only with eligible paid listings the organic page does not
+ * already show, up to the market's slot cap: no duplicate, no lift, no displacement.
+ */
+export function composeSearchPage(split: SearchSplit, organicSize: number = split.organic.length, pageCap: number = Infinity): ListingRecord[] {
+  const adsFor = (page: ListingRecord[], room: number) => {
+    const shown = new Set(page.map((listing) => listing.id));
+    return split.sponsored.filter((listing) => !shown.has(listing.id)).slice(0, Math.max(0, Math.min(split.adSlots, room)));
+  };
+  let page = split.organic.slice(0, Math.min(organicSize, pageCap));
+  let ads = adsFor(page, Infinity);
+  // A capped page (a stored conversation result holds at most CONVERSATION_PAGE ids) keeps the
+  // organic order and ends the organic part earlier to leave the ad unit its slots, as many organic
+  // rows as the page showed before ads became a separate unit. Nothing organic is reordered.
+  if (page.length + ads.length > pageCap) {
+    page = page.slice(0, Math.max(0, pageCap - ads.length));
+    ads = adsFor(page, pageCap - page.length);
+  }
+  return [...page, ...ads];
+}
+
+/** The stored conversation result-set contract: at most this many ids per page (organic + ads). */
+export const CONVERSATION_PAGE = 24;
+
+type SearchOptions = Parameters<typeof searchMarketplaceListingsSplit>[1];
+
+/** Single-list search: the organic page, then the separate labelled ad unit (see composeSearchPage). */
+export async function searchMarketplaceListings(market: ResolvedMarket, options: SearchOptions): Promise<ListingRecord[]> {
+  const split = await searchMarketplaceListingsSplit(market, options);
+  // A conversation page (limit ≤ CONVERSATION_PAGE) is stored as one result set: organic + ads fit it.
+  if (!options.allowedIds) return composeSearchPage(split, split.organic.length, options.conversational && (options.limit ?? 24) <= CONVERSATION_PAGE ? CONVERSATION_PAGE : Infinity);
+  // A stored result is restored exactly in the order it was shown (ordinals such as «العرض 2» refer to it).
+  const position = new Map(options.allowedIds.map((id, index) => [id, index]));
+  return [...split.organic, ...split.sponsored].sort((a, b) => (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+}
+
+export async function searchMarketplaceListingsSplit(
   market: ResolvedMarket,
   options: {
     search?: string;
@@ -249,7 +301,7 @@ export async function searchMarketplaceListings(
     sponsoredSlots?: number;
     limit?: number;
   },
-): Promise<ListingRecord[]> {
+): Promise<SearchSplit> {
   await assertMarketLegalCapability(market.id, "BROWSING");
   const engine = searchEngine();
   const [allCategories, policyRules, inactiveBusinessListings] = await Promise.all([
@@ -496,19 +548,22 @@ export async function searchMarketplaceListings(
   if (options.allowedIds) {
     const byId = new Map(matchedRows.map((row) => [row.offer.id, row]));
     const paid = new Set(options.ownSellerId ? [] : options.sponsoredIds ?? []);
-    return options.allowedIds
+    // A stored result is restored as it was shown: its organic part and its ad unit apart.
+    const restored = options.allowedIds
       .map((id) => byId.get(id))
       .filter((row): row is OfferRow => !!row)
       .slice(0, limit)
       .map((row) => toRecord(row, paid.has(row.offer.id)));
+    const restoredAds = restored.filter((listing) => listing.isSponsored);
+    return { organic: restored.filter((listing) => !listing.isSponsored), sponsored: restoredAds, adSlots: restoredAds.length };
   }
 
   // Sponsored placement composes with organic relevance and never replaces it:
   // only rows that already passed market, moderation, seller, category, hard
-  // filters, availability and query relevance may be lifted into a capped number
-  // of labelled slots. The default view (relevance or the category's default
-  // order) carries those slots; an order the user chose instead, such as cheapest
-  // first, is never reordered or labelled by payment.
+  // filters, availability and query relevance may fill a capped number of
+  // labelled ad slots, which are returned apart from the organic page. The default
+  // view (relevance or the category's default order) carries those slots; an order
+  // the user chose instead, such as cheapest first, has no ad unit at all.
   const paidSlots: Map<string, PaidSlot> =
     options.ownSellerId ||
     options.sponsoredPlacement === false ||
@@ -527,15 +582,17 @@ export async function searchMarketplaceListings(
                 : categoryIdsByLabel.get(String(offer.data.category ?? "")),
             activeCategoryIds,
           },
-          sponsoredSlotCount,
+          // Every eligible candidate is ranked; the cap is applied after the organic page is known.
+          sponsoredSlotCount > 0 ? matchedRows.length : 0,
         );
-  // Paid slots first in score order; the organic rest keeps its canonical order.
+  // P2: the organic page is the search's own order, untouched; the paid slots form a separate,
+  // labelled ad unit (in score order) and never lift, remove or replace an organic row.
   const rowsById = new Map(matchedRows.map((row) => [row.offer.id, row]));
-  const ordered = [
-    ...[...paidSlots.keys()].map((id) => rowsById.get(id)!),
-    ...matchedRows.filter((row) => !paidSlots.has(row.offer.id)),
-  ];
-  return ordered.slice(0, limit).map((row) => toRecord(row, paidSlots.get(row.offer.id) ?? false));
+  return {
+    organic: matchedRows.slice(0, limit).map((row) => toRecord(row, false)),
+    sponsored: [...paidSlots.entries()].map(([id, slot]) => toRecord(rowsById.get(id)!, slot)),
+    adSlots: paidSlots.size ? sponsoredSlotCount : 0,
+  };
 }
 
 /**

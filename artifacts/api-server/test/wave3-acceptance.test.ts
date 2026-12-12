@@ -673,8 +673,11 @@ await test("commission and sponsored disclosures match server authority", async 
     process.env.BDINAR_PROMOTIONS_ENABLED = "true";
     try {
       const results = await search(`ممول ${runId}`, actor("BUYER").cookie);
-      const promoted = results.find((row) => row.id === listing.id);
-      assert.equal(promoted?.isSponsored, true);
+      // P2 (2026-12-12): the promoted listing is the only match, so it is on the organic page and keeps
+      // its organic place, shown once and unlabelled; a labelled copy is only for ads outside the page.
+      assert.equal(results.filter((row) => row.id === listing.id).length, 1);
+      const firstAd = results.findIndex((row) => row.isSponsored === true);
+      assert.ok(firstAd === -1 || results.slice(firstAd).every((row) => row.isSponsored === true), "labelled ads only trail the organic page");
       const organic = await search(`عرض للبلاغ ${runId}`, actor("BUYER").cookie);
       assert.ok(organic.every((row) => row.isSponsored !== true));
     } finally {

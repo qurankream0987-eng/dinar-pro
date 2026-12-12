@@ -11,7 +11,9 @@ import { SmartImage } from "@/ui/Media";
  */
 type Card = { slot: number; kind?: "LISTING" | "STORE"; promotionId?: string; businessId?: string; listingId: string; title: string; price: string | null; currency: string; city: string | null; imagePath: string | null; sellerName: string; label: string; path: string };
 
-function usePlacement(slot: "HERO" | "SIDEBAR", conversationId?: string, refreshKey?: string) {
+type Slot = "HERO" | "SIDEBAR" | "TOP_BAR";
+
+function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string) {
   const [cards, setCards] = useState<Card[]>([]);
   const [context, setContext] = useState<"CONVERSATION" | "MARKET">("MARKET");
   useEffect(() => {
@@ -34,7 +36,7 @@ function usePlacement(slot: "HERO" | "SIDEBAR", conversationId?: string, refresh
 }
 
 /** A click on a paid card is recorded by the server (never who clicked, only a keyed count). */
-function recordClick(slot: "HERO" | "SIDEBAR", card: Card) {
+function recordClick(slot: Slot, card: Card) {
   if (!card.promotionId) return;
   void fetch("/api/ads/placements/engagement", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, promotionId: card.promotionId, kind: card.kind ?? "LISTING" }), keepalive: true }).catch(() => undefined);
 }
@@ -135,6 +137,27 @@ export function SidebarSponsored({ conversationId, refreshKey }: { conversationI
           ))}
         </div>
       )}
+    </aside>
+  );
+}
+
+/**
+ * P5 (Batch 1): the strip above an open conversation (TOP_BAR). One server-chosen card or nothing at
+ * all — never an empty slot. It sits outside the scrolling thread, so it never covers a message or
+ * the composer, and it is not shown on the welcome screen (the hero is there).
+ */
+export function TopBarSponsored({ conversationId }: { conversationId?: string } = {}) {
+  const { cards } = usePlacement("TOP_BAR", conversationId);
+  const card = cards[0];
+  if (!card) return null;
+  return (
+    <aside className="ai-top-bar-ad" aria-label="إعلان ممول" data-testid="top-bar-sponsored">
+      <Link href={card.path} className="ai-top-bar-ad__link" data-testid="top-bar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} onClick={() => recordClick("TOP_BAR", card)}>
+        <span className="ai-top-bar-ad__image" aria-hidden>{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
+        <span className="ai-top-bar-ad__label" data-testid="top-bar-sponsored-label">{card.label}</span>
+        <strong className="ai-top-bar-ad__title">{card.title}</strong>
+        {card.kind !== "STORE" && card.price ? <span dir="ltr" className="num ai-top-bar-ad__price">{card.price} {card.currency}</span> : null}
+      </Link>
     </aside>
   );
 }

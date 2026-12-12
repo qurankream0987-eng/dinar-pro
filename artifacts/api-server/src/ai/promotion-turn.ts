@@ -28,6 +28,9 @@ import {
   type PromotionChange,
 } from "../lib/promotions";
 import { isPromotionFeatureEnabled } from "../lib/promotion-policy";
+import { jassimAdsEnabled, legacyPromotionTurnEnabled } from "../lib/jassim-ads";
+import { adsCampaignConversationTurn, adsNoticeTurn } from "./task-session/ads-campaign-service";
+import type { AdsConversationAction } from "./task-session/ads-conversation-intent";
 import { storedSponsoredIds } from "../lib/recommendations";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { normalizeSearch } from "./search-context";
@@ -331,6 +334,9 @@ export async function applyPromotionAction(input: {
   market: Market;
   decision: "CONFIRM" | "CANCEL";
 }): Promise<PromotionActionOutcome> {
+  // P1: with the legacy PROMOTION path off, an older review can still be cancelled but never bought.
+  if (input.decision === "CONFIRM" && !legacyPromotionTurnEnabled())
+    throw Object.assign(new Error("هذا المسار متوقف؛ جهّز الحملة من بطاقة الحملة بقول «أريد أن أروج بضاعتي»"), { status: 409, expose: true });
   const checked = await db.transaction(async (tx) => {
     const [set] = await tx
       .select()
@@ -446,6 +452,7 @@ export type PromotionTurnInput = {
 /** Authority rejections answer as a notice; nothing changes. */
 export async function executePromotionTurn(input: PromotionTurnInput): Promise<Turn | null> {
   if (!input.actorId) return null;
+  if (!legacyPromotionTurnEnabled()) return promotionSentenceOnSurface(input as PromotionTurnInput & { actorId: string });
   if (!isPromotionFeatureEnabled()) {
     const text = normalizePromotionText(input.message);
     return [PROMOTE, MY, PRICE, PAUSE, RESUME, CANCEL_CAMPAIGN, DETAILS].some((pattern) => pattern.test(text))
@@ -460,6 +467,30 @@ export async function executePromotionTurn(input: PromotionTurnInput): Promise<T
       return notice(input.actorId, `${error.message}. لم يتغير شيء.`, input.market);
     throw error;
   }
+}
+
+/**
+ * P1: with DINAR_ADS_LEGACY_PROMOTION_TURN=false this block opens nothing new. Its sentences are read
+ * into the one SURFACE campaign card's own choices; a sentence it does not claim is left to the rest
+ * of the conversation. Nothing is bought here: the SURFACE path never activates or charges.
+ */
+async function promotionSentenceOnSurface(input: PromotionTurnInput & { actorId: string }): Promise<Turn | null> {
+  const text = normalizePromotionText(input.message);
+  const forced: AdsConversationAction | null =
+    MY.test(text) || RESUME.test(text) ? { kind: "LIST_CAMPAIGNS", scope: "ALL" }
+    : PAUSE.test(text) || CANCEL_CAMPAIGN.test(text) ? { kind: "STOP_CAMPAIGN" }
+    : DETAILS.test(text) ? { kind: "CAMPAIGN_DETAILS" }
+    : PROMOTE.test(text) || PRICE.test(text) ? { kind: "OPEN", campaignType: "PRODUCT" }
+    : null;
+  if (!forced) return null;
+  if (!jassimAdsEnabled() || !isPromotionFeatureEnabled())
+    return adsNoticeTurn(input.actorId, "الترويج المدفوع غير مفعّل في هذه البيئة. لم يتغير شيء.", "DISABLED");
+  const outcome = await adsCampaignConversationTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, message: input.message, forced });
+  if (!outcome) return null;
+  // A stop request rides beside the same assistant message, exactly as on the Ads path itself.
+  return outcome.pendingStop
+    ? { ...outcome.turn, result: { ...outcome.turn.result, query: { ...outcome.turn.result.query, adsPendingStop: outcome.pendingStop } } }
+    : outcome.turn;
 }
 
 function notice(actorId: string, prompt: string, market: Market) {
