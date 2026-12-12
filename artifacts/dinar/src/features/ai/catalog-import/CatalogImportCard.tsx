@@ -48,6 +48,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const [editing, setEditing] = useState<string>();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmPublish, setConfirmPublish] = useState<{ itemIds: "ALL_VALID" | string[]; count: number }>();
+  const [sharePhone, setSharePhone] = useState(false);
   const inFlight = useRef(false);
   /** Items already offered for selection: an item that becomes ready later (e.g. after the merchant's
    * publication settings) is pre-selected once; one the merchant unticked stays unticked. */
@@ -244,11 +245,15 @@ export function CatalogImportCard({ importId, active = true }: Props) {
               <span className="text-sm">
                 سيُنشر {confirmPublish.count} {confirmPublish.count === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين فورًا. توافق؟
               </span>
+              <label className="flex w-full items-center gap-2 text-sm">
+                <input type="checkbox" checked={sharePhone} onChange={(event) => setSharePhone(event.target.checked)} data-testid="catalog-import-share-phone" />
+                أوافق على إظهار رقم هاتفي للمشترين على هذه المنتجات
+              </label>
               <Button
                 size="sm"
-                disabled={busy}
+                disabled={busy || !sharePhone}
                 data-testid="catalog-import-publish-confirm"
-                onClick={() => void send({ type: "APPROVE", itemIds: confirmPublish.itemIds }).then(() => setConfirmPublish(undefined))}
+                onClick={() => void send({ type: "APPROVE", itemIds: confirmPublish.itemIds, sharePhone: true }).then(() => setConfirmPublish(undefined))}
               >
                 نعم، انشر
               </Button>

@@ -122,7 +122,7 @@ await test("readiness: a migrated database without an SMS adapter is not ready, 
   registerPhoneVerificationProvider(smsRegistration);
   const ready = await call("/readyz");
   assert.equal(ready.status, 200, ready.text);
-  assert.deepEqual(ready.json, { status: "ready", checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready" } });
+  assert.deepEqual(ready.json, { status: "ready", checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready", push: "disabled" } });
 });
 
 await test("the fresh database has every market inactive and no administrator", async () => {

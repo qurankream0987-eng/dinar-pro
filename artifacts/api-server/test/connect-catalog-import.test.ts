@@ -73,7 +73,7 @@ const usd = await offer({ currencyCode: "USD", minorUnitScale: 2, priceMinor: 3_
 const unpriced = await offer({ priceMinor: null, currencyCode: null, minorUnitScale: null });
 const hidden = await offer({ status: "HIDDEN" });
 const path = (offerId: string) => `/connect/partners/${partnerId}/offers/${offerId}/import`;
-const ownerInput = { confirm: true, expectedSourceVersion: 1, expectedPriceMinor: 25_500, area: "خلدا", city: "عمان", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", paymentMethods: ["CASH_DIRECT"], attributes: { condition: "جديد" } };
+const ownerInput = { confirm: true, sharePhone: true, imageUrl: "https://images.example.test/connect-offer.jpg", expectedSourceVersion: 1, expectedPriceMinor: 25_500, area: "خلدا", city: "عمان", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", paymentMethods: ["CASH_DIRECT"], attributes: { condition: "جديد" } };
 
 
 test("CI-01 preview: verified store price in market currency, free, owner provides stock/location", async () => {

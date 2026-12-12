@@ -16,7 +16,8 @@ test("personal intelligence: migration, persisted policy and existing runtime", 
   assert.ok(url, "Use a disposable loopback database via DINAR_PERSONAL_TEST_DATABASE_URL");
   const parsed = new URL(url);
   assert.equal(parsed.hostname, "127.0.0.1");
-  assert.equal(parsed.port, "55479");
+  // Any loopback port, but only a disposable test database (the runner creates and drops it).
+  assert.match(parsed.pathname, /^\/dinar_test_[a-z0-9_]+$/);
   const LocalPool = pool.constructor as new (config: { connectionString: string }) => typeof pool;
   const localPool = new LocalPool({ connectionString: url });
   const database = drizzle(localPool) as typeof db;

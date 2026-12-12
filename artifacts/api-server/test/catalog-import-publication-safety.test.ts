@@ -148,7 +148,7 @@ await test("PS-01 full rollback: photos made public inside savepoints are made p
   assert.equal(view.items.filter((i: any) => i.hasImage).length, 3);
   await db.execute(sql`INSERT INTO ps_fail_imports (id) VALUES (${view.id})`);
   const before = aclLog.length;
-  const res: any = await send(merchant, view, { type: "APPROVE", itemIds: "ALL_VALID" });
+  const res: any = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(res.status, 500, res.raw);
 
   // Reproduced: inside the approval, each product's sealed photo was set public…
@@ -175,7 +175,7 @@ await test("PS-01 full rollback: photos made public inside savepoints are made p
 
 await test("PS-02 retry after the rollback publishes once: new public photos served to others, the failed attempt's photos stay gone", async () => {
   await db.execute(sql`DELETE FROM ps_fail_imports`);
-  const res: any = await send(merchant, rolledBack, { type: "APPROVE", itemIds: "ALL_VALID" });
+  const res: any = await send(merchant, rolledBack, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(res.status, 200, res.raw);
   assert.equal(res.data.report.published.length, 3);
   const rows = await listingsOf(rolledBack.id);
@@ -202,7 +202,7 @@ await test("PS-03 partial success: the refused product's photo is removed, the p
   const edited: any = await send(seller, view, { type: "EDIT", itemId: refused.id, patch: { description: "للطلب اتصل على 0791234567 فورًا" } });
   assert.equal(edited.status, 200, edited.raw);
   view = edited.data.view;
-  const res: any = await send(seller, view, { type: "APPROVE", itemIds: [refused.id, accepted.id] });
+  const res: any = await send(seller, view, { type: "APPROVE", sharePhone: true, itemIds: [refused.id, accepted.id] });
   assert.equal(res.status, 200, res.raw);
   assert.deepEqual(res.data.report.published.map((p: any) => p.itemId), [accepted.id]);
   assert.deepEqual(res.data.report.skipped.find((s: any) => s.itemId === refused.id)?.reasons, ["PUBLISH_REFUSED"]);
@@ -224,15 +224,15 @@ await test("PS-04 repeated approval: a double send publishes once; approving a p
   const view = await ready(seller, created.data);
   const first = view.items.filter((i: any) => i.hasImage)[0];
   const [a, b] = await Promise.all([
-    send(seller, view, { type: "APPROVE", itemIds: [first.id] }),
-    send(seller, view, { type: "APPROVE", itemIds: [first.id] }),
+    send(seller, view, { type: "APPROVE", sharePhone: true, itemIds: [first.id] }),
+    send(seller, view, { type: "APPROVE", sharePhone: true, itemIds: [first.id] }),
   ]) as any[];
   assert.deepEqual([a.status, b.status].sort(), [200, 409], `${a.raw} | ${b.raw}`);
   assert.equal((await listingsOf(view.id)).length, 1);
   assert.equal(sealedOf(seller.id).length, 1);
   const current = await reload(seller, view.id);
   const keys = stored.size;
-  const again: any = await send(seller, current, { type: "APPROVE", itemIds: [first.id] });
+  const again: any = await send(seller, current, { type: "APPROVE", sharePhone: true, itemIds: [first.id] });
   assert.equal(again.status, 200, again.raw);
   assert.deepEqual(again.data.report.skipped[0].reasons, ["ALREADY_PUBLISHED"]);
   assert.equal(stored.size, keys, "no snapshot, no intent for an already published product");
@@ -246,7 +246,7 @@ await test("PS-05 cancellation: the client aborts mid-approval; the outcome is a
   const created = await upload(seller, "cancel.pdf", imagesPdf);
   const view = await ready(seller, created.data);
   const controller = new AbortController();
-  const pending = (send(seller, view, { type: "APPROVE", itemIds: "ALL_VALID" }, controller.signal) as Promise<Response>).catch((error) => error);
+  const pending = (send(seller, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" }, controller.signal) as Promise<Response>).catch((error) => error);
   setTimeout(() => controller.abort(), 5);
   await pending;
   // An aborted client does not stop the server: the approval still runs to its end. A free row lock
@@ -345,7 +345,7 @@ await test("DS-01 a 200-product menu: products the PDF describes publish as prin
   assert.ok(short.every((i: any) => i.blockers.includes("DESCRIPTION_TOO_SHORT")));
   const ready0 = view.items.filter((i: any) => !i.blockers.length);
   const t = Date.now();
-  const res: any = await send(seller, view, { type: "APPROVE", itemIds: "ALL_VALID" });
+  const res: any = await send(seller, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(res.status, 200, res.raw);
   const approveMs = Date.now() - t;
   assert.equal(res.data.report.published.length, ready0.length);

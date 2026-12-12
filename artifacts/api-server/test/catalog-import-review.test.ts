@@ -150,7 +150,7 @@ const buyer = await register("مشتري المراجعة");
 const conversationId = (await request("/ai/conversations", "POST", {}, merchant.cookie)).data.id as string;
 const existing = await request("/listings", "POST", {
   title: "عصير برتقال 250 مل", description: "عصير برتقال طازج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
 }, merchant.cookie);
 assert.equal(existing.status, 201, existing.raw);
 
@@ -162,7 +162,7 @@ await test("RV-01 tenant isolation: another merchant or a guest can reach nothin
   assert.equal(created.status, 201, created.raw);
   menu = await completeForPublication(merchant, created.data);
   const classic = item(menu, "برغر كلاسيك");
-  const approved = await send(merchant, menu, { type: "APPROVE", itemIds: [classic.id] });
+  const approved = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: [classic.id] });
   assert.equal(approved.status, 200, approved.raw);
   menu = approved.data.view;
   classicDraft = approved.data.report.published[0].listingId;
@@ -177,7 +177,7 @@ await test("RV-01 tenant isolation: another merchant or a guest can reach nothin
       { type: "REMOVE", itemId: item(menu, "برغر دجاج").id },
       { type: "SET_CURRENCY", currency: "JOD" },
       { type: "SET_DEFAULTS", defaults: { area: "x" } },
-      { type: "APPROVE", itemIds: "ALL_VALID" },
+      { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" },
       { type: "DISCARD" },
     ])
       assert.equal((await send(actor, menu, event)).status, actor.cookie ? 404 : 401, event.type);
@@ -225,7 +225,7 @@ await test("RV-02 an imported product is managed with the existing listing route
   });
   const body = {
     title: "شاورما", description: "شاورما دجاج مع ثوم ومخلل", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+    attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   };
   const publish = (actor: Actor, extra: Record<string, unknown> = {}) =>
     fetch(`${base}/listings`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, "Idempotency-Key": legacyId }, body: JSON.stringify({ ...body, ...extra }) }).then(async (r) => ({ status: r.status, data: await r.json().catch(() => undefined) }));
@@ -244,7 +244,7 @@ await test("RV-02 an imported product is managed with the existing listing route
   assert.deepEqual((after!.data as any).catalogImport, { importId: menu.id, itemId: "legacy", page: 1 }, "the trace to the PDF stays");
   assert.equal((await publish(merchant)).status, 200, "publishing again with the same key is idempotent");
   // A published imported product can be archived by its owner, not by anyone else.
-  const chicken = await send(merchant, menu, { type: "APPROVE", itemIds: [item(menu, "برغر دجاج").id] });
+  const chicken = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: [item(menu, "برغر دجاج").id] });
   assert.equal(chicken.status, 200, chicken.raw);
   menu = chicken.data.view;
   const chickenId = chicken.data.report.published[0].listingId;
@@ -261,7 +261,7 @@ await test("RV-03 «publish all ready» never publishes a likely duplicate; the 
   assert.equal(twin.duplicate.kind, "IN_FILE");
   let view = (await send(merchant, menu, { type: "SET_CURRENCY", currency: "JOD" })).data.view;
   const before = (await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id))).length;
-  const all = await send(merchant, view, { type: "APPROVE", itemIds: "ALL_VALID" });
+  const all = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(all.status, 200, all.raw);
   view = all.data.view;
   const titles = all.data.report.published.map((s: any) => s.title);
@@ -272,7 +272,7 @@ await test("RV-03 «publish all ready» never publishes a likely duplicate; the 
   const after = (await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id))).length;
   assert.equal(after - before, titles.length);
   // An explicit choice still publishes it (a second, different product the merchant confirmed).
-  const chosen = await send(merchant, view, { type: "APPROVE", itemIds: [juice.id] });
+  const chosen = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: [juice.id] });
   assert.equal(chosen.status, 200, chosen.raw);
   assert.deepEqual(chosen.data.report.published.map((s: any) => s.title), ["عصير برتقال 250 مل"]);
   menu = chosen.data.view;
@@ -293,7 +293,7 @@ await test("RV-04 one product that cannot be stored does not abort the others; t
   view = edit.data.view;
   assert.ok(item(view, huge.name).blockers.includes("PRICE_TOO_HIGH"), "shown before approval");
   assert.ok(item(view, addon.name).blockers.includes("OPTION_PRICE_TOO_HIGH"), "shown before approval");
-  const approved = await send(merchant, view, { type: "APPROVE", itemIds: [good.id, huge.id, addon.id] });
+  const approved = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: [good.id, huge.id, addon.id] });
   assert.equal(approved.status, 200, approved.raw);
   assert.deepEqual(approved.data.report.published.map((s: any) => s.itemId), [good.id]);
   assert.deepEqual(approved.data.report.skipped.map((s: any) => [s.itemId, s.reasons]), [[huge.id, ["PRICE_TOO_HIGH"]], [addon.id, ["OPTION_PRICE_TOO_HIGH"]]]);
@@ -305,7 +305,7 @@ await test("RV-05 two approvals of the same card at once: one wins, no product i
   const view = await completeForPublication(merchant, (await send(merchant, res.data, { type: "SET_CURRENCY", currency: "JOD" })).data.view);
   const ids = view.items.filter((i: any) => !i.blockers.length && !i.duplicate).map((i: any) => i.id);
   assert.ok(ids.length >= 1);
-  const results = await Promise.all([0, 1, 2].map(() => send(merchant, view, { type: "APPROVE", itemIds: ids })));
+  const results = await Promise.all([0, 1, 2].map(() => send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: ids })));
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409, 409]);
   const drafts = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).filter((row) => (row.data as any).catalogImport?.importId === view.id);
   assert.equal(drafts.length, ids.length, "each product once");

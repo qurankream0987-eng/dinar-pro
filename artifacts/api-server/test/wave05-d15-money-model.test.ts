@@ -21,6 +21,10 @@ import { calculateCommissionMinor } from "../src/lib/commission-policy";
 import { checkoutForActor } from "../src/routes/marketplace";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE05_MONEY_GATE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 

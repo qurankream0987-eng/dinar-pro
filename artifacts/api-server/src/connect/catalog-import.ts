@@ -56,6 +56,8 @@ const ImportInput = z.object({
   fulfilmentType: z.enum(["PICKUP", "DELIVERY", "DIGITAL", "SERVICE"]),
   paymentMethods: z.array(z.enum(["CASH_DIRECT", "CARD"])).min(1).max(2).optional(),
   attributes: z.record(z.string().max(60), z.union([z.string().max(160), z.number().finite()])).optional(),
+  /** The owner's explicit consent to show their phone on this product (contact-first publication). */
+  sharePhone: z.literal(true).optional(),
 }).strict();
 
 async function importable(actorId: string, market: Market, partnerId: string, offerId: string, now: Date) {
@@ -144,6 +146,7 @@ export async function importConnectOffer(input: { actorId: string; market: Marke
     imageUrl: body.imageUrl,
     imageUrls: body.imageUrls,
     contactPhone: null,
+    ...(body.sharePhone ? { contactSharing: { phone: true, whatsapp: false } } : {}),
   }, listingId);
   // 200 = the listing write replayed a concurrent click's publish: same listing, no second audit.
   if (created.status !== 201) return { result: "ALREADY_IMPORTED" as const, listingId: created.listing.id };

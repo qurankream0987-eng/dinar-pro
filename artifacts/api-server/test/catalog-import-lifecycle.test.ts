@@ -142,7 +142,7 @@ const rowOf = async (importId: string) => (await db.select().from(catalogImports
 const imagesPdf = fixture("images.pdf");
 const publishBody = (title: string) => ({
   title, description: "منتج مستورد من ملف PDF للاختبار", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+  attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
 });
 /** The merchant sets publication data for the batch and writes a description where the PDF had none. */
 async function completeForPublication(actor: { cookie: string }, view: any) {
@@ -164,7 +164,7 @@ await test("LC-01 export: the merchant's imports (file name, products as read, s
   const mine = await upload(owner, "منيو التصدير.pdf", imagesPdf);
   assert.equal(mine.status, 201, mine.raw);
   const ready = await completeForPublication(owner, mine.data);
-  const approved = await send(owner, ready, { type: "APPROVE", itemIds: [ready.items.find((i: any) => !i.blockers.length && !i.duplicate).id] });
+  const approved = await send(owner, ready, { type: "APPROVE", sharePhone: true, itemIds: [ready.items.find((i: any) => !i.blockers.length && !i.duplicate).id] });
   assert.equal(approved.status, 200, approved.raw);
   assert.equal((await upload(stranger, "stranger.pdf", textPdf("Stranger Lamp ..... 4.000 JOD"))).status, 201);
 
@@ -194,7 +194,7 @@ await test("LC-02 account deletion removes the import records and every private 
   const saved = await upload(owner, "saved.pdf", textPdf(["Desk Fan ..... 7.000 JOD", "Floor Fan ..... 9.000 JOD"]));
   const keep = await upload(neighbour, "neighbour.pdf", imagesPdf);
   for (const r of [open, saved, keep]) assert.equal(r.status, 201, r.raw);
-  const approved = await send(owner, await completeForPublication(owner, saved.data), { type: "APPROVE", itemIds: "ALL_VALID" });
+  const approved = await send(owner, await completeForPublication(owner, saved.data), { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(approved.status, 200, approved.raw);
   const draftIds = approved.data.report.published.map((s: any) => s.listingId);
   assert.equal(draftIds.length, 2);
@@ -225,7 +225,7 @@ await test("LC-03 expiry: an abandoned review closes and loses its files; recent
   for (const r of [abandoned, recent, active, finished, bRecent]) assert.equal(r.status, 201, r.raw);
 
   // A finished import: both products approved and published.
-  const done = await send(a, await completeForPublication(a, finished.data), { type: "APPROVE", itemIds: "ALL_VALID" });
+  const done = await send(a, await completeForPublication(a, finished.data), { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(done.status, 200, done.raw);
   const [draftId, publishedId] = done.data.report.published.map((s: any) => s.listingId);
   assert.deepEqual((await db.select({ status: offers.status }).from(offers).where(inArray(offers.id, [draftId, publishedId]))).map((r) => r.status), ["PUBLISHED", "PUBLISHED"]);
@@ -251,7 +251,7 @@ await test("LC-03 expiry: an abandoned review closes and loses its files; recent
   const view = await request(`/catalog-imports/${abandoned.data.id}`, "GET", undefined, a.cookie);
   assert.equal(view.status, 200, view.raw);
   assert.ok(view.data.items.every((i: any) => i.hasImage === false), "no broken photos in the old card");
-  const late = await send(a, view.data, { type: "APPROVE", itemIds: "ALL_VALID" });
+  const late = await send(a, view.data, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(late.status, 409, "a late tap on an expired import changes nothing");
   assert.equal(late.data.code, "CATALOG_IMPORT_CLOSED");
 

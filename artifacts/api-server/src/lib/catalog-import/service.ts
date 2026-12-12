@@ -530,7 +530,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
         for (const item of items) if (item.imagePath && item.state !== "SAVED" && item.state !== "PUBLISHED") removeAfter.push(item.imagePath);
         break;
       case "APPROVE": {
-        report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds, intents });
+        report = await approve(tx, { row, items, market, ownerId, itemIds: event.itemIds, sharePhone: event.sharePhone === true, intents });
         if (items.every((item) => item.state !== "PENDING")) status = "SAVED";
         break;
       }
@@ -554,7 +554,7 @@ export async function applyCatalogImportEvent(input: { id: string; ownerId: stri
   return result;
 }
 
-async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[]; intents: string[] }): Promise<CatalogImportReport> {
+async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: Market; ownerId: string; itemIds: "ALL_VALID" | string[]; sharePhone: boolean; intents: string[] }): Promise<CatalogImportReport> {
   const { items, market, ownerId, row } = input;
   const all = input.itemIds === "ALL_VALID";
   const requested = all ? items.filter((item) => item.state === "PENDING").map((item) => item.id) : [...new Set(input.itemIds)];
@@ -647,6 +647,9 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
             imageUrl: photo ?? "",
             imageUrls: [],
             contactPhone: null,
+            // Publication shows the merchant's phone only with their consent, given on this approval;
+            // without it the listing authority refuses and the item is reported, not published.
+            ...(input.sharePhone ? { contactSharing: { phone: true, whatsapp: false } } : {}),
           },
           listingId,
           { tx: one },

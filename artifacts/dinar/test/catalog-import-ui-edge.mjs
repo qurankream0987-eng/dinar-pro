@@ -125,6 +125,7 @@ try {
   await publish.dblclick();
   const confirm = card.getByTestId("catalog-import-publish-confirm");
   await confirm.waitFor();
+  await card.getByTestId("catalog-import-share-phone").check();
   assert.equal(report.approvePosts, 0, "a double press on «انشر» only asks");
   await confirm.dblclick();
   await card.getByTestId("catalog-import-report").waitFor();

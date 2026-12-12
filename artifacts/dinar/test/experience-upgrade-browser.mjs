@@ -1103,7 +1103,8 @@ try {
     try {
       await loginInBrowser(page, "main");
       await page.goto("/profile", { waitUntil: "domcontentloaded" });
-      await page.getByRole("link", { name: "التنبيهات", exact: true }).click();
+      // The header bell is also named «التنبيهات»: this journey checks the account page's own row.
+      await page.locator("#main").getByRole("link", { name: "التنبيهات", exact: true }).click();
       await expect(page.getByRole("heading", { name: "التنبيهات", exact: true })).toBeVisible({ timeout: 5_000 });
       check(new URL(page.url()).pathname === "/notifications", "notification link reaches its named destination", page.url());
       const response = await context.request.get(`${apiOrigin}/api/orders`);

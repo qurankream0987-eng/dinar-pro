@@ -1,4 +1,4 @@
-import { isConfirmationProposalTool, isReadOnlyAgentLoopEnabled, isSafeReadOnlyTool, MAX_AGENT_HOPS } from "./read-only-agent-loop";
+import { isReadOnlyAgentLoopEnabled, isSafeReadOnlyTool, MAX_AGENT_HOPS } from "./read-only-agent-loop";
 import { throwIfTurnCancelled, TurnCancelledError } from "./turn-cancel";
 import { operationStateFor } from "./operation-state";
 import { normalizeMarketplaceText } from "./arabic-normalization";
@@ -2309,7 +2309,9 @@ export async function executeModelFallback(
       // so nothing written in a page can lead to a read, a cart change or any other action.
       !premiumTrialSelected && !input.sellerEmployeeMode && input.currentMessageId && !webPage
         ? agentLoop
-          ? modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name) || isConfirmationProposalTool(tool.name))
+          ? // The loop executes reads only (the guard below refuses anything else), so it offers reads only:
+            // offering a prepare* tool it would then refuse leaves the model with a dead end.
+            modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
           : [...modelToolDefinitions(toolContext, toolRoles), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : [])]
         : [];
     if (agentLoop)

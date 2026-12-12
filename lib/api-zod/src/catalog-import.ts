@@ -145,7 +145,7 @@ export const CatalogImportEvent = z.discriminatedUnion("type", [
   z.object({ type: z.literal("SET_CURRENCY"), revision: z.number().int().min(0), currency: Currency }).strict(),
   z.object({ type: z.literal("SET_DEFAULTS"), revision: z.number().int().min(0), defaults: CatalogImportDefaults }).strict(),
   /** The merchant's explicit approval: the chosen items are published. */
-  z.object({ type: z.literal("APPROVE"), revision: z.number().int().min(0), itemIds: z.union([z.literal("ALL_VALID"), z.array(z.string().max(40)).min(1).max(500)]) }).strict(),
+  z.object({ type: z.literal("APPROVE"), revision: z.number().int().min(0), itemIds: z.union([z.literal("ALL_VALID"), z.array(z.string().max(40)).min(1).max(500)]), /** The merchant's explicit consent to show their phone on these products (contact-first publication). */ sharePhone: z.literal(true).optional() }).strict(),
   z.object({ type: z.literal("DISCARD"), revision: z.number().int().min(0) }).strict(),
 ]);
 export type CatalogImportEvent = z.infer<typeof CatalogImportEvent>;

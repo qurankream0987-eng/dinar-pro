@@ -135,6 +135,8 @@ try {
   await publishSelected.click();
   const confirm = card(page).getByTestId("catalog-import-publish-confirm");
   await confirm.waitFor();
+  assert.equal(await confirm.isDisabled(), true, "publishing waits for the phone consent");
+  await card(page).getByTestId("catalog-import-share-phone").check();
   assert.match(await card(page).getByTestId("catalog-import-publish-confirm-group").innerText(), /يظهر للمشترين فورًا/);
   assert.equal(report.eventPosts, postsBefore, "the first press only asks; nothing is sent");
   assert.deepEqual(await ownPublished(page), [], "nothing published before the merchant confirms");
@@ -176,6 +178,7 @@ try {
   const publishAll = card(page).getByTestId("catalog-import-publish-all");
   if (await publishAll.isEnabled()) {
     await publishAll.click();
+    await card(page).getByTestId("catalog-import-share-phone").check();
     await card(page).getByTestId("catalog-import-publish-confirm").click();
     await idle(page);
     report.reportAll = await card(page).getByTestId("catalog-import-report").innerText();

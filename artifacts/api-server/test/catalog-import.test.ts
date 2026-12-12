@@ -121,7 +121,9 @@ const conversationId = (await request("/ai/conversations", "POST", {}, merchant.
 // An existing product of this merchant: the import must flag it, not overwrite or merge it.
 const existing = await request("/listings", "POST", {
   title: "عصير برتقال 250 مل", description: "عصير برتقال طازج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "", imageUrls: [],
+  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/juice.jpg", imageUrls: [],
+  // Publication needs a real photo and the seller's consent to show a phone (contact-first).
+  contactSharing: { phone: true, whatsapp: false },
 }, merchant.cookie);
 assert.equal(existing.status, 201, existing.raw);
 const existingId: string = existing.data.id;
@@ -232,11 +234,25 @@ await test("CI-04 edits, removal, restore, the merchant's currency, and stale re
   assert.equal(res.status, 400, "an invalid price is refused");
 });
 
+await test("CI-04b approval without the merchant's phone consent publishes nothing and says why", async () => {
+  const classic = item(menu, "برغر كلاسيك");
+  const before = await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id));
+  const res = await send(merchant, menu, { type: "APPROVE", itemIds: [classic.id] });
+  assert.equal(res.status, 200, res.raw);
+  menu = res.data.view;
+  assert.deepEqual(res.data.report.published, []);
+  assert.equal(res.data.report.skipped[0]?.reasons?.[0], "PUBLISH_REFUSED", res.raw);
+  assert.match(String(res.data.report.skipped[0]?.message ?? ""), /رقم هاتف/);
+  assert.equal(item(menu, "برغر كلاسيك").state, "PENDING", "the product stays in review for a later approval");
+  const after = await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id));
+  assert.equal(after.length, before.length, "no listing was created");
+});
+
 await test("CI-05 explicit approval of selected products publishes them: exact prices, 1B options, public photo, traceability, discovery; report is exact", async () => {
   const classic = item(menu, "برغر كلاسيك");
   const chicken = item(menu, "برغر دجاج");
   const veggie = item(menu, "برغر نباتي");
-  const res = await send(merchant, menu, { type: "APPROVE", itemIds: [classic.id, chicken.id, veggie.id] });
+  const res = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: [classic.id, chicken.id, veggie.id] });
   assert.equal(res.status, 200, res.raw);
   menu = res.data.view;
   const report = res.data.report;
@@ -278,14 +294,14 @@ await test("CI-05 explicit approval of selected products publishes them: exact p
   assert.deepEqual(stray, [], "an unapproved product leaves no row, not even a draft");
   assert.ok(!found.data.some((row: any) => row.title === "برغر نباتي"));
   // Approving again does not duplicate.
-  const again = await send(merchant, menu, { type: "APPROVE", itemIds: [classic.id] });
+  const again = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: [classic.id] });
   assert.deepEqual(again.data.report, { published: [], saved: [], skipped: [{ itemId: classic.id, name: "برغر كلاسيك", reasons: ["ALREADY_PUBLISHED"] }] });
   menu = again.data.view;
   assert.equal((await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).length, drafts.length + 1);
 });
 
 await test("CI-06 approve all valid, then finish by removing what stays unclear", async () => {
-  let res = await send(merchant, menu, { type: "APPROVE", itemIds: "ALL_VALID" });
+  let res = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   menu = res.data.view;
   const savedTitles = res.data.report.published.map((s: any) => s.title).sort();
   assert.ok(savedTitles.includes("كنافة نابلسية") && savedTitles.includes("قهوة عربية") && savedTitles.includes("كيك الشوكولاتة"));
@@ -303,7 +319,7 @@ await test("CI-06 approve all valid, then finish by removing what stays unclear"
   }
   res = await send(merchant, menu, { type: "REMOVE", itemId: menu.items.find((i: any) => i.name === "برغر كلاسيك" && i.state === "PENDING").id });
   menu = res.data.view;
-  res = await send(merchant, menu, { type: "APPROVE", itemIds: "ALL_VALID" });
+  res = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(res.data.view.status, "SAVED");
   const coffee = (await db.select().from(offers).where(and(eq(offers.sellerId, merchant.id)))).find((row) => row.data.title === "قهوة عربية")!;
   assert.equal(coffee.unitPriceMinor, 1000);
@@ -326,7 +342,7 @@ await test("CI-07 mixed multi-currency PDF: a USD price is never converted or pu
   const edited = await send(merchant, view, { type: "EDIT", itemId: charger.id, patch: { description: "شاحن أصلي، للطلب اتصل على 0791234567" } });
   view = edited.data.view;
   const before = (await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id))).length;
-  const approved = await send(merchant, view, { type: "APPROVE", itemIds: "ALL_VALID" });
+  const approved = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(approved.status, 200, approved.raw);
   assert.ok(approved.data.report.skipped.some((s: any) => s.name === "Apple AirPods" && s.reasons.includes("CURRENCY_MISMATCH")));
   const refused = approved.data.report.skipped.find((s: any) => s.itemId === charger.id);
@@ -342,7 +358,7 @@ await test("CI-07 mixed multi-currency PDF: a USD price is never converted or pu
   assert.deepEqual(ListingOptions.parse(phone.data.options).groups[0]!.values.map((v) => v.label), ["128GB", "256GB"]);
   // Fixed by the merchant, it publishes.
   const fixed = await send(merchant, approved.data.view, { type: "EDIT", itemId: charger.id, patch: { description: "شاحن أصلي سريع بقوة 25 واط" } });
-  const retry = await send(merchant, fixed.data.view, { type: "APPROVE", itemIds: [charger.id] });
+  const retry = await send(merchant, fixed.data.view, { type: "APPROVE", sharePhone: true, itemIds: [charger.id] });
   assert.deepEqual(retry.data.report.published.map((s: any) => s.title), ["شاحن سريع Fast Charger"]);
 });
 
@@ -372,7 +388,7 @@ await test("CI-08 bad files fail honestly and leave nothing behind; discard remo
   const discarded = await send(other, res.data, { type: "DISCARD" });
   assert.equal(discarded.data.view.status, "DISCARDED");
   assert.equal([...stored.keys()].filter((key) => key.includes(res.data.id)).length, 0, "discarded file and images are deleted");
-  assert.equal((await send(other, discarded.data.view, { type: "APPROVE", itemIds: "ALL_VALID" })).status, 409);
+  assert.equal((await send(other, discarded.data.view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" })).status, 409);
 });
 
 server.close();
