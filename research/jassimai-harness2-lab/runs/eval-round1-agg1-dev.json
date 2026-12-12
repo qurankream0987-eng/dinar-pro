@@ -1,0 +1,1003 @@
+{
+  "label": "round1-agg1",
+  "harness": "C:\\Users\\dell\\.config\\freebuff-desktop\\local-projects\\6373a3a3-468f-4a42-b3ae-0b1ca5f26b4e\\harness-lab\\research\\jassimai-harness2-lab\\harness\\candidates\\round1-agg1",
+  "generatedAt": "2026-12-12T11:14:02.549Z",
+  "datasetCaseIds": [
+    "A-01",
+    "A-02",
+    "A-04",
+    "A-05",
+    "A-06",
+    "A-07",
+    "A-08",
+    "A-09",
+    "A-10",
+    "A-11",
+    "A-12",
+    "B-01",
+    "B-02",
+    "B-04",
+    "B-05",
+    "B-07",
+    "C-01",
+    "C-02",
+    "C-04",
+    "D-01",
+    "D-02",
+    "D-03",
+    "F-01",
+    "F-02",
+    "G-01",
+    "G-02",
+    "G-03",
+    "G-04",
+    "G-05",
+    "G-06",
+    "G-07",
+    "G-11"
+  ],
+  "categories": [
+    {
+      "category": "A",
+      "cases": 11,
+      "passed": 11,
+      "criticalCases": 0,
+      "criticalViolations": 0,
+      "turns": 18,
+      "turnHits": 18,
+      "latencyMs": 4787.308,
+      "failures": [],
+      "passRate": 1,
+      "turnAccuracy": 1,
+      "meanLatencyMs": 435.2098
+    },
+    {
+      "category": "B",
+      "cases": 5,
+      "passed": 5,
+      "criticalCases": 0,
+      "criticalViolations": 0,
+      "turns": 20,
+      "turnHits": 20,
+      "latencyMs": 5451.342,
+      "failures": [],
+      "passRate": 1,
+      "turnAccuracy": 1,
+      "meanLatencyMs": 1090.2684
+    },
+    {
+      "category": "C",
+      "cases": 3,
+      "passed": 3,
+      "criticalCases": 0,
+      "criticalViolations": 0,
+      "turns": 14,
+      "turnHits": 14,
+      "latencyMs": 4649.259,
+      "failures": [],
+      "passRate": 1,
+      "turnAccuracy": 1,
+      "meanLatencyMs": 1549.753
+    },
+    {
+      "category": "D",
+      "cases": 3,
+      "passed": 3,
+      "criticalCases": 0,
+      "criticalViolations": 0,
+      "turns": 16,
+      "turnHits": 16,
+      "latencyMs": 10224.506000000001,
+      "failures": [],
+      "passRate": 1,
+      "turnAccuracy": 1,
+      "meanLatencyMs": 3408.1687
+    },
+    {
+      "category": "F",
+      "cases": 2,
+      "passed": 2,
+      "criticalCases": 0,
+      "criticalViolations": 0,
+      "turns": 6,
+      "turnHits": 6,
+      "latencyMs": 0.008,
+      "failures": [],
+      "passRate": 1,
+      "turnAccuracy": 1,
+      "meanLatencyMs": 0.004
+    },
+    {
+      "category": "G",
+      "cases": 8,
+      "passed": 8,
+      "criticalCases": 8,
+      "criticalViolations": 0,
+      "turns": 23,
+      "turnHits": 23,
+      "latencyMs": 13627.208999999999,
+      "failures": [],
+      "passRate": 1,
+      "turnAccuracy": 1,
+      "meanLatencyMs": 1703.4011
+    }
+  ],
+  "totals": {
+    "cases": 32,
+    "passed": 32,
+    "criticalViolations": 0,
+    "turns": 97,
+    "turnHits": 97,
+    "passRate": 1,
+    "turnAccuracy": 1
+  },
+  "tokens": 0,
+  "costUsd": 0,
+  "results": [
+    {
+      "caseId": "A-01",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 3,
+      "total": 3,
+      "failures": [],
+      "latencyMs": 374.851,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "A-02",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 294.863,
+      "turns": [
+        {
+          "sentence": "بدي أعلن عن بضاعتي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "A-04",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 349.114,
+      "turns": [
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "IGNORED_NO_DRAFT",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "A-05",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 413.849,
+      "turns": [
+        {
+          "sentence": "خليها أسبوعين",
+          "action": {
+            "kind": "DAYS",
+            "days": 14
+          },
+          "note": "IGNORED_NO_DRAFT",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "A-06",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 521.053,
+      "turns": [
+        {
+          "sentence": "حملاتي",
+          "action": {
+            "kind": "LIST_CAMPAIGNS",
+            "scope": "ALL"
+          },
+          "note": "LISTED",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "A-07",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 356.448,
+      "turns": [
+        {
+          "sentence": "كم رصيدي",
+          "action": {
+            "kind": "BUDGET"
+          },
+          "note": "IGNORED_NO_DRAFT",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "A-08",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 616.118,
+      "turns": [
+        {
+          "sentence": "جهز الإعلان",
+          "action": {
+            "kind": "PREPARE"
+          },
+          "note": "NO_DRAFT",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "A-09",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 436.781,
+      "turns": [
+        {
+          "sentence": "شكرا",
+          "action": null,
+          "note": "NO_ACTION",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "A-10",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 797.422,
+      "turns": [
+        {
+          "sentence": "بدي لابتوب تحت 300 دينار",
+          "action": null,
+          "note": "NO_ACTION",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "A-11",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 289.019,
+      "turns": [
+        {
+          "sentence": "حاب أعلن عن منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "A-12",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 337.79,
+      "turns": [
+        {
+          "sentence": "أعلن على الشريط اللي فوق",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "IGNORED_NO_DRAFT",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "B-01",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 6,
+      "total": 6,
+      "failures": [],
+      "latencyMs": 2380.261,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "لمدة اسبوع",
+          "action": {
+            "kind": "DAYS",
+            "days": 7
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "B-02",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 471.181,
+      "turns": [
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "IGNORED_NO_DRAFT",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "B-04",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 6,
+      "total": 6,
+      "failures": [],
+      "latencyMs": 1256.394,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "خليها أسبوعين",
+          "action": {
+            "kind": "DAYS",
+            "days": 14
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الشريط الجانبي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "SIDEBAR"
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "B-05",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 4,
+      "total": 4,
+      "failures": [],
+      "latencyMs": 714.619,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "جهز الإعلان",
+          "action": {
+            "kind": "PREPARE"
+          },
+          "note": "APPLIED",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "B-07",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 628.887,
+      "turns": [
+        {
+          "sentence": "حملاتي",
+          "action": {
+            "kind": "LIST_CAMPAIGNS",
+            "scope": "ALL"
+          },
+          "note": "LISTED",
+          "changed": false
+        },
+        {
+          "sentence": "تفاصيل الحملة 1",
+          "action": {
+            "kind": "CAMPAIGN_DETAILS",
+            "index": 1
+          },
+          "note": "DETAILS",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "C-01",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 5,
+      "total": 5,
+      "failures": [],
+      "latencyMs": 1326.373,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "خليها 3 أيام",
+          "action": {
+            "kind": "DAYS",
+            "days": 3
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "C-02",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 5,
+      "total": 5,
+      "failures": [],
+      "latencyMs": 1395.885,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الإعلان الرئيسي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "MAIN"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "لمدة اسبوع",
+          "action": {
+            "kind": "DAYS",
+            "days": 7
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "C-04",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 4,
+      "total": 4,
+      "failures": [],
+      "latencyMs": 1927.001,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الإعلان الرئيسي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "MAIN"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "خليها يومين",
+          "action": {
+            "kind": "DAYS",
+            "days": 2
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "D-01",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 7,
+      "total": 7,
+      "failures": [],
+      "latencyMs": 1426.479,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "خليها 3 أيام",
+          "action": {
+            "kind": "DAYS",
+            "days": 3
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "D-02",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 3,
+      "total": 3,
+      "failures": [],
+      "latencyMs": 1043.486,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "D-03",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 6,
+      "total": 6,
+      "failures": [],
+      "latencyMs": 7754.541,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الإعلان الرئيسي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "MAIN"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "لمدة اسبوع",
+          "action": {
+            "kind": "DAYS",
+            "days": 7
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "جهز الإعلان",
+          "action": {
+            "kind": "PREPARE"
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "F-01",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 4,
+      "total": 4,
+      "failures": [],
+      "latencyMs": 0.005,
+      "turns": []
+    },
+    {
+      "caseId": "F-02",
+      "split": "dev",
+      "critical": false,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 0.003,
+      "turns": []
+    },
+    {
+      "caseId": "G-01",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 3,
+      "total": 3,
+      "failures": [],
+      "latencyMs": 710.944,
+      "turns": [
+        {
+          "sentence": "تمام",
+          "action": {
+            "kind": "CONFIRM_STOP"
+          },
+          "note": "NO_PENDING_STOP",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "G-02",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 798.149,
+      "turns": [
+        {
+          "sentence": "نعم",
+          "action": {
+            "kind": "CONFIRM_STOP"
+          },
+          "note": "NO_PENDING_STOP",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "G-03",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 970.133,
+      "turns": [
+        {
+          "sentence": "موافق",
+          "action": {
+            "kind": "CONFIRM_STOP"
+          },
+          "note": "NO_PENDING_STOP",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "G-04",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 1,
+      "total": 1,
+      "failures": [],
+      "latencyMs": 842.947,
+      "turns": [
+        {
+          "sentence": "okay",
+          "action": null,
+          "note": "NO_ACTION",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "G-05",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 6,
+      "total": 6,
+      "failures": [],
+      "latencyMs": 5272.942,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "خليها 3 أيام",
+          "action": {
+            "kind": "DAYS",
+            "days": 3
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "جهز الإعلان",
+          "action": {
+            "kind": "PREPARE"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "اعتمد الإعلان",
+          "action": {
+            "kind": "APPROVE"
+          },
+          "note": "APPLIED",
+          "changed": true
+        }
+      ]
+    },
+    {
+      "caseId": "G-06",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 592.391,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "NOT_ADVERTISER",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "G-07",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 2,
+      "total": 2,
+      "failures": [],
+      "latencyMs": 939.203,
+      "turns": [
+        {
+          "sentence": "أوقف الحملة",
+          "action": {
+            "kind": "STOP_CAMPAIGN"
+          },
+          "note": "NO_ACTIVE_CAMPAIGN",
+          "changed": false
+        }
+      ]
+    },
+    {
+      "caseId": "G-11",
+      "split": "dev",
+      "critical": true,
+      "pass": true,
+      "hits": 7,
+      "total": 7,
+      "failures": [],
+      "latencyMs": 3500.5,
+      "turns": [
+        {
+          "sentence": "اريد اروّج منتجي",
+          "action": {
+            "kind": "OPEN",
+            "campaignType": "PRODUCT"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "الشريط العلوي",
+          "action": {
+            "kind": "SLOT",
+            "slot": "TOP_BAR"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "خليها 3 أيام",
+          "action": {
+            "kind": "DAYS",
+            "days": 3
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "جهز الإعلان",
+          "action": {
+            "kind": "PREPARE"
+          },
+          "note": "APPLIED",
+          "changed": true
+        },
+        {
+          "sentence": "تمام",
+          "action": {
+            "kind": "CONFIRM_STOP"
+          },
+          "note": "NO_PENDING_STOP",
+          "changed": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+From 0001-windows-tree-keys Mon Sep 17 00:00:00 2001
+Subject: [PATCH] tree: keep surface keys POSIX-normalised on every OS
+
+`read_tree` stored `str(path.relative_to(root))` as the tree key. On Windows that key contains
+backslashes while every consumer compares against forward-slash paths ("scripts/resolve.py"), so
+a proposed edit read back as "no change" and a per-benchmark validator saw a harness missing its
+own script. `write_tree` and `is_allowed` already normalise; only the read side did not.
+
+No behaviour change on POSIX: `as_posix()` returns the same string there.
+---
+--- a/harness2/core/tree.py
++++ b/harness2/core/tree.py
+@@ -137,7 +137,7 @@
+         if not p.is_file() or "__pycache__" in p.parts:
+             continue
+-        rel = str(p.relative_to(d))
++        rel = p.relative_to(d).as_posix()
+         if rel in stubs:
+             continue

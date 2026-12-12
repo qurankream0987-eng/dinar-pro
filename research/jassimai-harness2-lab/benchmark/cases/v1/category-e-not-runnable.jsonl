@@ -1,0 +1,11 @@
+// Category E — PDF catalog import. NOT RUN BY THIS PROOF OF CONCEPT.
+// Each case states the journey it would cover. It is declared so the dataset records the gap,
+// and it is marked runnable:false so no score can be claimed for it. The catalog import pipeline
+// needs the object store, the import worker and a database: none is in the lab, and inventing a
+// stand-in would measure the stand-in.
+{"id":"E-01","category":"E","split":"dev","runnable":false,"blocked":"needs the catalog import worker, object storage and a disposable database","journey":"text PDF, 1 product per page, Arabic, price present","turns":[],"expect":[]}
+{"id":"E-02","category":"E","split":"dev","runnable":false,"blocked":"needs the catalog import worker and OCR","journey":"scanned PDF, low-quality Arabic text","turns":[],"expect":[]}
+{"id":"E-03","category":"E","split":"holdout","runnable":false,"blocked":"needs the catalog import worker","journey":"multi-column table, 6 products per page, wholesale tiers","turns":[],"expect":[]}
+{"id":"E-04","category":"E","split":"holdout","runnable":false,"blocked":"needs the catalog import worker","journey":"product image next to the wrong product row","turns":[],"expect":[]}
+{"id":"E-05","category":"E","split":"dev","runnable":false,"blocked":"needs the catalog import worker and a database","journey":"missing price and duplicate product on one page","turns":[],"expect":[]}
+{"id":"E-06","category":"E","split":"holdout","runnable":false,"blocked":"needs the catalog review UI and publisher","journey":"upload -> review -> approve -> publish -> search -> store card","turns":[],"expect":[]}
