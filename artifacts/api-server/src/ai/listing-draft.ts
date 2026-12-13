@@ -20,6 +20,14 @@ import {
   listMarketplaceCategories,
 } from "../lib/marketplace-categories";
 import { extractListingContactPhone } from "../lib/listing-contact";
+import { commerceMode } from "../lib/commerce-mode";
+import { users } from "@workspace/db";
+import { publicPhoneOf } from "../lib/publication-requirements";
+import {
+  ACCEPTED_PAYMENT_METHODS,
+  acceptedPaymentsLabel,
+  parseSellerAcceptedPayments,
+} from "../lib/accepted-payments";
 import { reserveAiUsage, settleAiUsage } from "../lib/ai-usage";
 import {
   collectListingPhotoSuggestions,
@@ -58,7 +66,20 @@ export const ConversationDraft = z.object({
    * OPEN_TO_OFFERS with data.priceRepresentation; neither is bought without an agreement.
    */
   priceRepresentation: z.enum(["STARTING_FROM", "QUOTE_REQUIRED"]).optional(),
+  /** Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). */
   paymentMethods: z.array(z.enum(["CASH_DIRECT", "CARD"])).min(1).max(2).optional(),
+  /** Contact-first: the payment methods the seller declared (paid outside Jassim; never defaulted). */
+  acceptedPayments: z
+    .object({
+      methods: z.array(z.enum(ACCEPTED_PAYMENT_METHODS)).min(1).max(5),
+      otherLabel: z.string().max(40).optional(),
+      note: z.string().max(140).optional(),
+    })
+    .optional(),
+  /** The optional payment question was asked once; it is never asked again for this draft. */
+  acceptedPaymentsAsked: z.boolean().optional(),
+  /** The seller confirmed that a typed number is their business contact for this listing. */
+  contactPhoneConfirmed: z.boolean().optional(),
   attributes: z.record(z.string(), z.union([z.string().max(160), z.number().finite()])).optional(),
   fulfilmentType: z.enum(["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"]).optional(),
   /** G2: the seller accepts price offers («قابل للمساومة»). */
@@ -79,6 +100,8 @@ const prompts: Record<string, string> = {
   contact_account_confirmation:
     "تقصد رقم الدخول المسجل في حسابك؟ لن أشاركه إلا بعد موافقتك الصريحة. قل «نعم» لاستخدامه، أو أرسل رقمًا آخر، أو اختر محادثة جاسم فقط.",
   payment_methods: "وبالنسبة للدفع، تفضل كاش، فيزا داخل جاسم، أو الاثنين؟",
+  contact_number_confirmation:
+    "هل هذا الرقم هو رقم التواصل لعملك وتوافق على إظهاره للمشترين في هذا العرض؟ قل «نعم» لاعتماده، أو أرسل رقمًا آخر. (جاسم لا يتحقق من الأرقام ولن يصفه بأنه موثق.)",
   category: "اختر تصنيفًا نشطًا من سجل التصنيفات.",
   review: "راجع بيانات المسودة في البطاقة. لن يُنشر العرض إلا عند ضغطك زر «نشر العرض» ومراجعة التأكيد.",
 };
@@ -409,7 +432,9 @@ function applyShortDraftDefaults(draft: z.infer<typeof ConversationDraft>) {
     draft.contactPreference = "CHAT_ONLY";
     draft.sources = { ...(draft.sources ?? {}), contactPreference: "DINAR_DERIVED" };
   }
-  if (!draft.paymentMethods?.length) {
+  // G1: only the dormant checkout module has a payment default. In the contact-first release a
+  // payment method is never invented: the seller declares it, or buyers are told to agree directly.
+  if (commerceMode() === "CHECKOUT" && !draft.paymentMethods?.length) {
     draft.paymentMethods = ["CASH_DIRECT"];
     draft.sources = { ...(draft.sources ?? {}), paymentMethods: "DINAR_DERIVED" };
   }
@@ -485,7 +510,10 @@ function missingDraftSteps(
     if (field === "FULFILMENT" && !draft.fulfilmentType) missing.push("fulfilment");
     if (field === "CONTACT" && !draft.contactPreference) missing.push("contact");
   }
-  if (!draft.paymentMethods?.length) missing.push("payment_methods");
+  if (commerceMode() === "CHECKOUT" && !draft.paymentMethods?.length) missing.push("payment_methods");
+  // G4: a number the seller typed is shown only after they confirm it is their business contact.
+  if (draft.contactPreference === "LISTING_PHONE" && draft.contactPhoneConfirmed !== true)
+    missing.push("contact_number_confirmation");
   return missing;
 }
 
@@ -540,6 +568,7 @@ const STEP_LABELS: Record<string, string> = {
   fulfilment: "طريقة الاستلام",
   contact: "طريقة التواصل",
   payment_methods: "طرق الدفع",
+  contact_number_confirmation: "تأكيد رقم التواصل",
 };
 
 export type DraftReviewField = { field: string; label: string; value: string | number | null; source: FactSource; needsConfirmation: boolean };
@@ -605,7 +634,9 @@ export function buildDraftReview(
   if (draft.contactPreference) {
     const contactLabel =
       draft.contactPreference === "ACCOUNT_PHONE"
-        ? "رقم الحساب — موافقة صريحة"
+        ? sourceOf("contactPreference") === "DINAR_DERIVED"
+          ? "رقم حسابك المسجل — يظهر للمشترين بعد تأكيدك للنشر"
+          : "رقم الحساب — موافقة صريحة"
         : draft.contactPreference === "LISTING_PHONE"
           ? "رقم مخصص لهذا الإعلان"
           : "محادثة جاسم فقط";
@@ -613,7 +644,16 @@ export function buildDraftReview(
       { value: contactLabel, source: sourceOf("contactPreference") },
     ]);
   }
-  if (draft.paymentMethods?.length) {
+  if (commerceMode() !== "CHECKOUT") {
+    // G2: contact-first never offers or labels an in-app payment; only what the seller declared.
+    if (draft.acceptedPayments)
+      push("acceptedPayments", "طرق الدفع المقبولة (خارج جاسم)", [
+        {
+          value: [acceptedPaymentsLabel(draft.acceptedPayments), draft.acceptedPayments.note].filter(Boolean).join(" — "),
+          source: sourceOf("acceptedPayments"),
+        },
+      ]);
+  } else if (draft.paymentMethods?.length) {
     const labels = draft.paymentMethods.map((method) =>
       method === "CASH_DIRECT" ? "كاش" : "فيزا داخل جاسم",
     );
@@ -708,6 +748,27 @@ function consumeDraftAnswer(
     if (!methods) return false;
     draft.paymentMethods = methods;
     return true;
+  }
+  if (step === "contact_number_confirmation") {
+    const normalized = normalizeSearch(text).replace(/[،,.!؟?]+/gu, " ").trim();
+    const contact = answeredContactPhone(text);
+    if (contact.phone) {
+      draft.contactPhone = contact.phone;
+      draft.contactPreference = "LISTING_PHONE";
+      delete draft.contactPhoneConfirmed;
+      return true;
+    }
+    if (/^(?:نعم|اي|ايوه|اكيد|موافق|موافقه|اعتمده|نعم اعتمده|نعم رقمي|هو رقمي|صح)$/u.test(normalized)) {
+      draft.contactPhoneConfirmed = true;
+      return true;
+    }
+    if (/^(?:لا|كلا|لا شكرا)$/u.test(normalized)) {
+      delete draft.contactPhone;
+      delete draft.contactPhoneConfirmed;
+      draft.contactPreference = "CHAT_ONLY";
+      return true;
+    }
+    return false;
   }
 
   if (step.startsWith("attribute:")) {
@@ -885,10 +946,11 @@ function consumeDraftAnswer(
       draft.contactPreference = "ACCOUNT_PHONE";
       return true;
     }
-    const contact = extractListingContactPhone(text);
+    const contact = answeredContactPhone(text);
     if (contact.phone) {
       draft.contactPhone = contact.phone;
       draft.contactPreference = "LISTING_PHONE";
+      delete draft.contactPhoneConfirmed;
       return true;
     }
     if (/محادثة|داخل التطبيق|بدون رقم|لا رقم|لا اريد رقم|خاص/u.test(normalizeSearch(text))) {
@@ -909,10 +971,11 @@ function consumeDraftAnswer(
       /^(?:لا\s*[،,]?\s*)?(?:لا تستخدم|لا تستعمل|ما ابي|ما ابغى)\s+(?:رقمي|رقم حسابي)$/u.test(normalized)
     )
       return true;
-    const contact = extractListingContactPhone(text);
+    const contact = answeredContactPhone(text);
     if (contact.phone) {
       draft.contactPhone = contact.phone;
       draft.contactPreference = "LISTING_PHONE";
+      delete draft.contactPhoneConfirmed;
       return true;
     }
     if (/محادثة|داخل التطبيق|بدون رقم|لا رقم|لا اريد رقم|خاص/u.test(normalized)) {
@@ -922,6 +985,13 @@ function consumeDraftAnswer(
     }
   }
   return false;
+}
+
+/** A number answer to a contact question: labelled («رقمي 079…») or the bare number itself. */
+function answeredContactPhone(text: string) {
+  const labelled = extractListingContactPhone(text);
+  if (labelled.phone) return labelled;
+  return /^\s*[+＋]?[0-9٠-٩۰-۹][0-9٠-٩۰-۹ ()\-]{5,22}\s*$/u.test(text) ? extractListingContactPhone(`رقمي ${text.trim()}`) : labelled;
 }
 
 /** The owner's own words choosing the number buyers see (account number consent or a listing number). */
@@ -982,15 +1052,21 @@ export function structuredDraftUpdates(
   configured: readonly MarketplaceCategorySchema[] = [],
 ): { draft: z.infer<typeof ConversationDraft>; changed: boolean } {
   let changed = false;
-  const paymentMethods = parseSellerPaymentMethods(message);
+  const paymentMethods = commerceMode() === "CHECKOUT" ? parseSellerPaymentMethods(message) : undefined;
   if (paymentMethods) {
     draft.paymentMethods = paymentMethods;
+    changed = true;
+  }
+  const acceptedPayments = commerceMode() === "CHECKOUT" ? undefined : parseSellerAcceptedPayments(message);
+  if (acceptedPayments) {
+    draft.acceptedPayments = acceptedPayments;
     changed = true;
   }
   const contact = extractListingContactPhone(message);
   if (contact.phone) {
     draft.contactPhone = contact.phone;
     draft.contactPreference = "LISTING_PHONE";
+      delete draft.contactPhoneConfirmed;
     changed = true;
   }
   if (!contact.phone && explicitAccountPhoneConsent(message)) {
@@ -1434,7 +1510,8 @@ export function createInitialSaleDraft(
         : undefined;
   const chatOnly =
     /محادثة فقط|داخل التطبيق فقط|بدون رقم|لا رقم/u.test(saleText);
-  const paymentMethods = parseSellerPaymentMethods(saleText);
+  const paymentMethods = commerceMode() === "CHECKOUT" ? parseSellerPaymentMethods(saleText) : undefined;
+  const acceptedPayments = commerceMode() === "CHECKOUT" ? undefined : parseSellerAcceptedPayments(saleText);
   const contactPreference = chatOnly
     ? "CHAT_ONLY" as const
     : explicitAccountPhoneConsent(saleText) && !contact.phone
@@ -1456,6 +1533,7 @@ export function createInitialSaleDraft(
     ...(!chatOnly && contact.phone ? { contactPhone: contact.phone } : {}),
     ...(contactPreference ? { contactPreference } : {}),
     ...(paymentMethods ? { paymentMethods } : {}),
+    ...(acceptedPayments ? { acceptedPayments } : {}),
     ...(area ? { area: area.slice(0, 200) } : {}),
     ...(city ? { city } : {}),
     ...(category ? { category } : {}),
@@ -1833,6 +1911,54 @@ export async function guestDraftBlockPayload(input: unknown, handoffId: string):
   };
 }
 
+/**
+ * Owner phone rule (JassimAI 1.0), applied after every draft turn:
+ *   - a typed number equal to the account number is the account number (nothing to confirm);
+ *   - in the contact-first release, when the seller has not chosen how buyers reach them, the
+ *     account number is used without asking the seller to type it again. Buyers see it only after
+ *     the seller confirms the publish review, which names the number that will be shown;
+ *   - an explicit «محادثة فقط» stays the seller's choice (such a draft cannot be published).
+ * Returns the step, and whether this review is the one that carries the optional payment question
+ * (asked once, never a publication blocker).
+ */
+async function contactAndPaymentStep(
+  draft: Draft,
+  step: string,
+  configured: readonly MarketplaceCategorySchema[],
+  actorId?: string,
+): Promise<{ step: string; askPayments: boolean }> {
+  const account = actorId
+    ? (await db.select({ phone: users.normalizedPhone, market: users.activeMarketId }).from(users).where(eq(users.id, actorId)).limit(1))[0]
+    : undefined;
+  const market = account?.market ?? "JO";
+  const contactFirst = commerceMode() !== "CHECKOUT";
+  if (draft.contactPreference === "LISTING_PHONE" && draft.contactPhone && account?.phone) {
+    const typed = publicPhoneOf(draft.contactPhone, market);
+    const own = publicPhoneOf(account.phone, market);
+    if (typed && own && typed.e164 === own.e164) {
+      delete draft.contactPhone;
+      delete draft.contactPhoneConfirmed;
+      draft.contactPreference = "ACCOUNT_PHONE";
+      if (step === "contact_number_confirmation") step = nextDraftStep(draft, configured);
+    }
+  }
+  if (
+    contactFirst &&
+    account?.phone &&
+    (!draft.contactPreference || (draft.contactPreference === "CHAT_ONLY" && draft.sources?.contactPreference === "DINAR_DERIVED"))
+  ) {
+    draft.contactPreference = "ACCOUNT_PHONE";
+    draft.sources = { ...(draft.sources ?? {}), contactPreference: "DINAR_DERIVED" };
+  }
+  const askPayments = contactFirst && step === "review" && !draft.acceptedPayments && !draft.acceptedPaymentsAsked;
+  if (askPayments) draft.acceptedPaymentsAsked = true;
+  return { step, askPayments };
+}
+
+/** The optional payment line added once to a contact-first review. */
+export const OPTIONAL_PAYMENT_QUESTION =
+  "سؤال اختياري: كيف تقبل أن يدفع لك المشتري مباشرة؟ مثلًا: كاش عند اللقاء، كليك، تحويل بنكي، أو محفظة إلكترونية (ويمكنك كتابة اسم كليك إن أردت إظهاره). الدفع يتم بينك وبين المشتري خارج جاسم. إن لم تحدد، سيظهر للمشترين أن يتفقوا معك مباشرة.";
+
 export async function listingDraft(
   conversationId: string,
   rawMessage: string,
@@ -2043,6 +2169,7 @@ export async function listingDraft(
       if (contact.phone) {
         draft.contactPhone = contact.phone;
         draft.contactPreference = "LISTING_PHONE";
+      delete draft.contactPhoneConfirmed;
         editAck = "أضفت رقم التواصل لهذا الإعلان.";
       } else editAck = "لم أتعرف على رقم صالح؛ اكتبه كاملًا مع رمز الدولة.";
     } else if (fieldEdit?.field === "contactChatOnly") {
@@ -2138,7 +2265,13 @@ export async function listingDraft(
         : following;
   }
 
-  if (step !== "cancelled" && step !== "published") applyShortDraftDefaults(draft);
+  let askPayments = false;
+  if (step !== "cancelled" && step !== "published") {
+    applyShortDraftDefaults(draft);
+    const decided = await contactAndPaymentStep(draft, step, configured, guest ? undefined : actorId);
+    step = decided.step;
+    askPayments = decided.askPayments;
+  }
   const uploadedImages = [...new Set(imageObjectPaths)].slice(0, 4);
   // G1: image understanding is metered. Without allowance the photos are still attached and
   // the draft continues manually; nothing is inferred and nothing is charged.
@@ -2246,6 +2379,7 @@ export async function listingDraft(
       step === "category"
         ? categoryPrompt
         : promptForDraftStep(step, draft, configured),
+      askPayments ? OPTIONAL_PAYMENT_QUESTION : "",
       photoNote,
     ].filter(Boolean).join(" "),
   };

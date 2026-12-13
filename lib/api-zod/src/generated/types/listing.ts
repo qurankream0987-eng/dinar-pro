@@ -5,6 +5,7 @@
  * DINAR general marketplace API with seller-defined listing prices
  * OpenAPI spec version: 0.1.0
  */
+import type { ListingAcceptedPayments } from './listingAcceptedPayments';
 import type { ListingAttributes } from './listingAttributes';
 import type { ListingContactSharing } from './listingContactSharing';
 import type { ListingFulfilmentType } from './listingFulfilmentType';
@@ -44,8 +45,12 @@ export interface Listing {
   area: string;
   city?: string;
   attributes?: ListingAttributes;
-  /** @maxItems 2 */
+  /**
+     * Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.
+     * @maxItems 2
+     */
   paymentMethods?: ListingPaymentMethodsItem[];
+  acceptedPayments?: ListingAcceptedPayments;
   /** @nullable */
   unitPrice: string | null;
   pricingMode: ListingPricingMode;

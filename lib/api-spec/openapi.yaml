@@ -5337,6 +5337,29 @@ components:
         additionalPhones: { type: array, maxItems: 2, items: { type: string, maxLength: 30 } }
         phoneVerified: { type: boolean }
         consentedAt: { type: string, maxLength: 40 }
+    ListingAcceptedPayments:
+      type: object
+      required: [methods]
+      additionalProperties: false
+      description: >-
+        Payment methods the seller DECLARED they accept, paid directly between buyer and seller
+        outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms
+        money. Provider-neutral so a seller in any market can name what is available there.
+        Absent when the seller declared nothing (no method is ever inferred or defaulted).
+      properties:
+        methods:
+          type: array
+          minItems: 1
+          maxItems: 5
+          items: { type: string, enum: [CASH, CLIQ, BANK_TRANSFER, MOBILE_WALLET, OTHER] }
+        otherLabel:
+          type: string
+          maxLength: 40
+          description: The seller's own name for an OTHER method.
+        note:
+          type: string
+          maxLength: 140
+          description: Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.
     ListingPricingMode:
       type: string
       enum: [FIXED, NEGOTIABLE, OPEN_TO_OFFERS]
@@ -5380,9 +5403,12 @@ components:
         city: { type: string }
         attributes: { type: object, additionalProperties: true }
         paymentMethods:
+          description: Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.
           type: array
           maxItems: 2
           items: { type: string, enum: [CASH_DIRECT, CARD] }
+        acceptedPayments:
+          $ref: "#/components/schemas/ListingAcceptedPayments"
         unitPrice: { type: ["string", "null"] }
         pricingMode: { $ref: "#/components/schemas/ListingPricingMode" }
         priceRepresentation: { $ref: "#/components/schemas/ListingPriceRepresentation" }
@@ -5433,6 +5459,10 @@ components:
           minItems: 1
           maxItems: 2
           items: { type: string, enum: [CASH_DIRECT, CARD] }
+        acceptedPayments:
+          anyOf:
+            - $ref: "#/components/schemas/ListingAcceptedPayments"
+            - type: "null"
         unitPrice: { type: ["string", "null"], minLength: 1, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?$' }
         pricingMode: { $ref: "#/components/schemas/ListingPricingMode" }
         priceRepresentation: { $ref: "#/components/schemas/ListingPriceRepresentation" }
@@ -5489,6 +5519,10 @@ components:
         negotiable: { type: boolean }
         contactSharing:
           $ref: "#/components/schemas/ListingContactSharing"
+        acceptedPayments:
+          anyOf:
+            - $ref: "#/components/schemas/ListingAcceptedPayments"
+            - type: "null"
     OrderItem:
       type: object
       required: [listingId, listingTitle, listingImageUrl, quantity, unitPrice, total, currency, fulfilmentType]

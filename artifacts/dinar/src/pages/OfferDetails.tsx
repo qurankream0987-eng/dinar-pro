@@ -85,7 +85,7 @@ function OfferView({
   onSend?: (message: string) => void;
 }) {
   const [, navigate] = useLocation();
-  const { user } = useAccount();
+  const { user, checkoutEnabled } = useAccount();
   const categories = useGetMarketplaceCategories();
   const cart = useCart();
   const [quantity, setQuantity] = useState(1);
@@ -426,6 +426,7 @@ function OfferView({
                         listingId={offer.id}
                         sellerName={offer.sellerName}
                         signedIn={!!user}
+                      {...(offer.acceptedPayments ? { acceptedPayments: offer.acceptedPayments } : {})}
                         {...(onSend ? { onMessage: () => onSend("اسأل البائع هل ما زال متوفرًا") } : {})}
                       />
                     </div>
@@ -527,6 +528,7 @@ function OfferView({
                       listingId={offer.id}
                       sellerName={offer.sellerName}
                       signedIn={!!user}
+                      {...(offer.acceptedPayments ? { acceptedPayments: offer.acceptedPayments } : {})}
                       {...(onSend ? { onMessage: () => onSend("اسأل البائع هل ما زال متوفرًا") } : {})}
                     />
                   )}
@@ -572,7 +574,8 @@ function OfferView({
               <div className="min-w-0 flex-1">
                 <p className="text-xs text-muted-foreground">البائع</p>
                 <p className="truncate text-md font-bold">{offer.sellerName}</p>
-                {!!offer.paymentMethods?.length && (
+                {/* Dormant checkout module only: contact-first never labels an in-app payment. */}
+                {checkoutEnabled && !!offer.paymentMethods?.length && (
                   <p className="mt-1 text-xs text-muted-foreground">
                     الدفع المتاح: {offer.paymentMethods.map((method) =>
                       method === "CASH_DIRECT" ? "كاش" : "فيزا داخل جاسم",

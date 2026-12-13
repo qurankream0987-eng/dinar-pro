@@ -16,6 +16,7 @@
  * conversation keeps reaching the model.
  */
 import { commerceMode } from "../lib/commerce-mode";
+import { acceptedPaymentsLabel, NO_PAYMENT_DECLARED_TEXT, OUTSIDE_JASSIM_TEXT, type AcceptedPayments } from "../lib/accepted-payments";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { aiResultSets, db } from "@workspace/db";
@@ -93,9 +94,16 @@ export async function sellerContactTurn(input: { conversationId: string; market:
       displaySurface: surface,
       query: { kind: "SELLER_CONTACT", listingId: contact.listingId },
       listings: [],
-      prompt: `رقم ${contact.sellerName} لعرض «${contact.title}»: ${contact.phones.map((phone) => phone.display).join("، ")}. السعر المعلن: ${price}. ${CONTACT_FIRST_NOTE}`,
+      prompt: `رقم ${contact.sellerName} لعرض «${contact.title}»: ${contact.phones.map((phone) => phone.display).join("، ")}. السعر المعلن: ${price}. ${paymentSectionText(contact.acceptedPayments)} ${CONTACT_FIRST_NOTE}`,
     },
   };
+}
+
+/** The card's payment line: the seller's declared methods (and shared note), or the owner wording. */
+export function paymentSectionText(accepted: AcceptedPayments | undefined): string {
+  if (!accepted) return `الدفع والتواصل مع البائع: ${NO_PAYMENT_DECLARED_TEXT}.`;
+  const note = accepted.note ? ` معلومة شاركها البائع: ${accepted.note}.` : "";
+  return `الدفع والتواصل مع البائع: يقبل البائع ${acceptedPaymentsLabel(accepted)}.${note} ${OUTSIDE_JASSIM_TEXT}`;
 }
 
 export function sellerContactSurface(contact: Awaited<ReturnType<typeof revealSellerContact>>, market: Market): ComposedSurface {
@@ -110,7 +118,8 @@ export function sellerContactSurface(contact: Awaited<ReturnType<typeof revealSe
     images: contact.images.map((src) => ({ src, alt: contact.title.slice(0, 120) })),
     ...(primary ? { phone: primary, additionalPhones: more.slice(0, 2) } : {}),
     profilePath: `/offers/${contact.listingId}`,
-    verified: contact.phoneVerified,
+    // Owner rule: a seller's number is never presented as verified («موثق») in JassimAI 1.0.
+    verified: false,
   });
   const sections = base.sections.map((section) => {
     if (section.type !== "actions") return section;
@@ -121,7 +130,9 @@ export function sellerContactSurface(contact: Awaited<ReturnType<typeof revealSe
     return { ...section, items: [...section.items, ...extra] };
   });
   const note = { type: "notice" as const, tone: "INFO" as const, text: CONTACT_FIRST_NOTE, testId: "contact-first-note" };
-  return ComposedSurfaceSchema.parse({ ...base, testId: `seller-contact-${testKey(contact.listingId)}`, sections: [...sections, note] });
+  // «الدفع والتواصل مع البائع»: only what the seller declared; never an invented method.
+  const payment = { type: "notice" as const, tone: "INFO" as const, text: paymentSectionText(contact.acceptedPayments).slice(0, 400), testId: "contact-payment-methods" };
+  return ComposedSurfaceSchema.parse({ ...base, testId: `seller-contact-${testKey(contact.listingId)}`, sections: [...sections, payment, note] });
 }
 
 /** English ordinals («the first», «second one», «#2», «number 3») in the Arabic form the shared

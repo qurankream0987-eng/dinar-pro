@@ -11,6 +11,8 @@ import { useLocation } from "wouter";
 import { useContactListingSeller } from "@workspace/api-client-react";
 import { Button } from "@/ui/Button";
 import { CopyPhoneButton } from "@/ui/CopyPhoneButton";
+import type { ListingAcceptedPayments } from "@workspace/api-client-react";
+import { PaymentAndContactSection } from "./PaymentAndContactSection";
 
 type ContactCard = {
   listingId: string;
@@ -29,12 +31,15 @@ export function ContactSellerAction({
   sellerName,
   signedIn,
   onMessage,
+  acceptedPayments,
 }: {
   listingId: string;
   sellerName: string;
   signedIn: boolean;
   /** Opens a Jassim message to the seller (the existing inquiry) where the page offers it. */
   onMessage?: () => void;
+  /** The payment methods the seller declared (shown as declared; none is ever invented). */
+  acceptedPayments?: ListingAcceptedPayments;
 }) {
   const [, navigate] = useLocation();
   const [card, setCard] = useState<ContactCard | null>(null);
@@ -57,6 +62,7 @@ export function ContactSellerAction({
   };
 
   return (
+    <PaymentAndContactSection {...(acceptedPayments ? { acceptedPayments } : {})}>
     <div className="space-y-2" data-testid="contact-seller">
       {!card && (
         <Button block size="lg" onClick={reveal} disabled={contact.isPending} data-testid="button-contact-seller">
@@ -87,7 +93,8 @@ export function ContactSellerAction({
               </a>
             )}
           </div>
-          {!card.phoneVerified && <p className="text-xs font-semibold text-warning">رقم غير متحقق منه</p>}
+          {/* Owner rule: a number is never labelled verified («موثق»); Jassim does not verify numbers. */}
+          <p className="text-xs text-muted-foreground" data-testid="contact-seller-number-source">رقم التواصل الذي اعتمده البائع لهذا العرض. جاسم لا يتحقق من الأرقام.</p>
           <p className="text-xs text-muted-foreground" data-testid="contact-seller-note">
             تتفق مع البائع مباشرة على السعر والكمية وطريقة الدفع والتسليم. جاسم لا يستلم مالًا ولا يضمن التسليم، ولم يُنشأ طلب.
           </p>
@@ -100,5 +107,6 @@ export function ContactSellerAction({
       )}
       {error && <p role="alert" className="text-sm text-destructive" data-testid="contact-seller-error">{error}</p>}
     </div>
+    </PaymentAndContactSection>
   );
 }

@@ -1,4 +1,6 @@
 import { aliasStem, normalizeSearch } from "../ai/search-context";
+import { acceptedPaymentsOf } from "./accepted-payments";
+import { commerceMode } from "./commerce-mode";
 import { listingOptionsOf } from "./product-options";
 import {
   validateSearchFilters,
@@ -159,10 +161,15 @@ export function listing(
         (value): value is "CASH_DIRECT" | "CARD" =>
           value === "CASH_DIRECT" || value === "CARD",
       )
-    : market.paymentMethods.filter(
-        (value): value is "CASH_DIRECT" | "CARD" =>
-          value === "CASH_DIRECT" || value === "CARD",
-      );
+    : // G1: the market's methods are a dormant-checkout default only. In the contact-first
+      // release a listing never shows a method its seller did not declare.
+      commerceMode() === "CHECKOUT"
+      ? market.paymentMethods.filter(
+          (value): value is "CASH_DIRECT" | "CARD" =>
+            value === "CASH_DIRECT" || value === "CARD",
+        )
+      : [];
+  const acceptedPayments = acceptedPaymentsOf(row.data);
   const fulfilmentType =
     row.data.fulfilmentType === "DELIVERY" ||
     row.data.fulfilmentType === "DIGITAL" ||
@@ -189,6 +196,8 @@ export function listing(
       ? { attributes: row.data.attributes as Record<string, string | number> }
       : {}),
     paymentMethods,
+    // Seller-declared methods for paying outside Jassim; absent when the seller declared none.
+    ...(acceptedPayments ? { acceptedPayments } : {}),
     imageUrl: typeof row.data.imageUrl === "string" ? row.data.imageUrl : "",
     imageUrls,
     fulfilmentType,

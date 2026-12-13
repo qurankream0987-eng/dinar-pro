@@ -1,4 +1,5 @@
 import { contactSharingOf, storedContactSharing } from "./listing-contact-consent";
+import { acceptedPaymentsOf, normalizeAcceptedPayments } from "./accepted-payments";
 import { assertListingPublicationRequirements } from "./publication-requirements";
 import {
   validateCategoryAttributesAgainstSchema,
@@ -336,6 +337,11 @@ export async function updateOwnedListing(
         contactSharing: body.contactSharing === undefined
           ? contactSharingOf(row.data) ?? null
           : storedContactSharing(body.contactSharing, contactSharingOf(row.data)),
+        // Seller-declared payment methods (displayed only; Jassim moves no money). Kept unless the
+        // edit sends a declaration; an empty methods list is refused by the schema, null clears it.
+        acceptedPayments: (body as { acceptedPayments?: unknown }).acceptedPayments === undefined
+          ? acceptedPaymentsOf(row.data) ?? null
+          : normalizeAcceptedPayments((body as { acceptedPayments?: unknown }).acceptedPayments) ?? null,
         category: category.label,
         categoryId: category.id,
       },
