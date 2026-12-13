@@ -60,7 +60,7 @@ async function request(
   body?: unknown,
   token = "",
 ): Promise<ApiResponse> {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token), token);
   const authRateLimitedPath = [
     "/auth/register",
     "/auth/login",

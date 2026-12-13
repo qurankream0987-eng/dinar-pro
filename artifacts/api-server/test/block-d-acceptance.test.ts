@@ -98,7 +98,7 @@ const requestedUrls: string[] = [];
 
 type ApiResponse = { status: number; data: any; cookie: string; raw: string };
 async function request(path: string, method = "GET", body?: unknown, cookie = ""): Promise<ApiResponse> {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const rateLimited = path.startsWith("/auth/");
   const ip = rateLimited
     ? `198.41.${Math.floor(authSequence / 250) % 250}.${(authSequence++ % 250) + 1}`

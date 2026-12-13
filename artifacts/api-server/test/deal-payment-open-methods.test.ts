@@ -29,7 +29,7 @@ after(async () => {
 });
 let ip = Math.floor(Math.random() * 20_000);
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(base + path, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), "X-Forwarded-For": `198.51.${(ip >> 8) & 255}.${ip++ & 255}` },

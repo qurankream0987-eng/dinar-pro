@@ -24,7 +24,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },

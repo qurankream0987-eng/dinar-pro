@@ -56,7 +56,7 @@ type Actor = { id: string; cookie: string; phone: string };
 let phoneCounter = 0;
 
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor, headers: Record<string, string> = {}) {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor), actor);
   const response = await fetch(origin + path, {
     method,
     headers: {

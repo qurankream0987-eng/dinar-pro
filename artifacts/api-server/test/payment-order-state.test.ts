@@ -28,7 +28,7 @@ const key = (label: string) => `payment-state-${label}-${runId}`;
 
 type Actor = { id: string; cookie: string };
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor, headers: Record<string, string> = {}) {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor), actor);
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(actor ? { cookie: actor.cookie } : {}), ...headers },

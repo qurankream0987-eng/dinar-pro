@@ -27,7 +27,7 @@ let phoneOffset = 0;
 const phoneBase = 51_150_000 + ((Date.now() + process.pid) % 200_000);
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(base + path, {
     method,
     headers: {

@@ -49,7 +49,7 @@ const CITY = `عمان ${Date.now() % 100_000}`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(base + path, {
     method,
     headers: {

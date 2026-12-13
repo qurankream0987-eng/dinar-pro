@@ -42,7 +42,7 @@ const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 const run = `ص${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 5)}`;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined || method !== "GET" ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },

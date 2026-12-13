@@ -30,7 +30,7 @@ await new Promise<void>((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const res = await fetch(base + path, { method, headers: { ...(method !== "GET" ? { "Content-Type": "application/json", origin: base.replace("/api", "") } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.51.${ip >> 8}.${(ip++ % 250) + 1}` } : {}) }, body: body === undefined ? (method === "GET" ? undefined : "{}") : JSON.stringify(body) });
   const raw = await res.text();
   let data: any; try { data = JSON.parse(raw); } catch { data = undefined; }

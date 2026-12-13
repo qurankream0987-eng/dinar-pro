@@ -69,7 +69,7 @@ async function request(
   cookie = "",
   extraHeaders: Record<string, string> = {},
 ): Promise<ApiResult> {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   ipSequence += 1;
   const ip = `198.18.${(ipBase + Math.floor(ipSequence / 250)) % 250}.${(ipSequence % 250) + 1}`;
   const response = await fetch(`${base}${path}`, {

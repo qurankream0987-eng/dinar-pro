@@ -40,7 +40,7 @@ import { listingSource } from "../src/lib/provider-source";
 import { providerListingId } from "../src/lib/provider-sync";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { UPLOADED_PHOTO, resolveUploadedPhotos, uploadListingPhoto } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -76,7 +76,7 @@ let ipSequence = 0;
 
 type Response = { status: number; data: any; raw: string; cookie: string; retryAfter: number };
 async function request(path: string, method = "GET", body?: unknown, cookie = "", headers: Record<string, string> = {}): Promise<Response> {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -138,6 +138,9 @@ async function turn(actor: Actor, message: string, bucket: "management" | "chat"
 const providerResponses: string[] = [];
 let rateLimitedRetries = 0;
 async function api(key: string, path: string, method = "GET", body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  // Photos a provider item names are uploaded by the connection's owner through the real path.
+  // One photo per owner, so a retried or concurrent push of the same item stays byte-identical.
+  body = await withOwnerPhoto(key, body);
   for (let attempt = 0; ; attempt++) {
     const before = getModelGatewayCallCount();
     const response = await request(`/provider${path}`, method, body, "", { Authorization: `Bearer ${key}`, ...headers });
@@ -149,19 +152,29 @@ async function api(key: string, path: string, method = "GET", body?: unknown, he
   }
 }
 
+async function withOwnerPhoto(key: string, body: unknown) {
+  const owner = keyOwner.get(key);
+  if (!owner || body === undefined || !JSON.stringify(body).includes(UPLOADED_PHOTO)) return body;
+  if (!ownerPhoto.has(owner.id)) ownerPhoto.set(owner.id, await uploadListingPhoto(base, owner.cookie));
+  return JSON.parse(JSON.stringify(body).split(UPLOADED_PHOTO).join(ownerPhoto.get(owner.id)!));
+}
 const keys: string[] = [];
+const keyOwner = new Map<string, Actor>();
+const ownerPhoto = new Map<string, string>();
 const secretOf = (key: string) => key.slice("dnr_".length + 16 + 1);
 /** Issues (or rotates) a connection's key through the owner's session route. */
 async function issueKey(owner: Actor, connectionId: string) {
   const issued = await request(`/provider-connections/${connectionId}/credentials`, "POST", {}, owner.cookie);
   assert.equal(issued.status, 201, issued.raw.replace(/dnr_[A-Za-z0-9_-]+/g, "dnr_…"));
   keys.push(issued.data.key);
+  keyOwner.set(issued.data.key, owner);
   return issued.data as { key: string; keyPrefix: string; rotated: boolean; connection: any; warning: string };
 }
 async function newConnection(owner: Actor, body: Record<string, unknown> = {}) {
   const created = await request("/provider-connections", "POST", body, owner.cookie);
   assert.equal(created.status, 201, created.raw.replace(/dnr_[A-Za-z0-9_-]+/g, "dnr_…"));
   keys.push(created.data.key);
+  keyOwner.set(created.data.key, owner);
   return { id: created.data.connection.id as string, key: created.data.key as string, view: created.data.connection };
 }
 
@@ -179,7 +192,8 @@ const sellerBody = (over: Record<string, unknown> = {}) => ({
   availableQuantity: 5,
   inventoryMode: "LIMITED",
   fulfilmentType: "PICKUP",
-  imageUrl: UPLOADED_PHOTO,
+  // The shirt's current (provider-synced) photo: a seller edit that keeps it unchanged.
+  imageUrl: ownerPhoto.get(ownerA.id) ?? UPLOADED_PHOTO,
   contactSharing: { phone: true, whatsapp: false },
   imageUrls: [],
   contactPhone: null,
@@ -197,6 +211,9 @@ const item = (over: Record<string, unknown> = {}) => ({
   area: "الحصن",
   city: CITY,
   attributes: { condition: "جديد" },
+  // Publication needs a photo uploaded to Jassim and a consented public number.
+  images: [UPLOADED_PHOTO],
+  contactSharing: { phone: true },
   ...over,
 });
 
@@ -528,7 +545,7 @@ await focused("G1-12", "retrying the same externalRef never duplicates", async (
 await focused("G1-13", "real concurrent pushes of one externalRef create exactly one resource", async () => {
   const concurrent = { id: C.C!, key: K.C! };
   C.Cc = concurrent.id;
-  const body = item({ title: "حقيبة جلد بنية", description: `حقيبة جلد بنية متينة ${runId}`, categoryId: "other" });
+  const body = await withOwnerPhoto(concurrent.key, item({ title: "حقيبة جلد بنية", description: `حقيبة جلد بنية متينة ${runId}`, categoryId: "other" }));
   const responses = await Promise.all(
     Array.from({ length: 10 }, () => request("/provider/listings/bag-1", "PUT", body, "", { Authorization: `Bearer ${concurrent.key}` })),
   );
@@ -548,9 +565,11 @@ await focused("G1-13", "real concurrent pushes of one externalRef create exactly
   // Different references on one connection, concurrently: independent and deadlock-free.
   const parallel = concurrent;
   C.Cp = parallel.id;
+  const cups = await Promise.all(Array.from({ length: 10 }, (_, n) => withOwnerPhoto(parallel.key, item({ title: `كوب سيراميك ${n}`, description: `كوب سيراميك رقم ${n} ${runId}`, categoryId: "other" }))));
+  const cupBody = (n: number) => cups[n];
   const spread = await Promise.all(
     Array.from({ length: 10 }, (_, n) =>
-      request(`/provider/listings/cup-${n}`, "PUT", item({ title: `كوب سيراميك ${n}`, description: `كوب سيراميك رقم ${n} ${runId}`, categoryId: "other" }), "", { Authorization: `Bearer ${parallel.key}` })),
+      request(`/provider/listings/cup-${n}`, "PUT", cupBody(n), "", { Authorization: `Bearer ${parallel.key}` })),
   );
   for (const response of spread) providerResponses.push(response.raw);
   console.log("G1_CONCURRENCY_DISTINCT_REFS", JSON.stringify({ statuses: spread.map((response) => response.status).sort() }));
@@ -976,7 +995,10 @@ await focused("G1-33", "auth phone auto-publication = 0", async () => {
     (await api(K.B!, "/connection")).raw,
     (await turn(buyer, "أريد قميص كتان")).raw,
   ];
-  const phones = [ownerA.phone, ownerB.phone, ownerC.phone, driver.phone, pendingDriver.phone];
+  // Contact-first: an owner's number may appear only where that owner explicitly agreed to show it
+  // (contactSharing.phone on their listing). Every other appearance is an auto-publication leak.
+  const consented = new Set((await db.select().from(offers)).filter((row) => (row.data as any)?.contactSharing?.phone === true).map((row) => row.sellerId));
+  const phones = [ownerA, ownerB, ownerC, driver, pendingDriver].filter((actor) => !consented.has(actor.id)).map((actor) => actor.phone);
   const leaks = surfaces.reduce((sum, raw) => sum + phones.filter((phone) => raw.includes(phone)).length, 0);
   console.log("G1_PHONE_PUBLICATION", JSON.stringify({ leaks }));
   assert.equal(leaks, 0);

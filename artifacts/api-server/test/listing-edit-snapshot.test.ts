@@ -27,7 +27,7 @@ const runId = randomUUID().slice(0, 8);
 
 type Actor = { id: string; cookie: string };
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor) {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor), actor);
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(actor ? { cookie: actor.cookie } : {}) },

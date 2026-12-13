@@ -49,7 +49,7 @@ let ipSequence = 0;
 const PROBE = process.env.DINAR_CMD_C_PROBE === "1";
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(base + path, {
     method,
     headers: {

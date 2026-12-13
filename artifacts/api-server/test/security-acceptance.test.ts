@@ -266,7 +266,7 @@ async function request(
   origin?: string,
   forwardedFor?: string,
 ) {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token), token);
   const authLimitedPath =
     path === "/auth/register" ||
     path === "/auth/login" ||

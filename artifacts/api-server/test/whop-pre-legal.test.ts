@@ -47,7 +47,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 type Actor = { id: string; cookie: string };
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor) {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor), actor);
   const response = await realFetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(actor ? { cookie: actor.cookie } : {}) },

@@ -82,8 +82,13 @@ async function uploadThrough(send: SendJson): Promise<string> {
   return done.objectPath as string;
 }
 
-export async function resolveUploadedPhotos<T>(body: T, send: SendJson): Promise<T> {
+/** Identical resends from the same caller (idempotent retries) carry the same photos. */
+const resolvedBodies = new Map<string, unknown>();
+
+export async function resolveUploadedPhotos<T>(body: T, send: SendJson, caller?: unknown): Promise<T> {
   if (body === undefined || body === null || !JSON.stringify(body).includes(UPLOADED_PHOTO)) return body;
+  const cacheKey = caller === undefined ? undefined : JSON.stringify([caller, body]);
+  if (cacheKey && resolvedBodies.has(cacheKey)) return resolvedBodies.get(cacheKey) as T;
   const walk = async (value: unknown): Promise<unknown> => {
     if (value === UPLOADED_PHOTO) return uploadThrough(send);
     if (Array.isArray(value)) { const out = []; for (const item of value) out.push(await walk(item)); return out; }
@@ -94,5 +99,7 @@ export async function resolveUploadedPhotos<T>(body: T, send: SendJson): Promise
     }
     return value;
   };
-  return (await walk(body)) as T;
+  const resolved = (await walk(body)) as T;
+  if (cacheKey) resolvedBodies.set(cacheKey, resolved);
+  return resolved;
 }

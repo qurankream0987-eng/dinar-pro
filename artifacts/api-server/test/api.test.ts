@@ -216,7 +216,7 @@ async function request(
   body?: any,
   token = cookie,
 ) {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token), token);
   const requestBody =
     body && method === "POST" && (path === "/checkout" || path === "/orders")
       ? {

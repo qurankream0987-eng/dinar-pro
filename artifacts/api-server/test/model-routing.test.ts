@@ -182,7 +182,7 @@ after(async () => {
 });
 let ipn = 1;
 async function request(pathname: string, method = "GET", body?: unknown, cookie = "", ip?: string) {
-  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
   const response = await fetch(base + pathname, { method, headers: { "content-type": "application/json", "X-Forwarded-For": ip ?? `203.0.${113 + (ipn >> 8)}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await response.text();
   let data: any; try { data = raw ? JSON.parse(raw) : undefined; } catch { data = undefined; }
