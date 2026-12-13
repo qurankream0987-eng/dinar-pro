@@ -17,12 +17,14 @@ import app from "../src/app";
 import { connectImportListingId } from "../src/connect/catalog-import";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 let ipn = Math.floor(Math.random() * 30_000);
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `198.18.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
   return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
@@ -73,7 +75,7 @@ const usd = await offer({ currencyCode: "USD", minorUnitScale: 2, priceMinor: 3_
 const unpriced = await offer({ priceMinor: null, currencyCode: null, minorUnitScale: null });
 const hidden = await offer({ status: "HIDDEN" });
 const path = (offerId: string) => `/connect/partners/${partnerId}/offers/${offerId}/import`;
-const ownerInput = { confirm: true, sharePhone: true, imageUrl: "https://images.example.test/connect-offer.jpg", expectedSourceVersion: 1, expectedPriceMinor: 25_500, area: "خلدا", city: "عمان", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", paymentMethods: ["CASH_DIRECT"], attributes: { condition: "جديد" } };
+const ownerInput = { confirm: true, sharePhone: true, imageUrl: UPLOADED_PHOTO, expectedSourceVersion: 1, expectedPriceMinor: 25_500, area: "خلدا", city: "عمان", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", paymentMethods: ["CASH_DIRECT"], attributes: { condition: "جديد" } };
 
 
 test("CI-01 preview: verified store price in market currency, free, owner provides stock/location", async () => {

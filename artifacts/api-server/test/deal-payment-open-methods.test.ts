@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { aiUiBlocks, db, dealPaymentEvents, markets, messages, conversations } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -28,6 +29,7 @@ after(async () => {
 });
 let ip = Math.floor(Math.random() * 20_000);
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), "X-Forwarded-For": `198.51.${(ip >> 8) & 255}.${ip++ & 255}` },
@@ -58,7 +60,7 @@ for (const id of ["JO", "KW", "EG"]) await db.update(markets).set({ isActive: tr
 async function listing(owner: Actor, price: string) {
   const created = await request("/listings", "POST", {
     title: `منتج ${randomUUID().slice(0, 4)}`, description: "منتج للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "المنطقة", city: "المدينة",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, owner.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

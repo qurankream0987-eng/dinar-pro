@@ -24,6 +24,7 @@ import { isSafeReadOnlyTool } from "../src/ai/read-only-agent-loop";
 import { DEFAULT_AI_USAGE_POLICY, type AiUsagePolicy } from "../src/lib/ai-usage-policy";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -103,6 +104,7 @@ const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -908,7 +910,7 @@ await test("DS-14 browser: receipt cards follow the ledger through review, confi
   await db.update(users).set({ city }).where(eq(users.id, seller.id));
   const created = await request("/listings", "POST", {
     title: `قطعة إيصال ${token}`, description: `قطعة إيصال ${token} — وصف مفصل للاختبار`, category: "أخرى", categoryId: "other", area: "الهاشمي", city,
-    attributes: {}, unitPrice: "50", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: "50", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   const shopper = await register("Receipt Buyer");
@@ -1125,7 +1127,7 @@ await test("DS-16 R3 live replies (replay) in the canonical route: context, rece
   await db.update(users).set({ city }).where(eq(users.id, seller.id));
   const listing = await request("/listings", "POST", {
     title: `كرسي خشب ${token}`, description: `كرسي خشب مستعمل ${token} — وصف للاختبار`, category: "أخرى", categoryId: "other", area: "الهاشمي", city,
-    attributes: {}, unitPrice: "20", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: "20", pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const outcomes: Record<string, unknown> = {};

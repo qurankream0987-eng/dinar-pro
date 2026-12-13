@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, dealPaymentAgreements, dealTermsVersions, markets, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 // G-11: payments OFF, the non-financial record ON (production-like split).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // orders exist only in the dormant checkout module (contact-first is the 1.0 default)
@@ -20,6 +21,7 @@ after(async () => {
 });
 let ip = Math.floor(Math.random() * 20_000);
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), "X-Forwarded-For": `198.51.${(ip >> 8) & 255}.${ip++ & 255}` },
@@ -51,7 +53,7 @@ const stranger = await register("طرف غريب");
 
 const created = await request("/listings", "POST", {
   title: `كرسي مكتب ${randomUUID().slice(0, 4)}`, description: "منتج للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+  attributes: {}, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
 }, seller.cookie);
 assert.equal(created.status, 201, created.raw);
 const listingId = created.data.id as string;
@@ -170,7 +172,7 @@ test("G11-7 recalling the deal in words opens the terms record (payments OFF), n
   const token = randomUUID().slice(0, 4);
   const lamp = await request("/listings", "POST", {
     title: `ثريا نحاسية ${token}`, description: "منتج للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "90.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: "90.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(lamp.status, 201, lamp.raw);
   const placed = await request("/orders", "POST", { listingId: lamp.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `g11r-${randomUUID()}` }, buyer.cookie);

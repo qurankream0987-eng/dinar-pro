@@ -8,6 +8,7 @@ import { db, pool, markets, users, offers, orders, orderItems, conversations, po
 import { hashPassword } from "../src/lib/auth";
 import { registrationAcceptancePolicies } from "../src/lib/policies";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { storedPublicListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_SEED");
 const password = process.env.BDINAR_SEED_PASSWORD;
@@ -146,7 +147,7 @@ for (const [key, title, description, category, condition, price, qty, fulfilment
       unitPrice: price, pricingMode: key === "price_open" ? "NEGOTIABLE" : "FIXED",
       currency: "JOD", availableQuantity: qty, reservedQuantity: 0,
       inventoryMode: limited ? "LIMITED" : "UNLIMITED", fulfilmentType,
-      sellerName, sellerId, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status,
+      sellerName, sellerId, rating: 0, reviewCount: 0, imageUrl: await storedPublicListingPhoto(sellerId), contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status,
       paymentMethods: ["CASH_DIRECT"], negotiable: true,
       createdAt: new Date("2026-10-01T00:00:00.000Z").toISOString(),
       labFixture: true, testOwned: true,

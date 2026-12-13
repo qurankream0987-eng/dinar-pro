@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, markets, orders, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -17,6 +18,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.44.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` } : {}) },
@@ -45,7 +47,7 @@ await test("contact appears only after the seller accepts; payment preference is
   const [seller, buyer, stranger] = await Promise.all(["بائع التسوية", "مشتري التسوية", "غريب"].map(register));
   const listing = await request("/listings", "POST", {
     title: `ساعة ${randomUUID().slice(0, 4)}`, description: "ساعة للاختبار فقط لا تباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "20.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactPhone: "+962790000123",
+    attributes: {}, unitPrice: "20.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactPhone: "+962790000123",
     // P2: product-card consent; it does not release the number inside an order by itself.
     contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
@@ -106,7 +108,7 @@ await test("P2: without the seller's consent, accepting an order shares no selle
   const [seller, buyer] = await Promise.all(["بائع بلا موافقة", "مشتري بلا موافقة"].map(register));
   const listing = await request("/listings", "POST", {
     title: `قلم ${randomUUID().slice(0, 4)}`, description: "قلم للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "2.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: "2.000", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `settle-${randomUUID()}` }, buyer.cookie);

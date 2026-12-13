@@ -30,6 +30,7 @@ import {
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_D16_ACCEPTANCE");
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // exercises the dormant purchase review / cart authority
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -95,6 +96,7 @@ async function register(name: string): Promise<Actor> {
 }
 
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
@@ -745,7 +747,7 @@ await test("country suspension blocks new commerce but preserves existing order 
       inventoryMode: "LIMITED",
       availableQuantity: 2,
       fulfilmentType: "PICKUP",
-      imageUrl: "https://images.example.test/listing.jpg",
+      imageUrl: UPLOADED_PHOTO,
       contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       clientRequestId: randomUUID(),

@@ -30,6 +30,7 @@ import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
@@ -40,6 +41,7 @@ await new Promise<void>((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 let ipn = Math.floor(Math.random() * 30_000);
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(base + p, {
     method,
     headers: { "content-type": "application/json", "X-Forwarded-For": `198.18.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) },
@@ -74,7 +76,7 @@ async function account(label: string): Promise<Actor> {
   assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
   return { id: c.data.user.id, cookie: c.cookie };
 }
-const photo = "https://images.example.test/listing.jpg";
+const photo = UPLOADED_PHOTO;
 async function publish(seller: Actor, title: string, price: string) {
   const created = await request(
     "/listings",

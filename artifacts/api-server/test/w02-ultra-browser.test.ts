@@ -15,6 +15,7 @@ import app from "../src/app";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 const execFileAsync = promisify(execFile);
@@ -26,6 +27,7 @@ const runId = `ب${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
@@ -61,7 +63,7 @@ async function register(label: string): Promise<Actor> {
 async function publish(seller: Actor, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
     area: "خلدا", city: "عمان", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
-    pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...body,
+    pricingMode: "FIXED", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...body,
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;

@@ -14,6 +14,7 @@ import { releaseExpiredReservations } from "../src/routes/marketplace";
 import { testOnlyPaymentAdapter } from "../src/lib/payments/test-adapter";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -27,6 +28,7 @@ const key = (label: string) => `payment-state-${label}-${runId}`;
 
 type Actor = { id: string; cookie: string };
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor, headers: Record<string, string> = {}) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(actor ? { cookie: actor.cookie } : {}), ...headers },
@@ -60,7 +62,7 @@ const listing = await request("/listings", "POST", {
   title: `ساعة جدارية حالة الدفع ${runId}`, description: `وصف تفصيلي لاختبار حالة الدفع والطلب ${runId}`,
   category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان", attributes: {},
   pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: "20", availableQuantity: 5,
-  imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
+  imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
 }, seller);
 assert.equal(listing.status, 201, listing.text);
 

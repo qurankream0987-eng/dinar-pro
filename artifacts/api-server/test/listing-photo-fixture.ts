@@ -37,12 +37,62 @@ export async function uploadListingPhoto(apiBase: string, cookie: string): Promi
  * For fixtures inserted straight into the database as already-published rows: a real stored photo
  * the owner made public (what publication does), so the row is compliant and its image loads.
  */
-export async function storedPublicListingPhoto(ownerId: string): Promise<string> {
+export async function storedPublicListingPhoto(ownerId: string, name?: string): Promise<string> {
   const { ObjectStorageService } = await import("../src/lib/objectStorage");
   const { randomUUID } = await import("node:crypto");
-  const path = `/objects/listing-photos/${ownerId}/${randomUUID()}.png`;
+  const path = `/objects/listing-photos/${ownerId}/${name ?? randomUUID()}.png`;
   const storage = new ObjectStorageService();
   assert.equal(await storage.saveObjectEntityFromBuffer(path, TEST_PNG, "image/png"), true, "fixture photo stored");
   await storage.trySetObjectEntityAclPolicy(path, { owner: ownerId, visibility: "public" });
   return path;
+}
+
+/**
+ * Marker a test puts where a seller would attach a photo. Suites that send listing bodies through
+ * their own `request(path, method, body, cookie|actor)` helper call `resolveUploadedPhotos` there:
+ * every marker is replaced by a NEW photo uploaded by that same caller through the real seller path
+ * (upload-url -> PUT -> complete). The server still checks ownership and the publication rules;
+ * nothing is bypassed. A request from someone else uploads that someone else's photo, so ownership
+ * failures stay observable.
+ */
+export const UPLOADED_PHOTO = "test-upload:listing-photo";
+
+type SendJson = (path: string, body: unknown) => Promise<unknown>;
+
+function jsonOf(response: unknown): Record<string, unknown> {
+  const r = (response ?? {}) as Record<string, unknown>;
+  for (const key of ["data", "json", "body"]) {
+    const value = r[key];
+    if (value && typeof value === "object") return value as Record<string, unknown>;
+  }
+  for (const key of ["text", "raw", "body"]) {
+    const value = r[key];
+    if (typeof value === "string") { try { return JSON.parse(value) as Record<string, unknown>; } catch { /* next */ } }
+  }
+  return r;
+}
+
+async function uploadThrough(send: SendJson): Promise<string> {
+  const ticket = jsonOf(await send("/account/listing-photos/upload-url", { size: TEST_PNG.length, contentType: "image/png" }));
+  assert.ok(typeof ticket.uploadURL === "string" && typeof ticket.objectPath === "string", `listing photo upload-url: ${JSON.stringify(ticket)}`);
+  const put = await fetch(ticket.uploadURL as string, { method: "PUT", headers: { "Content-Type": "image/png" }, body: TEST_PNG });
+  assert.equal(put.status, 200, `listing photo PUT: ${put.status}`);
+  const done = jsonOf(await send("/account/listing-photos/complete", { objectPath: ticket.objectPath }));
+  assert.ok(typeof done.objectPath === "string", `listing photo complete: ${JSON.stringify(done)}`);
+  return done.objectPath as string;
+}
+
+export async function resolveUploadedPhotos<T>(body: T, send: SendJson): Promise<T> {
+  if (body === undefined || body === null || !JSON.stringify(body).includes(UPLOADED_PHOTO)) return body;
+  const walk = async (value: unknown): Promise<unknown> => {
+    if (value === UPLOADED_PHOTO) return uploadThrough(send);
+    if (Array.isArray(value)) { const out = []; for (const item of value) out.push(await walk(item)); return out; }
+    if (value && typeof value === "object") {
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value)) out[key] = await walk(item);
+      return out;
+    }
+    return value;
+  };
+  return (await walk(body)) as T;
 }

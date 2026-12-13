@@ -18,6 +18,7 @@ import { attachProviderRefundId, createRefundRequest, receivePaymentWebhook, rec
 import { testOnlyPaymentAdapter } from "../src/lib/payments/test-adapter";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -31,6 +32,7 @@ const key = (label: string) => `fsm-${label}-${runId}-${randomUUID().slice(0, 6)
 
 type Actor = { id: string; cookie: string };
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor, headers: Record<string, string> = {}) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(actor ? { cookie: actor.cookie } : {}), ...headers },
@@ -68,7 +70,7 @@ async function publish(label: string, opts: { pricingMode?: string; quantity?: n
     title: `${label} ${runId}`, description: `وصف تفصيلي لاختبار آلة الحالة المالية ${label} ${runId}`,
     category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان", attributes: {},
     pricingMode: opts.pricingMode ?? "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP",
-    unitPrice: opts.price ?? "20", availableQuantity: opts.quantity ?? 50, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
+    unitPrice: opts.price ?? "20", availableQuantity: opts.quantity ?? 50, imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   }, seller);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;
@@ -371,7 +373,7 @@ await test("case 9: an agreed price survives seller price changes, including con
   const [offer] = await db.select().from(offers).where(eq(offers.id, listingId));
   const edit = (unitPrice: string) => request(`/listings/${listingId}`, "PATCH", {
     title: offer!.data.title, description: offer!.data.description, category: "أخرى", categoryId: "other", area: "الصويفية", city: "عمّان",
-    attributes: {}, pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice, availableQuantity: 10, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, pricingMode: "NEGOTIABLE", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice, availableQuantity: 10, imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller);
   assert.equal((await edit("40")).status, 200, "a lower list price does not lower the agreement either");
   assert.equal((await request("/orders", "POST", { listingId, quantity: 2, fulfilmentType: "PICKUP", idempotencyKey: key("qty") }, negotiator)).status, 409, "agreed quantity cannot grow");

@@ -18,6 +18,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { registrationAcceptancePolicies } from "../src/lib/policies";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -36,6 +37,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -65,7 +67,7 @@ assert.ok(required.length >= 2, "terms and privacy require acceptance");
 const listing = () => ({
   title: `مكتب للبيع ${randomUUID().slice(0, 6)}`, description: "مكتب خشب مستعمل بحالة جيدة", category: "منزل", categoryId: "home",
   area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" }, unitPrice: "60", inventoryMode: "LIMITED", availableQuantity: 1,
-  fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
+  fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
 });
 const acceptances = async (userId: string) =>
   (await db.select().from(policyAcceptances).where(eq(policyAcceptances.userId, userId))).map((row) => `${row.policyKey}@${row.policyVersion}`).sort();

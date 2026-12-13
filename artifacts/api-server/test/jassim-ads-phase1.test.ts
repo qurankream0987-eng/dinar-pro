@@ -15,6 +15,7 @@ import { adCopyDrafts, adsOpportunities, sellerAdsListings } from "../src/lib/ja
 import { adsIntent, executeAdsAssistantTurn } from "../src/ai/ads-assistant-turn";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 const DAY = 86_400_000;
@@ -27,6 +28,7 @@ await new Promise<void>((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 let ipn = Math.floor(Math.random() * 30_000);
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `198.19.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
   return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
@@ -47,7 +49,7 @@ async function account(label: string): Promise<Actor> {
 async function publish(seller: Actor, title: string, price: string, city = "عمان") {
   const created = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة مع العلبة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city,
-    attributes: { condition: "مستعمل" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "مستعمل" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   // Hero and sidebar show the product photo (owner decision 2026-11-28): these listings have one.

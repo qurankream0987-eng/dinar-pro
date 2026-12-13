@@ -8,6 +8,7 @@ import { createListingForActor } from "../src/routes/marketplace";
 import { resolveListingBehavior } from "../src/lib/listing-management";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKE_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 
@@ -26,6 +27,7 @@ let phoneOffset = 0;
 const phoneBase = 51_150_000 + ((Date.now() + process.pid) % 200_000);
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -64,7 +66,7 @@ async function publish(
   const created = await request("/listings", "POST", {
     title: `${title} ${runId}`, description: `${title} probe ${runId}`, category, categoryId,
     area: "خلدا", city: "عمان", attributes, unitPrice: options.price ?? "5", inventoryMode: "LIMITED",
-    availableQuantity: options.quantity ?? 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    availableQuantity: options.quantity ?? 3, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -106,7 +108,7 @@ test("narrow VIP, sponsored relevance, and natural-language entry probes", async
       condition: "مستعمل", fuel: "بنزين", transmission: "أوتوماتيك", color: "أبيض",
     },
     unitPrice: "5", inventoryMode: "LIMITED", availableQuantity: 3,
-    fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   };
   const rejectedCar = await request("/listings", "POST", carPayload, otherSeller.cookie);
   assert.equal(rejectedCar.status, 400, rejectedCar.raw);

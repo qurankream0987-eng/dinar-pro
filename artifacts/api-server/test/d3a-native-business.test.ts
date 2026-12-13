@@ -43,7 +43,7 @@ import {
   type BusinessCapability,
 } from "../src/lib/business-capabilities";
 import { businessAnalytics, businessOrders, publishBusinessDraft, updateBusinessListing } from "../src/lib/business-catalog";
-import { uploadListingPhoto } from "./listing-photo-fixture";
+import { uploadListingPhoto, UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -59,6 +59,7 @@ const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -170,7 +171,7 @@ async function registerVerifiedD2Identity(id: string, owner: Actor) {
   if (own && own.publicationRequirements.length)
     await updateBusinessProfile(owner.id, JO, business.d2BusinessId, {
       expectedRevision: own.revision,
-      photos: ["https://images.example.test/business-front.jpg"],
+      photos: [UPLOADED_PHOTO],
       contact: { phone: "+962791112244", phoneVisibility: "PUBLIC" },
     });
   await db.update(businessProfiles).set({

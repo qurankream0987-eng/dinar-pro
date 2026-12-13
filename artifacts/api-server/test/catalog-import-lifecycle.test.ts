@@ -15,6 +15,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { catalogImports, db, offers, pool } from "@workspace/db";
 import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
 process.env.DINAR_CATALOG_IMPORT = "true";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -58,6 +59,7 @@ const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`../test/fi
 
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "", raw?: { bytes: Buffer; name?: string; type?: string }) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -142,7 +144,7 @@ const rowOf = async (importId: string) => (await db.select().from(catalogImports
 const imagesPdf = fixture("images.pdf");
 const publishBody = (title: string) => ({
   title, description: "منتج مستورد من ملف PDF للاختبار", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+  attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
 });
 /** The merchant sets publication data for the batch and writes a description where the PDF had none. */
 async function completeForPublication(actor: { cookie: string }, view: any) {

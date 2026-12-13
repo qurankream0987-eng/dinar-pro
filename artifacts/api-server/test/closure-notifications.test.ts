@@ -15,6 +15,7 @@ import type { NotificationProvider } from "../src/lib/provider-boundaries";
 import { responseTiming } from "../src/lib/response-targets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_CLOSURE_ACCEPTANCE");
 
 const server = app.listen(0);
@@ -22,6 +23,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ipSequence = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -173,7 +175,7 @@ await test("N-05 privacy, appeal and report decisions notify the person owed the
   const listingId = `notify_${randomUUID().slice(0, 8)}`;
   await db.insert(offers).values({
     id: listingId, sellerId: user.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 10_000, inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0,
-    data: { title: "طاولة للاختبار", description: "طاولة خشبية لاختبار البلاغات.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, fulfilmentType: "PICKUP", sellerName: "DINAR notify", rating: 0, reviewCount: 0 },
+    data: { title: "طاولة للاختبار", description: "طاولة خشبية لاختبار البلاغات.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, fulfilmentType: "PICKUP", sellerName: "DINAR notify", rating: 0, reviewCount: 0 },
   });
   const [reason] = await db.select().from(moderationReasonCodes).limit(1);
   const report = await request("/reports", "POST", { targetType: "LISTING", targetId: listingId, reasonCode: reason!.code }, reporter.cookie);

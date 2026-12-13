@@ -22,6 +22,7 @@ import { useWebReaderDependencies, type WebTransport } from "../src/ai/web-reade
 import { registerSearchProvider } from "../src/ai/web-research";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -62,6 +63,7 @@ const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/ap
 after(async () => { registerSearchProvider(previousProvider); useWebReaderDependencies(previousReader); server.close(); await pool.end(); });
 let ipn = 1;
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `203.0.116.${ipn++ % 250}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
   return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
@@ -92,7 +94,7 @@ async function say(actor: Actor, conversationId: string, message: string): Promi
 async function publish(seller: Actor, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — هاتف بحالة ممتازة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

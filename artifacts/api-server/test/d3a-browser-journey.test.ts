@@ -27,6 +27,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_D3A_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.BDINAR_D3A_D2_FIXTURES = "development";
@@ -39,6 +40,7 @@ const runId = randomUUID().slice(0, 6);
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
@@ -113,7 +115,7 @@ await test("D3A REAL_UI: one business is created, activated, published, managed 
   assert.equal(own.status, 200, own.raw);
   const edited = await request(`/business/profiles/${d2BusinessId}`, "PATCH", {
     expectedRevision: own.data.revision,
-    photos: ["https://images.example.test/business-front.jpg"],
+    photos: [UPLOADED_PHOTO],
     contact: { phone: "+962791112255", phoneVisibility: "PUBLIC" },
   }, owner.cookie);
   assert.equal(edited.status, 200, edited.raw);

@@ -17,6 +17,7 @@ import { SellerBusinessInsight } from "@workspace/api-zod/conversation-runtime";
 import { parseRichText } from "../../dinar/src/features/ai/rich-text";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_G2_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 
@@ -46,6 +47,7 @@ let ipSequence = 0;
 const PROBE = process.env.DINAR_CMD_D_PROBE === "1";
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -108,7 +110,7 @@ async function say(actor: Actor, conversationId: string, message: string): Promi
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;

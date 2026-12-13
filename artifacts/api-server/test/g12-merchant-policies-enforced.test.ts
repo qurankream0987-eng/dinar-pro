@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { businessProfiles, db, markets, offers, orders, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // orders exist only in the dormant checkout module (contact-first is the 1.0 default)
 process.env.DINAR_MERCHANT_POLICIES = "true";
@@ -22,6 +23,7 @@ after(async () => {
 });
 let ip = Math.floor(Math.random() * 20_000);
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), "X-Forwarded-For": `198.53.${(ip >> 8) & 255}.${ip++ & 255}` },
@@ -53,7 +55,7 @@ async function shopWithListing(stock = 20) {
   await db.insert(businessProfiles).values({ id: shop, ownerUserId: owner.id, marketId: "JO", displayName: "متجر", normalizedName: `g12-${shop.slice(0, 8)}`, categoryKey: "RETAIL", idempotencyKey: `bp-${shop}`, verificationStatus: "VERIFIED", verifiedAt: new Date(), verifiedBy: buyer.id, publicationStatus: "PUBLISHED" } as any);
   const created = await request("/listings", "POST", {
     title: `مصباح مكتب ${randomUUID().slice(0, 4)}`, description: "منتج للاختبار فقط لا يباع", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: stock, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [],
+    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: stock, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [],
     contactSharing: { phone: true, whatsapp: false },
   }, owner.cookie);
   assert.equal(created.status, 201, created.raw);

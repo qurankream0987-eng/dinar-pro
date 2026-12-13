@@ -22,6 +22,7 @@ import app from "../src/app";
 import { servingCampaignsFor } from "../src/lib/promotions";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE03_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 
@@ -33,6 +34,7 @@ const runId = randomUUID().slice(0, 6);
 const password = "wave03-campaign-password-1";
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
@@ -85,7 +87,7 @@ async function publish(cookie: string, title: string) {
       availableQuantity: 5,
       fulfilmentType: "PICKUP",
       pricingMode: "FIXED",
-      imageUrl: "https://images.example.test/listing.jpg",
+      imageUrl: UPLOADED_PHOTO,
       contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
     },

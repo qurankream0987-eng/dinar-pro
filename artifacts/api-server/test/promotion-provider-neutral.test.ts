@@ -17,6 +17,7 @@ import { applyPromotionProviderEvent, promotionPaymentAvailability } from "../sr
 import { expireStalePromotions } from "../src/lib/promotions";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -74,6 +75,7 @@ after(async () => {
 });
 let ipn = Math.floor(Math.random() * 30_000);
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `198.61.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await r.text();
   let data: any;
@@ -99,7 +101,7 @@ const product = await request("/admin/markets/JO/commercial-products", "POST", {
 assert.equal(product.status, 201, product.raw);
 const listing = await request("/listings", "POST", {
   title: `سماعة ${run}`, description: "سماعة بحالة ممتازة مع العلبة", category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-  attributes: { condition: "مستعمل" }, unitPrice: "30.000", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+  attributes: { condition: "مستعمل" }, unitPrice: "30.000", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
 }, seller.cookie);
 assert.equal(listing.status, 201, listing.raw);
 const row = async (id: string) => (await db.select().from(listingPromotions).where(eq(listingPromotions.id, id)))[0]!;

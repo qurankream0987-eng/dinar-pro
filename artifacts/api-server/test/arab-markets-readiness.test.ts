@@ -25,6 +25,7 @@ import { getMarketCapabilityProfile } from "../src/lib/market-capability-registr
 import { resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const ARAB = "DZ BH KM DJ EG IQ JO KW LB LY MR MA OM PS QA SA SO SD SY TN AE YE".split(" ");
 /** ISO 4217 national currency and minor units (PS: no ISO national currency). */
@@ -39,6 +40,7 @@ await new Promise<void>((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
 let ipn = Math.floor(Math.random() * 30_000);
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `198.51.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
   return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
@@ -142,7 +144,7 @@ for (const code of ARAB) {
     const title = `منتج اختبار ${code} ${run}`;
     const published = await request("/listings", "POST", {
       title, description: `${title} — وصف كامل للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "المركز", city: "العاصمة",
-      attributes: { condition: "جديد" }, unitPrice: priceFor(scale), inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+      attributes: { condition: "جديد" }, unitPrice: priceFor(scale), inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
     }, seller.cookie);
     row.publication = published.status === 201 ? "PUBLISHED" : `REFUSED ${published.status} ${published.data?.code ?? published.data?.error ?? ""}`;
     assert.equal(published.status, 201, `${code}: seller publishes (${published.raw.slice(0, 200)})`);
@@ -153,7 +155,7 @@ for (const code of ARAB) {
     row.storedPrice = `${stored!.unitPriceMinor} minor`;
     const wrongPrecision = await request("/listings", "POST", {
       title: `${title} دقة`, description: `${title} — دقة خاطئة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "المركز",
-      attributes: { condition: "جديد" }, unitPrice: scale === 3 ? "1.2345" : scale === 2 ? "1.234" : "1.5", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+      attributes: { condition: "جديد" }, unitPrice: scale === 3 ? "1.2345" : scale === 2 ? "1.234" : "1.5", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
     }, seller.cookie);
     assert.equal(wrongPrecision.status, 400, `${code}: a price finer than the currency precision is refused`);
     row.precisionGuard = "REFUSED_FINER_PRICE";

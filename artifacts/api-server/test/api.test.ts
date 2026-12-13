@@ -47,6 +47,7 @@ import { countryByCode, currencies } from "@workspace/global";
 import { defaultMarketplaceCategoryRules } from "@workspace/api-zod/marketplace-schemas";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -215,6 +216,7 @@ async function request(
   body?: any,
   token = cookie,
 ) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token));
   const requestBody =
     body && method === "POST" && (path === "/checkout" || path === "/orders")
       ? {
@@ -296,7 +298,7 @@ const offer = {
   inventoryMode: "LIMITED",
   availableQuantity: 5,
   fulfilmentType: "PICKUP",
-  imageUrl: "https://images.example.test/listing.jpg",
+  imageUrl: UPLOADED_PHOTO,
   contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
 };
 await test("A01 verified registration establishes a real session", async () => {
@@ -744,7 +746,7 @@ await test("Block B listings keep service availability, contact privacy, and sel
       inventoryMode: "LIMITED",
       availableQuantity: 3,
       fulfilmentType: "PICKUP",
-      imageUrl: "https://images.example.test/listing.jpg",
+      imageUrl: UPLOADED_PHOTO,
       contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
       imageUrls: [],
       contactPhone: publicPhone,
@@ -850,7 +852,7 @@ await test("Block B listings keep service availability, contact privacy, and sel
       city: "الكويت",
       unitPrice: "40",
       fulfilmentType: "SERVICE",
-      imageUrl: "https://images.example.test/listing.jpg",
+      imageUrl: UPLOADED_PHOTO,
       contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
       imageUrls: [],
       contactPhone: null,

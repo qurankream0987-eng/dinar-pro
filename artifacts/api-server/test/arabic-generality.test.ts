@@ -15,6 +15,7 @@ import app from "../src/app";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 /** Measured on the Claude-written set, 2026-10-27: 0.36 before the general fixes, 0.955 after. Raise it, never lower it. */
 const UNDERSTANDING_FLOOR = Number(process.env.DINAR_GENERALITY_FLOOR ?? "0.95");
 
@@ -33,6 +34,7 @@ const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 const run = randomUUID().slice(0, 6);
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -56,7 +58,7 @@ const buyer = await register("مشتري العمومية");
 const ids: Record<string, string> = {};
 async function publish(key: string, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
-    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
+    area: "خلدا", city: "عمان", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
   }, seller);
   assert.equal(created.status, 201, created.text);

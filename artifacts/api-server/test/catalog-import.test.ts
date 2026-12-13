@@ -18,6 +18,7 @@ import { ListingOptions } from "@workspace/api-zod/product-options";
 import { CatalogImportView } from "@workspace/api-zod/catalog-import";
 import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
 process.env.DINAR_CATALOG_IMPORT = "true";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -58,6 +59,7 @@ const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`../test/fi
 
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "", raw?: { bytes: Buffer; name?: string; type?: string }) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -121,7 +123,7 @@ const conversationId = (await request("/ai/conversations", "POST", {}, merchant.
 // An existing product of this merchant: the import must flag it, not overwrite or merge it.
 const existing = await request("/listings", "POST", {
   title: "عصير برتقال 250 مل", description: "عصير برتقال طازج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/juice.jpg", imageUrls: [],
+  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [],
   // Publication needs a real photo and the seller's consent to show a phone (contact-first).
   contactSharing: { phone: true, whatsapp: false },
 }, merchant.cookie);

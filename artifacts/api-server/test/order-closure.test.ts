@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, disputes, markets, messages, offers, orderClosureEvents, orderFulfillments, orderHandoverCodes, orders, pool, sellerDues } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -22,6 +23,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.46.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` } : {}) },
@@ -57,7 +59,7 @@ const [seller, buyer, stranger] = await Promise.all(["بائع الإغلاق", 
 async function acceptedOrder(available = 5) {
   const listing = await request("/listings", "POST", {
     title: `مصباح ${randomUUID().slice(0, 4)}`, description: "مصباح مكتبي للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: available, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321",
+    attributes: {}, unitPrice: "10.000", inventoryMode: "LIMITED", availableQuantity: available, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321",
   }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const order = await request("/orders", "POST", { listingId: listing.data.id, quantity: 1, fulfilmentType: "PICKUP", idempotencyKey: `close-${randomUUID()}` }, buyer.cookie);

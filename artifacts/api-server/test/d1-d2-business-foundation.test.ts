@@ -47,7 +47,7 @@ import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
 import { marketFor } from "../src/lib/markets";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
-import { storedPublicListingPhoto } from "./listing-photo-fixture";
+import { storedPublicListingPhoto, UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -63,6 +63,7 @@ const origin = base.replace(/\/api$/, "");
 const runId = randomUUID().slice(0, 6);
 let ipSequence = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -633,7 +634,7 @@ await test("D2-07/08 documents are private, owner-scoped, type-checked and never
   // Contact-first release: a public business carries a real photo and a consented public phone.
   const ownView = await request(`/business/profiles/${verifiedId}`, "GET", undefined, owner.cookie);
   assert.equal(ownView.status, 200, ownView.raw);
-  const card = await request(`/business/profiles/${verifiedId}`, "PATCH", { expectedRevision: ownView.data.revision, photos: ["https://images.example.test/business-front.jpg"], contact: { phone: "+96551234567", phoneVisibility: "PUBLIC" } }, owner.cookie);
+  const card = await request(`/business/profiles/${verifiedId}`, "PATCH", { expectedRevision: ownView.data.revision, photos: [UPLOADED_PHOTO], contact: { phone: "+96551234567", phoneVisibility: "PUBLIC" } }, owner.cookie);
   assert.equal(card.status, 200, card.raw);
   assert.equal((await request(`/business/profiles/${verifiedId}/publication`, "POST", { publish: true }, owner.cookie)).status, 200);
   const publicView = await request(`/businesses/${verifiedId}`);

@@ -40,6 +40,7 @@ import { attachTransactionLocation, selectDeliveryMethod } from "../src/lib/deli
 import { resolveMarket } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -100,6 +101,7 @@ const CITY = `السلط ${Date.now() % 100_000}`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "", headers: Record<string, string> = {}) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -141,7 +143,7 @@ async function register(label: string, activeMarketId = "JO"): Promise<Actor> {
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "الصويفية", city: CITY,
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -231,7 +233,7 @@ await test("setup: accounts, catalogue, a delivery with a precise location, a ma
     category: "أزياء", categoryId: "fashion", area: "الصويفية", city: CITY,
     attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
     inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY",
-    imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller!.cookie);
   assert.equal(sponsoredUnpriced.status, 201, sponsoredUnpriced.raw);
   ids.sponsoredUnpriced = sponsoredUnpriced.data.id;

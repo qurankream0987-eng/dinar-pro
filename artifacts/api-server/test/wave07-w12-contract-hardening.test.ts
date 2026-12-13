@@ -22,6 +22,7 @@ import {
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -43,6 +44,7 @@ async function request(
   actor?: Actor,
   headers: Record<string, string> = {},
 ) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
@@ -110,7 +112,7 @@ async function publish(label: string): Promise<string> {
       fulfilmentType: "PICKUP",
       unitPrice: "20",
       availableQuantity: 50,
-      imageUrl: "https://images.example.test/listing.jpg",
+      imageUrl: UPLOADED_PHOTO,
       contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       clientRequestId: randomUUID(),

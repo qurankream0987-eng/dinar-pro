@@ -17,6 +17,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -32,6 +33,7 @@ const runId = randomUUID().slice(0, 6);
 const password = "w02u3-concurrency-password-1";
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -68,7 +70,7 @@ async function publish(title: string) {
     availableQuantity: 10,
     fulfilmentType: "PICKUP",
     pricingMode: "FIXED",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, seller.cookie);

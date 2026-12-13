@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 const here = path.dirname(fileURLToPath(import.meta.url.replace("/.test-build/", "/test/")));
@@ -40,6 +41,7 @@ const results: Record<string, unknown>[] = [];
 
 let ipn = Math.floor(Math.random() * 20_000);
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(`${origin}/api${p}`, { method, headers: { "content-type": "application/json", origin, "X-Forwarded-For": `198.18.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
   return { status: r.status, data, raw, cookie: r.headers.getSetCookie().find((v) => v.startsWith("bdinar_session="))?.split(";")[0] ?? "" };
@@ -59,7 +61,7 @@ async function account(name: string) {
 const run = randomUUID().slice(0, 5);
 const sellerCookie = await account("متجر سارة");
 for (const [title, price, condition] of [[`سماعة سوني لاسلكية ${run}`, "85", "جديد"], [`سماعة جي بي ال رياضية ${run}`, "42", "مستعمل"], [`سماعة أبل إيربودز برو ${run}`, "160", "جديد"]] as const) {
-  const created = await request("/listings", "POST", { title, description: `${title} — أصلية مع الضمان والعلبة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, sellerCookie);
+  const created = await request("/listings", "POST", { title, description: `${title} — أصلية مع الضمان والعلبة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, sellerCookie);
   assert.equal(created.status, 201, created.raw);
 }
 

@@ -5,6 +5,7 @@
  */
 import { eq } from "drizzle-orm";
 import { db, listingPromotions, marketplacePolicyRules, markets, offers, promotionProducts, users } from "@workspace/db";
+import { storedPublicListingPhoto } from "./listing-photo-fixture";
 
 const BASE = Date.parse("2026-09-01T08:00:00.000Z");
 export const SELLERS = { a: "sf-seller-a", b: "sf-seller-b", c: "sf-seller-c", suspended: "sf-seller-suspended" } as const;
@@ -146,7 +147,7 @@ export async function seedSearchFixture() {
         attributes: spec.attributes ?? {},
         fulfilmentType: spec.category === "خدمات" ? "SERVICE" : "PICKUP",
         // Public listings now need a real photo and a consented number (hidden at read time otherwise).
-        imageUrl: "https://images.example.test/x.png",
+        imageUrl: await storedPublicListingPhoto(SELLERS[spec.seller ?? "a"]),
         imageUrls: [],
         contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
       },

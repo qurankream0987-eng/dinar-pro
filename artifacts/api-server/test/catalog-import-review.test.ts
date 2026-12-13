@@ -16,6 +16,7 @@ import { catalogImports, db, offers, orderItems, orders, pool } from "@workspace
 import { ListingOptions } from "@workspace/api-zod/product-options";
 import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
 process.env.DINAR_CATALOG_IMPORT = "true";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -57,6 +58,7 @@ const fixture = (name: string) => readFileSync(fileURLToPath(new URL(`../test/fi
 
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "", raw?: { bytes: Buffer; name?: string; type?: string }) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -150,7 +152,7 @@ const buyer = await register("مشتري المراجعة");
 const conversationId = (await request("/ai/conversations", "POST", {}, merchant.cookie)).data.id as string;
 const existing = await request("/listings", "POST", {
   title: "عصير برتقال 250 مل", description: "عصير برتقال طازج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
 }, merchant.cookie);
 assert.equal(existing.status, 201, existing.raw);
 
@@ -225,7 +227,7 @@ await test("RV-02 an imported product is managed with the existing listing route
   });
   const body = {
     title: "شاورما", description: "شاورما دجاج مع ثوم ومخلل", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   };
   const publish = (actor: Actor, extra: Record<string, unknown> = {}) =>
     fetch(`${base}/listings`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, "Idempotency-Key": legacyId }, body: JSON.stringify({ ...body, ...extra }) }).then(async (r) => ({ status: r.status, data: await r.json().catch(() => undefined) }));

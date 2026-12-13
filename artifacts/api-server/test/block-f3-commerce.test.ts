@@ -31,6 +31,7 @@ import {
 } from "../src/lib/marketplace-cart";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -57,6 +58,7 @@ const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -114,7 +116,7 @@ async function publish(seller: Actor, title: string, price: string, fulfilmentTy
     description: `${title} — قطن مريح وخياطة متينة للاختبار`,
     category: "أزياء", categoryId: "fashion", area: "خلدا", city: "عمان",
     attributes: { condition: "جديد" },
-    unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType, imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     paymentMethods: ["CASH_DIRECT", "CARD"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
@@ -128,7 +130,7 @@ async function publishSingleVehicle(seller: Actor) {
     category: "سيارات", categoryId: "cars", area: "خلدا", city: "عمان",
     attributes: { make: "Toyota", model: "Corolla", year: 2020, condition: "مستعمل" },
     unitPrice: "5000", inventoryMode: "LIMITED", availableQuantity: 1,
-    fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

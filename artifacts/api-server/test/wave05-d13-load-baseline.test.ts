@@ -25,6 +25,7 @@ import { refreshSearchDocuments } from "../src/lib/marketplace-search-index";
 import { resolveMarket } from "../src/lib/markets";
 import { submitInquiryMessage } from "../src/lib/inquiries";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { storedPublicListingPhoto, uploadListingPhoto } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -222,6 +223,8 @@ await test("LD-01 grow the synthetic market the load runs against", async () => 
     throw error;
   }
   stage("ld01:users");
+  // Each synthetic seller gets one real stored public photo, as publication requires.
+  for (let n = 1; n <= BENCH_SELLERS; n++) await storedPublicListingPhoto(`bench-seller-${n}`, "bench");
   try {
     await db.execute(sql`
     INSERT INTO offers (id, seller_id, market_id, status, unit_price_minor, pricing_mode, inventory_mode, available_quantity, reserved_quantity, data, created_at, updated_at)
@@ -235,7 +238,7 @@ await test("LD-01 grow the synthetic market the load runs against", async () => 
              'description', 'عرض صناعي لقياس الحمل في جاسم — بحالة جيدة وسعر واضح',
              'category', 'أزياء', 'categoryId', 'fashion', 'city', 'عمان', 'area', 'الاباء',
              'attributes', jsonb_build_object('condition', 'جديد'),
-             'imageUrl', 'https://images.example.test/load-listing.jpg',
+             'imageUrl', '/objects/listing-photos/bench-seller-' || (1 + g % ${BENCH_SELLERS}) || '/bench.png',
              'contactSharing', jsonb_build_object('phone', true, 'whatsapp', false, 'grantedAt', '2026-01-01T00:00:00Z'),
              'fulfilmentType', 'PICKUP',
              'paymentMethods', jsonb_build_array('CASH_DIRECT')),
@@ -450,6 +453,9 @@ await test("LD-11 authenticated sessions, conversation history, cart reads", asy
 
 await test("LD-12 write workloads: seller catalog, cart write, checkout, inquiry", async () => {
   let publishIndex = 0;
+  // Uploaded before timing starts so the measured workload is publishing, not photo upload.
+  const actorPhotos = new Map<string, string>();
+  for (const actor of sellerActors) actorPhotos.set(actor.cookie, await uploadListingPhoto(base, actor.cookie));
   await drive("seller_catalog_publish", 8, 120, () => {
     const actor = sellerActors[publishIndex++ % sellerActors.length]!;
     return http("/listings", actor.cookie, {
@@ -466,7 +472,7 @@ await test("LD-12 write workloads: seller catalog, cart write, checkout, inquiry
         inventoryMode: "LIMITED",
         availableQuantity: 500,
         fulfilmentType: "PICKUP",
-        imageUrl: "https://images.example.test/listing.jpg",
+        imageUrl: actorPhotos.get(actor.cookie),
         contactSharing: { phone: true, whatsapp: false },
         imageUrls: [],
         paymentMethods: ["CASH_DIRECT"],

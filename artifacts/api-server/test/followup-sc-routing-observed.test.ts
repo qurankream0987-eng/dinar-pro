@@ -17,6 +17,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 import {observePool} from "./followup-pool-observer";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 observePool(pool);
 let modelCalls = 0;
@@ -33,6 +34,7 @@ const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 const run = randomUUID().slice(0, 6);
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -57,7 +59,7 @@ const buyer = await register("مشتري اختبار");
 const ids: Record<string, string> = {};
 async function publish(cookie: string, key: string, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
-    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
+    area: "خلدا", city: "عمان", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
   }, cookie);
   assert.equal(created.status, 201, created.text);

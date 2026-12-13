@@ -19,6 +19,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 /** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
 const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
@@ -39,6 +40,7 @@ let ipSequence = 0;
 type Actor = { id: string; cookie: string };
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -88,7 +90,7 @@ async function publish(actor: Actor, title: string, price: string) {
     inventoryMode: "LIMITED",
     availableQuantity: 5,
     fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, actor.cookie);

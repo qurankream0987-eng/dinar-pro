@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { db, markets, offers, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { storedPublicListingPhoto } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -57,7 +58,7 @@ const listing = async (key: string, title: string, price: string, qty: number | 
   await db.insert(offers).values({
     id, sellerId: seller.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: Math.round(Number(price) * 1000),
     inventoryMode: qty === null ? "UNLIMITED" : "LIMITED", availableQuantity: qty, reservedQuantity: 0,
-    data: { id, title, description: "عرض اختبار انحدار.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: price, pricingMode: "FIXED", currency: "JOD", availableQuantity: qty, reservedQuantity: 0, inventoryMode: qty === null ? "UNLIMITED" : "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
+    data: { id, title, description: "عرض اختبار انحدار.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: price, pricingMode: "FIXED", currency: "JOD", availableQuantity: qty, reservedQuantity: 0, inventoryMode: qty === null ? "UNLIMITED" : "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: await storedPublicListingPhoto(seller.id), contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
   });
   return id;
 };

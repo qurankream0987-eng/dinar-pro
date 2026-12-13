@@ -14,11 +14,13 @@ import app from "../src/app";
 import { businessListingAssociation } from "../src/lib/business-catalog-contract";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_INTEGRATION_ACCEPTANCE");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, { method, headers: { ...(method !== "GET" ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) }, body: body === undefined ? (method === "GET" ? undefined : "{}") : JSON.stringify(body) });
   const text = await response.text();
   let data: any;
@@ -39,7 +41,7 @@ async function business(cookie: string, name: string) {
   return created.data.business.id as string;
 }
 async function listing(cookie: string) {
-  const created = await request("/listings", "POST", { title: `وجبة ${randomUUID().slice(0, 6)}`, description: "وجبة مشاوي مشكلة لشخصين", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "8", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID() }, cookie);
+  const created = await request("/listings", "POST", { title: `وجبة ${randomUUID().slice(0, 6)}`, description: "وجبة مشاوي مشكلة لشخصين", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: "8", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID() }, cookie);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;
 }

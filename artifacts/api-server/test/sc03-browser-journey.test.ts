@@ -18,6 +18,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT"; // exercises the dormant purchase review / cart authority
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -29,6 +30,7 @@ const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 const runId = randomUUID().slice(0, 6);
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -54,7 +56,7 @@ await test("SC03 REAL_E2E: 80 → 85 → counter 90 → agreement → one order 
   const stranger = await register(`غريب ${runId}`);
   const created = await request("/listings", "POST", {
     title: `طاولة سنديان مستعملة ${runId}`, description: "طاولة طعام مستعملة بحالة ممتازة", category: "منزل", categoryId: "home",
-    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
+    area: "خلدا", city: "عمان", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
     pricingMode: "NEGOTIABLE", unitPrice: "100", attributes: { condition: "مستعمل" }, paymentMethods: ["CASH_DIRECT"], clientRequestId: randomUUID(),
   }, heba);
   assert.equal(created.status, 201, created.text);

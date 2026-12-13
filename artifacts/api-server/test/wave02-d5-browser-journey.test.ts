@@ -32,6 +32,7 @@ import { INQUIRY_INBOX_TITLE, submitInquiryMessage } from "../src/lib/inquiries"
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_WAVE02_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 const execFileAsync = promisify(execFile);
@@ -45,6 +46,7 @@ let ipSequence = 0;
 type Actor = { id: string; cookie: string };
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -113,7 +115,7 @@ async function publish(actor: Actor, title: string, quantity: number) {
     inventoryMode: "LIMITED",
     availableQuantity: quantity,
     fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, actor.cookie);

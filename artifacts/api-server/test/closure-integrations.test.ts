@@ -21,6 +21,7 @@ import {
 } from "../src/lib/subscription-billing";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -33,6 +34,7 @@ const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 const runId = randomUUID().slice(0, 6);
 let ipSequence = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -214,7 +216,7 @@ async function listingOf(seller: Actor) {
   const id = `closure_${runId}_${randomUUID().slice(0, 6)}`;
   await db.insert(offers).values({
     id, sellerId: seller.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 10_000, inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0,
-    data: { title: "كرسي خشبي للاختبار", description: "كرسي خشبي بحالة جيدة لاختبار الطعن.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, fulfilmentType: "PICKUP", sellerName: "DINAR closure", rating: 0, reviewCount: 0 },
+    data: { title: "كرسي خشبي للاختبار", description: "كرسي خشبي بحالة جيدة لاختبار الطعن.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, fulfilmentType: "PICKUP", sellerName: "DINAR closure", rating: 0, reviewCount: 0 },
   });
   return id;
 }

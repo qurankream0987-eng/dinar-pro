@@ -30,6 +30,7 @@ import { plansSurface, salesSurface, usageSurface } from "../../dinar/src/featur
 import { negotiationSurface } from "../../dinar/src/features/ai/surface/commerce-adapters";
 import { earlierGuestTopics } from "../../dinar/src/features/ai/conversation-storage";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -85,6 +86,7 @@ let ipSequence = 0;
 const GUEST_TEST_IP = `198.18.${parseInt(runId.slice(0, 2), 16)}.${parseInt(runId.slice(2, 4), 16) || 1}`;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -144,7 +146,7 @@ const payloadOf = (turn: Turn) => turn.blocks[0]?.payload ?? {};
 async function publish(actor: Actor, title: string, quantity = 10, price = "3", extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);

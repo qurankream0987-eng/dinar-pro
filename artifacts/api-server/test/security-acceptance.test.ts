@@ -43,6 +43,7 @@ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { startS3CompatibleTestServer } from "./s3-compatible-test-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -265,6 +266,7 @@ async function request(
   origin?: string,
   forwardedFor?: string,
 ) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, token));
   const authLimitedPath =
     path === "/auth/register" ||
     path === "/auth/login" ||
@@ -605,7 +607,7 @@ function listingBody(title: string, price: string, quantity: number) {
     inventoryMode: "LIMITED",
     availableQuantity: quantity,
     fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   };

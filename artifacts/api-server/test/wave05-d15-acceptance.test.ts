@@ -35,6 +35,7 @@ import { MODEL_TOOL } from "../src/ai/model-turn";
 import { MODEL_CLAIM_WITHHELD } from "../src/ai/action-receipts";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -55,6 +56,7 @@ type Actor = { id: string; cookie: string; phone: string };
 let phoneCounter = 0;
 
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor, headers: Record<string, string> = {}) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
   const response = await fetch(origin + path, {
     method,
     headers: {
@@ -102,7 +104,7 @@ async function publish(actor: Actor, overrides: Record<string, unknown> = {}) {
     inventoryMode: "LIMITED",
     availableQuantity: 3,
     fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     clientRequestId: randomUUID(),

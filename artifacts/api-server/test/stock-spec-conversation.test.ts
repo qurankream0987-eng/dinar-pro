@@ -19,6 +19,7 @@ import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_STOCK_SPEC_ACCEPTANCE");
 
 const server = app.listen(0);
@@ -30,6 +31,7 @@ const runId = `m${randomUUID().replaceAll("-", "").slice(0, 7).replace(/[0-9]/g,
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -93,7 +95,7 @@ async function publish(seller: Actor, spec: {
     attributes: spec.attributes,
     unitPrice: spec.price, inventoryMode: spec.inventoryMode ?? "LIMITED",
     availableQuantity: limited ? (spec.quantity ?? 1) : undefined,
-    fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, `${spec.title}: ${created.raw}`);
   return { id: created.data.id as string, title };

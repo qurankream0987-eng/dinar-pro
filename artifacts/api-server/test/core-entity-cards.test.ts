@@ -36,6 +36,7 @@ import { aiToolRegistry as toolRegistry } from "../src/ai/tool-registry";
 import { CAPABILITY_REGISTRY } from "../src/ai/capability-registry";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_CORE_ENTITY_CARDS");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -45,6 +46,7 @@ const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -95,7 +97,7 @@ async function conversation(actor: Actor) {
 
 const listingBody = (title: string, price: string, extra: Record<string, unknown> = {}) => ({
   title, description: `وصف ${title} كما أعلنه النشاط`, category: "أخرى", categoryId: "other", area: "عمان", attributes: {},
-  unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+  unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
 });
 
 type Made = { d2Id: string; operatingId: string };
@@ -292,7 +294,7 @@ await focused("CE-08", "publishing a clinic without a public phone is refused wi
   const withPhone = await getOwnBusiness(owner.id, JO, draft.id);
   assert.deepEqual(withPhone.publicationRequirements, ["صورة حقيقية واحدة على الأقل للنشاط"], "a phone alone is not enough");
   await assert.rejects(setBusinessPublication(owner.id, JO, draft.id, true), (error: any) => error.status === 409 && /صورة حقيقية/u.test(error.message));
-  await updateBusinessProfile(owner.id, JO, draft.id, { expectedRevision: withPhone.revision, photos: ["https://images.example.test/clinic-front.jpg"] });
+  await updateBusinessProfile(owner.id, JO, draft.id, { expectedRevision: withPhone.revision, photos: [UPLOADED_PHOTO] });
   const published = await setBusinessPublication(owner.id, JO, draft.id, true);
   assert.equal(published.publicationStatus, "PUBLISHED");
   assert.deepEqual(published.publicationRequirements, []);

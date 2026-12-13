@@ -18,6 +18,7 @@ import app from "../src/app";
 import { verifyMarketTechnicalReadiness } from "../src/lib/market-technical-readiness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -46,6 +47,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 type Actor = { id: string; cookie: string };
 async function request(path: string, method = "GET", body?: unknown, actor?: Actor) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, actor));
   const response = await realFetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(actor ? { cookie: actor.cookie } : {}) },
@@ -81,7 +83,7 @@ await db.insert(whopAccounts).values({ id: randomUUID(), sellerUserId: seller.id
 async function publish(actor: Actor, price: string) {
   const created = await request("/listings", "POST", {
     title: `سلعة اختبار الاعتماد ${run} ${randomUUID().slice(0, 4)}`, description: `وصف تفصيلي لاختبار الدفع قبل الاعتماد ${run}`, category: "أخرى", categoryId: "other",
-    area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: price, availableQuantity: 20, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
+    area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: price, availableQuantity: 20, imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   }, actor);
   assert.equal(created.status, 201, created.text);
   return created.data.id as string;

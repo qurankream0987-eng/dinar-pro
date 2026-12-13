@@ -16,6 +16,7 @@ import { pool } from "@workspace/db";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_CONTACT_FIRST");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -29,6 +30,7 @@ after(async () => { server.close(); await pool.end(); });
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
@@ -69,7 +71,7 @@ test("AJ-01 JassimAI 1.0 acceptance journeys in the real UI (390 and 1440, RTL)"
     const created = await request("/listings", "POST", {
       title, description: `${title} بحالة ممتازة، مع العلبة والشاحن الأصلي`, category, categoryId, area: "خلدا", city: "عمان",
       attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
-      imageUrl: `https://images.example.test/${encodeURIComponent(title)}.jpg`, imageUrls: [],
+      imageUrl: UPLOADED_PHOTO, imageUrls: [],
       contactSharing: { phone: true, whatsapp: false }, ...extra,
     }, seller.cookie);
     assert.equal(created.status, 201, created.raw);

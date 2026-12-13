@@ -17,6 +17,7 @@ import app from "../src/app";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_SC02_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -27,6 +28,7 @@ const runId = `s${randomUUID().replaceAll("-", "").slice(0, 7)}`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -83,7 +85,7 @@ async function publishCar(seller: Actor, spec: { title: string; year: number; pr
     category: "سيارات", categoryId: "cars", area: "خلدا", city: "عمان",
     attributes: { make: "تويوتا", model: "برادو", year: spec.year, condition: "مستعمل", ...(spec.mileage ? { mileage: spec.mileage } : {}) },
     unitPrice: spec.price, inventoryMode: "LIMITED", availableQuantity: 1,
-    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    fulfilmentType: "PICKUP", pricingMode: "NEGOTIABLE", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

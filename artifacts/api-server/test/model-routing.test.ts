@@ -18,6 +18,7 @@ import { CatalogModelSchema, DEFAULT_MODEL_ROUTING_POLICY, ModelRoutingPolicySch
 import { aiUsagePolicyFor, aiUsageSummary } from "../src/lib/ai-usage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const s = randomUUID().replaceAll("-", "").slice(0, 6);
 const entry = (model: string, cls: CatalogModel["class"], extra: Partial<CatalogModel> = {}): CatalogModel => ({
@@ -181,6 +182,7 @@ after(async () => {
 });
 let ipn = 1;
 async function request(pathname: string, method = "GET", body?: unknown, cookie = "", ip?: string) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + pathname, { method, headers: { "content-type": "application/json", "X-Forwarded-For": ip ?? `203.0.${113 + (ipn >> 8)}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await response.text();
   let data: any; try { data = raw ? JSON.parse(raw) : undefined; } catch { data = undefined; }
@@ -250,7 +252,7 @@ async function publishCar(seller: { cookie: string }, title: string, price: stri
     inventoryMode: "LIMITED",
     availableQuantity: 1,
     fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, seller.cookie);

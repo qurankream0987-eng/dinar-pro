@@ -15,6 +15,7 @@ import { ListingOptions } from "@workspace/api-zod/product-options";
 import { SmartStoreCard } from "@workspace/api-zod/smart-store-card";
 import { buildListingOptions, priceSelection, selectionKeyOf } from "../src/lib/product-options";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -27,6 +28,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json" } : {}), ...(cookie ? { cookie } : {}), ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.61.${Math.floor(ip / 250)}.${(ip++ % 250) + 1}` } : {}) },
@@ -52,7 +54,7 @@ async function register(name: string) {
 async function publish(seller: { cookie: string }, input: { title: string; description: string; categoryId: string; category: string; unitPrice: string; quantity?: number }) {
   const created = await request("/listings", "POST", {
     title: input.title, description: input.description, category: input.category, categoryId: input.categoryId, area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: input.unitPrice, inventoryMode: "LIMITED", availableQuantity: input.quantity ?? 20, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: input.unitPrice, inventoryMode: "LIMITED", availableQuantity: input.quantity ?? 20, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

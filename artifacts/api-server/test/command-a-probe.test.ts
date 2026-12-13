@@ -5,6 +5,7 @@ import app from "../src/app";
 import type { ConversationModelGateway, ModelMessage } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_G2_ACCEPTANCE");
 const calls: string[] = [];
 let replyLength = 200;
@@ -23,6 +24,7 @@ await new Promise<void>((r) => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ip = 0;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const res = await fetch(base + path, { method, headers: { ...(method !== "GET" ? { "Content-Type": "application/json" } : {}), ...(cookie ? { Cookie: cookie } : {}), ...(path.startsWith("/auth/") ? { "X-Forwarded-For": `198.51.${ip >> 8}.${(ip++ % 250) + 1}` } : {}) }, body: body === undefined ? (method === "GET" ? undefined : "{}") : JSON.stringify(body) });
   const raw = await res.text();
   let data: any; try { data = JSON.parse(raw); } catch { data = undefined; }
@@ -44,7 +46,7 @@ test("probe", async () => {
   const cookie = await register();
   if (process.env.PROBE_SEED) {
     for (const [title, price] of [[`طاولة ${process.env.PROBE_SEED} أولى`, "10"], [`طاولة ${process.env.PROBE_SEED} ثانية`, "20"], [`طاولة ${process.env.PROBE_SEED} ثالثة`, "30"]])
-      await request("/listings", "POST", { title, description: `probe ${title}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false } }, sellerCookie);
+      await request("/listings", "POST", { title, description: `probe ${title}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false } }, sellerCookie);
   }
   const messages = (process.env.PROBE_MESSAGES ?? "").split("|").filter(Boolean);
   for (const lengthCase of [1500]) {

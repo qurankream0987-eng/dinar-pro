@@ -17,6 +17,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
@@ -31,6 +32,7 @@ const runId = randomUUID().slice(0, 6);
 const CITY = `عمان ${Date.now() % 100_000}`;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(body !== undefined ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -59,7 +61,7 @@ await test("W03 real browser: an envelope-driven card keeps its identity, lifecy
   const purchaseTitle = `أكواب موجة ثابتة ${runId}`;
   const listing = {
     description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: CITY,
-    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: 20, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   };
   const published = await request("/listings", "POST", { ...listing, title, pricingMode: "NEGOTIABLE" }, seller);
   assert.equal(published.status, 201, published.text);

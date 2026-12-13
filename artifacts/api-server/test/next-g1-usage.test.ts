@@ -45,6 +45,7 @@ import {
 import { applicableApprovedPrice } from "../src/lib/ai-spend";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_G1_ACCEPTANCE");
 process.env.DINAR_MODEL_TIMEOUT_MS = "800";
 
@@ -181,6 +182,7 @@ async function withGuestGateway<T>(next: ConversationModelGateway, run: () => Pr
 }
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "", headers: Record<string, string> = {}) {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -404,7 +406,7 @@ await test("G1-05 exhausted AI never blocks ordinary marketplace actions", async
   const before = modelCalls;
   const listing = await request("/listings", "POST", {
     title: `مصباح طاولة ${runId}`, description: `مصباح طاولة للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "9", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: "9", inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, free.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const search = await say(other, await conversation(other), `ابحث عن مصباح طاولة ${runId}`);

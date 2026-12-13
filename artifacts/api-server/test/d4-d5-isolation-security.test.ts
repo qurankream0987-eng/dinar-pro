@@ -28,6 +28,7 @@ import { INQUIRY_INBOX_TITLE, submitInquiryMessage } from "../src/lib/inquiries"
 import { marketFor } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_A02_ISOLATION");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -37,6 +38,7 @@ const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -134,7 +136,7 @@ function listingBody(title: string, quantity: number, extra: Record<string, unkn
     availableQuantity: quantity,
     negotiable: false,
     fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     ...extra,

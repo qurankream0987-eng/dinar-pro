@@ -16,6 +16,7 @@ import app from "../src/app";
 import { splitCompoundRequest } from "../src/ai/task-plan";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 const server = app.listen(0, "127.0.0.1");
@@ -24,6 +25,7 @@ const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
 const run = `م${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 5)}`;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -49,7 +51,7 @@ async function publish(key: string, title: string, price: string, condition: str
   const created = await request("/listings", "POST", {
     title: `${title} ${run}`, description: `${title} للبيع بحالة جيدة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
     attributes: { condition }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
-    pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
+    pricingMode: "FIXED", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);
   ids[key] = created.data.id;

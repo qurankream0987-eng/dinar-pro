@@ -34,6 +34,7 @@ import { parsePromotionDuration, normalizePromotionText } from "../src/ai/promot
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 /** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
 const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
@@ -94,6 +95,7 @@ const requestedUrls: string[] = [];
 
 type ApiResponse = { status: number; data: any; cookie: string; raw: string };
 async function request(path: string, method = "GET", body?: unknown, cookie = ""): Promise<ApiResponse> {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const rateLimited = path.startsWith("/auth/");
   const ip = rateLimited
     ? `198.51.${Math.floor(authSequence / 250) % 250}.${(authSequence++ % 250) + 1}`
@@ -228,7 +230,7 @@ async function publish(seller: Actor, spec: ListingSpec): Promise<string> {
       inventoryMode: spec.service ? "UNLIMITED" : "LIMITED",
       availableQuantity: spec.service ? null : spec.quantity ?? 5,
       fulfilmentType: spec.service ? "SERVICE" : "PICKUP",
-      imageUrl: "https://images.example.test/listing.jpg",
+      imageUrl: UPLOADED_PHOTO,
       contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
     },
@@ -767,7 +769,7 @@ await acceptance("E32", "a client-supplied sponsored flag never makes a listing 
       inventoryMode: "LIMITED",
       availableQuantity: 3,
       fulfilmentType: "PICKUP",
-      imageUrl: "https://images.example.test/listing.jpg",
+      imageUrl: UPLOADED_PHOTO,
       contactSharing: { phone: true, whatsapp: false },
       imageUrls: [],
       isSponsored: true,

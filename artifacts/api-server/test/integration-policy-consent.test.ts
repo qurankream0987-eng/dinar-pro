@@ -27,6 +27,7 @@ import app from "../src/app";
 import { requiredAcceptanceVersions } from "../src/lib/policy-lifecycle";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_INTEGRATION_ACCEPTANCE");
 const [marketFixture] = await db
   .select()
@@ -50,6 +51,7 @@ const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: { ...(method !== "GET" ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
@@ -68,7 +70,7 @@ async function register(name: string) {
   assert.equal(created.status, 201, created.text);
   return { cookie: created.cookie, id: created.data.user.id as string };
 }
-const listing = () => ({ title: `طاولة ${randomUUID().slice(0, 6)}`, description: "طاولة خشب بحالة جيدة جدًا", category: "منزل", categoryId: "home", area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" }, unitPrice: "60", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID() });
+const listing = () => ({ title: `طاولة ${randomUUID().slice(0, 6)}`, description: "طاولة خشب بحالة جيدة جدًا", category: "منزل", categoryId: "home", area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" }, unitPrice: "60", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID() });
 async function say(conv: string, message: string, cookie: string) {
   const response = await fetch(`${origin}/api/ai/conversations/${conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie, origin }, body: JSON.stringify({ message, clientMessageId: randomUUID() }) });
   const raw = await response.text();

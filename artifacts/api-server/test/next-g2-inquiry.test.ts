@@ -16,6 +16,7 @@ import { operationStateFor, OPERATION_STATE_BUDGET_CHARS } from "../src/ai/opera
 import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "../src/lib/auth-rate-limiter";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_G2_ACCEPTANCE");
 
 const modelInputs: ModelMessage[][] = [];
@@ -35,6 +36,7 @@ const TOKEN = [...runId].map((char) => "قمزدلفنسعرطبكهوج"[parseI
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(base + path, {
     method,
     headers: {
@@ -92,7 +94,7 @@ const inquiryOf = (turn: { blocks: any[] }) => turn.blocks.find((block) => block
 async function publish(actor: Actor, title: string, quantity: number, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+    attributes: {}, unitPrice: "3", inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;

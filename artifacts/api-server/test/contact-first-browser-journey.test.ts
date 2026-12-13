@@ -19,6 +19,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_CONTACT_FIRST");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 delete process.env.BDINAR_COMMERCE_MODE; // the default release mode: CONTACT_FIRST
@@ -31,6 +32,7 @@ after(async () => { server.close(); await pool.end(); });
 let ipSequence = 0;
 
 async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
@@ -68,8 +70,8 @@ test("CFB-01 a buyer finds an offer, sees its photos, contacts the seller by tel
   const created = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة مع الملحقات`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
     attributes: {}, unitPrice: "65", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/vacuum-main.jpg",
-    imageUrls: ["https://images.example.test/vacuum-side.jpg", "https://images.example.test/vacuum-box.jpg"],
+    imageUrl: UPLOADED_PHOTO,
+    imageUrls: [UPLOADED_PHOTO, UPLOADED_PHOTO],
     contactSharing: { phone: true, whatsapp: false },
     extraContactPhones: ["0791234567"],
   }, seller.cookie);

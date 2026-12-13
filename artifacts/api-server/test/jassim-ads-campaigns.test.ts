@@ -19,6 +19,7 @@ import { resolveMarket } from "../src/lib/markets";
 import { saveDemandRequest } from "../src/lib/demand-requests";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -53,6 +54,7 @@ after(async () => {
 });
 let ipn = Math.floor(Math.random() * 30_000);
 async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `198.63.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
   const raw = await r.text();
   let data: any;
@@ -90,13 +92,13 @@ const demand = await product({ name: "روح بيع لي", productType: "DEMAND_
 const serviceSearch = await product({ name: "إبراز خدمة", productType: "SPONSORED_SEARCH", categoryId: "services", priceMinor: 3_000, durationDays: 7 });
 
 // A real-photo form (publication accepts https or stored listing photos only; not data: URIs).
-const PHOTO = "https://images.example.test/ads-product.png";
+const PHOTO = UPLOADED_PHOTO;
 async function publish(seller: { cookie: string }, title: string, categoryId = "electronics", category = "إلكترونيات", withImage = true) {
   const service = categoryId === "services";
   const r = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة مع الضمان والكرتونة الأصلية وتوصيل داخل عمان`, category, categoryId, area: "خلدا", city: "عمان",
     ...(service ? { attributes: {}, inventoryMode: "UNLIMITED", availableQuantity: null, fulfilmentType: "SERVICE" } : { attributes: { condition: "جديد" }, inventoryMode: "LIMITED", availableQuantity: 100, fulfilmentType: "PICKUP" }),
-    unitPrice: "40.000", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    unitPrice: "40.000", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(r.status, 201, r.raw);
   const id = r.data.id as string;
@@ -170,7 +172,7 @@ test("CMP-03 prices differ by market: the same placement is priced by each marke
   const seller = await account("kw");
   assert.equal((await request("/account/market", "PATCH", { marketId: "KW" }, seller.cookie)).status, 200);
   const listingId = await (async () => {
-    const res = await request("/listings", "POST", { title: `هاتف كويت ${run}`, description: "هاتف جديد بالكرتونة الأصلية مع ضمان سنة كاملة وتوصيل", category: "إلكترونيات", categoryId: "electronics", area: "السالمية", city: "الكويت", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
+    const res = await request("/listings", "POST", { title: `هاتف كويت ${run}`, description: "هاتف جديد بالكرتونة الأصلية مع ضمان سنة كاملة وتوصيل", category: "إلكترونيات", categoryId: "electronics", area: "السالمية", city: "الكويت", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
     return res.status === 201 ? (res.data.id as string) : undefined;
   })();
   if (!listingId) return; // KW listing rules may differ in this environment; the JO/KW catalogs are still separate rows.

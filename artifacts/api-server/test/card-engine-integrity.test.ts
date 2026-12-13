@@ -20,6 +20,7 @@ import app from "../src/app";
 import { composeCard } from "../src/lib/card-engine";
 import { applyCardEvent } from "../src/lib/smart-store-cards";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -136,7 +137,7 @@ await test("CI-04 a card with options is never added to the cart at a price othe
 await test("CI-05 the price changed after the card was shown: refreshed, nothing added; then added at the new price", async () => {
   const created = await call("/listings", seller.cookie, {
     title: `سلعة سلامة البطاقة ${randomUUID().slice(0, 6)}`, description: "وصف تفصيلي لاختبار تغيّر السعر بعد عرض البطاقة", category: "أخرى", categoryId: "other",
-    area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: "20", availableQuantity: 10, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
+    area: "الصويفية", city: "عمّان", attributes: {}, pricingMode: "FIXED", inventoryMode: "LIMITED", fulfilmentType: "PICKUP", unitPrice: "20", availableQuantity: 10, imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, clientRequestId: randomUUID(),
   });
   assert.equal(created.status, 201, created.text);
   const listingId = created.data.id as string;

@@ -38,6 +38,7 @@ import { ensureDriverDraft, reviewDriverProfile, setDriverAvailability, submitDr
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -97,6 +98,7 @@ const requestedUrls: string[] = [];
 
 type ApiResponse = { status: number; data: any; cookie: string; raw: string };
 async function request(path: string, method = "GET", body?: unknown, cookie = ""): Promise<ApiResponse> {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie));
   const rateLimited = path.startsWith("/auth/");
   const ip = rateLimited
     ? `198.41.${Math.floor(authSequence / 250) % 250}.${(authSequence++ % 250) + 1}`
@@ -216,7 +218,7 @@ function listingBody(title: string, fulfilmentType: string, overrides: Record<st
     inventoryMode: fulfilmentType === "SERVICE" ? "UNLIMITED" : "LIMITED",
     availableQuantity: fulfilmentType === "SERVICE" ? null : 20,
     fulfilmentType,
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: UPLOADED_PHOTO,
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     ...overrides,
