@@ -45,6 +45,8 @@ import {
 import { campaignResults, stopStorePlacements, type CampaignResult } from "../../lib/promotion-campaigns.ts";
 import { gateCampaignCreative } from "./ads-creative-gate.ts";
 import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
+import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
+import { clickSummaryLine } from "../../lib/ads/click-summary.ts";
 import { changePromotion } from "../../lib/promotions.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
@@ -298,15 +300,26 @@ async function lifecycleTurn(input: {
         card: null,
         refusal: null,
       };
+    const clicks = await clickTotalsForCampaign(campaign.campaignId).catch(() => null);
     const prompt = [
       `حملة «${campaign.subjectTitle}» — ${campaign.statusLabel} (${campaign.totalLabel}).`,
       campaign.paymentNote,
       ...campaign.placements.map((item) => `• ${item.where}: ${item.statusLabel}${item.remainingDays !== null ? ` — متبقٍ ${item.remainingDays} يومًا` : ""} — ظهور ${item.impressions}، تفاعل ${item.engagements}${item.orders === null ? "، الطلبات غير متاحة لهذا الموضع" : `، طلبات ${item.orders}`}`),
       "",
+      ...(clicks ? [clickSummaryLine(clicks)] : []),
       "كل الأرقام من أحداث سجلها الخادم فقط.",
     ].join("\n");
     return {
-      turn: surfaceTurn({ resultSetId, resourceIds: [], prompt, query: query({ view: "CAMPAIGN_DETAILS", campaignId: campaign.campaignId }) }),
+      turn: surfaceTurn({
+        resultSetId,
+        resourceIds: [],
+        prompt,
+        query: query({
+          view: "CAMPAIGN_DETAILS",
+          campaignId: campaign.campaignId,
+          ...(clicks ? { clicks: { measured: clicks.measured, qualified: clicks.qualified, rejected: clicks.rejected } } : {}),
+        }),
+      }),
       taskSession: null,
       pendingStop: null,
       card: null,

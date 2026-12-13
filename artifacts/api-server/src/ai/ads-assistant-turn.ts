@@ -18,6 +18,7 @@ import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerc
 import { adsCampaignConversationTurn, adsCatalogRows, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
 import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
 import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
+import { goSellPlanFor, goSellPrompt } from "../lib/ads/go-sell";
 import { parsePreferenceCommand, preferenceCard } from "../lib/ads/ad-preferences";
 import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
 import { randomUUID } from "node:crypto";
@@ -207,6 +208,24 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
       ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
       : `خطة ترويج «${target.title}» داخل جاسم.`;
     const stock = quantity || /مخزون|ابيع|بيع/.test(t);
+    // «أريد زبائن أكثر» is the Go Sell service: the engine's own scoring over the seller's
+    // listings and the aggregated waiting-buyer count, before any campaign card is opened.
+    if (GROW.test(t)) {
+      const plan = await goSellPlanFor({ sellerId: input.actorId, market: input.market });
+      return {
+        tool: "sellerListingManagement",
+        version: 1,
+        result: {
+          kind: "SURFACE" as const,
+          surface: "PROMOTION",
+          resultSetId: randomUUID(),
+          resourceIds: plan.items.map((item) => item.listingId),
+          query: { kind: "ADS_GO_SELL", ownerId: input.actorId, view: "GO_SELL", threshold: plan.threshold, reason: plan.reason },
+          listings: [] as [],
+          prompt: goSellPrompt(plan),
+        },
+      };
+    }
     if (surfaceOnly) {
       const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
       if (opened) return storedAdsTurn(opened);

@@ -43,7 +43,16 @@ router.get("/ads/placements", async (req, res) => {
 // 0084: a click on a hero/sidebar card (listing or store), recorded server-side; returns where to go.
 router.post("/ads/placements/engagement", async (req, res) => {
   const body = z.object({ slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR"]), promotionId: z.string().uuid(), kind: z.enum(["LISTING", "STORE"]) }).strict().parse(req.body);
-  res.json(await displayPlacementEngagement({ placement: body.slot, promotionId: body.promotionId, kind: body.kind, market: await marketFor(req), viewerId: req.actor?.id }));
+  res.json(
+    await displayPlacementEngagement({
+      placement: body.slot,
+      promotionId: body.promotionId,
+      kind: body.kind,
+      market: await marketFor(req),
+      viewerId: req.actor?.id,
+      click: { ip: req.ip ?? null, userAgent: req.headers["user-agent"] ?? null },
+    }),
+  );
 });
 
 router.post("/ai/welcome-sponsored/dismiss", requireAuth, async (req, res) => {

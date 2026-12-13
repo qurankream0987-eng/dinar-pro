@@ -106,6 +106,40 @@ export const adPersonalizationSettings = pgTable(
  * seen. Never the message text. Rows older than the retention window are deleted on read and write.
  */
 /**
+ * One recorded click on a listing ad (0097): who saw it as an opaque key, a salted hash of the
+ * address and the agent, when the impression was, and whether the click qualified. No personal
+ * identity is stored, and no money is charged from this table.
+ */
+export const adClickEvents = pgTable(
+  "ad_click_events",
+  {
+    id: text("id").primaryKey(),
+    campaignId: text("campaign_id").notNull(),
+    promotionId: text("promotion_id").notNull(),
+    listingId: text("listing_id")
+      .notNull()
+      .references(() => offers.id),
+    marketId: text("market_id")
+      .notNull()
+      .references(() => markets.id),
+    viewerKey: text("viewer_key").notNull(),
+    ipHash: text("ip_hash"),
+    userAgentHash: text("user_agent_hash"),
+    impressionAt: timestamp("impression_at", { withTimezone: true }),
+    clickedAt: timestamp("clicked_at", { withTimezone: true }).defaultNow().notNull(),
+    qualified: boolean("qualified").default(true).notNull(),
+    flags: jsonb("flags").$type<string[]>().default([]).notNull(),
+    policyVersion: integer("policy_version").default(1).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("ad_click_events_campaign_idx").on(t.campaignId, t.clickedAt),
+    index("ad_click_events_promotion_idx").on(t.promotionId, t.clickedAt),
+    index("ad_click_events_viewer_idx").on(t.viewerKey, t.clickedAt),
+  ],
+);
+
+/**
  * The creative review record (0096), one per promoted listing. A row appears when the advertiser
  * prepares a campaign; the ad serves only from APPROVED. A listing with no row keeps the behaviour
  * it had before reviews existed, so no legacy paid plan is stopped by a rule it never met.

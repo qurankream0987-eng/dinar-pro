@@ -368,7 +368,15 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
 }
 
 /** A click on a display card: an opened ad, recorded once per viewer and window. */
-export async function displayPlacementEngagement(input: { placement: DisplayPlacement; promotionId: string; kind: "LISTING" | "STORE"; market: Market; viewerId?: string }) {
+export async function displayPlacementEngagement(input: {
+  placement: DisplayPlacement;
+  promotionId: string;
+  kind: "LISTING" | "STORE";
+  market: Market;
+  viewerId?: string;
+  /** The click's own facts, hashed before storage; used only to decide whether it qualifies. */
+  click?: { ip?: string | null; userAgent?: string | null };
+}) {
   if (input.kind === "STORE") {
     const { storeEngagement } = await import("./promotion-campaigns");
     return storeEngagement(input.promotionId, input.viewerId);
@@ -378,5 +386,17 @@ export async function displayPlacementEngagement(input: { placement: DisplayPlac
     throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
   if (input.viewerId)
     await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED" }).catch(() => undefined);
+  // Every click is recorded with its facts and a verdict. A rejected click is stored, not counted:
+  // the seller sees both numbers, and nothing is billed from here.
+  const { recordAdClick } = await import("./ads/ad-click-store");
+  await recordAdClick({
+    campaignId: campaign.campaignId ?? campaign.id,
+    promotionId: campaign.id,
+    listingId: campaign.listingId,
+    marketId: campaign.marketId,
+    viewerId: input.viewerId,
+    ip: input.click?.ip ?? null,
+    userAgent: input.click?.userAgent ?? null,
+  }).catch(() => undefined);
   return { path: `/listings/${encodeURIComponent(campaign.listingId)}` };
 }
