@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, timestamp, uniqueIndex, index, check, doublePrecision, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, timestamp, uniqueIndex, index, check, doublePrecision, primaryKey, boolean } from "drizzle-orm/pg-core";
 import { conversations, listingPromotions, markets, offers, users } from "./index";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
@@ -105,6 +105,27 @@ export const adPersonalizationSettings = pgTable(
  * Coarse interests only: a category id or a normalized keyword, a decayed score and when it was last
  * seen. Never the message text. Rows older than the retention window are deleted on read and write.
  */
+/**
+ * The viewer's own per-placement switch (0095). An absent row means shown. Hiding a placement does
+ * not pause a campaign and does not affect another viewer. The placement list lives in the catalog
+ * (`SERVED_PLACEMENTS`), so a new ad type appears in the settings card without a migration.
+ */
+export const adPlacementPreferences = pgTable(
+  "ad_placement_preferences",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id),
+    placement: text("placement").notNull(),
+    visible: boolean("visible").default(true).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.placement] }),
+    check("ad_placement_preferences_placement_length", sql`char_length(${t.placement}) BETWEEN 1 AND 40`),
+  ],
+);
+
 export const adInterestSignals = pgTable(
   "ad_interest_signals",
   {

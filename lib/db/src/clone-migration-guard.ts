@@ -115,6 +115,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // Ads catalog completion: one nullable daily-budget column and widened CHECKs only; no row and
   // no price is inserted, and no financial path changes.
   { tag: "0094_ad_catalog_completion", sha256: "3c482e771f2b5ee35ce8c437f54f0787ddd32ae61aa002dfda7395c2ced1d526" },
+  // Ads placement preferences: one additive table keyed by viewer and placement; no existing row
+  // changes and no campaign is touched.
+  { tag: "0095_ad_placement_preferences", sha256: "ca2f4b2aa3c85ae59ef84066a57ddb5e6b3f1d73bb28ee5b014a7807f1ee6e98" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

@@ -27,6 +27,7 @@ import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponso
 import { jassimAdsEnabled } from "./jassim-ads";
 import { recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
+import { placementAllowedForViewer } from "./ad-preferences-store";
 import type { marketFor } from "./markets";
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -81,7 +82,11 @@ export type WelcomeCard = {
   /** Truthful «لماذا أرى هذا الإعلان؟»: the viewer's own interest that matched, or the market default. */
   whyShown: string;
 };
-export type WelcomeAds = { cards: WelcomeCard[]; context?: "CONVERSATION" | "MARKET"; reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" };
+export type WelcomeAds = {
+  cards: WelcomeCard[];
+  context?: "CONVERSATION" | "MARKET";
+  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN";
+};
 
 async function whyShownText(reason: string | null | undefined): Promise<string> {
   if (reason?.startsWith("CATEGORY:")) {
@@ -131,6 +136,8 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
 export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey: string; conversationId?: string; market: Market; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   if (!isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
+  // The viewer's own switch comes before any campaign: hiding a kind of ad hides it everywhere.
+  if (!(await placementAllowedForViewer(input.actorId, WELCOME_SOURCE_PLACEMENT))) return { cards: [], reason: "HIDDEN" };
   if (input.conversationId) {
     const [conversation] = await db.select({ owner: conversations.ownerUserId }).from(conversations).where(eq(conversations.id, input.conversationId));
     if (!conversation || conversation.owner !== input.actorId) return { cards: [], reason: "NOT_OWNER" };
@@ -258,6 +265,9 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
   const contextCategory = input.categoryId ?? (input.placement === "SIDEBAR" ? await conversationAdContext(input.viewerId, input.conversationId) : undefined);
   input = { ...input, categoryId: contextCategory };
   if (!jassimAdsEnabled() || !isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
+  // The viewer's own switch comes before the campaign query, so a paid campaign can never
+  // override it, and hiding one placement leaves the others exactly as they were.
+  if (!(await placementAllowedForViewer(input.viewerId, input.placement))) return { cards: [], reason: "HIDDEN" };
   const spec = DISPLAY_PLACEMENTS[input.placement];
   const campaigns = (await db
     .select()

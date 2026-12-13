@@ -493,13 +493,28 @@ export async function adsCampaignConversationTurn(input: {
   actorId: string;
   market: Market;
   message: string;
+  /**
+   * P1: a choice the caller already read from the sentence (a legacy path's intent routed here), and
+   * the seller's own listing it named. Ownership is still re-read from the database below.
+   */
+  forced?: AdsConversationAction;
+  subjectId?: string;
 }): Promise<AdsTurnOutcome | null> {
-  const action = adsCampaignAction(input.message);
+  const action = input.forced ?? adsCampaignAction(input.message);
   const rows = await conversationRows(input.conversationId);
   const restored = restoreAdsTurn({ conversationId: input.conversationId, rows });
   // A slot, a duration or a budget question is an Ads turn only inside a campaign this
   // conversation already holds: outside it, the rest of the conversation keeps its routing.
-  if (!restored && action && ["SLOT", "DAYS", "BUDGET"].includes(action.kind)) return null;
+  // An approval word is an Ads approval only inside a campaign this conversation already holds;
+  // elsewhere it belongs to a negotiation, a deal or another review.
+  if (!restored && action && ["SLOT", "DAYS", "BUDGET", "APPROVE"].includes(action.kind)) return null;
+  // A bare yes/no answers a stop question only when one is pending in this conversation.
+  if (
+    action &&
+    (action.kind === "CONFIRM_STOP" || action.kind === "CANCEL_STOP") &&
+    adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status === "NONE"
+  )
+    return null;
   const lifecycle = ["LIST_CAMPAIGNS", "CAMPAIGN_DETAILS", "STOP_CAMPAIGN", "CONFIRM_STOP", "CANCEL_STOP"].includes(action?.kind ?? "");
   if (lifecycle && action) {
     // «نعم» (and the other confirm/cancel words) are shared with the promotion review flow.
@@ -567,7 +582,7 @@ export async function adsCampaignConversationTurn(input: {
   if (resolved.kind === "OPEN") {
     draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
     const kind = resolved.campaignType === "STORE" ? "STORE" : "LISTING";
-    const subjectId = kind === "STORE" ? draft.subjectId : draft.subjectId;
+    const subjectId = input.subjectId ?? draft.subjectId;
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind, subjectId });
     if (!owned.others.length)
       return {

@@ -666,6 +666,13 @@
       "when": 1796385600000,
       "tag": "0094_ad_catalog_completion",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1796472000000,
+      "tag": "0095_ad_placement_preferences",
+      "breakpoints": true
     }
   ]
 }
