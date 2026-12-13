@@ -191,5 +191,36 @@ await test("several fields in one card event: title, description and the seller'
   assert.equal(rows.length, 2, "one event, one new draft card");
 });
 
+await test("leave and return: the re-read conversation carries each card's own version; a phone edit from the card", async () => {
+  const conv = await newConversation(seller);
+  const first = await say(seller, conv, "أبي أبيع طاولة خشب بسعر 80 دينار");
+  assert.equal(first.surface, "SELL");
+  const second = await say(seller, conv, "الكمية 2");
+  assert.equal(second.card?.taskSeq, first.card.taskSeq + 1);
+
+  // The seller leaves; another tab or device reads the conversation again.
+  const reread = await request(`/ai/conversations/${conv}`, "GET", undefined, seller.cookie);
+  assert.equal(reread.status, 200, reread.raw);
+  const cards: any[] = [];
+  JSON.stringify(reread.data, (_k, v) => { if (v && typeof v === "object" && typeof v.taskId === "string" && v.taskId === `draft:${conv}` && typeof v.taskSeq === "number") cards.push(v); return v; });
+  const seqs = [...new Set(cards.map((c) => c.taskSeq))].sort();
+  assert.deepEqual(seqs, [first.card.taskSeq, second.card.taskSeq], "older cards keep their older version on read");
+
+  // An edit sent from the older card after returning is stale, and applies nothing.
+  const oldCard = await act(seller, conv, event(conv, `draft:${conv}`, first.card.taskSeq, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "90" }] }));
+  assert.equal(oldCard.status, 409, oldCard.raw);
+  assert.equal(oldCard.data.envelope.taskSeq, second.card.taskSeq, "the current card comes back");
+
+  // From the current card, a phone edit goes through the chat's own phone rules.
+  const phone = await act(seller, conv, event(conv, `draft:${conv}`, second.card.taskSeq, "EDIT_FIELDS", { edits: [{ field: "PHONE", value: "0791234567" }] }));
+  assert.equal(phone.status, 200, phone.raw);
+  assert.equal(phone.data.taskSeq, second.card.taskSeq + 1);
+  const sell = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).filter((r) => (r.payload as any)?.surface === "SELL").sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime());
+  assert.match(JSON.stringify((sell.at(-1)!.payload as any).draft), /0?791234567/, "the phone from the card is on the draft");
+  const badPhone = await act(seller, conv, event(conv, `draft:${conv}`, phone.data.taskSeq, "EDIT_FIELDS", { edits: [{ field: "PHONE", value: "abc" }] }));
+  assert.equal(badPhone.status, 422, badPhone.raw);
+  assert.deepEqual(badPhone.data.fields, ["PHONE"]);
+});
+
 server.close();
 await pool.end();
