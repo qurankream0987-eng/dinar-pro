@@ -59,7 +59,8 @@ export async function verifyPremiumPresentation({ browser, contextFor, openConve
       check(initialLayout.composerVisible && focusedLayout.composerVisible, "composer must stay visible before and during typing");
       check(focus.active && focus.value === "اختبار الكتابة" && (focus.outline !== "none" || beforeFocus.border !== afterFocus.border || beforeFocus.shadow !== afterFocus.shadow), "visible keyboard focus and responsive input");
       check(!initialLayout.unnamed.length && !errors.length, "named controls and no page errors");
-      check(preference === "reduce" ? entrance.every(n => n >= .999) && reduced : entrance.some(n => n < .99), `motion preference must control visible entrance${preference === "reduce" ? ` ${JSON.stringify({ entrance: entrance.filter(n => n < .999).slice(0, 3), moving: motionOf.filter(item => !(item.transition.split(",").every(t => parseFloat(t) === 0) && item.animation === "none")).slice(0, 3) })}` : ""}`);
+      // No preference: a visible entrance (fade, or the settle motion kept after the G-UX-05 LCP work).
+      check(preference === "reduce" ? entrance.every(n => n >= .999) && reduced : entrance.some(n => n < .99) || motionOf.some(item => item.animation !== "none"), `motion preference must control visible entrance${preference === "reduce" ? ` ${JSON.stringify({ entrance: entrance.filter(n => n < .999).slice(0, 3), moving: motionOf.filter(item => !(item.transition.split(",").every(t => parseFloat(t) === 0) && item.animation === "none")).slice(0, 3) })}` : ""}`);
       runs.push({ viewport, preference, initialLayout, focusedLayout, focus, beforeFocus, afterFocus, entrance, performance, reduced, errors });
       await context.close();
     }

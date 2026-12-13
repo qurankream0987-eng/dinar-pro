@@ -3,8 +3,9 @@ export async function verifyWelcomeActions({ browser, contextFor, openConversati
   const failures = [], runs = [];
   const actions = [
     ['buy','welcome-buy','send'], ['sell','welcome-sell','send'], ['compare','welcome-compare','compose'],
-    ['image','button-prompt-ابحث بالصور','image'], ['code','button-prompt-ساعدني في البرمجة','compose'],
-    ['plan','button-prompt-خطط معي','compose'], ['idea','button-prompt-اقترح فكرة','compose'],
+    ['attach','button-prompt-أرفق صورة أو مستندًا','image'],
+    ['summarize','button-prompt-لخّص لي نصًا','compose'], ['learn','button-prompt-علّمني شيئًا جديدًا','compose'],
+    ['solve','button-prompt-ساعدني في حل مشكلة','compose'],
     ['advertise','button-prompt-أنشئ إعلانًا','compose'], ['analyze','button-prompt-حلّل منتجي','compose'],
   ];
   for (const actor of ['buyer', 'anonymous']) {

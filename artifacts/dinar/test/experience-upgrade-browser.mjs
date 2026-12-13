@@ -110,7 +110,9 @@ async function openRegisteredUserJourney(browser, { clientIp } = {}) {
     const status = response.status();
     const path = new URL(response.url()).pathname;
     const injectedIdentityFailure = status === 503 && path === "/api/auth/me" && identityFailures.has(page);
-    if (((status === 404 || status === 409) && path.startsWith("/api/")) || injectedIdentityFailure) {
+    // A refused sign-in (wrong password, asserted by the journey through the card's alert) is an expected 401.
+    const refusedSignIn = status === 401 && path === "/api/auth/login" && response.request().method() === "POST";
+    if (((status === 404 || status === 409) && path.startsWith("/api/")) || injectedIdentityFailure || refusedSignIn) {
       expectedHttpRejections.push({ status, path });
       apiRejectionCounts.set(status, (apiRejectionCounts.get(status) ?? 0) + 1);
     }
@@ -119,7 +121,7 @@ async function openRegisteredUserJourney(browser, { clientIp } = {}) {
     if (message.type() !== "error") return;
     // Chromium reports fetch()'s expected authorization rejections as console errors.
     // The test asserts the actual 404/409 responses; 503 is accepted only for the explicit local identity fault above.
-    const match = message.text().match(/Failed to load resource: the server responded with a status of (404|409|503)/u);
+    const match = message.text().match(/Failed to load resource: the server responded with a status of (401|404|409|503)/u);
     if (match) {
       const status = Number(match[1]);
       const count = apiRejectionCounts.get(status) ?? 0;
@@ -437,10 +439,10 @@ try {
     try {
       let turns = 0;
       page.on("request", (requestEvent) => { if (/\/ai\/conversations\/[^/]+\/turns$|\/ai\/conversations$/u.test(requestEvent.url()) && requestEvent.method() === "POST") turns += 1; });
-      await page.getByTestId("button-prompt-ساعدني في البرمجة").click();
+      await page.getByTestId("button-prompt-لخّص لي نصًا").click();
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "input-ai-composer", undefined, { timeout: 3_000 }).catch(() => {});
       const state = await page.evaluate(() => ({ value: document.querySelector('[data-testid="input-ai-composer"]').value, focused: document.activeElement?.getAttribute("data-testid") }));
-      check(state.value === "ساعدني في البرمجة: " && state.focused === "input-ai-composer", "prefill placed in a focused composer", JSON.stringify(state));
+      check(state.value === "لخّص لي هذا النص: " && state.focused === "input-ai-composer", "prefill placed in a focused composer", JSON.stringify(state));
       await page.waitForTimeout(400);
       check(turns === 0 && (await page.locator('[data-testid^="message-user-"]').count()) === 0, "nothing was sent");
     } finally {
@@ -1526,6 +1528,8 @@ try {
         const sell = `ابي ابيع كاميرا كانون ${token}`;
         await send(page, sell);
         const register = await send(page, "ابي افتح حساب عندكم");
+        // The sign-in form is a lazily loaded surface: wait for it to mount (bounded) before counting.
+        await register.locator.getByTestId("guest-sign-in-card").waitFor({ timeout: 15_000 }).catch(() => {});
         check((await register.locator.getByTestId("guest-sign-in-card").count()) === 1, "«ابي افتح حساب عندكم» opens the sign-in card in the conversation");
         check(await register.locator.getByRole("heading", { name: "أنشئ حسابك" }).isVisible(), "a sign-up request opens the card on the register form");
         // The guest's own words for signing in, then the account button: one live form, never a stack.
@@ -2072,8 +2076,12 @@ try {
   await journey("registered-phone-signup", async () => {
     const { context, page } = await openRegisteredUserJourney(browser, { clientIp: "198.18.202.11" });
     try {
+      // Sign-up pre-selects the phone country from the device time zone: pin it to Jordan (the launch
+      // market) so the journey does not depend on the machine's own zone.
+      await (await context.newCDPSession(page)).send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Amman" });
       await page.goto("/register", { waitUntil: "domcontentloaded" });
-      const phone = String(50_000_000 + ((Date.now() + process.pid) % 999_000));
+      // Deterministic (no clock or randomness): each run uses its own fresh disposable database.
+      const phone = "790424242";
       const password = `LocalOnly-${crypto.randomUUID()}!`;
       await page.locator('input[name="displayName"]').fill(`مستخدم تدقيق ${process.env.XP_TOKEN}`);
       await page.locator('input[name="phoneNumber"]').fill(phone);

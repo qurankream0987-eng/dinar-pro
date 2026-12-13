@@ -11,11 +11,11 @@ import {
   ShoppingCart,
   Store,
   ChartColumn,
-  Image,
+  FileText,
+  GraduationCap,
+  Paperclip,
   Megaphone,
   ScanSearch,
-  CalendarCheck,
-  Code2,
   Copy,
   Lightbulb,
   MoreHorizontal,
@@ -42,10 +42,10 @@ export type WelcomeAction = {
     | "buy"
     | "sell"
     | "compare"
-    | "image"
-    | "code"
-    | "plan"
-    | "idea"
+    | "attach"
+    | "summarize"
+    | "learn"
+    | "solve"
     | "advertise"
     | "analyze";
   label: string;
@@ -79,24 +79,24 @@ export const PRIMARY_ACTIONS: readonly WelcomeAction[] = [
   },
 ];
 export const STARTERS: readonly WelcomeAction[] = [
-  { id: "image", label: "ابحث بالصور", icon: Image, attachment: true },
+  { id: "attach", label: "أرفق صورة أو مستندًا", icon: Paperclip, attachment: true },
   {
-    id: "code",
-    label: "ساعدني في البرمجة",
-    icon: Code2,
-    prefill: "ساعدني في البرمجة: ",
+    id: "summarize",
+    label: "لخّص لي نصًا",
+    icon: FileText,
+    prefill: "لخّص لي هذا النص: ",
   },
   {
-    id: "plan",
-    label: "خطط معي",
-    icon: CalendarCheck,
-    prefill: "ساعدني أخطط لـ ",
+    id: "learn",
+    label: "علّمني شيئًا جديدًا",
+    icon: GraduationCap,
+    prefill: "علّمني عن ",
   },
   {
-    id: "idea",
-    label: "اقترح فكرة",
+    id: "solve",
+    label: "ساعدني في حل مشكلة",
     icon: Lightbulb,
-    prefill: "اقترح لي فكرة عن: ",
+    prefill: "أواجه مشكلة وأريد مساعدتك في حلها: ",
   },
   {
     id: "advertise",
@@ -357,12 +357,12 @@ export const Welcome = memo(function Welcome({
       <div className="ai-welcome-copy">
         <InteractiveLogo />
         <h1>كيف أساعدك اليوم؟</h1>
-        <p>اسأل عن أي شيء، أو اشترِ وبِع بالمحادثة.</p>
+        <p>اسألني عن أي شيء، أو كلّفني بمهمة — من الكتابة والتخطيط إلى البيع والشراء.</p>
       </div>
       <div
         className="premium-primary-actions"
         role="group"
-        aria-label="التسوق والبيع والمقارنة"
+        aria-label="ابدأ مع جاسم"
       >
         {PRIMARY_ACTIONS.map((action) => (
           <button
