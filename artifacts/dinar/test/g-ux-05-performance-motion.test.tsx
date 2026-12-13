@@ -32,12 +32,9 @@ await test("G-UX-05.2 Welcome renders synchronously at full opacity without fram
   );
   assert.match(html, /كيف أساعدك اليوم؟/u);
   assert.match(html, /data-testid="welcome-logo"/);
-  // One brain, many capabilities: four primary actions, commerce is one of them.
-  for (const id of ["ask", "write", "plan", "trade"]) assert.match(html, new RegExp(`data-testid="welcome-${id}"`));
-  assert.match(html, /aria-label="ابدأ مع جاسم"/u);
-  assert.match(html, /اسألني عن أي شيء، أو كلّفني بمهمة/u);
-  assert.match(html, /أرفق صورة أو مستندًا/u);
-  assert.doesNotMatch(html, /welcome-buy|welcome-sell|welcome-compare|listing-glimpse/u, "no store-first actions or listing images on the empty screen");
+  assert.match(html, /data-testid="welcome-buy"/);
+  assert.match(html, /data-testid="welcome-sell"/);
+  assert.match(html, /data-testid="welcome-compare"/);
   assert.doesNotMatch(html, /opacity:\s*0/i, "Welcome must not render hidden at opacity:0 on frame 0");
 });
 

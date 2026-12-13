@@ -8,17 +8,16 @@ import React, {
 } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import {
+  ShoppingCart,
   Store,
   ChartColumn,
+  Image,
   Megaphone,
   ScanSearch,
+  CalendarCheck,
   Code2,
   Copy,
-  FileText,
-  GraduationCap,
   Lightbulb,
-  MessageCircleQuestion,
-  Paperclip,
   MoreHorizontal,
   Pencil,
   Trash2,
@@ -40,14 +39,13 @@ function prefersReducedMotion(): boolean {
  */
 export type WelcomeAction = {
   id:
-    | "ask"
-    | "write"
+    | "buy"
+    | "sell"
+    | "compare"
+    | "image"
+    | "code"
     | "plan"
-    | "trade"
-    | "attach"
-    | "summarize"
-    | "learn"
-    | "solve"
+    | "idea"
     | "advertise"
     | "analyze";
   label: string;
@@ -57,60 +55,48 @@ export type WelcomeAction = {
   prefill?: string;
   attachment?: boolean;
 };
-/**
- * One brain, many capabilities (docs/architecture/ONE-BRAIN-MANY-CAPABILITIES-AR.md): the first
- * screen presents a general assistant; buying and selling is one capability among four. Every
- * action only fills the composer — nothing is sent without the user.
- */
 export const PRIMARY_ACTIONS: readonly WelcomeAction[] = [
   {
-    id: "ask",
-    label: "اسأل أو تعلّم",
-    icon: MessageCircleQuestion,
-    description: "اشرح لي، لخّص، أو أجب عن أي سؤال",
-    prefill: "اشرح لي ",
+    id: "buy",
+    label: "أريد أن أشتري",
+    icon: ShoppingCart,
+    description: "ابحث عن منتج أو خدمة بسعر مناسب",
+    prompt: "أريد أن أشتري شيئًا",
   },
   {
-    id: "write",
-    label: "اكتب أو برمج",
-    icon: Code2,
-    description: "رسالة، مقال، أو كود وحلّ أخطائه",
-    prefill: "ساعدني أكتب ",
-  },
-  {
-    id: "plan",
-    label: "خطط أو حلّل",
-    icon: ChartColumn,
-    description: "خطة، قرار، أو تحليل لمشروعك",
-    prefill: "ساعدني أخطط لـ ",
-  },
-  {
-    id: "trade",
-    label: "اشترِ أو بِع",
+    id: "sell",
+    label: "أريد أن أبيع",
     icon: Store,
-    description: "ابحث عن منتج أو خدمة، أو اعرض ما تبيعه",
-    prefill: "أريد أن أشتري أو أبيع",
+    description: "اعرض منتجاتك ووصل إلى المزيد من العملاء",
+    prompt: "أريد أن أبيع شيئًا",
+  },
+  {
+    id: "compare",
+    label: "قارن الأسعار",
+    icon: ChartColumn,
+    description: "قارن بين المنتجات واختر الأفضل",
+    prefill: "أريد مقارنة الأسعار والمواصفات بين: ",
   },
 ];
 export const STARTERS: readonly WelcomeAction[] = [
-  { id: "attach", label: "أرفق صورة أو مستندًا", icon: Paperclip, attachment: true },
+  { id: "image", label: "ابحث بالصور", icon: Image, attachment: true },
   {
-    id: "summarize",
-    label: "لخّص لي نصًا",
-    icon: FileText,
-    prefill: "لخّص لي هذا النص: ",
+    id: "code",
+    label: "ساعدني في البرمجة",
+    icon: Code2,
+    prefill: "ساعدني في البرمجة: ",
   },
   {
-    id: "learn",
-    label: "علّمني شيئًا جديدًا",
-    icon: GraduationCap,
-    prefill: "علّمني عن ",
+    id: "plan",
+    label: "خطط معي",
+    icon: CalendarCheck,
+    prefill: "ساعدني أخطط لـ ",
   },
   {
-    id: "solve",
-    label: "ساعدني في حل مشكلة",
+    id: "idea",
+    label: "اقترح فكرة",
     icon: Lightbulb,
-    prefill: "أواجه مشكلة وأريد مساعدتك في حلها: ",
+    prefill: "اقترح لي فكرة عن: ",
   },
   {
     id: "advertise",
@@ -371,12 +357,12 @@ export const Welcome = memo(function Welcome({
       <div className="ai-welcome-copy">
         <InteractiveLogo />
         <h1>كيف أساعدك اليوم؟</h1>
-        <p>اسألني عن أي شيء، أو كلّفني بمهمة — من الكتابة والتخطيط إلى البيع والشراء.</p>
+        <p>اسأل عن أي شيء، أو اشترِ وبِع بالمحادثة.</p>
       </div>
       <div
         className="premium-primary-actions"
         role="group"
-        aria-label="ابدأ مع جاسم"
+        aria-label="التسوق والبيع والمقارنة"
       >
         {PRIMARY_ACTIONS.map((action) => (
           <button
