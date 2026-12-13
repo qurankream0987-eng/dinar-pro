@@ -36,7 +36,7 @@ import { aiToolRegistry as toolRegistry } from "../src/ai/tool-registry";
 import { CAPABILITY_REGISTRY } from "../src/ai/capability-registry";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { UPLOADED_PHOTO, resolveUploadedPhotos, storedPublicListingPhoto } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_CORE_ENTITY_CARDS");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -131,7 +131,7 @@ async function makeBusiness(owner: Actor, spec: {
   if (spec.publish !== false && spec.services?.length) {
     const [ownerRow] = await db.select().from(users).where(eq(users.id, owner.id));
     for (const [title, price] of spec.services)
-      await publishBusinessDraft({ businessId: operatingId, actor: ownerRow!, market: JO, body: listingBody(title, price), idempotencyKey: randomUUID() });
+      await publishBusinessDraft({ businessId: operatingId, actor: ownerRow!, market: JO, body: listingBody(title, price, { imageUrl: await storedPublicListingPhoto(owner.id) }), idempotencyKey: randomUUID() });
   }
   return { d2Id: draft.id, operatingId };
 }
@@ -294,7 +294,7 @@ await focused("CE-08", "publishing a clinic without a public phone is refused wi
   const withPhone = await getOwnBusiness(owner.id, JO, draft.id);
   assert.deepEqual(withPhone.publicationRequirements, ["صورة حقيقية واحدة على الأقل للنشاط"], "a phone alone is not enough");
   await assert.rejects(setBusinessPublication(owner.id, JO, draft.id, true), (error: any) => error.status === 409 && /صورة حقيقية/u.test(error.message));
-  await updateBusinessProfile(owner.id, JO, draft.id, { expectedRevision: withPhone.revision, photos: [UPLOADED_PHOTO] });
+  await updateBusinessProfile(owner.id, JO, draft.id, { expectedRevision: withPhone.revision, photos: [await storedPublicListingPhoto(owner.id)] });
   const published = await setBusinessPublication(owner.id, JO, draft.id, true);
   assert.equal(published.publicationStatus, "PUBLISHED");
   assert.deepEqual(published.publicationRequirements, []);

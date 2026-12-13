@@ -20,7 +20,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { UPLOADED_PHOTO, resolveUploadedPhotos, storedPublicListingPhoto } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_CORE_ENTITY_CARDS");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 
@@ -84,7 +84,7 @@ test("CEB-01 a buyer finds a clinic, a restaurant and an English result as entit
     await db.insert(businessOperatingProfiles).values({ id: operatingId, d2BusinessId: business.id, ownerUserId: owner.id, marketId: "JO", businessType: spec.type, displayName: spec.name, description: spec.description, status: "ACTIVE", profile: {} });
     const [ownerRow] = await db.select().from(users).where(eq(users.id, owner.id));
     for (const [title, price] of spec.services)
-      await publishBusinessDraft({ businessId: operatingId, actor: ownerRow!, market: JO, idempotencyKey: randomUUID(), body: { title, description: `وصف ${title} كما أعلنه النشاط`, category: "أخرى", categoryId: "other", area: "عمان", attributes: {}, unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false } } });
+      await publishBusinessDraft({ businessId: operatingId, actor: ownerRow!, market: JO, idempotencyKey: randomUUID(), body: { title, description: `وصف ${title} كما أعلنه النشاط`, category: "أخرى", categoryId: "other", area: "عمان", attributes: {}, unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: await storedPublicListingPhoto(owner.id), imageUrls: [], contactSharing: { phone: true, whatsapp: false } } });
   };
   await make(clinicOwner, { name: "عيادة الابتسامة لطب الأسنان", category: "CLINIC", type: "SERVICE_PROVIDER", description: "عيادة أسنان: تنظيف وحشوات", area: "عبدون", phone: "0791234567", visibility: "PUBLIC", services: [["تنظيف أسنان", "25.000"], ["حشوة تجميلية", "40.000"]] });
   await make(restaurantOwner, { name: "مطعم الياسمين", category: "RESTAURANT", type: "RESTAURANT", description: "مشاوي ومقبلات شامية", area: "جبل عمان", phone: "0790001111", visibility: "PUBLIC", services: [["مشاوي مشكلة", "8.500"]] });
