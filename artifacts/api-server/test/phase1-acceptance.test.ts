@@ -1939,9 +1939,12 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
       const storage = new ObjectStorageService();
       for (const objectPath of objectPaths) {
         if (!objectPath.includes("/objects/")) continue;
-        await (await storage.getObjectEntityFile(objectPath)).delete({
-          ignoreNotFound: true,
+        // Stage 0: a fixture row's stored-photo path (storedFixturePhoto) was never uploaded.
+        const file = await storage.getObjectEntityFile(objectPath).catch((error: unknown) => {
+          if (error instanceof Error && error.name === "ObjectNotFoundError") return undefined;
+          throw error;
         });
+        await file?.delete({ ignoreNotFound: true });
       }
 
       if (!dropDatabaseAfterTest) {
