@@ -139,6 +139,8 @@ export type CardEnvelopeSource = {
   resultSetId: string;
   /** The task the card belongs to. Comes from the stored task snapshot, never from the model. */
   taskId?: string;
+  /** C2: the version of that task's state this card shows (task updatedAtSeq or draft count). */
+  taskSeq?: number;
   payload: Record<string, unknown>;
   sourceTimestamp: Date;
   expiresAt?: Date | null;
@@ -290,6 +292,7 @@ export function buildCardEnvelope(source: CardEnvelopeSource): CardEnvelope | nu
     resource,
     conversationId: source.conversationId,
     ...(source.taskId ? { taskId: source.taskId } : {}),
+    ...(source.taskId && source.taskSeq !== undefined ? { taskSeq: source.taskSeq } : {}),
     context: {
       ...(role ? { role } : {}),
       marketId: source.marketId,

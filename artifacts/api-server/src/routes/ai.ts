@@ -26,6 +26,9 @@ import {
 import { refreshNegotiationPayload } from "../ai/negotiation-turn";
 import { refreshInquiryPayload } from "../ai/inquiry-turn";
 import { buildCardEnvelope } from "../ai/card-envelope";
+import { draftTaskId, handleCardAction } from "../ai/card-action-gateway";
+import { parseTaskSession } from "../ai/task-session/task-session";
+import { parseCardActionEvent } from "@workspace/api-zod/card-action";
 import { CardEnvelopeSchema, CardPresentationSchema, ComposedSurfaceSchema, ResultCompositionSchema } from "@workspace/api-zod/surface-composition";
 import { acknowledgeClientAction, refreshControlPayload } from "../ai/product-control-turn";
 import { guestUsageKey, reserveAiUsage, settleAiUsage, type AiUsageMeasurement, type AiUsageOwner } from "../lib/ai-usage";
@@ -446,6 +449,18 @@ function conversationView(row: typeof conversations.$inferSelect) {
   };
 }
 
+/** C2: the stored version of a task named by a turn's own task snapshot. */
+function storedTaskSeq(query: unknown, taskId: string): number | undefined {
+  const state = parseTaskSession((query as { taskSession?: unknown } | null)?.taskSession);
+  return state?.tasks.find((task) => task.taskId === taskId)?.updatedAtSeq;
+}
+/** C2: how many seller draft cards the conversation already holds. */
+async function draftCardCount(conversationId: string): Promise<number> {
+  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(aiUiBlocks)
+    .where(and(eq(aiUiBlocks.conversationId, conversationId), eq(aiUiBlocks.blockType, "SURFACE"), sql`${aiUiBlocks.payload}->>'surface' = 'SELL'`));
+  return row?.n ?? 0;
+}
+
 async function ownedConversation(req: any, id: string) {
   const [row] = await db
     .select()
@@ -710,13 +725,27 @@ async function freshBlocksForConversation(
       );
     for (const set of cardSets) cardExpiry.set(set.id, set.expiresAt);
   }
+  // C2: a card keeps its task and the version it was built from across reloads; an older draft
+  // card shows an older version, so acting on it is refused as stale.
+  const draftSeq = new Map(
+    surfaceBlocks.filter((item) => item.block.payload.surface === "SELL")
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((item, index) => [item, index + 1] as const),
+  );
   for (const item of surfaceBlocks) {
+    const stored = (item.block.payload as { card?: { taskId?: unknown; taskSeq?: unknown } }).card;
+    const version = draftSeq.has(item)
+      ? { taskId: draftTaskId(conversationId), taskSeq: draftSeq.get(item)! }
+      : typeof stored?.taskId === "string"
+        ? { taskId: stored.taskId, ...(typeof stored.taskSeq === "number" ? { taskSeq: stored.taskSeq } : {}) }
+        : {};
     item.block.payload.card = buildCardEnvelope({
       conversationId,
       marketId: market.id,
       currency: market.currencyCode,
       token: item.block.payload.surface,
       resultSetId: item.block.payload.resultSetId,
+      ...version,
       payload: item.block.payload as unknown as Record<string, unknown>,
       sourceTimestamp: item.createdAt,
       expiresAt: cardExpiry.get(item.block.payload.resultSetId),
@@ -2255,6 +2284,17 @@ router.post(
 );
 
 // Promotion review/cancel cards: the same authority as typing «تأكيد» or «إلغاء».
+// C2: the one gate for card events (chat and card share the task's version; stale is refused).
+router.post("/ai/conversations/:id/card-actions", requireAuth, async (req, res) => {
+  const event = parseCardActionEvent(req.body);
+  if (!event) throw fail(400, "بيانات الطلب غير صالحة");
+  const { conversation, market } = await ownedConversation(req, String(req.params.id));
+  const result = await handleCardAction({ actorId: req.actor!.id, conversationId: conversation.id, market, event });
+  const status = result.status === "APPLIED" ? 200 : result.status === "STALE" ? 409
+    : result.reason === "NOT_FOUND" ? 404 : result.reason === "FORBIDDEN" ? 403 : 422;
+  res.status(status).json(result);
+});
+
 router.post("/ai/promotion-actions/:id/action", requireAuth, async (req, res) => {
   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
   const { id } = requestData(ApplyAiEmploymentActionParams, req.params);
@@ -2607,9 +2647,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             resultSetId,
             // The task comes from the server's own turn (the stored task snapshot), never the model.
             ...(typeof (toolResult.query as { taskId?: unknown } | null)?.taskId === "string" &&
-            /^[A-Za-z0-9:_-]{4,80}$/.test(String((toolResult.query as { taskId: string }).taskId))
-              ? { taskId: String((toolResult.query as { taskId: string }).taskId) }
-              : {}),
+            /^[\p{L}\p{N}:_-]{4,80}$/u.test(String((toolResult.query as { taskId: string }).taskId))
+              ? { taskId: String((toolResult.query as { taskId: string }).taskId), taskSeq: storedTaskSeq(toolResult.query, String((toolResult.query as { taskId: string }).taskId)) }
+              // C2: a seller draft card is versioned by the conversation's draft count.
+              : toolResult.surface === "SELL" ? { taskId: draftTaskId(conversation.id), taskSeq: (await draftCardCount(conversation.id)) + 1 } : {}),
             payload: surfacePayload,
             sourceTimestamp: new Date(),
           }) ?? undefined,

@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, messages, offers, pool, users } from "@workspace/db";
 import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 
@@ -59,8 +60,9 @@ async function account(label: string): Promise<Actor> {
   assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
   return { id: c.data.user.id, cookie: c.cookie };
 }
-const photo = "https://images.example.test/listing.jpg";
 async function publish(seller: Actor, title: string, price: string) {
+  // A real upload: publication requires a photo stored by Jassim (validation unchanged).
+  const photo = await uploadListingPhoto(base, seller.cookie);
   const created = await request(
     "/listings",
     "POST",
