@@ -254,4 +254,13 @@ await test("JP-7 the create authority refuses a listing without a consented phon
   assert.equal(refused.data.code, "PUBLICATION_REQUIREMENTS");
 });
 
+await test("JP-8 dormant payout and checkout endpoints stay closed in contact-first, whatever the Whop keys", async () => {
+  assert.equal((await request("/whop/seller/onboarding", "POST", { email: "seller@example.test", title: "متجر" }, seller.cookie)).status, 409);
+  assert.equal((await request("/whop/seller/payouts-link", "POST", {}, seller.cookie)).status, 409);
+  assert.equal((await request("/whop/checkout", "POST", { orderId: randomUUID() }, buyer.cookie)).status, 409);
+  const account = await request("/whop/seller/account", "GET", undefined, seller.cookie);
+  assert.equal(account.status, 200);
+  assert.equal(account.data.enabled, false);
+});
+
 after(async () => { server.close(); await pool.end(); await localObjectStorage?.close(); });

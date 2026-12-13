@@ -2,6 +2,7 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
 import { whopConfig } from "../lib/whop/config";
+import { assertCheckoutAvailable, commerceMode } from "../lib/commerce-mode";
 import {
   createOnboardingLink,
   createPayoutsPortalLink,
@@ -71,6 +72,21 @@ router.get("/whop/status", requireAuth, (req, res) => {
     ...(req.actor?.role === "ADMIN" ? { problems: config.problems } : {}),
   });
 });
+
+/**
+ * JassimAI 1.0 owner policy: Jassim is not a financial intermediary between buyer and seller (no
+ * collection, no payouts). The Whop seller-payout and order-checkout endpoints belong to the dormant
+ * checkout module: kept intact, reachable only when BDINAR_COMMERCE_MODE=CHECKOUT, whatever the
+ * Whop keys. Admin refunds of payments that already exist stay available.
+ */
+const dormantCheckoutOnly: RequestHandler = (req, res, next) => {
+  // Reads answer «not enabled» (the pages that ask still render); writes are refused.
+  if (req.method === "GET" && commerceMode() !== "CHECKOUT")
+    return void res.json({ enabled: false, account: null, payment: null });
+  assertCheckoutAvailable();
+  next();
+};
+router.use(["/whop/seller", "/whop/checkout", "/whop/orders"], dormantCheckoutOnly);
 
 router.get("/whop/seller/account", requireAuth, async (req, res) => {
   if (!checkoutIsEnabled())
