@@ -44,6 +44,7 @@ import {
 } from "./ads-stop-confirmation.ts";
 import { campaignResults, stopStorePlacements, type CampaignResult } from "../../lib/promotion-campaigns.ts";
 import { gateCampaignCreative } from "./ads-creative-gate.ts";
+import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
 import { changePromotion } from "../../lib/promotions.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
@@ -674,7 +675,12 @@ export async function adsCampaignConversationTurn(input: {
         refusal: "CREATIVE_INVALID",
       };
     }
-    if (gate?.ok) review = { state: gate.review.state, servable: gate.servable };
+    if (gate?.ok) {
+      // The record is stored, not only computed: serving reads it, and only a reviewer can move it
+      // to APPROVED. A listing with a record is not shown until then.
+      await recordCreativeSubmission({ listingId: draft.subjectId, advertiserId: input.actorId, review: gate.review });
+      review = { state: gate.review.state, servable: gate.servable };
+    }
   }
   const turn = applyAdsCampaignTurn({
     conversationId: input.conversationId,

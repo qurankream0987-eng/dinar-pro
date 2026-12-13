@@ -214,6 +214,47 @@ router.post("/promotions/:id/actions", requireAuth, async (req, res) => {
   res.json(ChangeSellerPromotionResponse.parse(outcome.promotion));
 });
 
+/**
+ * The reviewer queue: one record per promoted listing, and one decision per call.
+ *
+ * The rules are the pure state machine in `lib/ads/moderation.ts`: an administrator may not review
+ * their own submission, a decision needs a known reason, and only APPROVED opens serving.
+ */
+const AD_REVIEW_DECISIONS = ["START_REVIEW", "APPROVE", "REQUEST_CHANGES", "REJECT"] as const;
+
+router.get("/admin/ads/reviews", requireAuth, requirePromotionAdmin, async (req, res) => {
+  const state = typeof req.query.state === "string" ? req.query.state : undefined;
+  const { listCreativeReviews } = await import("../lib/ads/ad-review-store");
+  const reviews = await listCreativeReviews(state ? { state: state as never } : {});
+  res.set("Cache-Control", "no-store").json({ reviews });
+});
+
+router.post("/admin/ads/reviews/:listingId/decision", requireAuth, requirePromotionAdmin, async (req, res) => {
+  const body = (req.body ?? {}) as { decision?: unknown; reason?: unknown; note?: unknown };
+  const decision = typeof body.decision === "string" ? body.decision : "";
+  if (!(AD_REVIEW_DECISIONS as readonly string[]).includes(decision)) {
+    throw fail(400, "قرار غير معروف: استخدم START_REVIEW أو APPROVE أو REQUEST_CHANGES أو REJECT");
+  }
+  const { decideCreativeReview } = await import("../lib/ads/ad-review-store");
+  const actorId = req.actor!.id;
+  const reason = typeof body.reason === "string" ? body.reason : "";
+  const note = typeof body.note === "string" ? body.note : undefined;
+  const event =
+    decision === "START_REVIEW"
+      ? ({ type: "START_REVIEW", actorId, actorRole: "REVIEWER" } as const)
+      : decision === "APPROVE"
+        ? ({ type: "APPROVE", actorId, actorRole: "REVIEWER" } as const)
+        : decision === "REQUEST_CHANGES"
+          ? ({ type: "REQUEST_CHANGES", actorId, actorRole: "REVIEWER", reason, note } as const)
+          : ({ type: "REJECT", actorId, actorRole: "REVIEWER", reason, note } as const);
+  const outcome = await decideCreativeReview({ listingId: String(req.params.listingId), event });
+  if (!outcome.ok) {
+    res.status(409).json({ error: outcome.message, code: outcome.code });
+    return;
+  }
+  res.json({ listingId: String(req.params.listingId), state: outcome.state });
+});
+
 router.get(
   "/admin/markets/:marketId/promotions",
   requireAuth,

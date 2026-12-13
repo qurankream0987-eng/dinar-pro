@@ -673,6 +673,13 @@
       "when": 1796472000000,
       "tag": "0095_ad_placement_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1796558400000,
+      "tag": "0096_ad_creative_reviews",
+      "breakpoints": true
     }
   ]
 }

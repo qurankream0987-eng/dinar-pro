@@ -28,6 +28,7 @@ import { jassimAdsEnabled } from "./jassim-ads";
 import { recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
 import { placementAllowedForViewer } from "./ad-preferences-store";
+import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -185,11 +186,15 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
     .from(offers)
     .innerJoin(users, eq(users.id, offers.sellerId))
     .where(inArray(offers.id, [...new Set(campaigns.map((row) => row.listingId))]));
+  // A listing whose creative is still under review is not served. A listing with no review row
+  // keeps the behaviour it had before reviews existed.
+  const stopped = await listingsStoppedByReview(listings.map((row) => row.offer.id));
   const profile = await interestProfile(input.actorId, now);
   const scored: { id: string; listingId: string; promotionId: string; score: number; reason: string | null }[] = [];
   for (const row of listings) {
     const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market);
     if (!eligible.ok) continue;
+    if (stopped.has(row.offer.id)) continue;
     const campaign = campaigns.find((item) => item.listingId === row.offer.id)!;
     const data = row.offer.data as { title?: string; description?: string; tags?: string[]; categoryId?: string };
     const match = interestMatch(profile, {
@@ -289,9 +294,11 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       .from(offers)
       .innerJoin(users, eq(users.id, offers.sellerId))
       .where(inArray(offers.id, [...new Set(campaigns.map((row) => row.listingId))]));
+    const stopped = await listingsStoppedByReview(listings.map((row) => row.offer.id));
     for (const row of listings) {
       const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market);
       if (!eligible.ok) continue;
+      if (stopped.has(row.offer.id)) continue;
       if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
       // Hero and sidebar show the product image: a listing without a photo is not shown there.
       if (!listingImage(row.offer.data as { imageUrl?: unknown; imageUrls?: unknown })) continue;

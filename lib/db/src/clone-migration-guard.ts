@@ -118,6 +118,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // Ads placement preferences: one additive table keyed by viewer and placement; no existing row
   // changes and no campaign is touched.
   { tag: "0095_ad_placement_preferences", sha256: "ca2f4b2aa3c85ae59ef84066a57ddb5e6b3f1d73bb28ee5b014a7807f1ee6e98" },
+  // Ads creative reviews: one additive table keyed by listing; no existing row changes and no
+  // campaign is cancelled.
+  { tag: "0096_ad_creative_reviews", sha256: "4521f859e839843dbe50ddf313422c5bda18205df0ee69461ce0e81e99c51bfd" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
