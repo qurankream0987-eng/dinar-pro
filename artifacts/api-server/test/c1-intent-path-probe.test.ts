@@ -23,6 +23,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const run = randomUUID().slice(0, 6);
@@ -77,7 +78,7 @@ const conversation = async (actor: Actor) => (await request("/ai/conversations",
 async function publish(seller: Actor, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;
@@ -97,7 +98,18 @@ const MESSAGES: Array<[string, string]> = [
   ["write", "اكتب لي رسالة اعتذار لصديقي"], ["fact", "ما هي عاصمة اليابان"],
   ["cook", "بدي أطبخ عشا سريع"], ["code", "كيف أكتب حلقة for في بايثون"],
   ["show-me-battery", "ورني بطاريات"], ["need-charger", "محتاج شاحن"],
+  // Regression guards for the two C1 fixes (legitimate commerce and memory must still work).
+  ["food-search", "بدي برجر"], ["hungry-plus-item", "انا جوعان بدي برجر"],
+  ["sell", "أبي أبيع لابتوب ديل مستعمل بسعر 200 دينار"], ["my-listings", "اعرض اعلاناتي"],
+  ["memory-remember", "تذكر أني أحب التخييم"], ["memory-third-party", "كنت أبحث عن التخييم لصديقي، ليس لي"],
+  ["gift-for-friend-search", "ابحث عن ساعة هدية لصديقي"],
 ];
+const seller = await account("seller");
+await publish(seller, "بطارية خارجية 20000 ملي أمبير", "20");
+await publish(seller, "حذاء ركض رياضي خفيف", "35");
+await publish(seller, "هاتف سامسونج A55 مستعمل", "190");
+await publish(seller, "برجر لحم مشوي وجبة", "4");
+await publish(seller, "ساعة يد رجالية هدية", "30");
 const buyer = await account("buyer");
 const rows: any[] = [];
 await test("C1 intent path per message (LEGACY)", async () => {

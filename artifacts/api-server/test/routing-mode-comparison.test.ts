@@ -21,6 +21,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const run = randomUUID().slice(0, 6);
@@ -75,7 +76,7 @@ const conversation = async (actor: Actor) => (await request("/ai/conversations",
 async function publish(seller: Actor, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

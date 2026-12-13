@@ -36,6 +36,7 @@ import { saleReportStatus } from "../src/lib/seller-contact";
 import { auditPublicationRequirements } from "../src/lib/publication-audit";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_CONTACT_FIRST");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -103,7 +104,9 @@ const body = (title: string, price: string, extra: Record<string, unknown> = {})
   unitPrice: price, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: IMG(title.replace(/\s+/g, "-")), imageUrls: [], contactSharing: CONSENT, ...extra,
 });
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
-  const created = await request("/listings", "POST", body(title, price, extra), actor.cookie);
+  // Publication requires a photo uploaded to Jassim by the publishing seller (owner decision 2026-12-12).
+  const photo = "imageUrl" in extra ? {} : { imageUrl: await uploadListingPhoto(base, actor.cookie) };
+  const created = await request("/listings", "POST", body(title, price, { ...photo, ...extra }), actor.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data as { id: string };
 }
@@ -155,16 +158,19 @@ await check("CF-02", "server refuses publication without a real image or without
 });
 
 let gallery: { id: string };
+let mainPhoto = "";
 await check("CF-03", "one image and several images keep their order; up to three phones under one consent", async () => {
-  const single = await publish(seller, "شامبو للشعر الجاف", "4.500");
+  const singlePhoto = await uploadListingPhoto(base, seller.cookie);
+  const single = await publish(seller, "شامبو للشعر الجاف", "4.500", { imageUrl: singlePhoto });
   const one = await request(`/listings/${single.id}`, "GET", undefined, buyer.cookie);
   assert.equal(one.status, 200, one.raw);
-  assert.equal(one.data.imageUrl, IMG("شامبو-للشعر-الجاف"));
+  assert.equal(one.data.imageUrl, singlePhoto);
+  mainPhoto = await uploadListingPhoto(base, seller.cookie);
   gallery = await publish(seller, "جوال سامسونج مستعمل", "180", {
-    imageUrl: IMG("main"), imageUrls: [IMG("side"), IMG("back")], extraContactPhones: ["+96555123456", "0791234567"],
+    imageUrl: mainPhoto, imageUrls: [IMG("side"), IMG("back")], extraContactPhones: ["+96555123456", "0791234567"],
   });
   const many = await request(`/listings/${gallery.id}`, "GET", undefined, buyer.cookie);
-  assert.equal(many.data.imageUrl, IMG("main"), "main image first");
+  assert.equal(many.data.imageUrl, mainPhoto, "main image first");
   assert.deepEqual(many.data.imageUrls, [IMG("side"), IMG("back")], "order preserved");
   const tooMany = await request("/listings", "POST", body("أرقام كثيرة", "5", { extraContactPhones: ["+96555123450", "+96555123451", "+96555123452"] }), seller.cookie);
   assert.equal(tooMany.status, 400, tooMany.raw);
@@ -181,7 +187,7 @@ await check("CF-04", "«تواصل مع البائع»: guests sign in, owners a
   assert.deepEqual(contact.data.phones.slice(1).map((phone: { e164: string }) => phone.e164), ["+96555123456", "+962791234567"]);
   for (const phone of contact.data.phones) assert.match(phone.e164, /^\+[1-9]\d{6,14}$/);
   assert.equal(contact.data.unitPrice, "180.000", "declared price stays visible");
-  assert.deepEqual(contact.data.images, [IMG("main"), IMG("side"), IMG("back")]);
+  assert.deepEqual(contact.data.images, [mainPhoto, IMG("side"), IMG("back")]);
   assert.equal(contact.data.whatsapp, null, "WhatsApp only with its own consent");
   const again = await request(`/listings/${gallery.id}/contact`, "POST", {}, buyer.cookie);
   assert.equal(again.data.saleReportId, contact.data.saleReportId, "one sale question per buyer and listing");
@@ -202,7 +208,7 @@ await check("CF-06", "consent withdrawal hides the listing immediately; the owne
   const temp = await publish(seller, "سماعة بلوتوث مؤقتة", "20");
   assert.ok((await searchIds("سماعة بلوتوث")).includes(temp.id));
   const current = await request(`/listings/${temp.id}`, "GET", undefined, seller.cookie);
-  const revoked = await request(`/listings/${temp.id}`, "PATCH", { ...body("سماعة بلوتوث مؤقتة", "20"), contactSharing: { phone: false, whatsapp: false }, expectedVersion: current.data.version }, seller.cookie);
+  const revoked = await request(`/listings/${temp.id}`, "PATCH", { ...body("سماعة بلوتوث مؤقتة", "20"), imageUrl: current.data.imageUrl, contactSharing: { phone: false, whatsapp: false }, expectedVersion: current.data.version }, seller.cookie);
   assert.equal(revoked.status, 200, revoked.raw);
   assert.equal((await searchIds("سماعة بلوتوث")).includes(temp.id), false, "hidden from search");
   assert.equal((await request(`/listings/${temp.id}`, "GET", undefined, buyer.cookie)).status, 404, "hidden from buyers");
