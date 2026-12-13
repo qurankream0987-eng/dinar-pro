@@ -667,8 +667,10 @@ for (const sellerCase of sellerGeneralityCases) {
       category: sellerCase.category,
       title: sellerCase.detail,
       description: sellerCase.detail,
-      price: "بدون سعر",
-      unitPrice: "بدون سعر",
+      // Owner rule (publication requirements): a published listing has a definite price, so the
+      // seller who first said «بدون سعر» names an amount before the review.
+      price: "50",
+      unitPrice: "50",
       quantity: sellerCase.id === "S-G03" ? "حسب الطلب" : "قطعة واحدة",
       area: "عمّان",
       city: "عمّان",
@@ -706,8 +708,7 @@ for (const sellerCase of sellerGeneralityCases) {
     const listing = await request(`/listings/${listingId}`, "GET", undefined, actor.cookie);
     assert.equal(listing.status, 200, listing.raw);
     assert.equal(listing.data.id, listingId);
-    assert.equal(listing.data.pricingMode, "OPEN_TO_OFFERS");
-    assert.equal(listing.data.unitPrice, null);
+    assert.notEqual(listing.data.unitPrice, null, "a definite price (publication requirements)");
 
     const history = await request(`/ai/conversations/${conv}`, "GET", undefined, actor.cookie);
     assert.equal(history.status, 200, history.raw);
