@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import * as Surfaces from "@workspace/api-zod/surface-composition";
 import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { AIProviderError, type ConversationModelGateway } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -116,7 +117,7 @@ function cardOf(block: any) {
 async function publish(actor: Actor, title: string, quantity: number, price = "3", pricingMode = "NEGOTIABLE") {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", pricingMode, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: quantity, fulfilmentType: "PICKUP", pricingMode, imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;

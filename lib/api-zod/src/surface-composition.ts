@@ -418,6 +418,8 @@ export const CardEnvelopeSchema = z.object({
   }).strict(),
   conversationId: z.string().uuid(),
   taskId: z.string().trim().min(1).max(200).optional(),
+  /** C2: the task's updatedAtSeq this card was built from; sent back as expectedTaskSeq. */
+  taskSeq: z.number().int().nonnegative().optional(),
   context: z.object({
     role: z.enum(CARD_ROLES).optional(),
     marketId: z.string().trim().min(1).max(64),
