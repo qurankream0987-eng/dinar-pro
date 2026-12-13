@@ -23,7 +23,7 @@ await build({
 });
 const DEAD_DATABASE = "postgresql://benchmark@127.0.0.1:1/dinar_test_benchmark_no_database?sslmode=disable";
 const passthrough = ["PATH", "TMPDIR", "LANG", "LC_ALL", "TZ", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE",
-  "STAGE1_OUT", "STAGE1_MODELS", "STAGE1_REPS", "STAGE1_MAX_CALLS", "STAGE1_SPLITS", "STAGE1_ONLY", "STAGE1_IMAGES"];
+  "STAGE1_OUT", "STAGE1_MODELS", "STAGE1_REPS", "STAGE1_MAX_CALLS", "STAGE1_SPLITS", "STAGE1_PROVIDER", "STAGE1_CONCURRENCY", "STAGE1_ONLY", "STAGE1_IMAGES"];
 const env = Object.fromEntries(passthrough.filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]]));
 Object.assign(env, { NODE_ENV: "development", DATABASE_URL: DEAD_DATABASE, DINAR_DEV_DATABASE_URL: DEAD_DATABASE, DINAR_BENCHMARK_ISOLATED: "1", NODE_USE_ENV_PROXY: "1" });
 const result = spawnSync(process.execPath, [".test-build/stage1-intelligence-benchmark.mjs", ...process.argv.slice(2)], { stdio: "inherit", env });

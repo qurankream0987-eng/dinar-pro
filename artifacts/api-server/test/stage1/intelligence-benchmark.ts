@@ -29,7 +29,11 @@ if (!["plan", "simulate", "run"].includes(mode)) throw new Error("Mode must be p
 if (process.env.NODE_ENV === "production" || process.env.RAILWAY_ENVIRONMENT !== undefined || process.env.REPLIT_DEPLOYMENT !== undefined)
   throw new Error("The Stage 1 benchmark never runs in a deployment.");
 
-const APPROVED = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"];
+/** OPENROUTER: the free :free pool. GOOGLE: Google AI Studio's OpenAI-compatible endpoint (owner key, $3 cap). */
+const provider = (process.env.STAGE1_PROVIDER ?? "OPENROUTER") as "OPENROUTER" | "GOOGLE";
+if (!["OPENROUTER", "GOOGLE"].includes(provider)) throw new Error("STAGE1_PROVIDER must be OPENROUTER or GOOGLE.");
+const GOOGLE_BASE = "https://generativelanguage.googleapis.com/v1beta/openai";
+const APPROVED = provider === "GOOGLE" ? ["gemma-4-31b-it", "gemma-4-26b-a4b-it"] : ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"];
 const models = (process.env.STAGE1_MODELS ?? APPROVED.join(",")).split(",").map((m) => m.trim()).filter(Boolean);
 for (const model of models) if (!APPROVED.includes(model)) throw new Error(`Only the approved free Gemma models may run here; refused ${model}.`);
 const reps = Math.max(1, Math.min(5, Number(process.env.STAGE1_REPS ?? 3)));
@@ -68,7 +72,7 @@ type Gateway = Awaited<ReturnType<typeof createConversationModelGateway>>;
 
 const commit = (() => { try { return readFileSync(resolve(repo, ".git/HEAD"), "utf8").trim(); } catch { return "unknown"; } })();
 const head = commit.startsWith("ref: ") ? readFileSync(resolve(repo, ".git", commit.slice(5)), "utf8").trim() : commit;
-const settings = { temperature: "provider default", maxOutputTokens: 2048, timeoutMs: 60_000, maxRetries: 0, toolChoice: "AUTO", promptVersion: `conversationGuidance@${head.slice(0, 12)}` };
+const settings = { provider, temperature: "provider default", maxOutputTokens: 2048, timeoutMs: 120_000, maxRetries: 0, toolChoice: "AUTO", promptVersion: `conversationGuidance@${head.slice(0, 12)}` };
 
 // ---------- resume ----------
 type Row = { model: string; caseId: string; rep: number; outcome: string };
@@ -86,7 +90,7 @@ const rateLimitStreak = new Map<string, number>();
 const unavailable = new Set<string>();
 let stopped: string | undefined;
 const record = (row: Record<string, unknown>) => appendFileSync(resultsPath, JSON.stringify({ caseset: CASESET_VERSION, measurement: mode === "run" ? "LIVE_GEMMA_FREE" : "LOCAL_SIMULATION", commit: head, settings, at: new Date().toISOString(), ...row }) + "\n");
-const classify = (text: string) => /429|rate.?limit/i.test(text) ? "RATE_LIMITED" : /timeout|TIMEOUT|abort/i.test(text) ? "TIMEOUT" : "PROVIDER_ERROR";
+const classify = (text: string) => /429|503|rate.?limit|UNAVAILABLE|high demand/i.test(text) ? "RATE_LIMITED" : /timeout|TIMEOUT|abort/i.test(text) ? "TIMEOUT" : "PROVIDER_ERROR";
 
 /** Records the model's raw tool-call arguments for each call (the parsed turn drops opaque fields). */
 function recordingGateway(inner: Gateway): Gateway & { last?: { name: string; arguments: string; usage?: unknown; actualModel?: string; provider?: string } } {
@@ -114,6 +118,18 @@ function simulatedGateway(model: string): Gateway {
 
 async function gatewayFor(model: string): Promise<Gateway> {
   if (mode === "simulate") return simulatedGateway(model);
+  if (provider === "GOOGLE")
+    return createConversationModelGateway({
+      NODE_ENV: "development",
+      DINAR_AI_PROVIDER: "OPENAI_COMPATIBLE",
+      DINAR_AI_BASE_URL: GOOGLE_BASE,
+      DINAR_AI_MODEL: model,
+      DINAR_AI_API_KEY: "proxy-injected",
+      DINAR_AI_TOOL_CHOICE: "AUTO",
+      DINAR_AI_MAX_RETRIES: "0",
+      DINAR_AI_MAX_OUTPUT_TOKENS: String(settings.maxOutputTokens),
+      DINAR_MODEL_TIMEOUT_MS: String(settings.timeoutMs),
+    });
   return createConversationModelGateway({
     NODE_ENV: "development",
     DINAR_AI_PROVIDER: "OPENROUTER",
@@ -191,7 +207,7 @@ async function runVision(model: string, item: VisionCase, rep: number) {
   const env = {
     NODE_ENV: "development",
     DINAR_AI_VISION_PROVIDER: "OPENAI_COMPATIBLE",
-    DINAR_AI_VISION_BASE_URL: "https://openrouter.ai/api/v1",
+    DINAR_AI_VISION_BASE_URL: provider === "GOOGLE" ? GOOGLE_BASE : "https://openrouter.ai/api/v1",
     DINAR_AI_VISION_MODEL: model,
     DINAR_AI_VISION_TOOL_CHOICE: "REQUIRED",
     DINAR_AI_VISION_API_KEY: "proxy-injected",
@@ -236,22 +252,31 @@ async function runVision(model: string, item: VisionCase, rep: number) {
   return outcome;
 }
 
-// Interleave models per case so a quota stop leaves comparable coverage for both.
-outer: for (let rep = 1; rep <= reps; rep += 1) {
-  for (const item of [...textCases, ...visionCases]) {
-    for (const model of models) {
-      if (done.has(`${model}|${item.id}|${rep}`) || unavailable.has(model)) continue;
-      if (calls >= maxCalls) { stopped = "INVOCATION_CALL_CAP"; break outer; }
-      const outcome = "image" in item
-        ? await runVision(model, item, rep)
-        : await runText(model, recordingGateway(await gatewayFor(model)), item, rep);
-      console.log(`${model.padEnd(32)} rep${rep} ${item.id.padEnd(24)} ${outcome}`);
-      const streak = outcome === "RATE_LIMITED" ? (rateLimitStreak.get(model) ?? 0) + 1 : 0;
-      rateLimitStreak.set(model, streak);
-      // A model whose shared free pool refuses 2 calls in a row is skipped for this invocation.
-      if (streak >= 2) unavailable.add(model);
-      if (unavailable.size === models.length) { stopped = "UPSTREAM_RATE_LIMIT_ALL_MODELS"; break outer; }
-    }
+// Interleave models per case so a quota stop leaves comparable coverage for both. STAGE1_CONCURRENCY
+// workers share one ordered queue; a model refused (429/503) 3 times in a row is skipped.
+const concurrency = Math.max(1, Math.min(6, Number(process.env.STAGE1_CONCURRENCY ?? 1)));
+const queue: { model: string; item: TextCase | VisionCase; rep: number }[] = [];
+for (let rep = 1; rep <= reps; rep += 1)
+  for (const item of [...textCases, ...visionCases])
+    for (const model of models)
+      if (!done.has(`${model}|${item.id}|${rep}`)) queue.push({ model, item, rep });
+let issued = 0;
+async function worker() {
+  for (let next = queue.shift(); next; next = queue.shift()) {
+    const { model, item, rep } = next;
+    if (unavailable.has(model)) continue;
+    if (issued >= maxCalls) { stopped = "INVOCATION_CALL_CAP"; return; }
+    issued += 1;
+    const outcome = "image" in item
+      ? await runVision(model, item, rep)
+      : await runText(model, recordingGateway(await gatewayFor(model)), item, rep);
+    console.log(`${model.padEnd(32)} rep${rep} ${item.id.padEnd(24)} ${outcome}`);
+    const refused = outcome === "RATE_LIMITED" || outcome === "PROVIDER_ERROR";
+    const streak = refused ? (rateLimitStreak.get(model) ?? 0) + 1 : 0;
+    rateLimitStreak.set(model, streak);
+    if (streak >= 3) unavailable.add(model);
+    if (unavailable.size === models.length) { stopped = "PROVIDER_REFUSING_ALL_MODELS"; return; }
   }
 }
+await Promise.all(Array.from({ length: concurrency }, worker));
 console.log("STAGE1_DONE", JSON.stringify({ calls, stopped: stopped ?? null, results: resultsPath }));
