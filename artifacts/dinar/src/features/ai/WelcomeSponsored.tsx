@@ -20,6 +20,7 @@ type Card = {
   sellerName: string;
   label: string;
   path: string;
+  whyShown?: string;
 };
 
 const NONCE_KEY = "jassim-welcome-key";
@@ -135,6 +136,11 @@ export const WelcomeSponsored = memo(function WelcomeSponsored({ conversationId 
                   <ShoppingCart size={13} />
                 </span>
               </span>
+              {card.whyShown ? (
+                <span className="welcome-sponsored-why" data-testid="welcome-sponsored-why" title="لماذا أرى هذا الإعلان؟">
+                  {card.whyShown}
+                </span>
+              ) : null}
             </span>
           </Link>
         ))}
