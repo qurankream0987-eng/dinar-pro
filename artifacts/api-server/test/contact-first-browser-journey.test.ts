@@ -7,6 +7,7 @@
  * button, and the buyer's own sale question — at 320, 390, 768 and 1440 px, Arabic and English.
  */
 import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -70,7 +71,8 @@ test("CFB-01 a buyer finds an offer, sees its photos, contacts the seller by tel
     title, description: `${title} — بحالة ممتازة مع الملحقات`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
     attributes: {}, unitPrice: "65", inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
     imageUrl: "https://images.example.test/vacuum-main.jpg",
-    imageUrls: ["https://images.example.test/vacuum-side.jpg", "https://images.example.test/vacuum-box.jpg"],
+    // Stage 0: the publication rule's photo uploaded to Jassim, after the seller's three gallery images.
+    imageUrls: ["https://images.example.test/vacuum-side.jpg", "https://images.example.test/vacuum-box.jpg", await uploadListingPhoto(`${origin}/api`, seller.cookie)],
     contactSharing: { phone: true, whatsapp: false },
     extraContactPhones: ["0791234567"],
   }, seller.cookie);
