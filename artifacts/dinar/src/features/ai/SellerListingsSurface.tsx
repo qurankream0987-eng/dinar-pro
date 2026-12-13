@@ -56,12 +56,14 @@ export default function SellerListingsSurface({
   });
   const changeStatus = useChangeListingStatus();
   const archive = useArchiveListing();
-  const promotionProducts = useGetPromotionProducts();
   const previewPromotion = usePreviewListingPromotion();
   const confirmPromotion = useConfirmListingPromotion();
   const [pending, setPending] = useState<PendingAction>(null);
   const [actionError, setActionError] = useState("");
   const [promotionTarget, setPromotionTarget] = useState<Offer | null>(null);
+  // Promotion products load only when the seller opens a promotion: a disabled promotions
+  // feature must not fail the listings surface on every visit.
+  const promotionProducts = useGetPromotionProducts({ query: { queryKey: getGetPromotionProductsQueryKey(), enabled: Boolean(promotionTarget), retry: false } });
   const [promotionProductId, setPromotionProductId] = useState("");
   const [promotionPreview, setPromotionPreview] =
     useState<PromotionPreview | null>(null);

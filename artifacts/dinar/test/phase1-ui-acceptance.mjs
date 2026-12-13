@@ -45,6 +45,7 @@ let publishedOfferId;
 let photoOfferId;
 const publishedOfferIds = [];
 const uploadedPhotoPaths = [];
+let goldenPhotoPaths = [];
 let goldenOrderId;
 let failure;
 
@@ -491,7 +492,7 @@ try {
   let ids = await latestResultIds();
   assert.ok(
     expectedInitialCarIds.every((id) => ids.includes(id)),
-    "car search should render every acceptance fixture alongside normal seed results",
+    `car search should render every acceptance fixture alongside normal seed results; shown ${JSON.stringify(ids)}, expected ${JSON.stringify(expectedInitialCarIds)}, reply: ${(await page.locator('[data-testid^="message-assistant-"]').last().innerText().catch(() => "")).slice(0, 400)}`,
   );
   await sendTurn("2022 وفوق");
   await sendTurn("أقل من 20 ألف");
@@ -861,6 +862,7 @@ try {
   await sendTurn(photoPrompt);
   await waitForPhotoUploadCount(uploadsBefore + 2);
   const photoPaths = uploadedPhotoPaths.slice(uploadsBefore);
+  goldenPhotoPaths = [...photoPaths];
   assert.equal(photoPaths.length, 2);
   const photoPublishButton = page.getByRole("button", {
     name: "نشر العرض",
@@ -1169,6 +1171,7 @@ try {
         photoOfferId,
         publishedOfferIds,
         uploadedPhotoPaths,
+        goldenPhotoPaths,
         goldenOrderId,
         failure,
       },

@@ -543,7 +543,10 @@ async function resolveConversationReference(
 }
 
 /** An explicit request to sell or publish (mirrors the composer's saleRequested). */
-const SALE_REQUEST = /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u;
+const SALE_WORDS = /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u;
+/** An offer stated with its own price («السعر 430 دينار») is a sale even without «أبيع»; a question about a price is not. */
+const STATED_PRICE = /(?:السعر|سعره|سعرها|بسعر)\s*[:：]?\s*\d|\d[\d.,]*\s*(?:دينار|د\.ا|دولار|ريال|درهم|جنيه|ليرة|JOD|KWD|USD|SAR|AED)/iu;
+const SALE_REQUEST = { test: (text: string) => SALE_WORDS.test(text) || (STATED_PRICE.test(text) && !/[؟?]|(?:^|\s)هل(?:\s|$)/u.test(text)) };
 function clarify(prompt?: string): { tool: string; version: number; result: ToolResult } {
   return {
     tool: "openSurface",
@@ -1931,7 +1934,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   }
   // One brain: photos alone are not a sale. They continue an open draft or an explicit sale
   // request; otherwise Jassim asks what to do with them instead of opening a listing draft.
-  if (hasListingPhotos && surface !== "SELL" && !SALE_REQUEST.test(context.message) && !(await hasActiveListingDraft(context.conversationId))) {
+  if (hasListingPhotos && surface !== "SELL" && !SALE_REQUEST.test(context.message) && !(await hasResumableListingDraft(context.conversationId))) {
     options.onToolSelected?.("openSurface");
     return clarify("وصلتني الصور. ماذا تريد أن أفعل بها؟ إن أردت شرحها أو البحث عن مشابه أرسل صورة واحدة مع سؤالك، وإن أردت بيع ما فيها قل «أريد أن أبيع هذا».");
   }

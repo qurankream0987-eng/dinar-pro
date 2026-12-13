@@ -36,6 +36,11 @@ const contexts = [];
 let page;
 const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
 if (process.env.DINAR_TEST_STORAGE_HOST) allowedHosts.add(process.env.DINAR_TEST_STORAGE_HOST); // the loopback photo store
+// The configured S3 emulator of a local run is the same loopback photo store; any other host stays external.
+try {
+  const storage = new URL(process.env.OBJECT_STORAGE_S3_ENDPOINT ?? "");
+  if (["127.0.0.1", "localhost", "[::1]"].includes(storage.hostname)) allowedHosts.add(storage.host);
+} catch {}
 const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 
 async function settle() {

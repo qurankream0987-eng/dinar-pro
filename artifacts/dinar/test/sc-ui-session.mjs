@@ -5,8 +5,22 @@ import assert from "node:assert/strict";
  * users can act in the same run (and at the same moment) without sharing a page. The API is
  * reached through the web origin exactly as the app does; only the session cookie differs.
  */
+function localStorageEndpointHost(endpoint) {
+  if (!endpoint) return undefined;
+  try {
+    const url = new URL(endpoint);
+    return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ? url.host : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createRecorder(webBase, apiOrigin) {
   const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
+  // A local test run serves photos from its own configured S3 emulator. Only that exact endpoint,
+  // and only on loopback, is part of the system under test; every other host stays external.
+  const storage = localStorageEndpointHost(process.env.OBJECT_STORAGE_S3_ENDPOINT);
+  if (storage) allowedHosts.add(storage);
   const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
   return { allowedHosts, fontHosts, checks: [], steps: [], modelFallbacks: [], pageErrors: [], consoleErrors: [], externalRequests: [], horizontalOverflow: 0 };
 }

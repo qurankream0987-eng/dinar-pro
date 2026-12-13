@@ -102,6 +102,19 @@ await test("NI-03 listing photos without a sale request or open draft: a questio
 await test("NI-04 explicit sale request with photos still opens the sale draft (commerce preserved)", async () => {
   const a = await upload(buyer, "listing-photos"), id = await conversation(buyer);
   const r = await call(`/ai/conversations/${id}/turns`, buyer, { message: "أريد انشر إعلان", imageObjectPaths: [a] });
+await test("NI-05 an item described with its own price is a sale even without «أبيع»", async () => {
+  const a = await upload(buyer, "listing-photos"), b = await upload(buyer, "listing-photos"), id = await conversation(buyer);
+  const r = await call(`/ai/conversations/${id}/turns`, buyer, { message: "آيفون 15 برو 256 جيجا مستعمل نظيف، السعر 430 دينار، الكمية 1، موجود بعمان", imageObjectPaths: [a, b] });
+  assert.equal(r.response.status, 200, r.text);
+  assert.ok(sellOf(r.text), r.text.slice(0, 400)); assert.doesNotMatch(r.text, /ماذا تريد أن أفعل بها/);
+});
+await test("NI-06 a question about a price with photos is not a sale: Jassim asks first", async () => {
+  const a = await upload(buyer, "listing-photos"), id = await conversation(buyer);
+  const r = await call(`/ai/conversations/${id}/turns`, buyer, { message: "وجدته بـ 30 دينار، هل هو سعر جيد؟", imageObjectPaths: [a] });
+  assert.equal(r.response.status, 200, r.text);
+  assert.ok(!r.text.includes('"draftStep"'), r.text.slice(0, 400));
+});
+
   assert.equal(r.response.status, 200, r.text);
   assert.ok(sellOf(r.text), r.text.slice(0, 400));
   const b = await upload(buyer, "listing-photos");

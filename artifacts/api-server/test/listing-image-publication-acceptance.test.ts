@@ -312,6 +312,8 @@ function listingBody(title: string, imagePath: string) {
     fulfilmentType: "PICKUP",
     imageUrl: imagePath,
     imageUrls: [],
+    // Contact-first rule: the seller agrees to show the registered number.
+    contactSharing: { phone: true, whatsapp: false },
   };
 }
 

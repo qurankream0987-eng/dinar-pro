@@ -175,6 +175,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
   const ownedOfferIds: string[] = [];
   const conversationIds: string[] = [];
   const uploadedPhotoObjectPaths: string[] = [];
+  const goldenPhotoObjectPaths: string[] = [];
   const initialAuditIds = new Set<string>();
   const modelCalls: Array<{ phrase: string; calls: number }> = [];
   let cookie = "";
@@ -1407,6 +1408,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
             (path: unknown): path is string => typeof path === "string",
           ),
         );
+        goldenPhotoObjectPaths.push(...(browserResult.goldenPhotoPaths ?? []).filter((path: unknown): path is string => typeof path === "string"));
         goldenOrderId = browserResult.goldenOrderId;
         goldenPhotoOfferId = browserResult.photoOfferId;
         console.log(
@@ -1533,7 +1535,9 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
       assert.equal(new Set(offerMediaPaths).size, 2);
       assert.deepEqual(
         [...new Set(offerMediaPaths)].sort(),
-        [...new Set(uploadedPhotoObjectPaths)].sort(),
+        // The golden listing carries exactly the two photos sent with its own message; the session
+        // also uploads photos for the earlier generic listings.
+        [...new Set(goldenPhotoObjectPaths)].sort(),
       );
 
       const [goldenOrder] = await db

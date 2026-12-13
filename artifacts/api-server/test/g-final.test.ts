@@ -150,12 +150,12 @@ const conversation = async (actor: { cookie: string }) => (await request("/ai/co
 const modelCalls: { phrase: string; calls: number; deterministic: boolean }[] = [];
 const bodies: string[] = [];
 type Turn = { body: string; payload: any; surface: string | undefined; calls: number };
-async function turn(actor: Actor, message: string, conversationId = actor.conv, deterministic = false): Promise<Turn> {
+async function turn(actor: Actor, message: string, conversationId = actor.conv, deterministic = false, imageObjectPaths: string[] = []): Promise<Turn> {
   const before = getModelGatewayCallCount();
   const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: actor.cookie },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(imageObjectPaths.length ? { message, imageObjectPaths } : { message }),
   });
   const raw = await response.text();
   const calls = getModelGatewayCallCount() - before;
@@ -241,6 +241,11 @@ async function finishAndPublish(actor: Actor, conv = actor.conv, category = "أ�
     if (!missing.length) break;
     await say(actor, missing.includes("category") ? category : missing.includes("quantity") ? "قطعة واحدة" : missing.includes("area") || missing.includes("city") ? CITY : missing.includes("contact") ? "محادثة فقط" : missing.some((field: string) => /payment/i.test(field)) ? "كاش" : missing.includes("unitPrice") || missing.includes("price") ? "25" : "وصف إضافي واضح ومفصل لهذا العرض", conv);
   }
+  // Contact-first rule: a real photo uploaded to Jassim and a number the seller chose, sent
+  // through the conversation exactly as a seller would.
+  const draftNow = (await latestDraftPayload(conv)).draft ?? {};
+  if (!draftNow.imageUrl) await turn(actor, "هذه صورة المنتج", conv, false, [await uploadListingPhoto(base, actor.cookie)]);
+  if (!draftNow.contactSharing?.phone) await say(actor, "استخدم رقم حسابي المسجل", conv);
   const review = await say(actor, "انشر", conv);
   assert.match(review.body, /هل تريد نشر الإعلان/, review.body);
   const done = await say(actor, "نعم", conv);
@@ -309,7 +314,11 @@ async function revealKey(owner: Actor, once: Turn) {
   assert.match(key, /^dnr_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$/, "the one-time key is shown once");
   return key;
 }
+/** The store owner's photo, uploaded to its own Jassim storage once its connection exists. */
+let providerPhoto: string | undefined;
 const providerItem = (over: Record<string, unknown> = {}) => ({
+  // Contact-first rule: a real photo in the owner's storage and the owner's consent to show its number.
+  ...(providerPhoto ? { images: [providerPhoto] } : {}), contactSharing: { phone: true },
   title: `مصباح مكتب ${TOKEN}`, description: `مصباح مكتب من المتجر المتصل ${runId}`, categoryId: "home", unitPrice: "14", currency: "JOD", quantity: 6, fulfilmentType: "DELIVERY", area: "الحصن", city: CITY, attributes: {}, ...over,
 });
 
@@ -394,7 +403,7 @@ await journey("J01", "individual seller: image → correction → missing facts 
   assert.equal(listingsBefore, 0, "nothing is published before review");
   // The fixture photo was never uploaded to object storage: publication refuses it and
   // writes nothing (no false «تم نشر»). The seller then publishes without that photo.
-  await assert.rejects(finishAndPublish(seller, seller.conv, "أزياء"), /صورة تخص حسابًا آخر|لم يكتمل رفع الصورة/);
+  await assert.rejects(finishAndPublish(seller, seller.conv, "أزياء"), /صورة تخص حسابًا آخر|لم يكتمل رفع الصورة|أرسل صورة حقيقية للمنتج/);
   assert.equal((await db.select().from(offers).where(eq(offers.sellerId, seller.id))).length, 0, "refused publish writes nothing");
   const [block] = await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, seller.conv)).orderBy(sql`${aiUiBlocks.createdAt} desc`).limit(1);
   const payload = block!.payload as any;
@@ -455,6 +464,7 @@ await journey("J03", "provider store: push → same Listing/search/detail/order/
   C.main = created.data.connection.id;
   K.main = created.data.key;
   keys.push(K.main!);
+  providerPhoto = await uploadListingPhoto(base, providerOwner.cookie);
   const pushed = await providerApi(K.main!, "/listings/lamp-1", "PUT", providerItem());
   assert.equal(pushed.status, 201, pushed.raw);
   L.provider = pushed.data.listing.id;
@@ -898,7 +908,7 @@ await journey("SEC-CROSS", "cross-user, cross-provider and cross-market attempts
   C.other = other.data.connection.id;
   keys.push(K.other!);
   // Provider B cannot touch provider A's resource; the same externalRef stays isolated.
-  const isolated = await providerApi(K.other!, "/listings/lamp-1", "PUT", providerItem({ title: `مصباح آخر ${TOKEN}` }));
+  const isolated = await providerApi(K.other!, "/listings/lamp-1", "PUT", providerItem({ title: `مصباح آخر ${TOKEN}`, images: [await uploadListingPhoto(base, otherOwner.cookie)] }));
   assert.equal(isolated.status, 201);
   assert.notEqual(isolated.data.listing.id, L.provider);
   assert.equal((await offerOf(L.provider!)).data.title, `مصباح مكتب ${TOKEN}`);
@@ -967,9 +977,10 @@ await journey("SEC-PRIVACY", "auth phone, provider secret, payment secret and pr
   leaks.providerSecretModel = keys.reduce((sum, key) => sum + all.split(secretOf(key)).length - 1, 0);
   leaks.paymentSecretModel = (all.match(/4111\s?1111\s?1111\s?1111/g) ?? []).length;
   leaks.preciseLocationModel = (all.match(/31\.71234|35\.79876/g) ?? []).length + all.split(SECRET_ADDRESS).length - 1;
-  // Auth phones are never auto-published on any listing created in this run.
+  // Auth phones are never auto-published: a listing may carry an account phone only when its owner
+  // explicitly agreed to show it (contact-first rule, recorded as contactSharing.phone on the listing).
   const listings = await db.select().from(offers);
-  leaks.authPhoneAutoPublished = listings.filter((row) => actors.some((actor) => JSON.stringify(row.data).includes(actor.phone))).length;
+  leaks.authPhoneAutoPublished = listings.filter((row) => (row.data as any)?.contactSharing?.phone !== true && actors.some((actor) => JSON.stringify(row.data).includes(actor.phone))).length;
   // A foreign party's negotiation or candidate data is never visible.
   const rivalOffers = await say(rival, "عندي عروض؟", await conversation(rival));
   const [bagDeal] = await db.select().from(negotiations).where(eq(negotiations.listingId, L.bag!));

@@ -21,5 +21,8 @@ export const NEUTRAL_PHOTOS_MESSAGE = "أرفقت صورًا";
 
 /** An explicit request to sell or publish; only then (or with an open draft) is a picture a listing photo. */
 export function saleRequested(text: string): boolean {
-  return /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u.test(text);
+  // An offer stated with its own price is a sale even without «أبيع»; a question about a price is not.
+  if (/(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u.test(text)) return true;
+  const statedPrice = /(?:السعر|سعره|سعرها|بسعر)\s*[:：]?\s*\d|\d[\d.,]*\s*(?:دينار|د\.ا|دولار|ريال|درهم|جنيه|ليرة|JOD|KWD|USD|SAR|AED)/iu;
+  return statedPrice.test(text) && !/[؟?]|(?:^|\s)هل(?:\s|$)/u.test(text);
 }

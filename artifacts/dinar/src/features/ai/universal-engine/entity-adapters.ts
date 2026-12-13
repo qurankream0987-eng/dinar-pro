@@ -351,7 +351,7 @@ export function adaptListingToUniversalCard(listing: AdaptableListing): Universa
       : {}),
     sections,
     actions: [
-      { id: `view-${listing.id}`, kind: "VIEW_DETAILS", label: listing.fulfilmentType === "SERVICE" ? "تفاصيل الخدمة" : "عرض التفاصيل", emphasis: "SECONDARY", supported: true },
+      { id: "view-details", kind: "VIEW_DETAILS", label: listing.fulfilmentType === "SERVICE" ? "تفاصيل الخدمة" : "عرض التفاصيل", emphasis: "SECONDARY", supported: true },
     ],
     state: "READY",
   });

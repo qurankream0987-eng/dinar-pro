@@ -13,6 +13,17 @@ import { hashPassword } from "../src/lib/auth";
 import { listings } from "../src/lib/dinar-data";
 import { phase1DevelopmentListings } from "./phase1-dev-fixtures";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { storedPublicListingPhoto } from "./listing-photo-fixture";
+/**
+ * The publication rule needs a photo uploaded to Jassim: each sample seller gets one real stored,
+ * public photo (created once per seller) instead of an external placeholder URL.
+ */
+const samplePhotos = new Map<string, Promise<string>>();
+const sampleListingPhoto = (sellerId: string) => {
+  if (!samplePhotos.has(sellerId)) samplePhotos.set(sellerId, storedPublicListingPhoto(sellerId));
+  return samplePhotos.get(sellerId)!;
+};
+
 
 requireSafeReplitDevelopmentDatabase("BDINAR_SEED");
 const configured = [
@@ -116,11 +127,9 @@ for (const market of configured)
         reservedQuantity: 0,
         data: {
           ...l,
-          // Sample fixture media must remain local/unknown; never depend on an external CDN. A public
-          // listing needs a real photo (https or a stored listing photo; the bundled sample SVGs are not)
-          // and a consented number (hidden at read time otherwise), so samples use the reserved host (RFC 2606 «.test»: never resolvable
-          // outside; the isolated browser runs serve it locally).
-          imageUrl: l.imageUrl?.startsWith("/objects/listing-photos/") ? l.imageUrl : "https://images.example.test/seed.jpg",
+          // A public listing needs a photo uploaded to Jassim and a consented number: samples carry a
+          // real stored photo (local storage, no external CDN) and recorded consent.
+          imageUrl: l.imageUrl?.startsWith("/objects/listing-photos/") ? l.imageUrl : await sampleListingPhoto(l.sellerId),
           contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
           area:
             l.fulfilmentType === "DIGITAL" ? "عن بُعد" : market.countryNameAr,
