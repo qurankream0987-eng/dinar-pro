@@ -90,7 +90,7 @@ const rateLimitStreak = new Map<string, number>();
 const unavailable = new Set<string>();
 let stopped: string | undefined;
 const record = (row: Record<string, unknown>) => appendFileSync(resultsPath, JSON.stringify({ caseset: CASESET_VERSION, measurement: mode === "run" ? "LIVE_GEMMA_FREE" : "LOCAL_SIMULATION", commit: head, settings, at: new Date().toISOString(), ...row }) + "\n");
-const classify = (text: string) => /429|503|rate.?limit|UNAVAILABLE|high demand/i.test(text) ? "RATE_LIMITED" : /timeout|TIMEOUT|abort/i.test(text) ? "TIMEOUT" : "PROVIDER_ERROR";
+const classify = (text: string) => /429|503|rate.?limit|UNAVAILABLE|high demand|QUOTA/i.test(text) ? "RATE_LIMITED" : /timeout|TIMEOUT|abort/i.test(text) ? "TIMEOUT" : "PROVIDER_ERROR";
 
 /** Records the model's raw tool-call arguments for each call (the parsed turn drops opaque fields). */
 function recordingGateway(inner: Gateway): Gateway & { last?: { name: string; arguments: string; usage?: unknown; actualModel?: string; provider?: string } } {
@@ -261,16 +261,32 @@ for (let rep = 1; rep <= reps; rep += 1)
     for (const model of models)
       if (!done.has(`${model}|${item.id}|${rep}`)) queue.push({ model, item, rep });
 let issued = 0;
+// Per-minute token quotas (Google AI Studio free tier): calls start at least this far apart, and a
+// refused call waits a minute and is retried up to twice before its refusal is counted.
+const minIntervalMs = Math.max(0, Number(process.env.STAGE1_MIN_INTERVAL_MS ?? 0));
+let nextStart = 0;
+const retries = new Map<string, number>();
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 async function worker() {
   for (let next = queue.shift(); next; next = queue.shift()) {
     const { model, item, rep } = next;
     if (unavailable.has(model)) continue;
     if (issued >= maxCalls) { stopped = "INVOCATION_CALL_CAP"; return; }
     issued += 1;
+    const wait = nextStart - Date.now();
+    nextStart = Math.max(Date.now(), nextStart) + minIntervalMs;
+    if (wait > 0) await sleep(wait);
     const outcome = "image" in item
       ? await runVision(model, item, rep)
       : await runText(model, recordingGateway(await gatewayFor(model)), item, rep);
     console.log(`${model.padEnd(32)} rep${rep} ${item.id.padEnd(24)} ${outcome}`);
+    const key = `${model}|${item.id}|${rep}`;
+    if (outcome === "RATE_LIMITED" && (retries.get(key) ?? 0) < 2) {
+      retries.set(key, (retries.get(key) ?? 0) + 1);
+      queue.unshift(next);
+      await sleep(60_000);
+      continue;
+    }
     const refused = outcome === "RATE_LIMITED" || outcome === "PROVIDER_ERROR";
     const streak = refused ? (rateLimitStreak.get(model) ?? 0) + 1 : 0;
     rateLimitStreak.set(model, streak);
