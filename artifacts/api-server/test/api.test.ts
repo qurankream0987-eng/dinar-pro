@@ -1,3 +1,5 @@
+import "./listing-photo-shim";
+import { storedFixturePhoto } from "./listing-photo-fixture"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { createServer } from "node:http";
 import { test as nodeTest, after } from "node:test";
 import assert from "node:assert/strict";
@@ -1968,7 +1970,8 @@ await test("gallery persists and rejects unsafe image URLs", async () => {
     sellerCookie,
   );
   assert.equal(r.status, 201);
-  assert.equal(r.data.imageUrls.length, 2);
+  // Stage 0: the shim adds one Jassim-uploaded photo; the two submitted images are kept.
+  assert.equal(r.data.imageUrls.filter((url: string) => !url.startsWith("/objects/listing-photos/")).length, 2);
   assert.equal(
     (
       await request(
@@ -2304,6 +2307,7 @@ await test("AI eligibility excludes wrong constraints, fully reserved stock, dra
         reservedQuantity: index === 3 ? 2 : 0,
         data: {
           ...offer,
+          imageUrls: [storedFixturePhoto(seller.id)],
           category: index === 1 ? "منزل" : "أزياء",
           categoryId: index === 1 ? "home" : "fashion",
           title:
@@ -2385,6 +2389,7 @@ await test("AI adds a referenced live result through the real cart engine", asyn
       reservedQuantity: 0,
       data: {
         ...offer,
+        imageUrls: [storedFixturePhoto(seller.id)],
         title: `آيفون ${suffix} ${index}`,
         description: `آيفون ${suffix}`,
       },

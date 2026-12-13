@@ -121,6 +121,8 @@ for (const market of configured)
           // and a consented number (hidden at read time otherwise), so samples use the reserved host (RFC 2606 «.test»: never resolvable
           // outside; the isolated browser runs serve it locally).
           imageUrl: l.imageUrl?.startsWith("/objects/listing-photos/") ? l.imageUrl : "https://images.example.test/seed.jpg",
+          // Stage 0 (publication rules): the sample also carries a Jassim-stored photo path.
+          imageUrls: [...(Array.isArray(l.imageUrls) ? l.imageUrls : []), `/objects/listing-photos/${l.sellerId}/fixture-seed.png`],
           contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
           area:
             l.fulfilmentType === "DIGITAL" ? "عن بُعد" : market.countryNameAr,
@@ -148,6 +150,8 @@ for (const { marketId, listing } of phase1DevelopmentListings) {
       reservedQuantity: 0,
       data: {
         ...listing,
+        // Stage 0 (publication rules): a Jassim-stored photo path beside the placeholder.
+        imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), `/objects/listing-photos/${listing.sellerId}/fixture-seed.png`],
         testFixture: "phase1-acceptance",
         testOwned: true,
         rating: 0,

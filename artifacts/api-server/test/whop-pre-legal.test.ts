@@ -9,6 +9,7 @@
  * The legal gate is enforced as in a deployment (DINAR_DEPLOYMENT_ENV=staging) only around the
  * payment calls. No Whop, no network, no money.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

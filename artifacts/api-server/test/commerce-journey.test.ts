@@ -5,6 +5,7 @@
  * denial cases at each step. No second ledger, no new pricing, refund or settlement policy:
  * the commission is whatever checkout snapshots (currently 10%), and payment is SIMULATION_ONLY.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

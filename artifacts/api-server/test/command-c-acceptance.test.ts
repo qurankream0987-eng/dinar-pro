@@ -5,6 +5,7 @@
  * grounded, provenance-labelled facts and claim checks the model receives. Live copy quality
  * is checked separately by test/command-c-live-smoke.ts.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

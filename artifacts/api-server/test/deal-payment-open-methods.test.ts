@@ -4,6 +4,7 @@
  * an instructions card as an integrated checkout. Real API and conversation runtime, disposable
  * loopback database, no network, no money.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

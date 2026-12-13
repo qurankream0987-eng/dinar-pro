@@ -5,6 +5,7 @@
  * provider behind the one gateway (app.locals.conversationModelGateway). Live provider quality
  * is verified separately by test/groq-live-general-smoke.ts.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

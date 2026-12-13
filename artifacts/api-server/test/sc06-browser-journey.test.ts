@@ -5,6 +5,7 @@
  * question produced an inquiry review about the 220V machine and left it unsent. Every model
  * call is blocked; any model call fails the run.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

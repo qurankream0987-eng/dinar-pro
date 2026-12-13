@@ -11,6 +11,7 @@
  * to the model — not language quality or real Gemma latency, which need a live run.
  * DINAR_ROUTING_REPORT_OUT: optional JSON report path (outside the repository).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

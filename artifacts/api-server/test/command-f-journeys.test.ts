@@ -6,6 +6,7 @@
  * and reload. Real HTTP, real runtime, real database (disposable loopback), production build.
  * The model is a scripted gateway (no provider is called); every commercial step is canonical.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

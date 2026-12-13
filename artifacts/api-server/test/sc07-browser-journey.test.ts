@@ -5,6 +5,7 @@
  * fixtures and then checks the database: one order for the last unit, stock never negative,
  * reservation equal to the winning order, the paused listing paused, Reem's other data intact.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

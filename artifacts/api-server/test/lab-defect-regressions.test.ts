@@ -2,6 +2,7 @@
  * Regressions for defects found by the DeepSeek intelligence lab (docs/dinar-next/deepseek-lab).
  * Deterministic runtime only (no model). Every commercial assertion is checked in the database.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -57,7 +58,7 @@ const listing = async (key: string, title: string, price: string, qty: number | 
   await db.insert(offers).values({
     id, sellerId: seller.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: Math.round(Number(price) * 1000),
     inventoryMode: qty === null ? "UNLIMITED" : "LIMITED", availableQuantity: qty, reservedQuantity: 0,
-    data: { id, title, description: "عرض اختبار انحدار.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: price, pricingMode: "FIXED", currency: "JOD", availableQuantity: qty, reservedQuantity: 0, inventoryMode: qty === null ? "UNLIMITED" : "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
+    data: { id, title, description: "عرض اختبار انحدار.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: price, pricingMode: "FIXED", currency: "JOD", availableQuantity: qty, reservedQuantity: 0, inventoryMode: qty === null ? "UNLIMITED" : "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", imageUrls: ["/objects/listing-photos/fixture/fixture-seed.png"], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
   });
   return id;
 };

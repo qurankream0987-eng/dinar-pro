@@ -6,6 +6,7 @@
  * «تواصل مع البائع» in the conversation (gallery carousel, tel: links), the offer page's contact
  * button, and the buyer's own sale question — at 320, 390, 768 and 1440 px, Arabic and English.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

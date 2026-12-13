@@ -3,6 +3,7 @@
  * disposable database (deterministic runtime; no model calls). Drives ../dinar/test/lab-commerce-ui.mjs
  * and then re-checks persisted state directly in PostgreSQL.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -49,7 +50,7 @@ test("lab commerce journey in a real browser: cards, review, stale tab, quantity
   const cable = `lc_${tag}_cable`;
   await db.insert(offers).values({
     id: cable, sellerId: seller.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 2250, inventoryMode: "LIMITED", availableQuantity: 15, reservedQuantity: 0,
-    data: { id: cable, title: `كيبل مختبر ${tag}`, description: "عرض اختبار متصفح.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "2.250", pricingMode: "FIXED", currency: "JOD", availableQuantity: 15, reservedQuantity: 0, inventoryMode: "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
+    data: { id: cable, title: `كيبل مختبر ${tag}`, description: "عرض اختبار متصفح.", category: "أخرى", area: "عمّان", city: "عمّان", attributes: {}, unitPrice: "2.250", pricingMode: "FIXED", currency: "JOD", availableQuantity: 15, reservedQuantity: 0, inventoryMode: "LIMITED", fulfilmentType: "PICKUP", sellerName: "بائع", sellerId: seller.id, rating: 0, reviewCount: 0, imageUrl: "https://images.example.test/listing.jpg", imageUrls: ["/objects/listing-photos/fixture/fixture-seed.png"], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, status: "PUBLISHED", paymentMethods: ["CASH_DIRECT"], testOwned: true },
   });
   const web = await startDinarBrowserTestWeb(origin);
   const reportPath = `/tmp/dinar-lab-commerce-${randomUUID()}.json`;

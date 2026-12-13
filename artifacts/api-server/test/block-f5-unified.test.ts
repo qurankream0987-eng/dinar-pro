@@ -3,6 +3,7 @@
  * the public conversation route the DINAR UI uses. Only image turns (Object Storage is a
  * provider boundary) and explicit admin/fixture steps call server code directly.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

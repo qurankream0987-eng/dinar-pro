@@ -4,6 +4,7 @@
  * Real: the API, the raw-body webhook route, billing_webhook_events dedup, the serving rule and a
  * disposable database. No network, no money.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -4,6 +4,7 @@
  * asserts no horizontal overflow, a visible composer and no console errors on every step.
  * Scripted model gateway (no provider); disposable database; nothing leaves the machine.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";

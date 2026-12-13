@@ -4,6 +4,7 @@
  * canonical tool boundaries, authorization re-checks and persistence. They do not prove the
  * language quality of a live provider (LIVE_PROVIDER_NOT_VERIFIED).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";

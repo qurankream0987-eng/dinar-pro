@@ -3,6 +3,7 @@
  * full promotion cycle — checkout, signed event, activation, expiry, refund — with no change to the
  * ads flow. Whop is not installed in this test. No network, no money.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";

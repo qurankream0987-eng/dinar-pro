@@ -15,6 +15,7 @@
  * No SMS, payment provider or model is called.
  */
 process.env.DINAR_PRE_LEGAL_OPERATION = "true";
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

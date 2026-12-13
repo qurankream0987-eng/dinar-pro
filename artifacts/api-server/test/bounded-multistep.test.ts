@@ -7,6 +7,7 @@
  * the actual results, and an unsent inquiry review to the seller whose listing the server's own
  * prices show is cheapest. Nothing is sent before «أرسل»; then exactly one message is.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

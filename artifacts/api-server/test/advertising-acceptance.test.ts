@@ -8,6 +8,7 @@
  * versioned commercial policy. JO prices here are a market-local admin price for the test market
  * (JOD); no conversion is computed or implied.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

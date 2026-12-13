@@ -32,3 +32,10 @@ export async function uploadListingPhoto(apiBase: string, cookie: string): Promi
   assert.equal(done.status, 200, `listing photo complete: ${done.status}`);
   return ((await done.json()) as { objectPath: string }).objectPath;
 }
+
+/**
+ * A Jassim-stored photo path for a listing row a suite inserts directly into the database (no
+ * upload: public reads check the stored-photo form; only publication through the create authority
+ * validates the object itself).
+ */
+export const storedFixturePhoto = (ownerId: string) => `/objects/listing-photos/${ownerId}/fixture-seed.png`;

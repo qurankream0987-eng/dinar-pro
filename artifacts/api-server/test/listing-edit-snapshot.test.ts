@@ -4,6 +4,7 @@
  * completed sale's seller due is the snapshot fee. What an accepted-but-unordered agreement does
  * after a price edit is a policy question; it is recorded (H_AGREEMENT_AFTER_EDIT), not asserted.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

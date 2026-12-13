@@ -6,6 +6,7 @@
  * canonical checkout. The database is checked afterwards: one order, from the selected listing,
  * created by the server's own checkout with no money moved.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

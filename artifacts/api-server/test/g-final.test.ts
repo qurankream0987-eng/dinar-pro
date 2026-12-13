@@ -9,6 +9,7 @@
  * is a controlled in-process provider behind the one shared gateway; no live AI, payment,
  * delivery, SMS, maps or marketplace provider is contacted.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";

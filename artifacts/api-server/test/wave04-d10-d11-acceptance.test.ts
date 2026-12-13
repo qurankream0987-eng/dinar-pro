@@ -11,6 +11,7 @@
  * widens. F02 accepts prepare-only writes, so a non-read capability must carry the user's
  * confirmation, an idempotency key and a pending-action audit record.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";

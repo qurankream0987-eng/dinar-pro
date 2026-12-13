@@ -11,6 +11,7 @@
  *             no self-granted plan, card rehydration)
  *  J-01       the shared 13-step journey
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { localObjectStorage } from "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -439,7 +440,7 @@ await test("D1-12 a subscription never changes organic ranking", async () => {
   const market = await marketFor({ actor: { activeMarketId: "KW" } });
   const at = new Date("2026-09-01T00:00:00Z");
   for (const [index, seller] of [owner, other, joUser].entries())
-    await db.insert(offers).values({ id: `d12-rank-${runId}-${index}`, sellerId: seller.id, marketId: "KW", status: "PUBLISHED", unitPriceMinor: 5_000 + index, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `شواية فحم ${runId} ${index}`, description: "", category: "أخرى", categoryId: "other", city: "الكويت", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } }, createdAt: new Date(at.getTime() + index), updatedAt: at });
+    await db.insert(offers).values({ id: `d12-rank-${runId}-${index}`, sellerId: seller.id, marketId: "KW", status: "PUBLISHED", unitPriceMinor: 5_000 + index, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `شواية فحم ${runId} ${index}`, description: "", category: "أخرى", categoryId: "other", city: "الكويت", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", imageUrls: ["/objects/listing-photos/fixture/fixture-seed.png"], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } }, createdAt: new Date(at.getTime() + index), updatedAt: at });
   const ids = async () => (await searchMarketplaceListings(market, { search: `شواية فحم ${runId}`, conversational: true, limit: 20, sponsoredSlots: 0 })).map((item) => item.id);
   const before = await ids();
   assert.equal(before.length, 3);

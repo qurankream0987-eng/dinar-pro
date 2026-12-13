@@ -1,3 +1,5 @@
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
+import { storedFixturePhoto } from "./listing-photo-fixture";
 import { after, test } from "node:test";
 import { deleteDisposableUsers } from "./disposable-user-cleanup";
 import assert from "node:assert/strict";
@@ -350,6 +352,8 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
           ...listing,
           id,
           sellerId: buyerId,
+          // Stage 0 (publication rules): a Jassim-stored photo path beside the placeholder image.
+          imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), storedFixturePhoto(buyerId)],
           sellerName: buyer.displayName,
           testFixture: "phase1-acceptance",
           testOwned: true,

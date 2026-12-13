@@ -8,6 +8,7 @@
  * changed after the review is never accepted on its behalf, and optional privacy consents are
  * untouched. No model call, no acceptance without a review, no acceptance across accounts.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

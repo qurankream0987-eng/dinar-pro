@@ -7,6 +7,7 @@
  * asserts both the audit trail (once per real change, never for a no-op) and the read-time serving
  * decision. It creates no order, payment, ledger entry or real advertisement spend.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -944,6 +944,7 @@ function consumeDraftAnswer(
     if (explicitAccountPhoneConsent(text)) {
       delete draft.contactPhone;
       draft.contactPreference = "ACCOUNT_PHONE";
+      draft.sources = { ...(draft.sources ?? {}), contactPreference: "USER_DECLARED" };
       return true;
     }
     const contact = answeredContactPhone(text);
@@ -1072,6 +1073,8 @@ export function structuredDraftUpdates(
   if (!contact.phone && explicitAccountPhoneConsent(message)) {
     delete draft.contactPhone;
     draft.contactPreference = "ACCOUNT_PHONE";
+    // The seller's own words: explicit consent, even where the account number was already the default.
+    draft.sources = { ...(draft.sources ?? {}), contactPreference: "USER_DECLARED" };
     changed = true;
   }
   if (

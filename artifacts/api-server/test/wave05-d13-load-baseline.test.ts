@@ -14,6 +14,7 @@
  * Nothing reaches a deployment: model calls stay blocked, no payment provider is contacted, and the
  * database is the runner's throwaway loopback instance created by test/isolation/local-suite.sh.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

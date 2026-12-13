@@ -3,6 +3,7 @@
  * lock, «تم البيع بدون رمز» with a 48 h buyer window, one 24 h reminder, «لم يتم / أُلغي» (one side:
  * review; both: cancel without commission), buyer confirmation from acceptance, audit and replay safety.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

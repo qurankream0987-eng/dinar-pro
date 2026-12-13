@@ -6,6 +6,7 @@
  * D2 DRAFT identity proves publication stays blocked; a VERIFIED identity exists only through the
  * hard-guarded fixture hook.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

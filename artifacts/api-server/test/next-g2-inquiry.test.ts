@@ -3,6 +3,7 @@
  * Real HTTP, real conversation runtime, real inquiry authority on a disposable loopback
  * database. The model gateway only records calls (inquiries must not need it).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

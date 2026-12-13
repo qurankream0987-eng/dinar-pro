@@ -7,6 +7,7 @@
  * images as sealed listing photos). Unapproved, ambiguous and removed candidates are never listed.
  * Object storage is an in-memory stand-in on ObjectStorageService.prototype; no network, no model.
  */
+import { TEST_PNG } from "./listing-photo-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -119,9 +120,12 @@ const merchant = await register("تاجر المنيو");
 const other = await register("تاجر آخر");
 const conversationId = (await request("/ai/conversations", "POST", {}, merchant.cookie)).data.id as string;
 // An existing product of this merchant: the import must flag it, not overwrite or merge it.
+// Stage 0: the existing product carries a photo in Jassim's (stubbed) storage, owned by the merchant.
+const juicePhoto = `/objects/listing-photos/${merchant.id}/${randomUUID()}.png`;
+stored.set(juicePhoto, { bytes: Buffer.from(TEST_PNG), contentType: "image/png", owner: merchant.id, visibility: "private" });
 const existing = await request("/listings", "POST", {
   title: "عصير برتقال 250 مل", description: "عصير برتقال طازج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
-  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/juice.jpg", imageUrls: [],
+  attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/juice.jpg", imageUrls: [juicePhoto],
   // Publication needs a real photo and the seller's consent to show a phone (contact-first).
   contactSharing: { phone: true, whatsapp: false },
 }, merchant.cookie);

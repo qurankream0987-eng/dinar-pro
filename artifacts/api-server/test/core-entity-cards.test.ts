@@ -7,6 +7,7 @@
  * Verification is written directly (a reviewer's VERIFIED row), because the document/scanner
  * review flow has its own suite (d1-d2-business-foundation); everything after it is the product.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

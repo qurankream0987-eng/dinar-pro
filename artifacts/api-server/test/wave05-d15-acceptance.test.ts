@@ -12,6 +12,7 @@
  * seller/unit-price group while the strict order-header invariant remains enabled. Refunds and
  * disputes remain blocked because no policy or accounting path is invented here.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -6,6 +6,7 @@
  * one server record per tab, convergence on the same settled card with no stale action, and that
  * the model gateway is never called.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -10,6 +10,7 @@
  * General rules only: the mileage question is detected from Arabic question words and
  * the mileage vocabulary, not from a specific product.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

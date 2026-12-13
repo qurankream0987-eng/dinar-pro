@@ -8,6 +8,7 @@
  * marketplace provider is contacted. This file prepares fixtures, runs
  * ../dinar/test/g3-ui-acceptance.mjs and checks its report against server state.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

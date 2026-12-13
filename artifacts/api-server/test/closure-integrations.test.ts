@@ -4,6 +4,7 @@
  * Disposable loopback database. The billing provider used here is a MOCKED in-process adapter
  * (HMAC signatures, no network): it proves the contract, not any live provider.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";
@@ -214,7 +215,7 @@ async function listingOf(seller: Actor) {
   const id = `closure_${runId}_${randomUUID().slice(0, 6)}`;
   await db.insert(offers).values({
     id, sellerId: seller.id, marketId: "JO", status: "PUBLISHED", unitPriceMinor: 10_000, inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0,
-    data: { title: "كرسي خشبي للاختبار", description: "كرسي خشبي بحالة جيدة لاختبار الطعن.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, fulfilmentType: "PICKUP", sellerName: "DINAR closure", rating: 0, reviewCount: 0 },
+    data: { title: "كرسي خشبي للاختبار", description: "كرسي خشبي بحالة جيدة لاختبار الطعن.", category: "أثاث", categoryId: "furniture", city: "عمان", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", imageUrls: ["/objects/listing-photos/fixture/fixture-seed.png"], contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" }, fulfilmentType: "PICKUP", sellerName: "DINAR closure", rating: 0, reviewCount: 0 },
   });
   return id;
 }

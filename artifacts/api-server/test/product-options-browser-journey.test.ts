@@ -4,6 +4,7 @@
  * options), every tap is priced by the server, the sold-out value cannot be chosen, the card adds
  * the exact choice to the cart, and the cart page shows that choice. No order is created.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

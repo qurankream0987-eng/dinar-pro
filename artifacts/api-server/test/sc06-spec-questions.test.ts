@@ -10,6 +10,7 @@
  * General rules only: detection is about Arabic question forms and spec vocabulary, not about
  * «ماكينة» or any product.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

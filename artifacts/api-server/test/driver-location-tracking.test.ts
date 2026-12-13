@@ -3,6 +3,7 @@
  * courier flow. Every coordinate here is SYNTHETIC test data near Amman; no device, map,
  * routing or tracking provider is contacted (outbound requests are recorded and must be zero).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

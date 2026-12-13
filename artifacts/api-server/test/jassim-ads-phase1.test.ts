@@ -1,6 +1,7 @@
 /**
  * Jassim Ads Phase 1 acceptance (disposable DB; simulated payment only; DINAR_JASSIM_ADS toggled per test).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

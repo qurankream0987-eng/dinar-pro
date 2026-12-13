@@ -4,6 +4,7 @@
  * evidence and owed back as one REFUND_DUE obligation, and the order stays cancelled. A buyer must
  * not be able to cancel (releasing the reserved stock) an order whose payment was captured.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -5,6 +5,7 @@
  * REFUND_SUCCEEDED resolves it; agreed prices are immutable. Every assertion reads server
  * state from PostgreSQL — HTTP responses alone are never treated as financial proof.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -11,6 +11,7 @@
  *  PC-03 accepting through the W09 API alone also satisfies the gate.
  *  PC-04 repeating the card acceptance does not duplicate W09 evidence (idempotent).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -7,6 +7,7 @@
  * secret bytes) and drive the real endpoint, so signature verification, deduplication and money
  * effects are proven against the same code production runs.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";

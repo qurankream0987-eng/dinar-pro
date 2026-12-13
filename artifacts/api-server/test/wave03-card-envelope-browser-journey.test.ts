@@ -6,6 +6,7 @@
  * decline → reload; negotiation review → decline → reload, at 320px, 390px and desktop.
  * The model gateway is blocked; any model call fails the run.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

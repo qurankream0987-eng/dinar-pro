@@ -5,6 +5,7 @@
  *  BL-03 the database refuses a link to another owner's (or another market's) business.
  *  BL-04 an owner with one business keeps the v1 implicit meaning; nothing shows "as business" until VERIFIED.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

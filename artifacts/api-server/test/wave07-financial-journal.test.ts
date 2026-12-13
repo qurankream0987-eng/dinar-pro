@@ -3,6 +3,7 @@
  * journal. Every financial assertion reads server state from PostgreSQL; HTTP responses
  * alone are never treated as proof.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

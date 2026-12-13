@@ -5,6 +5,7 @@
  * authorities. Deeper per-authority coverage lives in block-f1..f5, g2 (G2-21..38), block-d
  * and r5/W6 suites; this suite proves the phrasings and the end-to-end agreed-price flow.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

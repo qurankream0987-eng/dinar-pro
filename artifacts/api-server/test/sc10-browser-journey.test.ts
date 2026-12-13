@@ -7,6 +7,7 @@
  * cancelled with its stock released, no payment event from the forged request, no refund
  * obligation (cash was never collected by DINAR) and no completed sale for the seller.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

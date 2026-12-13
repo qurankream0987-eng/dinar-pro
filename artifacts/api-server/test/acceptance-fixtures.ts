@@ -135,6 +135,8 @@ export async function seedAcceptanceFixtures(requested: AcceptanceFixtureModule[
             // listings need a photo and a consented number, so non-local samples use the reserved
             // fixture host (RFC 2606 «.test»; served locally in the isolated browser runs).
             imageUrl: listing.imageUrl?.startsWith("/objects/listing-photos/") ? listing.imageUrl : "https://images.example.test/seed.jpg",
+            // Stage 0 (publication rules): a fixture listing also carries a Jassim-stored photo path.
+            imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), `/objects/listing-photos/${listing.sellerId}/fixture-seed.png`],
             contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
             area: listing.fulfilmentType === "DIGITAL" ? "عن بُعد" : market.countryNameAr,
             rating: 0,
@@ -159,7 +161,8 @@ export async function seedAcceptanceFixtures(requested: AcceptanceFixtureModule[
         inventoryMode: listing.inventoryMode,
         availableQuantity: listing.availableQuantity,
         reservedQuantity: 0,
-        data: { ...listing, testFixture: "phase1-acceptance", testOwned: true },
+        // Stage 0 (publication rules): the placeholder stays the main image; a Jassim-stored photo path is added.
+        data: { ...listing, imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), `/objects/listing-photos/${listing.sellerId}/fixture-seed.png`], testFixture: "phase1-acceptance", testOwned: true },
       }).onConflictDoNothing();
     }
   }
