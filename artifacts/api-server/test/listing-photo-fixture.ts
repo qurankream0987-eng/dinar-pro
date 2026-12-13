@@ -87,6 +87,8 @@ const resolvedBodies = new Map<string, unknown>();
 
 export async function resolveUploadedPhotos<T>(body: T, send: SendJson, caller?: unknown): Promise<T> {
   if (body === undefined || body === null || !JSON.stringify(body).includes(UPLOADED_PHOTO)) return body;
+  // No session (anonymous or stale request): nothing is uploaded; the server must refuse the request itself.
+  if (arguments.length >= 3 && !caller) return body;
   const cacheKey = caller === undefined ? undefined : JSON.stringify([caller, body]);
   if (cacheKey && resolvedBodies.has(cacheKey)) return resolvedBodies.get(cacheKey) as T;
   const walk = async (value: unknown): Promise<unknown> => {
