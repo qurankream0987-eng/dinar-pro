@@ -97,6 +97,7 @@ const WANT_GOAL =
  * «أريد هدية لأخي», «ارني تجار الجملة المناسبين لمطعمي»: a recipient or a kind of supplier is no
  * product name. Jassim's brain works out what is needed and uses the market and supplier tools.
  */
+const OPINION_QUESTION = /(?:^|\s)(?:ما|شو|وش|ايش|إيش)\s+(?:رايك|رأيك)(?:\s|$)|^(?:رايك|رأيك)(?:\s|$)|(?:^|\s)هل\s+(?:تنصح|تنصحني|يستحق|يستاهل)(?:\s|$)/u;
 const NOT_AN_ITEM =
   /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
 /**
@@ -125,6 +126,9 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
   if (ABSTRACT_OBJECT.test(normalized.replace(/ة/g, "ه")) || /^(?:ابي|اريد)\s+(?:على\s+)?(?:فكره|فكرة|حل|طريقه|طريقة)(?:\s|$)/u.test(normalized)) return false;
   // A gift for someone or a kind of supplier still has to be worked out by the brain (one brain, many tools).
   if (NOT_AN_ITEM.test(normalized)) return false;
+  // «ما رأيك في بيع الملابس أونلاين؟»: an opinion or advice question is the brain's to answer; it can
+  // still call the marketplace tool when listings would help.
+  if (OPINION_QUESTION.test(normalizeMarketplaceText(message))) return false;
   if (EXPLICIT_SEARCH_ACTION.test(normalized)) return true;
   const correction = normalizeMarketplaceText(stripCorrectionPrefix(message));
   if (correction !== normalizeMarketplaceText(message))

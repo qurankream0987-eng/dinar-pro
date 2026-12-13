@@ -1232,7 +1232,11 @@ const IMPROVE =
 // Without a show/question word it is left to the model, which helps first (doc 73926).
 const STOCK_PROBLEM = /(?:ينفد|بينفد|نفد|نفذ|قرب\s+يخلص|بدا\s+يخلص|عم\s+يخلص|قليل|ناقص)/u;
 const SHOW_OR_QUESTION = /(?:^|\s)(?:كم|شو|وش|ايش|ماذا|ما|اعرض|ورني|وريني|ارني|افتح|اظهر)(?:\s|$)/u;
-const inventoryRequest = (text: string) => INVENTORY.test(text) && !(STOCK_PROBLEM.test(text) && !SHOW_OR_QUESTION.test(text));
+// «كيف أصور منتجاتي بالجوال؟»: a how-to about one's products is advice for the brain, not a request
+// to list them («كيف أشوف منتجاتي» still lists them).
+const HOW_TO = /(?:^|\s)(?:كيف|طريقه|طريقة|نصائح|نصيحه|نصيحة|افكار|أفكار)(?:\s|$)/u;
+const SEE_VERB = /(?:^|\s)(?:اشوف|أشوف|اعرض|أعرض|ارى|أرى|اطلع|أطلع|الاقي|ألاقي)(?:\s|$)/u;
+const inventoryRequest = (text: string) => INVENTORY.test(text) && !(STOCK_PROBLEM.test(text) && !SHOW_OR_QUESTION.test(text)) && !(HOW_TO.test(text) && !SEE_VERB.test(text));
 
 /** The folded message without punctuation, so «عروضي؟» still ends on a word boundary. */
 const businessText = (message: string) =>

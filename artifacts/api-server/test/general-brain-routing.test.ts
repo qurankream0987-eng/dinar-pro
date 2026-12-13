@@ -72,8 +72,7 @@ const pixelId = created.data.id as string;
 
 type Reply = { status: number; body: string; surface?: string; listingIds: string[]; error?: string; raw: string };
 const asker = await register("سائل العقل العام");
-async function say(message: string): Promise<Reply> {
-  const user = asker;
+async function say(message: string, user = asker): Promise<Reply> {
   const conv = (await request("/ai/conversations", "POST", {}, user.cookie)).data.id as string;
   calls = 0;
   const response = await fetch(`${origin}/api/ai/conversations/${conv}/turns`, {
@@ -185,6 +184,49 @@ test("GB-06 a supplier question reaches the brain, which uses the supplier tool"
   assert.ok(calls >= 2, "the brain read the tool result and answered");
   assert.match(toolFeedback, /searchBusinesses/u, "the supplier tool ran");
   assert.ok(!EMPTY_CATALOG.test(reply.body));
+});
+
+
+// GB-07 probe: a wide corpus of general requests, many with market-sounding words. Each must reach
+// the brain (or Jassim's own calculator/knowledge tools), never be intercepted by a market handler.
+const WIDE = [
+  "كيف أحسب سعر التكلفة لمنتج أصنعه؟", "ما أفضل طريقة لتسعير خدماتي كمصمم؟", "اشرح لي التضخم وأثره على الأسعار",
+  "اكتب لي رسالة اعتذار لعميل تأخر طلبه", "كيف أفتح متجر إلكتروني من الصفر؟", "ما الفرق بين الجملة والتجزئة؟",
+  "أعطني أفكار مشاريع صغيرة برأس مال قليل", "كيف أتفاوض على راتب أعلى؟", "ترجم: I want to buy a new car",
+  "لخص لي فوائد القراءة اليومية", "ما هو أفضل وقت لشراء سيارة مستعملة؟", "نصائح قبل شراء شقة",
+  "كيف أعرف إن كان الجوال المستعمل مسروقًا؟", "ساعدني أكتب وصفًا لمنتج عسل طبيعي", "كيف أصور منتجاتي بالجوال بشكل احترافي؟",
+  "ما هي أفضل لغة برمجة للمبتدئين؟", "اشرح لي الذكاء الاصطناعي ببساطة", "عندي صداع من يومين، ماذا أفعل؟",
+  "اقترح لي رحلة 3 أيام في البتراء", "كيف أنظم وقتي بين العمل والدراسة؟", "اكتب قصيدة قصيرة عن عمّان",
+  "ما معنى كلمة سوق في اللغة؟", "احسب لي ميزانية شهرية لراتب 600 دينار", "كيف أبدأ بالتجارة الإلكترونية؟",
+  "ما رأيك في بيع الملابس أونلاين؟", "أريد تعلم التصوير", "أريد أن أخسر وزني", "أريد مكتبة لغرفتي، كيف أرتبها؟",
+  "هل الذهب استثمار جيد؟", "كيف أكتب سيرة ذاتية قوية؟", "أبي أسوي حفلة عيد ميلاد بسيطة", "ابغى افكار هدايا لأمي",
+  "عندي مطعم ومبيعاتي قليلة", "ليش الأسعار غالية هالأيام؟", "شو أحسن نوع قهوة للصباح؟", "كم سعر صرف الدولار مقابل الدينار؟",
+];
+test("GB-07 a wide general corpus (many market-sounding words) reaches the brain, never a market handler", async () => {
+  const intercepted: string[] = [];
+  // The model-turn window is per user (20): the corpus is spread over fresh askers.
+  const askers = [await register("سائل واسع 1"), await register("سائل واسع 2"), await register("سائل واسع 3")];
+  for (const [index, message] of WIDE.entries()) {
+    const reply = await say(message, askers[Math.floor(index / 13)]);
+    record("wide", message, reply);
+    if (reply.body !== "MODEL_REPLY") intercepted.push(`${message} → [${reply.surface ?? "-"}] ${reply.body.replace(/\s+/g, " ").slice(0, 110)}`);
+  }
+  console.log(`WIDE_INTERCEPTED ${intercepted.length}/${WIDE.length}\n${intercepted.join("\n")}`);
+  assert.deepEqual(intercepted, []);
+});
+
+test("GB-08 the market tools still answer their own explicit requests (no harm)", async () => {
+  const owner = await register("صاحب مطعم");
+  const setup = await say("عندي مطعم اسمه بيت الريم في عمان", owner);
+  record("no-harm", "عندي مطعم اسمه بيت الريم في عمان", setup);
+  assert.equal(setup.surface, "BUSINESS_SETUP", setup.body);
+  for (const message of ["ورني منتجاتي", "كيف أشوف منتجاتي؟"]) {
+    const reply = await say(message, seller);
+    record("no-harm", message, reply);
+    assert.equal(reply.surface, "MY_LISTINGS", `${message} → ${reply.body.slice(0, 80)}`);
+  }
+  const search = await say(`ابحث عن جوال بكسل ${run}`);
+  assert.ok(search.listingIds.includes(pixelId));
 });
 
 after(async () => {
