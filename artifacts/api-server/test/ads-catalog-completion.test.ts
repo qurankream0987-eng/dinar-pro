@@ -74,13 +74,9 @@ test("CAT-08: the promoted products strip sells listings only", () => {
 });
 
 test("CAT-09: a placement without a serving surface is priced but not sold", () => {
-  assert.deepEqual([...UNSERVED_PLACEMENTS].sort(), [
-    "CATEGORY_SPONSORSHIP",
-    "FEATURED_STORE",
-    "PRODUCT_BOOST",
-    "SEASONAL",
-    "STORE_BOOST",
-  ]);
+  // Owner decision 2026-12-13: the four store and campaign types now have the shared shelf, so the
+  // only placement still priced without a surface is PRODUCT_BOOST (a product type, not a surface).
+  assert.deepEqual([...UNSERVED_PLACEMENTS], ["PRODUCT_BOOST"]);
   for (const placement of SERVED_PLACEMENTS) assert.equal(placementIsServed(placement), true);
   for (const placement of UNSERVED_PLACEMENTS) assert.equal(placementIsServed(placement), false);
 });

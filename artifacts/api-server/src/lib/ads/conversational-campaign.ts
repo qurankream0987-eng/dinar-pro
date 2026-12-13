@@ -27,6 +27,7 @@
 
 import { subjectMayUsePlacement, type PlacementSubjectKind } from "./placement-policy.ts";
 import { placementIsServed } from "./catalog-cells.ts";
+import { isShelfPlacement, SHELF_PROFILES, type ShelfPlacement } from "./shelf.ts";
 
 export const CONVERSATIONAL_CAMPAIGN_VERSION = 1 as const;
 
@@ -43,7 +44,7 @@ export const CAMPAIGN_TYPE_LABELS: Record<CampaignType, string> = {
 };
 
 /** The five places an ad appears inside the JassimAI experience (requirement 5). */
-export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION"] as const;
+export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF"] as const;
 export type AdSlot = (typeof AD_SLOTS)[number];
 
 export const SLOT_LABELS: Record<AdSlot, string> = {
@@ -52,6 +53,8 @@ export const SLOT_LABELS: Record<AdSlot, string> = {
   TOP_BAR: "الشريط فوق المحادثة",
   BELOW_ANSWER: "وحدة أسفل إجابة جاسم",
   IN_CONVERSATION: "بطاقة إعلانية سياقية داخل المحادثة",
+  // One shared sponsored shelf inside the conversation; its four shapes live in `shelf.ts`.
+  SHELF: "السطح الإعلاني داخل المحادثة",
 };
 
 /**
@@ -65,6 +68,8 @@ export const SLOT_CATALOG_PLACEMENT: Record<AdSlot, string | null> = {
   TOP_BAR: "TOP_BAR",
   BELOW_ANSWER: null,
   IN_CONVERSATION: "SPONSORED_RECOMMENDATION",
+  // The shelf placement is the one the seller chose (`draft.shelfPlacement`), not a fixed one.
+  SHELF: null,
 };
 
 /** The slot a supported type falls back to when the seller named no slot. Never applied silently. */
@@ -87,6 +92,8 @@ export type CampaignDraft = {
   days: number | null;
   productIds: string[];
   title: string | null;
+  /** Set only for the shared shelf: which of the four shapes this campaign uses. */
+  shelfPlacement?: ShelfPlacement | null;
   seq: number;
 };
 
@@ -101,6 +108,7 @@ export function emptyCampaignDraft(draftId: string): CampaignDraft {
     days: null,
     productIds: [],
     title: null,
+    shelfPlacement: null,
     seq: 0,
   };
 }
@@ -111,7 +119,9 @@ export type DraftChoice =
   | { kind: "SLOT"; slot: AdSlot }
   | { kind: "DAYS"; days: number }
   | { kind: "PRODUCTS"; productIds: string[] }
-  | { kind: "TITLE"; title: string };
+  | { kind: "TITLE"; title: string }
+  /** The shared shelf's shape. It sets the slot and the subject kind together, never one of them. */
+  | { kind: "SHELF_TYPE"; placement: ShelfPlacement };
 
 export type DraftChoiceRejection = { code: "CHOICE_INVALID" | "CHOICE_UNKNOWN"; message: string };
 
@@ -173,6 +183,23 @@ export function applyDraftChoice(
     case "TITLE": {
       if (!choice.title.trim()) return reject("CHOICE_INVALID", "عنوان الحملة مطلوب.");
       return { draft: { ...draft, seq: draft.seq + 1, title: choice.title.trim().slice(0, 120) } };
+    }
+    case "SHELF_TYPE": {
+      if (!isShelfPlacement(choice.placement)) return reject("CHOICE_UNKNOWN", "نوع السطح الإعلاني غير معروف.");
+      const profile = SHELF_PROFILES[choice.placement];
+      const campaignType: CampaignType = profile.subject === "STORE" ? "STORE" : "PRODUCT";
+      const changesSubject = draft.campaignType !== campaignType || draft.shelfPlacement !== choice.placement;
+      return {
+        draft: {
+          ...draft,
+          seq: draft.seq + 1,
+          slot: "SHELF",
+          shelfPlacement: choice.placement,
+          campaignType,
+          ...(changesSubject ? { productIds: [] } : {}),
+          ...(draft.title === null ? { title: profile.title } : {}),
+        },
+      };
     }
     default:
       return reject("CHOICE_UNKNOWN", "اختيار غير معروف.");
@@ -274,7 +301,8 @@ export function quoteCampaignDraft(input: {
     };
   }
   const slot = draft.slot as AdSlot;
-  const placement = SLOT_CATALOG_PLACEMENT[slot];
+  // The shared shelf resolves its placement from the seller's chosen shape, not from the slot table.
+  const placement = slot === "SHELF" ? (draft.shelfPlacement ?? null) : SLOT_CATALOG_PLACEMENT[slot];
   const openSlots = (Object.keys(SLOT_CATALOG_PLACEMENT) as AdSlot[]).filter((key) => {
     const id = SLOT_CATALOG_PLACEMENT[key];
     return id !== null && catalog.some((candidate) => candidate.placement === id && candidate.available);
@@ -349,7 +377,8 @@ export function quoteCampaignDraft(input: {
       missing: ["slot"],
     };
   }
-  const subjectKind: PlacementSubjectKind = subjectKindFor(draft.campaignType as CampaignType);
+  const subjectKind: PlacementSubjectKind =
+    slot === "SHELF" && draft.shelfPlacement ? SHELF_PROFILES[draft.shelfPlacement].subject : subjectKindFor(draft.campaignType as CampaignType);
   // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
   if (!subjectMayUsePlacement(row.placement, subjectKind, row.subjectKinds)) {
     // A placement rule read from the catalog, not invented here: a listing slot stays a listing slot.
@@ -496,6 +525,7 @@ export function campaignRequestFingerprint(draft: CampaignDraft): string {
     draft.campaignType ?? "-",
     draft.subjectId ?? "-",
     draft.slot ?? "-",
+    draft.shelfPlacement ?? "-",
     draft.days === null ? "-" : String(draft.days),
     [...draft.productIds].sort().join("+") || "-",
   ].join(":");

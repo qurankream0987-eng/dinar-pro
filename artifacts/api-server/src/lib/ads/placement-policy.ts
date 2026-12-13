@@ -25,10 +25,15 @@ export const PLACEMENT_SUBJECT_KINDS: Readonly<Record<string, readonly Placement
   HERO: ["LISTING", "STORE"],
   SIDEBAR: ["LISTING", "STORE"],
   TOP_BAR: ["LISTING"],
+  // The shared shelf (owner decision 2026-12-13): two store shapes and two campaign shapes.
+  STORE_BOOST: ["STORE"],
+  FEATURED_STORE: ["STORE"],
+  CATEGORY_SPONSORSHIP: ["LISTING"],
+  SEASONAL: ["LISTING"],
 };
 
 /** The placements a store may buy. TOP_BAR is deliberately absent. */
-export const STORE_SELLABLE_PLACEMENTS = ["HERO", "SIDEBAR"] as const;
+export const STORE_SELLABLE_PLACEMENTS = ["HERO", "SIDEBAR", "STORE_BOOST", "FEATURED_STORE"] as const;
 
 /**
  * Whether a store may be served on this placement. The serving queries read this too, so a row

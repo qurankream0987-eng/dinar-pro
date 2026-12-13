@@ -18,6 +18,7 @@ import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerc
 import { adsCampaignConversationTurn, adsCatalogRows, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
 import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
 import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
+import { answerShelfQuestion } from "../lib/ads/shelf";
 import { goSellPlanFor, goSellPrompt } from "../lib/ads/go-sell";
 import { parsePreferenceCommand, preferenceCard } from "../lib/ads/ad-preferences";
 import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
@@ -134,6 +135,23 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
       minorUnitScale: input.market.minorUnitScale,
       currencyCode: (input.market as { currencyCode?: string }).currencyCode ?? rows[0]?.currencyCode ?? "JOD",
     };
+    // One shared sponsored shelf, four shapes: a question about one of the four types is answered by
+    // that type's own card, priced from the same catalog rows.
+    const shelf = answerShelfQuestion(input.message, adviceInput);
+    if (shelf)
+      return {
+        tool: "sellerListingManagement",
+        version: 1,
+        result: {
+          kind: "SURFACE" as const,
+          surface: "PROMOTION",
+          resultSetId: randomUUID(),
+          resourceIds: [] as string[],
+          query: { kind: "ADS_SHELF", ownerId: input.actorId, view: "SHELF", placement: shelf.placement, card: shelf.card },
+          listings: [] as [],
+          prompt: shelf.text,
+        },
+      };
     const card = optionsCard(adviceInput);
     const answer = answerCatalogQuestion(input.message, adviceInput);
     const prompt =

@@ -47,6 +47,7 @@ import { gateCampaignCreative } from "./ads-creative-gate.ts";
 import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
 import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
 import { clickSummaryLine } from "../../lib/ads/click-summary.ts";
+import { SHELF_PROFILES, shelfPlacementNamed } from "../../lib/ads/shelf.ts";
 import { changePromotion } from "../../lib/promotions.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
@@ -546,15 +547,19 @@ export async function adsCampaignConversationTurn(input: {
     }
     return lifecycleTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, action, rows, state: restored?.state ?? null });
   }
-  if (!action && !restored) return null;
-  if (!action && restored) {
+  // One shared shelf, four shapes: a sentence that names a shelf type is a campaign sentence even
+  // when it carries no other choice, and it sets the slot and the subject kind together.
+  const shelfNamed = shelfPlacementNamed(input.message);
+  if (!action && !restored && !shelfNamed) return null;
+  if (!action && restored && !shelfNamed) {
     // A sentence that names no change and no task: let the other handlers answer it; the draft stays.
     return null;
   }
-  const resolved = action!;
+  const resolved: AdsConversationAction = action ?? { kind: "OPEN", campaignType: "PRODUCT" };
   // A store is promoted through its own plan (HERO/SIDEBAR options and commerce analytics), so the
-  // store sentence keeps the routing it already had. This builder serves listing subjects only.
-  if (resolved.kind === "OPEN" && resolved.campaignType === "STORE") return null;
+  // store sentence keeps the routing it already had. This builder serves listing subjects only —
+  // unless the seller named a shelf shape, which is served by the shared shelf.
+  if (resolved.kind === "OPEN" && resolved.campaignType === "STORE" && !shelfNamed) return null;
 
   const catalog = await adsCatalogRows(input.market.id);
   if (!catalog.length) {
@@ -574,6 +579,7 @@ export async function adsCampaignConversationTurn(input: {
 
   let draft: CampaignDraft = restored?.draft ?? emptyCampaignDraft(`ads-${randomUUID()}`);
   const note: string[] = [];
+  if (shelfNamed) draft = applyDraftChoice(draft, { kind: "SHELF_TYPE", placement: shelfNamed }).draft;
 
   if (resolved.kind === "RESUME_DRAFT") {
     if (!restored) {
@@ -594,8 +600,9 @@ export async function adsCampaignConversationTurn(input: {
   }
 
   if (resolved.kind === "OPEN") {
-    draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
-    const kind = resolved.campaignType === "STORE" ? "STORE" : "LISTING";
+    // A named shelf shape already set the type and the subject kind; it is not overwritten here.
+    if (!shelfNamed) draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
+    const kind = shelfNamed ? SHELF_PROFILES[shelfNamed].subject : resolved.campaignType === "STORE" ? "STORE" : "LISTING";
     const subjectId = input.subjectId ?? draft.subjectId;
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind, subjectId });
     if (!owned.others.length)

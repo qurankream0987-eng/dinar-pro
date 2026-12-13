@@ -255,7 +255,18 @@ export async function dismissWelcomeCards(input: { actorId: string; welcomeKey: 
 // P5 (Batch 1, 2026-12-12): TOP_BAR (0090) is the strip above an open conversation — one card, only
 // from TOP_BAR campaigns, market-wide like HERO. No new table or price: the catalog rows and the
 // delivery rows already accept TOP_BAR; until now it was sellable but never served.
-export const DISPLAY_PLACEMENTS = { HERO: { sources: ["VIP", "HERO"], max: 5 }, SIDEBAR: { sources: ["FEATURED", "VIP", "SIDEBAR"], max: 3 }, TOP_BAR: { sources: ["TOP_BAR"], max: 1 } } as const;
+export const DISPLAY_PLACEMENTS = {
+  HERO: { sources: ["VIP", "HERO"], max: 5 },
+  SIDEBAR: { sources: ["FEATURED", "VIP", "SIDEBAR"], max: 3 },
+  TOP_BAR: { sources: ["TOP_BAR"], max: 1 },
+  // The shared sponsored shelf inside the conversation (owner decision 2026-12-13): one surface,
+  // four shapes. The tile count and the shape come from `lib/ads/shelf.ts`; the sources are the
+  // placements the catalog sells. A placement not listed here has no surface and is not sold.
+  STORE_BOOST: { sources: ["STORE_BOOST"], max: 2 },
+  FEATURED_STORE: { sources: ["FEATURED_STORE"], max: 1 },
+  CATEGORY_SPONSORSHIP: { sources: ["CATEGORY_SPONSORSHIP"], max: 3 },
+  SEASONAL: { sources: ["SEASONAL"], max: 2 },
+} as const;
 export type DisplayPlacement = keyof typeof DISPLAY_PLACEMENTS;
 
 /**

@@ -54,10 +54,13 @@ test("ADV-01: the options card lists only placements the catalog prices, in cata
 });
 
 test("ADV-02: a priced placement with no surface says it is not on sale", () => {
-  const card = optionsCard(INPUT);
-  const featuredStore = card.items.find((item) => item.id === "FEATURED_STORE")!;
-  assert.equal(featuredStore.forSale, false);
-  assert.ok(featuredStore.note?.includes("غير مهيأ"));
+  // Owner decision 2026-12-13: featured store now has a surface (the shared shelf), so the one
+  // placement still priced without a surface is product boost.
+  const card = optionsCard({ ...INPUT, rows: [...ROWS, row("PRODUCT_BOOST", 7, 4), row("FEATURED_STORE", 7, 15)] });
+  const productBoost = card.items.find((item) => item.id === "PRODUCT_BOOST")!;
+  assert.equal(productBoost.forSale, false);
+  assert.ok(productBoost.note?.includes("غير مهيأ"));
+  assert.equal(card.items.find((item) => item.id === "FEATURED_STORE")!.forSale, true);
 });
 
 test("ADV-03: the benefit question names the benefit and the approved prices", () => {
@@ -105,7 +108,7 @@ test("ADV-08: stopping, several types and duration changes are answered from the
 });
 
 test("ADV-09: a question about a placement that is not on sale is refused honestly", () => {
-  const answer = answerCatalogQuestion("ايش فايدة متجر مميز؟", INPUT)!;
+  const answer = answerCatalogQuestion("ايش فايدة ترويج منتج؟", INPUT)!;
   assert.equal(answer.kind, "BENEFIT");
   assert.ok(answer.text.includes("غير معروض للبيع"));
 });

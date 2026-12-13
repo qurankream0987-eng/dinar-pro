@@ -14,6 +14,11 @@
  * recorded, but `placementIsServed` is false, so the catalog refuses to sell it. A price for
  * something the product cannot show is not a product.
  *
+ * Owner decision 2026-12-13: the four store and campaign types (store boost, featured store,
+ * category sponsorship, seasonal) are served by ONE shared shelf inside the conversation
+ * (`lib/ads/shelf.ts` + the four entries in `DISPLAY_PLACEMENTS`). They are sellable because that
+ * surface exists, not because they have a price.
+ *
  * The display name of `TOP_BAR` is «شريط المنتجات المروّجة» (Promoted Products Strip). The internal
  * id stays `TOP_BAR` so the approved migration 0090 and the delivery rows keep their meaning.
  */
@@ -60,6 +65,10 @@ export const SERVED_PLACEMENTS: readonly AdPlacement[] = [
   "SIDEBAR",
   "TOP_BAR",
   "FEATURED",
+  "STORE_BOOST",
+  "FEATURED_STORE",
+  "CATEGORY_SPONSORSHIP",
+  "SEASONAL",
   "SPONSORED_SEARCH",
   "SPONSORED_RECOMMENDATION",
   "DEMAND",

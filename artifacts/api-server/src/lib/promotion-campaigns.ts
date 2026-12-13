@@ -710,7 +710,7 @@ function listingImageOf(data: { imageUrl?: unknown; imageUrls?: unknown }): stri
   return typeof first === "string" ? first : null;
 }
 
-export async function servingStoreItems(marketId: string, placement: "HERO" | "SIDEBAR" | "TOP_BAR", now: Date, viewerId?: string) {
+export async function servingStoreItems(marketId: string, placement: string, now: Date, viewerId?: string) {
   // D2: a store is never served on TOP_BAR. The serving read refuses the placement as well as the
   // sale, so a legacy row that already holds it is not shown.
   if (!storePlacementMayServe(placement)) return [];
