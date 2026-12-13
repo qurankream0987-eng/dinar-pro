@@ -105,3 +105,39 @@ export async function resolveUploadedPhotos<T>(body: T, send: SendJson, caller?:
   if (cacheKey) resolvedBodies.set(cacheKey, resolved);
   return resolved;
 }
+
+/**
+ * For suites whose object storage is an in-memory stand-in: serve the presigned PUT locally into
+ * that same map, so the real upload-url -> PUT -> complete path (ownership, completion and image
+ * signature checks) runs unchanged. No network beyond loopback.
+ */
+export async function installMemoryUploadEndpoint(
+  storage: any,
+  stored: Map<string, { bytes: Buffer; contentType: string } & Record<string, unknown>>,
+): Promise<() => Promise<void>> {
+  const { createServer } = await import("node:http");
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      if (req.method !== "PUT" || !url.pathname.startsWith("/upload/")) { res.statusCode = 404; res.end(); return; }
+      const path = `/objects${decodeURIComponent(url.pathname.slice("/upload".length))}`;
+      stored.set(path, { bytes: Buffer.concat(chunks), contentType: String(req.headers["content-type"] ?? ""), created: new Date() });
+      res.statusCode = 200;
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const origin = `http://127.0.0.1:${address.port}`;
+  storage.getObjectEntityUploadURL = async (objectName: string) => `${origin}/upload/${objectName}`;
+  storage.normalizeObjectEntityPath = (raw: string) => {
+    if (raw.startsWith("/objects/")) return raw;
+    const url = new URL(raw);
+    if (url.origin !== origin) throw new Error("unexpected external storage URL in a local test");
+    return `/objects${decodeURIComponent(url.pathname.slice("/upload".length))}`;
+  };
+  return () => new Promise<void>((resolve) => server.close(() => resolve()));
+}

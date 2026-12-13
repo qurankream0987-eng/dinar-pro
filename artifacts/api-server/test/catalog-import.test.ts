@@ -18,7 +18,7 @@ import { ListingOptions } from "@workspace/api-zod/product-options";
 import { CatalogImportView } from "@workspace/api-zod/catalog-import";
 import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { UPLOADED_PHOTO, installMemoryUploadEndpoint, resolveUploadedPhotos } from "./listing-photo-fixture";
 // G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
 process.env.DINAR_CATALOG_IMPORT = "true";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -51,6 +51,7 @@ storage.canAccessObjectEntity = async ({ userId, objectFile }: { userId?: string
   return Boolean(entry && (entry.visibility === "public" || entry.owner === userId));
 };
 
+const closeUploads = await installMemoryUploadEndpoint(storage, stored as any);
 const { default: app } = await import("../src/app");
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -394,4 +395,5 @@ await test("CI-08 bad files fail honestly and leave nothing behind; discard remo
 });
 
 server.close();
+await closeUploads();
 await pool.end();
