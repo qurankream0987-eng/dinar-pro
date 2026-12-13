@@ -279,6 +279,8 @@ function initialDescription(
     // "أريد أبيع هذا" with photos: a bare demonstrative describes nothing.
     .replace(/^(?:إعلان|اعلان|عرض|هذا|هذه|هاد|هاذا|هذي|هاي|ذا|هيدا|هيدي)$/iu, "")
     .trim();
+  // A leftover with no words (a bare number from «السعر 95») describes nothing.
+  if (!/\p{L}/u.test(description)) return "";
   // Short details ("نظيف") stay with the item they describe, in the seller's own words.
   if (description && description.length < 10 && title) description = `${title} — ${description}`;
   return description.slice(0, 4000);

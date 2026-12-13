@@ -222,6 +222,17 @@ await test("leave and return: the re-read conversation carries each card's own v
   const badPhone = await act(seller, conv, event(conv, `draft:${conv}`, phone.data.taskSeq, "EDIT_FIELDS", { edits: [{ field: "PHONE", value: "abc" }] }));
   assert.equal(badPhone.status, 422, badPhone.raw);
   assert.deepEqual(badPhone.data.fields, ["PHONE"]);
+
+  // A price edit before a category is chosen sets the price and writes nothing into the description.
+  const price = await act(seller, conv, event(conv, `draft:${conv}`, phone.data.taskSeq, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "95" }] }));
+  assert.equal(price.status, 200, price.raw);
+  const latest = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).filter((r) => (r.payload as any)?.surface === "SELL").sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime()).at(-1)!;
+  const priced = (latest.payload as any).draft;
+  assert.equal(Number(priced.unitPrice), 95);
+  assert.doesNotMatch(String(priced.description ?? ""), /95/, "the price is not written into the description");
+  const chatPrice = await say(seller, conv, "السعر 70");
+  assert.equal(Number(chatPrice.draft?.unitPrice), 70, "the same wording in the chat");
+  assert.doesNotMatch(String(chatPrice.draft?.description ?? ""), /70/);
 });
 
 server.close();

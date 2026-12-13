@@ -74,8 +74,22 @@ await test("HIP-03 readings are unchanged for hostile and ordinary inputs (golde
     return reading;
   };
   const sha256 = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+  // Second documented change (C2 card price fix, 2026-12-13): text left after the price, title and
+  // filler words with no letters at all («السعر 95», «1 1 1 …», emoji, punctuation) is no longer a
+  // description. Exactly five inputs change, and for each the old and new readings differ only by that
+  // wordless description; their new readings are pinned in hostile-input-golden-wordless.json.
+  const wordless = JSON.parse(readFileSync(new URL("./fixtures/hostile-input-golden-wordless.json", import.meta.url.replace("/.test-build/", "/test/")), "utf8")) as Record<string, { sha256: string }>;
+  assert.equal(Object.keys(wordless).length, 5);
   for (const raw of Object.values(HOSTILE_INPUTS)) {
     const message = raw.slice(0, 2000);
+    const changed = wordless[goldenKey(message)];
+    if (changed) {
+      const reading = beforeDraftDefaults(deterministicReading(message));
+      const description = reading?.draft?.draft?.description;
+      assert.ok(description === undefined || /\p{L}/u.test(description), "a wordless leftover is not a description");
+      assert.deepEqual({ sha256: sha256(reading) }, changed, `hostile reading changed: ${JSON.stringify(message.slice(0, 30))}`);
+      continue;
+    }
     assert.deepEqual({ sha256: sha256(beforeDraftDefaults(deterministicReading(message))) }, golden[goldenKey(message)], `hostile reading changed: ${JSON.stringify(message.slice(0, 30))}`);
   }
   // Second documented change after the golden (9e1af1c, 2026-11-11): after an earlier search,
