@@ -31,7 +31,7 @@ import { ChatComposer, type ReasoningEffort } from "@/features/ai/ChatComposer";
 import { publishCardSync, useCardSync } from "@/features/ai/card-sync";
 import { isChatVideoFile, uploadChatVideo, uploadListingPhoto, uploadVisualSearchPhoto } from "@/features/listing-photo-upload";
 import { isCatalogPdf, uploadCatalogPdf } from "@/features/ai/catalog-import/upload";
-import { DEFAULT_PHOTO_SEARCH_MESSAGE, isSearchPhoto } from "@/features/ai/visual-search-photo";
+import { DEFAULT_PHOTO_SEARCH_MESSAGE, NEUTRAL_PHOTO_MESSAGE, NEUTRAL_PHOTOS_MESSAGE, isSearchPhoto, markSearchPhoto, saleRequested } from "@/features/ai/visual-search-photo";
 import { CardContinuityProvider, migrateCardContinuityScope } from "@/features/ai/surface/card-continuity";
 import {
   ConversationItem,
@@ -1678,9 +1678,18 @@ export default function AiPage() {
       await submitCatalogPdf(pdf);
       return;
     }
+    // One brain: an attached picture is not assumed to be a product for sale. It is a listing photo
+    // only for an open draft or an explicit sale request; otherwise the brain reads it like any image.
+    const listingPhotos = Boolean(openDraftMessageId) || saleRequested(draft);
+    const images = selectedPhotos.filter((file) => !isChatVideoFile(file) && !isSearchPhoto(file));
+    if (!listingPhotos && images.length === 1 && images.length === selectedPhotos.length) markSearchPhoto(images[0]!);
     const value =
       draft.trim() ||
-      (selectedPhotos.some(isChatVideoFile) ? "أرفقت فيديو" : selectedPhotos.some(isSearchPhoto) ? DEFAULT_PHOTO_SEARCH_MESSAGE : selectedPhotos.length ? "أريد انشر إعلان" : "");
+      (selectedPhotos.some(isChatVideoFile)
+        ? "أرفقت فيديو"
+        : images.length && !listingPhotos
+          ? (images.length === 1 ? NEUTRAL_PHOTO_MESSAGE : NEUTRAL_PHOTOS_MESSAGE)
+          : selectedPhotos.some(isSearchPhoto) ? DEFAULT_PHOTO_SEARCH_MESSAGE : selectedPhotos.length ? "أريد انشر إعلان" : "");
     if (!value || streaming || createConversation.isPending || sending.current)
       return;
     if (!activeId) {

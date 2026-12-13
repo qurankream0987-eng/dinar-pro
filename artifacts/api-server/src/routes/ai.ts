@@ -14,7 +14,7 @@ import { type AiCallRecord } from "../lib/ai-spend";
 import { getCommercialPolicy } from "../lib/commercial-policy";
 import { NO_CAPACITY_MESSAGE } from "../ai/model-routing";
 import { isVisualSearchPath, loadVisualSearchImage, MAX_VISUAL_SEARCH_IMAGES } from "../lib/visual-search-images";
-import { isImageQuestion, createVisualAnalyzer, visionModel, rankVisualMatches, visualFallbackTerms, visualSearchTerms, type VisualAnalysis, type VisualAnalyzer } from "../ai/visual-search";
+import { isImageQuestion, isNeutralAttachmentMessage, NEUTRAL_ATTACHMENT_QUESTION, createVisualAnalyzer, visionModel, rankVisualMatches, visualFallbackTerms, visualSearchTerms, type VisualAnalysis, type VisualAnalyzer } from "../ai/visual-search";
 import { UniversalCardsPayloadSchema } from "@workspace/api-zod/connect";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
@@ -2491,7 +2491,11 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     ? "أرفقتُ الفيديو بالمحادثة وهو محفوظ لك بشكل خاص. فهم محتوى الفيديو غير مفعّل بعد، فلم أستنتج منه شيئًا؛ صف لي ما فيه إن أردت."
     : "";
   let imageUnderstanding: { answer: string; status: "ANALYZED" | "UNAVAILABLE" } | undefined;
-  if (visualImage) {
+  // A picture sent without words is not assumed to be a product: Jassim asks what to do with it
+  // (no vision call is spent on a guess).
+  if (visualImage && isNeutralAttachmentMessage(message)) {
+    imageUnderstanding = { status: "UNAVAILABLE", answer: NEUTRAL_ATTACHMENT_QUESTION };
+  } else if (visualImage) {
     const visionCalls: AiCallRecord[] = [];
     const question = isImageQuestion(message);
     const analyzer = (req.app.locals.visualAnalyzer as VisualAnalyzer | undefined) ?? createVisualAnalyzer(process.env, fetch, (call) => visionCalls.push(call));

@@ -230,3 +230,10 @@ export function rankVisualMatches<T extends ListingText>(analysis: VisualAnalysi
 export function isImageQuestion(text: string): boolean {
  return /لقطة|سكرين|screenshot|اشرح|فسر|اقرا|اقرأ|ماذا|ما هذا|شو هذا|وش هذا|لماذا|ليش|حلل|اشرحلي/iu.test(text) && !/ابحث|دور لي|جد لي|اشتري|أشتري|اريد هذا المنتج|أريد هذا المنتج/iu.test(text);
 }
+
+/** What the composer sends for a picture attached without words (see visual-search-photo.ts). */
+export function isNeutralAttachmentMessage(text: string): boolean {
+  return /^\s*أرفقت\s+(?:صورة|صورًا|صورا|صور)\s*[.!]?\s*$/u.test(text);
+}
+export const NEUTRAL_ATTACHMENT_QUESTION =
+  "وصلتني الصورة. ماذا تريد أن أفعل بها؟ مثلًا: اشرح ما فيها، اقرأ النص الذي فيها، ابحث عن منتج مشابه، أو اعرضها للبيع.";

@@ -542,6 +542,8 @@ async function resolveConversationReference(
   return undefined;
 }
 
+/** An explicit request to sell or publish (mirrors the composer's saleRequested). */
+const SALE_REQUEST = /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u;
 function clarify(prompt?: string): { tool: string; version: number; result: ToolResult } {
   return {
     tool: "openSurface",
@@ -1923,6 +1925,12 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   ) {
     const conversational = await modelFallback();
     if (conversational) return conversational;
+  }
+  // One brain: photos alone are not a sale. They continue an open draft or an explicit sale
+  // request; otherwise Jassim asks what to do with them instead of opening a listing draft.
+  if (hasListingPhotos && surface !== "SELL" && !SALE_REQUEST.test(context.message) && !(await hasActiveListingDraft(context.conversationId))) {
+    options.onToolSelected?.("openSurface");
+    return clarify("وصلتني الصور. ماذا تريد أن أفعل بها؟ إن أردت شرحها أو البحث عن مشابه أرسل صورة واحدة مع سؤالك، وإن أردت بيع ما فيها قل «أريد أن أبيع هذا».");
   }
   const draftResult = isBack && !hasListingPhotos
     ? undefined

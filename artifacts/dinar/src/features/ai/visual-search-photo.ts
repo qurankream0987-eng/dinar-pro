@@ -14,3 +14,12 @@ export function isSearchPhoto(file: File): boolean {
 }
 
 export const DEFAULT_PHOTO_SEARCH_MESSAGE = "جاسم، أريد هذا المنتج";
+
+/** Sent when the user attaches one picture without words: the server asks what to do with it. */
+export const NEUTRAL_PHOTO_MESSAGE = "أرفقت صورة";
+export const NEUTRAL_PHOTOS_MESSAGE = "أرفقت صورًا";
+
+/** An explicit request to sell or publish; only then (or with an open draft) is a picture a listing photo. */
+export function saleRequested(text: string): boolean {
+  return /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u.test(text);
+}
