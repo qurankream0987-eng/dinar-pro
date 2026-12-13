@@ -75,7 +75,7 @@ export function reportText(report: ReportLike) {
   const published = report.published?.length ?? 0;
   const saved = report.saved?.length ?? 0;
   if (published) lines.push(`نُشر ${published} ${published === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين الآن.`);
-  if (saved) lines.push(`حُفظ ${saved} كمسودات غير منشورة.`);
+  if (saved) lines.push(`حُفظ ${saved} ${saved === 1 ? "منتج مسودةً" : "منتجات مسودات"} غير منشورة لأنها بلا صورة؛ أضف صورة من «منتجاتي» ثم انشرها.`);
   if (!published && !saved) lines.push("لم يُنشر أي منتج.");
   const skipped = report.skipped.filter((entry) => !entry.reasons.includes("IMAGE_NOT_KEPT"));
   if (skipped.length)
@@ -136,4 +136,13 @@ export function normalizeAmountInput(value: string) {
     .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
     .replace(/[٫,]/g, ".");
   return /^\d{1,9}(?:\.\d{1,3})?$/.test(ascii) ? ascii : undefined;
+}
+
+/** The confirmation before approval: what becomes public now, and what is kept as a draft (no photo). */
+export function publishConfirmText(count: number, drafts: number) {
+  const live = count - drafts;
+  const parts: string[] = [];
+  if (live) parts.push(`سيُنشر ${live} ${live === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين فورًا.`);
+  if (drafts) parts.push(`${drafts === 1 ? "منتج بلا صورة يُحفظ" : `${drafts} منتجات بلا صور تُحفظ`} مسودةً حتى تضيف صورة.`);
+  return `${parts.join(" ")} توافق؟`;
 }

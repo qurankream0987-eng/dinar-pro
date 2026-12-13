@@ -259,10 +259,12 @@ await test("CI-05 explicit approval of selected products publishes them: exact p
   assert.equal(res.status, 200, res.raw);
   menu = res.data.view;
   const report = res.data.report;
-  assert.deepEqual(report.published.map((s: any) => s.title), ["برغر كلاسيك", "برغر دجاج"]);
-  assert.deepEqual(report.saved, []);
+  // Owner decision: a product without a photo in the PDF is not published; it is kept as the
+  // merchant's draft (exact price and options) until they add a photo.
+  assert.deepEqual(report.published.map((s: any) => s.title), ["برغر كلاسيك"]);
+  assert.deepEqual(report.saved.map((s: any) => s.title), ["برغر دجاج"]);
   assert.deepEqual(report.skipped, [{ itemId: veggie.id, name: "برغر نباتي", reasons: ["PRICE_ON_REQUEST"] }]);
-  const drafts = await db.select().from(offers).where(inArray(offers.id, report.published.map((s: any) => s.listingId)));
+  const drafts = await db.select().from(offers).where(inArray(offers.id, [...report.published, ...report.saved].map((s: any) => s.listingId)));
   const byTitle = Object.fromEntries(drafts.map((row) => [row.data.title, row]));
   const burger = byTitle["برغر كلاسيك"]!;
   assert.equal(burger.status, "PUBLISHED", "the merchant approved it: it is a real catalog product");
@@ -281,6 +283,9 @@ await test("CI-05 explicit approval of selected products publishes them: exact p
   assert.deepEqual([addons.kind, addons.selection, addons.required], ["ADDON", "MULTI", false]);
   assert.deepEqual(addons.values.map((v) => [v.label, v.deltaMinor]), [["جبنة إضافية", 350], ["بيكون", 500]], "extra charges stay extra charges");
   const sized = byTitle["برغر دجاج"]!;
+  assert.equal(sized.status, "DRAFT", "no photo: the merchant's draft, never public");
+  assert.equal(sized.data.imageUrl, undefined);
+  assert.equal(item(menu, "برغر دجاج").state, "SAVED");
   assert.equal(sized.unitPriceMinor, 1750, "base = the cheapest size");
   assert.deepEqual(ListingOptions.parse(sized.data.options).groups[0]!.values.map((v) => [v.label, v.deltaMinor]), [["صغير", 0], ["كبير", 1000]]);
   assert.equal(item(menu, "برغر كلاسيك").state, "PUBLISHED");
@@ -306,7 +311,8 @@ await test("CI-05 explicit approval of selected products publishes them: exact p
 await test("CI-06 approve all valid, then finish by removing what stays unclear", async () => {
   let res = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   menu = res.data.view;
-  const savedTitles = res.data.report.published.map((s: any) => s.title).sort();
+  // Products with a photo are published; those without one are kept as drafts (owner decision).
+  const savedTitles = [...res.data.report.published, ...res.data.report.saved].map((s: any) => s.title).sort();
   assert.ok(savedTitles.includes("كنافة نابلسية") && savedTitles.includes("قهوة عربية") && savedTitles.includes("كيك الشوكولاتة"));
   // «Save all valid» leaves likely duplicates to the merchant (review RV-03): the juice that exists
   // already and the second classic burger are reported, not saved.
@@ -326,7 +332,7 @@ await test("CI-06 approve all valid, then finish by removing what stays unclear"
   assert.equal(res.data.view.status, "SAVED");
   const coffee = (await db.select().from(offers).where(and(eq(offers.sellerId, merchant.id)))).find((row) => row.data.title === "قهوة عربية")!;
   assert.equal(coffee.unitPriceMinor, 1000);
-  assert.equal(coffee.status, "PUBLISHED");
+  assert.equal(coffee.status, coffee.data.imageUrl ? "PUBLISHED" : "DRAFT", "public only with a real photo");
   // Removed products never became listings.
   const titles = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).map((row) => row.data.title);
   assert.equal(titles.filter((title) => title === "برغر نباتي").length, 0);
@@ -354,15 +360,15 @@ await test("CI-07 mixed multi-currency PDF: a USD price is never converted or pu
   assert.equal(item(approved.data.view, "شاحن سريع Fast Charger").state, "PENDING", "a refused product stays in review to fix");
   const rows = await db.select().from(offers).where(eq(offers.sellerId, merchant.id));
   assert.equal(rows.filter((row) => row.data.catalogImport?.itemId === charger.id && row.data.catalogImport?.importId === view.id).length, 0, "the refused product's savepoint left no draft and no options");
-  assert.equal(rows.length, before + approved.data.report.published.length);
+  assert.equal(rows.length, before + approved.data.report.published.length + approved.data.report.saved.length);
   const phone = rows.find((row) => row.data.title === "Samsung Galaxy A54 سامسونج")!;
-  assert.equal(phone.status, "PUBLISHED");
+  assert.equal(phone.status, "DRAFT", "this PDF has no product photos: kept as the merchant's drafts, never public");
   assert.equal(phone.unitPriceMinor, 289_000);
   assert.deepEqual(ListingOptions.parse(phone.data.options).groups[0]!.values.map((v) => v.label), ["128GB", "256GB"]);
   // Fixed by the merchant, it publishes.
   const fixed = await send(merchant, approved.data.view, { type: "EDIT", itemId: charger.id, patch: { description: "شاحن أصلي سريع بقوة 25 واط" } });
   const retry = await send(merchant, fixed.data.view, { type: "APPROVE", sharePhone: true, itemIds: [charger.id] });
-  assert.deepEqual(retry.data.report.published.map((s: any) => s.title), ["شاحن سريع Fast Charger"]);
+  assert.deepEqual(retry.data.report.saved.map((s: any) => s.title), ["شاحن سريع Fast Charger"], "fixed by the merchant, it is kept (as a draft until it has a photo)");
 });
 
 await test("CI-08 bad files fail honestly and leave nothing behind; discard removes the stored copies", async () => {

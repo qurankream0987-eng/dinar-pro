@@ -148,7 +148,10 @@ try {
   assert.match(reportLine, /نُشر \d+ منتج/);
   report.selectedLabel = selectedLabel;
   report.reportLine = reportLine;
-  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 2);
+  // Owner decision: a product with a photo in the PDF is published; one without is kept as a draft.
+  assert.match(reportLine, /مسود/, "the report says which were kept as drafts and why");
+  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 1);
+  assert.ok((await card(page).locator('[data-state="SAVED"]').count()) >= 1);
   // A published product is shown as the real listing read back from the catalog, linking to its page.
   const live = itemByName(page, "برغر كلاسيك");
   await live.getByTestId("catalog-import-published").waitFor();
@@ -156,7 +159,7 @@ try {
   assert.match(href, /^\/listings\/[0-9a-f-]{36}$/, "a real listing link");
   report.liveHref = href;
   const published = await ownPublished(page);
-  assert.ok(published.includes("برغر كلاسيك") && published.includes("برغر نباتي"));
+  assert.ok(published.includes("برغر كلاسيك") && !published.includes("برغر نباتي"), "no photo: never public");
   check("confirm → published products, exact report, live cards");
   await fits(page, 390);
 
@@ -167,8 +170,9 @@ try {
   await card(page).waitFor({ timeout: 60_000 });
   await idle(page);
   await settle(page);
-  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 2, "published state survives a reload");
-  assert.ok((await card(page).getByTestId("catalog-import-live").count()) >= 2);
+  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 1, "published state survives a reload");
+  assert.ok((await card(page).locator('[data-state="SAVED"]').count()) >= 1, "draft state survives a reload");
+  assert.ok((await card(page).getByTestId("catalog-import-live").count()) >= 1);
   assert.equal(await card(page).locator('[data-state="REMOVED"]').count(), 1);
   await fits(page, 1440);
   if (process.env.PDF_SHOT) await card(page).screenshot({ path: process.env.PDF_SHOT.replace(/\.png$/, "-1440-published.png") });

@@ -92,6 +92,15 @@ async function register(name: string) {
   return { id: registered.data.user.id as string, cookie: registered.cookie, password };
 }
 type Actor = { id: string; cookie: string };
+/** The merchant finishes an imported draft: a real uploaded photo and phone consent, through the create path (all checks). */
+async function finishDraft(actor: Actor, listingId: string, title: string, unitPrice: string) {
+  const body = await resolveUploadedPhotos({
+    title, description: `${title} للاختبار`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice,
+    inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+  }, (p, b) => request(p, "POST", b, actor.cookie), actor.cookie);
+  const r = await fetch(`${base}/listings`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, "Idempotency-Key": listingId }, body: JSON.stringify(body) });
+  assert.equal(r.status, 200, await r.text());
+}
 const upload = (actor: Actor, name: string, bytes: Buffer, extra: { conversationId?: string; type?: string } = {}) =>
   request(`/catalog-imports${extra.conversationId ? `?conversationId=${extra.conversationId}` : ""}`, "POST", undefined, actor.cookie, { bytes, name, type: extra.type });
 const send = (actor: Actor, view: { id: string; revision: number }, event: Record<string, unknown>) =>
@@ -199,8 +208,10 @@ await test("LC-02 account deletion removes the import records and every private 
   for (const r of [open, saved, keep]) assert.equal(r.status, 201, r.raw);
   const approved = await send(owner, await completeForPublication(owner, saved.data), { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(approved.status, 200, approved.raw);
-  const draftIds = approved.data.report.published.map((s: any) => s.listingId);
+  // Text-only PDF: both kept as drafts (no photo); the merchant finishes one with a photo and publishes it.
+  const draftIds = approved.data.report.saved.map((s: any) => s.listingId);
   assert.equal(draftIds.length, 2);
+  await finishDraft(owner, draftIds[1], "Floor Fan", "9.000");
   assert.ok(filesOf(owner.id).length >= 4, "owner has working files before deletion");
   const neighbourFiles = filesOf(neighbour.id);
   assert.ok(neighbourFiles.length >= 4);
@@ -230,8 +241,11 @@ await test("LC-03 expiry: an abandoned review closes and loses its files; recent
   // A finished import: both products approved and published.
   const done = await send(a, await completeForPublication(a, finished.data), { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(done.status, 200, done.raw);
-  const [draftId, publishedId] = done.data.report.published.map((s: any) => s.listingId);
-  assert.deepEqual((await db.select({ status: offers.status }).from(offers).where(inArray(offers.id, [draftId, publishedId]))).map((r) => r.status), ["PUBLISHED", "PUBLISHED"]);
+  // Text-only PDF: both kept as drafts; the merchant finishes one with a photo (one draft, one published).
+  const [draftId, publishedId] = done.data.report.saved.map((s: any) => s.listingId);
+  await finishDraft(a, publishedId, "Desk Lamp Pro", "8.000");
+  const statuses = Object.fromEntries((await db.select({ id: offers.id, status: offers.status }).from(offers).where(inArray(offers.id, [draftId, publishedId]))).map((r) => [r.id, r.status]));
+  assert.deepEqual([statuses[draftId], statuses[publishedId]], ["DRAFT", "PUBLISHED"]);
   const listingsBefore = await db.select().from(offers).where(inArray(offers.id, [draftId, publishedId]));
 
   await age(abandoned.data.id, 8);

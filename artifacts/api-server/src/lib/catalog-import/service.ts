@@ -34,6 +34,7 @@ import { createPrivateListingPhotoSnapshot } from "../listing-photos";
 import { productOptionsEnabled, setListingOptions } from "../product-options";
 import { resolveMarketplaceCategory } from "../marketplace-categories";
 import { createListingForActor } from "../../routes/marketplace";
+import { findListingContactText, listingContactTextRefusal } from "../listing-contact";
 import { readPdf, PDF_LIMITS, type RawImage, type PdfReadFailure } from "./pdf-reader";
 import { pageLines } from "./lines";
 import { extractProducts, type ExtractedItem } from "./extract";
@@ -598,11 +599,13 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
         input.intents.push(intent);
         photo = await createPrivateListingPhotoSnapshot(ownerId, "image/png", bytes as Buffer, catalogPhotoSnapshotPath(ownerId, listingId));
       } catch {
-        photo = undefined; // The product is still published; the report says the image was not kept.
+        photo = undefined; // Kept as a draft; the report says the image was not kept.
       }
     }
     // Each product in its own savepoint: one that is refused leaves nothing behind, the others stand (RV-04).
     try {
+      // A draft obeys the same text rule as a listing: no phone or link in the title or description.
+      if (!photo && findListingContactText(`${item.name}\n${item.description ?? ""}`, market.id)) throw listingContactTextRefusal();
       await tx.transaction(async (one: any) => {
         // Internal persistence only: the draft row carries the 1B options and the import trace into
         // the publication authority's adoption path, and is published in this same savepoint.
@@ -623,12 +626,17 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
             attributes: {},
             pricingMode: "FIXED",
             ...(photo ? { imageUrl: photo, imageUrls: [] } : {}),
+            // A draft keeps what the merchant already confirmed, so finishing it needs only a photo.
+            ...(photo ? {} : { area: item.area, fulfilmentType: item.fulfilmentType, ...(input.sharePhone ? { contactSharing: { phone: true, whatsapp: false } } : {}) }),
             rating: 0,
             reviewCount: 0,
             catalogImport: { importId: row.id, itemId: item.id, page: item.source.page, ...(item.section ? { section: item.section } : {}) },
           },
         });
         if (item.options.length) await setListingOptions({ listingId, ownerId, marketId: market.id, options: optionsInput(item, market, baseMinor!) }, one);
+        // Owner decision: publication needs a real photo. A product without one is kept as the
+        // merchant's draft (exact price, options, import trace); they add a photo and publish it.
+        if (!photo) return;
         await createListingForActor(
           actor,
           {
@@ -666,10 +674,15 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market: 
       report.skipped.push({ itemId, name: item.name, reasons: [message ? "PUBLISH_REFUSED" : "PUBLISH_FAILED"], ...(message ? { message } : {}) });
       continue;
     }
-    item.state = "PUBLISHED";
     item.listingId = listingId;
+    if (!photo) {
+      item.state = "SAVED";
+      report.saved.push({ itemId: item.id, listingId, title: item.name });
+      if (item.imagePath) report.skipped.push({ itemId: item.id, name: item.name, reasons: ["IMAGE_NOT_KEPT"] });
+      continue;
+    }
+    item.state = "PUBLISHED";
     report.published.push({ itemId: item.id, listingId, title: item.name });
-    if (item.imagePath && !photo) report.skipped.push({ itemId: item.id, name: item.name, reasons: ["IMAGE_NOT_KEPT"] });
   }
   return report;
 }

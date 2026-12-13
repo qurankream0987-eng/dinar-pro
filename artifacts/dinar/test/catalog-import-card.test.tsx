@@ -12,7 +12,7 @@ import { CatalogImportView } from "@workspace/api-zod/catalog-import";
 import { normalizeMessage } from "../src/features/ai/ai-api";
 import { CatalogImportCard } from "../src/features/ai/catalog-import/CatalogImportCard";
 import { catalogPdfProblem, isCatalogPdf } from "../src/features/ai/catalog-import/upload";
-import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
+import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, publishConfirmText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
 
 const item = (id: string, extra: Record<string, unknown> = {}) => ({
   id,
@@ -76,7 +76,11 @@ test("PDF-UI-3 the report names every published and skipped product and why", ()
   assert.match(text, /نُشر بلا صورة: «برغر»/);
   assert.equal(reportText({ published: [], saved: [], skipped: [] }), "لم يُنشر أي منتج.");
   // A report stored by the earlier draft-only version still reads honestly.
-  assert.match(reportText({ saved: [{ itemId: "a", listingId: "l1", title: "x" }], skipped: [] }), /حُفظ 1 كمسودات غير منشورة/);
+  assert.match(reportText({ saved: [{ itemId: "a", listingId: "l1", title: "x" }], skipped: [] }), /حُفظ 1 منتج مسودةً غير منشورة لأنها بلا صورة؛ أضف صورة/);
+  // The confirmation says what becomes public now and what is kept as a draft (no photo).
+  assert.equal(publishConfirmText(3, 0), "سيُنشر 3 منتجات في متجرك ويظهر للمشترين فورًا. توافق؟");
+  assert.equal(publishConfirmText(3, 1), "سيُنشر 2 منتجات في متجرك ويظهر للمشترين فورًا. منتج بلا صورة يُحفظ مسودةً حتى تضيف صورة. توافق؟");
+  assert.doesNotMatch(publishConfirmText(2, 2), /يظهر للمشترين/, "nothing photo-less is announced as public");
 });
 
 test("PDF-UI-4 the conversation keeps the CATALOG_IMPORT block; the card starts by loading the server's import", () => {

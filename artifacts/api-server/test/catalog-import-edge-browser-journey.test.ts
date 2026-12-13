@@ -136,11 +136,17 @@ await test("PDF catalog edge cases in a real browser: drop, stale, double press,
     assert.equal(published.status, "PUBLISHED", "published by the merchant's confirmed approval");
     assert.ok((published.data as any).catalogImport, "trace kept after the edit");
     assert.match(String((published.data as any).description), /صوص البيت/, "the edit page changed the real product");
-    assert.equal(offersNow.filter((row) => row.status === "DRAFT").length, 0, "no draft is left behind");
+    // Owner decision: approved products with a photo are published; those without one are kept as
+    // the merchant's drafts (import trace kept). Nothing public lacks a real photo.
+    for (const row of offersNow.filter((r) => (r.data as any).catalogImport)) {
+      if (row.status === "PUBLISHED") assert.match(String((row.data as any).imageUrl), /^\/objects\/listing-photos\//, "published with a real photo");
+      else assert.equal(row.status, "DRAFT", "anything not published is the merchant's draft");
+    }
     // Exactly what the one approval published: the products still in review were never listed.
     const [menu] = imports.filter((row) => row.status === "REVIEW");
-    const publishedItems = (menu!.items as any[]).filter((i) => i.state === "PUBLISHED").map((i) => i.listingId).sort();
-    assert.deepEqual(offersNow.map((row) => row.id).sort(), publishedItems);
+    // (published, or kept as a draft for lack of a photo); every listing row belongs to that approval.
+    const approvedItems = (menu!.items as any[]).filter((i) => i.state === "PUBLISHED" || i.state === "SAVED").map((i) => i.listingId).sort();
+    assert.deepEqual(offersNow.map((row) => row.id).sort(), approvedItems);
   } finally {
     await web.stop();
     await unlink(resultPath).catch(() => undefined);

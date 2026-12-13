@@ -33,6 +33,7 @@ import {
   readyItems,
   reportText,
   savableSelection,
+  publishConfirmText,
 } from "./catalog-import-model";
 
 type Props = { importId: string; active?: boolean };
@@ -47,7 +48,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const [report, setReport] = useState<CatalogImportReport>();
   const [editing, setEditing] = useState<string>();
   const [confirmDiscard, setConfirmDiscard] = useState(false);
-  const [confirmPublish, setConfirmPublish] = useState<{ itemIds: "ALL_VALID" | string[]; count: number }>();
+  const [confirmPublish, setConfirmPublish] = useState<{ itemIds: "ALL_VALID" | string[]; count: number; drafts: number }>();
   const [sharePhone, setSharePhone] = useState(false);
   const inFlight = useRef(false);
   /** Items already offered for selection: an item that becomes ready later (e.g. after the merchant's
@@ -126,6 +127,8 @@ export function CatalogImportCard({ importId, active = true }: Props) {
   const ready = readyItems(view);
   const chosen = savableSelection(view, selected);
   const allValid = ready.filter((item) => !item.duplicate);
+  // Publication needs a real photo: a product without one in the PDF is kept as a draft instead.
+  const withoutPhoto = (ids: string[]) => view.items.filter((item) => ids.includes(item.id) && !item.hasImage).length;
   const published = view.items.filter((item) => item.state === "PUBLISHED").length;
   const open = view.status === "REVIEW" && active;
   const unclearCurrency = pending.some((item) => item.blockers.includes("CURRENCY_UNCLEAR"));
@@ -243,7 +246,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
           {confirmPublish ? (
             <span className="flex w-full flex-wrap items-center gap-2" role="group" aria-label="تأكيد النشر" data-testid="catalog-import-publish-confirm-group">
               <span className="text-sm">
-                سيُنشر {confirmPublish.count} {confirmPublish.count === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين فورًا. توافق؟
+                {publishConfirmText(confirmPublish.count, confirmPublish.drafts)}
               </span>
               <label className="flex w-full items-center gap-2 text-sm">
                 <input type="checkbox" checked={sharePhone} onChange={(event) => setSharePhone(event.target.checked)} data-testid="catalog-import-share-phone" />
@@ -263,11 +266,11 @@ export function CatalogImportCard({ importId, active = true }: Props) {
             </span>
           ) : (
             <>
-              <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length })} data-testid="catalog-import-publish-selected">
+              <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length, drafts: withoutPhoto(chosen) })} data-testid="catalog-import-publish-selected">
                 انشر المختار ({chosen.length})
               </Button>
               {/* «Publish all» never includes a likely duplicate (the server skips it); the count says so. */}
-              <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => setConfirmPublish({ itemIds: "ALL_VALID", count: allValid.length })} data-testid="catalog-import-publish-all">
+              <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => setConfirmPublish({ itemIds: "ALL_VALID", count: allValid.length, drafts: withoutPhoto(allValid.map((item) => item.id)) })} data-testid="catalog-import-publish-all">
                 انشر كل الجاهز ({allValid.length})
               </Button>
             </>
@@ -398,7 +401,7 @@ function ItemTile(props: {
           {/* Preview only: opens the editor, never a listing page (it is not published). */}
           <OfferCard offer={previewOffer(item, props.importId, props.currency)} conversational onOpen={open && pending ? props.onEdit : () => undefined} />
           <span className="absolute start-2 top-2 rounded-full bg-background/90 px-2 py-0.5 text-[11px] font-semibold shadow">
-            {item.state === "SAVED" ? "مسودة" : item.state === "REMOVED" ? "محذوف" : "معاينة — غير منشور"}
+            {item.state === "SAVED" ? "مسودة — أضف صورة لنشرها" : item.state === "REMOVED" ? "محذوف" : "معاينة — غير منشور"}
           </span>
         </div>
       )}

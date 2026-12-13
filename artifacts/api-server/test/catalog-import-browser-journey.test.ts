@@ -33,6 +33,12 @@ storage.getObjectEntityFile = async (path: string) => {
   if (!entry) throw new ObjectNotFoundError();
   return { name: path, getMetadata: async () => [{ size: String(entry.bytes.length), contentType: entry.contentType, generation: "1" }], download: async () => [Buffer.from(entry.bytes)], delete: async () => void stored.delete(path) };
 };
+// Published product photos are served like any listing photo (the route streams through downloadObject).
+storage.downloadObject = async (file: { name: string }) => {
+  const entry = stored.get(file.name);
+  if (!entry) throw new ObjectNotFoundError();
+  return new Response(Buffer.from(entry.bytes), { headers: { "Content-Type": entry.contentType, "Cache-Control": "private, max-age=0" } });
+};
 storage.trySetObjectEntityAclPolicy = async (path: string, policy: { owner: string; visibility: string }) => {
   const entry = stored.get(path);
   if (!entry) throw new ObjectNotFoundError();
@@ -102,7 +108,12 @@ await test("PDF catalog in a real browser at 390 and 1440: composer upload, revi
     assert.ok(imported, "one import recorded");
     const drafts = await db.select().from(offers).where(eq(offers.sellerId, merchant.id));
     assert.ok(drafts.length >= 2);
-    assert.ok(drafts.every((row) => row.status === "PUBLISHED"), "approved products are published; no draft is left behind");
+    // Owner decision: approved products with a photo are published; those without one are kept as
+    // the merchant's drafts (import trace kept). Nothing public lacks a real photo.
+    for (const row of drafts.filter((r) => (r.data as any).catalogImport)) {
+      if (row.status === "PUBLISHED") assert.match(String((row.data as any).imageUrl), /^\/objects\/listing-photos\//, "published with a real photo");
+      else assert.equal(row.status, "DRAFT", "anything not published is the merchant's draft");
+    }
     // What the merchant never approved, or the document left ambiguous, is not listed.
     const titles = drafts.map((row) => row.data.title);
     assert.ok(!titles.some((title) => String(title).startsWith("كيك")), "a line with two prices is never published");

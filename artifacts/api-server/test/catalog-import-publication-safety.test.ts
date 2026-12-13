@@ -348,10 +348,12 @@ await test("DS-01 a 200-product menu: products the PDF describes publish as prin
   const res: any = await send(seller, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
   assert.equal(res.status, 200, res.raw);
   const approveMs = Date.now() - t;
-  assert.equal(res.data.report.published.length, ready0.length);
+  // Owner decision: a product with no photo in the PDF is kept as the merchant's draft, never public.
+  assert.equal(res.data.report.published.length + res.data.report.saved.length, ready0.length);
+  assert.equal(res.data.report.published.length, 0, "this menu has no product photos: nothing becomes public");
   const rows = await listingsOf(view.id);
   assert.equal(rows.length, ready0.length);
-  // Published text is exactly what the PDF printed: nothing generated, nothing padded.
+  // Kept text is exactly what the PDF printed: nothing generated, nothing padded.
   for (const row of rows) assert.equal((row.data as any).description, pdfDescription(numberOf((row.data as any).title)));
   const after = await reload(seller, view.id);
   const left = after.items.filter((i: any) => i.state === "PENDING");
