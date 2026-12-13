@@ -45,6 +45,7 @@ import {
   listingPromotionEligibility,
 } from "./promotions";
 import { storePlacementMayServe, subjectMayUsePlacement } from "./ads/placement-policy";
+import { placementIsServed } from "./ads/catalog-cells";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -208,6 +209,8 @@ async function subjectHolds(subject: ResolvedSubject, placement: string, tx: any
 }
 
 async function placementAvailability(product: ProductRow, subject: ResolvedSubject, tx: any): Promise<string | undefined> {
+  // A priced placement with no serving surface is not on sale: the seller reads the reason.
+  if (!placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
   if (!subject.available) return subject.reason ?? "غير متاح للترويج";
   // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
   if (!subjectMayUsePlacement(product.placement, subject.kind, product.subjectKinds ?? ["LISTING"]))

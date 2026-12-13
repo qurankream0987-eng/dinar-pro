@@ -659,6 +659,13 @@
       "when": 1796299200000,
       "tag": "0093_ad_personalization",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1796385600000,
+      "tag": "0094_ad_catalog_completion",
+      "breakpoints": true
     }
   ]
 }

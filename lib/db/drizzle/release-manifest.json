@@ -374,5 +374,9 @@
   {
     "tag": "0093_ad_personalization",
     "sha256": "7cb02b8c3188cc5e676afe294a252eb03c9ed816465e2f0e09b6ce803508354b"
+  },
+  {
+    "tag": "0094_ad_catalog_completion",
+    "sha256": "3c482e771f2b5ee35ce8c437f54f0787ddd32ae61aa002dfda7395c2ced1d526"
   }
 ]

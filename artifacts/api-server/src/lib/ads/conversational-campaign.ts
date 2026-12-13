@@ -26,6 +26,7 @@
  */
 
 import { subjectMayUsePlacement, type PlacementSubjectKind } from "./placement-policy.ts";
+import { placementIsServed } from "./catalog-cells.ts";
 
 export const CONVERSATIONAL_CAMPAIGN_VERSION = 1 as const;
 
@@ -284,6 +285,17 @@ export function quoteCampaignDraft(input: {
       draftId: draft.draftId,
       code: "SLOT_NOT_CONFIGURED",
       message: `${SLOT_LABELS[slot]} غير مهيأ للبيع بعد.${openSlots.length ? ` المواضع المتاحة الآن: ${openSlots.map((key) => SLOT_LABELS[key]).join("، ")}.` : ""}`,
+      missing: ["slot"],
+    };
+  }
+  // A placement that has no serving surface is priced but not sold: the seller reads why, and no
+  // amount is computed for something the product cannot show.
+  if (!placementIsServed(placement)) {
+    return {
+      status: "NOT_QUOTABLE",
+      draftId: draft.draftId,
+      code: "PLACEMENT_NOT_SOLD",
+      message: `${SLOT_LABELS[slot]} مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد. لم أحسب أي مبلغ.`,
       missing: ["slot"],
     };
   }

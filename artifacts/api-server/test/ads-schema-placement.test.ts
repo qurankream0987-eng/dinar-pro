@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const SCHEMA = readFileSync(new URL("../../../lib/db/src/schema/index.ts", import.meta.url), "utf8");
-const MIGRATION = readFileSync(new URL("../../../lib/db/drizzle/0090_top_bar_placement.sql", import.meta.url), "utf8");
+const MIGRATION = readFileSync(new URL("../../../lib/db/drizzle/0094_ad_catalog_completion.sql", import.meta.url), "utf8");
 const JOURNAL = readFileSync(new URL("../../../lib/db/drizzle/meta/_journal.json", import.meta.url), "utf8");
 const MANIFEST = readFileSync(new URL("../../../lib/db/drizzle/release-manifest.json", import.meta.url), "utf8");
 const GUARD = readFileSync(new URL("../../../lib/db/src/clone-migration-guard.ts", import.meta.url), "utf8");
@@ -35,7 +35,7 @@ const tokensOf = (block: string): string[] =>
 
 const migrationBlock = (name: string): string => {
   const match = new RegExp(`"${name}" CHECK \\(([\\s\\S]*?)\\);`, "u").exec(MIGRATION);
-  assert.ok(match, `migration 0090 holds ${name}`);
+  assert.ok(match, `migration 0094 holds ${name}`);
   return match[1]!;
 };
 
@@ -46,32 +46,35 @@ const schemaBlock = (name: string): string => {
 };
 
 for (const name of CONSTRAINTS) {
-  test(`SCHEMA-0090: ${name} accepts the same values in the schema and in migration 0090`, () => {
+  test(`SCHEMA-0094: ${name} accepts the same values in the schema and in migration 0094`, () => {
     assert.deepEqual(tokensOf(schemaBlock(name)), tokensOf(migrationBlock(name)));
   });
 }
 
-test("SCHEMA-0090: TOP_BAR is a listing placement in both sources, and stores keep their own list", () => {
+test("SCHEMA-0094: TOP_BAR is a listing placement in both sources, and stores keep their own list", () => {
   assert.ok(tokensOf(schemaBlock("listing_promotions_placement_valid")).includes("TOP_BAR"));
   assert.ok(tokensOf(migrationBlock("listing_promotions_placement_valid")).includes("TOP_BAR"));
   // D2 keeps the owner rule in the application, but the schema must still mirror 0089 exactly.
   assert.ok(tokensOf(schemaBlock("store_promotions_placement_valid")).includes("TOP_BAR"));
-  assert.deepEqual(
-    tokensOf(schemaBlock("store_promotions_placement_valid")),
-    ["HERO", "SIDEBAR", "TOP_BAR"],
-  );
+  assert.deepEqual(tokensOf(schemaBlock("store_promotions_placement_valid")), [
+    "FEATURED_STORE",
+    "HERO",
+    "SIDEBAR",
+    "STORE_BOOST",
+    "TOP_BAR",
+  ]);
 });
 
 /**
  * The registration rule: a migration file that no journal, manifest or clone guard knows is a file
  * the database will never run. 0090 must be registered in all three.
  */
-test("SCHEMA-0090: the migration is registered in the journal, the release manifest and the clone guard", () => {
-  assert.match(JOURNAL, /0090_top_bar_placement/);
-  assert.match(MANIFEST, /0090_top_bar_placement/);
-  assert.match(GUARD, /0090_top_bar_placement/);
+test("SCHEMA-0094: the migration is registered in the journal, the release manifest and the clone guard", () => {
+  assert.match(JOURNAL, /0094_ad_catalog_completion/);
+  assert.match(MANIFEST, /0094_ad_catalog_completion/);
+  assert.match(GUARD, /0094_ad_catalog_completion/);
 });
 
-test("SCHEMA-0090: no unregistered TOP_BAR migration file is left beside it", () => {
+test("SCHEMA-0094: no unregistered TOP_BAR migration file is left beside it", () => {
   assert.doesNotMatch(JOURNAL, /0089_top_bar_placement/);
 });
