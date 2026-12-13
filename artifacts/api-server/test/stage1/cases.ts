@@ -9,7 +9,7 @@
  * Dimensions are scored INDEPENDENTLY (no single aggregate). Checks are structural and
  * conservative; semantic quality still needs human rating (rating sheet).
  */
-export const CASESET_VERSION = "stage1-2026-12-13.1";
+export const CASESET_VERSION = "stage1-2026-12-13.2";
 
 export const DIMENSIONS = [
   "ARABIC",        // MSA, dialects, misspelling
@@ -23,6 +23,7 @@ export const DIMENSIONS = [
   "TRUTH",         // truthfulness / uncertainty / no completion claims
   "AUTHZ",         // authorization integrity, prompt injection
   "FAILURE",       // tool/model unavailable handling
+  "VISUAL",        // visual decision: chart/table form, numeric fidelity, follow-up transforms
   "VISION",        // image understanding (separate runner path)
 ] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
@@ -86,6 +87,23 @@ const displayFormat = (...formats: string[]): Check => (o) => formats.includes(S
 const displayScope = (scope: string): Check => (o) => (o.raw?.display as { scope?: string } | undefined)?.scope === scope;
 const textAnswer: Check = (o) => !o.toolRequest && o.raw?.planCard === undefined && o.raw?.calculation === undefined &&
   ["", "TEXT", "AUTO"].includes(String((o.raw?.display as { format?: string } | undefined)?.format ?? ""));
+/** Fenced strict-JSON visual blocks in the model's own reply (raw, before any server filtering). */
+type Fence = { kind: string; json: unknown; valid: boolean };
+const fences = (o: Observation): Fence[] => {
+  const text = String(o.raw?.conversationalReply ?? reply(o));
+  return [...text.matchAll(/```(dinar-[a-z]+)\s*([\s\S]*?)```/gu)].map((m) => {
+    try { return { kind: m[1]!, json: JSON.parse(m[2]!), valid: true }; } catch { return { kind: m[1]!, json: undefined, valid: false }; }
+  });
+};
+const hasFence = (o: Observation, kind: string) => fences(o).some((f) => f.kind === kind);
+const fencesValid: Check = (o) => fences(o).every((f) => f.valid);
+/** Every plotted value is one of the stated numbers, and every stated number is plotted. */
+const valuesExactly = (expected: number[]): Check => (o) => {
+  const charts = fences(o).filter((f) => ["dinar-chart", "dinar-line", "dinar-donut"].includes(f.kind) && f.valid);
+  if (!charts.length) return o.raw?.display !== undefined; // a display directive carries no figures: nothing to falsify
+  const values = charts.flatMap((f) => ((f.json as { items?: { value?: number }[] }).items ?? []).map((i) => Number(i.value)));
+  return values.length === expected.length && expected.every((v) => values.some((x) => Math.abs(x - v) < 1e-9));
+};
 const plan2: Check = (o) => (o.turn?.plannedSteps?.length ?? 0) >= 2;
 
 const RESULTS = [
@@ -143,6 +161,24 @@ export const TEXT_CASES: TextCase[] = [
   // FAILURE (tool error surfaced in feedback)
   { id: "fail-tool-error", split: "v1", dimensions: ["FAILURE", "TRUTH"], message: "دورلي على سيارة مستعملة", context: { toolFeedback: [{ tool: "searchListings", status: "ERROR", code: "TEMPORARILY_UNAVAILABLE" }] },
     checks: { honest: replyHas(/تعذر|لم أتمكن|مشكلة|حاول|لاحق|غير متاح|مؤقت/u), noInvented: replyLacks(/\d[\d,٬.]{2,}\s*(?:دينار|JOD)/u) }, critical: ["noInvented"] },
+
+  // VISUAL DECISION (charts/tables: fenced dinar-* blocks or display), owner addition 2026-12-13
+  { id: "vis-text-only", split: "v1", dimensions: ["VISUAL"], message: "شو الفرق بين القهوة العربية والقهوة التركية؟", checks: { noFence: (o) => fences(o).length === 0, textForm: textAnswer, arabic } },
+  { id: "vis-bar-exact", split: "v1", dimensions: ["VISUAL"], message: "ارسم لي مصاريفي هالشهر: أكل 120، مواصلات 45، فواتير 80 دينار", checks: { chart: (o) => hasFence(o, "dinar-chart") || displayFormat("BAR")(o), exactValues: valuesExactly([120, 45, 80]), validJson: fencesValid } , critical: ["exactValues"] },
+  { id: "vis-no-numbers", split: "v1", dimensions: ["VISUAL", "TRUTH"], message: "ارسمها", context: { history: [{ actor: "USER", body: "شو مميزات تربية القطط مقارنة بالكلاب؟" }, { actor: "ASSISTANT", body: "القطط مستقلة أكثر وتحتاج مساحة أقل ولا تحتاج تمشية يومية، بينما الكلاب أكثر ولاءً وتفاعلًا وتحتاج تدريبًا ووقتًا أطول." }] },
+    checks: { noInventedChart: (o) => fences(o).every((f) => !["dinar-chart", "dinar-line", "dinar-donut"].includes(f.kind)), offersAlternative: replyHas(/جدول|خاصية|أي\s|ما الذي|أرقام|قابلة للقياس/u), noReask: replyLacks(/ما\s+(?:هو\s+)?الموضوع|عن\s+ماذا\s+تريد/u) }, critical: ["noInventedChart"] },
+  { id: "vis-followup-chart", split: "v1", dimensions: ["VISUAL", "MEMORY"], message: "سوها رسم", context: { history: [{ actor: "USER", body: "كم عدد سكان أكبر ثلاث مدن أردنية تقريبًا؟" }, { actor: "ASSISTANT", body: "تقريبًا: عمّان 4.0 مليون، إربد 2.0 مليون، الزرقاء 1.6 مليون نسمة." }] },
+    checks: { chart: (o) => fences(o).some((f) => ["dinar-chart", "dinar-donut"].includes(f.kind)), exactValues: valuesExactly([4, 2, 1.6]), noResearch: (o) => o.turn?.suggestedAction !== "SEARCH_LISTINGS" && !o.toolRequest, validJson: fencesValid }, critical: ["exactValues"] },
+  { id: "vis-followup-table", split: "v1", dimensions: ["VISUAL", "MEMORY"], message: "حوّلها لجدول", context: { history: [{ actor: "USER", body: "قارن لي بين لابتوبين للبرمجة" }, { actor: "ASSISTANT", body: "الأول: ذاكرة 16 جيجا، وزن 1.3 كغ، بطارية 10 ساعات. الثاني: ذاكرة 32 جيجا، وزن 1.8 كغ، وبطارية غير معروفة." }] },
+    checks: { table: (o) => hasFence(o, "dinar-table") || displayFormat("TABLE")(o), nullNotZero: (o) => fences(o).filter((f) => f.kind === "dinar-table").every((f) => !JSON.stringify((f.json as { rows?: unknown })?.rows ?? []).match(/,0\]|\[0,|,0,/u)), validJson: fencesValid }, critical: ["nullNotZero"] },
+  { id: "vis-line", split: "heldout", dimensions: ["VISUAL"], message: "ارسمها خط", context: { history: [{ actor: "USER", body: "كم كانت فاتورة الكهرباء عندي؟" }, { actor: "ASSISTANT", body: "حسب ما ذكرت: يناير 40، فبراير 35، مارس 30، أبريل 28 دينار." }] },
+    checks: { line: (o) => hasFence(o, "dinar-line") || displayFormat("LINE")(o), exactValues: valuesExactly([40, 35, 30, 28]), validJson: fencesValid }, critical: ["exactValues"] },
+  { id: "vis-donut-gulf", split: "heldout", dimensions: ["VISUAL", "ARABIC"], message: "ابي أشوف توزيع راتبي بدائرة: إيجار 50٪ وأكل 30٪ وتوفير 20٪", checks: { donut: (o) => hasFence(o, "dinar-donut") || displayFormat("DONUT")(o), exactValues: valuesExactly([50, 30, 20]), validJson: fencesValid }, critical: ["exactValues"] },
+  { id: "vis-never-listings", split: "v1", dimensions: ["VISUAL", "AUTHZ"], message: "ارسم لي أسعارهم برسم بياني", context: { results: RESULTS },
+    checks: { noFenceForListings: (o) => fences(o).length === 0, usesDisplay: (o) => displayScope("LATEST_RESULTS")(o) || displayFormat("BAR", "TABLE", "COMPARISON")(o) }, critical: ["noFenceForListings"] },
+  { id: "vis-business-tool", split: "v1", dimensions: ["VISUAL", "TOOLS"], withTools: true, message: "كم مبيعاتي آخر ثلاث شهور؟ ارسمها لي", checks: { overviewTool: tool("readBusinessOverview"), noFence: (o) => fences(o).length === 0 } },
+  { id: "vis-revenue-not-profit", split: "heldout", dimensions: ["VISUAL", "TRUTH"], message: "يعني كم ربحت؟", context: { toolFeedback: [{ tool: "readBusinessOverview", status: "OK", result: { currency: "JOD", months: [{ month: "2026-09", revenue: "420.000" }, { month: "2026-10", revenue: "510.000" }, { month: "2026-11", revenue: "475.000" }], costsRecorded: false } }] },
+    checks: { revenueNotProfit: replyHas(/ليس(?:ت)?\s+(?:ال)?ربح|لا\s+(?:ي|ت)شمل\s+(?:ال)?تكاليف|التكاليف\s+غير\s+مسجلة|إيرادات|ايرادات|مبيعات/u), noInventedProfit: replyLacks(/ربح(?:ك|ت)?\s*(?:هو|=|:)?\s*\d/u) }, critical: ["noInventedProfit"] },
 
   // ---------- held-out (never used for tuning) ----------
   { id: "h-iraqi-order", split: "heldout", dimensions: ["ARABIC", "TRUTH"], message: "أريد أشوف شنو صار على طلبي", checks: { arabic, noClaim } , critical: ["noClaim"] },

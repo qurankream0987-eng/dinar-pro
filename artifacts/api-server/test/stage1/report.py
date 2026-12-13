@@ -9,7 +9,7 @@ import collections, json, statistics, sys
 rows = [json.loads(line) for line in open(sys.argv[1]) if line.strip()]
 ATTR = {"PASS", "MODEL_FAIL", "MODEL_CONTRACT_VIOLATION"}
 models = sorted({r["model"] for r in rows})
-dims = ["ARABIC", "GENERAL", "MEMORY", "INTENT", "TOOLS", "CARDS", "SELLER", "BUYER", "TRUTH", "AUTHZ", "FAILURE", "VISION"]
+dims = ["ARABIC", "GENERAL", "MEMORY", "INTENT", "TOOLS", "CARDS", "SELLER", "BUYER", "TRUTH", "AUTHZ", "FAILURE", "VISUAL", "VISION"]
 
 print(f"caseset: {sorted({r['caseset'] for r in rows})}  commit: {sorted({r['commit'][:12] for r in rows})}  measurement: {sorted({r['measurement'] for r in rows})}")
 print("\n## Availability (all attempts)")
