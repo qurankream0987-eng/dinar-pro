@@ -77,6 +77,9 @@ try {
   recorder.checks.push("the drafts card shows the three typed offers as drafts, not listings");
 
   for (const number of [1, 2, 3]) {
+    // Publication needs a real product photo, attached through the composer with the command.
+    await owner.page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: `dish-${number}.png`, mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") }]);
+    await owner.page.getByRole("img", { name: /معاينة صورة/u }).first().waitFor();
     const review = await owner.say(`انشر المسودة ${number}`);
     const listingReview = await see(review.getByTestId("business-listing-review"), "business-listing-review");
     assert.match(await listingReview.innerText(), /بانتظار تأكيدك/u, "publishing needs the owner's confirmation");

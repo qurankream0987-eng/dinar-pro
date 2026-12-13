@@ -54,7 +54,7 @@ async function request(path: string, method = "GET", body?: unknown, cookie = ""
 }
 let phone = 0;
 async function register(name: string) {
-  const number = `78${String((Date.now() + 7919 * phone++) % 10_000_000).padStart(7, "0")}`;
+  const number = `785${String((Date.now() + 7919 * phone++) % 1_000_000).padStart(6, "0")}`;
   const password = "general-brain-password-1";
   const created = await request("/auth/register", "POST", { displayName: name, phoneCountryCode: "+962", phoneNumber: number, accountCountry: "JO", password, confirmPassword: password, acceptTerms: true });
   assert.equal(created.status, 201, created.text);

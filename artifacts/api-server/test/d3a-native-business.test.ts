@@ -94,11 +94,11 @@ async function register(label: string): Promise<Actor> {
   return { id: registered.data.user.id, cookie: registered.cookie };
 }
 
-async function turn(actor: Actor, conversationId: string, message: string) {
+async function turn(actor: Actor, conversationId: string, message: string, imageObjectPaths: string[] = []) {
   const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Cookie: actor.cookie },
-    body: JSON.stringify({ message }),
+    body: JSON.stringify(imageObjectPaths.length ? { message, imageObjectPaths } : { message }),
   });
   const raw = await response.text();
   const complete = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5))).find((event) => event.type === "complete");
@@ -207,7 +207,7 @@ async function completeSetup(actor: Actor, conversationId: string, intro: string
 }
 
 async function publishDraft(actor: Actor, conversationId: string, number: number) {
-  const review = await turn(actor, conversationId, `انشر المسودة ${number}`);
+  const review = await turn(actor, conversationId, `انشر المسودة ${number}`, [await uploadListingPhoto(base, actor.cookie)]);
   assert.equal(review.business.view, "LISTING_REVIEW", JSON.stringify(review.business));
   assert.ok(review.business.pendingActionId, "the publish review must be a pending action");
   return turn(actor, conversationId, "أكد");
@@ -401,7 +401,7 @@ await focused("D3A-10", "an unverified D2 owner keeps drafts and publication is 
   assert.equal(drafts.business.drafts.length, 3);
   assert.deepEqual(drafts.business.drafts.map((draft: any) => draft.priceMinor), [2500, 3250, 1000]);
   const before = (await businessOffers(applicant.id)).length;
-  const publish = await turn(applicant, applicantConv, "انشر المسودة 1");
+  const publish = await turn(applicant, applicantConv, "انشر المسودة 1", [await uploadListingPhoto(base, applicant.cookie)]);
   assert.equal(publish.business.view, "LISTING_REVIEW");
   assert.match(publish.business.notice, /التحقق من هويته التجارية/u);
   assert.deepEqual(publish.business.allowedActions, []);
@@ -506,7 +506,10 @@ await focused("D3A-16", "repeating draft preparation creates new typed drafts, n
 });
 
 await focused("D3A-17", "publishing needs a review; nothing is written before confirmation", async () => {
-  listingReviewPayload = await turn(verified, verifiedConv, "انشر المسودة 1");
+  const withoutPhoto = await turn(verified, verifiedConv, "انشر المسودة 1");
+  assert.equal(withoutPhoto.business.view, "CATALOG_DRAFT");
+  assert.equal(withoutPhoto.business.needsPhoto, 1);
+  listingReviewPayload = await turn(verified, verifiedConv, "انشر المسودة 1", [await uploadListingPhoto(base, verified.cookie)]);
   surfacesSeen.push({ payload: listingReviewPayload, expected: "BUSINESS_LISTING_REVIEW" });
   assert.equal(listingReviewPayload.business.view, "LISTING_REVIEW");
   assert.ok(listingReviewPayload.business.pendingActionId);

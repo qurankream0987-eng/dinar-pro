@@ -11,6 +11,7 @@
  * transaction. The model never picks a business, a listing, a price or an action.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { isOwnedListingPhotoPath } from "../lib/listing-photos";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { aiResultSets, aiUiBlocks, businessOperatingProfiles, db, offers, users } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
@@ -1206,6 +1207,7 @@ async function publishDraftTurn(input: {
   business: BusinessProfile;
   access: BusinessAccess;
   text: string;
+  imageObjectPaths?: string[];
 }): Promise<Turn> {
   const [set] = await db
     .select()
@@ -1251,6 +1253,22 @@ async function publishDraftTurn(input: {
       { view: "CATALOG_DRAFT", businessId: input.business.id, drafts, allowedActions: [] },
       "منطقة النشاط غير محددة؛ أكملها من إعدادات النشاط قبل النشر.",
     );
+  // Publication needs a product photo uploaded to Jassim: one sent with this command, or one the
+  // draft already holds. Only the actor's own listing photos are accepted.
+  const sent = (input.imageObjectPaths ?? []).filter((path) => isOwnedListingPhotoPath(path, input.actorId)).slice(0, 8);
+  const photos = sent.length ? sent : (Array.isArray(draft.imageUrls) ? (draft.imageUrls as unknown[]).filter((path): path is string => typeof path === "string" && isOwnedListingPhotoPath(path, input.actorId)) : []);
+  if (!photos.length) {
+    const position = drafts.indexOf(draft) + 1;
+    return businessOutput(
+      "BUSINESS_CATALOG_DRAFT",
+      { view: "CATALOG_DRAFT", businessId: input.business.id, drafts, needsPhoto: position, allowedActions: [] },
+      `النشر يحتاج صورة حقيقية للمنتج «${String(draft.title ?? "")}». أرفق صورته واكتب معها «انشر المسودة ${position}».`,
+    );
+  }
+  if (sent.length && set) {
+    draft.imageUrls = photos;
+    await db.update(aiResultSets).set({ query: { ...(set.query as Record<string, unknown>), drafts } }).where(eq(aiResultSets.id, set.id));
+  }
   const body = {
     title: String(draft.title ?? ""),
     description: String(draft.description ?? draft.title ?? ""),
@@ -1261,8 +1279,8 @@ async function publishDraftTurn(input: {
     pricingMode: "FIXED" as const,
     inventoryMode: "UNLIMITED" as const,
     fulfilmentType: draft.fulfilment === "DELIVERY" ? "DELIVERY" as const : draft.fulfilment === "SERVICE" ? "SERVICE" as const : "PICKUP" as const,
-    imageUrl: "",
-    imageUrls: [],
+    imageUrl: photos[0]!,
+    imageUrls: photos.slice(1),
     paymentMethods: input.market.paymentMethods.includes("CASH_DIRECT") ? ["CASH_DIRECT" as const] : ["CARD" as const],
   };
   const actionId = randomUUID();
@@ -1659,6 +1677,7 @@ export async function executeBusinessTurn(input: {
   message: string;
   market: Market;
   actorId?: string;
+  imageObjectPaths?: string[];
 }): Promise<Turn | null> {
   if (!input.actorId) return null;
   const text = normalizeBusinessText(input.message);
@@ -1745,6 +1764,7 @@ export async function executeBusinessTurn(input: {
       business: resolved.business,
       access: resolved.access,
       text,
+      imageObjectPaths: input.imageObjectPaths,
     });
   }
 

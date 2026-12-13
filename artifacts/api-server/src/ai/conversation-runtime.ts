@@ -1436,12 +1436,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // adapter so an introduction creates one linked D2 identity and D3 operating profile instead
   // of a competing verification-only profile. Unhandled D2 document/status intents still fall
   // through to that adapter below.
-  if (context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+  // A catalog draft's product photo travels with «انشر المسودة 2», so that one command may carry images.
+  const catalogPhotoPublish = Boolean(context.imageObjectPaths?.length) && /^\s*[اأإ]نشر\s+(?:ال)?مسود[ةه]/u.test(context.message);
+  if (context.actorId && (!context.imageObjectPaths?.length || catalogPhotoPublish) && context.location === undefined) {
     const business = await executeBusinessTurn({
       conversationId: context.conversationId,
       message: context.message,
       market: context.market,
       actorId: context.actorId,
+      imageObjectPaths: catalogPhotoPublish ? context.imageObjectPaths : undefined,
     });
     if (business) {
       options.onToolSelected?.(business.tool);
