@@ -103,7 +103,8 @@ await test("a draft card carries its task and version; a newer chat draft makes 
     return { count: rows.length, draft: (rows.at(-1)!.payload as any).draft };
   };
   const afterPrice = await draftNow();
-  assert.match(JSON.stringify(afterPrice.draft), /150/, "the price is the one from the card");
+  assert.equal(Number(afterPrice.draft.unitPrice), 150, "the price is the one from the card");
+  assert.doesNotMatch(String(afterPrice.draft.description ?? ""), /150/, "the price is not written into the description");
   assert.equal(afterPrice.count, 3);
 
   const replay = await act(seller, conv, priceEdit);
@@ -126,7 +127,8 @@ await test("a draft card carries its task and version; a newer chat draft makes 
   assert.equal(chat.surface, "SELL");
   assert.equal(chat.card?.taskSeq, 4);
   const afterChat = await draftNow();
-  assert.match(JSON.stringify(afterChat.draft), /150/, "the chat kept the card's price");
+  assert.equal(Number(afterChat.draft.unitPrice), 150, "the chat kept the card's price");
+  assert.equal(Number(afterChat.draft.availableQuantity), 3);
   const staleAgain = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "TITLE", value: "لابتوب ديل" }] }));
   assert.equal(staleAgain.status, 409);
 

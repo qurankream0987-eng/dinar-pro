@@ -40,7 +40,7 @@ function chatEdit(edit: CardFieldEdit, market: Market): { message: string; image
     case "DESCRIPTION": return value.length >= 10 ? { message: `الوصف: ${value}` } : undefined;
     case "QUANTITY": return /^\d{1,7}$/.test(value) ? { message: `الكمية ${value}` } : undefined;
     case "PHONE": return /^\+?[\d\s-]{7,20}$/.test(value) ? { message: `رقم التواصل ${value}` } : undefined;
-    case "PRICE": return /^\d{1,9}(?:\.\d{1,3})?$/.test(value) ? { message: `السعر ${value} ${market.currencyCode}` } : undefined;
+    case "PRICE": return /^\d{1,9}(?:\.\d{1,3})?$/.test(value) ? { message: `السعر ${value}` } : undefined;
     case "IMAGE": return /^\/objects\/listing-photos\/[A-Za-z0-9/_.-]{1,200}$/.test(value) ? { message: "هذه صورة المنتج", images: [value] } : undefined;
     // The currency is the market's; the category is chosen from the server's list in the chat.
     case "CURRENCY": return undefined;
