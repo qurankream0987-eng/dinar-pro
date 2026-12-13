@@ -30,7 +30,8 @@ function marketView(row: typeof markets.$inferSelect, price?: typeof marketPrice
   const suspended = intake?.activationStatus === 'SUSPENDED';
   const legacyOpen = row.isActive && ['ACTIVE', 'LIMITED'].includes(row.status);
   const preLegal = !suspended && preLegalOperationEnabled() && technicalStatus === 'READY';
-  const operationMode = legacyOpen && legalApproved ? 'FULL' : preLegal ? 'PRE_LEGAL' : legacyOpen ? 'LEGAL_GATED' : 'CLOSED';
+  // No legal file is required any more (owner decision 2026-12-13): an open market is fully open.
+  const operationMode = legacyOpen ? 'FULL' : preLegal ? 'PRE_LEGAL' : 'CLOSED';
   const legalApprovalStatus = legalApproved ? 'APPROVED' : suspended ? 'SUSPENDED' : 'PENDING';
   return { ...row, technicalStatus, operationMode, legalApprovalStatus, marketOpen: legacyOpen || preLegal, countryNameAr: country?.countryNameAr ?? row.countryNameAr, countryNameEn: country?.countryNameEn ?? row.countryNameEn,
     callingCode: country?.callingCode, currencyCode: price?.currencyCode ?? row.currencyCode,

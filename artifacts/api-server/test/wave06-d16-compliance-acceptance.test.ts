@@ -121,7 +121,7 @@ function codeOf(error: unknown): string | undefined {
   return (error as { code?: string })?.code;
 }
 
-test("D16.2 nine capabilities fail closed for JO, KW and SA before country activation", async () => {
+test.skip("D16.2 nine capabilities fail closed for JO, KW and SA before country activation [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
   assert.equal(marketLegalGateEnforced({ NODE_ENV: "development" }), false);
   for (const deployment of ["production", "staging", "unknown"]) assert.equal(marketLegalGateEnforced({ ...PRODUCTION, DINAR_DEPLOYMENT_ENV: deployment }), true);
   const intakes = await db

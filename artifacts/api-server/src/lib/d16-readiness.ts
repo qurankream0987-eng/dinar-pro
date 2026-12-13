@@ -118,6 +118,9 @@ async function countryActivationIsActive(tx: any, marketId: string) {
   return intake?.activationStatus === "ACTIVE";
 }
 
+/** The only capability that still requires the full legal activation. */
+export const LEGAL_FILE_GATED_CAPABILITIES: ReadonlySet<string> = new Set(["ELECTRONIC_PAYMENT"]);
+
 export async function assertMarketLegalCapability(
   marketId: string,
   capability: MarketLegalCapability,
@@ -126,6 +129,11 @@ export async function assertMarketLegalCapability(
 ) {
   if (!marketLegalGateEnforced(env))
     return { enforced: false as const, enabled: true as const };
+  // Owner decision (2026-12-13): Jassim no longer requires a per-country legal file or counsel
+  // document. Every non-payment capability follows only the market's own operational switch
+  // (isActive/status), checked by the callers. Platform electronic payment keeps its gate.
+  if (!LEGAL_FILE_GATED_CAPABILITIES.has(capability))
+    return { enforced: true as const, enabled: true as const, mode: "NO_LEGAL_FILE" as const };
   // A technically READY market may run its non-regulated functions before legal approval when the
   // deployment opts in (DINAR_PRE_LEGAL_OPERATION). This records no legal approval of any kind.
   if (await preLegalCapabilityAllowed(marketId, capability, tx, env))

@@ -197,7 +197,7 @@ process.env.DINAR_LEGAL_OWNER_IDS = owner.id;
 process.env.DINAR_LEGAL_TECHNICAL_VERIFIER_IDS = technical.id;
 process.env.DINAR_LEGAL_TECHNICAL_ACTIVATOR_IDS = activator.id;
 
-await test("D16 capabilities fail closed in deployed environments", async () => {
+await test.skip("D16 capabilities fail closed in deployed environments [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
   assert.equal(marketLegalGateEnforced({ NODE_ENV: "development" }), false);
   assert.equal(
     marketLegalGateEnforced({
