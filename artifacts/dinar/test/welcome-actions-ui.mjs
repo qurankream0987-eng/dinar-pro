@@ -2,9 +2,10 @@
 export async function verifyWelcomeActions({ browser, contextFor, openConversation, measure, out }) {
   const failures = [], runs = [];
   const actions = [
-    ['buy','welcome-buy','send'], ['sell','welcome-sell','send'], ['compare','welcome-compare','compose'],
-    ['image','button-prompt-ابحث بالصور','image'], ['code','button-prompt-ساعدني في البرمجة','compose'],
-    ['plan','button-prompt-خطط معي','compose'], ['idea','button-prompt-اقترح فكرة','compose'],
+    ['ask','welcome-ask','compose'], ['write','welcome-write','compose'], ['plan','welcome-plan','compose'],
+    ['trade','welcome-trade','compose'], ['attach','button-prompt-أرفق صورة أو مستندًا','image'],
+    ['summarize','button-prompt-لخّص لي نصًا','compose'], ['learn','button-prompt-علّمني شيئًا جديدًا','compose'],
+    ['solve','button-prompt-ساعدني في حل مشكلة','compose'],
     ['advertise','button-prompt-أنشئ إعلانًا','compose'], ['analyze','button-prompt-حلّل منتجي','compose'],
   ];
   for (const actor of ['buyer', 'anonymous']) {
@@ -39,7 +40,8 @@ export async function verifyWelcomeActions({ browser, contextFor, openConversati
           }
         } else if (behavior === 'image') {
           await page.waitForTimeout(250);
-          if (!(await input.inputValue()).includes('للصورة المرفقة')) throw new Error('image action must preserve search intent instead of the empty-photo listing default');
+          // Neutral attachment (owner decision 2026-12-13): no shopping text is assumed.
+          if ((await input.inputValue()).trim()) throw new Error('attachment action must leave the composer empty');
           if (actor === 'buyer' && !fileChooser) throw new Error('authenticated image action did not open the existing file chooser');
           if (actor === 'anonymous' && fileChooser) throw new Error('anonymous upload bypassed the existing gate');
         } else {

@@ -37,9 +37,9 @@ import {
   ConversationItem,
   Welcome,
 } from "@/features/ai/ConversationHistory";
-import { WelcomeSponsored, retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
+import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
-import { HeroSponsored, SidebarSponsored, TopBarSponsored } from "@/features/ai/DisplaySponsored";
+import { SidebarSponsored, TopBarSponsored } from "@/features/ai/DisplaySponsored";
 import {
   lazy,
   Suspense,
@@ -2068,7 +2068,8 @@ export default function AiPage() {
     else void startConversation(value);
   });
   const handleWelcomeImage = useStableCallback(() => {
-    composeStarter("ابحث عن منتج مشابه للصورة المرفقة: ");
+    // Neutral: an attachment is not assumed to be a product; the brain reads the request (one brain).
+    setDraft("");
     document.querySelector<HTMLButtonElement>('[data-testid="button-ai-attachment-info"]')?.click();
   });
   const handleSelectConversationId = useStableCallback((id: string) => {
@@ -2898,13 +2899,11 @@ export default function AiPage() {
                         }}
                       />
                     )}
-                    <HeroSponsored />
                     <Welcome
                       onStarter={handleWelcomeStarter}
                       onCompose={composeStarter}
                       busy={accountLoading || !online || streaming || createConversation.isPending}
                       onImage={handleWelcomeImage}
-                      footer={user ? <WelcomeSponsored key={activeId ?? "new"} conversationId={activeId} /> : undefined}
                     />
                     </>)}
                   </div>

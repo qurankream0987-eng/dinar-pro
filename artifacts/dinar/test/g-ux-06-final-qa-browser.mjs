@@ -192,7 +192,7 @@ try {
     const thPage = await thCtx.newPage();
     thPage.on("pageerror", (e) => report.pageErrors.push(`${theme}: ${e.message}`));
     await thPage.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded", timeout: 30000 });
-    await thPage.waitForSelector('[data-testid="welcome-buy"]', { timeout: 15000 });
+    await thPage.waitForSelector('[data-testid="welcome-ask"]', { timeout: 15000 });
 
     const audit = await thPage.evaluate(() => {
       function parseColor(str) {
@@ -225,7 +225,7 @@ try {
       const h1 = document.querySelector(".ai-welcome h1");
       const h1Fg = h1 ? parseColor(getComputedStyle(h1).color) : null;
       const h1Bg = h1 ? getBg(h1) : null;
-      const buyRect = document.querySelector('[data-testid="welcome-buy"]')?.getBoundingClientRect();
+      const buyRect = document.querySelector('[data-testid="welcome-ask"]')?.getBoundingClientRect();
       const newBtnRect = document.querySelector('[data-testid="button-new-conversation"]')?.getBoundingClientRect();
       return {
         isDarkClass: document.documentElement.classList.contains("dark"),
@@ -238,7 +238,7 @@ try {
 
     assert.ok(audit.hasMainLandmark, "main#main landmark required");
     assert.ok(audit.headingContrast >= 4.5, `${theme} heading contrast < 4.5: ${audit.headingContrast}`);
-    assert.ok(audit.welcomeBuyHeight >= 44, `${theme} welcome-buy touch target < 44px: ${audit.welcomeBuyHeight}`);
+    assert.ok(audit.welcomeBuyHeight >= 44, `${theme} welcome-ask touch target < 44px: ${audit.welcomeBuyHeight}`);
     assert.ok(audit.newChatBtnHeight >= 44, `${theme} new-chat touch target < 44px: ${audit.newChatBtnHeight}`);
     report.themesVerified.push({ theme, ...audit });
 

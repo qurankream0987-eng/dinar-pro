@@ -350,7 +350,8 @@ try {
     const { context, page } = await open(browser, "main", { width: 390 });
     try {
       const sidebarControl = page.getByTestId("button-toggle-conversation-history");
-      const sell = await click(page, page.getByTestId("welcome-sell"));
+      // «اشترِ أو بِع» only prefills now; the seller journey starts from the user's own message.
+      const sell = await send(page, "أريد أن أبيع شيئًا");
       check(/تصنيف|صف المنتج/u.test(sell.text), "seller draft started", sell.text.slice(0, 160));
       // New Chat lives in the drawer (drawer-390); the drawer control stays reachable mid-chat.
       check(await sidebarControl.isVisible(), "sidebar control stays available once the chat has messages");
@@ -437,10 +438,10 @@ try {
     try {
       let turns = 0;
       page.on("request", (requestEvent) => { if (/\/ai\/conversations\/[^/]+\/turns$|\/ai\/conversations$/u.test(requestEvent.url()) && requestEvent.method() === "POST") turns += 1; });
-      await page.getByTestId("button-prompt-ساعدني في البرمجة").click();
+      await page.getByTestId("welcome-write").click();
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "input-ai-composer", undefined, { timeout: 3_000 }).catch(() => {});
       const state = await page.evaluate(() => ({ value: document.querySelector('[data-testid="input-ai-composer"]').value, focused: document.activeElement?.getAttribute("data-testid") }));
-      check(state.value === "ساعدني في البرمجة: " && state.focused === "input-ai-composer", "prefill placed in a focused composer", JSON.stringify(state));
+      check(state.value === "ساعدني أكتب " && state.focused === "input-ai-composer", "prefill placed in a focused composer", JSON.stringify(state));
       await page.waitForTimeout(400);
       check(turns === 0 && (await page.locator('[data-testid^="message-user-"]').count()) === 0, "nothing was sent");
     } finally {

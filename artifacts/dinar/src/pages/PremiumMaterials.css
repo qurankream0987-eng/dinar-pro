@@ -133,7 +133,7 @@
 .premium-symbol.is-cart { left: 12%; top: 45%; transform: rotate(8deg); }
 .premium-symbol.is-chart { right: 10%; top: 18%; transform: rotate(-10deg); }
 .premium-symbol.is-code { right: 17%; bottom: 0; color: var(--chat-ink-2); }
-.premium-primary-actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 18px; width: 100%; }
+.premium-primary-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px; width: 100%; }
 .premium-action-card { display: flex; align-items: center; gap: 16px; text-align: start; min-width: 0; min-height: 156px; padding: 24px 20px; border-radius: 30px; border: 1px solid var(--premium-edge); color: var(--chat-ink); background: var(--premium-material); box-shadow: inset 0 2px 3px rgb(var(--chat-hi) / .18), 0 12px 30px rgb(var(--chat-shadow) / .2); }
 .premium-action-card[data-action="sell"] { border-color: rgb(var(--chat-gold) / .6); background: linear-gradient(135deg, rgb(var(--chat-gold) / .25), transparent 65%),var(--premium-material); }
 .premium-action-icon { display: grid; place-items: center; flex: none; width: 54px; height: 58px; border-radius: 18px; background: linear-gradient(140deg,rgb(var(--chat-blue) / .35),rgb(var(--chat-blue) / .08)); border: 1px solid var(--premium-edge); color: var(--chat-gold-ink); }
