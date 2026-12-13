@@ -21,6 +21,7 @@ import { db, offers, orders, marketplaceInquiries, negotiations, pool } from "@w
 import app from "../src/app";
 import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -69,7 +70,7 @@ const ids: Record<string, string> = {};
 const prices: Record<string, string> = {};
 async function publish(key: string, body: Record<string, unknown>) {
   const created = await request("/listings", "POST", {
-    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
+    area: "خلدا", city: "عمان", imageUrl: await uploadListingPhoto(`${origin}/api`, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
   }, seller.cookie);
   assert.equal(created.status, 201, created.text);

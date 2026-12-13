@@ -47,6 +47,7 @@ import { resolveMarket } from "../src/lib/markets";
 import { decideNegotiation } from "../src/lib/negotiations";
 import { providerListingId } from "../src/lib/provider-sync";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -194,7 +195,7 @@ async function searchTurn(
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -397,7 +398,7 @@ await journey("J01", "individual seller: image → correction → missing facts 
   assert.equal((await db.select().from(offers).where(eq(offers.sellerId, seller.id))).length, 0, "refused publish writes nothing");
   const [block] = await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, seller.conv)).orderBy(sql`${aiUiBlocks.createdAt} desc`).limit(1);
   const payload = block!.payload as any;
-  await db.update(aiUiBlocks).set({ payload: { ...payload, draft: { ...payload.draft, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false } } } }).where(eq(aiUiBlocks.id, block!.id));
+  await db.update(aiUiBlocks).set({ payload: { ...payload, draft: { ...payload.draft, imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false } } } }).where(eq(aiUiBlocks.id, block!.id));
   const id = await finishAndPublish(seller, seller.conv, "أزياء");
   const row = await offerOf(id);
   assert.deepEqual([row.sellerId, row.unitPriceMinor, row.data.attributes?.condition, row.data.categoryId], [seller.id, 20000, "مستعمل", "fashion"]);

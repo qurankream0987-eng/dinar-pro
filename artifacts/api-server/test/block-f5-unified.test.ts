@@ -48,6 +48,7 @@ import { resolveMarket } from "../src/lib/markets";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -199,7 +200,7 @@ async function imageTurn(actor: Actor, message: string, suggestions: unknown[]) 
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: CITY,
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;

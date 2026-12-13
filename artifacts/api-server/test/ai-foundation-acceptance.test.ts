@@ -25,6 +25,7 @@ import {
 } from "../src/ai/capability-registry";
 import { marketFor } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -171,7 +172,7 @@ async function publish(key: string, title: string, price: string, description = 
     availableQuantity: 5,
     fulfilmentType: "PICKUP",
     pricingMode: "FIXED",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: await uploadListingPhoto(`${origin}/api`, seller.cookie),
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
     clientRequestId: randomUUID(),

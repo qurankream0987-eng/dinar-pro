@@ -43,6 +43,7 @@ import {
   type BusinessCapability,
 } from "../src/lib/business-capabilities";
 import { businessAnalytics, businessOrders, publishBusinessDraft, updateBusinessListing } from "../src/lib/business-catalog";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -815,23 +816,22 @@ const listingBody = (title: string, price: string, extra: Record<string, unknown
   unitPrice: price,
   inventoryMode: "UNLIMITED",
   fulfilmentType: "PICKUP",
-  imageUrl: "https://images.example.test/listing.jpg",
   contactSharing: { phone: true, whatsapp: false },
   imageUrls: [],
   ...extra,
 });
 
 await focused("D3A-34", "a request body cannot attach a listing to a business", async () => {
-  const own = await request("/listings", "POST", listingBody("إعلان حقن خاص", "3.000", { businessId: verifiedBusinessId }), verified.cookie);
+  const own = await request("/listings", "POST", listingBody("إعلان حقن خاص", "3.000", { businessId: verifiedBusinessId, imageUrl: await uploadListingPhoto(base, verified.cookie) }), verified.cookie);
   assert.equal(own.status, 201, own.raw);
-  const foreign = await request("/listings", "POST", listingBody("إعلان حقن آخر", "3.000", { businessId: applicantBusinessId }), verified.cookie);
+  const foreign = await request("/listings", "POST", listingBody("إعلان حقن آخر", "3.000", { businessId: applicantBusinessId, imageUrl: await uploadListingPhoto(base, verified.cookie) }), verified.cookie);
   assert.equal(foreign.status, 201, foreign.raw);
   for (const id of [own.data.id, foreign.data.id])
     assert.equal((await offerOf(id)).businessProfileId, null);
 });
 
 await focused("D3A-35", "another account's listing cannot be changed through a business", async () => {
-  const personal = await request("/listings", "POST", listingBody("إعلان شخصي مستقل", "4.000"), other.cookie);
+  const personal = await request("/listings", "POST", listingBody("إعلان شخصي مستقل", "4.000", { imageUrl: await uploadListingPhoto(base, other.cookie) }), other.cookie);
   assert.equal(personal.status, 201, personal.raw);
   const personalId = personal.data.id as string;
   const [row] = await db.select().from(offers).where(eq(offers.id, personalId));
@@ -1007,7 +1007,7 @@ await focused("D3A-42", "orders and money stay scoped to one business when one s
     businessId: secondBusinessId,
     actor: verifiedRow!,
     market: JO,
-    body: listingBody("عصير المحفظة", samePrice),
+    body: listingBody("عصير المحفظة", samePrice, { imageUrl: await uploadListingPhoto(base, verified.cookie) }),
     idempotencyKey: randomUUID(),
   });
   const secondListingId = second.listing.id;
@@ -1130,7 +1130,7 @@ await focused("D3A-45", "catalog acknowledgement failure preserves the committed
   await registerVerifiedD2Identity(businessId, owner);
   assert.equal((await turn(owner, conv, "أكد")).business.status, "ACTIVE");
   const [ownerRow] = await db.select().from(users).where(eq(users.id, owner.id));
-  const created = await publishBusinessDraft({ businessId, actor: ownerRow!, market: JO, body: listingBody("عصير الأمان", "1.500"), idempotencyKey: randomUUID() });
+  const created = await publishBusinessDraft({ businessId, actor: ownerRow!, market: JO, body: listingBody("عصير الأمان", "1.500", { imageUrl: await uploadListingPhoto(base, owner.cookie) }), idempotencyKey: randomUUID() });
   const juiceId = created.listing.id;
   const checkout = await request("/checkout", "POST", { items: [{ listingId: juiceId, quantity: 1, fulfilmentType: "PICKUP" }], idempotencyKey: `d3-ack-${randomUUID()}` }, buyer.cookie);
   assert.equal(checkout.status, 201, checkout.raw);

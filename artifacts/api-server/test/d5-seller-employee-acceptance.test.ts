@@ -32,6 +32,7 @@ import { openNegotiation } from "../src/lib/negotiations";
 import { INQUIRY_INBOX_TITLE, submitInquiryMessage } from "../src/lib/inquiries";
 import { categorySchema, listMarketplaceCategories } from "../src/lib/marketplace-categories";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_D5_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -133,7 +134,7 @@ async function publish(actor: Actor, title: string, quantity: number, negotiable
     availableQuantity: quantity,
     negotiable,
     fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg",
+    imageUrl: await uploadListingPhoto(base, actor.cookie),
     contactSharing: { phone: true, whatsapp: false },
     imageUrls: [],
   }, actor.cookie);

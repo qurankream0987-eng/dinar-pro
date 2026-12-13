@@ -658,18 +658,19 @@ for (const sellerCase of sellerGeneralityCases) {
     assert.match(String(corrected.payload.draft.title), /كتاب|برادو|تنظيف|طاولة|حساس/);
     assert.doesNotMatch(JSON.stringify(corrected.payload.draft.attributes ?? {}), /(?:100%|ضمان|وكالة|بطارية جديدة)/);
 
+    // Owner rule: publishing needs a definite price; «no price, take offers» is told so, never promised.
     const withoutPrice = await deterministicTurn(actor, "لا قصدي بدون سعر، استقبل عروض", conv);
     assert.equal(withoutPrice.payload.draft.draftId, draftId);
-    assert.equal(withoutPrice.payload.draft.pricingMode, "OPEN_TO_OFFERS");
     assert.equal(withoutPrice.payload.draft.unitPrice, undefined);
+    assert.ok((withoutPrice.payload.draftReview?.missingFields ?? []).some((field: any) => field.field === "price"), "price stays required");
 
     current = withoutPrice;
     const responseForMissing: Record<string, string> = {
       category: sellerCase.category,
       title: sellerCase.detail,
       description: sellerCase.detail,
-      price: "بدون سعر",
-      unitPrice: "بدون سعر",
+      price: "150 دينار قابل للتفاوض",
+      unitPrice: "150 دينار قابل للتفاوض",
       quantity: sellerCase.id === "S-G03" ? "حسب الطلب" : "قطعة واحدة",
       area: "عمّان",
       city: "عمّان",
@@ -707,8 +708,8 @@ for (const sellerCase of sellerGeneralityCases) {
     const listing = await request(`/listings/${listingId}`, "GET", undefined, actor.cookie);
     assert.equal(listing.status, 200, listing.raw);
     assert.equal(listing.data.id, listingId);
-    assert.equal(listing.data.pricingMode, "OPEN_TO_OFFERS");
-    assert.equal(listing.data.unitPrice, null);
+    assert.equal(listing.data.pricingMode, "NEGOTIABLE");
+    assert.equal(listing.data.unitPrice, "150.000");
 
     const history = await request(`/ai/conversations/${conv}`, "GET", undefined, actor.cookie);
     assert.equal(history.status, 200, history.raw);
@@ -720,7 +721,7 @@ for (const sellerCase of sellerGeneralityCases) {
   });
 }
 
-await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is discovered, negotiated, and ordered by a separate buyer", async () => {
+await acceptance("FINAL-SAME-LISTING", "a seller-published negotiable iPhone (definite price, owner rule) is discovered, negotiated, and ordered by a separate buyer", async () => {
   const flowSeller = await register("same-listing iPhone seller");
   const flowBuyer = await register("same-listing iPhone buyer");
   const privatePhones = [flowSeller.phone, flowBuyer.phone, `+965${flowSeller.phone}`, `+965${flowBuyer.phone}`];
@@ -735,14 +736,18 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
   assert.ok(draftId);
   state = await deterministicTurn(flowSeller, "آيفون 16 برو ماكس 256 جيجابايت مستعمل نظيف", conversationId);
   assert.equal(state.payload.draft.draftId, draftId);
+  // Owner rule: a published listing carries a definite price; «no price, take offers» is answered
+  // with what is possible, and the seller then gives a negotiable price.
   state = await deterministicTurn(flowSeller, "خله بدون سعر، يستقبل عروض", conversationId);
-  assert.equal(state.payload.draft.pricingMode, "OPEN_TO_OFFERS");
-  assert.equal(state.payload.draft.unitPrice, undefined);
+  assert.match(state.body, /يحتاج سعرًا محددًا/u, state.body);
+  state = await deterministicTurn(flowSeller, "350 دينار قابل للتفاوض", conversationId);
+  assert.equal(state.payload.draft.pricingMode, "NEGOTIABLE", state.body);
+  assert.ok(state.payload.draft.unitPrice, state.body);
 
   const answers: Record<string, string> = {
     category: "إلكترونيات", title: `آيفون 16 برو ماكس مستعمل ${TOKEN}`,
     description: "آيفون 16 برو ماكس مستعمل، 256 جيجابايت، نظيف",
-    price: "بدون سعر", unitPrice: "بدون سعر", quantity: "قطعة واحدة",
+    price: "350 دينار", unitPrice: "350 دينار", quantity: "قطعة واحدة",
     area: CITY, city: CITY, contact: "محادثة فقط", contactPreference: "محادثة فقط",
     fulfilment: "استلام", payment_methods: "كاش",
     "attribute:condition": "مستعمل", "attribute:transactionType": "بيع",
@@ -764,8 +769,8 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
   const listingId = String(confirmed.payload.resourceId);
   const listing = await offerOf(listingId);
   assert.equal(listing.sellerId, flowSeller.id);
-  assert.equal(listing.pricingMode, "OPEN_TO_OFFERS");
-  assert.equal(listing.unitPriceMinor, null);
+  assert.equal(listing.pricingMode, "NEGOTIABLE");
+  assert.equal(listing.unitPriceMinor, 350000);
   // Contact-first release: the seller agreed in the conversation to show its account number.
   const [flowAccount] = await db.select({ normalizedPhone: users.normalizedPhone }).from(users).where(eq(users.id, flowSeller.id));
   assert.equal(listing.data.contactPhone, flowAccount!.normalizedPhone, "the seller's consented account number");
@@ -845,7 +850,7 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
   assert.ok(completedAgreement?.orderId);
   const [order] = await db.select().from(orders).where(eq(orders.id, completedAgreement!.orderId!));
   assert.deepEqual([order?.unitPriceMinor, order?.subtotalMinor, order?.platformFeeMinor], [320000, 320000, 16000]);
-  assert.equal((await offerOf(listingId)).unitPriceMinor, null);
+  assert.equal((await offerOf(listingId)).unitPriceMinor, 350000, "the agreed price never rewrites the public price");
   assert.equal((await offerOf(listingId)).reservedQuantity, 1);
   const orderId = completedAgreement!.orderId!;
   const [orderBeforeContact] = await db.select().from(orders).where(eq(orders.id, orderId));
@@ -1586,14 +1591,15 @@ await acceptance("G2-36", "cross-seller access is rejected", async () => {
   await assert.rejects(decideNegotiation({ actorId: sellerTwo.id, negotiationId: L.spareNegotiation!, decision: "ACCEPT", market: JO }), (error: any) => error.status === 404);
 });
 
-await acceptance("G2-36B", "an unpriced open-to-offers listing can receive a best-price request without inventing a price", async () => {
+await acceptance("G2-36B", "a legacy unpriced listing (stored before the price rule) can receive a best-price request without inventing a price", async () => {
   const flowSeller = await register("Open price negotiation seller");
   const flowBuyer = await register("Open price negotiation buyer");
   const listingId = await publish(
     flowSeller,
     `طلب أفضل سعر ${TOKEN}`,
     "6",
-    { category: "أزياء", categoryId: "fashion", pricingMode: "OPEN_TO_OFFERS" },
+    // Published with a price (owner rule); the row is then made unpriced below, as legacy data.
+    { category: "أزياء", categoryId: "fashion", pricingMode: "NEGOTIABLE" },
   );
   const original = await offerOf(listingId);
   const conversationId = await conversation(flowBuyer);
@@ -1667,27 +1673,23 @@ await acceptance("G2-36B", "an unpriced open-to-offers listing can receive a bes
     assert.equal(lastPrice.payload.negotiation.action, "REQUEST_BEST_PRICE");
     await deterministicTurn(flowBuyer, "إلغاء", conversationId);
 
-    // Full null-public-price journey through the same negotiation and order authorities.
+    // Full negotiated journey through the same negotiation and order authorities. The listing keeps
+    // a definite public price (owner rule); the agreed price never rewrites it.
     const orderSeller = await register("Open-price seller");
     const orderBuyer = await register("Open-price buyer");
     const orderListingId = await publish(
       orderSeller,
       `ماكينة تعبئة أكياس مستعملة ${TOKEN}`,
-      "9",
+      "400",
       {
         category: "أخرى",
         categoryId: "other",
-        pricingMode: "OPEN_TO_OFFERS",
+        pricingMode: "NEGOTIABLE",
         availableQuantity: 1,
         paymentMethods: ["CASH_DIRECT", "CARD"],
       },
     );
     const orderListing = await offerOf(orderListingId);
-    await db.update(offers).set({
-      pricingMode: "OPEN_TO_OFFERS",
-      unitPriceMinor: null,
-      data: { ...orderListing.data, negotiable: true },
-    }).where(eq(offers.id, orderListingId));
     const orderConversation = await conversation(orderBuyer);
     await openListing(orderBuyer, String(orderListing.data.title), orderListingId, orderConversation);
     const paymentCountBefore = (await db.select().from(paymentIntents)).length;
@@ -1742,7 +1744,7 @@ await acceptance("G2-36B", "an unpriced open-to-offers listing can receive a bes
       [order!.unitPriceMinor, order!.subtotalMinor, order!.platformFeeMinor, order!.sellerAmountMinor],
       [330000, 330000, 16500, 313500],
     );
-    assert.equal((await offerOf(orderListingId)).unitPriceMinor, null, "the public price stays absent");
+    assert.equal((await offerOf(orderListingId)).unitPriceMinor, 400000, "the agreed price never rewrites the public price");
     assert.equal((await offerOf(orderListingId)).reservedQuantity, 1, "stock is reserved at order confirmation");
     assert.equal((await db.select().from(paymentIntents)).length, paymentCountBefore, "no payment provider or real transfer is invoked");
     const buyerListingView = await request(`/listings/${orderListingId}`, "GET", undefined, orderBuyer.cookie);
@@ -2587,9 +2589,9 @@ await acceptance("NC-FINAL-05/06/07/08", "new search, general chat, stale confir
   assert.ok([laptopOne, laptopTwo].includes(second.payload.resourceIds[0]));
 });
 
-await acceptance("NC-FINAL-09/10/11/12", "unknown listing prices fail every numeric filter and sort after priced results", async () => {
+await acceptance("NC-FINAL-09/10/11/12", "a legacy unpriced row fails every numeric filter and is never shown publicly (owner price rule)", async () => {
   const cheap = await publish(seller, `فلتر سعري ${TOKEN} أ`, "15", { pricingMode: "FIXED" });
-  const unknown = await publish(seller, `فلتر سعري ${TOKEN} ب`, "1", { pricingMode: "OPEN_TO_OFFERS" });
+  const unknown = await publish(seller, `فلتر سعري ${TOKEN} ب`, "1", { pricingMode: "NEGOTIABLE" });
   const high = await publish(seller, `فلتر سعري ${TOKEN} ج`, "30", { pricingMode: "NEGOTIABLE" });
   await db.update(offers).set({
     pricingMode: "OPEN_TO_OFFERS",
@@ -2608,11 +2610,12 @@ await acceptance("NC-FINAL-09/10/11/12", "unknown listing prices fail every nume
   ]);
   assert.deepEqual(range.map((listing) => listing.id), [cheap]);
   const sorted = await run([], "PRICE_ASC");
-  assert.deepEqual(sorted.map((listing) => listing.id), [cheap, high, unknown]);
+  // Publication requires a definite price, so a row that lost its price is not public at all.
+  assert.deepEqual(sorted.map((listing) => listing.id), [cheap, high]);
   assert.equal((await offerOf(unknown)).unitPriceMinor, null);
 });
 
-await acceptance("N05", "comparison identifies an unpriced listing without converting it to a numeric value", async () => {
+await acceptance("N05", "an unpriced listing cannot be published (owner rule); comparison shows each definite price", async () => {
   const compareSeller = await register("unpriced comparison seller");
   const compareBuyer = await register("unpriced comparison buyer");
   const create = async (suffix: string, unitPrice: string | null, pricingMode: string) => {
@@ -2626,7 +2629,16 @@ await acceptance("N05", "comparison identifies an unpriced listing without conve
     assert.equal(response.status, 201, response.raw);
     return String(response.data.id);
   };
-  const unknown = await create("بلا سعر", null, "OPEN_TO_OFFERS");
+  const refused = await request("/listings", "POST", {
+    title: `طاولة مقارنة ${TOKEN} بلا سعر`, description: `طاولة مكتب بلا سعر ${TOKEN}`,
+    category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
+    attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
+    inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
+    imageUrl: await uploadListingPhoto(base, compareSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+  }, compareSeller.cookie);
+  assert.equal(refused.status, 409, refused.raw);
+  assert.equal(refused.data.code, "PUBLICATION_REQUIREMENTS");
+  const unknown = await create("للتفاوض", "22", "NEGOTIABLE");
   const priced = await create("مسعّرة", "18", "FIXED");
   const search = await deterministicTurn(compareBuyer, `ابحث عن طاولة مقارنة ${TOKEN}`);
   assert.ok((search.payload.resourceIds as string[]).includes(unknown));
@@ -2638,18 +2650,17 @@ await acceptance("N05", "comparison identifies an unpriced listing without conve
   const unknownIndex = comparison.listings.findIndex((item: any) => item.id === unknown);
   const pricedIndex = comparison.listings.findIndex((item: any) => item.id === priced);
   assert.ok(priceRow);
-  assert.equal(priceRow.values[unknownIndex], "بالاتفاق");
+  assert.match(String(priceRow.values[unknownIndex]), /22\.000 JOD/);
   assert.match(String(priceRow.values[pricedIndex]), /18\.000 JOD/);
-  assert.doesNotMatch(JSON.stringify(priceRow.values[unknownIndex]), /0(?:\.0+)?/);
 });
 
-await acceptance("N24/N25", "canonical seller edits add and remove a public price without rewriting private negotiation history", async () => {
+await acceptance("N24/N25", "canonical seller edits change the public price; removing it takes the listing off public view (owner rule); negotiation history is never rewritten", async () => {
   const editSeller = await register("canonical price editor");
   const editBuyer = await register("price edit negotiation buyer");
   const created = await request("/listings", "POST", {
     title: `سماعة تعديل السعر ${TOKEN}`, description: `سماعة مستعملة ${TOKEN}`,
     category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
-    attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
+    attributes: {}, unitPrice: "20", pricingMode: "NEGOTIABLE",
     inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
     imageUrl: await uploadListingPhoto(base, editSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, editSeller.cookie);
@@ -2675,9 +2686,11 @@ await acceptance("N24/N25", "canonical seller edits add and remove a public pric
   removePrice.pricingMode = "OPEN_TO_OFFERS";
   removePrice.negotiable = true;
   const unpriced = await request(`/listings/${listingId}`, "PATCH", removePrice, editSeller.cookie);
+  // An edit is never blocked (publication-requirements): an unpriced listing simply stops being public.
   assert.equal(unpriced.status, 200, unpriced.raw);
-  assert.deepEqual([unpriced.data.pricingMode, unpriced.data.unitPrice], ["OPEN_TO_OFFERS", null]);
   assert.equal((await offerOf(listingId)).unitPriceMinor, null);
+  const publicNow = await searchMarketplaceListings(JO, { search: `سماعة تعديل السعر ${TOKEN}`, filters: [], conversational: true });
+  assert.ok(!publicNow.some((listing) => listing.id === listingId), "an unpriced listing is not public");
   const eventsAfter = await db.select().from(negotiationEvents).where(eq(negotiationEvents.negotiationId, historyNegotiation.id));
   assert.deepEqual(eventsAfter.map((event) => [event.id, event.eventType, event.amountMinor]), eventsBefore.map((event) => [event.id, event.eventType, event.amountMinor]));
 });

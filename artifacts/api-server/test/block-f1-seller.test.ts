@@ -9,6 +9,7 @@ import { executeAiConversationTurn } from "../src/ai/conversation-runtime";
 import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
@@ -99,7 +100,7 @@ async function imageTurn(actor: Actor, conversationId: string, message: string, 
 async function publish(seller: Actor, title: string, price: string, categoryId = "other", category = "أخرى", extra: Record<string, unknown> = {}) {
   const created = await request("/listings", "POST", {
     title, description: `اختبار F1 ${runId} ${title}`, category, categoryId, area: "خلدا", city: "عمان",
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;

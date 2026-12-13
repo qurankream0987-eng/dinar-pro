@@ -669,8 +669,14 @@ export function promptForDraftStep(
       (draft.pricingMode !== schema.rules.pricing.defaultMode || draft.pricingModeChosen === true) &&
       !isUnpricedMode(draft.pricingMode) &&
       draft.unitPrice === undefined;
-    return modes.length > 1 && !modeChosen
-      ? `كيف تريد التسعير؟ اختر: ${modes.map((mode) => modeNames[mode]).join("، ")}، أو اكتب المبلغ مباشرة.`
+    // Owner decision (publication requirements): a published listing always carries a definite
+    // price, so «make an offer, price optional» is never offered, and a request to publish without a
+    // price is answered with what is possible instead of being silently accepted.
+    if (isUnpricedMode(draft.pricingMode))
+      return `النشر في جاسم يحتاج سعرًا محددًا بعملة السوق. إن كنت تريد استقبال عروض فاكتب سعرًا وقل «قابل للتفاوض»، أو اكتب «يبدأ من» ثم المبلغ.`;
+    const pricedModes = modes.filter((mode) => !isUnpricedMode(mode));
+    return pricedModes.length > 1 && !modeChosen
+      ? `كيف تريد التسعير؟ اختر: ${pricedModes.map((mode) => modeNames[mode]).join("، ")}، أو اكتب المبلغ مباشرة.`
       : "ما السعر المطلوب بعملة السوق؟";
   }
   if (step === "quantity" && schema) {

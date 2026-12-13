@@ -11,6 +11,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { contactSharingRequest } from "../src/ai/seller-management";
 import { users } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 const run = randomUUID().slice(0, 6);
@@ -64,7 +65,7 @@ const conversation = async (actor: Actor) => (await request("/ai/conversations",
 async function publish(seller: Actor, title: string, price: string) {
   const created = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   return created.data.id as string;
@@ -134,7 +135,7 @@ await test("G16-2b uniform phone format: local, 00-prefixed and Arabic-digit num
   const created = await request("/listings", "POST", {
     title: `ثلاجة أرقام ${run}`, description: "ثلاجة بحالة ممتازة للاختبار", category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
     attributes: { condition: "جديد" }, unitPrice: "100", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: true },
+    imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: true },
     contactPhone: "079 123 4567", extraContactPhones: ["00962 79 765 4321", "٠٧٨١١١٢٢٢٣"], paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);

@@ -328,7 +328,7 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
         city: fixture.city,
         area: "",
         attributes: fixture.attributes ?? {},
-        imageUrl: "https://images.example.test/listing.jpg",
+        imageUrl: `/objects/listing-photos/${seller.id}/block-a-fixture.jpg`,
         contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
         imageUrls: [],
         fulfilmentType: fixture.categoryId === "services" ? "SERVICE" : "PICKUP",
