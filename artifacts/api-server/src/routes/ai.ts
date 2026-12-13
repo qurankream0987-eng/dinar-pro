@@ -1,3 +1,4 @@
+import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
 import { withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
@@ -3096,8 +3097,11 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           },
         }).where(eq(messages.id, userMessageId));
     });
-    const code =
-      error instanceof TurnCancelledError
+    // The market is not open here yet: retrying cannot help, so say so instead of «try again».
+    const marketClosed = error instanceof CountryLegalReadinessError && error.code === "COUNTRY_INTAKE_NOT_ACTIVE";
+    const code = marketClosed
+      ? "AI_MARKET_NOT_ACTIVE"
+      : error instanceof TurnCancelledError
         ? "AI_TURN_CANCELLED"
         : error instanceof ToolRejectedError
         ? "AI_TOOL_REJECTED"
@@ -3120,7 +3124,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     send(res, {
       type: "error",
       code,
-      message: "تعذر إكمال الرد الآن. رسالتك محفوظة، حاول مرة أخرى.",
+      message: marketClosed
+        ? "السوق المختار غير مفعّل بعد في هذه البيئة، لذلك لا أستطيع البحث أو الرد فيه الآن. لم يُنفّذ أي إجراء؛ إعادة المحاولة لن تغيّر النتيجة."
+        : "تعذر إكمال الرد الآن. رسالتك محفوظة، حاول مرة أخرى.",
     });
     res.end();
   }

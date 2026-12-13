@@ -1476,6 +1476,13 @@ export default function AiPage() {
             setError(
               friendlyError(new Error(event.message), "تعذر إكمال الرد الآن."),
             );
+            // A closed market is not a passing failure: no resend is offered for it.
+            if (event.code === "AI_MARKET_NOT_ACTIVE") {
+              setLocalMessages((current) =>
+                preserveInterruptedTurn(current ?? [], assistantId).messages,
+              );
+              return;
+            }
             if (location) {
               // A location is never kept for a later resend; the user shares again explicitly.
               setLocalMessages((current) =>
