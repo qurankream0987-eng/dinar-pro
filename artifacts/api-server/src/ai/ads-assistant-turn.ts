@@ -15,8 +15,9 @@ import { and, desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { campaignResults } from "../lib/promotion-campaigns";
 import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerce-turn";
-import { adsCampaignConversationTurn, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
+import { adsCampaignConversationTurn, adsCatalogRows, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
 import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
+import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
 import { parsePreferenceCommand, preferenceCard } from "../lib/ads/ad-preferences";
 import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
 import { randomUUID } from "node:crypto";
@@ -62,10 +63,15 @@ const ORDINALS: [RegExp, number][] = [
   [/(?:^|\s)(?:لل|ل|ال)?(?:خامس|الخامسه|5)(?:\s|$)/u, 4],
 ];
 
-export function adsIntent(message: string): "OVERVIEW" | "COPY" | "REPORT" | "PLAN" | "STORE" | "PREFERENCES" | undefined {
+export function adsIntent(
+  message: string,
+): "OVERVIEW" | "COPY" | "REPORT" | "PLAN" | "STORE" | "PREFERENCES" | "ADVICE" | undefined {
   const t = normalizeAdsText(message);
   if (parsePreferenceCommand(message)) return "PREFERENCES";
   if (PREFERENCES.test(t)) return "PREFERENCES";
+  // A question about the catalog is answered before any campaign is opened: the seller may be
+  // asking to understand the options, not to buy one now.
+  if (adviceIntent(message)) return "ADVICE";
   if (COPY.test(t)) return "COPY";
   if (STORE.test(t) && !/مخزون/.test(t)) return "STORE";
   if (SELL_STOCK.test(t) || PROMOTE_THIS.test(t) || GROW.test(t)) return "PLAN";
@@ -115,6 +121,32 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
         resultSetId: randomUUID(),
         resourceIds: [] as string[],
         query: { kind: "ADS_PREFERENCES", ownerId: input.actorId, view: "PREFERENCES", card },
+        listings: [] as [],
+        prompt,
+      },
+    };
+  }
+  if (intent === "ADVICE") {
+    const rows = await adsCatalogRows(input.market.id);
+    const adviceInput = {
+      rows,
+      minorUnitScale: input.market.minorUnitScale,
+      currencyCode: (input.market as { currencyCode?: string }).currencyCode ?? rows[0]?.currencyCode ?? "JOD",
+    };
+    const card = optionsCard(adviceInput);
+    const answer = answerCatalogQuestion(input.message, adviceInput);
+    const prompt =
+      answer?.text ??
+      `${card.title}: هذه الأنواع والأسعار المعتمدة في سوقك. قل مثلًا «ما الفرق بين الإعلان الرئيسي وترويج منتج؟» أو «روّج منتجي» لنبدأ حملة.`;
+    return {
+      tool: "sellerListingManagement",
+      version: 1,
+      result: {
+        kind: "SURFACE" as const,
+        surface: "PROMOTION",
+        resultSetId: randomUUID(),
+        resourceIds: [] as string[],
+        query: { kind: "ADS_ADVICE", ownerId: input.actorId, view: answer?.kind ?? "OPTIONS", card },
         listings: [] as [],
         prompt,
       },

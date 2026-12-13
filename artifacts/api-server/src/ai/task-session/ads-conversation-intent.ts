@@ -88,6 +88,15 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
 
   if (STOP.test(text)) return { kind: "STOP_CAMPAIGN" };
 
+  // A question about this campaign's own numbers is a details request: the answer comes from the
+  // recorded events, never from an estimate.
+  if (
+    /(?:كم)\s*(?:بقي|متبقي|يوم|مره|مرات|نقره|نقرات|ظهور|ظهورات|تفاعل)|(?:ظهر|ظهور|نقرات|نقر|تفاعل)\s*(?:حملتي|الحمله)|(?:نتائج|اداء)\s*(?:حملتي|الحمله)/u.test(
+      text,
+    )
+  )
+    return { kind: "CAMPAIGN_DETAILS" };
+
   const listScope = /(?:حملاتي|الحملات)/u.test(text);
   if (listScope && /(?:سابقه|السابقه|منتهيه|المنتهيه|قديمه|القديمه|تاريخيه|التاريخيه)/u.test(text))
     return { kind: "LIST_CAMPAIGNS", scope: "PAST" };

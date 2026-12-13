@@ -231,7 +231,7 @@ function campaignLine(campaign: CampaignResult, index: number): string {
   const live = lifecycleOfCampaign(campaign) === "ACTIVE";
   const remaining = campaign.placements.map((item) => item.remainingDays).filter((days): days is number => typeof days === "number");
   const days = remaining.length ? ` — متبقٍ ${Math.max(...remaining)} يومًا` : "";
-  return `${index + 1}. «${campaign.subjectTitle}» — ${campaign.statusLabel}${days} — ${campaign.totalLabel} — ${campaign.placements.map((item) => item.where).join(" + ")}${live ? "" : " (منتهية)"}`;
+  return `${index + 1}. «${campaign.subjectTitle}» — ${campaign.statusLabel}${days} — ${campaign.totalLabel} — ${campaign.placements.map((item) => item.where).join(" + ")}${live ? "" : " (غير نشطة الآن)"}`;
 }
 
 /** Campaign lifecycle: list, read, and stop — through the existing promotion service only. */
