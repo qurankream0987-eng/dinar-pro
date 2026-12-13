@@ -64,7 +64,9 @@ export async function executePersonalMemoryTurn(input: Interaction, service = pe
     await service.forgetMemory(input.userId, topic.key, input.eventId);
     return response("MEMORY_UPDATED", `حذفت اهتمام ${topic.label} وإشاراته، ولن أعيده من التفاعلات القديمة. يمكنك تذكره مجددًا بطلب صريح.`);
   }
-  if (/لصديقي|لصديق|ليس لي|مو لي|for .*friend|not for me/i.test(n)) {
+  // A correction about a past search («كنت أبحث عن التخييم لصديقي، ليس لي»), never any message that
+  // merely mentions a friend: «اكتب لي رسالة اعتذار لصديقي» is a request for the model (C1).
+  if (/ليس لي|مو لي|not for me/i.test(n) || /(?:^|\s)(?:كنت|كان|كانت|بحثت|البحث|هذا|هذه|هذي|هاد)(?:\s|$).*(?:لصديقي|لصديق)|(?:was|searched|that|this).*for .*friend/i.test(n)) {
     for (const t of discoverTopics(input.text)) await service.forgetMemory(input.userId, t.key, `${input.eventId}:${t.key}`, true);
     return response("MEMORY_UPDATED", "لن أعتبر البحث لهذا الشخص اهتمامًا شخصيًا لك، وأزلت الاستنتاج المرتبط به.");
   }

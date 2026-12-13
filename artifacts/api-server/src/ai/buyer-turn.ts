@@ -954,8 +954,9 @@ export async function executeBuyerTurn(input: {
     return purchaseReview({ conversationId: input.conversationId, market: input.market, actorId, message: named ? input.message : "أبي الأول" });
   }
 
-  if (NEED_ONLY.test(text))
-    return notice("ماذا تريد أن تأكل أو تشرب؟ اكتب اسم الوجبة أو المنتج، مثل «بروستد» أو «برجر»، وسأبحث في عروض جاسم.");
+  // «جوعان», «عطشان»: a feeling, not an order (doc 73926). It goes on to the conversation, which may
+  // offer food only when the user wants it; a commerce clarification here assumed a purchase (C1).
+  if (NEED_ONLY.test(text)) return null;
   if (VAGUE_PURCHASE.test(text))
     return notice("ماذا تريد أن تشتري؟ اكتب اسم المنتج أو الخدمة، وإن أردت الميزانية والمدينة، مثل «هاتف سامسونج بأقل من 200» — وسأبحث في عروض جاسم المنشورة في سوقك.");
 
