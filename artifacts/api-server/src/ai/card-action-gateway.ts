@@ -40,6 +40,8 @@ const TASK_ACTIONS: Record<string, (task: TaskRecord) => TaskEvent[]> = {
 /** The draft-card handler is registered by step 3 (in-card editing through the chat's draft code). */
 export type DraftActionHandler = (input: {
   tx: Tx; conversationId: string; market: Market; actorId: string; event: CardActionEvent; latest: BlockRow;
+  /** The version the new draft card will carry, and the metadata its reply message must hold. */
+  nextSeq: number; stamp: Record<string, unknown>;
 }) => Promise<{ status: "APPLIED"; message?: string } | { status: "REJECTED"; reason: Rejection; message: string; fields?: CardEditableField[] }>;
 let draftHandler: DraftActionHandler | undefined;
 export function registerDraftActionHandler(handler: DraftActionHandler) { draftHandler = handler; }
@@ -112,12 +114,11 @@ export async function handleCardAction(input: {
       if (!envelope) return rejected("UNAVAILABLE", "تعذّر عرض البطاقة الحالية.");
       if (event.expectedTaskSeq !== current) return { status: "STALE", taskSeq: current, envelope, message: STALE_MESSAGE };
       if (!draftHandler || event.actionId !== "EDIT_FIELDS") return rejected("ACTION_NOT_ALLOWED", "هذا الإجراء غير متاح لهذه البطاقة.");
-      const outcome = await draftHandler({ tx, conversationId, market, actorId, event, latest });
+      const outcome = await draftHandler({ tx, conversationId, market, actorId, event, latest, nextSeq: current + 1, stamp: stampOf(event, current + 1) });
       if (outcome.status === "REJECTED") return { status: "REJECTED", reason: outcome.reason, message: outcome.message, ...(outcome.fields ? { fields: outcome.fields } : {}) };
       const after: BlockRow[] = await tx.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(asc(aiUiBlocks.createdAt));
       const next = [...after].reverse().find(isDraftBlock)!;
       const seq = draftSeqOf(after);
-      await recordAction(tx, conversationId, event, seq, outcome.message ?? "حدّثت المسودة من البطاقة.", {});
       const nextEnvelope = envelopeFor(next, conversationId, market, event.taskId, seq);
       return nextEnvelope ? { status: "APPLIED", taskSeq: seq, envelope: nextEnvelope, ...(outcome.message ? { message: outcome.message } : {}) } : rejected("UNAVAILABLE", "تعذّر عرض البطاقة الحالية.");
     }
@@ -145,10 +146,12 @@ export async function handleCardAction(input: {
   });
 }
 
+const stampOf = (event: CardActionEvent, seq: number) => ({ cardActionKey: event.idempotencyKey, cardActionSeq: seq, cardAction: { taskId: event.taskId, actionId: event.actionId, surfaceId: event.surfaceId } });
+
 /** The applied event, in the chat itself: the next turn restores from it like from any reply. */
 async function recordAction(tx: Tx, conversationId: string, event: CardActionEvent, seq: number, body: string, metadata: Record<string, unknown>) {
   await tx.insert(messages).values({
     id: randomUUID(), conversationId, actor: "ASSISTANT", body, contentType: "TEXT",
-    metadata: { ...metadata, cardActionKey: event.idempotencyKey, cardActionSeq: seq, cardAction: { taskId: event.taskId, actionId: event.actionId, surfaceId: event.surfaceId } },
+    metadata: { ...metadata, ...stampOf(event, seq) },
   });
 }

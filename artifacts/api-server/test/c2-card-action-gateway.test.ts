@@ -17,6 +17,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
 import { emptyTaskSession, runTaskEvents } from "../src/ai/task-session/task-session";
 import { withTaskSessionMetadata } from "../src/ai/task-session/task-session-store";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.DINAR_AI_ROUTING_MODE = "LEGACY";
@@ -88,10 +89,46 @@ await test("a draft card carries its task and version; a newer chat draft makes 
   assert.equal(stale.data.envelope.taskSeq, 2, "the current card comes back");
   const blocksBefore = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length;
 
-  const current = await act(seller, conv, event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "150" }] }));
-  assert.equal(current.status, 422, current.raw);
-  assert.equal(current.data.reason, "ACTION_NOT_ALLOWED", "in-card editing arrives in step 3");
-  assert.equal((await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length, blocksBefore, "nothing applied");
+  assert.equal((await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length, blocksBefore, "a stale event applies nothing");
+
+  // Step 3: an edit at the current version runs through the chat's draft code.
+  const priceEdit = event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "150" }] });
+  const edited = await act(seller, conv, priceEdit);
+  assert.equal(edited.status, 200, edited.raw);
+  assert.equal(edited.data.status, "APPLIED");
+  assert.equal(edited.data.taskSeq, 3);
+  assert.equal(edited.data.envelope.taskSeq, 3);
+  const draftNow = async () => {
+    const rows = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).filter((r) => (r.payload as any)?.surface === "SELL").sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+    return { count: rows.length, draft: (rows.at(-1)!.payload as any).draft };
+  };
+  const afterPrice = await draftNow();
+  assert.match(JSON.stringify(afterPrice.draft), /150/, "the price is the one from the card");
+  assert.equal(afterPrice.count, 3);
+
+  const replay = await act(seller, conv, priceEdit);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.data.taskSeq, 3, "a retry is answered, not applied again");
+  assert.equal((await draftNow()).count, 3);
+
+  const badQuantity = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "QUANTITY", value: "كثير" }] }));
+  assert.equal(badQuantity.status, 422, badQuantity.raw);
+  assert.equal(badQuantity.data.reason, "INVALID_EDIT");
+  assert.deepEqual(badQuantity.data.fields, ["QUANTITY"]);
+  const category = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "CATEGORY", value: "سيارات" }] }));
+  assert.equal(category.status, 422, "the category is chosen from the server's list in the chat");
+  const foreignPhoto = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "IMAGE", value: `/objects/listing-photos/${randomUUID()}/x.png` }] }));
+  assert.equal(foreignPhoto.status, 422, "a photo the seller did not upload is refused");
+  assert.equal((await draftNow()).count, 3, "refused edits apply nothing");
+
+  // The chat continues from the card's edit, and the card's old version is now stale.
+  const chat = await say(seller, conv, "الكمية 3");
+  assert.equal(chat.surface, "SELL");
+  assert.equal(chat.card?.taskSeq, 4);
+  const afterChat = await draftNow();
+  assert.match(JSON.stringify(afterChat.draft), /150/, "the chat kept the card's price");
+  const staleAgain = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "TITLE", value: "لابتوب ديل" }] }));
+  assert.equal(staleAgain.status, 409);
 
   const foreign = await act(stranger, conv, event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "1" }] }));
   assert.equal(foreign.status, 404, "another user's conversation does not exist for them");
@@ -133,6 +170,25 @@ await test("a task card applies at its version, once per key, and refuses an old
   assert.equal(effect.status, 422, "an action with real effects is not taken through this gate");
   const missing = await act(seller, conv, event(conv, "no-such-task", applied.data.taskSeq, "CANCEL_TASK"));
   assert.equal(missing.status, 404);
+});
+
+await test("several fields in one card event: title, description and the seller's own photo", async () => {
+  const conv = await newConversation(seller);
+  const first = await say(seller, conv, "أبي أبيع كنبة ثلاث مقاعد بسعر 120 دينار");
+  assert.equal(first.surface, "SELL");
+  const photo = await uploadListingPhoto(base, seller.cookie);
+  const r = await act(seller, conv, event(conv, `draft:${conv}`, first.card.taskSeq, "EDIT_FIELDS", { edits: [
+    { field: "TITLE", value: "كنبة زاوية رمادية" },
+    { field: "DESCRIPTION", value: "كنبة بحالة ممتازة استعمال سنة واحدة بدون عيوب" },
+    { field: "IMAGE", value: photo },
+  ] }));
+  assert.equal(r.status, 200, r.raw);
+  const rows = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).filter((b) => (b.payload as any)?.surface === "SELL").sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  const draft = JSON.stringify((rows.at(-1)!.payload as any).draft);
+  assert.match(draft, /كنبة زاوية رمادية/);
+  assert.match(draft, /بحالة ممتازة/);
+  assert.ok(draft.includes(photo), "the uploaded photo is on the draft");
+  assert.equal(rows.length, 2, "one event, one new draft card");
 });
 
 server.close();

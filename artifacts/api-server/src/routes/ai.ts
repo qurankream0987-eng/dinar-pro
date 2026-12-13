@@ -26,7 +26,8 @@ import {
 import { refreshNegotiationPayload } from "../ai/negotiation-turn";
 import { refreshInquiryPayload } from "../ai/inquiry-turn";
 import { buildCardEnvelope } from "../ai/card-envelope";
-import { draftTaskId, handleCardAction } from "../ai/card-action-gateway";
+import { draftTaskId, handleCardAction, registerDraftActionHandler } from "../ai/card-action-gateway";
+import { applyDraftCardEdits } from "../ai/card-draft-edit";
 import { parseTaskSession } from "../ai/task-session/task-session";
 import { parseCardActionEvent } from "@workspace/api-zod/card-action";
 import { CardEnvelopeSchema, CardPresentationSchema, ComposedSurfaceSchema, ResultCompositionSchema } from "@workspace/api-zod/surface-composition";
@@ -2284,6 +2285,32 @@ router.post(
 );
 
 // Promotion review/cancel cards: the same authority as typing «تأكيد» or «إلغاء».
+// C2 step 3: a draft card's edits run through the chat's draft code; the new draft card and its
+// reply are stored like a chat reply, inside the gateway's transaction.
+registerDraftActionHandler(async ({ tx, conversationId, market, actorId, event, latest, nextSeq, stamp }) => {
+  const outcome = await applyDraftCardEdits({
+    conversationId, actorId, market, previous: latest.payload as Record<string, unknown>, edits: event.edits ?? [],
+    verifyPhotos: (paths) => validateListingPhotoPathsForOwner(paths, actorId),
+  });
+  if (outcome.status === "REJECTED") return outcome;
+  const payload = { ...outcome.payload, resultSetId: randomUUID() };
+  const block = SurfaceBlock.parse({
+    type: "SURFACE", version: 1,
+    payload: {
+      ...payload,
+      card: buildCardEnvelope({
+        conversationId, marketId: market.id, currency: market.currencyCode, token: "SELL",
+        resultSetId: payload.resultSetId, taskId: draftTaskId(conversationId), taskSeq: nextSeq,
+        payload, sourceTimestamp: new Date(),
+      }) ?? undefined,
+    },
+  });
+  const messageId = randomUUID();
+  await tx.insert(messages).values({ id: messageId, conversationId, actor: "ASSISTANT", body: outcome.prompt, contentType: "TEXT", metadata: stamp });
+  await tx.insert(aiUiBlocks).values({ id: randomUUID(), conversationId, messageId, blockType: "SURFACE", version: 1, ordinal: 0, payload: block.payload as Record<string, unknown> });
+  return { status: "APPLIED", message: outcome.prompt };
+});
+
 // C2: the one gate for card events (chat and card share the task's version; stale is refused).
 router.post("/ai/conversations/:id/card-actions", requireAuth, async (req, res) => {
   const event = parseCardActionEvent(req.body);
