@@ -21,7 +21,6 @@ import {
   resolveMarket,
 } from "../lib/markets";
 import { listMarketplaceCategories } from "../lib/marketplace-categories";
-import { assertCountryActivationReady } from "../lib/country-legal-readiness";
 import {
   ARAB_MARKET_IDS,
   arabMarketsReadinessReport,
@@ -144,7 +143,8 @@ router.patch("/admin/markets/:id", async (req, res) => {
         .where(eq(marketLegalIntakes.marketId, row.id))
         .for("update")
         .limit(1);
-      await assertCountryActivationReady(row.id, tx);
+      // Owner decision (2026-12-13, confirmed for launch): opening a market is the administrator's
+      // operational decision; no country legal file or manual counsel approval is a precondition.
       assertMarketActive({ ...current, status: body.status, isActive });
     }
 

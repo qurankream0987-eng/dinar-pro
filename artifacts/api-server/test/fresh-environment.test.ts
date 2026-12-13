@@ -125,10 +125,23 @@ await test("readiness: a migrated database without an SMS adapter is not ready, 
   assert.deepEqual(ready.json, { status: "ready", checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready", push: "disabled" } });
 });
 
-await test("the fresh database has every market inactive and no administrator", async () => {
-  const all = await db.select({ id: markets.id, isActive: markets.isActive, status: markets.status }).from(markets);
+// Owner decision: every Arab League market is open from launch; no other market is.
+const ARAB_MARKETS = ["AE","BH","DJ","DZ","EG","IQ","JO","KM","KW","LB","LY","MA","MR","OM","PS","QA","SA","SD","SO","SY","TN","YE"];
+
+await test("the fresh database opens every Arab market, no other market, and has no administrator", async () => {
+  const all = await db.select().from(markets);
   assert.equal(all.length, 249);
-  assert.equal(all.filter((market) => market.isActive).length, 0);
+  assert.deepEqual(all.filter((market) => market.isActive).map((market) => market.id).sort(), ARAB_MARKETS);
+  for (const market of all.filter((row) => ARAB_MARKETS.includes(row.id))) {
+    assert.equal(market.status, "ACTIVE", market.id);
+    assert.match(market.currencyCode, /^[A-Z]{3}$/, market.id);
+    assert.notEqual(market.currencyCode, "XXX", market.id);
+    assert.ok((market.unitPriceMinor ?? 0) > 0, `${market.id} has a valid market price row`);
+    assert.ok((market.paymentMethods as string[]).includes("CASH_DIRECT"), market.id);
+    assert.ok((market.fulfilmentMethods as string[]).includes("DELIVERY"), market.id);
+    assert.ok((market.fulfilmentMethods as string[]).includes("PICKUP"), market.id);
+  }
+  for (const market of all.filter((row) => !ARAB_MARKETS.includes(row.id))) assert.equal(market.status, "COMING_SOON", market.id);
   assert.equal((await db.select().from(users).where(eq(users.role, "ADMIN"))).length, 0);
 });
 
@@ -192,7 +205,7 @@ await test("registration in production: challenge → verify → register, and e
   buyer = sessionFrom(buyerRegistered.headers);
 });
 
-await test("market activation remains blocked until country intake is approved", async () => {
+await test("administrators keep managing each market; reopening needs no legal file or manual approval", async () => {
   const configuration = { status: "ACTIVE", fulfilmentMethods: ["PICKUP", "DELIVERY", "SERVICE"], paymentMethods: ["CASH_DIRECT"], restrictedCategories: [], sellerEligibilityMode: "OPEN" };
   assert.equal((await call("/admin/markets/JO", { method: "PATCH", body: configuration, session: seller })).status, 403);
   assert.equal((await call("/admin/markets/JO", { method: "PATCH", body: configuration })).status, 401);
@@ -201,15 +214,13 @@ await test("market activation remains blocked until country intake is approved",
   assert.equal(listed.status, 200);
   assert.equal(listed.json.length, 249);
 
-  const activated = await call("/admin/markets/JO", { method: "PATCH", body: configuration, session: admin });
-  assert.equal(activated.status, 409, activated.text);
-  assert.equal(activated.json.code, "COUNTRY_INTAKE_NOT_ACTIVE");
-
-  const active = await db.select({ id: markets.id }).from(markets).where(eq(markets.isActive, true));
-  assert.deepEqual(active, [], "no market is activated before legal, technical, owner and independent approval");
+  const disabled = await call("/admin/markets/JO", { method: "PATCH", body: { ...configuration, status: "DISABLED" }, session: admin });
+  assert.equal(disabled.status, 200, disabled.text);
+  const [closed] = await db.select().from(markets).where(eq(markets.id, "JO"));
+  assert.equal(closed.isActive, false);
 });
 
-await test("a seller cannot publish while country intake keeps the market inactive", async () => {
+await test("a seller cannot publish in a market an administrator closed; reopening restores it", async () => {
   const blocked = await call("/listings", {
     method: "POST",
     session: seller,
@@ -220,6 +231,11 @@ await test("a seller cannot publish while country intake keeps the market inacti
   });
   assert.equal(blocked.status, 409, blocked.text);
   assert.ok(blocked.json.error, blocked.text);
+  const configuration = { status: "ACTIVE", fulfilmentMethods: ["PICKUP", "DELIVERY", "SERVICE"], paymentMethods: ["CASH_DIRECT"], restrictedCategories: [], sellerEligibilityMode: "OPEN" };
+  const reopened = await call("/admin/markets/JO", { method: "PATCH", body: configuration, session: admin });
+  assert.equal(reopened.status, 200, reopened.text);
+  const active = await db.select({ id: markets.id }).from(markets).where(eq(markets.isActive, true));
+  assert.deepEqual(active.map((row) => row.id).sort(), ARAB_MARKETS);
 });
 
 await test("same origin: the built web app, SPA routes, API JSON and the write guard on one origin", async () => {

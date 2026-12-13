@@ -723,7 +723,7 @@ await test("D16 incident response is authenticated, staged, and append-only", as
   );
 });
 
-await test("country suspension blocks new commerce but preserves existing order history", async () => {
+await test("an administrator closing the market blocks new commerce but preserves existing order history", async () => {
   process.env.DINAR_DEPLOYMENT_ENV = "development";
   const seller = await register(`D16 seller ${runId}`);
   const buyer = await register(`D16 buyer ${runId}`);
@@ -779,6 +779,11 @@ await test("country suspension blocks new commerce but preserves existing order 
   );
   assert.equal(suspended.status, 200, suspended.text);
   assert.equal(suspended.data.activationStatus, "SUSPENDED");
+  // Owner decision (launch): the legal file is no longer a commerce gate; closing a market is the
+  // administrator's operational switch on the market itself.
+  const closeMarket = (status: string) => request("/admin/markets/JO", "PATCH", { status, fulfilmentMethods: ["PICKUP", "DELIVERY", "DIGITAL", "SERVICE"], paymentMethods: ["CASH_DIRECT"], restrictedCategories: [], sellerEligibilityMode: "OPEN" }, ordinaryAdmin);
+  const closed = await closeMarket("DISABLED");
+  assert.equal(closed.status, 200, closed.text);
 
   const newOrder = await request(
     "/orders",
@@ -795,6 +800,7 @@ await test("country suspension blocks new commerce but preserves existing order 
   const historyAfterSuspend = await request(`/orders/${order.data.id}`, "GET", undefined, buyer);
   assert.equal(historyAfterSuspend.status, 200, historyAfterSuspend.text);
   assert.equal(historyAfterSuspend.data.id, order.data.id);
+  assert.equal((await closeMarket("ACTIVE")).status, 200, "the administrator can reopen the market");
 });
 
 after(async () => {

@@ -36,6 +36,7 @@ import app from "../src/app";
 import { assertMarketLegalCapability } from "../src/lib/d16-readiness";
 import { ARAB_MARKET_IDS, verifyMarketTechnicalReadiness } from "../src/lib/market-technical-readiness";
 import { isMarketAvailable, resolveMarket } from "../src/lib/markets";
+import { marketAllowsFulfilment } from "../src/lib/market-capability-registry";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
@@ -174,7 +175,10 @@ for (const code of ARAB) {
     row.operationMode = view.operationMode;
     assert.equal(view.technicalStatus, "READY");
     assert.equal(view.legalApprovalStatus, "PENDING", `${code}: never reported as legally approved`);
-    assert.ok(isMarketAvailable(view), `${code}: open on technical readiness`);
+    assert.ok(isMarketAvailable(view), `${code}: open`);
+    assert.equal(view.status, "ACTIVE", `${code}: open from launch (owner decision)`);
+    assert.ok(marketAllowsFulfilment(view, "DELIVERY") && marketAllowsFulfilment(view, "PICKUP"), `${code}: delivery and pickup`);
+    row.fulfilment = (view.fulfilmentMethods as string[]).join("+");
 
     const seller = await account(code, "بائع");
     assert.equal(seller.activeMarketId, code, `${code}: local registration lands in the market`);
@@ -208,13 +212,15 @@ test.skip("a suspended market stays closed even when technically READY [supersed
   }).catch((e) => { if (!/rollback/i.test(String(e?.message ?? e))) throw e; });
 });
 
-test("without the flag the markets are closed again (production today)", async () => {
+test("without the pre-legal flag every Arab market is still fully open (launch decision)", async () => {
   process.env.DINAR_PRE_LEGAL_OPERATION = "false";
   try {
-    const [row] = await db.select().from(markets).where(eq(markets.id, "EG"));
-    const view = await resolveMarket(row!);
-    assert.equal(view.operationMode, "CLOSED");
-    assert.equal(isMarketAvailable(view), false);
+    for (const code of ARAB) {
+      const [row] = await db.select().from(markets).where(eq(markets.id, code));
+      const view = await resolveMarket(row!);
+      assert.equal(view.operationMode, "FULL", code);
+      assert.equal(isMarketAvailable(view), true, code);
+    }
   } finally {
     process.env.DINAR_PRE_LEGAL_OPERATION = "true";
   }

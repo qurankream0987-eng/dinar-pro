@@ -374,5 +374,9 @@
   {
     "tag": "0093_ad_personalization",
     "sha256": "7cb02b8c3188cc5e676afe294a252eb03c9ed816465e2f0e09b6ce803508354b"
+  },
+  {
+    "tag": "0094_arab_markets_open_at_launch",
+    "sha256": "22e8769211526f46c398e0c9abe242e57b3ee05c2164a2963353eeface5a660c"
   }
 ]

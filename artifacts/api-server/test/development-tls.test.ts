@@ -166,9 +166,9 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     sha256: createHash("sha256").update(readFileSync(new URL(`${tag}.sql`, migrations))).digest("hex"),
   }));
   assert.equal(entries.length, EXPECTED_JOURNAL_ENTRIES);
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-3)?.tag, "0091_catalog_pdf_ocr");
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-2)?.tag, "0092_driver_public_card");
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.tag, "0093_ad_personalization");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-3)?.tag, "0092_driver_public_card");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-2)?.tag, "0093_ad_personalization");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.tag, "0094_arab_markets_open_at_launch");
   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).
   const journalEntries = (JSON.parse(readFileSync(new URL("meta/_journal.json", migrations), "utf8")) as { entries: { tag: string; when: number }[] }).entries;
