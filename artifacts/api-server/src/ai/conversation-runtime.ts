@@ -1158,6 +1158,8 @@ async function hasOpenReview(conversationId: string, marketId: string, actorId: 
 
 const NO_MODEL_RESULT: RuntimeTurn = { tool: "__noModelResult", version: 1, result: { kind: "SURFACE", surface: "CLARIFY", query: {}, listings: [] } };
 
+/** A gift for someone, or traders/suppliers: what is asked for still has to be worked out (C1). */
+const NOT_A_PRODUCT_NAME = /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
 /** An empty reading: DINAR searched and found nothing, or could only ask what was meant. */
 function isSoftMiss(turn: RuntimeTurn): boolean {
   if (turn.result.kind === "SEARCH") return turn.result.listings.length === 0;
@@ -1192,14 +1194,17 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
     const before = getModelGatewayCallCount();
     const own = await executeRuntime(context, options);
     if (getModelGatewayCallCount() > before || own.result.kind !== "SEARCH" || own.result.listings.length) return own;
-    if (searchTerms(context.message).split(/\s+/u).filter(Boolean).length < 3) return own;
+    // «أريد هدية لأخي», «ارني تجار الجملة لمطعمي»: a recipient or a supplier is no product name, so
+    // an empty listing search is no answer even for a short or explicit search (C1, doc 73926).
+    const needsReading = NOT_A_PRODUCT_NAME.test(normalizeMarketplaceText(context.message));
+    if (!needsReading && searchTerms(context.message).split(/\s+/u).filter(Boolean).length < 3) return own;
     // An explicit search («ابحث عن …», «دوّر لي …», «ورني …») that found nothing is answered by
     // that honest empty result: the model is never asked to stand in for missing listings.
     // The guard covers a search of the marketplace: the search verb leads the request and the request
     // is not about the user's own catalogue («اعرض لي منتجات متجري وحسّن وصفها» is a seller task).
     const asked = normalizeMarketplaceText(context.message).replace(/^(?:(?:يا\s+)?دينار\s*)/u, "");
     const ownCatalogue = /(?:^|\s)(?:متجري|منتجاتي|اعلاناتي|إعلاناتي|عروضي|نشاطي|محلي|بضاعتي)(?=\s|$)/u.test(asked);
-    if (!ownCatalogue && EXPLICIT_SEARCH_ACTION.test(asked.split(/\s+/u).slice(0, 2).join(" "))) return own;
+    if (!needsReading && !ownCatalogue && EXPLICIT_SEARCH_ACTION.test(asked.split(/\s+/u).slice(0, 2).join(" "))) return own;
     const interpreted = await executeRuntime(context, { ...options, modelStage: "ONLY" });
     return interpreted !== NO_MODEL_RESULT && !isSoftMiss(interpreted) ? interpreted : own;
   }

@@ -1228,6 +1228,12 @@ const PERFORMANCE =
 const IMPROVE =
   /(?:^|\s)(?:اقترح|انصحني|ساعدني)(?:\s+(?:لي|علي))?\s+(?:كيف\s+)?(?:احسن|اطور|تحسين|تطوير)(?:\s|$)|(?:^|\s)كيف\s+(?:احسن|اطور)\s+(?:الاعلان|اعلاني|العرض|عرضي)(?:\s|$)/u;
 
+// «المخزون عندي بدأ ينفد»: a problem the seller states, not a request to list the inventory (C1).
+// Without a show/question word it is left to the model, which helps first (doc 73926).
+const STOCK_PROBLEM = /(?:ينفد|بينفد|نفد|نفذ|قرب\s+يخلص|بدا\s+يخلص|عم\s+يخلص|قليل|ناقص)/u;
+const SHOW_OR_QUESTION = /(?:^|\s)(?:كم|شو|وش|ايش|ماذا|ما|اعرض|ورني|وريني|ارني|افتح|اظهر)(?:\s|$)/u;
+const inventoryRequest = (text: string) => INVENTORY.test(text) && !(STOCK_PROBLEM.test(text) && !SHOW_OR_QUESTION.test(text));
+
 /** The folded message without punctuation, so «عروضي؟» still ends on a word boundary. */
 const businessText = (message: string) =>
   normalizeSearch(message).replace(/[ًٌٍَُِّْ]/gu, "").replace(/[؟?!.,،:;«»"'()]/gu, " ").replace(/\s+/gu, " ").trim();
@@ -1247,7 +1253,7 @@ export function isSellerBusinessQuestion(message: string): boolean {
   // «كم باقي من حصتي؟» is about the AI allowance, not stock (G1 usage card).
   if (isAiUsageQuestion(message)) return false;
   const text = businessText(message);
-  return SALES_QUESTION.test(text) || SELLER_ORDERS.test(text) || PERFORMANCE.test(text) || IMPROVE.test(text) || (INVENTORY.test(text) && !isMarketingRequest(message));
+  return SALES_QUESTION.test(text) || SELLER_ORDERS.test(text) || PERFORMANCE.test(text) || IMPROVE.test(text) || (inventoryRequest(text) && !isMarketingRequest(message));
 }
 
 /** Copywriting the model drafts from the seller's facts; never a tutorial or an ad purchase. */
@@ -1560,7 +1566,7 @@ export async function executeSellerAdviceTurn(input: {
   if (SALES_QUESTION.test(text)) return salesTurn(scoped, text);
   if (SELLER_ORDERS.test(text)) return ordersTurn(scoped);
   if (PERFORMANCE.test(text)) return performanceTurn(scoped);
-  if (INVENTORY.test(text) && !isMarketingRequest(input.message)) return inventoryTurn(scoped);
+  if (inventoryRequest(text) && !isMarketingRequest(input.message)) return inventoryTurn(scoped);
   const wantsPrice = PRICE_ADVICE.test(text);
   const wantsImprove = !wantsPrice && IMPROVE.test(text);
   const wantsWhy = !wantsPrice && (wantsImprove || WHY_NOT_SELLING.test(text));
