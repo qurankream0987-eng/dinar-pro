@@ -86,7 +86,19 @@ const MARKETPLACE_QUESTION =
  * write, plan, travel, talk) is not wanting an item. Acquisition verbs (اشتري، اطلب) stay searches.
  */
 const WANT_ACTIVITY =
-  /(?:^|\s)(?:اريد|ابي|ابغي|احتاج|بدي|ودي|حاب|نفسي|ابغى)\s+(?:ان\s+)?(?:اتعلم|نتعلم|افهم|اعرف|ادرس|اقرا|اكتب|اسافر|اتكلم|اتحدث|اسال|احسب|اخطط|اطور|احسن|اتدرب|اتمرن|افكر|اشرح|اترجم|انام|اتعرف)(?:\s|$)/u;
+  /(?:^|\s)(?:اريد|ابي|ابغي|احتاج|بدي|ودي|حاب|نفسي|ابغى)\s+(?:ان\s+)?(?:اتعلم|نتعلم|افهم|اعرف|ادرس|اقرا|اكتب|اسافر|اتكلم|اتحدث|اسال|احسب|اخطط|اطور|احسن|اتدرب|اتمرن|افكر|اشرح|اترجم|انام|اتعرف|اطبخ|اطبخلي|اسوي|اعمل|ابني|افتح|ازيد|اجهز|ارتب|انظم|اصلح|احل|اغير|اختار|اقرر|اجرب|ابدا|اسوق|اربح|اوفر|ادير|اطلق|اكبر|انمي|احسب|انقص|اخسس|اكمل)(?:\s|$)/u;
+/**
+ * «أريد زيادة مبيعات متجري», «بدي تجهيز مكتبي», «أحتاج خطة لمطعمي»: wanting a goal or an outcome
+ * (increase, prepare, improve, a plan) is a task for Jassim's brain, not an item to search for.
+ */
+const WANT_GOAL =
+  /(?:^|\s)(?:اريد|ابي|ابغي|احتاج|بدي|ودي|حاب|نفسي|ابغى|عايز|عاوز|محتاج)\s+(?:(?:ال)?(?:زياده|زيادة|تجهيز|تحسين|تطوير|تنظيم|ترتيب|تخطيط|خطه|خطة|تعلم|بناء|فتح|اطلاق|تسويق|نصيحه|نصيحة|فكره|فكرة|مساعده|مساعدة|حل|طريقه|طريقة|افكار|اقتراح|اقتراحات|استشاره|استشارة|وصفه|وصفة|اكله|اكلة|طبخه|طبخة))(?:\s|$)/u;
+/**
+ * «أريد هدية لأخي», «ارني تجار الجملة المناسبين لمطعمي»: a recipient or a kind of supplier is no
+ * product name. Jassim's brain works out what is needed and uses the market and supplier tools.
+ */
+const NOT_AN_ITEM =
+  /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
 /**
  * «كم لوح احتاج لبيت صغير؟», «كيف احتاج اتعلم؟»: a how-many/how/why/when question about a
  * need asks for an answer, it is not a request to buy. Expects normalized text.
@@ -111,6 +123,8 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
   // «ورني مثال لبطاقة إعلان سيارة»: an example card (illustrative), not a search of real listings.
   if (EXAMPLE_CARD_REQUEST.test(normalized.replace(/ة/g, "ه"))) return false;
   if (ABSTRACT_OBJECT.test(normalized.replace(/ة/g, "ه")) || /^(?:ابي|اريد)\s+(?:على\s+)?(?:فكره|فكرة|حل|طريقه|طريقة)(?:\s|$)/u.test(normalized)) return false;
+  // A gift for someone or a kind of supplier still has to be worked out by the brain (one brain, many tools).
+  if (NOT_AN_ITEM.test(normalized)) return false;
   if (EXPLICIT_SEARCH_ACTION.test(normalized)) return true;
   const correction = normalizeMarketplaceText(stripCorrectionPrefix(message));
   if (correction !== normalizeMarketplaceText(message))
@@ -121,6 +135,7 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
   return (
     MARKETPLACE_REQUEST_ACTION.test(normalized) &&
     !WANT_ACTIVITY.test(normalized) &&
+    !WANT_GOAL.test(normalized) &&
     !NEED_QUESTION.test(normalized) &&
     !isVagueRequest(normalized) &&
     !/(?:^|\s)(?:ابيع|بيع|اعرض\s+خدمتي|انشر\s+اعلاني)(?:\s|$)/u.test(normalized)

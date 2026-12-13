@@ -915,7 +915,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
     modelDefinition: {
       name: "searchBusinesses",
       description:
-        "Call when the user looks for a place or provider (a clinic, doctor, medical centre, restaurant, shop, maintenance or other service provider) rather than an item for sale. Returns only published, verified businesses with their declared services and prices; a phone appears only if its owner published it. Never state a phone, price, address or opening hour that the result does not contain, and never claim a booking was made.",
+        "Call when the user looks for a place or provider (a clinic, doctor, medical centre, restaurant, shop, supplier or wholesaler, maintenance or other service provider) rather than an item for sale. For suppliers and wholesale use kind STORE or COMPANY; in 1.0 the source is the businesses published in Jassim, so say so and never invent suppliers when none are found. Returns only published, verified businesses with their declared services and prices; a phone appears only if its owner published it. Never state a phone, price, address or opening hour that the result does not contain, and never claim a booking was made.",
       parameters: {
         type: "object",
         properties: {

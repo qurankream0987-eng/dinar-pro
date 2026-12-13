@@ -56,6 +56,7 @@ import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
 import { hasExplicitMarketplaceSearchIntent } from "../src/ai/marketplace-intent";
 import { ObjectStorageService } from "../src/lib/objectStorage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import {
   AUTH_RATE_LIMIT_MAX_ATTEMPTS,
   AUTH_RATE_LIMIT_SCOPE,
@@ -217,9 +218,10 @@ async function readyForPublic(actor: Actor, conversationId = actor.conv, withPho
 }
 
 async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
+  // Publication requires a photo uploaded to Jassim by the seller (owner decision 2026-12-12).
   const created = await request("/listings", "POST", {
     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
   }, actor.cookie);
   assert.equal(created.status, 201, `${title}: ${created.raw}`);
   return created.data.id as string;
@@ -2619,7 +2621,7 @@ await acceptance("N05", "comparison identifies an unpriced listing without conve
       category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
       attributes: {}, unitPrice, pricingMode,
       inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
-      imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+      imageUrl: await uploadListingPhoto(base, compareSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
     }, compareSeller.cookie);
     assert.equal(response.status, 201, response.raw);
     return String(response.data.id);
@@ -2649,7 +2651,7 @@ await acceptance("N24/N25", "canonical seller edits add and remove a public pric
     category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
     attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
     inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
-    imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+    imageUrl: await uploadListingPhoto(base, editSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, editSeller.cookie);
   assert.equal(created.status, 201, created.raw);
   const listingId = String(created.data.id);
