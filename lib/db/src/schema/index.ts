@@ -670,7 +670,7 @@ export const listingPromotions = pgTable(
     ),
     check(
       "listing_promotions_placement_valid",
-      sql`${t.placementSnapshot} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR')`,
+      sql`${t.placementSnapshot} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR', 'TOP_BAR')`,
     ),
     check(
       "listing_promotions_payment_source_valid",
@@ -4442,7 +4442,12 @@ export const promotionCampaigns = pgTable(
   ],
 );
 
-/** A store campaign's placement (HERO/SIDEBAR); same lifecycle as a listing placement. */
+/**
+ * A store campaign's placement; same lifecycle as a listing placement. Migration 0089 widened the
+ * CHECK to HERO/SIDEBAR/TOP_BAR, but the owner decision is that TOP_BAR sells listings only: the
+ * application refuses a store on TOP_BAR (lib/ads/placement-policy.ts). Tightening this CHECK needs
+ * a new migration, which is not approved in this batch.
+ */
 export const storePromotions = pgTable(
   "store_promotions",
   {
@@ -4471,7 +4476,7 @@ export const storePromotions = pgTable(
     uniqueIndex("store_promotions_one_live_per_placement").on(t.businessId, t.placementSnapshot).where(sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PAUSED')`),
     index("store_promotions_campaign_idx").on(t.campaignId),
     index("store_promotions_serving_idx").on(t.marketId, t.placementSnapshot, t.status, t.expiresAt),
-    check("store_promotions_placement_valid", sql`${t.placementSnapshot} IN ('HERO', 'SIDEBAR')`),
+    check("store_promotions_placement_valid", sql`${t.placementSnapshot} IN ('HERO', 'SIDEBAR', 'TOP_BAR')`),
     check("store_promotions_status_valid", sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PAUSED', 'EXPIRED', 'CANCELLED', 'PAYMENT_FAILED')`),
     check("store_promotions_payment_status_valid", sql`${t.paymentStatus} IN ('PROVIDER_PENDING', 'PROVIDER_PAID', 'PROVIDER_FAILED', 'PROVIDER_REFUNDED', 'PROVIDER_DISPUTED')`),
     check("store_promotions_live_requires_payment", sql`${t.status} NOT IN ('ACTIVE', 'PAUSED') OR ${t.paymentStatus} IN ('PROVIDER_PAID', 'PROVIDER_DISPUTED')`),

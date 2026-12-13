@@ -118,6 +118,11 @@ test("ADS-TASK-03: preparing waits for the seller, and the card never says ACTIV
   assert.equal(card.price?.source, "SERVER_CATALOG");
   assert.ok(card.allowedActions.includes("REVIEW"));
   assert.ok(!card.allowedActions.includes("ACTIVATE"));
+  // D8: the payment seam is wired into the seller card; it never claims a charge happened.
+  assert.equal(card.payment.state, "AWAITING_PAYMENT_INTEGRATION");
+  assert.equal(card.payment.totalMinor, 600);
+  assert.equal(card.payment.provider, null);
+  assert.match(card.payment.message, /لم يُخصم/);
 });
 
 test("ADS-TASK-04: explicit approval walks to CAMPAIGN_READY, still not ACTIVE", () => {
@@ -196,20 +201,30 @@ test("ADS-TASK-08: preparing an uncovered campaign leaves it awaiting the paymen
   assert.ok(!card.allowedActions.includes("APPROVE"));
 });
 
-test("ADS-TASK-09: an approval without a covering balance does not advance", () => {
+test("ADS-TASK-09 (D4): without a wallet the draft, the review and the approval still work, and nothing starts", () => {
   const draft = storeDraft();
   const broke: WalletSnapshot = { status: "UNAVAILABLE", reason: "خدمة المحفظة غير متاحة" };
-  const first = applyAdsCampaignTurn({ conversationId: "conv-1", actor: SELLER, draft, quote: quoteOf(draft, broke), prepare: true });
-  const approved = applyAdsCampaignTurn({
-    conversationId: "conv-1",
-    state: first.state,
-    actor: SELLER,
-    draft,
-    quote: quoteOf(draft, broke),
-    approve: true,
-  });
-  assert.equal(approved.stage, "CREATIVE_DRAFT");
+  const quote = quoteOf(draft, broke);
+  assert.equal(quote.status, "QUOTED", "a missing wallet does not block pricing");
+  const first = applyAdsCampaignTurn({ conversationId: "conv-1", actor: SELLER, draft, quote });
+  assert.equal(first.refusal, undefined);
+  assert.equal(first.state.tasks[0]?.facts.totalMinor, "600", "the priced total is kept without a wallet");
+  const prepared = applyAdsCampaignTurn({ conversationId: "conv-1", state: first.state, actor: SELLER, draft, quote, prepare: true });
+  assert.equal(prepared.stage, "CREATIVE_DRAFT");
+  const approved = applyAdsCampaignTurn({ conversationId: "conv-1", state: prepared.state, actor: SELLER, draft, quote, approve: true });
+  assert.equal(approved.stage, "CAMPAIGN_READY", "the non-financial review step is not blocked by the wallet");
   assert.equal(approved.campaignState, "AWAITING_PAYMENT_INTEGRATION");
+  assert.notEqual(approved.campaignState, "ACTIVE");
+  // D4: the non-financial steps stay offered without a wallet. No step activates or pays.
+  const beforeReview = adsSellerCard({ draft, quote, turn: prepared });
+  assert.ok(beforeReview.allowedActions.includes("REVIEW"));
+  const card = adsSellerCard({ draft, quote, turn: approved });
+  assert.ok(card.allowedActions.includes("PREPARE"));
+  assert.ok(!card.allowedActions.includes("ACTIVATE"));
+  assert.ok(!card.allowedActions.includes("PAY"));
+  assert.equal(card.budget.status, "WALLET_UNAVAILABLE");
+  assert.equal(card.payment.state, "AWAITING_PAYMENT_INTEGRATION");
+  assert.equal(card.payment.availableMinor, null);
 });
 
 test("ADS-TASK-10: a second campaign keeps the first task and its facts", () => {

@@ -30,21 +30,22 @@ import {
   CAMPAIGN_TYPES,
   CAMPAIGN_TYPE_LABELS,
   SLOT_LABELS,
-  campaignStateAfterQuote,
+  campaignPreparationAfterQuote,
   emptyCampaignDraft,
   type AdSlot,
   type CampaignDraft,
+  type CampaignPreparationState,
   type CampaignQuote,
-  type CampaignState,
   type CampaignType,
 } from "../../lib/ads/conversational-campaign.ts";
+import { paymentCardFor, type PaymentCard } from "../../lib/ads/payment-contract.ts";
 import { storedTaskSessionFromMessages, type ConversationMessageRow } from "./task-session-store.ts";
 
 export type AdsTurnResult = {
   state: TaskSessionState;
   taskId: string | null;
   stage: string | null;
-  campaignState: CampaignState;
+  campaignState: CampaignPreparationState;
   outcomes: TaskEventOutcome[];
   /** Set when the server refused the turn; the state is then exactly what came in. */
   refusal?: { code: string; message: string };
@@ -96,10 +97,15 @@ export function campaignTaskEvents(state: TaskSessionState, draft: CampaignDraft
   return changed.map(([key, value]) => ({ type: "SET_FACT" as const, key, value }));
 }
 
-/** The stage the seller asked for. `prepare` and `approve` are explicit; neither activates a campaign. */
+/**
+ * The stage the seller asked for. `prepare` and `approve` are explicit. Both are non-financial: a
+ * campaign is never activated, and a missing or short wallet does not block them (D4). It only
+ * keeps the campaign at AWAITING_PAYMENT_INTEGRATION, which cannot start.
+ */
 function targetStage(input: { prepare?: boolean; approve?: boolean; quote: CampaignQuote }): string | null {
-  if (input.approve && input.quote.status === "QUOTED" && input.quote.ready) return "CAMPAIGN_READY";
-  if (input.prepare && input.quote.status === "QUOTED") return "CREATIVE_DRAFT";
+  if (input.quote.status !== "QUOTED") return null;
+  if (input.approve) return "CAMPAIGN_READY";
+  if (input.prepare) return "CREATIVE_DRAFT";
   return null;
 }
 
@@ -185,7 +191,7 @@ export function applyAdsCampaignTurn(input: {
     state,
     taskId: finalTask.taskId,
     stage: finalTask.stage,
-    campaignState: campaignStateAfterQuote(input.quote, prepared),
+    campaignState: campaignPreparationAfterQuote(input.quote, prepared),
     outcomes,
   };
 }
@@ -207,7 +213,12 @@ export type AdsSellerCard = {
   missing: string[];
   /** The task stage the engine actually reached; the card never shows a stage above CAMPAIGN_READY. */
   stage: string | null;
-  state: CampaignState;
+  state: CampaignPreparationState;
+  /**
+   * D8: the payment seam, read from `payment-contract.ts`. In this release no provider is
+   * configured, so the card always says the payment layer is not enabled and that no money moved.
+   */
+  payment: PaymentCard;
   allowedActions: string[];
   disclosure: "SELLER_BUILDER";
 };
@@ -221,9 +232,10 @@ export function adsSellerCard(input: {
   const { draft, quote } = input;
   const quoted = quote.status === "QUOTED";
   const allowedActions: string[] = ["EDIT_TYPE", "EDIT_SUBJECT", "EDIT_SLOT", "EDIT_DAYS", "CHECK_BUDGET"];
-  if (quoted && quote.ready) allowedActions.push("PREPARE");
-  if (input.turn.stage === "CREATIVE_DRAFT" && quoted && quote.ready) allowedActions.push("REVIEW");
-  if (input.turn.stage === "CREATIVE_REVIEW" && quoted && quote.ready) allowedActions.push("APPROVE");
+  // D4: pricing and the non-financial review steps stay usable without a wallet or a balance.
+  if (quoted) allowedActions.push("PREPARE");
+  if (input.turn.stage === "CREATIVE_DRAFT" && quoted) allowedActions.push("REVIEW");
+  if (input.turn.stage === "CREATIVE_REVIEW" && quoted) allowedActions.push("APPROVE");
   return {
     taskId: input.turn.taskId,
     title: draft.title ?? (draft.campaignType ? CAMPAIGN_TYPE_LABELS[draft.campaignType] : "حملة إعلانية"),
@@ -245,6 +257,18 @@ export function adsSellerCard(input: {
     missing: quote.missing,
     stage: input.turn.stage,
     state: input.turn.campaignState,
+    payment: paymentCardFor({
+      campaignId: draft.draftId,
+      totalMinor: quoted ? quote.totalMinor : 0,
+      currencyCode: quoted ? quote.currencyCode : "",
+      availableMinor:
+        quoted && quote.budget.status === "SUFFICIENT"
+          ? quote.budget.availableMinor
+          : quoted && quote.budget.status === "INSUFFICIENT"
+            ? quote.budget.availableMinor
+            : null,
+      provider: null,
+    }),
     allowedActions,
     disclosure: "SELLER_BUILDER",
   };

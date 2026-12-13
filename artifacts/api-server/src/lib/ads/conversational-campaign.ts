@@ -25,6 +25,8 @@
  * Pure and deterministic: no database, no network, no model, no clock of its own.
  */
 
+import { subjectMayUsePlacement, type PlacementSubjectKind } from "./placement-policy.ts";
+
 export const CONVERSATIONAL_CAMPAIGN_VERSION = 1 as const;
 
 /** The five Jassim Ads campaign types (requirement 4). Each keeps its own data. */
@@ -219,7 +221,8 @@ export type QuoteRejectionCode =
   | "PLACEMENT_NOT_SOLD"
   | "SUBJECT_NOT_ELIGIBLE"
   | "DURATION_NOT_PRICED"
-  | "PRICE_CURRENCY_MISMATCH";
+  | "PRICE_CURRENCY_MISMATCH"
+  | "PRICING_AMBIGUOUS";
 
 export type CampaignQuote =
   | {
@@ -297,9 +300,25 @@ export function quoteCampaignDraft(input: {
     };
   }
   const wantedDays = draft.days as number;
-  const row =
-    placementRows.find((candidate) => candidate.pricingUnit === "DAY") ??
-    placementRows.find((candidate) => candidate.durationDays === wantedDays);
+  // D5: a product that sells this exact duration wins over a per-day product. The per-day row is
+  // the fallback only when the catalog holds no product for the duration the seller named.
+  const exactPeriod = placementRows.filter(
+    (candidate) => candidate.pricingUnit === "PERIOD" && candidate.durationDays === wantedDays,
+  );
+  const dayRows = placementRows.filter((candidate) => candidate.pricingUnit === "DAY");
+  const candidates = exactPeriod.length ? exactPeriod : dayRows;
+  // D5: two active cells for one placement and duration are ambiguous. The server does not pick
+  // whichever row the database returned first; it refuses and shows no amount.
+  if (candidates.length > 1) {
+    return {
+      status: "NOT_QUOTABLE",
+      draftId: draft.draftId,
+      code: "PRICING_AMBIGUOUS",
+      message: "يوجد أكثر من سعر معتمد مطابق لهذا الموضع والمدة. لم أحسب أي مبلغ.",
+      missing: [],
+    };
+  }
+  const row = candidates[0];
   if (!row) {
     return {
       status: "NOT_QUOTABLE",
@@ -318,7 +337,9 @@ export function quoteCampaignDraft(input: {
       missing: ["slot"],
     };
   }
-  if (!row.subjectKinds.includes(subjectKindFor(draft.campaignType as CampaignType))) {
+  const subjectKind: PlacementSubjectKind = subjectKindFor(draft.campaignType as CampaignType);
+  // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
+  if (!subjectMayUsePlacement(row.placement, subjectKind, row.subjectKinds)) {
     // A placement rule read from the catalog, not invented here: a listing slot stays a listing slot.
     return {
       status: "NOT_QUOTABLE",
@@ -391,22 +412,36 @@ export function quoteCampaignDraft(input: {
   };
 }
 
-/** Where the campaign stands. `ACTIVE` is never produced here; see `payment-contract.ts`. */
-export const CAMPAIGN_STATES = [
-  "DRAFT",
-  "READY_FOR_OWNER_APPROVAL",
-  "AWAITING_PAYMENT_INTEGRATION",
+/**
+ * Where the conversation's campaign DRAFT stands. This is a preparation state, not a stored
+ * campaign row and not a review: no code here writes `promotion_campaigns`, and `ACTIVE` is never
+ * produced.
+ *
+ * D3: the review lifecycle is a different thing. It lives in `moderation.ts` (SUBMITTED, IN_REVIEW,
+ * CHANGES_REQUESTED, APPROVED, REJECTED), it has no table in this release, so a campaign here
+ * cannot enter it and no review state is stored. The word APPROVAL in the middle state below means
+ * only "the seller may now review and hand this to the owner"; nothing is recorded as reviewed.
+ */
+export const CAMPAIGN_PREPARATION_STATES = ["DRAFT", "READY_FOR_OWNER_APPROVAL", "AWAITING_PAYMENT_INTEGRATION"] as const;
+export type CampaignPreparationState = (typeof CAMPAIGN_PREPARATION_STATES)[number];
+
+/** The statuses a stored `promotion_campaigns` row may hold (the table's own CHECK, unchanged). */
+export const STORED_CAMPAIGN_STATUSES = [
+  "PENDING_PAYMENT",
   "ACTIVE",
-  "PAUSED",
+  "PARTIAL",
   "ENDED",
+  "CANCELLED",
+  "PAYMENT_FAILED",
 ] as const;
-export type CampaignState = (typeof CAMPAIGN_STATES)[number];
+export type StoredCampaignStatus = (typeof STORED_CAMPAIGN_STATUSES)[number];
 
 /**
- * The state the conversation may show: a prepared campaign waits for the seller's explicit
- * approval, and then for the payment layer. It never reads as ACTIVE before a provider confirms.
+ * The preparation state the conversation may show. It never reads as ACTIVE before a provider
+ * confirms a payment, and a missing wallet does not block the draft or the review step (D4): it
+ * only means the campaign cannot be paid and therefore cannot start.
  */
-export function campaignStateAfterQuote(quote: CampaignQuote, prepared: boolean): CampaignState {
+export function campaignPreparationAfterQuote(quote: CampaignQuote, prepared: boolean): CampaignPreparationState {
   if (quote.status !== "QUOTED") return "DRAFT";
   if (!prepared) return "DRAFT";
   if (quote.budget.status === "WALLET_UNAVAILABLE") return "AWAITING_PAYMENT_INTEGRATION";
@@ -415,11 +450,20 @@ export function campaignStateAfterQuote(quote: CampaignQuote, prepared: boolean)
 }
 
 /**
+ * D6: a campaign counts as active only while a placement is delivering now. A paused campaign is
+ * not active and is not listed under the active scope.
+ */
+export function campaignHasActivePlacement(statuses: readonly string[]): boolean {
+  return statuses.includes("ACTIVE");
+}
+
+/**
  * A campaign shows to viewers only while it is live and unexpired. An ended, paused or expired
  * campaign is never served, whatever the model says.
  */
 export function isCampaignServable(input: {
-  status: CampaignState;
+  /** A stored campaign or placement status, for example `promotion_campaigns.status`. */
+  status: string;
   startsAt?: Date | null;
   expiresAt?: Date | null;
   now: Date;
