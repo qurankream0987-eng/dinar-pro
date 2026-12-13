@@ -735,8 +735,11 @@ await focused("F5-16", "a service is sold and found through the generic listing 
 });
 
 await focused("F5-17", "food: a need is clarified; «رخيص» orders by price; ordinal and quantity stay distinct", async () => {
+  // One brain (docs/architecture/ONE-BRAIN-MANY-CAPABILITIES-AR.md): a stated need is Jassim's to
+  // answer (ADVICE or a clarifying question), never an empty catalog search.
   const hungry = await turn(shopper, "أنا جائع");
-  assert.equal(hungry.surface, "CLARIFY");
+  assert.ok(["CLARIFY", "ADVICE"].includes(String(hungry.surface)), hungry.body);
+  assert.doesNotMatch(hungry.body, /لم أجد عروض/u);
   const cheap = await turn(shopper, "أريد بروستد رخيص");
   const ids = cheap.payload.listings.map((listing: any) => listing.id);
   assert.ok(ids.includes(L.broast3) && ids.includes(L.broast4), cheap.body);

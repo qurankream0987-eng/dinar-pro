@@ -32,3 +32,17 @@ export async function uploadListingPhoto(apiBase: string, cookie: string): Promi
   assert.equal(done.status, 200, `listing photo complete: ${done.status}`);
   return ((await done.json()) as { objectPath: string }).objectPath;
 }
+
+/**
+ * For fixtures inserted straight into the database as already-published rows: a real stored photo
+ * the owner made public (what publication does), so the row is compliant and its image loads.
+ */
+export async function storedPublicListingPhoto(ownerId: string): Promise<string> {
+  const { ObjectStorageService } = await import("../src/lib/objectStorage");
+  const { randomUUID } = await import("node:crypto");
+  const path = `/objects/listing-photos/${ownerId}/${randomUUID()}.png`;
+  const storage = new ObjectStorageService();
+  assert.equal(await storage.saveObjectEntityFromBuffer(path, TEST_PNG, "image/png"), true, "fixture photo stored");
+  await storage.trySetObjectEntityAclPolicy(path, { owner: ownerId, visibility: "public" });
+  return path;
+}

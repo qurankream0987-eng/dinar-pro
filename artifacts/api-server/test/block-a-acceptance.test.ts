@@ -27,6 +27,7 @@ import { ObjectStorageService } from "../src/lib/objectStorage";
 import { directResultIds } from "../src/lib/complements";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
+import { storedPublicListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKA_ACCEPTANCE");
 // Any model call would throw and be counted; deterministic journeys must make none.
@@ -279,6 +280,7 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
   const buyer = await register("Buyer", String(phoneBase));
   const seller = await register("Seller", String(phoneBase + 3));
   const intruder = await register("Other", String(phoneBase + 6));
+  const fixturePhoto = await storedPublicListingPhoto(seller.id);
 
   const fixtures: Fixture[] = [
     // A01 electronics
@@ -328,7 +330,7 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
         city: fixture.city,
         area: "",
         attributes: fixture.attributes ?? {},
-        imageUrl: `/objects/listing-photos/${seller.id}/block-a-fixture.jpg`,
+        imageUrl: fixturePhoto,
         contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
         imageUrls: [],
         fulfilmentType: fixture.categoryId === "services" ? "SERVICE" : "PICKUP",

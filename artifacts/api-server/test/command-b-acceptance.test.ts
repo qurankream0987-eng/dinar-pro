@@ -155,13 +155,14 @@ await test("B2 seller phrasings open the canonical draft with the facts already 
   assert.equal((await sellerOffers()).length, 1, "starting drafts publishes nothing");
 });
 
-await test("B2 no-price listing: offered options are understood, absent price is never «free», publication needs explicit confirmation", async () => {
+await test("B2 «make an offer» is told a definite price is needed (owner rule); a negotiable price is understood, never «free»; publication needs explicit confirmation", async () => {
   const conv = await conversation(seller);
   let view = await say(seller, conv, "أبي أبيع كنبة");
   const answers: [RegExp, string][] = [
     [/اختر تصنيف/u, "منزل"],
     [/صف العرض/u, "كنبة ثلاث مقاعد مستعملة بحالة نظيفة"],
     [/كيف تريد التسعير/u, "قدّم عرضك"],
+    [/يحتاج سعرًا محددًا/u, "120 دينار قابل للتفاوض"],
     [/الكمية/u, "1"],
     [/المنطقة/u, "خلدا"],
     [/تواصل/u, "استخدم رقم حسابي المسجل"],
@@ -176,21 +177,22 @@ await test("B2 no-price listing: offered options are understood, absent price is
     view = await say(seller, conv, match[1]);
   }
   assert.equal(draftOf(view).categoryId, "home", "«منزل» as offered is the Home category, not real estate");
-  assert.equal(draftOf(view).pricingMode, "OPEN_TO_OFFERS");
-  assert.equal(draftOf(view).unitPrice, undefined, "no price was invented");
+  assert.ok(seen.includes("120 دينار قابل للتفاوض"), "a price-less request was answered with the price requirement");
+  assert.equal(draftOf(view).pricingMode, "NEGOTIABLE");
+  assert.equal(Number(draftOf(view).unitPrice), 120, "the stated price, nothing invented");
   // Publication requires a real photo and a consented public number (the account number above).
   const photographed = await say(seller, conv, "هذه صورة الكنبة", [await listingPhotoFor(seller)]);
   assert.ok((draftOf(photographed) as { imageUrl?: string }).imageUrl, photographed.body);
   const numbered = await say(seller, conv, "استخدم رقم حسابي المسجل");
   assert.equal((draftOf(numbered) as { contactPreference?: string }).contactPreference, "ACCOUNT_PHONE", numbered.body);
   const confirm = await say(seller, conv, "انشره");
-  assert.match(confirm.body, /بسعر بالاتفاق/u);
+  assert.match(confirm.body, /120/u);
   assert.equal((await sellerOffers()).length, 1, "nothing is published before «نعم»");
   const published = await say(seller, conv, "نعم");
   assert.match(published.body, /تم نشر الإعلان «كنبة»/u);
   const sofa = (await sellerOffers()).find((row) => (row.data as { title?: string }).title === "كنبة");
   assert.ok(sofa);
-  assert.deepEqual([sofa.pricingMode, sofa.unitPriceMinor], ["OPEN_TO_OFFERS", null]);
+  assert.deepEqual([sofa.pricingMode, sofa.unitPriceMinor], ["NEGOTIABLE", 120000]);
   const publicView = await request(`/listings/${sofa.id}`, "GET", undefined, buyer.cookie);
   assert.equal(publicView.status, 200, publicView.raw);
   assert.ok(!publicView.data.contactPhone, "public listings carry no private contact");

@@ -453,7 +453,8 @@ await test("D5 owner approves one model-drafted G2 reply grounded in the assigne
             category: "خدمات",
             title: "خدمة تنظيف منازل",
             description: "خدمة تنظيف منازل في عمان مع تحديد الموعد مع المالك",
-            price: "حسب الطلب",
+            // Owner rule: a published service carries a definite price; «starting from» states it honestly.
+            price: "يبدأ من 15 دينار",
             quantity: "1",
             area: "عمان خلدا",
             fulfilment: "خدمة داخل عمان",
