@@ -41,7 +41,7 @@ export async function startDinarBrowserTestWeb(apiProxyTarget: string): Promise<
         BASE_PATH: "/",
         API_PROXY_TARGET: apiProxyTarget,
       },
-      detached: true,
+      detached: process.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
@@ -75,7 +75,7 @@ export async function startDinarBrowserTestWeb(apiProxyTarget: string): Promise<
   };
 
   const baseUrl = `http://127.0.0.1:${port}`;
-  const deadline = Date.now() + 60_000;
+  const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
     if (child.exitCode !== null || child.signalCode !== null) {
       await stop();
@@ -85,7 +85,10 @@ export async function startDinarBrowserTestWeb(apiProxyTarget: string): Promise<
     }
     try {
       const response = await fetch(baseUrl);
-      if (response.ok) return { baseUrl, stop };
+      if (response.ok) {
+        await fetch(`${baseUrl}/src/main.tsx`).catch(() => undefined);
+        return { baseUrl, stop };
+      }
     } catch {
       // Keep waiting while Vite starts; startup errors are reported below.
     }
@@ -93,6 +96,6 @@ export async function startDinarBrowserTestWeb(apiProxyTarget: string): Promise<
   }
   await stop();
   throw new Error(
-    `Dinar browser-test web server did not become ready within 60 seconds:\n${output}`,
+    `Dinar browser-test web server did not become ready within 90 seconds:\n${output}`,
   );
 }

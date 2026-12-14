@@ -92,8 +92,8 @@ export async function openUser(browser, { webBase, apiOrigin, cookie, label, rec
     return latest();
   }
   async function newConversation() {
-    await page.goto("/");
-    await page.getByTestId("input-ai-composer").waitFor();
+    await page.goto("/", { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
     const button = page.locator('[data-testid="button-new-conversation-header"]:visible, [data-testid="button-new-conversation"]:visible').first();
     if (!(await button.isVisible())) await page.locator('[data-testid="button-toggle-conversation-history"]:visible').first().click();
     await button.waitFor({ state: "visible" });

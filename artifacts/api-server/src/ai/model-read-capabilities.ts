@@ -319,3 +319,106 @@ export async function readMyAccountStatus(_input: Record<string, never>, context
     },
   } as never;
 }
+
+export type InventoryAnalysisItem = {
+  id: string;
+  title: string;
+  status: string;
+  availableQuantity: number | null;
+  reservedQuantity: number;
+  remaining: number | null;
+  unitPrice: string | null;
+  currency: string;
+};
+
+/**
+ * Read-only inventory and low-stock analysis for the signed-in seller in the active market.
+ * Computes exact remaining stock (available - reserved) from server rows; never fabricates metrics.
+ */
+export async function readInventoryAnalysis(
+  input: { lowStockThreshold?: number },
+  context: ToolContext,
+): Promise<ToolResult> {
+  if (!context.actorId) throw Object.assign(new Error("Sign-in required."), { status: 401 });
+  const threshold = Math.max(1, Math.min(20, input.lowStockThreshold ?? 3));
+  const [{ db, offers }, { and, desc, eq, ne }] = await Promise.all([
+    import("@workspace/db"),
+    import("drizzle-orm"),
+  ]);
+  const rows = await db
+    .select({
+      id: offers.id,
+      status: offers.status,
+      inventoryMode: offers.inventoryMode,
+      availableQuantity: offers.availableQuantity,
+      reservedQuantity: offers.reservedQuantity,
+      unitPriceMinor: offers.unitPriceMinor,
+      data: offers.data,
+    })
+    .from(offers)
+    .where(and(eq(offers.sellerId, context.actorId), eq(offers.marketId, context.market.id), ne(offers.status, "ARCHIVED")))
+    .orderBy(desc(offers.updatedAt))
+    .limit(100);
+
+  const scale = context.market.minorUnitScale;
+  const outOfStock: InventoryAnalysisItem[] = [];
+  const lowStock: InventoryAnalysisItem[] = [];
+  let healthyStockCount = 0;
+  let unlimitedCount = 0;
+  let publishedCount = 0;
+  let pausedCount = 0;
+
+  for (const row of rows) {
+    if (row.status === "PUBLISHED") publishedCount += 1;
+    else if (row.status === "PAUSED") pausedCount += 1;
+
+    const dataObj = (row.data ?? {}) as { title?: unknown };
+    const title = typeof dataObj.title === "string" && dataObj.title.trim() ? dataObj.title.trim().slice(0, 120) : row.id;
+    const unitPrice = typeof row.unitPriceMinor === "number" ? money(row.unitPriceMinor, scale) : null;
+
+    if (row.inventoryMode === "UNLIMITED") {
+      unlimitedCount += 1;
+      continue;
+    }
+    const available = row.availableQuantity ?? 0;
+    const reserved = row.reservedQuantity ?? 0;
+    const remaining = Math.max(0, available - reserved);
+    const item: InventoryAnalysisItem = {
+      id: row.id,
+      title,
+      status: row.status,
+      availableQuantity: row.availableQuantity,
+      reservedQuantity: reserved,
+      remaining,
+      unitPrice,
+      currency: context.market.currencyCode,
+    };
+    if (remaining <= 0) outOfStock.push(item);
+    else if (remaining <= threshold) lowStock.push(item);
+    else healthyStockCount += 1;
+  }
+
+  const prompt = !rows.length
+    ? "لا توجد لديك منتجات أو عروض مسجلة في هذا السوق حاليًا."
+    : `تحليل المخزون (${rows.length} إعلان في ${context.market.id}): نفد المخزون في ${outOfStock.length}، ومنخفض (≤ ${threshold}) في ${lowStock.length}، ومتوفر بشكل جيد في ${healthyStockCount}، وغير محدود في ${unlimitedCount}.`;
+
+  return {
+    kind: "SURFACE",
+    surface: "BUSINESS_INSIGHTS",
+    query: {},
+    listings: [],
+    inventoryAnalysis: {
+      marketId: context.market.id,
+      threshold,
+      totalListings: rows.length,
+      publishedCount,
+      pausedCount,
+      unlimitedCount,
+      healthyStockCount,
+      outOfStock: outOfStock.slice(0, 20),
+      lowStock: lowStock.slice(0, 20),
+      source: "DINAR_SERVER_RECORDS",
+    },
+    prompt,
+  } as never;
+}

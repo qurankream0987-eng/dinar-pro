@@ -984,6 +984,30 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
     execute: async (_input, context) => (await import("./model-read-capabilities")).readBusinessOverview(context),
   },
 
+  readInventoryAnalysis: {
+    name: "readInventoryAnalysis",
+    version: 1,
+    description: "Analyze the signed-in seller's own listing inventory in this market (out-of-stock, low-stock <= threshold, healthy, unlimited). Read only.",
+    permissions: ["marketplace.read"],
+    riskLevel: "LOW",
+    idempotency: "READ_ONLY",
+    auditPolicy: "REDACTED_TURN_METADATA",
+    exposedToModel: true,
+    inputSchema: z.object({ lowStockThreshold: z.number().int().min(1).max(20).optional() }).strict(),
+    modelDefinition: {
+      name: "readInventoryAnalysis",
+      description: "Use when the seller says stock is running low («المخزون عندي بدأ ينفد») or asks which products are low or out of stock. Returns exact server counts and affected listings without guessing.",
+      parameters: {
+        type: "object",
+        properties: { lowStockThreshold: { type: "integer", minimum: 1, maximum: 20, description: "Optional low-stock threshold (default 3)" } },
+        required: [],
+        additionalProperties: false,
+      },
+    },
+    execute: async (input: { lowStockThreshold?: number }, context) =>
+      (await import("./model-read-capabilities")).readInventoryAnalysis(input, context),
+  },
+
   readOrderIssues: {
     name: "readOrderIssues",
     version: 1,
@@ -1195,6 +1219,7 @@ export const MODEL_LOOP_TOOL_ALLOWLIST = [
   "searchBusinesses",
   "describeDinarCapabilities",
   "readBusinessOverview",
+  "readInventoryAnalysis",
   "readOrderIssues",
   "readSellerDues",
   "readAiUsage",

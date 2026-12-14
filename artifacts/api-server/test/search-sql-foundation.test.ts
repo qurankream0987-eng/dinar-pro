@@ -64,27 +64,32 @@ function assertPreservedAgainstGolden(actual: Run, label: string) {
     const where = `${label} query #${index} ${JSON.stringify(expected.options)}`;
     assert.equal(got.error, expected.error, where);
     if (expected.error) continue;
-    // The one documented semantic change since the pre-C1 golden (traced in
-    // followup-search-condition-trace): a used-only request no longer returns listings whose
-    // recorded condition is «جديد». Exactly those rows are removed from the historical set; any
-    // other difference still fails.
+    // Documented semantic changes since the pre-C1 golden:
+    //  1. (followup-search-condition-trace) a used-only request no longer returns «جديد» rows.
+    //  2. (owner 2026-12-12 strict price rule) public reads exclude null-price listings (sf-0021).
     const usedOnly = JSON.stringify(expected.options) === JSON.stringify({ search: "أبي هاتف مستعمل", conversational: true });
     const isNew = (id: unknown) => LISTINGS[LISTINGS.findIndex((_, i) => listingId(i) === id)]?.attributes?.condition === "جديد";
-    const expectedFull = usedOnly ? ((expected as any).full as unknown[][]).filter((row) => !isNew(row[0])) : (expected as any).full;
+    const isNullPricePublic = (id: unknown) =>
+      !(expected.options as { ownSellerId?: string }).ownSellerId &&
+      LISTINGS[LISTINGS.findIndex((_, i) => listingId(i) === id)]?.price === null;
+    const expectedFull = ((expected as any).full as unknown[][]).filter(
+      (row) => !(usedOnly && isNew(row[0])) && !isNullPricePublic(row[0]),
+    );
     assert.deepEqual(got.full, expectedFull, `${where}: the complete matching set changed`);
     if (usedOnly) continue; // its bounded page changes with the removed rows; the full set is asserted above
+    const expectedResult = ((expected as any).result as unknown[][]).filter((row) => !isNullPricePublic(row[0]));
     const options = expected.options as any;
     if (ordered(options) && (!options.sort || options.sort === "NEWEST") && !options.allowedIds) {
       // P2 (2026-12-12): NEWEST (a category default, or sent by the web page) was a default view whose paid slots led
       // the page. Now the organic order is the NEWEST order itself and labelled ads only trail it: the
       // historical non-paid rows keep their exact order, and no paid label sits on an organic position.
-      const historicalPaid = new Set((expected.result as unknown[][]).filter((row) => row[4]).map((row) => row[0]));
-      const historicalOrganic = (expected.result as unknown[][]).filter((row) => !row[4]);
+      const historicalPaid = new Set(expectedResult.filter((row) => row[4]).map((row) => row[0]));
+      const historicalOrganic = expectedResult.filter((row) => !row[4]);
       const firstPaid = got.result!.findIndex((row) => row[4]);
       const organicPage = firstPaid === -1 ? got.result! : got.result!.slice(0, firstPaid);
       assert.ok(firstPaid === -1 || got.result!.slice(firstPaid).every((row) => row[4]), `${where}: the ad unit only trails the organic page`);
       assert.deepEqual(organicPage.filter((row) => !historicalPaid.has(row[0])).slice(0, historicalOrganic.length), historicalOrganic, `${where}: the organic order changed`);
-    } else if (ordered(options)) assert.deepEqual(got.result, expected.result, `${where}: an ordered result changed`);
+    } else if (ordered(options)) assert.deepEqual(got.result, expectedResult, `${where}: an ordered result changed`);
     else {
       // P2 (2026-12-12): paid slots no longer take organic positions. The organic page keeps the
       // whole historical page size, free of paid labels; the labelled ad unit (no larger than the
@@ -94,13 +99,13 @@ function assertPreservedAgainstGolden(actual: Run, label: string) {
       const adUnit = firstPaid === -1 ? [] : got.result!.slice(firstPaid);
       // A conversation page (limit ≤ 24) is one stored result set: organic + ads fit 24, so a full
       // organic page ends earlier by the ad unit's size (as many organic rows as the historical page).
-      const historicalSize = Math.min((expected.result as unknown[]).length, (expected as any).full.length);
+      const historicalSize = Math.min(expectedResult.length, expectedFull.length);
       const conversationCap = (options as { conversational?: boolean }).conversational && ((options as { limit?: number }).limit ?? 24) <= 24 ? 24 : Infinity;
       assert.equal(organicPage.length, Math.min(historicalSize, conversationCap - adUnit.length), `${where}: organic page size`);
       assert.ok(adUnit.every((row) => row[4]), `${where}: the ad unit only trails the organic page`);
-      assert.ok(adUnit.length <= paidCount(expected.result as unknown[][]), `${where}: number of paid slots`);
+      assert.ok(adUnit.length <= paidCount(expectedResult), `${where}: number of paid slots`);
       assert.ok(adUnit.every((row) => !organicPage.some((organic) => organic[0] === row[0])), `${where}: no duplicate`);
-      if (JSON.stringify(got.result) !== JSON.stringify(expected.result)) unsortedOrderDiffers += 1;
+      if (JSON.stringify(got.result) !== JSON.stringify(expectedResult)) unsortedOrderDiffers += 1;
     }
   }
   console.log("SEARCH_GOLDEN_COMPARISON", JSON.stringify({ label, queries: golden.length, orderedExact: golden.filter((item) => !item.error && ordered(item.options)).length, unsortedOrderDiffers }));

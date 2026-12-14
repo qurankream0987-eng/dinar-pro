@@ -695,6 +695,11 @@ await test("Block B listings keep service availability, contact privacy, and sel
   let conversationId: string | undefined;
 
   const createListing = async (body: any, key: string) => {
+    const resolvedBody = await resolveUploadedPhotos(
+      body,
+      (p, b) => request(p, "POST", b, testSellerCookie),
+      testSellerCookie,
+    );
     const response = await fetch(`${base}/listings`, {
       method: "POST",
       headers: {
@@ -702,7 +707,7 @@ await test("Block B listings keep service availability, contact privacy, and sel
         Cookie: testSellerCookie,
         "Idempotency-Key": key,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify(resolvedBody),
     });
     const raw = await response.text();
     return {
@@ -755,9 +760,14 @@ await test("Block B listings keep service availability, contact privacy, and sel
       attributes: { condition: "مستعمل" },
     };
     const publishKey = randomUUID();
+    const resolvedProductBody = await resolveUploadedPhotos(
+      productBody,
+      (p, b) => request(p, "POST", b, testSellerCookie),
+      testSellerCookie,
+    );
     const concurrentPublishes = await Promise.all([
-      createListing(productBody, publishKey),
-      createListing(productBody, publishKey),
+      createListing(resolvedProductBody, publishKey),
+      createListing(resolvedProductBody, publishKey),
     ]);
     assert.deepEqual(
       concurrentPublishes.map((result) => result.status).sort(),

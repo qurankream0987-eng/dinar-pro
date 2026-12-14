@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 
 const webBase = process.env.PHASE1_WEB_BASE;
@@ -97,7 +98,9 @@ async function openAuthenticatedSession(cookie) {
   });
   // Diagnostics only: name the host behind a network-level console error.
   sessionPage.on("requestfailed", (request) => {
-    const line = `${request.failure()?.errorText ?? "failed"} ${request.url().slice(0, 200)}`;
+    const error = request.failure()?.errorText ?? "failed";
+    if (error === "net::ERR_ABORTED") return;
+    const line = `${error} ${request.url().slice(0, 200)}`;
     failedRequests.push(line);
     console.error(`PHASE1_REQUEST_FAILED ${line}`);
   });
@@ -111,6 +114,13 @@ async function openAuthenticatedSession(cookie) {
     )
       expectedMarketConversationConflicts.push(path);
   });
+  await sessionContext.route("https://images.example.test/**", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "image/png",
+      body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+    }),
+  );
   await sessionContext.route("**/api/**", async (route) => {
     try {
       await proxyApi(route);
@@ -422,7 +432,7 @@ async function answerDraftQuestions(conversationId, userTurns, answers, publishB
  */
 async function addPhotoAndChosenNumber() {
   await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([
-    new URL("../../../docs/visual-qa/create-390.png", import.meta.url).pathname,
+    fileURLToPath(new URL("../../../docs/visual-qa/create-390.png", import.meta.url)),
   ]);
   await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
   await sendTurn("هذه صورة المنتج");
@@ -853,9 +863,8 @@ try {
   const photoConversationId = await startNewConversation();
   const uploadsBefore = uploadedPhotoPaths.length;
   await page.locator('input[type="file"]').first().setInputFiles([
-    new URL("../../../docs/visual-qa/create-390.png", import.meta.url).pathname,
-    new URL("../../../docs/visual-qa/create-dark-390.png", import.meta.url)
-      .pathname,
+    fileURLToPath(new URL("../../../docs/visual-qa/create-390.png", import.meta.url)),
+    fileURLToPath(new URL("../../../docs/visual-qa/create-dark-390.png", import.meta.url)),
   ]);
 
   const photoPrompt = `آيفون 15 برو 256 جيجا مستعمل نظيف، البطارية 91%، السعر 430 دينار، الكمية 1، موجود بعمان، رقم التواصل ${goldenContactPhone}`;
