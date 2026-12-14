@@ -1,0 +1,910 @@
+From d4b214d5a64d005ac142a6fda540b48466d3e677 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 14:48:16 +0000
+Subject: [PATCH] Ad personalisation (migration 0093), opt-in and erasable
+
+Brings the interest-based ads from claude/jassim-smart-ads onto the release
+line. Its migration was numbered 0078, which is taken; the same additive DDL
+is now 0093_ad_personalization (two new tables, one nullable column).
+
+- Off until the buyer turns it on; coarse category/term interests only;
+  sensitive terms never stored; signals decay and expire; each card says
+  truthfully why it was shown; the buyer can view and erase interests.
+- Cart interest is recorded only when the cart owns its transaction.
+- Ads acceptance test publishes with a photo uploaded to Jassim, as the
+  publication rule requires (the rule is unchanged).
+- Journal-order tests follow the new head.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/ai/tool-registry.ts  |   8 +
+ artifacts/api-server/src/lib/ad-interests.ts  | 203 ++++++++++++++++++
+ .../api-server/src/lib/marketplace-cart.ts    |  18 +-
+ artifacts/api-server/src/lib/welcome-ads.ts   |  38 +++-
+ .../api-server/src/routes/advertising.ts      |  23 ++
+ .../test/advertising-acceptance.test.ts       |  72 ++++++-
+ .../api-server/test/development-tls.test.ts   |   6 +-
+ artifacts/api-server/test/readiness.test.ts   |   8 +-
+ .../features/AdPersonalizationSettings.tsx    |  94 ++++++++
+ .../src/features/ai/WelcomeSponsored.tsx      |   6 +
+ artifacts/dinar/src/pages/Account.tsx         |   3 +
+ .../dinar/src/pages/PremiumMaterials.css      |   1 +
+ lib/db/drizzle/0093_ad_personalization.sql    |  21 ++
+ lib/db/drizzle/meta/_journal.json             |   7 +
+ lib/db/drizzle/release-manifest.json          |   4 +
+ lib/db/src/clone-migration-guard.ts           |   1 +
+ lib/db/src/schema/advertising.ts              |  40 +++-
+ 17 files changed, 536 insertions(+), 17 deletions(-)
+ create mode 100644 artifacts/api-server/src/lib/ad-interests.ts
+ create mode 100644 artifacts/dinar/src/features/AdPersonalizationSettings.tsx
+ create mode 100644 lib/db/drizzle/0093_ad_personalization.sql
+
+diff --git a/artifacts/api-server/src/ai/tool-registry.ts b/artifacts/api-server/src/ai/tool-registry.ts
+index 026c713..7faa200 100644
+--- a/artifacts/api-server/src/ai/tool-registry.ts
++++ b/artifacts/api-server/src/ai/tool-registry.ts
+@@ -1,5 +1,6 @@
+ import type { UniversalCardsPayload } from "@workspace/api-zod/connect";
+ import { complementListings, complementNote } from "../lib/complements";
++import { recordAdInterest } from "../lib/ad-interests";
+ import { and, eq } from "drizzle-orm";
+ import { z } from "zod";
+ import type { DinarCapabilityCatalog } from "./dinar-capabilities";
+@@ -421,6 +422,13 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
+           sort: input.sort as SearchSort | undefined,
+         });
+       let listings = await run(input.query);
++      // Interest-based ads: only for a signed-in buyer who turned them ON (checked inside).
++      await recordAdInterest({
++        userId: context.actorId,
++        source: "SEARCH",
++        categoryId: input.categoryId ?? (listings[0] as { categoryId?: string } | undefined)?.categoryId ?? null,
++        text: input.query ?? "",
++      });
+       let broadenedFrom: string[] | undefined;
+       let widenedFromCategory: string | undefined;
+       const serviceQuery=hasServiceMeaning(itemTokens(normalizeSearch(input.query??"").split(/\s+/u)));
+diff --git a/artifacts/api-server/src/lib/ad-interests.ts b/artifacts/api-server/src/lib/ad-interests.ts
+new file mode 100644
+index 0000000..6109c81
+--- /dev/null
++++ b/artifacts/api-server/src/lib/ad-interests.ts
+@@ -0,0 +1,203 @@
++/**
++ * Interest-based ads («إعلانات ذكية») — the viewer's own, revocable choice.
++ *
++ *  - Nothing is recorded or used until the viewer turns personalization ON. Absent setting = OFF.
++ *  - Only coarse interests are kept: a category id or a normalized keyword, with a decayed score.
++ *    Never the message text, never a listing id, never a seller.
++ *  - Sensitive subjects (health, religion, politics, intimate life, finance hardship…) are never
++ *    recorded, so they can never drive an ad.
++ *  - Scores halve every HALF_LIFE_DAYS; anything not seen for RETENTION_DAYS is deleted.
++ *  - Turning it OFF (or «امسح اهتماماتي») deletes every stored interest at once.
++ *  - Interests only re-order ads that are already eligible for the market: they never make an
++ *    ineligible campaign appear and never change a price.
++ */
++import { and, desc, eq, lt } from "drizzle-orm";
++import { adInterestSignals, adPersonalizationSettings, db } from "@workspace/db";
++import { normalizeSearch } from "../ai/search-context";
++import { itemTokens } from "./arabic-search-terms";
++
++export const HALF_LIFE_DAYS = 21;
++export const RETENTION_DAYS = 90;
++const DAY_MS = 86_400_000;
++const MAX_TERMS_PER_USER = 120;
++const MAX_TERMS_PER_SIGNAL = 6;
++
++export type AdPersonalizationStatus = "ON" | "OFF";
++export type InterestSource = "SEARCH" | "CART" | "VIEW";
++const WEIGHT: Record<InterestSource, number> = { SEARCH: 1, VIEW: 1.5, CART: 3 };
++
++const STOP_WORDS = new Set([
++  "في", "من", "مع", "على", "الى", "عن", "او", "و", "ال", "للبيع", "بيع", "جديد", "مستعمل", "نظيف",
++  "ممتاز", "اصلي", "حالة", "حاله", "لون", "سعر", "عرض", "قطعة", "قطعه", "بدي", "ابي", "اريد", "ابغى",
++  "ابحث", "عندك", "عندكم", "شي", "شيء", "حدا", "لي", "اللي", "هذا", "هذه", "كيف", "وين", "كم", "اقل",
++  "اكثر", "رخيص", "غالي", "زين", "حلو", "افضل", "احسن", "دينار", "ريال", "درهم", "جنيه", "ليرة", "دولار",
++]);
++
++/**
++ * Sensitive subjects: a word that touches one of these is dropped, and a signal whose words touch one
++ * records nothing at all (not even its category), so the subject cannot be inferred from the rest.
++ */
++const SENSITIVE_STEMS = [
++  // health and body
++  "دواء", "ادوية", "علاج", "مرض", "سرطان", "سكري", "ضغط الدم", "حمل", "اجهاض", "عيادة", "طبيب", "نفسي",
++  "اكتئاب", "ادمان", "مخدر", "ايدز", "عقم", "رجيم", "تخسيس",
++  // religion and belief
++  "دين", "ديني", "مسيحي", "مسلم", "يهودي", "شيعي", "سني", "كنيسة", "مسجد", "صلاة", "حج", "عمرة",
++  // politics and origin
++  "سياسي", "حزب", "انتخاب", "لاجئ", "لجوء", "عرق", "قبيلة",
++  // intimate life
++  "جنس", "جنسي", "واقي", "مثلي", "زواج سري", "طلاق",
++  // money hardship
++  "قرض", "دين مالي", "افلاس", "ديون", "رهن",
++].map((word) => normalizeSearch(word));
++
++function isSensitive(text: string): boolean {
++  const normalized = ` ${normalizeSearch(text)} `;
++  return SENSITIVE_STEMS.some((stem) => normalized.includes(` ${stem}`) || normalized.includes(`${stem} `));
++}
++
++/** Normalized keywords worth remembering from a search or a listing title. */
++export function interestTerms(text: string): string[] {
++  const tokens = normalizeSearch(text)
++    .replace(/[^\p{L}\p{N}\s]/gu, " ")
++    .split(/\s+/)
++    .map((word) => word.replace(/^(?:وال|بال|لل|ال)/u, ""))
++    .filter((word) => word.length >= 3 && word.length <= 30 && !STOP_WORDS.has(word) && !/^\d+$/.test(word));
++  return [...new Set(itemTokens(tokens))].slice(0, MAX_TERMS_PER_SIGNAL);
++}
++
++export async function getAdPersonalization(userId: string): Promise<AdPersonalizationStatus> {
++  const [row] = await db.select({ status: adPersonalizationSettings.status }).from(adPersonalizationSettings).where(eq(adPersonalizationSettings.userId, userId));
++  return row?.status === "ON" ? "ON" : "OFF";
++}
++
++export async function hasDecidedAdPersonalization(userId: string): Promise<boolean> {
++  const [row] = await db.select({ status: adPersonalizationSettings.status }).from(adPersonalizationSettings).where(eq(adPersonalizationSettings.userId, userId));
++  return Boolean(row);
++}
++
++export async function setAdPersonalization(userId: string, status: AdPersonalizationStatus, now = new Date()) {
++  await db.transaction(async (tx) => {
++    await tx
++      .insert(adPersonalizationSettings)
++      .values({ userId, status, decidedAt: now })
++      .onConflictDoUpdate({ target: adPersonalizationSettings.userId, set: { status, decidedAt: now } });
++    if (status === "OFF") await tx.delete(adInterestSignals).where(eq(adInterestSignals.userId, userId));
++  });
++  return { status };
++}
++
++export async function clearAdInterests(userId: string) {
++  await db.delete(adInterestSignals).where(eq(adInterestSignals.userId, userId));
++}
++
++const decayed = (score: number, lastSeenAt: Date, now: Date) =>
++  score * Math.pow(0.5, Math.max(0, now.getTime() - lastSeenAt.getTime()) / (HALF_LIFE_DAYS * DAY_MS));
++
++/**
++ * Records one signal for a viewer who turned personalization ON. Never throws into the caller's
++ * flow: an interest is a nicety, never a reason for a search or a cart action to fail.
++ */
++export async function recordAdInterest(input: { userId: string | undefined; source: InterestSource; categoryId?: string | null; text?: string | null; now?: Date }): Promise<{ recorded: number }> {
++  try {
++    if (!input.userId) return { recorded: 0 };
++    if ((await getAdPersonalization(input.userId)) !== "ON") return { recorded: 0 };
++    const text = input.text ?? "";
++    if (isSensitive(text)) return { recorded: 0 };
++    const now = input.now ?? new Date();
++    const weight = WEIGHT[input.source];
++    const keys: { kind: "CATEGORY" | "TERM"; key: string }[] = [
++      ...(input.categoryId && /^[a-z0-9-]{1,60}$/.test(input.categoryId) ? [{ kind: "CATEGORY" as const, key: input.categoryId }] : []),
++      ...interestTerms(text).filter((term) => !isSensitive(term)).map((key) => ({ kind: "TERM" as const, key })),
++    ];
++    if (!keys.length) return { recorded: 0 };
++    await db.transaction(async (tx) => {
++      await tx.delete(adInterestSignals).where(and(eq(adInterestSignals.userId, input.userId!), lt(adInterestSignals.lastSeenAt, new Date(now.getTime() - RETENTION_DAYS * DAY_MS))));
++      for (const item of keys) {
++        const [existing] = await tx
++          .select()
++          .from(adInterestSignals)
++          .where(and(eq(adInterestSignals.userId, input.userId!), eq(adInterestSignals.kind, item.kind), eq(adInterestSignals.key, item.key)))
++          .for("update");
++        const score = (existing ? decayed(existing.score, existing.lastSeenAt, now) : 0) + weight;
++        await tx
++          .insert(adInterestSignals)
++          .values({ userId: input.userId!, kind: item.kind, key: item.key, score, lastSeenAt: now })
++          .onConflictDoUpdate({ target: [adInterestSignals.userId, adInterestSignals.kind, adInterestSignals.key], set: { score, lastSeenAt: now } });
++      }
++      // Bounded profile: keep the strongest terms only.
++      const terms = await tx
++        .select({ key: adInterestSignals.key, score: adInterestSignals.score, lastSeenAt: adInterestSignals.lastSeenAt })
++        .from(adInterestSignals)
++        .where(and(eq(adInterestSignals.userId, input.userId!), eq(adInterestSignals.kind, "TERM")));
++      if (terms.length > MAX_TERMS_PER_USER) {
++        const weakest = terms
++          .map((row) => ({ key: row.key, value: decayed(row.score, row.lastSeenAt, now) }))
++          .sort((a, b) => a.value - b.value)
++          .slice(0, terms.length - MAX_TERMS_PER_USER);
++        for (const row of weakest)
++          await tx.delete(adInterestSignals).where(and(eq(adInterestSignals.userId, input.userId!), eq(adInterestSignals.kind, "TERM"), eq(adInterestSignals.key, row.key)));
++      }
++    });
++    return { recorded: keys.length };
++  } catch {
++    return { recorded: 0 };
++  }
++}
++
++export type InterestProfile = { categories: Map<string, number>; terms: Map<string, number> };
++
++/** The viewer's current interests (decayed, retention applied). Empty unless personalization is ON. */
++export async function interestProfile(userId: string, now = new Date()): Promise<InterestProfile> {
++  const profile: InterestProfile = { categories: new Map(), terms: new Map() };
++  if ((await getAdPersonalization(userId)) !== "ON") return profile;
++  const cutoff = new Date(now.getTime() - RETENTION_DAYS * DAY_MS);
++  const rows = await db.select().from(adInterestSignals).where(eq(adInterestSignals.userId, userId)).orderBy(desc(adInterestSignals.score));
++  for (const row of rows) {
++    if (row.lastSeenAt < cutoff) continue;
++    const value = decayed(row.score, row.lastSeenAt, now);
++    if (value < 0.05) continue;
++    (row.kind === "CATEGORY" ? profile.categories : profile.terms).set(row.key, value);
++  }
++  return profile;
++}
++
++/** What the viewer can see and erase: strongest first. */
++export async function listAdInterests(userId: string, now = new Date()) {
++  const profile = await interestProfile(userId, now);
++  const rows = [
++    ...[...profile.categories].map(([key, value]) => ({ kind: "CATEGORY" as const, key, strength: value })),
++    ...[...profile.terms].map(([key, value]) => ({ kind: "TERM" as const, key, strength: value })),
++  ];
++  return rows.sort((a, b) => b.strength - a.strength).slice(0, 30).map((row) => ({ ...row, strength: Math.round(row.strength * 100) / 100 }));
++}
++
++/**
++ * How well one ad's listing matches the viewer: 0 (no match) .. 1 (strong). A keyword match counts
++ * across categories, which is how «سيارات» interest reaches «شاحن سيارة» listed under electronics.
++ * `reason` names the strongest matching interest, so «لماذا أرى هذا الإعلان؟» is always truthful.
++ */
++export function interestMatch(profile: InterestProfile, listing: { categoryId?: string | null; text: string }): { boost: number; reason: string | null } {
++  if (!profile.categories.size && !profile.terms.size) return { boost: 0, reason: null };
++  const strongest = Math.max(1, ...profile.categories.values(), ...profile.terms.values());
++  let best: { value: number; reason: string } | undefined;
++  let total = 0;
++  const category = listing.categoryId ? profile.categories.get(listing.categoryId) : undefined;
++  if (category) {
++    total += category;
++    best = { value: category, reason: `CATEGORY:${listing.categoryId}` };
++  }
++  for (const term of interestTermsAll(listing.text)) {
++    const value = profile.terms.get(term);
++    if (!value) continue;
++    total += value * 1.2;
++    if (!best || value * 1.2 > best.value) best = { value: value * 1.2, reason: `TERM:${term}` };
++  }
++  if (!best) return { boost: 0, reason: null };
++  return { boost: Math.min(1, total / (strongest * 2)), reason: best.reason };
++}
++
++/** Every keyword of a listing's text (titles can be longer than one search). */
++function interestTermsAll(text: string): string[] {
++  return [...new Set(normalizeSearch(text).replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).map((word) => word.replace(/^(?:وال|بال|لل|ال)/u, "")).filter((word) => word.length >= 3 && word.length <= 30 && !STOP_WORDS.has(word)))].slice(0, 40);
++}
+diff --git a/artifacts/api-server/src/lib/marketplace-cart.ts b/artifacts/api-server/src/lib/marketplace-cart.ts
+index 766f0d4..d904048 100644
+--- a/artifacts/api-server/src/lib/marketplace-cart.ts
++++ b/artifacts/api-server/src/lib/marketplace-cart.ts
+@@ -1,5 +1,6 @@
+ import { assertCheckoutAvailable } from "./commerce-mode";
+ import { createHash, randomUUID } from "node:crypto";
++import { recordAdInterest } from "./ad-interests";
+ import { and, desc, eq, sql } from "drizzle-orm";
+ import { aiResultSets, aiUiBlocks, cartItems, carts, conversations, db, messages, users } from "@workspace/db";
+ import { isMarketAvailable, marketFor } from "./markets";
+@@ -341,13 +342,19 @@ export async function addMarketplaceCartItem(input: {
+       selection,
+     );
+     await persistCart(tx, actor, market, items);
++    const data = row.offer.data as { title?: string; categoryId?: string };
+     return {
+       listing: listing(row.offer, row.seller, market),
+       quantity: nextQuantity,
++      interest: { categoryId: data.categoryId ?? null, text: data.title ?? "" },
+     };
+   };
+   // A smart card adds inside its own transaction (card lock + cart write commit together).
+-  return outer ? run(outer) : db.transaction(run);
++  const added = outer ? await run(outer) : await db.transaction(run);
++  // Interest-based ads (only if the buyer turned them ON); never affects the cart result.
++  // Inside a caller's transaction it is not committed yet, so the caller's commit decides.
++  if (!outer) await recordAdInterest({ userId, source: "CART", categoryId: added.interest.categoryId, text: added.interest.text });
++  return { listing: added.listing, quantity: added.quantity };
+ }
+ 
+ /**
+@@ -410,7 +417,8 @@ export async function addMarketplaceCartItemOnce(input: {
+     throw fail(400, "الكمية غير صالحة");
+   const key = cardAddReceiptKey({ conversationId, resultSetId, listingId });
+ 
+-  return db.transaction(async (tx) => {
++  let interest: { categoryId: string | null; text: string } | undefined;
++  const outcome = await db.transaction(async (tx) => {
+     const [actor] = await tx
+       .select()
+       .from(users)
+@@ -450,6 +458,8 @@ export async function addMarketplaceCartItemOnce(input: {
+       throw fail(409, "لم يعد هذا العرض ضمن نتائج هذه المحادثة؛ أعد البحث ثم حاول مجددًا");
+ 
+     const row = await validatedCartListing(tx, actor, market, listingId);
++    const interestData = row.offer.data as { title?: string; categoryId?: string };
++    interest = { categoryId: interestData.categoryId ?? null, text: interestData.title ?? "" };
+     const { items, nextQuantity } = await cartItemsAfterAdd(
+       tx,
+       actor,
+@@ -493,6 +503,10 @@ export async function addMarketplaceCartItemOnce(input: {
+     await tx.update(conversations).set({ updatedAt: new Date() }).where(eq(conversations.id, conversationId));
+     return { receipt: receiptOf(message!), replayed: false };
+   });
++  // Assigned inside the transaction callback; read through a cast so TypeScript keeps the type.
++  const captured = interest as { categoryId: string | null; text: string } | undefined;
++  if (captured && !outcome.replayed) await recordAdInterest({ userId, source: "CART", categoryId: captured.categoryId, text: captured.text });
++  return outcome;
+ }
+ 
+ /**
+diff --git a/artifacts/api-server/src/lib/welcome-ads.ts b/artifacts/api-server/src/lib/welcome-ads.ts
+index d1d297a..b61bfd9 100644
+--- a/artifacts/api-server/src/lib/welcome-ads.ts
++++ b/artifacts/api-server/src/lib/welcome-ads.ts
+@@ -10,19 +10,23 @@
+  *   - at most `welcomeSponsoredSlots` (≤ 2) cards, chosen once per conversation and returned
+  *     unchanged on every later read (typing or refreshing never rotates them);
+  *   - at most `welcomeSponsoredDailyConversations` conversations per viewer per 24 h show any;
+- *   - market eligibility only — no personal profiling; the viewer's own listings are excluded;
++ *   - market eligibility first; only then, for a viewer who turned interest-based ads ON
++ *     (lib/ad-interests.ts), eligible cards are re-ordered by the viewer's own interests and the
++ *     matching interest is stored as the card's truthful «why am I seeing this» reason. Interests
++ *     never make an ineligible campaign appear. The viewer's own listings are excluded;
+  *   - one IMPRESSION attribution per card (placement WELCOME), never billable; dismissal hides
+  *     them for that conversation.
+  * No eligible campaign → no section at all (never filler).
+  */
+ import { randomUUID } from "node:crypto";
+ import { and, count, desc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
+-import { aiResultSets, conversations, db, listingPromotions, messages, offers, users, welcomeAdExposures } from "@workspace/db";
++import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
+ import { getCommercialPolicy } from "./commercial-policy";
+ import { isSponsoredServingEnabled } from "./promotion-policy";
+ import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponsored, representativeCampaign, sponsoredScore, SPONSORED_LABEL, SERVING_PAYMENT_STATUSES } from "./promotions";
+ import { jassimAdsEnabled } from "./jassim-ads";
+ import { recordAttributionEvent } from "./promotion-attribution";
++import { interestMatch, interestProfile } from "./ad-interests";
+ import type { marketFor } from "./markets";
+ type Market = Awaited<ReturnType<typeof marketFor>>;
+ 
+@@ -74,11 +78,24 @@ export type WelcomeCard = {
+   sellerName: string;
+   label: typeof SPONSORED_LABEL;
+   path: string;
++  /** Truthful «لماذا أرى هذا الإعلان؟»: the viewer's own interest that matched, or the market default. */
++  whyShown: string;
+ };
+ export type WelcomeAds = { cards: WelcomeCard[]; context?: "CONVERSATION" | "MARKET"; reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" };
+ 
+-async function cardsFor(market: Market, rows: { slot: number; listingId: string; promotionId: string }[]): Promise<WelcomeCard[]> {
++async function whyShownText(reason: string | null | undefined): Promise<string> {
++  if (reason?.startsWith("CATEGORY:")) {
++    const [row] = await db.select({ label: marketplaceCategories.label }).from(marketplaceCategories).where(eq(marketplaceCategories.id, reason.slice(9)));
++    if (row) return `لأنك تهتم بـ«${row.label}»`;
++  }
++  if (reason?.startsWith("TERM:")) return `لأنك بحثت عن «${reason.slice(5)}»`;
++  return "إعلان عام في سوقك";
++}
++
++async function cardsFor(market: Market, rows: { slot: number; listingId: string; promotionId: string; personalizationReason?: string | null }[]): Promise<WelcomeCard[]> {
+   if (!rows.length) return [];
++  const why = new Map<string, string>();
++  for (const row of rows) why.set(row.listingId, await whyShownText(row.personalizationReason));
+   const listing = await db
+     .select({ offer: offers, sellerName: users.displayName })
+     .from(offers)
+@@ -102,6 +119,7 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
+       sellerName: found.sellerName.slice(0, 60),
+       label: SPONSORED_LABEL,
+       path: `/listings/${row.listingId}`,
++      whyShown: why.get(row.listingId) ?? "إعلان عام في سوقك",
+     }];
+   });
+ }
+@@ -160,16 +178,23 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
+     .from(offers)
+     .innerJoin(users, eq(users.id, offers.sellerId))
+     .where(inArray(offers.id, [...new Set(campaigns.map((row) => row.listingId))]));
+-  const scored: { id: string; listingId: string; promotionId: string; score: number }[] = [];
++  const profile = await interestProfile(input.actorId, now);
++  const scored: { id: string; listingId: string; promotionId: string; score: number; reason: string | null }[] = [];
+   for (const row of listings) {
+     const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market);
+     if (!eligible.ok) continue;
+     const campaign = campaigns.find((item) => item.listingId === row.offer.id)!;
++    const data = row.offer.data as { title?: string; description?: string; tags?: string[]; categoryId?: string };
++    const match = interestMatch(profile, {
++      categoryId: data.categoryId ?? null,
++      text: [data.title, data.description, ...(Array.isArray(data.tags) ? data.tags : [])].filter(Boolean).join(" "),
++    });
+     scored.push({
+       id: row.offer.id,
+       listingId: row.offer.id,
+       promotionId: campaign.id,
+-      score: sponsoredScore({
++      reason: match.reason,
++      score: (1 + 3 * match.boost) * sponsoredScore({
+         organicIndex: 0,
+         priorityWeight: campaign.priorityWeightSnapshot,
+         unitChargeMinor: campaign.unitChargeMinorSnapshot,
+@@ -179,7 +204,7 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
+       }),
+     });
+   }
+-  const chosen = rankSponsored(scored, slots).map((item, index) => ({ slot: index + 1, listingId: item.listingId, promotionId: item.promotionId }));
++  const chosen = rankSponsored(scored, slots).map((item, index) => ({ slot: index + 1, listingId: item.listingId, promotionId: item.promotionId, personalizationReason: item.reason }));
+   if (!chosen.length) return { cards: [], reason: "NO_ELIGIBLE" };
+   // The unique (conversation, slot) index makes a concurrent first read choose once.
+   const inserted = await db
+@@ -308,6 +333,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
+         businessId: store.profile.id,
+         listingId: store.profile.id,
+         promotionId: store.row.id,
++        whyShown: "إعلان عام في سوقك",
+         title: store.profile.displayName.slice(0, 120),
+         price: null,
+         currency: input.market.currencyCode,
+diff --git a/artifacts/api-server/src/routes/advertising.ts b/artifacts/api-server/src/routes/advertising.ts
+index bbf1e85..f681ac6 100644
+--- a/artifacts/api-server/src/routes/advertising.ts
++++ b/artifacts/api-server/src/routes/advertising.ts
+@@ -8,6 +8,7 @@ import { requireAuth } from "../lib/auth";
+ import { marketFor } from "../lib/markets";
+ import { majorToMinor } from "../lib/commercial-policy";
+ import { dismissWelcomeCards, displayPlacementCards, displayPlacementEngagement, welcomeSponsoredCards } from "../lib/welcome-ads";
++import { clearAdInterests, getAdPersonalization, hasDecidedAdPersonalization, listAdInterests, RETENTION_DAYS, setAdPersonalization } from "../lib/ad-interests";
+ import {
+   DEMAND_REQUEST_DISCLOSURE,
+   deleteDemandRequest,
+@@ -48,6 +49,28 @@ router.post("/ai/welcome-sponsored/dismiss", requireAuth, async (req, res) => {
+   res.json(await dismissWelcomeCards({ actorId: req.actor!.id, welcomeKey: body.key }));
+ });
+ 
++/** Interest-based ads: the viewer's own switch and the interests they can see and erase. */
++router.get("/account/ad-personalization", requireAuth, async (req, res) => {
++  const userId = req.actor!.id;
++  res.set("Cache-Control", "no-store").json({
++    status: await getAdPersonalization(userId),
++    decided: await hasDecidedAdPersonalization(userId),
++    retentionDays: RETENTION_DAYS,
++    interests: await listAdInterests(userId),
++  });
++});
++
++router.put("/account/ad-personalization", requireAuth, async (req, res) => {
++  const body = z.object({ status: z.enum(["ON", "OFF"]) }).strict().parse(req.body);
++  res.json(await setAdPersonalization(req.actor!.id, body.status));
++});
++
++router.post("/account/ad-interests/clear", requireAuth, async (req, res) => {
++  z.object({}).strict().parse(req.body ?? {});
++  await clearAdInterests(req.actor!.id);
++  res.json({ cleared: true });
++});
++
+ router.get("/demand-requests/disclosure", (_req, res) => {
+   res.json({ disclosure: DEMAND_REQUEST_DISCLOSURE });
+ });
+diff --git a/artifacts/api-server/test/advertising-acceptance.test.ts b/artifacts/api-server/test/advertising-acceptance.test.ts
+index 4ab6a02..dfbf7af 100644
+--- a/artifacts/api-server/test/advertising-acceptance.test.ts
++++ b/artifacts/api-server/test/advertising-acceptance.test.ts
+@@ -20,6 +20,7 @@ import { changePromotion } from "../src/lib/promotions";
+ import { demandMatch, matchDemandCampaign, saveDemandRequest } from "../src/lib/demand-requests";
+ import { welcomeSponsoredCards } from "../src/lib/welcome-ads";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+ process.env.BDINAR_PROMOTIONS_ENABLED = "true";
+@@ -51,9 +52,10 @@ async function account(label: string): Promise<Actor> {
+   return { id: c.data.user.id, cookie: c.cookie };
+ }
+ async function publish(seller: Actor, title: string, price: string, city = "عمان") {
++  // Publication requires a photo uploaded to Jassim by the seller (owner decision 2026-12-12).
+   const created = await request("/listings", "POST", {
+     title, description: `${title} — بحالة ممتازة مع العلبة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city,
+-    attributes: { condition: "مستعمل" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
++    attributes: { condition: "مستعمل" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+   }, seller.cookie);
+   assert.equal(created.status, 201, created.raw);
+   return created.data.id as string;
+@@ -260,4 +262,72 @@ await test("DC-13 in the conversation: «نبّهني إذا توفر» shows wh
+   assert.equal(row!.expiresAt.getTime() - row!.createdAt.getTime(), 30 * DAY, "policy retention: 30 days");
+ });
+ 
++await test("AP-01..06 interest-based ads: off until the buyer opts in, coarse interests only, truthful reason, erasable", async () => {
++  const { recordAdInterest, interestMatch, interestProfile, interestTerms, listAdInterests, HALF_LIFE_DAYS } = await import("../src/lib/ad-interests");
++  const { adInterestSignals } = await import("@workspace/db");
++  const watcher = await account("watcher");
++  const listener = await account("listener");
++  // AP-01 off by default: nothing is recorded and the setting says so.
++  const initial = await request("/account/ad-personalization", "GET", undefined, watcher.cookie);
++  assert.equal(initial.status, 200, initial.raw);
++  assert.equal(initial.data.status, "OFF");
++  assert.equal(initial.data.decided, false);
++  assert.equal(initial.data.retentionDays, 90);
++  assert.deepEqual(await recordAdInterest({ userId: watcher.id, source: "SEARCH", categoryId: "electronics", text: "ساعة ذكية" }), { recorded: 0 });
++  assert.equal((await db.select().from(adInterestSignals).where(eq(adInterestSignals.userId, watcher.id))).length, 0);
++  // AP-02 opt in; only category ids and keywords are kept, never the sentence.
++  for (const actor of [watcher, listener])
++    assert.equal((await request("/account/ad-personalization", "PUT", { status: "ON" }, actor.cookie)).status, 200);
++  await recordAdInterest({ userId: watcher.id, source: "SEARCH", text: "بدي ساعة ذكية رياضية" });
++  await recordAdInterest({ userId: watcher.id, source: "CART", text: "ساعة ذكية" });
++  await recordAdInterest({ userId: listener.id, source: "SEARCH", text: "سماعة بلوتوث" });
++  const stored = await db.select().from(adInterestSignals).where(eq(adInterestSignals.userId, watcher.id));
++  assert.ok(stored.every((row) => !row.key.includes(" ") && row.key.length <= 30), JSON.stringify(stored));
++  assert.ok(stored.some((row) => row.kind === "TERM" && row.key === "ساعه" || row.key === "ساعة"), JSON.stringify(stored));
++  assert.ok(!stored.some((row) => ["بدي"].includes(row.key)), "request words are not interests");
++  // AP-03 sensitive subjects record nothing at all, not even the category.
++  const before = stored.length;
++  assert.deepEqual(await recordAdInterest({ userId: watcher.id, source: "SEARCH", categoryId: "services", text: "دواء ضغط الدم" }), { recorded: 0 });
++  assert.equal((await db.select().from(adInterestSignals).where(eq(adInterestSignals.userId, watcher.id))).length, before);
++  // AP-04 interests re-order eligible cards and the reason is the interest that matched.
++  await appendCommercialPolicy({ marketId: "JO", policy: { welcomeSponsoredSlots: 1 }, actorId: null });
++  try {
++    const watcherCards = (await request(`/ai/welcome-sponsored?key=${randomUUID()}`, "GET", undefined, watcher.cookie)).data.cards;
++    const listenerCards = (await request(`/ai/welcome-sponsored?key=${randomUUID()}`, "GET", undefined, listener.cookie)).data.cards;
++    assert.equal(watcherCards.length, 1);
++    assert.equal(listenerCards.length, 1);
++    assert.equal(watcherCards[0].listingId, listings.chatB, "the smart-watch buyer sees the watch");
++    assert.equal(listenerCards[0].listingId, listings.chatA, "the headphones buyer sees the headphones");
++    assert.match(watcherCards[0].whyShown, /لأنك بحثت عن «ساع/u);
++    assert.equal(watcherCards[0].label, "إعلان ممول", "still labelled as an ad");
++  } finally {
++    await appendCommercialPolicy({ marketId: "JO", policy: { welcomeSponsoredSlots: 2 }, actorId: null });
++  }
++  // AP-05 the buyer sees their interests and can erase them; OFF erases and stops recording.
++  const visible = await request("/account/ad-personalization", "GET", undefined, watcher.cookie);
++  assert.equal(visible.data.status, "ON");
++  assert.ok(visible.data.interests.length > 0);
++  assert.equal((await request("/account/ad-interests/clear", "POST", {}, watcher.cookie)).status, 200);
++  assert.equal((await listAdInterests(watcher.id)).length, 0);
++  await recordAdInterest({ userId: listener.id, source: "SEARCH", text: "سماعة" });
++  assert.equal((await request("/account/ad-personalization", "PUT", { status: "OFF" }, listener.cookie)).status, 200);
++  assert.equal((await db.select().from(adInterestSignals).where(eq(adInterestSignals.userId, listener.id))).length, 0);
++  assert.deepEqual(await recordAdInterest({ userId: listener.id, source: "SEARCH", text: "سماعة" }), { recorded: 0 });
++  const plain = (await request(`/ai/welcome-sponsored?key=${randomUUID()}`, "GET", undefined, listener.cookie)).data.cards;
++  assert.ok(plain.every((card: any) => card.whyShown === "إعلان عام في سوقك"), JSON.stringify(plain));
++  // AP-06 decay and cross-category keywords (cars interest reaches a car charger in electronics).
++  const now = new Date();
++  const old = new Date(now.getTime() - HALF_LIFE_DAYS * DAY);
++  const profile = { categories: new Map([["cars", 4]]), terms: new Map([[interestTerms("سيارة")[0]!, 2]]) };
++  const charger = interestMatch(profile, { categoryId: "electronics", text: "شاحن سيارة سريع" });
++  assert.ok(charger.boost > 0, "a car keyword matches an electronics listing");
++  assert.equal(interestMatch(profile, { categoryId: "fashion", text: "قميص قطن" }).boost, 0);
++  await request("/account/ad-personalization", "PUT", { status: "ON" }, watcher.cookie);
++  await recordAdInterest({ userId: watcher.id, source: "SEARCH", categoryId: "cars", text: "تويوتا", now: old });
++  const decayedValue = (await interestProfile(watcher.id, now)).categories.get("cars")!;
++  assert.ok(Math.abs(decayedValue - 0.5) < 0.01, `one half-life halves the score (${decayedValue})`);
++  const unauth = await request("/account/ad-personalization", "GET");
++  assert.equal(unauth.status, 401);
++});
++
+ after(async () => { server.close(); await pool.end(); });
+diff --git a/artifacts/api-server/test/development-tls.test.ts b/artifacts/api-server/test/development-tls.test.ts
+index e1ca02a..4549220 100644
+--- a/artifacts/api-server/test/development-tls.test.ts
++++ b/artifacts/api-server/test/development-tls.test.ts
+@@ -166,9 +166,9 @@ test("clone migration accepts only the reviewed journal (every entry hashed and
+     sha256: createHash("sha256").update(readFileSync(new URL(`${tag}.sql`, migrations))).digest("hex"),
+   }));
+   assert.equal(entries.length, EXPECTED_JOURNAL_ENTRIES);
+-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-3)?.tag, "0090_top_bar_placement");
+-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-2)?.tag, "0091_catalog_pdf_ocr");
+-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.tag, "0092_driver_public_card");
++  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-3)?.tag, "0091_catalog_pdf_ocr");
++  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-2)?.tag, "0092_driver_public_card");
++  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.tag, "0093_ad_personalization");
+   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
+   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).
+   const journalEntries = (JSON.parse(readFileSync(new URL("meta/_journal.json", migrations), "utf8")) as { entries: { tag: string; when: number }[] }).entries;
+diff --git a/artifacts/api-server/test/readiness.test.ts b/artifacts/api-server/test/readiness.test.ts
+index 32f05c0..867c55e 100644
+--- a/artifacts/api-server/test/readiness.test.ts
++++ b/artifacts/api-server/test/readiness.test.ts
+@@ -293,10 +293,10 @@ await test("migration ledger assessment distinguishes current, behind, and incon
+ });
+ 
+ await test("readiness derives its expected head from the current migration journal", () => {
+-  assert.equal(expectedJournal.at(-4)?.tag, "0089_push_tokens");
+-  assert.equal(expectedJournal.at(-3)?.tag, "0090_top_bar_placement");
+-  assert.equal(expectedJournal.at(-2)?.tag, "0091_catalog_pdf_ocr");
+-  assert.equal(expectedJournal.at(-1)?.tag, "0092_driver_public_card");
++  assert.equal(expectedJournal.at(-4)?.tag, "0090_top_bar_placement");
++  assert.equal(expectedJournal.at(-3)?.tag, "0091_catalog_pdf_ocr");
++  assert.equal(expectedJournal.at(-2)?.tag, "0092_driver_public_card");
++  assert.equal(expectedJournal.at(-1)?.tag, "0093_ad_personalization");
+   assert.equal(
+     String(expectedJournal.at(-1)?.when),
+     expectedApplied.at(-1)?.created_at,
+diff --git a/artifacts/dinar/src/features/AdPersonalizationSettings.tsx b/artifacts/dinar/src/features/AdPersonalizationSettings.tsx
+new file mode 100644
+index 0000000..96c9258
+--- /dev/null
++++ b/artifacts/dinar/src/features/AdPersonalizationSettings.tsx
+@@ -0,0 +1,94 @@
++import { useEffect, useState } from "react";
++import { Megaphone } from "lucide-react";
++import { api } from "@/account/Account";
++import { friendlyError } from "@/lib/errors";
++import { Button } from "@/ui/Button";
++import { Badge, InlineAlert } from "@/ui/Feedback";
++
++/**
++ * Interest-based ads («الإعلانات الذكية»): the buyer's own switch. Off until they turn it on.
++ * Shows exactly what is stored (categories and keywords only) and erases it on request.
++ */
++type Interest = { kind: "CATEGORY" | "TERM"; key: string; strength: number };
++type Settings = { status: "ON" | "OFF"; decided: boolean; retentionDays: number; interests: Interest[] };
++
++export function AdPersonalizationSettings() {
++  const [settings, setSettings] = useState<Settings | null>(null);
++  const [error, setError] = useState("");
++  const [busy, setBusy] = useState(false);
++
++  const load = () =>
++    api("/account/ad-personalization")
++      .then((data) => setSettings(data as Settings))
++      .catch((cause) => setError(friendlyError(cause)));
++  useEffect(() => {
++    void load();
++  }, []);
++
++  const run = async (action: () => Promise<unknown>) => {
++    setBusy(true);
++    setError("");
++    try {
++      await action();
++      await load();
++    } catch (cause) {
++      setError(friendlyError(cause));
++    } finally {
++      setBusy(false);
++    }
++  };
++
++  const on = settings?.status === "ON";
++  return (
++    <section className="mb-5 rounded-xl border border-border bg-card p-4" data-testid="section-ad-personalization">
++      <div className="mb-2 flex items-center gap-2">
++        <Megaphone size={18} aria-hidden />
++        <h2 className="font-bold">الإعلانات الذكية</h2>
++        {settings ? <Badge tone={on ? "success" : "neutral"}>{on ? "مفعّلة" : "متوقفة"}</Badge> : null}
++      </div>
++      <p className="mb-3 text-sm leading-6 text-muted-foreground">
++        عند التفعيل يرتّب جاسم الإعلانات حسب اهتماماتك من بحثك وسلتك، مثل السيارات وإكسسواراتها. نحفظ التصنيفات والكلمات
++        المفتاحية فقط، لا نص رسائلك، ولا نستخدم المواضيع الحساسة كالصحة والدين والسياسة. تُحذف الاهتمامات تلقائيًا بعد{" "}
++        {settings?.retentionDays ?? 90} يومًا، ويمكنك مسحها أو إيقاف الميزة في أي وقت.
++      </p>
++      {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
++      {!settings && !error ? <p className="text-sm text-muted-foreground" aria-busy="true">جارٍ التحميل…</p> : null}
++      {settings ? (
++        <>
++          <div className="mb-3 flex flex-wrap gap-2">
++            <Button
++              size="sm"
++              variant={on ? "secondary" : "primary"}
++              disabled={busy}
++              onClick={() => run(() => api("/account/ad-personalization", "PUT", { status: on ? "OFF" : "ON" }))}
++              data-testid="button-ad-personalization-toggle"
++            >
++              {on ? "إيقاف الإعلانات الذكية ومسح اهتماماتي" : "أوافق على تفعيل الإعلانات الذكية"}
++            </Button>
++            {on && settings.interests.length ? (
++              <Button size="sm" variant="secondary" disabled={busy} onClick={() => run(() => api("/account/ad-interests/clear", "POST", {}))} data-testid="button-ad-interests-clear">
++                امسح اهتماماتي
++              </Button>
++            ) : null}
++          </div>
++          {on ? (
++            settings.interests.length ? (
++              <div data-testid="list-ad-interests">
++                <p className="mb-2 text-xs font-semibold text-muted-foreground">ما يعرفه جاسم عن اهتماماتك الآن:</p>
++                <div className="flex flex-wrap gap-1.5">
++                  {settings.interests.map((item) => (
++                    <span key={`${item.kind}:${item.key}`} className="rounded-full border border-border px-2.5 py-1 text-xs">
++                      {item.key}
++                    </span>
++                  ))}
++                </div>
++              </div>
++            ) : (
++              <p className="text-xs text-muted-foreground">لا توجد اهتمامات محفوظة بعد. ستظهر هنا بعد أن تبحث أو تضيف للسلة.</p>
++            )
++          ) : null}
++        </>
++      ) : null}
++    </section>
++  );
++}
+diff --git a/artifacts/dinar/src/features/ai/WelcomeSponsored.tsx b/artifacts/dinar/src/features/ai/WelcomeSponsored.tsx
+index 3c65984..6d9c5de 100644
+--- a/artifacts/dinar/src/features/ai/WelcomeSponsored.tsx
++++ b/artifacts/dinar/src/features/ai/WelcomeSponsored.tsx
+@@ -20,6 +20,7 @@ type Card = {
+   sellerName: string;
+   label: string;
+   path: string;
++  whyShown?: string;
+ };
+ 
+ const NONCE_KEY = "jassim-welcome-key";
+@@ -135,6 +136,11 @@ export const WelcomeSponsored = memo(function WelcomeSponsored({ conversationId
+                   <ShoppingCart size={13} />
+                 </span>
+               </span>
++              {card.whyShown ? (
++                <span className="welcome-sponsored-why" data-testid="welcome-sponsored-why" title="لماذا أرى هذا الإعلان؟">
++                  {card.whyShown}
++                </span>
++              ) : null}
+             </span>
+           </Link>
+         ))}
+diff --git a/artifacts/dinar/src/pages/Account.tsx b/artifacts/dinar/src/pages/Account.tsx
+index f2e99dc..6f72ae8 100644
+--- a/artifacts/dinar/src/pages/Account.tsx
++++ b/artifacts/dinar/src/pages/Account.tsx
+@@ -39,6 +39,7 @@ import { useQueryClient } from "@tanstack/react-query";
+ import { api, useAccount } from "@/account/Account";
+ import { usePolicyIndex } from "@/pages/Policies";
+ import {ConnectAttributionPrivacy} from "@/features/ConnectAttributionPrivacy";
++import { AdPersonalizationSettings } from "@/features/AdPersonalizationSettings";
+ import { friendlyError } from "@/lib/errors";
+ import { longDate } from "@/lib/format";
+ import { useTheme, type ThemePreference } from "@/lib/theme";
+@@ -353,6 +354,8 @@ export function SettingsPage() {
+       <EmailNotificationsSettings />
+       <PushSettingsCard />
+ 
++      <AdPersonalizationSettings />
++
+       <ListGroup title="السوق والدولة">
+         <ListRow
+           onClick={open}
+diff --git a/artifacts/dinar/src/pages/PremiumMaterials.css b/artifacts/dinar/src/pages/PremiumMaterials.css
+index 55f90b2..a14ca09 100644
+--- a/artifacts/dinar/src/pages/PremiumMaterials.css
++++ b/artifacts/dinar/src/pages/PremiumMaterials.css
+@@ -667,6 +667,7 @@
+ .dinar-chatgpt .welcome-sponsored-copy strong { overflow: hidden; font-size: 13.5px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
+ .dinar-chatgpt .welcome-sponsored-label { width: fit-content; padding: 0 6px; border-radius: 999px; background: rgb(var(--chat-gold) / .12); color: var(--chat-gold-ink); font-size: 10.5px; font-weight: 650; }
+ .dinar-chatgpt .welcome-sponsored-meta { overflow: hidden; color: var(--chat-ink-3); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
++.dinar-chatgpt .welcome-sponsored-why { display: block; margin-top: 2px; color: var(--chat-ink-3); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ /* Short screens keep the composer and starters; the sponsored row is the first thing to go. */
+ @media (max-height: 620px) { .dinar-chatgpt .welcome-sponsored { display: none; } }
+ @media (max-width: 420px) {
+diff --git a/lib/db/drizzle/0093_ad_personalization.sql b/lib/db/drizzle/0093_ad_personalization.sql
+new file mode 100644
+index 0000000..0a84149
+--- /dev/null
++++ b/lib/db/drizzle/0093_ad_personalization.sql
+@@ -0,0 +1,21 @@
++ALTER TABLE "welcome_ad_exposures" ADD COLUMN "personalization_reason" text;--> statement-breakpoint
++CREATE TABLE "ad_personalization_settings" (
++	"user_id" text PRIMARY KEY NOT NULL,
++	"status" text NOT NULL,
++	"decided_at" timestamp with time zone DEFAULT now() NOT NULL,
++	CONSTRAINT "ad_personalization_settings_status_valid" CHECK (status IN ('ON','OFF'))
++);--> statement-breakpoint
++CREATE TABLE "ad_interest_signals" (
++	"user_id" text NOT NULL,
++	"kind" text NOT NULL,
++	"key" text NOT NULL,
++	"score" double precision NOT NULL,
++	"last_seen_at" timestamp with time zone NOT NULL,
++	CONSTRAINT "ad_interest_signals_user_id_kind_key_pk" PRIMARY KEY("user_id","kind","key"),
++	CONSTRAINT "ad_interest_signals_kind_valid" CHECK ("ad_interest_signals"."kind" IN ('CATEGORY','TERM')),
++	CONSTRAINT "ad_interest_signals_key_valid" CHECK (char_length("ad_interest_signals"."key") BETWEEN 1 AND 60),
++	CONSTRAINT "ad_interest_signals_score_valid" CHECK ("ad_interest_signals"."score" > 0)
++);--> statement-breakpoint
++ALTER TABLE "ad_personalization_settings" ADD CONSTRAINT "ad_personalization_settings_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
++ALTER TABLE "ad_interest_signals" ADD CONSTRAINT "ad_interest_signals_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
++CREATE INDEX "ad_interest_signals_user_idx" ON "ad_interest_signals" USING btree ("user_id","last_seen_at");
+diff --git a/lib/db/drizzle/meta/_journal.json b/lib/db/drizzle/meta/_journal.json
+index 1925bdb..1e2b30b 100644
+--- a/lib/db/drizzle/meta/_journal.json
++++ b/lib/db/drizzle/meta/_journal.json
+@@ -652,6 +652,13 @@
+       "when": 1796212800000,
+       "tag": "0092_driver_public_card",
+       "breakpoints": true
++    },
++    {
++      "idx": 93,
++      "version": "7",
++      "when": 1796299200000,
++      "tag": "0093_ad_personalization",
++      "breakpoints": true
+     }
+   ]
+ }
+diff --git a/lib/db/drizzle/release-manifest.json b/lib/db/drizzle/release-manifest.json
+index 3b07800..4b31b92 100644
+--- a/lib/db/drizzle/release-manifest.json
++++ b/lib/db/drizzle/release-manifest.json
+@@ -370,5 +370,9 @@
+   {
+     "tag": "0092_driver_public_card",
+     "sha256": "8c8a8989af57a3c25b1b87595aa97b32d2eb2ab3ab8ed209850589d2f7d7f2e1"
++  },
++  {
++    "tag": "0093_ad_personalization",
++    "sha256": "7cb02b8c3188cc5e676afe294a252eb03c9ed816465e2f0e09b6ce803508354b"
+   }
+ ]
+diff --git a/lib/db/src/clone-migration-guard.ts b/lib/db/src/clone-migration-guard.ts
+index 0e05494..0f2f28b 100644
+--- a/lib/db/src/clone-migration-guard.ts
++++ b/lib/db/src/clone-migration-guard.ts
+@@ -111,6 +111,7 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
+   { tag: "0090_top_bar_placement", sha256: "3dd7bd9562591b11a2a276c84d7ac9aacc720ba917f61f8078f3eeecd90708b6" },
+   { tag: "0091_catalog_pdf_ocr", sha256: "6607882717a6b725b6989a95377921de6da7132b4c253cf28e05e6f2a018353a" },
+   { tag: "0092_driver_public_card", sha256: "8c8a8989af57a3c25b1b87595aa97b32d2eb2ab3ab8ed209850589d2f7d7f2e1" },
++  { tag: "0093_ad_personalization", sha256: "7cb02b8c3188cc5e676afe294a252eb03c9ed816465e2f0e09b6ce803508354b" },
+ ];
+ export const EXPECTED_JOURNAL_ENTRIES =
+   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
+diff --git a/lib/db/src/schema/advertising.ts b/lib/db/src/schema/advertising.ts
+index 451a000..f33eddd 100644
+--- a/lib/db/src/schema/advertising.ts
++++ b/lib/db/src/schema/advertising.ts
+@@ -1,5 +1,5 @@
+ import { sql } from "drizzle-orm";
+-import { pgTable, text, integer, timestamp, uniqueIndex, index, check } from "drizzle-orm/pg-core";
++import { pgTable, text, integer, timestamp, uniqueIndex, index, check, doublePrecision, primaryKey } from "drizzle-orm/pg-core";
+ import { conversations, listingPromotions, markets, offers, users } from "./index";
+ 
+ const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
+@@ -24,6 +24,8 @@ export const welcomeAdExposures = pgTable(
+     slot: integer("slot").notNull(),
+     shownAt: timestamp("shown_at", { withTimezone: true }).defaultNow().notNull(),
+     dismissedAt: timestamp("dismissed_at", { withTimezone: true }),
++    /** Why this card was chosen for this viewer (the interest that matched), or null when unpersonalized. */
++    personalizationReason: text("personalization_reason"),
+   },
+   (t) => [
+     uniqueIndex("welcome_ad_exposures_key_slot_unique").on(t.userId, t.welcomeKey, t.slot),
+@@ -84,3 +86,39 @@ export const demandMatchNotices = pgTable(
+     check("demand_match_notices_status_valid", sql`${t.status} IN ('UNREAD', 'SEEN', 'DISMISSED')`),
+   ],
+ );
++
++/**
++ * Interest-based ads: the viewer's own choice. Absent row = never asked (no personalization).
++ * OFF erases every stored interest; ON lets search and cart signals build interests.
++ */
++export const adPersonalizationSettings = pgTable(
++  "ad_personalization_settings",
++  {
++    userId: text("user_id").primaryKey().references(() => users.id),
++    status: text("status").notNull(),
++    decidedAt: timestamp("decided_at", { withTimezone: true }).defaultNow().notNull(),
++  },
++  () => [check("ad_personalization_settings_status_valid", sql`status IN ('ON','OFF')`)],
++);
++
++/**
++ * Coarse interests only: a category id or a normalized keyword, a decayed score and when it was last
++ * seen. Never the message text. Rows older than the retention window are deleted on read and write.
++ */
++export const adInterestSignals = pgTable(
++  "ad_interest_signals",
++  {
++    userId: text("user_id").notNull().references(() => users.id),
++    kind: text("kind").notNull(),
++    key: text("key").notNull(),
++    score: doublePrecision("score").notNull(),
++    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull(),
++  },
++  (t) => [
++    primaryKey({ columns: [t.userId, t.kind, t.key] }),
++    index("ad_interest_signals_user_idx").on(t.userId, t.lastSeenAt),
++    check("ad_interest_signals_kind_valid", sql`${t.kind} IN ('CATEGORY','TERM')`),
++    check("ad_interest_signals_key_valid", sql`char_length(${t.key}) BETWEEN 1 AND 60`),
++    check("ad_interest_signals_score_valid", sql`${t.score} > 0`),
++  ],
++);
+-- 
+2.43.0
+

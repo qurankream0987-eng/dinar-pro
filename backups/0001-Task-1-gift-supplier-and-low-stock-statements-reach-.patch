@@ -1,0 +1,92 @@
+From 67b5d6f6554070a18eaa66677192a6f3a4d064dd Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 12:53:02 +0000
+Subject: [PATCH] Task 1: gift, supplier and low-stock statements reach the
+ model instead of a keyword path
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- An empty listing search for a gift or for traders/suppliers is interpreted once by
+  the model, even when short or led by an explicit search verb.
+- A stated stock problem («المخزون عندي بدأ ينفد») is no longer read as a request
+  to list the inventory; a show/question word still opens it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/ai/conversation-runtime.ts |  9 +++++++--
+ artifacts/api-server/src/ai/seller-management.ts    | 10 ++++++++--
+ 2 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/artifacts/api-server/src/ai/conversation-runtime.ts b/artifacts/api-server/src/ai/conversation-runtime.ts
+index f89aefd..acc0496 100644
+--- a/artifacts/api-server/src/ai/conversation-runtime.ts
++++ b/artifacts/api-server/src/ai/conversation-runtime.ts
+@@ -1158,6 +1158,8 @@ async function hasOpenReview(conversationId: string, marketId: string, actorId:
+ 
+ const NO_MODEL_RESULT: RuntimeTurn = { tool: "__noModelResult", version: 1, result: { kind: "SURFACE", surface: "CLARIFY", query: {}, listings: [] } };
+ 
++/** A gift for someone, or traders/suppliers: what is asked for still has to be worked out (C1). */
++const NOT_A_PRODUCT_NAME = /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
+ /** An empty reading: DINAR searched and found nothing, or could only ask what was meant. */
+ function isSoftMiss(turn: RuntimeTurn): boolean {
+   if (turn.result.kind === "SEARCH") return turn.result.listings.length === 0;
+@@ -1192,14 +1194,17 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
+     const before = getModelGatewayCallCount();
+     const own = await executeRuntime(context, options);
+     if (getModelGatewayCallCount() > before || own.result.kind !== "SEARCH" || own.result.listings.length) return own;
+-    if (searchTerms(context.message).split(/\s+/u).filter(Boolean).length < 3) return own;
++    // «أريد هدية لأخي», «ارني تجار الجملة لمطعمي»: a recipient or a supplier is no product name, so
++    // an empty listing search is no answer even for a short or explicit search (C1, doc 73926).
++    const needsReading = NOT_A_PRODUCT_NAME.test(normalizeMarketplaceText(context.message));
++    if (!needsReading && searchTerms(context.message).split(/\s+/u).filter(Boolean).length < 3) return own;
+     // An explicit search («ابحث عن …», «دوّر لي …», «ورني …») that found nothing is answered by
+     // that honest empty result: the model is never asked to stand in for missing listings.
+     // The guard covers a search of the marketplace: the search verb leads the request and the request
+     // is not about the user's own catalogue («اعرض لي منتجات متجري وحسّن وصفها» is a seller task).
+     const asked = normalizeMarketplaceText(context.message).replace(/^(?:(?:يا\s+)?دينار\s*)/u, "");
+     const ownCatalogue = /(?:^|\s)(?:متجري|منتجاتي|اعلاناتي|إعلاناتي|عروضي|نشاطي|محلي|بضاعتي)(?=\s|$)/u.test(asked);
+-    if (!ownCatalogue && EXPLICIT_SEARCH_ACTION.test(asked.split(/\s+/u).slice(0, 2).join(" "))) return own;
++    if (!needsReading && !ownCatalogue && EXPLICIT_SEARCH_ACTION.test(asked.split(/\s+/u).slice(0, 2).join(" "))) return own;
+     const interpreted = await executeRuntime(context, { ...options, modelStage: "ONLY" });
+     return interpreted !== NO_MODEL_RESULT && !isSoftMiss(interpreted) ? interpreted : own;
+   }
+diff --git a/artifacts/api-server/src/ai/seller-management.ts b/artifacts/api-server/src/ai/seller-management.ts
+index cb369d0..77e1af4 100644
+--- a/artifacts/api-server/src/ai/seller-management.ts
++++ b/artifacts/api-server/src/ai/seller-management.ts
+@@ -1228,6 +1228,12 @@ const PERFORMANCE =
+ const IMPROVE =
+   /(?:^|\s)(?:اقترح|انصحني|ساعدني)(?:\s+(?:لي|علي))?\s+(?:كيف\s+)?(?:احسن|اطور|تحسين|تطوير)(?:\s|$)|(?:^|\s)كيف\s+(?:احسن|اطور)\s+(?:الاعلان|اعلاني|العرض|عرضي)(?:\s|$)/u;
+ 
++// «المخزون عندي بدأ ينفد»: a problem the seller states, not a request to list the inventory (C1).
++// Without a show/question word it is left to the model, which helps first (doc 73926).
++const STOCK_PROBLEM = /(?:ينفد|بينفد|نفد|نفذ|قرب\s+يخلص|بدا\s+يخلص|عم\s+يخلص|قليل|ناقص)/u;
++const SHOW_OR_QUESTION = /(?:^|\s)(?:كم|شو|وش|ايش|ماذا|ما|اعرض|ورني|وريني|ارني|افتح|اظهر)(?:\s|$)/u;
++const inventoryRequest = (text: string) => INVENTORY.test(text) && !(STOCK_PROBLEM.test(text) && !SHOW_OR_QUESTION.test(text));
++
+ /** The folded message without punctuation, so «عروضي؟» still ends on a word boundary. */
+ const businessText = (message: string) =>
+   normalizeSearch(message).replace(/[ًٌٍَُِّْ]/gu, "").replace(/[؟?!.,،:;«»"'()]/gu, " ").replace(/\s+/gu, " ").trim();
+@@ -1247,7 +1253,7 @@ export function isSellerBusinessQuestion(message: string): boolean {
+   // «كم باقي من حصتي؟» is about the AI allowance, not stock (G1 usage card).
+   if (isAiUsageQuestion(message)) return false;
+   const text = businessText(message);
+-  return SALES_QUESTION.test(text) || SELLER_ORDERS.test(text) || PERFORMANCE.test(text) || IMPROVE.test(text) || (INVENTORY.test(text) && !isMarketingRequest(message));
++  return SALES_QUESTION.test(text) || SELLER_ORDERS.test(text) || PERFORMANCE.test(text) || IMPROVE.test(text) || (inventoryRequest(text) && !isMarketingRequest(message));
+ }
+ 
+ /** Copywriting the model drafts from the seller's facts; never a tutorial or an ad purchase. */
+@@ -1560,7 +1566,7 @@ export async function executeSellerAdviceTurn(input: {
+   if (SALES_QUESTION.test(text)) return salesTurn(scoped, text);
+   if (SELLER_ORDERS.test(text)) return ordersTurn(scoped);
+   if (PERFORMANCE.test(text)) return performanceTurn(scoped);
+-  if (INVENTORY.test(text) && !isMarketingRequest(input.message)) return inventoryTurn(scoped);
++  if (inventoryRequest(text) && !isMarketingRequest(input.message)) return inventoryTurn(scoped);
+   const wantsPrice = PRICE_ADVICE.test(text);
+   const wantsImprove = !wantsPrice && IMPROVE.test(text);
+   const wantsWhy = !wantsPrice && (wantsImprove || WHY_NOT_SELLING.test(text));
+-- 
+2.43.0
+

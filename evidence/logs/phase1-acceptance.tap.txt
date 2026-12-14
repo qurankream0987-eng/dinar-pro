@@ -1,0 +1,10 @@
+# Subtest: Phase 1 persisted marketplace acceptance journeys
+not ok 1 - Phase 1 persisted marketplace acceptance journeys
+# tests 1
+# suites 0
+# pass 0
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 133986.886578

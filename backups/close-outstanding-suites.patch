@@ -1,0 +1,531 @@
+From 405942e5f29c14d6ba59e31cbd8fdd233d8d62f5 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 18:22:26 +0000
+Subject: [PATCH] Close outstanding suites: real photos in seed/fixtures,
+ sale-with-price photos, card and listings fixes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Product fixes:
+- A photo sent with an item and its own price («السعر 430 دينار») starts a sale even without
+  «أبيع»; a question about a price does not. The neutral-photo question now checks any open draft
+  among recent replies, not only the last card.
+- Result cards: the view action id no longer embeds the listing id (a long id made the schema
+  reject the card and the whole result block failed to render).
+- My listings: promotion products load only when the seller opens a promotion, so a disabled
+  promotions feature no longer fails the surface with 503 on every visit.
+
+Test environment and data (rules unchanged):
+- Seed and shared fixtures store a real public photo per sample seller instead of an external
+  placeholder URL, which the photo rule correctly hides from search.
+- Browser recorders accept only the configured loopback S3 endpoint; every other host stays external.
+- g-final, phase1, image-publication and D1-12 send real photos and recorded phone consent the way
+  sellers and stores do; the privacy check counts an account phone only without recorded consent.
+- New neutral-image cases for a stated price (sale) and a price question (not a sale).
+- Integration plan for review (no keys, no paid calls).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ .../api-server/src/ai/conversation-runtime.ts |  7 +-
+ .../api-server/test/acceptance-fixtures.ts    | 18 ++++-
+ .../test/d1-d2-business-foundation.test.ts    |  3 +-
+ artifacts/api-server/test/g-final.test.ts     | 23 ++++--
+ ...sting-image-publication-acceptance.test.ts |  2 +
+ .../test/neutral-image-attachment.test.ts     | 13 ++++
+ .../api-server/test/phase1-acceptance.test.ts |  6 +-
+ artifacts/api-server/test/seed.ts             | 19 +++--
+ .../src/features/ai/SellerListingsSurface.tsx |  4 +-
+ .../ai/universal-engine/entity-adapters.ts    |  2 +-
+ .../src/features/ai/visual-search-photo.ts    |  5 +-
+ .../dinar/test/block-f5-ui-acceptance.mjs     |  5 ++
+ artifacts/dinar/test/phase1-ui-acceptance.mjs |  5 +-
+ artifacts/dinar/test/sc-ui-session.mjs        | 14 ++++
+ docs/architecture/INTEGRATIONS-PLAN-1.0-AR.md | 78 +++++++++++++++++++
+ 15 files changed, 181 insertions(+), 23 deletions(-)
+ create mode 100644 docs/architecture/INTEGRATIONS-PLAN-1.0-AR.md
+
+diff --git a/artifacts/api-server/src/ai/conversation-runtime.ts b/artifacts/api-server/src/ai/conversation-runtime.ts
+index e9684bc..818cb2b 100644
+--- a/artifacts/api-server/src/ai/conversation-runtime.ts
++++ b/artifacts/api-server/src/ai/conversation-runtime.ts
+@@ -543,7 +543,10 @@ async function resolveConversationReference(
+ }
+ 
+ /** An explicit request to sell or publish (mirrors the composer's saleRequested). */
+-const SALE_REQUEST = /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u;
++const SALE_WORDS = /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u;
++/** An offer stated with its own price («السعر 430 دينار») is a sale even without «أبيع»; a question about a price is not. */
++const STATED_PRICE = /(?:السعر|سعره|سعرها|بسعر)\s*[:：]?\s*\d|\d[\d.,]*\s*(?:دينار|د\.ا|دولار|ريال|درهم|جنيه|ليرة|JOD|KWD|USD|SAR|AED)/iu;
++const SALE_REQUEST = { test: (text: string) => SALE_WORDS.test(text) || (STATED_PRICE.test(text) && !/[؟?]|(?:^|\s)هل(?:\s|$)/u.test(text)) };
+ function clarify(prompt?: string): { tool: string; version: number; result: ToolResult } {
+   return {
+     tool: "openSurface",
+@@ -1931,7 +1934,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
+   }
+   // One brain: photos alone are not a sale. They continue an open draft or an explicit sale
+   // request; otherwise Jassim asks what to do with them instead of opening a listing draft.
+-  if (hasListingPhotos && surface !== "SELL" && !SALE_REQUEST.test(context.message) && !(await hasActiveListingDraft(context.conversationId))) {
++  if (hasListingPhotos && surface !== "SELL" && !SALE_REQUEST.test(context.message) && !(await hasResumableListingDraft(context.conversationId))) {
+     options.onToolSelected?.("openSurface");
+     return clarify("وصلتني الصور. ماذا تريد أن أفعل بها؟ إن أردت شرحها أو البحث عن مشابه أرسل صورة واحدة مع سؤالك، وإن أردت بيع ما فيها قل «أريد أن أبيع هذا».");
+   }
+diff --git a/artifacts/api-server/test/acceptance-fixtures.ts b/artifacts/api-server/test/acceptance-fixtures.ts
+index 103b22d..4c30d29 100644
+--- a/artifacts/api-server/test/acceptance-fixtures.ts
++++ b/artifacts/api-server/test/acceptance-fixtures.ts
+@@ -9,6 +9,17 @@ import { listings as productListings } from "../src/lib/dinar-data";
+ import { hashPassword } from "../src/lib/auth";
+ import { registrationAcceptancePolicies } from "../src/lib/policies";
+ import { phase1DevelopmentListings } from "./phase1-dev-fixtures";
++import { storedPublicListingPhoto } from "./listing-photo-fixture";
++/**
++ * The publication rule needs a photo uploaded to Jassim: each sample seller gets one real stored,
++ * public photo (created once per seller) instead of an external placeholder URL.
++ */
++const samplePhotos = new Map<string, Promise<string>>();
++const sampleListingPhoto = (sellerId: string) => {
++  if (!samplePhotos.has(sellerId)) samplePhotos.set(sellerId, storedPublicListingPhoto(sellerId));
++  return samplePhotos.get(sellerId)!;
++};
++
+ 
+ export type AcceptanceFixtureModule =
+   | "MARKET_FIXTURES"
+@@ -131,10 +142,9 @@ export async function seedAcceptanceFixtures(requested: AcceptanceFixtureModule[
+           reservedQuantity: 0,
+           data: {
+             ...listing,
+-            // Sample fixture media must remain local/unknown; never depend on an external CDN. Public
+-            // listings need a photo and a consented number, so non-local samples use the reserved
+-            // fixture host (RFC 2606 «.test»; served locally in the isolated browser runs).
+-            imageUrl: listing.imageUrl?.startsWith("/objects/listing-photos/") ? listing.imageUrl : "https://images.example.test/seed.jpg",
++            // A public listing needs a photo uploaded to Jassim and a consented number: samples carry a
++            // real stored photo (local storage, no external CDN) and recorded consent.
++            imageUrl: listing.imageUrl?.startsWith("/objects/listing-photos/") ? listing.imageUrl : await sampleListingPhoto(listing.sellerId),
+             contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
+             area: listing.fulfilmentType === "DIGITAL" ? "عن بُعد" : market.countryNameAr,
+             rating: 0,
+diff --git a/artifacts/api-server/test/d1-d2-business-foundation.test.ts b/artifacts/api-server/test/d1-d2-business-foundation.test.ts
+index 08b05de..7b02047 100644
+--- a/artifacts/api-server/test/d1-d2-business-foundation.test.ts
++++ b/artifacts/api-server/test/d1-d2-business-foundation.test.ts
+@@ -47,6 +47,7 @@ import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
+ import { marketFor } from "../src/lib/markets";
+ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { storedPublicListingPhoto } from "./listing-photo-fixture";
+ 
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+@@ -439,7 +440,7 @@ await test("D1-12 a subscription never changes organic ranking", async () => {
+   const market = await marketFor({ actor: { activeMarketId: "KW" } });
+   const at = new Date("2026-09-01T00:00:00Z");
+   for (const [index, seller] of [owner, other, joUser].entries())
+-    await db.insert(offers).values({ id: `d12-rank-${runId}-${index}`, sellerId: seller.id, marketId: "KW", status: "PUBLISHED", unitPriceMinor: 5_000 + index, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `شواية فحم ${runId} ${index}`, description: "", category: "أخرى", categoryId: "other", city: "الكويت", area: "", attributes: {}, imageUrl: "https://images.example.test/listing.jpg", contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } }, createdAt: new Date(at.getTime() + index), updatedAt: at });
++    await db.insert(offers).values({ id: `d12-rank-${runId}-${index}`, sellerId: seller.id, marketId: "KW", status: "PUBLISHED", unitPriceMinor: 5_000 + index, pricingMode: "FIXED", inventoryMode: "LIMITED", availableQuantity: 1, reservedQuantity: 0, data: { title: `شواية فحم ${runId} ${index}`, description: "", category: "أخرى", categoryId: "other", city: "الكويت", area: "", attributes: {}, imageUrl: await storedPublicListingPhoto(seller.id), contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" } }, createdAt: new Date(at.getTime() + index), updatedAt: at });
+   const ids = async () => (await searchMarketplaceListings(market, { search: `شواية فحم ${runId}`, conversational: true, limit: 20, sponsoredSlots: 0 })).map((item) => item.id);
+   const before = await ids();
+   assert.equal(before.length, 3);
+diff --git a/artifacts/api-server/test/g-final.test.ts b/artifacts/api-server/test/g-final.test.ts
+index 6fd8759..f484a33 100644
+--- a/artifacts/api-server/test/g-final.test.ts
++++ b/artifacts/api-server/test/g-final.test.ts
+@@ -150,12 +150,12 @@ const conversation = async (actor: { cookie: string }) => (await request("/ai/co
+ const modelCalls: { phrase: string; calls: number; deterministic: boolean }[] = [];
+ const bodies: string[] = [];
+ type Turn = { body: string; payload: any; surface: string | undefined; calls: number };
+-async function turn(actor: Actor, message: string, conversationId = actor.conv, deterministic = false): Promise<Turn> {
++async function turn(actor: Actor, message: string, conversationId = actor.conv, deterministic = false, imageObjectPaths: string[] = []): Promise<Turn> {
+   const before = getModelGatewayCallCount();
+   const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
+     method: "POST",
+     headers: { "Content-Type": "application/json", Cookie: actor.cookie },
+-    body: JSON.stringify({ message }),
++    body: JSON.stringify(imageObjectPaths.length ? { message, imageObjectPaths } : { message }),
+   });
+   const raw = await response.text();
+   const calls = getModelGatewayCallCount() - before;
+@@ -241,6 +241,11 @@ async function finishAndPublish(actor: Actor, conv = actor.conv, category = "أ
+     if (!missing.length) break;
+     await say(actor, missing.includes("category") ? category : missing.includes("quantity") ? "قطعة واحدة" : missing.includes("area") || missing.includes("city") ? CITY : missing.includes("contact") ? "محادثة فقط" : missing.some((field: string) => /payment/i.test(field)) ? "كاش" : missing.includes("unitPrice") || missing.includes("price") ? "25" : "وصف إضافي واضح ومفصل لهذا العرض", conv);
+   }
++  // Contact-first rule: a real photo uploaded to Jassim and a number the seller chose, sent
++  // through the conversation exactly as a seller would.
++  const draftNow = (await latestDraftPayload(conv)).draft ?? {};
++  if (!draftNow.imageUrl) await turn(actor, "هذه صورة المنتج", conv, false, [await uploadListingPhoto(base, actor.cookie)]);
++  if (!draftNow.contactSharing?.phone) await say(actor, "استخدم رقم حسابي المسجل", conv);
+   const review = await say(actor, "انشر", conv);
+   assert.match(review.body, /هل تريد نشر الإعلان/, review.body);
+   const done = await say(actor, "نعم", conv);
+@@ -309,7 +314,11 @@ async function revealKey(owner: Actor, once: Turn) {
+   assert.match(key, /^dnr_[0-9a-f]{16}_[A-Za-z0-9_-]{43}$/, "the one-time key is shown once");
+   return key;
+ }
++/** The store owner's photo, uploaded to its own Jassim storage once its connection exists. */
++let providerPhoto: string | undefined;
+ const providerItem = (over: Record<string, unknown> = {}) => ({
++  // Contact-first rule: a real photo in the owner's storage and the owner's consent to show its number.
++  ...(providerPhoto ? { images: [providerPhoto] } : {}), contactSharing: { phone: true },
+   title: `مصباح مكتب ${TOKEN}`, description: `مصباح مكتب من المتجر المتصل ${runId}`, categoryId: "home", unitPrice: "14", currency: "JOD", quantity: 6, fulfilmentType: "DELIVERY", area: "الحصن", city: CITY, attributes: {}, ...over,
+ });
+ 
+@@ -394,7 +403,7 @@ await journey("J01", "individual seller: image → correction → missing facts
+   assert.equal(listingsBefore, 0, "nothing is published before review");
+   // The fixture photo was never uploaded to object storage: publication refuses it and
+   // writes nothing (no false «تم نشر»). The seller then publishes without that photo.
+-  await assert.rejects(finishAndPublish(seller, seller.conv, "أزياء"), /صورة تخص حسابًا آخر|لم يكتمل رفع الصورة/);
++  await assert.rejects(finishAndPublish(seller, seller.conv, "أزياء"), /صورة تخص حسابًا آخر|لم يكتمل رفع الصورة|أرسل صورة حقيقية للمنتج/);
+   assert.equal((await db.select().from(offers).where(eq(offers.sellerId, seller.id))).length, 0, "refused publish writes nothing");
+   const [block] = await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, seller.conv)).orderBy(sql`${aiUiBlocks.createdAt} desc`).limit(1);
+   const payload = block!.payload as any;
+@@ -455,6 +464,7 @@ await journey("J03", "provider store: push → same Listing/search/detail/order/
+   C.main = created.data.connection.id;
+   K.main = created.data.key;
+   keys.push(K.main!);
++  providerPhoto = await uploadListingPhoto(base, providerOwner.cookie);
+   const pushed = await providerApi(K.main!, "/listings/lamp-1", "PUT", providerItem());
+   assert.equal(pushed.status, 201, pushed.raw);
+   L.provider = pushed.data.listing.id;
+@@ -898,7 +908,7 @@ await journey("SEC-CROSS", "cross-user, cross-provider and cross-market attempts
+   C.other = other.data.connection.id;
+   keys.push(K.other!);
+   // Provider B cannot touch provider A's resource; the same externalRef stays isolated.
+-  const isolated = await providerApi(K.other!, "/listings/lamp-1", "PUT", providerItem({ title: `مصباح آخر ${TOKEN}` }));
++  const isolated = await providerApi(K.other!, "/listings/lamp-1", "PUT", providerItem({ title: `مصباح آخر ${TOKEN}`, images: [await uploadListingPhoto(base, otherOwner.cookie)] }));
+   assert.equal(isolated.status, 201);
+   assert.notEqual(isolated.data.listing.id, L.provider);
+   assert.equal((await offerOf(L.provider!)).data.title, `مصباح مكتب ${TOKEN}`);
+@@ -967,9 +977,10 @@ await journey("SEC-PRIVACY", "auth phone, provider secret, payment secret and pr
+   leaks.providerSecretModel = keys.reduce((sum, key) => sum + all.split(secretOf(key)).length - 1, 0);
+   leaks.paymentSecretModel = (all.match(/4111\s?1111\s?1111\s?1111/g) ?? []).length;
+   leaks.preciseLocationModel = (all.match(/31\.71234|35\.79876/g) ?? []).length + all.split(SECRET_ADDRESS).length - 1;
+-  // Auth phones are never auto-published on any listing created in this run.
++  // Auth phones are never auto-published: a listing may carry an account phone only when its owner
++  // explicitly agreed to show it (contact-first rule, recorded as contactSharing.phone on the listing).
+   const listings = await db.select().from(offers);
+-  leaks.authPhoneAutoPublished = listings.filter((row) => actors.some((actor) => JSON.stringify(row.data).includes(actor.phone))).length;
++  leaks.authPhoneAutoPublished = listings.filter((row) => (row.data as any)?.contactSharing?.phone !== true && actors.some((actor) => JSON.stringify(row.data).includes(actor.phone))).length;
+   // A foreign party's negotiation or candidate data is never visible.
+   const rivalOffers = await say(rival, "عندي عروض؟", await conversation(rival));
+   const [bagDeal] = await db.select().from(negotiations).where(eq(negotiations.listingId, L.bag!));
+diff --git a/artifacts/api-server/test/listing-image-publication-acceptance.test.ts b/artifacts/api-server/test/listing-image-publication-acceptance.test.ts
+index b4f6b64..5aa0fa7 100644
+--- a/artifacts/api-server/test/listing-image-publication-acceptance.test.ts
++++ b/artifacts/api-server/test/listing-image-publication-acceptance.test.ts
+@@ -312,6 +312,8 @@ function listingBody(title: string, imagePath: string) {
+     fulfilmentType: "PICKUP",
+     imageUrl: imagePath,
+     imageUrls: [],
++    // Contact-first rule: the seller agrees to show the registered number.
++    contactSharing: { phone: true, whatsapp: false },
+   };
+ }
+ 
+diff --git a/artifacts/api-server/test/neutral-image-attachment.test.ts b/artifacts/api-server/test/neutral-image-attachment.test.ts
+index 0f76ab6..0deaac7 100644
+--- a/artifacts/api-server/test/neutral-image-attachment.test.ts
++++ b/artifacts/api-server/test/neutral-image-attachment.test.ts
+@@ -102,6 +102,19 @@ await test("NI-03 listing photos without a sale request or open draft: a questio
+ await test("NI-04 explicit sale request with photos still opens the sale draft (commerce preserved)", async () => {
+   const a = await upload(buyer, "listing-photos"), id = await conversation(buyer);
+   const r = await call(`/ai/conversations/${id}/turns`, buyer, { message: "أريد انشر إعلان", imageObjectPaths: [a] });
++await test("NI-05 an item described with its own price is a sale even without «أبيع»", async () => {
++  const a = await upload(buyer, "listing-photos"), b = await upload(buyer, "listing-photos"), id = await conversation(buyer);
++  const r = await call(`/ai/conversations/${id}/turns`, buyer, { message: "آيفون 15 برو 256 جيجا مستعمل نظيف، السعر 430 دينار، الكمية 1، موجود بعمان", imageObjectPaths: [a, b] });
++  assert.equal(r.response.status, 200, r.text);
++  assert.ok(sellOf(r.text), r.text.slice(0, 400)); assert.doesNotMatch(r.text, /ماذا تريد أن أفعل بها/);
++});
++await test("NI-06 a question about a price with photos is not a sale: Jassim asks first", async () => {
++  const a = await upload(buyer, "listing-photos"), id = await conversation(buyer);
++  const r = await call(`/ai/conversations/${id}/turns`, buyer, { message: "وجدته بـ 30 دينار، هل هو سعر جيد؟", imageObjectPaths: [a] });
++  assert.equal(r.response.status, 200, r.text);
++  assert.ok(!r.text.includes('"draftStep"'), r.text.slice(0, 400));
++});
++
+   assert.equal(r.response.status, 200, r.text);
+   assert.ok(sellOf(r.text), r.text.slice(0, 400));
+   const b = await upload(buyer, "listing-photos");
+diff --git a/artifacts/api-server/test/phase1-acceptance.test.ts b/artifacts/api-server/test/phase1-acceptance.test.ts
+index 322087e..d4dd777 100644
+--- a/artifacts/api-server/test/phase1-acceptance.test.ts
++++ b/artifacts/api-server/test/phase1-acceptance.test.ts
+@@ -175,6 +175,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
+   const ownedOfferIds: string[] = [];
+   const conversationIds: string[] = [];
+   const uploadedPhotoObjectPaths: string[] = [];
++  const goldenPhotoObjectPaths: string[] = [];
+   const initialAuditIds = new Set<string>();
+   const modelCalls: Array<{ phrase: string; calls: number }> = [];
+   let cookie = "";
+@@ -1407,6 +1408,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
+             (path: unknown): path is string => typeof path === "string",
+           ),
+         );
++        goldenPhotoObjectPaths.push(...(browserResult.goldenPhotoPaths ?? []).filter((path: unknown): path is string => typeof path === "string"));
+         goldenOrderId = browserResult.goldenOrderId;
+         goldenPhotoOfferId = browserResult.photoOfferId;
+         console.log(
+@@ -1533,7 +1535,9 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
+       assert.equal(new Set(offerMediaPaths).size, 2);
+       assert.deepEqual(
+         [...new Set(offerMediaPaths)].sort(),
+-        [...new Set(uploadedPhotoObjectPaths)].sort(),
++        // The golden listing carries exactly the two photos sent with its own message; the session
++        // also uploads photos for the earlier generic listings.
++        [...new Set(goldenPhotoObjectPaths)].sort(),
+       );
+ 
+       const [goldenOrder] = await db
+diff --git a/artifacts/api-server/test/seed.ts b/artifacts/api-server/test/seed.ts
+index faa6dae..7c00cde 100644
+--- a/artifacts/api-server/test/seed.ts
++++ b/artifacts/api-server/test/seed.ts
+@@ -13,6 +13,17 @@ import { hashPassword } from "../src/lib/auth";
+ import { listings } from "../src/lib/dinar-data";
+ import { phase1DevelopmentListings } from "./phase1-dev-fixtures";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { storedPublicListingPhoto } from "./listing-photo-fixture";
++/**
++ * The publication rule needs a photo uploaded to Jassim: each sample seller gets one real stored,
++ * public photo (created once per seller) instead of an external placeholder URL.
++ */
++const samplePhotos = new Map<string, Promise<string>>();
++const sampleListingPhoto = (sellerId: string) => {
++  if (!samplePhotos.has(sellerId)) samplePhotos.set(sellerId, storedPublicListingPhoto(sellerId));
++  return samplePhotos.get(sellerId)!;
++};
++
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_SEED");
+ const configured = [
+@@ -116,11 +127,9 @@ for (const market of configured)
+         reservedQuantity: 0,
+         data: {
+           ...l,
+-          // Sample fixture media must remain local/unknown; never depend on an external CDN. A public
+-          // listing needs a real photo (https or a stored listing photo; the bundled sample SVGs are not)
+-          // and a consented number (hidden at read time otherwise), so samples use the reserved host (RFC 2606 «.test»: never resolvable
+-          // outside; the isolated browser runs serve it locally).
+-          imageUrl: l.imageUrl?.startsWith("/objects/listing-photos/") ? l.imageUrl : "https://images.example.test/seed.jpg",
++          // A public listing needs a photo uploaded to Jassim and a consented number: samples carry a
++          // real stored photo (local storage, no external CDN) and recorded consent.
++          imageUrl: l.imageUrl?.startsWith("/objects/listing-photos/") ? l.imageUrl : await sampleListingPhoto(l.sellerId),
+           contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
+           area:
+             l.fulfilmentType === "DIGITAL" ? "عن بُعد" : market.countryNameAr,
+diff --git a/artifacts/dinar/src/features/ai/SellerListingsSurface.tsx b/artifacts/dinar/src/features/ai/SellerListingsSurface.tsx
+index 2ca5916..4b3cd66 100644
+--- a/artifacts/dinar/src/features/ai/SellerListingsSurface.tsx
++++ b/artifacts/dinar/src/features/ai/SellerListingsSurface.tsx
+@@ -56,12 +56,14 @@ export default function SellerListingsSurface({
+   });
+   const changeStatus = useChangeListingStatus();
+   const archive = useArchiveListing();
+-  const promotionProducts = useGetPromotionProducts();
+   const previewPromotion = usePreviewListingPromotion();
+   const confirmPromotion = useConfirmListingPromotion();
+   const [pending, setPending] = useState<PendingAction>(null);
+   const [actionError, setActionError] = useState("");
+   const [promotionTarget, setPromotionTarget] = useState<Offer | null>(null);
++  // Promotion products load only when the seller opens a promotion: a disabled promotions
++  // feature must not fail the listings surface on every visit.
++  const promotionProducts = useGetPromotionProducts({ query: { queryKey: getGetPromotionProductsQueryKey(), enabled: Boolean(promotionTarget), retry: false } });
+   const [promotionProductId, setPromotionProductId] = useState("");
+   const [promotionPreview, setPromotionPreview] =
+     useState<PromotionPreview | null>(null);
+diff --git a/artifacts/dinar/src/features/ai/universal-engine/entity-adapters.ts b/artifacts/dinar/src/features/ai/universal-engine/entity-adapters.ts
+index 3ff2269..5b59c45 100644
+--- a/artifacts/dinar/src/features/ai/universal-engine/entity-adapters.ts
++++ b/artifacts/dinar/src/features/ai/universal-engine/entity-adapters.ts
+@@ -351,7 +351,7 @@ export function adaptListingToUniversalCard(listing: AdaptableListing): Universa
+       : {}),
+     sections,
+     actions: [
+-      { id: `view-${listing.id}`, kind: "VIEW_DETAILS", label: listing.fulfilmentType === "SERVICE" ? "تفاصيل الخدمة" : "عرض التفاصيل", emphasis: "SECONDARY", supported: true },
++      { id: "view-details", kind: "VIEW_DETAILS", label: listing.fulfilmentType === "SERVICE" ? "تفاصيل الخدمة" : "عرض التفاصيل", emphasis: "SECONDARY", supported: true },
+     ],
+     state: "READY",
+   });
+diff --git a/artifacts/dinar/src/features/ai/visual-search-photo.ts b/artifacts/dinar/src/features/ai/visual-search-photo.ts
+index a2c892d..2522129 100644
+--- a/artifacts/dinar/src/features/ai/visual-search-photo.ts
++++ b/artifacts/dinar/src/features/ai/visual-search-photo.ts
+@@ -21,5 +21,8 @@ export const NEUTRAL_PHOTOS_MESSAGE = "أرفقت صورًا";
+ 
+ /** An explicit request to sell or publish; only then (or with an open draft) is a picture a listing photo. */
+ export function saleRequested(text: string): boolean {
+-  return /(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u.test(text);
++  // An offer stated with its own price is a sale even without «أبيع»; a question about a price is not.
++  if (/(?:أبيع|ابيع|بيع|للبيع|أنشر|انشر|نشر|أعرض|اعرض|إعلان|اعلان|مسودة)/u.test(text)) return true;
++  const statedPrice = /(?:السعر|سعره|سعرها|بسعر)\s*[:：]?\s*\d|\d[\d.,]*\s*(?:دينار|د\.ا|دولار|ريال|درهم|جنيه|ليرة|JOD|KWD|USD|SAR|AED)/iu;
++  return statedPrice.test(text) && !/[؟?]|(?:^|\s)هل(?:\s|$)/u.test(text);
+ }
+diff --git a/artifacts/dinar/test/block-f5-ui-acceptance.mjs b/artifacts/dinar/test/block-f5-ui-acceptance.mjs
+index d71117f..b7706db 100644
+--- a/artifacts/dinar/test/block-f5-ui-acceptance.mjs
++++ b/artifacts/dinar/test/block-f5-ui-acceptance.mjs
+@@ -36,6 +36,11 @@ const contexts = [];
+ let page;
+ const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
+ if (process.env.DINAR_TEST_STORAGE_HOST) allowedHosts.add(process.env.DINAR_TEST_STORAGE_HOST); // the loopback photo store
++// The configured S3 emulator of a local run is the same loopback photo store; any other host stays external.
++try {
++  const storage = new URL(process.env.OBJECT_STORAGE_S3_ENDPOINT ?? "");
++  if (["127.0.0.1", "localhost", "[::1]"].includes(storage.hostname)) allowedHosts.add(storage.host);
++} catch {}
+ const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
+ 
+ async function settle() {
+diff --git a/artifacts/dinar/test/phase1-ui-acceptance.mjs b/artifacts/dinar/test/phase1-ui-acceptance.mjs
+index c3420fd..7df1ccb 100644
+--- a/artifacts/dinar/test/phase1-ui-acceptance.mjs
++++ b/artifacts/dinar/test/phase1-ui-acceptance.mjs
+@@ -45,6 +45,7 @@ let publishedOfferId;
+ let photoOfferId;
+ const publishedOfferIds = [];
+ const uploadedPhotoPaths = [];
++let goldenPhotoPaths = [];
+ let goldenOrderId;
+ let failure;
+ 
+@@ -491,7 +492,7 @@ try {
+   let ids = await latestResultIds();
+   assert.ok(
+     expectedInitialCarIds.every((id) => ids.includes(id)),
+-    "car search should render every acceptance fixture alongside normal seed results",
++    `car search should render every acceptance fixture alongside normal seed results; shown ${JSON.stringify(ids)}, expected ${JSON.stringify(expectedInitialCarIds)}, reply: ${(await page.locator('[data-testid^="message-assistant-"]').last().innerText().catch(() => "")).slice(0, 400)}`,
+   );
+   await sendTurn("2022 وفوق");
+   await sendTurn("أقل من 20 ألف");
+@@ -861,6 +862,7 @@ try {
+   await sendTurn(photoPrompt);
+   await waitForPhotoUploadCount(uploadsBefore + 2);
+   const photoPaths = uploadedPhotoPaths.slice(uploadsBefore);
++  goldenPhotoPaths = [...photoPaths];
+   assert.equal(photoPaths.length, 2);
+   const photoPublishButton = page.getByRole("button", {
+     name: "نشر العرض",
+@@ -1169,6 +1171,7 @@ try {
+         photoOfferId,
+         publishedOfferIds,
+         uploadedPhotoPaths,
++        goldenPhotoPaths,
+         goldenOrderId,
+         failure,
+       },
+diff --git a/artifacts/dinar/test/sc-ui-session.mjs b/artifacts/dinar/test/sc-ui-session.mjs
+index 302dd69..5f581dd 100644
+--- a/artifacts/dinar/test/sc-ui-session.mjs
++++ b/artifacts/dinar/test/sc-ui-session.mjs
+@@ -5,8 +5,22 @@ import assert from "node:assert/strict";
+  * users can act in the same run (and at the same moment) without sharing a page. The API is
+  * reached through the web origin exactly as the app does; only the session cookie differs.
+  */
++function localStorageEndpointHost(endpoint) {
++  if (!endpoint) return undefined;
++  try {
++    const url = new URL(endpoint);
++    return ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ? url.host : undefined;
++  } catch {
++    return undefined;
++  }
++}
++
+ export function createRecorder(webBase, apiOrigin) {
+   const allowedHosts = new Set([new URL(webBase).host, new URL(apiOrigin).host]);
++  // A local test run serves photos from its own configured S3 emulator. Only that exact endpoint,
++  // and only on loopback, is part of the system under test; every other host stays external.
++  const storage = localStorageEndpointHost(process.env.OBJECT_STORAGE_S3_ENDPOINT);
++  if (storage) allowedHosts.add(storage);
+   const fontHosts = new Set(["fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
+   return { allowedHosts, fontHosts, checks: [], steps: [], modelFallbacks: [], pageErrors: [], consoleErrors: [], externalRequests: [], horizontalOverflow: 0 };
+ }
+diff --git a/docs/architecture/INTEGRATIONS-PLAN-1.0-AR.md b/docs/architecture/INTEGRATIONS-PLAN-1.0-AR.md
+new file mode 100644
+index 0000000..4ba9e5f
+--- /dev/null
++++ b/docs/architecture/INTEGRATIONS-PLAN-1.0-AR.md
+@@ -0,0 +1,78 @@
++# خطة التكاملات لـ JassimAI 1.0 (للمراجعة قبل أي مفتاح أو كلفة)
++
++> التاريخ: 2026-12-13.
++> الأسعار من الصفحات الرسمية أو من مصادر عامة. كل رقم مكتوب بجانبه «يُؤكَّد» يجب التحقق منه في لوحة المزوّد قبل التفعيل.
++> لا استدعاءات مدفوعة، ولا مفاتيح، ولا نشر، قبل موافقة المالك.
++
++## المبدأ: محوّل لكل قدرة (موجود في الكود)
++- كل قدرة لها واجهة واحدة في جاسم، وخلفها مزوّد يُختار بمتغير بيئة. تغيير المزوّد لا يحتاج إعادة بناء.
++  - **النموذج:** `model-gateway.ts`. المزوّد والنموذج من `DINAR_AI_PROVIDER` / `DINAR_AI_MODEL`. يوجد احتياطي معلن `DINAR_AI_FALLBACK_*`، ولا يُفعَّل تلقائيًا.
++  - **البحث في الويب:** `search-providers.ts`، بأربعة محوّلات جاهزة: BRAVE وTAVILY وSEARXNG وGOOGLE_CSE. مغلق افتراضيًا (`DINAR_WEB_SEARCH_ENABLED`)، وله سقف يومي `DINAR_WEB_SEARCH_DAILY_LIMIT` (الافتراضي 100)، ويحتاج موافقة إنتاج منفصلة.
++  - **تحويل الكلام إلى نص:** `model-gateway.ts` → Groq `whisper-large-v3-turbo`. موجود ويحتاج مفتاحًا فقط.
++  - **الخرائط:** `DinarMap.tsx` على maplibre-gl. النمط يأتي من `VITE_DINAR_MAP_STYLE_URL`، ولا مزوّد مدمج في الكود.
++  - **تحويل النص إلى كلام:** غير موجود. يُبنى بنفس النمط: محوّل `TtsProvider`.
++- قواعد ثابتة لكل التكاملات:
++  - المفاتيح في الخادم فقط، ولا تصل إلى النموذج ولا إلى المتصفح؛
++  - سقف استخدام يومي داخل جاسم مستقل عن فوترة المزوّد؛
++  - لا تبديل صامت للمزوّد، ولا احتياطي مدفوع تلقائي؛
++  - لا يُرسل للمزوّد إلا ما يلزم، ولا تُرسل أرقام الهواتف.
++
++## 1. OpenRouter والنموذج
++| البند | التفاصيل |
++|---|---|
++| الخدمة | OpenRouter: واجهة واحدة لعدة نماذج، متوافقة مع OpenAI |
++| الأساسي | `google/gemma-4-31b-it` بسياق 262K، ويدعم الأدوات. السعر $0.20 للمليون رمز إدخال و$0.40 للمليون رمز إخراج (من قائمة OpenRouter العامة، اليوم) |
++| السريع | `google/gemma-4-26b-a4b-it` بسعر $0.07 / $0.20 |
++| المجاني | نسختا `:free` من النموذجين بسعر $0، لكنهما محدودتا المعدل ولا تصلحان للإنتاج (حدود المعدل: «يُؤكَّد») |
++| احتياطي مرشح (للتقييم فقط) | `qwen/qwen3.6-35b-a3b` بسعر $0.12 / $0.90 |
++| البيانات | OpenRouter يمرّر الطلب إلى مزوّد النموذج. يُضبط في حساب OpenRouter منعُ المزوّدين الذين يحتفظون بالبيانات أو يدرّبون عليها («يُؤكَّد» في إعدادات الخصوصية) |
++| الكلفة المتوقعة | محادثة نموذجية نحو 3,000 رمز إدخال و400 رمز إخراج، أي نحو $0.00076 للدور على 31B. ألف دور يكلف نحو $0.76 |
++| المفتاح | مفتاح OpenRouter واحد (`OPENROUTER_API_KEY`) مع حد إنفاق شهري يضعه المالك في الحساب |
++
++## 2. البحث في الويب
++| الخيار | المجاني | السعر | ملاحظات |
++|---|---|---|---|
++| **Tavily** (موصى به) | 1,000 رصيد شهريًا بلا بطاقة | $0.008 للرصيد بعد ذلك، أو $30 شهريًا مقابل 4,000 | مصمم لوكلاء الذكاء الاصطناعي ويعيد ملخصات نظيفة |
++| Brave | لا خطة مجانية حقيقية؛ رصيد $5 شهريًا (نحو 1,000 بحث) ويحتاج بطاقة | $5 لكل 1,000 | فهرس مستقل |
++| SearXNG | مجاني، بلا مفتاح | كلفة الاستضافة فقط | يحتاج خدمة إضافية على Railway، وجودته متفاوتة |
++- **التوصية للنسخة 1.0:** Tavily على الخطة المجانية، مع سقف يومي 30 بحثًا داخل جاسم، فلا تتجاوز الكلفة صفرًا.
++
++## 3. الكلام إلى نص (STT)
++- **Groq `whisper-large-v3-turbo`:** مدمج أصلًا في الكود.
++  - السعر $0.04 لساعة الصوت، بحد أدنى 10 ثوانٍ للطلب.
++  - الحساب المجاني بنحو 20 طلبًا في الدقيقة و2,000 طلب في اليوم («يُؤكَّد»).
++  - يدعم العربية.
++  - الكلفة: 1,000 رسالة صوتية مدة كل منها 15 ثانية تساوي نحو 4.2 ساعة، أي نحو $0.17. وغالبًا ضمن المجاني.
++- **المفتاح:** `GROQ_API_KEY`.
++- **التوصية:** يُفعَّل في 1.0 على الحساب المجاني.
++
++## 4. النص إلى كلام (TTS)
++| الخيار | الكلفة | العربية | ملاحظات |
++|---|---|---|---|
++| **صوت المتصفح** (`speechSynthesis`) (موصى به لـ 1.0) | $0، بلا مفتاح | حسب جهاز المستخدم | لا بيانات تغادر الجهاز، والجودة متفاوتة |
++| Google Cloud TTS | أول 4 ملايين حرف شهريًا مجانًا للأصوات Standard/WaveNet، ثم $4 للمليون | نعم | يحتاج تفعيل الفوترة في Google Cloud |
++- **التوصية:** صوت المتصفح في 1.0، مع محوّل جاهز لـ Google يُفعَّل لاحقًا بقرار.
++
++## 5. الخرائط والموقع
++- maplibre يحتاج نمط خرائط (style URL).
++  - **MapTiler المجاني مخصص للاستخدام غير التجاري فقط**، فلا يصلح لـ 1.0 التجاري. الخطة المدفوعة تبدأ من نحو $25–30 شهريًا («يُؤكَّد»).
++  - **البديل المقترح:** نمط OpenStreetMap مجاني يسمح بالاستخدام التجاري، مثل OpenFreeMap («يُؤكَّد» شروط الاستخدام)، أو خادم بلاطات ذاتي على Railway.
++- **تحديد الموقع:** موقع الجهاز من المتصفح (`geolocation`) مجاني. البحث عن العناوين (geocoding) مؤجَّل لأن الخدمة المجانية العامة (Nominatim) لا تسمح بالاستخدام التجاري الكثيف.
++- **التوصية:** الخرائط في 1.0 فقط إذا تأكدت شروط مزوّد مجاني تجاري. وإلا تبقى مصممة ومؤجَّلة.
++
++## 6. تقدير الكلفة الشهرية لـ 1.0 (افتراض: 1,000 مستخدم نشط، 20 دورًا لكل مستخدم في الشهر)
++| البند | التقدير |
++|---|---|
++| Gemma 4 31B (20,000 دور) | نحو $15 |
++| Tavily (ضمن 1,000 مجانًا) | $0 |
++| Groq STT | $0 (أو أقل من $1) |
++| TTS من المتصفح | $0 |
++| الخرائط (إن توفر مجاني تجاري) | $0 |
++| **المجموع** | **نحو $15–20 شهريًا** |
++
++## 7. التسلسل المقترح (كل خطوة بموافقة)
++1. بناء محوّل TTS وزر «استمع» في الواجهة، محليًا وبلا كلفة.
++2. تجهيز إعدادات الخرائط بنمط مجاني بعد تأكيد شروطه.
++3. يجهّز المالك المفاتيح، وتُحفظ عبر نموذج المفاتيح الآمن.
++4. اختبار كل تكامل محليًا، ثم على Acceptance بموافقة منفصلة.
++5. **المرحلة الأخيرة:** تقييم Gemma وإعادة الرسائل الـ22، مع خطة وكلفة دقيقة تُعرض قبل الطلب.
+-- 
+2.43.0
+

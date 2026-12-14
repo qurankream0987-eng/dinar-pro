@@ -1,0 +1,63 @@
+From ffb62864d6389f5a966119744b0b5889e28324ee Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 13:30:59 +0000
+Subject: [PATCH] Fix: a price edit from the draft card sets the price, not the
+ description
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The card sent «السعر 95 JOD»; the chat's own price phrase is «السعر 95», so the edit
+fell through to the description («طاولة خشب — JOD 95») while the price stayed. Found in
+the browser on Acceptance. The currency is the market's either way.
+
+Tests now read the draft's unitPrice and availableQuantity fields instead of searching
+the whole draft for the number, and check the description is untouched.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/ai/card-draft-edit.ts           | 2 +-
+ artifacts/api-server/test/c2-card-action-gateway.test.ts | 6 ++++--
+ 2 files changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/artifacts/api-server/src/ai/card-draft-edit.ts b/artifacts/api-server/src/ai/card-draft-edit.ts
+index fe27e27..10aeea0 100644
+--- a/artifacts/api-server/src/ai/card-draft-edit.ts
++++ b/artifacts/api-server/src/ai/card-draft-edit.ts
+@@ -40,7 +40,7 @@ function chatEdit(edit: CardFieldEdit, market: Market): { message: string; image
+     case "DESCRIPTION": return value.length >= 10 ? { message: `الوصف: ${value}` } : undefined;
+     case "QUANTITY": return /^\d{1,7}$/.test(value) ? { message: `الكمية ${value}` } : undefined;
+     case "PHONE": return /^\+?[\d\s-]{7,20}$/.test(value) ? { message: `رقم التواصل ${value}` } : undefined;
+-    case "PRICE": return /^\d{1,9}(?:\.\d{1,3})?$/.test(value) ? { message: `السعر ${value} ${market.currencyCode}` } : undefined;
++    case "PRICE": return /^\d{1,9}(?:\.\d{1,3})?$/.test(value) ? { message: `السعر ${value}` } : undefined;
+     case "IMAGE": return /^\/objects\/listing-photos\/[A-Za-z0-9/_.-]{1,200}$/.test(value) ? { message: "هذه صورة المنتج", images: [value] } : undefined;
+     // The currency is the market's; the category is chosen from the server's list in the chat.
+     case "CURRENCY": return undefined;
+diff --git a/artifacts/api-server/test/c2-card-action-gateway.test.ts b/artifacts/api-server/test/c2-card-action-gateway.test.ts
+index 92b15f8..c24ca80 100644
+--- a/artifacts/api-server/test/c2-card-action-gateway.test.ts
++++ b/artifacts/api-server/test/c2-card-action-gateway.test.ts
+@@ -103,7 +103,8 @@ await test("a draft card carries its task and version; a newer chat draft makes
+     return { count: rows.length, draft: (rows.at(-1)!.payload as any).draft };
+   };
+   const afterPrice = await draftNow();
+-  assert.match(JSON.stringify(afterPrice.draft), /150/, "the price is the one from the card");
++  assert.equal(Number(afterPrice.draft.unitPrice), 150, "the price is the one from the card");
++  assert.doesNotMatch(String(afterPrice.draft.description ?? ""), /150/, "the price is not written into the description");
+   assert.equal(afterPrice.count, 3);
+ 
+   const replay = await act(seller, conv, priceEdit);
+@@ -126,7 +127,8 @@ await test("a draft card carries its task and version; a newer chat draft makes
+   assert.equal(chat.surface, "SELL");
+   assert.equal(chat.card?.taskSeq, 4);
+   const afterChat = await draftNow();
+-  assert.match(JSON.stringify(afterChat.draft), /150/, "the chat kept the card's price");
++  assert.equal(Number(afterChat.draft.unitPrice), 150, "the chat kept the card's price");
++  assert.equal(Number(afterChat.draft.availableQuantity), 3);
+   const staleAgain = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "TITLE", value: "لابتوب ديل" }] }));
+   assert.equal(staleAgain.status, 409);
+ 
+-- 
+2.43.0
+

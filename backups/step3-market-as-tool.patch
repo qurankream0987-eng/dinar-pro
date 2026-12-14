@@ -1,0 +1,135 @@
+From a53d7b361133df64cff02492898d12b0d1b0734a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 16:42:28 +0000
+Subject: [PATCH] One brain: opinion questions, product how-tos and business
+ complaints reach the brain instead of market handlers; wide no-harm corpus
+ test
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/ai/business-turn.ts  |  2 +-
+ .../api-server/src/ai/marketplace-intent.ts   |  4 ++
+ .../api-server/src/ai/seller-management.ts    |  6 ++-
+ .../test/general-brain-routing.test.ts        | 46 ++++++++++++++++++-
+ 4 files changed, 54 insertions(+), 4 deletions(-)
+
+diff --git a/artifacts/api-server/src/ai/business-turn.ts b/artifacts/api-server/src/ai/business-turn.ts
+index b27d5b1..52852f2 100644
+--- a/artifacts/api-server/src/ai/business-turn.ts
++++ b/artifacts/api-server/src/ai/business-turn.ts
+@@ -86,7 +86,7 @@ const SETUP_INTENT = [
+ 
+ const OWNERSHIP_STATEMENT = 2;
+ const ADVISORY_OR_COMPOUND =
+-  /(?:كيف|ما\s*(?:ا|أ)?عرف|من\s*وين|من\s*اين|من\s*أين|وش|ايش|إيش|شو|اقترح|ساعدني|تاكد|تأكد|ابحث|دور\s*لي|نصيح|انصحني|اشرح|[؟?])/u;
++  /(?:قليل|ضعيف|ضعيفه|ضعيفة|مشكل|خساره|خسارة|خسران|ركود|تراجع|نازل|نزلت|ما\s*في\s*زبا|مبيعاتي|كيف|ما\s*(?:ا|أ)?عرف|من\s*وين|من\s*اين|من\s*أين|وش|ايش|إيش|شو|اقترح|ساعدني|تاكد|تأكد|ابحث|دور\s*لي|نصيح|انصحني|اشرح|[؟?])/u;
+ 
+ const RESUME_INTENT = /^(?:ارجع|رجعني|افتح|ورني|اعرض)\s+(?:لي\s+)?(?:نشاطي|نشاط|متجري|مطعمي|حسابي التجاري)|^(?:نشاطي|متجري|مطعمي|النشاط)$/u;
+ 
+diff --git a/artifacts/api-server/src/ai/marketplace-intent.ts b/artifacts/api-server/src/ai/marketplace-intent.ts
+index 15e4599..b655d8a 100644
+--- a/artifacts/api-server/src/ai/marketplace-intent.ts
++++ b/artifacts/api-server/src/ai/marketplace-intent.ts
+@@ -97,6 +97,7 @@ const WANT_GOAL =
+  * «أريد هدية لأخي», «ارني تجار الجملة المناسبين لمطعمي»: a recipient or a kind of supplier is no
+  * product name. Jassim's brain works out what is needed and uses the market and supplier tools.
+  */
++const OPINION_QUESTION = /(?:^|\s)(?:ما|شو|وش|ايش|إيش)\s+(?:رايك|رأيك)(?:\s|$)|^(?:رايك|رأيك)(?:\s|$)|(?:^|\s)هل\s+(?:تنصح|تنصحني|يستحق|يستاهل)(?:\s|$)/u;
+ const NOT_AN_ITEM =
+   /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
+ /**
+@@ -125,6 +126,9 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
+   if (ABSTRACT_OBJECT.test(normalized.replace(/ة/g, "ه")) || /^(?:ابي|اريد)\s+(?:على\s+)?(?:فكره|فكرة|حل|طريقه|طريقة)(?:\s|$)/u.test(normalized)) return false;
+   // A gift for someone or a kind of supplier still has to be worked out by the brain (one brain, many tools).
+   if (NOT_AN_ITEM.test(normalized)) return false;
++  // «ما رأيك في بيع الملابس أونلاين؟»: an opinion or advice question is the brain's to answer; it can
++  // still call the marketplace tool when listings would help.
++  if (OPINION_QUESTION.test(normalizeMarketplaceText(message))) return false;
+   if (EXPLICIT_SEARCH_ACTION.test(normalized)) return true;
+   const correction = normalizeMarketplaceText(stripCorrectionPrefix(message));
+   if (correction !== normalizeMarketplaceText(message))
+diff --git a/artifacts/api-server/src/ai/seller-management.ts b/artifacts/api-server/src/ai/seller-management.ts
+index 77e1af4..9b4ebd9 100644
+--- a/artifacts/api-server/src/ai/seller-management.ts
++++ b/artifacts/api-server/src/ai/seller-management.ts
+@@ -1232,7 +1232,11 @@ const IMPROVE =
+ // Without a show/question word it is left to the model, which helps first (doc 73926).
+ const STOCK_PROBLEM = /(?:ينفد|بينفد|نفد|نفذ|قرب\s+يخلص|بدا\s+يخلص|عم\s+يخلص|قليل|ناقص)/u;
+ const SHOW_OR_QUESTION = /(?:^|\s)(?:كم|شو|وش|ايش|ماذا|ما|اعرض|ورني|وريني|ارني|افتح|اظهر)(?:\s|$)/u;
+-const inventoryRequest = (text: string) => INVENTORY.test(text) && !(STOCK_PROBLEM.test(text) && !SHOW_OR_QUESTION.test(text));
++// «كيف أصور منتجاتي بالجوال؟»: a how-to about one's products is advice for the brain, not a request
++// to list them («كيف أشوف منتجاتي» still lists them).
++const HOW_TO = /(?:^|\s)(?:كيف|طريقه|طريقة|نصائح|نصيحه|نصيحة|افكار|أفكار)(?:\s|$)/u;
++const SEE_VERB = /(?:^|\s)(?:اشوف|أشوف|اعرض|أعرض|ارى|أرى|اطلع|أطلع|الاقي|ألاقي)(?:\s|$)/u;
++const inventoryRequest = (text: string) => INVENTORY.test(text) && !(STOCK_PROBLEM.test(text) && !SHOW_OR_QUESTION.test(text)) && !(HOW_TO.test(text) && !SEE_VERB.test(text));
+ 
+ /** The folded message without punctuation, so «عروضي؟» still ends on a word boundary. */
+ const businessText = (message: string) =>
+diff --git a/artifacts/api-server/test/general-brain-routing.test.ts b/artifacts/api-server/test/general-brain-routing.test.ts
+index d7d0665..b95b82e 100644
+--- a/artifacts/api-server/test/general-brain-routing.test.ts
++++ b/artifacts/api-server/test/general-brain-routing.test.ts
+@@ -72,8 +72,7 @@ const pixelId = created.data.id as string;
+ 
+ type Reply = { status: number; body: string; surface?: string; listingIds: string[]; error?: string; raw: string };
+ const asker = await register("سائل العقل العام");
+-async function say(message: string): Promise<Reply> {
+-  const user = asker;
++async function say(message: string, user = asker): Promise<Reply> {
+   const conv = (await request("/ai/conversations", "POST", {}, user.cookie)).data.id as string;
+   calls = 0;
+   const response = await fetch(`${origin}/api/ai/conversations/${conv}/turns`, {
+@@ -187,6 +186,49 @@ test("GB-06 a supplier question reaches the brain, which uses the supplier tool"
+   assert.ok(!EMPTY_CATALOG.test(reply.body));
+ });
+ 
++
++// GB-07 probe: a wide corpus of general requests, many with market-sounding words. Each must reach
++// the brain (or Jassim's own calculator/knowledge tools), never be intercepted by a market handler.
++const WIDE = [
++  "كيف أحسب سعر التكلفة لمنتج أصنعه؟", "ما أفضل طريقة لتسعير خدماتي كمصمم؟", "اشرح لي التضخم وأثره على الأسعار",
++  "اكتب لي رسالة اعتذار لعميل تأخر طلبه", "كيف أفتح متجر إلكتروني من الصفر؟", "ما الفرق بين الجملة والتجزئة؟",
++  "أعطني أفكار مشاريع صغيرة برأس مال قليل", "كيف أتفاوض على راتب أعلى؟", "ترجم: I want to buy a new car",
++  "لخص لي فوائد القراءة اليومية", "ما هو أفضل وقت لشراء سيارة مستعملة؟", "نصائح قبل شراء شقة",
++  "كيف أعرف إن كان الجوال المستعمل مسروقًا؟", "ساعدني أكتب وصفًا لمنتج عسل طبيعي", "كيف أصور منتجاتي بالجوال بشكل احترافي؟",
++  "ما هي أفضل لغة برمجة للمبتدئين؟", "اشرح لي الذكاء الاصطناعي ببساطة", "عندي صداع من يومين، ماذا أفعل؟",
++  "اقترح لي رحلة 3 أيام في البتراء", "كيف أنظم وقتي بين العمل والدراسة؟", "اكتب قصيدة قصيرة عن عمّان",
++  "ما معنى كلمة سوق في اللغة؟", "احسب لي ميزانية شهرية لراتب 600 دينار", "كيف أبدأ بالتجارة الإلكترونية؟",
++  "ما رأيك في بيع الملابس أونلاين؟", "أريد تعلم التصوير", "أريد أن أخسر وزني", "أريد مكتبة لغرفتي، كيف أرتبها؟",
++  "هل الذهب استثمار جيد؟", "كيف أكتب سيرة ذاتية قوية؟", "أبي أسوي حفلة عيد ميلاد بسيطة", "ابغى افكار هدايا لأمي",
++  "عندي مطعم ومبيعاتي قليلة", "ليش الأسعار غالية هالأيام؟", "شو أحسن نوع قهوة للصباح؟", "كم سعر صرف الدولار مقابل الدينار؟",
++];
++test("GB-07 a wide general corpus (many market-sounding words) reaches the brain, never a market handler", async () => {
++  const intercepted: string[] = [];
++  // The model-turn window is per user (20): the corpus is spread over fresh askers.
++  const askers = [await register("سائل واسع 1"), await register("سائل واسع 2"), await register("سائل واسع 3")];
++  for (const [index, message] of WIDE.entries()) {
++    const reply = await say(message, askers[Math.floor(index / 13)]);
++    record("wide", message, reply);
++    if (reply.body !== "MODEL_REPLY") intercepted.push(`${message} → [${reply.surface ?? "-"}] ${reply.body.replace(/\s+/g, " ").slice(0, 110)}`);
++  }
++  console.log(`WIDE_INTERCEPTED ${intercepted.length}/${WIDE.length}\n${intercepted.join("\n")}`);
++  assert.deepEqual(intercepted, []);
++});
++
++test("GB-08 the market tools still answer their own explicit requests (no harm)", async () => {
++  const owner = await register("صاحب مطعم");
++  const setup = await say("عندي مطعم اسمه بيت الريم في عمان", owner);
++  record("no-harm", "عندي مطعم اسمه بيت الريم في عمان", setup);
++  assert.equal(setup.surface, "BUSINESS_SETUP", setup.body);
++  for (const message of ["ورني منتجاتي", "كيف أشوف منتجاتي؟"]) {
++    const reply = await say(message, seller);
++    record("no-harm", message, reply);
++    assert.equal(reply.surface, "MY_LISTINGS", `${message} → ${reply.body.slice(0, 80)}`);
++  }
++  const search = await say(`ابحث عن جوال بكسل ${run}`);
++  assert.ok(search.listingIds.includes(pixelId));
++});
++
+ after(async () => {
+   console.log(`GENERAL_BRAIN ${JSON.stringify(rows)}`);
+   server.close();
+-- 
+2.43.0
+

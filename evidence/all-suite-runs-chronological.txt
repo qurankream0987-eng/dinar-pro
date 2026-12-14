@@ -1,0 +1,65 @@
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 21 # fail 1  | not ok 22 - BROWSER header, sidebar, starters, free topic changes, rendering and layout at|
+experience-upgrade-acceptance | # pass 22 # fail 0  | 
+catalog-import | NO-RESULT: Error [ERR_ASSERTION]: listi | 
+catalog-import | NO-RESULT: Error [ERR_ASSERTION]: listi | 
+catalog-import | # pass 6 # fail 3  | not ok 6 - CI-05 explicit approval of selected products publishes them: exact prices, 1B o|not ok 7 - CI-06 approve all valid, then finish by removing what stays unclear|not ok 8 - CI-07 mixed multi-currency PDF: a USD price is never converted or published; a |
+catalog-import-review | # pass 9 # fail 4  | not ok 2 - RV-02 an imported product is managed with the existing listing routes; a draft |not ok 3 - RV-03 «publish all ready» never publishes a likely duplicate; the merchant mu|not ok 4 - RV-04 one product that cannot be stored does not abort the others; the report s|not ok 12 - RV-11 1B compatibility: an imported product with add-ons is priced, carted, or|
+catalog-import-lifecycle | # pass 3 # fail 2  | not ok 2 - LC-02 account deletion removes the import records and every private file; publi|not ok 3 - LC-03 expiry: an abandoned review closes and loses its files; recent reviews, a|
+catalog-import | # pass 6 # fail 3  | not ok 6 - CI-05 explicit approval of selected products publishes them: exact prices, 1B o|not ok 7 - CI-06 approve all valid, then finish by removing what stays unclear|not ok 8 - CI-07 mixed multi-currency PDF: a USD price is never converted or published; a |
+catalog-import | # pass 7 # fail 2  | not ok 7 - CI-06 approve all valid, then finish by removing what stays unclear|not ok 8 - CI-07 mixed multi-currency PDF: a USD price is never converted or published; a |
+catalog-import | # pass 8 # fail 1  | not ok 8 - CI-07 mixed multi-currency PDF: a USD price is never converted or published; a |
+catalog-import | # pass 9 # fail 0  | 
+catalog-import-review | # pass 9 # fail 4  | not ok 2 - RV-02 an imported product is managed with the existing listing routes; a draft |not ok 3 - RV-03 «publish all ready» never publishes a likely duplicate; the merchant mu|not ok 4 - RV-04 one product that cannot be stored does not abort the others; the report s|not ok 12 - RV-11 1B compatibility: an imported product with add-ons is priced, carted, or|
+catalog-import-lifecycle | # pass 3 # fail 2  | not ok 2 - LC-02 account deletion removes the import records and every private file; publi|not ok 3 - LC-03 expiry: an abandoned review closes and loses its files; recent reviews, a|
+catalog-import-review | # pass 12 # fail 1  | not ok 12 - RV-11 1B compatibility: an imported product with add-ons is priced, carted, or|
+catalog-import-review | # pass 12 # fail 1  | not ok 12 - RV-11 1B compatibility: an imported product with add-ons is priced, carted, or|
+catalog-import-review | # pass 13 # fail 0  | 
+catalog-import-lifecycle | # pass 5 # fail 0  | 
+catalog-import-publication-safety | # pass 6 # fail 1  | not ok 7 - DS-01 a 200-product menu: products the PDF describes publish as printed; the re|
+catalog-import-browser-journey | # pass 0 # fail 1  | not ok 1 - PDF catalog in a real browser at 390 and 1440: composer upload, review card, ed|
+catalog-import-publication-safety | # pass 7 # fail 0  | 
+catalog-import-browser-journey | # pass 0 # fail 1  | not ok 1 - PDF catalog in a real browser at 390 and 1440: composer upload, review card, ed|
+catalog-import-edge-browser-journey | # pass 0 # fail 1  | not ok 1 - PDF catalog edge cases in a real browser: drop, stale, double press, logout/log|
+catalog-import-browser-journey | # pass 1 # fail 0  | 
+catalog-import-edge-browser-journey | # pass 0 # fail 1  | not ok 1 - PDF catalog edge cases in a real browser: drop, stale, double press, logout/log|
+catalog-import-edge-browser-journey | # pass 1 # fail 0  | 
+connect-catalog-import | # pass 8 # fail 0  | 
+g13-catalog-import-switch | # pass 2 # fail 0  | 
+catalog-draft-review | # pass 8 # fail 0  | 
+catalog-pdf-api | # pass 4 # fail 0  | 
+core-entity-cards | # pass 7 # fail 8  | not ok 6 - CE-06 setup: verified businesses of each kind through the real business and lis|not ok 7 - CE-07 owner: a public phone needs a valid number and explicit consent; a privat|not ok 8 - CE-08 publishing a clinic without a public phone is refused with a clear instru|not ok 9 - CE-09 buyer: «أبي عيادة أسنان في عمان» returns the clinic |not ok 10 - CE-10 buyer: restaurant, store, medical service and service provider each come|not ok 11 - CE-11 privacy: a private phone, an unpublished business and another market nev|not ok 12 - CE-12 empty and partial matches are told plainly; nothing is invented|not ok 13 - CE-13 public endpoints: phone only when PUBLIC; owner records are 404 to stran|
+core-entity-cards | # pass 15 # fail 0  | 
+core-entity-cards-browser-journey | # pass 0 # fail 1  | not ok 1 - CEB-01 a buyer finds a clinic, a restaurant and an English result as entity car|
+core-entity-cards-browser-journey | # pass 1 # fail 0  | 
+universal-negotiation-acceptance | # pass 11 # fail 27  | not ok 1 - setup: five price representations through the canonical listing route|not ok 2 - U-01 FIXED listing accepts a buyer proposal|not ok 3 - U-02 FIXED listing direct purchase at the displayed price|not ok 4 - U-03 NEGOTIABLE listing: proposals up to the asking price; no purchase before a|not ok 5 - U-04 OPEN_TO_OFFERS listing: any positive proposal; no purchase before agreemen|not ok 6 - U-05 STARTING_FROM: the starting amount is not a binding price|not ok 7 - U-06 QUOTE_REQUIRED: quotation request → seller quote → buyer accepts → o|not ok 8 - U-07 seller accepts the buyer's proposal on a FIXED listing; the order uses the|not ok 9 - U-08 seller rejects a proposal; it cannot be accepted afterwards|not ok 10 - U-09 seller counteroffer binds nobody until the buyer accepts|not ok 11 - U-10 buyer accepts the seller's counteroffer|not ok 12 - U-11 buyer rejects a counteroffer; the seller may withdraw an unaccepted count|not ok 13 - U-12 concurrent conflicting decisions: exactly one wins|not ok 14 - U-13 an expired proposal cannot be accepted and is recorded EXPIRED|not ok 15 - U-14 only the awaited party decides; strangers see nothing|not ok 16 - U-15 a seller cannot negotiate on its own listing|not ok 17 - U-16 replays: one proposal, one acceptance, one order|not ok 18 - U-17 a negotiation in another currency cannot be accepted|not ok 21 - U-20 committed order and seller-due snapshots never move|not ok 22 - U-21 card actions follow role, state and representation|not ok 23 - U-22 Arabic natural-language negotiation: reviews first, decisions by the righ|not ok 24 - U-23 tool and route arguments are validated before any effect|not ok 25 - U-24 payment integration unavailable: honest refusal; available: amount equals|not ok 27 - U-ISO general conversation stays general; a listing in focus does not turn a q|not ok 28 - U-CARD chat result-card buttons: offer guidance and quotation request bound to|not ok 29 - U-26 an amount offered with no item is a price proposal, resolved by role and |not ok 36 - U-33 a price change goes to the one thing in context it can change, with the u|
+g3-ui | # pass 2 # fail 4  | not ok 1 - setup: accounts, catalogue, a delivery with a precise location, a malicious pro|not ok 3 - owner order status and tracking remain available after market closure|not ok 4 - G3 browser acceptance (production build, real API, Chromium)|not ok 5 - server truth behind the browser journeys|
+universal-negotiation-acceptance | # pass 37 # fail 0  | 
+admin-bootstrap | # pass 5 # fail 0  | 
+commercial-policy-cli | # pass 2 # fail 0  | 
+general-brain-routing | # pass 9 # fail 0  | 
+fresh-environment | # pass 7 # fail 2  | not ok 2 - the fresh database has every market inactive and no administrator|not ok 5 - market activation remains blocked until country intake is approved|
+deepseek-chat-compatibility | # pass 15 # fail 2  | not ok 6 - DS-03 marketplace search: the canonical read-only search finds the synthetic us|not ok 22 - DS-16 R3 live replies (replay) in the canonical route: context, receipts, no f|
+d16-readiness | # pass 2 # fail 1  | not ok 4 - country suspension blocks new commerce but preserves existing order history|
+fresh-environment | # pass 9 # fail 0  | 
+arab-markets-pre-legal | # pass 26 # fail 0  | 
+arab-markets-pre-legal | # pass 26 # fail 0  | 
+arab-markets-pre-legal | # pass 26 # fail 0  | 
+no-legal-file-policy | # pass 2 # fail 0  | 
+arab-markets-readiness | # pass 22 # fail 0  | 
+readiness | # pass 15 # fail 1  | not ok 14 - readiness derives its expected head from the current migration journal|
+market-legal-acceptance | NO-RESULT: Error( | 
+wave06-d16-compliance-acceptance | # pass 6 # fail 0  | 
+d16-readiness | # pass 2 # fail 1  | not ok 4 - country suspension blocks new commerce but preserves existing order history|
+development-tls | # pass 6 # fail 1  | not ok 7 - clone migration accepts only the reviewed journal (every entry hashed and revie|
+readiness | # pass 16 # fail 0  | 
+development-tls | # pass 7 # fail 0  | 
+d16-readiness | # pass 3 # fail 0  | 
+catalog-import | # pass 9 # fail 0  | 

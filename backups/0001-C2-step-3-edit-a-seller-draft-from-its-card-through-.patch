@@ -1,0 +1,299 @@
+From 29e9573a05620f392f2d0d5e9f00fc05bd87f429 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 13:08:49 +0000
+Subject: [PATCH] C2 step 3: edit a seller draft from its card through the
+ chat's draft code
+
+- EDIT_FIELDS on a draft card turns each typed edit into the chat's own explicit edit
+  (title, description, quantity, price, phone, photo) and runs listingDraft with the
+  previous draft in memory: every chat rule applies; nothing sets a field directly.
+- All edits of one event are saved together as one new draft card + reply, inside the
+  gateway's transaction; an edit the draft code did not apply refuses the whole event.
+- Category stays a choice from the server's list in the chat; currency is the market's.
+- A photo must be the seller's own upload (same ownership check as the chat).
+- Tests: gateway 3/3 (price edit, retry, invalid value, foreign photo, chat continues from
+  the card's edit, old version stale, title+description+photo in one event).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ .../api-server/src/ai/card-action-gateway.ts  |  9 +-
+ .../api-server/src/ai/card-draft-edit.ts      | 88 +++++++++++++++++++
+ artifacts/api-server/src/routes/ai.ts         | 29 +++++-
+ .../test/c2-card-action-gateway.test.ts       | 64 +++++++++++++-
+ 4 files changed, 182 insertions(+), 8 deletions(-)
+ create mode 100644 artifacts/api-server/src/ai/card-draft-edit.ts
+
+diff --git a/artifacts/api-server/src/ai/card-action-gateway.ts b/artifacts/api-server/src/ai/card-action-gateway.ts
+index c52568a..b161860 100644
+--- a/artifacts/api-server/src/ai/card-action-gateway.ts
++++ b/artifacts/api-server/src/ai/card-action-gateway.ts
+@@ -40,6 +40,8 @@ const TASK_ACTIONS: Record<string, (task: TaskRecord) => TaskEvent[]> = {
+ /** The draft-card handler is registered by step 3 (in-card editing through the chat's draft code). */
+ export type DraftActionHandler = (input: {
+   tx: Tx; conversationId: string; market: Market; actorId: string; event: CardActionEvent; latest: BlockRow;
++  /** The version the new draft card will carry, and the metadata its reply message must hold. */
++  nextSeq: number; stamp: Record<string, unknown>;
+ }) => Promise<{ status: "APPLIED"; message?: string } | { status: "REJECTED"; reason: Rejection; message: string; fields?: CardEditableField[] }>;
+ let draftHandler: DraftActionHandler | undefined;
+ export function registerDraftActionHandler(handler: DraftActionHandler) { draftHandler = handler; }
+@@ -112,12 +114,11 @@ export async function handleCardAction(input: {
+       if (!envelope) return rejected("UNAVAILABLE", "تعذّر عرض البطاقة الحالية.");
+       if (event.expectedTaskSeq !== current) return { status: "STALE", taskSeq: current, envelope, message: STALE_MESSAGE };
+       if (!draftHandler || event.actionId !== "EDIT_FIELDS") return rejected("ACTION_NOT_ALLOWED", "هذا الإجراء غير متاح لهذه البطاقة.");
+-      const outcome = await draftHandler({ tx, conversationId, market, actorId, event, latest });
++      const outcome = await draftHandler({ tx, conversationId, market, actorId, event, latest, nextSeq: current + 1, stamp: stampOf(event, current + 1) });
+       if (outcome.status === "REJECTED") return { status: "REJECTED", reason: outcome.reason, message: outcome.message, ...(outcome.fields ? { fields: outcome.fields } : {}) };
+       const after: BlockRow[] = await tx.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(asc(aiUiBlocks.createdAt));
+       const next = [...after].reverse().find(isDraftBlock)!;
+       const seq = draftSeqOf(after);
+-      await recordAction(tx, conversationId, event, seq, outcome.message ?? "حدّثت المسودة من البطاقة.", {});
+       const nextEnvelope = envelopeFor(next, conversationId, market, event.taskId, seq);
+       return nextEnvelope ? { status: "APPLIED", taskSeq: seq, envelope: nextEnvelope, ...(outcome.message ? { message: outcome.message } : {}) } : rejected("UNAVAILABLE", "تعذّر عرض البطاقة الحالية.");
+     }
+@@ -145,10 +146,12 @@ export async function handleCardAction(input: {
+   });
+ }
+ 
++const stampOf = (event: CardActionEvent, seq: number) => ({ cardActionKey: event.idempotencyKey, cardActionSeq: seq, cardAction: { taskId: event.taskId, actionId: event.actionId, surfaceId: event.surfaceId } });
++
+ /** The applied event, in the chat itself: the next turn restores from it like from any reply. */
+ async function recordAction(tx: Tx, conversationId: string, event: CardActionEvent, seq: number, body: string, metadata: Record<string, unknown>) {
+   await tx.insert(messages).values({
+     id: randomUUID(), conversationId, actor: "ASSISTANT", body, contentType: "TEXT",
+-    metadata: { ...metadata, cardActionKey: event.idempotencyKey, cardActionSeq: seq, cardAction: { taskId: event.taskId, actionId: event.actionId, surfaceId: event.surfaceId } },
++    metadata: { ...metadata, ...stampOf(event, seq) },
+   });
+ }
+diff --git a/artifacts/api-server/src/ai/card-draft-edit.ts b/artifacts/api-server/src/ai/card-draft-edit.ts
+new file mode 100644
+index 0000000..fe27e27
+--- /dev/null
++++ b/artifacts/api-server/src/ai/card-draft-edit.ts
+@@ -0,0 +1,88 @@
++/**
++ * C2 step 3 — editing a seller draft from its card, through the chat's own draft code.
++ *
++ * Each typed edit is turned into the same explicit edit the seller could type in the chat
++ * («العنوان: …», «الكمية 3», «الوصف: …», «رقم التواصل …», «السعر …», a photo) and run through
++ * listingDraft with the previous draft in memory. Nothing here sets a draft field directly, so
++ * every rule of the chat path (validation, consent, price precision, publication requirements)
++ * applies unchanged. An edit the draft code did not apply is refused; nothing is saved then.
++ */
++import type { CardEditableField, CardFieldEdit } from "@workspace/api-zod/card-action";
++import { listingDraft } from "./listing-draft";
++import type { ToolResult } from "./tool-registry";
++
++type Market = { id: string; currencyCode: string };
++export type DraftEditOutcome =
++  | { status: "APPLIED"; payload: Record<string, unknown>; prompt: string }
++  | { status: "REJECTED"; reason: "INVALID_EDIT" | "EXPIRED"; message: string; fields?: CardEditableField[] };
++
++/** The surface fields of a draft reply, exactly as the chat turn stores them. */
++const DRAFT_PAYLOAD_KEYS = [
++  "surface", "resourceIds", "resourceId", "hideMap", "draft", "draftStep", "draftReview", "cardPresentation",
++  "sellerInsight", "preparedDraft", "photoSuggestionStatus", "photoSuggestions", "photoSuggestionUncertainties",
++] as const;
++
++function payloadOf(result: ToolResult): Record<string, unknown> {
++  const out: Record<string, unknown> = { listings: [] };
++  for (const key of DRAFT_PAYLOAD_KEYS) {
++    const value = (result as Record<string, unknown>)[key];
++    if (value !== undefined) out[key] = value;
++  }
++  return out;
++}
++
++/** The chat's own wording for one typed edit; undefined when the card cannot carry it. */
++function chatEdit(edit: CardFieldEdit, market: Market): { message: string; images?: string[] } | undefined {
++  const value = edit.value.replace(/\s+/g, " ").trim();
++  if (!value) return undefined;
++  switch (edit.field) {
++    case "TITLE": return value.length >= 3 && value.length <= 120 ? { message: `العنوان: ${value}` } : undefined;
++    case "DESCRIPTION": return value.length >= 10 ? { message: `الوصف: ${value}` } : undefined;
++    case "QUANTITY": return /^\d{1,7}$/.test(value) ? { message: `الكمية ${value}` } : undefined;
++    case "PHONE": return /^\+?[\d\s-]{7,20}$/.test(value) ? { message: `رقم التواصل ${value}` } : undefined;
++    case "PRICE": return /^\d{1,9}(?:\.\d{1,3})?$/.test(value) ? { message: `السعر ${value} ${market.currencyCode}` } : undefined;
++    case "IMAGE": return /^\/objects\/listing-photos\/[A-Za-z0-9/_.-]{1,200}$/.test(value) ? { message: "هذه صورة المنتج", images: [value] } : undefined;
++    // The currency is the market's; the category is chosen from the server's list in the chat.
++    case "CURRENCY": return undefined;
++    case "CATEGORY": return undefined;
++  }
++}
++
++const sameDraft = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
++
++export async function applyDraftCardEdits(input: {
++  conversationId: string;
++  actorId: string;
++  market: Market;
++  previous: Record<string, unknown>;
++  edits: readonly CardFieldEdit[];
++  /** The photo-ownership check of the chat path (validateListingPhotoPathsForOwner). */
++  verifyPhotos: (paths: readonly string[]) => Promise<void>;
++}): Promise<DraftEditOutcome> {
++  if (["published", "choose_draft"].includes(String(input.previous.draftStep ?? "")))
++    return { status: "REJECTED", reason: "EXPIRED", message: "هذه المسودة لم تعد قيد التحرير." };
++  let payload = input.previous;
++  let prompt = "";
++  for (const edit of input.edits) {
++    if (edit.field === "CURRENCY" && edit.value.trim().toUpperCase() === input.market.currencyCode) continue;
++    const chat = chatEdit(edit, input.market);
++    if (!chat) {
++      const message = edit.field === "CATEGORY" ? "اختر التصنيف من المحادثة؛ القائمة تأتي من السوق." : edit.field === "CURRENCY" ? `عملة هذا السوق ${input.market.currencyCode}.` : "القيمة غير صالحة لهذا الحقل.";
++      return { status: "REJECTED", reason: "INVALID_EDIT", message, fields: [edit.field] };
++    }
++    if (chat.images) {
++      try { await input.verifyPhotos(chat.images); }
++      catch { return { status: "REJECTED", reason: "INVALID_EDIT", message: "الصورة غير متاحة لهذا الحساب؛ ارفعها من جديد.", fields: ["IMAGE"] }; }
++    }
++    const result = await listingDraft(input.conversationId, chat.message, "SELL", chat.images ?? [], undefined, input.actorId, { previous: payload });
++    if (!result || result.surface !== "SELL")
++      return { status: "REJECTED", reason: "INVALID_EDIT", message: "تعذّر تطبيق هذا التعديل على المسودة.", fields: [edit.field] };
++    const next = payloadOf(result);
++    if (sameDraft(next.draft, payload.draft))
++      return { status: "REJECTED", reason: "INVALID_EDIT", message: result.prompt ?? "لم يتغيّر شيء في المسودة.", fields: [edit.field] };
++    payload = next;
++    prompt = result.prompt ?? prompt;
++  }
++  if (payload === input.previous) return { status: "REJECTED", reason: "INVALID_EDIT", message: "لا يوجد تعديل لتطبيقه." };
++  return { status: "APPLIED", payload, prompt: prompt || "حدّثت المسودة." };
++}
+diff --git a/artifacts/api-server/src/routes/ai.ts b/artifacts/api-server/src/routes/ai.ts
+index 204a5d6..e65ab63 100644
+--- a/artifacts/api-server/src/routes/ai.ts
++++ b/artifacts/api-server/src/routes/ai.ts
+@@ -26,7 +26,8 @@ import {
+ import { refreshNegotiationPayload } from "../ai/negotiation-turn";
+ import { refreshInquiryPayload } from "../ai/inquiry-turn";
+ import { buildCardEnvelope } from "../ai/card-envelope";
+-import { draftTaskId, handleCardAction } from "../ai/card-action-gateway";
++import { draftTaskId, handleCardAction, registerDraftActionHandler } from "../ai/card-action-gateway";
++import { applyDraftCardEdits } from "../ai/card-draft-edit";
+ import { parseTaskSession } from "../ai/task-session/task-session";
+ import { parseCardActionEvent } from "@workspace/api-zod/card-action";
+ import { CardEnvelopeSchema, CardPresentationSchema, ComposedSurfaceSchema, ResultCompositionSchema } from "@workspace/api-zod/surface-composition";
+@@ -2284,6 +2285,32 @@ router.post(
+ );
+ 
+ // Promotion review/cancel cards: the same authority as typing «تأكيد» or «إلغاء».
++// C2 step 3: a draft card's edits run through the chat's draft code; the new draft card and its
++// reply are stored like a chat reply, inside the gateway's transaction.
++registerDraftActionHandler(async ({ tx, conversationId, market, actorId, event, latest, nextSeq, stamp }) => {
++  const outcome = await applyDraftCardEdits({
++    conversationId, actorId, market, previous: latest.payload as Record<string, unknown>, edits: event.edits ?? [],
++    verifyPhotos: (paths) => validateListingPhotoPathsForOwner(paths, actorId),
++  });
++  if (outcome.status === "REJECTED") return outcome;
++  const payload = { ...outcome.payload, resultSetId: randomUUID() };
++  const block = SurfaceBlock.parse({
++    type: "SURFACE", version: 1,
++    payload: {
++      ...payload,
++      card: buildCardEnvelope({
++        conversationId, marketId: market.id, currency: market.currencyCode, token: "SELL",
++        resultSetId: payload.resultSetId, taskId: draftTaskId(conversationId), taskSeq: nextSeq,
++        payload, sourceTimestamp: new Date(),
++      }) ?? undefined,
++    },
++  });
++  const messageId = randomUUID();
++  await tx.insert(messages).values({ id: messageId, conversationId, actor: "ASSISTANT", body: outcome.prompt, contentType: "TEXT", metadata: stamp });
++  await tx.insert(aiUiBlocks).values({ id: randomUUID(), conversationId, messageId, blockType: "SURFACE", version: 1, ordinal: 0, payload: block.payload as Record<string, unknown> });
++  return { status: "APPLIED", message: outcome.prompt };
++});
++
+ // C2: the one gate for card events (chat and card share the task's version; stale is refused).
+ router.post("/ai/conversations/:id/card-actions", requireAuth, async (req, res) => {
+   const event = parseCardActionEvent(req.body);
+diff --git a/artifacts/api-server/test/c2-card-action-gateway.test.ts b/artifacts/api-server/test/c2-card-action-gateway.test.ts
+index bf15190..a00decc 100644
+--- a/artifacts/api-server/test/c2-card-action-gateway.test.ts
++++ b/artifacts/api-server/test/c2-card-action-gateway.test.ts
+@@ -17,6 +17,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
+ import { emptyTaskSession, runTaskEvents } from "../src/ai/task-session/task-session";
+ import { withTaskSessionMetadata } from "../src/ai/task-session/task-session-store";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+ process.env.DINAR_AI_ROUTING_MODE = "LEGACY";
+@@ -88,10 +89,46 @@ await test("a draft card carries its task and version; a newer chat draft makes
+   assert.equal(stale.data.envelope.taskSeq, 2, "the current card comes back");
+   const blocksBefore = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length;
+ 
+-  const current = await act(seller, conv, event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "150" }] }));
+-  assert.equal(current.status, 422, current.raw);
+-  assert.equal(current.data.reason, "ACTION_NOT_ALLOWED", "in-card editing arrives in step 3");
+-  assert.equal((await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length, blocksBefore, "nothing applied");
++  assert.equal((await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length, blocksBefore, "a stale event applies nothing");
++
++  // Step 3: an edit at the current version runs through the chat's draft code.
++  const priceEdit = event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "150" }] });
++  const edited = await act(seller, conv, priceEdit);
++  assert.equal(edited.status, 200, edited.raw);
++  assert.equal(edited.data.status, "APPLIED");
++  assert.equal(edited.data.taskSeq, 3);
++  assert.equal(edited.data.envelope.taskSeq, 3);
++  const draftNow = async () => {
++    const rows = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).filter((r) => (r.payload as any)?.surface === "SELL").sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
++    return { count: rows.length, draft: (rows.at(-1)!.payload as any).draft };
++  };
++  const afterPrice = await draftNow();
++  assert.match(JSON.stringify(afterPrice.draft), /150/, "the price is the one from the card");
++  assert.equal(afterPrice.count, 3);
++
++  const replay = await act(seller, conv, priceEdit);
++  assert.equal(replay.status, 200);
++  assert.equal(replay.data.taskSeq, 3, "a retry is answered, not applied again");
++  assert.equal((await draftNow()).count, 3);
++
++  const badQuantity = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "QUANTITY", value: "كثير" }] }));
++  assert.equal(badQuantity.status, 422, badQuantity.raw);
++  assert.equal(badQuantity.data.reason, "INVALID_EDIT");
++  assert.deepEqual(badQuantity.data.fields, ["QUANTITY"]);
++  const category = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "CATEGORY", value: "سيارات" }] }));
++  assert.equal(category.status, 422, "the category is chosen from the server's list in the chat");
++  const foreignPhoto = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "IMAGE", value: `/objects/listing-photos/${randomUUID()}/x.png` }] }));
++  assert.equal(foreignPhoto.status, 422, "a photo the seller did not upload is refused");
++  assert.equal((await draftNow()).count, 3, "refused edits apply nothing");
++
++  // The chat continues from the card's edit, and the card's old version is now stale.
++  const chat = await say(seller, conv, "الكمية 3");
++  assert.equal(chat.surface, "SELL");
++  assert.equal(chat.card?.taskSeq, 4);
++  const afterChat = await draftNow();
++  assert.match(JSON.stringify(afterChat.draft), /150/, "the chat kept the card's price");
++  const staleAgain = await act(seller, conv, event(conv, `draft:${conv}`, 3, "EDIT_FIELDS", { edits: [{ field: "TITLE", value: "لابتوب ديل" }] }));
++  assert.equal(staleAgain.status, 409);
+ 
+   const foreign = await act(stranger, conv, event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "1" }] }));
+   assert.equal(foreign.status, 404, "another user's conversation does not exist for them");
+@@ -135,5 +172,24 @@ await test("a task card applies at its version, once per key, and refuses an old
+   assert.equal(missing.status, 404);
+ });
+ 
++await test("several fields in one card event: title, description and the seller's own photo", async () => {
++  const conv = await newConversation(seller);
++  const first = await say(seller, conv, "أبي أبيع كنبة ثلاث مقاعد بسعر 120 دينار");
++  assert.equal(first.surface, "SELL");
++  const photo = await uploadListingPhoto(base, seller.cookie);
++  const r = await act(seller, conv, event(conv, `draft:${conv}`, first.card.taskSeq, "EDIT_FIELDS", { edits: [
++    { field: "TITLE", value: "كنبة زاوية رمادية" },
++    { field: "DESCRIPTION", value: "كنبة بحالة ممتازة استعمال سنة واحدة بدون عيوب" },
++    { field: "IMAGE", value: photo },
++  ] }));
++  assert.equal(r.status, 200, r.raw);
++  const rows = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).filter((b) => (b.payload as any)?.surface === "SELL").sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
++  const draft = JSON.stringify((rows.at(-1)!.payload as any).draft);
++  assert.match(draft, /كنبة زاوية رمادية/);
++  assert.match(draft, /بحالة ممتازة/);
++  assert.ok(draft.includes(photo), "the uploaded photo is on the draft");
++  assert.equal(rows.length, 2, "one event, one new draft card");
++});
++
+ server.close();
+ await pool.end();
+-- 
+2.43.0
+

@@ -1,0 +1,60 @@
+40e85d2 Consolidate: merge the remote freebuff-integration line (8 commits) with the local closure line (20 commits)
+4fc6dc5 contact-first-readiness: start the loopback object storage its photo uploads need
+51ffaf2 conversation suite: contact-first never defaults a payment method; the seller declares accepted methods
+340ebb1 Stage 0: UI drift — status region inside the typing indicator; contact-first gallery keeps its three seller images plus an uploaded photo
+62de546 Stage 0: phase1 cleanup tolerates a fixture photo path that was never uploaded
+ca64fee Stage 0: g2 seller journeys name a definite price before review (publication requirements)
+21fc32f Stage 0: publication-rule fixtures (Jassim-uploaded photo) for the older suites
+66edcaf Isolate the dormant Whop payout and order-checkout endpoints behind CHECKOUT mode
+1ba1aa7 JassimAI 1.0 payment and contact policy: seller-declared methods, no invented payment, phone confirmation
+9582020 Markets: every Arab market is open from launch; administrators still manage each market
+49bf5a3 Tests: deterministic phone fixture in general brain routing (no clock)
+73fc7bf Tests: entity-card listings use stored photos; negotiation follows the strict price rule
+6b1526e PDF catalog import: products without a photo are kept as the merchant's drafts
+a3f8818 Tests: in-memory storage suites accept the real photo upload path locally
+44e88ba Start screen: old primary buttons with the approved wording; deterministic UI journeys
+9e8529f Tests: anonymous requests upload nothing, so the server's own refusal is observed
+2392caf Tests: same photo for identical resends; provider items carry owner-uploaded photos
+5f4902a Tests: publish fixtures with real uploaded photos instead of external image URLs
+405942e Close outstanding suites: real photos in seed/fixtures, sale-with-price photos, card and listings fixes
+5fdba0f Business catalog drafts publish only with a real product photo
+545c323 docs: record seller sale idea, market reach idea, model-intelligence review
+b4f798a Tests follow the price rule (B2, D5 service) and use real stored photos for direct fixtures (block-a, phase1); F5-17 accepts the brain's answer to a stated need
+94e82d7 Price rule wording (never offer a price-less listing), correction-prefix word-boundary fix, g2 tests follow the price rule, seller/business test data use uploaded photos
+a53d7b3 One brain: opinion questions, product how-tos and business complaints reach the brain instead of market handlers; wide no-harm corpus test
+36e607c Images are not assumed to be products: neutral attachments are understood or clarified; listing photos only for an open draft or an explicit sale
+9da0dba Start screen: restore the original action buttons (keep no ads/listings before first message, neutral attachment)
+4c4de6d Start screen: general-assistant wording, 2x2 primary actions, no ads before first message
+ab7bf40 Architecture principle: one brain, many capabilities (binding)
+461c549 One brain, many capabilities: goals and suppliers reach Jassim's brain
+d4b214d Ad personalisation (migration 0093), opt-in and erasable
+91c0b04 Jassim no longer requires a per-country legal file
+7ca39aa An inactive market says so instead of «try again»
+a102cdb Fix: a leftover with no words is not a draft description
+ffb6286 Fix: a price edit from the draft card sets the price, not the description
+8e848fc C2 step 5: leave-and-return and phone edit tests for draft cards
+5a23df9 C2 step 4: edit a seller draft from its card in the web chat
+29e9573 C2 step 3: edit a seller draft from its card through the chat's draft code
+f6cb591 C2 step 2: one server gate for card events, versioned like the chat
+5df139f C2 step 1: one card event contract shared by chat and cards
+67b5d6f Task 1: gift, supplier and low-stock statements reach the model instead of a keyword path
+504b0ca C1: test fixtures upload real listing photos instead of external image URLs
+aa9f877 C1: stop two keyword paths from misreading general requests
+fe4cf0a Stage 1 benchmark: pace calls for per-minute quotas and retry refused calls
+f6bb197 Stage 1 benchmark: Google AI Studio path for Gemma 4 and bounded concurrency
+5f167ae Stage 1 benchmark: VISUAL decision dimension (chart/table form, numeric fidelity, follow-ups)
+ecd3ce7 Stage 1: versioned intelligence benchmark for Gemma 4 free (harness, cases, report)
+b3aeffe Publication requirements: definite price and a photo uploaded to Jassim
+ebb2fff Batch 1: protect organic results (P2), ads path flags + parity (P1), serve TOP_BAR (P5)
+617ff53 Contact-first: copy the seller's number from the contact card
+44fc36f Acceptance synthetic range: +965 5599 0000-0999 (a valid Kuwaiti mobile block)
+7b47c2e Acceptance remote journey runner (gate Basic auth, synthetic accounts, isolation checks)
+980ef58 Acceptance-only synthetic phone verification for test accounts (sends nothing)
+a44b9ef H9: acceptance deploy report
+87d2344 Sale confirmations: show unresolved outcomes to both parties
+0f2b7f4 H8: JassimAI acceptance browser journeys (390/1440, RTL) and A-N/1-15 matrix
+0c94f7c H7b: the independent driver's editable public card (migration 0092)
+e2a7605 H7a: smart complements: the model proposes, the server validates
+fd86caa H6: wire the hybrid ranking stage into marketplace search (off, no provider)
+704fd61 feat(catalog): read a merchant price list from PDF and review it into the card engine
+197ba46 H4: close failing journeys: consent on import publishing, read-only agent loop, stale expectations

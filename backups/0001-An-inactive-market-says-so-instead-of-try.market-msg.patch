@@ -1,0 +1,76 @@
+From 7ca39aa992b7c6653a99f83d7693bd4d66f5cb35 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 13:53:33 +0000
+Subject: [PATCH] =?UTF-8?q?An=20inactive=20market=20says=20so=20instead=20?=
+ =?UTF-8?q?of=20=C2=ABtry=20again=C2=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A turn refused because the market's legal activation is not active (COUNTRY_INTAKE_NOT_ACTIVE)
+was reported as a passing failure with a retry. It now answers with its own code
+(AI_MARKET_NOT_ACTIVE) and an honest message; the web offers no resend for it.
+Found on Acceptance while running the 22 routing messages.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/routes/ai.ts | 12 +++++++++---
+ artifacts/dinar/src/pages/Ai.tsx      |  7 +++++++
+ 2 files changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/artifacts/api-server/src/routes/ai.ts b/artifacts/api-server/src/routes/ai.ts
+index e65ab63..be71df8 100644
+--- a/artifacts/api-server/src/routes/ai.ts
++++ b/artifacts/api-server/src/routes/ai.ts
+@@ -1,3 +1,4 @@
++import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
+ import { withReplyDraftSink } from "../ai/reply-draft-stream";
+ import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
+ import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
+@@ -3096,8 +3097,11 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
+           },
+         }).where(eq(messages.id, userMessageId));
+     });
+-    const code =
+-      error instanceof TurnCancelledError
++    // The market is not open here yet: retrying cannot help, so say so instead of «try again».
++    const marketClosed = error instanceof CountryLegalReadinessError && error.code === "COUNTRY_INTAKE_NOT_ACTIVE";
++    const code = marketClosed
++      ? "AI_MARKET_NOT_ACTIVE"
++      : error instanceof TurnCancelledError
+         ? "AI_TURN_CANCELLED"
+         : error instanceof ToolRejectedError
+         ? "AI_TOOL_REJECTED"
+@@ -3120,7 +3124,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
+     send(res, {
+       type: "error",
+       code,
+-      message: "تعذر إكمال الرد الآن. رسالتك محفوظة، حاول مرة أخرى.",
++      message: marketClosed
++        ? "السوق المختار غير مفعّل بعد في هذه البيئة، لذلك لا أستطيع البحث أو الرد فيه الآن. لم يُنفّذ أي إجراء؛ إعادة المحاولة لن تغيّر النتيجة."
++        : "تعذر إكمال الرد الآن. رسالتك محفوظة، حاول مرة أخرى.",
+     });
+     res.end();
+   }
+diff --git a/artifacts/dinar/src/pages/Ai.tsx b/artifacts/dinar/src/pages/Ai.tsx
+index 48e80d2..cf9e339 100644
+--- a/artifacts/dinar/src/pages/Ai.tsx
++++ b/artifacts/dinar/src/pages/Ai.tsx
+@@ -1476,6 +1476,13 @@ export default function AiPage() {
+             setError(
+               friendlyError(new Error(event.message), "تعذر إكمال الرد الآن."),
+             );
++            // A closed market is not a passing failure: no resend is offered for it.
++            if (event.code === "AI_MARKET_NOT_ACTIVE") {
++              setLocalMessages((current) =>
++                preserveInterruptedTurn(current ?? [], assistantId).messages,
++              );
++              return;
++            }
+             if (location) {
+               // A location is never kept for a later resend; the user shares again explicitly.
+               setLocalMessages((current) =>
+-- 
+2.43.0
+

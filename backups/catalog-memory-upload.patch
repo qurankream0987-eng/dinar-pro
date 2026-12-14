@@ -1,0 +1,147 @@
+From a3f8818ae66d5d9dcee208146b10072bd9a9bb7d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 22:10:45 +0000
+Subject: [PATCH] Tests: in-memory storage suites accept the real photo upload
+ path locally
+
+Catalog import suites replace object storage with an in-memory map; the real upload-url -> PUT ->
+complete path now writes into that same map through a loopback endpoint, so ownership, completion
+and image-signature checks run unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ .../test/catalog-import-lifecycle.test.ts     |  4 ++-
+ .../test/catalog-import-review.test.ts        |  4 ++-
+ .../api-server/test/catalog-import.test.ts    |  4 ++-
+ .../api-server/test/listing-photo-fixture.ts  | 36 +++++++++++++++++++
+ 4 files changed, 45 insertions(+), 3 deletions(-)
+
+diff --git a/artifacts/api-server/test/catalog-import-lifecycle.test.ts b/artifacts/api-server/test/catalog-import-lifecycle.test.ts
+index 4471a57..bf39a78 100644
+--- a/artifacts/api-server/test/catalog-import-lifecycle.test.ts
++++ b/artifacts/api-server/test/catalog-import-lifecycle.test.ts
+@@ -15,7 +15,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
+ import { catalogImports, db, offers, pool } from "@workspace/db";
+ import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
++import { UPLOADED_PHOTO, installMemoryUploadEndpoint, resolveUploadedPhotos } from "./listing-photo-fixture";
+ // G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
+ process.env.DINAR_CATALOG_IMPORT = "true";
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+@@ -51,6 +51,7 @@ storage.canAccessObjectEntity = async ({ userId, objectFile }: { userId?: string
+ };
+ storage.downloadObject = async (file: { name: string }) => new Response(stored.get(file.name)?.bytes ?? Buffer.alloc(0));
+ 
++const closeUploads = await installMemoryUploadEndpoint(storage, stored as any);
+ const { default: app } = await import("../src/app");
+ const server = app.listen(0, "127.0.0.1");
+ await new Promise<void>((resolve) => server.once("listening", resolve));
+@@ -325,4 +326,5 @@ await test("LC-05 the retention schedule names PDF imports, deleted with the acc
+ });
+ 
+ server.close();
++await closeUploads();
+ await pool.end();
+diff --git a/artifacts/api-server/test/catalog-import-review.test.ts b/artifacts/api-server/test/catalog-import-review.test.ts
+index caf4de8..9cdd29c 100644
+--- a/artifacts/api-server/test/catalog-import-review.test.ts
++++ b/artifacts/api-server/test/catalog-import-review.test.ts
+@@ -16,7 +16,7 @@ import { catalogImports, db, offers, orderItems, orders, pool } from "@workspace
+ import { ListingOptions } from "@workspace/api-zod/product-options";
+ import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
++import { UPLOADED_PHOTO, installMemoryUploadEndpoint, resolveUploadedPhotos } from "./listing-photo-fixture";
+ // G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
+ process.env.DINAR_CATALOG_IMPORT = "true";
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+@@ -50,6 +50,7 @@ storage.canAccessObjectEntity = async ({ userId, objectFile }: { userId?: string
+ };
+ storage.downloadObject = async (file: { name: string }) => new Response(stored.get(file.name)?.bytes ?? Buffer.alloc(0));
+ 
++const closeUploads = await installMemoryUploadEndpoint(storage, stored as any);
+ const { default: app } = await import("../src/app");
+ const server = app.listen(0, "127.0.0.1");
+ await new Promise<void>((resolve) => server.once("listening", resolve));
+@@ -458,4 +459,5 @@ await test("RV-12 the same file under review in another market is named, not a s
+ });
+ 
+ server.close();
++await closeUploads();
+ await pool.end();
+diff --git a/artifacts/api-server/test/catalog-import.test.ts b/artifacts/api-server/test/catalog-import.test.ts
+index 3e8948e..9795216 100644
+--- a/artifacts/api-server/test/catalog-import.test.ts
++++ b/artifacts/api-server/test/catalog-import.test.ts
+@@ -18,7 +18,7 @@ import { ListingOptions } from "@workspace/api-zod/product-options";
+ import { CatalogImportView } from "@workspace/api-zod/catalog-import";
+ import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
++import { UPLOADED_PHOTO, installMemoryUploadEndpoint, resolveUploadedPhotos } from "./listing-photo-fixture";
+ // G-13: PDF catalog import is OFF by default in 1.0; these suites exercise it switched on.
+ process.env.DINAR_CATALOG_IMPORT = "true";
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+@@ -51,6 +51,7 @@ storage.canAccessObjectEntity = async ({ userId, objectFile }: { userId?: string
+   return Boolean(entry && (entry.visibility === "public" || entry.owner === userId));
+ };
+ 
++const closeUploads = await installMemoryUploadEndpoint(storage, stored as any);
+ const { default: app } = await import("../src/app");
+ const server = app.listen(0, "127.0.0.1");
+ await new Promise<void>((resolve) => server.once("listening", resolve));
+@@ -394,4 +395,5 @@ await test("CI-08 bad files fail honestly and leave nothing behind; discard remo
+ });
+ 
+ server.close();
++await closeUploads();
+ await pool.end();
+diff --git a/artifacts/api-server/test/listing-photo-fixture.ts b/artifacts/api-server/test/listing-photo-fixture.ts
+index 33d296d..f7e0ecd 100644
+--- a/artifacts/api-server/test/listing-photo-fixture.ts
++++ b/artifacts/api-server/test/listing-photo-fixture.ts
+@@ -105,3 +105,39 @@ export async function resolveUploadedPhotos<T>(body: T, send: SendJson, caller?:
+   if (cacheKey) resolvedBodies.set(cacheKey, resolved);
+   return resolved;
+ }
++
++/**
++ * For suites whose object storage is an in-memory stand-in: serve the presigned PUT locally into
++ * that same map, so the real upload-url -> PUT -> complete path (ownership, completion and image
++ * signature checks) runs unchanged. No network beyond loopback.
++ */
++export async function installMemoryUploadEndpoint(
++  storage: any,
++  stored: Map<string, { bytes: Buffer; contentType: string } & Record<string, unknown>>,
++): Promise<() => Promise<void>> {
++  const { createServer } = await import("node:http");
++  const server = createServer((req, res) => {
++    const chunks: Buffer[] = [];
++    req.on("data", (chunk: Buffer) => chunks.push(chunk));
++    req.on("end", () => {
++      const url = new URL(req.url ?? "/", "http://127.0.0.1");
++      if (req.method !== "PUT" || !url.pathname.startsWith("/upload/")) { res.statusCode = 404; res.end(); return; }
++      const path = `/objects${decodeURIComponent(url.pathname.slice("/upload".length))}`;
++      stored.set(path, { bytes: Buffer.concat(chunks), contentType: String(req.headers["content-type"] ?? ""), created: new Date() });
++      res.statusCode = 200;
++      res.end();
++    });
++  });
++  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
++  const address = server.address();
++  assert.ok(address && typeof address !== "string");
++  const origin = `http://127.0.0.1:${address.port}`;
++  storage.getObjectEntityUploadURL = async (objectName: string) => `${origin}/upload/${objectName}`;
++  storage.normalizeObjectEntityPath = (raw: string) => {
++    if (raw.startsWith("/objects/")) return raw;
++    const url = new URL(raw);
++    if (url.origin !== origin) throw new Error("unexpected external storage URL in a local test");
++    return `/objects${decodeURIComponent(url.pathname.slice("/upload".length))}`;
++  };
++  return () => new Promise<void>((resolve) => server.close(() => resolve()));
++}
+-- 
+2.43.0
+

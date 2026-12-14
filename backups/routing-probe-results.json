@@ -1,0 +1,205 @@
+[
+  {
+    "id": "hungry",
+    "text": "أشعر بالجوع",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "hungry-dialect",
+    "text": "جوعان",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "battery-problem",
+    "text": "بطارية هاتفي تنفد بسرعة",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "battery-dialect",
+    "text": "بطارية تلفوني بتخلص بسرعة",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "laptop-problem",
+    "text": "شاشة اللابتوب ترمش",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "car-problem",
+    "text": "سيارتي تصدر صوتا عند الفرامل",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "running-shoes",
+    "text": "أريد حذاءً مريحًا للركض",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "لم أجد عروضًا تذكر «مريحا» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت 1 عروض تطابق "
+  },
+  {
+    "id": "gift",
+    "text": "أريد هدية لأخي",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
+  },
+  {
+    "id": "home-office",
+    "text": "أريد تجهيز مكتبي للعمل من المنزل",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "stock-low",
+    "text": "المخزون عندي بدأ ينفد",
+    "kind": "MY_LISTINGS",
+    "modelCalls": 0,
+    "body": "لا توجد لديك إعلانات في هذا السوق بعد. قل «أبي أبيع …» لتبدأ إعلانًا."
+  },
+  {
+    "id": "phone-budget",
+    "text": "أريد هاتفًا جيدًا بسعر 200 دينار",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "phone-dialect",
+    "text": "بدي تلفون منيح ب200",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "grow-sales",
+    "text": "أريد زيادة مبيعات متجري",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "wholesale",
+    "text": "ارني تجار الجملة المناسبين لمطعمي",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
+  },
+  {
+    "id": "explain",
+    "text": "اشرح لي الذكاء الاصطناعي",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "math",
+    "text": "كم 15% من 240",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "write",
+    "text": "اكتب لي رسالة اعتذار لصديقي",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "fact",
+    "text": "ما هي عاصمة اليابان",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "cook",
+    "text": "بدي أطبخ عشا سريع",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "code",
+    "text": "كيف أكتب حلقة for في بايثون",
+    "kind": "ADVICE",
+    "modelCalls": 1,
+    "body": "تفضل."
+  },
+  {
+    "id": "show-me-battery",
+    "text": "ورني بطاريات",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "وجدت 1 عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض."
+  },
+  {
+    "id": "need-charger",
+    "text": "محتاج شاحن",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
+  },
+  {
+    "id": "food-search",
+    "text": "بدي برجر",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "وجدت 1 عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض."
+  },
+  {
+    "id": "hungry-plus-item",
+    "text": "انا جوعان بدي برجر",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "وجدت 1 عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض."
+  },
+  {
+    "id": "sell",
+    "text": "أبي أبيع لابتوب ديل مستعمل بسعر 200 دينار",
+    "kind": "SELL",
+    "modelCalls": 0,
+    "body": "اختر تصنيف العرض: أخرى، أزياء، إلكترونيات، خدمات، خدمات رقمية، سيارات، عقارات، منزل."
+  },
+  {
+    "id": "my-listings",
+    "text": "اعرض اعلاناتي",
+    "kind": "MY_LISTINGS",
+    "modelCalls": 0,
+    "body": "لا توجد إعلانات لك في هذا السوق حاليًا."
+  },
+  {
+    "id": "memory-remember",
+    "text": "تذكر أني أحب التخييم",
+    "kind": "MEMORY_CONFIRMATION",
+    "modelCalls": 0,
+    "body": "تذكرت تفضيلك، وسأستخدمه عندما يكون مفيدًا لطلبك. يمكنك تعديله أو حذفه."
+  },
+  {
+    "id": "memory-third-party",
+    "text": "كنت أبحث عن التخييم لصديقي، ليس لي",
+    "kind": "MEMORY_UPDATED",
+    "modelCalls": 0,
+    "body": "لن أعتبر البحث لهذا الشخص اهتمامًا شخصيًا لك، وأزلت الاستنتاج المرتبط به."
+  },
+  {
+    "id": "gift-for-friend-search",
+    "text": "ابحث عن ساعة هدية لصديقي",
+    "kind": "LISTING_RESULTS",
+    "modelCalls": 0,
+    "body": "لم أجد عروضًا تذكر «لصديقي» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت 1 عروض تطابق"
+  }
+]

@@ -1,0 +1,687 @@
+From 94e82d77b0b802c64cd92ebd88f1ec640bb25b84 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:19:09 +0000
+Subject: [PATCH] Price rule wording (never offer a price-less listing),
+ correction-prefix word-boundary fix, g2 tests follow the price rule,
+ seller/business test data use uploaded photos
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/ai/intent.ts         |  2 +-
+ artifacts/api-server/src/ai/listing-draft.ts  | 10 ++-
+ .../test/ai-foundation-acceptance.test.ts     |  3 +-
+ .../test/block-a-acceptance.test.ts           |  2 +-
+ .../api-server/test/block-f1-seller.test.ts   |  3 +-
+ .../api-server/test/block-f5-unified.test.ts  |  3 +-
+ .../test/command-b-acceptance.test.ts         |  3 +-
+ .../test/d3a-native-business.test.ts          | 12 +--
+ .../d5-seller-employee-acceptance.test.ts     |  3 +-
+ artifacts/api-server/test/g-final.test.ts     |  5 +-
+ .../test/g16-contact-first-polish.test.ts     |  5 +-
+ .../test/g2-smart-conversation.test.ts        | 79 +++++++++++--------
+ .../api-server/test/multiturn-context.test.ts |  3 +-
+ .../api-server/test/phase1-acceptance.test.ts |  5 +-
+ .../test/sc-conversation-routing.test.ts      |  3 +-
+ .../test/seller-classification.test.ts        |  3 +-
+ .../test/seller-contact-consent.test.ts       |  3 +-
+ .../test/wave02-d4-d5-seller-journey.test.ts  |  3 +-
+ .../test/wave04-d10-d12-acceptance.test.ts    |  3 +-
+ 19 files changed, 93 insertions(+), 60 deletions(-)
+
+diff --git a/artifacts/api-server/src/ai/intent.ts b/artifacts/api-server/src/ai/intent.ts
+index 0e4c626..c45cd15 100644
+--- a/artifacts/api-server/src/ai/intent.ts
++++ b/artifacts/api-server/src/ai/intent.ts
+@@ -246,7 +246,7 @@ const CORRECTION_PREFIXES = [
+   /^\s*(?:آسف|اسف|معذرة|عفوا|عفوًا)\s*[,،]?\s*/iu,
+   /^\s*actually\s*[,،:]?\s*/iu,
+   // «لا تضيف شي للسلة، بس ورني …», «ما أبي أشتري، فقط …»: a refused action followed by the real request.
+-  /^\s*(?:لا|ما|مو)\s+[^،,.؟?!]{1,40}?\s*[,،]?\s*(?:بس|فقط|بل|لكن)\s+/iu,
++  /^\s*(?:لا|ما|مو)\s+[^،,.؟?!]{1,40}?(?:\s*[,،]\s*|\s+)(?:بس|فقط|بل|لكن)\s+/iu,
+ ];
+ 
+ /**
+diff --git a/artifacts/api-server/src/ai/listing-draft.ts b/artifacts/api-server/src/ai/listing-draft.ts
+index d293f59..721c2cf 100644
+--- a/artifacts/api-server/src/ai/listing-draft.ts
++++ b/artifacts/api-server/src/ai/listing-draft.ts
+@@ -669,8 +669,14 @@ export function promptForDraftStep(
+       (draft.pricingMode !== schema.rules.pricing.defaultMode || draft.pricingModeChosen === true) &&
+       !isUnpricedMode(draft.pricingMode) &&
+       draft.unitPrice === undefined;
+-    return modes.length > 1 && !modeChosen
+-      ? `كيف تريد التسعير؟ اختر: ${modes.map((mode) => modeNames[mode]).join("، ")}، أو اكتب المبلغ مباشرة.`
++    // Owner decision (publication requirements): a published listing always carries a definite
++    // price, so «make an offer, price optional» is never offered, and a request to publish without a
++    // price is answered with what is possible instead of being silently accepted.
++    if (isUnpricedMode(draft.pricingMode))
++      return `النشر في جاسم يحتاج سعرًا محددًا بعملة السوق. إن كنت تريد استقبال عروض فاكتب سعرًا وقل «قابل للتفاوض»، أو اكتب «يبدأ من» ثم المبلغ.`;
++    const pricedModes = modes.filter((mode) => !isUnpricedMode(mode));
++    return pricedModes.length > 1 && !modeChosen
++      ? `كيف تريد التسعير؟ اختر: ${pricedModes.map((mode) => modeNames[mode]).join("، ")}، أو اكتب المبلغ مباشرة.`
+       : "ما السعر المطلوب بعملة السوق؟";
+   }
+   if (step === "quantity" && schema) {
+diff --git a/artifacts/api-server/test/ai-foundation-acceptance.test.ts b/artifacts/api-server/test/ai-foundation-acceptance.test.ts
+index 68ad6b7..464286d 100644
+--- a/artifacts/api-server/test/ai-foundation-acceptance.test.ts
++++ b/artifacts/api-server/test/ai-foundation-acceptance.test.ts
+@@ -25,6 +25,7 @@ import {
+ } from "../src/ai/capability-registry";
+ import { marketFor } from "../src/lib/markets";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+@@ -171,7 +172,7 @@ async function publish(key: string, title: string, price: string, description =
+     availableQuantity: 5,
+     fulfilmentType: "PICKUP",
+     pricingMode: "FIXED",
+-    imageUrl: "https://images.example.test/listing.jpg",
++    imageUrl: await uploadListingPhoto(`${origin}/api`, seller.cookie),
+     contactSharing: { phone: true, whatsapp: false },
+     imageUrls: [],
+     clientRequestId: randomUUID(),
+diff --git a/artifacts/api-server/test/block-a-acceptance.test.ts b/artifacts/api-server/test/block-a-acceptance.test.ts
+index 43864c6..69ddf4e 100644
+--- a/artifacts/api-server/test/block-a-acceptance.test.ts
++++ b/artifacts/api-server/test/block-a-acceptance.test.ts
+@@ -328,7 +328,7 @@ await test("DINAR Block A conversational marketplace intelligence acceptance", a
+         city: fixture.city,
+         area: "",
+         attributes: fixture.attributes ?? {},
+-        imageUrl: "https://images.example.test/listing.jpg",
++        imageUrl: `/objects/listing-photos/${seller.id}/block-a-fixture.jpg`,
+         contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
+         imageUrls: [],
+         fulfilmentType: fixture.categoryId === "services" ? "SERVICE" : "PICKUP",
+diff --git a/artifacts/api-server/test/block-f1-seller.test.ts b/artifacts/api-server/test/block-f1-seller.test.ts
+index eb8eb0b..8ddcbb9 100644
+--- a/artifacts/api-server/test/block-f1-seller.test.ts
++++ b/artifacts/api-server/test/block-f1-seller.test.ts
+@@ -9,6 +9,7 @@ import { executeAiConversationTurn } from "../src/ai/conversation-runtime";
+ import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
+ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
+ process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+@@ -99,7 +100,7 @@ async function imageTurn(actor: Actor, conversationId: string, message: string,
+ async function publish(seller: Actor, title: string, price: string, categoryId = "other", category = "أخرى", extra: Record<string, unknown> = {}) {
+   const created = await request("/listings", "POST", {
+     title, description: `اختبار F1 ${runId} ${title}`, category, categoryId, area: "خلدا", city: "عمان",
+-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
++    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+   }, seller.cookie);
+   assert.equal(created.status, 201, created.raw);
+   return created.data.id as string;
+diff --git a/artifacts/api-server/test/block-f5-unified.test.ts b/artifacts/api-server/test/block-f5-unified.test.ts
+index f1ad0c1..5f71ec9 100644
+--- a/artifacts/api-server/test/block-f5-unified.test.ts
++++ b/artifacts/api-server/test/block-f5-unified.test.ts
+@@ -48,6 +48,7 @@ import { resolveMarket } from "../src/lib/markets";
+ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+ import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+ process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+@@ -199,7 +200,7 @@ async function imageTurn(actor: Actor, message: string, suggestions: unknown[])
+ async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
+   const created = await request("/listings", "POST", {
+     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: CITY,
+-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
++    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+   }, actor.cookie);
+   assert.equal(created.status, 201, `${title}: ${created.raw}`);
+   return created.data.id as string;
+diff --git a/artifacts/api-server/test/command-b-acceptance.test.ts b/artifacts/api-server/test/command-b-acceptance.test.ts
+index dddbd0b..88e9aaf 100644
+--- a/artifacts/api-server/test/command-b-acceptance.test.ts
++++ b/artifacts/api-server/test/command-b-acceptance.test.ts
+@@ -17,6 +17,7 @@ import { getModelGatewayCallCount } from "../src/ai/model-gateway";
+ import { surfaceIntent } from "../src/ai/intent";
+ import { calculatePlatformFeeMinor } from "../src/lib/market-pricing";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+@@ -104,7 +105,7 @@ async function listingPhotoFor(actor: { id: string }) {
+ async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
+   const created = await request("/listings", "POST", {
+     title, description: `${title} — وصف للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
+-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
++    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 4, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+   }, actor.cookie);
+   assert.equal(created.status, 201, `${title}: ${created.raw}`);
+   return created.data.id as string;
+diff --git a/artifacts/api-server/test/d3a-native-business.test.ts b/artifacts/api-server/test/d3a-native-business.test.ts
+index a6a0fcb..3299a83 100644
+--- a/artifacts/api-server/test/d3a-native-business.test.ts
++++ b/artifacts/api-server/test/d3a-native-business.test.ts
+@@ -43,6 +43,7 @@ import {
+   type BusinessCapability,
+ } from "../src/lib/business-capabilities";
+ import { businessAnalytics, businessOrders, publishBusinessDraft, updateBusinessListing } from "../src/lib/business-catalog";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+@@ -815,23 +816,22 @@ const listingBody = (title: string, price: string, extra: Record<string, unknown
+   unitPrice: price,
+   inventoryMode: "UNLIMITED",
+   fulfilmentType: "PICKUP",
+-  imageUrl: "https://images.example.test/listing.jpg",
+   contactSharing: { phone: true, whatsapp: false },
+   imageUrls: [],
+   ...extra,
+ });
+ 
+ await focused("D3A-34", "a request body cannot attach a listing to a business", async () => {
+-  const own = await request("/listings", "POST", listingBody("إعلان حقن خاص", "3.000", { businessId: verifiedBusinessId }), verified.cookie);
++  const own = await request("/listings", "POST", listingBody("إعلان حقن خاص", "3.000", { businessId: verifiedBusinessId, imageUrl: await uploadListingPhoto(base, verified.cookie) }), verified.cookie);
+   assert.equal(own.status, 201, own.raw);
+-  const foreign = await request("/listings", "POST", listingBody("إعلان حقن آخر", "3.000", { businessId: applicantBusinessId }), verified.cookie);
++  const foreign = await request("/listings", "POST", listingBody("إعلان حقن آخر", "3.000", { businessId: applicantBusinessId, imageUrl: await uploadListingPhoto(base, verified.cookie) }), verified.cookie);
+   assert.equal(foreign.status, 201, foreign.raw);
+   for (const id of [own.data.id, foreign.data.id])
+     assert.equal((await offerOf(id)).businessProfileId, null);
+ });
+ 
+ await focused("D3A-35", "another account's listing cannot be changed through a business", async () => {
+-  const personal = await request("/listings", "POST", listingBody("إعلان شخصي مستقل", "4.000"), other.cookie);
++  const personal = await request("/listings", "POST", listingBody("إعلان شخصي مستقل", "4.000", { imageUrl: await uploadListingPhoto(base, other.cookie) }), other.cookie);
+   assert.equal(personal.status, 201, personal.raw);
+   const personalId = personal.data.id as string;
+   const [row] = await db.select().from(offers).where(eq(offers.id, personalId));
+@@ -1007,7 +1007,7 @@ await focused("D3A-42", "orders and money stay scoped to one business when one s
+     businessId: secondBusinessId,
+     actor: verifiedRow!,
+     market: JO,
+-    body: listingBody("عصير المحفظة", samePrice),
++    body: listingBody("عصير المحفظة", samePrice, { imageUrl: await uploadListingPhoto(base, verified.cookie) }),
+     idempotencyKey: randomUUID(),
+   });
+   const secondListingId = second.listing.id;
+@@ -1130,7 +1130,7 @@ await focused("D3A-45", "catalog acknowledgement failure preserves the committed
+   await registerVerifiedD2Identity(businessId, owner);
+   assert.equal((await turn(owner, conv, "أكد")).business.status, "ACTIVE");
+   const [ownerRow] = await db.select().from(users).where(eq(users.id, owner.id));
+-  const created = await publishBusinessDraft({ businessId, actor: ownerRow!, market: JO, body: listingBody("عصير الأمان", "1.500"), idempotencyKey: randomUUID() });
++  const created = await publishBusinessDraft({ businessId, actor: ownerRow!, market: JO, body: listingBody("عصير الأمان", "1.500", { imageUrl: await uploadListingPhoto(base, owner.cookie) }), idempotencyKey: randomUUID() });
+   const juiceId = created.listing.id;
+   const checkout = await request("/checkout", "POST", { items: [{ listingId: juiceId, quantity: 1, fulfilmentType: "PICKUP" }], idempotencyKey: `d3-ack-${randomUUID()}` }, buyer.cookie);
+   assert.equal(checkout.status, 201, checkout.raw);
+diff --git a/artifacts/api-server/test/d5-seller-employee-acceptance.test.ts b/artifacts/api-server/test/d5-seller-employee-acceptance.test.ts
+index c01cec0..49cf808 100644
+--- a/artifacts/api-server/test/d5-seller-employee-acceptance.test.ts
++++ b/artifacts/api-server/test/d5-seller-employee-acceptance.test.ts
+@@ -32,6 +32,7 @@ import { openNegotiation } from "../src/lib/negotiations";
+ import { INQUIRY_INBOX_TITLE, submitInquiryMessage } from "../src/lib/inquiries";
+ import { categorySchema, listMarketplaceCategories } from "../src/lib/marketplace-categories";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_D5_ACCEPTANCE");
+ process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+@@ -133,7 +134,7 @@ async function publish(actor: Actor, title: string, quantity: number, negotiable
+     availableQuantity: quantity,
+     negotiable,
+     fulfilmentType: "PICKUP",
+-    imageUrl: "https://images.example.test/listing.jpg",
++    imageUrl: await uploadListingPhoto(base, actor.cookie),
+     contactSharing: { phone: true, whatsapp: false },
+     imageUrls: [],
+   }, actor.cookie);
+diff --git a/artifacts/api-server/test/g-final.test.ts b/artifacts/api-server/test/g-final.test.ts
+index 8c937f2..6fd8759 100644
+--- a/artifacts/api-server/test/g-final.test.ts
++++ b/artifacts/api-server/test/g-final.test.ts
+@@ -47,6 +47,7 @@ import { resolveMarket } from "../src/lib/markets";
+ import { decideNegotiation } from "../src/lib/negotiations";
+ import { providerListingId } from "../src/lib/provider-sync";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+@@ -194,7 +195,7 @@ async function searchTurn(
+ async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
+   const created = await request("/listings", "POST", {
+     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
+-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
++    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+   }, actor.cookie);
+   assert.equal(created.status, 201, `${title}: ${created.raw}`);
+   return created.data.id as string;
+@@ -397,7 +398,7 @@ await journey("J01", "individual seller: image → correction → missing facts
+   assert.equal((await db.select().from(offers).where(eq(offers.sellerId, seller.id))).length, 0, "refused publish writes nothing");
+   const [block] = await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, seller.conv)).orderBy(sql`${aiUiBlocks.createdAt} desc`).limit(1);
+   const payload = block!.payload as any;
+-  await db.update(aiUiBlocks).set({ payload: { ...payload, draft: { ...payload.draft, imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false } } } }).where(eq(aiUiBlocks.id, block!.id));
++  await db.update(aiUiBlocks).set({ payload: { ...payload, draft: { ...payload.draft, imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false } } } }).where(eq(aiUiBlocks.id, block!.id));
+   const id = await finishAndPublish(seller, seller.conv, "أزياء");
+   const row = await offerOf(id);
+   assert.deepEqual([row.sellerId, row.unitPriceMinor, row.data.attributes?.condition, row.data.categoryId], [seller.id, 20000, "مستعمل", "fashion"]);
+diff --git a/artifacts/api-server/test/g16-contact-first-polish.test.ts b/artifacts/api-server/test/g16-contact-first-polish.test.ts
+index acf146d..f1a0d69 100644
+--- a/artifacts/api-server/test/g16-contact-first-polish.test.ts
++++ b/artifacts/api-server/test/g16-contact-first-polish.test.ts
+@@ -11,6 +11,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
+ import { contactSharingRequest } from "../src/ai/seller-management";
+ import { users } from "@workspace/db";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+ const run = randomUUID().slice(0, 6);
+@@ -64,7 +65,7 @@ const conversation = async (actor: Actor) => (await request("/ai/conversations",
+ async function publish(seller: Actor, title: string, price: string) {
+   const created = await request("/listings", "POST", {
+     title, description: `${title} — بحالة ممتازة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
+-    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
++    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+   }, seller.cookie);
+   assert.equal(created.status, 201, created.raw);
+   return created.data.id as string;
+@@ -134,7 +135,7 @@ await test("G16-2b uniform phone format: local, 00-prefixed and Arabic-digit num
+   const created = await request("/listings", "POST", {
+     title: `ثلاجة أرقام ${run}`, description: "ثلاجة بحالة ممتازة للاختبار", category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
+     attributes: { condition: "جديد" }, unitPrice: "100", inventoryMode: "LIMITED", availableQuantity: 1, fulfilmentType: "PICKUP",
+-    imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: true },
++    imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: true },
+     contactPhone: "079 123 4567", extraContactPhones: ["00962 79 765 4321", "٠٧٨١١١٢٢٢٣"], paymentMethods: ["CASH_DIRECT"],
+   }, seller.cookie);
+   assert.equal(created.status, 201, created.raw);
+diff --git a/artifacts/api-server/test/g2-smart-conversation.test.ts b/artifacts/api-server/test/g2-smart-conversation.test.ts
+index 96f9570..7c1f0b0 100644
+--- a/artifacts/api-server/test/g2-smart-conversation.test.ts
++++ b/artifacts/api-server/test/g2-smart-conversation.test.ts
+@@ -658,18 +658,19 @@ for (const sellerCase of sellerGeneralityCases) {
+     assert.match(String(corrected.payload.draft.title), /كتاب|برادو|تنظيف|طاولة|حساس/);
+     assert.doesNotMatch(JSON.stringify(corrected.payload.draft.attributes ?? {}), /(?:100%|ضمان|وكالة|بطارية جديدة)/);
+ 
++    // Owner rule: publishing needs a definite price; «no price, take offers» is told so, never promised.
+     const withoutPrice = await deterministicTurn(actor, "لا قصدي بدون سعر، استقبل عروض", conv);
+     assert.equal(withoutPrice.payload.draft.draftId, draftId);
+-    assert.equal(withoutPrice.payload.draft.pricingMode, "OPEN_TO_OFFERS");
+     assert.equal(withoutPrice.payload.draft.unitPrice, undefined);
++    assert.ok((withoutPrice.payload.draftReview?.missingFields ?? []).some((field: any) => field.field === "price"), "price stays required");
+ 
+     current = withoutPrice;
+     const responseForMissing: Record<string, string> = {
+       category: sellerCase.category,
+       title: sellerCase.detail,
+       description: sellerCase.detail,
+-      price: "بدون سعر",
+-      unitPrice: "بدون سعر",
++      price: "150 دينار قابل للتفاوض",
++      unitPrice: "150 دينار قابل للتفاوض",
+       quantity: sellerCase.id === "S-G03" ? "حسب الطلب" : "قطعة واحدة",
+       area: "عمّان",
+       city: "عمّان",
+@@ -707,8 +708,8 @@ for (const sellerCase of sellerGeneralityCases) {
+     const listing = await request(`/listings/${listingId}`, "GET", undefined, actor.cookie);
+     assert.equal(listing.status, 200, listing.raw);
+     assert.equal(listing.data.id, listingId);
+-    assert.equal(listing.data.pricingMode, "OPEN_TO_OFFERS");
+-    assert.equal(listing.data.unitPrice, null);
++    assert.equal(listing.data.pricingMode, "NEGOTIABLE");
++    assert.equal(listing.data.unitPrice, "150.000");
+ 
+     const history = await request(`/ai/conversations/${conv}`, "GET", undefined, actor.cookie);
+     assert.equal(history.status, 200, history.raw);
+@@ -720,7 +721,7 @@ for (const sellerCase of sellerGeneralityCases) {
+   });
+ }
+ 
+-await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is discovered, negotiated, and ordered by a separate buyer", async () => {
++await acceptance("FINAL-SAME-LISTING", "a seller-published negotiable iPhone (definite price, owner rule) is discovered, negotiated, and ordered by a separate buyer", async () => {
+   const flowSeller = await register("same-listing iPhone seller");
+   const flowBuyer = await register("same-listing iPhone buyer");
+   const privatePhones = [flowSeller.phone, flowBuyer.phone, `+965${flowSeller.phone}`, `+965${flowBuyer.phone}`];
+@@ -735,14 +736,18 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
+   assert.ok(draftId);
+   state = await deterministicTurn(flowSeller, "آيفون 16 برو ماكس 256 جيجابايت مستعمل نظيف", conversationId);
+   assert.equal(state.payload.draft.draftId, draftId);
++  // Owner rule: a published listing carries a definite price; «no price, take offers» is answered
++  // with what is possible, and the seller then gives a negotiable price.
+   state = await deterministicTurn(flowSeller, "خله بدون سعر، يستقبل عروض", conversationId);
+-  assert.equal(state.payload.draft.pricingMode, "OPEN_TO_OFFERS");
+-  assert.equal(state.payload.draft.unitPrice, undefined);
++  assert.match(state.body, /يحتاج سعرًا محددًا/u, state.body);
++  state = await deterministicTurn(flowSeller, "350 دينار قابل للتفاوض", conversationId);
++  assert.equal(state.payload.draft.pricingMode, "NEGOTIABLE", state.body);
++  assert.ok(state.payload.draft.unitPrice, state.body);
+ 
+   const answers: Record<string, string> = {
+     category: "إلكترونيات", title: `آيفون 16 برو ماكس مستعمل ${TOKEN}`,
+     description: "آيفون 16 برو ماكس مستعمل، 256 جيجابايت، نظيف",
+-    price: "بدون سعر", unitPrice: "بدون سعر", quantity: "قطعة واحدة",
++    price: "350 دينار", unitPrice: "350 دينار", quantity: "قطعة واحدة",
+     area: CITY, city: CITY, contact: "محادثة فقط", contactPreference: "محادثة فقط",
+     fulfilment: "استلام", payment_methods: "كاش",
+     "attribute:condition": "مستعمل", "attribute:transactionType": "بيع",
+@@ -764,8 +769,8 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
+   const listingId = String(confirmed.payload.resourceId);
+   const listing = await offerOf(listingId);
+   assert.equal(listing.sellerId, flowSeller.id);
+-  assert.equal(listing.pricingMode, "OPEN_TO_OFFERS");
+-  assert.equal(listing.unitPriceMinor, null);
++  assert.equal(listing.pricingMode, "NEGOTIABLE");
++  assert.equal(listing.unitPriceMinor, 350000);
+   // Contact-first release: the seller agreed in the conversation to show its account number.
+   const [flowAccount] = await db.select({ normalizedPhone: users.normalizedPhone }).from(users).where(eq(users.id, flowSeller.id));
+   assert.equal(listing.data.contactPhone, flowAccount!.normalizedPhone, "the seller's consented account number");
+@@ -845,7 +850,7 @@ await acceptance("FINAL-SAME-LISTING", "a seller-published unpriced iPhone is di
+   assert.ok(completedAgreement?.orderId);
+   const [order] = await db.select().from(orders).where(eq(orders.id, completedAgreement!.orderId!));
+   assert.deepEqual([order?.unitPriceMinor, order?.subtotalMinor, order?.platformFeeMinor], [320000, 320000, 16000]);
+-  assert.equal((await offerOf(listingId)).unitPriceMinor, null);
++  assert.equal((await offerOf(listingId)).unitPriceMinor, 350000, "the agreed price never rewrites the public price");
+   assert.equal((await offerOf(listingId)).reservedQuantity, 1);
+   const orderId = completedAgreement!.orderId!;
+   const [orderBeforeContact] = await db.select().from(orders).where(eq(orders.id, orderId));
+@@ -1586,14 +1591,15 @@ await acceptance("G2-36", "cross-seller access is rejected", async () => {
+   await assert.rejects(decideNegotiation({ actorId: sellerTwo.id, negotiationId: L.spareNegotiation!, decision: "ACCEPT", market: JO }), (error: any) => error.status === 404);
+ });
+ 
+-await acceptance("G2-36B", "an unpriced open-to-offers listing can receive a best-price request without inventing a price", async () => {
++await acceptance("G2-36B", "a legacy unpriced listing (stored before the price rule) can receive a best-price request without inventing a price", async () => {
+   const flowSeller = await register("Open price negotiation seller");
+   const flowBuyer = await register("Open price negotiation buyer");
+   const listingId = await publish(
+     flowSeller,
+     `طلب أفضل سعر ${TOKEN}`,
+     "6",
+-    { category: "أزياء", categoryId: "fashion", pricingMode: "OPEN_TO_OFFERS" },
++    // Published with a price (owner rule); the row is then made unpriced below, as legacy data.
++    { category: "أزياء", categoryId: "fashion", pricingMode: "NEGOTIABLE" },
+   );
+   const original = await offerOf(listingId);
+   const conversationId = await conversation(flowBuyer);
+@@ -1667,27 +1673,23 @@ await acceptance("G2-36B", "an unpriced open-to-offers listing can receive a bes
+     assert.equal(lastPrice.payload.negotiation.action, "REQUEST_BEST_PRICE");
+     await deterministicTurn(flowBuyer, "إلغاء", conversationId);
+ 
+-    // Full null-public-price journey through the same negotiation and order authorities.
++    // Full negotiated journey through the same negotiation and order authorities. The listing keeps
++    // a definite public price (owner rule); the agreed price never rewrites it.
+     const orderSeller = await register("Open-price seller");
+     const orderBuyer = await register("Open-price buyer");
+     const orderListingId = await publish(
+       orderSeller,
+       `ماكينة تعبئة أكياس مستعملة ${TOKEN}`,
+-      "9",
++      "400",
+       {
+         category: "أخرى",
+         categoryId: "other",
+-        pricingMode: "OPEN_TO_OFFERS",
++        pricingMode: "NEGOTIABLE",
+         availableQuantity: 1,
+         paymentMethods: ["CASH_DIRECT", "CARD"],
+       },
+     );
+     const orderListing = await offerOf(orderListingId);
+-    await db.update(offers).set({
+-      pricingMode: "OPEN_TO_OFFERS",
+-      unitPriceMinor: null,
+-      data: { ...orderListing.data, negotiable: true },
+-    }).where(eq(offers.id, orderListingId));
+     const orderConversation = await conversation(orderBuyer);
+     await openListing(orderBuyer, String(orderListing.data.title), orderListingId, orderConversation);
+     const paymentCountBefore = (await db.select().from(paymentIntents)).length;
+@@ -1742,7 +1744,7 @@ await acceptance("G2-36B", "an unpriced open-to-offers listing can receive a bes
+       [order!.unitPriceMinor, order!.subtotalMinor, order!.platformFeeMinor, order!.sellerAmountMinor],
+       [330000, 330000, 16500, 313500],
+     );
+-    assert.equal((await offerOf(orderListingId)).unitPriceMinor, null, "the public price stays absent");
++    assert.equal((await offerOf(orderListingId)).unitPriceMinor, 400000, "the agreed price never rewrites the public price");
+     assert.equal((await offerOf(orderListingId)).reservedQuantity, 1, "stock is reserved at order confirmation");
+     assert.equal((await db.select().from(paymentIntents)).length, paymentCountBefore, "no payment provider or real transfer is invoked");
+     const buyerListingView = await request(`/listings/${orderListingId}`, "GET", undefined, orderBuyer.cookie);
+@@ -2587,9 +2589,9 @@ await acceptance("NC-FINAL-05/06/07/08", "new search, general chat, stale confir
+   assert.ok([laptopOne, laptopTwo].includes(second.payload.resourceIds[0]));
+ });
+ 
+-await acceptance("NC-FINAL-09/10/11/12", "unknown listing prices fail every numeric filter and sort after priced results", async () => {
++await acceptance("NC-FINAL-09/10/11/12", "a legacy unpriced row fails every numeric filter and is never shown publicly (owner price rule)", async () => {
+   const cheap = await publish(seller, `فلتر سعري ${TOKEN} أ`, "15", { pricingMode: "FIXED" });
+-  const unknown = await publish(seller, `فلتر سعري ${TOKEN} ب`, "1", { pricingMode: "OPEN_TO_OFFERS" });
++  const unknown = await publish(seller, `فلتر سعري ${TOKEN} ب`, "1", { pricingMode: "NEGOTIABLE" });
+   const high = await publish(seller, `فلتر سعري ${TOKEN} ج`, "30", { pricingMode: "NEGOTIABLE" });
+   await db.update(offers).set({
+     pricingMode: "OPEN_TO_OFFERS",
+@@ -2608,11 +2610,12 @@ await acceptance("NC-FINAL-09/10/11/12", "unknown listing prices fail every nume
+   ]);
+   assert.deepEqual(range.map((listing) => listing.id), [cheap]);
+   const sorted = await run([], "PRICE_ASC");
+-  assert.deepEqual(sorted.map((listing) => listing.id), [cheap, high, unknown]);
++  // Publication requires a definite price, so a row that lost its price is not public at all.
++  assert.deepEqual(sorted.map((listing) => listing.id), [cheap, high]);
+   assert.equal((await offerOf(unknown)).unitPriceMinor, null);
+ });
+ 
+-await acceptance("N05", "comparison identifies an unpriced listing without converting it to a numeric value", async () => {
++await acceptance("N05", "an unpriced listing cannot be published (owner rule); comparison shows each definite price", async () => {
+   const compareSeller = await register("unpriced comparison seller");
+   const compareBuyer = await register("unpriced comparison buyer");
+   const create = async (suffix: string, unitPrice: string | null, pricingMode: string) => {
+@@ -2626,7 +2629,16 @@ await acceptance("N05", "comparison identifies an unpriced listing without conve
+     assert.equal(response.status, 201, response.raw);
+     return String(response.data.id);
+   };
+-  const unknown = await create("بلا سعر", null, "OPEN_TO_OFFERS");
++  const refused = await request("/listings", "POST", {
++    title: `طاولة مقارنة ${TOKEN} بلا سعر`, description: `طاولة مكتب بلا سعر ${TOKEN}`,
++    category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
++    attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
++    inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
++    imageUrl: await uploadListingPhoto(base, compareSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
++  }, compareSeller.cookie);
++  assert.equal(refused.status, 409, refused.raw);
++  assert.equal(refused.data.code, "PUBLICATION_REQUIREMENTS");
++  const unknown = await create("للتفاوض", "22", "NEGOTIABLE");
+   const priced = await create("مسعّرة", "18", "FIXED");
+   const search = await deterministicTurn(compareBuyer, `ابحث عن طاولة مقارنة ${TOKEN}`);
+   assert.ok((search.payload.resourceIds as string[]).includes(unknown));
+@@ -2638,18 +2650,17 @@ await acceptance("N05", "comparison identifies an unpriced listing without conve
+   const unknownIndex = comparison.listings.findIndex((item: any) => item.id === unknown);
+   const pricedIndex = comparison.listings.findIndex((item: any) => item.id === priced);
+   assert.ok(priceRow);
+-  assert.equal(priceRow.values[unknownIndex], "بالاتفاق");
++  assert.match(String(priceRow.values[unknownIndex]), /22\.000 JOD/);
+   assert.match(String(priceRow.values[pricedIndex]), /18\.000 JOD/);
+-  assert.doesNotMatch(JSON.stringify(priceRow.values[unknownIndex]), /0(?:\.0+)?/);
+ });
+ 
+-await acceptance("N24/N25", "canonical seller edits add and remove a public price without rewriting private negotiation history", async () => {
++await acceptance("N24/N25", "canonical seller edits change the public price; removing it takes the listing off public view (owner rule); negotiation history is never rewritten", async () => {
+   const editSeller = await register("canonical price editor");
+   const editBuyer = await register("price edit negotiation buyer");
+   const created = await request("/listings", "POST", {
+     title: `سماعة تعديل السعر ${TOKEN}`, description: `سماعة مستعملة ${TOKEN}`,
+     category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
+-    attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
++    attributes: {}, unitPrice: "20", pricingMode: "NEGOTIABLE",
+     inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
+     imageUrl: await uploadListingPhoto(base, editSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+   }, editSeller.cookie);
+@@ -2675,9 +2686,11 @@ await acceptance("N24/N25", "canonical seller edits add and remove a public pric
+   removePrice.pricingMode = "OPEN_TO_OFFERS";
+   removePrice.negotiable = true;
+   const unpriced = await request(`/listings/${listingId}`, "PATCH", removePrice, editSeller.cookie);
++  // An edit is never blocked (publication-requirements): an unpriced listing simply stops being public.
+   assert.equal(unpriced.status, 200, unpriced.raw);
+-  assert.deepEqual([unpriced.data.pricingMode, unpriced.data.unitPrice], ["OPEN_TO_OFFERS", null]);
+   assert.equal((await offerOf(listingId)).unitPriceMinor, null);
++  const publicNow = await searchMarketplaceListings(JO, { search: `سماعة تعديل السعر ${TOKEN}`, filters: [], conversational: true });
++  assert.ok(!publicNow.some((listing) => listing.id === listingId), "an unpriced listing is not public");
+   const eventsAfter = await db.select().from(negotiationEvents).where(eq(negotiationEvents.negotiationId, historyNegotiation.id));
+   assert.deepEqual(eventsAfter.map((event) => [event.id, event.eventType, event.amountMinor]), eventsBefore.map((event) => [event.id, event.eventType, event.amountMinor]));
+ });
+diff --git a/artifacts/api-server/test/multiturn-context.test.ts b/artifacts/api-server/test/multiturn-context.test.ts
+index 7a040db..949d27e 100644
+--- a/artifacts/api-server/test/multiturn-context.test.ts
++++ b/artifacts/api-server/test/multiturn-context.test.ts
+@@ -21,6 +21,7 @@ import { db, offers, orders, marketplaceInquiries, negotiations, pool } from "@w
+ import app from "../src/app";
+ import type { ConversationModelGateway } from "../src/ai/model-gateway";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+@@ -69,7 +70,7 @@ const ids: Record<string, string> = {};
+ const prices: Record<string, string> = {};
+ async function publish(key: string, body: Record<string, unknown>) {
+   const created = await request("/listings", "POST", {
+-    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
++    area: "خلدا", city: "عمان", imageUrl: await uploadListingPhoto(`${origin}/api`, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
+     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
+   }, seller.cookie);
+   assert.equal(created.status, 201, created.text);
+diff --git a/artifacts/api-server/test/phase1-acceptance.test.ts b/artifacts/api-server/test/phase1-acceptance.test.ts
+index 0965f82..fefa1a4 100644
+--- a/artifacts/api-server/test/phase1-acceptance.test.ts
++++ b/artifacts/api-server/test/phase1-acceptance.test.ts
+@@ -44,6 +44,7 @@ import { startDinarBrowserTestWeb } from "./browser-test-web-server";
+ import { defaultMarketplaceCategoryRules } from "@workspace/api-zod/marketplace-schemas";
+ import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
+ import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+ process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+@@ -607,7 +608,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
+         availableQuantity: Number(draftPayload.draft.availableQuantity),
+         fulfilmentType: draftPayload.draft.fulfilmentType,
+         // Contact-first release: a public listing needs a photo and the seller's consented number.
+-        imageUrl: draftPayload.draft.imageUrl || "https://images.example.test/listing.jpg",
++        imageUrl: draftPayload.draft.imageUrl || await uploadListingPhoto(base, cookie),
+         contactSharing: { phone: true, whatsapp: false },
+       },
+       cookie,
+@@ -777,7 +778,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
+           : Number(payload.draft.availableQuantity ?? "1"),
+         fulfilmentType: payload.draft.fulfilmentType,
+         // Contact-first release: a public listing needs a photo and the seller's consented number.
+-        imageUrl: payload.draft.imageUrl || "https://images.example.test/listing.jpg",
++        imageUrl: payload.draft.imageUrl || await uploadListingPhoto(base, cookie),
+         contactSharing: { phone: true, whatsapp: false },
+       };
+       const created = await request("/listings", "POST", body, cookie);
+diff --git a/artifacts/api-server/test/sc-conversation-routing.test.ts b/artifacts/api-server/test/sc-conversation-routing.test.ts
+index dc227db..c050bdc 100644
+--- a/artifacts/api-server/test/sc-conversation-routing.test.ts
++++ b/artifacts/api-server/test/sc-conversation-routing.test.ts
+@@ -15,6 +15,7 @@ import { db, disputes, offers, pool } from "@workspace/db";
+ import app from "../src/app";
+ import type { ConversationModelGateway } from "../src/ai/model-gateway";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+ let modelCalls = 0;
+@@ -55,7 +56,7 @@ const buyer = await register("مشتري اختبار");
+ const ids: Record<string, string> = {};
+ async function publish(cookie: string, key: string, body: Record<string, unknown>) {
+   const created = await request("/listings", "POST", {
+-    area: "خلدا", city: "عمان", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
++    area: "خلدا", city: "عمان", imageUrl: await uploadListingPhoto(`${origin}/api`, cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, inventoryMode: "LIMITED", availableQuantity: 1,
+     fulfilmentType: "PICKUP", pricingMode: "FIXED", clientRequestId: randomUUID(), attributes: {}, ...body,
+   }, cookie);
+   assert.equal(created.status, 201, created.text);
+diff --git a/artifacts/api-server/test/seller-classification.test.ts b/artifacts/api-server/test/seller-classification.test.ts
+index 3232d93..13a256b 100644
+--- a/artifacts/api-server/test/seller-classification.test.ts
++++ b/artifacts/api-server/test/seller-classification.test.ts
+@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
+ import { and, eq, sql } from "drizzle-orm";
+ import { businessProfiles, connectPartners, db, markets, orders, pool, sellerClassifications, users } from "@workspace/db";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+ process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+@@ -69,7 +70,7 @@ await db.update(users).set({ role: "ADMIN" }).where(eq(users.id, admin.id));
+ async function listing(owner: Actor, input: { title: string; description?: string; price?: string; quantity?: number; categoryId?: string }) {
+   const created = await request("/listings", "POST", {
+     title: `${input.title} ${randomUUID().slice(0, 3)}`, description: `${input.description ?? "للبيع"} — للاختبار فقط لا يباع`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
+-    attributes: {}, unitPrice: input.price ?? "80.000", inventoryMode: "LIMITED", availableQuantity: input.quantity ?? 1, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
++    attributes: {}, unitPrice: input.price ?? "80.000", inventoryMode: "LIMITED", availableQuantity: input.quantity ?? 1, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, owner.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+   }, owner.cookie);
+   assert.equal(created.status, 201, created.raw);
+   return created.data.id as string;
+diff --git a/artifacts/api-server/test/seller-contact-consent.test.ts b/artifacts/api-server/test/seller-contact-consent.test.ts
+index e6d5da3..92fe713 100644
+--- a/artifacts/api-server/test/seller-contact-consent.test.ts
++++ b/artifacts/api-server/test/seller-contact-consent.test.ts
+@@ -21,6 +21,7 @@ import type { ConversationModelGateway } from "../src/ai/model-gateway";
+ import { contactSharingRequest } from "../src/ai/seller-management";
+ import { users } from "@workspace/db";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+ const run = randomUUID().slice(0, 6);
+@@ -74,7 +75,7 @@ const conversation = async (actor: Actor) => (await request("/ai/conversations",
+ async function publish(seller: Actor, title: string, price: string) {
+   const created = await request("/listings", "POST", {
+     title, description: `${title} — بحالة ممتازة للاختبار`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
+-    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
++    attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+   }, seller.cookie);
+   assert.equal(created.status, 201, created.raw);
+   return created.data.id as string;
+diff --git a/artifacts/api-server/test/wave02-d4-d5-seller-journey.test.ts b/artifacts/api-server/test/wave02-d4-d5-seller-journey.test.ts
+index 4c75cf2..8bccf62 100644
+--- a/artifacts/api-server/test/wave02-d4-d5-seller-journey.test.ts
++++ b/artifacts/api-server/test/wave02-d4-d5-seller-journey.test.ts
+@@ -37,6 +37,7 @@ import { resolveSellerEmployeeSession } from "../src/lib/business-delegations";
+ import { INQUIRY_INBOX_TITLE, submitInquiryMessage } from "../src/lib/inquiries";
+ import { openNegotiation } from "../src/lib/negotiations";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ requireSafeReplitDevelopmentDatabase("BDINAR_WAVE02_ACCEPTANCE");
+ process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+@@ -128,7 +129,7 @@ async function publish(actor: Actor, title: string, quantity: number, negotiable
+     availableQuantity: quantity,
+     negotiable,
+     fulfilmentType: "PICKUP",
+-    imageUrl: "https://images.example.test/listing.jpg",
++    imageUrl: await uploadListingPhoto(base, actor.cookie),
+     contactSharing: { phone: true, whatsapp: false },
+     imageUrls: [],
+   }, actor.cookie);
+diff --git a/artifacts/api-server/test/wave04-d10-d12-acceptance.test.ts b/artifacts/api-server/test/wave04-d10-d12-acceptance.test.ts
+index eb81c77..ae26153 100644
+--- a/artifacts/api-server/test/wave04-d10-d12-acceptance.test.ts
++++ b/artifacts/api-server/test/wave04-d10-d12-acceptance.test.ts
+@@ -43,6 +43,7 @@ import { MODEL_CLAIM_WITHHELD, enforceModelAuthority } from "../src/ai/action-re
+ import { marketFor } from "../src/lib/markets";
+ import { DEFAULT_AI_USAGE_POLICY, type AiUsagePolicy } from "../src/lib/ai-usage-policy";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ 
+ // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+ process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+@@ -186,7 +187,7 @@ async function publish(owner: { cookie: string }, key: string, title: string, pr
+     availableQuantity: 20,
+     fulfilmentType: "PICKUP",
+     pricingMode: "FIXED",
+-    imageUrl: "https://images.example.test/listing.jpg",
++    imageUrl: await uploadListingPhoto(`${origin}/api`, owner.cookie),
+     contactSharing: { phone: true, whatsapp: false },
+     imageUrls: [],
+     clientRequestId: randomUUID(),
+-- 
+2.43.0
+

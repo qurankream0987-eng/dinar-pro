@@ -1,0 +1,233 @@
+From 44e88ba756b9df093468e7cf848223cbb55a0be0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 22:02:47 +0000
+Subject: [PATCH] Start screen: old primary buttons with the approved wording;
+ deterministic UI journeys
+
+- Starters, subtitle, composer placeholder and meta use the approved general-assistant wording;
+  the three primary buttons stay as they were (owner decision).
+- Tests: wait for the lazily loaded sign-in card; fixed Jordanian phone with a pinned time zone
+  (no clock or randomness); a declared refused sign-in 401 is an expected rejection; entrance
+  motion check accepts the transform-only LCP entrance.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/dinar/index.html                    |  6 +--
+ .../dinar/src/features/ai/ChatComposer.tsx    |  2 +-
+ .../src/features/ai/ConversationHistory.tsx   | 42 +++++++++----------
+ .../dinar/test/experience-upgrade-browser.mjs | 18 +++++---
+ .../dinar/test/premium-presentation-ui.mjs    |  3 +-
+ artifacts/dinar/test/welcome-actions-ui.mjs   |  5 ++-
+ 6 files changed, 43 insertions(+), 33 deletions(-)
+
+diff --git a/artifacts/dinar/index.html b/artifacts/dinar/index.html
+index dcd772a..c37c58c 100644
+--- a/artifacts/dinar/index.html
++++ b/artifacts/dinar/index.html
+@@ -5,10 +5,10 @@
+     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+     <meta name="theme-color" content="#061321" />
+     <title>JassimAI — جاسم، مساعدك الذكي</title>
+-    <meta name="description" content="مساعدك الذكي للتسوق والبيع والتخطيط والبرمجة وإدارة أعمالك." />
++    <meta name="description" content="جاسم مساعدك الذكي بالعربية: يجيب، يكتب، يبرمج، يخطط ويحلّل، ويساعدك في البيع والشراء وإدارة أعمالك." />
+     <meta name="robots" content="index, follow" />
+-    <meta property="og:title" content="JassimAI" />
+-    <meta property="og:description" content="محادثة موحدة للمساعدة والتسوق والبيع بوضوح." />
++    <meta property="og:title" content="JassimAI — جاسم، مساعدك الذكي" />
++    <meta property="og:description" content="مساعد ذكي عام بالعربية لكل أسئلتك ومهامك، والتجارة إحدى قدراته." />
+     <meta property="og:type" content="website" />
+     <meta name="twitter:card" content="summary" />
+     <link rel="icon" type="image/png" href="%BASE_URL%brand/jassimai-favicon.png" />
+diff --git a/artifacts/dinar/src/features/ai/ChatComposer.tsx b/artifacts/dinar/src/features/ai/ChatComposer.tsx
+index dcc0071..61df666 100644
+--- a/artifacts/dinar/src/features/ai/ChatComposer.tsx
++++ b/artifacts/dinar/src/features/ai/ChatComposer.tsx
+@@ -492,7 +492,7 @@ export const ChatComposer = memo(function ChatComposer({
+           rows={1}
+           maxLength={4000}
+           dir={textDirection(draft) ?? "rtl"}
+-          placeholder="اسأل جاسم..."
++          placeholder={previews.length ? "ماذا تريد أن أفعل بها؟ مثلًا: اشرحها، لخّصها، أو ابحث عن مشابه لها." : "اسأل جاسم..."}
+           aria-label="رسالتك إلى JassimAI"
+           data-testid="input-ai-composer"
+           className="block min-h-[42px] max-h-44 min-w-0 flex-1 resize-none bg-transparent px-3 py-2 text-base leading-7 outline-none placeholder:text-muted-foreground"
+diff --git a/artifacts/dinar/src/features/ai/ConversationHistory.tsx b/artifacts/dinar/src/features/ai/ConversationHistory.tsx
+index dc776ee..e8d4bb6 100644
+--- a/artifacts/dinar/src/features/ai/ConversationHistory.tsx
++++ b/artifacts/dinar/src/features/ai/ConversationHistory.tsx
+@@ -11,11 +11,11 @@ import {
+   ShoppingCart,
+   Store,
+   ChartColumn,
+-  Image,
++  FileText,
++  GraduationCap,
++  Paperclip,
+   Megaphone,
+   ScanSearch,
+-  CalendarCheck,
+-  Code2,
+   Copy,
+   Lightbulb,
+   MoreHorizontal,
+@@ -42,10 +42,10 @@ export type WelcomeAction = {
+     | "buy"
+     | "sell"
+     | "compare"
+-    | "image"
+-    | "code"
+-    | "plan"
+-    | "idea"
++    | "attach"
++    | "summarize"
++    | "learn"
++    | "solve"
+     | "advertise"
+     | "analyze";
+   label: string;
+@@ -79,24 +79,24 @@ export const PRIMARY_ACTIONS: readonly WelcomeAction[] = [
+   },
+ ];
+ export const STARTERS: readonly WelcomeAction[] = [
+-  { id: "image", label: "ابحث بالصور", icon: Image, attachment: true },
++  { id: "attach", label: "أرفق صورة أو مستندًا", icon: Paperclip, attachment: true },
+   {
+-    id: "code",
+-    label: "ساعدني في البرمجة",
+-    icon: Code2,
+-    prefill: "ساعدني في البرمجة: ",
++    id: "summarize",
++    label: "لخّص لي نصًا",
++    icon: FileText,
++    prefill: "لخّص لي هذا النص: ",
+   },
+   {
+-    id: "plan",
+-    label: "خطط معي",
+-    icon: CalendarCheck,
+-    prefill: "ساعدني أخطط لـ ",
++    id: "learn",
++    label: "علّمني شيئًا جديدًا",
++    icon: GraduationCap,
++    prefill: "علّمني عن ",
+   },
+   {
+-    id: "idea",
+-    label: "اقترح فكرة",
++    id: "solve",
++    label: "ساعدني في حل مشكلة",
+     icon: Lightbulb,
+-    prefill: "اقترح لي فكرة عن: ",
++    prefill: "أواجه مشكلة وأريد مساعدتك في حلها: ",
+   },
+   {
+     id: "advertise",
+@@ -357,12 +357,12 @@ export const Welcome = memo(function Welcome({
+       <div className="ai-welcome-copy">
+         <InteractiveLogo />
+         <h1>كيف أساعدك اليوم؟</h1>
+-        <p>اسأل عن أي شيء، أو اشترِ وبِع بالمحادثة.</p>
++        <p>اسألني عن أي شيء، أو كلّفني بمهمة — من الكتابة والتخطيط إلى البيع والشراء.</p>
+       </div>
+       <div
+         className="premium-primary-actions"
+         role="group"
+-        aria-label="التسوق والبيع والمقارنة"
++        aria-label="ابدأ مع جاسم"
+       >
+         {PRIMARY_ACTIONS.map((action) => (
+           <button
+diff --git a/artifacts/dinar/test/experience-upgrade-browser.mjs b/artifacts/dinar/test/experience-upgrade-browser.mjs
+index 407f11d..30227cd 100644
+--- a/artifacts/dinar/test/experience-upgrade-browser.mjs
++++ b/artifacts/dinar/test/experience-upgrade-browser.mjs
+@@ -110,7 +110,9 @@ async function openRegisteredUserJourney(browser, { clientIp } = {}) {
+     const status = response.status();
+     const path = new URL(response.url()).pathname;
+     const injectedIdentityFailure = status === 503 && path === "/api/auth/me" && identityFailures.has(page);
+-    if (((status === 404 || status === 409) && path.startsWith("/api/")) || injectedIdentityFailure) {
++    // A refused sign-in (wrong password, asserted by the journey through the card's alert) is an expected 401.
++    const refusedSignIn = status === 401 && path === "/api/auth/login" && response.request().method() === "POST";
++    if (((status === 404 || status === 409) && path.startsWith("/api/")) || injectedIdentityFailure || refusedSignIn) {
+       expectedHttpRejections.push({ status, path });
+       apiRejectionCounts.set(status, (apiRejectionCounts.get(status) ?? 0) + 1);
+     }
+@@ -119,7 +121,7 @@ async function openRegisteredUserJourney(browser, { clientIp } = {}) {
+     if (message.type() !== "error") return;
+     // Chromium reports fetch()'s expected authorization rejections as console errors.
+     // The test asserts the actual 404/409 responses; 503 is accepted only for the explicit local identity fault above.
+-    const match = message.text().match(/Failed to load resource: the server responded with a status of (404|409|503)/u);
++    const match = message.text().match(/Failed to load resource: the server responded with a status of (401|404|409|503)/u);
+     if (match) {
+       const status = Number(match[1]);
+       const count = apiRejectionCounts.get(status) ?? 0;
+@@ -437,10 +439,10 @@ try {
+     try {
+       let turns = 0;
+       page.on("request", (requestEvent) => { if (/\/ai\/conversations\/[^/]+\/turns$|\/ai\/conversations$/u.test(requestEvent.url()) && requestEvent.method() === "POST") turns += 1; });
+-      await page.getByTestId("button-prompt-ساعدني في البرمجة").click();
++      await page.getByTestId("button-prompt-لخّص لي نصًا").click();
+       await page.waitForFunction(() => document.activeElement?.getAttribute("data-testid") === "input-ai-composer", undefined, { timeout: 3_000 }).catch(() => {});
+       const state = await page.evaluate(() => ({ value: document.querySelector('[data-testid="input-ai-composer"]').value, focused: document.activeElement?.getAttribute("data-testid") }));
+-      check(state.value === "ساعدني في البرمجة: " && state.focused === "input-ai-composer", "prefill placed in a focused composer", JSON.stringify(state));
++      check(state.value === "لخّص لي هذا النص: " && state.focused === "input-ai-composer", "prefill placed in a focused composer", JSON.stringify(state));
+       await page.waitForTimeout(400);
+       check(turns === 0 && (await page.locator('[data-testid^="message-user-"]').count()) === 0, "nothing was sent");
+     } finally {
+@@ -1526,6 +1528,8 @@ try {
+         const sell = `ابي ابيع كاميرا كانون ${token}`;
+         await send(page, sell);
+         const register = await send(page, "ابي افتح حساب عندكم");
++        // The sign-in form is a lazily loaded surface: wait for it to mount (bounded) before counting.
++        await register.locator.getByTestId("guest-sign-in-card").waitFor({ timeout: 15_000 }).catch(() => {});
+         check((await register.locator.getByTestId("guest-sign-in-card").count()) === 1, "«ابي افتح حساب عندكم» opens the sign-in card in the conversation");
+         check(await register.locator.getByRole("heading", { name: "أنشئ حسابك" }).isVisible(), "a sign-up request opens the card on the register form");
+         // The guest's own words for signing in, then the account button: one live form, never a stack.
+@@ -2072,8 +2076,12 @@ try {
+   await journey("registered-phone-signup", async () => {
+     const { context, page } = await openRegisteredUserJourney(browser, { clientIp: "198.18.202.11" });
+     try {
++      // Sign-up pre-selects the phone country from the device time zone: pin it to Jordan (the launch
++      // market) so the journey does not depend on the machine's own zone.
++      await (await context.newCDPSession(page)).send("Emulation.setTimezoneOverride", { timezoneId: "Asia/Amman" });
+       await page.goto("/register", { waitUntil: "domcontentloaded" });
+-      const phone = String(50_000_000 + ((Date.now() + process.pid) % 999_000));
++      // Deterministic (no clock or randomness): each run uses its own fresh disposable database.
++      const phone = "790424242";
+       const password = `LocalOnly-${crypto.randomUUID()}!`;
+       await page.locator('input[name="displayName"]').fill(`مستخدم تدقيق ${process.env.XP_TOKEN}`);
+       await page.locator('input[name="phoneNumber"]').fill(phone);
+diff --git a/artifacts/dinar/test/premium-presentation-ui.mjs b/artifacts/dinar/test/premium-presentation-ui.mjs
+index e81a9fc..d6e6625 100644
+--- a/artifacts/dinar/test/premium-presentation-ui.mjs
++++ b/artifacts/dinar/test/premium-presentation-ui.mjs
+@@ -59,7 +59,8 @@ export async function verifyPremiumPresentation({ browser, contextFor, openConve
+       check(initialLayout.composerVisible && focusedLayout.composerVisible, "composer must stay visible before and during typing");
+       check(focus.active && focus.value === "اختبار الكتابة" && (focus.outline !== "none" || beforeFocus.border !== afterFocus.border || beforeFocus.shadow !== afterFocus.shadow), "visible keyboard focus and responsive input");
+       check(!initialLayout.unnamed.length && !errors.length, "named controls and no page errors");
+-      check(preference === "reduce" ? entrance.every(n => n >= .999) && reduced : entrance.some(n => n < .99), `motion preference must control visible entrance${preference === "reduce" ? ` ${JSON.stringify({ entrance: entrance.filter(n => n < .999).slice(0, 3), moving: motionOf.filter(item => !(item.transition.split(",").every(t => parseFloat(t) === 0) && item.animation === "none")).slice(0, 3) })}` : ""}`);
++      // No preference: a visible entrance (fade, or the settle motion kept after the G-UX-05 LCP work).
++      check(preference === "reduce" ? entrance.every(n => n >= .999) && reduced : entrance.some(n => n < .99) || motionOf.some(item => item.animation !== "none"), `motion preference must control visible entrance${preference === "reduce" ? ` ${JSON.stringify({ entrance: entrance.filter(n => n < .999).slice(0, 3), moving: motionOf.filter(item => !(item.transition.split(",").every(t => parseFloat(t) === 0) && item.animation === "none")).slice(0, 3) })}` : ""}`);
+       runs.push({ viewport, preference, initialLayout, focusedLayout, focus, beforeFocus, afterFocus, entrance, performance, reduced, errors });
+       await context.close();
+     }
+diff --git a/artifacts/dinar/test/welcome-actions-ui.mjs b/artifacts/dinar/test/welcome-actions-ui.mjs
+index 13a21ae..b1e2d6a 100644
+--- a/artifacts/dinar/test/welcome-actions-ui.mjs
++++ b/artifacts/dinar/test/welcome-actions-ui.mjs
+@@ -3,8 +3,9 @@ export async function verifyWelcomeActions({ browser, contextFor, openConversati
+   const failures = [], runs = [];
+   const actions = [
+     ['buy','welcome-buy','send'], ['sell','welcome-sell','send'], ['compare','welcome-compare','compose'],
+-    ['image','button-prompt-ابحث بالصور','image'], ['code','button-prompt-ساعدني في البرمجة','compose'],
+-    ['plan','button-prompt-خطط معي','compose'], ['idea','button-prompt-اقترح فكرة','compose'],
++    ['attach','button-prompt-أرفق صورة أو مستندًا','image'],
++    ['summarize','button-prompt-لخّص لي نصًا','compose'], ['learn','button-prompt-علّمني شيئًا جديدًا','compose'],
++    ['solve','button-prompt-ساعدني في حل مشكلة','compose'],
+     ['advertise','button-prompt-أنشئ إعلانًا','compose'], ['analyze','button-prompt-حلّل منتجي','compose'],
+   ];
+   for (const actor of ['buyer', 'anonymous']) {
+-- 
+2.43.0
+

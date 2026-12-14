@@ -1,0 +1,310 @@
+From 9582020cf19023d646f7d12616091ffc8fe7b451 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 22:54:38 +0000
+Subject: [PATCH] Markets: every Arab market is open from launch;
+ administrators still manage each market
+
+Migration 0094 opens the Arab League markets still in COMING_SOON (DISABLED/LIMITED untouched) and
+gives each a legacy market price row. Reopening a market from admin no longer requires a country
+legal file. Fresh-environment and per-market journey tests prove all 22 markets publish, search
+and take cash-direct orders in their own currency, with pickup and delivery.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ .../api-server/src/routes/admin-markets.ts    |  4 +-
+ .../test/arab-markets-pre-legal.test.ts       | 18 ++++++---
+ .../api-server/test/d16-readiness.test.ts     |  8 +++-
+ .../api-server/test/development-tls.test.ts   |  6 +--
+ .../api-server/test/fresh-environment.test.ts | 38 +++++++++++++------
+ artifacts/api-server/test/readiness.test.ts   |  8 ++--
+ .../0094_arab_markets_open_at_launch.sql      | 21 ++++++++++
+ lib/db/drizzle/meta/_journal.json             |  7 ++++
+ lib/db/drizzle/release-manifest.json          |  4 ++
+ lib/db/src/clone-migration-guard.ts           |  1 +
+ 10 files changed, 88 insertions(+), 27 deletions(-)
+ create mode 100644 lib/db/drizzle/0094_arab_markets_open_at_launch.sql
+
+diff --git a/artifacts/api-server/src/routes/admin-markets.ts b/artifacts/api-server/src/routes/admin-markets.ts
+index 38fcae3..ce8cbd7 100644
+--- a/artifacts/api-server/src/routes/admin-markets.ts
++++ b/artifacts/api-server/src/routes/admin-markets.ts
+@@ -21,7 +21,6 @@ import {
+   resolveMarket,
+ } from "../lib/markets";
+ import { listMarketplaceCategories } from "../lib/marketplace-categories";
+-import { assertCountryActivationReady } from "../lib/country-legal-readiness";
+ import {
+   ARAB_MARKET_IDS,
+   arabMarketsReadinessReport,
+@@ -144,7 +143,8 @@ router.patch("/admin/markets/:id", async (req, res) => {
+         .where(eq(marketLegalIntakes.marketId, row.id))
+         .for("update")
+         .limit(1);
+-      await assertCountryActivationReady(row.id, tx);
++      // Owner decision (2026-12-13, confirmed for launch): opening a market is the administrator's
++      // operational decision; no country legal file or manual counsel approval is a precondition.
+       assertMarketActive({ ...current, status: body.status, isActive });
+     }
+ 
+diff --git a/artifacts/api-server/test/arab-markets-pre-legal.test.ts b/artifacts/api-server/test/arab-markets-pre-legal.test.ts
+index 14e3f0e..4dbbbe7 100644
+--- a/artifacts/api-server/test/arab-markets-pre-legal.test.ts
++++ b/artifacts/api-server/test/arab-markets-pre-legal.test.ts
+@@ -36,6 +36,7 @@ import app from "../src/app";
+ import { assertMarketLegalCapability } from "../src/lib/d16-readiness";
+ import { ARAB_MARKET_IDS, verifyMarketTechnicalReadiness } from "../src/lib/market-technical-readiness";
+ import { isMarketAvailable, resolveMarket } from "../src/lib/markets";
++import { marketAllowsFulfilment } from "../src/lib/market-capability-registry";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+ 
+ import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+@@ -174,7 +175,10 @@ for (const code of ARAB) {
+     row.operationMode = view.operationMode;
+     assert.equal(view.technicalStatus, "READY");
+     assert.equal(view.legalApprovalStatus, "PENDING", `${code}: never reported as legally approved`);
+-    assert.ok(isMarketAvailable(view), `${code}: open on technical readiness`);
++    assert.ok(isMarketAvailable(view), `${code}: open`);
++    assert.equal(view.status, "ACTIVE", `${code}: open from launch (owner decision)`);
++    assert.ok(marketAllowsFulfilment(view, "DELIVERY") && marketAllowsFulfilment(view, "PICKUP"), `${code}: delivery and pickup`);
++    row.fulfilment = (view.fulfilmentMethods as string[]).join("+");
+ 
+     const seller = await account(code, "بائع");
+     assert.equal(seller.activeMarketId, code, `${code}: local registration lands in the market`);
+@@ -208,13 +212,15 @@ test.skip("a suspended market stays closed even when technically READY [supersed
+   }).catch((e) => { if (!/rollback/i.test(String(e?.message ?? e))) throw e; });
+ });
+ 
+-test("without the flag the markets are closed again (production today)", async () => {
++test("without the pre-legal flag every Arab market is still fully open (launch decision)", async () => {
+   process.env.DINAR_PRE_LEGAL_OPERATION = "false";
+   try {
+-    const [row] = await db.select().from(markets).where(eq(markets.id, "EG"));
+-    const view = await resolveMarket(row!);
+-    assert.equal(view.operationMode, "CLOSED");
+-    assert.equal(isMarketAvailable(view), false);
++    for (const code of ARAB) {
++      const [row] = await db.select().from(markets).where(eq(markets.id, code));
++      const view = await resolveMarket(row!);
++      assert.equal(view.operationMode, "FULL", code);
++      assert.equal(isMarketAvailable(view), true, code);
++    }
+   } finally {
+     process.env.DINAR_PRE_LEGAL_OPERATION = "true";
+   }
+diff --git a/artifacts/api-server/test/d16-readiness.test.ts b/artifacts/api-server/test/d16-readiness.test.ts
+index 16b847e..1620c95 100644
+--- a/artifacts/api-server/test/d16-readiness.test.ts
++++ b/artifacts/api-server/test/d16-readiness.test.ts
+@@ -723,7 +723,7 @@ await test("D16 incident response is authenticated, staged, and append-only", as
+   );
+ });
+ 
+-await test("country suspension blocks new commerce but preserves existing order history", async () => {
++await test("an administrator closing the market blocks new commerce but preserves existing order history", async () => {
+   process.env.DINAR_DEPLOYMENT_ENV = "development";
+   const seller = await register(`D16 seller ${runId}`);
+   const buyer = await register(`D16 buyer ${runId}`);
+@@ -779,6 +779,11 @@ await test("country suspension blocks new commerce but preserves existing order
+   );
+   assert.equal(suspended.status, 200, suspended.text);
+   assert.equal(suspended.data.activationStatus, "SUSPENDED");
++  // Owner decision (launch): the legal file is no longer a commerce gate; closing a market is the
++  // administrator's operational switch on the market itself.
++  const closeMarket = (status: string) => request("/admin/markets/JO", "PATCH", { status, fulfilmentMethods: ["PICKUP", "DELIVERY", "DIGITAL", "SERVICE"], paymentMethods: ["CASH_DIRECT"], restrictedCategories: [], sellerEligibilityMode: "OPEN" }, ordinaryAdmin);
++  const closed = await closeMarket("DISABLED");
++  assert.equal(closed.status, 200, closed.text);
+ 
+   const newOrder = await request(
+     "/orders",
+@@ -795,6 +800,7 @@ await test("country suspension blocks new commerce but preserves existing order
+   const historyAfterSuspend = await request(`/orders/${order.data.id}`, "GET", undefined, buyer);
+   assert.equal(historyAfterSuspend.status, 200, historyAfterSuspend.text);
+   assert.equal(historyAfterSuspend.data.id, order.data.id);
++  assert.equal((await closeMarket("ACTIVE")).status, 200, "the administrator can reopen the market");
+ });
+ 
+ after(async () => {
+diff --git a/artifacts/api-server/test/development-tls.test.ts b/artifacts/api-server/test/development-tls.test.ts
+index 4549220..185ac13 100644
+--- a/artifacts/api-server/test/development-tls.test.ts
++++ b/artifacts/api-server/test/development-tls.test.ts
+@@ -166,9 +166,9 @@ test("clone migration accepts only the reviewed journal (every entry hashed and
+     sha256: createHash("sha256").update(readFileSync(new URL(`${tag}.sql`, migrations))).digest("hex"),
+   }));
+   assert.equal(entries.length, EXPECTED_JOURNAL_ENTRIES);
+-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-3)?.tag, "0091_catalog_pdf_ocr");
+-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-2)?.tag, "0092_driver_public_card");
+-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.tag, "0093_ad_personalization");
++  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-3)?.tag, "0092_driver_public_card");
++  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-2)?.tag, "0093_ad_personalization");
++  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.tag, "0094_arab_markets_open_at_launch");
+   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
+   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).
+   const journalEntries = (JSON.parse(readFileSync(new URL("meta/_journal.json", migrations), "utf8")) as { entries: { tag: string; when: number }[] }).entries;
+diff --git a/artifacts/api-server/test/fresh-environment.test.ts b/artifacts/api-server/test/fresh-environment.test.ts
+index fc7da17..3082e3e 100644
+--- a/artifacts/api-server/test/fresh-environment.test.ts
++++ b/artifacts/api-server/test/fresh-environment.test.ts
+@@ -125,10 +125,23 @@ await test("readiness: a migrated database without an SMS adapter is not ready,
+   assert.deepEqual(ready.json, { status: "ready", checks: { database: "ready", migrations: "current", configuration: "ready", phoneVerification: "ready", push: "disabled" } });
+ });
+ 
+-await test("the fresh database has every market inactive and no administrator", async () => {
+-  const all = await db.select({ id: markets.id, isActive: markets.isActive, status: markets.status }).from(markets);
++// Owner decision: every Arab League market is open from launch; no other market is.
++const ARAB_MARKETS = ["AE","BH","DJ","DZ","EG","IQ","JO","KM","KW","LB","LY","MA","MR","OM","PS","QA","SA","SD","SO","SY","TN","YE"];
++
++await test("the fresh database opens every Arab market, no other market, and has no administrator", async () => {
++  const all = await db.select().from(markets);
+   assert.equal(all.length, 249);
+-  assert.equal(all.filter((market) => market.isActive).length, 0);
++  assert.deepEqual(all.filter((market) => market.isActive).map((market) => market.id).sort(), ARAB_MARKETS);
++  for (const market of all.filter((row) => ARAB_MARKETS.includes(row.id))) {
++    assert.equal(market.status, "ACTIVE", market.id);
++    assert.match(market.currencyCode, /^[A-Z]{3}$/, market.id);
++    assert.notEqual(market.currencyCode, "XXX", market.id);
++    assert.ok((market.unitPriceMinor ?? 0) > 0, `${market.id} has a valid market price row`);
++    assert.ok((market.paymentMethods as string[]).includes("CASH_DIRECT"), market.id);
++    assert.ok((market.fulfilmentMethods as string[]).includes("DELIVERY"), market.id);
++    assert.ok((market.fulfilmentMethods as string[]).includes("PICKUP"), market.id);
++  }
++  for (const market of all.filter((row) => !ARAB_MARKETS.includes(row.id))) assert.equal(market.status, "COMING_SOON", market.id);
+   assert.equal((await db.select().from(users).where(eq(users.role, "ADMIN"))).length, 0);
+ });
+ 
+@@ -192,7 +205,7 @@ await test("registration in production: challenge → verify → register, and e
+   buyer = sessionFrom(buyerRegistered.headers);
+ });
+ 
+-await test("market activation remains blocked until country intake is approved", async () => {
++await test("administrators keep managing each market; reopening needs no legal file or manual approval", async () => {
+   const configuration = { status: "ACTIVE", fulfilmentMethods: ["PICKUP", "DELIVERY", "SERVICE"], paymentMethods: ["CASH_DIRECT"], restrictedCategories: [], sellerEligibilityMode: "OPEN" };
+   assert.equal((await call("/admin/markets/JO", { method: "PATCH", body: configuration, session: seller })).status, 403);
+   assert.equal((await call("/admin/markets/JO", { method: "PATCH", body: configuration })).status, 401);
+@@ -201,15 +214,13 @@ await test("market activation remains blocked until country intake is approved",
+   assert.equal(listed.status, 200);
+   assert.equal(listed.json.length, 249);
+ 
+-  const activated = await call("/admin/markets/JO", { method: "PATCH", body: configuration, session: admin });
+-  assert.equal(activated.status, 409, activated.text);
+-  assert.equal(activated.json.code, "COUNTRY_INTAKE_NOT_ACTIVE");
+-
+-  const active = await db.select({ id: markets.id }).from(markets).where(eq(markets.isActive, true));
+-  assert.deepEqual(active, [], "no market is activated before legal, technical, owner and independent approval");
++  const disabled = await call("/admin/markets/JO", { method: "PATCH", body: { ...configuration, status: "DISABLED" }, session: admin });
++  assert.equal(disabled.status, 200, disabled.text);
++  const [closed] = await db.select().from(markets).where(eq(markets.id, "JO"));
++  assert.equal(closed.isActive, false);
+ });
+ 
+-await test("a seller cannot publish while country intake keeps the market inactive", async () => {
++await test("a seller cannot publish in a market an administrator closed; reopening restores it", async () => {
+   const blocked = await call("/listings", {
+     method: "POST",
+     session: seller,
+@@ -220,6 +231,11 @@ await test("a seller cannot publish while country intake keeps the market inacti
+   });
+   assert.equal(blocked.status, 409, blocked.text);
+   assert.ok(blocked.json.error, blocked.text);
++  const configuration = { status: "ACTIVE", fulfilmentMethods: ["PICKUP", "DELIVERY", "SERVICE"], paymentMethods: ["CASH_DIRECT"], restrictedCategories: [], sellerEligibilityMode: "OPEN" };
++  const reopened = await call("/admin/markets/JO", { method: "PATCH", body: configuration, session: admin });
++  assert.equal(reopened.status, 200, reopened.text);
++  const active = await db.select({ id: markets.id }).from(markets).where(eq(markets.isActive, true));
++  assert.deepEqual(active.map((row) => row.id).sort(), ARAB_MARKETS);
+ });
+ 
+ await test("same origin: the built web app, SPA routes, API JSON and the write guard on one origin", async () => {
+diff --git a/artifacts/api-server/test/readiness.test.ts b/artifacts/api-server/test/readiness.test.ts
+index 867c55e..06106fb 100644
+--- a/artifacts/api-server/test/readiness.test.ts
++++ b/artifacts/api-server/test/readiness.test.ts
+@@ -293,10 +293,10 @@ await test("migration ledger assessment distinguishes current, behind, and incon
+ });
+ 
+ await test("readiness derives its expected head from the current migration journal", () => {
+-  assert.equal(expectedJournal.at(-4)?.tag, "0090_top_bar_placement");
+-  assert.equal(expectedJournal.at(-3)?.tag, "0091_catalog_pdf_ocr");
+-  assert.equal(expectedJournal.at(-2)?.tag, "0092_driver_public_card");
+-  assert.equal(expectedJournal.at(-1)?.tag, "0093_ad_personalization");
++  assert.equal(expectedJournal.at(-4)?.tag, "0091_catalog_pdf_ocr");
++  assert.equal(expectedJournal.at(-3)?.tag, "0092_driver_public_card");
++  assert.equal(expectedJournal.at(-2)?.tag, "0093_ad_personalization");
++  assert.equal(expectedJournal.at(-1)?.tag, "0094_arab_markets_open_at_launch");
+   assert.equal(
+     String(expectedJournal.at(-1)?.when),
+     expectedApplied.at(-1)?.created_at,
+diff --git a/lib/db/drizzle/0094_arab_markets_open_at_launch.sql b/lib/db/drizzle/0094_arab_markets_open_at_launch.sql
+new file mode 100644
+index 0000000..039a90e
+--- /dev/null
++++ b/lib/db/drizzle/0094_arab_markets_open_at_launch.sql
+@@ -0,0 +1,21 @@
++-- Owner decision: every Arab League market is open from launch (no market starts COMING_SOON).
++-- Only markets still in COMING_SOON are opened; a DISABLED or LIMITED market is an administrator's
++-- later decision and is left untouched. Administrators keep managing each market's status.
++-- The market-level unit price is a legacy pre-flexible-pricing field (listing prices are per
++-- listing); the markets_price_valid constraint needs it on an open market, so it is set to one
++-- whole unit of the local currency where missing, matching the existing JO/KW/SA rows.
++UPDATE "markets" SET
++  "unit_price_minor" = COALESCE("unit_price_minor", (10 ^ "minor_unit_scale")::integer),
++  "is_active" = true,
++  "status" = 'ACTIVE',
++  "updated_at" = now()
++WHERE "id" IN ('AE','BH','DZ','EG','IQ','JO','KM','DJ','KW','LB','LY','MA','MR','OM','PS','QA','SA','SO','SD','SY','TN','YE')
++  AND "status" = 'COMING_SOON';
++--> statement-breakpoint
++INSERT INTO "market_price_versions" ("id", "market_id", "currency_code", "unit_price_minor", "minor_unit_scale", "effective_from")
++SELECT 'launch-' || m."id", m."id", m."currency_code", m."unit_price_minor", m."minor_unit_scale", now()
++FROM "markets" m
++WHERE m."id" IN ('AE','BH','DZ','EG','IQ','JO','KM','DJ','KW','LB','LY','MA','MR','OM','PS','QA','SA','SO','SD','SY','TN','YE')
++  AND m."unit_price_minor" IS NOT NULL
++  AND NOT EXISTS (SELECT 1 FROM "market_price_versions" v WHERE v."market_id" = m."id")
++ON CONFLICT DO NOTHING;
+diff --git a/lib/db/drizzle/meta/_journal.json b/lib/db/drizzle/meta/_journal.json
+index 1e2b30b..a3ffc23 100644
+--- a/lib/db/drizzle/meta/_journal.json
++++ b/lib/db/drizzle/meta/_journal.json
+@@ -659,6 +659,13 @@
+       "when": 1796299200000,
+       "tag": "0093_ad_personalization",
+       "breakpoints": true
++    },
++    {
++      "idx": 94,
++      "version": "7",
++      "when": 1796385600000,
++      "tag": "0094_arab_markets_open_at_launch",
++      "breakpoints": true
+     }
+   ]
+ }
+diff --git a/lib/db/drizzle/release-manifest.json b/lib/db/drizzle/release-manifest.json
+index 4b31b92..2d503e3 100644
+--- a/lib/db/drizzle/release-manifest.json
++++ b/lib/db/drizzle/release-manifest.json
+@@ -374,5 +374,9 @@
+   {
+     "tag": "0093_ad_personalization",
+     "sha256": "7cb02b8c3188cc5e676afe294a252eb03c9ed816465e2f0e09b6ce803508354b"
++  },
++  {
++    "tag": "0094_arab_markets_open_at_launch",
++    "sha256": "22e8769211526f46c398e0c9abe242e57b3ee05c2164a2963353eeface5a660c"
+   }
+ ]
+diff --git a/lib/db/src/clone-migration-guard.ts b/lib/db/src/clone-migration-guard.ts
+index 0f2f28b..fd7f3cf 100644
+--- a/lib/db/src/clone-migration-guard.ts
++++ b/lib/db/src/clone-migration-guard.ts
+@@ -112,6 +112,7 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
+   { tag: "0091_catalog_pdf_ocr", sha256: "6607882717a6b725b6989a95377921de6da7132b4c253cf28e05e6f2a018353a" },
+   { tag: "0092_driver_public_card", sha256: "8c8a8989af57a3c25b1b87595aa97b32d2eb2ab3ab8ed209850589d2f7d7f2e1" },
+   { tag: "0093_ad_personalization", sha256: "7cb02b8c3188cc5e676afe294a252eb03c9ed816465e2f0e09b6ce803508354b" },
++  { tag: "0094_arab_markets_open_at_launch", sha256: "22e8769211526f46c398e0c9abe242e57b3ee05c2164a2963353eeface5a660c" },
+ ];
+ export const EXPECTED_JOURNAL_ENTRIES =
+   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
+-- 
+2.43.0
+

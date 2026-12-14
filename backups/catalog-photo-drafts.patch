@@ -1,0 +1,541 @@
+From 6b1526e7aef11e3b10e318e11ac595bcdbe2bc27 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 22:23:26 +0000
+Subject: [PATCH] PDF catalog import: products without a photo are kept as the
+ merchant's drafts
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Owner decision: publication needs a real photo uploaded to Jassim. On approval, a product whose
+PDF has no photo is saved as the merchant's draft (exact price, 1B options, area, fulfilment,
+phone consent, import trace) instead of being refused; the merchant adds a photo and publishes it
+through the existing create path, where every listing check runs. A draft obeys the same text
+rule as a listing (no phone or link in the title or description).
+
+The card says so honestly: the confirmation separates what becomes public now from what is kept
+as a draft, the report explains why and what to do, and a draft is labelled «أضف صورة لنشرها».
+
+Tests follow the decision; the dormant checkout engine is exercised in RV-11 only, scoped and
+restored; the browser suite serves published photos like any listing photo.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ .../src/lib/catalog-import/service.ts         | 19 ++++++++--
+ .../catalog-import-browser-journey.test.ts    | 13 ++++++-
+ ...atalog-import-edge-browser-journey.test.ts | 12 ++++--
+ .../test/catalog-import-lifecycle.test.ts     | 20 ++++++++--
+ .../catalog-import-publication-safety.test.ts |  6 ++-
+ .../test/catalog-import-review.test.ts        | 37 +++++++++++++++----
+ .../api-server/test/catalog-import.test.ts    | 22 +++++++----
+ .../ai/catalog-import/CatalogImportCard.tsx   | 13 ++++---
+ .../ai/catalog-import/catalog-import-model.ts | 11 +++++-
+ .../dinar/test/catalog-import-card.test.tsx   |  8 +++-
+ artifacts/dinar/test/catalog-import-ui.mjs    | 12 ++++--
+ 11 files changed, 134 insertions(+), 39 deletions(-)
+
+diff --git a/artifacts/api-server/src/lib/catalog-import/service.ts b/artifacts/api-server/src/lib/catalog-import/service.ts
+index 8a623c2..95a0e9a 100644
+--- a/artifacts/api-server/src/lib/catalog-import/service.ts
++++ b/artifacts/api-server/src/lib/catalog-import/service.ts
+@@ -34,6 +34,7 @@ import { createPrivateListingPhotoSnapshot } from "../listing-photos";
+ import { productOptionsEnabled, setListingOptions } from "../product-options";
+ import { resolveMarketplaceCategory } from "../marketplace-categories";
+ import { createListingForActor } from "../../routes/marketplace";
++import { findListingContactText, listingContactTextRefusal } from "../listing-contact";
+ import { readPdf, PDF_LIMITS, type RawImage, type PdfReadFailure } from "./pdf-reader";
+ import { pageLines } from "./lines";
+ import { extractProducts, type ExtractedItem } from "./extract";
+@@ -598,11 +599,13 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market:
+         input.intents.push(intent);
+         photo = await createPrivateListingPhotoSnapshot(ownerId, "image/png", bytes as Buffer, catalogPhotoSnapshotPath(ownerId, listingId));
+       } catch {
+-        photo = undefined; // The product is still published; the report says the image was not kept.
++        photo = undefined; // Kept as a draft; the report says the image was not kept.
+       }
+     }
+     // Each product in its own savepoint: one that is refused leaves nothing behind, the others stand (RV-04).
+     try {
++      // A draft obeys the same text rule as a listing: no phone or link in the title or description.
++      if (!photo && findListingContactText(`${item.name}\n${item.description ?? ""}`, market.id)) throw listingContactTextRefusal();
+       await tx.transaction(async (one: any) => {
+         // Internal persistence only: the draft row carries the 1B options and the import trace into
+         // the publication authority's adoption path, and is published in this same savepoint.
+@@ -623,12 +626,17 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market:
+             attributes: {},
+             pricingMode: "FIXED",
+             ...(photo ? { imageUrl: photo, imageUrls: [] } : {}),
++            // A draft keeps what the merchant already confirmed, so finishing it needs only a photo.
++            ...(photo ? {} : { area: item.area, fulfilmentType: item.fulfilmentType, ...(input.sharePhone ? { contactSharing: { phone: true, whatsapp: false } } : {}) }),
+             rating: 0,
+             reviewCount: 0,
+             catalogImport: { importId: row.id, itemId: item.id, page: item.source.page, ...(item.section ? { section: item.section } : {}) },
+           },
+         });
+         if (item.options.length) await setListingOptions({ listingId, ownerId, marketId: market.id, options: optionsInput(item, market, baseMinor!) }, one);
++        // Owner decision: publication needs a real photo. A product without one is kept as the
++        // merchant's draft (exact price, options, import trace); they add a photo and publish it.
++        if (!photo) return;
+         await createListingForActor(
+           actor,
+           {
+@@ -666,10 +674,15 @@ async function approve(tx: any, input: { row: Row; items: StoredItem[]; market:
+       report.skipped.push({ itemId, name: item.name, reasons: [message ? "PUBLISH_REFUSED" : "PUBLISH_FAILED"], ...(message ? { message } : {}) });
+       continue;
+     }
+-    item.state = "PUBLISHED";
+     item.listingId = listingId;
++    if (!photo) {
++      item.state = "SAVED";
++      report.saved.push({ itemId: item.id, listingId, title: item.name });
++      if (item.imagePath) report.skipped.push({ itemId: item.id, name: item.name, reasons: ["IMAGE_NOT_KEPT"] });
++      continue;
++    }
++    item.state = "PUBLISHED";
+     report.published.push({ itemId: item.id, listingId, title: item.name });
+-    if (item.imagePath && !photo) report.skipped.push({ itemId: item.id, name: item.name, reasons: ["IMAGE_NOT_KEPT"] });
+   }
+   return report;
+ }
+diff --git a/artifacts/api-server/test/catalog-import-browser-journey.test.ts b/artifacts/api-server/test/catalog-import-browser-journey.test.ts
+index ad0c348..064ef13 100644
+--- a/artifacts/api-server/test/catalog-import-browser-journey.test.ts
++++ b/artifacts/api-server/test/catalog-import-browser-journey.test.ts
+@@ -33,6 +33,12 @@ storage.getObjectEntityFile = async (path: string) => {
+   if (!entry) throw new ObjectNotFoundError();
+   return { name: path, getMetadata: async () => [{ size: String(entry.bytes.length), contentType: entry.contentType, generation: "1" }], download: async () => [Buffer.from(entry.bytes)], delete: async () => void stored.delete(path) };
+ };
++// Published product photos are served like any listing photo (the route streams through downloadObject).
++storage.downloadObject = async (file: { name: string }) => {
++  const entry = stored.get(file.name);
++  if (!entry) throw new ObjectNotFoundError();
++  return new Response(Buffer.from(entry.bytes), { headers: { "Content-Type": entry.contentType, "Cache-Control": "private, max-age=0" } });
++};
+ storage.trySetObjectEntityAclPolicy = async (path: string, policy: { owner: string; visibility: string }) => {
+   const entry = stored.get(path);
+   if (!entry) throw new ObjectNotFoundError();
+@@ -102,7 +108,12 @@ await test("PDF catalog in a real browser at 390 and 1440: composer upload, revi
+     assert.ok(imported, "one import recorded");
+     const drafts = await db.select().from(offers).where(eq(offers.sellerId, merchant.id));
+     assert.ok(drafts.length >= 2);
+-    assert.ok(drafts.every((row) => row.status === "PUBLISHED"), "approved products are published; no draft is left behind");
++    // Owner decision: approved products with a photo are published; those without one are kept as
++    // the merchant's drafts (import trace kept). Nothing public lacks a real photo.
++    for (const row of drafts.filter((r) => (r.data as any).catalogImport)) {
++      if (row.status === "PUBLISHED") assert.match(String((row.data as any).imageUrl), /^\/objects\/listing-photos\//, "published with a real photo");
++      else assert.equal(row.status, "DRAFT", "anything not published is the merchant's draft");
++    }
+     // What the merchant never approved, or the document left ambiguous, is not listed.
+     const titles = drafts.map((row) => row.data.title);
+     assert.ok(!titles.some((title) => String(title).startsWith("كيك")), "a line with two prices is never published");
+diff --git a/artifacts/api-server/test/catalog-import-edge-browser-journey.test.ts b/artifacts/api-server/test/catalog-import-edge-browser-journey.test.ts
+index 88feef6..d034dcb 100644
+--- a/artifacts/api-server/test/catalog-import-edge-browser-journey.test.ts
++++ b/artifacts/api-server/test/catalog-import-edge-browser-journey.test.ts
+@@ -136,11 +136,17 @@ await test("PDF catalog edge cases in a real browser: drop, stale, double press,
+     assert.equal(published.status, "PUBLISHED", "published by the merchant's confirmed approval");
+     assert.ok((published.data as any).catalogImport, "trace kept after the edit");
+     assert.match(String((published.data as any).description), /صوص البيت/, "the edit page changed the real product");
+-    assert.equal(offersNow.filter((row) => row.status === "DRAFT").length, 0, "no draft is left behind");
++    // Owner decision: approved products with a photo are published; those without one are kept as
++    // the merchant's drafts (import trace kept). Nothing public lacks a real photo.
++    for (const row of offersNow.filter((r) => (r.data as any).catalogImport)) {
++      if (row.status === "PUBLISHED") assert.match(String((row.data as any).imageUrl), /^\/objects\/listing-photos\//, "published with a real photo");
++      else assert.equal(row.status, "DRAFT", "anything not published is the merchant's draft");
++    }
+     // Exactly what the one approval published: the products still in review were never listed.
+     const [menu] = imports.filter((row) => row.status === "REVIEW");
+-    const publishedItems = (menu!.items as any[]).filter((i) => i.state === "PUBLISHED").map((i) => i.listingId).sort();
+-    assert.deepEqual(offersNow.map((row) => row.id).sort(), publishedItems);
++    // (published, or kept as a draft for lack of a photo); every listing row belongs to that approval.
++    const approvedItems = (menu!.items as any[]).filter((i) => i.state === "PUBLISHED" || i.state === "SAVED").map((i) => i.listingId).sort();
++    assert.deepEqual(offersNow.map((row) => row.id).sort(), approvedItems);
+   } finally {
+     await web.stop();
+     await unlink(resultPath).catch(() => undefined);
+diff --git a/artifacts/api-server/test/catalog-import-lifecycle.test.ts b/artifacts/api-server/test/catalog-import-lifecycle.test.ts
+index bf39a78..39fe88c 100644
+--- a/artifacts/api-server/test/catalog-import-lifecycle.test.ts
++++ b/artifacts/api-server/test/catalog-import-lifecycle.test.ts
+@@ -92,6 +92,15 @@ async function register(name: string) {
+   return { id: registered.data.user.id as string, cookie: registered.cookie, password };
+ }
+ type Actor = { id: string; cookie: string };
++/** The merchant finishes an imported draft: a real uploaded photo and phone consent, through the create path (all checks). */
++async function finishDraft(actor: Actor, listingId: string, title: string, unitPrice: string) {
++  const body = await resolveUploadedPhotos({
++    title, description: `${title} للاختبار`, category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice,
++    inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
++  }, (p, b) => request(p, "POST", b, actor.cookie), actor.cookie);
++  const r = await fetch(`${base}/listings`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, "Idempotency-Key": listingId }, body: JSON.stringify(body) });
++  assert.equal(r.status, 200, await r.text());
++}
+ const upload = (actor: Actor, name: string, bytes: Buffer, extra: { conversationId?: string; type?: string } = {}) =>
+   request(`/catalog-imports${extra.conversationId ? `?conversationId=${extra.conversationId}` : ""}`, "POST", undefined, actor.cookie, { bytes, name, type: extra.type });
+ const send = (actor: Actor, view: { id: string; revision: number }, event: Record<string, unknown>) =>
+@@ -199,8 +208,10 @@ await test("LC-02 account deletion removes the import records and every private
+   for (const r of [open, saved, keep]) assert.equal(r.status, 201, r.raw);
+   const approved = await send(owner, await completeForPublication(owner, saved.data), { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
+   assert.equal(approved.status, 200, approved.raw);
+-  const draftIds = approved.data.report.published.map((s: any) => s.listingId);
++  // Text-only PDF: both kept as drafts (no photo); the merchant finishes one with a photo and publishes it.
++  const draftIds = approved.data.report.saved.map((s: any) => s.listingId);
+   assert.equal(draftIds.length, 2);
++  await finishDraft(owner, draftIds[1], "Floor Fan", "9.000");
+   assert.ok(filesOf(owner.id).length >= 4, "owner has working files before deletion");
+   const neighbourFiles = filesOf(neighbour.id);
+   assert.ok(neighbourFiles.length >= 4);
+@@ -230,8 +241,11 @@ await test("LC-03 expiry: an abandoned review closes and loses its files; recent
+   // A finished import: both products approved and published.
+   const done = await send(a, await completeForPublication(a, finished.data), { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
+   assert.equal(done.status, 200, done.raw);
+-  const [draftId, publishedId] = done.data.report.published.map((s: any) => s.listingId);
+-  assert.deepEqual((await db.select({ status: offers.status }).from(offers).where(inArray(offers.id, [draftId, publishedId]))).map((r) => r.status), ["PUBLISHED", "PUBLISHED"]);
++  // Text-only PDF: both kept as drafts; the merchant finishes one with a photo (one draft, one published).
++  const [draftId, publishedId] = done.data.report.saved.map((s: any) => s.listingId);
++  await finishDraft(a, publishedId, "Desk Lamp Pro", "8.000");
++  const statuses = Object.fromEntries((await db.select({ id: offers.id, status: offers.status }).from(offers).where(inArray(offers.id, [draftId, publishedId]))).map((r) => [r.id, r.status]));
++  assert.deepEqual([statuses[draftId], statuses[publishedId]], ["DRAFT", "PUBLISHED"]);
+   const listingsBefore = await db.select().from(offers).where(inArray(offers.id, [draftId, publishedId]));
+ 
+   await age(abandoned.data.id, 8);
+diff --git a/artifacts/api-server/test/catalog-import-publication-safety.test.ts b/artifacts/api-server/test/catalog-import-publication-safety.test.ts
+index a09d689..a45ca21 100644
+--- a/artifacts/api-server/test/catalog-import-publication-safety.test.ts
++++ b/artifacts/api-server/test/catalog-import-publication-safety.test.ts
+@@ -348,10 +348,12 @@ await test("DS-01 a 200-product menu: products the PDF describes publish as prin
+   const res: any = await send(seller, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
+   assert.equal(res.status, 200, res.raw);
+   const approveMs = Date.now() - t;
+-  assert.equal(res.data.report.published.length, ready0.length);
++  // Owner decision: a product with no photo in the PDF is kept as the merchant's draft, never public.
++  assert.equal(res.data.report.published.length + res.data.report.saved.length, ready0.length);
++  assert.equal(res.data.report.published.length, 0, "this menu has no product photos: nothing becomes public");
+   const rows = await listingsOf(view.id);
+   assert.equal(rows.length, ready0.length);
+-  // Published text is exactly what the PDF printed: nothing generated, nothing padded.
++  // Kept text is exactly what the PDF printed: nothing generated, nothing padded.
+   for (const row of rows) assert.equal((row.data as any).description, pdfDescription(numberOf((row.data as any).title)));
+   const after = await reload(seller, view.id);
+   const left = after.items.filter((i: any) => i.state === "PENDING");
+diff --git a/artifacts/api-server/test/catalog-import-review.test.ts b/artifacts/api-server/test/catalog-import-review.test.ts
+index 9cdd29c..e9c65f8 100644
+--- a/artifacts/api-server/test/catalog-import-review.test.ts
++++ b/artifacts/api-server/test/catalog-import-review.test.ts
+@@ -159,6 +159,15 @@ assert.equal(existing.status, 201, existing.raw);
+ 
+ let menu: any;
+ let classicDraft: string;
++/** The merchant finishes an imported draft: a real uploaded photo and phone consent, through the create path (all checks). */
++async function finishDraft(actor: Actor, listingId: string, extra: Record<string, unknown>) {
++  const body = await resolveUploadedPhotos({
++    category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP",
++    imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
++  }, (p, b) => request(p, "POST", b, actor.cookie), actor.cookie);
++  const r = await fetch(`${base}/listings`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, "Idempotency-Key": listingId }, body: JSON.stringify(body) });
++  return { status: r.status, data: await r.json().catch(() => undefined) };
++}
+ 
+ await test("RV-01 tenant isolation: another merchant or a guest can reach nothing of the import; the published product is public but only its owner can change it", async () => {
+   const created = await upload(merchant, "ar-menu.pdf", fixture("ar-menu.pdf"), { conversationId });
+@@ -230,8 +239,10 @@ await test("RV-02 an imported product is managed with the existing listing route
+     title: "شاورما", description: "شاورما دجاج مع ثوم ومخلل", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
+     attributes: {}, unitPrice: "3.000", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+   };
+-  const publish = (actor: Actor, extra: Record<string, unknown> = {}) =>
+-    fetch(`${base}/listings`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, "Idempotency-Key": legacyId }, body: JSON.stringify({ ...body, ...extra }) }).then(async (r) => ({ status: r.status, data: await r.json().catch(() => undefined) }));
++  const publish = async (actor: Actor, extra: Record<string, unknown> = {}) => {
++    const real = await resolveUploadedPhotos({ ...body, ...extra }, (p, b) => request(p, "POST", b, actor.cookie), actor.cookie);
++    return fetch(`${base}/listings`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, "Idempotency-Key": legacyId }, body: JSON.stringify(real) }).then(async (r) => ({ status: r.status, data: await r.json().catch(() => undefined) }));
++  };
+   assert.equal((await request(`/listings/${legacyId}`, "GET", undefined, other.cookie)).status, 404, "a draft is never public");
+   // Another merchant cannot adopt (publish) this draft by knowing its id.
+   assert.notEqual((await publish(other)).status, 200);
+@@ -250,7 +261,12 @@ await test("RV-02 an imported product is managed with the existing listing route
+   const chicken = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: [item(menu, "برغر دجاج").id] });
+   assert.equal(chicken.status, 200, chicken.raw);
+   menu = chicken.data.view;
+-  const chickenId = chicken.data.report.published[0].listingId;
++  // No photo in the PDF: kept as the merchant's draft; they add a photo and publish it through the create path.
++  const chickenId = chicken.data.report.saved[0].listingId;
++  assert.equal((await request(`/listings/${chickenId}`, "GET", undefined, other.cookie)).status, 404, "a photo-less draft is never public");
++  const finished = await finishDraft(merchant, chickenId, { title: "برغر دجاج", description: "برغر دجاج مقرمش", unitPrice: "1.750" });
++  assert.equal(finished.status, 200, JSON.stringify(finished.data));
++  assert.equal(finished.data.id, chickenId, "the same imported product, not a copy");
+   assert.notEqual((await request(`/listings/${chickenId}`, "DELETE", undefined, other.cookie)).status, 200);
+   const removed = await request(`/listings/${chickenId}`, "DELETE", undefined, merchant.cookie);
+   assert.equal(removed.status, 200, removed.raw);
+@@ -267,9 +283,9 @@ await test("RV-03 «publish all ready» never publishes a likely duplicate; the
+   const all = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
+   assert.equal(all.status, 200, all.raw);
+   view = all.data.view;
+-  const titles = all.data.report.published.map((s: any) => s.title);
++  const titles = [...all.data.report.published, ...all.data.report.saved].map((s: any) => s.title);
+   assert.ok(!titles.includes("عصير برتقال 250 مل"), "the existing product is not duplicated by «publish all»");
+-  assert.equal(all.data.report.published.filter((s: any) => s.title === "برغر كلاسيك").length, 0, "the in-file twin is not published by «publish all»");
++  assert.equal(titles.filter((t: string) => t === "برغر كلاسيك").length, 0, "the in-file twin is not published by «publish all»");
+   assert.ok(all.data.report.skipped.some((s: any) => s.itemId === juice.id && s.reasons.includes("POSSIBLE_DUPLICATE")));
+   assert.equal(item(view, "عصير برتقال 250 مل").state, "PENDING", "it waits for the merchant");
+   const after = (await db.select({ id: offers.id }).from(offers).where(eq(offers.sellerId, merchant.id))).length;
+@@ -277,7 +293,7 @@ await test("RV-03 «publish all ready» never publishes a likely duplicate; the
+   // An explicit choice still publishes it (a second, different product the merchant confirmed).
+   const chosen = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: [juice.id] });
+   assert.equal(chosen.status, 200, chosen.raw);
+-  assert.deepEqual(chosen.data.report.published.map((s: any) => s.title), ["عصير برتقال 250 مل"]);
++  assert.deepEqual([...chosen.data.report.published, ...chosen.data.report.saved].map((s: any) => s.title), ["عصير برتقال 250 مل"]);
+   menu = chosen.data.view;
+ });
+ 
+@@ -298,7 +314,7 @@ await test("RV-04 one product that cannot be stored does not abort the others; t
+   assert.ok(item(view, addon.name).blockers.includes("OPTION_PRICE_TOO_HIGH"), "shown before approval");
+   const approved = await send(merchant, view, { type: "APPROVE", sharePhone: true, itemIds: [good.id, huge.id, addon.id] });
+   assert.equal(approved.status, 200, approved.raw);
+-  assert.deepEqual(approved.data.report.published.map((s: any) => s.itemId), [good.id]);
++  assert.deepEqual(approved.data.report.saved.map((s: any) => s.itemId), [good.id], "text-only PDF: kept as a draft");
+   assert.deepEqual(approved.data.report.skipped.map((s: any) => [s.itemId, s.reasons]), [[huge.id, ["PRICE_TOO_HIGH"]], [addon.id, ["OPTION_PRICE_TOO_HIGH"]]]);
+ });
+ 
+@@ -419,6 +435,10 @@ await test("RV-10 rate limit: the 21st upload within an hour is refused before t
+ });
+ 
+ await test("RV-11 1B compatibility: an imported product with add-ons is priced, carted, ordered and snapshotted by the existing engine", async () => {
++  // The dormant checkout engine (contact-first is this release's mode); exercised here, restored after.
++  const mode = process.env.BDINAR_COMMERCE_MODE;
++  process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
++  try {
+   const [draft] = await db.select().from(offers).where(eq(offers.id, classicDraft));
+   const options = ListingOptions.parse(draft!.data.options);
+   assert.ok(options.groups[0]!.id && options.groups[0]!.values.every((v) => v.id), "stable 1B ids");
+@@ -445,6 +465,9 @@ await test("RV-11 1B compatibility: an imported product with add-ons is priced,
+   assert.deepEqual((still!.data as any).items, (order!.data as any).items);
+   const [lineRow] = await db.select().from(orderItems).where(and(eq(orderItems.orderId, order!.id)));
+   assert.equal(lineRow!.unitPriceMinor, expected);
++  } finally {
++    if (mode === undefined) delete process.env.BDINAR_COMMERCE_MODE; else process.env.BDINAR_COMMERCE_MODE = mode;
++  }
+ });
+ 
+ await test("RV-12 the same file under review in another market is named, not a server error", async () => {
+diff --git a/artifacts/api-server/test/catalog-import.test.ts b/artifacts/api-server/test/catalog-import.test.ts
+index 9795216..1b8425f 100644
+--- a/artifacts/api-server/test/catalog-import.test.ts
++++ b/artifacts/api-server/test/catalog-import.test.ts
+@@ -259,10 +259,12 @@ await test("CI-05 explicit approval of selected products publishes them: exact p
+   assert.equal(res.status, 200, res.raw);
+   menu = res.data.view;
+   const report = res.data.report;
+-  assert.deepEqual(report.published.map((s: any) => s.title), ["برغر كلاسيك", "برغر دجاج"]);
+-  assert.deepEqual(report.saved, []);
++  // Owner decision: a product without a photo in the PDF is not published; it is kept as the
++  // merchant's draft (exact price and options) until they add a photo.
++  assert.deepEqual(report.published.map((s: any) => s.title), ["برغر كلاسيك"]);
++  assert.deepEqual(report.saved.map((s: any) => s.title), ["برغر دجاج"]);
+   assert.deepEqual(report.skipped, [{ itemId: veggie.id, name: "برغر نباتي", reasons: ["PRICE_ON_REQUEST"] }]);
+-  const drafts = await db.select().from(offers).where(inArray(offers.id, report.published.map((s: any) => s.listingId)));
++  const drafts = await db.select().from(offers).where(inArray(offers.id, [...report.published, ...report.saved].map((s: any) => s.listingId)));
+   const byTitle = Object.fromEntries(drafts.map((row) => [row.data.title, row]));
+   const burger = byTitle["برغر كلاسيك"]!;
+   assert.equal(burger.status, "PUBLISHED", "the merchant approved it: it is a real catalog product");
+@@ -281,6 +283,9 @@ await test("CI-05 explicit approval of selected products publishes them: exact p
+   assert.deepEqual([addons.kind, addons.selection, addons.required], ["ADDON", "MULTI", false]);
+   assert.deepEqual(addons.values.map((v) => [v.label, v.deltaMinor]), [["جبنة إضافية", 350], ["بيكون", 500]], "extra charges stay extra charges");
+   const sized = byTitle["برغر دجاج"]!;
++  assert.equal(sized.status, "DRAFT", "no photo: the merchant's draft, never public");
++  assert.equal(sized.data.imageUrl, undefined);
++  assert.equal(item(menu, "برغر دجاج").state, "SAVED");
+   assert.equal(sized.unitPriceMinor, 1750, "base = the cheapest size");
+   assert.deepEqual(ListingOptions.parse(sized.data.options).groups[0]!.values.map((v) => [v.label, v.deltaMinor]), [["صغير", 0], ["كبير", 1000]]);
+   assert.equal(item(menu, "برغر كلاسيك").state, "PUBLISHED");
+@@ -306,7 +311,8 @@ await test("CI-05 explicit approval of selected products publishes them: exact p
+ await test("CI-06 approve all valid, then finish by removing what stays unclear", async () => {
+   let res = await send(merchant, menu, { type: "APPROVE", sharePhone: true, itemIds: "ALL_VALID" });
+   menu = res.data.view;
+-  const savedTitles = res.data.report.published.map((s: any) => s.title).sort();
++  // Products with a photo are published; those without one are kept as drafts (owner decision).
++  const savedTitles = [...res.data.report.published, ...res.data.report.saved].map((s: any) => s.title).sort();
+   assert.ok(savedTitles.includes("كنافة نابلسية") && savedTitles.includes("قهوة عربية") && savedTitles.includes("كيك الشوكولاتة"));
+   // «Save all valid» leaves likely duplicates to the merchant (review RV-03): the juice that exists
+   // already and the second classic burger are reported, not saved.
+@@ -326,7 +332,7 @@ await test("CI-06 approve all valid, then finish by removing what stays unclear"
+   assert.equal(res.data.view.status, "SAVED");
+   const coffee = (await db.select().from(offers).where(and(eq(offers.sellerId, merchant.id)))).find((row) => row.data.title === "قهوة عربية")!;
+   assert.equal(coffee.unitPriceMinor, 1000);
+-  assert.equal(coffee.status, "PUBLISHED");
++  assert.equal(coffee.status, coffee.data.imageUrl ? "PUBLISHED" : "DRAFT", "public only with a real photo");
+   // Removed products never became listings.
+   const titles = (await db.select().from(offers).where(eq(offers.sellerId, merchant.id))).map((row) => row.data.title);
+   assert.equal(titles.filter((title) => title === "برغر نباتي").length, 0);
+@@ -354,15 +360,15 @@ await test("CI-07 mixed multi-currency PDF: a USD price is never converted or pu
+   assert.equal(item(approved.data.view, "شاحن سريع Fast Charger").state, "PENDING", "a refused product stays in review to fix");
+   const rows = await db.select().from(offers).where(eq(offers.sellerId, merchant.id));
+   assert.equal(rows.filter((row) => row.data.catalogImport?.itemId === charger.id && row.data.catalogImport?.importId === view.id).length, 0, "the refused product's savepoint left no draft and no options");
+-  assert.equal(rows.length, before + approved.data.report.published.length);
++  assert.equal(rows.length, before + approved.data.report.published.length + approved.data.report.saved.length);
+   const phone = rows.find((row) => row.data.title === "Samsung Galaxy A54 سامسونج")!;
+-  assert.equal(phone.status, "PUBLISHED");
++  assert.equal(phone.status, "DRAFT", "this PDF has no product photos: kept as the merchant's drafts, never public");
+   assert.equal(phone.unitPriceMinor, 289_000);
+   assert.deepEqual(ListingOptions.parse(phone.data.options).groups[0]!.values.map((v) => v.label), ["128GB", "256GB"]);
+   // Fixed by the merchant, it publishes.
+   const fixed = await send(merchant, approved.data.view, { type: "EDIT", itemId: charger.id, patch: { description: "شاحن أصلي سريع بقوة 25 واط" } });
+   const retry = await send(merchant, fixed.data.view, { type: "APPROVE", sharePhone: true, itemIds: [charger.id] });
+-  assert.deepEqual(retry.data.report.published.map((s: any) => s.title), ["شاحن سريع Fast Charger"]);
++  assert.deepEqual(retry.data.report.saved.map((s: any) => s.title), ["شاحن سريع Fast Charger"], "fixed by the merchant, it is kept (as a draft until it has a photo)");
+ });
+ 
+ await test("CI-08 bad files fail honestly and leave nothing behind; discard removes the stored copies", async () => {
+diff --git a/artifacts/dinar/src/features/ai/catalog-import/CatalogImportCard.tsx b/artifacts/dinar/src/features/ai/catalog-import/CatalogImportCard.tsx
+index ea474ba..77fa2f1 100644
+--- a/artifacts/dinar/src/features/ai/catalog-import/CatalogImportCard.tsx
++++ b/artifacts/dinar/src/features/ai/catalog-import/CatalogImportCard.tsx
+@@ -33,6 +33,7 @@ import {
+   readyItems,
+   reportText,
+   savableSelection,
++  publishConfirmText,
+ } from "./catalog-import-model";
+ 
+ type Props = { importId: string; active?: boolean };
+@@ -47,7 +48,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
+   const [report, setReport] = useState<CatalogImportReport>();
+   const [editing, setEditing] = useState<string>();
+   const [confirmDiscard, setConfirmDiscard] = useState(false);
+-  const [confirmPublish, setConfirmPublish] = useState<{ itemIds: "ALL_VALID" | string[]; count: number }>();
++  const [confirmPublish, setConfirmPublish] = useState<{ itemIds: "ALL_VALID" | string[]; count: number; drafts: number }>();
+   const [sharePhone, setSharePhone] = useState(false);
+   const inFlight = useRef(false);
+   /** Items already offered for selection: an item that becomes ready later (e.g. after the merchant's
+@@ -126,6 +127,8 @@ export function CatalogImportCard({ importId, active = true }: Props) {
+   const ready = readyItems(view);
+   const chosen = savableSelection(view, selected);
+   const allValid = ready.filter((item) => !item.duplicate);
++  // Publication needs a real photo: a product without one in the PDF is kept as a draft instead.
++  const withoutPhoto = (ids: string[]) => view.items.filter((item) => ids.includes(item.id) && !item.hasImage).length;
+   const published = view.items.filter((item) => item.state === "PUBLISHED").length;
+   const open = view.status === "REVIEW" && active;
+   const unclearCurrency = pending.some((item) => item.blockers.includes("CURRENCY_UNCLEAR"));
+@@ -243,7 +246,7 @@ export function CatalogImportCard({ importId, active = true }: Props) {
+           {confirmPublish ? (
+             <span className="flex w-full flex-wrap items-center gap-2" role="group" aria-label="تأكيد النشر" data-testid="catalog-import-publish-confirm-group">
+               <span className="text-sm">
+-                سيُنشر {confirmPublish.count} {confirmPublish.count === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين فورًا. توافق؟
++                {publishConfirmText(confirmPublish.count, confirmPublish.drafts)}
+               </span>
+               <label className="flex w-full items-center gap-2 text-sm">
+                 <input type="checkbox" checked={sharePhone} onChange={(event) => setSharePhone(event.target.checked)} data-testid="catalog-import-share-phone" />
+@@ -263,11 +266,11 @@ export function CatalogImportCard({ importId, active = true }: Props) {
+             </span>
+           ) : (
+             <>
+-              <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length })} data-testid="catalog-import-publish-selected">
++              <Button size="sm" disabled={busy || chosen.length === 0} onClick={() => setConfirmPublish({ itemIds: chosen, count: chosen.length, drafts: withoutPhoto(chosen) })} data-testid="catalog-import-publish-selected">
+                 انشر المختار ({chosen.length})
+               </Button>
+               {/* «Publish all» never includes a likely duplicate (the server skips it); the count says so. */}
+-              <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => setConfirmPublish({ itemIds: "ALL_VALID", count: allValid.length })} data-testid="catalog-import-publish-all">
++              <Button size="sm" variant="secondary" disabled={busy || allValid.length === 0} onClick={() => setConfirmPublish({ itemIds: "ALL_VALID", count: allValid.length, drafts: withoutPhoto(allValid.map((item) => item.id)) })} data-testid="catalog-import-publish-all">
+                 انشر كل الجاهز ({allValid.length})
+               </Button>
+             </>
+@@ -398,7 +401,7 @@ function ItemTile(props: {
+           {/* Preview only: opens the editor, never a listing page (it is not published). */}
+           <OfferCard offer={previewOffer(item, props.importId, props.currency)} conversational onOpen={open && pending ? props.onEdit : () => undefined} />
+           <span className="absolute start-2 top-2 rounded-full bg-background/90 px-2 py-0.5 text-[11px] font-semibold shadow">
+-            {item.state === "SAVED" ? "مسودة" : item.state === "REMOVED" ? "محذوف" : "معاينة — غير منشور"}
++            {item.state === "SAVED" ? "مسودة — أضف صورة لنشرها" : item.state === "REMOVED" ? "محذوف" : "معاينة — غير منشور"}
+           </span>
+         </div>
+       )}
+diff --git a/artifacts/dinar/src/features/ai/catalog-import/catalog-import-model.ts b/artifacts/dinar/src/features/ai/catalog-import/catalog-import-model.ts
+index b0fc2e1..d00ef93 100644
+--- a/artifacts/dinar/src/features/ai/catalog-import/catalog-import-model.ts
++++ b/artifacts/dinar/src/features/ai/catalog-import/catalog-import-model.ts
+@@ -75,7 +75,7 @@ export function reportText(report: ReportLike) {
+   const published = report.published?.length ?? 0;
+   const saved = report.saved?.length ?? 0;
+   if (published) lines.push(`نُشر ${published} ${published === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين الآن.`);
+-  if (saved) lines.push(`حُفظ ${saved} كمسودات غير منشورة.`);
++  if (saved) lines.push(`حُفظ ${saved} ${saved === 1 ? "منتج مسودةً" : "منتجات مسودات"} غير منشورة لأنها بلا صورة؛ أضف صورة من «منتجاتي» ثم انشرها.`);
+   if (!published && !saved) lines.push("لم يُنشر أي منتج.");
+   const skipped = report.skipped.filter((entry) => !entry.reasons.includes("IMAGE_NOT_KEPT"));
+   if (skipped.length)
+@@ -137,3 +137,12 @@ export function normalizeAmountInput(value: string) {
+     .replace(/[٫,]/g, ".");
+   return /^\d{1,9}(?:\.\d{1,3})?$/.test(ascii) ? ascii : undefined;
+ }
++
++/** The confirmation before approval: what becomes public now, and what is kept as a draft (no photo). */
++export function publishConfirmText(count: number, drafts: number) {
++  const live = count - drafts;
++  const parts: string[] = [];
++  if (live) parts.push(`سيُنشر ${live} ${live === 1 ? "منتج" : "منتجات"} في متجرك ويظهر للمشترين فورًا.`);
++  if (drafts) parts.push(`${drafts === 1 ? "منتج بلا صورة يُحفظ" : `${drafts} منتجات بلا صور تُحفظ`} مسودةً حتى تضيف صورة.`);
++  return `${parts.join(" ")} توافق؟`;
++}
+diff --git a/artifacts/dinar/test/catalog-import-card.test.tsx b/artifacts/dinar/test/catalog-import-card.test.tsx
+index 8f34114..251e963 100644
+--- a/artifacts/dinar/test/catalog-import-card.test.tsx
++++ b/artifacts/dinar/test/catalog-import-card.test.tsx
+@@ -12,7 +12,7 @@ import { CatalogImportView } from "@workspace/api-zod/catalog-import";
+ import { normalizeMessage } from "../src/features/ai/ai-api";
+ import { CatalogImportCard } from "../src/features/ai/catalog-import/CatalogImportCard";
+ import { catalogPdfProblem, isCatalogPdf } from "../src/features/ai/catalog-import/upload";
+-import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
++import { BLOCKER_TEXT, NOTE_TEXT, baseAmount, defaultSelection, normalizeAmountInput, previewOffer, priceText, publishConfirmText, readyItems, reportText, savableSelection } from "../src/features/ai/catalog-import/catalog-import-model";
+ 
+ const item = (id: string, extra: Record<string, unknown> = {}) => ({
+   id,
+@@ -76,7 +76,11 @@ test("PDF-UI-3 the report names every published and skipped product and why", ()
+   assert.match(text, /نُشر بلا صورة: «برغر»/);
+   assert.equal(reportText({ published: [], saved: [], skipped: [] }), "لم يُنشر أي منتج.");
+   // A report stored by the earlier draft-only version still reads honestly.
+-  assert.match(reportText({ saved: [{ itemId: "a", listingId: "l1", title: "x" }], skipped: [] }), /حُفظ 1 كمسودات غير منشورة/);
++  assert.match(reportText({ saved: [{ itemId: "a", listingId: "l1", title: "x" }], skipped: [] }), /حُفظ 1 منتج مسودةً غير منشورة لأنها بلا صورة؛ أضف صورة/);
++  // The confirmation says what becomes public now and what is kept as a draft (no photo).
++  assert.equal(publishConfirmText(3, 0), "سيُنشر 3 منتجات في متجرك ويظهر للمشترين فورًا. توافق؟");
++  assert.equal(publishConfirmText(3, 1), "سيُنشر 2 منتجات في متجرك ويظهر للمشترين فورًا. منتج بلا صورة يُحفظ مسودةً حتى تضيف صورة. توافق؟");
++  assert.doesNotMatch(publishConfirmText(2, 2), /يظهر للمشترين/, "nothing photo-less is announced as public");
+ });
+ 
+ test("PDF-UI-4 the conversation keeps the CATALOG_IMPORT block; the card starts by loading the server's import", () => {
+diff --git a/artifacts/dinar/test/catalog-import-ui.mjs b/artifacts/dinar/test/catalog-import-ui.mjs
+index 8727411..dadee01 100644
+--- a/artifacts/dinar/test/catalog-import-ui.mjs
++++ b/artifacts/dinar/test/catalog-import-ui.mjs
+@@ -148,7 +148,10 @@ try {
+   assert.match(reportLine, /نُشر \d+ منتج/);
+   report.selectedLabel = selectedLabel;
+   report.reportLine = reportLine;
+-  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 2);
++  // Owner decision: a product with a photo in the PDF is published; one without is kept as a draft.
++  assert.match(reportLine, /مسود/, "the report says which were kept as drafts and why");
++  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 1);
++  assert.ok((await card(page).locator('[data-state="SAVED"]').count()) >= 1);
+   // A published product is shown as the real listing read back from the catalog, linking to its page.
+   const live = itemByName(page, "برغر كلاسيك");
+   await live.getByTestId("catalog-import-published").waitFor();
+@@ -156,7 +159,7 @@ try {
+   assert.match(href, /^\/listings\/[0-9a-f-]{36}$/, "a real listing link");
+   report.liveHref = href;
+   const published = await ownPublished(page);
+-  assert.ok(published.includes("برغر كلاسيك") && published.includes("برغر نباتي"));
++  assert.ok(published.includes("برغر كلاسيك") && !published.includes("برغر نباتي"), "no photo: never public");
+   check("confirm → published products, exact report, live cards");
+   await fits(page, 390);
+ 
+@@ -167,8 +170,9 @@ try {
+   await card(page).waitFor({ timeout: 60_000 });
+   await idle(page);
+   await settle(page);
+-  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 2, "published state survives a reload");
+-  assert.ok((await card(page).getByTestId("catalog-import-live").count()) >= 2);
++  assert.ok((await card(page).locator('[data-state="PUBLISHED"]').count()) >= 1, "published state survives a reload");
++  assert.ok((await card(page).locator('[data-state="SAVED"]').count()) >= 1, "draft state survives a reload");
++  assert.ok((await card(page).getByTestId("catalog-import-live").count()) >= 1);
+   assert.equal(await card(page).locator('[data-state="REMOVED"]').count(), 1);
+   await fits(page, 1440);
+   if (process.env.PDF_SHOT) await card(page).screenshot({ path: process.env.PDF_SHOT.replace(/\.png$/, "-1440-published.png") });
+-- 
+2.43.0
+

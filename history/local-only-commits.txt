@@ -1,0 +1,20 @@
+9582020 2026-12-13 Claude Markets: every Arab market is open from launch; administrators still manage each market
+49bf5a3 2026-12-13 Claude Tests: deterministic phone fixture in general brain routing (no clock)
+73fc7bf 2026-12-13 Claude Tests: entity-card listings use stored photos; negotiation follows the strict price rule
+6b1526e 2026-12-13 Claude PDF catalog import: products without a photo are kept as the merchant's drafts
+a3f8818 2026-12-13 Claude Tests: in-memory storage suites accept the real photo upload path locally
+44e88ba 2026-12-13 Claude Start screen: old primary buttons with the approved wording; deterministic UI journeys
+9e8529f 2026-12-13 Claude Tests: anonymous requests upload nothing, so the server's own refusal is observed
+2392caf 2026-12-13 Claude Tests: same photo for identical resends; provider items carry owner-uploaded photos
+5f4902a 2026-12-13 Claude Tests: publish fixtures with real uploaded photos instead of external image URLs
+405942e 2026-12-13 Claude Close outstanding suites: real photos in seed/fixtures, sale-with-price photos, card and listings fixes
+5fdba0f 2026-12-13 Claude Business catalog drafts publish only with a real product photo
+545c323 2026-12-13 Claude docs: record seller sale idea, market reach idea, model-intelligence review
+b4f798a 2026-12-13 Claude Tests follow the price rule (B2, D5 service) and use real stored photos for direct fixtures (block-a, phase1); F5-17 accepts the brain's answer to a stated need
+94e82d7 2026-12-13 Claude Price rule wording (never offer a price-less listing), correction-prefix word-boundary fix, g2 tests follow the price rule, seller/business test data use uploaded photos
+a53d7b3 2026-12-13 Claude One brain: opinion questions, product how-tos and business complaints reach the brain instead of market handlers; wide no-harm corpus test
+36e607c 2026-12-13 Claude Images are not assumed to be products: neutral attachments are understood or clarified; listing photos only for an open draft or an explicit sale
+9da0dba 2026-12-13 Claude Start screen: restore the original action buttons (keep no ads/listings before first message, neutral attachment)
+4c4de6d 2026-12-13 Claude Start screen: general-assistant wording, 2x2 primary actions, no ads before first message
+ab7bf40 2026-12-13 Claude Architecture principle: one brain, many capabilities (binding)
+461c549 2026-12-13 Claude One brain, many capabilities: goals and suppliers reach Jassim's brain

@@ -1,0 +1,337 @@
+From 461c5498de35bb23cdaf57a08067b7d165fac562 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 15:24:43 +0000
+Subject: [PATCH] One brain, many capabilities: goals and suppliers reach
+ Jassim's brain
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Jassim is a general assistant first; the marketplace is a tool it uses
+when the task needs one.
+
+- «أريد/بدي/أحتاج» + an activity or a goal («أطبخ», «زيادة مبيعات»,
+  «تجهيز مكتبي», «خطة») is a task for the brain, not an item search.
+- A gift for someone or a kind of supplier/wholesaler is not a product
+  name: the brain works it out and may call the supplier tool.
+- Without a model such a request now gets the honest "assistant
+  unavailable" reply instead of «no listings found».
+- searchBusinesses covers suppliers and wholesalers (1.0 source: businesses
+  published in Jassim; never invent suppliers).
+- Explicit searches («ابحث عن…», «أريد + item», «عندكم…؟») are unchanged,
+  and an explicit search that finds nothing keeps its honest empty answer.
+- Routing mode unchanged (LEGACY).
+
+Tests: new general-brain-routing (7). g2-smart-conversation publishes
+with a photo uploaded to Jassim, as the publication rule requires.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ .../api-server/src/ai/marketplace-intent.ts   |  17 +-
+ artifacts/api-server/src/ai/tool-registry.ts  |   2 +-
+ .../test/g2-smart-conversation.test.ts        |   8 +-
+ .../test/general-brain-routing.test.ts        | 194 ++++++++++++++++++
+ 4 files changed, 216 insertions(+), 5 deletions(-)
+ create mode 100644 artifacts/api-server/test/general-brain-routing.test.ts
+
+diff --git a/artifacts/api-server/src/ai/marketplace-intent.ts b/artifacts/api-server/src/ai/marketplace-intent.ts
+index d6f4f87..15e4599 100644
+--- a/artifacts/api-server/src/ai/marketplace-intent.ts
++++ b/artifacts/api-server/src/ai/marketplace-intent.ts
+@@ -86,7 +86,19 @@ const MARKETPLACE_QUESTION =
+  * write, plan, travel, talk) is not wanting an item. Acquisition verbs (اشتري، اطلب) stay searches.
+  */
+ const WANT_ACTIVITY =
+-  /(?:^|\s)(?:اريد|ابي|ابغي|احتاج|بدي|ودي|حاب|نفسي|ابغى)\s+(?:ان\s+)?(?:اتعلم|نتعلم|افهم|اعرف|ادرس|اقرا|اكتب|اسافر|اتكلم|اتحدث|اسال|احسب|اخطط|اطور|احسن|اتدرب|اتمرن|افكر|اشرح|اترجم|انام|اتعرف)(?:\s|$)/u;
++  /(?:^|\s)(?:اريد|ابي|ابغي|احتاج|بدي|ودي|حاب|نفسي|ابغى)\s+(?:ان\s+)?(?:اتعلم|نتعلم|افهم|اعرف|ادرس|اقرا|اكتب|اسافر|اتكلم|اتحدث|اسال|احسب|اخطط|اطور|احسن|اتدرب|اتمرن|افكر|اشرح|اترجم|انام|اتعرف|اطبخ|اطبخلي|اسوي|اعمل|ابني|افتح|ازيد|اجهز|ارتب|انظم|اصلح|احل|اغير|اختار|اقرر|اجرب|ابدا|اسوق|اربح|اوفر|ادير|اطلق|اكبر|انمي|احسب|انقص|اخسس|اكمل)(?:\s|$)/u;
++/**
++ * «أريد زيادة مبيعات متجري», «بدي تجهيز مكتبي», «أحتاج خطة لمطعمي»: wanting a goal or an outcome
++ * (increase, prepare, improve, a plan) is a task for Jassim's brain, not an item to search for.
++ */
++const WANT_GOAL =
++  /(?:^|\s)(?:اريد|ابي|ابغي|احتاج|بدي|ودي|حاب|نفسي|ابغى|عايز|عاوز|محتاج)\s+(?:(?:ال)?(?:زياده|زيادة|تجهيز|تحسين|تطوير|تنظيم|ترتيب|تخطيط|خطه|خطة|تعلم|بناء|فتح|اطلاق|تسويق|نصيحه|نصيحة|فكره|فكرة|مساعده|مساعدة|حل|طريقه|طريقة|افكار|اقتراح|اقتراحات|استشاره|استشارة|وصفه|وصفة|اكله|اكلة|طبخه|طبخة))(?:\s|$)/u;
++/**
++ * «أريد هدية لأخي», «ارني تجار الجملة المناسبين لمطعمي»: a recipient or a kind of supplier is no
++ * product name. Jassim's brain works out what is needed and uses the market and supplier tools.
++ */
++const NOT_AN_ITEM =
++  /(?:^|\s)(?:هدي[هة]|هدايا|تجار|موردين|مورد|موزعين|بالجمل[هة]|الجمل[هة]|جمل[هة])(?=\s|$)/u;
+ /**
+  * «كم لوح احتاج لبيت صغير؟», «كيف احتاج اتعلم؟»: a how-many/how/why/when question about a
+  * need asks for an answer, it is not a request to buy. Expects normalized text.
+@@ -111,6 +123,8 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
+   // «ورني مثال لبطاقة إعلان سيارة»: an example card (illustrative), not a search of real listings.
+   if (EXAMPLE_CARD_REQUEST.test(normalized.replace(/ة/g, "ه"))) return false;
+   if (ABSTRACT_OBJECT.test(normalized.replace(/ة/g, "ه")) || /^(?:ابي|اريد)\s+(?:على\s+)?(?:فكره|فكرة|حل|طريقه|طريقة)(?:\s|$)/u.test(normalized)) return false;
++  // A gift for someone or a kind of supplier still has to be worked out by the brain (one brain, many tools).
++  if (NOT_AN_ITEM.test(normalized)) return false;
+   if (EXPLICIT_SEARCH_ACTION.test(normalized)) return true;
+   const correction = normalizeMarketplaceText(stripCorrectionPrefix(message));
+   if (correction !== normalizeMarketplaceText(message))
+@@ -121,6 +135,7 @@ export function hasExplicitMarketplaceSearchIntent(message: string): boolean {
+   return (
+     MARKETPLACE_REQUEST_ACTION.test(normalized) &&
+     !WANT_ACTIVITY.test(normalized) &&
++    !WANT_GOAL.test(normalized) &&
+     !NEED_QUESTION.test(normalized) &&
+     !isVagueRequest(normalized) &&
+     !/(?:^|\s)(?:ابيع|بيع|اعرض\s+خدمتي|انشر\s+اعلاني)(?:\s|$)/u.test(normalized)
+diff --git a/artifacts/api-server/src/ai/tool-registry.ts b/artifacts/api-server/src/ai/tool-registry.ts
+index 7faa200..39523bd 100644
+--- a/artifacts/api-server/src/ai/tool-registry.ts
++++ b/artifacts/api-server/src/ai/tool-registry.ts
+@@ -915,7 +915,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
+     modelDefinition: {
+       name: "searchBusinesses",
+       description:
+-        "Call when the user looks for a place or provider (a clinic, doctor, medical centre, restaurant, shop, maintenance or other service provider) rather than an item for sale. Returns only published, verified businesses with their declared services and prices; a phone appears only if its owner published it. Never state a phone, price, address or opening hour that the result does not contain, and never claim a booking was made.",
++        "Call when the user looks for a place or provider (a clinic, doctor, medical centre, restaurant, shop, supplier or wholesaler, maintenance or other service provider) rather than an item for sale. For suppliers and wholesale use kind STORE or COMPANY; in 1.0 the source is the businesses published in Jassim, so say so and never invent suppliers when none are found. Returns only published, verified businesses with their declared services and prices; a phone appears only if its owner published it. Never state a phone, price, address or opening hour that the result does not contain, and never claim a booking was made.",
+       parameters: {
+         type: "object",
+         properties: {
+diff --git a/artifacts/api-server/test/g2-smart-conversation.test.ts b/artifacts/api-server/test/g2-smart-conversation.test.ts
+index 631d753..96f9570 100644
+--- a/artifacts/api-server/test/g2-smart-conversation.test.ts
++++ b/artifacts/api-server/test/g2-smart-conversation.test.ts
+@@ -56,6 +56,7 @@ import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
+ import { hasExplicitMarketplaceSearchIntent } from "../src/ai/marketplace-intent";
+ import { ObjectStorageService } from "../src/lib/objectStorage";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ import {
+   AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+   AUTH_RATE_LIMIT_SCOPE,
+@@ -217,9 +218,10 @@ async function readyForPublic(actor: Actor, conversationId = actor.conv, withPho
+ }
+ 
+ async function publish(actor: Actor, title: string, price: string, extra: Record<string, unknown> = {}) {
++  // Publication requires a photo uploaded to Jassim by the seller (owner decision 2026-12-12).
+   const created = await request("/listings", "POST", {
+     title, description: `${title} — وصف مفصل للاختبار ${runId}`, category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
+-    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
++    attributes: {}, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "DELIVERY", imageUrl: await uploadListingPhoto(base, actor.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, ...extra,
+   }, actor.cookie);
+   assert.equal(created.status, 201, `${title}: ${created.raw}`);
+   return created.data.id as string;
+@@ -2619,7 +2621,7 @@ await acceptance("N05", "comparison identifies an unpriced listing without conve
+       category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
+       attributes: {}, unitPrice, pricingMode,
+       inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
+-      imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
++      imageUrl: await uploadListingPhoto(base, compareSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+     }, compareSeller.cookie);
+     assert.equal(response.status, 201, response.raw);
+     return String(response.data.id);
+@@ -2649,7 +2651,7 @@ await acceptance("N24/N25", "canonical seller edits add and remove a public pric
+     category: "أخرى", categoryId: "other", area: "الهاشمي", city: CITY,
+     attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
+     inventoryMode: "LIMITED", availableQuantity: 2, fulfilmentType: "PICKUP",
+-    imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false },
++    imageUrl: await uploadListingPhoto(base, editSeller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false },
+   }, editSeller.cookie);
+   assert.equal(created.status, 201, created.raw);
+   const listingId = String(created.data.id);
+diff --git a/artifacts/api-server/test/general-brain-routing.test.ts b/artifacts/api-server/test/general-brain-routing.test.ts
+new file mode 100644
+index 0000000..d7d0665
+--- /dev/null
++++ b/artifacts/api-server/test/general-brain-routing.test.ts
+@@ -0,0 +1,194 @@
++/**
++ * GENERAL-BRAIN — one brain, many capabilities. Jassim is a general assistant first; commerce is
++ * a set of tools it uses when the task needs it. Scripted gateway over real HTTP, PostgreSQL and
++ * the production turn runtime (LEGACY routing, unchanged). Proves routing only, not live language.
++ */
++import { test, after } from "node:test";
++import assert from "node:assert/strict";
++import { randomUUID } from "node:crypto";
++import { eq } from "drizzle-orm";
++import { db, markets, pool } from "@workspace/db";
++import app from "../src/app";
++import { AIProviderError, type ConversationModelGateway } from "../src/ai/model-gateway";
++import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++import { uploadListingPhoto } from "./listing-photo-fixture";
++
++requireSafeReplitDevelopmentDatabase("BDINAR_AI_FOUNDATION");
++const run = `ن${randomUUID().replaceAll("-", "").replace(/\d/g, "").slice(0, 5)}`;
++
++let calls = 0;
++let unavailable = false;
++let toolFeedback = "";
++const gateway: ConversationModelGateway = {
++  async proposeToolCall(messages, tools) {
++    calls++;
++    if (unavailable) throw new AIProviderError("OPENAI", "UNAVAILABLE", "scripted");
++    const user = messages.map((m) => String(m.content ?? "")).join("\n");
++    const ran = /"tool"\s*:\s*"searchBusinesses"/u.test(user);
++    if (ran) toolFeedback = "searchBusinesses";
++    // The brain chooses the supplier tool for a supplier question (one brain, many tools).
++    if (user.includes("موردين لمطعمي") && !ran)
++      return { id: "scripted-tool", name: "searchBusinesses", arguments: JSON.stringify({ query: "مورد مواد غذائية", kind: "COMPANY" }) };
++    return {
++      id: "scripted",
++      name: "dinarConversationTurn",
++      arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.8, conversationalReply: "MODEL_REPLY" }),
++    };
++  },
++};
++app.locals.conversationModelGateway = gateway;
++const server = app.listen(0, "127.0.0.1");
++await new Promise<void>((resolve) => server.once("listening", resolve));
++const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
++
++async function request(path: string, method = "GET", body?: unknown, cookie = "") {
++  const response = await fetch(`${origin}/api${path}`, {
++    method,
++    headers: { ...(method !== "GET" ? { "content-type": "application/json", origin } : {}), ...(cookie ? { cookie } : {}) },
++    body: body === undefined ? (method === "GET" ? undefined : "{}") : JSON.stringify(body),
++  });
++  const text = await response.text();
++  let data: any;
++  try { data = JSON.parse(text); } catch { data = undefined; }
++  return { status: response.status, data, text, cookie: response.headers.getSetCookie().find((v) => v.startsWith("bdinar_session="))?.split(";")[0] ?? "" };
++}
++let phone = 0;
++async function register(name: string) {
++  const number = `78${String((Date.now() + 7919 * phone++) % 10_000_000).padStart(7, "0")}`;
++  const password = "general-brain-password-1";
++  const created = await request("/auth/register", "POST", { displayName: name, phoneCountryCode: "+962", phoneNumber: number, accountCountry: "JO", password, confirmPassword: password, acceptTerms: true });
++  assert.equal(created.status, 201, created.text);
++  return { cookie: created.cookie, id: created.data.user.id as string };
++}
++const seller = await register("بائع العقل العام");
++const created = await request("/listings", "POST", {
++  title: `جوال بكسل ${run}`, description: `جوال بكسل ${run} بحالة جيدة`, category: "إلكترونيات", categoryId: "electronics",
++  area: "خلدا", city: "عمان", attributes: { condition: "مستعمل" }, unitPrice: "180", inventoryMode: "LIMITED", availableQuantity: 3,
++  fulfilmentType: "PICKUP", pricingMode: "FIXED", imageUrl: await uploadListingPhoto(`${origin}/api`, seller.cookie),
++  contactSharing: { phone: true, whatsapp: false }, imageUrls: [], clientRequestId: randomUUID(),
++}, seller.cookie);
++assert.equal(created.status, 201, created.text);
++const pixelId = created.data.id as string;
++
++type Reply = { status: number; body: string; surface?: string; listingIds: string[]; error?: string; raw: string };
++const asker = await register("سائل العقل العام");
++async function say(message: string): Promise<Reply> {
++  const user = asker;
++  const conv = (await request("/ai/conversations", "POST", {}, user.cookie)).data.id as string;
++  calls = 0;
++  const response = await fetch(`${origin}/api/ai/conversations/${conv}/turns`, {
++    method: "POST",
++    headers: { "content-type": "application/json", cookie: user.cookie, origin },
++    body: JSON.stringify({ message, clientMessageId: randomUUID() }),
++  });
++  const events = (await response.text()).split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => { try { return JSON.parse(l.slice(5)); } catch { return {}; } });
++  const complete = events.find((e: any) => e.type === "complete");
++  const failed = events.find((e: any) => e.type === "error");
++  const blocks = complete?.assistantMessage?.blocks ?? [];
++  const payload = blocks.find((b: any) => b.payload?.surface)?.payload ?? {};
++  const blocksJson = JSON.stringify(blocks);
++  return { status: response.status, body: String(complete?.assistantMessage?.body ?? ""), surface: payload.surface, listingIds: blocksJson.includes(pixelId) ? [pixelId] : [], error: failed?.code, raw: JSON.stringify(complete ?? {}) };
++}
++const EMPTY_CATALOG = /لم أجد عروض/u;
++const rows: Array<Record<string, unknown>> = [];
++const record = (group: string, message: string, reply: Reply) =>
++  rows.push({ group, message, model: calls > 0, surface: reply.surface ?? "-", empty: EMPTY_CATALOG.test(reply.body), error: reply.error ?? "-" });
++
++// The five messages from the 22-message run that became empty catalog searches, plus the
++// general capabilities the owner named: maths, code, knowledge and business planning.
++const GENERAL = [
++  "بدي أطبخ عشا سريع",
++  "أريد زيادة مبيعات متجري",
++  "أريد تجهيز مكتبي للعمل من المنزل",
++  "أريد هدية لأخي",
++  "ارني تجار الجملة المناسبين لمطعمي",
++  "اكتب دالة بايثون تعكس نصًا",
++  "ما هي عاصمة اليابان؟",
++  "ضع لي خطة تسويق لمطعم صغير",
++  "أحتاج أتعلم البرمجة من الصفر",
++];
++
++test("GB-01 general requests reach Jassim's brain and never become an empty catalog search", async () => {
++  for (const message of GENERAL) {
++    const reply = await say(message);
++    record("general", message, reply);
++    assert.equal(reply.status, 200, message);
++    assert.ok(calls > 0, `the brain was not consulted: ${message} → ${reply.body.slice(0, 80)}`);
++    assert.ok(!EMPTY_CATALOG.test(reply.body), `answered with an empty catalog search: ${message}`);
++    assert.equal(reply.body, "MODEL_REPLY", message);
++  }
++});
++
++test("GB-01b maths is answered by Jassim's own calculator, not by the market", async () => {
++  const reply = await say("كم ناتج 17 ضرب 23؟");
++  record("general", "كم ناتج 17 ضرب 23؟", reply);
++  assert.match(reply.body, /391/u);
++  assert.ok(!EMPTY_CATALOG.test(reply.body));
++});
++
++test("GB-02 explicit commerce still uses the marketplace tool", async () => {
++  for (const message of [`ابحث عن جوال بكسل ${run}`, `أريد جوال بكسل ${run}`, `عندكم جوال بكسل ${run}؟`]) {
++    const reply = await say(message);
++    record("commerce", message, reply);
++    assert.equal(reply.status, 200, message);
++    assert.ok(reply.listingIds.includes(pixelId), `marketplace search lost: ${message} → ${reply.body.slice(0, 80)}`);
++  }
++});
++
++test("GB-03 an explicit search that finds nothing keeps its honest empty answer", async () => {
++  const message = `ابحث عن ثلاجة ${run}`;
++  const reply = await say(message);
++  record("explicit-empty", message, reply);
++  assert.equal(reply.status, 200);
++  assert.ok(EMPTY_CATALOG.test(reply.body), reply.body);
++  assert.equal(calls, 0, "the model must not stand in for missing listings");
++});
++
++test("GB-04 without a model a general request is told so, never «no listings found»", async () => {
++  unavailable = true;
++  try {
++    for (const message of ["بدي أطبخ عشا سريع", "أريد زيادة مبيعات متجري"]) {
++      const reply = await say(message);
++      record("no-model", message, reply);
++      assert.ok(!EMPTY_CATALOG.test(reply.body), `${message} → ${reply.body}`);
++    }
++  } finally {
++    unavailable = false;
++  }
++});
++
++test("GB-05 a closed market does not stop general conversation", async () => {
++  const [jo] = await db.select().from(markets).where(eq(markets.id, "JO"));
++  await db.update(markets).set({ isActive: false }).where(eq(markets.id, "JO"));
++  try {
++    for (const message of ["ما هي عاصمة اليابان؟", "بدي أطبخ عشا سريع", `أريد جوال بكسل ${run}`, `ابحث عن جوال بكسل ${run}`]) {
++      const reply = await say(message);
++      record("market-closed", message, reply);
++      assert.equal(reply.status, 200, message);
++      assert.equal(reply.error, undefined, `${message} failed: ${reply.error}`);
++      assert.ok(reply.body.length > 0, message);
++      assert.equal(reply.listingIds.length, 0, "a closed market shows no listings");
++    }
++    const general = rows.filter((row) => row.group === "market-closed").slice(0, 2);
++    assert.ok(general.every((row) => row.model), "general questions reach the brain in a closed market");
++  } finally {
++    await db.update(markets).set({ isActive: jo!.isActive }).where(eq(markets.id, "JO"));
++  }
++});
++
++test("GB-06 a supplier question reaches the brain, which uses the supplier tool", async () => {
++  toolFeedback = "";
++  const message = "أبحث عن موردين لمطعمي";
++  const reply = await say(message);
++  record("supplier-tool", message, reply);
++  assert.equal(reply.status, 200);
++  assert.ok(calls >= 2, "the brain read the tool result and answered");
++  assert.match(toolFeedback, /searchBusinesses/u, "the supplier tool ran");
++  assert.ok(!EMPTY_CATALOG.test(reply.body));
++});
++
++after(async () => {
++  console.log(`GENERAL_BRAIN ${JSON.stringify(rows)}`);
++  server.close();
++  await pool.end();
++});
+-- 
+2.43.0
+

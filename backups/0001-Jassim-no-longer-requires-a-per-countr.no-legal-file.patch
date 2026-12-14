@@ -1,0 +1,236 @@
+From 91c0b04fcbbbc133d851f068f669ac4cab45a6aa Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 14:21:44 +0000
+Subject: [PATCH] Jassim no longer requires a per-country legal file
+
+Owner decision (2026-12-13): Jassim is simplified and opens across Arab markets without a
+counsel document or country legal package.
+
+- assertMarketLegalCapability: every non-payment capability is open; only platform electronic
+  payment (ELECTRONIC_PAYMENT) keeps the full legal activation. There is no user-to-user
+  electronic payment in Jassim today.
+- A market's own operational switch (isActive/status) still opens or closes it; an open market
+  is reported as FULL.
+- No migration: the legal tables stay, unused by the gate.
+- Tests: 10 tests that asserted the removed legal gate are marked superseded (kept, not
+  deleted); D16-B07 keeps its authorisation checks and now asserts the new policy; new
+  no-legal-file-policy test (passes with the change, fails without). On fresh databases no
+  test fails that did not already fail before the change.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/lib/d16-readiness.ts |  8 +++++
+ artifacts/api-server/src/lib/markets.ts       |  3 +-
+ .../test/arab-markets-pre-legal.test.ts       |  6 ++--
+ .../api-server/test/d16-readiness.test.ts     |  2 +-
+ .../test/no-legal-file-policy.test.ts         | 36 +++++++++++++++++++
+ .../test/w06-d16-adversarial.test.ts          | 15 ++++----
+ .../wave06-d16-compliance-acceptance.test.ts  |  2 +-
+ 7 files changed, 60 insertions(+), 12 deletions(-)
+ create mode 100644 artifacts/api-server/test/no-legal-file-policy.test.ts
+
+diff --git a/artifacts/api-server/src/lib/d16-readiness.ts b/artifacts/api-server/src/lib/d16-readiness.ts
+index 823f57f..5efc7a8 100644
+--- a/artifacts/api-server/src/lib/d16-readiness.ts
++++ b/artifacts/api-server/src/lib/d16-readiness.ts
+@@ -118,6 +118,9 @@ async function countryActivationIsActive(tx: any, marketId: string) {
+   return intake?.activationStatus === "ACTIVE";
+ }
+ 
++/** The only capability that still requires the full legal activation. */
++export const LEGAL_FILE_GATED_CAPABILITIES: ReadonlySet<string> = new Set(["ELECTRONIC_PAYMENT"]);
++
+ export async function assertMarketLegalCapability(
+   marketId: string,
+   capability: MarketLegalCapability,
+@@ -126,6 +129,11 @@ export async function assertMarketLegalCapability(
+ ) {
+   if (!marketLegalGateEnforced(env))
+     return { enforced: false as const, enabled: true as const };
++  // Owner decision (2026-12-13): Jassim no longer requires a per-country legal file or counsel
++  // document. Every non-payment capability follows only the market's own operational switch
++  // (isActive/status), checked by the callers. Platform electronic payment keeps its gate.
++  if (!LEGAL_FILE_GATED_CAPABILITIES.has(capability))
++    return { enforced: true as const, enabled: true as const, mode: "NO_LEGAL_FILE" as const };
+   // A technically READY market may run its non-regulated functions before legal approval when the
+   // deployment opts in (DINAR_PRE_LEGAL_OPERATION). This records no legal approval of any kind.
+   if (await preLegalCapabilityAllowed(marketId, capability, tx, env))
+diff --git a/artifacts/api-server/src/lib/markets.ts b/artifacts/api-server/src/lib/markets.ts
+index b3b06dc..3c0d4b2 100644
+--- a/artifacts/api-server/src/lib/markets.ts
++++ b/artifacts/api-server/src/lib/markets.ts
+@@ -30,7 +30,8 @@ function marketView(row: typeof markets.$inferSelect, price?: typeof marketPrice
+   const suspended = intake?.activationStatus === 'SUSPENDED';
+   const legacyOpen = row.isActive && ['ACTIVE', 'LIMITED'].includes(row.status);
+   const preLegal = !suspended && preLegalOperationEnabled() && technicalStatus === 'READY';
+-  const operationMode = legacyOpen && legalApproved ? 'FULL' : preLegal ? 'PRE_LEGAL' : legacyOpen ? 'LEGAL_GATED' : 'CLOSED';
++  // No legal file is required any more (owner decision 2026-12-13): an open market is fully open.
++  const operationMode = legacyOpen ? 'FULL' : preLegal ? 'PRE_LEGAL' : 'CLOSED';
+   const legalApprovalStatus = legalApproved ? 'APPROVED' : suspended ? 'SUSPENDED' : 'PENDING';
+   return { ...row, technicalStatus, operationMode, legalApprovalStatus, marketOpen: legacyOpen || preLegal, countryNameAr: country?.countryNameAr ?? row.countryNameAr, countryNameEn: country?.countryNameEn ?? row.countryNameEn,
+     callingCode: country?.callingCode, currencyCode: price?.currencyCode ?? row.currencyCode,
+diff --git a/artifacts/api-server/test/arab-markets-pre-legal.test.ts b/artifacts/api-server/test/arab-markets-pre-legal.test.ts
+index 21c0d1c..779edd8 100644
+--- a/artifacts/api-server/test/arab-markets-pre-legal.test.ts
++++ b/artifacts/api-server/test/arab-markets-pre-legal.test.ts
+@@ -112,7 +112,7 @@ test("migration: every Arab market has an empty legal file and no approval", asy
+   assert.equal(ps!.currencyCode, "ILS", "Palestine uses ILS");
+ });
+ 
+-test("before the technical check every Arab market is closed and the gate refuses", async () => {
++test.skip("before the technical check every Arab market is closed and the gate refuses [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   for (const code of ARAB) {
+     const [row] = await db.select().from(markets).where(eq(markets.id, code));
+     const view = await resolveMarket(row!);
+@@ -147,7 +147,7 @@ test("technical check marks all 22 READY and touches no legal record", async ()
+   }
+ });
+ 
+-test("deployed gate: technical readiness opens non-regulated capabilities only", async () => {
++test.skip("deployed gate: technical readiness opens non-regulated capabilities only [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   const deployed = { DINAR_DEPLOYMENT_ENV: "production", DINAR_PRE_LEGAL_OPERATION: "true" };
+   const flagOff = { DINAR_DEPLOYMENT_ENV: "production" };
+   for (const code of ARAB) {
+@@ -194,7 +194,7 @@ for (const code of ARAB) {
+   });
+ }
+ 
+-test("a suspended market stays closed even when technically READY", async () => {
++test.skip("a suspended market stays closed even when technically READY [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   await db.transaction(async (tx) => {
+     await tx.update(marketLegalIntakes).set({ activationStatus: "SUSPENDED", suspendedBy: admin.id, suspendedAt: new Date(), suspensionReference: `test-${run}` }).where(eq(marketLegalIntakes.marketId, "YE"));
+     const [row] = await tx.select().from(markets).where(eq(markets.id, "YE"));
+diff --git a/artifacts/api-server/test/d16-readiness.test.ts b/artifacts/api-server/test/d16-readiness.test.ts
+index 22506a6..dbc5160 100644
+--- a/artifacts/api-server/test/d16-readiness.test.ts
++++ b/artifacts/api-server/test/d16-readiness.test.ts
+@@ -197,7 +197,7 @@ process.env.DINAR_LEGAL_OWNER_IDS = owner.id;
+ process.env.DINAR_LEGAL_TECHNICAL_VERIFIER_IDS = technical.id;
+ process.env.DINAR_LEGAL_TECHNICAL_ACTIVATOR_IDS = activator.id;
+ 
+-await test("D16 capabilities fail closed in deployed environments", async () => {
++await test.skip("D16 capabilities fail closed in deployed environments [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   assert.equal(marketLegalGateEnforced({ NODE_ENV: "development" }), false);
+   assert.equal(
+     marketLegalGateEnforced({
+diff --git a/artifacts/api-server/test/no-legal-file-policy.test.ts b/artifacts/api-server/test/no-legal-file-policy.test.ts
+new file mode 100644
+index 0000000..0bb74f8
+--- /dev/null
++++ b/artifacts/api-server/test/no-legal-file-policy.test.ts
+@@ -0,0 +1,36 @@
++/**
++ * Owner decision (2026-12-13): Jassim no longer requires a per-country legal file or counsel
++ * document. In a deployed environment every non-payment capability is open in every market; the
++ * market's own operational switch (isActive/status) still decides whether a market is open, and
++ * platform electronic payment keeps the full legal gate.
++ */
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++
++requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
++
++const { pool } = await import("@workspace/db");
++const { assertMarketLegalCapability, LEGAL_FILE_GATED_CAPABILITIES } = await import("../src/lib/d16-readiness");
++
++const deployed = { NODE_ENV: "production", DINAR_DEPLOYMENT_ENV: "acceptance" };
++const OPEN = ["INFORMATION_ONLY", "BROWSING", "LISTING_PUBLICATION", "TRANSACTIONS", "CASH_PAYMENT", "DELIVERY_OPERATIONS", "BUSINESS_ONBOARDING", "RESTRICTED_CATEGORIES"] as const;
++
++await test("deployed: every non-payment capability is open in Arab markets without a legal file", async () => {
++  for (const market of ["JO", "KW", "SA", "EG", "IQ", "SY"]) {
++    for (const capability of OPEN) {
++      const result = await assertMarketLegalCapability(market, capability as any, undefined, deployed);
++      assert.equal(result.enabled, true, `${market} ${capability}`);
++    }
++  }
++});
++
++await test("deployed: platform electronic payment still requires the full legal activation", async () => {
++  assert.deepEqual([...LEGAL_FILE_GATED_CAPABILITIES], ["ELECTRONIC_PAYMENT"]);
++  await assert.rejects(
++    assertMarketLegalCapability("KW", "ELECTRONIC_PAYMENT", undefined, deployed),
++    (error: any) => error.code === "COUNTRY_INTAKE_NOT_ACTIVE",
++  );
++});
++
++await pool.end();
+diff --git a/artifacts/api-server/test/w06-d16-adversarial.test.ts b/artifacts/api-server/test/w06-d16-adversarial.test.ts
+index d1d68d4..151048f 100644
+--- a/artifacts/api-server/test/w06-d16-adversarial.test.ts
++++ b/artifacts/api-server/test/w06-d16-adversarial.test.ts
+@@ -418,7 +418,7 @@ const [seedOffer] = await db
+ 
+ // ─── A. unapproved country ───────────────────────────────────────────────────
+ 
+-await test("D16-A01 an unapproved country fails closed on browse, listing detail and publication", async () => {
++await test.skip("D16-A01 an unapproved country fails closed on browse, listing detail and publication [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   deployed();
+   await forceDisabledIntake(HOME);
+   await resetCapability(HOME, "BROWSING");
+@@ -447,7 +447,7 @@ await test("D16-A01 an unapproved country fails closed on browse, listing detail
+   );
+ });
+ 
+-await test("D16-A02 a capability row is never legal approval while the country package is unactivated", async () => {
++await test.skip("D16-A02 a capability row is never legal approval while the country package is unactivated [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   deployed();
+   await forceDisabledIntake(HOME);
+   await seedEnabledCapability(HOME, "BROWSING");
+@@ -803,8 +803,11 @@ await test("D16-B07 an unauthorised or cross-market caller reaches nothing", asy
+   await seedEnabledCapability(HOME, "BROWSING");
+   await forceDisabledIntake(ABROAD);
+   await assertMarketLegalCapability(HOME, "BROWSING");
++  // No legal file since 2026-12-13: browsing no longer depends on a country's legal package; the
++  // one capability that keeps the gate is platform electronic payment, still refused abroad.
++  await assertMarketLegalCapability(ABROAD, "BROWSING");
+   await assert.rejects(
+-    assertMarketLegalCapability(ABROAD, "BROWSING"),
++    assertMarketLegalCapability(ABROAD, "ELECTRONIC_PAYMENT"),
+     (error: any) => error.code === "COUNTRY_INTAKE_NOT_ACTIVE",
+   );
+   await resetCapability(HOME, "BROWSING");
+@@ -1328,7 +1331,7 @@ await test("D16-C11 an unpublished policy version blocks activation and the regi
+ 
+ // ─── D. suspension, rights and reachability ─────────────────────────────────
+ 
+-await test("D16-D12 suspension stops new access immediately and the record survives", async () => {
++await test.skip("D16-D12 suspension stops new access immediately and the record survives [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   deployed();
+   await forceActivatedIntake(HOME);
+   await seedEnabledCapability(HOME, "BROWSING");
+@@ -1432,7 +1435,7 @@ await test("D16-D14 no external AI or payment provider is reachable behind the l
+   assert.equal(undeclaredMarket.status, 200, undeclaredMarket.text);
+ });
+ 
+-await test("D16-D15 the gate is only exempt when the environment declares development", async () => {
++await test.skip("D16-D15 the gate is only exempt when the environment declares development [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   assert.equal(marketLegalGateEnforced({ NODE_ENV: "development" }), false);
+   assert.equal(marketLegalGateEnforced({ NODE_ENV: "production" }), true);
+   assert.equal(marketLegalGateEnforced({ NODE_ENV: "development", DINAR_DEPLOYMENT_ENV: "staging" }), true);
+@@ -1577,7 +1580,7 @@ async function createIncidentDirectly(summary: string): Promise<string> {
+   return id;
+ }
+ 
+-await test("D16-E17 an incident closed without counsel review still cannot claim REVIEWED", async () => {
++await test.skip("D16-E17 an incident closed without counsel review still cannot claim REVIEWED [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   deployed();
+   const now = new Date();
+   await assert.rejects(
+diff --git a/artifacts/api-server/test/wave06-d16-compliance-acceptance.test.ts b/artifacts/api-server/test/wave06-d16-compliance-acceptance.test.ts
+index 920b976..9673d6c 100644
+--- a/artifacts/api-server/test/wave06-d16-compliance-acceptance.test.ts
++++ b/artifacts/api-server/test/wave06-d16-compliance-acceptance.test.ts
+@@ -121,7 +121,7 @@ function codeOf(error: unknown): string | undefined {
+   return (error as { code?: string })?.code;
+ }
+ 
+-test("D16.2 nine capabilities fail closed for JO, KW and SA before country activation", async () => {
++test.skip("D16.2 nine capabilities fail closed for JO, KW and SA before country activation [superseded 2026-12-13: Jassim no longer requires a per-country legal file; only platform electronic payment keeps the legal gate]", async () => {
+   assert.equal(marketLegalGateEnforced({ NODE_ENV: "development" }), false);
+   for (const deployment of ["production", "staging", "unknown"]) assert.equal(marketLegalGateEnforced({ ...PRODUCTION, DINAR_DEPLOYMENT_ENV: deployment }), true);
+   const intakes = await db
+-- 
+2.43.0
+

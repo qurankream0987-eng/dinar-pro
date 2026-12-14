@@ -1,0 +1,136 @@
+# Subtest: A01 verified registration establishes a real session
+ok 1 - A01 verified registration establishes a real session
+# Subtest: A02 duplicate normalized phone rejected
+ok 2 - A02 duplicate normalized phone rejected
+# Subtest: A03 invalid phone rejected
+ok 3 - A03 invalid phone rejected
+# Subtest: A04 password stored as salted scrypt, never returned
+ok 4 - A04 password stored as salted scrypt, never returned
+# Subtest: A05 correct credentials succeed
+ok 5 - A05 correct credentials succeed
+# Subtest: A06 wrong password rejected
+ok 6 - A06 wrong password rejected
+# Subtest: A07 protected endpoint requires a session
+ok 7 - A07 protected endpoint requires a session
+# Subtest: P01 avatar and listing-photo uploads attach through authorized routes
+ok 8 - P01 avatar and listing-photo uploads attach through authorized routes
+# Subtest: M01 account country defaults active market
+ok 9 - M01 account country defaults active market
+# Subtest: global market registry carries representative country and currency metadata
+ok 10 - global market registry carries representative country and currency metadata
+# Subtest: ADMIN can schedule an operational currency independent from country default
+ok 11 - ADMIN can schedule an operational currency independent from country default
+# Subtest: registration preserves an inactive account country and falls back to the default market
+ok 12 - registration preserves an inactive account country and falls back to the default market
+# Subtest: registration keeps the account market when no launch-ready fallback is open
+ok 13 - registration keeps the account market when no launch-ready fallback is open
+# Subtest: prepare independent seller and outsider identities
+ok 14 - prepare independent seller and outsider identities
+# Subtest: Block B listings keep service availability, contact privacy, and seller controls
+not ok 15 - Block B listings keep service availability, contact privacy, and seller controls
+# Subtest: admin category changes are audited atomically and history is protected
+ok 16 - admin category changes are audited atomically and history is protected
+# Subtest: market restricted-category changes have before-after history and rejected writes do not
+ok 17 - market restricted-category changes have before-after history and rejected writes do not
+# Subtest: P02 users cannot attach an avatar uploaded for another account
+ok 18 - P02 users cannot attach an avatar uploaded for another account
+# Subtest: S02 forged sellerId cannot control ownership
+ok 19 - S02 forged sellerId cannot control ownership
+# Subtest: registry-configured generic categories publish, search, and open
+ok 20 - registry-configured generic categories publish, search, and open
+# Subtest: A10 another user cannot modify offer
+ok 21 - A10 another user cannot modify offer
+# Subtest: M02 KW discovery returns only KW
+ok 22 - M02 KW discovery returns only KW
+# Subtest: persist KW cart
+ok 23 - persist KW cart
+# Subtest: M03 switch discovery to SA
+ok 24 - M03 switch discovery to SA
+# Subtest: inactive or unpriced market cannot become active
+ok 25 - inactive or unpriced market cannot become active
+# Subtest: M04 market switch preserves accountCountry
+ok 26 - M04 market switch preserves accountCountry
+# Subtest: M05 switching does not move existing offers
+ok 27 - M05 switching does not move existing offers
+# Subtest: M06 new market opens independent empty cart
+ok 28 - M06 new market opens independent empty cart
+# Subtest: M08 cross-market checkout rejected
+ok 29 - M08 cross-market checkout rejected
+# Subtest: M10 crafted listing market parameter cannot bypass isolation
+ok 30 - M10 crafted listing market parameter cannot bypass isolation
+# Subtest: create SA offer with configured two-decimal currency
+ok 31 - create SA offer with configured two-decimal currency
+# Subtest: listing price precision follows the market currency
+ok 32 - listing price precision follows the market currency
+# Subtest: S06 backend ignores forged total and unit price
+ok 33 - S06 backend ignores forged total and unit price
+# Subtest: S01 forged buyerId cannot read someone else orders
+ok 34 - S01 forged buyerId cannot read someone else orders
+# Subtest: S03 unauthorized conversation denied
+ok 35 - S03 unauthorized conversation denied
+# Subtest: S04 outsider cannot mutate order
+ok 36 - S04 outsider cannot mutate order
+# Subtest: S05 dues mutation endpoint is unavailable
+ok 37 - S05 dues mutation endpoint is unavailable
+# Subtest: M09 order snapshot survives market price change
+ok 38 - M09 order snapshot survives market price change
+# Subtest: S07 inactive market rejects checkout
+ok 39 - S07 inactive market rejects checkout
+# Subtest: delivery, chat, confirmation and exact fee persist
+ok 40 - delivery, chat, confirmation and exact fee persist
+# Subtest: M07 return to KW restores its cart
+ok 41 - M07 return to KW restores its cart
+# Subtest: concurrent checkout cannot oversell limited stock
+ok 42 - concurrent checkout cannot oversell limited stock
+# Subtest: expired CREATED order releases its limited-stock reservation
+ok 43 - expired CREATED order releases its limited-stock reservation
+# Subtest: unlimited stock and dispute remain available
+ok 44 - unlimited stock and dispute remain available
+# Subtest: CSRF cross-origin write rejected
+ok 45 - CSRF cross-origin write rejected
+# Subtest: forwarded origin is rejected unless explicitly trusted
+ok 46 - forwarded origin is rejected unless explicitly trusted
+# Subtest: the active Replit preview origin is accepted
+ok 47 - the active Replit preview origin is accepted
+# Subtest: bodyless generated-client order acceptance satisfies JSON CSRF boundary
+ok 48 - bodyless generated-client order acceptance satisfies JSON CSRF boundary
+# Subtest: profile changes derive identity from session and preserve country and market
+ok 49 - profile changes derive identity from session and preserve country and market
+# Subtest: gallery persists and rejects unsafe image URLs
+ok 50 - gallery persists and rejects unsafe image URLs
+# Subtest: dues restriction blocks new business but permits existing order actions
+ok 51 - dues restriction blocks new business but permits existing order actions
+# Subtest: password change requires current password and invalidates every session
+ok 52 - password change requires current password and invalidates every session
+# Subtest: AI conversations require an owner and stay scoped to their market
+ok 53 - AI conversations require an owner and stay scoped to their market
+# Subtest: AI refinements preserve product and size while replacing only explicit color
+ok 54 - AI refinements preserve product and size while replacing only explicit color
+# Subtest: AI recognizes cart actions and uses the real logout surface
+ok 55 - AI recognizes cart actions and uses the real logout surface
+# Subtest: a guest asking to sign up or sign in gets one in-chat AUTH card on the right tab
+ok 56 - a guest asking to sign up or sign in gets one in-chat AUTH card on the right tab
+# Subtest: AI eligibility excludes wrong constraints, fully reserved stock, drafts, and other markets
+ok 57 - AI eligibility excludes wrong constraints, fully reserved stock, drafts, and other markets
+# Subtest: AI adds a referenced live result through the real cart engine
+ok 58 - AI adds a referenced live result through the real cart engine
+# Subtest: AI workflow turns persist typed cards without model calls or side effects
+ok 59 - AI workflow turns persist typed cards without model calls or side effects
+# Subtest: conversation seller drafts and order references remain reviewable and authorized
+ok 60 - conversation seller drafts and order references remain reviewable and authorized
+# Subtest: stable conversation turn identifiers reject duplicate, completed and uncertain actions
+ok 61 - stable conversation turn identifiers reject duplicate, completed and uncertain actions
+# Subtest: A08 logout invalidates server session
+ok 62 - A08 logout invalidates server session
+# Subtest: A09 stale page/session cannot perform protected action
+ok 63 - A09 stale page/session cannot perform protected action
+# Subtest: expired sessions rejected
+ok 64 - expired sessions rejected
+# tests 64
+# suites 0
+# pass 63
+# fail 1
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 5609.080354

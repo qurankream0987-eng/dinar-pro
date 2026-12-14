@@ -1,0 +1,8 @@
+4fc6dc5 2026-12-13 Claude contact-first-readiness: start the loopback object storage its photo uploads need
+51ffaf2 2026-12-13 Claude conversation suite: contact-first never defaults a payment method; the seller declares accepted methods
+340ebb1 2026-12-13 Claude Stage 0: UI drift — status region inside the typing indicator; contact-first gallery keeps its three seller images plus an uploaded photo
+62de546 2026-12-13 Claude Stage 0: phase1 cleanup tolerates a fixture photo path that was never uploaded
+ca64fee 2026-12-13 Claude Stage 0: g2 seller journeys name a definite price before review (publication requirements)
+21fc32f 2026-12-13 Claude Stage 0: publication-rule fixtures (Jassim-uploaded photo) for the older suites
+66edcaf 2026-12-13 Claude Isolate the dormant Whop payout and order-checkout endpoints behind CHECKOUT mode
+1ba1aa7 2026-12-13 Claude JassimAI 1.0 payment and contact policy: seller-declared methods, no invented payment, phone confirmation

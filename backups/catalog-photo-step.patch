@@ -1,0 +1,191 @@
+From 5fdba0f0a3cb4f3380b27aac9e88f5b7dbac8c4e Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 17:49:28 +0000
+Subject: [PATCH] Business catalog drafts publish only with a real product
+ photo
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The publish command carries the photo («انشر المسودة 2» with an attached image);
+without one, Jassim asks for it. Only the owner's own listing photos are accepted.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ artifacts/api-server/src/ai/business-turn.ts  | 24 +++++++++++++++++--
+ .../api-server/src/ai/conversation-runtime.ts |  5 +++-
+ .../test/d3a-native-business.test.ts          | 13 ++++++----
+ .../test/general-brain-routing.test.ts        |  2 +-
+ .../dinar/test/d3a-business-ui-journey.mjs    |  3 +++
+ 5 files changed, 38 insertions(+), 9 deletions(-)
+
+diff --git a/artifacts/api-server/src/ai/business-turn.ts b/artifacts/api-server/src/ai/business-turn.ts
+index 52852f2..737cc6b 100644
+--- a/artifacts/api-server/src/ai/business-turn.ts
++++ b/artifacts/api-server/src/ai/business-turn.ts
+@@ -11,6 +11,7 @@
+  * transaction. The model never picks a business, a listing, a price or an action.
+  */
+ import { createHash, randomUUID } from "node:crypto";
++import { isOwnedListingPhotoPath } from "../lib/listing-photos";
+ import { and, desc, eq, sql } from "drizzle-orm";
+ import { aiResultSets, aiUiBlocks, businessOperatingProfiles, db, offers, users } from "@workspace/db";
+ import type { marketFor } from "../lib/markets";
+@@ -1206,6 +1207,7 @@ async function publishDraftTurn(input: {
+   business: BusinessProfile;
+   access: BusinessAccess;
+   text: string;
++  imageObjectPaths?: string[];
+ }): Promise<Turn> {
+   const [set] = await db
+     .select()
+@@ -1251,6 +1253,22 @@ async function publishDraftTurn(input: {
+       { view: "CATALOG_DRAFT", businessId: input.business.id, drafts, allowedActions: [] },
+       "منطقة النشاط غير محددة؛ أكملها من إعدادات النشاط قبل النشر.",
+     );
++  // Publication needs a product photo uploaded to Jassim: one sent with this command, or one the
++  // draft already holds. Only the actor's own listing photos are accepted.
++  const sent = (input.imageObjectPaths ?? []).filter((path) => isOwnedListingPhotoPath(path, input.actorId)).slice(0, 8);
++  const photos = sent.length ? sent : (Array.isArray(draft.imageUrls) ? (draft.imageUrls as unknown[]).filter((path): path is string => typeof path === "string" && isOwnedListingPhotoPath(path, input.actorId)) : []);
++  if (!photos.length) {
++    const position = drafts.indexOf(draft) + 1;
++    return businessOutput(
++      "BUSINESS_CATALOG_DRAFT",
++      { view: "CATALOG_DRAFT", businessId: input.business.id, drafts, needsPhoto: position, allowedActions: [] },
++      `النشر يحتاج صورة حقيقية للمنتج «${String(draft.title ?? "")}». أرفق صورته واكتب معها «انشر المسودة ${position}».`,
++    );
++  }
++  if (sent.length && set) {
++    draft.imageUrls = photos;
++    await db.update(aiResultSets).set({ query: { ...(set.query as Record<string, unknown>), drafts } }).where(eq(aiResultSets.id, set.id));
++  }
+   const body = {
+     title: String(draft.title ?? ""),
+     description: String(draft.description ?? draft.title ?? ""),
+@@ -1261,8 +1279,8 @@ async function publishDraftTurn(input: {
+     pricingMode: "FIXED" as const,
+     inventoryMode: "UNLIMITED" as const,
+     fulfilmentType: draft.fulfilment === "DELIVERY" ? "DELIVERY" as const : draft.fulfilment === "SERVICE" ? "SERVICE" as const : "PICKUP" as const,
+-    imageUrl: "",
+-    imageUrls: [],
++    imageUrl: photos[0]!,
++    imageUrls: photos.slice(1),
+     paymentMethods: input.market.paymentMethods.includes("CASH_DIRECT") ? ["CASH_DIRECT" as const] : ["CARD" as const],
+   };
+   const actionId = randomUUID();
+@@ -1659,6 +1677,7 @@ export async function executeBusinessTurn(input: {
+   message: string;
+   market: Market;
+   actorId?: string;
++  imageObjectPaths?: string[];
+ }): Promise<Turn | null> {
+   if (!input.actorId) return null;
+   const text = normalizeBusinessText(input.message);
+@@ -1745,6 +1764,7 @@ export async function executeBusinessTurn(input: {
+       business: resolved.business,
+       access: resolved.access,
+       text,
++      imageObjectPaths: input.imageObjectPaths,
+     });
+   }
+ 
+diff --git a/artifacts/api-server/src/ai/conversation-runtime.ts b/artifacts/api-server/src/ai/conversation-runtime.ts
+index 37812a1..e9684bc 100644
+--- a/artifacts/api-server/src/ai/conversation-runtime.ts
++++ b/artifacts/api-server/src/ai/conversation-runtime.ts
+@@ -1436,12 +1436,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
+   // adapter so an introduction creates one linked D2 identity and D3 operating profile instead
+   // of a competing verification-only profile. Unhandled D2 document/status intents still fall
+   // through to that adapter below.
+-  if (context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
++  // A catalog draft's product photo travels with «انشر المسودة 2», so that one command may carry images.
++  const catalogPhotoPublish = Boolean(context.imageObjectPaths?.length) && /^\s*[اأإ]نشر\s+(?:ال)?مسود[ةه]/u.test(context.message);
++  if (context.actorId && (!context.imageObjectPaths?.length || catalogPhotoPublish) && context.location === undefined) {
+     const business = await executeBusinessTurn({
+       conversationId: context.conversationId,
+       message: context.message,
+       market: context.market,
+       actorId: context.actorId,
++      imageObjectPaths: catalogPhotoPublish ? context.imageObjectPaths : undefined,
+     });
+     if (business) {
+       options.onToolSelected?.(business.tool);
+diff --git a/artifacts/api-server/test/d3a-native-business.test.ts b/artifacts/api-server/test/d3a-native-business.test.ts
+index 3299a83..aeedbd1 100644
+--- a/artifacts/api-server/test/d3a-native-business.test.ts
++++ b/artifacts/api-server/test/d3a-native-business.test.ts
+@@ -94,11 +94,11 @@ async function register(label: string): Promise<Actor> {
+   return { id: registered.data.user.id, cookie: registered.cookie };
+ }
+ 
+-async function turn(actor: Actor, conversationId: string, message: string) {
++async function turn(actor: Actor, conversationId: string, message: string, imageObjectPaths: string[] = []) {
+   const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
+     method: "POST",
+     headers: { "Content-Type": "application/json", Cookie: actor.cookie },
+-    body: JSON.stringify({ message }),
++    body: JSON.stringify(imageObjectPaths.length ? { message, imageObjectPaths } : { message }),
+   });
+   const raw = await response.text();
+   const complete = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5))).find((event) => event.type === "complete");
+@@ -207,7 +207,7 @@ async function completeSetup(actor: Actor, conversationId: string, intro: string
+ }
+ 
+ async function publishDraft(actor: Actor, conversationId: string, number: number) {
+-  const review = await turn(actor, conversationId, `انشر المسودة ${number}`);
++  const review = await turn(actor, conversationId, `انشر المسودة ${number}`, [await uploadListingPhoto(base, actor.cookie)]);
+   assert.equal(review.business.view, "LISTING_REVIEW", JSON.stringify(review.business));
+   assert.ok(review.business.pendingActionId, "the publish review must be a pending action");
+   return turn(actor, conversationId, "أكد");
+@@ -401,7 +401,7 @@ await focused("D3A-10", "an unverified D2 owner keeps drafts and publication is
+   assert.equal(drafts.business.drafts.length, 3);
+   assert.deepEqual(drafts.business.drafts.map((draft: any) => draft.priceMinor), [2500, 3250, 1000]);
+   const before = (await businessOffers(applicant.id)).length;
+-  const publish = await turn(applicant, applicantConv, "انشر المسودة 1");
++  const publish = await turn(applicant, applicantConv, "انشر المسودة 1", [await uploadListingPhoto(base, applicant.cookie)]);
+   assert.equal(publish.business.view, "LISTING_REVIEW");
+   assert.match(publish.business.notice, /التحقق من هويته التجارية/u);
+   assert.deepEqual(publish.business.allowedActions, []);
+@@ -506,7 +506,10 @@ await focused("D3A-16", "repeating draft preparation creates new typed drafts, n
+ });
+ 
+ await focused("D3A-17", "publishing needs a review; nothing is written before confirmation", async () => {
+-  listingReviewPayload = await turn(verified, verifiedConv, "انشر المسودة 1");
++  const withoutPhoto = await turn(verified, verifiedConv, "انشر المسودة 1");
++  assert.equal(withoutPhoto.business.view, "CATALOG_DRAFT");
++  assert.equal(withoutPhoto.business.needsPhoto, 1);
++  listingReviewPayload = await turn(verified, verifiedConv, "انشر المسودة 1", [await uploadListingPhoto(base, verified.cookie)]);
+   surfacesSeen.push({ payload: listingReviewPayload, expected: "BUSINESS_LISTING_REVIEW" });
+   assert.equal(listingReviewPayload.business.view, "LISTING_REVIEW");
+   assert.ok(listingReviewPayload.business.pendingActionId);
+diff --git a/artifacts/api-server/test/general-brain-routing.test.ts b/artifacts/api-server/test/general-brain-routing.test.ts
+index b95b82e..ffd2830 100644
+--- a/artifacts/api-server/test/general-brain-routing.test.ts
++++ b/artifacts/api-server/test/general-brain-routing.test.ts
+@@ -54,7 +54,7 @@ async function request(path: string, method = "GET", body?: unknown, cookie = ""
+ }
+ let phone = 0;
+ async function register(name: string) {
+-  const number = `78${String((Date.now() + 7919 * phone++) % 10_000_000).padStart(7, "0")}`;
++  const number = `785${String((Date.now() + 7919 * phone++) % 1_000_000).padStart(6, "0")}`;
+   const password = "general-brain-password-1";
+   const created = await request("/auth/register", "POST", { displayName: name, phoneCountryCode: "+962", phoneNumber: number, accountCountry: "JO", password, confirmPassword: password, acceptTerms: true });
+   assert.equal(created.status, 201, created.text);
+diff --git a/artifacts/dinar/test/d3a-business-ui-journey.mjs b/artifacts/dinar/test/d3a-business-ui-journey.mjs
+index dec91d4..c30a9c8 100644
+--- a/artifacts/dinar/test/d3a-business-ui-journey.mjs
++++ b/artifacts/dinar/test/d3a-business-ui-journey.mjs
+@@ -77,6 +77,9 @@ try {
+   recorder.checks.push("the drafts card shows the three typed offers as drafts, not listings");
+ 
+   for (const number of [1, 2, 3]) {
++    // Publication needs a real product photo, attached through the composer with the command.
++    await owner.page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: `dish-${number}.png`, mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") }]);
++    await owner.page.getByRole("img", { name: /معاينة صورة/u }).first().waitFor();
+     const review = await owner.say(`انشر المسودة ${number}`);
+     const listingReview = await see(review.getByTestId("business-listing-review"), "business-listing-review");
+     assert.match(await listingReview.innerText(), /بانتظار تأكيدك/u, "publishing needs the owner's confirmation");
+-- 
+2.43.0
+

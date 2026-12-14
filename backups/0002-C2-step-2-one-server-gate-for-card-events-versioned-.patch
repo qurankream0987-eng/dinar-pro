@@ -1,0 +1,474 @@
+From f6cb591dd11e38930a78fe0c3f3f546c12bb4753 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 13 Dec 2026 13:04:42 +0000
+Subject: [PATCH 2/2] C2 step 2: one server gate for card events, versioned
+ like the chat
+
+- POST /ai/conversations/:id/card-actions: owner only, conversation row lock, idempotency key,
+  version check (409 STALE with the current card, nothing applied), then the action through
+  the existing task reducer. No new table, no migration.
+- Two existing state sources: task cards (task session, version = updatedAtSeq) and seller
+  draft cards (version = draft cards in the conversation). Draft edits arrive in step 3.
+- Only state actions pass this gate (cancel, resume, skip recommendations); actions with real
+  effects keep their own review routes.
+- Cards carry taskId + taskSeq at reply time and on reload (taskId was lost on reload before).
+- Task ids built from Arabic titles now reach the card (the check was ASCII-only).
+- Tests: gateway 2/2 over HTTP; jassim-ads-conversation-integration fixture uploads a real photo.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01N2okYsSFvkQoRfiDmbh1cU
+---
+ .../api-server/src/ai/card-action-gateway.ts  | 154 ++++++++++++++++++
+ artifacts/api-server/src/ai/card-envelope.ts  |   3 +
+ artifacts/api-server/src/routes/ai.ts         |  47 +++++-
+ .../test/c2-card-action-gateway.test.ts       | 139 ++++++++++++++++
+ ...assim-ads-conversation-integration.test.ts |   4 +-
+ 5 files changed, 343 insertions(+), 4 deletions(-)
+ create mode 100644 artifacts/api-server/src/ai/card-action-gateway.ts
+ create mode 100644 artifacts/api-server/test/c2-card-action-gateway.test.ts
+
+diff --git a/artifacts/api-server/src/ai/card-action-gateway.ts b/artifacts/api-server/src/ai/card-action-gateway.ts
+new file mode 100644
+index 0000000..c52568a
+--- /dev/null
++++ b/artifacts/api-server/src/ai/card-action-gateway.ts
+@@ -0,0 +1,154 @@
++/**
++ * C2 step 2 — the one server gate for card events (contract: @workspace/api-zod/card-action).
++ *
++ * A card belongs to one piece of conversation state, read from where that state already lives
++ * (no new table, no migration):
++ *  - TASK  (taskId = the task's id): messages.metadata.taskSession; version = task.updatedAtSeq.
++ *  - DRAFT (taskId = "draft:<conversationId>"): the seller's draft cards (SELL surface blocks);
++ *    version = how many draft cards the conversation holds. Every chat or card edit appends one,
++ *    so the number only grows.
++ *
++ * Every event: authenticated owner of the conversation → row lock on the conversation → retry of
++ * the same idempotency key returns the first answer → version check (STALE returns the current
++ * card, nothing applied) → the action, through the existing reducer or draft code only.
++ * The chat writes the same state, so both always show the same version.
++ */
++import { randomUUID } from "node:crypto";
++import { and, asc, eq } from "drizzle-orm";
++import { aiUiBlocks, conversations, db, messages } from "@workspace/db";
++import type { CardActionEvent, CardActionResult, CardEditableField } from "@workspace/api-zod/card-action";
++import { buildCardEnvelope } from "./card-envelope";
++import { runTaskEvents, type TaskEvent, type TaskRecord, type TaskSessionState } from "./task-session/task-session";
++import { storedTaskSessionFromMessages, withTaskSessionMetadata } from "./task-session/task-session-store";
++
++export const DRAFT_TASK_PREFIX = "draft:";
++export const draftTaskId = (conversationId: string) => `${DRAFT_TASK_PREFIX}${conversationId}`;
++
++type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
++type Market = { id: string; currencyCode: string };
++type BlockRow = typeof aiUiBlocks.$inferSelect;
++type MessageRow = typeof messages.$inferSelect;
++
++/** Card actions that change task state only. Actions with real effects (publish, pay, accept)
++ *  keep their own server-checked review routes until they are bridged here explicitly. */
++const TASK_ACTIONS: Record<string, (task: TaskRecord) => TaskEvent[]> = {
++  CANCEL_TASK: () => [{ type: "CLOSE_TASK", outcome: "CANCELLED" }],
++  RESUME_TASK: (task) => [{ type: "SWITCH_TASK", taskId: task.taskId }],
++  SKIP_RECOMMENDATIONS: () => [{ type: "SKIP_RECOMMENDATIONS" }],
++};
++
++/** The draft-card handler is registered by step 3 (in-card editing through the chat's draft code). */
++export type DraftActionHandler = (input: {
++  tx: Tx; conversationId: string; market: Market; actorId: string; event: CardActionEvent; latest: BlockRow;
++}) => Promise<{ status: "APPLIED"; message?: string } | { status: "REJECTED"; reason: Rejection; message: string; fields?: CardEditableField[] }>;
++let draftHandler: DraftActionHandler | undefined;
++export function registerDraftActionHandler(handler: DraftActionHandler) { draftHandler = handler; }
++
++type Rejection = Extract<CardActionResult, { status: "REJECTED" }>["reason"];
++const STALE_MESSAGE = "تغيّرت هذه البيانات منذ عرض البطاقة؛ هذه النسخة الحالية. راجعها ثم أعد المحاولة.";
++const rejected = (reason: Rejection, message: string): CardActionResult => ({ status: "REJECTED", reason, message });
++
++const isDraftBlock = (row: BlockRow) =>
++  row.blockType === "SURFACE" && (row.payload as Record<string, unknown> | null)?.surface === "SELL";
++
++function envelopeFor(row: BlockRow, conversationId: string, market: Market, taskId: string, taskSeq: number) {
++  const payload = row.payload as Record<string, unknown>;
++  return buildCardEnvelope({
++    conversationId, marketId: market.id, currency: market.currencyCode,
++    token: typeof payload.surface === "string" ? payload.surface : undefined,
++    resultSetId: String(payload.resultSetId ?? row.id),
++    taskId, taskSeq, payload, sourceTimestamp: row.createdAt,
++  });
++}
++
++/** The newest card bound to a task: its stored envelope names the task. */
++function latestTaskBlock(blocks: readonly BlockRow[], taskId: string): BlockRow | undefined {
++  for (let i = blocks.length - 1; i >= 0; i--) {
++    const card = (blocks[i]!.payload as { card?: { taskId?: unknown } } | null)?.card;
++    if (card?.taskId === taskId) return blocks[i];
++  }
++  return undefined;
++}
++
++/** The version a draft card shows: the number of draft cards up to and including it. */
++export function draftSeqOf(blocks: readonly BlockRow[], blockId?: string): number {
++  let count = 0;
++  for (const row of blocks) {
++    if (isDraftBlock(row)) count++;
++    if (blockId && row.id === blockId) return count;
++  }
++  return count;
++}
++
++export async function handleCardAction(input: {
++  actorId: string; conversationId: string; market: Market; event: CardActionEvent;
++}): Promise<CardActionResult> {
++  const { actorId, conversationId, market, event } = input;
++  if (event.conversationId !== conversationId) return rejected("NOT_FOUND", "البطاقة لا تتبع هذه المحادثة.");
++  return db.transaction(async (tx) => {
++    // One event at a time per conversation; a concurrent chat turn or card event waits.
++    const [conversation] = await tx.select({ id: conversations.id }).from(conversations)
++      .where(and(eq(conversations.id, conversationId), eq(conversations.ownerUserId, actorId), eq(conversations.kind, "AI")))
++      .for("update");
++    if (!conversation) return rejected("NOT_FOUND", "المحادثة غير موجودة.");
++    const rows: MessageRow[] = await tx.select().from(messages).where(eq(messages.conversationId, conversationId)).orderBy(asc(messages.createdAt));
++    const blocks: BlockRow[] = await tx.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(asc(aiUiBlocks.createdAt));
++
++    // A retry of the same event is answered from what the first one recorded.
++    const replay = rows.find((row) => (row.metadata as Record<string, unknown> | null)?.cardActionKey === event.idempotencyKey);
++    if (replay) {
++      const seq = Number((replay.metadata as Record<string, unknown>).cardActionSeq);
++      const block = event.taskId.startsWith(DRAFT_TASK_PREFIX) ? [...blocks].reverse().find(isDraftBlock) : latestTaskBlock(blocks, event.taskId);
++      const envelope = block && envelopeFor(block, conversationId, market, event.taskId, seq);
++      return envelope ? { status: "APPLIED", taskSeq: seq, envelope } : rejected("NOT_FOUND", "تعذّر العثور على البطاقة.");
++    }
++
++    if (event.taskId.startsWith(DRAFT_TASK_PREFIX)) {
++      if (event.taskId !== draftTaskId(conversationId)) return rejected("NOT_FOUND", "البطاقة لا تتبع هذه المحادثة.");
++      const latest = [...blocks].reverse().find(isDraftBlock);
++      if (!latest) return rejected("NOT_FOUND", "لا توجد مسودة في هذه المحادثة.");
++      const current = draftSeqOf(blocks);
++      const envelope = envelopeFor(latest, conversationId, market, event.taskId, current);
++      if (!envelope) return rejected("UNAVAILABLE", "تعذّر عرض البطاقة الحالية.");
++      if (event.expectedTaskSeq !== current) return { status: "STALE", taskSeq: current, envelope, message: STALE_MESSAGE };
++      if (!draftHandler || event.actionId !== "EDIT_FIELDS") return rejected("ACTION_NOT_ALLOWED", "هذا الإجراء غير متاح لهذه البطاقة.");
++      const outcome = await draftHandler({ tx, conversationId, market, actorId, event, latest });
++      if (outcome.status === "REJECTED") return { status: "REJECTED", reason: outcome.reason, message: outcome.message, ...(outcome.fields ? { fields: outcome.fields } : {}) };
++      const after: BlockRow[] = await tx.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(asc(aiUiBlocks.createdAt));
++      const next = [...after].reverse().find(isDraftBlock)!;
++      const seq = draftSeqOf(after);
++      await recordAction(tx, conversationId, event, seq, outcome.message ?? "حدّثت المسودة من البطاقة.", {});
++      const nextEnvelope = envelopeFor(next, conversationId, market, event.taskId, seq);
++      return nextEnvelope ? { status: "APPLIED", taskSeq: seq, envelope: nextEnvelope, ...(outcome.message ? { message: outcome.message } : {}) } : rejected("UNAVAILABLE", "تعذّر عرض البطاقة الحالية.");
++    }
++
++    const state: TaskSessionState | null = storedTaskSessionFromMessages(rows.map((row) => ({ id: row.id, actor: row.actor, createdAt: row.createdAt, metadata: row.metadata as Record<string, unknown> | null })));
++    const task = state?.tasks.find((candidate) => candidate.taskId === event.taskId);
++    if (!state || !task) return rejected("NOT_FOUND", "لم أجد هذه المهمة في المحادثة.");
++    if (!task.participants.includes(actorId)) return rejected("FORBIDDEN", "هذه المهمة ليست لك.");
++    const block = latestTaskBlock(blocks, task.taskId);
++    const envelope = block && envelopeFor(block, conversationId, market, task.taskId, task.updatedAtSeq);
++    if (!envelope) return rejected("NOT_FOUND", "لا توجد بطاقة لهذه المهمة.");
++    if (event.expectedTaskSeq !== task.updatedAtSeq) return { status: "STALE", taskSeq: task.updatedAtSeq, envelope, message: STALE_MESSAGE };
++    const plan = TASK_ACTIONS[event.actionId];
++    if (!plan) return rejected("ACTION_NOT_ALLOWED", "هذا الإجراء غير متاح لهذه البطاقة.");
++    // Who acts is the server's actor; a seller task is acted on as its seller.
++    const role = task.kind === "ADS_CAMPAIGN" || task.kind === "SELLER_LISTING" ? "SELLER" : "BUYER";
++    const run = runTaskEvents(state, plan(task), { actorId, role });
++    const refusal = run.outcomes.find((outcome) => outcome.status === "REJECTED");
++    if (refusal && refusal.status === "REJECTED")
++      return rejected(refusal.code === "NOT_OWNER" || refusal.code === "NOT_PARTICIPANT" || refusal.code === "OWNER_REQUIRED" ? "FORBIDDEN" : "ACTION_NOT_ALLOWED", refusal.message);
++    const updated = run.state.tasks.find((candidate) => candidate.taskId === task.taskId)!;
++    await recordAction(tx, conversationId, event, updated.updatedAtSeq, "حدّثت المهمة من البطاقة.", withTaskSessionMetadata({}, run.state));
++    const nextEnvelope = envelopeFor(block!, conversationId, market, task.taskId, updated.updatedAtSeq);
++    return nextEnvelope ? { status: "APPLIED", taskSeq: updated.updatedAtSeq, envelope: nextEnvelope } : rejected("UNAVAILABLE", "تعذّر عرض البطاقة الحالية.");
++  });
++}
++
++/** The applied event, in the chat itself: the next turn restores from it like from any reply. */
++async function recordAction(tx: Tx, conversationId: string, event: CardActionEvent, seq: number, body: string, metadata: Record<string, unknown>) {
++  await tx.insert(messages).values({
++    id: randomUUID(), conversationId, actor: "ASSISTANT", body, contentType: "TEXT",
++    metadata: { ...metadata, cardActionKey: event.idempotencyKey, cardActionSeq: seq, cardAction: { taskId: event.taskId, actionId: event.actionId, surfaceId: event.surfaceId } },
++  });
++}
+diff --git a/artifacts/api-server/src/ai/card-envelope.ts b/artifacts/api-server/src/ai/card-envelope.ts
+index ee3e338..aea01c3 100644
+--- a/artifacts/api-server/src/ai/card-envelope.ts
++++ b/artifacts/api-server/src/ai/card-envelope.ts
+@@ -139,6 +139,8 @@ export type CardEnvelopeSource = {
+   resultSetId: string;
+   /** The task the card belongs to. Comes from the stored task snapshot, never from the model. */
+   taskId?: string;
++  /** C2: the version of that task's state this card shows (task updatedAtSeq or draft count). */
++  taskSeq?: number;
+   payload: Record<string, unknown>;
+   sourceTimestamp: Date;
+   expiresAt?: Date | null;
+@@ -290,6 +292,7 @@ export function buildCardEnvelope(source: CardEnvelopeSource): CardEnvelope | nu
+     resource,
+     conversationId: source.conversationId,
+     ...(source.taskId ? { taskId: source.taskId } : {}),
++    ...(source.taskId && source.taskSeq !== undefined ? { taskSeq: source.taskSeq } : {}),
+     context: {
+       ...(role ? { role } : {}),
+       marketId: source.marketId,
+diff --git a/artifacts/api-server/src/routes/ai.ts b/artifacts/api-server/src/routes/ai.ts
+index 0eded8d..204a5d6 100644
+--- a/artifacts/api-server/src/routes/ai.ts
++++ b/artifacts/api-server/src/routes/ai.ts
+@@ -26,6 +26,9 @@ import {
+ import { refreshNegotiationPayload } from "../ai/negotiation-turn";
+ import { refreshInquiryPayload } from "../ai/inquiry-turn";
+ import { buildCardEnvelope } from "../ai/card-envelope";
++import { draftTaskId, handleCardAction } from "../ai/card-action-gateway";
++import { parseTaskSession } from "../ai/task-session/task-session";
++import { parseCardActionEvent } from "@workspace/api-zod/card-action";
+ import { CardEnvelopeSchema, CardPresentationSchema, ComposedSurfaceSchema, ResultCompositionSchema } from "@workspace/api-zod/surface-composition";
+ import { acknowledgeClientAction, refreshControlPayload } from "../ai/product-control-turn";
+ import { guestUsageKey, reserveAiUsage, settleAiUsage, type AiUsageMeasurement, type AiUsageOwner } from "../lib/ai-usage";
+@@ -446,6 +449,18 @@ function conversationView(row: typeof conversations.$inferSelect) {
+   };
+ }
+ 
++/** C2: the stored version of a task named by a turn's own task snapshot. */
++function storedTaskSeq(query: unknown, taskId: string): number | undefined {
++  const state = parseTaskSession((query as { taskSession?: unknown } | null)?.taskSession);
++  return state?.tasks.find((task) => task.taskId === taskId)?.updatedAtSeq;
++}
++/** C2: how many seller draft cards the conversation already holds. */
++async function draftCardCount(conversationId: string): Promise<number> {
++  const [row] = await db.select({ n: sql<number>`count(*)::int` }).from(aiUiBlocks)
++    .where(and(eq(aiUiBlocks.conversationId, conversationId), eq(aiUiBlocks.blockType, "SURFACE"), sql`${aiUiBlocks.payload}->>'surface' = 'SELL'`));
++  return row?.n ?? 0;
++}
++
+ async function ownedConversation(req: any, id: string) {
+   const [row] = await db
+     .select()
+@@ -710,13 +725,27 @@ async function freshBlocksForConversation(
+       );
+     for (const set of cardSets) cardExpiry.set(set.id, set.expiresAt);
+   }
++  // C2: a card keeps its task and the version it was built from across reloads; an older draft
++  // card shows an older version, so acting on it is refused as stale.
++  const draftSeq = new Map(
++    surfaceBlocks.filter((item) => item.block.payload.surface === "SELL")
++      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
++      .map((item, index) => [item, index + 1] as const),
++  );
+   for (const item of surfaceBlocks) {
++    const stored = (item.block.payload as { card?: { taskId?: unknown; taskSeq?: unknown } }).card;
++    const version = draftSeq.has(item)
++      ? { taskId: draftTaskId(conversationId), taskSeq: draftSeq.get(item)! }
++      : typeof stored?.taskId === "string"
++        ? { taskId: stored.taskId, ...(typeof stored.taskSeq === "number" ? { taskSeq: stored.taskSeq } : {}) }
++        : {};
+     item.block.payload.card = buildCardEnvelope({
+       conversationId,
+       marketId: market.id,
+       currency: market.currencyCode,
+       token: item.block.payload.surface,
+       resultSetId: item.block.payload.resultSetId,
++      ...version,
+       payload: item.block.payload as unknown as Record<string, unknown>,
+       sourceTimestamp: item.createdAt,
+       expiresAt: cardExpiry.get(item.block.payload.resultSetId),
+@@ -2255,6 +2284,17 @@ router.post(
+ );
+ 
+ // Promotion review/cancel cards: the same authority as typing «تأكيد» or «إلغاء».
++// C2: the one gate for card events (chat and card share the task's version; stale is refused).
++router.post("/ai/conversations/:id/card-actions", requireAuth, async (req, res) => {
++  const event = parseCardActionEvent(req.body);
++  if (!event) throw fail(400, "بيانات الطلب غير صالحة");
++  const { conversation, market } = await ownedConversation(req, String(req.params.id));
++  const result = await handleCardAction({ actorId: req.actor!.id, conversationId: conversation.id, market, event });
++  const status = result.status === "APPLIED" ? 200 : result.status === "STALE" ? 409
++    : result.reason === "NOT_FOUND" ? 404 : result.reason === "FORBIDDEN" ? 403 : 422;
++  res.status(status).json(result);
++});
++
+ router.post("/ai/promotion-actions/:id/action", requireAuth, async (req, res) => {
+   if (!enabled()) throw fail(404, "هذه الميزة غير متاحة");
+   const { id } = requestData(ApplyAiEmploymentActionParams, req.params);
+@@ -2607,9 +2647,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
+             resultSetId,
+             // The task comes from the server's own turn (the stored task snapshot), never the model.
+             ...(typeof (toolResult.query as { taskId?: unknown } | null)?.taskId === "string" &&
+-            /^[A-Za-z0-9:_-]{4,80}$/.test(String((toolResult.query as { taskId: string }).taskId))
+-              ? { taskId: String((toolResult.query as { taskId: string }).taskId) }
+-              : {}),
++            /^[\p{L}\p{N}:_-]{4,80}$/u.test(String((toolResult.query as { taskId: string }).taskId))
++              ? { taskId: String((toolResult.query as { taskId: string }).taskId), taskSeq: storedTaskSeq(toolResult.query, String((toolResult.query as { taskId: string }).taskId)) }
++              // C2: a seller draft card is versioned by the conversation's draft count.
++              : toolResult.surface === "SELL" ? { taskId: draftTaskId(conversation.id), taskSeq: (await draftCardCount(conversation.id)) + 1 } : {}),
+             payload: surfacePayload,
+             sourceTimestamp: new Date(),
+           }) ?? undefined,
+diff --git a/artifacts/api-server/test/c2-card-action-gateway.test.ts b/artifacts/api-server/test/c2-card-action-gateway.test.ts
+new file mode 100644
+index 0000000..bf15190
+--- /dev/null
++++ b/artifacts/api-server/test/c2-card-action-gateway.test.ts
+@@ -0,0 +1,139 @@
++/**
++ * C2 step 2 — the one gate for card events, over real HTTP and a disposable database.
++ *
++ * - A seller draft card carries taskId "draft:<conversation>" and its version; a newer draft
++ *   from the chat makes the old card stale (409 with the current card, nothing applied).
++ * - A task card (task session) applies a state-only action at the current version, advances it,
++ *   answers a retry of the same key with the same result, and refuses the old version.
++ * - Another user, a foreign task and a malformed body are refused; nothing is applied.
++ */
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { randomUUID } from "node:crypto";
++import { eq } from "drizzle-orm";
++import { aiUiBlocks, db, messages, pool } from "@workspace/db";
++import app from "../src/app";
++import type { ConversationModelGateway } from "../src/ai/model-gateway";
++import { emptyTaskSession, runTaskEvents } from "../src/ai/task-session/task-session";
++import { withTaskSessionMetadata } from "../src/ai/task-session/task-session-store";
++import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
++
++requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
++process.env.DINAR_AI_ROUTING_MODE = "LEGACY";
++
++app.locals.conversationModelGateway = {
++  providerInfo: { provider: "OPENAI_COMPATIBLE", requestedModel: "fx/c2" },
++  async proposeToolCall() {
++    return { id: "c", name: "dinarConversationTurn", arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "تفضل." }), usage: { inputTokens: 1, outputTokens: 1 } } as any;
++  },
++} as ConversationModelGateway;
++
++const server = app.listen(0, "127.0.0.1");
++await new Promise<void>((r) => server.once("listening", r));
++const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
++let ipn = 1;
++async function request(p: string, method = "GET", body?: unknown, cookie = "") {
++  const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `203.0.121.${ipn++ % 250}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
++  const raw = await r.text(); let data: any; try { data = JSON.parse(raw); } catch {}
++  return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
++}
++type Actor = { id: string; cookie: string };
++const phoneBase = 51_780_000 + ((Date.now() + process.pid) % 9_000);
++let offset = 0;
++async function account(label: string): Promise<Actor> {
++  const phoneNumber = String(phoneBase + 3 * offset++);
++  const s = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
++  const v = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: s.data.challengeId, code: s.data.developmentCode });
++  const password = `Ca-${randomUUID().slice(0, 12)}!`;
++  const c = await request("/auth/register", "POST", { displayName: `C2 ${label}`, accountCountry: "KW", phoneCountryCode: "+965", phoneNumber, password, confirmPassword: password, acceptTerms: true, verificationToken: v.data.verificationToken });
++  assert.equal(c.status, 201, c.raw);
++  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
++  return { id: c.data.user.id, cookie: c.cookie };
++}
++async function say(actor: Actor, conversationId: string, message: string) {
++  const r = await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie }, body: JSON.stringify({ message }) });
++  const raw = await r.text();
++  const done = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
++  assert.ok(done, `${message}: ${raw.slice(0, 300)}`);
++  return (done.assistantMessage.blocks ?? [])[0]?.payload ?? {};
++}
++const newConversation = async (actor: Actor) => (await request("/ai/conversations", "POST", {}, actor.cookie)).data.id as string;
++const event = (conversationId: string, taskId: string, expectedTaskSeq: number, actionId: string, extra: Record<string, unknown> = {}) => ({
++  schemaVersion: 1, conversationId, surfaceId: `CARD:${taskId}`.replace(/[^A-Za-z0-9:_-]/g, "_"), taskId, expectedTaskSeq, actionId, idempotencyKey: randomUUID(), ...extra,
++});
++const act = (actor: Actor, conversationId: string, body: unknown) => request(`/ai/conversations/${conversationId}/card-actions`, "POST", body, actor.cookie);
++
++const seller = await account("seller");
++const stranger = await account("stranger");
++
++await test("a draft card carries its task and version; a newer chat draft makes it stale", async () => {
++  const conv = await newConversation(seller);
++  const first = await say(seller, conv, "أبي أبيع لابتوب ديل مستعمل بسعر 200 دينار");
++  assert.equal(first.surface, "SELL");
++  assert.equal(first.card?.taskId, `draft:${conv}`);
++  assert.equal(first.card?.taskSeq, 1);
++  const second = await say(seller, conv, "إلكترونيات");
++  assert.equal(second.surface, "SELL", "the chat answer continues the same draft");
++  assert.equal(second.card?.taskSeq, 2);
++
++  // Reload: each card keeps its own version.
++  const read = await request(`/ai/conversations/${conv}`, "GET", undefined, seller.cookie);
++  const seqs = JSON.stringify(read.data).match(/"taskSeq":\d+/g) ?? [];
++  assert.ok(seqs.includes('"taskSeq":1') && seqs.includes('"taskSeq":2'), `reload keeps versions: ${seqs.join(",")}`);
++
++  const stale = await act(seller, conv, event(conv, `draft:${conv}`, 1, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "150" }] }));
++  assert.equal(stale.status, 409, stale.raw);
++  assert.equal(stale.data.status, "STALE");
++  assert.equal(stale.data.taskSeq, 2);
++  assert.equal(stale.data.envelope.taskSeq, 2, "the current card comes back");
++  const blocksBefore = (await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length;
++
++  const current = await act(seller, conv, event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "150" }] }));
++  assert.equal(current.status, 422, current.raw);
++  assert.equal(current.data.reason, "ACTION_NOT_ALLOWED", "in-card editing arrives in step 3");
++  assert.equal((await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conv))).length, blocksBefore, "nothing applied");
++
++  const foreign = await act(stranger, conv, event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "1" }] }));
++  assert.equal(foreign.status, 404, "another user's conversation does not exist for them");
++  const other = await newConversation(seller);
++  const crossed = await act(seller, other, event(other, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "1" }] }));
++  assert.equal(crossed.status, 404, "a draft of another conversation is not reachable");
++  const loose = await act(seller, conv, { ...event(conv, `draft:${conv}`, 2, "EDIT_FIELDS", { edits: [{ field: "PRICE", value: "1" }] }), text: "انشر" });
++  assert.equal(loose.status, 400, "free text is not part of the contract");
++});
++
++await test("a task card applies at its version, once per key, and refuses an old version", async () => {
++  const conv = await newConversation(seller);
++  const opened = runTaskEvents(emptyTaskSession(conv), [{ type: "OPEN_TASK", kind: "ADS_CAMPAIGN", title: "test campaign" }], { actorId: seller.id, role: "SELLER" });
++  const task = opened.state.tasks[0]!;
++  const messageId = randomUUID();
++  await db.insert(messages).values({ id: messageId, conversationId: conv, actor: "ASSISTANT", body: "حملة", contentType: "TEXT", metadata: withTaskSessionMetadata({}, opened.state) });
++  await db.insert(aiUiBlocks).values({ id: randomUUID(), conversationId: conv, messageId, blockType: "SURFACE", version: 1, ordinal: 0, payload: { surface: "CLARIFY", resultSetId: randomUUID(), card: { taskId: task.taskId, taskSeq: task.updatedAtSeq } } });
++
++  const first = event(conv, task.taskId, task.updatedAtSeq, "CANCEL_TASK");
++  const applied = await act(seller, conv, first);
++  assert.equal(applied.status, 200, applied.raw);
++  assert.equal(applied.data.status, "APPLIED");
++  assert.ok(applied.data.taskSeq > task.updatedAtSeq, "the task advanced");
++  assert.equal(applied.data.envelope.taskSeq, applied.data.taskSeq);
++
++  const retry = await act(seller, conv, first);
++  assert.equal(retry.status, 200);
++  assert.equal(retry.data.taskSeq, applied.data.taskSeq, "a retry of the same key is answered, not applied again");
++  const recorded = (await db.select().from(messages).where(eq(messages.conversationId, conv))).filter((row) => (row.metadata as any)?.cardActionKey === first.idempotencyKey);
++  assert.equal(recorded.length, 1, "applied once");
++
++  const old = await act(seller, conv, event(conv, task.taskId, task.updatedAtSeq, "SKIP_RECOMMENDATIONS"));
++  assert.equal(old.status, 409, old.raw);
++  assert.equal(old.data.taskSeq, applied.data.taskSeq);
++
++  const reducerRefusal = await act(seller, conv, event(conv, task.taskId, applied.data.taskSeq, "SKIP_RECOMMENDATIONS"));
++  assert.equal(reducerRefusal.status, 422, "the task reducer's own rules still decide");
++  const effect = await act(seller, conv, event(conv, task.taskId, applied.data.taskSeq, "APPROVE_PUBLICATION"));
++  assert.equal(effect.status, 422, "an action with real effects is not taken through this gate");
++  const missing = await act(seller, conv, event(conv, "no-such-task", applied.data.taskSeq, "CANCEL_TASK"));
++  assert.equal(missing.status, 404);
++});
++
++server.close();
++await pool.end();
+diff --git a/artifacts/api-server/test/jassim-ads-conversation-integration.test.ts b/artifacts/api-server/test/jassim-ads-conversation-integration.test.ts
+index 5d69ab5..d5bef22 100644
+--- a/artifacts/api-server/test/jassim-ads-conversation-integration.test.ts
++++ b/artifacts/api-server/test/jassim-ads-conversation-integration.test.ts
+@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
+ import { and, eq } from "drizzle-orm";
+ import { db, messages, offers, pool, users } from "@workspace/db";
+ import app from "../src/app";
++import { uploadListingPhoto } from "./listing-photo-fixture";
+ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+ import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
+ 
+@@ -59,8 +60,9 @@ async function account(label: string): Promise<Actor> {
+   assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
+   return { id: c.data.user.id, cookie: c.cookie };
+ }
+-const photo = "https://images.example.test/listing.jpg";
+ async function publish(seller: Actor, title: string, price: string) {
++  // A real upload: publication requires a photo stored by Jassim (validation unchanged).
++  const photo = await uploadListingPhoto(base, seller.cookie);
+   const created = await request(
+     "/listings",
+     "POST",
+-- 
+2.43.0
+
