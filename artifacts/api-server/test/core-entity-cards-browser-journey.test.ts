@@ -4,6 +4,7 @@
  * verified businesses through the business and listing authorities; the browser script
  * (artifacts/dinar/test/core-entity-cards-ui.mjs) types the requests and checks what is shown.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

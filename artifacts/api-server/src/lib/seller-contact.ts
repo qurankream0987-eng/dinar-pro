@@ -12,6 +12,7 @@
  * different answers stay UNRESOLVED. It is never a completed order, a payment or proof of delivery.
  * The seller is never told who the buyer is (only that a Jassim buyer asked for contact on a date).
  */
+import { acceptedPaymentsOf, type AcceptedPayments } from "./accepted-payments";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNull, or } from "drizzle-orm";
 import { db, offers, saleReports, users } from "@workspace/db";
@@ -34,6 +35,8 @@ export type SellerContactCard = {
   phones: Array<{ e164: string; display: string }>;
   whatsapp: string | null;
   phoneVerified: boolean;
+  /** Payment methods the seller declared (paid outside Jassim); absent when none were declared. */
+  acceptedPayments?: AcceptedPayments;
   /** A Jassim message to the seller is possible (the existing inquiry thread). */
   canMessage: boolean;
   saleReportId: string;
@@ -76,6 +79,7 @@ export async function revealSellerContact(input: { listingId: string; buyerId: s
     phones,
     whatsapp: consented.whatsapp ? phones[0]!.e164 : null,
     phoneVerified: consented.phoneVerified,
+    ...(acceptedPaymentsOf(row.offer.data) ? { acceptedPayments: acceptedPaymentsOf(row.offer.data) } : {}),
     canMessage: true,
     saleReportId: report?.id ?? id,
   };

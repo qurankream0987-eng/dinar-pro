@@ -7,6 +7,7 @@
  * payment, delivery, SMS or marketplace provider is contacted. Each turn is counted for
  * model calls and checked against server state for unauthorized effects.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

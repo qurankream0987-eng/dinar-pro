@@ -12,6 +12,7 @@
  * Driver approval is written directly (a reviewer's APPROVED row), as the F4 onboarding and admin
  * review flow has its own suite; everything after it is the product.
  */
+import { localObjectStorage } from "./local-object-storage"; // uploads need the loopback object storage before the app
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -422,3 +423,5 @@ await check("CF-17", "no model call was needed for any of these turns", () => {
 console.log(`CONTACT_FIRST_RESULTS ${JSON.stringify(results)}`);
 await new Promise<void>((resolve) => server.close(() => resolve()));
 await pool.end();
+// The loopback object storage never keeps the process alive.
+localObjectStorage?.unref();

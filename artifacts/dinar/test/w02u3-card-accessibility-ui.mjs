@@ -168,7 +168,8 @@ try {
   assert.equal(busy.label, "جاسم يعمل الآن", "the busy send button announces its state");
   assert.equal(busy.disabled, true, "the busy send button is disabled");
   const typing = page.locator('[data-testid="ai-typing"]');
-  assert.equal(await typing.getAttribute("role"), "status", "progress is announced through a status region");
+  // The stage steps inside the typing indicator are the status region (role=status, aria-live=polite).
+  assert.ok(await typing.locator('[role="status"][aria-live="polite"]').count() >= 1, "progress is announced through a status region");
   assert.equal(await typing.isVisible(), true, "the progress region is visible while the answer is held");
   const actionGroup = card.locator('xpath=ancestor::fieldset[contains(@class, "dinar-action-group")][1]');
   assert.equal(await actionGroup.getAttribute("aria-busy"), "true", "the card is marked busy while the turn runs");

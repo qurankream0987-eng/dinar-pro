@@ -116,6 +116,7 @@ import {
   offerPolicyViolation,
 } from "../lib/publication-policy";
 import { ACCOUNT_STATUS } from "../lib/account-status";
+import { normalizeAcceptedPayments } from "../lib/accepted-payments";
 import { listingOptionsOf, normalizeSelection, priceSelection, selectionKeyOf, setListingOptions } from "../lib/product-options";
 import {
   archiveOwnedListing,
@@ -490,6 +491,7 @@ export async function createListingForActor(
           ...(extraContactPhones.length ? { extraContactPhones } : {}),
           ...(body.contactSharing ? { contactSharing: { phone: body.contactSharing.phone, whatsapp: body.contactSharing.whatsapp } } : {}),
           paymentMethods: body.paymentMethods ?? [],
+          ...(normalizeAcceptedPayments(body.acceptedPayments) ? { acceptedPayments: normalizeAcceptedPayments(body.acceptedPayments) } : {}),
           negotiable: body.negotiable === true,
           businessId: business?.id ?? null,
         }),
@@ -578,6 +580,7 @@ export async function createListingForActor(
           pricingMode: behavior.pricingMode,
           contactPhone,
           contactSharing: body.contactSharing ? storedContactSharing(body.contactSharing, undefined) : null,
+          acceptedPayments: normalizeAcceptedPayments(body.acceptedPayments) ?? null,
           category: category.label,
           categoryId: category.id,
           city: body.city ?? "",
@@ -638,6 +641,7 @@ export async function createListingForActor(
         ...(extraContactPhones.length ? { extraContactPhones } : {}),
         // P2: consent timestamped by the server; the caller's grantedAt is never stored.
         contactSharing: storedSharing,
+        acceptedPayments: normalizeAcceptedPayments(body.acceptedPayments) ?? null,
         category: category.label,
         categoryId: category.id,
         city: body.city ?? "",

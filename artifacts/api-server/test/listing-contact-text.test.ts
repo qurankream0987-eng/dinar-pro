@@ -8,6 +8,7 @@
  * Numbers that are not a phone for the market — a year and a mileage («2021 150000»), a price,
  * a model number — are kept.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

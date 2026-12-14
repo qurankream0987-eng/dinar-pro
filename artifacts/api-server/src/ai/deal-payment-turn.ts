@@ -112,6 +112,19 @@ export async function orderInView(conversationId: string, actorId: string, marke
   return undefined;
 }
 
+async function draftAsksAcceptedPayments(conversationId: string) {
+  const [latest] = await db
+    .select({ payload: aiUiBlocks.payload })
+    .from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId))
+    .orderBy(desc(aiUiBlocks.createdAt))
+    .limit(1);
+  const payload = (latest?.payload ?? {}) as { surface?: unknown; draftStep?: unknown };
+  // Any open sale draft (not yet published or cancelled) owns the seller's payment words: they
+  // declare this listing's accepted methods.
+  return payload.surface === "SELL" && typeof payload.draftStep === "string" && !["published", "cancelled", "choose_draft"].includes(payload.draftStep);
+}
+
 export async function executeDealPaymentTurn(input: { conversationId: string; message: string; market: MarketRef; actorId?: string }): Promise<Turn | null> {
   if (!input.actorId) return null;
   const text = normalizeBuyerText(input.message);
@@ -121,6 +134,8 @@ export async function executeDealPaymentTurn(input: { conversationId: string; me
   // A bare «موافق»/«أرفض» belongs to the deal card only when the deal card is the latest thing shown.
   if (!PAYMENT_WORDS.test(text) && (AGREE.test(text) || DISAGREE.test(text)) && !(await latestIsDealCard(input.conversationId))) return null;
   if (await hasOpenOwnReview(input.conversationId, input.market.id, input.actorId)) return null;
+  // A sale draft asking the seller which methods they accept for THIS listing owns the answer.
+  if (await draftAsksAcceptedPayments(input.conversationId)) return null;
   const actorId = input.actorId;
   try {
     return await route(input, actorId, text);

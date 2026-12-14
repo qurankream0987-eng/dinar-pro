@@ -447,6 +447,12 @@ export const getListingsResponseRecommendationReasonsMax = 6;
 
 export const getListingsResponsePaymentMethodsMax = 2;
 
+export const getListingsResponseAcceptedPaymentsMethodsMax = 5;
+
+export const getListingsResponseAcceptedPaymentsOtherLabelMax = 40;
+
+export const getListingsResponseAcceptedPaymentsNoteMax = 140;
+
 export const getListingsResponseAvailableQuantityMin = 0;
 
 export const getListingsResponseImageUrlsItemMax = 2000;
@@ -489,7 +495,12 @@ export const GetListingsResponseItem = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getListingsResponsePaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getListingsResponsePaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(getListingsResponseAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(getListingsResponseAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(getListingsResponseAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -539,6 +550,12 @@ export const createListingBodyCityMax = 100;
 
 export const createListingBodyPaymentMethodsMax = 2;
 
+export const createListingBodyAcceptedPaymentsOneMethodsMax = 5;
+
+export const createListingBodyAcceptedPaymentsOneOtherLabelMax = 40;
+
+export const createListingBodyAcceptedPaymentsOneNoteMax = 140;
+
 export const createListingBodyUnitPriceMax = 32;
 
 
@@ -567,6 +584,11 @@ export const CreateListingBody = zod.object({
   "city": zod.string().max(createListingBodyCityMax).optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
   "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).min(1).max(createListingBodyPaymentMethodsMax).optional(),
+  "acceptedPayments": zod.union([zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(createListingBodyAcceptedPaymentsOneMethodsMax),
+  "otherLabel": zod.string().max(createListingBodyAcceptedPaymentsOneOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(createListingBodyAcceptedPaymentsOneNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),zod.null()]).optional(),
   "unitPrice": zod.string().min(1).max(createListingBodyUnitPriceMax).regex(createListingBodyUnitPriceRegExp).nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']).optional(),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -592,6 +614,12 @@ export const createListingResponseRecommendationReasonsItemMax = 120;
 export const createListingResponseRecommendationReasonsMax = 6;
 
 export const createListingResponsePaymentMethodsMax = 2;
+
+export const createListingResponseAcceptedPaymentsMethodsMax = 5;
+
+export const createListingResponseAcceptedPaymentsOtherLabelMax = 40;
+
+export const createListingResponseAcceptedPaymentsNoteMax = 140;
 
 export const createListingResponseAvailableQuantityMin = 0;
 
@@ -635,7 +663,12 @@ export const CreateListingResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(createListingResponsePaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(createListingResponsePaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(createListingResponseAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(createListingResponseAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(createListingResponseAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -1370,6 +1403,12 @@ export const getListingResponseRecommendationReasonsMax = 6;
 
 export const getListingResponsePaymentMethodsMax = 2;
 
+export const getListingResponseAcceptedPaymentsMethodsMax = 5;
+
+export const getListingResponseAcceptedPaymentsOtherLabelMax = 40;
+
+export const getListingResponseAcceptedPaymentsNoteMax = 140;
+
 export const getListingResponseAvailableQuantityMin = 0;
 
 export const getListingResponseImageUrlsItemMax = 2000;
@@ -1412,7 +1451,12 @@ export const GetListingResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getListingResponsePaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getListingResponsePaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(getListingResponseAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(getListingResponseAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(getListingResponseAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -1484,6 +1528,12 @@ export const updateListingBodyExtraContactPhonesMax = 2;
 
 export const updateListingBodyContactSharingGrantedAtMax = 40;
 
+export const updateListingBodyAcceptedPaymentsOneMethodsMax = 5;
+
+export const updateListingBodyAcceptedPaymentsOneOtherLabelMax = 40;
+
+export const updateListingBodyAcceptedPaymentsOneNoteMax = 140;
+
 
 
 export const UpdateListingBody = zod.object({
@@ -1510,7 +1560,12 @@ export const UpdateListingBody = zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
   "grantedAt": zod.string().max(updateListingBodyContactSharingGrantedAtMax).nullish()
-}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.')
+}).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
+  "acceptedPayments": zod.union([zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(updateListingBodyAcceptedPaymentsOneMethodsMax),
+  "otherLabel": zod.string().max(updateListingBodyAcceptedPaymentsOneOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(updateListingBodyAcceptedPaymentsOneNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),zod.null()]).optional()
 })
 
 export const updateListingResponseSponsoredTokenMax = 1024;
@@ -1520,6 +1575,12 @@ export const updateListingResponseRecommendationReasonsItemMax = 120;
 export const updateListingResponseRecommendationReasonsMax = 6;
 
 export const updateListingResponsePaymentMethodsMax = 2;
+
+export const updateListingResponseAcceptedPaymentsMethodsMax = 5;
+
+export const updateListingResponseAcceptedPaymentsOtherLabelMax = 40;
+
+export const updateListingResponseAcceptedPaymentsNoteMax = 140;
 
 export const updateListingResponseAvailableQuantityMin = 0;
 
@@ -1563,7 +1624,12 @@ export const UpdateListingResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(updateListingResponsePaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(updateListingResponsePaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(updateListingResponseAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(updateListingResponseAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(updateListingResponseAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -1616,6 +1682,12 @@ export const archiveListingResponseRecommendationReasonsMax = 6;
 
 export const archiveListingResponsePaymentMethodsMax = 2;
 
+export const archiveListingResponseAcceptedPaymentsMethodsMax = 5;
+
+export const archiveListingResponseAcceptedPaymentsOtherLabelMax = 40;
+
+export const archiveListingResponseAcceptedPaymentsNoteMax = 140;
+
 export const archiveListingResponseAvailableQuantityMin = 0;
 
 export const archiveListingResponseImageUrlsItemMax = 2000;
@@ -1658,7 +1730,12 @@ export const ArchiveListingResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(archiveListingResponsePaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(archiveListingResponsePaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(archiveListingResponseAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(archiveListingResponseAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(archiveListingResponseAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -1772,6 +1849,12 @@ export const changeListingStatusResponseRecommendationReasonsMax = 6;
 
 export const changeListingStatusResponsePaymentMethodsMax = 2;
 
+export const changeListingStatusResponseAcceptedPaymentsMethodsMax = 5;
+
+export const changeListingStatusResponseAcceptedPaymentsOtherLabelMax = 40;
+
+export const changeListingStatusResponseAcceptedPaymentsNoteMax = 140;
+
 export const changeListingStatusResponseAvailableQuantityMin = 0;
 
 export const changeListingStatusResponseImageUrlsItemMax = 2000;
@@ -1814,7 +1897,12 @@ export const ChangeListingStatusResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(changeListingStatusResponsePaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(changeListingStatusResponsePaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(changeListingStatusResponseAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(changeListingStatusResponseAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(changeListingStatusResponseAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -4185,6 +4273,12 @@ export const previewAiConversationResponseBlocksItemPayloadListingsItemRecommend
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemPaymentMethodsMax = 2;
 
+export const previewAiConversationResponseBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax = 5;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax = 40;
+
+export const previewAiConversationResponseBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax = 140;
+
 export const previewAiConversationResponseBlocksItemPayloadListingsItemAvailableQuantityMin = 0;
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemImageUrlsItemMax = 2000;
@@ -4402,7 +4496,12 @@ export const PreviewAiConversationResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(previewAiConversationResponseBlocksItemPayloadListingsItemPaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(previewAiConversationResponseBlocksItemPayloadListingsItemPaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(previewAiConversationResponseBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -4720,6 +4819,12 @@ export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsIt
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax = 2;
 
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax = 5;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax = 40;
+
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax = 140;
+
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemAvailableQuantityMin = 0;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemImageUrlsItemMax = 2000;
@@ -4955,7 +5060,12 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -5151,6 +5261,12 @@ export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemR
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemRecommendationReasonsMax = 6;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax = 2;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax = 5;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax = 40;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax = 140;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAvailableQuantityMin = 0;
 
@@ -5387,7 +5503,12 @@ export const GetAiConversationResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -5621,6 +5742,12 @@ export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItem
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemRecommendationReasonsMax = 6;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax = 2;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax = 5;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax = 40;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax = 140;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAvailableQuantityMin = 0;
 
@@ -5857,7 +5984,12 @@ export const CopyAiConversationResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -6115,6 +6247,12 @@ export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListings
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPaymentMethodsMax = 2;
 
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax = 5;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax = 40;
+
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax = 140;
+
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemAvailableQuantityMin = 0;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemImageUrlsItemMax = 2000;
@@ -6342,7 +6480,12 @@ export const AddAiListingToCartResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemPaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),
@@ -8077,6 +8220,12 @@ export const getBusinessStorefrontResponseListingsItemRecommendationReasonsMax =
 
 export const getBusinessStorefrontResponseListingsItemPaymentMethodsMax = 2;
 
+export const getBusinessStorefrontResponseListingsItemAcceptedPaymentsMethodsMax = 5;
+
+export const getBusinessStorefrontResponseListingsItemAcceptedPaymentsOtherLabelMax = 40;
+
+export const getBusinessStorefrontResponseListingsItemAcceptedPaymentsNoteMax = 140;
+
 export const getBusinessStorefrontResponseListingsItemAvailableQuantityMin = 0;
 
 export const getBusinessStorefrontResponseListingsItemImageUrlsItemMax = 2000;
@@ -8140,7 +8289,12 @@ export const GetBusinessStorefrontResponse = zod.object({
   "area": zod.string(),
   "city": zod.string().optional(),
   "attributes": zod.record(zod.string(), zod.unknown()).optional(),
-  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getBusinessStorefrontResponseListingsItemPaymentMethodsMax).optional(),
+  "paymentMethods": zod.array(zod.enum(['CASH_DIRECT', 'CARD'])).max(getBusinessStorefrontResponseListingsItemPaymentMethodsMax).optional().describe('Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.'),
+  "acceptedPayments": zod.object({
+  "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(getBusinessStorefrontResponseListingsItemAcceptedPaymentsMethodsMax),
+  "otherLabel": zod.string().max(getBusinessStorefrontResponseListingsItemAcceptedPaymentsOtherLabelMax).optional().describe('The seller\'s own name for an OTHER method.'),
+  "note": zod.string().max(getBusinessStorefrontResponseListingsItemAcceptedPaymentsNoteMax).optional().describe('Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.')
+}).optional().describe('Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).'),
   "unitPrice": zod.string().nullable(),
   "pricingMode": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS']),
   "priceRepresentation": zod.enum(['FIXED', 'NEGOTIABLE', 'OPEN_TO_OFFERS', 'STARTING_FROM', 'QUOTE_REQUIRED']).optional().describe('What the price means. STARTING_FROM (a starting amount) and QUOTE_REQUIRED (no price; the seller quotes) are stored as pricingMode OPEN_TO_OFFERS and are never bought directly. Only FIXED is purchasable without an agreement; every representation accepts buyer proposals.'),

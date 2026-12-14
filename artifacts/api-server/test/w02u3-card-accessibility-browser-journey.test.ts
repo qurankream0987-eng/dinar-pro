@@ -8,6 +8,7 @@
  * 320px. No screen reader is available in CI, so the report classifies spoken-output coverage as
  * AT_MANUAL_BLOCKED with a manual checklist; the suite does not claim a screen-reader pass.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

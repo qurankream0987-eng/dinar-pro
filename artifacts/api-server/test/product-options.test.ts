@@ -6,6 +6,7 @@
  * every step with one function, the cart keeps each choice as its own line, and checkout re-prices
  * inside the order transaction and refuses any total the buyer did not confirm.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

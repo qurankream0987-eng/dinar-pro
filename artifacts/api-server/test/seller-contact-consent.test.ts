@@ -9,6 +9,7 @@
  *     without it, and a legacy listing without consent is hidden from buyers until completed.
  * Scripted model gateway (no provider, no outbound); contact never needs the model.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -201,8 +202,9 @@ await test("CC-08 an unverified account number can be published with consent, sh
       seen.push(match[1]);
       view = await say(seller, conv, match[1]);
     }
-    // Short draft: contact defaults to Jassim chat; the seller's explicit choice changes it.
-    assert.match(JSON.stringify(view.payload.draftReview?.fields ?? []), /محادثة جاسم فقط/u);
+    // JassimAI 1.0 owner rule: the account number is reused without re-typing; it is named as the
+    // number buyers will see only after the seller confirms publication.
+    assert.match(JSON.stringify(view.payload.draftReview?.fields ?? []), /رقم حسابك المسجل — يظهر للمشترين بعد تأكيدك للنشر/u);
     view = await say(seller, conv, "استخدم رقم حسابي للتواصل");
     assert.match(JSON.stringify(view.payload.draftReview?.fields ?? []), /رقم الحساب — موافقة صريحة/u, view.body);
     // Contact-first release: a public listing needs a real photo (stored through the real object storage).

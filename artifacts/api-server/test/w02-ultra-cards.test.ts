@@ -11,6 +11,7 @@
  *    a doubled confirmation, a stranger and an injected description change nothing they should not;
  *  - an ordinary question gets text, not a commerce card.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

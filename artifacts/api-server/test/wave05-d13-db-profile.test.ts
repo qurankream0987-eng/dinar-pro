@@ -15,6 +15,7 @@
  * Where the same SHA is dispatched twice (default and raised DINAR_DB_POOL_MAX), the report shows the
  * effect of the knob instead of a claim about it.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

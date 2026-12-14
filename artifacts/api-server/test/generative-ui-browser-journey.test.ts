@@ -5,6 +5,7 @@
  * production turn runtime with a scripted gateway: this proves the contract, validation,
  * persistence and fallback, not the presentation judgement of a live model.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";

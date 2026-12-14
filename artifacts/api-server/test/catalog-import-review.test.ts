@@ -5,6 +5,7 @@
  * have; the review recorded which ones failed on a15b687 before the fixes. Object storage is the
  * same in-memory stand-in as catalog-import.test.ts; hostile PDFs are generated here, in memory.
  */
+import { TEST_PNG } from "./listing-photo-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -151,6 +152,9 @@ const merchant = await register("تاجر المراجعة");
 const other = await register("تاجر غريب");
 const buyer = await register("مشتري المراجعة");
 const conversationId = (await request("/ai/conversations", "POST", {}, merchant.cookie)).data.id as string;
+// Stage 0: the existing product carries a photo in Jassim's (stubbed) storage, owned by the merchant.
+const juicePhoto = `/objects/listing-photos/${merchant.id}/${randomUUID()}.png`;
+stored.set(juicePhoto, { bytes: Buffer.from(TEST_PNG), contentType: "image/png", owner: merchant.id, visibility: "private" });
 const existing = await request("/listings", "POST", {
   title: "عصير برتقال 250 مل", description: "عصير برتقال طازج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان",
   attributes: {}, unitPrice: "1.250", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },

@@ -3,6 +3,7 @@
  * only the seller attests cash receipt, and only the buyer attests receiving a repayment.
  * Every assertion reads PostgreSQL, never just an HTTP response.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

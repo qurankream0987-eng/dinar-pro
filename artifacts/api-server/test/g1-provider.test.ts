@@ -7,6 +7,7 @@
  * existing authorities only. Every case runs through the real HTTP app against a
  * disposable database; plaintext keys live only in this process's memory.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";

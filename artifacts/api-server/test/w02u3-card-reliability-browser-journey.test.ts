@@ -6,6 +6,7 @@
  * a response dropped after the server committed, keyboard confirmation, five widths, and
  * forged broadcast/storage. The model gateway is blocked; any model call fails the run.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

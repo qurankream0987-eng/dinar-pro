@@ -7,6 +7,7 @@
  * EXPIRED, no action remains, and a late confirm is refused. Afterwards the stored expiresAt must
  * be exactly the shortened value: the client never extended it. The model gateway is blocked.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

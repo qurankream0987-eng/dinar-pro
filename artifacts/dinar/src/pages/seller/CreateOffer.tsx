@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { acceptedPaymentLabels, NO_PAYMENT_DECLARED_TEXT } from "@/features/listing/PaymentAndContactSection";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -23,6 +24,7 @@ import {
   ImageField,
   InventoryFields,
   offerPayload,
+  acceptedPaymentsPayload,
   validateOffer,
   type Errors,
   type OfferFormState,
@@ -83,7 +85,7 @@ export default function CreateOffer({
   review?: boolean;
   draftStep?: string;
 } = {}) {
-  const { market, user } = useAccount();
+  const { market, user, checkoutEnabled } = useAccount();
   const policies = usePolicyIndex();
   const categories = useGetMarketplaceCategories();
   const qc = useQueryClient();
@@ -101,6 +103,10 @@ export default function CreateOffer({
       initialDraft?.contactPreference ??
       (initialDraft?.contactPhone ? "LISTING_PHONE" : "UNSET"),
     contactPhone: initialDraft?.contactPhone ?? "",
+    contactPhoneConfirmed: initialDraft?.contactPhoneConfirmed ?? false,
+    acceptedMethods: initialDraft?.acceptedMethods ?? [],
+    acceptedOtherLabel: initialDraft?.acceptedOtherLabel ?? "",
+    acceptedNote: initialDraft?.acceptedNote ?? "",
     unitPrice:
       initialDraft?.unitPrice == null ? "" : String(initialDraft.unitPrice),
   });
@@ -366,18 +372,25 @@ export default function CreateOffer({
                     value:
                       form.contactPreference === "CHAT_ONLY"
                         ? "محادثة جاسم فقط"
-                        : form.contactPhone || "رقم مخصص لهذا الإعلان",
+                        : form.contactPreference === "ACCOUNT_PHONE"
+                          ? "رقم حسابي المسجل (يظهر للمشترين بموافقتك)"
+                          : form.contactPhone || "رقم مخصص لهذا الإعلان",
+                  },
+                  {
+                    label: "طرق الدفع (خارج جاسم)",
+                    value: acceptedPaymentLabels(acceptedPaymentsPayload(form)).join("، ") || NO_PAYMENT_DECLARED_TEXT,
                   },
                 ]}
               />
               <p className="text-xs leading-6 text-muted-foreground">
                 يُنشر العرض في سوق {market?.countryNameAr} ولا يمكن نقله لسوق
                 آخر. السعر الذي اخترته يطبق على الوحدة الواحدة.{" "}
-                <span data-testid="text-commission-disclosure">
+                {/* Dormant checkout module only: contact-first takes no commission on deals. */}
+                {checkoutEnabled && (<>                <span data-testid="text-commission-disclosure">
                   رسوم جاسم{" "}
                   {commissionPercentLabel(policies.data?.fees.commissionRateBps)}{" "}
                   من قيمة كل طلب مكتمل يتحملها البائع، ولا تُضاف على المشتري.
-                </span>{" "}
+                </span>{" "}</>)}
                 بالنشر توافق على{" "}
                 <Link href="/policies/marketplace-rules" className="font-semibold text-primary">
                   قواعد السوق

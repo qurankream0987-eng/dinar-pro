@@ -4,6 +4,7 @@
  * new payloads, actor isolation, and the safe rich-text reading of general answers.
  * Browser rendering (RTL, widths, accessibility) runs in the Command E browser suite.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

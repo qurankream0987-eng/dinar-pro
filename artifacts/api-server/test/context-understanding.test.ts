@@ -10,6 +10,7 @@
  * Understanding is measured (CONTEXT_SUMMARY) and may not fall below the recorded floor; the
  * floor only moves up. A scenario counts as understood only when every one of its turns is.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

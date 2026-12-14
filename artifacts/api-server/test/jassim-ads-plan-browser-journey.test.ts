@@ -7,6 +7,7 @@
  *   phase RESULTS — the campaign-results card after the payment
  * Mobile (390) and desktop (1280), Arabic RTL, no horizontal overflow, screenshots kept.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -14,6 +14,7 @@
  *  SF-05 A refresh racing an edit never stores text for an older revision.
  *  SF-06 Equal creation times are ordered by id (the former order was the heap's, unspecified).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

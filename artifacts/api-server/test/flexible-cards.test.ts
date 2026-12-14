@@ -8,6 +8,7 @@
  * Real: API, runtime, deterministic floor, draft and search services, card contract, database.
  * Scripted: the model gateway (no provider), so this proves contracts and authority, not language quality.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

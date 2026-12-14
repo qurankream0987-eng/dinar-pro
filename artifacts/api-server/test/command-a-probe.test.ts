@@ -1,4 +1,5 @@
 // Temporary Command A probe: which handler claims each message, and does the model see it?
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import app from "../src/app";

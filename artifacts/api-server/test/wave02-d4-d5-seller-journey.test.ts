@@ -12,6 +12,7 @@
  * escalates it, the seller confirms the authorized change, revocation blocks later employee
  * actions, a failed operation produces no success receipt, and a replayed approval has one effect.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

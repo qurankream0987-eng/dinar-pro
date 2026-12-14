@@ -5,6 +5,7 @@
  * agreed at 90, never an 80 offer, one completed order at 90 that kept its snapshot after the
  * seller raised the listing to 110, and no change by the stranger.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

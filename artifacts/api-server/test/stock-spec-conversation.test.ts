@@ -10,6 +10,7 @@
  * This suite exists for the integration branch where both engines coexist. It publishes its own
  * fixtures (never seeded data) and checks the database after every conversation.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

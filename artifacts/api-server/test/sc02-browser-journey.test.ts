@@ -6,6 +6,7 @@
  * AGREED at the offered amount, and exactly one order exists at that amount.
  * Every model call is blocked; any model call fails the run.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

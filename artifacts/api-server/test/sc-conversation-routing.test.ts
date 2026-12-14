@@ -7,6 +7,7 @@
  * complaint about an undelivered order fell to the model. Every write still needs a confirmed
  * preview; nothing here lets the model act.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

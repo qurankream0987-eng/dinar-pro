@@ -5,6 +5,7 @@
  *   3. the listing is removed while the payment is pending → payment recorded, campaign never starts
  * A fake collection provider is registered (no Whop, no network, no money).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

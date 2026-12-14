@@ -845,6 +845,38 @@ export const ListingPaymentMethodsItem = {
   CARD: 'CARD',
 } as const;
 
+export type ListingAcceptedPaymentsMethodsItem = typeof ListingAcceptedPaymentsMethodsItem[keyof typeof ListingAcceptedPaymentsMethodsItem];
+
+
+export const ListingAcceptedPaymentsMethodsItem = {
+  CASH: 'CASH',
+  CLIQ: 'CLIQ',
+  BANK_TRANSFER: 'BANK_TRANSFER',
+  MOBILE_WALLET: 'MOBILE_WALLET',
+  OTHER: 'OTHER',
+} as const;
+
+/**
+ * Payment methods the seller DECLARED they accept, paid directly between buyer and seller outside Jassim. Jassim only displays this; it never collects, holds, transfers or confirms money. Provider-neutral so a seller in any market can name what is available there. Absent when the seller declared nothing (no method is ever inferred or defaulted).
+ */
+export interface ListingAcceptedPayments {
+  /**
+     * @minItems 1
+     * @maxItems 5
+     */
+  methods: ListingAcceptedPaymentsMethodsItem[];
+  /**
+     * The seller's own name for an OTHER method.
+     * @maxLength 40
+     */
+  otherLabel?: string;
+  /**
+     * Details the seller chose to share with buyers (for example a CliQ alias); shown only because the seller wrote it.
+     * @maxLength 140
+     */
+  note?: string;
+}
+
 export type ListingPricingMode = typeof ListingPricingMode[keyof typeof ListingPricingMode];
 
 
@@ -970,8 +1002,12 @@ export interface Listing {
   area: string;
   city?: string;
   attributes?: ListingAttributes;
-  /** @maxItems 2 */
+  /**
+     * Dormant checkout module only (BDINAR_COMMERCE_MODE=CHECKOUT). Buyer-facing payment information is acceptedPayments.
+     * @maxItems 2
+     */
   paymentMethods?: ListingPaymentMethodsItem[];
+  acceptedPayments?: ListingAcceptedPayments;
   /** @nullable */
   unitPrice: string | null;
   pricingMode: ListingPricingMode;
@@ -1699,6 +1735,7 @@ export interface ListingInput {
      * @maxItems 2
      */
   paymentMethods?: ListingInputPaymentMethodsItem[];
+  acceptedPayments?: ListingAcceptedPayments | null;
   /**
      * @minLength 1
      * @maxLength 32
@@ -1820,6 +1857,7 @@ export interface ListingUpdate {
   extraContactPhones?: string[];
   negotiable?: boolean;
   contactSharing?: ListingContactSharing;
+  acceptedPayments?: ListingAcceptedPayments | null;
 }
 
 export type OrderItemFulfilmentType = typeof OrderItemFulfilmentType[keyof typeof OrderItemFulfilmentType];

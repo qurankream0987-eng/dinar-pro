@@ -5,6 +5,7 @@
  * a preview or a write. Understanding is measured and printed (GENERALITY_SUMMARY) and may not
  * fall below the recorded floor; the floor only moves up. Phrases under "owner" count the same.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

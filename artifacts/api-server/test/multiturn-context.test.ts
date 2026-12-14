@@ -13,6 +13,7 @@
  * for a model (it answers MODEL_FALLBACK prose and proposes no tool), so a turn that reaches it is
  * recorded as `model: true`: these results measure the DETERMINISTIC path, not a live model.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

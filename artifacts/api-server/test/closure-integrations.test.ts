@@ -4,6 +4,7 @@
  * Disposable loopback database. The billing provider used here is a MOCKED in-process adapter
  * (HMAC signatures, no network): it proves the contract, not any live provider.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomUUID } from "node:crypto";

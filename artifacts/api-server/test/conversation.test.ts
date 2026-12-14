@@ -876,7 +876,7 @@ test("generic offer wording enters the sell flow without hijacking account navig
   assert.equal(surfaceIntent("اعرض حسابي"), "ACCOUNT");
 });
 
-test("seller payment choices use canonical values; the short draft defaults to direct payment", () => {
+test("seller payment choices use canonical values; contact-first never defaults a payment method", () => {
   assert.deepEqual(parseSellerPaymentMethods("كاش", true), ["CASH_DIRECT"]);
   assert.deepEqual(parseSellerPaymentMethods("فيزا", true), ["CARD"]);
   assert.deepEqual(parseSellerPaymentMethods("الاثنين", true), [
@@ -893,31 +893,28 @@ test("seller payment choices use canonical values; the short draft defaults to d
     "أريد أبيع سيارة تويوتا برادو 2020",
     TEST_MARKETPLACE_CATEGORY_SCHEMAS,
   );
-  // Short draft (owner decision): payment is not asked; it defaults to direct settlement,
-  // labelled as a DINAR default (not the seller's statement) and editable in the chat.
+  // JassimAI 1.0 owner policy (contact-first release): payment is never asked as a required step
+  // and never defaulted; the parser above is the dormant checkout module's. The seller's own words
+  // declare the methods they accept outside Jassim (acceptedPayments).
   assert.ok(
     !buildDraftReview(incompleteSale.draft, TEST_MARKETPLACE_CATEGORY_SCHEMAS)
       .missingFields.some((field) => field.field === "payment_methods"),
   );
-  assert.deepEqual(incompleteSale.draft.paymentMethods, ["CASH_DIRECT"]);
-  assert.equal(incompleteSale.draft.sources?.paymentMethods, "DINAR_DERIVED");
+  assert.equal(incompleteSale.draft.paymentMethods, undefined);
+  assert.equal(incompleteSale.draft.acceptedPayments, undefined);
 
   const sale = createInitialSaleDraft(
-    "أريد أبيع سيارة تويوتا برادو 2020، والدفع كاش أو فيزا",
+    "أريد أبيع سيارة تويوتا برادو 2020، والدفع كاش أو كليك",
     TEST_MARKETPLACE_CATEGORY_SCHEMAS,
   );
-  assert.deepEqual(sale.draft.paymentMethods, ["CASH_DIRECT", "CARD"]);
+  assert.equal(sale.draft.paymentMethods, undefined, "no in-app method in contact-first");
+  assert.deepEqual(sale.draft.acceptedPayments?.methods, ["CASH", "CLIQ"]);
 
-  const cash = structuredDraftUpdates(
+  const transfer = structuredDraftUpdates(
     sale.draft,
-    "طريقة الدفع كاش",
+    "طريقة الدفع تحويل بنكي",
     TEST_MARKETPLACE_CATEGORY_SCHEMAS,
   );
-  assert.deepEqual(cash.draft.paymentMethods, ["CASH_DIRECT"]);
-  const corrected = structuredDraftUpdates(
-    cash.draft,
-    "كاش أو فيزا عادي",
-    TEST_MARKETPLACE_CATEGORY_SCHEMAS,
-  );
-  assert.deepEqual(corrected.draft.paymentMethods, ["CASH_DIRECT", "CARD"]);
+  assert.deepEqual(transfer.draft.acceptedPayments?.methods, ["BANK_TRANSFER"]);
+  assert.equal(transfer.draft.paymentMethods, undefined);
 });

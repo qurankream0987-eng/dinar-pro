@@ -11,6 +11,7 @@
  * Spend is enforced as in a deployment (DINAR_AI_SPEND_REQUIRED=true, unpriced models refused);
  * the DeepSeek price and the spend cap are test configuration, not an approved activation.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

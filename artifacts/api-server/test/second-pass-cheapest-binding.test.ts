@@ -11,6 +11,7 @@
  *  - Decision turns never go to the model first; an unavailable model falls back to LEGACY.
  *  - SHADOW serves LEGACY and executes nothing the model read.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";

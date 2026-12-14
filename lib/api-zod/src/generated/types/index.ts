@@ -397,6 +397,8 @@ export * from './listAvailableDriversParams';
 export * from './listBusinessVerificationQueueParams';
 export * from './listBusinessVerificationQueueStatus';
 export * from './listing';
+export * from './listingAcceptedPayments';
+export * from './listingAcceptedPaymentsMethodsItem';
 export * from './listingAttributes';
 export * from './listingContactSharing';
 export * from './listingFulfilmentType';

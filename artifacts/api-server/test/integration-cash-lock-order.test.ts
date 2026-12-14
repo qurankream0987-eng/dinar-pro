@@ -13,6 +13,7 @@
  *  LO-03 stress: real open + real confirm on one order, 25 rounds concurrently, no 500, totals
  *        never exceed the confirmed cash, exactly one PAYMENT_REFUNDED per confirmed refund.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

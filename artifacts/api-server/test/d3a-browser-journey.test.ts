@@ -6,6 +6,7 @@
  * three published listings, their business links and the audits, and the browser must report no
  * page error, console error, external request, horizontal overflow or model call.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

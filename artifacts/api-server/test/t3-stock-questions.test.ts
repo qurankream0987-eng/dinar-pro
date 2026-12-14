@@ -11,6 +11,7 @@
  * unlimited listing has no number to show, and a listing that is not in view is asked
  * about, not guessed. Detection is about Arabic stock phrasings, not about a product.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

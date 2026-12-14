@@ -89,8 +89,17 @@ export default function EditOffer() {
       fulfilmentType: d.fulfilmentType as Fulfilment,
       city: d.city ?? "",
       area: d.area,
-      contactPreference: d.contactPhone ? "LISTING_PHONE" : "CHAT_ONLY",
+      contactPreference: d.contactPhone
+        ? "LISTING_PHONE"
+        : d.contactSharing?.phone
+          ? "ACCOUNT_PHONE"
+          : "CHAT_ONLY",
       contactPhone: d.contactPhone ?? "",
+      // A number already shown with the seller's consent stays confirmed until it is changed.
+      contactPhoneConfirmed: Boolean(d.contactPhone && d.contactSharing?.phone),
+      acceptedMethods: d.acceptedPayments?.methods ?? [],
+      acceptedOtherLabel: d.acceptedPayments?.otherLabel ?? "",
+      acceptedNote: d.acceptedPayments?.note ?? "",
       attributes: Object.fromEntries(
         Object.entries(d.attributes ?? {}).filter(
           ([, value]) => typeof value === "string" || typeof value === "number",

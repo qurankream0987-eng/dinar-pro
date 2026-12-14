@@ -3,6 +3,7 @@
  * legal-entity registry. Every claim is checked against PostgreSQL; no test treats a chat
  * message, a model output or an unconfigured market as consent or approval.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

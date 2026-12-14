@@ -13,6 +13,7 @@
  * are separate order headers so each keeps the database's strict price-times-quantity invariant.
  * Model quality is not claimed here: these are canonical services, not a mock of the model's understanding.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

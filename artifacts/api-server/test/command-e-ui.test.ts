@@ -5,6 +5,7 @@
  * captures screenshots and layout/accessibility metrics at 320–1600 px in light and dark.
  * DINAR_E_UI_MODE=capture records without failing; the default asserts the thresholds.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

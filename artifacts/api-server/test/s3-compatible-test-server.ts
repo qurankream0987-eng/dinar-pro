@@ -238,6 +238,11 @@ export async function startS3CompatibleTestServer(options: {
     expectedHost,
     objects,
     requests,
+    /** Lets the process exit while the server is still open (no explicit close needed). */
+    unref: () => {
+      server.unref();
+      server.on("connection", (socket) => socket.unref());
+    },
     close: () => new Promise<void>((resolve) => {
       server.close(() => resolve());
       server.closeAllConnections();

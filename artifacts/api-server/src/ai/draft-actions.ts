@@ -14,7 +14,14 @@ import { aiResultSets, aiUiBlocks, conversations, db, users } from "@workspace/d
 import type { marketFor } from "../lib/markets";
 import { categorySchema, listMarketplaceCategories } from "../lib/marketplace-categories";
 import { createListingForActor } from "../routes/marketplace";
-import { listingStoredPhotos } from "../lib/publication-requirements";
+import { listingStoredPhotos, publicPhoneOf } from "../lib/publication-requirements";
+import { acceptedPaymentsLabel } from "../lib/accepted-payments";
+
+function sameNumber(typed: string | undefined, account: string | null, marketId: string) {
+  const a = publicPhoneOf(typed, marketId);
+  const b = publicPhoneOf(account, marketId);
+  return Boolean(a && b && a.e164 === b.e164);
+}
 import { confirmPendingAction, createPendingAction, proposeAction, type DelegatedActionAuthority } from "./action-foundation";
 import { findOrdinalMention, parseResultReference } from "./arabic-normalization";
 import { ConversationDraft, buildDraftReview, promptForDraftStep } from "./listing-draft";
@@ -113,6 +120,8 @@ export function draftCreateBody(draft: Draft, accountPhone?: string) {
     ...(draft.paymentMethods?.length
       ? { paymentMethods: draft.paymentMethods }
       : {}),
+    // Seller-declared methods (paid outside Jassim); omitted when the seller declared none.
+    ...(draft.acceptedPayments ? { acceptedPayments: draft.acceptedPayments } : {}),
     ...(draft.negotiable !== undefined ? { negotiable: draft.negotiable } : {}),
   };
 }
@@ -174,6 +183,14 @@ export async function publishDraft(input: { actionId: string; actorId: string; d
   if (!read.draft.unitPrice) missing.push("اكتب سعرًا محددًا بعملة السوق");
   if (read.draft.contactPreference !== "ACCOUNT_PHONE" && read.draft.contactPreference !== "LISTING_PHONE")
     missing.push("اختر رقمًا يظهر للمشترين («استخدم رقمي» أو اكتب رقمًا للإعلان)");
+  // Owner phone rule: a typed number needs the seller's explicit confirmation that it is their
+  // business contact (the account number needs no re-confirmation). Never called «verified».
+  else if (
+    read.draft.contactPreference === "LISTING_PHONE" &&
+    read.draft.contactPhoneConfirmed !== true &&
+    !sameNumber(read.draft.contactPhone, actor.normalizedPhone, actor.activeMarketId ?? "JO")
+  )
+    missing.push("أكّد أن الرقم الذي كتبته هو رقم التواصل لعملك («نعم»)");
   if (missing.length)
     throw Object.assign(new Error(`لا يمكن نشر العرض بعد: ${missing.join("، ثم ")}. لم يُنشر شيء وبقيت المسودة كما هي`), { status: 409, code: "PUBLICATION_REQUIREMENTS", expose: true });
   // The reviewed action id is the publish idempotency key: a retry returns the same listing.
@@ -414,13 +431,25 @@ export async function resumeNamedDraft(conversationId: string, name: string) {
   });
 }
 
+/** What buyers will see once the seller confirms (the confirmation is the seller's consent). */
+function contactLine(draft: Draft) {
+  if (draft.contactPreference === "ACCOUNT_PHONE") return " سيظهر للمشترين رقم حسابك المسجل للتواصل معك (لن نصفه بأنه موثق).";
+  if (draft.contactPreference === "LISTING_PHONE" && draft.contactPhone) return ` سيظهر للمشترين الرقم ${draft.contactPhone} الذي أكدت أنه رقم التواصل لعملك.`;
+  return "";
+}
+function paymentLine(draft: Draft) {
+  return draft.acceptedPayments
+    ? ` طرق الدفع التي ستظهر: ${acceptedPaymentsLabel(draft.acceptedPayments)} (الدفع بينك وبين المشتري خارج جاسم).`
+    : " لم تحدد طريقة دفع؛ سيظهر للمشترين أن يتفقوا معك مباشرة.";
+}
+
 async function reviewTurn(input: { market: Market }, draft: Draft, actionId: string, lead = "") {
   const review = buildDraftReview(draft, await configured());
   const price = draft.unitPrice ? `${draft.unitPrice} ${input.market.currencyCode}` : "بالاتفاق";
   return sellTurn(
     draft,
     "publish_review",
-    `${lead}هل تريد نشر الإعلان «${draft.title}» بسعر ${price}؟ سأتحقق من البيانات الحالية ثم أنشره عبر نموذج النشر نفسه. اكتب «نعم» للنشر أو «لا».`,
+    `${lead}هل تريد نشر الإعلان «${draft.title}» بسعر ${price}؟${contactLine(draft)}${paymentLine(draft)} سأتحقق من البيانات الحالية ثم أنشره عبر نموذج النشر نفسه. اكتب «نعم» للنشر أو «لا».`,
     { resultSetId: actionId, draftReview: review },
   );
 }

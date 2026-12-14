@@ -7,6 +7,7 @@
  * HTTP, PostgreSQL and the production turn runtime. They do not prove live language quality
  * (LIVE_PROVIDER_NOT_VERIFIED).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";

@@ -8,6 +8,7 @@
  * The caller creates an empty dinar_test_fresh_* database and migrates it with the release runner
  * (migrate-release.mjs, target "disposable") before running this file.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";

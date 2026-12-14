@@ -8,6 +8,7 @@
  * and a change of form never touches the cart or an order. It does NOT prove the judgement of a
  * live model: the scripted gateway stands in for it, and every scripted choice is explicit below.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

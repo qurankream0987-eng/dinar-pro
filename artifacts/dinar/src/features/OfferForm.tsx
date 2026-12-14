@@ -49,10 +49,25 @@ export type OfferFormState = {
   fulfilmentType: Fulfilment;
   city: string;
   area: string;
-  contactPreference: "UNSET" | "CHAT_ONLY" | "LISTING_PHONE";
+  contactPreference: "UNSET" | "CHAT_ONLY" | "LISTING_PHONE" | "ACCOUNT_PHONE";
   contactPhone: string;
+  /** The seller confirmed the typed number is their business contact and may be shown to buyers. */
+  contactPhoneConfirmed: boolean;
+  /** Payment methods the seller declares (paid outside Jassim). Empty = not declared. */
+  acceptedMethods: AcceptedMethod[];
+  acceptedOtherLabel: string;
+  acceptedNote: string;
   attributes: Record<string, string | number>;
 };
+
+export type AcceptedMethod = "CASH" | "CLIQ" | "BANK_TRANSFER" | "MOBILE_WALLET" | "OTHER";
+const ACCEPTED_METHOD_OPTIONS: { value: AcceptedMethod; label: string }[] = [
+  { value: "CASH", label: "نقدًا عند اللقاء" },
+  { value: "CLIQ", label: "كليك (CliQ)" },
+  { value: "BANK_TRANSFER", label: "تحويل بنكي" },
+  { value: "MOBILE_WALLET", label: "محفظة إلكترونية" },
+  { value: "OTHER", label: "طريقة أخرى" },
+];
 
 export const EMPTY_OFFER: OfferFormState = {
   title: "",
@@ -71,6 +86,10 @@ export const EMPTY_OFFER: OfferFormState = {
   area: "",
   contactPreference: "UNSET",
   contactPhone: "",
+  contactPhoneConfirmed: false,
+  acceptedMethods: [],
+  acceptedOtherLabel: "",
+  acceptedNote: "",
   attributes: {},
 };
 
@@ -184,6 +203,10 @@ export function validateOffer(
       .replace(/[^\d+]/g, "");
     if (phone && !/^\+?\d{7,15}$/.test(phone))
       e.contactPhone = "أدخل رقمًا صالحًا من 7 إلى 15 رقمًا";
+    else if (form.contactPreference === "LISTING_PHONE" && phone && !form.contactPhoneConfirmed)
+      e.contactPhoneConfirmed = "أكّد أن هذا رقم التواصل لعملك وأنك توافق على إظهاره للمشترين";
+    if (form.acceptedMethods.includes("OTHER") && !form.acceptedOtherLabel.trim())
+      e.acceptedOtherLabel = "اكتب اسم طريقة الدفع الأخرى";
   }
   if (all) {
     if (configured) {
@@ -617,6 +640,7 @@ export function InventoryFields({
 }
 
 export function FulfilmentFields({ form, set, errors }: Props) {
+  const accountPhone = useAccount()?.user?.normalizedPhone ?? "";
   const digital = form.fulfilmentType === "DIGITAL";
   return (
     <div className="space-y-5">
@@ -683,11 +707,30 @@ export function FulfilmentFields({ form, set, errors }: Props) {
           description="لن يظهر رقم هاتف على الإعلان."
           testId="button-contact-chat-only"
         />
+        {accountPhone && (
+          <ChoiceCard
+            name="contactPreference"
+            value="ACCOUNT_PHONE"
+            selected={form.contactPreference === "ACCOUNT_PHONE"}
+            onSelect={() => {
+              set("contactPreference", "ACCOUNT_PHONE");
+              set("contactPhone", "");
+              set("contactPhoneConfirmed", false);
+            }}
+            icon={<ShieldCheck size={19} aria-hidden />}
+            title="رقم حسابي المسجل"
+            description={`يظهر للمشترين بموافقتك: ${accountPhone}. لا حاجة لكتابته مرة أخرى.`}
+            testId="button-contact-account-phone"
+          />
+        )}
         <ChoiceCard
           name="contactPreference"
           value="LISTING_PHONE"
           selected={form.contactPreference === "LISTING_PHONE"}
-          onSelect={() => set("contactPreference", "LISTING_PHONE")}
+          onSelect={() => {
+            set("contactPreference", "LISTING_PHONE");
+            set("contactPhoneConfirmed", false);
+          }}
           icon={<ShieldCheck size={19} aria-hidden />}
           title="رقم مخصص لهذا الإعلان"
           description="سيظهر الرقم الذي تدخله أدناه فقط، وليس رقم تسجيل الدخول."
@@ -710,11 +753,70 @@ export function FulfilmentFields({ form, set, errors }: Props) {
               inputMode="tel"
               maxLength={30}
               value={form.contactPhone}
-              onChange={(event) => set("contactPhone", event.target.value)}
+              onChange={(event) => {
+                set("contactPhone", event.target.value);
+                set("contactPhoneConfirmed", false);
+              }}
               placeholder="+962 7…"
               data-testid="input-listing-contact-phone"
               className="text-start"
             />
+          </Field>
+        )}
+        {form.contactPreference === "LISTING_PHONE" && (
+          <label className="flex items-start gap-2 text-sm" data-testid="label-contact-phone-confirm">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={form.contactPhoneConfirmed}
+              onChange={(event) => set("contactPhoneConfirmed", event.target.checked)}
+              data-testid="checkbox-contact-phone-confirm"
+            />
+            <span>أؤكد أن هذا رقم التواصل لعملي وأوافق على إظهاره للمشترين في هذا العرض. (جاسم لا يتحقق من الأرقام.)</span>
+          </label>
+        )}
+        {errors.contactPhoneConfirmed && (
+          <p role="alert" className="text-sm text-danger">{errors.contactPhoneConfirmed}</p>
+        )}
+      </fieldset>
+      <fieldset className="space-y-2 sm:col-span-2" data-testid="fieldset-accepted-payments">
+        <legend className="mb-1 text-sm font-semibold">
+          طرق الدفع التي تقبلها (اختياري)
+        </legend>
+        <p className="text-xs text-muted-foreground">
+          يدفع المشتري لك مباشرة خارج جاسم. إن لم تختر شيئًا سيظهر للمشترين: «لم يحدد البائع طريقة الدفع — اتفق معه مباشرة».
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {ACCEPTED_METHOD_OPTIONS.map((option) => {
+            const checked = form.acceptedMethods.includes(option.value);
+            return (
+              <label key={option.value} className={cn("flex items-center gap-2 rounded-lg border px-3 py-2 text-sm", checked ? "border-primary" : "border-border")}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(event) =>
+                    set(
+                      "acceptedMethods",
+                      event.target.checked
+                        ? [...form.acceptedMethods, option.value]
+                        : form.acceptedMethods.filter((value) => value !== option.value),
+                    )
+                  }
+                  data-testid={`checkbox-accepted-${option.value.toLowerCase()}`}
+                />
+                {option.label}
+              </label>
+            );
+          })}
+        </div>
+        {form.acceptedMethods.includes("OTHER") && (
+          <Field label="اسم الطريقة الأخرى" error={errors.acceptedOtherLabel}>
+            <Input value={form.acceptedOtherLabel} maxLength={40} onChange={(event) => set("acceptedOtherLabel", event.target.value)} data-testid="input-accepted-other" />
+          </Field>
+        )}
+        {form.acceptedMethods.length > 0 && (
+          <Field label="معلومة تشاركها مع المشترين (اختياري)" hint="مثل اسم كليك. تظهر للمشترين لأنك اخترت مشاركتها.">
+            <Input value={form.acceptedNote} maxLength={140} onChange={(event) => set("acceptedNote", event.target.value)} data-testid="input-accepted-note" />
           </Field>
         )}
       </fieldset>
@@ -764,6 +866,27 @@ export const offerPayload = (
     form.contactPreference === "LISTING_PHONE"
       ? form.contactPhone.trim() || null
       : null,
+  // The seller's consent to show the chosen number (the account number, or a typed number the
+  // seller confirmed as their business contact). Chat-only gives no consent.
+  ...(form.contactPreference === "ACCOUNT_PHONE" ||
+  (form.contactPreference === "LISTING_PHONE" && form.contactPhoneConfirmed)
+    ? { contactSharing: { phone: true, whatsapp: false } }
+    : form.contactPreference === "CHAT_ONLY"
+      ? { contactSharing: { phone: false, whatsapp: false } }
+      : {}),
+  // null clears an earlier declaration on edit; nothing is ever defaulted.
+  acceptedPayments: acceptedPaymentsPayload(form) ?? null,
   attributes: form.attributes,
   };
 };
+
+export function acceptedPaymentsPayload(form: OfferFormState) {
+  if (!form.acceptedMethods.length) return undefined;
+  const otherLabel = form.acceptedMethods.includes("OTHER") ? form.acceptedOtherLabel.trim() : "";
+  const note = form.acceptedNote.trim();
+  return {
+    methods: form.acceptedMethods,
+    ...(otherLabel ? { otherLabel } : {}),
+    ...(note ? { note } : {}),
+  };
+}

@@ -1,3 +1,4 @@
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, writeFile } from "node:fs/promises";

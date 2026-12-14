@@ -3,6 +3,7 @@
  * conversation runtime, a disposable loopback database. No payment provider, no network, no money:
  * the system under test records the terms both parties approved; payment stays direct between them.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

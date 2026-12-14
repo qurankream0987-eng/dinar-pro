@@ -1,8 +1,8 @@
 /**
  * P2 — contact details the seller explicitly agreed to show (server field `sellerContact`).
  * The server sends it only to a signed-in buyer, only with the seller's consent; this panel never
- * derives a number from anything else. A number is called verified only when the server says so;
- * otherwise it carries a permanent «رقم غير متحقق منه» label. Jassim is not a party to payment.
+ * derives a number from anything else. A number is never called verified (owner rule, JassimAI 1.0);
+ * it is labelled as the number the seller approved. Jassim is not a party to payment.
  */
 import type { ListingSellerContact } from "@workspace/api-client-react";
 
@@ -18,11 +18,9 @@ export function SellerContactPanel({ contact, sellerName }: { contact: ListingSe
     >
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-bold">تواصل البائع</p>
-        <span
-          className={contact.phoneVerified ? "rounded-md bg-success-soft px-2 py-0.5 text-xs font-semibold text-success" : "rounded-md bg-warning-soft px-2 py-0.5 text-xs font-semibold text-warning"}
-          data-testid="seller-contact-verification"
-        >
-          {contact.phoneVerified ? "رقم متحقق منه" : "رقم غير متحقق منه"}
+        {/* Owner rule (JassimAI 1.0): a number is never labelled verified («موثق»). */}
+        <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-semibold text-muted-foreground" data-testid="seller-contact-verification">
+          رقم اعتمده البائع
         </span>
       </div>
       <div className="flex flex-wrap gap-2">

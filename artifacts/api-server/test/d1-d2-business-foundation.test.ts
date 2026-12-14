@@ -11,6 +11,7 @@
  *             no self-granted plan, card rehydration)
  *  J-01       the shared 13-step journey
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { localObjectStorage } from "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";

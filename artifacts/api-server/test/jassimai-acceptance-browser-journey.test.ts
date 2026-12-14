@@ -5,6 +5,7 @@
  * browser script (artifacts/dinar/test/jassimai-acceptance-ui.mjs) is the buyer and the seller.
  * The matrix of every journey (PASS/FAIL, what was seen) is written to AJ_MATRIX_PATH for evidence.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

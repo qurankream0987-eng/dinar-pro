@@ -3,6 +3,7 @@
  * disposable database (deterministic runtime; no model calls). Drives ../dinar/test/lab-commerce-ui.mjs
  * and then re-checks persisted state directly in PostgreSQL.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

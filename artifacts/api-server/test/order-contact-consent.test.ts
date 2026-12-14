@@ -3,6 +3,7 @@
  * informed consent (owner decision 04/12). Privacy and access acceptance on the real API and the
  * real conversation runtime, disposable loopback database, no network, no SMS.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

@@ -8,6 +8,7 @@
  * action left. Every browser turn is deterministic: the scripted model call count cannot move
  * while the page is driving.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

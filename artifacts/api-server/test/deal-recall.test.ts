@@ -2,6 +2,7 @@
  * P2.3 — recall past deals from the unified conversation (owner decision 04/12). Real API and
  * conversation runtime, disposable loopback database, no model calls needed, no network.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

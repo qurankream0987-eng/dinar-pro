@@ -4,6 +4,7 @@
  * computed facts at six widths, a one-line answer as text, and an older card that stays in view
  * when the viewport changes. Model calls are blocked; the general turns may fall back (listed).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

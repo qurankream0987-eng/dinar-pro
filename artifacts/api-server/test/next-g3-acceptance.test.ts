@@ -4,6 +4,7 @@
  * seller statistics, business and account operations). Real HTTP, runtime, ledger and
  * inquiry authority on a disposable loopback database; scripted model gateway (no provider).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

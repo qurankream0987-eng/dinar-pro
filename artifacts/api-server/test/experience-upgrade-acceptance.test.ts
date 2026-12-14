@@ -7,6 +7,7 @@
  * (mock) model gateway — this is not a live-provider test. The browser half drives the
  * production build (dinar/test/experience-upgrade-browser.mjs).
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

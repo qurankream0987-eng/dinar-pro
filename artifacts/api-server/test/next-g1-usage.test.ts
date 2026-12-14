@@ -4,6 +4,7 @@
  * The model is a scripted gateway that reports token usage like a provider; no provider
  * is contacted. Allowances are a small test policy written to `commercial_policies`.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { FREE_ROUTING_POLICY_VERSION } from "../src/ai/free-model-policy";
 import { test } from "node:test";
 import assert from "node:assert/strict";

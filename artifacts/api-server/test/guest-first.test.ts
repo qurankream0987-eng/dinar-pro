@@ -8,6 +8,7 @@
  *   GF-D4 at sign-in the same draft returns (fresh id, server-built review), once, unpublished
  *   GF-D5 a guest cannot reach any write directly through the API
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

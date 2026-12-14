@@ -2,6 +2,7 @@
  * Regressions for defects found by the DeepSeek intelligence lab (docs/dinar-next/deepseek-lab).
  * Deterministic runtime only (no model). Every commercial assertion is checked in the database.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

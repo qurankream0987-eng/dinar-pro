@@ -5,6 +5,7 @@
  * so every line shows whether DINAR's own deterministic layers handled the message or whether it
  * fell through to the model. Output: one SC_PROBE JSON line per turn.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import { randomUUID } from "node:crypto";
 import app from "../src/app";

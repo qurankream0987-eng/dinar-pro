@@ -7,6 +7,7 @@
  * payment, delivery or messaging provider is contacted; any request that leaves loopback fails
  * the suite. Amounts are JOD (3 decimals): "100" is 100000 minor units.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

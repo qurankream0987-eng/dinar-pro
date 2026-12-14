@@ -1,4 +1,5 @@
 /** G-16 contact-first polish over real HTTP, runtime and DB (scripted gateway, no outbound). */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

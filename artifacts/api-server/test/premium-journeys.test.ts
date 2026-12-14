@@ -7,6 +7,7 @@
  * Scripted model gateway (no provider): it answers only when the runtime asks it, and its words are
  * marked so the report can tell deterministic handling from model handling.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

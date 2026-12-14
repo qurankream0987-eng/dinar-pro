@@ -12,6 +12,7 @@
  * the existing inquiry review, unsent. A question the record cannot answer opens nothing
  * invented: it names the characteristic and offers the same review.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

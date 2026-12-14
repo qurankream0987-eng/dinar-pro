@@ -1,3 +1,5 @@
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
+import { storedFixturePhoto } from "./listing-photo-fixture";
 import { after, test } from "node:test";
 import { deleteDisposableUsers } from "./disposable-user-cleanup";
 import assert from "node:assert/strict";
@@ -355,6 +357,8 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
           imageUrl: fixturePhoto,
           id,
           sellerId: buyerId,
+          // Stage 0 (publication rules): a Jassim-stored photo path beside the placeholder image.
+          imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), storedFixturePhoto(buyerId)],
           sellerName: buyer.displayName,
           testFixture: "phase1-acceptance",
           testOwned: true,
@@ -1943,9 +1947,12 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
       const storage = new ObjectStorageService();
       for (const objectPath of objectPaths) {
         if (!objectPath.includes("/objects/")) continue;
-        await (await storage.getObjectEntityFile(objectPath)).delete({
-          ignoreNotFound: true,
+        // Stage 0: a fixture row's stored-photo path (storedFixturePhoto) was never uploaded.
+        const file = await storage.getObjectEntityFile(objectPath).catch((error: unknown) => {
+          if (error instanceof Error && error.name === "ObjectNotFoundError") return undefined;
+          throw error;
         });
+        await file?.delete({ ignoreNotFound: true });
       }
 
       if (!dropDatabaseAfterTest) {

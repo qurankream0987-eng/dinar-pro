@@ -4,6 +4,7 @@
  * estate and furniture. Real API and conversation runtime, disposable loopback database, no
  * network, no money. A recommendation never agrees anything.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

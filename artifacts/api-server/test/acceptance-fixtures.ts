@@ -169,7 +169,8 @@ export async function seedAcceptanceFixtures(requested: AcceptanceFixtureModule[
         inventoryMode: listing.inventoryMode,
         availableQuantity: listing.availableQuantity,
         reservedQuantity: 0,
-        data: { ...listing, testFixture: "phase1-acceptance", testOwned: true },
+        // Stage 0 (publication rules): the placeholder stays the main image; a Jassim-stored photo path is added.
+        data: { ...listing, imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), `/objects/listing-photos/${listing.sellerId}/fixture-seed.png`], testFixture: "phase1-acceptance", testOwned: true },
       }).onConflictDoNothing();
     }
   }

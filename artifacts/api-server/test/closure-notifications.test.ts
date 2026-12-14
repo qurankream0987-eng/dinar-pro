@@ -3,6 +3,7 @@
  * The notification provider here is a MOCKED in-process adapter: it proves the dispatch
  * contract and its privacy limits, not any live email/SMS/push vendor.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

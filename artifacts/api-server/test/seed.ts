@@ -157,6 +157,8 @@ for (const { marketId, listing } of phase1DevelopmentListings) {
       reservedQuantity: 0,
       data: {
         ...listing,
+        // Stage 0 (publication rules): a Jassim-stored photo path beside the placeholder.
+        imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), `/objects/listing-photos/${listing.sellerId}/fixture-seed.png`],
         testFixture: "phase1-acceptance",
         testOwned: true,
         rating: 0,

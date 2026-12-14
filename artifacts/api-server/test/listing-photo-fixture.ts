@@ -141,3 +141,10 @@ export async function installMemoryUploadEndpoint(
   };
   return () => new Promise<void>((resolve) => server.close(() => resolve()));
 }
+
+/**
+ * A Jassim-stored photo path for a listing row a suite inserts directly into the database (no
+ * upload: public reads check the stored-photo form; only publication through the create authority
+ * validates the object itself).
+ */
+export const storedFixturePhoto = (ownerId: string) => `/objects/listing-photos/${ownerId}/fixture-seed.png`;

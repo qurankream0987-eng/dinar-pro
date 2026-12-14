@@ -8,6 +8,7 @@
  * message id so the confirmation executes exactly once. The control endpoint touches fixture rows
  * only; no production route or expiry rule changes.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

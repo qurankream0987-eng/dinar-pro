@@ -6,6 +6,7 @@
  * real listings, the real catalog rows and the real task snapshot. No model key is used: the Ads
  * turn is deterministic, and the runner blocks model calls.
  */
+import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

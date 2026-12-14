@@ -115,7 +115,7 @@ await test("without a draft, edits create nothing and memory commands still work
   assert.equal(memory.surface, "MEMORY_UPDATED", memory.body);
 });
 
-await test("short draft: contact and payment are defaults, never questions, and stay editable", async () => {
+await test("short draft: contact defaults to the account number, payment is never invented, both stay editable", async () => {
   const s = await seller();
   const asked: string[] = [];
   let turn = await say(s, "دينار بيع لي كنبة زاوية بحالة جيدة بسعر 150");
@@ -126,12 +126,17 @@ await test("short draft: contact and payment are defaults, never questions, and 
   }
   asked.push(turn.step);
   assert.ok(!asked.includes("contact") && !asked.includes("payment_methods"), JSON.stringify(asked));
-  assert.equal(turn.draft.contactPreference, "CHAT_ONLY");
-  assert.deepEqual(turn.draft.paymentMethods, ["CASH_DIRECT"]);
+  // JassimAI 1.0 owner policy: the account number is reused (shown only after the publish
+  // confirmation) and no payment method is invented; the seller may declare one.
+  assert.equal(turn.draft.contactPreference, "ACCOUNT_PHONE");
+  assert.equal(turn.draft.paymentMethods, undefined);
+  assert.equal(turn.draft.acceptedPayments, undefined);
   const phone = await say(s, "رقم التواصل +962790000777");
   assert.equal(phone.surface, "SELL", phone.body);
   assert.equal(phone.draft.contactPreference, "LISTING_PHONE");
   assert.match(phone.body, /أضفت رقم التواصل/);
+  // A newly typed number needs the seller's business-contact confirmation before it can be shown.
+  assert.notEqual(phone.draft.contactPhoneConfirmed, true);
   const chat = await say(s, "خلي التواصل عبر المحادثة فقط");
   assert.equal(chat.draft.contactPreference, "CHAT_ONLY");
   assert.equal(chat.draft.contactPhone, undefined);
