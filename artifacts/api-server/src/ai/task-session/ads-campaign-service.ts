@@ -99,6 +99,9 @@ export async function adsWalletSnapshot(actorId?: string, market?: { id: string;
     : { status: "UNAVAILABLE", reason: wallet.reason };
 }
 
+const moneyOf = (minor: number, market: { minorUnitScale: number; currencyCode: string }) =>
+  `${(minor / 10 ** market.minorUnitScale).toLocaleString("en-US", { maximumFractionDigits: market.minorUnitScale })} ${market.currencyCode}`;
+
 /** The market's own enabled catalog, in the shape the quote reads. Prices come only from here. */
 export async function adsCatalogRows(marketId: string, now = new Date()): Promise<CatalogRow[]> {
   const rows = (await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, marketId), eq(promotionProducts.enabled, true))))
@@ -119,6 +122,7 @@ export async function adsCatalogRows(marketId: string, now = new Date()): Promis
       (!row.effectiveFrom || row.effectiveFrom.getTime() <= now.getTime()) &&
       (!row.effectiveTo || row.effectiveTo.getTime() > now.getTime()),
     ...(row.effectiveTo && row.effectiveTo.getTime() <= now.getTime() ? { reason: "سعر هذا الموضع لم يعد ساريًا." } : {}),
+    ...(row.chargingMode === "PREPAID_BUDGET" && row.unitChargeMinor ? { perClickMinor: row.unitChargeMinor } : {}),
   }));
 }
 
@@ -1301,12 +1305,18 @@ export async function adsCampaignConversationTurn(input: {
       productId: quote.lines[0]!.productId,
       idempotencyKey: draft.draftId,
       conversationId: input.conversationId,
+      ...(quote.lines[0]!.perClickMinor ? { days: quote.lines[0]!.days } : {}),
     });
   }
   if (quote.status === "QUOTED") {
     lines.push(
       `حملة ${card.title}${draft.subjectTitle ? ` لـ«${draft.subjectTitle}»` : ""}: ${card.slot.label ?? "موضع غير محدد"} لمدة ${draft.days} يومًا.`,
-      `السعر من كتالوج السوق: ${(quote.totalMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`,
+      ...(quote.lines[0]?.perClickMinor
+        ? [
+            `تُدفع لكل نقرة مؤهلة ${moneyOf(quote.lines[0].perClickMinor, input.market)} من كتالوج السوق، وأحجز من محفظتك ميزانية ${moneyOf(quote.lines[0].unitPriceMinor, input.market)} لكل يوم، أي ${moneyOf(quote.totalMinor, input.market)} لـ${draft.days} يومًا.`,
+            "لا يُخصم من المحجوز إلا النقرة المؤهلة: النقرات غير الصالحة ونقراتك أنت لا تُحسب، ولا يتجاوز الصرف ميزانية اليوم، والمتبقي يعود لرصيدك عند انتهاء المدة أو إيقاف الحملة.",
+          ]
+        : [`السعر من كتالوج السوق: ${(quote.totalMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`]),
     );
     // Before the seller authorises: which season a seasonal run covers, and whether the category's
     // single sponsorship is free. The paying transaction checks both again under a lock.
@@ -1354,7 +1364,9 @@ export async function adsCampaignConversationTurn(input: {
       };
       lines.push(
         walletPayment.created
-          ? `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`
+          ? walletPayment.perClickMinor
+            ? `بموافقتك حجزتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي ميزانيةً للنقرات (لا تنتقل أموال حقيقية). يُخصم منها ${amount(walletPayment.perClickMinor)} لكل نقرة مؤهلة فقط. المتاح الآن ${amount(walletPayment.availableMinor)}.`
+            : `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`
           : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
         `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
         review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",

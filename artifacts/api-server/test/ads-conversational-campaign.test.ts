@@ -291,7 +291,8 @@ test("ADS-CQ-18: the audit trail records the change, the price and the budget", 
 });
 
 test("ADS-CQ-19: every slot in requirement 5 is a known slot", () => {
-  assert.deepEqual([...AD_SLOTS], ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF", "BOOST"]);
+  // SEARCH (2026-12-16): Sponsored Search is sold in the conversation, per qualified click.
+  assert.deepEqual([...AD_SLOTS], ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF", "BOOST", "SEARCH"]);
 });
 
 test("ADS-CQ-20 (D5): an exact PERIOD price beats a per-day price for the same placement", () => {

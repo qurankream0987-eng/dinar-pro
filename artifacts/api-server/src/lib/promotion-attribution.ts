@@ -112,6 +112,8 @@ export async function recordAttributionEvent(input: {
   viewerUserId: string;
   eventType: "IMPRESSION" | "ENGAGEMENT";
   kind?: EngagementKind;
+  /** The click's invalid-traffic verdict said no: the event is recorded and never charged. */
+  invalidTraffic?: boolean;
 }): Promise<AttributionOutcome> {
   const policy = await getCommercialPolicy(input.market.id);
   const viewerKey = actorKey(input.viewerUserId);
@@ -153,6 +155,7 @@ export async function recordAttributionEvent(input: {
     let chargeStatus = inserted.chargeStatus;
     let chargeMinor = 0;
     const billable =
+      !input.invalidTraffic &&
       !self &&
       serving &&
       input.eventType === "ENGAGEMENT" &&
@@ -178,10 +181,35 @@ export async function recordTokenEvent(input: {
   event: "IMPRESSION" | "DETAIL_OPENED";
   viewerUserId: string;
   market: Market;
+  /** The click's own facts, hashed before storage; used only to decide whether it qualifies. */
+  click?: { ip?: string | null; userAgent?: string | null };
 }): Promise<AttributionOutcome> {
   const value = verifyAttributionToken(input.token, { viewerUserId: input.viewerUserId, marketId: input.market.id });
   if (!value) throw Object.assign(new Error("رمز الإسناد غير صالح أو منتهي"), { status: 400, code: "ATTRIBUTION_INVALID" });
+  // A click is judged before it can be charged: the invalid-traffic rule runs first, and a click it
+  // rejects is stored with its reasons and never billed.
+  let invalidTraffic = false;
+  if (input.event === "DETAIL_OPENED") {
+    const [campaign] = await db
+      .select({ id: listingPromotions.id, campaignId: listingPromotions.campaignId, listingId: listingPromotions.listingId, marketId: listingPromotions.marketId })
+      .from(listingPromotions)
+      .where(eq(listingPromotions.id, value.p));
+    if (campaign && campaign.listingId === value.l && campaign.marketId === input.market.id) {
+      const { recordAdClick } = await import("./ads/ad-click-store");
+      const verdict = await recordAdClick({
+        campaignId: campaign.campaignId ?? campaign.id,
+        promotionId: campaign.id,
+        listingId: campaign.listingId,
+        marketId: campaign.marketId,
+        viewerId: input.viewerUserId,
+        ip: input.click?.ip ?? null,
+        userAgent: input.click?.userAgent ?? null,
+      });
+      invalidTraffic = !verdict.qualified;
+    }
+  }
   return recordAttributionEvent({
+    invalidTraffic,
     promotionId: value.p,
     listingId: value.l,
     placement: value.pl,

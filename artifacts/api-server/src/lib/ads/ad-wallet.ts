@@ -18,12 +18,13 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { commercialAccounts, commercialLedger, db, listingPromotions, offers, promotionCampaigns, promotionProducts, users } from "@workspace/db";
-import { chargeAvailable, lockedAccount } from "../commercial-ledger";
+import { chargeAvailable, creditSplit, insufficient, lockedAccount, post } from "../commercial-ledger";
 import { getCommercialPolicy } from "../commercial-policy";
 import { isPaidAdsPaymentsEnabled, isPromotionSimulationEnabled } from "../promotion-policy";
 import { listingPromotionEligibility } from "../promotions";
 import { resolveMarketplaceCategory } from "../marketplace-categories";
 import { seasonForRun, upcomingSeasons, type AdSeason } from "./seasons";
+import { MAX_CLICK_BUDGET_DAYS } from "./conversational-campaign";
 
 type Market = { id: string; currencyCode: string; minorUnitScale: number };
 
@@ -71,7 +72,19 @@ export async function readAdWallet(actorId: string, market: Market): Promise<AdW
 }
 
 export type WalletPayment =
-  | { status: "PAID"; created: boolean; promotionId: string; campaignId: string | null; amountMinor: number; currencyCode: string; availableMinor: number; season?: AdSeason }
+  | {
+      status: "PAID";
+      created: boolean;
+      promotionId: string;
+      campaignId: string | null;
+      /** Fixed price charged, or for a per-click campaign the budget reserved. */
+      amountMinor: number;
+      currencyCode: string;
+      availableMinor: number;
+      season?: AdSeason;
+      /** Per-click campaigns only: the price of one qualified click charged from the reserve. */
+      perClickMinor?: number;
+    }
   | {
       status: "REFUSED";
       code: "WALLET_SANDBOX_DISABLED" | "INSUFFICIENT" | "ALREADY_LIVE" | "NOT_ELIGIBLE" | "NOT_FIXED_PRICE" | "PRODUCT_CHANGED" | "CATEGORY_TAKEN" | "CATEGORY_INVALID" | "NO_SEASON";
@@ -128,6 +141,8 @@ export async function payCampaignFromWallet(input: {
   idempotencyKey: string;
   /** The conversation the seller authorised in; stored on the campaign so it can be found again. */
   conversationId?: string;
+  /** Per-click placements: how many days of daily budget to reserve (1 to 30). Ignored otherwise. */
+  days?: number;
   now?: Date;
 }): Promise<WalletPayment> {
   if (adWalletStatus().mode !== "SANDBOX")
@@ -137,8 +152,15 @@ export async function payCampaignFromWallet(input: {
   return db.transaction(async (tx) => {
     const [product] = await tx.select().from(promotionProducts).where(and(eq(promotionProducts.id, input.productId), eq(promotionProducts.marketId, input.market.id)));
     if (!product || !product.enabled) return { status: "REFUSED", code: "PRODUCT_CHANGED", message: "سعر هذا الموضع لم يعد متاحًا. لم يُخصم أي مبلغ." } as const;
-    if (product.chargingMode !== "FIXED" || product.pricingUnit !== "PERIOD")
-      return { status: "REFUSED", code: "NOT_FIXED_PRICE", message: "هذا الموضع يُدفع لكل نقرة مؤهلة، ويُحجز له رصيد من مسار آخر. لم يُخصم أي مبلغ." } as const;
+    // Per-click placements (Sponsored Search, the contextual card) reserve a daily budget for each
+    // day of the run; each qualified click then moves its approved price from reserve to spent.
+    const perClick = product.chargingMode === "PREPAID_BUDGET" && product.unitChargeMinor != null && product.unitChargeMinor > 0;
+    if (!perClick && (product.chargingMode !== "FIXED" || product.pricingUnit !== "PERIOD"))
+      return { status: "REFUSED", code: "NOT_FIXED_PRICE", message: "هذا الموضع لا يُباع من المحفظة بهذه الطريقة. لم يُخصم أي مبلغ." } as const;
+    const runDays = perClick ? Math.trunc(input.days ?? 1) : product.durationDays;
+    if (perClick && (runDays < 1 || runDays > MAX_CLICK_BUDGET_DAYS))
+      return { status: "REFUSED", code: "PRODUCT_CHANGED", message: `ميزانية النقرات تُحجز من يوم إلى ${MAX_CLICK_BUDGET_DAYS} يومًا. لم يُخصم أي مبلغ.` } as const;
+    const amountMinor = perClick ? product.priceMinor * runDays : product.priceMinor;
     // The listing: the seller's own, in this market, still eligible (row lock against a parallel edit).
     const [row] = await tx
       .select({ offer: offers, sellerStatus: users.status })
@@ -150,7 +172,17 @@ export async function payCampaignFromWallet(input: {
     const account = await lockedAccount(input.actorId, input.market, tx);
     // Idempotent replay: the same authorisation returns the campaign it already paid for.
     const [prior] = await tx.select().from(listingPromotions).where(and(eq(listingPromotions.sellerId, input.actorId), eq(listingPromotions.idempotencyKey, ledgerKey)));
-    if (prior) return { status: "PAID", created: false, promotionId: prior.id, campaignId: prior.campaignId ?? null, amountMinor: prior.priceMinorSnapshot, currencyCode: prior.currencyCodeSnapshot, availableMinor: account.paidAvailableMinor + account.promoAvailableMinor } as const;
+    if (prior)
+      return {
+        status: "PAID",
+        created: false,
+        promotionId: prior.id,
+        campaignId: prior.campaignId ?? null,
+        amountMinor: prior.budgetMinor ?? prior.priceMinorSnapshot,
+        currencyCode: prior.currencyCodeSnapshot,
+        availableMinor: account.paidAvailableMinor + account.promoAvailableMinor,
+        ...(prior.unitChargeMinorSnapshot ? { perClickMinor: prior.unitChargeMinorSnapshot } : {}),
+      } as const;
     const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market as any, tx);
     if (!eligible.ok) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${eligible.reason}. لم يُخصم أي مبلغ.` } as const;
     const [live] = await tx
@@ -158,7 +190,7 @@ export async function payCampaignFromWallet(input: {
       .from(listingPromotions)
       .where(and(eq(listingPromotions.listingId, row.offer.id), eq(listingPromotions.placementSnapshot, product.placement), eq(listingPromotions.status, "ACTIVE")));
     if (live) return { status: "REFUSED", code: "ALREADY_LIVE", message: "لهذا المنتج حملة قائمة على الموضع نفسه، فلن أنشئ حملة مكررة. لم يُخصم أي مبلغ." } as const;
-    const endsAt = new Date(now.getTime() + product.durationDays * DAY_MS);
+    const endsAt = new Date(now.getTime() + runDays * DAY_MS);
     // Category Sponsorship: a real, active category, and only one sponsor for it at a time.
     if (product.placement === "CATEGORY_SPONSORSHIP") {
       const category = eligible.categoryId ? await resolveMarketplaceCategory(eligible.categoryId, undefined, tx) : undefined;
@@ -186,9 +218,11 @@ export async function payCampaignFromWallet(input: {
       }
     }
     const available = account.paidAvailableMinor + account.promoAvailableMinor;
-    if (available < product.priceMinor)
-      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: product.priceMinor - available, message: "الرصيد لا يكفي. لم يُخصم أي مبلغ." } as const;
+    if (available < amountMinor)
+      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: amountMinor - available, message: "الرصيد لا يكفي. لم يُخصم أي مبلغ." } as const;
     const policy = await getCommercialPolicy(input.market.id, tx);
+    const split = perClick ? creditSplit(account, amountMinor, policy) : null;
+    if (perClick && !split) throw insufficient(account, amountMinor, input.market as any);
     const promotionId = randomUUID();
     // The campaign record the seller's «حملاتي», details, stop and restore all read. The sandbox
     // wallet is its payment source: no provider is involved and no money moves.
@@ -200,7 +234,7 @@ export async function payCampaignFromWallet(input: {
       subjectKind: "LISTING",
       listingId: row.offer.id,
       currencyCode: product.currencyCode,
-      totalMinor: product.priceMinor,
+      totalMinor: amountMinor,
       itemsCount: 1,
       paymentProviderKey: AD_WALLET_PAYMENT_KEY,
       paymentReference: ledgerKey,
@@ -221,7 +255,7 @@ export async function payCampaignFromWallet(input: {
       priceMinorSnapshot: product.priceMinor,
       currencyCodeSnapshot: product.currencyCode,
       placementSnapshot: product.placement,
-      durationDaysSnapshot: product.durationDays,
+      durationDaysSnapshot: runDays,
       status: "ACTIVE",
       paymentMode: "DEVELOPMENT_SIMULATED",
       paymentStatus: "BALANCE_CHARGED",
@@ -230,12 +264,40 @@ export async function payCampaignFromWallet(input: {
       productTypeSnapshot: product.productType,
       chargingModeSnapshot: product.chargingMode,
       pricingVersionSnapshot: product.pricingVersion,
-      refundPolicySnapshot: product.refundPolicy,
+      // A click budget's unused part returns to the wallet when the run ends or is stopped.
+      refundPolicySnapshot: perClick ? "RELEASE_UNUSED_BUDGET" : product.refundPolicy,
       priorityWeightSnapshot: product.priorityWeight,
       taxPolicyVersion: product.taxPolicyVersion,
+      ...(perClick ? { budgetMinor: amountMinor, budgetPromoMinor: split!.promo, unitChargeMinorSnapshot: product.unitChargeMinor } : {}),
       startsAt: now,
       expiresAt: endsAt,
     } as typeof listingPromotions.$inferInsert);
+    if (perClick) {
+      const reserved = await post(tx, account, {
+        entryType: "CAMPAIGN_RESERVE",
+        amountMinor,
+        paidDelta: -split!.paid,
+        promoDelta: -split!.promo,
+        reservedDelta: amountMinor,
+        promotionId,
+        productId: product.id,
+        productType: product.productType,
+        pricingVersion: product.pricingVersion,
+        policyVersion: policy.version,
+        idempotencyKey: ledgerKey,
+        metadata: { consumption: policy.creditConsumptionOrder, promoMinor: split!.promo, days: runDays, source: "ADS_WALLET_SANDBOX" },
+      });
+      return {
+        status: "PAID",
+        created: true,
+        promotionId,
+        campaignId,
+        amountMinor,
+        currencyCode: product.currencyCode,
+        availableMinor: reserved.account.paidAvailableMinor + reserved.account.promoAvailableMinor,
+        perClickMinor: product.unitChargeMinor!,
+      } as const;
+    }
     const charged = await chargeAvailable(tx, account, {
       entryType: "PROMOTION_PURCHASE",
       amountMinor: product.priceMinor,

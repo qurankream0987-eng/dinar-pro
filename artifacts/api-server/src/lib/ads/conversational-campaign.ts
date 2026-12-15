@@ -44,7 +44,7 @@ export const CAMPAIGN_TYPE_LABELS: Record<CampaignType, string> = {
 };
 
 /** The five places an ad appears inside the JassimAI experience (requirement 5). */
-export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF", "BOOST"] as const;
+export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF", "BOOST", "SEARCH"] as const;
 export type AdSlot = (typeof AD_SLOTS)[number];
 
 export const SLOT_LABELS: Record<AdSlot, string> = {
@@ -58,6 +58,8 @@ export const SLOT_LABELS: Record<AdSlot, string> = {
   // Product Boost (2026-12-15): its own placement, shown only in the labelled sponsored slots of
   // search and recommendations. Never organic, never the sidebar.
   BOOST: "ترويج المنتج في البحث والاقتراحات",
+  // Sponsored Search (2026-12-16): a labelled result in search, paid per qualified click.
+  SEARCH: "إعلان ممول في نتائج البحث",
 };
 
 /**
@@ -74,6 +76,7 @@ export const SLOT_CATALOG_PLACEMENT: Record<AdSlot, string | null> = {
   // The shelf placement is the one the seller chose (`draft.shelfPlacement`), not a fixed one.
   SHELF: null,
   BOOST: "PRODUCT_BOOST",
+  SEARCH: "SPONSORED_SEARCH",
 };
 
 /** The slot a supported type falls back to when the seller named no slot. Never applied silently. */
@@ -134,6 +137,8 @@ const isSlot = (value: unknown): value is AdSlot => AD_SLOTS.includes(value as A
 
 /** Longest duration any placement may run; catalog limits are checked again in the quote. */
 const MAX_DAYS = 365;
+/** Longest run a per-click budget is reserved for in one authorisation. */
+export const MAX_CLICK_BUDGET_DAYS = 30;
 
 /**
  * Applies one choice and keeps every other choice. The previous draft is returned unchanged when a
@@ -225,6 +230,11 @@ export type CatalogRow = {
   /** False when the server found a reason this slot cannot be sold right now. */
   available: boolean;
   reason?: string;
+  /**
+   * Per-click placements (Sponsored Search, the contextual card): the approved price of one
+   * qualified click. `priceMinor` is then the minimum daily budget, reserved per day of the run.
+   */
+  perClickMinor?: number;
 };
 
 /** The seller's own wallet, read on the server. Never sent by a client. */
@@ -240,6 +250,8 @@ export type QuoteLine = {
   priceMinor: number;
   pricingUnit: "DAY" | "PERIOD";
   currencyCode: string;
+  /** Per-click placements only: the price of one qualified click; `priceMinor` is then a reserve. */
+  perClickMinor?: number;
 };
 
 export type BudgetView =
@@ -346,10 +358,12 @@ export function quoteCampaignDraft(input: {
   const wantedDays = draft.days as number;
   // D5: a product that sells this exact duration wins over a per-day product. The per-day row is
   // the fallback only when the catalog holds no product for the duration the seller named.
+  // A per-click row is sold by the day (a daily budget reserved for each day of the run), never as
+  // a fixed one-day period.
   const exactPeriod = placementRows.filter(
-    (candidate) => candidate.pricingUnit === "PERIOD" && candidate.durationDays === wantedDays,
+    (candidate) => candidate.pricingUnit === "PERIOD" && !candidate.perClickMinor && candidate.durationDays === wantedDays,
   );
-  const dayRows = placementRows.filter((candidate) => candidate.pricingUnit === "DAY");
+  const dayRows = placementRows.filter((candidate) => candidate.pricingUnit === "DAY" || Boolean(candidate.perClickMinor));
   const candidates = exactPeriod.length ? exactPeriod : dayRows;
   // D5: two active cells for one placement and duration are ambiguous. The server does not pick
   // whichever row the database returned first; it refuses and shows no amount.
@@ -395,21 +409,22 @@ export function quoteCampaignDraft(input: {
     };
   }
   const days = draft.days as number;
-  const minDays = row.pricingUnit === "DAY" ? (row.minDays ?? 1) : row.durationDays;
-  const maxDays = row.pricingUnit === "DAY" ? (row.maxDays ?? MAX_DAYS) : row.durationDays;
+  const byDay = row.pricingUnit === "DAY" || Boolean(row.perClickMinor);
+  const minDays = byDay ? (row.minDays ?? 1) : row.durationDays;
+  const maxDays = byDay ? (row.maxDays ?? (row.perClickMinor ? MAX_CLICK_BUDGET_DAYS : MAX_DAYS)) : row.durationDays;
   if (days < minDays || days > maxDays) {
     return {
       status: "NOT_QUOTABLE",
       draftId: draft.draftId,
       code: "DURATION_NOT_PRICED",
       message:
-        row.pricingUnit === "DAY"
+        byDay
           ? `المدة المسموحة لهذا الموضع من ${minDays} إلى ${maxDays} يومًا.`
           : `هذا الموضع يُباع لمدة ${row.durationDays} يومًا محددة.`,
       missing: ["days"],
     };
   }
-  const totalMinor = row.pricingUnit === "DAY" ? row.priceMinor * days : row.priceMinor;
+  const totalMinor = byDay ? row.priceMinor * days : row.priceMinor;
   if (wallet.status === "AVAILABLE" && wallet.currencyCode !== row.currencyCode) {
     return {
       status: "NOT_QUOTABLE",
@@ -447,6 +462,7 @@ export function quoteCampaignDraft(input: {
         priceMinor: totalMinor,
         pricingUnit: row.pricingUnit,
         currencyCode: row.currencyCode,
+        ...(row.perClickMinor ? { perClickMinor: row.perClickMinor } : {}),
       },
     ],
     totalMinor,

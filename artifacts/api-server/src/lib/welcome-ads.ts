@@ -407,12 +407,10 @@ export async function displayPlacementEngagement(input: {
   const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
   if (!campaign || campaign.marketId !== input.market.id || !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot))
     throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
-  if (input.viewerId)
-    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED" }).catch(() => undefined);
-  // Every click is recorded with its facts and a verdict. A rejected click is stored, not counted:
-  // the seller sees both numbers, and nothing is billed from here.
+  // Every click is recorded with its facts and a verdict first. A rejected click is stored, not
+  // counted, and never charged: the charge below reads the verdict.
   const { recordAdClick } = await import("./ads/ad-click-store");
-  await recordAdClick({
+  const verdict = await recordAdClick({
     campaignId: campaign.campaignId ?? campaign.id,
     promotionId: campaign.id,
     listingId: campaign.listingId,
@@ -420,6 +418,8 @@ export async function displayPlacementEngagement(input: {
     viewerId: input.viewerId,
     ip: input.click?.ip ?? null,
     userAgent: input.click?.userAgent ?? null,
-  }).catch(() => undefined);
+  }).catch(() => ({ qualified: false, flags: ["UNRECORDED"] }));
+  if (input.viewerId)
+    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED", invalidTraffic: !verdict.qualified }).catch(() => undefined);
   return { path: `/listings/${encodeURIComponent(campaign.listingId)}` };
 }

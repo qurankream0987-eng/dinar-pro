@@ -14,7 +14,7 @@
  * Disabled plans: no new purchases; campaigns already bought keep their own window.
  */
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   commercialAccounts,
   commercialEntitlements,
@@ -1448,6 +1448,18 @@ export async function chargeCampaignEvent(tx: any, campaignId: string, idempoten
   if (remaining < unit) {
     await exhaust(tx, campaign, now);
     return { status: "SKIPPED_BUDGET", chargeMinor: 0 };
+  }
+  // A click budget bought in the conversation covers several days: no single day spends more than
+  // its daily share, so the run is not used up on its first day. A click over the day's share is
+  // recorded and not charged; the campaign is not ended for it.
+  if (campaign.idempotencyKey?.startsWith("ads-wallet:") && campaign.durationDaysSnapshot > 1) {
+    const dailyCapMinor = Math.floor(campaign.budgetMinor / campaign.durationDaysSnapshot);
+    const dayStart = new Date(campaign.startsAt.getTime() + Math.floor((now.getTime() - campaign.startsAt.getTime()) / DAY_MS) * DAY_MS);
+    const [today] = await tx
+      .select({ spent: sql<number>`coalesce(sum(${commercialLedger.amountMinor}), 0)::int` })
+      .from(commercialLedger)
+      .where(and(eq(commercialLedger.promotionId, campaign.id), eq(commercialLedger.entryType, "CAMPAIGN_CHARGE"), gte(commercialLedger.createdAt, dayStart)));
+    if (Number(today?.spent ?? 0) + unit > dailyCapMinor) return { status: "SKIPPED_BUDGET", chargeMinor: 0 };
   }
   const account = await sellerAccount(tx, campaign);
   if (!account) return { status: "SKIPPED_INACTIVE", chargeMinor: 0 };

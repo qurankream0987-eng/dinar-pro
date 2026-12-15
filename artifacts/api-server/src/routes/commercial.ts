@@ -230,7 +230,7 @@ router.get("/commercial/campaigns/analytics", requireAuth, async (req, res) => {
 router.post("/commercial/attribution", requireAuth, async (req, res) => {
   const body = z.object({ token: z.string().min(20).max(1024), event: z.enum(["IMPRESSION", "DETAIL_OPENED"]) }).strict().parse(req.body);
   const market = await marketFor(req);
-  res.json(await recordTokenEvent({ token: body.token, event: body.event, viewerUserId: req.actor!.id, market }));
+  res.json(await recordTokenEvent({ token: body.token, event: body.event, viewerUserId: req.actor!.id, market, click: { ip: req.ip ?? null, userAgent: req.get("user-agent") ?? null } }));
 });
 
 // ─── Market Pulse ────────────────────────────────────────────────────────────
