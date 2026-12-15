@@ -41,7 +41,7 @@ Rehearsals, both with the release migrator (`lib/db/scripts/migrate-release.mjs`
 | Web build | `pnpm --filter @workspace/dinar run build` | exit 0 (chunk-size warning only) |
 | API build | `pnpm --filter @workspace/api-server run build` | exit 0 |
 | Regression, 42 suites, one fresh disposable database each | `test/isolation/local-suite.sh <suite>.test` | 42/42 exit 0 — 373 tests, 372 pass, 0 fail, 1 skipped (live TLS check in development-tls, skipped by design and not counted as passing) |
-| Browser suites (batch1-ads-browser-journey, jassim-ads-plan-browser-journey, welcome-ads-browser) | same runner with `DINAR_CHROMIUM` | **BLOCKED** — no Chromium on the build machine, and this machine's environment blocks the Playwright browser download (owner approved the download on 2026-12-16; Ubuntu's chromium-browser package is only a snap stub); not run, not counted |
+| Browser suites (batch1-ads-browser-journey, jassim-ads-plan-browser-journey, welcome-ads-browser) | GitHub Actions `claude-jassim-ads-browser` on this branch (run 49670779449, commit cdf1a1a, Chromium, disposable PostgreSQL 18, outbound=0) | batch1-ads-browser-journey 1/1 pass (390 and 1440 px, RTL); jassim-ads-plan-browser-journey 1/1 pass (mobile and desktop); welcome-ads-browser 0 pass, 3 skipped by design since the baseline (owner removed ads from the empty start screen on 2026-12-13), not counted |
 
 Baseline before any change: 32 suites, 281 tests, 281 pass.
 
@@ -72,7 +72,7 @@ jassim-ads-card-continuity 8/8, jassim-ads-cpc-wallet 9/9, ads-audience-serving 
 |---|---|
 | Ads inside the unified conversation, no separate app | VERIFIED |
 | Server-side reference resolution with ownership | VERIFIED |
-| Progressive flow, one question at a time, Smart Cards | VERIFIED (API level); browser rendering NOT TESTED |
+| Progressive flow, one question at a time, Smart Cards | VERIFIED (API level); browser: the Phase 1 ads-plan and BATCH1 journeys pass, new slice behaviour has no browser test |
 | Catalog prices as specified | VERIFIED (catalog suites, CP-02, CP-09, PB-01) |
 | Product Boost separate type | VERIFIED |
 | Store Boost route and auth | PARTIAL — click route now scoped to market and placement; no wallet payment |
@@ -88,7 +88,7 @@ jassim-ads-card-continuity 8/8, jassim-ads-cpc-wallet 9/9, ads-audience-serving 
 | Reporting on a real data path | PARTIAL — campaign results read recorded events; `aggregateCampaignReport` has no caller |
 | Daily pacing | PARTIAL — clicks over the daily cap are not charged, but display serving does not stop at the cap |
 | Refund on stop | VERIFIED for click budgets (unused part returned); a fixed-price campaign stopped early is not refunded |
-| Arabic/RTL and English, mobile and desktop | NOT TESTED in a browser |
+| Arabic/RTL and English, mobile and desktop | VERIFIED in a browser for the BATCH1 journey (RTL, 390 and 1440 px) and the ads-plan journey (mobile and desktop); the new slice 1–7 behaviour is verified at API level only |
 
 ## Owner decision (confirmed 2026-12-16)
 
@@ -107,3 +107,10 @@ git diff 88a081903f181440336c71178f2a83d8182bc6e4..origin/claude/jassim-ads-unif
 # one suite on a loopback disposable server:
 DINAR_LOCAL_PG=postgres://postgres@127.0.0.1:<port> artifacts/api-server/test/isolation/local-suite.sh ads-audience-serving.test BDINAR_PROMOTIONS_ENABLED=true BDINAR_TEST_DATABASE=development
 ```
+
+## Browser evidence
+
+The cloud build machine blocks the Playwright browser download, so the three browser suites ran in
+GitHub Actions on this branch only (`.github/workflows/claude-jassim-ads-browser.yml`, push-triggered
+for this branch, same runner script and net guard as local runs). Run 49670779449 passed; screenshots
+are in its `jassim-ads-browser-evidence` artifact (kept 14 days).
