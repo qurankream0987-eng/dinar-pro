@@ -9,6 +9,8 @@ import { marketFor } from "../lib/markets";
 import { majorToMinor } from "../lib/commercial-policy";
 import { dismissWelcomeCards, displayPlacementCards, displayPlacementEngagement, welcomeSponsoredCards } from "../lib/welcome-ads";
 import { clearAdInterests, getAdPersonalization, hasDecidedAdPersonalization, listAdInterests, RETENTION_DAYS, setAdPersonalization } from "../lib/ad-interests";
+import { AD_PREFERENCE_PLACEMENTS, preferenceCard } from "../lib/ads/ad-preferences";
+import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
 import {
   DEMAND_REQUEST_DISCLOSURE,
   deleteDemandRequest,
@@ -32,7 +34,15 @@ router.get("/ai/welcome-sponsored", requireAuth, async (req, res) => {
 // Jassim Ads Phase 1: hero carousel and sidebar card (P5: and the strip above the conversation, TOP_BAR). Signed-out visitors allowed (owner decision);
 // selection is non-personal and returns nothing unless DINAR_JASSIM_ADS is on.
 router.get("/ads/placements", async (req, res) => {
-  const query = z.object({ slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR"]), categoryId: z.string().min(1).max(80).optional(), conversationId: z.string().uuid().optional() }).strict().parse(req.query);
+  const query = z
+    .object({
+      // The shared shelf's four shapes are served by the same route and the same engine.
+      slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
+      categoryId: z.string().min(1).max(80).optional(),
+      conversationId: z.string().uuid().optional(),
+    })
+    .strict()
+    .parse(req.query);
   // conversationId: the viewer's own open conversation; its context is read server-side, owner-checked.
   const result = await displayPlacementCards({ placement: query.slot, market: await marketFor(req), viewerId: req.actor?.id, categoryId: query.categoryId, conversationId: query.conversationId });
   res.set("Cache-Control", "no-store").json(result);
@@ -40,8 +50,24 @@ router.get("/ads/placements", async (req, res) => {
 
 // 0084: a click on a hero/sidebar card (listing or store), recorded server-side; returns where to go.
 router.post("/ads/placements/engagement", async (req, res) => {
-  const body = z.object({ slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR"]), promotionId: z.string().uuid(), kind: z.enum(["LISTING", "STORE"]) }).strict().parse(req.body);
-  res.json(await displayPlacementEngagement({ placement: body.slot, promotionId: body.promotionId, kind: body.kind, market: await marketFor(req), viewerId: req.actor?.id }));
+  const body = z
+    .object({
+      slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
+      promotionId: z.string().uuid(),
+      kind: z.enum(["LISTING", "STORE"]),
+    })
+    .strict()
+    .parse(req.body);
+  res.json(
+    await displayPlacementEngagement({
+      placement: body.slot,
+      promotionId: body.promotionId,
+      kind: body.kind,
+      market: await marketFor(req),
+      viewerId: req.actor?.id,
+      click: { ip: req.ip ?? null, userAgent: req.headers["user-agent"] ?? null },
+    }),
+  );
 });
 
 router.post("/ai/welcome-sponsored/dismiss", requireAuth, async (req, res) => {
@@ -69,6 +95,24 @@ router.post("/account/ad-interests/clear", requireAuth, async (req, res) => {
   z.object({}).strict().parse(req.body ?? {});
   await clearAdInterests(req.actor!.id);
   res.json({ cleared: true });
+});
+
+/**
+ * Ads preferences: the viewer's own per-placement switch. The card and a chat sentence write the
+ * same rows; neither can change a campaign.
+ */
+router.get("/account/ad-preferences", requireAuth, async (req, res) => {
+  const prefs = await readAdPreferences(req.actor!.id);
+  res.set("Cache-Control", "no-store").json({ preferences: prefs, card: preferenceCard(prefs) });
+});
+
+router.put("/account/ad-preferences", requireAuth, async (req, res) => {
+  const body = z
+    .object({ placement: z.enum(AD_PREFERENCE_PLACEMENTS as unknown as [string, ...string[]]), visible: z.boolean() })
+    .strict()
+    .parse(req.body);
+  const prefs = await setAdPreferenceFor(req.actor!.id, body.placement, body.visible);
+  res.set("Cache-Control", "no-store").json({ preferences: prefs, card: preferenceCard(prefs) });
 });
 
 router.get("/demand-requests/disclosure", (_req, res) => {

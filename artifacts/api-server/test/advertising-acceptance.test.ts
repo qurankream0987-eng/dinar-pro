@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, count, eq } from "drizzle-orm";
 import { buyerDemandRequests, commercialLedger, db, markets, demandMatchNotices, listingPromotions, messages, pool, promotionAttributions, users, welcomeAdExposures } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { resolveMarket } from "../src/lib/markets";

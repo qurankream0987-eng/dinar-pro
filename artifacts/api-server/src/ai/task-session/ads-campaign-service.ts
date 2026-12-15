@@ -19,11 +19,12 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
-import { businessProfiles, db, listingPromotions, messages, offers, promotionProducts, storePromotions } from "@workspace/db";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { aiResultSets, businessProfiles, db, listingPromotions, messages, offers, promotionProducts } from "@workspace/db";
 import {
   SLOT_CATALOG_PLACEMENT,
   applyDraftChoice,
+  campaignHasActivePlacement,
   emptyCampaignDraft,
   quoteCampaignDraft,
   type AdSlot,
@@ -32,18 +33,31 @@ import {
   type CatalogRow,
   type WalletSnapshot,
 } from "../../lib/ads/conversational-campaign.ts";
-import { campaignResults, type CampaignResult } from "../../lib/promotion-campaigns.ts";
+import { subjectMayUsePlacement } from "../../lib/ads/placement-policy.ts";
+import {
+  ADS_PENDING_STOP_KEY,
+  adsPendingStopAfterStop,
+  adsPendingStopConsumed,
+  adsPendingStopFor,
+  adsPendingStopFromMessages,
+  type AdsPendingStop,
+} from "./ads-stop-confirmation.ts";
+import { campaignResults, stopStorePlacements, type CampaignResult } from "../../lib/promotion-campaigns.ts";
+import { gateCampaignCreative } from "./ads-creative-gate.ts";
+import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
+import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
+import { clickSummaryLine } from "../../lib/ads/click-summary.ts";
+import { SHELF_PROFILES, shelfPlacementNamed } from "../../lib/ads/shelf.ts";
 import { changePromotion } from "../../lib/promotions.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
 import { adsCampaignAction, type AdsConversationAction } from "./ads-conversation-intent.ts";
-import { gateCampaignCreative } from "./ads-creative-gate.ts";
 import { serializeTaskSession, type TaskActor, type TaskSessionState } from "./task-session.ts";
 import type { ConversationMessageRow } from "./task-session-store.ts";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
-export const ADS_PENDING_STOP_KEY = "adsPendingStop";
+export { ADS_PENDING_STOP_KEY, ADS_PENDING_STOP_TTL_MINUTES } from "./ads-stop-confirmation.ts";
 
 export type AdsTurnOutcome = {
   /** The turn the conversation route returns and stores. */
@@ -62,7 +76,7 @@ export type AdsTurnOutcome = {
   };
   /** The snapshot to store beside the assistant message, or null when nothing may change. */
   taskSession: ReturnType<typeof serializeTaskSession> | null;
-  pendingStop: { campaignId: string; title: string; requestedAt: string } | null;
+  pendingStop: AdsPendingStop | null;
   card: AdsSellerCard | null;
   refusal: string | null;
 };
@@ -139,15 +153,53 @@ async function conversationRows(conversationId: string): Promise<ConversationMes
   return rows.map((row) => ({ id: row.id, actor: row.actor, createdAt: row.createdAt, metadata: (row.metadata ?? null) as Record<string, unknown> | null }));
 }
 
-/** The newest explicit stop request in this conversation, if any. */
-export function pendingStopFromMessages(rows: readonly ConversationMessageRow[]): { campaignId: string; title: string; requestedAt: string } | null {
-  for (const row of [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())) {
-    const pending = row.metadata?.[ADS_PENDING_STOP_KEY] as { campaignId?: unknown; title?: unknown; requestedAt?: unknown } | undefined;
-    if (pending && typeof pending.campaignId === "string" && typeof pending.title === "string" && typeof pending.requestedAt === "string")
-      return { campaignId: pending.campaignId, title: pending.title, requestedAt: pending.requestedAt };
-  }
-  return null;
+/**
+ * D7 concurrency: claims the stop confirmation on the message that asked, in one conditional update.
+ * Postgres locks that row and re-checks the condition after a competing update, so of two
+ * simultaneous confirmations exactly one sees a row and the other sees none. The record stays where
+ * it already lived: no new table, no migration and no new infrastructure.
+ */
+async function claimPendingStop(input: {
+  messageId: string;
+  conversationId: string;
+  pending: AdsPendingStop;
+}): Promise<boolean> {
+  const consumed = adsPendingStopConsumed(input.pending);
+  const [claimed] = await db
+    .update(messages)
+    .set({
+      metadata: sql`jsonb_set(${messages.metadata}, ${`{${ADS_PENDING_STOP_KEY}}`}, ${JSON.stringify(consumed)}::jsonb)`,
+    })
+    .where(
+      and(
+        eq(messages.id, input.messageId),
+        eq(messages.conversationId, input.conversationId),
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'campaignId') = ${input.pending.campaignId}`,
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'requestedAt') = ${input.pending.requestedAt}`,
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'consumedAt') IS NULL`,
+      ),
+    )
+    .returning({ id: messages.id });
+  return Boolean(claimed);
 }
+
+/** Gives the record back when the stop changed nothing, so the seller can answer again. */
+async function releasePendingStopClaim(input: {
+  messageId: string;
+  pending: AdsPendingStop;
+  metadataBefore: Record<string, unknown> | null;
+}): Promise<void> {
+  await db
+    .update(messages)
+    .set({ metadata: { ...(input.metadataBefore ?? {}), [ADS_PENDING_STOP_KEY]: input.pending } })
+    .where(
+      and(
+        eq(messages.id, input.messageId),
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'consumedAt') IS NOT NULL`,
+      ),
+    );
+}
+
 
 /** A plain SURFACE answer on the Ads card path (no draft, nothing stored or changed). */
 export function adsNoticeTurn(actorId: string, prompt: string, view = "NOTICE") {
@@ -170,16 +222,19 @@ const surfaceTurn = (input: { resultSetId: string; resourceIds: string[]; prompt
 
 const NO_WALLET = "لا توجد بعد محفظة إعلانات متصلة بحسابك في هذه النسخة، لذلك لا أستطيع أن أؤكد أن رصيدك يكفي. لم يُحسب أي خصم أو حجز.";
 
-/** Active means the campaign's placements are running now; past means none is running. */
+/**
+ * Active means a placement is delivering now; past means none is. D6: a PAUSED campaign is not
+ * active, so it is not listed under the active scope and is not counted as active.
+ */
 function lifecycleOfCampaign(campaign: CampaignResult): "ACTIVE" | "PAST" {
-  return campaign.placements.some((item) => item.status === "ACTIVE" || item.status === "PAUSED") ? "ACTIVE" : "PAST";
+  return campaignHasActivePlacement(campaign.placements.map((item) => item.status)) ? "ACTIVE" : "PAST";
 }
 
 function campaignLine(campaign: CampaignResult, index: number): string {
   const live = lifecycleOfCampaign(campaign) === "ACTIVE";
   const remaining = campaign.placements.map((item) => item.remainingDays).filter((days): days is number => typeof days === "number");
   const days = remaining.length ? ` — متبقٍ ${Math.max(...remaining)} يومًا` : "";
-  return `${index + 1}. «${campaign.subjectTitle}» — ${campaign.statusLabel}${days} — ${campaign.totalLabel} — ${campaign.placements.map((item) => item.where).join(" + ")}${live ? "" : " (منتهية)"}`;
+  return `${index + 1}. «${campaign.subjectTitle}» — ${campaign.statusLabel}${days} — ${campaign.totalLabel} — ${campaign.placements.map((item) => item.where).join(" + ")}${live ? "" : " (غير نشطة الآن)"}`;
 }
 
 /** Campaign lifecycle: list, read, and stop — through the existing promotion service only. */
@@ -246,15 +301,26 @@ async function lifecycleTurn(input: {
         card: null,
         refusal: null,
       };
+    const clicks = await clickTotalsForCampaign(campaign.campaignId).catch(() => null);
     const prompt = [
       `حملة «${campaign.subjectTitle}» — ${campaign.statusLabel} (${campaign.totalLabel}).`,
       campaign.paymentNote,
       ...campaign.placements.map((item) => `• ${item.where}: ${item.statusLabel}${item.remainingDays !== null ? ` — متبقٍ ${item.remainingDays} يومًا` : ""} — ظهور ${item.impressions}، تفاعل ${item.engagements}${item.orders === null ? "، الطلبات غير متاحة لهذا الموضع" : `، طلبات ${item.orders}`}`),
       "",
+      ...(clicks ? [clickSummaryLine(clicks)] : []),
       "كل الأرقام من أحداث سجلها الخادم فقط.",
     ].join("\n");
     return {
-      turn: surfaceTurn({ resultSetId, resourceIds: [], prompt, query: query({ view: "CAMPAIGN_DETAILS", campaignId: campaign.campaignId }) }),
+      turn: surfaceTurn({
+        resultSetId,
+        resourceIds: [],
+        prompt,
+        query: query({
+          view: "CAMPAIGN_DETAILS",
+          campaignId: campaign.campaignId,
+          ...(clicks ? { clicks: { measured: clicks.measured, qualified: clicks.qualified, rejected: clicks.rejected } } : {}),
+        }),
+      }),
       taskSession: null,
       pendingStop: null,
       card: null,
@@ -265,7 +331,8 @@ async function lifecycleTurn(input: {
   const campaigns = await campaignResults(actorId, market).catch(() => [] as CampaignResult[]);
 
   if (action.kind === "STOP_CAMPAIGN") {
-    const campaign = campaigns[0];
+    // The seller is asked about a campaign that is running now, not about the newest past one.
+    const campaign = campaigns.find((candidate) => lifecycleOfCampaign(candidate) === "ACTIVE");
     if (!campaign)
       return {
         turn: surfaceTurn({ resultSetId, resourceIds: [], prompt: "لا توجد حملة نشطة لك لأوقفها. لم يتغير شيء.", query: query({ view: "CAMPAIGN_LIST" }) }),
@@ -274,7 +341,11 @@ async function lifecycleTurn(input: {
         card: null,
         refusal: null,
       };
-    const pending = { campaignId: campaign.campaignId, title: campaign.subjectTitle, requestedAt: new Date().toISOString() };
+    const pending = adsPendingStopFor({
+      conversationId: input.conversationId,
+      campaignId: campaign.campaignId,
+      title: campaign.subjectTitle,
+    });
     return {
       turn: surfaceTurn({
         resultSetId,
@@ -300,8 +371,35 @@ async function lifecycleTurn(input: {
   }
 
   if (action.kind === "CONFIRM_STOP") {
-    const pending = pendingStopFromMessages(input.rows);
-    if (!pending)
+    // D7: the confirmation must be this conversation's, for that campaign, recent, and unused.
+    const lookup = adsPendingStopFromMessages(input.rows, { conversationId: input.conversationId });
+    if (lookup.status === "CONSUMED")
+      return {
+        turn: surfaceTurn({
+          resultSetId,
+          resourceIds: [],
+          prompt: `استُخدم تأكيد إيقاف حملة «${lookup.pending.title}» من قبل؛ لم يتغير شيء. قل «أوقف الحملة» من جديد إن أردت طلبًا جديدًا.`,
+          query: query({ view: "CAMPAIGN_LIST" }),
+        }),
+        taskSession: null,
+        pendingStop: null,
+        card: null,
+        refusal: "STOP_CONFIRMATION_ALREADY_USED",
+      };
+    if (lookup.status === "EXPIRED")
+      return {
+        turn: surfaceTurn({
+          resultSetId,
+          resourceIds: [],
+          prompt: `انتهت صلاحية طلب إيقاف حملة «${lookup.pending.title}»؛ لم يتغير شيء. قل «أوقف الحملة» من جديد لأسألك مرة أخرى.`,
+          query: query({ view: "CAMPAIGN_LIST" }),
+        }),
+        taskSession: null,
+        pendingStop: null,
+        card: null,
+        refusal: "STOP_CONFIRMATION_EXPIRED",
+      };
+    if (lookup.status === "NONE")
       return {
         turn: surfaceTurn({ resultSetId, resourceIds: [], prompt: "لا يوجد طلب إيقاف معلّق. قل «أوقف الحملة» أولًا. لم يتغير شيء.", query: query({ view: "CAMPAIGN_LIST" }) }),
         taskSession: null,
@@ -309,6 +407,7 @@ async function lifecycleTurn(input: {
         card: null,
         refusal: null,
       };
+    const pending = lookup.pending;
     // The campaign is read again as this seller's own: a stranger's campaign id never resolves.
     let owned: CampaignResult | undefined;
     try {
@@ -324,14 +423,31 @@ async function lifecycleTurn(input: {
         card: null,
         refusal: "CAMPAIGN_NOT_OWNED",
       };
+    // D7: the confirmation is claimed before any row changes. A request that loses the claim
+    // stops nothing and says so; it never reports a stop it did not make.
+    const claimed = await claimPendingStop({
+      messageId: lookup.messageId,
+      conversationId: input.conversationId,
+      pending,
+    });
+    if (!claimed)
+      return {
+        turn: surfaceTurn({
+          resultSetId,
+          resourceIds: [],
+          prompt: `استُخدم تأكيد إيقاف حملة «${pending.title}» من قبل؛ لم يتغير شيء. قل «أوقف الحملة» من جديد إن أردت طلبًا جديدًا.`,
+          query: query({ view: "CAMPAIGN_LIST" }),
+        }),
+        taskSession: null,
+        pendingStop: null,
+        card: null,
+        refusal: "STOP_CONFIRMATION_ALREADY_USED",
+      };
+    const askRow = input.rows.find((row) => row.id === lookup.messageId);
     const listings = await db
       .select({ id: listingPromotions.id, status: listingPromotions.status })
       .from(listingPromotions)
       .where(and(eq(listingPromotions.campaignId, owned.campaignId), eq(listingPromotions.sellerId, actorId)));
-    const stores = await db
-      .select({ id: storePromotions.id })
-      .from(storePromotions)
-      .where(and(eq(storePromotions.campaignId, owned.campaignId), eq(storePromotions.sellerId, actorId)));
     const stopped: string[] = [];
     const kept: string[] = [];
     for (const row of listings) {
@@ -344,11 +460,25 @@ async function lifecycleTurn(input: {
       if (outcome.changed) stopped.push(row.id);
       else kept.push("لم يتغير أحد المواضع");
     }
+    // A store campaign's placements are its own store_promotions rows. They are stopped in one
+    // conditional statement that names the seller and the campaign, so no other row can move.
+    let storeStopped: string[] = [];
+    let storeStopFailed = false;
+    try {
+      storeStopped = await stopStorePlacements({ actorId, market, campaignId: owned.campaignId });
+    } catch {
+      storeStopFailed = true;
+    }
+    const stoppedCount = stopped.length + storeStopped.length;
+    if (!stoppedCount && askRow)
+      // D7: a stop that changed nothing spends nothing; the seller may confirm again. Without the
+      // original row the claim stays in place: a spent confirmation is safer than a rewritten one.
+      await releasePendingStopClaim({ messageId: lookup.messageId, pending, metadataBefore: askRow.metadata }).catch(() => undefined);
     const recheck = await campaignResults(actorId, market, owned.campaignId).catch(() => [] as CampaignResult[]);
     const status = recheck[0]?.statusLabel ?? owned.statusLabel;
     const prompt = [
-      stopped.length ? `أوقفت ${stopped.length} ${stopped.length === 1 ? "موضعًا" : "مواضع"} من حملة «${owned.subjectTitle}».` : "لم يتغير شيء.",
-      ...(stores.length ? ["مواضع المتجر في هذه الحملة لا يمكن إيقافها من هذه الواجهة بعد؛ بقيت كما هي."] : []),
+      stoppedCount ? `أوقفت ${stoppedCount} ${stoppedCount === 1 ? "موضعًا" : "مواضع"} من حملة «${owned.subjectTitle}».` : "لم يتغير شيء.",
+      ...(storeStopFailed ? ["لم أتمكن من إيقاف مواضع المتجر في هذه الحملة؛ بقيت كما هي."] : []),
       ...kept,
       `حالة الحملة الآن كما يسجلها الخادم: ${status}.`,
       "الإيقاف لا يعيد أي مبلغ.",
@@ -356,9 +486,11 @@ async function lifecycleTurn(input: {
       .filter(Boolean)
       .join("\n");
     return {
-      turn: surfaceTurn({ resultSetId, resourceIds: [], prompt, query: query({ view: "CAMPAIGN_STOPPED", campaignId: owned.campaignId, stoppedIds: stopped }) }),
+      turn: surfaceTurn({ resultSetId, resourceIds: [], prompt, query: query({ view: "CAMPAIGN_STOPPED", campaignId: owned.campaignId, stoppedIds: [...stopped, ...storeStopped] }) }),
       taskSession: null,
-      pendingStop: null,
+      // D7: a stop that changed a placement consumes its confirmation; a stop that changed
+      // nothing writes no record, so the pending request is not spent by a failure.
+      pendingStop: adsPendingStopAfterStop({ pending, stoppedCount }),
       card: null,
       refusal: null,
     };
@@ -388,25 +520,46 @@ export async function adsCampaignConversationTurn(input: {
   const restored = restoreAdsTurn({ conversationId: input.conversationId, rows });
   // A slot, a duration or a budget question is an Ads turn only inside a campaign this
   // conversation already holds: outside it, the rest of the conversation keeps its routing.
-  // An approval word («موافق», «اعتمد») is an Ads approval only inside a campaign this conversation
-  // already holds; elsewhere it belongs to a negotiation, a deal or another review.
+  // An approval word is an Ads approval only inside a campaign this conversation already holds;
+  // elsewhere it belongs to a negotiation, a deal or another review.
   if (!restored && action && ["SLOT", "DAYS", "BUDGET", "APPROVE"].includes(action.kind)) return null;
-  // A bare yes/no («نعم», «تمام», «لا») answers a stop question only when one is pending in this
-  // conversation; otherwise the other handlers (promotion payment review, negotiation…) get it.
-  if (action && (action.kind === "CONFIRM_STOP" || action.kind === "CANCEL_STOP") && !pendingStopFromMessages(rows)) return null;
+  // A bare yes/no answers a stop question only when one is pending in this conversation.
+  if (
+    action &&
+    (action.kind === "CONFIRM_STOP" || action.kind === "CANCEL_STOP") &&
+    adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status === "NONE"
+  )
+    return null;
   const lifecycle = ["LIST_CAMPAIGNS", "CAMPAIGN_DETAILS", "STOP_CAMPAIGN", "CONFIRM_STOP", "CANCEL_STOP"].includes(action?.kind ?? "");
   if (lifecycle && action) {
+    // «نعم» (and the other confirm/cancel words) are shared with the promotion review flow.
+    // Defer to the promotion turn only when a commerce promotion review is pending in this
+    // conversation; otherwise the Ads stop flow keeps its own «no pending stop» answer.
+    if (action.kind === "CONFIRM_STOP" || action.kind === "CANCEL_STOP") {
+      const sets = await db.select().from(aiResultSets).where(eq(aiResultSets.conversationId, input.conversationId)).orderBy(desc(aiResultSets.createdAt)).limit(1);
+      const latestQuery = (sets[0]?.query ?? null) as { kind?: unknown; ownerId?: unknown; action?: unknown; status?: unknown } | null;
+      const hasPendingCommerceReview =
+        latestQuery?.kind === "COMMERCE" &&
+        latestQuery?.ownerId === input.actorId &&
+        Boolean(latestQuery?.action) &&
+        (latestQuery?.status ?? "PENDING") === "PENDING";
+      if (hasPendingCommerceReview) return null;
+    }
     return lifecycleTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, action, rows, state: restored?.state ?? null });
   }
-  if (!action && !restored) return null;
-  if (!action && restored) {
+  // One shared shelf, four shapes: a sentence that names a shelf type is a campaign sentence even
+  // when it carries no other choice, and it sets the slot and the subject kind together.
+  const shelfNamed = shelfPlacementNamed(input.message);
+  if (!action && !restored && !shelfNamed) return null;
+  if (!action && restored && !shelfNamed) {
     // A sentence that names no change and no task: let the other handlers answer it; the draft stays.
     return null;
   }
-  const resolved = action!;
+  const resolved: AdsConversationAction = action ?? { kind: "OPEN", campaignType: "PRODUCT" };
   // A store is promoted through its own plan (HERO/SIDEBAR options and commerce analytics), so the
-  // store sentence keeps the routing it already had. This builder serves listing subjects only.
-  if (resolved.kind === "OPEN" && resolved.campaignType === "STORE") return null;
+  // store sentence keeps the routing it already had. This builder serves listing subjects only —
+  // unless the seller named a shelf shape, which is served by the shared shelf.
+  if (resolved.kind === "OPEN" && resolved.campaignType === "STORE" && !shelfNamed) return null;
 
   const catalog = await adsCatalogRows(input.market.id);
   if (!catalog.length) {
@@ -426,6 +579,7 @@ export async function adsCampaignConversationTurn(input: {
 
   let draft: CampaignDraft = restored?.draft ?? emptyCampaignDraft(`ads-${randomUUID()}`);
   const note: string[] = [];
+  if (shelfNamed) draft = applyDraftChoice(draft, { kind: "SHELF_TYPE", placement: shelfNamed }).draft;
 
   if (resolved.kind === "RESUME_DRAFT") {
     if (!restored) {
@@ -446,8 +600,9 @@ export async function adsCampaignConversationTurn(input: {
   }
 
   if (resolved.kind === "OPEN") {
-    draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
-    const kind = resolved.campaignType === "STORE" ? "STORE" : "LISTING";
+    // A named shelf shape already set the type and the subject kind; it is not overwritten here.
+    if (!shelfNamed) draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
+    const kind = shelfNamed ? SHELF_PROFILES[shelfNamed].subject : resolved.campaignType === "STORE" ? "STORE" : "LISTING";
     const subjectId = input.subjectId ?? draft.subjectId;
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind, subjectId });
     if (!owned.others.length)
@@ -498,9 +653,12 @@ export async function adsCampaignConversationTurn(input: {
   }
   if (!draft.slot) {
     const preferred: AdSlot[] = ["MAIN", "SIDEBAR", "TOP_BAR"];
+    const subjectKind = draft.campaignType === "STORE" ? "STORE" : "LISTING";
     const configured = preferred.find((slot) => {
       const placement = SLOT_CATALOG_PLACEMENT[slot];
-      return placement !== null && catalog.some((row) => row.placement === placement && row.available);
+      // D2: a default slot is never one this subject may not buy (a store never defaults to TOP_BAR).
+      if (!placement || !subjectMayUsePlacement(placement, subjectKind)) return false;
+      return catalog.some((row) => row.placement === placement && row.available);
     });
     if (configured) draft = applyDraftChoice(draft, { kind: "SLOT", slot: configured }).draft;
   }
@@ -537,7 +695,12 @@ export async function adsCampaignConversationTurn(input: {
         refusal: "CREATIVE_INVALID",
       };
     }
-    if (gate?.ok) review = { state: gate.review.state, servable: gate.servable };
+    if (gate?.ok) {
+      // The record is stored, not only computed: serving reads it, and only a reviewer can move it
+      // to APPROVED. A listing with a record is not shown until then.
+      await recordCreativeSubmission({ listingId: draft.subjectId, advertiserId: input.actorId, review: gate.review });
+      review = { state: gate.review.state, servable: gate.servable };
+    }
   }
   const turn = applyAdsCampaignTurn({
     conversationId: input.conversationId,
@@ -545,7 +708,7 @@ export async function adsCampaignConversationTurn(input: {
     actor,
     draft,
     quote,
-    prepare: preparing,
+    prepare: resolved.kind === "PREPARE" || resolved.kind === "APPROVE",
     approve: resolved.kind === "APPROVE",
   });
   const card = adsSellerCard({ draft, quote, turn });
@@ -581,13 +744,12 @@ export async function adsCampaignConversationTurn(input: {
   }
   lines.push(
     card.state === "READY_FOR_OWNER_APPROVAL"
-      ? "الحملة جاهزة لموافقتك، لكنها لن تبدأ: تفعيل الحملات يحتاج تأكيد دفع موقّع، وهذا غير مفعّل في هذه النسخة."
+      ? `${card.payment.message} الحملة جاهزة لموافقتك، لكنها لن تبدأ: تفعيل الحملات يحتاج تأكيد دفع موقّع.`
       : card.state === "AWAITING_PAYMENT_INTEGRATION"
         ? "لم تُفعّل الحملة. الدفع والتفعيل غير مفعّلين في هذه النسخة."
         : "لم تُجهّز الحملة بعد. قل «جهّز الإعلان» بعد اكتمال الاختيارات.",
     "يمكنك تغيير الموضع أو المدة في أي وقت دون إعادة بقية الاختيارات.",
   );
-  if (review) lines.push("الإعلان اجتاز قواعد المحتوى، وسيُراجَع قبل أن يظهر لأي أحد.");
 
   return {
     turn: surfaceTurn({

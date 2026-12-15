@@ -361,12 +361,19 @@ router.post("/admin/markets/:marketId/commercial-products", requireAuth, require
   const market = await marketById(String(req.params.marketId));
   if (body.currencyCode && (body.productType !== "DINAR_BUSINESS" || !body.planCode)) throw fail(400, "العملة المستقلة عن السوق متاحة لخطط الاشتراك فقط", "CURRENCY_NOT_ALLOWED");
   const placement = PLACEMENT_FOR[body.productType] ?? "NONE";
+  // Market-wide placements (migration 0094/0098 category scope): the category is optional.
+  // SEARCH_AND_CHAT, VIP and REFRESH remain category-scoped and require one.
+  const marketWidePlacements = new Set([
+    "HERO", "SIDEBAR", "TOP_BAR", "FEATURED", "PRODUCT_BOOST", "STORE_BOOST", "FEATURED_STORE",
+    "CATEGORY_SPONSORSHIP", "SEASONAL", "SPONSORED_SEARCH", "SPONSORED_RECOMMENDATION", "DEMAND",
+  ]);
   const display = placement === "HERO" || placement === "SIDEBAR";
+  const categoryOptional = marketWidePlacements.has(placement);
   if (body.subjectKinds.includes("STORE") && !display) throw fail(400, "ترويج المتجر متاح في الشريط الرئيسي والجانبي فقط", "STORE_PLACEMENT_INVALID");
   if (body.pricingUnit === "DAY" && (body.minDays === undefined || body.maxDays === undefined || body.minDays > body.durationDays || body.durationDays > body.maxDays || body.chargingMode !== "FIXED"))
     throw fail(400, "السعر اليومي يحتاج حدًا أدنى وأقصى للأيام تشمل المدة الافتراضية", "DAY_TERMS_INVALID");
   if (body.pricingUnit === "PERIOD" && (body.minDays !== undefined || body.maxDays !== undefined)) throw fail(400, "حدود الأيام تخص السعر اليومي فقط", "DAY_TERMS_INVALID");
-  if (display) {
+  if (categoryOptional) {
     if (body.categoryId && !(await resolveMarketplaceCategory(body.categoryId, undefined))) throw fail(404, "التصنيف غير موجود");
   } else if (placement !== "NONE") {
     if (!body.categoryId) throw fail(400, "منتجات الإعلانات تحتاج إلى تصنيف");

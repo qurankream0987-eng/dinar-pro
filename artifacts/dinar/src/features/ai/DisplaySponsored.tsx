@@ -11,7 +11,7 @@ import { SmartImage } from "@/ui/Media";
  */
 type Card = { slot: number; kind?: "LISTING" | "STORE"; promotionId?: string; businessId?: string; listingId: string; title: string; price: string | null; currency: string; city: string | null; imagePath: string | null; sellerName: string; label: string; path: string };
 
-type Slot = "HERO" | "SIDEBAR" | "TOP_BAR";
+type Slot = "HERO" | "SIDEBAR" | "TOP_BAR" | "STORE_BOOST" | "FEATURED_STORE" | "CATEGORY_SPONSORSHIP" | "SEASONAL";
 
 function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string) {
   const [cards, setCards] = useState<Card[]>([]);
@@ -146,6 +146,76 @@ export function SidebarSponsored({ conversationId, refreshKey }: { conversationI
  * all — never an empty slot. It sits outside the scrolling thread, so it never covers a message or
  * the composer, and it is not shown on the welcome screen (the hero is there).
  */
+/**
+ * The shared sponsored shelf (owner decision 2026-12-13): ONE surface inside the conversation with
+ * four shapes. The server decides everything — which campaigns are eligible, the order, the count
+ * and the label; this component only picks a layout from the placement. It renders nothing at all
+ * when a placement has no eligible campaign, so an empty slot never shows filler.
+ */
+const SHELF_SLOTS = ["FEATURED_STORE", "STORE_BOOST", "CATEGORY_SPONSORSHIP", "SEASONAL"] as const;
+type ShelfSlot = (typeof SHELF_SLOTS)[number];
+
+const SHELF_HEADINGS: Record<ShelfSlot, string> = {
+  FEATURED_STORE: "متجر مميز",
+  STORE_BOOST: "متاجر في سوقك",
+  CATEGORY_SPONSORSHIP: "رعاية فئة",
+  SEASONAL: "موسم",
+};
+
+function ShelfBlock({ placement, conversationId }: { placement: ShelfSlot; conversationId?: string }) {
+  const { cards } = usePlacement(placement, conversationId);
+  if (!cards.length) return null;
+  const hero = placement === "FEATURED_STORE";
+  const banner = placement === "SEASONAL";
+  const header = placement === "CATEGORY_SPONSORSHIP";
+  return (
+    <section
+      className="ai-shelf"
+      aria-label={`${SHELF_HEADINGS[placement]} — إعلان ممول`}
+      data-testid="conversation-ad-shelf"
+      data-placement={placement}
+      data-shape={hero ? "STORE_HERO" : banner ? "SEASONAL_BANNER" : header ? "CATEGORY_HEADER" : "STORE_CARD"}
+    >
+      <p className="ai-shelf__heading">{SHELF_HEADINGS[placement]}</p>
+      <div className={hero || banner ? "ai-shelf__row ai-shelf__row--wide" : "ai-shelf__row"}>
+        {cards.map((card) => (
+          <Link
+            key={`${card.kind ?? "LISTING"}-${card.listingId}`}
+            href={card.path}
+            className={hero ? "ai-shelf__card ai-shelf__card--hero" : banner ? "ai-shelf__card ai-shelf__card--banner" : "ai-shelf__card"}
+            data-testid="conversation-ad-shelf-card"
+            data-kind={card.kind ?? "LISTING"}
+            data-listing-id={card.listingId}
+            onClick={() => recordClick(placement, card)}
+          >
+            <span className="ai-shelf__image" aria-hidden>{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
+            <span className="ai-shelf__body">
+              <span className="ai-top-bar-ad__label">{card.label}</span>
+              <strong className="ai-shelf__title">{card.title}</strong>
+              {card.kind === "STORE" ? (
+                <span className="ai-shelf__meta">متجر على جاسم</span>
+              ) : card.price ? (
+                <span dir="ltr" className="num ai-shelf__meta">{card.price} {card.currency}</span>
+              ) : null}
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** All four shapes on the one shelf. Each block renders only when the server served a campaign. */
+export function SponsoredShelf({ conversationId }: { conversationId?: string } = {}) {
+  return (
+    <>
+      {SHELF_SLOTS.map((placement) => (
+        <ShelfBlock key={placement} placement={placement} conversationId={conversationId} />
+      ))}
+    </>
+  );
+}
+
 export function TopBarSponsored({ conversationId }: { conversationId?: string } = {}) {
   const { cards } = usePlacement("TOP_BAR", conversationId);
   const card = cards[0];

@@ -4,6 +4,7 @@
  * disposable DB with the deterministic search fixture. No payment, no provider, no network.
  * Mobile (390) and desktop (1440), Arabic RTL, no horizontal overflow, no overlap, screenshots kept.
  */
+import "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";

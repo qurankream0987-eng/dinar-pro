@@ -445,6 +445,8 @@ export const promotionProducts = pgTable(
     maxBudgetMinor: integer("max_budget_minor"),
     /** Charge per qualified event (the campaign's bid) for budget products. */
     unitChargeMinor: integer("unit_charge_minor"),
+    /** 0094: the most this per-click product may spend in one day (null: no daily cap). */
+    dailyBudgetMinor: integer("daily_budget_minor"),
     /** Commercial priority among eligible paid candidates (100 = standard, VIP higher). */
     priorityWeight: integer("priority_weight").default(100).notNull(),
     refundPolicy: text("refund_policy").default("NON_REFUNDABLE_ON_ACTIVATION").notNull(),
@@ -490,20 +492,20 @@ export const promotionProducts = pgTable(
     ),
     check(
       "promotion_products_placement_valid",
-              sql`${t.placement} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR', 'TOP_BAR', 'NONE')`,
+              sql`${t.placement} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR', 'TOP_BAR', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL', 'NONE')`,
     ),
     check(
       "promotion_products_type_valid",
-              sql`${t.productType} IN ('STANDARD_PROMOTION', 'FEATURED_LISTING', 'VIP_LISTING', 'REFRESH_LISTING', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND_CAPTURE', 'PROMOTION_BUNDLE', 'EXTRA_LISTING_QUOTA', 'DINAR_BUSINESS', 'SPONSORED_SURFACE', 'HERO_BANNER', 'SIDEBAR_AD', 'TOP_BAR_AD')`,
+              sql`${t.productType} IN ('STANDARD_PROMOTION', 'FEATURED_LISTING', 'VIP_LISTING', 'REFRESH_LISTING', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND_CAPTURE', 'PROMOTION_BUNDLE', 'EXTRA_LISTING_QUOTA', 'DINAR_BUSINESS', 'SPONSORED_SURFACE', 'HERO_BANNER', 'SIDEBAR_AD', 'TOP_BAR_AD', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL_CAMPAIGN')`,
     ),
     // Each product type has exactly one placement; listing products need a category.
     check(
       "promotion_products_type_placement",
-              sql`(${t.productType}, ${t.placement}) IN (('STANDARD_PROMOTION', 'SEARCH_AND_CHAT'), ('FEATURED_LISTING', 'FEATURED'), ('VIP_LISTING', 'VIP'), ('REFRESH_LISTING', 'REFRESH'), ('SPONSORED_SEARCH', 'SPONSORED_SEARCH'), ('SPONSORED_RECOMMENDATION', 'SPONSORED_RECOMMENDATION'), ('DEMAND_CAPTURE', 'DEMAND'), ('PROMOTION_BUNDLE', 'NONE'), ('EXTRA_LISTING_QUOTA', 'NONE'), ('DINAR_BUSINESS', 'NONE'), ('SPONSORED_SURFACE', 'NONE'), ('HERO_BANNER', 'HERO'), ('SIDEBAR_AD', 'SIDEBAR'), ('TOP_BAR_AD', 'TOP_BAR'))`,
+              sql`(${t.productType}, ${t.placement}) IN (('STANDARD_PROMOTION', 'SEARCH_AND_CHAT'), ('FEATURED_LISTING', 'FEATURED'), ('VIP_LISTING', 'VIP'), ('REFRESH_LISTING', 'REFRESH'), ('SPONSORED_SEARCH', 'SPONSORED_SEARCH'), ('SPONSORED_RECOMMENDATION', 'SPONSORED_RECOMMENDATION'), ('DEMAND_CAPTURE', 'DEMAND'), ('PROMOTION_BUNDLE', 'NONE'), ('EXTRA_LISTING_QUOTA', 'NONE'), ('DINAR_BUSINESS', 'NONE'), ('SPONSORED_SURFACE', 'NONE'), ('HERO_BANNER', 'HERO'), ('SIDEBAR_AD', 'SIDEBAR'), ('TOP_BAR_AD', 'TOP_BAR'), ('PRODUCT_BOOST', 'FEATURED'), ('STORE_BOOST', 'STORE_BOOST'), ('FEATURED_STORE', 'FEATURED_STORE'), ('CATEGORY_SPONSORSHIP', 'CATEGORY_SPONSORSHIP'), ('SEASONAL_CAMPAIGN', 'SEASONAL'))`,
     ),
     check(
       "promotion_products_category_scope",
-              sql`(${t.placement} = 'NONE' AND ${t.categoryId} IS NULL) OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR') OR (${t.placement} NOT IN ('NONE', 'HERO', 'SIDEBAR', 'TOP_BAR') AND ${t.categoryId} IS NOT NULL)`,
+              sql`(${t.placement} NOT IN ('SEARCH_AND_CHAT', 'VIP', 'REFRESH') OR ${t.categoryId} IS NOT NULL) AND ((${t.placement} = 'NONE' AND ${t.categoryId} IS NULL) OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR', 'FEATURED', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND') OR (${t.placement} NOT IN ('NONE', 'HERO', 'SIDEBAR', 'TOP_BAR', 'FEATURED', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND') AND ${t.categoryId} IS NOT NULL))`,
     ),
     check("promotion_products_pricing_unit_valid", sql`${t.pricingUnit} IN ('PERIOD', 'DAY')`),
     check(
@@ -512,7 +514,7 @@ export const promotionProducts = pgTable(
     ),
     check(
       "promotion_products_subject_kinds_valid",
-              sql`jsonb_typeof(${t.subjectKinds}) = 'array' AND jsonb_array_length(${t.subjectKinds}) >= 1 AND ${t.subjectKinds} <@ '["LISTING", "STORE"]'::jsonb AND (NOT (${t.subjectKinds} ? 'STORE') OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR'))`,
+              sql`jsonb_typeof(${t.subjectKinds}) = 'array' AND jsonb_array_length(${t.subjectKinds}) >= 1 AND ${t.subjectKinds} <@ '["LISTING", "STORE"]'::jsonb AND (NOT (${t.subjectKinds} ? 'STORE') OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR', 'STORE_BOOST', 'FEATURED_STORE'))`,
     ),
     check("promotion_products_capacity_valid", sql`${t.capacity} IS NULL OR (${t.capacity} >= 1 AND ${t.capacity} <= 1000)`),
     check("promotion_products_description_length", sql`char_length(${t.description}) <= 300`),
@@ -670,7 +672,7 @@ export const listingPromotions = pgTable(
     ),
     check(
       "listing_promotions_placement_valid",
-      sql`${t.placementSnapshot} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR')`,
+      sql`${t.placementSnapshot} IN ('SEARCH_AND_CHAT', 'FEATURED', 'VIP', 'REFRESH', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND', 'HERO', 'SIDEBAR', 'TOP_BAR', 'PRODUCT_BOOST', 'CATEGORY_SPONSORSHIP', 'SEASONAL')`,
     ),
     check(
       "listing_promotions_payment_source_valid",
@@ -4442,7 +4444,12 @@ export const promotionCampaigns = pgTable(
   ],
 );
 
-/** A store campaign's placement (HERO/SIDEBAR); same lifecycle as a listing placement. */
+/**
+ * A store campaign's placement; same lifecycle as a listing placement. Migration 0089 widened the
+ * CHECK to HERO/SIDEBAR/TOP_BAR, but the owner decision is that TOP_BAR sells listings only: the
+ * application refuses a store on TOP_BAR (lib/ads/placement-policy.ts). Tightening this CHECK needs
+ * a new migration, which is not approved in this batch.
+ */
 export const storePromotions = pgTable(
   "store_promotions",
   {
@@ -4471,7 +4478,7 @@ export const storePromotions = pgTable(
     uniqueIndex("store_promotions_one_live_per_placement").on(t.businessId, t.placementSnapshot).where(sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PAUSED')`),
     index("store_promotions_campaign_idx").on(t.campaignId),
     index("store_promotions_serving_idx").on(t.marketId, t.placementSnapshot, t.status, t.expiresAt),
-    check("store_promotions_placement_valid", sql`${t.placementSnapshot} IN ('HERO', 'SIDEBAR')`),
+    check("store_promotions_placement_valid", sql`${t.placementSnapshot} IN ('HERO', 'SIDEBAR', 'TOP_BAR', 'STORE_BOOST', 'FEATURED_STORE')`),
     check("store_promotions_status_valid", sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PAUSED', 'EXPIRED', 'CANCELLED', 'PAYMENT_FAILED')`),
     check("store_promotions_payment_status_valid", sql`${t.paymentStatus} IN ('PROVIDER_PENDING', 'PROVIDER_PAID', 'PROVIDER_FAILED', 'PROVIDER_REFUNDED', 'PROVIDER_DISPUTED')`),
     check("store_promotions_live_requires_payment", sql`${t.status} NOT IN ('ACTIVE', 'PAUSED') OR ${t.paymentStatus} IN ('PROVIDER_PAID', 'PROVIDER_DISPUTED')`),

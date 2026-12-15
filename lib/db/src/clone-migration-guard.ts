@@ -113,6 +113,21 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0092_driver_public_card", sha256: "8c8a8989af57a3c25b1b87595aa97b32d2eb2ab3ab8ed209850589d2f7d7f2e1" },
   { tag: "0093_ad_personalization", sha256: "7cb02b8c3188cc5e676afe294a252eb03c9ed816465e2f0e09b6ce803508354b" },
   { tag: "0094_arab_markets_open_at_launch", sha256: "22e8769211526f46c398e0c9abe242e57b3ee05c2164a2963353eeface5a660c" },
+  // Ads catalog completion: one nullable daily-budget column and widened CHECKs only; no row and
+  // no price is inserted, and no financial path changes.
+  { tag: "0095_ad_catalog_completion", sha256: "3c482e771f2b5ee35ce8c437f54f0787ddd32ae61aa002dfda7395c2ced1d526" },
+  // Ads placement preferences: one additive table keyed by viewer and placement; no existing row
+  // changes and no campaign is touched.
+  { tag: "0096_ad_placement_preferences", sha256: "ca2f4b2aa3c85ae59ef84066a57ddb5e6b3f1d73bb28ee5b014a7807f1ee6e98" },
+  // Ads creative reviews: one additive table keyed by listing; no existing row changes and no
+  // campaign is cancelled.
+  { tag: "0097_ad_creative_reviews", sha256: "4521f859e839843dbe50ddf313422c5bda18205df0ee69461ce0e81e99c51bfd" },
+  // Ads click events: one additive table with hashed click facts; no existing row changes and no
+  // money is charged from it.
+  { tag: "0098_ad_click_events", sha256: "3d6a39eb8b13abd3e3061b282678b30a3199fa82671db9ebd99c7d8e9b5df114" },
+  // Ads market-wide catalog scope: one widened CHECK only; the three market-wide ad placements may
+  // carry a NULL category, so the approved catalog seed agrees with the schema. No row changes.
+  { tag: "0099_ad_market_wide_catalog_scope", sha256: "f08cc5307652e9594c78ee2f447cd670a6e8b8a007cc67bd1b36379d08bd8c16" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

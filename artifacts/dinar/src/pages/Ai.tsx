@@ -39,7 +39,7 @@ import {
 } from "@/features/ai/ConversationHistory";
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
-import { SidebarSponsored, TopBarSponsored } from "@/features/ai/DisplaySponsored";
+import { SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
 import {
   lazy,
   Suspense,
@@ -2956,6 +2956,8 @@ export default function AiPage() {
             ) : (
               <div className="ai-thread-region">
                 <TopBarSponsored conversationId={activeId ?? undefined} />
+                {/* One shelf, four shapes: featured store, store boost, category, seasonal. */}
+                <SponsoredShelf conversationId={activeId ?? undefined} />
                 <div
                   ref={conversationViewportRef}
                   role="log"

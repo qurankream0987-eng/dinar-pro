@@ -15,7 +15,14 @@ import { and, desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { campaignResults } from "../lib/promotion-campaigns";
 import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerce-turn";
-import { adsCampaignConversationTurn, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
+import { adsCampaignConversationTurn, adsCatalogRows, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
+import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
+import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
+import { answerShelfQuestion } from "../lib/ads/shelf";
+import { goSellPlanFor, goSellPrompt } from "../lib/ads/go-sell";
+import { parsePreferenceCommand, preferenceCard } from "../lib/ads/ad-preferences";
+import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
+import { randomUUID } from "node:crypto";
 
 /** The seller's own listing currently in view in this conversation (latest card), if any. */
 async function listingInView(conversationId: string, ownedIds: string[]) {
@@ -47,6 +54,8 @@ const STORE = /(?:روّج|روج|اعلن|سوق|سوّق|اسوق|تسويق|�
 /** Jassim Go Sell for Me phrasing: more customers / more sales for this product, service or offer. */
 const GROW = /(?:اريد|ابي|ابغي|بدي|ودي)\s+(?:زبائن|عملاء|مشترين|زباين)\s+(?:اكثر|اكتر)|(?:كيف|ساعدني)\s+(?:ازيد|ارفع|ابيع)\s+(?:فرص\s+)?(?:بيع|مبيعات)?\s*(?:هذا|هذه|هاد|المنتج|الخدمه|العرض)|ساعدني\s+ابيع\s+(?:هذا|هذه|المنتج|الخدمه|العرض|مخزون)/u;
 const REPORT = /(?:كيف|شو|ما)\s+(?:تسير|اداء|نتائج|وضع)\s+(?:ال)?(?:حملات[يى]?|حملتي|ترويج[يى]?|الترويج)|تقرير\s+(?:ال)?(?:تسويق|ترويج|حملات)/u;
+/** «أريد التحكم بإعلاناتي», «إعدادات إعلاناتي»: the viewer's own per-placement switch. */
+const PREFERENCES = /(?:تحكم|اعدادات|اعداد|ضبط)\s+(?:في\s+|ب)?(?:ال)?اعلانات|(?:ال)?اعلانات\s+(?:ال)?تي\s+(?:تظهر|اراها)|اعلاناتي/u;
 
 const ORDINALS: [RegExp, number][] = [
   [/(?:^|\s)(?:لل|ل|ال)?(?:اول|الاولى|1)(?:\s|$)/u, 0],
@@ -56,8 +65,15 @@ const ORDINALS: [RegExp, number][] = [
   [/(?:^|\s)(?:لل|ل|ال)?(?:خامس|الخامسه|5)(?:\s|$)/u, 4],
 ];
 
-export function adsIntent(message: string): "OVERVIEW" | "COPY" | "REPORT" | "PLAN" | "STORE" | undefined {
+export function adsIntent(
+  message: string,
+): "OVERVIEW" | "COPY" | "REPORT" | "PLAN" | "STORE" | "PREFERENCES" | "ADVICE" | undefined {
   const t = normalizeAdsText(message);
+  if (parsePreferenceCommand(message)) return "PREFERENCES";
+  if (PREFERENCES.test(t)) return "PREFERENCES";
+  // A question about the catalog is answered before any campaign is opened: the seller may be
+  // asking to understand the options, not to buy one now.
+  if (adviceIntent(message)) return "ADVICE";
   if (COPY.test(t)) return "COPY";
   if (STORE.test(t) && !/مخزون/.test(t)) return "STORE";
   if (SELL_STOCK.test(t) || PROMOTE_THIS.test(t) || GROW.test(t)) return "PLAN";
@@ -87,6 +103,74 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
   if (campaign) return storedAdsTurn(campaign);
   const intent = adsIntent(input.message);
   if (!intent) return null;
+  // The viewer's ad settings: the card and the sentence write the same rows, and neither can
+  // change a campaign, a budget or another viewer's view.
+  if (intent === "PREFERENCES") {
+    const command = parsePreferenceCommand(input.message);
+    const prefs = command
+      ? await setAdPreferenceFor(input.actorId, command.placement, command.visible)
+      : await readAdPreferences(input.actorId);
+    const card = preferenceCard(prefs);
+    const prompt = command
+      ? `${command.visible ? "أظهرت لك" : "أخفيت عنك"} ${AD_PLACEMENT_LABELS[command.placement]}. بقية الأنواع كما اخترتها، ولم تتغير أي حملة.`
+      : `${card.title}: يمكنك إيقاف أو تشغيل كل نوع من الأنواع أدناه. اختر من البطاقة أو قل مثلًا «أخفِ الإعلان الجانبي».`;
+    return {
+      tool: "sellerListingManagement",
+      version: 1,
+      result: {
+        kind: "SURFACE" as const,
+        surface: "PROMOTION",
+        resultSetId: randomUUID(),
+        resourceIds: [] as string[],
+        query: { kind: "ADS_PREFERENCES", ownerId: input.actorId, view: "PREFERENCES", card },
+        listings: [] as [],
+        prompt,
+      },
+    };
+  }
+  if (intent === "ADVICE") {
+    const rows = await adsCatalogRows(input.market.id);
+    const adviceInput = {
+      rows,
+      minorUnitScale: input.market.minorUnitScale,
+      currencyCode: (input.market as { currencyCode?: string }).currencyCode ?? rows[0]?.currencyCode ?? "JOD",
+    };
+    // One shared sponsored shelf, four shapes: a question about one of the four types is answered by
+    // that type's own card, priced from the same catalog rows.
+    const shelf = answerShelfQuestion(input.message, adviceInput);
+    if (shelf)
+      return {
+        tool: "sellerListingManagement",
+        version: 1,
+        result: {
+          kind: "SURFACE" as const,
+          surface: "PROMOTION",
+          resultSetId: randomUUID(),
+          resourceIds: [] as string[],
+          query: { kind: "ADS_SHELF", ownerId: input.actorId, view: "SHELF", placement: shelf.placement, card: shelf.card },
+          listings: [] as [],
+          prompt: shelf.text,
+        },
+      };
+    const card = optionsCard(adviceInput);
+    const answer = answerCatalogQuestion(input.message, adviceInput);
+    const prompt =
+      answer?.text ??
+      `${card.title}: هذه الأنواع والأسعار المعتمدة في سوقك. قل مثلًا «ما الفرق بين الإعلان الرئيسي وترويج منتج؟» أو «روّج منتجي» لنبدأ حملة.`;
+    return {
+      tool: "sellerListingManagement",
+      version: 1,
+      result: {
+        kind: "SURFACE" as const,
+        surface: "PROMOTION",
+        resultSetId: randomUUID(),
+        resourceIds: [] as string[],
+        query: { kind: "ADS_ADVICE", ownerId: input.actorId, view: answer?.kind ?? "OPTIONS", card },
+        listings: [] as [],
+        prompt,
+      },
+    };
+  }
   const context = { conversationId: input.conversationId, market: input.market, actorId: input.actorId };
   // P1: with the legacy CampaignBuilder off, its sentences are answered by the SURFACE campaign card.
   const surfaceOnly = !legacyCampaignBuilderEnabled();
@@ -142,6 +226,24 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
       ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
       : `خطة ترويج «${target.title}» داخل جاسم.`;
     const stock = quantity || /مخزون|ابيع|بيع/.test(t);
+    // «أريد زبائن أكثر» is the Go Sell service: the engine's own scoring over the seller's
+    // listings and the aggregated waiting-buyer count, before any campaign card is opened.
+    if (GROW.test(t)) {
+      const plan = await goSellPlanFor({ sellerId: input.actorId, market: input.market });
+      return {
+        tool: "sellerListingManagement",
+        version: 1,
+        result: {
+          kind: "SURFACE" as const,
+          surface: "PROMOTION",
+          resultSetId: randomUUID(),
+          resourceIds: plan.items.map((item) => item.listingId),
+          query: { kind: "ADS_GO_SELL", ownerId: input.actorId, view: "GO_SELL", threshold: plan.threshold, reason: plan.reason },
+          listings: [] as [],
+          prompt: goSellPrompt(plan),
+        },
+      };
+    }
     if (surfaceOnly) {
       const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
       if (opened) return storedAdsTurn(opened);

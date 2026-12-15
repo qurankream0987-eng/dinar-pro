@@ -25,6 +25,10 @@
  * Pure and deterministic: no database, no network, no model, no clock of its own.
  */
 
+import { subjectMayUsePlacement, type PlacementSubjectKind } from "./placement-policy.ts";
+import { placementIsServed } from "./catalog-cells.ts";
+import { isShelfPlacement, SHELF_PROFILES, type ShelfPlacement } from "./shelf.ts";
+
 export const CONVERSATIONAL_CAMPAIGN_VERSION = 1 as const;
 
 /** The five Jassim Ads campaign types (requirement 4). Each keeps its own data. */
@@ -40,7 +44,7 @@ export const CAMPAIGN_TYPE_LABELS: Record<CampaignType, string> = {
 };
 
 /** The five places an ad appears inside the JassimAI experience (requirement 5). */
-export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION"] as const;
+export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF"] as const;
 export type AdSlot = (typeof AD_SLOTS)[number];
 
 export const SLOT_LABELS: Record<AdSlot, string> = {
@@ -49,6 +53,8 @@ export const SLOT_LABELS: Record<AdSlot, string> = {
   TOP_BAR: "الشريط فوق المحادثة",
   BELOW_ANSWER: "وحدة أسفل إجابة جاسم",
   IN_CONVERSATION: "بطاقة إعلانية سياقية داخل المحادثة",
+  // One shared sponsored shelf inside the conversation; its four shapes live in `shelf.ts`.
+  SHELF: "السطح الإعلاني داخل المحادثة",
 };
 
 /**
@@ -62,6 +68,8 @@ export const SLOT_CATALOG_PLACEMENT: Record<AdSlot, string | null> = {
   TOP_BAR: "TOP_BAR",
   BELOW_ANSWER: null,
   IN_CONVERSATION: "SPONSORED_RECOMMENDATION",
+  // The shelf placement is the one the seller chose (`draft.shelfPlacement`), not a fixed one.
+  SHELF: null,
 };
 
 /** The slot a supported type falls back to when the seller named no slot. Never applied silently. */
@@ -84,6 +92,8 @@ export type CampaignDraft = {
   days: number | null;
   productIds: string[];
   title: string | null;
+  /** Set only for the shared shelf: which of the four shapes this campaign uses. */
+  shelfPlacement?: ShelfPlacement | null;
   seq: number;
 };
 
@@ -98,6 +108,7 @@ export function emptyCampaignDraft(draftId: string): CampaignDraft {
     days: null,
     productIds: [],
     title: null,
+    shelfPlacement: null,
     seq: 0,
   };
 }
@@ -108,7 +119,9 @@ export type DraftChoice =
   | { kind: "SLOT"; slot: AdSlot }
   | { kind: "DAYS"; days: number }
   | { kind: "PRODUCTS"; productIds: string[] }
-  | { kind: "TITLE"; title: string };
+  | { kind: "TITLE"; title: string }
+  /** The shared shelf's shape. It sets the slot and the subject kind together, never one of them. */
+  | { kind: "SHELF_TYPE"; placement: ShelfPlacement };
 
 export type DraftChoiceRejection = { code: "CHOICE_INVALID" | "CHOICE_UNKNOWN"; message: string };
 
@@ -171,6 +184,23 @@ export function applyDraftChoice(
       if (!choice.title.trim()) return reject("CHOICE_INVALID", "عنوان الحملة مطلوب.");
       return { draft: { ...draft, seq: draft.seq + 1, title: choice.title.trim().slice(0, 120) } };
     }
+    case "SHELF_TYPE": {
+      if (!isShelfPlacement(choice.placement)) return reject("CHOICE_UNKNOWN", "نوع السطح الإعلاني غير معروف.");
+      const profile = SHELF_PROFILES[choice.placement];
+      const campaignType: CampaignType = profile.subject === "STORE" ? "STORE" : "PRODUCT";
+      const changesSubject = draft.campaignType !== campaignType || draft.shelfPlacement !== choice.placement;
+      return {
+        draft: {
+          ...draft,
+          seq: draft.seq + 1,
+          slot: "SHELF",
+          shelfPlacement: choice.placement,
+          campaignType,
+          ...(changesSubject ? { productIds: [] } : {}),
+          ...(draft.title === null ? { title: profile.title } : {}),
+        },
+      };
+    }
     default:
       return reject("CHOICE_UNKNOWN", "اختيار غير معروف.");
   }
@@ -219,7 +249,8 @@ export type QuoteRejectionCode =
   | "PLACEMENT_NOT_SOLD"
   | "SUBJECT_NOT_ELIGIBLE"
   | "DURATION_NOT_PRICED"
-  | "PRICE_CURRENCY_MISMATCH";
+  | "PRICE_CURRENCY_MISMATCH"
+  | "PRICING_AMBIGUOUS";
 
 export type CampaignQuote =
   | {
@@ -270,7 +301,8 @@ export function quoteCampaignDraft(input: {
     };
   }
   const slot = draft.slot as AdSlot;
-  const placement = SLOT_CATALOG_PLACEMENT[slot];
+  // The shared shelf resolves its placement from the seller's chosen shape, not from the slot table.
+  const placement = slot === "SHELF" ? (draft.shelfPlacement ?? null) : SLOT_CATALOG_PLACEMENT[slot];
   const openSlots = (Object.keys(SLOT_CATALOG_PLACEMENT) as AdSlot[]).filter((key) => {
     const id = SLOT_CATALOG_PLACEMENT[key];
     return id !== null && catalog.some((candidate) => candidate.placement === id && candidate.available);
@@ -281,6 +313,17 @@ export function quoteCampaignDraft(input: {
       draftId: draft.draftId,
       code: "SLOT_NOT_CONFIGURED",
       message: `${SLOT_LABELS[slot]} غير مهيأ للبيع بعد.${openSlots.length ? ` المواضع المتاحة الآن: ${openSlots.map((key) => SLOT_LABELS[key]).join("، ")}.` : ""}`,
+      missing: ["slot"],
+    };
+  }
+  // A placement that has no serving surface is priced but not sold: the seller reads why, and no
+  // amount is computed for something the product cannot show.
+  if (!placementIsServed(placement)) {
+    return {
+      status: "NOT_QUOTABLE",
+      draftId: draft.draftId,
+      code: "PLACEMENT_NOT_SOLD",
+      message: `${SLOT_LABELS[slot]} مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد. لم أحسب أي مبلغ.`,
       missing: ["slot"],
     };
   }
@@ -297,9 +340,25 @@ export function quoteCampaignDraft(input: {
     };
   }
   const wantedDays = draft.days as number;
-  const row =
-    placementRows.find((candidate) => candidate.pricingUnit === "DAY") ??
-    placementRows.find((candidate) => candidate.durationDays === wantedDays);
+  // D5: a product that sells this exact duration wins over a per-day product. The per-day row is
+  // the fallback only when the catalog holds no product for the duration the seller named.
+  const exactPeriod = placementRows.filter(
+    (candidate) => candidate.pricingUnit === "PERIOD" && candidate.durationDays === wantedDays,
+  );
+  const dayRows = placementRows.filter((candidate) => candidate.pricingUnit === "DAY");
+  const candidates = exactPeriod.length ? exactPeriod : dayRows;
+  // D5: two active cells for one placement and duration are ambiguous. The server does not pick
+  // whichever row the database returned first; it refuses and shows no amount.
+  if (candidates.length > 1) {
+    return {
+      status: "NOT_QUOTABLE",
+      draftId: draft.draftId,
+      code: "PRICING_AMBIGUOUS",
+      message: "يوجد أكثر من سعر معتمد مطابق لهذا الموضع والمدة. لم أحسب أي مبلغ.",
+      missing: [],
+    };
+  }
+  const row = candidates[0];
   if (!row) {
     return {
       status: "NOT_QUOTABLE",
@@ -318,7 +377,10 @@ export function quoteCampaignDraft(input: {
       missing: ["slot"],
     };
   }
-  if (!row.subjectKinds.includes(subjectKindFor(draft.campaignType as CampaignType))) {
+  const subjectKind: PlacementSubjectKind =
+    slot === "SHELF" && draft.shelfPlacement ? SHELF_PROFILES[draft.shelfPlacement].subject : subjectKindFor(draft.campaignType as CampaignType);
+  // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
+  if (!subjectMayUsePlacement(row.placement, subjectKind, row.subjectKinds)) {
     // A placement rule read from the catalog, not invented here: a listing slot stays a listing slot.
     return {
       status: "NOT_QUOTABLE",
@@ -391,22 +453,36 @@ export function quoteCampaignDraft(input: {
   };
 }
 
-/** Where the campaign stands. `ACTIVE` is never produced here; see `payment-contract.ts`. */
-export const CAMPAIGN_STATES = [
-  "DRAFT",
-  "READY_FOR_OWNER_APPROVAL",
-  "AWAITING_PAYMENT_INTEGRATION",
+/**
+ * Where the conversation's campaign DRAFT stands. This is a preparation state, not a stored
+ * campaign row and not a review: no code here writes `promotion_campaigns`, and `ACTIVE` is never
+ * produced.
+ *
+ * D3: the review lifecycle is a different thing. It lives in `moderation.ts` (SUBMITTED, IN_REVIEW,
+ * CHANGES_REQUESTED, APPROVED, REJECTED), it has no table in this release, so a campaign here
+ * cannot enter it and no review state is stored. The word APPROVAL in the middle state below means
+ * only "the seller may now review and hand this to the owner"; nothing is recorded as reviewed.
+ */
+export const CAMPAIGN_PREPARATION_STATES = ["DRAFT", "READY_FOR_OWNER_APPROVAL", "AWAITING_PAYMENT_INTEGRATION"] as const;
+export type CampaignPreparationState = (typeof CAMPAIGN_PREPARATION_STATES)[number];
+
+/** The statuses a stored `promotion_campaigns` row may hold (the table's own CHECK, unchanged). */
+export const STORED_CAMPAIGN_STATUSES = [
+  "PENDING_PAYMENT",
   "ACTIVE",
-  "PAUSED",
+  "PARTIAL",
   "ENDED",
+  "CANCELLED",
+  "PAYMENT_FAILED",
 ] as const;
-export type CampaignState = (typeof CAMPAIGN_STATES)[number];
+export type StoredCampaignStatus = (typeof STORED_CAMPAIGN_STATUSES)[number];
 
 /**
- * The state the conversation may show: a prepared campaign waits for the seller's explicit
- * approval, and then for the payment layer. It never reads as ACTIVE before a provider confirms.
+ * The preparation state the conversation may show. It never reads as ACTIVE before a provider
+ * confirms a payment, and a missing wallet does not block the draft or the review step (D4): it
+ * only means the campaign cannot be paid and therefore cannot start.
  */
-export function campaignStateAfterQuote(quote: CampaignQuote, prepared: boolean): CampaignState {
+export function campaignPreparationAfterQuote(quote: CampaignQuote, prepared: boolean): CampaignPreparationState {
   if (quote.status !== "QUOTED") return "DRAFT";
   if (!prepared) return "DRAFT";
   if (quote.budget.status === "WALLET_UNAVAILABLE") return "AWAITING_PAYMENT_INTEGRATION";
@@ -415,11 +491,20 @@ export function campaignStateAfterQuote(quote: CampaignQuote, prepared: boolean)
 }
 
 /**
+ * D6: a campaign counts as active only while a placement is delivering now. A paused campaign is
+ * not active and is not listed under the active scope.
+ */
+export function campaignHasActivePlacement(statuses: readonly string[]): boolean {
+  return statuses.includes("ACTIVE");
+}
+
+/**
  * A campaign shows to viewers only while it is live and unexpired. An ended, paused or expired
  * campaign is never served, whatever the model says.
  */
 export function isCampaignServable(input: {
-  status: CampaignState;
+  /** A stored campaign or placement status, for example `promotion_campaigns.status`. */
+  status: string;
   startsAt?: Date | null;
   expiresAt?: Date | null;
   now: Date;
@@ -440,6 +525,7 @@ export function campaignRequestFingerprint(draft: CampaignDraft): string {
     draft.campaignType ?? "-",
     draft.subjectId ?? "-",
     draft.slot ?? "-",
+    draft.shelfPlacement ?? "-",
     draft.days === null ? "-" : String(draft.days),
     [...draft.productIds].sort().join("+") || "-",
   ].join(":");

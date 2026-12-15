@@ -11,16 +11,20 @@ import {
   AD_SLOTS,
   applyDraftChoice,
   campaignAuditEvents,
+  campaignHasActivePlacement,
+  campaignPreparationAfterQuote,
   campaignRequestFingerprint,
-  campaignStateAfterQuote,
+  CAMPAIGN_PREPARATION_STATES,
   emptyCampaignDraft,
   isCampaignServable,
   quoteCampaignDraft,
   SLOT_CATALOG_PLACEMENT,
+  STORED_CAMPAIGN_STATUSES,
   type CatalogRow,
   type CampaignDraft,
   type WalletSnapshot,
 } from "../src/lib/ads/conversational-campaign.ts";
+import { storePlacementMayServe, subjectMayUsePlacement } from "../src/lib/ads/placement-policy.ts";
 
 const HERO: CatalogRow = {
   productId: "prod-hero",
@@ -201,7 +205,7 @@ test("ADS-CQ-11: no wallet service means the card says so instead of a fake bala
   if (quote.status !== "QUOTED") return;
   assert.deepEqual(quote.budget, { status: "WALLET_UNAVAILABLE", reason: "خدمة المحفظة غير متاحة" });
   assert.equal(quote.ready, false);
-  assert.equal(campaignStateAfterQuote(quote, true), "AWAITING_PAYMENT_INTEGRATION");
+  assert.equal(campaignPreparationAfterQuote(quote, true), "AWAITING_PAYMENT_INTEGRATION");
 });
 
 test("ADS-CQ-12: a wallet in another currency refuses the quote", () => {
@@ -252,14 +256,14 @@ test("ADS-CQ-15: a repeated request has the same fingerprint, a changed one does
 
 test("ADS-CQ-16: a prepared campaign waits for the seller, it is never ACTIVE", () => {
   const quote = quoteCampaignDraft({ draft: draftWith({}), catalog: CATALOG, wallet: WALLET_OK });
-  assert.equal(campaignStateAfterQuote(quote, false), "DRAFT");
-  assert.equal(campaignStateAfterQuote(quote, true), "READY_FOR_OWNER_APPROVAL");
+  assert.equal(campaignPreparationAfterQuote(quote, false), "DRAFT");
+  assert.equal(campaignPreparationAfterQuote(quote, true), "READY_FOR_OWNER_APPROVAL");
   const short = quoteCampaignDraft({
     draft: draftWith({}),
     catalog: CATALOG,
     wallet: { status: "AVAILABLE", availableMinor: 0, heldMinor: 0, currencyCode: "JOD" },
   });
-  assert.equal(campaignStateAfterQuote(short, true), "AWAITING_PAYMENT_INTEGRATION");
+  assert.equal(campaignPreparationAfterQuote(short, true), "AWAITING_PAYMENT_INTEGRATION");
 });
 
 test("ADS-CQ-17: an ended, paused or expired campaign is never served", () => {
@@ -287,5 +291,132 @@ test("ADS-CQ-18: the audit trail records the change, the price and the budget", 
 });
 
 test("ADS-CQ-19: every slot in requirement 5 is a known slot", () => {
-  assert.deepEqual([...AD_SLOTS], ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION"]);
+  assert.deepEqual([...AD_SLOTS], ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF"]);
+});
+
+test("ADS-CQ-20 (D5): an exact PERIOD price beats a per-day price for the same placement", () => {
+  const mixed: CatalogRow[] = [
+    { ...HERO, productId: "hero-7d", pricingUnit: "PERIOD", priceMinor: 1500, durationDays: 7 },
+    { ...HERO, productId: "hero-day", pricingUnit: "DAY", priceMinor: 500, minDays: 3, maxDays: 30 },
+  ];
+  const product = (days: number) => draftWith({ campaignType: "PRODUCT", subjectId: "listing-1", slot: "MAIN", days });
+  const exact = quoteCampaignDraft({ draft: product(7), catalog: mixed, wallet: WALLET_OK });
+  assert.equal(exact.status, "QUOTED");
+  if (exact.status === "QUOTED") {
+    assert.equal(exact.lines[0]?.productId, "hero-7d", "the approved 7-day cell wins over the per-day row");
+    assert.equal(exact.totalMinor, 1500);
+  }
+  // A duration the catalog does not sell as a fixed period still falls back to the per-day row.
+  const other = quoteCampaignDraft({ draft: product(5), catalog: mixed, wallet: WALLET_OK });
+  assert.equal(other.status, "QUOTED");
+  if (other.status === "QUOTED") assert.equal(other.totalMinor, 2500);
+});
+
+test("ADS-CQ-21 (D2): a catalog row that claims STORE on TOP_BAR is still refused", () => {
+  const wrong: CatalogRow = { ...TOP_BAR_PRICED, subjectKinds: ["LISTING", "STORE"] };
+  const quote = quoteCampaignDraft({
+    draft: draftWith({ campaignType: "STORE", slot: "TOP_BAR", days: 7 }),
+    catalog: [wrong],
+    wallet: WALLET_OK,
+  });
+  assert.equal(quote.status, "NOT_QUOTABLE");
+  if (quote.status === "NOT_QUOTABLE") assert.equal(quote.code, "SUBJECT_NOT_ELIGIBLE");
+  // The same rule, read on its own: TOP_BAR sells listings only; HERO and SIDEBAR sell both.
+  assert.equal(subjectMayUsePlacement("TOP_BAR", "STORE", ["LISTING", "STORE"] as const), false);
+  assert.equal(subjectMayUsePlacement("TOP_BAR", "LISTING", ["LISTING"] as const), true);
+  assert.equal(subjectMayUsePlacement("HERO", "STORE", ["LISTING", "STORE"] as const), true);
+  assert.equal(
+    subjectMayUsePlacement("HERO", "STORE", ["LISTING"] as const),
+    false,
+    "the rule never grants more than the row",
+  );
+});
+
+test("ADS-CQ-22 (D3): the preparation state is not a stored campaign status and not a review", () => {
+  assert.deepEqual([...CAMPAIGN_PREPARATION_STATES], ["DRAFT", "READY_FOR_OWNER_APPROVAL", "AWAITING_PAYMENT_INTEGRATION"]);
+  assert.deepEqual(
+    [...STORED_CAMPAIGN_STATUSES],
+    ["PENDING_PAYMENT", "ACTIVE", "PARTIAL", "ENDED", "CANCELLED", "PAYMENT_FAILED"],
+  );
+  const overlap = CAMPAIGN_PREPARATION_STATES.filter((state) =>
+    (STORED_CAMPAIGN_STATUSES as readonly string[]).includes(state),
+  );
+  assert.deepEqual(overlap, [], "no preparation state is written as a campaign row status");
+  assert.ok(!(CAMPAIGN_PREPARATION_STATES as readonly string[]).includes("ACTIVE"));
+});
+
+test("ADS-CQ-23 (D6): a paused campaign is not an active one", () => {
+  assert.equal(campaignHasActivePlacement(["ACTIVE", "PAUSED"]), true);
+  assert.equal(campaignHasActivePlacement(["PAUSED", "EXPIRED"]), false);
+  assert.equal(campaignHasActivePlacement(["PAUSED"]), false);
+  assert.equal(campaignHasActivePlacement([]), false);
+});
+
+test("ADS-CQ-24 (D5): two active cells for the same placement and duration are refused, not guessed", () => {
+  const quote = quoteCampaignDraft({
+    draft: draftWith({ campaignType: "PRODUCT", subjectId: "listing-1", slot: "MAIN", days: 7 }),
+    catalog: [
+      { ...HERO_PRICED, productId: "hero-7d-a" },
+      { ...HERO_PRICED, productId: "hero-7d-b", priceMinor: 1600 },
+    ],
+    wallet: WALLET_OK,
+  });
+  assert.equal(quote.status, "NOT_QUOTABLE");
+  if (quote.status === "NOT_QUOTABLE") {
+    assert.equal(quote.code, "PRICING_AMBIGUOUS");
+    assert.match(quote.message, /أكثر من سعر/);
+  }
+  // Two per-day cells are ambiguous for the same reason.
+  const dayRow: CatalogRow = { ...HERO, productId: "hero-day-a", priceMinor: 500 };
+  const twoDays = quoteCampaignDraft({
+    draft: draftWith({ campaignType: "PRODUCT", subjectId: "listing-1", slot: "MAIN", days: 5 }),
+    catalog: [dayRow, { ...dayRow, productId: "hero-day-b", priceMinor: 600 }],
+    wallet: WALLET_OK,
+  });
+  assert.equal(twoDays.status, "NOT_QUOTABLE");
+  if (twoDays.status === "NOT_QUOTABLE") assert.equal(twoDays.code, "PRICING_AMBIGUOUS");
+});
+
+test("ADS-CQ-25 (D5): a matching PERIOD cell that is not on sale is refused, never replaced by the DAY row", () => {
+  const quote = quoteCampaignDraft({
+    draft: draftWith({ campaignType: "PRODUCT", subjectId: "listing-1", slot: "MAIN", days: 7 }),
+    catalog: [
+      { ...HERO_PRICED, available: false, reason: "سعر هذا الموضع لم يعد ساريًا." },
+      { ...HERO, productId: "hero-day", priceMinor: 500 },
+    ],
+    wallet: WALLET_OK,
+  });
+  assert.equal(quote.status, "NOT_QUOTABLE", "no silent switch to another price");
+  if (quote.status === "NOT_QUOTABLE") {
+    assert.equal(quote.code, "SUBJECT_NOT_ELIGIBLE");
+    assert.match(quote.message, /لم يعد ساريًا/);
+  }
+});
+
+test("ADS-CQ-26 (D5): the per-day row prices any allowed duration when no PERIOD cell matches", () => {
+  const dayRow: CatalogRow = { ...HERO, productId: "hero-day", priceMinor: 500, minDays: 3, maxDays: 30 };
+  const quote = quoteCampaignDraft({
+    draft: draftWith({ campaignType: "PRODUCT", subjectId: "listing-1", slot: "MAIN", days: 5 }),
+    catalog: [dayRow],
+    wallet: WALLET_OK,
+  });
+  assert.equal(quote.status, "QUOTED");
+  if (quote.status === "QUOTED") {
+    assert.equal(quote.lines[0]?.pricingUnit, "DAY");
+    assert.equal(quote.totalMinor, 2500);
+  }
+  const tooLong = quoteCampaignDraft({
+    draft: draftWith({ campaignType: "PRODUCT", subjectId: "listing-1", slot: "MAIN", days: 31 }),
+    catalog: [dayRow],
+    wallet: WALLET_OK,
+  });
+  assert.equal(tooLong.status, "NOT_QUOTABLE");
+  if (tooLong.status === "NOT_QUOTABLE") assert.equal(tooLong.code, "DURATION_NOT_PRICED");
+});
+
+test("ADS-CQ-27 (D2): a store placement may never be served on TOP_BAR, including a legacy row", () => {
+  assert.equal(storePlacementMayServe("TOP_BAR"), false);
+  assert.equal(storePlacementMayServe("HERO"), true);
+  assert.equal(storePlacementMayServe("SIDEBAR"), true);
+  assert.equal(storePlacementMayServe("FEATURED"), false);
 });

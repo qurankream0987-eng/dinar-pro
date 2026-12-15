@@ -27,6 +27,8 @@ import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponso
 import { jassimAdsEnabled } from "./jassim-ads";
 import { recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
+import { placementAllowedForViewer } from "./ad-preferences-store";
+import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -81,7 +83,11 @@ export type WelcomeCard = {
   /** Truthful «لماذا أرى هذا الإعلان؟»: the viewer's own interest that matched, or the market default. */
   whyShown: string;
 };
-export type WelcomeAds = { cards: WelcomeCard[]; context?: "CONVERSATION" | "MARKET"; reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" };
+export type WelcomeAds = {
+  cards: WelcomeCard[];
+  context?: "CONVERSATION" | "MARKET";
+  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN";
+};
 
 async function whyShownText(reason: string | null | undefined): Promise<string> {
   if (reason?.startsWith("CATEGORY:")) {
@@ -131,6 +137,8 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
 export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey: string; conversationId?: string; market: Market; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   if (!isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
+  // The viewer's own switch comes before any campaign: hiding a kind of ad hides it everywhere.
+  if (!(await placementAllowedForViewer(input.actorId, WELCOME_SOURCE_PLACEMENT))) return { cards: [], reason: "HIDDEN" };
   if (input.conversationId) {
     const [conversation] = await db.select({ owner: conversations.ownerUserId }).from(conversations).where(eq(conversations.id, input.conversationId));
     if (!conversation || conversation.owner !== input.actorId) return { cards: [], reason: "NOT_OWNER" };
@@ -178,11 +186,15 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
     .from(offers)
     .innerJoin(users, eq(users.id, offers.sellerId))
     .where(inArray(offers.id, [...new Set(campaigns.map((row) => row.listingId))]));
+  // A listing whose creative is still under review is not served. A listing with no review row
+  // keeps the behaviour it had before reviews existed.
+  const stopped = await listingsStoppedByReview(listings.map((row) => row.offer.id));
   const profile = await interestProfile(input.actorId, now);
   const scored: { id: string; listingId: string; promotionId: string; score: number; reason: string | null }[] = [];
   for (const row of listings) {
     const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market);
     if (!eligible.ok) continue;
+    if (stopped.has(row.offer.id)) continue;
     const campaign = campaigns.find((item) => item.listingId === row.offer.id)!;
     const data = row.offer.data as { title?: string; description?: string; tags?: string[]; categoryId?: string };
     const match = interestMatch(profile, {
@@ -243,7 +255,18 @@ export async function dismissWelcomeCards(input: { actorId: string; welcomeKey: 
 // P5 (Batch 1, 2026-12-12): TOP_BAR (0090) is the strip above an open conversation — one card, only
 // from TOP_BAR campaigns, market-wide like HERO. No new table or price: the catalog rows and the
 // delivery rows already accept TOP_BAR; until now it was sellable but never served.
-export const DISPLAY_PLACEMENTS = { HERO: { sources: ["VIP", "HERO"], max: 5 }, SIDEBAR: { sources: ["FEATURED", "VIP", "SIDEBAR"], max: 3 }, TOP_BAR: { sources: ["TOP_BAR"], max: 1 } } as const;
+export const DISPLAY_PLACEMENTS = {
+  HERO: { sources: ["VIP", "HERO"], max: 5 },
+  SIDEBAR: { sources: ["FEATURED", "VIP", "SIDEBAR"], max: 3 },
+  TOP_BAR: { sources: ["TOP_BAR"], max: 1 },
+  // The shared sponsored shelf inside the conversation (owner decision 2026-12-13): one surface,
+  // four shapes. The tile count and the shape come from `lib/ads/shelf.ts`; the sources are the
+  // placements the catalog sells. A placement not listed here has no surface and is not sold.
+  STORE_BOOST: { sources: ["STORE_BOOST"], max: 2 },
+  FEATURED_STORE: { sources: ["FEATURED_STORE"], max: 1 },
+  CATEGORY_SPONSORSHIP: { sources: ["CATEGORY_SPONSORSHIP"], max: 3 },
+  SEASONAL: { sources: ["SEASONAL"], max: 2 },
+} as const;
 export type DisplayPlacement = keyof typeof DISPLAY_PLACEMENTS;
 
 /**
@@ -258,6 +281,9 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
   const contextCategory = input.categoryId ?? (input.placement === "SIDEBAR" ? await conversationAdContext(input.viewerId, input.conversationId) : undefined);
   input = { ...input, categoryId: contextCategory };
   if (!jassimAdsEnabled() || !isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
+  // The viewer's own switch comes before the campaign query, so a paid campaign can never
+  // override it, and hiding one placement leaves the others exactly as they were.
+  if (!(await placementAllowedForViewer(input.viewerId, input.placement))) return { cards: [], reason: "HIDDEN" };
   const spec = DISPLAY_PLACEMENTS[input.placement];
   const campaigns = (await db
     .select()
@@ -279,9 +305,11 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       .from(offers)
       .innerJoin(users, eq(users.id, offers.sellerId))
       .where(inArray(offers.id, [...new Set(campaigns.map((row) => row.listingId))]));
+    const stopped = await listingsStoppedByReview(listings.map((row) => row.offer.id));
     for (const row of listings) {
       const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market);
       if (!eligible.ok) continue;
+      if (stopped.has(row.offer.id)) continue;
       if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
       // Hero and sidebar show the product image: a listing without a photo is not shown there.
       if (!listingImage(row.offer.data as { imageUrl?: unknown; imageUrls?: unknown })) continue;
@@ -351,7 +379,15 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
 }
 
 /** A click on a display card: an opened ad, recorded once per viewer and window. */
-export async function displayPlacementEngagement(input: { placement: DisplayPlacement; promotionId: string; kind: "LISTING" | "STORE"; market: Market; viewerId?: string }) {
+export async function displayPlacementEngagement(input: {
+  placement: DisplayPlacement;
+  promotionId: string;
+  kind: "LISTING" | "STORE";
+  market: Market;
+  viewerId?: string;
+  /** The click's own facts, hashed before storage; used only to decide whether it qualifies. */
+  click?: { ip?: string | null; userAgent?: string | null };
+}) {
   if (input.kind === "STORE") {
     const { storeEngagement } = await import("./promotion-campaigns");
     return storeEngagement(input.promotionId, input.viewerId);
@@ -361,5 +397,17 @@ export async function displayPlacementEngagement(input: { placement: DisplayPlac
     throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
   if (input.viewerId)
     await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED" }).catch(() => undefined);
+  // Every click is recorded with its facts and a verdict. A rejected click is stored, not counted:
+  // the seller sees both numbers, and nothing is billed from here.
+  const { recordAdClick } = await import("./ads/ad-click-store");
+  await recordAdClick({
+    campaignId: campaign.campaignId ?? campaign.id,
+    promotionId: campaign.id,
+    listingId: campaign.listingId,
+    marketId: campaign.marketId,
+    viewerId: input.viewerId,
+    ip: input.click?.ip ?? null,
+    userAgent: input.click?.userAgent ?? null,
+  }).catch(() => undefined);
   return { path: `/listings/${encodeURIComponent(campaign.listingId)}` };
 }

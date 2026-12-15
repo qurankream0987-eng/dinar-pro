@@ -16,7 +16,7 @@
  * flagged for refund review; the others run. Nothing is marked refunded without a signed refund.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   billingWebhookEvents,
   businessProfiles,
@@ -44,6 +44,8 @@ import {
   formatMinor,
   listingPromotionEligibility,
 } from "./promotions";
+import { storePlacementMayServe, subjectMayUsePlacement } from "./ads/placement-policy";
+import { placementIsServed } from "./ads/catalog-cells";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -207,8 +209,12 @@ async function subjectHolds(subject: ResolvedSubject, placement: string, tx: any
 }
 
 async function placementAvailability(product: ProductRow, subject: ResolvedSubject, tx: any): Promise<string | undefined> {
+  // A priced placement with no serving surface is not on sale: the seller reads the reason.
+  if (!placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
   if (!subject.available) return subject.reason ?? "غير متاح للترويج";
-  if (!(product.subjectKinds ?? ["LISTING"]).includes(subject.kind)) return subject.kind === "STORE" ? "هذا الموضع يعرض منتجات فقط، لا المتاجر" : "هذا الموضع للمتاجر فقط";
+  // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
+  if (!subjectMayUsePlacement(product.placement, subject.kind, product.subjectKinds ?? ["LISTING"]))
+    return subject.kind === "STORE" ? "هذا الموضع يعرض منتجات فقط، لا المتاجر" : "هذا الموضع للمتاجر فقط";
   if (subject.kind === "LISTING" && product.categoryId && product.categoryId !== subject.categoryId) return "هذا الموضع لا يخص فئة إعلانك";
   if ((product.placement === "HERO" || product.placement === "SIDEBAR" || product.placement === "TOP_BAR") && !subject.imagePath)
     return subject.kind === "STORE" ? "أضف صورة لمنتج واحد على الأقل في متجرك؛ هذا الموضع يعرض صورة" : "أضف صورة للمنتج أولًا؛ هذا الموضع يعرض صورة المنتج";
@@ -221,7 +227,11 @@ async function placementAvailability(product: ProductRow, subject: ResolvedSubje
 export async function placementCatalog(actorId: string, market: Market, subject: CampaignSubject) {
   const resolved = await resolveSubject(actorId, market, subject);
   const products = (await commercialProducts(market, { campaign: true })).filter(
-    (row) => row.placement !== "NONE" && row.chargingMode === "FIXED" && row.productType !== "REFRESH_LISTING" && (row.subjectKinds ?? ["LISTING"]).includes(resolved.kind),
+    (row) =>
+      row.placement !== "NONE" &&
+      row.chargingMode === "FIXED" &&
+      row.productType !== "REFRESH_LISTING" &&
+      subjectMayUsePlacement(row.placement, resolved.kind, row.subjectKinds ?? ["LISTING"]),
   );
   const options: PlacementOption[] = [];
   for (const product of products) {
@@ -653,6 +663,32 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
   return result;
 }
 
+/**
+ * Stops this seller's own live store placements of one campaign, and returns the ids that changed.
+ *
+ * One conditional statement: the seller, the campaign, the market and the live status are all in
+ * the WHERE, so a row is cancelled at most once, a stranger's row is never touched, and the count is
+ * the number of rows the server actually changed. It uses the same `store_promotions` status the
+ * payment and refund paths already use: no new lifecycle, no new table and no new engine.
+ */
+export async function stopStorePlacements(input: { actorId: string; market: Market; campaignId: string }): Promise<string[]> {
+  const now = new Date();
+  const rows = await db
+    .update(storePromotions)
+    .set({ status: "CANCELLED", endedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(storePromotions.campaignId, input.campaignId),
+        eq(storePromotions.sellerId, input.actorId),
+        eq(storePromotions.marketId, input.market.id),
+        inArray(storePromotions.status, ["ACTIVE", "PAUSED"]),
+        gt(storePromotions.expiresAt, now),
+      ),
+    )
+    .returning({ id: storePromotions.id });
+  return rows.map((row) => row.id);
+}
+
 // ─── Serving: store placements in HERO/SIDEBAR ──────────────────────────────────────────────────
 
 export function storeItemServes(row: Pick<StoreItem, "status" | "paymentStatus" | "startsAt" | "expiresAt">, now: Date) {
@@ -674,13 +710,18 @@ function listingImageOf(data: { imageUrl?: unknown; imageUrls?: unknown }): stri
   return typeof first === "string" ? first : null;
 }
 
-export async function servingStoreItems(marketId: string, placement: "HERO" | "SIDEBAR" | "TOP_BAR", now: Date, viewerId?: string) {
+export async function servingStoreItems(marketId: string, placement: string, now: Date, viewerId?: string) {
+  // D2: a store is never served on TOP_BAR. The serving read refuses the placement as well as the
+  // sale, so a legacy row that already holds it is not shown.
+  if (!storePlacementMayServe(placement)) return [];
   const rows: StoreItem[] = await db
     .select()
     .from(storePromotions)
     .where(and(eq(storePromotions.marketId, marketId), eq(storePromotions.placementSnapshot, placement), eq(storePromotions.status, "ACTIVE"), eq(storePromotions.paymentStatus, "PROVIDER_PAID")))
     .limit(50);
-  const live = rows.filter((row) => storeItemServes(row, now) && row.sellerId !== viewerId);
+  const live = rows.filter(
+    (row) => storePlacementMayServe(row.placementSnapshot) && storeItemServes(row, now) && row.sellerId !== viewerId,
+  );
   if (!live.length) return [];
   const stores = await db
     .select({ profile: businessProfiles, ownerStatus: users.status })
@@ -709,7 +750,9 @@ export async function recordStoreEvent(storePromotionId: string, placement: stri
 
 export async function storeEngagement(storePromotionId: string, viewerId: string | undefined) {
   const [row] = await db.select().from(storePromotions).where(eq(storePromotions.id, storePromotionId));
-  if (!row || !storeItemServes(row, new Date())) throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
+  // D2: a legacy store row on TOP_BAR is refused here too; a click cannot make it live.
+  if (!row || !storeItemServes(row, new Date()) || !storePlacementMayServe(row.placementSnapshot))
+    throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
   if (row.sellerId !== viewerId) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "ENGAGEMENT");
   return { path: `/business/${encodeURIComponent(row.businessId)}` };
 }
