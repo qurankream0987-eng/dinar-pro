@@ -246,6 +246,8 @@ await test("DS-01 general Arabic: canonical request reaches DeepSeek and the val
     "searchBusinesses",
     "describeDinarCapabilities",
     "readBusinessOverview",
+    "readInventoryAnalysis",
+    "readProactiveBusinessInsights",
     "readOrderIssues",
     "readSellerDues",
     "readAiUsage",

@@ -27,6 +27,7 @@ export const READ_ONLY_TOOL_ALLOWLIST = new Set([
   "describeDinarCapabilities",
   "readBusinessOverview",
   "readInventoryAnalysis",
+  "readProactiveBusinessInsights",
   "readOrderIssues",
   "readSellerDues",
   "readAiUsage",

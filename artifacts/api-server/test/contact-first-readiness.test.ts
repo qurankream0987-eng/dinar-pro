@@ -362,8 +362,8 @@ await check("CF-15", "conversation: sale questions answered with Yes/No buttons,
 });
 
 await check("CF-16", "surfaces and routes are registered: tokens, registry, OpenAPI enum and access, card labels", () => {
-  const spec = readFileSync(new URL("../../../lib/api-spec/openapi.yaml", here), "utf8");
-  const labels = readFileSync(new URL("../src/ai/card-envelope.ts", here), "utf8");
+  const spec = readFileSync(new URL("../../../lib/api-spec/openapi.yaml", here), "utf8").replace(/\r\n/g, "\n");
+  const labels = readFileSync(new URL("../src/ai/card-envelope.ts", here), "utf8").replace(/\r\n/g, "\n");
   for (const token of ["SELLER_CONTACT", "DRIVER_DIRECTORY", "SALE_CONFIRMATION"] as const) {
     assert.ok((CONVERSATION_SURFACE_TOKENS as readonly string[]).includes(token), token);
     assert.ok(token in CONVERSATION_SURFACE_REGISTRY, token);

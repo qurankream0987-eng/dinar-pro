@@ -4,6 +4,7 @@
  * canonical tool boundaries, authorization re-checks and persistence. They do not prove the
  * language quality of a live provider (LIVE_PROVIDER_NOT_VERIFIED).
  */
+import { localObjectStorage } from "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
@@ -360,4 +361,5 @@ after(async () => {
   console.log(`INTELLIGENCE_EVAL ${JSON.stringify({ total: rows.length, preferredMatched: matched, preferredTotal: preferred.length, rows })}`);
   server.close();
   await pool.end();
+  localObjectStorage?.unref();
 });

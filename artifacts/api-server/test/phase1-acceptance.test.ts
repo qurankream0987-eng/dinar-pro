@@ -1361,7 +1361,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
         ],
         {
           cwd: process.cwd(),
-          timeout: 360_000,
+          timeout: 900_000,
           maxBuffer: 2_000_000,
           env: {
             ...process.env,

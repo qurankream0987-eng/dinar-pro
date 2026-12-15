@@ -1,3 +1,4 @@
+import { localObjectStorage } from "./local-object-storage";
 import {
   orders,
   orderItems,
@@ -276,3 +277,4 @@ console.log(
   "Development markets and offers seeded. SA/JO prices are test configuration, not commercial approval.",
 );
 await pool.end();
+localObjectStorage?.unref();

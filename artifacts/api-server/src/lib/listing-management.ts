@@ -1,4 +1,5 @@
 import { contactSharingOf, storedContactSharing } from "./listing-contact-consent";
+import { nextServerPriceHistory, sanitizeClientOfferAttributes } from "./offer-metadata";
 import { acceptedPaymentsOf, normalizeAcceptedPayments } from "./accepted-payments";
 import { assertListingPublicationRequirements } from "./publication-requirements";
 import {
@@ -316,6 +317,21 @@ export async function updateOwnedListing(
   const updatedData = reviewedPhotos
     ? replaceListingPhotoReferences(mergedData, finalPhotoPaths)
     : mergedData;
+  const sanitizedData = {
+    ...updatedData,
+    attributes: sanitizeClientOfferAttributes(updatedData.attributes),
+  };
+  const priceHistory = nextServerPriceHistory({
+    previousStatus: row.status,
+    previousUnitPriceMinor: row.unitPriceMinor,
+    previousData: row.data as Record<string, unknown>,
+    nextUnitPriceMinor: behavior.unitPriceMinor,
+  });
+  if (priceHistory) {
+    (sanitizedData as Record<string, unknown>).serverPriceHistory = priceHistory;
+  } else {
+    delete (sanitizedData as Record<string, unknown>).serverPriceHistory;
+  }
   await makeListingPhotosPublic(finalPhotoPaths, ownerId);
 
   const [updated] = await tx
@@ -324,7 +340,7 @@ export async function updateOwnedListing(
       unitPriceMinor: behavior.unitPriceMinor,
       pricingMode: behavior.pricingMode,
       data: {
-        ...withPriceRepresentation(updatedData, behavior.priceRepresentation),
+        ...withPriceRepresentation(sanitizedData, behavior.priceRepresentation),
         pricingMode: behavior.pricingMode,
         contactPhone,
         // Extra public numbers: kept unless the edit sends a new list (an empty list removes them).

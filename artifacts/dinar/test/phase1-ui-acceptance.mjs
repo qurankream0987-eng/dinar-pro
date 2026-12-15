@@ -114,6 +114,12 @@ async function openAuthenticatedSession(cookie) {
     )
       expectedMarketConversationConflicts.push(path);
   });
+  await sessionContext.route("https://fonts.googleapis.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "text/css", body: "" }),
+  );
+  await sessionContext.route("https://fonts.gstatic.com/**", (route) =>
+    route.fulfill({ status: 200, contentType: "font/woff2", body: "" }),
+  );
   await sessionContext.route("https://images.example.test/**", (route) =>
     route.fulfill({
       status: 200,
@@ -144,10 +150,23 @@ async function openAuthenticatedSession(cookie) {
       delete headers[header];
     headers.origin = apiOrigin;
     headers.referer = `${apiOrigin}/`;
-    const response = await route.fetch({
-      url: `${apiOrigin}${requestUrl.pathname}${requestUrl.search}`,
-      headers,
-    });
+    let response;
+    try {
+      response = await route.fetch({
+        url: `${apiOrigin}${requestUrl.pathname}${requestUrl.search}`,
+        headers,
+      });
+    } catch (err) {
+      if (/ECONNRESET|socket hang up/i.test(String(err?.message ?? err))) {
+        response = await route.fetch({
+          url: `${apiOrigin}${requestUrl.pathname}${requestUrl.search}`,
+          headers: { ...headers, connection: "close" },
+        });
+      } else {
+        await route.abort().catch(() => {});
+        return;
+      }
+    }
     if (
       requestUrl.pathname === "/api/listings" &&
       request.method() === "POST" &&
@@ -180,7 +199,7 @@ async function openAuthenticatedSession(cookie) {
         // The published listing and saved AI draft provide a second cleanup path.
       }
     }
-    await route.fulfill({ response });
+    await route.fulfill({ response }).catch(() => {});
   }
   browserContexts.push(sessionContext);
 
@@ -316,20 +335,54 @@ async function selectMarket(marketId) {
 }
 
 async function startNewConversation() {
-  await page.goto("/");
+  const currentPath = new URL(page.url()).pathname;
+  if (currentPath !== "/" && currentPath !== "/ai") {
+    const meLoaded = page
+      .waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/auth/me" &&
+          response.status() === 200,
+        { timeout: 10_000 },
+      )
+      .catch(() => null);
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await meLoaded;
+  }
   await page.getByTestId("input-ai-composer").waitFor();
-  const newConversationButton = page.locator('[data-testid="button-new-conversation-header"]:visible, [data-testid="button-new-conversation"]:visible').first();
+  // Ensure React has committed the authenticated account state before clicking New Conversation,
+  // otherwise startConversation() sees !user and creates a local guest draft without POSTing.
+  await page
+    .locator('[data-testid="button-open-usage-in-chat"], [data-testid^="row-conversation-"]')
+    .first()
+    .waitFor({ state: "attached", timeout: 15_000 })
+    .catch(() => {});
+  const newConversationButton = page
+    .locator('[data-testid="button-new-conversation-header"]:visible, [data-testid="button-new-conversation"]:visible')
+    .first();
   if (!(await newConversationButton.isVisible())) {
     await page.locator('[data-testid="button-toggle-conversation-history"]:visible').first().click();
   }
   await newConversationButton.waitFor({ state: "visible" });
-  const created = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname === "/api/ai/conversations" &&
-      response.request().method() === "POST",
-  );
+  const waitPost = () =>
+    page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/ai/conversations" &&
+        response.request().method() === "POST",
+      { timeout: 20_000 },
+    );
+  let created = waitPost().catch(() => null);
   await newConversationButton.click();
-  const response = await created;
+  let response = await created;
+  if (!response) {
+    // Retry once if the initial click raced React's post-hydration auth state commit.
+    await page.waitForTimeout(400);
+    if (!(await newConversationButton.isVisible())) {
+      await page.locator('[data-testid="button-toggle-conversation-history"]:visible').first().click();
+    }
+    created = waitPost();
+    await newConversationButton.click();
+    response = await created;
+  }
   const conversation = await response.json();
   assert.equal(response.status(), 201, JSON.stringify(conversation));
   await page
@@ -517,7 +570,7 @@ try {
     (item) => !initialConversationIds.has(item.id),
   );
   assert.ok(carConversation, "browser car search should create a saved conversation");
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByRole("log").getByText("أقل من 20 ألف", { exact: true }).waitFor();
   assert.deepEqual(
     await latestResultIds(),
@@ -554,7 +607,7 @@ try {
       item.id !== carConversation.id,
   );
   assert.ok(propertyConversation, "browser property search should be saved");
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page
     .getByRole("log")
     .getByText("أريد شقة للإيجار في عمان غرفتين أقل من 350", { exact: true })
@@ -758,7 +811,7 @@ try {
     .getByTestId(`status-listing-preview-${previewId}`)
     .getByText("تم تنفيذ الإجراء.");
   await previewStatus.waitFor();
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await previewStatus.waitFor();
   await assertMobileWidths("seller edit confirmation status", previewStatus);
   await assertResponsive("desktop seller edit confirmation status", 1440, 900);
@@ -844,7 +897,7 @@ try {
       .getByTestId(`status-listing-preview-${previewId}`)
       .getByText("تم تنفيذ الإجراء.");
     await confirmation.waitFor();
-    await page.reload();
+    await page.reload({ waitUntil: "domcontentloaded" });
     await confirmation.waitFor();
     await assertMobileWidths(`${expectedAction} confirmation status`, confirmation);
     await assertResponsive(
@@ -960,7 +1013,7 @@ try {
     "photo-first listing is explicitly published and persists both photos and parsed details",
   );
 
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("input-ai-composer").waitFor();
   const reloadedPhotoOffer = await context.request.get(
     `${apiOrigin}/api/listings/${photoOfferId}`,
@@ -1031,7 +1084,7 @@ try {
   goldenOrderId = checkoutData.orders?.[0]?.id;
   assert.ok(goldenOrderId, "browser checkout must create a persisted order");
   await page.getByRole("heading", { name: "طلباتي", exact: true }).waitFor();
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("input-ai-composer").waitFor();
   await startNewConversation();
   await sendTurn("اعرض طلباتي");
@@ -1046,7 +1099,7 @@ try {
 
   context = sellerSession.context;
   page = sellerSession.page;
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("input-ai-composer").waitFor();
   await startNewConversation();
   await sendTurn("اعرض طلباتي");
@@ -1056,7 +1109,7 @@ try {
   await page.getByTestId(`row-order-${goldenOrderId}`).click();
   await page.getByTestId("button-accept-order").click();
   await page.getByTestId("input-delivery-proof").waitFor();
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("input-ai-composer").waitFor();
   await startNewConversation();
   await sendTurn("اعرض طلباتي");
@@ -1079,7 +1132,7 @@ try {
 
   context = buyerSession.context;
   page = buyerSession.page;
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("input-ai-composer").waitFor();
   await startNewConversation();
   await sendTurn("اعرض طلباتي");
@@ -1093,7 +1146,7 @@ try {
     .getByRole("button", { name: "نعم، استلمته", exact: true })
     .click();
   await page.getByTestId("status-COMPLETED").waitFor();
-  await page.reload();
+  await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("input-ai-composer").waitFor();
   await startNewConversation();
   await sendTurn("اعرض طلباتي");

@@ -2,8 +2,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
-const preflight = new URL("./preflight.mjs", import.meta.url).pathname;
+const preflight = fileURLToPath(new URL("./preflight.mjs", import.meta.url));
 const run = (overrides) => spawnSync(process.execPath, [preflight], { env: { ...process.env, ...overrides }, encoding: "utf8" });
 
 test("baseline session passes", () => {

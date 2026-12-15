@@ -422,3 +422,210 @@ export async function readInventoryAnalysis(
     prompt,
   } as never;
 }
+
+export type ProactiveRecommendation = {
+  listingId?: string;
+  listingTitle?: string;
+  recommendation:
+    | "RESTOCK_BEFORE_DEMAND"
+    | "DO_NOT_ADVERTISE_LOW_STOCK"
+    | "PROMOTE_WITH_LIMITED_OFFER"
+    | "IMPROVE_LISTING_CONVERSION"
+    | "NO_ACTION_INSUFFICIENT_DATA";
+  shouldAdvertise: boolean;
+  confidence: "HIGH" | "MEDIUM" | "LOW" | "INSUFFICIENT_DATA";
+  reason: string;
+  evidence: {
+    searchAppearances: number;
+    cartAdditions: number;
+    confirmedOrders: number;
+    completedOrders: number;
+    remainingStock: number | null;
+  };
+};
+
+/**
+ * Evidence-based proactive business intelligence for the signed-in seller in the active market.
+ * Strictly separates search appearances (initial interest), cart additions (shopping intent),
+ * confirmed orders, and completed sales. Recommends no action / no ad spend when data is
+ * insufficient or stock is too low. Never fabricates metrics or exposes individual buyers.
+ */
+export async function readProactiveBusinessInsights(
+  input: { periodDays?: number },
+  context: ToolContext,
+): Promise<ToolResult> {
+  if (!context.actorId) throw Object.assign(new Error("Sign-in required."), { status: 401 });
+  const periodDays = Math.max(7, Math.min(90, input.periodDays ?? 30));
+  const since = new Date(Date.now() - periodDays * 86_400_000);
+  const [{ aiResultSets, cartItems, db, offers, orderItems, orders }, { and, desc, eq, gte, inArray, ne }] = await Promise.all([
+    import("@workspace/db"),
+    import("drizzle-orm"),
+  ]);
+
+  const sellerOffers = await db
+    .select({
+      id: offers.id,
+      status: offers.status,
+      inventoryMode: offers.inventoryMode,
+      availableQuantity: offers.availableQuantity,
+      reservedQuantity: offers.reservedQuantity,
+      data: offers.data,
+    })
+    .from(offers)
+    .where(and(eq(offers.sellerId, context.actorId), eq(offers.marketId, context.market.id), ne(offers.status, "ARCHIVED")))
+    .orderBy(desc(offers.updatedAt))
+    .limit(50);
+
+  if (!sellerOffers.length) {
+    return {
+      kind: "SURFACE",
+      surface: "BUSINESS_INSIGHTS",
+      query: {},
+      listings: [],
+      proactiveInsights: {
+        marketId: context.market.id,
+        periodDays,
+        sampleSize: 0,
+        dataSource: "DINAR_SERVER_RECORDS",
+        limitations: ["لا توجد منتجات مسجلة لهذا الحساب في السوق الحالي."],
+        recommendations: [
+          {
+            recommendation: "NO_ACTION_INSUFFICIENT_DATA",
+            shouldAdvertise: false,
+            confidence: "INSUFFICIENT_DATA",
+            reason: "لا توجد بيانات منتجات كافية لتقديم توصية ترويجية.",
+            evidence: { searchAppearances: 0, cartAdditions: 0, confirmedOrders: 0, completedOrders: 0, remainingStock: null },
+          },
+        ],
+      },
+      prompt: "لا توجد بيانات منتجات كافية حاليًا؛ لا أنصح بأي إنفاق إعلاني قبل نشر منتجات وتوفر إشارات طلب حقيقية.",
+    } as never;
+  }
+
+  const offerIds = sellerOffers.map((o) => o.id);
+  const offerIdSet = new Set(offerIds);
+
+  const [recentResultSets, activeCartRows, sellerOrders] = await Promise.all([
+    db
+      .select({ resourceIds: aiResultSets.resourceIds })
+      .from(aiResultSets)
+      .where(and(eq(aiResultSets.marketId, context.market.id), gte(aiResultSets.createdAt, since)))
+      .limit(500),
+    db
+      .select({ offerId: cartItems.offerId, quantity: cartItems.quantity })
+      .from(cartItems)
+      .where(inArray(cartItems.offerId, offerIds)),
+    db
+      .select({ id: orders.id, status: orders.status })
+      .from(orders)
+      .where(and(eq(orders.sellerId, context.actorId), eq(orders.marketId, context.market.id), gte(orders.createdAt, since)))
+      .limit(500),
+  ]);
+
+  const appearances = new Map<string, number>();
+  for (const rs of recentResultSets) {
+    if (!Array.isArray(rs.resourceIds)) continue;
+    for (const id of rs.resourceIds) {
+      if (typeof id === "string" && offerIdSet.has(id)) {
+        appearances.set(id, (appearances.get(id) ?? 0) + 1);
+      }
+    }
+  }
+
+  const cartCounts = new Map<string, number>();
+  for (const row of activeCartRows) {
+    cartCounts.set(row.offerId, (cartCounts.get(row.offerId) ?? 0) + Math.max(1, row.quantity));
+  }
+
+  const confirmedCountByListing = new Map<string, number>();
+  const completedCountByListing = new Map<string, number>();
+  if (sellerOrders.length) {
+    const orderStatus = new Map(sellerOrders.map((o) => [o.id, o.status]));
+    const items = await db
+      .select({ orderId: orderItems.orderId, offerId: orderItems.offerId, quantity: orderItems.quantity })
+      .from(orderItems)
+      .where(inArray(orderItems.orderId, sellerOrders.map((o) => o.id)));
+    for (const item of items) {
+      const status = orderStatus.get(item.orderId);
+      if (status === "DELIVERED" || status === "COMPLETED") {
+        completedCountByListing.set(item.offerId, (completedCountByListing.get(item.offerId) ?? 0) + item.quantity);
+      } else if (status === "CONFIRMED" || status === "PAID" || status === "IN_TRANSIT") {
+        confirmedCountByListing.set(item.offerId, (confirmedCountByListing.get(item.offerId) ?? 0) + item.quantity);
+      }
+    }
+  }
+
+  const recommendations: ProactiveRecommendation[] = [];
+  for (const row of sellerOffers) {
+    const dataObj = (row.data ?? {}) as { title?: unknown };
+    const title = typeof dataObj.title === "string" && dataObj.title.trim() ? dataObj.title.trim().slice(0, 120) : row.id;
+    const remaining = row.inventoryMode === "UNLIMITED" ? null : Math.max(0, (row.availableQuantity ?? 0) - (row.reservedQuantity ?? 0));
+    const searchAppearances = appearances.get(row.id) ?? 0;
+    const cartAdditions = cartCounts.get(row.id) ?? 0;
+    const confirmedOrders = confirmedCountByListing.get(row.id) ?? 0;
+    const completedOrders = completedCountByListing.get(row.id) ?? 0;
+    const evidence = { searchAppearances, cartAdditions, confirmedOrders, completedOrders, remainingStock: remaining };
+
+    if (remaining !== null && remaining <= 2 && (cartAdditions > 0 || confirmedOrders > 0 || completedOrders > 0)) {
+      recommendations.push({
+        listingId: row.id,
+        listingTitle: title,
+        recommendation: remaining === 0 ? "DO_NOT_ADVERTISE_LOW_STOCK" : "RESTOCK_BEFORE_DEMAND",
+        shouldAdvertise: false,
+        confidence: "HIGH",
+        reason: `يوجد اهتمام أو طلب فعلي (سلة: ${cartAdditions}، طلبات مؤكدة/مكتملة: ${confirmedOrders + completedOrders}) مع مخزون متبقٍ ${remaining}. يُنصح بتجديد المخزون أولًا قبل أي ترويج.`,
+        evidence,
+      });
+    } else if (searchAppearances >= 5 && completedOrders === 0 && cartAdditions === 0) {
+      recommendations.push({
+        listingId: row.id,
+        listingTitle: title,
+        recommendation: "IMPROVE_LISTING_CONVERSION",
+        shouldAdvertise: false,
+        confidence: "MEDIUM",
+        reason: `ظهر المنتج ${searchAppearances} مرات في نتائج البحث دون إضافات للسلة أو مبيعات مكتملة؛ راجع السعر والصور والوصف قبل التفكير في الإعلان.`,
+        evidence,
+      });
+    } else if (cartAdditions >= 2 && (remaining === null || remaining >= 5)) {
+      recommendations.push({
+        listingId: row.id,
+        listingTitle: title,
+        recommendation: "PROMOTE_WITH_LIMITED_OFFER",
+        shouldAdvertise: true,
+        confidence: completedOrders > 0 ? "HIGH" : "MEDIUM",
+        reason: `اهتمام شراء واضح (${cartAdditions} في السلات، ${completedOrders} مبيعات مكتملة) ومخزون كافٍ؛ يمكن اختبار عرض محدد المدة بعد موافقتك.`,
+        evidence,
+      });
+    }
+  }
+
+  if (!recommendations.length) {
+    recommendations.push({
+      recommendation: "NO_ACTION_INSUFFICIENT_DATA",
+      shouldAdvertise: false,
+      confidence: "INSUFFICIENT_DATA",
+      reason: `خلال آخر ${periodDays} يومًا لم تتجمع إشارات كافية تميّز منتجًا بعينه؛ التوصية الحالية هي عدم إجراء تغيير أو ترويج مدفوع.`,
+      evidence: { searchAppearances: 0, cartAdditions: 0, confirmedOrders: 0, completedOrders: 0, remainingStock: null },
+    });
+  }
+
+  return {
+    kind: "SURFACE",
+    surface: "BUSINESS_INSIGHTS",
+    query: {},
+    listings: [],
+    proactiveInsights: {
+      marketId: context.market.id,
+      periodDays,
+      sampleSize: sellerOffers.length,
+      dataSource: "DINAR_SERVER_RECORDS",
+      limitations: [
+        "الظهور في البحث يمثّل اهتمامًا أوليًا وليس مبيعات.",
+        "الإضافة للسلة تمثّل نية تسوق وليست طلبًا مكتملًا.",
+        "لا يتم كشف أي هوية أو محادثة خاصة لأي مشترٍ.",
+      ],
+      recommendations: recommendations.slice(0, 10),
+    },
+    prompt: recommendations[0]!.reason,
+  } as never;
+}

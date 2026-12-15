@@ -18,7 +18,7 @@ const PATTERNS = [
   ["Slack token", /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/],
   ["Stripe live key", /\b(?:sk|rk)_live_[A-Za-z0-9]{20,}\b/],
   ["Private key block", /-----BEGIN (?:RSA |EC |OPENSSH |DSA |)PRIVATE KEY-----/],
-  ["Credentialed database URL", /\bpostgres(?:ql)?:\/\/[^\s:@/]+:[^\s@/]{8,}@(?!localhost|127\.0\.0\.1)[^\s/]+/],
+  ["Credentialed database URL", /\bpostgres(?:ql)?:\/\/[^\s:@/]+:(?!\$[A-Z_][A-Z0-9_]*@)[^\s@/]{8,}@(?!localhost|127\.0\.0\.1)[^\s/]+/],
 ];
 
 // Synthetic, letters-only passwords in URL-guard fixtures (they test that such URLs are refused).

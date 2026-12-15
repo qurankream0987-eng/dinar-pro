@@ -3,6 +3,7 @@
  * a set of tools it uses when the task needs it. Scripted gateway over real HTTP, PostgreSQL and
  * the production turn runtime (LEGACY routing, unchanged). Proves routing only, not live language.
  */
+import { localObjectStorage } from "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -234,4 +235,5 @@ after(async () => {
   console.log(`GENERAL_BRAIN ${JSON.stringify(rows)}`);
   server.close();
   await pool.end();
+  localObjectStorage?.unref();
 });

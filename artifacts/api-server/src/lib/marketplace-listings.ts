@@ -1,5 +1,6 @@
 import { aliasStem, normalizeSearch } from "../ai/search-context";
 import { acceptedPaymentsOf } from "./accepted-payments";
+import { computeServerOfferSummary } from "./offer-metadata";
 import { commerceMode } from "./commerce-mode";
 import { listingOptionsOf } from "./product-options";
 import {
@@ -223,6 +224,13 @@ export function listing(
     // Contact-first release: what the owner still has to add before buyers can see the listing.
     ...(includeSellerContact ? { publicationGaps: listingPublicationGaps(row.data, seller, row.marketId, row) } : {}),
     negotiable: acceptsPriceProposals(representation),
+    offerSummary: computeServerOfferSummary({
+      unitPriceMinor: row.unitPriceMinor,
+      pricingMode: row.pricingMode,
+      priceRepresentation: representation,
+      data: row.data as Record<string, unknown>,
+      minorUnitScale,
+    }),
     // 1B: the option definition (no prices other than differences); omitted when there is none.
     ...(() => {
       const options = listingOptionsOf(row.data);

@@ -13,6 +13,7 @@
  * to the model — not language quality or real Gemma latency, which need a live run.
  * DINAR_ROUTING_REPORT_OUT: optional JSON report path (outside the repository).
  */
+import { localObjectStorage } from "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -123,4 +124,4 @@ await test("C1 intent path per message (LEGACY)", async () => {
   if (out) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify(rows, null, 2)); }
   for (const r of rows) console.log(`${r.modelCalls ? "MODEL " : "LEGACY"} ${r.kind.padEnd(22)} ${r.id.padEnd(16)} ${r.body}`);
 });
-after(async () => { server.close(); await pool.end(); });
+after(async () => { server.close(); await pool.end(); localObjectStorage?.unref(); });

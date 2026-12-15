@@ -15,11 +15,12 @@
 import { inArray, sql } from "drizzle-orm";
 import { db, offerSearchDocuments, offers, type users } from "@workspace/db";
 import { normalizeSearch } from "../ai/search-context";
+import { offerSearchIndexTokens } from "./offer-metadata";
 import { categorySchema as categorySchemaFromRow, listMarketplaceCategories, type MarketplaceCategoryRow } from "./marketplace-categories";
 import { logger } from "./logger";
 
 /** Bump when `searchableTextOf` changes: older documents then stop counting as fresh. */
-export const SEARCH_TEXT_VERSION = 2;
+export const SEARCH_TEXT_VERSION = 3;
 
 type Offer = typeof offers.$inferSelect;
 export type SearchTextContext = {
@@ -34,8 +35,19 @@ export function searchTextContext(allCategories: readonly MarketplaceCategoryRow
   };
 }
 
-/** The text a search matches: title, description, category, city, area and searchable attributes. */
-export function searchableTextOf(offer: Pick<Offer, "data">, context: SearchTextContext): string {
+/** The text a search matches: title, description, category, city, area, searchable attributes, and server offer tokens. */
+export function searchableTextOf(
+  offer: Pick<Offer, "data"> & Partial<Pick<Offer, "unitPriceMinor" | "pricingMode">>,
+  context: SearchTextContext,
+): string {
+  const offerTokens =
+    offer.unitPriceMinor !== undefined && offer.pricingMode
+      ? offerSearchIndexTokens({
+          unitPriceMinor: offer.unitPriceMinor,
+          pricingMode: offer.pricingMode,
+          data: offer.data as Record<string, unknown>,
+        })
+      : [];
   return normalizeSearch(
     [
       offer.data.title,
@@ -52,6 +64,7 @@ export function searchableTextOf(offer: Pick<Offer, "data">, context: SearchText
       )
         .filter(([, definition]) => definition.searchable !== false)
         .map(([field]) => offer.data.attributes?.[field]),
+      ...offerTokens,
     ]
       .filter((value) => value != null)
       .join(" "),

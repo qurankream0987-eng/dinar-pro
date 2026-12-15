@@ -1008,6 +1008,30 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       (await import("./model-read-capabilities")).readInventoryAnalysis(input, context),
   },
 
+  readProactiveBusinessInsights: {
+    name: "readProactiveBusinessInsights",
+    version: 1,
+    description: "Evidence-based proactive business insights for the signed-in seller: distinguishes search appearances, cart additions, confirmed orders, completed sales, and stock pressure. Read only.",
+    permissions: ["marketplace.read"],
+    riskLevel: "LOW",
+    idempotency: "READ_ONLY",
+    auditPolicy: "REDACTED_TURN_METADATA",
+    exposedToModel: true,
+    inputSchema: z.object({ periodDays: z.number().int().min(7).max(90).optional() }).strict(),
+    modelDefinition: {
+      name: "readProactiveBusinessInsights",
+      description: "Use when a seller asks how to grow sales, which product to promote, or for business recommendations. Uses real server records (search appearances, carts, orders, stock) and recommends no action/ad spend when data is insufficient or stock is low.",
+      parameters: {
+        type: "object",
+        properties: { periodDays: { type: "integer", minimum: 7, maximum: 90, description: "Lookback period in days (default 30)" } },
+        required: [],
+        additionalProperties: false,
+      },
+    },
+    execute: async (input: { periodDays?: number }, context) =>
+      (await import("./model-read-capabilities")).readProactiveBusinessInsights(input, context),
+  },
+
   readOrderIssues: {
     name: "readOrderIssues",
     version: 1,
@@ -1220,6 +1244,7 @@ export const MODEL_LOOP_TOOL_ALLOWLIST = [
   "describeDinarCapabilities",
   "readBusinessOverview",
   "readInventoryAnalysis",
+  "readProactiveBusinessInsights",
   "readOrderIssues",
   "readSellerDues",
   "readAiUsage",

@@ -23,8 +23,34 @@ import {
   type PriceRepresentation,
 } from "@workspace/api-zod/listing-pricing";
 
-/** Listings carry `city` in their JSON payload even though the generated type omits it. */
-export type Offer = Listing & { city?: string };
+export type OfferSummary = {
+  classification:
+    | "VERIFIED_DISCOUNT"
+    | "UNVERIFIED_PROMO_PRICE"
+    | "LOW_PRICE"
+    | "BUNDLE_OFFER"
+    | "WHOLESALE_PRICE"
+    | "NEGOTIABLE"
+    | "QUOTE_REQUIRED"
+    | "STANDARD";
+  isSpecialOffer: boolean;
+  referencePriceVerified: boolean;
+  verifiedReferencePrice: string | null;
+  verifiedDiscountAmount: string | null;
+  verifiedDiscountPercent: number | null;
+  sellerPromoReferencePrice: string | null;
+  minOrderQuantity: number | null;
+  serverMinOrderTotal: string | null;
+  wholesaleTiers: Array<{ minQuantity: number; unitPrice: string }>;
+  bundleItems: string[];
+  offerConditions: string | null;
+  startsAt: string | null;
+  expiresAt: string | null;
+  expired: boolean;
+};
+
+/** Listings carry `city` and optional server-computed `offerSummary` in their JSON payload. */
+export type Offer = Listing & { city?: string; offerSummary?: OfferSummary };
 
 /** What the listing's price means (the server sends it; older payloads are derived). */
 export const offerRepresentation = (offer: Offer): PriceRepresentation | null =>

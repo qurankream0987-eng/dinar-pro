@@ -46,6 +46,8 @@ export type ListingRecord = {
   options?: import("@workspace/api-zod/product-options").ListingOptions;
   /** Universal negotiation: a buyer may propose a price on every listing with a known representation. */
   negotiable?: boolean;
+  /** Authoritative server-computed offer classification, verified discount history, MOQ/tiers, and bundle details. */
+  offerSummary?: import("./offer-metadata").ServerOfferSummary;
   status: "DRAFT" | "PUBLISHED" | "PAUSED" | "ARCHIVED";
   createdAt: string;
 };

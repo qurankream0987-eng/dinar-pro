@@ -3,10 +3,65 @@ import { Link } from "wouter";
 import { MapPin, Star } from "lucide-react";
 import { useGetMarketplaceCategories } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
-import { categoryIcon, fulfilment, offerPriceFallback, offerPriceNote, placeOf, stockOf, type Offer } from "@/lib/marketplace";
+import { categoryIcon, fulfilment, offerPriceFallback, offerPriceNote, placeOf, stockOf, type Offer, type OfferSummary } from "@/lib/marketplace";
 import { Avatar, SmartImage } from "@/ui/Media";
 import { PriceDisplay } from "@/ui/Commerce";
 import { Skeleton } from "@/ui/Feedback";
+
+function OfferIntegrityBadges({ offerId, summary }: { offerId: string; summary?: OfferSummary }) {
+  if (!summary || summary.expired) return null;
+  if (summary.classification === "VERIFIED_DISCOUNT" && summary.referencePriceVerified && summary.verifiedDiscountPercent) {
+    return (
+      <div className="mb-1 flex flex-wrap items-center gap-1.5" data-testid={`offer-integrity-${offerId}`}>
+        <span className="inline-flex items-center rounded-full bg-emerald-500/15 px-2 py-0.5 text-2xs font-bold text-emerald-700 dark:text-emerald-300">
+          خصم موثق -{summary.verifiedDiscountPercent}%
+        </span>
+        {summary.verifiedReferencePrice && (
+          <span className="text-2xs text-muted-foreground line-through" dir="ltr">
+            {summary.verifiedReferencePrice}
+          </span>
+        )}
+      </div>
+    );
+  }
+  if (summary.classification === "UNVERIFIED_PROMO_PRICE") {
+    return (
+      <div className="mb-1 flex flex-wrap items-center gap-1.5" data-testid={`offer-integrity-${offerId}`}>
+        <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-2xs font-semibold text-amber-800 dark:text-amber-300">
+          سعر ترويجي معلن
+        </span>
+      </div>
+    );
+  }
+  if (summary.classification === "WHOLESALE_PRICE") {
+    return (
+      <div className="mb-1 flex flex-wrap items-center gap-1.5" data-testid={`offer-integrity-${offerId}`}>
+        <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-2xs font-bold text-sky-800 dark:text-sky-300">
+          سعر جملة{summary.minOrderQuantity ? ` · حد أدنى ${summary.minOrderQuantity}` : ""}
+        </span>
+      </div>
+    );
+  }
+  if (summary.classification === "BUNDLE_OFFER") {
+    return (
+      <div className="mb-1 flex flex-wrap items-center gap-1.5" data-testid={`offer-integrity-${offerId}`}>
+        <span className="inline-flex items-center rounded-full bg-violet-500/15 px-2 py-0.5 text-2xs font-bold text-violet-800 dark:text-violet-300">
+          باقة عرض{summary.bundleItems.length ? ` (${summary.bundleItems.length})` : ""}
+        </span>
+      </div>
+    );
+  }
+  if (summary.classification === "LOW_PRICE") {
+    return (
+      <div className="mb-1 flex flex-wrap items-center gap-1.5" data-testid={`offer-integrity-${offerId}`}>
+        <span className="inline-flex items-center rounded-full bg-teal-500/15 px-2 py-0.5 text-2xs font-semibold text-teal-800 dark:text-teal-300">
+          سعر منخفض
+        </span>
+      </div>
+    );
+  }
+  return null;
+}
 
 export const OfferCard = memo(function OfferCard({
   offer,
@@ -104,6 +159,7 @@ export const OfferCard = memo(function OfferCard({
             </span>
           )}
           <h3 className="ai-result-card-title">{offer.title}</h3>
+          <OfferIntegrityBadges offerId={offer.id} summary={offer.offerSummary} />
           <div className="ai-result-price-row">
             {offer.unitPrice == null ? (
               <span className="text-sm font-semibold text-muted-foreground">
@@ -214,6 +270,7 @@ export const OfferCard = memo(function OfferCard({
         <h3 className="line-clamp-2 min-h-[44px] text-base font-semibold leading-[22px] text-foreground">
           {offer.title}
         </h3>
+        <OfferIntegrityBadges offerId={offer.id} summary={offer.offerSummary} />
         {conversational && offer.description?.trim() && (
           <p className="mt-1 line-clamp-1 text-xs leading-5 text-muted-foreground">
             {offer.description}

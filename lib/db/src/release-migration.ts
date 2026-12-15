@@ -64,7 +64,7 @@ export async function loadReleasePlan(migrationsFolder: string, manifest: readon
     refuse("MANIFEST", `The journal has ${entries.length} migrations; the release manifest reviews ${manifest.length}.`);
   const plan: PlannedMigration[] = [];
   for (const [index, entry] of entries.entries()) {
-    const sql = await readFile(path.join(migrationsFolder, `${entry.tag}.sql`), "utf8");
+    const sql = (await readFile(path.join(migrationsFolder, `${entry.tag}.sql`), "utf8")).replace(/\r\n/g, "\n");
     const sha256 = createHash("sha256").update(sql).digest("hex");
     const reviewed = manifest[index]!;
     if (entry.tag !== reviewed.tag || sha256 !== reviewed.sha256)

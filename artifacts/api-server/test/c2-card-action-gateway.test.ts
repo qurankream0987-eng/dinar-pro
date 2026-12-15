@@ -7,6 +7,7 @@
  *   answers a retry of the same key with the same result, and refuses the old version.
  * - Another user, a foreign task and a malformed body are refused; nothing is applied.
  */
+import { localObjectStorage } from "./local-object-storage";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -237,3 +238,4 @@ await test("leave and return: the re-read conversation carries each card's own v
 
 server.close();
 await pool.end();
+localObjectStorage?.unref();
