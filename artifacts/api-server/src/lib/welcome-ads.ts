@@ -297,7 +297,11 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       gt(listingPromotions.expiresAt, now),
     ))
     .orderBy(desc(listingPromotions.createdAt))
-    .limit(50)).filter((row) => isServingCampaign(row, now) && row.sellerId !== input.viewerId);
+    .limit(50)).filter((row) =>
+      isServingCampaign(row, now) && row.sellerId !== input.viewerId &&
+      // Product Boost is served only in the labelled search and recommendation slots. A legacy row
+      // stored on FEATURED before 0101 is never shown on a display placement (the sidebar).
+      row.productTypeSnapshot !== "PRODUCT_BOOST");
   const scored: { id: string; kind: "LISTING" | "STORE"; listingId: string; promotionId: string; score: number }[] = [];
   if (campaigns.length) {
     const listings = await db

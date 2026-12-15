@@ -131,6 +131,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // Ads listing reference: one nullable publication-time column on offers, a trigger that fills it
   // the first time a listing is PUBLISHED, and one partial index. No existing row is rewritten.
   { tag: "0100_offer_published_at", sha256: "2ddc8a6e5f33c61e6f44fb555a3e4729f873fb4f89b6b436f5830a2e5d7ea3d6" },
+  // 0101 (2026-12-15): Product Boost is its own placement. Additive: widens
+  // promotion_products_type_placement with ('PRODUCT_BOOST','PRODUCT_BOOST'); the legacy pair stays valid.
+  { tag: "0101_product_boost_placement", sha256: "66e81d1e92a997d301f5ccf18fcf9e5591bc39c682080870295018c8ab99ec30" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

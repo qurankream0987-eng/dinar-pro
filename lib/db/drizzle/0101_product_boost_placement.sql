@@ -1,0 +1,6 @@
+-- Jassim Ads: Product Boost is its own placement (2026-12-15).
+-- Additive: the pair ('PRODUCT_BOOST', 'PRODUCT_BOOST') is allowed beside every existing pair.
+-- The legacy pair ('PRODUCT_BOOST', 'FEATURED') stays valid so existing rows keep loading; the
+-- application no longer sells it and never shows it in the sidebar.
+ALTER TABLE "promotion_products" DROP CONSTRAINT IF EXISTS "promotion_products_type_placement";--> statement-breakpoint
+ALTER TABLE "promotion_products" ADD CONSTRAINT "promotion_products_type_placement" CHECK (("promotion_products"."product_type", "promotion_products"."placement") IN (('STANDARD_PROMOTION', 'SEARCH_AND_CHAT'), ('FEATURED_LISTING', 'FEATURED'), ('VIP_LISTING', 'VIP'), ('REFRESH_LISTING', 'REFRESH'), ('SPONSORED_SEARCH', 'SPONSORED_SEARCH'), ('SPONSORED_RECOMMENDATION', 'SPONSORED_RECOMMENDATION'), ('DEMAND_CAPTURE', 'DEMAND'), ('PROMOTION_BUNDLE', 'NONE'), ('EXTRA_LISTING_QUOTA', 'NONE'), ('DINAR_BUSINESS', 'NONE'), ('SPONSORED_SURFACE', 'NONE'), ('HERO_BANNER', 'HERO'), ('SIDEBAR_AD', 'SIDEBAR'), ('TOP_BAR_AD', 'TOP_BAR'), ('PRODUCT_BOOST', 'FEATURED'), ('PRODUCT_BOOST', 'PRODUCT_BOOST'), ('STORE_BOOST', 'STORE_BOOST'), ('FEATURED_STORE', 'FEATURED_STORE'), ('CATEGORY_SPONSORSHIP', 'CATEGORY_SPONSORSHIP'), ('SEASONAL_CAMPAIGN', 'SEASONAL')));

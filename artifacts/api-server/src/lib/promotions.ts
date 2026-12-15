@@ -75,8 +75,8 @@ export const MAX_SPONSORED_RECOMMENDATION_SLOTS = DEFAULT_COMMERCIAL_POLICY.reco
 export const SPONSORED_LABEL = "إعلان ممول";
 
 /** Where each paid placement may appear. Demand capture serves only demand rescue. */
-export const SEARCH_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "REFRESH", "SPONSORED_SEARCH"] as const;
-export const RECOMMENDATION_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "SPONSORED_RECOMMENDATION"] as const;
+export const SEARCH_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "REFRESH", "SPONSORED_SEARCH", "PRODUCT_BOOST"] as const;
+export const RECOMMENDATION_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "SPONSORED_RECOMMENDATION", "PRODUCT_BOOST"] as const;
 export const DEMAND_PLACEMENTS = ["DEMAND"] as const;
 /** Payment outcomes that may serve: a verified simulated capture, a commercial-balance charge or a bundle unit. */
 export const SERVING_PAYMENT_STATUSES = ["SIMULATION_CAPTURED", "BALANCE_CHARGED", "ENTITLEMENT_CONSUMED", "PROVIDER_PAID"] as const;
@@ -374,6 +374,7 @@ export const PLACEMENT_LABELS: Record<string, string> = {
   DEMAND: "خيار ممول عند طلب حقيقي غير مُلبّى يطابق إعلانك",
   HERO: "الشريط الإعلاني الرئيسي أعلى الصفحة (مع شارة «ممول»)",
   SIDEBAR: "المساحة الإعلانية في الشريط الجانبي (مع شارة «ممول»)",
+  PRODUCT_BOOST: "ترويج منتج في الخانات الممولة للبحث والاقتراحات (مع شارة «ممول»)",
 };
 
 const STATUS_NOTES: Record<string, string> = {

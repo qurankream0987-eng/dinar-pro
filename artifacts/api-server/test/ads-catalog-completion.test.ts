@@ -37,7 +37,9 @@ test("CAT-03: Hero, Sidebar and the Promoted Products Strip carry the approved a
 });
 
 test("CAT-04: Product Boost, Store Boost and Featured Store carry the approved amounts", () => {
-  assert.deepEqual(fixedFor("FEATURED"), [[3, 2], [7, 4], [14, 7], [30, 12]]);
+  // 2026-12-15: Product Boost has its own placement; nothing is priced on FEATURED any more.
+  assert.deepEqual(fixedFor("PRODUCT_BOOST"), [[3, 2], [7, 4], [14, 7], [30, 12]]);
+  assert.deepEqual(fixedFor("FEATURED"), []);
   assert.deepEqual(fixedFor("STORE_BOOST"), [[7, 8], [14, 14], [30, 25]]);
   assert.deepEqual(fixedFor("FEATURED_STORE"), [[7, 15], [14, 27], [30, 45]]);
 });
@@ -76,7 +78,8 @@ test("CAT-08: the promoted products strip sells listings only", () => {
 test("CAT-09: a placement without a serving surface is priced but not sold", () => {
   // Owner decision 2026-12-13: the four store and campaign types now have the shared shelf, so the
   // only placement still priced without a surface is PRODUCT_BOOST (a product type, not a surface).
-  assert.deepEqual([...UNSERVED_PLACEMENTS], ["PRODUCT_BOOST"]);
+  // 2026-12-15: Product Boost now has its own placement and serving path, so nothing priced is unserved.
+  assert.deepEqual([...UNSERVED_PLACEMENTS], []);
   for (const placement of SERVED_PLACEMENTS) assert.equal(placementIsServed(placement), true);
   for (const placement of UNSERVED_PLACEMENTS) assert.equal(placementIsServed(placement), false);
 });

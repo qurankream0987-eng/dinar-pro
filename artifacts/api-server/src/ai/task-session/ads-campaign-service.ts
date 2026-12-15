@@ -93,7 +93,10 @@ export async function adsWalletSnapshot(): Promise<WalletSnapshot> {
 
 /** The market's own enabled catalog, in the shape the quote reads. Prices come only from here. */
 export async function adsCatalogRows(marketId: string, now = new Date()): Promise<CatalogRow[]> {
-  const rows = await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, marketId), eq(promotionProducts.enabled, true)));
+  const rows = (await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, marketId), eq(promotionProducts.enabled, true))))
+    // A Product Boost row stored on FEATURED before 0101 is not sold: Product Boost has its own
+    // placement now, and the FEATURED row would sell it into the sidebar.
+    .filter((row) => !(row.productType === "PRODUCT_BOOST" && row.placement !== "PRODUCT_BOOST"));
   return rows.map((row) => ({
     productId: row.id,
     placement: row.placement,

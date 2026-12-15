@@ -44,7 +44,7 @@ export const CAMPAIGN_TYPE_LABELS: Record<CampaignType, string> = {
 };
 
 /** The five places an ad appears inside the JassimAI experience (requirement 5). */
-export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF"] as const;
+export const AD_SLOTS = ["MAIN", "SIDEBAR", "TOP_BAR", "BELOW_ANSWER", "IN_CONVERSATION", "SHELF", "BOOST"] as const;
 export type AdSlot = (typeof AD_SLOTS)[number];
 
 export const SLOT_LABELS: Record<AdSlot, string> = {
@@ -55,6 +55,9 @@ export const SLOT_LABELS: Record<AdSlot, string> = {
   IN_CONVERSATION: "بطاقة إعلانية سياقية داخل المحادثة",
   // One shared sponsored shelf inside the conversation; its four shapes live in `shelf.ts`.
   SHELF: "السطح الإعلاني داخل المحادثة",
+  // Product Boost (2026-12-15): its own placement, shown only in the labelled sponsored slots of
+  // search and recommendations. Never organic, never the sidebar.
+  BOOST: "ترويج المنتج في البحث والاقتراحات",
 };
 
 /**
@@ -70,6 +73,7 @@ export const SLOT_CATALOG_PLACEMENT: Record<AdSlot, string | null> = {
   IN_CONVERSATION: "SPONSORED_RECOMMENDATION",
   // The shelf placement is the one the seller chose (`draft.shelfPlacement`), not a fixed one.
   SHELF: null,
+  BOOST: "PRODUCT_BOOST",
 };
 
 /** The slot a supported type falls back to when the seller named no slot. Never applied silently. */

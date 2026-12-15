@@ -25,6 +25,8 @@ export const PLACEMENT_SUBJECT_KINDS: Readonly<Record<string, readonly Placement
   HERO: ["LISTING", "STORE"],
   SIDEBAR: ["LISTING", "STORE"],
   TOP_BAR: ["LISTING"],
+  // Product Boost promotes one listing; a store has its own Store Boost.
+  PRODUCT_BOOST: ["LISTING"],
   // The shared shelf (owner decision 2026-12-13): two store shapes and two campaign shapes.
   STORE_BOOST: ["STORE"],
   FEATURED_STORE: ["STORE"],

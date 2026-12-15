@@ -70,6 +70,7 @@ export const PLACEMENT_WHERE: Record<string, string> = {
   FEATURED: "بطاقات المنتجات المميزة في قسم الإعلانات",
   VIP: "أولوية في الخانات الممولة (الرئيسي والجانبي والبحث)",
   SPONSORED_SEARCH: "إبراز ضمن نتائج البحث عندما يطابق بحث المشتري",
+  PRODUCT_BOOST: "إبراز المنتج في الخانات الممولة للبحث والاقتراحات، مع شارة «ممول» (لا يغيّر النتائج العادية)",
   SPONSORED_RECOMMENDATION: "اقتراح ممول داخل المحادثة عندما يطابق طلب المشتري",
   DEMAND: "«جاسم روح بيع لي»: تنبيه المشترين الذين طلبوا منتجًا مثله",
   REFRESH: "ظهور ممول مؤقت بعد تجديد الإعلان",
@@ -231,6 +232,8 @@ export async function placementCatalog(actorId: string, market: Market, subject:
       row.placement !== "NONE" &&
       row.chargingMode === "FIXED" &&
       row.productType !== "REFRESH_LISTING" &&
+      // A Product Boost row stored on FEATURED before 0101 is not sold (it would reach the sidebar).
+      !(row.productType === "PRODUCT_BOOST" && row.placement !== "PRODUCT_BOOST") &&
       subjectMayUsePlacement(row.placement, resolved.kind, row.subjectKinds ?? ["LISTING"]),
   );
   const options: PlacementOption[] = [];
