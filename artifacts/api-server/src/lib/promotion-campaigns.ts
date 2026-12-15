@@ -751,10 +751,14 @@ export async function recordStoreEvent(storePromotionId: string, placement: stri
   await db.insert(storePromotionEvents).values({ id: randomUUID(), storePromotionId, placement, viewerKey, eventType, dedupKey, trafficClass: trafficClass() }).onConflictDoNothing();
 }
 
-export async function storeEngagement(storePromotionId: string, viewerId: string | undefined) {
+export async function storeEngagement(storePromotionId: string, viewerId: string | undefined, scope?: { marketId: string; placement: string }) {
   const [row] = await db.select().from(storePromotions).where(eq(storePromotions.id, storePromotionId));
   // D2: a legacy store row on TOP_BAR is refused here too; a click cannot make it live.
   if (!row || !storeItemServes(row, new Date()) || !storePlacementMayServe(row.placementSnapshot))
+    throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
+  // Jassim Ads completion (2026-12-16): a store click counts only in the market and on the placement
+  // the store card was served on (servingStoreItems), never a campaign of another market or slot.
+  if (scope && (row.marketId !== scope.marketId || row.placementSnapshot !== scope.placement))
     throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
   if (row.sellerId !== viewerId) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "ENGAGEMENT");
   return { path: `/business/${encodeURIComponent(row.businessId)}` };

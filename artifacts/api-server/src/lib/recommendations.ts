@@ -9,6 +9,7 @@
  * Only afterwards may a serving campaign take one labelled slot, so payment never
  * creates relevance. Every reason shown is the signal that actually matched.
  */
+import { adAudienceFor, frequencyCappedPromotions } from "./ads/ad-audience";
 import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { SearchFilter, SearchSort } from "@workspace/api-zod/marketplace-schemas";
 import { normalizeSearch } from "../ai/search-context";
@@ -45,6 +46,8 @@ export type RecommendationRequest = {
   cheaper?: boolean;
   /** Same public city as the anchor listing. */
   nearby?: boolean;
+  /** Who is looking: a paid subscriber gets no sponsored slot, and the viewer's switch and frequency cap apply. */
+  viewerId?: string;
 };
 
 export type StoredRecommendation = {
@@ -223,9 +226,11 @@ export async function recommendListings(
   const organicPage = scored.slice(0, RECOMMENDATION_LIMIT);
   const organicShown = new Set(organicPage.map((item) => item.listing.id));
   const paidCampaigns = new Map<string, { promotionId: string; placement: string }>();
-  if (anchor && (!request.sort || request.sort === "RELEVANCE")) {
+  if (anchor && (!request.sort || request.sort === "RELEVANCE") && (await adAudienceFor(request.viewerId, market.id, "SPONSORED_RECOMMENDATION")).allowed) {
     const slots = (await getCommercialPolicy(market.id)).recommendationSponsoredSlots;
-    const servingCampaigns = await servingCampaignsFor(market.id, scored.map((item) => item.listing.id), new Date(), RECOMMENDATION_PLACEMENTS);
+    const unfiltered = await servingCampaignsFor(market.id, scored.map((item) => item.listing.id), new Date(), RECOMMENDATION_PLACEMENTS);
+    const capped = await frequencyCappedPromotions(request.viewerId, unfiltered.map((campaign) => campaign.id));
+    const servingCampaigns = unfiltered.filter((campaign) => !capped.has(campaign.id));
     // A creative waiting for (or refused by) its reviewer is never a paid suggestion.
     const stoppedByReview = await listingsStoppedByReview(servingCampaigns.map((campaign) => campaign.listingId));
     const campaigns = servingCampaigns.filter((campaign) => {

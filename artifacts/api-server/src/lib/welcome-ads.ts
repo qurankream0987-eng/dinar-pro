@@ -28,7 +28,7 @@ import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponso
 import { jassimAdsEnabled } from "./jassim-ads";
 import { recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
-import { placementAllowedForViewer } from "./ad-preferences-store";
+import { adAudienceFor, frequencyCappedPromotions } from "./ads/ad-audience";
 import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -87,7 +87,7 @@ export type WelcomeCard = {
 export type WelcomeAds = {
   cards: WelcomeCard[];
   context?: "CONVERSATION" | "MARKET";
-  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN" | "NO_CATEGORY_CONTEXT" | "OUT_OF_SEASON";
+  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN" | "NO_CATEGORY_CONTEXT" | "OUT_OF_SEASON" | "SUBSCRIBER";
 };
 
 async function whyShownText(reason: string | null | undefined): Promise<string> {
@@ -138,8 +138,10 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
 export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey: string; conversationId?: string; market: Market; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   if (!isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
-  // The viewer's own switch comes before any campaign: hiding a kind of ad hides it everywhere.
-  if (!(await placementAllowedForViewer(input.actorId, WELCOME_SOURCE_PLACEMENT))) return { cards: [], reason: "HIDDEN" };
+  // A paid subscriber sees no ads; then the viewer's own switch, before any campaign: hiding a
+  // kind of ad hides it everywhere.
+  const audience = await adAudienceFor(input.actorId, input.market.id, WELCOME_SOURCE_PLACEMENT);
+  if (!audience.allowed) return { cards: [], reason: audience.reason };
   if (input.conversationId) {
     const [conversation] = await db.select({ owner: conversations.ownerUserId }).from(conversations).where(eq(conversations.id, input.conversationId));
     if (!conversation || conversation.owner !== input.actorId) return { cards: [], reason: "NOT_OWNER" };
@@ -181,6 +183,9 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
     ))
     .orderBy(desc(listingPromotions.createdAt))
     .limit(50)).filter((row) => isServingCampaign(row, now) && row.sellerId !== input.actorId);
+  // Frequency cap: a campaign already shown to this viewer enough times today waits for tomorrow.
+  const welcomeCapped = await frequencyCappedPromotions(input.actorId, campaigns.map((row) => row.id), now);
+  campaigns.splice(0, campaigns.length, ...campaigns.filter((row) => !welcomeCapped.has(row.id)));
   if (!campaigns.length) return { cards: [], reason: "NO_ELIGIBLE" };
   const listings = await db
     .select({ offer: offers, sellerStatus: users.status })
@@ -291,7 +296,9 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
   if (input.placement === "SEASONAL" && !seasonAt(input.market.id, now)) return { cards: [], reason: "OUT_OF_SEASON" };
   // The viewer's own switch comes before the campaign query, so a paid campaign can never
   // override it, and hiding one placement leaves the others exactly as they were.
-  if (!(await placementAllowedForViewer(input.viewerId, input.placement))) return { cards: [], reason: "HIDDEN" };
+  // A paid subscriber in this market sees no ads on any placement.
+  const audience = await adAudienceFor(input.viewerId, input.market.id, input.placement);
+  if (!audience.allowed) return { cards: [], reason: audience.reason };
   const spec = DISPLAY_PLACEMENTS[input.placement];
   const campaigns = (await db
     .select()
@@ -310,6 +317,8 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       // Product Boost is served only in the labelled search and recommendation slots. A legacy row
       // stored on FEATURED before 0101 is never shown on a display placement (the sidebar).
       row.productTypeSnapshot !== "PRODUCT_BOOST");
+  const displayCapped = await frequencyCappedPromotions(input.viewerId, campaigns.map((row) => row.id), now);
+  campaigns.splice(0, campaigns.length, ...campaigns.filter((row) => !displayCapped.has(row.id)));
   const scored: { id: string; kind: "LISTING" | "STORE"; listingId: string; promotionId: string; score: number }[] = [];
   if (campaigns.length) {
     const listings = await db
@@ -402,7 +411,7 @@ export async function displayPlacementEngagement(input: {
 }) {
   if (input.kind === "STORE") {
     const { storeEngagement } = await import("./promotion-campaigns");
-    return storeEngagement(input.promotionId, input.viewerId);
+    return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement });
   }
   const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
   if (!campaign || campaign.marketId !== input.market.id || !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot))

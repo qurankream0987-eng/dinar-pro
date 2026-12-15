@@ -420,6 +420,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
           categoryId: input.categoryId,
           filters: input.filters as SearchFilter[] | undefined,
           sort: input.sort as SearchSort | undefined,
+          viewerId: context.actorId,
         });
       let listings = await run(input.query);
       // Interest-based ads: only for a signed-in buyer who turned them ON (checked inside).
@@ -746,6 +747,8 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
         ...input,
         filters: input.filters as SearchFilter[] | undefined,
         sort: input.sort as SearchSort | undefined,
+        // Set by the server after the model's arguments, so the model can never choose the viewer.
+        viewerId: context.actorId,
       });
       // An ordinary persisted result set: ordinals, back and refinements keep working.
       return {
