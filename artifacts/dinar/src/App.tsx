@@ -38,6 +38,7 @@ const DuesPage = lazy(() => import("./pages/seller/Dues"));
 const PayoutsPage = lazy(() => import("./pages/seller/Payouts"));
 const AdminMarketsPage = lazy(() => import("./pages/admin/AdminMarkets"));
 const AdminArabMarketsPage = lazy(() => import("./pages/admin/AdminArabMarkets"));
+const AdminSecretsSetupPage = lazy(() => import("./pages/admin/AdminSecretsSetup"));
 const AdminCategoriesPage = lazy(() => import("./pages/admin/AdminCategories"));
 const AdminPromotionsPage = lazy(() => import("./pages/admin/AdminPromotions"));
 const AdminAdPlacementsPage = lazy(() => import("./pages/admin/AdminAdPlacements"));
@@ -87,6 +88,7 @@ const queryClient = new QueryClient({
 const CHAT_ONLY_MODE = true;
 
 const CHAT_ONLY_ADMIN_ROUTES = new Set([
+  "/admin/secrets-setup",
   "/admin/connect",
   "/admin/markets",
   "/admin/arab-markets",
@@ -175,6 +177,7 @@ function Routes() {
       <Route path="/settings">{guard(<SettingsPage />)}</Route>
       <Route path="/connect">{guard(<ConnectPage />)}</Route>
       <Route path="/admin/arab-markets">{guard(<AdminArabMarketsPage />)}</Route>
+      <Route path="/admin/secrets-setup">{guard(<AdminSecretsSetupPage />)}</Route>
       <Route path="/admin/markets">{guard(<AdminMarketsPage />)}</Route>
       <Route path="/admin/connect">{guard(<AdminConnectPage />)}</Route>
       <Route path="/admin/categories">{guard(<AdminCategoriesPage />)}</Route>
@@ -228,6 +231,7 @@ function Routes() {
       <Route path="/seller/dues">{guard(<DuesPage />)}</Route>
       <Route path="/seller/payouts">{guard(<PayoutsPage />)}</Route>
       <Route path="/admin/arab-markets">{guard(<AdminArabMarketsPage />)}</Route>
+      <Route path="/admin/secrets-setup">{guard(<AdminSecretsSetupPage />)}</Route>
       <Route path="/admin/markets">{guard(<AdminMarketsPage />)}</Route>
       <Route path="/admin/categories">{guard(<AdminCategoriesPage />)}</Route>
       <Route path="/admin/promotions">{guard(<AdminPromotionsPage />)}</Route>
