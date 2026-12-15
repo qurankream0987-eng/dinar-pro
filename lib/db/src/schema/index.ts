@@ -377,9 +377,15 @@ export const offers = pgTable(
      */
     searchRevision: bigint("search_revision", { mode: "number" }).default(0).notNull(),
     searchDocumentStale: boolean("search_document_stale").default(true).notNull(),
+    /**
+     * Jassim Ads (migration 0100): when the listing first became PUBLISHED. A trigger fills it; it
+     * is NULL for listings published before 0100, and readers fall back to created_at for those.
+     */
+    publishedAt: timestamp("published_at", { withTimezone: true }),
     ...dates(),
   },
   (t) => [
+    index("offers_seller_published_idx").on(t.sellerId, t.publishedAt).where(sql`${t.publishedAt} IS NOT NULL`),
     index("offers_business_profile_idx").on(t.businessProfileId).where(sql`${t.businessProfileId} IS NOT NULL`),
     check(
       "offers_inventory_valid",

@@ -19,8 +19,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
-import { aiResultSets, businessProfiles, db, listingPromotions, messages, offers, promotionProducts } from "@workspace/db";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { aiResultSets, aiUiBlocks, businessProfiles, db, listingPromotions, messages, offers, promotionProducts } from "@workspace/db";
+import { AD_PLACEMENT_LABELS } from "../../lib/ads/catalog-cells.ts";
+import { parseListingReference, resolveListingReference } from "../../lib/ads/listing-reference.ts";
 import {
   SLOT_CATALOG_PLACEMENT,
   applyDraftChoice,
@@ -111,7 +113,30 @@ export async function adsCatalogRows(marketId: string, now = new Date()): Promis
 
 type OwnSubject = { kind: "LISTING" | "STORE"; id: string; title: string } | null;
 
-/** The subject this seller may promote: an owned published listing or an owned published store. */
+/** How many of the seller's own listings a reference is resolved over (newest published first). */
+const REFERENCE_CANDIDATES = 60;
+
+/** The seller's own listings with their publication time, newest first. */
+async function ownListings(input: { actorId: string; marketId: string; statuses: string[] }) {
+  const published = sql<Date>`coalesce(${offers.publishedAt}, ${offers.createdAt})`;
+  const rows = await db
+    .select({ id: offers.id, data: offers.data, status: offers.status, publishedAt: published })
+    .from(offers)
+    .where(and(eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), inArray(offers.status, input.statuses)))
+    .orderBy(desc(published), desc(offers.id))
+    .limit(REFERENCE_CANDIDATES);
+  return rows.map((row) => ({
+    id: row.id,
+    status: row.status,
+    title: typeof row.data?.title === "string" ? row.data.title : "إعلان",
+    publishedAt: row.publishedAt instanceof Date ? row.publishedAt : new Date(String(row.publishedAt)),
+  }));
+}
+
+/**
+ * The subject this seller may promote: an owned published listing or an owned published store.
+ * Without a subject id the seller's only subject is chosen; with several, none is (the caller asks).
+ */
 export async function ownSubject(input: {
   actorId: string;
   marketId: string;
@@ -124,23 +149,184 @@ export async function ownSubject(input: {
       .from(businessProfiles)
       .where(and(eq(businessProfiles.ownerUserId, input.actorId), eq(businessProfiles.marketId, input.marketId)));
     const published = rows.filter((row) => row.status === "PUBLISHED").map((row) => ({ id: row.id, title: row.name }));
-    const chosen = input.subjectId ? published.find((row) => row.id === input.subjectId) : published[0];
+    const chosen = input.subjectId ? published.find((row) => row.id === input.subjectId) : published.length === 1 ? published[0] : undefined;
     return { subject: chosen ? { kind: "STORE", ...chosen } : null, others: published };
   }
-  const rows = await db
-    .select({ id: offers.id, data: offers.data })
-    .from(offers)
-    .where(and(eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), eq(offers.status, "PUBLISHED")))
-    .orderBy(desc(offers.createdAt))
-    .limit(12);
-  const published = rows.map((row) => ({
-    id: row.id,
-    title: typeof row.data?.title === "string" ? row.data.title : "إعلان",
-  }));
-  // Newest first: a seller who opens a campaign without naming a product gets the latest one,
-  // and every later turn patches only the choice it names.
-  const chosen = input.subjectId ? published.find((row) => row.id === input.subjectId) : published[0];
+  if (input.subjectId) {
+    // Ownership and eligibility are re-read for the one listing named, whatever its age.
+    const [row] = await db
+      .select({ id: offers.id, data: offers.data })
+      .from(offers)
+      .where(and(eq(offers.id, input.subjectId), eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), eq(offers.status, "PUBLISHED")))
+      .limit(1);
+    const others = (await ownListings({ ...input, statuses: ["PUBLISHED"] })).map(({ id, title }) => ({ id, title }));
+    if (!row) return { subject: null, others };
+    return { subject: { kind: "LISTING", id: row.id, title: typeof row.data?.title === "string" ? row.data.title : "إعلان" }, others };
+  }
+  const published = (await ownListings({ ...input, statuses: ["PUBLISHED"] })).map(({ id, title }) => ({ id, title }));
+  // Scenario C: the newest listing is never assumed. One listing is that listing; several are the
+  // seller's choice.
+  const chosen = published.length === 1 ? published[0] : undefined;
   return { subject: chosen ? { kind: "LISTING", ...chosen } : null, others: published };
+}
+
+/** The seller's own listing in view in this conversation (the latest card naming exactly one). */
+async function ownListingInView(conversationId: string, ownedIds: ReadonlySet<string>): Promise<string | null> {
+  const blocks = await db
+    .select({ payload: aiUiBlocks.payload })
+    .from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId))
+    .orderBy(desc(aiUiBlocks.createdAt))
+    .limit(10);
+  for (const block of blocks) {
+    const payload = (block.payload ?? {}) as { resourceId?: unknown; resourceIds?: unknown };
+    const ids = [payload.resourceId, ...(Array.isArray(payload.resourceIds) ? payload.resourceIds : [])].filter((id): id is string => typeof id === "string");
+    const owned = [...new Set(ids.filter((id) => ownedIds.has(id)))];
+    if (owned.length === 1) return owned[0]!;
+    if (owned.length > 1) return null;
+  }
+  return null;
+}
+
+/** The listing of the seller's previous campaign in this market, if any. */
+async function previousCampaignListing(actorId: string, marketId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ listingId: listingPromotions.listingId })
+    .from(listingPromotions)
+    .where(and(eq(listingPromotions.sellerId, actorId), eq(listingPromotions.marketId, marketId)))
+    .orderBy(desc(listingPromotions.createdAt))
+    .limit(1);
+  return row?.listingId ?? null;
+}
+
+/** How long a product choice the seller was shown stays answerable by «الأول». */
+const SUBJECT_PICK_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** The record stored beside the assistant message that asked «أي منتج تقصد؟». */
+function subjectPickRecord(input: { conversationId: string; actorId: string; ids: string[]; campaignType: "PRODUCT" | "STORE" }) {
+  return { conversationId: input.conversationId, ownerId: input.actorId, subjectIds: input.ids, campaignType: input.campaignType, askedAt: new Date().toISOString() };
+}
+
+/** The product list the newest assistant message asked this seller to choose from, if any. */
+async function pendingSubjectPick(conversationId: string, actorId: string, rows?: readonly ConversationMessageRow[]) {
+  const ordered = [...(rows ?? (await conversationRows(conversationId)))].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const newest = ordered.find((row) => row.actor === "ASSISTANT");
+  const record = (newest?.metadata?.adsSubjectPick ?? null) as { conversationId?: unknown; ownerId?: unknown; subjectIds?: unknown; campaignType?: unknown; askedAt?: unknown } | null;
+  if (!record || record.conversationId !== conversationId || record.ownerId !== actorId || !Array.isArray(record.subjectIds)) return null;
+  const askedAt = Date.parse(String(record.askedAt));
+  if (!Number.isFinite(askedAt) || Date.now() - askedAt > SUBJECT_PICK_TTL_MS) return null;
+  return {
+    ids: record.subjectIds.filter((id): id is string => typeof id === "string"),
+    campaignType: (record.campaignType === "STORE" ? "STORE" : "PRODUCT") as "STORE" | "PRODUCT",
+  };
+}
+
+/**
+ * A short reply («الأول», «الثاني», a product name) that answers the product choice this
+ * conversation just showed this seller. Lets the router hand it to the Ads turn before any other
+ * handler reads «الأول» as something else.
+ */
+export async function answersPendingAdsPick(input: { conversationId: string; actorId?: string; message: string }): Promise<boolean> {
+  if (!input.actorId) return false;
+  const words = input.message.trim().split(/\s+/u).filter(Boolean);
+  if (!words.length || words.length > 6) return false;
+  return (await pendingSubjectPick(input.conversationId, input.actorId)) !== null;
+}
+
+const LISTING_STATUS_LABEL: Record<string, string> = {
+  PAUSED: "موقوف مؤقتًا",
+  SOLD_OUT: "نفدت كميته",
+  DRAFT: "مسودة لم تُنشر",
+  ARCHIVED: "مؤرشف",
+  MODERATION_HIDDEN: "مخفي بانتظار المراجعة",
+  MODERATION_REMOVED: "أزيل بقرار المراجعة",
+};
+
+export type ListingPick =
+  | { status: "CHOSEN"; id: string; title: string; via: string }
+  | { status: "ASK"; ids: string[]; titles: string[]; prompt: string }
+  | { status: "NONE"; prompt: string }
+  | { status: "UNSPECIFIED" };
+
+/**
+ * Scenarios A, B and C: which of the seller's own published listings the sentence names. Reads the
+ * seller's listings, the listing in view, the previous campaign and a pending choice on the
+ * server; the sentence only describes. Two equally plausible listings are always asked about.
+ */
+export async function resolveListingForCampaign(input: {
+  conversationId: string;
+  actorId: string;
+  marketId: string;
+  message: string;
+  now?: Date;
+}): Promise<ListingPick> {
+  const now = input.now ?? new Date();
+  const reference = parseListingReference(input.message);
+  const candidates = await ownListings({ actorId: input.actorId, marketId: input.marketId, statuses: ["PUBLISHED"] });
+  const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const needsView = reference?.kind === "IN_VIEW";
+  const needsPrevious = reference?.kind === "PREVIOUS_CAMPAIGN";
+  const pick = reference?.kind === "ORDINAL" ? await pendingSubjectPick(input.conversationId, input.actorId) : null;
+  const resolution = resolveListingReference({
+    message: input.message,
+    reference,
+    candidates,
+    now,
+    inViewId: needsView ? await ownListingInView(input.conversationId, new Set(byId.keys())) : null,
+    previousCampaignListingId: needsPrevious ? await previousCampaignListing(input.actorId, input.marketId) : null,
+    pendingPickIds: pick?.ids ?? null,
+  });
+  const list = (ids: string[]) => ids.map((id, index) => `${index + 1}. «${byId.get(id)?.title ?? "إعلان"}»`).join("\n");
+  const askAll = (lead: string): ListingPick =>
+    candidates.length
+      ? { status: "ASK", ids: candidates.slice(0, 8).map((c) => c.id), titles: candidates.slice(0, 8).map((c) => c.title), prompt: `${lead}\nأي منتج تقصد؟\n${list(candidates.slice(0, 8).map((c) => c.id))}\nقل مثلًا «الأول».` }
+      : { status: "NONE", prompt: "لا توجد لديك إعلانات منشورة في هذا السوق. انشر إعلانك أولًا، ثم أجهز حملته." };
+
+  if (resolution.status === "UNIQUE") {
+    const chosen = byId.get(resolution.id)!;
+    return { status: "CHOSEN", id: chosen.id, title: chosen.title, via: resolution.via };
+  }
+  if (resolution.status === "UNSPECIFIED") return candidates.length ? { status: "UNSPECIFIED" } : askAll("");
+  if (resolution.status === "AMBIGUOUS") {
+    const ids = resolution.ids.slice(0, 8);
+    const lead =
+      resolution.via === "WINDOW"
+        ? "وجدت أكثر من منتج نشرته في ذلك الوقت، ولن أختار عنك."
+        : resolution.via === "LATEST"
+          ? "نشرت أكثر من منتج في الوقت نفسه تقريبًا، ولن أختار عنك."
+          : "أكثر من منتج يطابق كلامك، ولن أختار عنك.";
+    return { status: "ASK", ids, titles: ids.map((id) => byId.get(id)?.title ?? "إعلان"), prompt: `${lead}\nأي منتج تقصد؟\n${list(ids)}\nقل مثلًا «الأول».` };
+  }
+  // NONE: say why, and check whether the listing exists but may not be promoted.
+  if (resolution.reason === "NO_LISTINGS") return askAll("");
+  if (resolution.via === "WINDOW" || resolution.via === "LATEST" || resolution.via === "TITLE") {
+    const blocked = await ownListings({ actorId: input.actorId, marketId: input.marketId, statuses: Object.keys(LISTING_STATUS_LABEL) });
+    const ineligible = resolveListingReference({ message: input.message, reference, candidates: blocked, now });
+    if (ineligible.status === "UNIQUE") {
+      const row = blocked.find((item) => item.id === ineligible.id)!;
+      return askAll(`«${row.title}» ${LISTING_STATUS_LABEL[row.status] ?? "غير منشور"}، ولا يمكن ترويجه الآن. أعد نشره أولًا، أو اختر منتجًا منشورًا.`);
+    }
+  }
+  const why =
+    resolution.via === "WINDOW"
+      ? "لم أجد منتجًا منشورًا نشرته في ذلك الوقت."
+      : resolution.via === "IN_VIEW"
+        ? "لا أرى منتجًا من منتجاتك مفتوحًا في هذه المحادثة."
+        : resolution.via === "PREVIOUS_CAMPAIGN"
+          ? "لا أجد حملة سابقة لمنتج منشور من منتجاتك."
+          : resolution.via === "ORDINAL"
+            ? "لا توجد قائمة منتجات أمامنا الآن لأختار منها بالترتيب."
+            : "لم أجد منتجًا منشورًا يطابق كلامك.";
+  return askAll(why);
+}
+
+/** A live campaign on this listing (pending payment, active or paused): surfaced, never duplicated. */
+async function liveCampaignOn(listingId: string) {
+  const rows = await db
+    .select({ placement: listingPromotions.placementSnapshot, status: listingPromotions.status, expiresAt: listingPromotions.expiresAt })
+    .from(listingPromotions)
+    .where(and(eq(listingPromotions.listingId, listingId), inArray(listingPromotions.status, ["PENDING_PAYMENT", "ACTIVE", "PAUSED"])));
+  return rows;
 }
 
 async function conversationRows(conversationId: string): Promise<ConversationMessageRow[]> {
@@ -515,9 +701,22 @@ export async function adsCampaignConversationTurn(input: {
   forced?: AdsConversationAction;
   subjectId?: string;
 }): Promise<AdsTurnOutcome | null> {
-  const action = input.forced ?? adsCampaignAction(input.message);
+  let action = input.forced ?? adsCampaignAction(input.message);
+  let pickedSubjectId: string | undefined;
   const rows = await conversationRows(input.conversationId);
   const restored = restoreAdsTurn({ conversationId: input.conversationId, rows });
+  // The answer to «أي منتج تقصد؟»: «الثاني» or the product's name opens the campaign for it. Only
+  // a choice list this conversation showed this seller, as its latest answer, is answered this way.
+  if (!action) {
+    const pending = await pendingSubjectPick(input.conversationId, input.actorId, rows);
+    if (pending) {
+      const pick = await resolveListingForCampaign({ conversationId: input.conversationId, actorId: input.actorId, marketId: input.market.id, message: input.message });
+      if (pick.status === "CHOSEN" && pick.via !== "ONLY_ONE") {
+        action = { kind: "OPEN", campaignType: "PRODUCT" };
+        pickedSubjectId = pick.id;
+      }
+    }
+  }
   // A slot, a duration or a budget question is an Ads turn only inside a campaign this
   // conversation already holds: outside it, the rest of the conversation keeps its routing.
   // An approval word is an Ads approval only inside a campaign this conversation already holds;
@@ -603,7 +802,42 @@ export async function adsCampaignConversationTurn(input: {
     // A named shelf shape already set the type and the subject kind; it is not overwritten here.
     if (!shelfNamed) draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
     const kind = shelfNamed ? SHELF_PROFILES[shelfNamed].subject : resolved.campaignType === "STORE" ? "STORE" : "LISTING";
-    const subjectId = input.subjectId ?? draft.subjectId;
+    let subjectId = input.subjectId ?? pickedSubjectId ?? null;
+    if (!subjectId && kind === "LISTING") {
+      // Scenarios A–C: «المنتج الذي نشرته قبل يومين», «هالمنتج», «نفس المنتج السابق» are resolved
+      // over the seller's own published listings; a sentence that names none keeps the draft's.
+      const pick = await resolveListingForCampaign({ conversationId: input.conversationId, actorId: input.actorId, marketId: input.market.id, message: input.message });
+      if (pick.status === "CHOSEN") subjectId = pick.id;
+      else if (pick.status === "ASK")
+        return {
+          turn: surfaceTurn({
+            resultSetId: randomUUID(),
+            resourceIds: pick.ids,
+            prompt: pick.prompt,
+            query: {
+              kind: "ADS_CAMPAIGN",
+              ownerId: input.actorId,
+              view: "SUBJECT_PICK",
+              subjectIds: pick.ids,
+              campaignType: "PRODUCT",
+              adsSubjectPick: subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids: pick.ids, campaignType: "PRODUCT" }),
+            },
+          }),
+          taskSession: null,
+          pendingStop: null,
+          card: null,
+          refusal: null,
+        };
+      else if (pick.status === "NONE")
+        return {
+          turn: surfaceTurn({ resultSetId: randomUUID(), resourceIds: [], prompt: pick.prompt, query: { kind: "ADS_CAMPAIGN", ownerId: input.actorId, view: "NO_SUBJECT" } }),
+          taskSession: null,
+          pendingStop: null,
+          card: null,
+          refusal: "NO_SUBJECT",
+        };
+      else subjectId = draft.subjectId ?? null;
+    } else if (!subjectId) subjectId = draft.subjectId ?? null;
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind, subjectId });
     if (!owned.others.length)
       return {
@@ -627,7 +861,14 @@ export async function adsCampaignConversationTurn(input: {
           resultSetId: randomUUID(),
           resourceIds: owned.others.map((item) => item.id),
           prompt: `أي ${kind === "STORE" ? "متجر" : "إعلان"} تريد ترويجه؟\n${owned.others.map((item, index) => `${index + 1}. «${item.title}»`).join("\n")}\nقل مثلًا «الأول».`,
-          query: { kind: "ADS_CAMPAIGN", ownerId: input.actorId, view: "SUBJECT_PICK", subjectIds: owned.others.map((item) => item.id) },
+          query: {
+            kind: "ADS_CAMPAIGN",
+            ownerId: input.actorId,
+            view: "SUBJECT_PICK",
+            subjectIds: owned.others.map((item) => item.id),
+            campaignType: kind === "STORE" ? "STORE" : "PRODUCT",
+            adsSubjectPick: subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids: owned.others.map((item) => item.id), campaignType: kind === "STORE" ? "STORE" : "PRODUCT" }),
+          },
         }),
         taskSession: null,
         pendingStop: null,
@@ -636,6 +877,14 @@ export async function adsCampaignConversationTurn(input: {
       };
     }
     draft = applyDraftChoice(draft, { kind: "SUBJECT", subjectId: owned.subject.id, subjectTitle: owned.subject.title }).draft;
+    if (owned.subject.kind === "LISTING") {
+      // An existing campaign on this product is shown, never silently duplicated.
+      const live = await liveCampaignOn(owned.subject.id);
+      if (live.length)
+        note.push(
+          `«${owned.subject.title}» عليه حملة ${live.map((row) => `${row.status === "ACTIVE" ? "نشطة" : row.status === "PAUSED" ? "موقوفة مؤقتًا" : "بانتظار الدفع"} في «${AD_PLACEMENT_LABELS[row.placement as keyof typeof AD_PLACEMENT_LABELS] ?? row.placement}» حتى ${row.expiresAt.toISOString().slice(0, 10)}`).join("، ")}. لن أنشئ حملة مكررة على الموضع نفسه؛ قل «تفاصيل الحملة» لرؤيتها.`,
+        );
+    }
   }
 
   if (resolved.kind === "SLOT") {
@@ -650,6 +899,30 @@ export async function adsCampaignConversationTurn(input: {
     const kind = draft.campaignType === "STORE" ? "STORE" : "LISTING";
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind });
     if (owned.subject) draft = applyDraftChoice(draft, { kind: "SUBJECT", subjectId: owned.subject.id, subjectTitle: owned.subject.title }).draft;
+    else if (owned.others.length > 1) {
+      // Still no product chosen: the one missing answer is asked again, never guessed, and no
+      // campaign is prepared or priced for a product the seller did not pick.
+      const ids = owned.others.slice(0, 8).map((item) => item.id);
+      return {
+        turn: surfaceTurn({
+          resultSetId: randomUUID(),
+          resourceIds: ids,
+          prompt: `قبل ذلك: أي ${kind === "STORE" ? "متجر" : "منتج"} تريد ترويجه؟\n${owned.others.slice(0, 8).map((item, index) => `${index + 1}. «${item.title}»`).join("\n")}\nقل مثلًا «الأول».`,
+          query: {
+            kind: "ADS_CAMPAIGN",
+            ownerId: input.actorId,
+            view: "SUBJECT_PICK",
+            subjectIds: ids,
+            campaignType: kind === "STORE" ? "STORE" : "PRODUCT",
+            adsSubjectPick: subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids, campaignType: kind === "STORE" ? "STORE" : "PRODUCT" }),
+          },
+        }),
+        taskSession: null,
+        pendingStop: null,
+        card: null,
+        refusal: null,
+      };
+    }
   }
   if (!draft.slot) {
     const preferred: AdSlot[] = ["MAIN", "SIDEBAR", "TOP_BAR"];

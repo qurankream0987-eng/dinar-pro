@@ -9,6 +9,7 @@
  * Pure: no database, no network, no model, no clock.
  */
 
+import { namesListingToPromote, stripListingReferenceText } from "../../lib/ads/listing-reference";
 import { foldArabicLetters, normalizeDigits } from "../arabic-normalization.ts";
 import {
   AD_SLOTS,
@@ -119,10 +120,15 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
 
   if (/(?:موافق|وافق|اعتمد|اطلق|شغلها|انشرها)/u.test(text)) return { kind: "APPROVE" };
 
-  const slot = adsSlotIn(text);
+  // «قبل يومين», «امس», «الأسبوع الماضي» say when a listing was published, never how long a
+  // campaign runs: a sentence that names a listing to promote opens the campaign for that listing.
+  if (namesListingToPromote(message)) return { kind: "OPEN", campaignType: "PRODUCT" };
+  const choiceText = stripListingReferenceText(text);
+
+  const slot = adsSlotIn(choiceText);
   if (slot) return { kind: "SLOT", slot };
 
-  const days = adsDaysIn(text);
+  const days = adsDaysIn(choiceText);
   if (days !== null) return { kind: "DAYS", days };
 
   // Opening: the seller names what to promote. The subject stays with the caller (its own listings).

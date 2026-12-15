@@ -2716,6 +2716,11 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
               ...((toolResult.query as { adsPendingStop?: unknown } | null)?.adsPendingStop
                 ? { adsPendingStop: (toolResult.query as { adsPendingStop: unknown }).adsPendingStop }
                 : {}),
+              // Jassim Ads: the product list the seller was just asked to choose from, so «الثاني»
+              // in the next turn answers it.
+              ...((toolResult.query as { adsSubjectPick?: unknown } | null)?.adsSubjectPick
+                ? { adsSubjectPick: (toolResult.query as { adsSubjectPick: unknown }).adsSubjectPick }
+                : {}),
             },
           })
           .returning();

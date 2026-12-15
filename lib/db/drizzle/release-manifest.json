@@ -398,5 +398,9 @@
   {
     "tag": "0099_ad_market_wide_catalog_scope",
     "sha256": "f08cc5307652e9594c78ee2f447cd670a6e8b8a007cc67bd1b36379d08bd8c16"
+  },
+  {
+    "tag": "0100_offer_published_at",
+    "sha256": "2ddc8a6e5f33c61e6f44fb555a3e4729f873fb4f89b6b436f5830a2e5d7ea3d6"
   }
 ]

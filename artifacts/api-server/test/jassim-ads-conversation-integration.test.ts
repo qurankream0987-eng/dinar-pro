@@ -147,13 +147,23 @@ let firstSubject = "";
 
 test("JC-01 natural language opens the seller's campaign from the real route", async () => {
   conv = await conversation(seller);
-  const reply = await turn(seller, conv, "جاسم، أريد أن أروج بضاعتي");
+  // Scenario C: with two published listings and none named, the newest is never assumed; the
+  // seller is asked which one, and another seller's listing is never offered.
+  const asked = await turn(seller, conv, "جاسم، أريد أن أروج بضاعتي");
+  assert.equal(asked.status, 200, asked.raw);
+  assert.equal(asked.card, null, "no campaign card before the seller chooses the product");
+  assert.match(asked.body, /أي (?:منتج|إعلان)/);
+  assert.ok(asked.body.includes(`آيفون 13 برو ${run}`) && asked.body.includes(`لابتوب لينوفو ${run}`), asked.body);
+  assert.ok(!asked.raw.includes(foreign), "another seller's listing is never offered");
+  const offered = (asked.payload.resourceIds ?? []) as string[];
+  assert.deepEqual([...offered].sort(), [phone, laptop].sort());
+  const reply = await turn(seller, conv, "الأول");
   assert.equal(reply.status, 200, reply.raw);
   assert.equal(reply.payload.surface, "PROMOTION", reply.raw);
   assert.equal(reply.card?.disclosure, "SELLER_BUILDER");
   assert.ok(["MAIN", "SIDEBAR", "TOP_BAR"].includes(reply.card?.slot?.key), reply.raw);
   firstSubject = String(reply.card?.subject?.id ?? "");
-  assert.ok([phone, laptop].includes(firstSubject), "the subject is one of this seller's own listings");
+  assert.equal(firstSubject, offered[0], "«الأول» is the first listing the seller was shown");
   assert.notEqual(firstSubject, foreign, "another seller's listing is never the subject");
   assert.equal(reply.card?.state, "DRAFT");
   const stored = await storedSnapshot(conv);
@@ -302,6 +312,8 @@ test("JC-15 «موافق» outside a campaign draft is not an Ads approval", asy
 test("JC-16 a valid creative passes the content rules and waits for review before it may serve", async () => {
   const fresh = await conversation(seller);
   await turn(seller, fresh, "جاسم، أريد أن أروج بضاعتي");
+  // This seller has two listings: the product is chosen once, then never asked again.
+  await turn(seller, fresh, "الأول");
   await turn(seller, fresh, "اجعل الحملة لمدة أسبوع");
   const reply = await turn(seller, fresh, "جهّز الإعلان");
   assert.equal(reply.status, 200, reply.raw);

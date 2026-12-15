@@ -128,6 +128,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // Ads market-wide catalog scope: one widened CHECK only; the three market-wide ad placements may
   // carry a NULL category, so the approved catalog seed agrees with the schema. No row changes.
   { tag: "0099_ad_market_wide_catalog_scope", sha256: "f08cc5307652e9594c78ee2f447cd670a6e8b8a007cc67bd1b36379d08bd8c16" },
+  // Ads listing reference: one nullable publication-time column on offers, a trigger that fills it
+  // the first time a listing is PUBLISHED, and one partial index. No existing row is rewritten.
+  { tag: "0100_offer_published_at", sha256: "2ddc8a6e5f33c61e6f44fb555a3e4729f873fb4f89b6b436f5830a2e5d7ea3d6" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
