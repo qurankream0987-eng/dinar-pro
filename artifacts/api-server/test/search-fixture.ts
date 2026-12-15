@@ -3,6 +3,9 @@
  * (strictly increasing, inserted in creation order, never updated before capture) and campaigns,
  * so the pre-C1 in-memory search and the PostgreSQL search can be compared result by result.
  */
+// Outside Replit the fixture photos need the loopback S3-compatible storage (it never keeps the
+// process alive); on Replit or with a configured provider this import does nothing.
+import "./local-object-storage";
 import { eq } from "drizzle-orm";
 import { db, listingPromotions, marketplacePolicyRules, markets, offers, promotionProducts, users } from "@workspace/db";
 import { storedPublicListingPhoto } from "./listing-photo-fixture";

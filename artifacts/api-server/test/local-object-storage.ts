@@ -18,6 +18,11 @@ export const localObjectStorage = configured
       corsLoopbackOrigins: true,
     });
 
+// The loopback server must never be what keeps a suite's process alive: a suite that finishes its
+// tests exits with its real status instead of hanging until the runner's timeout. An in-flight
+// request still holds the event loop, and suites that call close() keep doing so.
+localObjectStorage?.unref();
+
 if (localObjectStorage)
   Object.assign(process.env, {
     OBJECT_STORAGE_PROVIDER: "s3",

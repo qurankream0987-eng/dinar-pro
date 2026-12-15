@@ -431,7 +431,11 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: real interest marked re
   // No store yet: honest answer, nothing invented.
   const store = await turn("روّج لمتجري");
   assert.match(store.body, /لا يوجد لديك متجر/);
-  // Results card per placement after a paid campaign (the listing already has its uploaded photo).
+  // Results card per placement after a paid campaign. This listing was published without a photo
+  // (for the photo tip above); the sidebar shows one, so the seller adds a photo stored by Jassim first.
+  const added = await uploadListingPhoto(base, seller.cookie);
+  const [own] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
+  await db.update(offers).set({ data: { ...(own!.data as Record<string, unknown>), imageUrl: added, imageUrls: [added] } }).where(eq(offers.id, listingId));
   const { checkout: c } = await checkout(seller, subjectL(listingId), [{ productId: sidebar.id, days: 2 }, { productId: search.id }]);
   await pay(c.data.campaignId, seller.id, `gs_${run}`, "10.000");
   const report = await turn("كيف تسير حملاتي");

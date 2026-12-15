@@ -102,8 +102,10 @@ const PLACEMENT_WORDS: [RegExp, AdPlacement][] = [
   [/\bhero\b|(?:ال)?اعلان (?:ال)?رئيسي|(?:ال)?رئيسي/u, "HERO"],
   [/sidebar|(?:ال)?شريط (?:ال)?جانبي|(?:ال)?جانبي/u, "SIDEBAR"],
   [/top\s*bar|(?:شريط|شريطه) (?:ال)?منتجات|(?:ال)?منتجات (?:ال)?مروجه/u, "TOP_BAR"],
-  [/product boost|ترويج منتج/u, "PRODUCT_BOOST"],
-  [/store boost|ترويج متجر/u, "STORE_BOOST"],
+  // The product names «ترويج منتج» / «ترويج متجر» only: the possessive «ترويج منتجي» / «ترويج متجري»
+  // is the seller's general request for their own listing or store plan, not a named placement.
+  [/product boost|ترويج منتج(?![يى])/u, "PRODUCT_BOOST"],
+  [/store boost|ترويج متجر(?![يى])/u, "STORE_BOOST"],
   [/featured store|متجر مميز/u, "FEATURED_STORE"],
   [/category sponsorship|رعايه فئه|رعايه (?:ال)?فئه/u, "CATEGORY_SPONSORSHIP"],
   [/seasonal|موسمي|موسميه/u, "SEASONAL"],

@@ -154,11 +154,13 @@ test("STOP-NOP-01 a stop that changes nothing spends nothing", async () => {
   const listingId = await publish(seller, `هاتف بدون تغيير ${run}`);
   const { checkout: c } = await checkout(seller, { kind: "LISTING", listingId }, [{ productId: hero.id }]);
   await pay(c.data.campaignId, seller.id, `nop_${run}`, "25.000");
-  // Cancel first, so a second stop has nothing to cancel.
-  await db.update(listingPromotions).set({ status: "CANCELLED", endedAt: new Date() }).where(eq(listingPromotions.campaignId, c.data.campaignId));
   const conv = await conversation(seller);
   const ask = await turn(seller, conv, "أوقف الحملة");
   assert.match(ask.body, /أوقف|تأكيد|نعم/, ask.raw);
+  // The placement ends between the question and the answer, so the confirmed stop has nothing left
+  // to cancel. (A campaign whose placements are already all cancelled is not active, and is never
+  // offered for stopping: the seller is told so and no confirmation is pending.)
+  await db.update(listingPromotions).set({ status: "CANCELLED", endedAt: new Date() }).where(eq(listingPromotions.campaignId, c.data.campaignId));
   const confirm = await turn(seller, conv, "نعم");
   assert.match(confirm.body, /لم يتغير شيء/, confirm.raw);
   assert.doesNotMatch(confirm.body, /أوقفت/, confirm.raw);

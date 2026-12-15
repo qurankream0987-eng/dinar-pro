@@ -53,9 +53,14 @@ const SELL_STOCK = /عندي\s+(\d{1,6})\s+(?:قطعه|قطع|حبه|حبات|و
 const STORE = /(?:روّج|روج|اعلن|سوق|سوّق|اسوق|تسويق|ترويج)\s+(?:لي\s+)?(?:ل|عن\s+)?متجري|(?:ترويج|تسويق|اعلان)\s+(?:لل)?متجر(?:ي)?(?:\s|$)/u;
 /** Jassim Go Sell for Me phrasing: more customers / more sales for this product, service or offer. */
 const GROW = /(?:اريد|ابي|ابغي|بدي|ودي)\s+(?:زبائن|عملاء|مشترين|زباين)\s+(?:اكثر|اكتر)|(?:كيف|ساعدني)\s+(?:ازيد|ارفع|ابيع)\s+(?:فرص\s+)?(?:بيع|مبيعات)?\s*(?:هذا|هذه|هاد|المنتج|الخدمه|العرض)|ساعدني\s+ابيع\s+(?:هذا|هذه|المنتج|الخدمه|العرض|مخزون)/u;
+/** The sentence points at one listing (the one in view or a named one), not the whole account. */
+const NAMES_ONE_LISTING = /(?:^|\s)(?:ل|ل?ه)?(?:هذا|هذه|هاد|هادا|المنتج|الخدمه|العرض)(?:\s|$)|(?:^|\s)لل(?:منتج|خدمه|عرض)(?:\s|$)/u;
 const REPORT = /(?:كيف|شو|ما)\s+(?:تسير|اداء|نتائج|وضع)\s+(?:ال)?(?:حملات[يى]?|حملتي|ترويج[يى]?|الترويج)|تقرير\s+(?:ال)?(?:تسويق|ترويج|حملات)/u;
-/** «أريد التحكم بإعلاناتي», «إعدادات إعلاناتي»: the viewer's own per-placement switch. */
-const PREFERENCES = /(?:تحكم|اعدادات|اعداد|ضبط)\s+(?:في\s+|ب)?(?:ال)?اعلانات|(?:ال)?اعلانات\s+(?:ال)?تي\s+(?:تظهر|اراها)|اعلاناتي/u;
+/**
+ * «أريد التحكم بإعلاناتي», «إعدادات إعلاناتي»: the viewer's own per-placement switch. A bare
+ * «إعلاناتي» / «اعرض إعلاناتي» is the seller's own listings (seller management), never this card.
+ */
+const PREFERENCES = /(?:تحكم|اعدادات|اعداد|ضبط)\s+(?:في\s+|ب)?(?:ال)?اعلانات|(?:ال)?اعلانات\s+(?:ال)?تي\s+(?:تظهر|اراها)/u;
 
 const ORDINALS: [RegExp, number][] = [
   [/(?:^|\s)(?:لل|ل|ال)?(?:اول|الاولى|1)(?:\s|$)/u, 0],
@@ -214,21 +219,10 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
   if (intent === "PLAN") {
     const t = normalizeAdsText(input.message);
     const index = ORDINALS.find(([pattern]) => pattern.test(t))?.[1];
-    const target = listings.length === 1
-      ? listings[0]
-      : index !== undefined
-        ? listings[index]
-        : await listingInView(input.conversationId, listings.map((item) => item.id)).then((id) => listings.find((item) => item.id === id));
-    if (!target)
-      return makeSellerContextResult(context, cards, `أي منتج تريد ترويجه؟ افتح الإعلان أو قل «روّج للأول».\n${listings.map((item, i) => `${i + 1}. «${item.title}»`).join("\n")}`);
-    const quantity = t.match(SELL_STOCK)?.[1];
-    const lead = quantity
-      ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
-      : `خطة ترويج «${target.title}» داخل جاسم.`;
-    const stock = quantity || /مخزون|ابيع|بيع/.test(t);
-    // «أريد زبائن أكثر» is the Go Sell service: the engine's own scoring over the seller's
-    // listings and the aggregated waiting-buyer count, before any campaign card is opened.
-    if (GROW.test(t)) {
+    // A general «أريد زبائن أكثر» is the Go Sell service: the engine's own scoring over the
+    // seller's listings and the aggregated waiting-buyer count, before any campaign card is opened.
+    // A sentence that points at one listing («لهذا المنتج», «للثاني») keeps that listing's plan card.
+    if (GROW.test(t) && index === undefined && !NAMES_ONE_LISTING.test(t)) {
       const plan = await goSellPlanFor({ sellerId: input.actorId, market: input.market });
       return {
         tool: "sellerListingManagement",
@@ -244,6 +238,18 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
         },
       };
     }
+    const target = listings.length === 1
+      ? listings[0]
+      : index !== undefined
+        ? listings[index]
+        : await listingInView(input.conversationId, listings.map((item) => item.id)).then((id) => listings.find((item) => item.id === id));
+    if (!target)
+      return makeSellerContextResult(context, cards, `أي منتج تريد ترويجه؟ افتح الإعلان أو قل «روّج للأول».\n${listings.map((item, i) => `${i + 1}. «${item.title}»`).join("\n")}`);
+    const quantity = t.match(SELL_STOCK)?.[1];
+    const lead = quantity
+      ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
+      : `خطة ترويج «${target.title}» داخل جاسم.`;
+    const stock = quantity || /مخزون|ابيع|بيع/.test(t);
     if (surfaceOnly) {
       const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
       if (opened) return storedAdsTurn(opened);

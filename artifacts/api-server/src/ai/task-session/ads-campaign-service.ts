@@ -750,6 +750,9 @@ export async function adsCampaignConversationTurn(input: {
         : "لم تُجهّز الحملة بعد. قل «جهّز الإعلان» بعد اكتمال الاختيارات.",
     "يمكنك تغيير الموضع أو المدة في أي وقت دون إعادة بقية الاختيارات.",
   );
+  // The recorded review is told to the seller: a creative that passed the content rules still waits
+  // for a reviewer, so nothing is shown to anyone until it is approved.
+  if (review && !review.servable) lines.push("الإعلان اجتاز قواعد المحتوى، وسيُراجَع قبل أن يظهر لأي أحد.");
 
   return {
     turn: surfaceTurn({
