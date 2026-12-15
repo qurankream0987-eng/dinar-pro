@@ -1737,7 +1737,7 @@ const MessageTurn = memo(function MessageTurn({
           (message.body || chip) &&
           !message.id.startsWith("local-assistant") && (
             <div className="ai-message-actions">
-              {message.body && <button
+              {message.body && !message.blocks?.length && <button
                 type="button"
                 aria-label={copied ? "تم نسخ الرد" : "نسخ الرد"}
                 title="نسخ الرد"

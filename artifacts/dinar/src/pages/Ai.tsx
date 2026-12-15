@@ -3107,12 +3107,11 @@ export default function AiPage() {
                         type="button"
                         aria-label="الانتقال لبداية الرسالة أو للأعلى"
                         title="الانتقال لبداية الرسالة أو للأعلى"
-                        className={`${iconButtonClass("outline")} pointer-events-auto gap-1.5 px-3 shadow-md backdrop-blur-sm`}
+                        className="ai-jump-button pointer-events-auto"
                         onClick={jumpToTopOrMessageStart}
                         data-testid="button-scroll-up"
                       >
-                        <ArrowUp size={16} aria-hidden />
-                        <span className="text-xs font-semibold">للأعلى</span>
+                        <ArrowUp size={15} aria-hidden />
                       </button>
                     )}
                     {showJumpToBottom && (
@@ -3120,14 +3119,12 @@ export default function AiPage() {
                         type="button"
                         aria-label={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
                         title={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
-                        className={`${iconButtonClass("outline")} pointer-events-auto gap-1.5 px-3 shadow-md backdrop-blur-sm`}
+                        className="ai-jump-button pointer-events-auto"
+                        data-streaming={streaming || undefined}
                         onClick={jumpToLatest}
                         data-testid="button-return-to-latest"
                       >
-                        <ArrowDown size={16} aria-hidden />
-                        <span className={streaming ? "text-xs font-semibold" : "text-xs font-semibold"}>
-                          {streaming ? "رد جديد" : "للأسفل"}
-                        </span>
+                        <ArrowDown size={15} aria-hidden />
                       </button>
                     )}
                   </div>
