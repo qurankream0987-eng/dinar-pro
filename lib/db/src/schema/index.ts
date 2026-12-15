@@ -4433,12 +4433,15 @@ export const promotionCampaigns = pgTable(
     refundReviewMinor: integer("refund_review_minor").default(0).notNull(),
     failureCode: text("failure_code"),
     idempotencyKey: text("idempotency_key").notNull(),
+    /** Jassim Ads (0102): the conversation the seller authorised this campaign in, when there was one. */
+    conversationId: text("conversation_id"),
     ...dates(),
   },
   (t) => [
     uniqueIndex("promotion_campaigns_seller_idempotency_unique").on(t.sellerId, t.idempotencyKey),
     uniqueIndex("promotion_campaigns_payment_reference_unique").on(t.paymentProviderKey, t.paymentReference).where(sql`${t.paymentReference} IS NOT NULL`),
     index("promotion_campaigns_seller_idx").on(t.sellerId, t.createdAt),
+    index("promotion_campaigns_conversation_idx").on(t.conversationId, t.createdAt).where(sql`${t.conversationId} IS NOT NULL`),
     check("promotion_campaigns_subject_valid", sql`(${t.subjectKind} = 'LISTING' AND ${t.listingId} IS NOT NULL AND ${t.businessId} IS NULL) OR (${t.subjectKind} = 'STORE' AND ${t.businessId} IS NOT NULL AND ${t.listingId} IS NULL)`),
     check("promotion_campaigns_status_valid", sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PARTIAL', 'ENDED', 'CANCELLED', 'PAYMENT_FAILED')`),
     check("promotion_campaigns_payment_status_valid", sql`${t.paymentStatus} IN ('PROVIDER_PENDING', 'PROVIDER_PAID', 'PROVIDER_FAILED', 'PROVIDER_REFUNDED', 'PROVIDER_DISPUTED')`),

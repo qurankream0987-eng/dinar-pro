@@ -2721,6 +2721,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
               ...((toolResult.query as { adsSubjectPick?: unknown } | null)?.adsSubjectPick
                 ? { adsSubjectPick: (toolResult.query as { adsSubjectPick: unknown }).adsSubjectPick }
                 : {}),
+              // Jassim Ads: an extension quoted to the seller, so the next «موافق» authorises exactly it.
+              ...((toolResult.query as { adsPendingExtension?: unknown } | null)?.adsPendingExtension
+                ? { adsPendingExtension: (toolResult.query as { adsPendingExtension: unknown }).adsPendingExtension }
+                : {}),
             },
           })
           .returning();

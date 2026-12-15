@@ -931,7 +931,9 @@ export async function campaignResults(actorId: string, market: Market, campaignI
     const paymentNote =
       campaign.paymentStatus === "PROVIDER_PENDING"
         ? "لم يُخصم شيء بعد."
-        : campaign.paymentStatus === "PROVIDER_PAID"
+        : campaign.paymentStatus === "PROVIDER_PAID" && campaign.paymentProviderKey === "ADS_WALLET_SANDBOX"
+          ? "دُفعت من رصيد محفظة الإعلانات التجريبي بموافقتك؛ لا تنتقل أموال حقيقية في هذه النسخة."
+          : campaign.paymentStatus === "PROVIDER_PAID"
           ? campaign.refundReviewMinor > 0
             ? "وصل الدفع. بعض المواضع لم تبدأ وسُجّلت لمراجعة الاسترداد؛ لم يُسترد شيء بعد."
             : "وصل الدفع وأكّده مزود الدفع."

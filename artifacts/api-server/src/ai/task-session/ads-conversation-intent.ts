@@ -26,10 +26,16 @@ export type AdsConversationAction =
   | { kind: "PREPARE" }
   | { kind: "APPROVE" }
   | { kind: "LIST_CAMPAIGNS"; scope: "ACTIVE" | "PAST" | "ALL" }
-  | { kind: "CAMPAIGN_DETAILS"; index?: number }
+  | { kind: "CAMPAIGN_DETAILS"; index?: number; campaignId?: string }
   | { kind: "STOP_CAMPAIGN" }
   | { kind: "CONFIRM_STOP" }
-  | { kind: "CANCEL_STOP" };
+  | { kind: "CANCEL_STOP" }
+  /** «أخفِ بطاقة الحملة»: the card leaves the conversation; the campaign and its money do not move. */
+  | { kind: "HIDE_CARD" }
+  /** «أعد بطاقة حملتي»: the card comes back, rebuilt from what the server holds now. */
+  | { kind: "SHOW_CARD" }
+  /** «مدّد/جدّد الحملة السابقة أسبوعًا» / «زد ميزانية الحملة»: one more paid period, same product and placement. */
+  | { kind: "EXTEND"; days?: number };
 
 /** Letters folded and digits normalised, punctuation removed: «الشريط العلوي؟» reads as words. */
 export function normalizeAdsSentence(message: string): string {
@@ -68,18 +74,29 @@ export function adsSlotIn(message: string): AdSlot | null {
 
 export function adsDaysIn(message: string): number | null {
   const text = normalizeAdsSentence(message);
-  const digits = text.match(/(\d{1,3})\s*(?:يوم|يوما|ايام)/u);
+  const digits = text.match(/(\d{1,3})\s*(?:يوم|يوما|ايام|days?\b)/iu);
   if (digits) {
     const days = Number(digits[1]);
     return Number.isInteger(days) && days >= 1 && days <= 365 ? days : null;
   }
   for (const [pattern, days] of DAY_WORDS) if (pattern.test(text)) return days;
+  if (/\b(?:a|one)\s+week\b/iu.test(text)) return 7;
+  if (/\btwo\s+weeks\b/iu.test(text)) return 14;
+  if (/\b(?:a|one)\s+month\b/iu.test(text)) return 30;
   return null;
 }
 
-const STOP = /(?:اوقف|ايقاف|وقف|اوقفها|الغاء|الغي|الغها)\s*(?:ال)?(?:حمله|الحمله|اعلان|الاعلان)/u;
+const STOP = /(?:اوقف|ايقاف|وقف|اوقفها|الغاء|الغي|الغها)\s*(?:هذا\s*|هذه\s*|هاد\s*|هاذا\s*|هاي\s*)?(?:ال|هال)?(?:حمله|الحمله|اعلان|الاعلان)|\b(?:stop|pause|cancel)\s+(?:this\s+|that\s+|my\s+|the\s+)?(?:ad|campaign)\b/iu;
 const CONFIRM_STOP = /^(?:نعم|اجل|اكيد|تمام|موافق|اوقفها|اوقفيه|الغيها|الغيه|نعم\s+اوقفها|نعم\s+الغها)$/u;
 const CANCEL_STOP = /^(?:لا|لا\s+توقف|الغ\s+الطلب|تراجع|خلاص\s+لا|مش\s+الان)$/u;
+
+const CARD = "(?:ال)?بطاق(?:ه|ات)?";
+const HIDE_CARD = new RegExp(`(?:اخف|اخفي|اخفاء|خبي|خبئ|شيل|ازل|ازيل|سكر|hide)\\s*(?:لي\\s*)?(?:هذه\\s*|هاي\\s*)?${CARD}|\\bhide\\s+(?:the\\s+|my\\s+)?(?:campaign\\s+)?card\\b`, "iu");
+const SHOW_CARD = new RegExp(
+  `(?:اعد|اعيد|ارجع|رجع|رجعلي|اظهر|اعرض|وريني|ورني|افتح|هات|جيب|show|restore)\\s*(?:لي\\s*)?${CARD}|\\b(?:show|restore|bring\\s+back)\\s+(?:the\\s+|my\\s+)?(?:campaign\\s+)?card\\b`,
+  "iu",
+);
+const EXTEND = /(?:^|\s)(?:مدد|مددها|تمديد|مد|جدد|جددها|تجديد)\s*(?:لي\s*)?(?:ال)?(?:حمله|حملتي|اعلان|اعلاني)|(?:^|\s)(?:زد|زيد|زود|ارفع|زياده)\s*(?:لي\s*)?(?:في\s*)?(?:ميزانيه|ميزانيتي|مده)(?:\s|$)|(?:^|\s)(?:اضف|زيد|زد)\s+(?:\S+\s+){0,2}(?:لل|الى\s+ال|على\s+ال)(?:حمله|حملتي)|\b(?:extend|renew|top\s*up\s+(?:the\s+)?budget|increase\s+(?:the\s+)?budget)\b/iu;
 
 export function adsCampaignAction(message: string): AdsConversationAction | null {
   const text = normalizeAdsSentence(message);
@@ -89,6 +106,16 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
   if (CONFIRM_STOP.test(text)) return { kind: "CONFIRM_STOP" };
 
   if (STOP.test(text)) return { kind: "STOP_CAMPAIGN" };
+
+  // The campaign card: hiding it is presentation only; asking for it back rebuilds it from the server.
+  if (HIDE_CARD.test(text)) return { kind: "HIDE_CARD" };
+  if (SHOW_CARD.test(text)) return { kind: "SHOW_CARD" };
+
+  // More of the same campaign: a fixed-price placement grows by duration, paid as one more period.
+  if (EXTEND.test(text)) {
+    const days = adsDaysIn(text);
+    return { kind: "EXTEND", ...(days !== null ? { days } : {}) };
+  }
 
   // A question about this campaign's own numbers is a details request: the answer comes from the
   // recorded events, never from an estimate.

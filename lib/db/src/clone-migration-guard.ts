@@ -134,6 +134,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0101 (2026-12-15): Product Boost is its own placement. Additive: widens
   // promotion_products_type_placement with ('PRODUCT_BOOST','PRODUCT_BOOST'); the legacy pair stays valid.
   { tag: "0101_product_boost_placement", sha256: "66e81d1e92a997d301f5ccf18fcf9e5591bc39c682080870295018c8ab99ec30" },
+  // 0102 (2026-12-16): a Jassim Ads campaign remembers the conversation it was authorised in.
+  // Additive: one nullable column on promotion_campaigns and one partial index. No row changes.
+  { tag: "0102_promotion_campaign_conversation", sha256: "c770a16785dbfc5fb2bb3335c5eabe6000fd496c8b2116f84a01a564786c4a3e" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

@@ -17,7 +17,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
-import { commercialAccounts, commercialLedger, db, listingPromotions, offers, promotionProducts, users } from "@workspace/db";
+import { commercialAccounts, commercialLedger, db, listingPromotions, offers, promotionCampaigns, promotionProducts, users } from "@workspace/db";
 import { chargeAvailable, lockedAccount } from "../commercial-ledger";
 import { getCommercialPolicy } from "../commercial-policy";
 import { isPaidAdsPaymentsEnabled, isPromotionSimulationEnabled } from "../promotion-policy";
@@ -71,7 +71,7 @@ export async function readAdWallet(actorId: string, market: Market): Promise<AdW
 }
 
 export type WalletPayment =
-  | { status: "PAID"; created: boolean; promotionId: string; amountMinor: number; currencyCode: string; availableMinor: number; season?: AdSeason }
+  | { status: "PAID"; created: boolean; promotionId: string; campaignId: string | null; amountMinor: number; currencyCode: string; availableMinor: number; season?: AdSeason }
   | {
       status: "REFUSED";
       code: "WALLET_SANDBOX_DISABLED" | "INSUFFICIENT" | "ALREADY_LIVE" | "NOT_ELIGIBLE" | "NOT_FIXED_PRICE" | "PRODUCT_CHANGED" | "CATEGORY_TAKEN" | "CATEGORY_INVALID" | "NO_SEASON";
@@ -112,6 +112,9 @@ export async function categorySponsorshipHolder(
 
 const DAY_MS = 86_400_000;
 
+/** The payment source a sandbox-wallet campaign carries; never a live provider. */
+export const AD_WALLET_PAYMENT_KEY = "ADS_WALLET_SANDBOX";
+
 /**
  * Charges one quoted, seller-authorised campaign from the wallet and writes its delivery row.
  * Every amount is read again from the server's catalog row inside the transaction; the caller only
@@ -123,6 +126,8 @@ export async function payCampaignFromWallet(input: {
   listingId: string;
   productId: string;
   idempotencyKey: string;
+  /** The conversation the seller authorised in; stored on the campaign so it can be found again. */
+  conversationId?: string;
   now?: Date;
 }): Promise<WalletPayment> {
   if (adWalletStatus().mode !== "SANDBOX")
@@ -145,7 +150,7 @@ export async function payCampaignFromWallet(input: {
     const account = await lockedAccount(input.actorId, input.market, tx);
     // Idempotent replay: the same authorisation returns the campaign it already paid for.
     const [prior] = await tx.select().from(listingPromotions).where(and(eq(listingPromotions.sellerId, input.actorId), eq(listingPromotions.idempotencyKey, ledgerKey)));
-    if (prior) return { status: "PAID", created: false, promotionId: prior.id, amountMinor: prior.priceMinorSnapshot, currencyCode: prior.currencyCodeSnapshot, availableMinor: account.paidAvailableMinor + account.promoAvailableMinor } as const;
+    if (prior) return { status: "PAID", created: false, promotionId: prior.id, campaignId: prior.campaignId ?? null, amountMinor: prior.priceMinorSnapshot, currencyCode: prior.currencyCodeSnapshot, availableMinor: account.paidAvailableMinor + account.promoAvailableMinor } as const;
     const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market as any, tx);
     if (!eligible.ok) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${eligible.reason}. لم يُخصم أي مبلغ.` } as const;
     const [live] = await tx
@@ -185,8 +190,28 @@ export async function payCampaignFromWallet(input: {
       return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: product.priceMinor - available, message: "الرصيد لا يكفي. لم يُخصم أي مبلغ." } as const;
     const policy = await getCommercialPolicy(input.market.id, tx);
     const promotionId = randomUUID();
+    // The campaign record the seller's «حملاتي», details, stop and restore all read. The sandbox
+    // wallet is its payment source: no provider is involved and no money moves.
+    const campaignId = randomUUID();
+    await tx.insert(promotionCampaigns).values({
+      id: campaignId,
+      sellerId: input.actorId,
+      marketId: input.market.id,
+      subjectKind: "LISTING",
+      listingId: row.offer.id,
+      currencyCode: product.currencyCode,
+      totalMinor: product.priceMinor,
+      itemsCount: 1,
+      paymentProviderKey: AD_WALLET_PAYMENT_KEY,
+      paymentReference: ledgerKey,
+      paymentStatus: "PROVIDER_PAID",
+      status: "ACTIVE",
+      idempotencyKey: ledgerKey,
+      conversationId: input.conversationId ?? null,
+    } as typeof promotionCampaigns.$inferInsert);
     await tx.insert(listingPromotions).values({
       id: promotionId,
+      campaignId,
       listingId: row.offer.id,
       sellerId: input.actorId,
       marketId: input.market.id,
@@ -226,6 +251,7 @@ export async function payCampaignFromWallet(input: {
       status: "PAID",
       created: true,
       promotionId,
+      campaignId,
       amountMinor: product.priceMinor,
       currencyCode: product.currencyCode,
       availableMinor: charged.account.paidAvailableMinor + charged.account.promoAvailableMinor,
@@ -240,4 +266,13 @@ export async function walletEntriesFor(actorId: string, promotionId: string) {
     .select({ entryType: commercialLedger.entryType, amountMinor: commercialLedger.amountMinor, createdAt: commercialLedger.createdAt })
     .from(commercialLedger)
     .where(and(eq(commercialLedger.userId, actorId), eq(commercialLedger.promotionId, promotionId)));
+}
+
+/** The campaign a conversation draft already paid for, read from the server (never from the card). */
+export async function paidCampaignForDraft(actorId: string, draftId: string) {
+  const [row] = await db
+    .select({ promotionId: listingPromotions.id, campaignId: listingPromotions.campaignId, status: listingPromotions.status, expiresAt: listingPromotions.expiresAt, priceMinor: listingPromotions.priceMinorSnapshot })
+    .from(listingPromotions)
+    .where(and(eq(listingPromotions.sellerId, actorId), eq(listingPromotions.idempotencyKey, `ads-wallet:${draftId}`)));
+  return row ?? null;
 }
