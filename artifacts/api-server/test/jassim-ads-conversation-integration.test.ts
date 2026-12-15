@@ -170,13 +170,15 @@ test("JC-01 natural language opens the seller's campaign from the real route", a
   assert.equal(stored.count, 1, "the task snapshot is stored beside the assistant message");
 });
 
-test("JC-02 duration from words is priced from the catalog, and the wallet is reported unavailable", async () => {
+test("JC-02 duration from words is priced from the catalog, and the wallet's real balance is reported", async () => {
   const reply = await turn(seller, conv, "اجعل الحملة لمدة أسبوع");
   assert.equal(reply.status, 200, reply.raw);
   assert.equal(reply.card?.days, 7);
   assert.equal(reply.card?.subject?.id, firstSubject, "the earlier subject is kept");
   assert.equal(reply.card?.price?.source, "SERVER_CATALOG");
-  assert.equal(reply.card?.budget?.status, "WALLET_UNAVAILABLE");
+  // The ad wallet is operational (sandbox): a seller with no credit is told the real shortfall.
+  assert.equal(reply.card?.budget?.status, "INSUFFICIENT");
+  assert.equal(reply.card?.budget?.availableMinor, 0);
   assert.match(reply.body, /محفظة|رصيد/);
   assert.doesNotMatch(reply.body, /ACTIVE|نشطة الآن/);
 });
@@ -241,7 +243,7 @@ test("JC-07 preparing never activates: the highest state is awaiting payment int
 test("JC-08 budget question is answered with the wallet's real status, not a number", async () => {
   const reply = await turn(seller, conv, "هل رصيدي يكفي؟");
   assert.equal(reply.status, 200, reply.raw);
-  assert.equal(reply.card?.budget?.status, "WALLET_UNAVAILABLE");
+  assert.equal(reply.card?.budget?.status, "INSUFFICIENT", "read from the seller's own wallet, which holds no credit");
   assert.doesNotMatch(reply.body, /\d+\s*دينار\s*رصيد/);
 });
 

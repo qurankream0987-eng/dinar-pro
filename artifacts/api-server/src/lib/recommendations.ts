@@ -9,6 +9,7 @@
  * Only afterwards may a serving campaign take one labelled slot, so payment never
  * creates relevance. Every reason shown is the signal that actually matched.
  */
+import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { SearchFilter, SearchSort } from "@workspace/api-zod/marketplace-schemas";
 import { normalizeSearch } from "../ai/search-context";
 import type { ListingRecord } from "./dinar-data";
@@ -224,9 +225,12 @@ export async function recommendListings(
   const paidCampaigns = new Map<string, { promotionId: string; placement: string }>();
   if (anchor && (!request.sort || request.sort === "RELEVANCE")) {
     const slots = (await getCommercialPolicy(market.id)).recommendationSponsoredSlots;
-    const campaigns = (await servingCampaignsFor(market.id, scored.map((item) => item.listing.id), new Date(), RECOMMENDATION_PLACEMENTS)).filter((campaign) => {
+    const servingCampaigns = await servingCampaignsFor(market.id, scored.map((item) => item.listing.id), new Date(), RECOMMENDATION_PLACEMENTS);
+    // A creative waiting for (or refused by) its reviewer is never a paid suggestion.
+    const stoppedByReview = await listingsStoppedByReview(servingCampaigns.map((campaign) => campaign.listingId));
+    const campaigns = servingCampaigns.filter((campaign) => {
       const listing = scored.find((item) => item.listing.id === campaign.listingId)?.listing;
-      return listing && campaign.categoryIdSnapshot === listing.categoryId;
+      return listing && !stoppedByReview.has(campaign.listingId) && campaign.categoryIdSnapshot === listing.categoryId;
     });
     const ranked = rankSponsored(
       scored.flatMap((item, organicIndex) => {

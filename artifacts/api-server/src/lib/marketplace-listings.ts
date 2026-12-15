@@ -1,3 +1,4 @@
+import { listingsStoppedByReview } from "./ads/ad-review-store";
 import { aliasStem, normalizeSearch } from "../ai/search-context";
 import { acceptedPaymentsOf } from "./accepted-payments";
 import { computeServerOfferSummary } from "./offer-metadata";
@@ -638,10 +639,13 @@ async function sponsoredPlacementIds(
     now,
   );
   const rowsById = new Map(rankedRows.map((row) => [row.offer.id, row]));
+  // A creative waiting for (or refused by) its reviewer is never a paid result. The organic copy of
+  // the listing is untouched: review gates the ad, not the search.
+  const stoppedByReview = await listingsStoppedByReview(campaigns.map((campaign) => campaign.listingId));
   const eligible = new Set<string>();
   for (const campaign of campaigns) {
     const row = rowsById.get(campaign.listingId);
-    if (!row) continue;
+    if (!row || stoppedByReview.has(campaign.listingId)) continue;
     const categoryId = context.categoryIdOf(row.offer);
     if (
       categoryId &&

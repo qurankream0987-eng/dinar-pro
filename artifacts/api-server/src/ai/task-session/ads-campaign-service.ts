@@ -18,6 +18,7 @@
  *    confirmation before it changes any row.
  */
 
+import { payCampaignFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { aiResultSets, aiUiBlocks, businessProfiles, db, listingPromotions, messages, offers, promotionProducts } from "@workspace/db";
@@ -53,7 +54,7 @@ import { SHELF_PROFILES, shelfPlacementNamed } from "../../lib/ads/shelf.ts";
 import { changePromotion } from "../../lib/promotions.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
-import { adsCampaignAction, type AdsConversationAction } from "./ads-conversation-intent.ts";
+import { adsCampaignAction, normalizeAdsSentence, type AdsConversationAction } from "./ads-conversation-intent.ts";
 import { serializeTaskSession, type TaskActor, type TaskSessionState } from "./task-session.ts";
 import type { ConversationMessageRow } from "./task-session-store.ts";
 
@@ -84,11 +85,17 @@ export type AdsTurnOutcome = {
 };
 
 /**
- * The wallet of Jassim Ads. No trusted service is connected in this release, so the answer is the
- * honest one: unavailable. This is read-only by construction; it never invents a balance.
+ * The wallet of Jassim Ads, read from the server's ledger (never a client claim). Outside the
+ * sandbox the answer is the honest one: unavailable. Read-only; it never invents a balance.
  */
-export async function adsWalletSnapshot(): Promise<WalletSnapshot> {
-  return { status: "UNAVAILABLE", reason: "WALLET_UNAVAILABLE" };
+export async function adsWalletSnapshot(actorId?: string, market?: { id: string; currencyCode: string; minorUnitScale: number }): Promise<WalletSnapshot> {
+  // The Jassim Ads wallet is the seller's commercial ledger account (sandbox credit in this
+  // release). Read only: the quote never changes a balance.
+  if (!actorId || !market) return { status: "UNAVAILABLE", reason: "WALLET_UNAVAILABLE" };
+  const wallet = await readAdWallet(actorId, market);
+  return wallet.status === "AVAILABLE"
+    ? { status: "AVAILABLE", availableMinor: wallet.availableMinor, heldMinor: wallet.heldMinor, currencyCode: wallet.currencyCode }
+    : { status: "UNAVAILABLE", reason: wallet.reason };
 }
 
 /** The market's own enabled catalog, in the shape the quote reads. Prices come only from here. */
@@ -725,6 +732,15 @@ export async function adsCampaignConversationTurn(input: {
   // An approval word is an Ads approval only inside a campaign this conversation already holds;
   // elsewhere it belongs to a negotiation, a deal or another review.
   if (!restored && action && ["SLOT", "DAYS", "BUDGET", "APPROVE"].includes(action.kind)) return null;
+  // «موافق» alone is both a stop confirmation and an approval word. With no stop pending and a
+  // campaign draft open in this conversation, it is the seller authorising that draft.
+  if (
+    action?.kind === "CONFIRM_STOP" &&
+    restored &&
+    /(?:موافق|وافق|اعتمد)/u.test(normalizeAdsSentence(input.message)) &&
+    adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status === "NONE"
+  )
+    action = { kind: "APPROVE" };
   // A bare yes/no answers a stop question only when one is pending in this conversation.
   if (
     action &&
@@ -939,7 +955,7 @@ export async function adsCampaignConversationTurn(input: {
     if (configured) draft = applyDraftChoice(draft, { kind: "SLOT", slot: configured }).draft;
   }
 
-  const quote: CampaignQuote = quoteCampaignDraft({ draft, catalog, wallet: await adsWalletSnapshot() });
+  const quote: CampaignQuote = quoteCampaignDraft({ draft, catalog, wallet: await adsWalletSnapshot(input.actorId, input.market) });
   const actor: TaskActor = {
     actorId: input.actorId,
     role: "SELLER",
@@ -1008,6 +1024,29 @@ export async function adsCampaignConversationTurn(input: {
   }
 
   const lines: string[] = [...note];
+  // Merchant authorisation («وافقت»/«فعّل») pays the quoted fixed price from the sandbox wallet, in
+  // one idempotent transaction keyed by this draft. A creative still waits for its reviewer: payment
+  // never approves a creative, and a listing under review is not shown by any placement.
+  let walletPayment: Awaited<ReturnType<typeof payCampaignFromWallet>> | null = null;
+  if (
+    resolved.kind === "APPROVE" &&
+    quote.status === "QUOTED" &&
+    quote.budget.status === "SUFFICIENT" &&
+    draft.subjectId &&
+    draft.campaignType !== "STORE" &&
+    quote.lines.length === 1 &&
+    // Payment only after the creative is on record for a reviewer, so a paid campaign can never
+    // serve unreviewed.
+    review !== null
+  ) {
+    walletPayment = await payCampaignFromWallet({
+      actorId: input.actorId,
+      market: input.market,
+      listingId: draft.subjectId,
+      productId: quote.lines[0]!.productId,
+      idempotencyKey: draft.draftId,
+    });
+  }
   if (quote.status === "QUOTED") {
     lines.push(
       `حملة ${card.title}${draft.subjectTitle ? ` لـ«${draft.subjectTitle}»` : ""}: ${card.slot.label ?? "موضع غير محدد"} لمدة ${draft.days} يومًا.`,
@@ -1029,6 +1068,26 @@ export async function adsCampaignConversationTurn(input: {
   // The recorded review is told to the seller: a creative that passed the content rules still waits
   // for a reviewer, so nothing is shown to anyone until it is approved.
   if (review && !review.servable) lines.push("الإعلان اجتاز قواعد المحتوى، وسيُراجَع قبل أن يظهر لأي أحد.");
+  if (walletPayment) {
+    const amount = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
+    lines.length = note.length;
+    if (walletPayment.status === "PAID") {
+      card.payment = {
+        ...card.payment,
+        state: "WALLET_CHARGED",
+        availableMinor: walletPayment.availableMinor,
+        shortfallMinor: 0,
+        message: "دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة.",
+      };
+      lines.push(
+        walletPayment.created
+          ? `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.`
+          : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
+        `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
+        review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
+      );
+    } else lines.push(walletPayment.message);
+  }
 
   return {
     turn: surfaceTurn({
@@ -1044,6 +1103,7 @@ export async function adsCampaignConversationTurn(input: {
         campaignState: turn.campaignState,
         card,
         ...(review ? { creativeReview: review } : {}),
+        ...(walletPayment ? { walletPayment } : {}),
         // The route stores this beside the assistant message; the next turn restores from it.
         taskSession: serializeTaskSession(turn.state),
       },
