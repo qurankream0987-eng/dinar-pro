@@ -390,5 +390,9 @@
   {
     "tag": "0097_ad_click_events",
     "sha256": "3d6a39eb8b13abd3e3061b282678b30a3199fa82671db9ebd99c7d8e9b5df114"
+  },
+  {
+    "tag": "0098_ad_market_wide_catalog_scope",
+    "sha256": "f08cc5307652e9594c78ee2f447cd670a6e8b8a007cc67bd1b36379d08bd8c16"
   }
 ]

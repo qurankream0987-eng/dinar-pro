@@ -11,7 +11,9 @@ import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { and, eq as eq2 } from "drizzle-orm";
 import { billingWebhookEvents, db, listingPromotions, markets, offers, pool, users } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
 import { applyPromotionProviderEvent } from "../src/lib/promotion-payments";
@@ -83,7 +85,7 @@ const featured = await product("إبراز في البحث", "FEATURED_LISTING",
 async function publish(seller: { cookie: string }, title: string) {
   const r = await request("/listings", "POST", {
     title, description: `${title} — جديدة بالكرتونة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-    attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 100, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 100, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(r.status, 201, r.raw);
   return r.data.id as string;

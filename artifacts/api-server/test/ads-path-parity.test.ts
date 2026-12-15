@@ -26,7 +26,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, listingPromotions, offers, pool, promotionCampaigns } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 
@@ -74,8 +76,8 @@ async function account(label: string): Promise<Actor> {
   assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
   return { id: c.data.user.id, cookie: c.cookie };
 }
-const photo = "https://images.example.test/listing.jpg";
 async function publish(seller: Actor, title: string, price: string) {
+  const photo = await uploadListingPhoto(base, seller.cookie);
   const created = await request(
     "/listings",
     "POST",
@@ -99,7 +101,6 @@ async function publish(seller: Actor, title: string, price: string) {
     seller.cookie,
   );
   assert.equal(created.status, 201, created.raw);
-  await db.update(offers).set({ data: { ...(created.data as Record<string, unknown>), imageUrl: photo, imageUrls: [photo] } }).where(eq(offers.id, created.data.id));
   return created.data.id as string;
 }
 async function conversation(actor: Actor) {

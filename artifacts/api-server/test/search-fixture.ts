@@ -3,8 +3,12 @@
  * (strictly increasing, inserted in creation order, never updated before capture) and campaigns,
  * so the pre-C1 in-memory search and the PostgreSQL search can be compared result by result.
  */
+import "./local-object-storage";
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, listingPromotions, marketplacePolicyRules, markets, offers, promotionProducts, users } from "@workspace/db";
+import { ObjectStorageService } from "../src/lib/objectStorage";
+import { TEST_PNG } from "./listing-photo-fixture";
 
 const BASE = Date.parse("2026-09-01T08:00:00.000Z");
 export const SELLERS = { a: "sf-seller-a", b: "sf-seller-b", c: "sf-seller-c", suspended: "sf-seller-suspended" } as const;
@@ -122,6 +126,17 @@ export async function seedSearchFixture() {
       passwordHash: "fixture-not-a-hash",
       status: key === "suspended" ? "SUSPENDED" : "ACTIVE",
     });
+  // Public listings need a photo stored by Jassim (owner decision 2026-12-12). The fixture writes
+  // real objects through the isolated storage adapter under each seller's own listing-photo path.
+  const storage = new ObjectStorageService();
+  const photoBySeller = new Map<string, string>();
+  for (const id of Object.values(SELLERS)) {
+    const objectPath = `/objects/listing-photos/${id}/${randomUUID()}.png`;
+    const saved = await storage.saveObjectEntityFromBuffer(objectPath, TEST_PNG, "image/png");
+    if (!saved) throw new Error(`search fixture photo already exists: ${objectPath}`);
+    await storage.trySetObjectEntityAclPolicy(objectPath, { owner: id, visibility: "public" });
+    photoBySeller.set(id, objectPath);
+  }
   for (const [index, spec] of LISTINGS.entries()) {
     const createdAt = new Date(BASE + index * 60_000);
     const limited = spec.inventory !== "UNLIMITED";
@@ -145,8 +160,8 @@ export async function seedSearchFixture() {
         area: spec.area ?? "",
         attributes: spec.attributes ?? {},
         fulfilmentType: spec.category === "خدمات" ? "SERVICE" : "PICKUP",
-        // Public listings now need a real photo and a consented number (hidden at read time otherwise).
-        imageUrl: "https://images.example.test/x.png",
+        // Public listings need a stored photo and a consented number (hidden at read time otherwise).
+        imageUrl: photoBySeller.get(SELLERS[spec.seller ?? "a"])!,
         imageUrls: [],
         contactSharing: { phone: true, whatsapp: false, grantedAt: "2026-01-01T00:00:00.000Z" },
       },

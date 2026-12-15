@@ -15,7 +15,9 @@ import { promisify } from "node:util";
 import { readFile, unlink } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { businessProfiles, db, markets, offers, pool, promotionCampaigns, users } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { resolveMarket } from "../src/lib/markets";
@@ -68,18 +70,15 @@ async function register(label: string) {
   return { cookie: u.cookie, id, conv: (await req("/ai/conversations", "POST", {}, u.cookie)).data.id as string };
 }
 async function publish(seller: { cookie: string }, title: string) {
+  // Publication requires a photo stored by Jassim: upload via the real path.
+  const photo = await uploadListingPhoto(`${origin}/api`, seller.cookie);
   const r = await req("/listings", "POST", {
     title, description: `${title} — جديدة بالكرتونة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان",
-    attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 100, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 100, fulfilmentType: "PICKUP", imageUrl: photo, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(r.status, 201, r.raw);
-  const id = r.data.id as string;
-  // Hero and sidebar show the product photo: the journey's listings have one.
-  const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, id));
-  await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), imageUrl: PHOTO, imageUrls: [PHOTO] } }).where(eq(offers.id, id));
-  return id;
+  return r.data.id as string;
 }
-const PHOTO = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4MCIgaGVpZ2h0PSI4MCI+PHJlY3Qgd2lkdGg9IjgwIiBoZWlnaHQ9IjgwIiBmaWxsPSIjNDQ0Ii8+PGNpcmNsZSBjeD0iNDAiIGN5PSI0MCIgcj0iMjQiIGZpbGw9IiNmYTAiLz48L3N2Zz4=";
 
 async function browser(phase: string, fixture: unknown, web: { baseUrl: string }) {
   const reportPath = `/tmp/dinar-ads-plan-${phase}-${randomUUID()}.json`;

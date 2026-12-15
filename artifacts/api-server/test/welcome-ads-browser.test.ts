@@ -5,6 +5,7 @@
  * and reopening never bring them back); dismissal works; reduced motion is honoured.
  * DINAR_UI_SHOTS_DIR saves screenshots.
  */
+import "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -13,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -63,7 +65,7 @@ const product = await request("/admin/markets/JO/commercial-products", "POST", {
 assert.equal(product.status, 201, product.raw);
 for (const [name, title, price] of [["متجر النور", `سماعة لاسلكية ممتازة ${run}`, "45"], ["بيت التقنية", `ساعة ذكية رياضية ${run}`, "89"], ["متجر ثالث", `شاحن سريع ${run}`, "12"]] as const) {
   const seller = await account(name);
-  const listing = await request("/listings", "POST", { title, description: `${title} — أصلية مع الضمان`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
+  const listing = await request("/listings", "POST", { title, description: `${title} — أصلية مع الضمان`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition: "جديد" }, unitPrice: price, inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(`${origin}/api`, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
   assert.equal(listing.status, 201, listing.raw);
   const topup = await request("/commercial/topups", "POST", { amountMajor: 20, idempotencyKey: `top-${randomUUID()}` }, seller.cookie);
   await request(`/commercial/topups/${topup.data.id ?? topup.data.topup?.id}/simulate-capture`, "POST", {}, seller.cookie);

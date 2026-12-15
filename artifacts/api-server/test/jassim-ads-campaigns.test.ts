@@ -8,7 +8,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { billingWebhookEvents, businessProfiles, db, listingPromotions, markets, offers, promotionCampaigns, promotionProducts, storePromotionEvents, storePromotions, users } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
 import { applyPromotionProviderEvent } from "../src/lib/promotion-payments";
@@ -89,22 +91,23 @@ const search = await product({ name: "إبراز في البحث", productType: 
 const demand = await product({ name: "روح بيع لي", productType: "DEMAND_CAPTURE", categoryId: "electronics", priceMinor: 4_000, durationDays: 10 });
 const serviceSearch = await product({ name: "إبراز خدمة", productType: "SPONSORED_SEARCH", categoryId: "services", priceMinor: 3_000, durationDays: 7 });
 
-// A real-photo form (publication accepts https or stored listing photos only; not data: URIs).
-const PHOTO = "https://images.example.test/ads-product.png";
 async function publish(seller: { cookie: string }, title: string, categoryId = "electronics", category = "إلكترونيات", withImage = true) {
   const service = categoryId === "services";
+  // Publication requires a photo stored by Jassim (owner decision 2026-12-12): upload via the real path.
+  const photo = await uploadListingPhoto(base, seller.cookie);
   const r = await request("/listings", "POST", {
     title, description: `${title} — بحالة ممتازة مع الضمان والكرتونة الأصلية وتوصيل داخل عمان`, category, categoryId, area: "خلدا", city: "عمان",
     ...(service ? { attributes: {}, inventoryMode: "UNLIMITED", availableQuantity: null, fulfilmentType: "SERVICE" } : { attributes: { condition: "جديد" }, inventoryMode: "LIMITED", availableQuantity: 100, fulfilmentType: "PICKUP" }),
-    unitPrice: "40.000", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
+    unitPrice: "40.000", imageUrl: photo, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"],
   }, seller.cookie);
   assert.equal(r.status, 201, r.raw);
   const id = r.data.id as string;
-  // The product photo (hero and sidebar show it); tests that need a listing without one say so.
-  const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, id));
   // A listing without a photo can no longer be published; «without a photo» is a legacy record,
   // simulated after a real publication by removing the photo (as an old row would have none).
-  await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), ...(withImage ? { imageUrl: PHOTO, imageUrls: [PHOTO] } : { imageUrl: "", imageUrls: [] }) } }).where(eq(offers.id, id));
+  if (!withImage) {
+    const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, id));
+    await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), imageUrl: "", imageUrls: [] } }).where(eq(offers.id, id));
+  }
   return id;
 }
 const subjectL = (listingId: string) => ({ kind: "LISTING", listingId });
@@ -170,7 +173,7 @@ test("CMP-03 prices differ by market: the same placement is priced by each marke
   const seller = await account("kw");
   assert.equal((await request("/account/market", "PATCH", { marketId: "KW" }, seller.cookie)).status, 200);
   const listingId = await (async () => {
-    const res = await request("/listings", "POST", { title: `هاتف كويت ${run}`, description: "هاتف جديد بالكرتونة الأصلية مع ضمان سنة كاملة وتوصيل", category: "إلكترونيات", categoryId: "electronics", area: "السالمية", city: "الكويت", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
+    const res = await request("/listings", "POST", { title: `هاتف كويت ${run}`, description: "هاتف جديد بالكرتونة الأصلية مع ضمان سنة كاملة وتوصيل", category: "إلكترونيات", categoryId: "electronics", area: "السالمية", city: "الكويت", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(`${base}`, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
     return res.status === 201 ? (res.data.id as string) : undefined;
   })();
   if (!listingId) return; // KW listing rules may differ in this environment; the JO/KW catalogs are still separate rows.
@@ -319,7 +322,9 @@ test("CMP-10 store promotion: only a published store, only hero/sidebar, served 
   // A store card shows a product photo from the store: without one, display placements are refused.
   const noPhoto = await quote(owner.cookie, store, [{ productId: hero.id }]);
   assert.equal(noPhoto.data.lines[0].reason, "أضف صورة لمنتج واحد على الأقل في متجرك؛ هذا الموضع يعرض صورة");
-  await publish(owner, `منتج من المتجر ${run}`);
+  const storeListingId = await publish(owner, `منتج من المتجر ${run}`);
+  const [storeListing] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, storeListingId));
+  const storePhoto = (storeListing!.data as { imageUrl?: string }).imageUrl!;
   const catalog = await request(`/commercial/promotion-campaigns/placements?businessId=${storeId}`, "GET", undefined, owner.cookie);
   assert.equal(catalog.status, 200, catalog.raw);
   assert.ok(catalog.data.options.every((o: any) => ["HERO", "SIDEBAR"].includes(o.placement)), "a store is offered only display placements");
@@ -333,7 +338,7 @@ test("CMP-10 store promotion: only a published store, only hero/sidebar, served 
   const cards = (await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: viewer.id })).cards;
   const card = cards.find((item) => item.businessId === storeId)!;
   assert.ok(card, JSON.stringify(cards));
-  assert.deepEqual([card.kind, card.label, card.path, card.imagePath], ["STORE", "إعلان ممول", `/business/${storeId}`, PHOTO]);
+  assert.deepEqual([card.kind, card.label, card.path, card.imagePath], ["STORE", "إعلان ممول", `/business/${storeId}`, storePhoto]);
   assert.equal((await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: owner.id })).cards.some((item) => item.businessId === storeId), false, "never shown to its own owner");
   const click = await request("/ads/placements/engagement", "POST", { slot: "SIDEBAR", promotionId: card.promotionId, kind: "STORE" }, viewer.cookie);
   assert.equal(click.status, 200, click.raw);
@@ -426,9 +431,7 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: real interest marked re
   // No store yet: honest answer, nothing invented.
   const store = await turn("روّج لمتجري");
   assert.match(store.body, /لا يوجد لديك متجر/);
-  // Results card per placement after a paid campaign (the seller adds the photo first).
-  const [own] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
-  await db.update(offers).set({ data: { ...(own!.data as Record<string, unknown>), imageUrl: PHOTO, imageUrls: [PHOTO] } }).where(eq(offers.id, listingId));
+  // Results card per placement after a paid campaign (the listing already has its uploaded photo).
   const { checkout: c } = await checkout(seller, subjectL(listingId), [{ productId: sidebar.id, days: 2 }, { productId: search.id }]);
   await pay(c.data.campaignId, seller.id, `gs_${run}`, "10.000");
   const report = await turn("كيف تسير حملاتي");
@@ -469,11 +472,13 @@ test("IMG-01 the product photo is required where the placement shows it: refused
   // A campaign bought with a photo stops showing in hero/sidebar if the photo is later removed.
   const other = await account("photo");
   const withPhoto = await publish(other, `فستان سهرة بصورة ${run}`, "fashion", "أزياء");
+  const [photoListing] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, withPhoto));
+  const expectedPhoto = (photoListing!.data as { imageUrl?: string }).imageUrl!;
   const { checkout: c } = await checkout(other, subjectL(withPhoto), [{ productId: sidebar.id, days: 2 }]);
   await pay(c.data.campaignId, other.id, `img_${run}`, "4.000");
   const viewer = await account("imgviewer");
   // (In its own category: the sidebar shows at most three, and this suite has many paid campaigns.)
-  assert.ok((await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: viewer.id, categoryId: "fashion" })).cards.some((card) => card.listingId === withPhoto && card.imagePath === PHOTO));
+  assert.ok((await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: viewer.id, categoryId: "fashion" })).cards.some((card) => card.listingId === withPhoto && card.imagePath === expectedPhoto));
   const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, withPhoto));
   await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), imageUrl: "", imageUrls: [] } }).where(eq(offers.id, withPhoto));
   assert.ok(!(await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: viewer.id, categoryId: "fashion" })).cards.some((card) => card.listingId === withPhoto));

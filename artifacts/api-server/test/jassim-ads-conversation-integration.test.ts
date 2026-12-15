@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, messages, offers, pool, users } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
 import { uploadListingPhoto } from "./listing-photo-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";

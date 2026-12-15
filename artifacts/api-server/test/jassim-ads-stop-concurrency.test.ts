@@ -12,7 +12,9 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { billingWebhookEvents, businessProfiles, db, listingPromotions, markets, messages, offers, pool, promotionCampaigns, promotionProducts, storePromotions, users } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
 import { applyPromotionProviderEvent } from "../src/lib/promotion-payments";
@@ -77,14 +79,10 @@ async function product(body: Record<string, unknown>) {
 }
 const hero = await product({ name: "الشريط الرئيسي", productType: "HERO_BANNER", priceMinor: 25_000, durationDays: 7, subjectKinds: ["LISTING", "STORE"], capacity: 50 });
 const sidebar = await product({ name: "الشريط الجانبي", productType: "SIDEBAR_AD", priceMinor: 2_000, durationDays: 7, pricingUnit: "DAY", minDays: 1, maxDays: 30, subjectKinds: ["LISTING", "STORE"], description: "بطاقة ثابتة" });
-const PHOTO = "https://images.example.test/ads-product.png";
 async function publish(seller: { cookie: string }, title: string) {
-  const r = await request("/listings", "POST", { title, description: `${title} — بحالة ممتازة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 10, fulfilmentType: "PICKUP", imageUrl: "https://images.example.test/listing.jpg", imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
+  const r = await request("/listings", "POST", { title, description: `${title} — بحالة ممتازة`, category: "إلكترونيات", categoryId: "electronics", area: "خلدا", city: "عمان", attributes: { condition: "جديد" }, unitPrice: "40.000", inventoryMode: "LIMITED", availableQuantity: 10, fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false }, paymentMethods: ["CASH_DIRECT"] }, seller.cookie);
   assert.equal(r.status, 201, r.raw);
-  const id = r.data.id as string;
-  const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, id));
-  await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), imageUrl: PHOTO, imageUrls: [PHOTO] } }).where(eq(offers.id, id));
-  return id;
+  return r.data.id as string;
 }
 const quote = (cookie: string, subject: unknown, items: unknown) => request("/commercial/promotion-campaigns/quote", "POST", { subject, items }, cookie);
 async function checkout(seller: { cookie: string }, subject: unknown, items: unknown) {

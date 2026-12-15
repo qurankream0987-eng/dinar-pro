@@ -124,6 +124,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // Ads click events: one additive table with hashed click facts; no existing row changes and no
   // money is charged from it.
   { tag: "0097_ad_click_events", sha256: "3d6a39eb8b13abd3e3061b282678b30a3199fa82671db9ebd99c7d8e9b5df114" },
+  // Ads market-wide catalog scope: one widened CHECK only; the three market-wide ad placements may
+  // carry a NULL category, so the approved catalog seed agrees with the schema. No row changes.
+  { tag: "0098_ad_market_wide_catalog_scope", sha256: "f08cc5307652e9594c78ee2f447cd670a6e8b8a007cc67bd1b36379d08bd8c16" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

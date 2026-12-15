@@ -16,6 +16,7 @@
  *  OA-09 A conversation page is one stored result set (≤ 24 ids): with a full organic page the ad
  *        unit still shows, the organic part keeps its order and ends earlier; wider pages are uncapped.
  */
+import "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
