@@ -18,6 +18,7 @@
  *     them for that conversation.
  * No eligible campaign → no section at all (never filler).
  */
+import { seasonAt } from "./ads/seasons";
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
 import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
@@ -86,7 +87,7 @@ export type WelcomeCard = {
 export type WelcomeAds = {
   cards: WelcomeCard[];
   context?: "CONVERSATION" | "MARKET";
-  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN";
+  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN" | "NO_CATEGORY_CONTEXT" | "OUT_OF_SEASON";
 };
 
 async function whyShownText(reason: string | null | undefined): Promise<string> {
@@ -278,9 +279,16 @@ export type DisplayPlacement = keyof typeof DISPLAY_PLACEMENTS;
 export async function displayPlacementCards(input: { placement: DisplayPlacement; market: Market; viewerId?: string; categoryId?: string; conversationId?: string; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   // The sidebar follows what the viewer is looking at in their own conversation (when there is one).
-  const contextCategory = input.categoryId ?? (input.placement === "SIDEBAR" ? await conversationAdContext(input.viewerId, input.conversationId) : undefined);
+  const contextCategory =
+    input.categoryId ??
+    (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? await conversationAdContext(input.viewerId, input.conversationId) : undefined);
   input = { ...input, categoryId: contextCategory };
   if (!jassimAdsEnabled() || !isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
+  // A category sponsor is shown only to a viewer who is in that category; with no category in view
+  // there is nothing to sponsor, so nothing is shown (never an unrelated category's sponsor).
+  if (input.placement === "CATEGORY_SPONSORSHIP" && !input.categoryId) return { cards: [], reason: "NO_CATEGORY_CONTEXT" };
+  // A seasonal banner is shown only while a season of the registry runs in this market.
+  if (input.placement === "SEASONAL" && !seasonAt(input.market.id, now)) return { cards: [], reason: "OUT_OF_SEASON" };
   // The viewer's own switch comes before the campaign query, so a paid campaign can never
   // override it, and hiding one placement leaves the others exactly as they were.
   if (!(await placementAllowedForViewer(input.viewerId, input.placement))) return { cards: [], reason: "HIDDEN" };

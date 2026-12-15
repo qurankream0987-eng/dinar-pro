@@ -39,6 +39,7 @@ import {
   type CampaignType,
 } from "../../lib/ads/conversational-campaign.ts";
 import { paymentCardFor, type PaymentCard } from "../../lib/ads/payment-contract.ts";
+import { isShelfPlacement, type ShelfPlacement } from "../../lib/ads/shelf.ts";
 import { storedTaskSessionFromMessages, type ConversationMessageRow } from "./task-session-store.ts";
 
 export type AdsTurnResult = {
@@ -65,6 +66,9 @@ export function campaignFacts(draft: CampaignDraft, quote: CampaignQuote): Recor
     subjectId: draft.subjectId ?? "",
     subjectTitle: draft.subjectTitle ?? "",
     slot: draft.slot ?? "",
+    // The shared shelf's shape (seasonal, category, store boost, featured store) is the seller's own
+    // choice: kept so a later turn («لمدة أسبوع») does not forget it.
+    shelfPlacement: draft.shelfPlacement ?? "",
     placement: quote.status === "QUOTED" ? (quote.lines[0]?.placement ?? "") : "",
     days: draft.days === null ? "" : String(draft.days),
     productIds: draft.productIds.join(","),
@@ -292,6 +296,7 @@ export function draftFromTaskFacts(facts: Record<string, string>, draftId: strin
     days: Number.isInteger(days) && days > 0 ? days : null,
     productIds: facts.productIds ? facts.productIds.split(",").filter(Boolean) : [],
     title: facts.title || null,
+    shelfPlacement: isShelfPlacement(facts.shelfPlacement ?? "") ? (facts.shelfPlacement as ShelfPlacement) : null,
   };
 }
 

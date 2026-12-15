@@ -18,7 +18,8 @@
  *    confirmation before it changes any row.
  */
 
-import { payCampaignFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
+import { categorySponsorshipHolder, payCampaignFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
+import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { aiResultSets, aiUiBlocks, businessProfiles, db, listingPromotions, messages, offers, promotionProducts } from "@workspace/db";
@@ -1052,6 +1053,23 @@ export async function adsCampaignConversationTurn(input: {
       `حملة ${card.title}${draft.subjectTitle ? ` لـ«${draft.subjectTitle}»` : ""}: ${card.slot.label ?? "موضع غير محدد"} لمدة ${draft.days} يومًا.`,
       `السعر من كتالوج السوق: ${(quote.totalMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`,
     );
+    // Before the seller authorises: which season a seasonal run covers, and whether the category's
+    // single sponsorship is free. The paying transaction checks both again under a lock.
+    const placement = quote.lines[0]?.placement;
+    if (placement === "SEASONAL") {
+      const season = seasonForRun(input.market.id, new Date(), draft.days ?? 0);
+      const next = season ? [] : upcomingSeasons(input.market.id, new Date(), 2);
+      lines.push(
+        season
+          ? `هذه المدة تغطي موسم «${season.labelAr}».${season.approximate ? " موعد هذا الموسم تقريبي حتى يُعتمد." : ""}`
+          : `لا يوجد موسم في هذه المدة، فلن تُباع الحملة الموسمية الآن.${next.length ? ` المواسم القادمة: ${next.map((item) => `${item.labelAr} (${item.startsOn})`).join("، ")}.` : ""}`,
+      );
+    }
+    if (placement === "CATEGORY_SPONSORSHIP" && draft.subjectId) {
+      const holder = await categorySponsorFor(input.market.id, draft.subjectId, draft.days ?? 0);
+      if (holder) lines.push(`رعاية فئة هذا المنتج محجوزة حتى ${holder.toISOString().slice(0, 10)}، والرعاية لمعلن واحد في الوقت نفسه.`);
+      else lines.push("فئة هذا المنتج متاحة للرعاية في هذه المدة، ولمعلن واحد فقط.");
+    }
     lines.push(quote.budget.status === "WALLET_UNAVAILABLE" ? NO_WALLET : quote.budget.status === "SUFFICIENT" ? "رصيد المحفظة يكفي هذه الحملة." : `الرصيد لا يكفي: ينقص ${(quote.budget.shortfallMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`);
   } else {
     lines.push(quote.message);
@@ -1081,7 +1099,7 @@ export async function adsCampaignConversationTurn(input: {
       };
       lines.push(
         walletPayment.created
-          ? `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.`
+          ? `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`
           : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
         `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
         review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
@@ -1119,4 +1137,16 @@ export async function adsCampaignConversationTurn(input: {
 export function taskIdForCard(query: Record<string, unknown> | null | undefined): string | undefined {
   const taskId = query?.taskId;
   return typeof taskId === "string" && /^[A-Za-z0-9:_-]{4,80}$/.test(taskId) ? taskId : undefined;
+}
+
+/** Read-only: when the single sponsorship of this listing's category is held for the run, until when. */
+async function categorySponsorFor(marketId: string, listingId: string, days: number): Promise<Date | null> {
+  const [offer] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
+  const categoryId = (offer?.data as { categoryId?: unknown } | undefined)?.categoryId;
+  if (typeof categoryId !== "string" || !categoryId) return null;
+  const now = new Date();
+  return db.transaction(async (tx) => {
+    const holder = await categorySponsorshipHolder(tx, { marketId, categoryId, startsAt: now, endsAt: new Date(now.getTime() + days * 86_400_000) });
+    return holder?.expiresAt ?? null;
+  });
 }
