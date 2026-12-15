@@ -687,6 +687,13 @@
       "when": 1796644800000,
       "tag": "0097_ad_click_events",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1796731200000,
+      "tag": "0098_ad_market_wide_catalog_scope",
+      "breakpoints": true
     }
   ]
 }

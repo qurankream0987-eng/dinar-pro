@@ -505,7 +505,7 @@ export const promotionProducts = pgTable(
     ),
     check(
       "promotion_products_category_scope",
-              sql`(${t.placement} = 'NONE' AND ${t.categoryId} IS NULL) OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR', 'FEATURED', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL') OR (${t.placement} NOT IN ('NONE', 'HERO', 'SIDEBAR', 'TOP_BAR', 'FEATURED', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL') AND ${t.categoryId} IS NOT NULL)`,
+              sql`(${t.placement} NOT IN ('SEARCH_AND_CHAT', 'VIP', 'REFRESH') OR ${t.categoryId} IS NOT NULL) AND ((${t.placement} = 'NONE' AND ${t.categoryId} IS NULL) OR ${t.placement} IN ('HERO', 'SIDEBAR', 'TOP_BAR', 'FEATURED', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND') OR (${t.placement} NOT IN ('NONE', 'HERO', 'SIDEBAR', 'TOP_BAR', 'FEATURED', 'PRODUCT_BOOST', 'STORE_BOOST', 'FEATURED_STORE', 'CATEGORY_SPONSORSHIP', 'SEASONAL', 'SPONSORED_SEARCH', 'SPONSORED_RECOMMENDATION', 'DEMAND') AND ${t.categoryId} IS NOT NULL))`,
     ),
     check("promotion_products_pricing_unit_valid", sql`${t.pricingUnit} IN ('PERIOD', 'DAY')`),
     check(
