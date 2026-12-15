@@ -41,7 +41,7 @@ Rehearsals, both with the release migrator (`lib/db/scripts/migrate-release.mjs`
 | Web build | `pnpm --filter @workspace/dinar run build` | exit 0 (chunk-size warning only) |
 | API build | `pnpm --filter @workspace/api-server run build` | exit 0 |
 | Regression, 42 suites, one fresh disposable database each | `test/isolation/local-suite.sh <suite>.test` | 42/42 exit 0 — 373 tests, 372 pass, 0 fail, 1 skipped (live TLS check in development-tls, skipped by design and not counted as passing) |
-| Browser suites (batch1-ads-browser-journey, jassim-ads-plan-browser-journey, welcome-ads-browser) | same runner with `DINAR_CHROMIUM` | **BLOCKED** — no Chromium on the build machine; not run, not counted |
+| Browser suites (batch1-ads-browser-journey, jassim-ads-plan-browser-journey, welcome-ads-browser) | same runner with `DINAR_CHROMIUM` | **BLOCKED** — no Chromium on the build machine, and this machine's environment blocks the Playwright browser download (owner approved the download on 2026-12-16; Ubuntu's chromium-browser package is only a snap stub); not run, not counted |
 
 Baseline before any change: 32 suites, 281 tests, 281 pass.
 
@@ -90,11 +90,14 @@ jassim-ads-card-continuity 8/8, jassim-ads-cpc-wallet 9/9, ads-audience-serving 
 | Refund on stop | VERIFIED for click budgets (unused part returned); a fixed-price campaign stopped early is not refunded |
 | Arabic/RTL and English, mobile and desktop | NOT TESTED in a browser |
 
-## Owner decision needed
+## Owner decision (confirmed 2026-12-16)
 
 `lib/ads/ad-preferences.ts` records an owner decision of 2026-12-13: a subscriber is not hidden from
 every ad automatically. The 2026-12-16 completion spec says paid subscribers see no ads. This branch
 implements the newer spec (any live paid plan in the market: Go, Pro, or verified Business).
+
+The owner confirmed on 2026-12-16 (02:05 Asia/Riyadh) that the newer rule stands: paid subscribers
+see no ads at all. The 2026-12-13 note is superseded by this decision.
 
 ## How to review
 
