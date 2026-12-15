@@ -684,8 +684,12 @@ body:has(.dinar-chatgpt) {
   position: absolute;
   inset-inline: 0;
   bottom: 12px;
+  z-index: 12;
   display: flex;
   justify-content: center;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 16px;
   pointer-events: none;
 }
 .ai-thread > div {
@@ -1414,7 +1418,7 @@ body:has(.dinar-chatgpt) {
   scroll-padding-block-end: var(--thread-composer-clearance);
 }
 .dinar-chatgpt .ai-thread {
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
   scroll-padding-block-end: 22px;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-y;

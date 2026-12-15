@@ -73,6 +73,7 @@ import { Link, useLocation } from "wouter";
 import { AuthPage } from "@/pages/Auth";
 import {
   ArrowDown,
+  ArrowUp,
   ChevronLeft,
   GitCompareArrows,
   LayoutGrid,
@@ -245,6 +246,7 @@ export default function AiPage() {
   }, [sidebarCollapsed]);
   const [visibleMessageCount, setVisibleMessageCount] = useState(40);
   const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [canScrollUp, setCanScrollUp] = useState(false);
   const [addingListingId, setAddingListingId] = useState<string>();
   // Screen-reader confirmation of a server-confirmed cart add (the receipt is also in the thread).
   const [cartNotice, setCartNotice] = useState("");
@@ -825,6 +827,8 @@ export default function AiPage() {
     shouldAutoFollow.current = true;
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
+    setCanScrollUp(false);
+    setCanScrollUp(false);
   }, [activeId]);
 
   useEffect(() => {
@@ -869,6 +873,7 @@ export default function AiPage() {
       viewport.scrollTop = viewport.scrollHeight;
       setShowJumpToBottom(false);
     }
+    setCanScrollUp(viewport.scrollTop > 72);
   }, [
     messages.length,
     messages.at(-1)?.body,
@@ -892,6 +897,7 @@ export default function AiPage() {
       } else {
         setShowJumpToBottom(distanceFromBottom >= 96);
       }
+      setCanScrollUp(viewport.scrollTop > 72);
     });
     observer.observe(content);
     observer.observe(viewport);
@@ -996,6 +1002,7 @@ export default function AiPage() {
     shouldAutoFollow.current = true;
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
+    setCanScrollUp(false);
     setStreaming(true);
     setError("");
     setFailedTurn(null);
@@ -1219,6 +1226,7 @@ export default function AiPage() {
     shouldAutoFollow.current = true;
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
+    setCanScrollUp(false);
     if (!user) {
       if (photos.length) {
         setError(photos.some(isSearchPhoto) ? "سجّل الدخول للبحث بصورة." : "سجّل الدخول لرفع صور الإعلان.");
@@ -1391,6 +1399,7 @@ export default function AiPage() {
     shouldAutoFollow.current = true;
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
+    setCanScrollUp(false);
     setLocalMessages((current) => [
       ...prior.filter((message) => message.id !== userMessage.id),
       userMessage,
@@ -1832,12 +1841,37 @@ export default function AiPage() {
     }
   };
 
+  const jumpToTopOrMessageStart = () => {
+    const viewport = conversationViewportRef.current;
+    if (!viewport) return;
+    shouldAutoFollow.current = false;
+    userScrollUntil.current = Date.now() + 3000;
+    const assistantEls = viewport.querySelectorAll<HTMLElement>('[data-testid^="message-assistant-"]');
+    const latestAssistant = assistantEls.length ? assistantEls[assistantEls.length - 1] : null;
+    const viewportRect = viewport.getBoundingClientRect();
+    let targetTop = 0;
+    if (latestAssistant) {
+      const latestTopInScroll =
+        viewport.scrollTop + (latestAssistant.getBoundingClientRect().top - viewportRect.top) - 16;
+      if (latestTopInScroll > 24 && viewport.scrollTop > latestTopInScroll + 32) {
+        targetTop = Math.max(0, latestTopInScroll);
+      }
+    }
+    viewport.scrollTo({
+      top: targetTop,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "auto"
+        : "smooth",
+    });
+  };
+
   const jumpToLatest = () => {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
     shouldAutoFollow.current = true;
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
+    setCanScrollUp(false);
     viewport.scrollTo({
       top: viewport.scrollHeight,
       behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -1863,6 +1897,7 @@ export default function AiPage() {
     });
     shouldAutoFollow.current = decision.autoFollow;
     setShowJumpToBottom(decision.showJumpToLatest);
+    setCanScrollUp(current.top > 72);
   };
 
   const latestResultMessageId = [...messages]
@@ -2932,7 +2967,7 @@ export default function AiPage() {
                   }}
                   onPointerDown={(event) => {
                     if (event.target === event.currentTarget)
-                      userScrollUntil.current = Date.now() + 1500;
+                      userScrollUntil.current = Date.now() + 3000;
                   }}
                   onTouchStart={(event) => {
                     const touch = event.touches[0];
@@ -3065,21 +3100,36 @@ export default function AiPage() {
                   </CardContinuityProvider>
                   </ActiveConversationContext.Provider>
                 </div>
-                {showJumpToBottom && (
+                {(canScrollUp || showJumpToBottom) && (
                   <div className="ai-jump-to-bottom">
-                    <button
-                      type="button"
-                      aria-label={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
-                      title={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
-                      className={`${iconButtonClass("outline")} pointer-events-auto gap-1.5 px-3`}
-                      onClick={jumpToLatest}
-                      data-testid="button-return-to-latest"
-                    >
-                      <ArrowDown size={16} aria-hidden />
-                      <span className={streaming ? "text-xs font-semibold" : "sr-only"}>
-                        {streaming ? "رد جديد" : "العودة للأسفل"}
-                      </span>
-                    </button>
+                    {canScrollUp && (
+                      <button
+                        type="button"
+                        aria-label="الانتقال لبداية الرسالة أو للأعلى"
+                        title="الانتقال لبداية الرسالة أو للأعلى"
+                        className={`${iconButtonClass("outline")} pointer-events-auto gap-1.5 px-3 shadow-md backdrop-blur-sm`}
+                        onClick={jumpToTopOrMessageStart}
+                        data-testid="button-scroll-up"
+                      >
+                        <ArrowUp size={16} aria-hidden />
+                        <span className="text-xs font-semibold">للأعلى</span>
+                      </button>
+                    )}
+                    {showJumpToBottom && (
+                      <button
+                        type="button"
+                        aria-label={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
+                        title={streaming ? "العودة لأحدث رد جارٍ بثّه" : "العودة للأسفل"}
+                        className={`${iconButtonClass("outline")} pointer-events-auto gap-1.5 px-3 shadow-md backdrop-blur-sm`}
+                        onClick={jumpToLatest}
+                        data-testid="button-return-to-latest"
+                      >
+                        <ArrowDown size={16} aria-hidden />
+                        <span className={streaming ? "text-xs font-semibold" : "text-xs font-semibold"}>
+                          {streaming ? "رد جديد" : "للأسفل"}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -263,9 +263,47 @@
 /* The collapsed rail sits on the same ground as the conversation: no edge line, no own panel. */
 .dinar-chatgpt .ai-layout .ai-desktop-rail { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 
-/* No visible scrollbars in the chat (touch, wheel and keyboard scrolling are unchanged). */
-.dinar-chatgpt :is(.ai-thread, .ai-desktop-rail, .ai-history, .ai-history-list, .ai-home-content) { scrollbar-width: none; -ms-overflow-style: none; }
-.dinar-chatgpt :is(.ai-thread, .ai-desktop-rail, .ai-history, .ai-history-list, .ai-home-content)::-webkit-scrollbar { width: 0; height: 0; display: none; }
+/* Only the narrow collapsed icon rail hides its scrollbar; the conversation thread, welcome
+   scroll region, and conversation history list expose a clear, draggable vertical scrollbar. */
+.dinar-chatgpt .ai-desktop-rail { scrollbar-width: none; -ms-overflow-style: none; }
+.dinar-chatgpt .ai-desktop-rail::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+.dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content) {
+  scrollbar-width: auto;
+  scrollbar-color: rgb(var(--chat-line) / .58) rgb(var(--chat-line) / .10);
+}
+.dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content)::-webkit-scrollbar {
+  display: block;
+  width: 10px;
+  height: 10px;
+}
+.dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content)::-webkit-scrollbar-track {
+  background: rgb(var(--chat-line) / .08);
+  border-radius: 999px;
+  margin-block: 6px;
+}
+.dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content)::-webkit-scrollbar-thumb {
+  min-height: 44px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  background-color: rgb(var(--chat-line) / .56);
+}
+.dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content)::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(var(--chat-gold) / .82);
+}
+.dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content)::-webkit-scrollbar-thumb:active {
+  background-color: rgb(var(--chat-blue) / .88);
+}
+@media (max-width: 767px) {
+  .dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content) {
+    scrollbar-width: thin;
+  }
+  .dinar-chatgpt :is(.ai-thread, .ai-home-scroll, .ai-history-list, .ai-state-region, .ai-context-content)::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+}
 
 /* The mark beside a reply: no circle around it. While DINAR thinks, it breathes and glows. */
 .dinar-chatgpt .ai-assistant-avatar, .ai-assistant-avatar { border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0; }
@@ -461,8 +499,21 @@
   overflow: hidden;
 }
 .dinar-chatgpt .dinar-chat-conversation > .ai-home-scroll,
-.dinar-chatgpt .dinar-chat-conversation > .ai-thread-region,
-.dinar-chatgpt .dinar-chat-conversation > .ai-state-region { flex: 1 1 auto; min-height: 0; }
+.dinar-chatgpt .dinar-chat-conversation > .ai-state-region { flex: 1 1 0%; min-height: 0; }
+.dinar-chatgpt .dinar-chat-conversation > .ai-thread-region {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow: hidden;
+}
+.dinar-chatgpt .dinar-chat-conversation > .ai-thread-region > .ai-thread {
+  flex: 1 1 0%;
+  height: auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
 .dinar-chatgpt .dinar-chat-conversation > .dinar-chat-dock {
   flex: none;
   padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
