@@ -22,7 +22,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, ne } from "drizzle-orm";
-import { birdCampaigns, birdExposures, birdRewards, commercialLedger, db, offers, pool } from "@workspace/db";
+import { birdCampaigns, birdEvents, birdExposures, birdRewards, commercialLedger, db, offers, pool } from "@workspace/db";
 import "./local-object-storage";
 import app from "../src/app";
 import { uploadListingPhoto } from "./listing-photo-fixture";
@@ -243,6 +243,17 @@ test("JBC-03 a user asks Jassim for Bird campaigns, picks one and plays", async 
   assert.equal(listed.bird.campaigns[0].id, campaignId);
   assert.equal(listed.bird.campaigns[0].productTitle, "سماعة الطائر المحادثة");
   assert.equal((await db.select().from(birdExposures).where(eq(birdExposures.userId, playerA.id))).length, 0, "listing starts nothing");
+  // The conversation is re-read right after a turn: the list must still be there, with no new list view counted.
+  const listViews = async () => (await db.select().from(birdEvents).where(and(eq(birdEvents.birdCampaignId, campaignId), eq(birdEvents.eventType, "MANUAL_LIST")))).length;
+  const viewsBefore = await listViews();
+  const reread = await request(`/ai/conversations/${conv}`, "GET", undefined, playerA.cookie);
+  assert.equal(reread.status, 200, reread.raw);
+  const rereadCards = (reread.data?.messages ?? []).flatMap((message: any) => message.blocks ?? []).map((block: any) => block?.payload?.promotion?.jassimBird).filter(Boolean);
+  const rereadList = rereadCards.at(-1);
+  assert.equal(rereadList?.kind, "MANUAL_LIST", JSON.stringify(rereadCards));
+  assert.equal(rereadList.campaigns[0].id, campaignId);
+  assert.equal(rereadList.campaigns[0].position, 1);
+  assert.equal(await listViews(), viewsBefore, "a re-read counts no list view");
 
   const picked = await turn(playerA, conv, "الأولى");
   assert.equal(picked.bird?.kind, "PLAY", picked.raw);

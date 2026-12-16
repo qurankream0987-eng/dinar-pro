@@ -598,9 +598,18 @@ export async function refreshBirdPayload(
       const turn = await rewardsTurn(context.actorId);
       return turn.result.promotion;
     }
-    case "MANUAL_LIST":
-      // Listing again would count fresh list views; a reloaded list says how to get a current one.
-      return stale("هذه قائمة سابقة. قل «أريد حملة جاسم الطائر» لترى الحملات المتاحة الآن.");
+    case "MANUAL_LIST": {
+      // The listed campaigns that are still playable for this user, in their listed positions, so a
+      // pick by number still means the same campaign. No new list view is counted.
+      const ids = query.campaignIds ?? [];
+      const live = new Map((await listManualBirdCampaigns({ userId: context.actorId, market: context.market, record: false })).map((card) => [card.id, card]));
+      const campaigns = ids.flatMap((id, index) => {
+        const card = live.get(id);
+        return card ? [{ ...card, position: index + 1 }] : [];
+      });
+      if (!campaigns.length) return stale("انتهت هذه الحملات أو شاركت فيها. قل «أريد حملة جاسم الطائر» لترى المتاح الآن.");
+      return { view: "JASSIM_BIRD", jassimBird: { kind: "MANUAL_LIST", campaigns } satisfies BirdCardPayload, birdQuery: query };
+    }
     default:
       return stored ? { view: "JASSIM_BIRD", jassimBird: stored, birdQuery: query } : stale("انتهت صلاحية هذه البطاقة.");
   }

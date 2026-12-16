@@ -902,7 +902,7 @@ export type BirdManualCard = {
 };
 
 /** The user asked Jassim for Bird campaigns: the real, playable ones. Nothing starts here. */
-export async function listManualBirdCampaigns(input: { userId: string; market: Market; now?: Date }): Promise<BirdManualCard[]> {
+export async function listManualBirdCampaigns(input: { userId: string; market: Market; now?: Date; record?: boolean }): Promise<BirdManualCard[]> {
   if (!jassimBirdEnabled()) return [];
   const now = input.now ?? new Date();
   await settleEnded(db, now);
@@ -923,7 +923,9 @@ export async function listManualBirdCampaigns(input: { userId: string; market: M
       endsAt: row.endsAt!.toISOString(),
       message: birdMessage(row, facts),
     });
-    await recordEvent(db, { type: "MANUAL_LIST", birdCampaignId: row.id, viewerId: input.userId, dedupKey: `${row.id}:${input.userId}:${Math.floor(now.getTime() / 60_000)}` });
+    // A reloaded card re-reads what is still playable without counting a new list view.
+    if (input.record !== false)
+      await recordEvent(db, { type: "MANUAL_LIST", birdCampaignId: row.id, viewerId: input.userId, dedupKey: `${row.id}:${input.userId}:${Math.floor(now.getTime() / 60_000)}` });
   }
   return cards;
 }
