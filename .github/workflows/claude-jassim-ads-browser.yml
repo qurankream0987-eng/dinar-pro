@@ -1,6 +1,6 @@
 name: claude-jassim-ads-browser
 
-# Jassim Ads browser evidence on the isolated Claude branch: the three ads browser journeys on a
+# Jassim Ads browser evidence on the isolated Claude branch: the ads and Jassim Bird browser journeys on a
 # disposable PostgreSQL 18 service with Chromium. Runs only on pushes to that branch.
 # No deployment, no provider keys, no paid calls, no production data, no real payments.
 
@@ -75,6 +75,10 @@ jobs:
         if: always()
         working-directory: artifacts/api-server
         run: sh test/isolation/local-suite.sh welcome-ads-browser.test BDINAR_PROMOTIONS_ENABLED=true BDINAR_TEST_DATABASE=development "DINAR_UI_SHOTS_DIR=${{ github.workspace }}/browser-evidence/welcome-ads"
+      - name: jassim-bird-browser-journey
+        if: always()
+        working-directory: artifacts/api-server
+        run: sh test/isolation/local-suite.sh jassim-bird-browser-journey.test BDINAR_PROMOTIONS_ENABLED=true BDINAR_TEST_DATABASE=development "$EVIDENCE"
       - name: Browser evidence
         if: always()
         uses: actions/upload-artifact@v4
