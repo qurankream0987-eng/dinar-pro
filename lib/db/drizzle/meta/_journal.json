@@ -722,6 +722,13 @@
       "when": 1797076800000,
       "tag": "0102_promotion_campaign_conversation",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1797163200000,
+      "tag": "0103_jassim_bird",
+      "breakpoints": true
     }
   ]
 }

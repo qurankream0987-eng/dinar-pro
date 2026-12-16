@@ -137,6 +137,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0102 (2026-12-16): a Jassim Ads campaign remembers the conversation it was authorised in.
   // Additive: one nullable column on promotion_campaigns and one partial index. No row changes.
   { tag: "0102_promotion_campaign_conversation", sha256: "c770a16785dbfc5fb2bb3335c5eabe6000fd496c8b2116f84a01a564786c4a3e" },
+  // 0103 (2026-12-16): Jassim Bird, a Jassim Ads campaign format. Additive: six new tables
+  // (campaign rules and reward inventory, exposures, participations, attempts, rewards, events).
+  { tag: "0103_jassim_bird", sha256: "c872db205b5acac106bcec297b81ab71a53df58bd6a6312e49962bf1813d99b4" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

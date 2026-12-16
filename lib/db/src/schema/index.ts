@@ -4552,3 +4552,5 @@ export const catalogImports = pgTable(
 );
 export * from "./push";
 export * from "./catalog";
+/** Jassim Bird (0103): a Jassim Ads campaign format with its own challenge, rewards and events. */
+export * from "./jassim-bird";
