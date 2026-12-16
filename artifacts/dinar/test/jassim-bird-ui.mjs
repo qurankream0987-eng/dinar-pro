@@ -19,6 +19,7 @@ const check = (name, ok, detail) => {
 const allowed = new Set([new URL(WEB).host, new URL(API).host, "fonts.googleapis.com", "fonts.gstatic.com", "images.example.test"]);
 const browser = await chromium.launch({ headless: true, executablePath: env.CHROMIUM_PATH ?? env.REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE });
 const MOBILE = { width: 390, height: 844 };
+let lastPage;
 const DESKTOP = { width: 1440, height: 900 };
 
 async function open(actor, viewport, { reducedMotion = "no-preference", visitor = false } = {}) {
@@ -40,6 +41,7 @@ async function open(actor, viewport, { reducedMotion = "no-preference", visitor 
     try { await route.fulfill({ response: await route.fetch({ url: `${API}${url.pathname}${url.search}`, headers }) }); } catch { /* context closed mid-request */ }
   });
   const page = await context.newPage();
+  lastPage = page;
   page.on("pageerror", (error) => report.pageErrors.push(error.message));
   page.on("console", (message) => {
     if (message.type() !== "error") return;
@@ -143,7 +145,25 @@ try {
     await page.waitForTimeout(2_000);
     check("mobile: cooldown holds after reload", (await page.getByTestId("jassim-bird-strip").count()) === 0);
 
-    // 3. The manual exception: «أريد حملة جاسم الطائر» lists the campaigns; playing does not reset the cooldown.
+    // A campaign this user has already played is not offered again.
+    const replay = await send(page, "أريد حملة جاسم الطائر");
+    check("mobile: a played campaign is not offered again", (await replay.getByTestId("jassim-bird-campaign-1").count()) === 0, await replay.innerText());
+    check("mobile: no horizontal overflow in chat", await noOverflow(page));
+    await context.close();
+  }
+
+  // 4. Dismiss: the bird closes and does not come back on reload.
+  {
+    const { context, page } = await open(F.dismiss, MOBILE);
+    const strip = await checkStrip(page, "dismiss");
+    await strip.getByTestId("jassim-bird-dismiss").click();
+    check("dismiss: closed", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    await page.waitForTimeout(1_000);
+    await page.reload();
+    await page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(2_000);
+    check("dismiss: cooldown after reload", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    // The manual exception (this user dismissed the bird and never answered): «أريد حملة جاسم الطائر» lists the campaigns; playing does not reset the cooldown.
     const listed = await send(page, "أريد حملة جاسم الطائر");
     const list = listed.getByTestId("jassim-bird-manual-list");
     await list.waitFor({ timeout: 15_000 });
@@ -160,21 +180,6 @@ try {
     await manualOutcome.waitFor({ timeout: 15_000 });
     check("manual: wrong answer message", (await manualOutcome.innerText()).includes(F.wrongMessage));
     check("manual: no automatic bird appeared", (await page.getByTestId("jassim-bird-strip").count()) === 0);
-    check("mobile: no horizontal overflow in chat", await noOverflow(page));
-    await context.close();
-  }
-
-  // 4. Dismiss: the bird closes and does not come back on reload.
-  {
-    const { context, page } = await open(F.dismiss, MOBILE);
-    const strip = await checkStrip(page, "dismiss");
-    await strip.getByTestId("jassim-bird-dismiss").click();
-    check("dismiss: closed", (await page.getByTestId("jassim-bird-strip").count()) === 0);
-    await page.waitForTimeout(1_000);
-    await page.reload();
-    await page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
-    await page.waitForTimeout(2_000);
-    check("dismiss: cooldown after reload", (await page.getByTestId("jassim-bird-strip").count()) === 0);
     await context.close();
   }
 
@@ -249,6 +254,10 @@ try {
   }
 } catch (error) {
   report.failure = error instanceof Error ? error.message : String(error);
+  try {
+    report.lastAssistant = (await assistant(lastPage).last().innerText({ timeout: 2_000 })).slice(0, 600);
+    await shot(lastPage, "failure");
+  } catch { /* nothing more to keep */ }
 } finally {
   await browser.close();
   await writeFile(env.JB_REPORT, JSON.stringify(report));
