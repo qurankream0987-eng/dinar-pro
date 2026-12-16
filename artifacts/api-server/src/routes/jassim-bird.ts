@@ -16,6 +16,7 @@ import {
   birdRewardPass,
   confirmCashReceived,
   dismissBird,
+  exposureViewFor,
   jassimBirdEnabled,
   listManualBirdCampaigns,
   loadOwnBirdCampaign,
@@ -45,6 +46,16 @@ router.get("/jassim-bird/current", requireAuth, async (req, res) => {
 
 router.get("/jassim-bird/cooldown", requireAuth, async (req, res) => {
   res.json(await birdCooldownFor(req.actor!.id));
+});
+
+// A reloaded play card reads its own exposure live; an ended or foreign one answers 404.
+router.get("/jassim-bird/exposures/:exposureId", requireAuth, async (req, res) => {
+  const bird = await exposureViewFor({ userId: req.actor!.id, exposureId: id.parse(req.params.exposureId) });
+  if (!bird) {
+    res.status(404).json({ error: "انتهت هذه الجولة من جاسم الطائر.", code: "EXPOSURE_ENDED" });
+    return;
+  }
+  res.json({ bird });
 });
 
 router.post("/jassim-bird/exposures/:exposureId/dismiss", requireAuth, async (req, res) => {

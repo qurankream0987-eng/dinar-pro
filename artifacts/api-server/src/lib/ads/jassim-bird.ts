@@ -978,6 +978,23 @@ async function endExposure(tx: Tx, exposureId: string, now: Date, reason: string
   await tx.update(birdExposures).set({ endedAt: now, endReason: reason }).where(and(eq(birdExposures.id, exposureId), isNull(birdExposures.endedAt)));
 }
 
+/**
+ * The live view of one of this user's own exposures (a reloaded card or overlay), or null when it
+ * has ended, expired or is not theirs. Reading it never starts, extends or ends anything.
+ */
+export async function exposureViewFor(input: { userId: string; exposureId: string; now?: Date }): Promise<BirdView | null> {
+  const now = input.now ?? new Date();
+  const [exposure] = await db.select().from(birdExposures).where(eq(birdExposures.id, input.exposureId));
+  if (!exposure || exposure.userId !== input.userId || exposure.endedAt || exposure.expiresAt.getTime() <= now.getTime()) return null;
+  const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, exposure.birdCampaignId));
+  if (!campaign) return null;
+  const [participation] = await db
+    .select()
+    .from(birdParticipations)
+    .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
+  return viewOf(db, exposure as typeof birdExposures.$inferSelect, campaign as CampaignRow, participation ?? null);
+}
+
 export async function dismissBird(input: { userId: string; exposureId: string; now?: Date }) {
   const now = input.now ?? new Date();
   return db.transaction(async (tx: Tx) => {

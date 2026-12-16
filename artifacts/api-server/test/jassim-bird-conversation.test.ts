@@ -1,0 +1,302 @@
+/**
+ * Jassim Bird in the Jassim conversation (2026-12-16), through the real turn route.
+ *
+ * Disposable local PostgreSQL only; the fee moves in the SANDBOX ad wallet (test-only top-up), no
+ * provider, no money. Every reply is deterministic: no model call is made.
+ *
+ *  JBC-01 the merchant's sentence becomes draft fields (question and answers, reward kind and label,
+ *         winners, attempts, 3 days + 1.5 hours) without inventing anything.
+ *  JBC-02 the merchant creates a campaign in natural Arabic linked to their own product; the draft
+ *         lives on the server; the card shows 7 JOD before approval; «موافق» with an empty wallet
+ *         refuses and charges nothing; after a sandbox top-up «موافق» charges once; a reload rebuilds
+ *         the card from live state; stats and report questions are answered from recorded events.
+ *  JBC-03 a user asks «أريد حملة جاسم الطائر»: Jassim lists the live campaigns and starts nothing;
+ *         the user picks one; a typed wrong answer gets the fixed message; the manual round leaves the
+ *         automatic cooldown untouched; another user wins and sees the Reward Pass list without any
+ *         QR token or code stored in the chat.
+ *  JBC-04 the merchant verifies and redeems the winner's code in the chat, once; a repeat is refused.
+ *  JBC-05 an unrelated sentence beside an open draft is not taken by the bird.
+ */
+import "./listing-photo-shim";
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { and, eq, ne } from "drizzle-orm";
+import { birdCampaigns, birdExposures, birdRewards, commercialLedger, db, offers, pool } from "@workspace/db";
+import "./local-object-storage";
+import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { createTopupIntent, reconcileAccount, simulateTopupCapture } from "../src/lib/commercial-ledger";
+import { marketFor } from "../src/lib/markets";
+import { BIRD_ALREADY_REDEEMED, BIRD_WRONG_MESSAGE, rewardCode, rewardToken } from "../src/lib/ads/jassim-bird";
+import { parseBirdFields } from "../src/ai/jassim-bird-turn";
+
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+process.env.BDINAR_PROMOTIONS_ENABLED = "true";
+process.env.DINAR_JASSIM_ADS = "true";
+delete process.env.DINAR_ADS_WALLET_PROVIDER;
+
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((r) => server.once("listening", r));
+const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+let ipn = Math.floor(Math.random() * 30_000);
+async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  const r = await fetch(base + p, {
+    method,
+    headers: { "content-type": "application/json", "X-Forwarded-For": `198.18.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const raw = await r.text();
+  let data: any;
+  try {
+    data = JSON.parse(raw);
+  } catch {}
+  return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
+}
+type Actor = { id: string; cookie: string };
+const phoneBase = 51_770_000 + ((Date.now() + process.pid) % 9_000);
+let offset = 0;
+async function account(label: string): Promise<Actor> {
+  const phoneNumber = String(phoneBase + 3 * offset++);
+  const s = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const v = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: s.data.challengeId, code: s.data.developmentCode });
+  const password = `Jb-${randomUUID().slice(0, 12)}!`;
+  const c = await request("/auth/register", "POST", {
+    displayName: `BirdC ${label}`,
+    accountCountry: "KW",
+    phoneCountryCode: "+965",
+    phoneNumber,
+    password,
+    confirmPassword: password,
+    acceptTerms: true,
+    verificationToken: v.data.verificationToken,
+  });
+  assert.equal(c.status, 201, c.raw);
+  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
+  return { id: c.data.user.id, cookie: c.cookie };
+}
+async function publish(seller: Actor, title: string) {
+  const photo = await uploadListingPhoto(base, seller.cookie);
+  const created = await request(
+    "/listings",
+    "POST",
+    {
+      title,
+      description: `${title} بحالة ممتازة مع العلبة`,
+      category: "إلكترونيات",
+      categoryId: "electronics",
+      area: "خلدا",
+      city: "عمان",
+      attributes: { condition: "جديد" },
+      unitPrice: "25",
+      inventoryMode: "LIMITED",
+      availableQuantity: 5,
+      fulfilmentType: "PICKUP",
+      imageUrl: photo,
+      imageUrls: [],
+      contactSharing: { phone: true, whatsapp: false },
+      paymentMethods: ["CASH_DIRECT"],
+    },
+    seller.cookie,
+  );
+  assert.equal(created.status, 201, created.raw);
+  await db.update(offers).set({ data: { ...(created.data as Record<string, unknown>), imageUrl: photo, imageUrls: [photo] } }).where(eq(offers.id, created.data.id));
+  return created.data.id as string;
+}
+async function topUp(actor: Actor, amountMinor: number) {
+  const intent = await createTopupIntent({ userId: actor.id, market, amountMinor, idempotencyKey: `jb-${randomUUID()}` });
+  const captured = await simulateTopupCapture({ userId: actor.id, market, topupId: intent.id });
+  assert.equal(captured.credited, true);
+}
+const market = await marketFor({ actor: { activeMarketId: "JO" } });
+
+async function conversation(actor: Actor) {
+  const created = await request("/ai/conversations", "POST", {}, actor.cookie);
+  assert.equal(created.status, 201, created.raw);
+  return created.data.id as string;
+}
+/** One turn through the real route; returns the stored message body and the Bird card, if any. */
+async function turn(actor: Actor, conversationId: string, message: string) {
+  const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: actor.cookie, origin: new URL(base).origin },
+    body: JSON.stringify({ message, clientMessageId: randomUUID() }),
+  });
+  const raw = await response.text();
+  const data = raw
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => {
+      try {
+        return JSON.parse(line.slice(5));
+      } catch {
+        return null;
+      }
+    })
+    .find((event) => event?.type === "complete");
+  const blocks = data?.assistantMessage?.blocks ?? data?.blocks ?? [];
+  const payload = blocks.find((block: any) => block?.payload?.promotion)?.payload ?? {};
+  return { status: response.status, raw, bird: payload.promotion?.view === "JASSIM_BIRD" ? payload.promotion.jassimBird : null, body: String(data?.assistantMessage?.body ?? "") };
+}
+const ledgerRows = async (userId: string) => (await db.select().from(commercialLedger).where(eq(commercialLedger.userId, userId))).length;
+
+after(async () => {
+  server.close();
+  await pool.end();
+});
+
+const seller = await account("seller");
+const playerA = await account("a");
+const playerB = await account("b");
+let campaignId = "";
+let sellerConv = "";
+
+test("JBC-01 one merchant sentence becomes draft fields", () => {
+  const parsed = parseBirdFields(
+    "السؤال: ما لون شعار المتجر؟ الجواب: أزرق أو ازرق\nالجائزة: كوبون خصم 20% على السماعة\nعدد الفائزين 10، 3 محاولات، المدة 3 أيام وساعة ونصف",
+  );
+  assert.deepEqual(parsed.stage, { index: 0, prompt: "ما لون شعار المتجر", answers: ["أزرق", "ازرق"] });
+  assert.equal(parsed.patch.rewardKind, "COUPON");
+  assert.equal(parsed.patch.rewardLabel, "كوبون خصم 20% على السماعة");
+  assert.equal(parsed.patch.inventoryTotal, 10);
+  assert.equal(parsed.patch.maxAttempts, 3);
+  assert.equal(parsed.patch.durationMinutes, 3 * 24 * 60 + 90);
+  const cash = parseBirdFields("الجائزة 5 دنانير نقداً");
+  assert.equal(cash.patch.rewardKind, "CASH");
+  assert.equal(cash.patch.rewardValueMinor, 5000);
+  assert.equal(parseBirdFields("الجائزة سماعة بلوتوث").patch.rewardKind, "PHYSICAL");
+  assert.equal(parseBirdFields("الجميع يفوز").patch.mechanic, "EVERYONE_WINS");
+  assert.equal(parseBirdFields("السؤال الثاني: كم سنة ضمان؟ والإجابة: سنتين").stage?.index, 1);
+  assert.deepEqual(parseBirdFields("مرحبا كيف حالك").patch, {}, "nothing is invented");
+});
+
+test("JBC-02 merchant creates, prices, approves and asks about a campaign in conversation", async () => {
+  const listingId = await publish(seller, "سماعة الطائر المحادثة");
+  sellerConv = await conversation(seller);
+  const created = await turn(seller, sellerConv, "أنشئ حملة جاسم الطائر لمنتجي");
+  assert.equal(created.status, 200, created.raw);
+  assert.equal(created.bird?.kind, "MERCHANT", created.raw);
+  assert.equal(created.bird.card.status, "DRAFT");
+  assert.equal(created.bird.card.productTitle, "سماعة الطائر المحادثة");
+  campaignId = created.bird.card.id;
+  const [row] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, campaignId));
+  assert.equal(row?.listingId, listingId, "linked to the merchant's own catalog product");
+  assert.equal(row?.conversationId, sellerConv, "the draft lives on the server");
+  assert.deepEqual(created.bird.card.missing.map((item: any) => item.key).sort(), ["QUESTION", "REWARD", "WINNERS"]);
+
+  const edited = await turn(
+    seller,
+    sellerConv,
+    "السؤال: ما لون السماعة في الصورة؟ الجواب: أسود\nالجائزة: كوبون خصم 20%\nعدد الفائزين 1، المدة 3 أيام وساعة ونصف",
+  );
+  assert.equal(edited.bird?.kind, "MERCHANT", edited.raw);
+  assert.deepEqual(edited.bird.card.missing, []);
+  assert.equal(edited.bird.card.price.totalLabel, "7.000 د.أ", "3 days + 1.5 hours: the half hour is billed as a full hour");
+  assert.equal(edited.bird.card.price.roundedUp, true);
+  assert.equal(edited.bird.card.questions[0].answersCount, 1);
+  assert.ok(!JSON.stringify(edited.bird).includes("أسود") && !edited.body.includes("أسود"), "the accepted answer is never sent back");
+  assert.match(edited.body, /7\.000 د\.أ/);
+
+  const before = await ledgerRows(seller.id);
+  const refused = await turn(seller, sellerConv, "موافق");
+  assert.equal(refused.bird?.card.status, "DRAFT", refused.raw);
+  assert.match(refused.body, /لم أعتمد الحملة/);
+  assert.equal(await ledgerRows(seller.id), before, "an empty wallet charges nothing");
+
+  const intent = await createTopupIntent({ userId: seller.id, market, amountMinor: 20_000, idempotencyKey: `jbc-${randomUUID()}` });
+  assert.equal((await simulateTopupCapture({ userId: seller.id, market, topupId: intent.id })).credited, true);
+  const approved = await turn(seller, sellerConv, "موافق");
+  assert.equal(approved.bird?.card.status, "ACTIVE", approved.raw);
+  assert.match(approved.body, /7\.000 د\.أ/);
+  const again = await turn(seller, sellerConv, "موافق");
+  assert.equal(again.bird?.card.status, "ACTIVE");
+  const charges = (await db.select().from(commercialLedger).where(eq(commercialLedger.userId, seller.id))).filter((entry: any) => entry.productType === "JASSIM_BIRD");
+  assert.equal(charges.length, 1, "approved twice, charged once");
+  assert.equal((await reconcileAccount((charges[0] as any).accountId)).matches, true);
+
+  const reloaded = await request(`/ai/conversations/${sellerConv}`, "GET", undefined, seller.cookie);
+  assert.equal(reloaded.status, 200, reloaded.raw);
+  const cards = (reloaded.data?.messages ?? [])
+    .flatMap((message: any) => message.blocks ?? [])
+    .map((block: any) => block?.payload?.promotion?.jassimBird)
+    .filter(Boolean);
+  assert.ok(cards.length >= 3);
+  assert.ok(cards.every((card: any) => card.kind !== "MERCHANT" || card.card.status === "ACTIVE"), "every reloaded card shows the live state");
+  const foreign = await request(`/ai/conversations/${sellerConv}`, "GET", undefined, playerA.cookie);
+  assert.notEqual(foreign.status, 200);
+
+  // Only this campaign plays in the next tests.
+  await db.update(birdCampaigns).set({ status: "PAUSED" }).where(and(ne(birdCampaigns.id, campaignId), eq(birdCampaigns.status, "ACTIVE")));
+  const stats = await turn(seller, sellerConv, "كم شخص شاف حملة جاسم الطائر؟");
+  assert.equal(stats.bird?.kind, "MERCHANT", stats.raw);
+  assert.ok(stats.bird.stats, "the card carries recorded stats");
+  assert.match(stats.body, /ظهر الطائر 0 مرة/);
+});
+
+let winnerCode = "";
+test("JBC-03 a user asks Jassim for Bird campaigns, picks one and plays", async () => {
+  const conv = await conversation(playerA);
+  const listed = await turn(playerA, conv, "أريد حملة جاسم الطائر");
+  assert.equal(listed.bird?.kind, "MANUAL_LIST", listed.raw);
+  assert.equal(listed.bird.campaigns.length, 1);
+  assert.equal(listed.bird.campaigns[0].id, campaignId);
+  assert.equal(listed.bird.campaigns[0].productTitle, "سماعة الطائر المحادثة");
+  assert.equal((await db.select().from(birdExposures).where(eq(birdExposures.userId, playerA.id))).length, 0, "listing starts nothing");
+
+  const picked = await turn(playerA, conv, "الأولى");
+  assert.equal(picked.bird?.kind, "PLAY", picked.raw);
+  assert.equal(picked.bird.bird.mode, "MANUAL");
+  assert.equal(picked.bird.bird.question.prompt, "ما لون السماعة في الصورة");
+  assert.equal(picked.bird.bird.sponsoredLabel, "مُموَّل");
+  const wrong = await turn(playerA, conv, "أبيض");
+  assert.equal(wrong.bird?.outcome?.outcome, "WRONG", wrong.raw);
+  assert.equal(wrong.body, BIRD_WRONG_MESSAGE);
+  const cooldown = await request("/jassim-bird/cooldown", "GET", undefined, playerA.cookie);
+  assert.equal(cooldown.status, 200, cooldown.raw);
+  assert.equal(cooldown.data.cooldownUntil ?? null, null, "a manual round neither starts nor resets the automatic cooldown");
+
+  const convB = await conversation(playerB);
+  assert.equal((await turn(playerB, convB, "هل يوجد حملات جاسم الطائر؟")).bird?.kind, "MANUAL_LIST");
+  await turn(playerB, convB, "اختار الأولى");
+  const won = await turn(playerB, convB, "أسود");
+  assert.equal(won.bird?.outcome?.outcome, "WON", won.raw);
+  const [reward] = await db.select().from(birdRewards).where(eq(birdRewards.userId, playerB.id));
+  assert.ok(reward, "the reward was committed before the win was told");
+  winnerCode = rewardCode(reward.id);
+  const passes = await turn(playerB, convB, "جوائزي");
+  assert.equal(passes.bird?.kind, "REWARDS", passes.raw);
+  assert.equal(passes.bird.rewards.length, 1);
+  assert.ok(!passes.raw.includes(rewardToken(reward.id)) && !passes.raw.includes(winnerCode.replace("-", "")) && !passes.raw.includes(winnerCode), "no token or code is stored in the chat");
+});
+
+test("JBC-04 the merchant verifies and redeems the winner's code in conversation, once", async () => {
+  const conv = await conversation(seller);
+  const outsider = await turn(playerA, await conversation(playerA), `تحقق من الجائزة ${winnerCode}`);
+  assert.equal(outsider.bird?.kind, "VERIFY");
+  assert.equal(outsider.bird.result?.statusLabel, "مرفوض", "another account cannot see or redeem it");
+  const checked = await turn(seller, conv, `تحقق من الجائزة ${winnerCode}`);
+  assert.equal(checked.bird?.kind, "VERIFY", checked.raw);
+  assert.equal(checked.bird.result?.statusLabel, "صالحة للاستلام");
+  const redeemed = await turn(seller, conv, `استرد الجائزة ${winnerCode}`);
+  assert.equal(redeemed.bird?.result?.redeemed, true, redeemed.raw);
+  const repeat = await turn(seller, conv, `استرد الجائزة ${winnerCode}`);
+  assert.equal(repeat.bird?.result?.redeemed, false, repeat.raw);
+  assert.equal(repeat.body, BIRD_ALREADY_REDEEMED);
+  const [reward] = await db.select().from(birdRewards).where(eq(birdRewards.userId, playerB.id));
+  assert.equal(reward?.status, "REDEEMED");
+});
+
+test("JBC-05 an unrelated sentence beside an open draft is not the bird's", async () => {
+  await publish(seller, "منتج ثاني للطائر");
+  const conv = await conversation(seller);
+  const asked = await turn(seller, conv, "أنشئ حملة جاسم الطائر");
+  assert.equal(asked.bird?.kind, "PICK_LISTING", asked.raw);
+  const picked = await turn(seller, conv, "الثاني");
+  assert.equal(picked.bird?.kind, "MERCHANT", picked.raw);
+  const unrelated = await turn(seller, conv, "كيف الجو اليوم في عمان؟");
+  assert.equal(unrelated.bird, null, unrelated.raw);
+  const cancelled = await turn(seller, conv, "ألغِ المسودة");
+  assert.equal(cancelled.bird?.kind, "NOTICE", cancelled.raw);
+  assert.match(cancelled.body, /ألغيت مسودة/);
+});
