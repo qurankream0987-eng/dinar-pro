@@ -140,6 +140,10 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0103 (2026-12-16): Jassim Bird, a Jassim Ads campaign format. Additive: six new tables
   // (campaign rules and reward inventory, exposures, participations, attempts, rewards, events).
   { tag: "0103_jassim_bird", sha256: "c872db205b5acac106bcec297b81ab71a53df58bd6a6312e49962bf1813d99b4" },
+  // 0104 (2026-12-16): Jassim Bird reward contact. One new table holding a winner's opt-in phone
+  // number for one campaign's advertiser, erased on withdrawal, redemption or expiry; and the
+  // business delegation capability check widened (strictly) with the two Bird employee capabilities.
+  { tag: "0104_jassim_bird_contacts", sha256: "553bce7ba60675514fcbc9cf54222919b4483b0c98bd87cd379f8c00a624b4a6" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

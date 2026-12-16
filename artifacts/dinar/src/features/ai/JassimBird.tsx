@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
-import { Camera, Check, Gift, Pause, Play, ScanLine, X } from "lucide-react";
+import { Camera, Check, Download, Gift, Pause, Phone, Play, ScanLine, X } from "lucide-react";
 import { Button } from "@/ui/Button";
 import { Sheet } from "@/ui/Sheet";
 import { api } from "@/account/Account";
@@ -44,6 +44,8 @@ type MerchantCard = {
   duration: { label: string };
   price: { lines: { label: string; quantity: number; amountLabel: string }[]; totalLabel: string; roundedUp: boolean; cheaperHint: string | null };
   wallet: { status: string; availableLabel: string | null; shortfallLabel: string | null };
+  /** What the ad wallet pays: the JOD price itself, or converted at the rate locked for 30 minutes. */
+  charge?: { kind: "SAME" | "CONVERTED" | "NO_RATE"; currencyCode: string; chargeMinor: number | null; chargeLabel: string | null; rateLabel: string | null; lockedUntil: string | null; note: string | null };
   missing: { key: string; label: string }[];
   window: { startsAt: string | null; endsAt: string | null };
   canApprove: boolean;
@@ -51,6 +53,8 @@ type MerchantCard = {
   canResume: boolean;
   sandboxNote: string;
 };
+type StaffCampaign = { id: string; productTitle: string; advertiser: string; statusLabel: string; stats: Stats };
+type WinnerContact = { rewardRef: string; rewardLabel: string; phone: string; sharedAt: string; expiresAt: string };
 type Stats = { impressions: number; uniqueViewers: number; manualStarts: number; dismissals: number; expiries: number; correctAnswers: number; wrongAnswers: number; winners: number; remaining: number | null; redeemed: number };
 type ManualCard = { position: number; id: string; advertiser: string; productTitle: string; mechanicLabel: string; rewardLabel: string; remaining: number | null; total: number | null; endsAt: string; message: string };
 type RewardRow = { id: string; kindLabel: string; label: string; valueLabel: string | null; statusLabel: string; status: string; advertiser: string; expiresAt: string };
@@ -63,6 +67,7 @@ export type BirdCardPayload =
   | { kind: "PLAY"; exposureId: string; bird: BirdView | null; outcome?: Outcome }
   | { kind: "REWARDS"; rewards: RewardRow[] }
   | { kind: "VERIFY"; result?: Check_ }
+  | { kind: "STAFF_STATS"; campaigns: StaffCampaign[] }
   | { kind: "NOTICE"; text: string };
 
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -234,13 +239,155 @@ function OutcomeLine({ outcome, onShowReward }: { outcome: Outcome; onShowReward
 
 // ─── Reward Pass ─────────────────────────────────────────────────────────────
 
-type Pass = { id: string; kindLabel: string; label: string; valueLabel: string | null; status: string; statusLabel: string; advertiser: string; productTitle: string; expiresAt: string; qrPayload: string | null; code: string | null; cashState: string };
+type PassContact = { eligible: boolean; shared: boolean; phone: string | null; sharedAt: string | null; suggestedPhone: string | null; consentText: string };
+type Pass = { id: string; kindLabel: string; label: string; valueLabel: string | null; status: string; statusLabel: string; advertiser: string; productTitle: string; expiresAt: string; qrPayload: string | null; code: string | null; cashState: string; contact?: PassContact | null };
+
+/**
+ * Draws the Reward Pass as one picture (QR, short code, advertiser, product, prize, expiry) that the
+ * winner keeps on the device: shared to Photos or Files where the browser can, otherwise downloaded.
+ * Nothing leaves the device here; the merchant still verifies the code online before handing over.
+ */
+async function savePassPicture(pass: Pass, qr: string): Promise<"shared" | "downloaded"> {
+  const width = 720;
+  const height = 1080;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("تعذر تجهيز الصورة على هذا الجهاز.");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, width, height);
+  ctx.fillStyle = "#0b3a6b";
+  ctx.fillRect(0, 0, width, 120);
+  ctx.direction = "rtl";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f5c542";
+  ctx.font = "bold 44px system-ui, sans-serif";
+  ctx.fillText("جائزة جاسم الطائر", width / 2, 78);
+  ctx.fillStyle = "#111827";
+  const lines: [string, string][] = [
+    [`${pass.kindLabel}: ${pass.label}${pass.valueLabel ? ` (${pass.valueLabel})` : ""}`, "bold 36px system-ui, sans-serif"],
+    [`${pass.advertiser} · «${pass.productTitle}»`, "28px system-ui, sans-serif"],
+  ];
+  let y = 190;
+  for (const [text, font] of lines) {
+    ctx.font = font;
+    ctx.fillText(text.length > 44 ? `${text.slice(0, 43)}…` : text, width / 2, y);
+    y += 56;
+  }
+  if (qr) {
+    const image = new Image();
+    image.src = qr;
+    await image.decode();
+    ctx.drawImage(image, (width - 480) / 2, y, 480, 480);
+    y += 520;
+  }
+  if (pass.code) {
+    ctx.direction = "ltr";
+    ctx.font = "bold 64px ui-monospace, monospace";
+    ctx.fillText(pass.code, width / 2, y + 20);
+    ctx.direction = "rtl";
+    y += 90;
+  }
+  ctx.font = "26px system-ui, sans-serif";
+  ctx.fillStyle = "#374151";
+  ctx.fillText(`صالحة حتى ${dateLabel(pass.expiresAt)}`, width / 2, y);
+  ctx.fillText("أرِ الرمز للتاجر عند الاستلام. يُستخدم مرة واحدة.", width / 2, y + 44);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("تعذر حفظ الصورة على هذا الجهاز.");
+  const name = `jassim-bird-${(pass.code ?? pass.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, "")}.png`;
+  const file = typeof File !== "undefined" ? new File([blob], name, { type: "image/png" }) : null;
+  const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
+  if (file && nav.share && nav.canShare?.({ files: [file] })) {
+    try {
+      await nav.share({ files: [file], title: "جائزة جاسم الطائر" });
+      return "shared";
+    } catch (error) {
+      if ((error as { name?: string }).name === "AbortError") return "shared";
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return "downloaded";
+}
+
+/** A physical prize: the winner may send a number to this advertiser only, after reading who gets it. */
+function ContactBox({ pass, onChanged }: { pass: Pass; onChanged: (next: Pass) => void }) {
+  const contact = pass.contact!;
+  const [phone, setPhone] = useState(contact.phone ?? contact.suggestedPhone ?? "");
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const share = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!consent) {
+      setError("ضع علامة الموافقة أولًا.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      onChanged(((await api(`/jassim-bird/rewards/${pass.id}/contact`, "POST", { phone, consent: true })) as { reward: Pass }).reward);
+      setConsent(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر إرسال الرقم.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const withdraw = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      onChanged(((await api(`/jassim-bird/rewards/${pass.id}/contact`, "DELETE", {})) as { reward: Pass }).reward);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "تعذر إلغاء المشاركة.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (contact.shared)
+    return (
+      <div className="jb-contact" data-testid="jassim-bird-contact" data-shared="true">
+        <p className="jb-note">
+          أرسلت رقمك <span className="num" dir="ltr">{contact.phone}</span> إلى {pass.advertiser} وحده لترتيب الاستلام.
+        </p>
+        {error && <p className="jb-error" role="alert">{error}</p>}
+        <Button size="sm" variant="ghost" loading={busy} onClick={withdraw} data-testid="jassim-bird-contact-withdraw">إلغاء مشاركة الرقم</Button>
+      </div>
+    );
+  if (!contact.eligible) return null;
+  return (
+    <form className="jb-contact" onSubmit={share} data-testid="jassim-bird-contact" data-shared="false">
+      <p className="jb-note">تريد أن يتواصل معك {pass.advertiser} لتسليم الجائزة؟ اكتب رقمك (اختياري).</p>
+      <label className="jb-contact-field">
+        <span>رقم جوالك</span>
+        <input type="tel" inputMode="tel" dir="ltr" autoComplete="tel" maxLength={20} required value={phone} onChange={(e) => setPhone(e.target.value)} data-testid="jassim-bird-contact-phone" />
+      </label>
+      <label className="jb-contact-consent">
+        <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-testid="jassim-bird-contact-consent" />
+        <span>{contact.consentText}</span>
+      </label>
+      {error && <p className="jb-error" role="alert">{error}</p>}
+      <Button size="sm" variant="secondary" type="submit" loading={busy} disabled={!consent || !phone.trim()} icon={<Phone size={16} aria-hidden />} data-testid="jassim-bird-contact-share">
+        أرسل رقمي إلى {pass.advertiser}
+      </Button>
+    </form>
+  );
+}
 
 export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null; onClose: () => void }) {
   const [pass, setPass] = useState<Pass | null>(null);
   const [qr, setQr] = useState("");
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
+  const [saved, setSaved] = useState("");
   const load = useCallback(async () => {
     if (!rewardId) return;
     setError("");
@@ -282,6 +429,23 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
             <p className="jb-code num" dir="ltr" data-testid="jassim-bird-code">{pass.code}</p>
           )}
           {pass.status === "ISSUED" && <p className="jb-note">أرِ الرمز للتاجر فقط عند الاستلام. يُستخدم مرة واحدة. صالحة حتى {dateLabel(pass.expiresAt)}.</p>}
+          {pass.status === "ISSUED" && pass.code && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<Download size={16} aria-hidden />}
+              data-testid="jassim-bird-save-pass"
+              onClick={() =>
+                savePassPicture(pass, qr)
+                  .then((how) => setSaved(how === "shared" ? "اختر أين تحفظ الصورة." : "حُفظت صورة الجائزة على جهازك."))
+                  .catch((err) => setError(err instanceof Error ? err.message : "تعذر حفظ الصورة."))
+              }
+            >
+              احفظ بطاقة الجائزة
+            </Button>
+          )}
+          {saved && <p className="jb-note" role="status" data-testid="jassim-bird-saved">{saved}</p>}
+          {pass.contact && pass.status === "ISSUED" && <ContactBox pass={pass} onChanged={setPass} />}
           {pass.cashState === "MERCHANT_MARKED_PAID" && (
             <Button size="sm" loading={confirming} onClick={confirmCash} data-testid="jassim-bird-confirm-cash">
               استلمت المبلغ
@@ -450,6 +614,18 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       window.clearInterval(timer);
     };
   }, [initial.id, card.status]);
+  // Winners who chose to share a number (physical prizes). The owner only; the server refuses others.
+  const [contacts, setContacts] = useState<WinnerContact[]>([]);
+  useEffect(() => {
+    if (card.status === "DRAFT" || card.status === "CANCELLED") return;
+    let alive = true;
+    api(`/jassim-bird/merchant/campaigns/${initial.id}/contacts`)
+      .then((data: { contacts: WinnerContact[] }) => alive && setContacts(data.contacts))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [initial.id, card.status, stats?.winners]);
   return (
     <Shell title="حملة جاسم الطائر" testId="jassim-bird-merchant-card">
       <FactList
@@ -484,6 +660,18 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
           <span>الإجمالي</span>
           <span className="num" data-testid="jassim-bird-total">{card.price.totalLabel}</span>
         </p>
+        {card.charge?.kind === "CONVERTED" && card.charge.chargeLabel && (
+          <p className="jb-price-total jb-price-converted" data-testid="jassim-bird-charge">
+            <span>{card.status === "DRAFT" ? "يُخصم من محفظتك" : "خُصم من محفظتك"}</span>
+            <span className="num">{card.charge.chargeLabel}</span>
+          </p>
+        )}
+        {card.charge?.kind === "CONVERTED" && card.charge.rateLabel && (
+          <p className="jb-note" data-testid="jassim-bird-rate">
+            السعر {card.charge.rateLabel}{card.status === "DRAFT" && card.charge.lockedUntil ? `، ثابت حتى ${dateLabel(card.charge.lockedUntil)}` : ""}.
+          </p>
+        )}
+        {card.charge?.note && <p className="jb-note">{card.charge.note}</p>}
         {card.price.roundedUp && <p className="jb-note">جزء الساعة يُحسب ساعة كاملة.</p>}
         {card.price.cheaperHint && <p className="jb-note">{card.price.cheaperHint}</p>}
         {card.status === "DRAFT" && card.wallet.availableLabel && <p className="jb-note">رصيد محفظة الإعلانات: <span className="num">{card.wallet.availableLabel}</span>{card.wallet.shortfallLabel ? ` — ينقص ${card.wallet.shortfallLabel}` : ""}</p>}
@@ -497,6 +685,20 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
           <Stat label="خاطئة" value={stats.wrongAnswers} />
           <Stat label="فائزون" value={stats.winners} />
           <Stat label="استُلمت" value={stats.redeemed} />
+        </div>
+      )}
+      {contacts.length > 0 && (
+        <div className="jb-contacts" data-testid="jassim-bird-contacts">
+          <p className="jb-pass-title">أرقام الفائزين للتسليم</p>
+          <ul className="jb-list">
+            {contacts.map((item) => (
+              <li key={item.rewardRef} className="jb-list-item jb-row">
+                <span>{item.rewardLabel} · <span className="num">{item.rewardRef}</span></span>
+                <a className="num" dir="ltr" href={`tel:${item.phone}`}>{item.phone}</a>
+              </li>
+            ))}
+          </ul>
+          <p className="jb-note">شاركها الفائزون لك وحدك لتسليم الجائزة فقط، وتُحذف بعد الاستلام أو انتهاء الجائزة.</p>
         </div>
       )}
       <p className="jb-note">{card.sandboxNote}</p>
@@ -762,6 +964,23 @@ export function BirdSurface({ card, onSend }: { card: BirdCardPayload; onSend?: 
       return <RewardsCard rewards={card.rewards} />;
     case "VERIFY":
       return <VerifyCard initial={card.result} />;
+    case "STAFF_STATS":
+      return (
+        <Shell title="إحصاءات جاسم الطائر (موظف)" testId="jassim-bird-staff-stats">
+          {card.campaigns.map((item) => (
+            <div key={item.id} className="jb-staff-campaign">
+              <p className="jb-pass-title">«{item.productTitle}» · {item.advertiser} — {item.statusLabel}</p>
+              <div className="jb-stats">
+                <Stat label="ظهور" value={item.stats.impressions} />
+                <Stat label="صحيحة" value={item.stats.correctAnswers} />
+                <Stat label="فائزون" value={item.stats.winners} />
+                <Stat label="استُلمت" value={item.stats.redeemed} />
+              </div>
+            </div>
+          ))}
+          <p className="jb-note">أرقام إجمالية فقط. لصرف جائزة قل «تحقق من جائزة».</p>
+        </Shell>
+      );
     default:
       return (
         <Shell title="جاسم الطائر" testId="jassim-bird-notice">

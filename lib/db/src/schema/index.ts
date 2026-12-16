@@ -3144,7 +3144,7 @@ export const businessDelegations = pgTable(
     ),
     check(
       "business_delegations_capabilities_valid",
-      sql`jsonb_typeof(${t.capabilities}) = 'array' AND jsonb_array_length(${t.capabilities}) BETWEEN 1 AND 8 AND ${t.capabilities} <@ '["business.catalog.read","business.catalog.draft","business.catalog.draft.price","business.inventory.read","business.orders.read","business.inquiries.reply","business.messages.send","business.negotiations.escalate"]'::jsonb`,
+      sql`jsonb_typeof(${t.capabilities}) = 'array' AND jsonb_array_length(${t.capabilities}) BETWEEN 1 AND 10 AND ${t.capabilities} <@ '["business.catalog.read","business.catalog.draft","business.catalog.draft.price","business.inventory.read","business.orders.read","business.inquiries.reply","business.messages.send","business.negotiations.escalate","business.bird.redeem","business.bird.stats"]'::jsonb`,
     ),
     check(
       "business_delegations_resource_scope_valid",

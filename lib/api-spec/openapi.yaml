@@ -4578,7 +4578,7 @@ components:
         capabilities:
           type: array
           minItems: 1
-          maxItems: 8
+          maxItems: 10
           uniqueItems: true
           items:
             type: string
@@ -4591,6 +4591,8 @@ components:
               - business.inquiries.reply
               - business.messages.send
               - business.negotiations.escalate
+              - business.bird.redeem
+              - business.bird.stats
         resourceScope:
           oneOf:
             - $ref: "#/components/schemas/BusinessWideDelegationScope"
@@ -4662,6 +4664,8 @@ components:
               - business.inquiries.reply
               - business.messages.send
               - business.negotiations.escalate
+              - business.bird.redeem
+              - business.bird.stats
         resourceScope:
           oneOf:
             - $ref: "#/components/schemas/BusinessWideDelegationScope"

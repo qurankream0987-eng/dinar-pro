@@ -7,10 +7,15 @@
  *  BP-04 the run window is enforced (1 hour to 30 days) and bad input is refused.
  *  BP-05 a cheaper full-day option is a hint only; the quoted total is what was asked for.
  *  BP-06 the policy is central: a changed policy changes every amount, and the version travels.
+ *  BP-07 another wallet currency: the JOD total converts once, rounded half up at that currency's
+ *        own precision (3 decimals for KWD, 2 for SAR, ISO 3 for IQD); JOD is never converted.
+ *  BP-08 a currency with no rate in the policy is refused (NO_RATE), never guessed; bad rates are refused.
+ *  BP-09 the price lock holds for 30 minutes and only for the same currency, duration and JOD total.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BIRD_PRICING_POLICY, BirdPricingError, durationLabel, formatJod, quoteBirdPrice } from "../src/lib/ads/bird-pricing.ts";
+import { BIRD_FX_LOCK_MS, birdChargeFor, birdFxRateFor, convertJodMinor, formatMoneyLabel, freshLock, rateLabel, rateMicros } from "../src/lib/ads/bird-fx.ts";
 
 const H = 60;
 const D = 24 * H;
@@ -78,4 +83,49 @@ test("BP-06 the central policy drives every amount", () => {
   assert.equal(formatJod(7_000), "7.000 د.أ");
   assert.equal(durationLabel(3 * D + 90), "3 أيام وساعة و30 دقيقة");
   assert.equal(durationLabel(72 * H), "3 أيام");
+});
+
+test("BP-07 a JOD total converts once into the wallet currency at its own precision", () => {
+  assert.equal(convertJodMinor(7000, "0.4337", "KWD"), 3036, "3.0359 KWD rounds half up to 3.036");
+  assert.equal(convertJodMinor(5000, "0.4337", "KWD"), 2169, "2.1685 KWD rounds half up to 2.169");
+  assert.equal(convertJodMinor(7000, "5.289139", "SAR"), 3702, "37.023973 SAR rounds to 37.02");
+  assert.equal(convertJodMinor(5000, "1849.5", "IQD"), 9247500, "IQD keeps its ISO 3-decimal precision");
+  assert.throws(() => convertJodMinor(1, "0.5", "SAR"), /out of range/, "an amount that would round to zero is refused, never charged as zero");
+  assert.equal(formatMoneyLabel(3036, "KWD"), "3.036 د.ك");
+  assert.equal(formatMoneyLabel(3702, "SAR"), "37.02 ر.س");
+  assert.equal(rateLabel("0.4337", "KWD"), "1 د.أ = 0.4337 د.ك");
+  const quote = quoteBirdPrice(3 * D + 90);
+  const same = birdChargeFor(quote, "JOD", null);
+  assert.deepEqual(same, { kind: "SAME", currencyCode: "JOD", chargeMinor: 7000, jodMinor: 7000 });
+  const kwd = birdChargeFor(quote, "KWD", { currencyCode: "KWD", perJod: "0.4337", policyVersion: 3 });
+  assert.equal(kwd.kind, "CONVERTED");
+  assert.equal(kwd.kind === "CONVERTED" && kwd.chargeMinor, 3036);
+  assert.equal(kwd.kind === "CONVERTED" && kwd.policyVersion, 3, "the rate's policy version travels with the charge");
+  for (const minutes of [1 * H, 3 * D + 1 * H, 10 * D, 30 * D]) {
+    const total = quoteBirdPrice(minutes).totalMinor;
+    const charged = convertJodMinor(total, "0.4337", "KWD");
+    assert.ok(Number.isInteger(charged) && charged > 0);
+    assert.ok(Math.abs(charged - (total * 0.4337 * 1000) / 1000) <= 0.5, `${minutes}: off by more than half a fils`);
+  }
+});
+
+test("BP-08 no rate means no charge; bad rates are refused", () => {
+  const policy = { version: 4, birdExchangeRates: [{ currencyCode: "KWD", perJod: "0.4337" }] };
+  assert.deepEqual(birdFxRateFor(policy, "KWD"), { currencyCode: "KWD", perJod: "0.4337", policyVersion: 4 });
+  assert.equal(birdFxRateFor(policy, "EGP"), null);
+  const refused = birdChargeFor(quoteBirdPrice(2 * D), "EGP", birdFxRateFor(policy, "EGP"));
+  assert.deepEqual(refused, { kind: "NO_RATE", currencyCode: "EGP", jodMinor: 5000 });
+  for (const bad of ["0", "-1", "1e3", "abc", "1.1234567", ""]) assert.throws(() => rateMicros(bad), `${bad} is refused`);
+});
+
+test("BP-09 the shown amount is locked for 30 minutes, for that exact price only", () => {
+  const now = new Date("2026-12-16T09:00:00Z");
+  const lock = { lock: true as const, currencyCode: "KWD", durationMinutes: 4410, jodMinor: 7000, chargeMinor: 3036, perJod: "0.4337", policyVersion: 3, lockedAt: now.toISOString() };
+  const same = { currencyCode: "KWD", durationMinutes: 4410, jodMinor: 7000 };
+  assert.equal(freshLock(lock, { ...same, now: new Date(now.getTime() + BIRD_FX_LOCK_MS - 1) }), lock);
+  assert.equal(freshLock(lock, { ...same, now: new Date(now.getTime() + BIRD_FX_LOCK_MS + 1) }), null, "older than 30 minutes");
+  assert.equal(freshLock(lock, { ...same, durationMinutes: 4500, now }), null, "a changed duration needs a new amount");
+  assert.equal(freshLock(lock, { ...same, jodMinor: 8000, now }), null);
+  assert.equal(freshLock(lock, { ...same, currencyCode: "SAR", now }), null);
+  assert.equal(freshLock({ ...quoteBirdPrice(60) }, { ...same, now }), null, "a quote is not a lock");
 });

@@ -202,3 +202,29 @@ export const birdEvents = pgTable(
     check("bird_events_traffic_valid", sql`${t.trafficClass} IN ('LIVE', 'TEST')`),
   ],
 );
+
+/**
+ * A winner's phone number, shared with that campaign's advertiser only (0104, owner decision
+ * 2026-12-16 11:25). Opt-in per reward: the winner types it and agrees on the reward card. Only the
+ * campaign's own merchant reads it (never staff, never another merchant). It is erased when the
+ * winner withdraws it, when the reward is redeemed, and when it expires.
+ */
+export const birdRewardContacts = pgTable(
+  "bird_reward_contacts",
+  {
+    rewardId: text("reward_id").primaryKey().references(() => birdRewards.id),
+    birdCampaignId: text("bird_campaign_id").notNull().references(() => birdCampaigns.id),
+    sellerId: text("seller_id").notNull().references(() => users.id),
+    userId: text("user_id").notNull().references(() => users.id),
+    phone: text("phone"),
+    consentVersion: integer("consent_version").notNull(),
+    sharedAt: timestamp("shared_at", { withTimezone: true }).notNull(),
+    erasedAt: timestamp("erased_at", { withTimezone: true }),
+    eraseReason: text("erase_reason"),
+  },
+  (t) => [
+    index("bird_reward_contacts_seller_idx").on(t.sellerId, t.birdCampaignId, t.sharedAt),
+    check("bird_reward_contacts_erased_valid", sql`(${t.phone} IS NULL) = (${t.erasedAt} IS NOT NULL AND ${t.eraseReason} IS NOT NULL)`),
+    check("bird_reward_contacts_reason_valid", sql`${t.eraseReason} IS NULL OR ${t.eraseReason} IN ('WITHDRAWN', 'REDEEMED', 'EXPIRED')`),
+  ],
+);

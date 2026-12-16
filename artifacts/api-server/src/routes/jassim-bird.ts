@@ -10,10 +10,13 @@ import { requireAuth } from "../lib/auth";
 import { marketFor } from "../lib/markets";
 import {
   answerBird,
+  birdCampaignContacts,
   birdCampaignStats,
   birdCooldownFor,
   birdMerchantCard,
   birdRewardPass,
+  birdStaffCampaignStats,
+  birdStaffCampaigns,
   confirmCashReceived,
   dismissBird,
   exposureViewFor,
@@ -23,8 +26,10 @@ import {
   myBirdRewards,
   redeemBirdReward,
   serveAutomaticBird,
+  shareRewardContact,
   startManualBird,
   verifyBirdReward,
+  withdrawRewardContact,
 } from "../lib/ads/jassim-bird";
 
 const router = Router();
@@ -90,6 +95,19 @@ router.post("/jassim-bird/rewards/:rewardId/confirm-cash", requireAuth, async (r
   res.json({ reward: await confirmCashReceived({ userId: req.actor!.id, rewardId: id.parse(req.params.rewardId) }) });
 });
 
+/**
+ * A physical prize: the winner chooses to send their number to that campaign's advertiser only, with
+ * the consent wording shown on the pass. Withdrawing erases it. Nothing is shared without consent.
+ */
+router.post("/jassim-bird/rewards/:rewardId/contact", requireAuth, async (req, res) => {
+  const body = z.object({ phone: z.string().max(40), consent: z.boolean() }).strict().parse(req.body);
+  res.json({ reward: await shareRewardContact({ userId: req.actor!.id, rewardId: id.parse(req.params.rewardId), phone: body.phone, consent: body.consent }) });
+});
+
+router.delete("/jassim-bird/rewards/:rewardId/contact", requireAuth, async (req, res) => {
+  res.json({ reward: await withdrawRewardContact({ userId: req.actor!.id, rewardId: id.parse(req.params.rewardId) }) });
+});
+
 // ─── Merchant ───────────────────────────────────────────────────────────────
 
 const proof = z
@@ -115,6 +133,23 @@ router.get("/jassim-bird/merchant/campaigns/:campaignId", requireAuth, async (re
     return;
   }
   res.json({ card: await birdMerchantCard(campaign, await marketFor(req)), stats: campaign.status === "DRAFT" ? null : await birdCampaignStats(req.actor!.id, campaign.id) });
+});
+
+/** Winners' shared numbers, for the campaign owner only (never employees, never other merchants). */
+router.get("/jassim-bird/merchant/campaigns/:campaignId/contacts", requireAuth, async (req, res) => {
+  res.json({ contacts: await birdCampaignContacts({ merchantId: req.actor!.id, birdCampaignId: id.parse(req.params.campaignId) }) });
+});
+
+// ─── Employee ───────────────────────────────────────────────────────────────
+// An employee the merchant granted «business.bird.stats» reads aggregate numbers only; redemption
+// goes through /merchant/verify and /merchant/redeem, which accept «business.bird.redeem».
+
+router.get("/jassim-bird/staff/campaigns", requireAuth, async (req, res) => {
+  res.json({ campaigns: await birdStaffCampaigns({ employeeId: req.actor!.id }) });
+});
+
+router.get("/jassim-bird/staff/campaigns/:campaignId", requireAuth, async (req, res) => {
+  res.json({ campaign: await birdStaffCampaignStats({ employeeId: req.actor!.id, birdCampaignId: id.parse(req.params.campaignId) }) });
 });
 
 export default router;

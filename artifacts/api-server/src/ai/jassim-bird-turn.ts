@@ -22,13 +22,19 @@ import { aiUiBlocks, db } from "@workspace/db";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { sellerAdsListings } from "../lib/jassim-ads";
 import { formatJod } from "../lib/ads/bird-pricing";
+import { formatMoneyLabel } from "../lib/ads/bird-fx";
 import type { marketFor } from "../lib/markets";
 import {
   BIRD_WRONG_MESSAGE,
   BirdError,
   answerBird,
   approveBirdCampaign,
+  lockBirdDraftPrice,
   birdCampaignStats,
+  birdStaffCampaigns,
+  grantBirdStaff,
+  revokeBirdStaff,
+  type BirdStaffCampaign,
   birdMerchantCard,
   cancelBirdDraft,
   createBirdDraft,
@@ -59,7 +65,7 @@ type Market = Awaited<ReturnType<typeof marketFor>>;
 export type BirdQuery = {
   kind: "JASSIM_BIRD";
   ownerId: string;
-  view: "MERCHANT" | "PICK_LISTING" | "MERCHANT_LIST" | "MANUAL_LIST" | "PLAY" | "REWARDS" | "VERIFY" | "NOTICE";
+  view: "MERCHANT" | "PICK_LISTING" | "MERCHANT_LIST" | "MANUAL_LIST" | "PLAY" | "REWARDS" | "VERIFY" | "STAFF_STATS" | "NOTICE";
   birdCampaignId?: string;
   listingIds?: string[];
   campaignIds?: string[];
@@ -74,6 +80,7 @@ export type BirdCardPayload =
   | { kind: "PLAY"; exposureId: string; bird: BirdView | null; outcome?: { outcome: string; message: string; rewardId?: string } }
   | { kind: "REWARDS"; rewards: { id: string; kindLabel: string; label: string; valueLabel: string | null; statusLabel: string; status: string; advertiser: string; expiresAt: string }[] }
   | { kind: "VERIFY"; result?: { statusLabel: string; label: string; kindLabel: string; valueLabel: string | null; redeemed?: boolean; message?: string } }
+  | { kind: "STAFF_STATS"; campaigns: BirdStaffCampaign[] }
   | { kind: "NOTICE"; text: string };
 
 // ─── Phrases (on normalized text: أ/إ/آ → ا, ة → ه, digits folded) ────────────
@@ -94,6 +101,11 @@ const APPROVE = /^(?:نعم\s+)?(?:موافق|اوافق|اعتمد|اعتمده
 const PAUSE = /(?:^|\s)(?:اوقف|وقف|ايقاف|جمد|علق)(?:\s|$)/u;
 const RESUME = /(?:^|\s)(?:استانف|استئناف|كمل|شغل|اعد\s+تشغيل|فعل|رجع)(?:\s|$)/u;
 const STATS = /(?:احصائيات|احصاءات|احصائيه|نتائج|تقرير|اداء|كم\s+(?:شخص|واحد|مستخدم|فائز|فايز|ربح|بقي|باقي|جائزه|اجابه|مره|محاوله)|كم\s+(?:عدد|ظهر|شاف|راى|شاهد))/u;
+// The owner adds or removes a Bird employee by phone number («أضف موظفًا لجاسم الطائر رقمه 079…»).
+const STAFF_WORD = /(?:^|\s)(?:ال)?موظف(?:ا|ه|ين|ي)?(?:\s|$)|(?:^|\s)كموظف/u;
+const STAFF_GRANT = /(?:^|\s)(?:اضف|ضيف|ضف|اجعل|خل|عين|فوض|امنح|اعط|اعطي|سجل)(?:\s|$)/u;
+const STAFF_REVOKE = /(?:^|\s)(?:ازل|احذف|الغ|الغي|اسحب|شيل|امسح|اوقف)(?:\s|$)/u;
+const STAFF_PHONE = /\+?\d[\d\s-]{6,17}\d/u;
 const CANCEL_DRAFT = /(?:^|\s)(?:الغ|الغي|الغاء|احذف)\s+(?:ال)?(?:مسوده|حمله|الحمله)/u;
 const PLAY_VERB = /(?:^|\s)(?:العب|ابدا|اختار|اختر|ابي|اريد|خذ)(?:\s|$)/u;
 
@@ -291,6 +303,9 @@ function merchantPrompt(card: BirdMerchantCard, lead: string) {
   if (card.status === "DRAFT") {
     if (card.missing.length) lines.push(`الناقص: ${card.missing.map((item) => item.label).join("، ")}.`);
     lines.push(`المدة ${card.duration.label}، والسعر ${card.price.totalLabel}${card.price.roundedUp ? " (جزء الساعة يُحسب ساعة كاملة)" : ""}.`);
+    if (card.charge.kind === "CONVERTED")
+      lines.push(`يُخصم من محفظتك ما يعادله: ${card.charge.chargeLabel} (${card.charge.rateLabel})${card.charge.lockedUntil ? "، وهذا المبلغ ثابت لمدة 30 دقيقة" : ""}.`);
+    if (card.charge.kind === "NO_RATE" && card.charge.note) lines.push(card.charge.note);
     if (card.price.cheaperHint) lines.push(card.price.cheaperHint);
     if (card.wallet.shortfallLabel) lines.push(`رصيد محفظة الإعلانات لا يكفي: ينقص ${card.wallet.shortfallLabel}.`);
     lines.push(
@@ -305,8 +320,10 @@ function merchantPrompt(card: BirdMerchantCard, lead: string) {
 }
 
 async function merchantTurn(actorId: string, market: Market, campaignId: string, lead: string, withStats = false) {
-  const campaign = await loadOwnBirdCampaign(actorId, campaignId);
+  let campaign = await loadOwnBirdCampaign(actorId, campaignId);
   if (!campaign) return notice(actorId, "لم أجد هذه الحملة.");
+  // A priced draft in a non-JOD market: the converted amount shown here is the amount «موافق» charges.
+  if (campaign.status === "DRAFT" && (await lockBirdDraftPrice({ actorId, market, id: campaign.id }))) campaign = (await loadOwnBirdCampaign(actorId, campaignId)) ?? campaign;
   const card = await birdMerchantCard(campaign, market);
   const stats = withStats && campaign.status !== "DRAFT" ? await birdCampaignStats(actorId, campaign.id) : null;
   return birdTurn(
@@ -329,6 +346,17 @@ function statsAnswer(t: string, stats: BirdStats) {
 function playPrompt(bird: BirdView) {
   const question = bird.question.prompt ? `السؤال${bird.question.totalStages > 1 ? ` ${bird.question.stage + 1} من ${bird.question.totalStages}` : ""}: ${bird.question.prompt}` : "قل «أريد الجائزة» لتطلبها.";
   return [`${bird.sponsoredLabel} · ${bird.campaign.advertiser}`, bird.message, question, "اكتب إجابتك هنا أو في البطاقة."].join("\n");
+}
+
+async function staffStatsTurn(actorId: string) {
+  const campaigns = await birdStaffCampaigns({ employeeId: actorId });
+  if (!campaigns.length) return null;
+  const lines = campaigns.map((item) => `«${item.productTitle}» لـ${item.advertiser} (${item.statusLabel}): ${statsAnswer("", item.stats)}`);
+  return birdTurn(
+    { kind: "JASSIM_BIRD", ownerId: actorId, view: "STAFF_STATS" },
+    { kind: "STAFF_STATS", campaigns },
+    `إحصاءات حملات جاسم الطائر التي تتابعها كموظف (أرقام إجمالية فقط):\n${lines.join("\n")}`,
+  );
 }
 
 async function rewardsTurn(actorId: string) {
@@ -393,6 +421,21 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
   const mentions = BIRD_NAME.test(t);
   const latest = await latestBirdQuery(input.conversationId, actorId);
   try {
+    // The owner grants or removes a Bird employee (redeem and aggregate statistics only).
+    if (mentions && STAFF_WORD.test(t) && (STAFF_GRANT.test(t) || STAFF_REVOKE.test(t))) {
+      const phone = normalizeDigits(input.message).match(STAFF_PHONE)?.[0];
+      if (!phone) return notice(actorId, "اكتب رقم جوال الموظف، مثل: «أضف موظفًا لجاسم الطائر رقمه 0791234567».");
+      if (STAFF_REVOKE.test(t) && !STAFF_GRANT.test(t)) {
+        const done = await revokeBirdStaff({ ownerId: actorId, market: input.market, phone });
+        return notice(actorId, done.revoked ? `أزلت صلاحية جاسم الطائر عن الموظف ${done.employee}. لم يعد يصرف الجوائز أو يرى الإحصاءات.` : `لا يملك الرقم ${done.employee} صلاحية في جاسم الطائر.`);
+      }
+      const done = await grantBirdStaff({ ownerId: actorId, market: input.market, phone });
+      return notice(
+        actorId,
+        `${done.created ? "أضفت" : "سبق أن أضفت"} الموظف ${done.employee} لجاسم الطائر حتى ${new Date(done.expiresAt).toLocaleDateString("ar", { day: "numeric", month: "long" })}. يستطيع صرف جوائز حملاتك ورؤية أرقامها الإجمالية فقط؛ لا يعدّل الحملات ولا يموّلها ولا يرى أرقام الفائزين. لإزالته قل «أزل الموظف ${done.employee.replace("•••• ", "")}… من جاسم الطائر» برقمه.`,
+      );
+    }
+
     // Rewards and merchant verification answer from anywhere in the chat.
     if (REDEEM.test(t) || (latest?.view === "VERIFY" && REWARD_CODE.test(input.message.toUpperCase()) && /(?:استرد|سلم|تسليم|صرف)/u.test(t)))
       return verifyTurn(actorId, t, input.message, true);
@@ -470,7 +513,11 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
         actorId,
         input.market,
         inView,
-        `اعتمدت حملة جاسم الطائر، وخُصم ${formatJod(outcome.quote.totalMinor)} مرة واحدة من محفظة الإعلانات التجريبية. الطائر يبدأ بالظهور للمستخدمين المسجلين الآن.`,
+        `اعتمدت حملة جاسم الطائر، وخُصم ${
+          outcome.charge.kind === "CONVERTED"
+            ? `${formatMoneyLabel(outcome.charge.chargeMinor, outcome.charge.currencyCode)} (ما يعادل ${formatJod(outcome.quote.totalMinor)})`
+            : formatJod(outcome.quote.totalMinor)
+        } مرة واحدة من محفظة الإعلانات التجريبية. الطائر يبدأ بالظهور للمستخدمين المسجلين الآن.`,
       );
     }
 
@@ -517,6 +564,11 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
           return merchantTurn(actorId, input.market, id, stats ? statsAnswer(t, stats) : "لا توجد نتائج بعد لهذه الحملة.", true);
         }
         if (MERCHANT_OWN.test(t)) return merchantTurn(actorId, input.market, id, "حملة جاسم الطائر:", true);
+      }
+      // An employee the merchant allowed to read statistics: aggregate numbers only, never winners.
+      if (!id && mentions && STATS.test(t)) {
+        const turn = await staffStatsTurn(actorId);
+        if (turn) return turn;
       }
       if (mentions && MERCHANT_OWN.test(t))
         return notice(actorId, "لا توجد لديك حملات جاسم الطائر بعد. قل «أنشئ حملة جاسم الطائر لمنتجي» لتبدأ.");
@@ -597,6 +649,10 @@ export async function refreshBirdPayload(
     case "REWARDS": {
       const turn = await rewardsTurn(context.actorId);
       return turn.result.promotion;
+    }
+    case "STAFF_STATS": {
+      const turn = await staffStatsTurn(context.actorId);
+      return turn ? turn.result.promotion : stale("لم تعد لديك صلاحية متابعة إحصاءات هذه الحملات.");
     }
     case "MANUAL_LIST": {
       // The listed campaigns that are still playable for this user, in their listed positions, so a

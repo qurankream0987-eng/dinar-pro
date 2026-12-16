@@ -23,7 +23,7 @@ let lastPage;
 const DESKTOP = { width: 1440, height: 900 };
 
 async function open(actor, viewport, { reducedMotion = "no-preference", visitor = false } = {}) {
-  const context = await browser.newContext({ baseURL: WEB, viewport, isMobile: viewport.width < 600, hasTouch: viewport.width < 600, locale: "ar", deviceScaleFactor: 2, reducedMotion });
+  const context = await browser.newContext({ baseURL: WEB, viewport, acceptDownloads: true, isMobile: viewport.width < 600, hasTouch: viewport.width < 600, locale: "ar", deviceScaleFactor: 2, reducedMotion });
   if (!visitor) {
     const conversationId = await newConversation(actor);
     await context.addInitScript(({ conversationId: id, userId }) => localStorage.setItem(`dinar-conversation:${userId}:JO`, id), { conversationId, userId: actor.id });
@@ -213,6 +213,25 @@ try {
     check("pass: ready to collect", (await pass.getByTestId("jassim-bird-pass-status").getAttribute("data-status")) === "ISSUED");
     report.code = code;
     await shot(page, "bird-reward-pass-desktop");
+    // Save the pass on the device: a PNG picture of the pass, no network call.
+    const [download] = await Promise.all([page.waitForEvent("download", { timeout: 15_000 }), pass.getByTestId("jassim-bird-save-pass").click()]);
+    check("pass: saved as a picture", /\.png$/.test(download.suggestedFilename()), download.suggestedFilename());
+    await pass.getByTestId("jassim-bird-saved").waitFor({ timeout: 15_000 });
+    check("pass: saved status shown", true);
+    // A physical prize: the winner may share a phone with this advertiser only, by consent.
+    const contact = pass.getByTestId("jassim-bird-contact");
+    await contact.waitFor({ timeout: 15_000 });
+    check("contact: offered, not shared", (await contact.getAttribute("data-shared")) === "false");
+    await contact.getByTestId("jassim-bird-contact-phone").fill("0791234567");
+    check("contact: share waits for consent", await contact.getByTestId("jassim-bird-contact-share").isDisabled());
+    await contact.getByTestId("jassim-bird-contact-consent").check();
+    await contact.getByTestId("jassim-bird-contact-share").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="jassim-bird-contact"]')?.getAttribute("data-shared") === "true", undefined, { timeout: 15_000 });
+    check("contact: shared after consent", true);
+    await shot(page, "bird-contact-shared-desktop");
+    await pass.getByTestId("jassim-bird-contact-withdraw").click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="jassim-bird-contact"]')?.getAttribute("data-shared") === "false", undefined, { timeout: 15_000 });
+    check("contact: withdrawn", true);
     await context.close();
   }
 

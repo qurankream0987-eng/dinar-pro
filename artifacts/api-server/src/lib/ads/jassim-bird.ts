@@ -24,9 +24,13 @@ import {
   birdEvents,
   birdExposures,
   birdParticipations,
+  birdRewardContacts,
   birdRewards,
+  businessDelegations,
+  businessOperatingProfiles,
   businessProfiles,
   db,
+  markets,
   offers,
   promotionCampaigns,
   users,
@@ -35,10 +39,19 @@ import { chargeAvailable, creditSplit, lockedAccount } from "../commercial-ledge
 import { actorKey, getCommercialPolicy, trafficClass } from "../commercial-policy";
 import { placementAllowedForViewer } from "../ad-preferences-store";
 import { listingPromotionEligibility } from "../promotions";
+import { parsePhoneNumberFromString } from "libphonenumber-js/max";
+import {
+  activateBusinessDelegation,
+  BIRD_STAFF_CAPABILITIES,
+  createBusinessDelegation,
+  resolveBusinessDelegationAuthorityTx,
+  revokeBusinessDelegation,
+} from "../business-delegations";
 import { foldArabicLetters, normalizeDigits } from "../../ai/arabic-normalization";
 import { AD_WALLET_PAYMENT_KEY, adWalletStatus, readAdWallet } from "./ad-wallet";
 import { listingsStoppedByReview } from "./ad-review-store";
 import { BIRD_PRICING_POLICY, BirdPricingError, durationLabel, formatJod, quoteBirdPrice, type BirdPriceQuote } from "./bird-pricing";
+import { birdChargeFor, birdFxRateFor, BIRD_FX_LOCK_MS, formatMoneyLabel, freshLock, rateLabel, type BirdCharge, type BirdPriceLock } from "./bird-fx";
 
 type Market = { id: string; currencyCode: string; minorUnitScale: number };
 type Tx = any;
@@ -174,7 +187,9 @@ export type BirdEventType =
   | "VERIFY_FAIL"
   | "REDEEM"
   | "REDEEM_REPEAT"
-  | "CASH_USER_CONFIRMED";
+  | "CASH_USER_CONFIRMED"
+  | "CONTACT_SHARED"
+  | "CONTACT_WITHDRAWN";
 
 async function recordEvent(
   tx: Tx,
@@ -242,9 +257,14 @@ async function subjectFacts(tx: Tx, campaign: Pick<CampaignRow, "listingId" | "s
   return { productTitle: String(row?.data?.title ?? "منتج"), listingStatus: row?.status ?? "UNKNOWN", advertiser };
 }
 
-function rewardLine(campaign: Pick<CampaignRow, "rewardKind" | "rewardLabel" | "rewardValueMinor">): string {
+/** A cash prize is in its campaign's market currency (JOD for rows written before 2026-12-16 11:25). */
+function cashLabel(valueMinor: number, currency: string | null | undefined) {
+  return formatMoneyLabel(valueMinor, currency || BIRD_PRICING_POLICY.currencyCode);
+}
+
+function rewardLine(campaign: Pick<CampaignRow, "rewardKind" | "rewardLabel" | "rewardValueMinor" | "rewardCurrency">): string {
   if (!campaign.rewardKind || !campaign.rewardLabel) return "";
-  if (campaign.rewardKind === "CASH" && campaign.rewardValueMinor) return `${campaign.rewardLabel} (${formatJod(campaign.rewardValueMinor)} نقدًا من المتجر)`;
+  if (campaign.rewardKind === "CASH" && campaign.rewardValueMinor) return `${campaign.rewardLabel} (${cashLabel(campaign.rewardValueMinor, campaign.rewardCurrency)} نقدًا من المتجر)`;
   return campaign.rewardLabel;
 }
 
@@ -258,7 +278,7 @@ function remainingOf(campaign: Pick<CampaignRow, "unlimited" | "inventoryTotal" 
  * quantity, and never says that everyone wins unless the campaign is truly «everyone wins».
  */
 export function birdMessage(
-  campaign: Pick<CampaignRow, "mechanic" | "rewardKind" | "rewardLabel" | "rewardValueMinor" | "unlimited" | "inventoryTotal" | "issuedCount">,
+  campaign: Pick<CampaignRow, "mechanic" | "rewardKind" | "rewardLabel" | "rewardValueMinor" | "rewardCurrency" | "unlimited" | "inventoryTotal" | "issuedCount">,
   facts: { advertiser: string; productTitle: string },
 ): string {
   const parts = [`${facts.advertiser} يقدّم لك جاسم الطائر عن «${facts.productTitle}».`];
@@ -377,8 +397,10 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
     if (patch.rewardValueMinor !== undefined) next.rewardValueMinor = patch.rewardValueMinor;
     if (kind === "CASH") {
       const value = next.rewardValueMinor ?? current.rewardValueMinor;
-      if (!value || !Number.isSafeInteger(value) || value <= 0) throw new BirdError(400, "CASH_VALUE", "حدد قيمة الجائزة النقدية بالدينار.");
-      next.rewardCurrency = "JOD";
+      if (!value || !Number.isSafeInteger(value) || value <= 0) throw new BirdError(400, "CASH_VALUE", "حدد قيمة الجائزة النقدية بعملة سوقك.");
+      // The merchant names the prize in their own market's money (parsed at its precision).
+      const [marketRow] = await tx.select({ currencyCode: markets.currencyCode }).from(markets).where(eq(markets.id, current.marketId));
+      next.rewardCurrency = marketRow?.currencyCode ?? BIRD_PRICING_POLICY.currencyCode;
     } else if (patch.rewardKind !== undefined) {
       next.rewardValueMinor = null;
       next.rewardCurrency = null;
@@ -428,32 +450,103 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
 }
 
 export type BirdApproval =
-  | { status: "ACTIVE"; created: boolean; campaign: CampaignRow; quote: BirdPriceQuote; availableMinor: number }
+  | { status: "ACTIVE"; created: boolean; campaign: CampaignRow; quote: BirdPriceQuote; charge: BirdCharge; availableMinor: number }
   | { status: "REFUSED"; code: string; message: string; shortfallMinor?: number; missing?: string[] };
+
+/** The JOD quote and what it costs in the wallet's currency, from the market's current policy. */
+async function chargeNow(tx: Tx, campaign: Pick<CampaignRow, "durationMinutes">, market: Market) {
+  const quote = quoteBirdPrice(campaign.durationMinutes);
+  if (market.currencyCode === quote.currencyCode) return { quote, charge: birdChargeFor(quote, market.currencyCode, null) };
+  const policy = await getCommercialPolicy(market.id, tx);
+  return { quote, charge: birdChargeFor(quote, market.currencyCode, birdFxRateFor(policy, market.currencyCode)) };
+}
+
+/**
+ * The merchant is looking at a priced draft in a non-JOD market: keep the converted amount they see
+ * for 30 minutes, so «موافق» charges exactly that even if the rate changes meanwhile. A fresh lock
+ * for the same duration and currency is kept as is.
+ */
+export async function lockBirdDraftPrice(input: { actorId: string; market: Market; id: string; now?: Date }): Promise<BirdPriceLock | null> {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx: Tx) => {
+    const draft = await lockedOwnCampaign(tx, input.actorId, input.id);
+    if (draft.status !== "DRAFT" || draft.marketId !== input.market.id) return null;
+    const { quote, charge } = await chargeNow(tx, draft, input.market);
+    if (charge.kind !== "CONVERTED") return null;
+    const kept = freshLock(draft.priceBreakdown, { currencyCode: charge.currencyCode, durationMinutes: draft.durationMinutes, jodMinor: quote.totalMinor, now });
+    if (kept) return kept;
+    const lock: BirdPriceLock = {
+      lock: true,
+      currencyCode: charge.currencyCode,
+      durationMinutes: draft.durationMinutes,
+      jodMinor: quote.totalMinor,
+      chargeMinor: charge.chargeMinor,
+      perJod: charge.perJod,
+      policyVersion: charge.policyVersion,
+      lockedAt: now.toISOString(),
+    };
+    await tx.update(birdCampaigns).set({ priceBreakdown: lock }).where(eq(birdCampaigns.id, draft.id));
+    return lock;
+  });
+}
+
+function chargeFromLock(lock: BirdPriceLock): Extract<BirdCharge, { kind: "CONVERTED" }> {
+  return { kind: "CONVERTED", currencyCode: lock.currencyCode, chargeMinor: lock.chargeMinor, jodMinor: lock.jodMinor, perJod: lock.perJod, policyVersion: lock.policyVersion };
+}
 
 /**
  * The merchant's «موافق» on the priced card. The price is recomputed here from the stored duration;
  * the sandbox wallet is charged once and the canonical campaign row is written in one transaction.
  * Idempotent: a second approval of the same draft returns the paid campaign.
+ *
+ * A non-JOD wallet is charged the converted amount the merchant was shown (the lock). Without a
+ * fresh lock nothing is charged: the current amount is locked and shown again for a new «موافق».
  */
 export async function approveBirdCampaign(input: { actorId: string; market: Market; id: string; now?: Date }): Promise<BirdApproval> {
   if (adWalletStatus().mode !== "SANDBOX")
     return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
-  if (input.market.currencyCode !== BIRD_PRICING_POLICY.currencyCode)
-    return {
-      status: "REFUSED",
-      code: "CURRENCY_UNSUPPORTED",
-      message: "تُسعّر حملات جاسم الطائر بالدينار الأردني، ومحفظة إعلاناتك في هذا السوق بعملة أخرى. لم يُخصم أي مبلغ.",
-    };
   const now = input.now ?? new Date();
   return db.transaction(async (tx: Tx) => {
     const draft = await lockedOwnCampaign(tx, input.actorId, input.id);
-    const quote = quoteBirdPrice(draft.durationMinutes);
+    const current = await chargeNow(tx, draft, input.market);
+    const quote = current.quote;
     if (draft.campaignId) {
       const wallet = await readAdWallet(input.actorId, input.market);
-      return { status: "ACTIVE", created: false, campaign: draft, quote, availableMinor: wallet.status === "AVAILABLE" ? wallet.availableMinor : 0 } as const;
+      const paid = (draft.priceBreakdown as { charge?: BirdCharge } | null)?.charge ?? current.charge;
+      return { status: "ACTIVE", created: false, campaign: draft, quote, charge: paid, availableMinor: wallet.status === "AVAILABLE" ? wallet.availableMinor : 0 } as const;
     }
     if (draft.status !== "DRAFT") return { status: "REFUSED", code: "CLOSED", message: "هذه المسودة لم تعد قابلة للتفعيل. لم يُخصم أي مبلغ." } as const;
+    if (draft.marketId !== input.market.id) return { status: "REFUSED", code: "MARKET_CHANGED", message: "أُنشئت هذه الحملة في سوق آخر؛ بدّل إلى سوقها لاعتمادها. لم يُخصم أي مبلغ." } as const;
+    if (current.charge.kind === "NO_RATE")
+      return {
+        status: "REFUSED",
+        code: "CURRENCY_NO_RATE",
+        message: `تُسعّر حملات جاسم الطائر بالدينار الأردني ويُحوَّل السعر إلى عملة محفظتك، لكن لا يوجد بعد سعر صرف معتمد لعملة ${input.market.currencyCode}. لم يُخصم أي مبلغ.`,
+      } as const;
+    let charge: Exclude<BirdCharge, { kind: "NO_RATE" }> = current.charge;
+    if (charge.kind === "CONVERTED") {
+      const lock = freshLock(draft.priceBreakdown, { currencyCode: charge.currencyCode, durationMinutes: draft.durationMinutes, jodMinor: quote.totalMinor, now });
+      if (!lock) {
+        const renewed: BirdPriceLock = {
+          lock: true,
+          currencyCode: charge.currencyCode,
+          durationMinutes: draft.durationMinutes,
+          jodMinor: quote.totalMinor,
+          chargeMinor: charge.chargeMinor,
+          perJod: charge.perJod,
+          policyVersion: charge.policyVersion,
+          lockedAt: now.toISOString(),
+        };
+        await tx.update(birdCampaigns).set({ priceBreakdown: renewed }).where(eq(birdCampaigns.id, draft.id));
+        return {
+          status: "REFUSED",
+          code: "PRICE_REFRESHED",
+          message: `حدّثت المبلغ بعملة محفظتك: ${formatJod(quote.totalMinor)} = ${formatMoneyLabel(charge.chargeMinor, charge.currencyCode)} (${rateLabel(charge.perJod, charge.currencyCode)})، ثابت لمدة ${BIRD_FX_LOCK_MS / 60_000} دقيقة. قل «موافق» لاعتماده. لم يُخصم أي مبلغ.`,
+        } as const;
+      }
+      charge = chargeFromLock(lock);
+    }
+    const money = (minor: number) => formatMoneyLabel(minor, charge.currencyCode);
     const missing = draftMissing(draft);
     if (missing.length)
       return { status: "REFUSED", code: "INCOMPLETE", missing, message: `ينقص قبل التفعيل: ${missing.map((key) => MISSING_LABELS[key]).join("، ")}. لم يُخصم أي مبلغ.` } as const;
@@ -468,21 +561,22 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
     if (!eligible.ok) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${eligible.reason}. لم يُخصم أي مبلغ.` } as const;
     const account = await lockedAccount(input.actorId, input.market, tx);
     const available = account.paidAvailableMinor + account.promoAvailableMinor;
-    if (available < quote.totalMinor)
-      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: quote.totalMinor - available, message: `الرصيد لا يكفي: ينقص ${formatJod(quote.totalMinor - available)}. لم يُخصم أي مبلغ.` } as const;
+    if (available < charge.chargeMinor)
+      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: charge.chargeMinor - available, message: `الرصيد لا يكفي: ينقص ${money(charge.chargeMinor - available)}. لم يُخصم أي مبلغ.` } as const;
     const policy = await getCommercialPolicy(input.market.id, tx);
-    if (!creditSplit(account, quote.totalMinor, policy))
-      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: quote.totalMinor, message: "الرصيد المتاح لا يغطي هذه الحملة وفق سياسة استخدام الرصيد. لم يُخصم أي مبلغ." } as const;
+    if (!creditSplit(account, charge.chargeMinor, policy))
+      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: charge.chargeMinor, message: "الرصيد المتاح لا يغطي هذه الحملة وفق سياسة استخدام الرصيد. لم يُخصم أي مبلغ." } as const;
     const ledgerKey = `bird-wallet:${draft.id}`;
     const campaignId = randomUUID();
+    const fx: Record<string, string | number> = charge.kind === "CONVERTED" ? { jodMinor: charge.jodMinor, perJod: charge.perJod, ratePolicyVersion: charge.policyVersion } : {};
     await tx.insert(promotionCampaigns).values({
       id: campaignId,
       sellerId: input.actorId,
       marketId: input.market.id,
       subjectKind: "LISTING",
       listingId: draft.listingId,
-      currencyCode: quote.currencyCode,
-      totalMinor: quote.totalMinor,
+      currencyCode: charge.currencyCode,
+      totalMinor: charge.chargeMinor,
       itemsCount: 1,
       paymentProviderKey: AD_WALLET_PAYMENT_KEY,
       paymentReference: ledgerKey,
@@ -493,7 +587,7 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
     } as typeof promotionCampaigns.$inferInsert);
     const charged = await chargeAvailable(tx, account, {
       entryType: "PROMOTION_PURCHASE",
-      amountMinor: quote.totalMinor,
+      amountMinor: charge.chargeMinor,
       productType: BIRD_PLACEMENT,
       pricingVersion: quote.policyVersion,
       idempotencyKey: ledgerKey,
@@ -506,6 +600,7 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
         extraHours: quote.extraHours,
         roundedUp: quote.roundedUp,
         source: AD_WALLET_PAYMENT_KEY,
+        ...fx,
       },
     });
     await tx
@@ -515,20 +610,21 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
         status: "ACTIVE",
         startsAt: now,
         endsAt: new Date(now.getTime() + draft.durationMinutes * 60_000),
-        priceMinor: quote.totalMinor,
-        priceCurrency: quote.currencyCode,
+        priceMinor: charge.chargeMinor,
+        priceCurrency: charge.currencyCode,
         pricingVersion: quote.policyVersion,
-        priceBreakdown: quote,
+        priceBreakdown: { ...quote, charge },
         updatedAt: now,
       })
       .where(eq(birdCampaigns.id, draft.id));
-    await recordEvent(tx, { type: "CAMPAIGN_APPROVED", birdCampaignId: draft.id, actorId: input.actorId, dedupKey: draft.id, metadata: { totalMinor: quote.totalMinor, campaignId } });
+    await recordEvent(tx, { type: "CAMPAIGN_APPROVED", birdCampaignId: draft.id, actorId: input.actorId, dedupKey: draft.id, metadata: { totalMinor: charge.chargeMinor, currencyCode: charge.currencyCode, campaignId, ...fx } });
     const [paid] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
     return {
       status: "ACTIVE",
       created: true,
       campaign: paid as CampaignRow,
       quote,
+      charge,
       availableMinor: charged.account.paidAvailableMinor + charged.account.promoAvailableMinor,
     } as const;
   });
@@ -623,6 +719,19 @@ export type BirdMerchantCard = {
   maxAttempts: number;
   duration: { minutes: number; label: string };
   price: { lines: { label: string; quantity: number; amountLabel: string }[]; totalMinor: number; totalLabel: string; roundedUp: boolean; cheaperHint: string | null };
+  /**
+   * What the wallet is charged. In a JOD market it is the price itself; elsewhere the JOD price
+   * converted at the policy's rate (kept fixed for 30 minutes once shown), or NO_RATE (refused).
+   */
+  charge: {
+    kind: BirdCharge["kind"];
+    currencyCode: string;
+    chargeMinor: number | null;
+    chargeLabel: string | null;
+    rateLabel: string | null;
+    lockedUntil: string | null;
+    note: string | null;
+  };
   wallet: { status: "AVAILABLE" | "UNAVAILABLE"; availableLabel: string | null; shortfallLabel: string | null };
   missing: { key: string; label: string }[];
   window: { startsAt: string | null; endsAt: string | null };
@@ -634,13 +743,29 @@ export type BirdMerchantCard = {
   updatedAt: string;
 };
 
-export async function birdMerchantCard(campaign: CampaignRow, market: Market): Promise<BirdMerchantCard> {
+export async function birdMerchantCard(campaign: CampaignRow, market: Market, now = new Date()): Promise<BirdMerchantCard> {
   const facts = await subjectFacts(db, campaign);
-  const quote = campaign.status === "DRAFT" ? quoteBirdPrice(campaign.durationMinutes) : ((campaign.priceBreakdown as BirdPriceQuote | null) ?? quoteBirdPrice(campaign.durationMinutes));
+  const draftState = campaign.status === "DRAFT";
+  const stored = draftState ? null : (campaign.priceBreakdown as (BirdPriceQuote & { charge?: BirdCharge }) | null);
+  const quote = stored && Array.isArray(stored.lines) ? stored : quoteBirdPrice(campaign.durationMinutes);
+  let charge: BirdCharge;
+  let lockedUntil: string | null = null;
+  if (!draftState) {
+    charge = stored?.charge ?? { kind: "SAME", currencyCode: campaign.priceCurrency ?? quote.currencyCode, chargeMinor: campaign.priceMinor ?? quote.totalMinor, jodMinor: quote.totalMinor };
+  } else {
+    charge = (await chargeNow(db, campaign, market)).charge;
+    const lock = charge.kind === "CONVERTED" ? freshLock(campaign.priceBreakdown, { currencyCode: charge.currencyCode, durationMinutes: campaign.durationMinutes, jodMinor: quote.totalMinor, now }) : null;
+    if (lock) {
+      charge = chargeFromLock(lock);
+      lockedUntil = new Date(Date.parse(lock.lockedAt) + BIRD_FX_LOCK_MS).toISOString();
+    }
+  }
   const wallet = await readAdWallet(campaign.sellerId, market);
   const missing = draftMissing(campaign);
   const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
-  const shortfall = wallet.status === "AVAILABLE" ? Math.max(0, quote.totalMinor - wallet.availableMinor) : null;
+  const chargeMinor = charge.kind === "NO_RATE" ? null : charge.chargeMinor;
+  const walletMoney = (minor: number) => formatMoneyLabel(minor, market.currencyCode);
+  const shortfall = wallet.status === "AVAILABLE" && chargeMinor !== null ? Math.max(0, chargeMinor - wallet.availableMinor) : null;
   return {
     kind: "BIRD_CAMPAIGN",
     id: campaign.id,
@@ -655,7 +780,7 @@ export async function birdMerchantCard(campaign: CampaignRow, market: Market): P
       kind: (campaign.rewardKind as BirdRewardKind | null) ?? null,
       kindLabel: campaign.rewardKind ? REWARD_KIND_LABELS[campaign.rewardKind as BirdRewardKind] : null,
       label: campaign.rewardLabel ?? null,
-      valueLabel: campaign.rewardKind === "CASH" && campaign.rewardValueMinor ? formatJod(campaign.rewardValueMinor) : null,
+      valueLabel: campaign.rewardKind === "CASH" && campaign.rewardValueMinor ? cashLabel(campaign.rewardValueMinor, campaign.rewardCurrency) : null,
     },
     winners: { total: campaign.inventoryTotal ?? null, unlimited: campaign.unlimited, issued: campaign.issuedCount, remaining: remainingOf(campaign) },
     maxAttempts: campaign.maxAttempts,
@@ -667,15 +792,31 @@ export async function birdMerchantCard(campaign: CampaignRow, market: Market): P
       roundedUp: quote.roundedUp,
       cheaperHint: quote.cheaperFullDays ? `اختيار ${durationLabel(quote.cheaperFullDays.days * 24 * 60)} كاملة أرخص: ${formatJod(quote.cheaperFullDays.totalMinor)}.` : null,
     },
+    charge: {
+      kind: charge.kind,
+      currencyCode: charge.currencyCode,
+      chargeMinor,
+      chargeLabel: chargeMinor === null ? null : formatMoneyLabel(chargeMinor, charge.currencyCode),
+      rateLabel: charge.kind === "CONVERTED" ? rateLabel(charge.perJod, charge.currencyCode) : null,
+      lockedUntil,
+      note:
+        charge.kind === "NO_RATE"
+          ? `لا يوجد بعد سعر صرف معتمد لعملة ${charge.currencyCode}، فلا يمكن اعتماد الحملة في هذا السوق الآن.`
+          : charge.kind === "CONVERTED"
+            ? draftState
+              ? `السعر بالدينار الأردني، ويُخصم ما يعادله بعملة محفظتك.${lockedUntil ? " المبلغ ثابت لمدة 30 دقيقة من عرضه." : ""}`
+              : "خُصم ما يعادل السعر بعملة محفظتك."
+            : null,
+    },
     wallet: {
       status: wallet.status,
-      availableLabel: wallet.status === "AVAILABLE" ? formatJod(wallet.availableMinor) : null,
-      shortfallLabel: shortfall ? formatJod(shortfall) : null,
+      availableLabel: wallet.status === "AVAILABLE" ? walletMoney(wallet.availableMinor) : null,
+      shortfallLabel: shortfall ? walletMoney(shortfall) : null,
     },
     missing: missing.map((key) => ({ key, label: MISSING_LABELS[key]! })),
     window: { startsAt: campaign.startsAt?.toISOString() ?? null, endsAt: campaign.endsAt?.toISOString() ?? null },
     rulesVersion: campaign.rulesVersion,
-    canApprove: campaign.status === "DRAFT" && !missing.length && shortfall === 0 && market.currencyCode === BIRD_PRICING_POLICY.currencyCode,
+    canApprove: draftState && !missing.length && shortfall === 0 && charge.kind !== "NO_RATE" && campaign.marketId === market.id,
     canPause: campaign.status === "ACTIVE",
     canResume: campaign.status === "PAUSED",
     sandboxNote: "دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية. الجوائز يسلّمها المتجر عند الاسترداد ولا تُموَّل من أي محفظة.",
@@ -702,6 +843,12 @@ export type BirdStats = {
 export async function birdCampaignStats(actorId: string, id: string): Promise<BirdStats> {
   const campaign = await loadOwnBirdCampaign(actorId, id);
   if (!campaign) throw new BirdError(404, "NOT_FOUND", "الحملة غير موجودة.");
+  return statsOf(campaign);
+}
+
+/** Aggregate counts only: no viewer, winner or contact is named. */
+async function statsOf(campaign: CampaignRow): Promise<BirdStats> {
+  const id = campaign.id;
   const rows = await db
     .select({ type: birdEvents.eventType, n: count(), viewers: countDistinct(birdEvents.viewerKey) })
     .from(birdEvents)
@@ -1180,7 +1327,18 @@ export type RewardPass = {
   code: string | null;
   cashState: string;
   redeemedAt: string | null;
+  /**
+   * Physical prizes: the winner may share a phone number with this advertiser only (opt-in).
+   * `phone` is the winner's own shared number (shown only to them); `suggestedPhone` is their
+   * account number, offered to prefill the box and never shared until they agree.
+   */
+  contact: { eligible: boolean; shared: boolean; phone: string | null; sharedAt: string | null; suggestedPhone: string | null; consentText: string } | null;
 };
+
+export const BIRD_CONTACT_CONSENT_VERSION = 1;
+export function contactConsentText(advertiser: string) {
+  return `أوافق على أن يصل رقمي إلى «${advertiser}» وحده، لترتيب استلام هذه الجائزة فقط. لا يراه أي متجر آخر ولا موظفو المتجر، ويُحذف بعد الاستلام أو عند انتهاء الجائزة أو متى ألغيت المشاركة.`;
+}
 
 const REWARD_STATUS_LABELS: Record<string, string> = {
   RESERVED: "محجوزة",
@@ -1191,19 +1349,42 @@ const REWARD_STATUS_LABELS: Record<string, string> = {
 };
 
 async function settleRewardExpiry(tx: Tx, now: Date, where: any) {
-  await tx.update(birdRewards).set({ status: "EXPIRED" }).where(and(where, eq(birdRewards.status, "ISSUED"), lte(birdRewards.expiresAt, now)));
+  const expired = await tx
+    .update(birdRewards)
+    .set({ status: "EXPIRED" })
+    .where(and(where, eq(birdRewards.status, "ISSUED"), lte(birdRewards.expiresAt, now)))
+    .returning({ id: birdRewards.id });
+  if (expired.length) await eraseContacts(tx, inArray(birdRewardContacts.rewardId, expired.map((row: { id: string }) => row.id)), "EXPIRED", now);
+}
+
+/** Erases shared phone numbers (the row keeps only when it was shared and why it went). */
+async function eraseContacts(tx: Tx, where: any, reason: "WITHDRAWN" | "REDEEMED" | "EXPIRED", now: Date) {
+  await tx.update(birdRewardContacts).set({ phone: null, erasedAt: now, eraseReason: reason }).where(and(where, sql`${birdRewardContacts.phone} IS NOT NULL`));
 }
 
 async function passOf(reward: typeof birdRewards.$inferSelect): Promise<RewardPass> {
   const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, reward.birdCampaignId));
   const facts = await subjectFacts(db, campaign as CampaignRow);
   const live = reward.status === "ISSUED";
+  let contact: RewardPass["contact"] = null;
+  if (reward.kind === "PHYSICAL") {
+    const [row] = await db.select().from(birdRewardContacts).where(eq(birdRewardContacts.rewardId, reward.id));
+    const [owner] = await db.select({ phoneCountryCode: users.phoneCountryCode, phoneNumber: users.phoneNumber }).from(users).where(eq(users.id, reward.userId));
+    contact = {
+      eligible: live,
+      shared: Boolean(row?.phone),
+      phone: row?.phone ?? null,
+      sharedAt: row?.phone ? row.sharedAt.toISOString() : null,
+      suggestedPhone: live && owner ? `${owner.phoneCountryCode}${owner.phoneNumber}` : null,
+      consentText: contactConsentText(facts.advertiser),
+    };
+  }
   return {
     id: reward.id,
     kind: reward.kind as BirdRewardKind,
     kindLabel: REWARD_KIND_LABELS[reward.kind as BirdRewardKind],
     label: reward.label,
-    valueLabel: reward.kind === "CASH" && reward.valueMinor ? formatJod(reward.valueMinor) : null,
+    valueLabel: reward.kind === "CASH" && reward.valueMinor ? cashLabel(reward.valueMinor, reward.currency) : null,
     status: reward.status,
     statusLabel: REWARD_STATUS_LABELS[reward.status] ?? reward.status,
     advertiser: facts.advertiser,
@@ -1214,6 +1395,7 @@ async function passOf(reward: typeof birdRewards.$inferSelect): Promise<RewardPa
     code: live ? rewardCode(reward.id) : null,
     cashState: reward.cashState,
     redeemedAt: reward.redeemedAt?.toISOString() ?? null,
+    contact,
   };
 }
 
@@ -1275,7 +1457,7 @@ function checkOf(reward: typeof birdRewards.$inferSelect, productTitle: string, 
     kind: reward.kind as BirdRewardKind,
     kindLabel: REWARD_KIND_LABELS[reward.kind as BirdRewardKind],
     label: reward.label,
-    valueLabel: reward.kind === "CASH" && reward.valueMinor ? formatJod(reward.valueMinor) : null,
+    valueLabel: reward.kind === "CASH" && reward.valueMinor ? cashLabel(reward.valueMinor, reward.currency) : null,
     productTitle,
     issuedAt: reward.issuedAt.toISOString(),
     expiresAt: reward.expiresAt.toISOString(),
@@ -1293,6 +1475,22 @@ function checkOf(reward: typeof birdRewards.$inferSelect, productTitle: string, 
 }
 
 /**
+ * Who may check and redeem a reward: the campaign's own merchant, or an employee that merchant granted
+ * «business.bird.redeem» in the campaign's market. Anyone else is treated as an unknown code.
+ */
+async function actsFor(tx: Tx, actorId: string, reward: typeof birdRewards.$inferSelect): Promise<"OWNER" | "STAFF" | null> {
+  if (reward.sellerId === actorId) return "OWNER";
+  const [campaign] = await tx.select({ marketId: birdCampaigns.marketId }).from(birdCampaigns).where(eq(birdCampaigns.id, reward.birdCampaignId));
+  if (!campaign) return null;
+  return (await staffMay(tx, { employeeId: actorId, sellerId: reward.sellerId, marketId: campaign.marketId, capability: "business.bird.redeem" })) ? "STAFF" : null;
+}
+
+/** An employee's check or redemption is recorded as theirs, on behalf of the owner. */
+function staffNote(role: "OWNER" | "STAFF", sellerId: string): Record<string, unknown> | undefined {
+  return role === "STAFF" ? { staff: true, onBehalfOf: sellerId } : undefined;
+}
+
+/**
  * The merchant's check of a scanned QR or a typed code. A reward of another merchant answers
  * exactly like an unknown code, so nothing about other campaigns leaks. Failures are throttled.
  */
@@ -1301,13 +1499,14 @@ export async function verifyBirdReward(input: { merchantId: string; token?: stri
   await verifyThrottle(input.merchantId, now);
   const found = hashesFor(input);
   const [reward] = found ? await db.select().from(birdRewards).where(eq(found.column, found.hash)) : [];
-  if (!reward || reward.sellerId !== input.merchantId) {
+  const role = reward ? await db.transaction((tx: Tx) => actsFor(tx, input.merchantId, reward)) : null;
+  if (!reward || !role) {
     await recordEvent(db, { type: "VERIFY_FAIL", actorId: input.merchantId, dedupKey: randomUUID() });
     throw new BirdError(404, "UNKNOWN_REWARD", "الرمز غير صحيح أو لا يخص حملاتك.");
   }
   const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, reward.birdCampaignId));
   const facts = await subjectFacts(db, campaign as CampaignRow);
-  await recordEvent(db, { type: "VERIFY_OK", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: randomUUID() });
+  await recordEvent(db, { type: "VERIFY_OK", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: randomUUID(), metadata: staffNote(role, reward.sellerId) });
   return checkOf(reward, facts.productTitle, now);
 }
 
@@ -1321,9 +1520,10 @@ export async function redeemBirdReward(input: { merchantId: string; token?: stri
   const found = hashesFor(input);
   const outcome = await db.transaction(async (tx: Tx) => {
     const [reward] = found ? await tx.select().from(birdRewards).where(eq(found.column, found.hash)).for("update") : [];
-    if (!reward || reward.sellerId !== input.merchantId) return { kind: "UNKNOWN" as const };
+    const role = reward ? await actsFor(tx, input.merchantId, reward) : null;
+    if (!reward || !role) return { kind: "UNKNOWN" as const };
     if (reward.status === "REDEEMED") {
-      await recordEvent(tx, { type: "REDEEM_REPEAT", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: randomUUID() });
+      await recordEvent(tx, { type: "REDEEM_REPEAT", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: randomUUID(), metadata: staffNote(role, reward.sellerId) });
       return { kind: "DONE" as const, reward, redeemed: false };
     }
     if (reward.status !== "ISSUED" || reward.expiresAt <= now) {
@@ -1334,7 +1534,8 @@ export async function redeemBirdReward(input: { merchantId: string; token?: stri
       .update(birdRewards)
       .set({ status: "REDEEMED", redeemedAt: now, redeemedBy: input.merchantId, ...(reward.kind === "CASH" ? { cashState: "MERCHANT_MARKED_PAID" } : {}) })
       .where(and(eq(birdRewards.id, reward.id), eq(birdRewards.status, "ISSUED")));
-    await recordEvent(tx, { type: "REDEEM", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: reward.id });
+    await eraseContacts(tx, eq(birdRewardContacts.rewardId, reward.id), "REDEEMED", now);
+    await recordEvent(tx, { type: "REDEEM", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: reward.id, metadata: staffNote(role, reward.sellerId) });
     const [after] = await tx.select().from(birdRewards).where(eq(birdRewards.id, reward.id));
     return { kind: "DONE" as const, reward: after, redeemed: true };
   });
@@ -1376,4 +1577,245 @@ export async function confirmCashReceived(input: { userId: string; rewardId: str
 export async function birdCooldownFor(userId: string) {
   const until = await cooldownUntil(db, userId);
   return { cooldownUntil: until && until > new Date() ? until.toISOString() : null };
+}
+
+// ─── Physical prize: the winner's opt-in phone number for the advertiser ────
+
+/** Digits only, with an optional leading +; Arabic-Indic digits accepted. 7 to 15 digits. */
+export function normalizeContactPhone(raw: string): string | null {
+  const text = normalizeDigits(String(raw ?? "")).replace(/[\s\-().]/gu, "");
+  const match = /^(\+|00)?(\d{7,15})$/u.exec(text);
+  if (!match) return null;
+  return `${match[1] ? "+" : ""}${match[2]}`;
+}
+
+/**
+ * The winner shares a number with this reward's advertiser. Requires their explicit agreement
+ * (`consent: true`, the wording on the card) and a live physical prize. Sharing again replaces it.
+ */
+export async function shareRewardContact(input: { userId: string; rewardId: string; phone: string; consent: boolean; now?: Date }): Promise<RewardPass> {
+  const now = input.now ?? new Date();
+  if (input.consent !== true) throw new BirdError(400, "CONSENT_REQUIRED", "شارك رقمك فقط بعد الموافقة على وصوله إلى المعلن.");
+  const phone = normalizeContactPhone(input.phone);
+  if (!phone) throw new BirdError(400, "PHONE_INVALID", "اكتب رقم هاتف صحيحًا، مثل +96550000000.");
+  await settleRewardExpiry(db, now, eq(birdRewards.id, input.rewardId));
+  const reward = await db.transaction(async (tx: Tx) => {
+    const [row] = await tx.select().from(birdRewards).where(eq(birdRewards.id, input.rewardId)).for("update");
+    if (!row || row.userId !== input.userId) throw new BirdError(404, "NOT_FOUND", "الجائزة غير موجودة.");
+    if (row.kind !== "PHYSICAL") throw new BirdError(409, "NOT_PHYSICAL", "مشاركة الرقم متاحة للجوائز المادية فقط.");
+    if (row.status !== "ISSUED" || row.expiresAt <= now) throw new BirdError(409, "NOT_LIVE", "هذه الجائزة لم تعد قابلة للاستلام، فلا حاجة لمشاركة رقمك.");
+    await tx
+      .insert(birdRewardContacts)
+      .values({ rewardId: row.id, birdCampaignId: row.birdCampaignId, sellerId: row.sellerId, userId: row.userId, phone, consentVersion: BIRD_CONTACT_CONSENT_VERSION, sharedAt: now })
+      .onConflictDoUpdate({ target: birdRewardContacts.rewardId, set: { phone, consentVersion: BIRD_CONTACT_CONSENT_VERSION, sharedAt: now, erasedAt: null, eraseReason: null } });
+    await recordEvent(tx, { type: "CONTACT_SHARED", birdCampaignId: row.birdCampaignId, viewerId: input.userId, dedupKey: randomUUID() });
+    return row;
+  });
+  return passOf(reward);
+}
+
+/** The winner takes the number back. The advertiser no longer sees it. */
+export async function withdrawRewardContact(input: { userId: string; rewardId: string; now?: Date }): Promise<RewardPass> {
+  const now = input.now ?? new Date();
+  const [reward] = await db.select().from(birdRewards).where(eq(birdRewards.id, input.rewardId));
+  if (!reward || reward.userId !== input.userId) throw new BirdError(404, "NOT_FOUND", "الجائزة غير موجودة.");
+  await db.transaction(async (tx: Tx) => {
+    await eraseContacts(tx, eq(birdRewardContacts.rewardId, reward.id), "WITHDRAWN", now);
+    await recordEvent(tx, { type: "CONTACT_WITHDRAWN", birdCampaignId: reward.birdCampaignId, viewerId: input.userId, dedupKey: randomUUID() });
+  });
+  return passOf(reward);
+}
+
+export type BirdWinnerContact = { rewardRef: string; rewardLabel: string; phone: string; sharedAt: string; expiresAt: string };
+
+/**
+ * The numbers winners shared for one campaign, read by its own merchant only. Staff and other
+ * merchants get the same not-found as for an unknown campaign. Expired rewards are erased first.
+ */
+export async function birdCampaignContacts(input: { merchantId: string; birdCampaignId: string; now?: Date }): Promise<BirdWinnerContact[]> {
+  const now = input.now ?? new Date();
+  const [campaign] = await db.select({ id: birdCampaigns.id, sellerId: birdCampaigns.sellerId }).from(birdCampaigns).where(eq(birdCampaigns.id, input.birdCampaignId));
+  if (!campaign || campaign.sellerId !== input.merchantId) throw new BirdError(404, "NOT_FOUND", "الحملة غير موجودة.");
+  await settleRewardExpiry(db, now, eq(birdRewards.birdCampaignId, campaign.id));
+  const rows = await db
+    .select({ rewardId: birdRewardContacts.rewardId, phone: birdRewardContacts.phone, sharedAt: birdRewardContacts.sharedAt, label: birdRewards.label, expiresAt: birdRewards.expiresAt, status: birdRewards.status })
+    .from(birdRewardContacts)
+    .innerJoin(birdRewards, eq(birdRewards.id, birdRewardContacts.rewardId))
+    .where(and(eq(birdRewardContacts.birdCampaignId, campaign.id), eq(birdRewardContacts.sellerId, input.merchantId), sql`${birdRewardContacts.phone} IS NOT NULL`, eq(birdRewards.status, "ISSUED")))
+    .orderBy(desc(birdRewardContacts.sharedAt))
+    .limit(200);
+  return rows.map((row) => ({
+    rewardRef: row.rewardId.slice(0, 8).toUpperCase(),
+    rewardLabel: row.label,
+    phone: row.phone ?? "",
+    sharedAt: row.sharedAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+  }));
+}
+
+// ─── Staff: the owner's employees redeem rewards and read aggregate statistics ─
+
+export type BirdStaffCapability = "business.bird.redeem" | "business.bird.stats";
+
+/**
+ * Whether `employeeId` acts for `sellerId` in `marketId` with `capability`: an ACTIVE human grant from
+ * that owner (business delegation), checked by the shared delegation resolver (live grant, active
+ * staff membership, business not blocked). Never true for another merchant's campaigns.
+ */
+async function staffMay(tx: Tx, input: { employeeId: string; sellerId: string; marketId: string; capability: BirdStaffCapability }): Promise<boolean> {
+  if (input.employeeId === input.sellerId) return false;
+  const grants = await tx
+    .select({ id: businessDelegations.id, capabilities: businessDelegations.capabilities })
+    .from(businessDelegations)
+    .where(
+      and(
+        eq(businessDelegations.employeeUserId, input.employeeId),
+        eq(businessDelegations.grantorActorId, input.sellerId),
+        eq(businessDelegations.marketId, input.marketId),
+        eq(businessDelegations.employeeType, "HUMAN"),
+        eq(businessDelegations.status, "ACTIVE"),
+      ),
+    );
+  for (const grant of grants) {
+    if (!(grant.capabilities as string[]).includes(input.capability)) continue;
+    try {
+      const authority = await resolveBusinessDelegationAuthorityTx(tx, {
+        delegationId: grant.id,
+        marketId: input.marketId,
+        principal: { type: "HUMAN", userId: input.employeeId },
+        requiredCapability: input.capability,
+      });
+      if (authority.allowed) return true;
+    } catch {
+      // A grant that no longer resolves (business gone) is simply no authority.
+    }
+  }
+  return false;
+}
+
+export type BirdStaffCampaign = { id: string; productTitle: string; advertiser: string; statusLabel: string; stats: BirdStats };
+
+/** The paid Bird campaigns whose owners let this employee read statistics (aggregate only). */
+export async function birdStaffCampaigns(input: { employeeId: string; now?: Date }): Promise<BirdStaffCampaign[]> {
+  const now = input.now ?? new Date();
+  const grants = await db
+    .select({ sellerId: businessDelegations.grantorActorId, marketId: businessDelegations.marketId, capabilities: businessDelegations.capabilities })
+    .from(businessDelegations)
+    .where(and(eq(businessDelegations.employeeUserId, input.employeeId), eq(businessDelegations.employeeType, "HUMAN"), eq(businessDelegations.status, "ACTIVE")));
+  const owners = new Map<string, { sellerId: string; marketId: string }>();
+  for (const grant of grants)
+    if ((grant.capabilities as string[]).includes("business.bird.stats")) owners.set(`${grant.sellerId}:${grant.marketId}`, { sellerId: grant.sellerId, marketId: grant.marketId });
+  const result: BirdStaffCampaign[] = [];
+  for (const owner of owners.values()) {
+    const allowed = await db.transaction((tx: Tx) => staffMay(tx, { employeeId: input.employeeId, ...owner, capability: "business.bird.stats" }));
+    if (!allowed) continue;
+    await db.transaction((tx: Tx) => settleEnded(tx, now, { sellerId: owner.sellerId }));
+    const rows = await db
+      .select()
+      .from(birdCampaigns)
+      .where(and(eq(birdCampaigns.sellerId, owner.sellerId), eq(birdCampaigns.marketId, owner.marketId), inArray(birdCampaigns.status, ["ACTIVE", "PAUSED", "EXHAUSTED", "ENDED"])))
+      .orderBy(desc(birdCampaigns.createdAt))
+      .limit(20);
+    for (const row of rows as CampaignRow[]) {
+      const facts = await subjectFacts(db, row);
+      result.push({ id: row.id, productTitle: facts.productTitle, advertiser: facts.advertiser, statusLabel: STATUS_LABELS[row.status] ?? row.status, stats: await statsOf(row) });
+    }
+  }
+  return result;
+}
+
+/** One campaign's aggregate statistics for an employee allowed to read them; otherwise not found. */
+export async function birdStaffCampaignStats(input: { employeeId: string; birdCampaignId: string }): Promise<BirdStaffCampaign> {
+  const [row] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, input.birdCampaignId));
+  const campaign = row as CampaignRow | undefined;
+  const allowed =
+    campaign && campaign.status !== "DRAFT" && campaign.status !== "CANCELLED"
+      ? await db.transaction((tx: Tx) => staffMay(tx, { employeeId: input.employeeId, sellerId: campaign.sellerId, marketId: campaign.marketId, capability: "business.bird.stats" }))
+      : false;
+  if (!campaign || !allowed) throw new BirdError(404, "NOT_FOUND", "الحملة غير موجودة.");
+  const facts = await subjectFacts(db, campaign);
+  return { id: campaign.id, productTitle: facts.productTitle, advertiser: facts.advertiser, statusLabel: STATUS_LABELS[campaign.status] ?? campaign.status, stats: await statsOf(campaign) };
+}
+
+// ─── Owner: granting and removing a Bird employee through the business delegation system ──
+
+const BIRD_STAFF_DAYS = 89;
+
+/** A delegation refusal (4xx with an Arabic message) reaches the owner as a Bird answer. */
+async function delegationStep<T>(step: () => Promise<T>): Promise<T> {
+  try {
+    return await step();
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (typeof status === "number" && status >= 400 && status < 500)
+      throw new BirdError(status, String((error as { code?: string }).code ?? "DELEGATION_REFUSED"), (error as Error).message);
+    throw error;
+  }
+}
+
+function maskedPhone(normalized: string) {
+  return `•••• ${normalized.slice(-4)}`;
+}
+
+async function staffTarget(input: { ownerId: string; market: { id: string; countryCode: string }; phone: string }) {
+  const parsed = parsePhoneNumberFromString(normalizeDigits(input.phone).replace(/[\s()-]/g, "").replace(/^00/, "+"), input.market.countryCode as never);
+  if (!parsed || !parsed.isValid()) throw new BirdError(400, "PHONE_INVALID", "اكتب رقم جوال الموظف كاملًا، مثل 0791234567.");
+  const [business] = await db
+    .select()
+    .from(businessOperatingProfiles)
+    .where(and(eq(businessOperatingProfiles.ownerUserId, input.ownerId), eq(businessOperatingProfiles.marketId, input.market.id), inArray(businessOperatingProfiles.status, ["DRAFT", "ACTIVE"])))
+    .orderBy(asc(businessOperatingProfiles.createdAt))
+    .limit(1);
+  if (!business) throw new BirdError(409, "NO_BUSINESS", "يحتاج إضافة موظف إلى نشاط تجاري مسجل باسمك في جاسم. قل «عندي متجر اسمه …» لتسجيله، ثم أضف الموظف.");
+  const [employee] = await db.select({ id: users.id, status: users.status }).from(users).where(eq(users.normalizedPhone, parsed.number));
+  return { business, employee: employee && employee.status === "ACTIVE" ? employee : null, label: maskedPhone(parsed.number) };
+}
+
+async function birdGrantsTo(ownerId: string, businessId: string, employeeId: string) {
+  const rows = await db
+    .select()
+    .from(businessDelegations)
+    .where(and(eq(businessDelegations.grantorActorId, ownerId), eq(businessDelegations.businessId, businessId), eq(businessDelegations.employeeUserId, employeeId), eq(businessDelegations.status, "ACTIVE")));
+  return rows.filter((row: typeof businessDelegations.$inferSelect) => (row.capabilities as string[]).some((c) => (BIRD_STAFF_CAPABILITIES as readonly string[]).includes(c)));
+}
+
+/**
+ * The owner makes an account a Bird employee: redeem rewards and read aggregate statistics, nothing
+ * else (no edits, funding, pausing or winners' numbers). An ordinary business delegation, active
+ * for 89 days, which the owner can revoke at any time.
+ */
+export async function grantBirdStaff(input: { ownerId: string; market: { id: string; countryCode: string }; phone: string; now?: Date }) {
+  const now = input.now ?? new Date();
+  const target = await staffTarget(input);
+  if (!target.employee) throw new BirdError(404, "EMPLOYEE_NOT_FOUND", `لا يوجد حساب جاسم نشط بالرقم ${target.label}. اطلب من الموظف التسجيل بهذا الرقم أولًا.`);
+  if (target.employee.id === input.ownerId) throw new BirdError(400, "SELF", "هذا رقمك أنت؛ اكتب رقم الموظف.");
+  const existing = (await birdGrantsTo(input.ownerId, target.business.id, target.employee.id)).find((row: typeof businessDelegations.$inferSelect) =>
+    BIRD_STAFF_CAPABILITIES.every((c) => (row.capabilities as string[]).includes(c)),
+  );
+  if (existing) return { created: false, employee: target.label, expiresAt: existing.expiresAt.toISOString() };
+  const employee = target.employee;
+  const expiresAt = new Date(now.getTime() + BIRD_STAFF_DAYS * 24 * 60 * 60_000);
+  const scope = { actorId: input.ownerId, marketId: input.market.id, businessId: target.business.id };
+  const created = await delegationStep(() => createBusinessDelegation({
+    ...scope,
+    body: {
+      employee: { type: "HUMAN", userId: employee.id },
+      capabilities: [...BIRD_STAFF_CAPABILITIES],
+      resourceScope: { kind: "BUSINESS" },
+      expiresAt: expiresAt.toISOString(),
+      idempotencyKey: `bird-staff-${employee.id}-${now.toISOString().slice(0, 10)}`,
+    },
+  }));
+  if (created.delegation.status === "DRAFT")
+    await delegationStep(() => activateBusinessDelegation({ ...scope, delegationId: created.delegation.id, body: { confirm: true, expectedVersion: created.delegation.version } }));
+  return { created: true, employee: target.label, expiresAt: expiresAt.toISOString() };
+}
+
+/** The owner removes an employee's Bird access (every active Bird grant to that account). */
+export async function revokeBirdStaff(input: { ownerId: string; market: { id: string; countryCode: string }; phone: string }) {
+  const target = await staffTarget(input);
+  const grants = target.employee ? await birdGrantsTo(input.ownerId, target.business.id, target.employee.id) : [];
+  for (const grant of grants)
+    await delegationStep(() => revokeBusinessDelegation({ actorId: input.ownerId, marketId: input.market.id, businessId: target.business.id, delegationId: grant.id, body: { confirm: true, expectedVersion: grant.version } }));
+  return { revoked: grants.length, employee: target.label };
 }

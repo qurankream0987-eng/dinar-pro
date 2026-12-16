@@ -23,6 +23,8 @@ export const BusinessDelegationInputCapabilitiesItem = {
   businessinquiriesreply: 'business.inquiries.reply',
   businessmessagessend: 'business.messages.send',
   businessnegotiationsescalate: 'business.negotiations.escalate',
+  businessbirdredeem: 'business.bird.redeem',
+  businessbirdstats: 'business.bird.stats',
 } as const;
 
 export type BusinessHumanEmployeeType = typeof BusinessHumanEmployeeType[keyof typeof BusinessHumanEmployeeType];
@@ -79,7 +81,7 @@ export interface BusinessDelegationInput {
   employee: BusinessHumanEmployee | BusinessIntelligentEmployee;
   /**
      * @minItems 1
-     * @maxItems 8
+     * @maxItems 10
      */
   capabilities: BusinessDelegationInputCapabilitiesItem[];
   resourceScope: BusinessWideDelegationScope | BusinessListingDelegationScope;
@@ -129,6 +131,8 @@ export const BusinessDelegationCapabilitiesItem = {
   businessinquiriesreply: 'business.inquiries.reply',
   businessmessagessend: 'business.messages.send',
   businessnegotiationsescalate: 'business.negotiations.escalate',
+  businessbirdredeem: 'business.bird.redeem',
+  businessbirdstats: 'business.bird.stats',
 } as const;
 
 export type BusinessDelegationApprovalRequiredCapabilitiesItem = typeof BusinessDelegationApprovalRequiredCapabilitiesItem[keyof typeof BusinessDelegationApprovalRequiredCapabilitiesItem];

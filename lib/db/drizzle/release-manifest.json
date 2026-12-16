@@ -414,5 +414,9 @@
   {
     "tag": "0103_jassim_bird",
     "sha256": "c872db205b5acac106bcec297b81ab71a53df58bd6a6312e49962bf1813d99b4"
+  },
+  {
+    "tag": "0104_jassim_bird_contacts",
+    "sha256": "553bce7ba60675514fcbc9cf54222919b4483b0c98bd87cd379f8c00a624b4a6"
   }
 ]

@@ -199,8 +199,9 @@ no Railway variable, no shared database, no merge, no deployment.
 | Reward Pass, QR and code, single redemption | VERIFIED IMPLEMENTED |
 | Camera scanning | IMPLEMENTED — NOT VERIFIED (needs a real camera; the typed-code path is verified in the browser) |
 | Cash confirmed by a payment provider (PROVIDER_VERIFIED) | NOT IMPLEMENTED (no provider may be activated) |
-| Redemption by a store's staff account | PARTIALLY IMPLEMENTED (only the campaign owner's account redeems) |
-| Markets with a non-JOD ad wallet | PARTIALLY IMPLEMENTED (approval refused with no charge) |
+| Redemption by a store's staff account | VERIFIED IMPLEMENTED in Phase C (section 21) |
+| Markets with a non-JOD ad wallet | VERIFIED IMPLEMENTED in Phase C (section 21); rates are sandbox reference values |
+| Physical prize: save the pass, share a phone with the advertiser | VERIFIED IMPLEMENTED in Phase C (section 21) |
 | Live payment, public serving | BLOCKED pending the owner's separate approval |
 
 Pre-existing and unrelated: running `jassim-ads-wallet` then `jassim-ads-campaigns` in one database
@@ -222,3 +223,56 @@ DINAR_LOCAL_PG=postgres://<user>@127.0.0.1:<port> sh test/isolation/local-suite.
 # repeat for jassim-bird.test and jassim-bird-conversation.test;
 # browser: push to the branch or read the claude-jassim-ads-browser workflow run and its artifact.
 ```
+
+## 21. Phase C — the owner's three decisions (11:25 and 11:27)
+
+Built on the same branch, with the same limits: no merge, no deploy, no provider, no money,
+disposable databases only, no Connect code.
+
+### 21.1 Any wallet currency («نحسب صرف العملة ... يحسب جاسم التكلفة»)
+
+- The price stays a JOD amount from the central pricing; it is converted for the wallet's currency
+  with a central rate table (`commercialPolicy.birdExchangeRates`, integer minor units, BigInt, half
+  up). No live exchange-rate call is made.
+- The rate is locked when the merchant sees the price (30 minutes). Approval charges exactly the
+  locked amount; a changed rate, a changed market or a stale lock refuses with no charge
+  (`PRICE_REFRESHED`, `MARKET_CHANGED`); a currency with no rate refuses (`CURRENCY_NO_RATE`).
+- The merchant card shows both amounts and the rate: the JOD total, then «يُخصم من محفظتك 3.036 د.ك»
+  and «السعر 1 د.أ = 0.4337 د.ك، ثابت حتى …». The ledger row is in the wallet currency and keeps `jodMinor`, `perJod` and the policy
+  version.
+- **For the owner to confirm:** the default rates are sandbox reference values, not market rates:
+  KWD 0.4337, SAR 5.289139, AED 5.179831, QAR 5.133992, BHD 0.530324, OMR 0.542313, USD 1.410437
+  per 1 JOD. They are policy values the owner sets before any live use.
+
+### 21.2 Physical prizes («رمز يستطيع حفظه ... أو يكتب رقمه ويصل الرقم إلى المعلن»)
+
+- «احفظ بطاقة الجائزة» saves the Reward Pass (QR, code, prize, advertiser, expiry) as a PNG on the
+  device, through the phone's share sheet where it exists and a download otherwise. No network call.
+- For a physical prize the pass offers a box: the winner types a phone number and ticks consent to
+  share it with this advertiser only, for handing over this prize. Nothing is shared without the
+  tick. The winner can withdraw it while the prize is uncollected.
+- Only the campaign owner sees the number, on that campaign's card, with a call link. Another
+  merchant, a staff member or a player gets 404. The number is erased when the prize is redeemed or
+  expires, and a share after that is refused. Coupons, cash and digital prizes do not offer the box.
+- Redemption still goes through the server-side code check; a saved picture alone collects nothing.
+- Table `bird_reward_contacts` (migration 0104).
+
+### 21.3 A store employee («الصرف والإحصاءات»)
+
+- The owner adds an employee in chat: «أضف موظفًا لجاسم الطائر رقمه 0791234567» and removes one
+  with «أزل الموظف 0791234567 من جاسم الطائر». The number must belong to an active Jassim account,
+  and the owner needs a registered business («عندي متجر اسمه …»).
+- The grant is a normal business delegation (the existing permission system), human, business-wide,
+  for 89 days, with two new capabilities: `business.bird.redeem` and `business.bird.stats`.
+- The employee can verify and redeem rewards of that owner's campaigns in the same market (the
+  redemption records the employee and «on behalf of» the owner), and see aggregate numbers only
+  («إحصاءات جاسم الطائر»). The employee cannot see winners or phone numbers, cannot create, edit,
+  pause, fund or approve a campaign, and cannot act for any other merchant. After removal every
+  call returns 404.
+- There is no web screen for granting outside Jassim Connect, which is excluded; the chat is the way.
+- Migration 0104 widens `business_delegations_capabilities_valid` to the two new capabilities and up
+  to 10 items (added NOT VALID, then VALIDATE). OpenAPI enums and the generated clients follow.
+
+### 21.4 Evidence
+
+PHASE_C_EVIDENCE

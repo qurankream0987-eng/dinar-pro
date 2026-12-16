@@ -6,7 +6,8 @@
  *     composer; a wrong answer shows the fixed message, the bird leaves, the cooldown holds on reload
  *   - the manual exception lists the campaigns and plays one without bringing back the automatic bird
  *   - dismiss; reduced motion stops every animation
- *   - desktop: a win opens the Reward Pass with a QR and a short code
+ *   - desktop: a win opens the Reward Pass with a QR and a short code; the pass saves as a picture; the
+ *     winner shares a phone with the advertiser by consent and withdraws it
  *   - the merchant verifies the code, redeems once, a repeat is refused; a new campaign card in chat
  */
 import "./listing-photo-shim";
@@ -152,7 +153,7 @@ test("JB-UI browser: visitor none; strip labelled, no leak, never over the compo
   await updateBirdCampaign({
     actorId: seller.id,
     id: draft.id,
-    patch: { rules: { stages: [{ prompt, answers: [answer] }] }, rewardKind: "COUPON", rewardLabel: "خصم 20% على الساعة", inventoryTotal: 5, durationMinutes: 3 * 24 * 60 },
+    patch: { rules: { stages: [{ prompt, answers: [answer] }] }, rewardKind: "PHYSICAL", rewardLabel: "ساعة هدية من المتجر", inventoryTotal: 5, durationMinutes: 3 * 24 * 60 },
   });
   const intent = await createTopupIntent({ userId: seller.id, market, amountMinor: 20_000, idempotencyKey: `jbui-${randomUUID()}` });
   assert.equal((await simulateTopupCapture({ userId: seller.id, market, topupId: intent.id })).credited, true);
