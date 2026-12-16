@@ -828,12 +828,19 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
   const stream = useRef<MediaStream | null>(null);
   const canScan = typeof window !== "undefined" && "BarcodeDetector" in window && Boolean(navigator.mediaDevices?.getUserMedia);
 
+  const mounted = useRef(true);
   const stop = useCallback(() => {
     stream.current?.getTracks().forEach((track) => track.stop());
     stream.current = null;
     setScanning(false);
   }, []);
-  useEffect(() => stop, [stop]);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      stop();
+    };
+  }, [stop]);
 
   const verify = async (body: { token?: string; code?: string }) => {
     setBusy(true);
@@ -865,7 +872,13 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
     if (!canScan) return;
     setError("");
     try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      // Closed while the permission prompt was open: release the camera at once.
+      if (!mounted.current) {
+        media.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream.current = media;
       setScanning(true);
       const detector = new (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => Detector }).BarcodeDetector({ formats: ["qr_code"] });
       requestAnimationFrame(async function loop() {

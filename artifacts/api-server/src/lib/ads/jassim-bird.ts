@@ -159,7 +159,8 @@ export function validateRules(mechanic: BirdMechanic, rules: BirdRules): BirdRul
 
 function cleanStage(stage: BirdStage): BirdStage {
   const prompt = cleanText(stage.prompt, 160, "السؤال");
-  const answers = [...new Set((stage.answers ?? []).map((answer) => normalizeBirdAnswer(cleanText(answer, 60, "الإجابة"))).filter(Boolean))];
+  // An unused answer slot is left out; it is not an empty answer.
+  const answers = [...new Set((stage.answers ?? []).filter((answer) => String(answer ?? "").trim()).map((answer) => normalizeBirdAnswer(cleanText(answer, 60, "الإجابة"))).filter(Boolean))];
   if (!answers.length) throw new BirdError(400, "ANSWER_MISSING", "الإجابة الصحيحة مطلوبة.");
   if (answers.length > 5) throw new BirdError(400, "TOO_MANY_ANSWERS", "خمس صيغ للإجابة على الأكثر.");
   return { prompt, answers, ...(stage.hint ? { hint: cleanText(stage.hint, 120, "التلميح") } : {}) };
@@ -939,7 +940,8 @@ async function cooldownUntil(tx: Tx, userId: string): Promise<Date | null> {
   const [last] = await tx
     .select({ endedAt: birdExposures.endedAt })
     .from(birdExposures)
-    .where(and(eq(birdExposures.userId, userId), eq(birdExposures.mode, "AUTO"), sql`${birdExposures.endedAt} IS NOT NULL`))
+    // A round the merchant ended (pause, edit, stop) is not the viewer's round: it starts no cooldown.
+    .where(and(eq(birdExposures.userId, userId), eq(birdExposures.mode, "AUTO"), sql`${birdExposures.endedAt} IS NOT NULL`, ne(birdExposures.endReason, "CAMPAIGN_ENDED")))
     .orderBy(desc(birdExposures.endedAt))
     .limit(1);
   return last?.endedAt ? new Date(last.endedAt.getTime() + BIRD_COOLDOWN_MS) : null;
@@ -947,7 +949,22 @@ async function cooldownUntil(tx: Tx, userId: string): Promise<Date | null> {
 
 /** Campaigns this user may play now: live, in window, stock left, not their own, still published. */
 async function playableCampaigns(tx: Tx, userId: string, market: Market, now: Date) {
-  const rows = (await tx
+  // The filters below run on pages of live campaigns, so a page of campaigns this user cannot play
+  // (already played, unpublished, stopped by review, the employer's) never hides a newer playable one.
+  const playable: CampaignRow[] = [];
+  for (let page = 0; page < PLAYABLE_PAGES && playable.length < PLAYABLE_PAGE_SIZE; page += 1) {
+    const rows = await liveCampaignPage(tx, userId, market, now, page);
+    playable.push(...(await playableOf(tx, userId, rows, now)));
+    if (rows.length < PLAYABLE_PAGE_SIZE) break;
+  }
+  return playable.slice(0, PLAYABLE_PAGE_SIZE);
+}
+
+const PLAYABLE_PAGE_SIZE = 50;
+const PLAYABLE_PAGES = 20;
+
+async function liveCampaignPage(tx: Tx, userId: string, market: Market, now: Date, page: number) {
+  return (await tx
     .select()
     .from(birdCampaigns)
     .where(
@@ -960,8 +977,12 @@ async function playableCampaigns(tx: Tx, userId: string, market: Market, now: Da
         or(eq(birdCampaigns.unlimited, true), lt(birdCampaigns.issuedCount, birdCampaigns.inventoryTotal)),
       ),
     )
-    .orderBy(asc(birdCampaigns.startsAt))
-    .limit(50)) as CampaignRow[];
+    .orderBy(asc(birdCampaigns.startsAt), asc(birdCampaigns.id))
+    .limit(PLAYABLE_PAGE_SIZE)
+    .offset(page * PLAYABLE_PAGE_SIZE)) as CampaignRow[];
+}
+
+async function playableOf(tx: Tx, userId: string, rows: CampaignRow[], now: Date) {
   if (!rows.length) return [];
   const listingIds = rows.map((row) => row.listingId);
   const published = new Set(

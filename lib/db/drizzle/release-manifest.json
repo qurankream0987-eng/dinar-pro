@@ -418,5 +418,9 @@
   {
     "tag": "0104_jassim_bird_contacts",
     "sha256": "553bce7ba60675514fcbc9cf54222919b4483b0c98bd87cd379f8c00a624b4a6"
+  },
+  {
+    "tag": "0105_jassim_bird_live_paid_not_null",
+    "sha256": "2c4ff8be6143df1256c83a15b85d2197d4c5a50cfd677ec4f8bf0465745c23a4"
   }
 ]

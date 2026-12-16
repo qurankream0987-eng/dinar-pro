@@ -144,3 +144,26 @@ test("REF-15: a reference sentence opens a campaign; a store sentence does not n
   assert.equal(adsCampaignAction("روج المنتج الأخير")?.kind, "OPEN");
   assert.equal(adsCampaignAction("روج نفس المنتج السابق")?.kind, "OPEN");
 });
+
+test("REF-16: a title and a time that point at different listings are the seller's choice, never one of them silently", () => {
+  // «الكنبة اللي نزلتها امس»: yesterday's listing is the bike, the sofa is two days old.
+  const yesterday: ListingCandidate = { ...bike, publishedAt: daysBefore(1) };
+  const window = resolveListingReference({ message: "روج الكنبة اللي نزلتها امس", candidates: [sofa, yesterday, phone], now: NOW });
+  assert.equal(window.status, "AMBIGUOUS", JSON.stringify(window));
+  assert.deepEqual(window.status === "AMBIGUOUS" ? [...window.ids].sort() : [], ["L-bike", "L-sofa"]);
+  // «آخر منتج، الآيفون»: the newest listing is the bike, the title names the phone.
+  const latest = resolveListingReference({ message: "روج آخر منتج iphone", candidates: [sofa, bike, phone], now: NOW });
+  assert.equal(latest.status, "AMBIGUOUS", JSON.stringify(latest));
+  assert.deepEqual(latest.status === "AMBIGUOUS" ? [...latest.ids].sort() : [], ["L-bike", "L-phone"]);
+});
+
+test("REF-17: an ordinal counts the list as shown, even when an earlier listing is gone since", () => {
+  // The seller was shown [bike, phone, sofa]; the bike was removed before «الثالث».
+  assert.deepEqual(resolveListingReference({ message: "الثالث", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-bike", "L-phone", "L-sofa"] }), {
+    status: "UNIQUE",
+    id: "L-sofa",
+    via: "ORDINAL",
+  });
+  // «الأول» was the bike, which no longer exists: nothing is picked in its place.
+  assert.equal(resolveListingReference({ message: "الأول", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-bike", "L-phone", "L-sofa"] }).status, "NONE");
+});

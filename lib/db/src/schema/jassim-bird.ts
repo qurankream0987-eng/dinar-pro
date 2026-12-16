@@ -61,7 +61,7 @@ export const birdCampaigns = pgTable(
     check("bird_campaigns_rules_version_valid", sql`${t.rulesVersion} >= 1`),
     check(
       "bird_campaigns_live_paid",
-      sql`${t.status} IN ('DRAFT', 'CANCELLED') OR (${t.campaignId} IS NOT NULL AND ${t.startsAt} IS NOT NULL AND ${t.endsAt} > ${t.startsAt} AND ${t.priceMinor} > 0 AND ${t.rewardKind} IS NOT NULL AND (${t.unlimited} OR ${t.inventoryTotal} IS NOT NULL))`,
+      sql`${t.status} IN ('DRAFT', 'CANCELLED') OR (${t.campaignId} IS NOT NULL AND ${t.startsAt} IS NOT NULL AND ${t.endsAt} IS NOT NULL AND ${t.endsAt} > ${t.startsAt} AND ${t.priceMinor} IS NOT NULL AND ${t.priceMinor} > 0 AND ${t.rewardKind} IS NOT NULL AND (${t.unlimited} OR ${t.inventoryTotal} IS NOT NULL))`,
     ),
   ],
 );

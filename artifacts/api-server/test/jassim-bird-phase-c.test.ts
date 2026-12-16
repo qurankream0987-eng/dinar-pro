@@ -467,3 +467,44 @@ test("JBC-04 review fixes: an unverified number is never granted, and shared num
   assert.ok(contact!.erasedAt);
   await db.update(birdCampaigns).set({ status: "PAUSED" }).where(eq(birdCampaigns.id, live));
 });
+
+test("JBC-05 review fixes: a blank answer slot, a merchant's pause, and more than 50 live campaigns", async () => {
+  // A blank extra answer slot is left out, not refused as an empty answer.
+  const first = await liveCampaign(seller, { rules: { stages: [{ prompt: "ما اللون؟", answers: ["أحمر", "", "  "] }] }, rewardKind: "COUPON", rewardLabel: "خصم 10%", inventoryTotal: 5 });
+  const [saved] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, first));
+  assert.equal((saved!.rules as { stages: { answers: string[] }[] }).stages[0]!.answers.length, 1, JSON.stringify(saved!.rules));
+
+  // The merchant pauses while a viewer's automatic bird is open: the viewer gets no 3-hour cooldown for it.
+  const viewer = await account("pause-viewer");
+  await clearCooldown(viewer.id);
+  const shown = await request("/jassim-bird/current", "GET", undefined, viewer.cookie);
+  assert.equal(shown.data?.bird?.campaign?.id, first, shown.raw);
+  await setBirdCampaignPaused({ actorId: seller.id, id: first, paused: true });
+  const afterPause = await request("/jassim-bird/current", "GET", undefined, viewer.cookie);
+  assert.notEqual(afterPause.data?.reason, "COOLDOWN", afterPause.raw);
+  const cooldown = await request("/jassim-bird/cooldown", "GET", undefined, viewer.cookie);
+  assert.ok(!cooldown.data?.cooldownUntil || new Date(cooldown.data.cooldownUntil) <= new Date(), cooldown.raw);
+
+  // Fifty older live campaigns this viewer cannot play (their listing is no longer published)
+  // never hide a newer campaign the viewer can play.
+  const playable = await liveCampaign(seller, { rules: question("ما الشكل؟", "دائري"), rewardKind: "COUPON", rewardLabel: "خصم 5%", inventoryTotal: 5 });
+  const [template] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, playable));
+  const [paid] = await db.select().from(promotionCampaigns).where(eq(promotionCampaigns.id, template!.campaignId!));
+  const hidden = await publish(seller, `منتج مسحوب ${randomUUID().slice(0, 4)}`);
+  await db.update(offers).set({ status: "ARCHIVED" }).where(eq(offers.id, hidden));
+  const older = new Date(template!.startsAt!.getTime() - 60 * 60_000);
+  for (let i = 0; i < 50; i += 1) {
+    const campaignId = `jbc-filler-${randomUUID()}`;
+    await db.insert(promotionCampaigns).values({ ...paid!, id: campaignId, idempotencyKey: `jbc-filler-${randomUUID()}`, paymentReference: paid!.paymentReference ? `jbc-filler-${randomUUID()}` : null });
+    await db.insert(birdCampaigns).values({ ...template!, id: `jbc-filler-${randomUUID()}`, campaignId, listingId: hidden, startsAt: older });
+  }
+  const other = await account("page-viewer");
+  await clearCooldown(other.id);
+  const served = await request("/jassim-bird/current", "GET", undefined, other.cookie);
+  assert.equal(served.data?.bird?.campaign?.id, playable, served.raw);
+
+  // A live paid campaign cannot lose its end time or its price in the database (0105).
+  await assert.rejects(db.update(birdCampaigns).set({ endsAt: null }).where(eq(birdCampaigns.id, playable)), (e: any) => /bird_campaigns_live_paid/.test(String(e?.cause?.constraint ?? e?.cause?.message ?? e?.message)));
+  await assert.rejects(db.update(birdCampaigns).set({ priceMinor: null }).where(eq(birdCampaigns.id, playable)), (e: any) => /bird_campaigns_live_paid/.test(String(e?.cause?.constraint ?? e?.cause?.message ?? e?.message)));
+  await db.update(birdCampaigns).set({ status: "PAUSED" }).where(and(eq(birdCampaigns.sellerId, seller.id), eq(birdCampaigns.status, "ACTIVE")));
+});

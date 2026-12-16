@@ -851,7 +851,16 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
   if (!period)
     return noticeOutcome(input.actorId, `لا يبيع الكتالوج ${input.days} يومًا على ${where(campaign.placement)}. المتاح: ${choices}. لم يُخصم شيء.`, "EXTEND_DAYS", { promotionId: campaign.promotionId }, "DURATION_NOT_SOLD");
   const wallet = await readAdWallet(input.actorId, input.market).catch(() => null);
-  const available = wallet?.status === "AVAILABLE" ? wallet.availableMinor : 0;
+  // A wallet that cannot be read is not a wallet that is short: say so, and quote nothing to approve.
+  if (wallet?.status !== "AVAILABLE")
+    return noticeOutcome(
+      input.actorId,
+      `تجديد حملة «${campaign.title}» لمدة ${period.durationDays} يومًا بسعر ${money(period.priceMinor)}، لكني لا أستطيع قراءة رصيد محفظة الإعلانات الآن، فلا أطلب موافقتك على الخصم. لم يُخصم شيء، وجرّب لاحقًا.`,
+      "EXTEND_REFUSED",
+      { promotionId: campaign.promotionId },
+      "WALLET_UNAVAILABLE",
+    );
+  const available = wallet.availableMinor;
   const enough = available >= period.priceMinor;
   const key = `renew-${campaign.promotionId}-${randomUUID()}`;
   const prompt = [

@@ -21,7 +21,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { commercialLedger, db, listingPromotions, pool, promotionCampaigns } from "@workspace/db";
 import { account, conversation, publish, run, server, turn, type Actor } from "./ads-harness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -201,6 +201,20 @@ test("CE-08 stop in the conversation, then renew the same product and placement 
   const asked = await turn(seller, conv, "جدّد الحملة");
   assert.match(asked.body, /لكم يوم تريد تجديدها/, asked.body);
   assert.match(asked.body, /7 يومًا بـ4 JOD/);
+  // A wallet that cannot be read is said so, never reported as a shortfall, and nothing is offered to
+  // approve. The read is made to fail by hiding the wallet table of this disposable database for one turn.
+  await db.execute(sql`alter table commercial_accounts rename to commercial_accounts_hidden_ce08`);
+  let unreadable;
+  try {
+    unreadable = await turn(seller, conv, "جدّد الحملة أسبوعًا");
+  } finally {
+    await db.execute(sql`alter table commercial_accounts_hidden_ce08 rename to commercial_accounts`);
+  }
+  assert.equal(unreadable.status, 200, unreadable.raw);
+  assert.match(unreadable.body, /لا أستطيع قراءة رصيد محفظة الإعلانات الآن/, unreadable.body);
+  assert.doesNotMatch(unreadable.body, /الرصيد لا يكفي|ينقص/, unreadable.body);
+  const notApproved = await turn(seller, conv, "موافق");
+  assert.equal((await purchasesOf(seller.id)).length, charges, `a refused quote holds nothing to approve: ${notApproved.body}`);
   const quoted = await turn(seller, conv, "جدّد الحملة أسبوعًا");
   assert.match(quoted.body, new RegExp(`تجديد حملة «${title}»`), quoted.body);
   assert.match(quoted.body, /السعر من كتالوج السوق: 4 JOD/);

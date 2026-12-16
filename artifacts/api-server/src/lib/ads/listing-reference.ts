@@ -191,7 +191,13 @@ export function resolveListingReference(input: {
     .filter((row) => row.score > 0);
   const best = scored.reduce((max, row) => Math.max(max, row.score), 0);
   const titled = scored.filter((row) => row.score === best).map((row) => row.id);
-  const narrow = (ids: string[]) => (titled.length && ids.some((id) => titled.includes(id)) ? ids.filter((id) => titled.includes(id)) : ids);
+  // When the title words and the time point at different listings, neither wins alone: the seller
+  // is asked to choose among both, rather than the title being dropped silently.
+  const narrow = (ids: string[]) => {
+    if (!titled.length || !ids.length) return ids;
+    const both = ids.filter((id) => titled.includes(id));
+    return both.length ? both : [...new Set([...ids, ...titled])];
+  };
   const verdict = (ids: string[], via: ListingReference["kind"] | "TITLE"): ListingResolution =>
     ids.length === 1 ? { status: "UNIQUE", id: ids[0]!, via } : ids.length ? { status: "AMBIGUOUS", ids, via } : { status: "NONE", via, reason: "NO_MATCH" };
 
@@ -214,8 +220,9 @@ export function resolveListingReference(input: {
       return { status: "NONE", via: "PREVIOUS_CAMPAIGN", reason: "NO_CONTEXT" };
     }
     case "ORDINAL": {
-      const list = input.pendingPickIds?.filter((id) => byId.has(id));
-      const id = list?.[reference.index];
+      // The ordinal counts the list as it was shown; a listing gone since then is not skipped over.
+      const shown = input.pendingPickIds?.[reference.index];
+      const id = shown && byId.has(shown) ? shown : undefined;
       return id ? { status: "UNIQUE", id, via: "ORDINAL" } : { status: "NONE", via: "ORDINAL", reason: "NO_CONTEXT" };
     }
     case "LATEST": {

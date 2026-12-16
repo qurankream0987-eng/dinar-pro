@@ -144,6 +144,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // number for one campaign's advertiser, erased on withdrawal, redemption or expiry; and the
   // business delegation capability check widened (strictly) with the two Bird employee capabilities.
   { tag: "0104_jassim_bird_contacts", sha256: "553bce7ba60675514fcbc9cf54222919b4483b0c98bd87cd379f8c00a624b4a6" },
+  // 0105 (2026-12-16): the Jassim Bird live-paid check gains explicit NOT NULL guards on the end
+  // time and price (a CHECK evaluating to NULL passed). Replaced NOT VALID, then validated. No row changes.
+  { tag: "0105_jassim_bird_live_paid_not_null", sha256: "2c4ff8be6143df1256c83a15b85d2197d4c5a50cfd677ec4f8bf0465745c23a4" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
