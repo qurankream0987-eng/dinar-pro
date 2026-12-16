@@ -303,3 +303,101 @@ by design (not counted). New screenshot: bird-contact-shared-desktop.
 
 Not verified in a browser: the merchant's contact list on a live campaign card and the employee's
 stats card (both covered by the server suites above), and the phone share sheet on a real phone.
+
+## 22. Pull request review round (2026-12-16, evening)
+
+The owner approved a pull request for review only: no merge, no deploy, no live payment, no money
+moved. Source `claude/jassim-ads-unified-completion-2026-12-16`; target
+`claude/jassim-ads-phase1-integration` at `88a081903f181440336c71178f2a83d8182bc6e4`, the commit this
+branch was cut from (it is an ancestor of every commit here).
+
+### 22.1 Combined test command: parent baseline against this branch
+
+Command (same on both trees, fresh disposable PostgreSQL 18.7 database on loopback per chain):
+
+```
+test/isolation/local-suite.sh <suites…> BDINAR_PROMOTIONS_ENABLED=true BDINAR_TEST_DATABASE=development
+```
+
+- **Common set:** the 29 Ads suites that exist in both trees, in one database, in alphabetical order.
+- **Full set:** the same 29 followed by the 11 suites this branch adds (Ads and Bird).
+- **Baseline harness note:** the baseline's `acceptance-fixtures.seed.ts` needs the one-line
+  `import "./local-object-storage"` that this branch also adds, so it can seed outside Replit. No
+  other change was made to the baseline tree.
+
+| Run | Suites passing | Failing files | Failing tests |
+| --- | --- | --- | --- |
+| Baseline 88a0819, common | 25 of 29 | 4 | 12 |
+| Branch d4ba0de, common | 25 of 29 | 4 | 12 (same) |
+| Branch d4ba0de, full | 34 of 40 | 6 | 13 |
+| Branch ee3a861, common | 25 of 29 | 4 | 12 (same) |
+| Branch ee3a861, full | 36 of 40 | 4 | 12 (same) |
+
+The four files and twelve tests fail identically on the baseline and on the branch:
+
+- `jassim-ads-campaigns.test.ts`: CMP-10, GSFM-02
+- `jassim-ads-conversation-integration.test.ts`: JC-02, JC-16, JC-17
+- `jassim-ads-phase2.test.ts`: AP-02, AP-03, AP-04, AP-05, AP-06, AP-07
+- `jassim-ads-plan.test.ts`: ADP-01
+
+Each of these files passes when run alone, on both trees. They are an ordering effect between older
+suites that share one database. This branch did not introduce them.
+
+At d4ba0de two suites that this branch adds failed only in the full chain. Both were test-data
+collisions, found by running the suite after each half of the chain:
+
+- `ads-audience-serving` seeded the search fixture a second time; `organic-ads-separation`
+  seeds the same fixed ids first. It also tried to pause rows other suites leave in states that
+  cannot be paused by rule.
+- `jassim-ads-cpc-wallet` CP-09: rows left by earlier suites in the search placement made the price
+  ambiguous. The product refuses to quote on purpose in that case.
+
+Both tests were fixed; no product rule was loosened. At ee3a861 all 11 suites this branch adds
+pass in the full chain, and each passes alone.
+
+### 22.2 Independent review and what changed
+
+Two reviewers that did not write the code read the diff, one for security and one for correctness.
+
+Fixed in e590086 (tests JBC-03, JBC-04, CE-09):
+
+- **Employee:** an active account with a verified phone only. The owner sees the name. Lookups are
+  limited to 10 an hour. Same-day re-grant after removal works. Removal covers every business and
+  draft grants. Staff never play their employer's campaigns.
+- **Contacts:** a shared number is erased when the prize expires, both on a redeem attempt and by
+  a sweep every 10 minutes.
+- **Rounds:** the lock order is campaign, then round, which removes a deadlock with pause. A refused
+  answer commits the round's end. A replayed "next question" returns the open question. A rules
+  change ends open rounds. An exhausted campaign reopens on unlimited or larger stock.
+- **Merchant text:** Arabic-Indic digits, bare domains and handles count as contact details.
+- **Conversation:** a repeated approval says nothing new was charged. «تحقق من الكود» is Bird only
+  with Bird context. In Ads, «اعرض البطاقة», «جدد» and «renew» with no campaign word stay out of
+  Ads unless the conversation holds the seller's campaign.
+
+Open for the owner (not changed):
+
+- **Creative review:** merchant question and prize text have no human creative review.
+- **Multiple accounts:** nothing stops one person playing from several accounts; winners' phones
+  are not required to be verified.
+- **Grant messages:** the grant reply still says whether a number has an account.
+- **Reward-code hash:** reward codes are stored as unkeyed SHA-256, and the token key reuses
+  SESSION_SECRET.
+- **Verification throttle:** the merchant verify throttle has a small race.
+- **GET requests:** two GET routes change state (exposure start, expiry).
+- **Prize value:** there is no upper bound on a cash prize's value. An extreme value returns 500
+  rather than 400.
+- **FX policy:** the FX lock does not record the rate policy version.
+- **Migrations:** 0103 user foreign keys have no ON DELETE. Bird rows are missing from the privacy
+  export.
+- **Wallet payment check:** `payCampaignFromWallet` checks only ACTIVE for an existing purchase.
+- **Contact phone:** the contact phone is checked loosely.
+- **Strip:** the strip can flicker for a new bird, and its dismiss call has no catch.
+
+### 22.3 Evidence after the fixes
+
+- **Server:** Bird chain 32/32 (14 + 5 + 9 + 4). Delegation and employee suites 20/20 (4 + 8 + 3 + 5).
+- **Checks:** TypeScript is clean.
+- **Browser (GitHub Actions):** run 49925941250 at e590086, Bird journey 83/83, Ads journeys pass.
+
+Nothing was merged or deployed. No provider key was set, no charge was made, and no shared
+database was touched.
