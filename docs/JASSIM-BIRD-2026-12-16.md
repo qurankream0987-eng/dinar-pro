@@ -34,7 +34,9 @@ with browser results). The branch itself started from `claude/jassim-ads-phase1-
 | e53a811 | Browser driver reads the m:ss timer |
 | 9befcc6 | Browser journey: manual round by a user who has not played; `routes/index.ts` back to CRLF |
 | 567e7a4 | A re-read manual list keeps the still-playable campaigns (defect found in the browser) |
-| (this commit) | This report |
+| acc29fc | Bird delivery report |
+| 01bcef6 | Phase C: any wallet currency, physical-prize contact, store employee |
+| (this commit) | Report: Phase C evidence |
 
 ## 5. What it does
 
@@ -275,4 +277,29 @@ disposable databases only, no Connect code.
 
 ### 21.4 Evidence
 
-PHASE_C_EVIDENCE
+Commit `01bcef6` (Phase C). Disposable PostgreSQL 18.7 on loopback, outbound=0, migrations through 0104.
+
+| Suite | Result |
+|---|---|
+| jassim-bird-phase-c (JBC-01 KWD wallet, JBC-02 contact, JBC-03 employee) | 3/3 |
+| jassim-bird-pricing (BP-01..09, incl. conversion, rounding, no rate, lock) | 9/9 |
+| jassim-bird 14/14, jassim-bird-conversation 5/5 | pass, in one chain with the two above |
+| business-delegations 4/4, d4-d5-isolation-security 8/8, d5-seller-employee-acceptance 3/3, wave02-d4-d5-seller-journey 5/5 | pass (the capabilities check changed) |
+| development-tls 7 pass + 1 live-TLS skip (unchanged baseline, not counted), readiness 16/16 | pass on 0104 |
+| jassim-ads campaigns 16, card-continuity 8, conversation-integration 17, cpc-wallet 9, phase1 5, phase2 8, plan 4, reference-scenarios 7, season-category 8, stop-concurrency 3, wallet 7 | pass, each in its own database |
+
+Typecheck: api-server, libs and web exit 0; web build exit 0.
+
+Run in one shared database, the eleven Jassim Ads suites fail by order in conversation-integration
+(1), cpc-wallet (1), phase2 (6) and plan (1). The same chain fails the same way at `acc29fc`, before
+Phase C, so this is an existing ordering effect between suites, not a Phase C change.
+
+Browser: workflow `claude-jassim-ads-browser`, run 49790553015 on `01bcef6`, success.
+`jassim-bird-browser-journey` 1/1, 83 of 83 checks, no page errors, no console errors, no external
+requests. New checks: the pass downloads as `jassim-bird-<code>.png` and shows the saved note; the
+contact box is offered unshared, Share stays disabled until consent, shares, then withdraws. The
+fixture prize is now physical. Same run: batch1-ads 1/1, jassim-ads-plan 1/1, welcome-ads 3 skipped
+by design (not counted). New screenshot: bird-contact-shared-desktop.
+
+Not verified in a browser: the merchant's contact list on a live campaign card and the employee's
+stats card (both covered by the server suites above), and the phone share sheet on a real phone.
