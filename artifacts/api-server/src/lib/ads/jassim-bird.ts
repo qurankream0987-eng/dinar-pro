@@ -1,0 +1,1360 @@
+/**
+ * Jassim Bird («جاسم الطائر», 2026-12-16): a Jassim Ads campaign format, not a parallel engine.
+ *
+ *  - The paid campaign is the canonical `promotion_campaigns` row, charged from the existing Jassim
+ *    Ads sandbox wallet (commercial ledger). No new wallet, balance or escrow; prizes are never
+ *    funded from any wallet: the merchant hands them over at redemption.
+ *  - The automatic bird is shown to every signed-in user, ad-free paid subscribers included (owner
+ *    decision 2026-12-16, Bird only: other Jassim Ads stay hidden from subscribers), never to a
+ *    visitor, at most once per global 3-hour cooldown that starts when the bird disappears (wrong answer, win,
+ *    dismissal or the 60-second expiry). The cooldown is read from stored exposures, under a
+ *    per-user transaction lock, so it survives refresh and device changes.
+ *  - A user who asks Jassim for Bird campaigns gets the real, active, eligible ones as cards and
+ *    picks one; that neither bypasses nor resets the cooldown.
+ *  - Answers are validated on the server against the rules version the exposure showed. A win is
+ *    announced only after the reward row is committed; the last reward is never over-allocated.
+ *  - The Reward Pass carries an opaque single-use token (QR) and a short fallback code, stored only
+ *    as hashes. Only the campaign's own merchant can redeem it, once.
+ */
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { and, asc, count, countDistinct, desc, eq, gt, gte, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import {
+  birdAttempts,
+  birdCampaigns,
+  birdEvents,
+  birdExposures,
+  birdParticipations,
+  birdRewards,
+  businessProfiles,
+  db,
+  offers,
+  promotionCampaigns,
+  users,
+} from "@workspace/db";
+import { chargeAvailable, creditSplit, lockedAccount } from "../commercial-ledger";
+import { actorKey, getCommercialPolicy, trafficClass } from "../commercial-policy";
+import { placementAllowedForViewer } from "../ad-preferences-store";
+import { listingPromotionEligibility } from "../promotions";
+import { foldArabicLetters, normalizeDigits } from "../../ai/arabic-normalization";
+import { AD_WALLET_PAYMENT_KEY, adWalletStatus, readAdWallet } from "./ad-wallet";
+import { listingsStoppedByReview } from "./ad-review-store";
+import { BIRD_PRICING_POLICY, BirdPricingError, durationLabel, formatJod, quoteBirdPrice, type BirdPriceQuote } from "./bird-pricing";
+
+type Market = { id: string; currencyCode: string; minorUnitScale: number };
+type Tx = any;
+type CampaignRow = typeof birdCampaigns.$inferSelect;
+
+export const BIRD_PLACEMENT = "JASSIM_BIRD";
+export const BIRD_COOLDOWN_MS = 3 * 60 * 60 * 1000;
+export const BIRD_AUTO_VISIBLE_MS = 60 * 1000;
+export const BIRD_MANUAL_VISIBLE_MS = 10 * 60 * 1000;
+export const BIRD_REWARD_VALID_DAYS = 30;
+export const BIRD_WRONG_MESSAGE = "ليست الإجابة الصحيحة هذه المرة، حظاً أوفر!";
+export const BIRD_ALREADY_REDEEMED = "هذه الجائزة سبق استردادها ولا يمكن استخدامها مرة أخرى";
+export const BIRD_SPONSORED_LABEL = "مُموَّل";
+const VERIFY_FAILURE_LIMIT = 10;
+const VERIFY_WINDOW_MS = 10 * 60 * 1000;
+
+export const BIRD_MECHANICS = ["SINGLE_QUESTION", "FIRST_N", "MULTI_QUESTION", "MULTI_STAGE", "EVERYONE_WINS", "KEYWORD", "PRODUCT_DISCOVERY"] as const;
+export type BirdMechanic = (typeof BIRD_MECHANICS)[number];
+export const BIRD_REWARD_KINDS = ["COUPON", "PHYSICAL", "CASH", "DIGITAL"] as const;
+export type BirdRewardKind = (typeof BIRD_REWARD_KINDS)[number];
+
+export const MECHANIC_LABELS: Record<BirdMechanic, string> = {
+  SINGLE_QUESTION: "سؤال واحد",
+  FIRST_N: "أول الفائزين",
+  MULTI_QUESTION: "عدة أسئلة متتالية",
+  MULTI_STAGE: "مراحل على عدة ظهورات",
+  EVERYONE_WINS: "الكل يربح",
+  KEYWORD: "كلمة سرية",
+  PRODUCT_DISCOVERY: "اكتشف المنتج",
+};
+export const REWARD_KIND_LABELS: Record<BirdRewardKind, string> = {
+  COUPON: "كوبون",
+  PHYSICAL: "جائزة عينية",
+  CASH: "جائزة نقدية",
+  DIGITAL: "جائزة رقمية",
+};
+const STATUS_LABELS: Record<string, string> = {
+  DRAFT: "مسودة",
+  ACTIVE: "نشطة",
+  PAUSED: "موقوفة مؤقتًا",
+  EXHAUSTED: "نفدت الجوائز",
+  ENDED: "منتهية",
+  CANCELLED: "ملغاة",
+};
+
+/** One question or stage. `answers` are accepted answers, normalized; never sent to a player. */
+export type BirdStage = { prompt: string; answers: string[]; hint?: string };
+export type BirdRules = { stages: BirdStage[] };
+
+export class BirdError extends Error {
+  status: number;
+  code: string;
+  /** A deliberate, user-safe refusal: the API error boundary returns its message and code. */
+  expose = true;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function jassimBirdEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_JASSIM_ADS?.trim().toLowerCase() === "true";
+}
+
+// ─── Text rules ──────────────────────────────────────────────────────────────
+
+/** Deterministic answer normalization: Arabic letter folding, digits, case, spacing, punctuation. */
+export function normalizeBirdAnswer(text: string): string {
+  return foldArabicLetters(normalizeDigits(String(text ?? "")))
+    .toLowerCase()
+    .replace(/[ة]/g, "ه")
+    .replace(/[\p{P}\p{S}]+/gu, " ")
+    .split(/\s+/u)
+    .filter(Boolean)
+    .map((word) => word.replace(/^(?:وال|ال)(?=\S{2,})/u, ""))
+    .join(" ")
+    .slice(0, 200);
+}
+
+const CONTACT_OR_LINK = /(https?:\/\/|www\.|\.com\b|\.net\b|@[a-z0-9_]{3,}|(?:\+?\d[\s-]?){8,})/iu;
+
+function cleanText(value: string, max: number, what: string): string {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  if (!text) throw new BirdError(400, "EMPTY", `${what} فارغ.`);
+  if (text.length > max) throw new BirdError(400, "TOO_LONG", `${what} أطول من ${max} حرفًا.`);
+  if (CONTACT_OR_LINK.test(text)) throw new BirdError(400, "CONTACT_IN_TEXT", `${what} لا يقبل روابط أو أرقام تواصل.`);
+  return text;
+}
+
+export function validateRules(mechanic: BirdMechanic, rules: BirdRules): BirdRules {
+  const stages = Array.isArray(rules?.stages) ? rules.stages : [];
+  if (mechanic === "EVERYONE_WINS") {
+    // No question: the participant claims. An optional single question is still allowed.
+    return { stages: stages.slice(0, 1).map((stage) => cleanStage(stage)) };
+  }
+  if (!stages.length) throw new BirdError(400, "QUESTION_MISSING", "السؤال والإجابة مطلوبان.");
+  const multi = mechanic === "MULTI_QUESTION" || mechanic === "MULTI_STAGE";
+  if (!multi && stages.length > 1) throw new BirdError(400, "TOO_MANY_QUESTIONS", "هذه الآلية تقبل سؤالًا واحدًا.");
+  if (stages.length > 5) throw new BirdError(400, "TOO_MANY_QUESTIONS", "خمسة أسئلة أو مراحل على الأكثر.");
+  return { stages: stages.map((stage) => cleanStage(stage)) };
+}
+
+function cleanStage(stage: BirdStage): BirdStage {
+  const prompt = cleanText(stage.prompt, 160, "السؤال");
+  const answers = [...new Set((stage.answers ?? []).map((answer) => normalizeBirdAnswer(cleanText(answer, 60, "الإجابة"))).filter(Boolean))];
+  if (!answers.length) throw new BirdError(400, "ANSWER_MISSING", "الإجابة الصحيحة مطلوبة.");
+  if (answers.length > 5) throw new BirdError(400, "TOO_MANY_ANSWERS", "خمس صيغ للإجابة على الأكثر.");
+  return { prompt, answers, ...(stage.hint ? { hint: cleanText(stage.hint, 120, "التلميح") } : {}) };
+}
+
+// ─── Events ──────────────────────────────────────────────────────────────────
+
+export type BirdEventType =
+  | "DRAFT_CREATED"
+  | "DRAFT_EDITED"
+  | "CAMPAIGN_APPROVED"
+  | "CAMPAIGN_EDITED"
+  | "CAMPAIGN_PAUSED"
+  | "CAMPAIGN_RESUMED"
+  | "IMPRESSION"
+  | "MANUAL_LIST"
+  | "MANUAL_START"
+  | "DISMISS"
+  | "EXPIRE"
+  | "ANSWER_WRONG"
+  | "ANSWER_CORRECT"
+  | "STAGE_COMPLETE"
+  | "WIN"
+  | "SOLD_OUT"
+  | "REWARD_VIEW"
+  | "VERIFY_OK"
+  | "VERIFY_FAIL"
+  | "REDEEM"
+  | "REDEEM_REPEAT"
+  | "CASH_USER_CONFIRMED";
+
+async function recordEvent(
+  tx: Tx,
+  input: { type: BirdEventType; birdCampaignId?: string | null; viewerId?: string; actorId?: string; dedupKey: string; metadata?: Record<string, unknown> },
+) {
+  await tx
+    .insert(birdEvents)
+    .values({
+      id: randomUUID(),
+      birdCampaignId: input.birdCampaignId ?? null,
+      eventType: input.type,
+      viewerKey: input.viewerId ? actorKey(input.viewerId) : null,
+      actorId: input.actorId ?? null,
+      dedupKey: `${input.type}:${input.dedupKey}`,
+      metadata: input.metadata ?? {},
+      trafficClass: trafficClass(),
+    })
+    .onConflictDoNothing();
+}
+
+// ─── Reward tokens ───────────────────────────────────────────────────────────
+
+function rewardSecret() {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret || secret.length < 32) throw new BirdError(503, "SIGNING_UNAVAILABLE", "تعذر إصدار رمز الجائزة الآن.");
+  return secret;
+}
+const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/** The QR token: an unguessable keyed hash of the reward id. Only its sha256 is stored. */
+export function rewardToken(rewardId: string): string {
+  return createHmac("sha256", rewardSecret()).update(`dinar-bird-token\0${rewardId}`).digest("base64url");
+}
+/** The short fallback code (10 Crockford base32 characters, shown as XXXXX-XXXXX). */
+export function rewardCode(rewardId: string): string {
+  const bytes = createHmac("sha256", rewardSecret()).update(`dinar-bird-code\0${rewardId}`).digest();
+  let out = "";
+  for (let i = 0; i < 10; i += 1) out += CROCKFORD[bytes[i]! & 31];
+  return `${out.slice(0, 5)}-${out.slice(5)}`;
+}
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+export function normalizeRewardCode(code: string): string {
+  return normalizeDigits(String(code ?? ""))
+    .toUpperCase()
+    .replace(/[^0-9A-Z]/g, "")
+    .replace(/O/g, "0")
+    .replace(/[IL]/g, "1");
+}
+const codeHash = (code: string) => sha(`code:${normalizeRewardCode(code)}`);
+const tokenHash = (token: string) => sha(`token:${String(token ?? "").trim()}`);
+export const BIRD_QR_PREFIX = "JASSIM-BIRD:";
+
+// ─── Reads shared by cards ───────────────────────────────────────────────────
+
+async function subjectFacts(tx: Tx, campaign: Pick<CampaignRow, "listingId" | "sellerId">) {
+  const [row] = await tx
+    .select({ data: offers.data, status: offers.status, businessProfileId: offers.businessProfileId, sellerName: users.displayName })
+    .from(offers)
+    .innerJoin(users, eq(users.id, offers.sellerId))
+    .where(eq(offers.id, campaign.listingId));
+  let advertiser = row?.sellerName ?? "معلن";
+  if (row?.businessProfileId) {
+    const [profile] = await tx.select({ name: businessProfiles.displayName }).from(businessProfiles).where(eq(businessProfiles.id, row.businessProfileId));
+    if (profile?.name) advertiser = profile.name;
+  }
+  return { productTitle: String(row?.data?.title ?? "منتج"), listingStatus: row?.status ?? "UNKNOWN", advertiser };
+}
+
+function rewardLine(campaign: Pick<CampaignRow, "rewardKind" | "rewardLabel" | "rewardValueMinor">): string {
+  if (!campaign.rewardKind || !campaign.rewardLabel) return "";
+  if (campaign.rewardKind === "CASH" && campaign.rewardValueMinor) return `${campaign.rewardLabel} (${formatJod(campaign.rewardValueMinor)} نقدًا من المتجر)`;
+  return campaign.rewardLabel;
+}
+
+function remainingOf(campaign: Pick<CampaignRow, "unlimited" | "inventoryTotal" | "issuedCount">): number | null {
+  if (campaign.unlimited) return null;
+  return Math.max(0, (campaign.inventoryTotal ?? 0) - campaign.issuedCount);
+}
+
+/**
+ * The bird's message, built from approved campaign fields only. It never invents a reward or a
+ * quantity, and never says that everyone wins unless the campaign is truly «everyone wins».
+ */
+export function birdMessage(
+  campaign: Pick<CampaignRow, "mechanic" | "rewardKind" | "rewardLabel" | "rewardValueMinor" | "unlimited" | "inventoryTotal" | "issuedCount">,
+  facts: { advertiser: string; productTitle: string },
+): string {
+  const parts = [`${facts.advertiser} يقدّم لك جاسم الطائر عن «${facts.productTitle}».`];
+  const reward = rewardLine(campaign);
+  if (reward) parts.push(`الجائزة: ${reward}.`);
+  const remaining = remainingOf(campaign);
+  if (campaign.mechanic === "EVERYONE_WINS") {
+    parts.push(remaining === null ? "كل مشارك يحصل على الجائزة." : `كل مشارك يحصل على الجائزة ما دامت متوفرة: بقي ${remaining} من ${campaign.inventoryTotal}.`);
+  } else if (remaining !== null) {
+    parts.push(`الجوائز محدودة: بقي ${remaining} من ${campaign.inventoryTotal}، وتُمنح لأول من يجيب إجابة صحيحة.`);
+  }
+  return parts.join(" ");
+}
+
+// ─── Merchant: drafts, approval, lifecycle ──────────────────────────────────
+
+export type BirdDraftPatch = {
+  mechanic?: BirdMechanic;
+  rules?: BirdRules;
+  rewardKind?: BirdRewardKind;
+  rewardLabel?: string;
+  rewardValueMinor?: number | null;
+  inventoryTotal?: number | null;
+  unlimited?: boolean;
+  maxAttempts?: number;
+  durationMinutes?: number;
+};
+
+export function draftMissing(campaign: Pick<CampaignRow, "mechanic" | "rules" | "rewardKind" | "rewardLabel" | "inventoryTotal" | "unlimited">): string[] {
+  const missing: string[] = [];
+  const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
+  if (campaign.mechanic !== "EVERYONE_WINS" && !stages.length) missing.push("QUESTION");
+  if (!campaign.rewardKind || !campaign.rewardLabel) missing.push("REWARD");
+  if (!campaign.unlimited && !campaign.inventoryTotal) missing.push("WINNERS");
+  return missing;
+}
+
+export const MISSING_LABELS: Record<string, string> = {
+  QUESTION: "السؤال والإجابة الصحيحة",
+  REWARD: "الجائزة",
+  WINNERS: "عدد الفائزين (أو الكمية المتوفرة)",
+};
+
+async function ownedListing(tx: Tx, actorId: string, market: Market, listingId: string) {
+  const [row] = await tx
+    .select({ offer: offers, sellerStatus: users.status })
+    .from(offers)
+    .innerJoin(users, eq(users.id, offers.sellerId))
+    .where(and(eq(offers.id, listingId), eq(offers.sellerId, actorId), eq(offers.marketId, market.id)));
+  return row ?? null;
+}
+
+export async function createBirdDraft(input: { actorId: string; market: Market; listingId: string; conversationId?: string | null }) {
+  return db.transaction(async (tx: Tx) => {
+    const row = await ownedListing(tx, input.actorId, input.market, input.listingId);
+    if (!row) throw new BirdError(404, "NOT_OWNER", "هذا المنتج ليس من منتجاتك في هذا السوق.");
+    const id = randomUUID();
+    await tx.insert(birdCampaigns).values({
+      id,
+      sellerId: input.actorId,
+      marketId: input.market.id,
+      listingId: input.listingId,
+      conversationId: input.conversationId ?? null,
+      status: "DRAFT",
+      mechanic: "SINGLE_QUESTION",
+      rules: { stages: [] },
+      durationMinutes: BIRD_PRICING_POLICY.baseCoversMinutes,
+    });
+    await recordEvent(tx, { type: "DRAFT_CREATED", birdCampaignId: id, actorId: input.actorId, dedupKey: id });
+    const [created] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, id));
+    return created as CampaignRow;
+  });
+}
+
+async function lockedOwnCampaign(tx: Tx, actorId: string, id: string): Promise<CampaignRow> {
+  const [row] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, id)).for("update");
+  if (!row || row.sellerId !== actorId) throw new BirdError(404, "NOT_FOUND", "الحملة غير موجودة.");
+  return row;
+}
+
+/**
+ * Applies a merchant's edit. A draft can change anything. A paid campaign keeps its paid window
+ * (the existing Jassim Ads rule): its question, reward wording, winners count (never below what was
+ * already issued) and attempts can change; a rules change bumps the rules version, so an answer to
+ * an older question is judged by the version that was shown.
+ */
+export async function updateBirdCampaign(input: { actorId: string; id: string; patch: BirdDraftPatch }) {
+  return db.transaction(async (tx: Tx) => {
+    const current = await lockedOwnCampaign(tx, input.actorId, input.id);
+    if (current.status === "CANCELLED" || current.status === "ENDED") throw new BirdError(409, "CLOSED", "هذه الحملة منتهية أو ملغاة ولا تُعدّل.");
+    const live = current.status !== "DRAFT";
+    const patch = input.patch;
+    if (live && patch.durationMinutes !== undefined && patch.durationMinutes !== current.durationMinutes)
+      throw new BirdError(409, "WINDOW_FIXED", "مدة الحملة ثابتة بعد الدفع والتفعيل؛ لا يمكن تمديدها أو تقصيرها. يمكنك إنشاء حملة جديدة بعد انتهائها.");
+    if (live && patch.mechanic && patch.mechanic !== current.mechanic)
+      throw new BirdError(409, "MECHANIC_FIXED", "آلية الحملة ثابتة بعد التفعيل.");
+    if (live && patch.rewardKind && patch.rewardKind !== current.rewardKind)
+      throw new BirdError(409, "REWARD_KIND_FIXED", "نوع الجائزة ثابت بعد التفعيل؛ يمكنك تعديل وصفها أو عددها فقط.");
+    const mechanic = (patch.mechanic ?? current.mechanic) as BirdMechanic;
+    if (!BIRD_MECHANICS.includes(mechanic)) throw new BirdError(400, "MECHANIC_INVALID", "آلية غير معروفة.");
+    const next: Partial<CampaignRow> = { mechanic };
+    let rulesChanged = false;
+    if (patch.rules) {
+      next.rules = validateRules(mechanic, patch.rules);
+      rulesChanged = JSON.stringify(next.rules) !== JSON.stringify(current.rules);
+    } else if (patch.mechanic && patch.mechanic !== current.mechanic) {
+      const kept = ((current.rules ?? {}) as BirdRules).stages ?? [];
+      next.rules = kept.length ? validateRules(mechanic, { stages: kept }) : { stages: [] };
+    }
+    if (patch.rewardKind !== undefined) {
+      if (!BIRD_REWARD_KINDS.includes(patch.rewardKind)) throw new BirdError(400, "REWARD_KIND_INVALID", "نوع جائزة غير معروف.");
+      next.rewardKind = patch.rewardKind;
+    }
+    if (patch.rewardLabel !== undefined) next.rewardLabel = cleanText(patch.rewardLabel, 80, "وصف الجائزة");
+    const kind = (next.rewardKind ?? current.rewardKind) as BirdRewardKind | null;
+    if (patch.rewardValueMinor !== undefined) next.rewardValueMinor = patch.rewardValueMinor;
+    if (kind === "CASH") {
+      const value = next.rewardValueMinor ?? current.rewardValueMinor;
+      if (!value || !Number.isSafeInteger(value) || value <= 0) throw new BirdError(400, "CASH_VALUE", "حدد قيمة الجائزة النقدية بالدينار.");
+      next.rewardCurrency = "JOD";
+    } else if (patch.rewardKind !== undefined) {
+      next.rewardValueMinor = null;
+      next.rewardCurrency = null;
+    }
+    if (patch.unlimited !== undefined) next.unlimited = patch.unlimited;
+    if (patch.inventoryTotal !== undefined) {
+      if (patch.inventoryTotal !== null && (!Number.isSafeInteger(patch.inventoryTotal) || patch.inventoryTotal < 1 || patch.inventoryTotal > 100_000))
+        throw new BirdError(400, "WINNERS_INVALID", "عدد الفائزين من 1 إلى 100000.");
+      if (patch.inventoryTotal !== null && patch.inventoryTotal < current.issuedCount)
+        throw new BirdError(409, "BELOW_ISSUED", `صدرت ${current.issuedCount} جائزة بالفعل؛ لا يمكن أن يقل العدد عنها.`);
+      next.inventoryTotal = patch.inventoryTotal;
+      if (patch.inventoryTotal !== null) next.unlimited = false;
+    }
+    const unlimited = next.unlimited ?? current.unlimited;
+    if (unlimited) {
+      if (mechanic !== "EVERYONE_WINS" || !(kind === "COUPON" || kind === "DIGITAL"))
+        throw new BirdError(400, "UNLIMITED_INVALID", "الجوائز غير المحدودة متاحة فقط في «الكل يربح» مع كوبون أو جائزة رقمية لا تنفد فعلًا. حدد الكمية المتوفرة.");
+      next.inventoryTotal = null;
+    }
+    if (patch.maxAttempts !== undefined) {
+      if (!Number.isInteger(patch.maxAttempts) || patch.maxAttempts < 1 || patch.maxAttempts > 5) throw new BirdError(400, "ATTEMPTS_INVALID", "عدد المحاولات من 1 إلى 5.");
+      next.maxAttempts = patch.maxAttempts;
+    }
+    if (patch.durationMinutes !== undefined) {
+      try {
+        quoteBirdPrice(patch.durationMinutes);
+      } catch (error) {
+        if (error instanceof BirdPricingError) throw new BirdError(400, error.code, error.message);
+        throw error;
+      }
+      next.durationMinutes = patch.durationMinutes;
+    }
+    if (rulesChanged && live) next.rulesVersion = current.rulesVersion + 1;
+    // A paid campaign that ran out and got more winners serves again.
+    if (current.status === "EXHAUSTED" && next.inventoryTotal && next.inventoryTotal > current.issuedCount) next.status = "ACTIVE";
+    await tx.update(birdCampaigns).set({ ...next, updatedAt: new Date() }).where(eq(birdCampaigns.id, current.id));
+    await recordEvent(tx, {
+      type: live ? "CAMPAIGN_EDITED" : "DRAFT_EDITED",
+      birdCampaignId: current.id,
+      actorId: input.actorId,
+      dedupKey: randomUUID(),
+      metadata: { fields: Object.keys(patch) },
+    });
+    const [updated] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, current.id));
+    return updated as CampaignRow;
+  });
+}
+
+export type BirdApproval =
+  | { status: "ACTIVE"; created: boolean; campaign: CampaignRow; quote: BirdPriceQuote; availableMinor: number }
+  | { status: "REFUSED"; code: string; message: string; shortfallMinor?: number; missing?: string[] };
+
+/**
+ * The merchant's «موافق» on the priced card. The price is recomputed here from the stored duration;
+ * the sandbox wallet is charged once and the canonical campaign row is written in one transaction.
+ * Idempotent: a second approval of the same draft returns the paid campaign.
+ */
+export async function approveBirdCampaign(input: { actorId: string; market: Market; id: string; now?: Date }): Promise<BirdApproval> {
+  if (adWalletStatus().mode !== "SANDBOX")
+    return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
+  if (input.market.currencyCode !== BIRD_PRICING_POLICY.currencyCode)
+    return {
+      status: "REFUSED",
+      code: "CURRENCY_UNSUPPORTED",
+      message: "تُسعّر حملات جاسم الطائر بالدينار الأردني، ومحفظة إعلاناتك في هذا السوق بعملة أخرى. لم يُخصم أي مبلغ.",
+    };
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx: Tx) => {
+    const draft = await lockedOwnCampaign(tx, input.actorId, input.id);
+    const quote = quoteBirdPrice(draft.durationMinutes);
+    if (draft.campaignId) {
+      const wallet = await readAdWallet(input.actorId, input.market);
+      return { status: "ACTIVE", created: false, campaign: draft, quote, availableMinor: wallet.status === "AVAILABLE" ? wallet.availableMinor : 0 } as const;
+    }
+    if (draft.status !== "DRAFT") return { status: "REFUSED", code: "CLOSED", message: "هذه المسودة لم تعد قابلة للتفعيل. لم يُخصم أي مبلغ." } as const;
+    const missing = draftMissing(draft);
+    if (missing.length)
+      return { status: "REFUSED", code: "INCOMPLETE", missing, message: `ينقص قبل التفعيل: ${missing.map((key) => MISSING_LABELS[key]).join("، ")}. لم يُخصم أي مبلغ.` } as const;
+    const listing = await tx
+      .select({ offer: offers, sellerStatus: users.status })
+      .from(offers)
+      .innerJoin(users, eq(users.id, offers.sellerId))
+      .where(and(eq(offers.id, draft.listingId), eq(offers.sellerId, input.actorId), eq(offers.marketId, input.market.id)))
+      .for("update", { of: offers });
+    if (!listing[0]) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: "هذا المنتج ليس من منتجاتك. لم يُخصم أي مبلغ." } as const;
+    const eligible = await listingPromotionEligibility(listing[0].offer, listing[0].sellerStatus, input.market as any, tx);
+    if (!eligible.ok) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${eligible.reason}. لم يُخصم أي مبلغ.` } as const;
+    const account = await lockedAccount(input.actorId, input.market, tx);
+    const available = account.paidAvailableMinor + account.promoAvailableMinor;
+    if (available < quote.totalMinor)
+      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: quote.totalMinor - available, message: `الرصيد لا يكفي: ينقص ${formatJod(quote.totalMinor - available)}. لم يُخصم أي مبلغ.` } as const;
+    const policy = await getCommercialPolicy(input.market.id, tx);
+    if (!creditSplit(account, quote.totalMinor, policy))
+      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: quote.totalMinor, message: "الرصيد المتاح لا يغطي هذه الحملة وفق سياسة استخدام الرصيد. لم يُخصم أي مبلغ." } as const;
+    const ledgerKey = `bird-wallet:${draft.id}`;
+    const campaignId = randomUUID();
+    await tx.insert(promotionCampaigns).values({
+      id: campaignId,
+      sellerId: input.actorId,
+      marketId: input.market.id,
+      subjectKind: "LISTING",
+      listingId: draft.listingId,
+      currencyCode: quote.currencyCode,
+      totalMinor: quote.totalMinor,
+      itemsCount: 1,
+      paymentProviderKey: AD_WALLET_PAYMENT_KEY,
+      paymentReference: ledgerKey,
+      paymentStatus: "PROVIDER_PAID",
+      status: "ACTIVE",
+      idempotencyKey: ledgerKey,
+      conversationId: draft.conversationId ?? null,
+    } as typeof promotionCampaigns.$inferInsert);
+    const charged = await chargeAvailable(tx, account, {
+      entryType: "PROMOTION_PURCHASE",
+      amountMinor: quote.totalMinor,
+      productType: BIRD_PLACEMENT,
+      pricingVersion: quote.policyVersion,
+      idempotencyKey: ledgerKey,
+      market: input.market as any,
+      metadata: {
+        birdCampaignId: draft.id,
+        campaignId,
+        durationMinutes: draft.durationMinutes,
+        extraDays: quote.extraDays,
+        extraHours: quote.extraHours,
+        roundedUp: quote.roundedUp,
+        source: AD_WALLET_PAYMENT_KEY,
+      },
+    });
+    await tx
+      .update(birdCampaigns)
+      .set({
+        campaignId,
+        status: "ACTIVE",
+        startsAt: now,
+        endsAt: new Date(now.getTime() + draft.durationMinutes * 60_000),
+        priceMinor: quote.totalMinor,
+        priceCurrency: quote.currencyCode,
+        pricingVersion: quote.policyVersion,
+        priceBreakdown: quote,
+        updatedAt: now,
+      })
+      .where(eq(birdCampaigns.id, draft.id));
+    await recordEvent(tx, { type: "CAMPAIGN_APPROVED", birdCampaignId: draft.id, actorId: input.actorId, dedupKey: draft.id, metadata: { totalMinor: quote.totalMinor, campaignId } });
+    const [paid] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
+    return {
+      status: "ACTIVE",
+      created: true,
+      campaign: paid as CampaignRow,
+      quote,
+      availableMinor: charged.account.paidAvailableMinor + charged.account.promoAvailableMinor,
+    } as const;
+  });
+}
+
+export async function setBirdCampaignPaused(input: { actorId: string; id: string; paused: boolean; now?: Date }) {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx: Tx) => {
+    const current = await lockedOwnCampaign(tx, input.actorId, input.id);
+    if (input.paused && current.status !== "ACTIVE") throw new BirdError(409, "NOT_ACTIVE", "الحملة ليست نشطة الآن، فلا يوجد ما يُوقف.");
+    if (!input.paused && current.status !== "PAUSED") throw new BirdError(409, "NOT_PAUSED", "الحملة ليست موقوفة.");
+    if (!input.paused && current.endsAt && current.endsAt <= now) throw new BirdError(409, "ENDED", "انتهت مدة الحملة، فلا تُستأنف.");
+    // Pausing never extends the paid window: the run ends at the same time.
+    await tx
+      .update(birdCampaigns)
+      .set({ status: input.paused ? "PAUSED" : "ACTIVE", pausedAt: input.paused ? now : null, updatedAt: now })
+      .where(eq(birdCampaigns.id, current.id));
+    if (input.paused)
+      await tx
+        .update(birdExposures)
+        .set({ endedAt: now, endReason: "CAMPAIGN_ENDED" })
+        .where(and(eq(birdExposures.birdCampaignId, current.id), isNull(birdExposures.endedAt)));
+    await recordEvent(tx, { type: input.paused ? "CAMPAIGN_PAUSED" : "CAMPAIGN_RESUMED", birdCampaignId: current.id, actorId: input.actorId, dedupKey: randomUUID() });
+    const [row] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, current.id));
+    return row as CampaignRow;
+  });
+}
+
+/** Ends campaigns whose paid window has passed. Idempotent; called on read paths. */
+async function settleEnded(tx: Tx, now: Date, filter?: { id?: string; sellerId?: string }) {
+  await tx
+    .update(birdCampaigns)
+    .set({ status: "ENDED", updatedAt: now })
+    .where(
+      and(
+        inArray(birdCampaigns.status, ["ACTIVE", "PAUSED", "EXHAUSTED"]),
+        lte(birdCampaigns.endsAt, now),
+        ...(filter?.id ? [eq(birdCampaigns.id, filter.id)] : []),
+        ...(filter?.sellerId ? [eq(birdCampaigns.sellerId, filter.sellerId)] : []),
+      ),
+    );
+}
+
+export async function loadOwnBirdCampaign(actorId: string, id: string, now = new Date()) {
+  await settleEnded(db, now, { id });
+  const [row] = await db.select().from(birdCampaigns).where(and(eq(birdCampaigns.id, id), eq(birdCampaigns.sellerId, actorId)));
+  return (row as CampaignRow | undefined) ?? null;
+}
+
+export async function merchantBirdCampaigns(actorId: string, marketId: string, now = new Date()) {
+  await settleEnded(db, now, { sellerId: actorId });
+  return (await db
+    .select()
+    .from(birdCampaigns)
+    .where(and(eq(birdCampaigns.sellerId, actorId), eq(birdCampaigns.marketId, marketId), ne(birdCampaigns.status, "CANCELLED")))
+    .orderBy(desc(birdCampaigns.createdAt))
+    .limit(20)) as CampaignRow[];
+}
+
+export async function openBirdDraftFor(actorId: string, conversationId: string) {
+  const [row] = await db
+    .select()
+    .from(birdCampaigns)
+    .where(and(eq(birdCampaigns.sellerId, actorId), eq(birdCampaigns.conversationId, conversationId), eq(birdCampaigns.status, "DRAFT")))
+    .orderBy(desc(birdCampaigns.updatedAt))
+    .limit(1);
+  return (row as CampaignRow | undefined) ?? null;
+}
+
+export async function cancelBirdDraft(actorId: string, id: string) {
+  return db.transaction(async (tx: Tx) => {
+    const current = await lockedOwnCampaign(tx, actorId, id);
+    if (current.status !== "DRAFT") throw new BirdError(409, "NOT_DRAFT", "الحملة مدفوعة؛ يمكنك إيقافها مؤقتًا فقط.");
+    await tx.update(birdCampaigns).set({ status: "CANCELLED", updatedAt: new Date() }).where(eq(birdCampaigns.id, id));
+    return true;
+  });
+}
+
+// ─── Merchant card (server state → card) ─────────────────────────────────────
+
+export type BirdMerchantCard = {
+  kind: "BIRD_CAMPAIGN";
+  id: string;
+  status: string;
+  statusLabel: string;
+  productTitle: string;
+  mechanic: BirdMechanic;
+  mechanicLabel: string;
+  questions: { prompt: string; hint?: string; answersCount: number }[];
+  reward: { kind: BirdRewardKind | null; kindLabel: string | null; label: string | null; valueLabel: string | null };
+  winners: { total: number | null; unlimited: boolean; issued: number; remaining: number | null };
+  maxAttempts: number;
+  duration: { minutes: number; label: string };
+  price: { lines: { label: string; quantity: number; amountLabel: string }[]; totalMinor: number; totalLabel: string; roundedUp: boolean; cheaperHint: string | null };
+  wallet: { status: "AVAILABLE" | "UNAVAILABLE"; availableLabel: string | null; shortfallLabel: string | null };
+  missing: { key: string; label: string }[];
+  window: { startsAt: string | null; endsAt: string | null };
+  rulesVersion: number;
+  canApprove: boolean;
+  canPause: boolean;
+  canResume: boolean;
+  sandboxNote: string;
+  updatedAt: string;
+};
+
+export async function birdMerchantCard(campaign: CampaignRow, market: Market): Promise<BirdMerchantCard> {
+  const facts = await subjectFacts(db, campaign);
+  const quote = campaign.status === "DRAFT" ? quoteBirdPrice(campaign.durationMinutes) : ((campaign.priceBreakdown as BirdPriceQuote | null) ?? quoteBirdPrice(campaign.durationMinutes));
+  const wallet = await readAdWallet(campaign.sellerId, market);
+  const missing = draftMissing(campaign);
+  const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
+  const shortfall = wallet.status === "AVAILABLE" ? Math.max(0, quote.totalMinor - wallet.availableMinor) : null;
+  return {
+    kind: "BIRD_CAMPAIGN",
+    id: campaign.id,
+    status: campaign.status,
+    statusLabel: STATUS_LABELS[campaign.status] ?? campaign.status,
+    productTitle: facts.productTitle,
+    mechanic: campaign.mechanic as BirdMechanic,
+    mechanicLabel: MECHANIC_LABELS[campaign.mechanic as BirdMechanic] ?? campaign.mechanic,
+    // The merchant sees their own questions; accepted answers are never sent, only their count.
+    questions: stages.map((stage) => ({ prompt: stage.prompt, ...(stage.hint ? { hint: stage.hint } : {}), answersCount: stage.answers.length })),
+    reward: {
+      kind: (campaign.rewardKind as BirdRewardKind | null) ?? null,
+      kindLabel: campaign.rewardKind ? REWARD_KIND_LABELS[campaign.rewardKind as BirdRewardKind] : null,
+      label: campaign.rewardLabel ?? null,
+      valueLabel: campaign.rewardKind === "CASH" && campaign.rewardValueMinor ? formatJod(campaign.rewardValueMinor) : null,
+    },
+    winners: { total: campaign.inventoryTotal ?? null, unlimited: campaign.unlimited, issued: campaign.issuedCount, remaining: remainingOf(campaign) },
+    maxAttempts: campaign.maxAttempts,
+    duration: { minutes: campaign.durationMinutes, label: durationLabel(campaign.durationMinutes) },
+    price: {
+      lines: quote.lines.map((line) => ({ label: line.label, quantity: line.quantity, amountLabel: formatJod(line.amountMinor) })),
+      totalMinor: quote.totalMinor,
+      totalLabel: formatJod(quote.totalMinor),
+      roundedUp: quote.roundedUp,
+      cheaperHint: quote.cheaperFullDays ? `اختيار ${durationLabel(quote.cheaperFullDays.days * 24 * 60)} كاملة أرخص: ${formatJod(quote.cheaperFullDays.totalMinor)}.` : null,
+    },
+    wallet: {
+      status: wallet.status,
+      availableLabel: wallet.status === "AVAILABLE" ? formatJod(wallet.availableMinor) : null,
+      shortfallLabel: shortfall ? formatJod(shortfall) : null,
+    },
+    missing: missing.map((key) => ({ key, label: MISSING_LABELS[key]! })),
+    window: { startsAt: campaign.startsAt?.toISOString() ?? null, endsAt: campaign.endsAt?.toISOString() ?? null },
+    rulesVersion: campaign.rulesVersion,
+    canApprove: campaign.status === "DRAFT" && !missing.length && shortfall === 0 && market.currencyCode === BIRD_PRICING_POLICY.currencyCode,
+    canPause: campaign.status === "ACTIVE",
+    canResume: campaign.status === "PAUSED",
+    sandboxNote: "دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية. الجوائز يسلّمها المتجر عند الاسترداد ولا تُموَّل من أي محفظة.",
+    updatedAt: campaign.updatedAt.toISOString(),
+  };
+}
+
+// ─── Merchant stats ──────────────────────────────────────────────────────────
+
+export type BirdStats = {
+  impressions: number;
+  uniqueViewers: number;
+  manualStarts: number;
+  dismissals: number;
+  expiries: number;
+  correctAnswers: number;
+  wrongAnswers: number;
+  winners: number;
+  remaining: number | null;
+  redeemed: number;
+  verifyFailures: number;
+};
+
+export async function birdCampaignStats(actorId: string, id: string): Promise<BirdStats> {
+  const campaign = await loadOwnBirdCampaign(actorId, id);
+  if (!campaign) throw new BirdError(404, "NOT_FOUND", "الحملة غير موجودة.");
+  const rows = await db
+    .select({ type: birdEvents.eventType, n: count(), viewers: countDistinct(birdEvents.viewerKey) })
+    .from(birdEvents)
+    .where(eq(birdEvents.birdCampaignId, id))
+    .groupBy(birdEvents.eventType);
+  const n = (type: BirdEventType) => Number(rows.find((row) => row.type === type)?.n ?? 0);
+  const [{ redeemed }] = await db.select({ redeemed: count() }).from(birdRewards).where(and(eq(birdRewards.birdCampaignId, id), eq(birdRewards.status, "REDEEMED")));
+  return {
+    impressions: n("IMPRESSION"),
+    uniqueViewers: Number(rows.find((row) => row.type === "IMPRESSION")?.viewers ?? 0),
+    manualStarts: n("MANUAL_START"),
+    dismissals: n("DISMISS"),
+    expiries: n("EXPIRE"),
+    correctAnswers: n("ANSWER_CORRECT"),
+    wrongAnswers: n("ANSWER_WRONG"),
+    winners: campaign.issuedCount,
+    remaining: remainingOf(campaign),
+    redeemed: Number(redeemed),
+    verifyFailures: n("VERIFY_FAIL"),
+  };
+}
+
+// ─── Players: serving, manual discovery, answers ────────────────────────────
+
+export type BirdQuestionView = { stage: number; totalStages: number; prompt: string | null; hint: string | null; claim: boolean };
+export type BirdView = {
+  exposureId: string;
+  mode: "AUTO" | "MANUAL";
+  expiresAt: string;
+  sponsoredLabel: string;
+  campaign: { id: string; advertiser: string; productTitle: string; listingId: string };
+  message: string;
+  rewardLabel: string;
+  remaining: number | null;
+  attemptsLeft: number;
+  question: BirdQuestionView;
+};
+
+function questionView(campaign: CampaignRow, stage: number): BirdQuestionView {
+  const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
+  if (!stages.length) return { stage: 0, totalStages: 0, prompt: null, hint: null, claim: true };
+  const current = stages[Math.min(stage, stages.length - 1)]!;
+  return { stage, totalStages: stages.length, prompt: current.prompt, hint: current.hint ?? null, claim: false };
+}
+
+async function viewOf(tx: Tx, exposure: typeof birdExposures.$inferSelect, campaign: CampaignRow, participation: { attemptsUsed: number; stage: number } | null): Promise<BirdView> {
+  const facts = await subjectFacts(tx, campaign);
+  return {
+    exposureId: exposure.id,
+    mode: exposure.mode as "AUTO" | "MANUAL",
+    expiresAt: exposure.expiresAt.toISOString(),
+    sponsoredLabel: BIRD_SPONSORED_LABEL,
+    campaign: { id: campaign.id, advertiser: facts.advertiser, productTitle: facts.productTitle, listingId: campaign.listingId },
+    message: birdMessage(campaign, facts),
+    rewardLabel: rewardLine(campaign),
+    remaining: remainingOf(campaign),
+    attemptsLeft: Math.max(0, campaign.maxAttempts - (participation?.attemptsUsed ?? 0)),
+    question: questionView(campaign, participation?.stage ?? 0),
+  };
+}
+
+const userLock = (tx: Tx, userId: string) => tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`jassim-bird-user:${userId}`}))`);
+
+/** Ends this user's open exposures whose time has passed; the cooldown counts from `expires_at`. */
+async function expireStale(tx: Tx, userId: string, now: Date) {
+  const stale = await tx
+    .select({ id: birdExposures.id, birdCampaignId: birdExposures.birdCampaignId, expiresAt: birdExposures.expiresAt })
+    .from(birdExposures)
+    .where(and(eq(birdExposures.userId, userId), isNull(birdExposures.endedAt), lte(birdExposures.expiresAt, now)));
+  for (const row of stale) {
+    await tx.update(birdExposures).set({ endedAt: row.expiresAt, endReason: "EXPIRED" }).where(and(eq(birdExposures.id, row.id), isNull(birdExposures.endedAt)));
+    await recordEvent(tx, { type: "EXPIRE", birdCampaignId: row.birdCampaignId, viewerId: userId, dedupKey: row.id });
+  }
+}
+
+/** When the next automatic bird may appear for this user, or null when nothing holds it back. */
+async function cooldownUntil(tx: Tx, userId: string): Promise<Date | null> {
+  const [last] = await tx
+    .select({ endedAt: birdExposures.endedAt })
+    .from(birdExposures)
+    .where(and(eq(birdExposures.userId, userId), eq(birdExposures.mode, "AUTO"), sql`${birdExposures.endedAt} IS NOT NULL`))
+    .orderBy(desc(birdExposures.endedAt))
+    .limit(1);
+  return last?.endedAt ? new Date(last.endedAt.getTime() + BIRD_COOLDOWN_MS) : null;
+}
+
+/** Campaigns this user may play now: live, in window, stock left, not their own, still published. */
+async function playableCampaigns(tx: Tx, userId: string, market: Market, now: Date) {
+  const rows = (await tx
+    .select()
+    .from(birdCampaigns)
+    .where(
+      and(
+        eq(birdCampaigns.marketId, market.id),
+        eq(birdCampaigns.status, "ACTIVE"),
+        lte(birdCampaigns.startsAt, now),
+        gt(birdCampaigns.endsAt, now),
+        ne(birdCampaigns.sellerId, userId),
+        or(eq(birdCampaigns.unlimited, true), lt(birdCampaigns.issuedCount, birdCampaigns.inventoryTotal)),
+      ),
+    )
+    .orderBy(asc(birdCampaigns.startsAt))
+    .limit(50)) as CampaignRow[];
+  if (!rows.length) return [];
+  const listingIds = rows.map((row) => row.listingId);
+  const published = new Set(
+    (await tx.select({ id: offers.id }).from(offers).where(and(inArray(offers.id, listingIds), eq(offers.status, "PUBLISHED")))).map((row: { id: string }) => row.id),
+  );
+  const stopped = await listingsStoppedByReview(listingIds);
+  const done = new Set(
+    (
+      await tx
+        .select({ id: birdParticipations.birdCampaignId })
+        .from(birdParticipations)
+        .where(and(eq(birdParticipations.userId, userId), inArray(birdParticipations.birdCampaignId, rows.map((row) => row.id)), ne(birdParticipations.status, "PLAYING")))
+    ).map((row: { id: string }) => row.id),
+  );
+  return rows.filter((row) => published.has(row.listingId) && !stopped.has(row.listingId) && !done.has(row.id));
+}
+
+export type BirdServe =
+  | { status: "SHOW"; bird: BirdView }
+  | { status: "NONE"; reason: "HIDDEN" | "COOLDOWN" | "NO_CAMPAIGN" | "DISABLED"; cooldownUntil?: string };
+
+/**
+ * The automatic bird for a signed-in user. Atomic per user: two tabs or two devices asking at the
+ * same moment get the same open bird or one NONE; never two birds and never a skipped cooldown.
+ */
+export async function serveAutomaticBird(input: { userId: string; market: Market; now?: Date }): Promise<BirdServe> {
+  if (!jassimBirdEnabled()) return { status: "NONE", reason: "DISABLED" };
+  const now = input.now ?? new Date();
+  if (!(await placementAllowedForViewer(input.userId, BIRD_PLACEMENT))) return { status: "NONE", reason: "HIDDEN" };
+  return db.transaction(async (tx: Tx) => {
+    await userLock(tx, input.userId);
+    await settleEnded(tx, now);
+    await expireStale(tx, input.userId, now);
+    const [open] = await tx
+      .select()
+      .from(birdExposures)
+      .where(and(eq(birdExposures.userId, input.userId), eq(birdExposures.mode, "AUTO"), isNull(birdExposures.endedAt)))
+      .limit(1);
+    if (open) {
+      const [campaign] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, open.birdCampaignId));
+      const [participation] = await tx
+        .select()
+        .from(birdParticipations)
+        .where(and(eq(birdParticipations.birdCampaignId, open.birdCampaignId), eq(birdParticipations.userId, input.userId)));
+      return { status: "SHOW", bird: await viewOf(tx, open, campaign as CampaignRow, participation ?? null) } as const;
+    }
+    const until = await cooldownUntil(tx, input.userId);
+    if (until && until > now) return { status: "NONE", reason: "COOLDOWN", cooldownUntil: until.toISOString() } as const;
+    const candidates = await playableCampaigns(tx, input.userId, input.market, now);
+    if (!candidates.length) return { status: "NONE", reason: "NO_CAMPAIGN" } as const;
+    // Rotation, not ranking: the campaign this user saw least recently goes first; ties are random.
+    const seen = await tx
+      .select({ id: birdExposures.birdCampaignId, last: sql<Date>`max(${birdExposures.shownAt})` })
+      .from(birdExposures)
+      .where(and(eq(birdExposures.userId, input.userId), inArray(birdExposures.birdCampaignId, candidates.map((row) => row.id))))
+      .groupBy(birdExposures.birdCampaignId);
+    const lastSeen = new Map<string, number>(seen.map((row: { id: string; last: Date | string }) => [row.id, new Date(row.last).getTime()] as [string, number]));
+    const ordered = candidates
+      .map((row) => ({ row, last: lastSeen.get(row.id) ?? -1, tie: Math.random() }))
+      .sort((a, b) => a.last - b.last || a.tie - b.tie);
+    const campaign = ordered[0]!.row;
+    const exposure = {
+      id: randomUUID(),
+      userId: input.userId,
+      birdCampaignId: campaign.id,
+      mode: "AUTO",
+      shownAt: now,
+      expiresAt: new Date(now.getTime() + BIRD_AUTO_VISIBLE_MS),
+      endedAt: null,
+      endReason: null,
+      rulesVersion: campaign.rulesVersion,
+    };
+    await tx.insert(birdExposures).values(exposure);
+    await recordEvent(tx, { type: "IMPRESSION", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: exposure.id, metadata: { mode: "AUTO" } });
+    const [participation] = await tx
+      .select()
+      .from(birdParticipations)
+      .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
+    return { status: "SHOW", bird: await viewOf(tx, exposure as typeof birdExposures.$inferSelect, campaign, participation ?? null) } as const;
+  });
+}
+
+export type BirdManualCard = {
+  position: number;
+  id: string;
+  advertiser: string;
+  productTitle: string;
+  listingId: string;
+  mechanicLabel: string;
+  rewardLabel: string;
+  remaining: number | null;
+  total: number | null;
+  endsAt: string;
+  message: string;
+};
+
+/** The user asked Jassim for Bird campaigns: the real, playable ones. Nothing starts here. */
+export async function listManualBirdCampaigns(input: { userId: string; market: Market; now?: Date }): Promise<BirdManualCard[]> {
+  if (!jassimBirdEnabled()) return [];
+  const now = input.now ?? new Date();
+  await settleEnded(db, now);
+  const rows = await playableCampaigns(db, input.userId, input.market, now);
+  const cards: BirdManualCard[] = [];
+  for (const [index, row] of rows.slice(0, 6).entries()) {
+    const facts = await subjectFacts(db, row);
+    cards.push({
+      position: index + 1,
+      id: row.id,
+      advertiser: facts.advertiser,
+      productTitle: facts.productTitle,
+      listingId: row.listingId,
+      mechanicLabel: MECHANIC_LABELS[row.mechanic as BirdMechanic] ?? row.mechanic,
+      rewardLabel: rewardLine(row),
+      remaining: remainingOf(row),
+      total: row.inventoryTotal ?? null,
+      endsAt: row.endsAt!.toISOString(),
+      message: birdMessage(row, facts),
+    });
+    await recordEvent(db, { type: "MANUAL_LIST", birdCampaignId: row.id, viewerId: input.userId, dedupKey: `${row.id}:${input.userId}:${Math.floor(now.getTime() / 60_000)}` });
+  }
+  return cards;
+}
+
+/** The user picked one campaign from the cards. A MANUAL exposure: the cooldown is untouched. */
+export async function startManualBird(input: { userId: string; market: Market; birdCampaignId: string; now?: Date }): Promise<BirdView> {
+  if (!jassimBirdEnabled()) throw new BirdError(404, "DISABLED", "حملات جاسم الطائر غير مفعلة.");
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx: Tx) => {
+    await userLock(tx, input.userId);
+    await settleEnded(tx, now);
+    await expireStale(tx, input.userId, now);
+    const playable = await playableCampaigns(tx, input.userId, input.market, now);
+    const campaign = playable.find((row) => row.id === input.birdCampaignId);
+    if (!campaign) throw new BirdError(409, "NOT_PLAYABLE", "هذه الحملة لم تعد متاحة لك (انتهت، أو نفدت جوائزها، أو شاركت فيها).");
+    const [open] = await tx
+      .select()
+      .from(birdExposures)
+      .where(and(eq(birdExposures.userId, input.userId), eq(birdExposures.birdCampaignId, campaign.id), eq(birdExposures.mode, "MANUAL"), isNull(birdExposures.endedAt)))
+      .limit(1);
+    const [participation] = await tx
+      .select()
+      .from(birdParticipations)
+      .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
+    if (open) return viewOf(tx, open, campaign, participation ?? null);
+    const exposure = {
+      id: randomUUID(),
+      userId: input.userId,
+      birdCampaignId: campaign.id,
+      mode: "MANUAL",
+      shownAt: now,
+      expiresAt: new Date(now.getTime() + BIRD_MANUAL_VISIBLE_MS),
+      endedAt: null,
+      endReason: null,
+      rulesVersion: campaign.rulesVersion,
+    };
+    await tx.insert(birdExposures).values(exposure);
+    await recordEvent(tx, { type: "MANUAL_START", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: exposure.id });
+    return viewOf(tx, exposure as typeof birdExposures.$inferSelect, campaign, participation ?? null);
+  });
+}
+
+async function lockedOpenExposure(tx: Tx, userId: string, exposureId: string, now: Date) {
+  await userLock(tx, userId);
+  await expireStale(tx, userId, now);
+  const [exposure] = await tx.select().from(birdExposures).where(eq(birdExposures.id, exposureId)).for("update");
+  if (!exposure || exposure.userId !== userId) throw new BirdError(404, "NOT_FOUND", "انتهى ظهور الطائر.");
+  return exposure as typeof birdExposures.$inferSelect;
+}
+
+async function endExposure(tx: Tx, exposureId: string, now: Date, reason: string) {
+  await tx.update(birdExposures).set({ endedAt: now, endReason: reason }).where(and(eq(birdExposures.id, exposureId), isNull(birdExposures.endedAt)));
+}
+
+export async function dismissBird(input: { userId: string; exposureId: string; now?: Date }) {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx: Tx) => {
+    const exposure = await lockedOpenExposure(tx, input.userId, input.exposureId, now);
+    if (!exposure.endedAt) {
+      await endExposure(tx, exposure.id, now, "DISMISSED");
+      await recordEvent(tx, { type: "DISMISS", birdCampaignId: exposure.birdCampaignId, viewerId: input.userId, dedupKey: exposure.id });
+    }
+    const until = exposure.mode === "AUTO" ? await cooldownUntil(tx, input.userId) : null;
+    return { ended: true, cooldownUntil: until?.toISOString() ?? null };
+  });
+}
+
+export type BirdAnswerOutcome =
+  | { outcome: "WRONG"; message: string; attemptsLeft: number; cooldownUntil: string | null }
+  | { outcome: "NEXT_QUESTION"; message: string; bird: BirdView }
+  | { outcome: "STAGE_COMPLETE"; message: string; cooldownUntil: string | null }
+  | { outcome: "WON"; message: string; rewardId: string; cooldownUntil: string | null }
+  | { outcome: "SOLD_OUT"; message: string; cooldownUntil: string | null };
+
+/**
+ * One answer. Idempotent per (user, idempotencyKey): a retried request returns the outcome already
+ * recorded and never consumes a second attempt or a second reward. The campaign row is locked for
+ * the reward allocation, so the last reward goes to exactly one winner.
+ */
+export async function answerBird(input: { userId: string; exposureId: string; answer: string; idempotencyKey: string; now?: Date }): Promise<BirdAnswerOutcome> {
+  const now = input.now ?? new Date();
+  const key = String(input.idempotencyKey ?? "").slice(0, 80);
+  if (!/^[\w:-]{8,80}$/u.test(key)) throw new BirdError(400, "IDEMPOTENCY_KEY", "مفتاح الطلب غير صالح.");
+  const result = await db.transaction(async (tx: Tx) => {
+    const [replay] = await tx.select().from(birdAttempts).where(and(eq(birdAttempts.userId, input.userId), eq(birdAttempts.idempotencyKey, key)));
+    if (replay) return { replay: replay as typeof birdAttempts.$inferSelect };
+    const exposure = await lockedOpenExposure(tx, input.userId, input.exposureId, now);
+    if (exposure.endedAt) throw new BirdError(409, "EXPOSURE_ENDED", exposure.endReason === "EXPIRED" ? "انتهى وقت الطائر." : "انتهى ظهور الطائر.");
+    const [campaign] = (await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, exposure.birdCampaignId)).for("update")) as CampaignRow[];
+    // EXHAUSTED still takes answers already on screen: a correct one is told the rewards ran out.
+    if (!campaign || !(campaign.status === "ACTIVE" || campaign.status === "EXHAUSTED") || !campaign.endsAt || campaign.endsAt <= now) {
+      await endExposure(tx, exposure.id, now, "CAMPAIGN_ENDED");
+      throw new BirdError(409, "CAMPAIGN_ENDED", "انتهت هذه الحملة.");
+    }
+    if (campaign.rulesVersion !== exposure.rulesVersion) {
+      await endExposure(tx, exposure.id, now, "CAMPAIGN_ENDED");
+      throw new BirdError(409, "RULES_CHANGED", "غيّر المعلن سؤال الحملة؛ سيظهر السؤال الجديد في ظهور لاحق.");
+    }
+    await tx
+      .insert(birdParticipations)
+      .values({ birdCampaignId: campaign.id, userId: input.userId })
+      .onConflictDoNothing();
+    const [participation] = await tx
+      .select()
+      .from(birdParticipations)
+      .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)))
+      .for("update");
+    if (participation.status !== "PLAYING") {
+      await endExposure(tx, exposure.id, now, "NO_ATTEMPTS");
+      throw new BirdError(409, "ALREADY_PLAYED", participation.status === "WON" ? "فزت بهذه الحملة من قبل." : "استنفدت محاولاتك في هذه الحملة.");
+    }
+    const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
+    const stage = participation.stage;
+    const answer = String(input.answer ?? "").slice(0, 200);
+    const correct = stages.length === 0 ? true : (stages[stage]?.answers ?? []).includes(normalizeBirdAnswer(answer));
+    const finalStage = stages.length === 0 || stage >= stages.length - 1;
+    const attemptBase = {
+      id: randomUUID(),
+      birdCampaignId: campaign.id,
+      userId: input.userId,
+      exposureId: exposure.id,
+      stage,
+      answerText: answer,
+      correct,
+      rulesVersion: campaign.rulesVersion,
+      idempotencyKey: key,
+    };
+    if (!correct) {
+      const used = participation.attemptsUsed + 1;
+      await tx
+        .update(birdParticipations)
+        .set({ attemptsUsed: used, status: used >= campaign.maxAttempts ? "OUT_OF_ATTEMPTS" : "PLAYING", updatedAt: now })
+        .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
+      await tx.insert(birdAttempts).values({ ...attemptBase, outcome: "WRONG" });
+      await endExposure(tx, exposure.id, now, "WRONG_ANSWER");
+      await recordEvent(tx, { type: "ANSWER_WRONG", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: attemptBase.id });
+      return { outcome: "WRONG" as const, exposure, attemptsLeft: Math.max(0, campaign.maxAttempts - used) };
+    }
+    await recordEvent(tx, { type: "ANSWER_CORRECT", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: attemptBase.id });
+    if (!finalStage) {
+      await tx
+        .update(birdParticipations)
+        .set({ stage: stage + 1, updatedAt: now })
+        .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
+      if (campaign.mechanic === "MULTI_STAGE") {
+        await tx.insert(birdAttempts).values({ ...attemptBase, outcome: "STAGE_COMPLETE" });
+        await endExposure(tx, exposure.id, now, "STAGE_COMPLETE");
+        await recordEvent(tx, { type: "STAGE_COMPLETE", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: attemptBase.id });
+        return { outcome: "STAGE_COMPLETE" as const, exposure, stage: stage + 1, total: stages.length };
+      }
+      await tx.insert(birdAttempts).values({ ...attemptBase, outcome: "NEXT_QUESTION" });
+      const view = await viewOf(tx, exposure, campaign, { attemptsUsed: participation.attemptsUsed, stage: stage + 1 });
+      return { outcome: "NEXT_QUESTION" as const, exposure, view };
+    }
+    // Final stage, correct: allocate under the campaign row lock. The counter and the reward row are
+    // written in this transaction; the response is built only after it commits.
+    if (!campaign.unlimited && campaign.issuedCount >= (campaign.inventoryTotal ?? 0)) {
+      await tx
+        .update(birdParticipations)
+        .set({ status: "SOLD_OUT", updatedAt: now })
+        .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
+      await tx.insert(birdAttempts).values({ ...attemptBase, outcome: "SOLD_OUT" });
+      await endExposure(tx, exposure.id, now, "SOLD_OUT");
+      await recordEvent(tx, { type: "SOLD_OUT", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: attemptBase.id });
+      return { outcome: "SOLD_OUT" as const, exposure };
+    }
+    const rewardId = randomUUID();
+    const issued = campaign.issuedCount + 1;
+    await tx
+      .update(birdCampaigns)
+      .set({ issuedCount: issued, ...(!campaign.unlimited && issued >= (campaign.inventoryTotal ?? 0) ? { status: "EXHAUSTED" } : {}), updatedAt: now })
+      .where(eq(birdCampaigns.id, campaign.id));
+    await tx.insert(birdRewards).values({
+      id: rewardId,
+      birdCampaignId: campaign.id,
+      userId: input.userId,
+      sellerId: campaign.sellerId,
+      kind: campaign.rewardKind!,
+      label: campaign.rewardLabel!,
+      valueMinor: campaign.rewardKind === "CASH" ? campaign.rewardValueMinor : null,
+      currency: campaign.rewardKind === "CASH" ? campaign.rewardCurrency : null,
+      status: "ISSUED",
+      tokenHash: tokenHash(rewardToken(rewardId)),
+      codeHash: codeHash(rewardCode(rewardId)),
+      issuedAt: now,
+      expiresAt: new Date(Math.max(now.getTime(), campaign.endsAt.getTime()) + BIRD_REWARD_VALID_DAYS * 86_400_000),
+    });
+    await tx
+      .update(birdParticipations)
+      .set({ status: "WON", stage: stages.length, updatedAt: now })
+      .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
+    await tx.insert(birdAttempts).values({ ...attemptBase, outcome: "WON", rewardId });
+    await endExposure(tx, exposure.id, now, "WON");
+    await recordEvent(tx, { type: "WIN", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: rewardId });
+    return { outcome: "WON" as const, exposure, rewardId, rewardLabel: rewardLine(campaign) };
+  });
+  // Committed. Only now is the outcome told to the user.
+  const cooldown = async (exposureMode?: string) => (exposureMode === "AUTO" ? ((await cooldownUntil(db, input.userId))?.toISOString() ?? null) : null);
+  if ("replay" in result && result.replay) {
+    const attempt = result.replay;
+    const [exposure] = await db.select().from(birdExposures).where(eq(birdExposures.id, attempt.exposureId));
+    if (attempt.outcome === "WON") return { outcome: "WON", message: "مبروك! فزت بالجائزة. افتح بطاقة الجائزة لتستلمها من المتجر.", rewardId: attempt.rewardId!, cooldownUntil: await cooldown(exposure?.mode) };
+    if (attempt.outcome === "WRONG") {
+      const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, attempt.birdCampaignId));
+      const [participation] = await db.select().from(birdParticipations).where(and(eq(birdParticipations.birdCampaignId, attempt.birdCampaignId), eq(birdParticipations.userId, input.userId)));
+      return { outcome: "WRONG", message: BIRD_WRONG_MESSAGE, attemptsLeft: Math.max(0, (campaign?.maxAttempts ?? 1) - (participation?.attemptsUsed ?? 0)), cooldownUntil: await cooldown(exposure?.mode) };
+    }
+    if (attempt.outcome === "SOLD_OUT") return { outcome: "SOLD_OUT", message: "إجابتك صحيحة، لكن جوائز هذه الحملة نفدت قبل إجابتك. لم تُصرف لك جائزة.", cooldownUntil: await cooldown(exposure?.mode) };
+    return { outcome: "STAGE_COMPLETE", message: "إجابة صحيحة. تابع المرحلة التالية في ظهور قادم للطائر.", cooldownUntil: await cooldown(exposure?.mode) };
+  }
+  if (result.outcome === "WRONG") return { outcome: "WRONG", message: BIRD_WRONG_MESSAGE, attemptsLeft: result.attemptsLeft, cooldownUntil: await cooldown(result.exposure.mode) };
+  if (result.outcome === "NEXT_QUESTION") return { outcome: "NEXT_QUESTION", message: "إجابة صحيحة! السؤال التالي:", bird: result.view };
+  if (result.outcome === "STAGE_COMPLETE")
+    return { outcome: "STAGE_COMPLETE", message: `أحسنت! أنهيت المرحلة ${result.stage} من ${result.total}. تابع المرحلة التالية في ظهور قادم للطائر.`, cooldownUntil: await cooldown(result.exposure.mode) };
+  if (result.outcome === "SOLD_OUT") return { outcome: "SOLD_OUT", message: "إجابتك صحيحة، لكن جوائز هذه الحملة نفدت قبل إجابتك. لم تُصرف لك جائزة.", cooldownUntil: await cooldown(result.exposure.mode) };
+  return { outcome: "WON", message: `مبروك! فزت بـ ${result.rewardLabel}. افتح بطاقة الجائزة لتستلمها من المتجر.`, rewardId: result.rewardId, cooldownUntil: await cooldown(result.exposure.mode) };
+}
+
+// ─── Reward Pass, verification, redemption ──────────────────────────────────
+
+export type RewardPass = {
+  id: string;
+  kind: BirdRewardKind;
+  kindLabel: string;
+  label: string;
+  valueLabel: string | null;
+  status: string;
+  statusLabel: string;
+  advertiser: string;
+  productTitle: string;
+  issuedAt: string;
+  expiresAt: string;
+  /** Present only while the reward can still be redeemed. */
+  qrPayload: string | null;
+  code: string | null;
+  cashState: string;
+  redeemedAt: string | null;
+};
+
+const REWARD_STATUS_LABELS: Record<string, string> = {
+  RESERVED: "محجوزة",
+  ISSUED: "صالحة للاستلام",
+  REDEEMED: "تم استلامها",
+  EXPIRED: "منتهية",
+  CANCELLED: "ملغاة",
+};
+
+async function settleRewardExpiry(tx: Tx, now: Date, where: any) {
+  await tx.update(birdRewards).set({ status: "EXPIRED" }).where(and(where, eq(birdRewards.status, "ISSUED"), lte(birdRewards.expiresAt, now)));
+}
+
+async function passOf(reward: typeof birdRewards.$inferSelect): Promise<RewardPass> {
+  const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, reward.birdCampaignId));
+  const facts = await subjectFacts(db, campaign as CampaignRow);
+  const live = reward.status === "ISSUED";
+  return {
+    id: reward.id,
+    kind: reward.kind as BirdRewardKind,
+    kindLabel: REWARD_KIND_LABELS[reward.kind as BirdRewardKind],
+    label: reward.label,
+    valueLabel: reward.kind === "CASH" && reward.valueMinor ? formatJod(reward.valueMinor) : null,
+    status: reward.status,
+    statusLabel: REWARD_STATUS_LABELS[reward.status] ?? reward.status,
+    advertiser: facts.advertiser,
+    productTitle: facts.productTitle,
+    issuedAt: reward.issuedAt.toISOString(),
+    expiresAt: reward.expiresAt.toISOString(),
+    qrPayload: live ? `${BIRD_QR_PREFIX}${rewardToken(reward.id)}` : null,
+    code: live ? rewardCode(reward.id) : null,
+    cashState: reward.cashState,
+    redeemedAt: reward.redeemedAt?.toISOString() ?? null,
+  };
+}
+
+export async function myBirdRewards(userId: string, now = new Date()): Promise<RewardPass[]> {
+  await settleRewardExpiry(db, now, eq(birdRewards.userId, userId));
+  const rows = await db.select().from(birdRewards).where(eq(birdRewards.userId, userId)).orderBy(desc(birdRewards.issuedAt)).limit(20);
+  return Promise.all(rows.map((row) => passOf(row)));
+}
+
+/** The winner's own pass. QR and code appear only after a win and only to the winner. */
+export async function birdRewardPass(userId: string, rewardId: string, now = new Date()): Promise<RewardPass> {
+  await settleRewardExpiry(db, now, eq(birdRewards.id, rewardId));
+  const [reward] = await db.select().from(birdRewards).where(eq(birdRewards.id, rewardId));
+  if (!reward || reward.userId !== userId) throw new BirdError(404, "NOT_FOUND", "الجائزة غير موجودة.");
+  await recordEvent(db, { type: "REWARD_VIEW", birdCampaignId: reward.birdCampaignId, viewerId: userId, dedupKey: `${reward.id}:${Math.floor(now.getTime() / 60_000)}` });
+  return passOf(reward);
+}
+
+function hashesFor(input: { token?: string; code?: string }) {
+  const raw = String(input.token ?? "").trim();
+  const token = raw.startsWith(BIRD_QR_PREFIX) ? raw.slice(BIRD_QR_PREFIX.length) : raw;
+  if (token && /^[A-Za-z0-9_-]{40,60}$/u.test(token)) return { column: birdRewards.tokenHash, hash: tokenHash(token) };
+  const code = normalizeRewardCode(input.code ?? "");
+  if (code.length === 10) return { column: birdRewards.codeHash, hash: codeHash(code) };
+  return null;
+}
+
+async function verifyThrottle(merchantId: string, now: Date) {
+  const [{ n }] = await db
+    .select({ n: count() })
+    .from(birdEvents)
+    .where(and(eq(birdEvents.actorId, merchantId), eq(birdEvents.eventType, "VERIFY_FAIL"), gte(birdEvents.createdAt, new Date(now.getTime() - VERIFY_WINDOW_MS))));
+  if (Number(n) >= VERIFY_FAILURE_LIMIT) throw new BirdError(429, "TOO_MANY_FAILURES", "محاولات تحقق خاطئة كثيرة. انتظر عشر دقائق ثم حاول مجددًا.");
+}
+
+export type RewardCheck = {
+  rewardId: string;
+  status: string;
+  statusLabel: string;
+  kind: BirdRewardKind;
+  kindLabel: string;
+  label: string;
+  valueLabel: string | null;
+  productTitle: string;
+  issuedAt: string;
+  expiresAt: string;
+  redeemedAt: string | null;
+  canRedeem: boolean;
+  message: string;
+};
+
+function checkOf(reward: typeof birdRewards.$inferSelect, productTitle: string, now: Date): RewardCheck {
+  const expired = reward.status === "ISSUED" && reward.expiresAt <= now;
+  const status = expired ? "EXPIRED" : reward.status;
+  return {
+    rewardId: reward.id,
+    status,
+    statusLabel: REWARD_STATUS_LABELS[status] ?? status,
+    kind: reward.kind as BirdRewardKind,
+    kindLabel: REWARD_KIND_LABELS[reward.kind as BirdRewardKind],
+    label: reward.label,
+    valueLabel: reward.kind === "CASH" && reward.valueMinor ? formatJod(reward.valueMinor) : null,
+    productTitle,
+    issuedAt: reward.issuedAt.toISOString(),
+    expiresAt: reward.expiresAt.toISOString(),
+    redeemedAt: reward.redeemedAt?.toISOString() ?? null,
+    canRedeem: status === "ISSUED",
+    message:
+      status === "REDEEMED"
+        ? BIRD_ALREADY_REDEEMED
+        : status === "EXPIRED"
+          ? "انتهت صلاحية هذه الجائزة ولا تُستلم."
+          : status === "ISSUED"
+            ? "الجائزة صالحة. سلّم الجائزة ثم أكّد الاسترداد."
+            : "هذه الجائزة غير صالحة للاستلام.",
+  };
+}
+
+/**
+ * The merchant's check of a scanned QR or a typed code. A reward of another merchant answers
+ * exactly like an unknown code, so nothing about other campaigns leaks. Failures are throttled.
+ */
+export async function verifyBirdReward(input: { merchantId: string; token?: string; code?: string; now?: Date }): Promise<RewardCheck> {
+  const now = input.now ?? new Date();
+  await verifyThrottle(input.merchantId, now);
+  const found = hashesFor(input);
+  const [reward] = found ? await db.select().from(birdRewards).where(eq(found.column, found.hash)) : [];
+  if (!reward || reward.sellerId !== input.merchantId) {
+    await recordEvent(db, { type: "VERIFY_FAIL", actorId: input.merchantId, dedupKey: randomUUID() });
+    throw new BirdError(404, "UNKNOWN_REWARD", "الرمز غير صحيح أو لا يخص حملاتك.");
+  }
+  const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, reward.birdCampaignId));
+  const facts = await subjectFacts(db, campaign as CampaignRow);
+  await recordEvent(db, { type: "VERIFY_OK", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: randomUUID() });
+  return checkOf(reward, facts.productTitle, now);
+}
+
+/**
+ * Redeems once, online only, by the campaign's own merchant. The row lock makes a double scan or a
+ * second device see the redemption that won; the repeat gets the fixed «already redeemed» answer.
+ */
+export async function redeemBirdReward(input: { merchantId: string; token?: string; code?: string; now?: Date }): Promise<RewardCheck & { redeemed: boolean }> {
+  const now = input.now ?? new Date();
+  await verifyThrottle(input.merchantId, now);
+  const found = hashesFor(input);
+  const outcome = await db.transaction(async (tx: Tx) => {
+    const [reward] = found ? await tx.select().from(birdRewards).where(eq(found.column, found.hash)).for("update") : [];
+    if (!reward || reward.sellerId !== input.merchantId) return { kind: "UNKNOWN" as const };
+    if (reward.status === "REDEEMED") {
+      await recordEvent(tx, { type: "REDEEM_REPEAT", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: randomUUID() });
+      return { kind: "DONE" as const, reward, redeemed: false };
+    }
+    if (reward.status !== "ISSUED" || reward.expiresAt <= now) {
+      if (reward.status === "ISSUED") await tx.update(birdRewards).set({ status: "EXPIRED" }).where(eq(birdRewards.id, reward.id));
+      return { kind: "DONE" as const, reward: { ...reward, status: reward.status === "ISSUED" ? "EXPIRED" : reward.status }, redeemed: false };
+    }
+    await tx
+      .update(birdRewards)
+      .set({ status: "REDEEMED", redeemedAt: now, redeemedBy: input.merchantId, ...(reward.kind === "CASH" ? { cashState: "MERCHANT_MARKED_PAID" } : {}) })
+      .where(and(eq(birdRewards.id, reward.id), eq(birdRewards.status, "ISSUED")));
+    await recordEvent(tx, { type: "REDEEM", birdCampaignId: reward.birdCampaignId, actorId: input.merchantId, dedupKey: reward.id });
+    const [after] = await tx.select().from(birdRewards).where(eq(birdRewards.id, reward.id));
+    return { kind: "DONE" as const, reward: after, redeemed: true };
+  });
+  if (outcome.kind === "UNKNOWN") {
+    await recordEvent(db, { type: "VERIFY_FAIL", actorId: input.merchantId, dedupKey: randomUUID() });
+    throw new BirdError(404, "UNKNOWN_REWARD", "الرمز غير صحيح أو لا يخص حملاتك.");
+  }
+  const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, outcome.reward.birdCampaignId));
+  const facts = await subjectFacts(db, campaign as CampaignRow);
+  const check = checkOf(outcome.reward, facts.productTitle, now);
+  return {
+    ...check,
+    redeemed: outcome.redeemed,
+    message: outcome.redeemed
+      ? outcome.reward.kind === "CASH"
+        ? "تم الاسترداد: سجّلنا أن المتجر دفع الجائزة النقدية. يؤكد الفائز الاستلام من بطاقته."
+        : "تم الاسترداد. لا يمكن استخدام هذه الجائزة مرة أخرى."
+      : check.message,
+  };
+}
+
+/** The winner confirms receiving a cash prize the merchant marked as paid. No money moves here. */
+export async function confirmCashReceived(input: { userId: string; rewardId: string; now?: Date }) {
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx: Tx) => {
+    const [reward] = await tx.select().from(birdRewards).where(eq(birdRewards.id, input.rewardId)).for("update");
+    if (!reward || reward.userId !== input.userId) throw new BirdError(404, "NOT_FOUND", "الجائزة غير موجودة.");
+    if (reward.kind !== "CASH") throw new BirdError(409, "NOT_CASH", "هذه ليست جائزة نقدية.");
+    if (reward.cashState === "USER_CONFIRMED" || reward.cashState === "PROVIDER_VERIFIED") return passOf(reward);
+    if (reward.cashState !== "MERCHANT_MARKED_PAID") throw new BirdError(409, "NOT_PAID_YET", "لم يسجّل المتجر دفع الجائزة بعد.");
+    await tx.update(birdRewards).set({ cashState: "USER_CONFIRMED", cashUserConfirmedAt: now }).where(eq(birdRewards.id, reward.id));
+    await recordEvent(tx, { type: "CASH_USER_CONFIRMED", birdCampaignId: reward.birdCampaignId, viewerId: input.userId, dedupKey: reward.id });
+    const [after] = await tx.select().from(birdRewards).where(eq(birdRewards.id, reward.id));
+    return passOf(after);
+  });
+}
+
+/** The user's cooldown state, read-only, for the client to schedule its next check. */
+export async function birdCooldownFor(userId: string) {
+  const until = await cooldownUntil(db, userId);
+  return { cooldownUntil: until && until > new Date() ? until.toISOString() : null };
+}

@@ -1,0 +1,109 @@
+/**
+ * Jassim Bird («جاسم الطائر») endpoints. Every route is signed-in only (visitors never see the bird)
+ * and reads or changes the caller's own data; another user's ids answer 404.
+ * Merchant creation and edits run through the Jassim conversation (ai/jassim-bird-turn.ts); these
+ * routes are the bird itself, the Reward Pass and the merchant's verification and redemption.
+ */
+import { Router } from "express";
+import { z } from "zod";
+import { requireAuth } from "../lib/auth";
+import { marketFor } from "../lib/markets";
+import {
+  answerBird,
+  birdCampaignStats,
+  birdCooldownFor,
+  birdMerchantCard,
+  birdRewardPass,
+  confirmCashReceived,
+  dismissBird,
+  jassimBirdEnabled,
+  listManualBirdCampaigns,
+  loadOwnBirdCampaign,
+  myBirdRewards,
+  redeemBirdReward,
+  serveAutomaticBird,
+  startManualBird,
+  verifyBirdReward,
+} from "../lib/ads/jassim-bird";
+
+const router = Router();
+const id = z.string().uuid();
+
+router.use("/jassim-bird", (req, res, next) => {
+  if (!jassimBirdEnabled()) {
+    res.status(404).json({ error: "Not found" });
+    return;
+  }
+  res.set("Cache-Control", "no-store");
+  next();
+});
+
+/** The automatic bird, if one may fly now for this user; otherwise why not and until when. */
+router.get("/jassim-bird/current", requireAuth, async (req, res) => {
+  res.json(await serveAutomaticBird({ userId: req.actor!.id, market: await marketFor(req) }));
+});
+
+router.get("/jassim-bird/cooldown", requireAuth, async (req, res) => {
+  res.json(await birdCooldownFor(req.actor!.id));
+});
+
+router.post("/jassim-bird/exposures/:exposureId/dismiss", requireAuth, async (req, res) => {
+  res.json(await dismissBird({ userId: req.actor!.id, exposureId: id.parse(req.params.exposureId) }));
+});
+
+router.post("/jassim-bird/exposures/:exposureId/answer", requireAuth, async (req, res) => {
+  const body = z.object({ answer: z.string().max(200), idempotencyKey: z.string().min(8).max(80) }).strict().parse(req.body);
+  res.json(await answerBird({ userId: req.actor!.id, exposureId: id.parse(req.params.exposureId), answer: body.answer, idempotencyKey: body.idempotencyKey }));
+});
+
+/** Manual discovery: the user asked for Bird campaigns. Lists; starts nothing. */
+router.get("/jassim-bird/campaigns", requireAuth, async (req, res) => {
+  res.json({ campaigns: await listManualBirdCampaigns({ userId: req.actor!.id, market: await marketFor(req) }) });
+});
+
+router.post("/jassim-bird/campaigns/:campaignId/play", requireAuth, async (req, res) => {
+  res.json({ bird: await startManualBird({ userId: req.actor!.id, market: await marketFor(req), birdCampaignId: id.parse(req.params.campaignId) }) });
+});
+
+// ─── Reward Pass ────────────────────────────────────────────────────────────
+
+router.get("/jassim-bird/rewards", requireAuth, async (req, res) => {
+  res.json({ rewards: await myBirdRewards(req.actor!.id) });
+});
+
+router.get("/jassim-bird/rewards/:rewardId", requireAuth, async (req, res) => {
+  res.json({ reward: await birdRewardPass(req.actor!.id, id.parse(req.params.rewardId)) });
+});
+
+router.post("/jassim-bird/rewards/:rewardId/confirm-cash", requireAuth, async (req, res) => {
+  res.json({ reward: await confirmCashReceived({ userId: req.actor!.id, rewardId: id.parse(req.params.rewardId) }) });
+});
+
+// ─── Merchant ───────────────────────────────────────────────────────────────
+
+const proof = z
+  .object({ token: z.string().max(200).optional(), code: z.string().max(40).optional() })
+  .strict()
+  .refine((value) => Boolean(value.token || value.code), { message: "token or code" });
+
+router.post("/jassim-bird/merchant/verify", requireAuth, async (req, res) => {
+  const body = proof.parse(req.body);
+  res.json({ check: await verifyBirdReward({ merchantId: req.actor!.id, ...body }) });
+});
+
+router.post("/jassim-bird/merchant/redeem", requireAuth, async (req, res) => {
+  const body = proof.parse(req.body);
+  res.json({ result: await redeemBirdReward({ merchantId: req.actor!.id, ...body }) });
+});
+
+/** The live card a conversation card re-reads, so it always shows the stored campaign. */
+router.get("/jassim-bird/merchant/campaigns/:campaignId", requireAuth, async (req, res) => {
+  const campaign = await loadOwnBirdCampaign(req.actor!.id, id.parse(req.params.campaignId));
+  if (!campaign) {
+    res.status(404).json({ error: "الحملة غير موجودة" });
+    return;
+  }
+  res.json({ card: await birdMerchantCard(campaign, await marketFor(req)), stats: campaign.status === "DRAFT" ? null : await birdCampaignStats(req.actor!.id, campaign.id) });
+});
+
+export default router;

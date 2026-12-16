@@ -58,6 +58,7 @@ import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard
 import { adsCampaignAction, normalizeAdsSentence, type AdsConversationAction } from "./ads-conversation-intent.ts";
 import { serializeTaskSession, type TaskActor, type TaskSessionState } from "./task-session.ts";
 import type { ConversationMessageRow } from "./task-session-store.ts";
+import { notBirdCampaign } from "../../lib/ads/bird-exclusion.ts";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -539,7 +540,7 @@ async function lifecycleTurn(input: {
         await db
           .select({ id: promotionCampaigns.id })
           .from(promotionCampaigns)
-          .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.conversationId, input.conversationId)))
+          .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
       ).map((row) => row.id),
     );
     const running = campaigns.filter((candidate) => lifecycleOfCampaign(candidate) === "ACTIVE");
@@ -899,7 +900,7 @@ async function hideCardTurn(input: { conversationId: string; actorId: string; re
     const [linked] = await db
       .select({ id: promotionCampaigns.id })
       .from(promotionCampaigns)
-      .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.conversationId, input.conversationId)))
+      .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
       .limit(1);
     // No campaign card of this seller in this conversation: another card's hide is not ours.
     if (!linked) return null;
@@ -971,7 +972,7 @@ export async function adsCampaignConversationTurn(input: {
       const [linked] = await db
         .select({ id: promotionCampaigns.id })
         .from(promotionCampaigns)
-        .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.marketId, input.market.id), eq(promotionCampaigns.conversationId, input.conversationId)))
+        .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.marketId, input.market.id), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
         .orderBy(desc(promotionCampaigns.createdAt))
         .limit(1);
       const [latest] = linked
@@ -979,7 +980,7 @@ export async function adsCampaignConversationTurn(input: {
         : await db
             .select({ id: promotionCampaigns.id })
             .from(promotionCampaigns)
-            .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.marketId, input.market.id)))
+            .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.marketId, input.market.id), notBirdCampaign()))
             .orderBy(desc(promotionCampaigns.createdAt))
             .limit(1);
       if (!latest) return noticeOutcome(input.actorId, "لا توجد لديك حملة لأعرض بطاقتها. أستطيع تجهيز حملة جديدة لأي منتج من منتجاتك.", "NO_CAMPAIGN", {}, "NO_CAMPAIGN");

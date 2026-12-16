@@ -46,6 +46,7 @@ import {
 } from "./promotions";
 import { storePlacementMayServe, subjectMayUsePlacement } from "./ads/placement-policy";
 import { placementIsServed } from "./ads/catalog-cells";
+import { notBirdCampaign } from "./ads/bird-exclusion";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -868,7 +869,7 @@ export async function campaignResults(actorId: string, market: Market, campaignI
   const campaigns: CampaignRow[] = await db
     .select()
     .from(promotionCampaigns)
-    .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.marketId, market.id), ...(campaignId ? [eq(promotionCampaigns.id, campaignId)] : [])))
+    .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.marketId, market.id), notBirdCampaign(), ...(campaignId ? [eq(promotionCampaigns.id, campaignId)] : [])))
     .orderBy(desc(promotionCampaigns.createdAt))
     .limit(12);
   if (campaignId && !campaigns.length) throw fail(404, "الحملة غير موجودة", "NOT_FOUND");
@@ -920,6 +921,7 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       .from(promotionCampaigns)
       .where(and(
         eq(promotionCampaigns.sellerId, actorId),
+        notBirdCampaign(),
         campaign.listingId ? eq(promotionCampaigns.listingId, campaign.listingId) : eq(promotionCampaigns.businessId, campaign.businessId!),
         inArray(promotionCampaigns.paymentStatus, ["PROVIDER_PAID", "PROVIDER_REFUNDED", "PROVIDER_DISPUTED"]),
         sql`${promotionCampaigns.createdAt} < ${campaign.createdAt}`,
