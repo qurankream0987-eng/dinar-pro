@@ -40,6 +40,7 @@ import {
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
 import { SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
+import { JassimBirdStrip } from "@/features/ai/JassimBird";
 import {
   lazy,
   Suspense,
@@ -2932,6 +2933,7 @@ export default function AiPage() {
                       // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
+                    {user && <JassimBirdStrip />}
                     {user && !activeId && (
                       <UnfinishedOperations
                         userId={user.id}
@@ -2955,6 +2957,8 @@ export default function AiPage() {
               </>
             ) : (
               <div className="ai-thread-region">
+                {/* Jassim Bird: signed-in users only, in the page flow so it never covers the composer. */}
+                {user && <JassimBirdStrip />}
                 <TopBarSponsored conversationId={activeId ?? undefined} />
                 {/* One shelf, four shapes: featured store, store boost, category, seasonal. */}
                 <SponsoredShelf conversationId={activeId ?? undefined} />

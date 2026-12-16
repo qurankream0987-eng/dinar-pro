@@ -35,7 +35,9 @@ export type PromotionCampaign = {
 };
 
 export type PromotionPayload = {
-  view: PromotionSurface;
+  /** JASSIM_BIRD: a Jassim Bird card carried on the PROMOTION surface (see JassimBird.tsx). */
+  view: PromotionSurface | "JASSIM_BIRD";
+  jassimBird?: unknown;
   step?: "LISTING" | "PLAN" | "INFO";
   sponsoredLabel?: string;
   notice?: string;
@@ -69,7 +71,13 @@ const arrayOfObjects = (value: unknown) =>
   value === undefined || (Array.isArray(value) && value.every((item) => isObject(item) && typeof item.id === "string"));
 
 /** Shape check of a server promotion payload; anything unexpected is not rendered. */
+const BIRD_CARD_KINDS = ["MERCHANT", "PICK_LISTING", "MERCHANT_LIST", "MANUAL_LIST", "PLAY", "REWARDS", "VERIFY", "NOTICE"];
+
 export function normalizePromotion(value: unknown, surface: string): PromotionPayload | null {
+  if (isObject(value) && value.view === "JASSIM_BIRD")
+    return surface === "PROMOTION" && isObject(value.jassimBird) && BIRD_CARD_KINDS.includes(String(value.jassimBird.kind))
+      ? (value as unknown as PromotionPayload)
+      : null;
   if (!isObject(value) || value.view !== surface) return null;
   if (!(PROMOTION_SURFACES as readonly string[]).includes(surface)) return null;
   if (!arrayOfObjects(value.listings) || !arrayOfObjects(value.plans) || !arrayOfObjects(value.promotions)) return null;
