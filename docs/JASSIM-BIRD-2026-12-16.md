@@ -401,3 +401,28 @@ Open for the owner (not changed):
 
 Nothing was merged or deployed. No provider key was set, no charge was made, and no shared
 database was touched.
+
+## 23. Automated review of PR #8 (Graphify), fixed in `8dbfb8e`
+
+Each finding was checked against the code before any change. Each new test fails on the previous code.
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| Renewal quote reports a shortfall when the wallet cannot be read | real | says the wallet cannot be read, holds nothing to approve (CE-08) |
+| `playableCampaigns` limits to 50 before filtering | real | reads live campaigns in pages of 50, up to 20 pages (JBC-05) |
+| Merchant pause or rules edit starts the viewer's 3-hour cooldown | real | `CAMPAIGN_ENDED` rounds start no cooldown (JBC-05) |
+| Blank extra answer slot refused as EMPTY | real for API callers | blank slots are left out (JBC-05) |
+| Camera stays on if the scanner closes during the permission prompt | real | a stream granted after unmount is stopped; no automated test |
+| `bird_campaigns_live_paid` passes on NULL end or price | real | migration 0105 adds `IS NOT NULL` guards, NOT VALID then validated (JBC-05) |
+| Ordinal shifts after a shown listing is removed | real | indexes the list as shown (REF-17) |
+| Title ignored when it and the time disagree | real | both offered to the seller (REF-16) |
+| `HIDE_CARD` template-literal backslashes | not a bug | `\\s` in a template literal is `\s` for `RegExp`; checked in Node |
+| `paidCampaignForDraft` returns the unit price | no effect | its only caller does not read `priceMinor` |
+
+Migration 0105 (`0105_jassim_bird_live_paid_not_null`): replaces one CHECK on `bird_campaigns` with a strictly
+narrower one for rows the application never writes. Rollback: restore the 0103 CHECK.
+
+Evidence at `8dbfb8e`: typecheck clean (api-server, web, db); `development-tls` 7/7, `readiness` 16/16,
+`ads-listing-reference` 17/17, Bird chain 33/33, `jassim-ads-card-continuity` 9/9, `jassim-ads-cpc-wallet` 9/9,
+`ads-audience-serving` 7/7. Full combined chain: 36/40, failing only the same 4 files and 12 tests as the
+baseline. Browser run 49929685512: Bird journey 83/83.
