@@ -22,7 +22,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { adClickEvents, commercialLedger, db, listingPromotions, pool, promotionCampaigns } from "@workspace/db";
+import { adClickEvents, commercialLedger, db, listingPromotions, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
 import { account, conversation, publish, run, server, turn } from "./ads-harness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
@@ -198,7 +198,19 @@ test("CP-08 stopping the campaign returns the unused reserve", async () => {
   assert.equal((await click(`cp-after-${run}`, "203.0.113.99")).chargeMinor, 0, "a stopped campaign is never charged");
 });
 
-test("CP-09 Sponsored Search is quoted per click with its minimum daily budget", async () => {
+test("CP-09 Sponsored Search is quoted per click with its minimum daily budget", async (t) => {
+  // When suites share one database, the search fixture (seeded by organic-ads-separation) leaves its
+  // own 7-day electronics row "sf-product" in the search placement. Two rows for one placement and
+  // duration are refused as ambiguous, by design. This case is about the approved per-click row, so
+  // the foreign fixture row is switched off for this case only and restored afterwards.
+  const foreign = await db
+    .update(promotionProducts)
+    .set({ enabled: false })
+    .where(and(eq(promotionProducts.id, "sf-product"), eq(promotionProducts.enabled, true)))
+    .returning({ id: promotionProducts.id });
+  t.after(async () => {
+    for (const row of foreign) await db.update(promotionProducts).set({ enabled: true }).where(eq(promotionProducts.id, row.id));
+  });
   const other = await publish(seller, `شاحن سريع ${run}`, "12.000");
   const second = await conversation(seller);
   assert.equal((await turn(seller, second, "جاسم، أريد أن أروج بضاعتي")).status, 200);

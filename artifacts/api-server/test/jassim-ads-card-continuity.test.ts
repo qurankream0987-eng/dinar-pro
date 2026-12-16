@@ -221,3 +221,13 @@ test("CE-08 stop in the conversation, then renew the same product and placement 
   assert.equal(again.status, 200, again.raw);
   assert.equal((await purchasesOf(seller.id)).length, charges + 1, "no second charge");
 });
+
+test("CE-09 «اعرض البطاقة» or «renew» with no campaign word stays out of Ads in a conversation with no campaign", async () => {
+  const other = await account("continuity-no-ads");
+  const fresh = await conversation(other);
+  for (const sentence of ["اعرض البطاقة", "renew my passport", "جدد اشتراكي في النادي"]) {
+    const reply = await turn(other, fresh, sentence);
+    assert.equal(reply.status, 200, reply.raw);
+    assert.doesNotMatch(reply.body, /لا توجد لديك حملة/, `${sentence}: ${reply.body}`);
+  }
+});

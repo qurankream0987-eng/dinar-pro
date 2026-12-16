@@ -19,7 +19,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { birdCampaigns, birdEvents, birdRewardContacts, birdRewards, businessDelegations, commercialLedger, db, offers, pool, promotionCampaigns } from "@workspace/db";
+import { birdCampaigns, birdEvents, birdRewardContacts, birdRewards, businessDelegations, commercialLedger, db, offers, pool, promotionCampaigns, users } from "@workspace/db";
 import "./local-object-storage";
 import app from "../src/app";
 import { uploadListingPhoto } from "./listing-photo-fixture";
@@ -31,7 +31,9 @@ import {
   birdMerchantCard,
   createBirdDraft,
   lockBirdDraftPrice,
+  grantBirdStaff,
   setBirdCampaignPaused,
+  sweepBirdRewardContacts,
   updateBirdCampaign,
 } from "../src/lib/ads/jassim-bird";
 
@@ -347,7 +349,7 @@ test("JBC-03 employee: granted in the conversation, redeems and reads totals onl
   const noPhone = await turn(seller, ownerChat, "أضف موظفًا لجاسم الطائر");
   assert.match(noPhone.body, /اكتب رقم جوال الموظف/);
   const granted = await turn(seller, ownerChat, `أضف موظفًا لجاسم الطائر رقمه ${employee.phone}`);
-  assert.match(granted.body, /أضفت الموظف •••• \d{4} لجاسم الطائر/, granted.body);
+  assert.match(granted.body, /أضفت الموظف BirdC employee \(•••• \d{4}\) لجاسم الطائر/, granted.body);
   const grants = await db.select().from(businessDelegations).where(and(eq(businessDelegations.employeeUserId, employee.id), eq(businessDelegations.grantorActorId, seller.id)));
   assert.equal(grants.length, 1);
   assert.equal(grants[0]!.status, "ACTIVE");
@@ -361,6 +363,9 @@ test("JBC-03 employee: granted in the conversation, redeems and reads totals onl
   // The employee redeems the owner's reward: recorded as theirs, on the owner's behalf.
   const player = await account("employee-player");
   const id = await liveCampaign(seller, { rules: question("ما المنتج؟", "قلم"), rewardKind: "PHYSICAL", rewardLabel: "قلم فاخر", inventoryTotal: 4 });
+  // Staff never play their employer's campaigns (review fix: no prize farming by employees).
+  const staffView = await request("/jassim-bird/current", "GET", undefined, employee.cookie);
+  assert.notEqual(staffView.data?.bird?.campaign?.id, id, staffView.raw);
   const rewardId = await win(player, id, "قلم");
   assert.equal((await request(`/jassim-bird/rewards/${rewardId}/contact`, "POST", { phone: player.phone, consent: true }, player.cookie)).status, 200);
   const pass = (await request(`/jassim-bird/rewards/${rewardId}`, "GET", undefined, player.cookie)).data.reward;
@@ -421,5 +426,44 @@ test("JBC-03 employee: granted in the conversation, redeems and reads totals onl
   const denied = await request("/jassim-bird/merchant/verify", "POST", { code: secondPass.code }, employee.cookie);
   assert.equal(denied.status, 404);
   assert.equal((await request("/jassim-bird/staff/campaigns", "GET", undefined, employee.cookie)).data.campaigns.length, 0);
+
+  // Review fix: the same employee can be added again the same day after a removal.
+  const again = await turn(seller, ownerChat, `أضف موظفًا لجاسم الطائر رقمه ${employee.phone}`);
+  assert.match(again.body, /أضفت الموظف/, again.body);
+  const active = await db.select().from(businessDelegations).where(and(eq(businessDelegations.employeeUserId, employee.id), eq(businessDelegations.status, "ACTIVE")));
+  assert.equal(active.length, 1);
+  assert.match((await turn(seller, ownerChat, `أزل الموظف ${employee.phone} من جاسم الطائر`)).body, /أزلت صلاحية جاسم الطائر/);
   void ne;
+});
+
+test("JBC-04 review fixes: an unverified number is never granted, and shared numbers are erased once a prize lapses", async () => {
+  // An active account whose phone was never verified cannot be made an employee.
+  const unverifiedId = `jbc-unverified-${randomUUID().slice(0, 8)}`;
+  const digits = String(55_000_000 + Math.floor(Math.random() * 999_999));
+  await db.insert(users).values({
+    id: unverifiedId, displayName: "غير موثق", phoneCountryCode: "+965", phoneNumber: digits, normalizedPhone: `+965${digits}`,
+    accountCountry: "KW", activeMarketId: "JO", passwordHash: "fixture-not-a-hash", status: "ACTIVE", phoneVerified: false,
+  });
+  await assert.rejects(grantBirdStaff({ ownerId: seller.id, market, phone: `+965${digits}` }), (e: any) => e.code === "EMPLOYEE_NOT_FOUND");
+  assert.equal((await db.select().from(businessDelegations).where(eq(businessDelegations.employeeUserId, unverifiedId))).length, 0);
+
+  // A merchant prize label may not carry contact details, including Arabic-Indic digits.
+  const live = await liveCampaign(seller, { rules: question("ما اللون؟", "أحمر"), rewardKind: "PHYSICAL", rewardLabel: "كوب", inventoryTotal: 3 });
+  await assert.rejects(updateBirdCampaign({ actorId: seller.id, id: live, patch: { rewardLabel: "اتصل ٠٧٩٠١٢٣٤٥٦٧" } }), (e: any) => e.code === "CONTACT_IN_TEXT");
+
+  // A prize that expires unredeemed: the sweep marks it expired and erases the shared number.
+  const winner = await account("sweep-winner");
+  await clearCooldown(winner.id);
+  const rewardId = await win(winner, live, "أحمر");
+  assert.equal((await request(`/jassim-bird/rewards/${rewardId}/contact`, "POST", { phone: winner.phone, consent: true }, winner.cookie)).status, 200);
+  await db.update(birdRewards).set({ expiresAt: new Date(Date.now() - 60_000) }).where(eq(birdRewards.id, rewardId));
+  const swept = await sweepBirdRewardContacts(new Date());
+  assert.ok(swept.expired >= 1 && swept.erased >= 1, JSON.stringify(swept));
+  const [reward] = await db.select().from(birdRewards).where(eq(birdRewards.id, rewardId));
+  assert.equal(reward!.status, "EXPIRED");
+  const [contact] = await db.select().from(birdRewardContacts).where(eq(birdRewardContacts.rewardId, rewardId));
+  assert.equal(contact!.phone, null);
+  assert.equal(contact!.eraseReason, "EXPIRED");
+  assert.ok(contact!.erasedAt);
+  await db.update(birdCampaigns).set({ status: "PAUSED" }).where(eq(birdCampaigns.id, live));
 });

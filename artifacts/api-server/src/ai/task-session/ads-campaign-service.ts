@@ -940,6 +940,23 @@ export async function adsCampaignConversationTurn(input: {
   let pickedSubjectId: string | undefined;
   const rows = await conversationRows(input.conversationId);
   const restored = restoreAdsTurn({ conversationId: input.conversationId, rows });
+  // «اعرض البطاقة», «أخفِ البطاقة», «جدد» or «renew» with no campaign word are Ads sentences only in a
+  // conversation that already holds this seller's campaign; anywhere else (a bank card, a reward
+  // card, «renew my passport») they keep their own routing and no Ads notice answers them.
+  if (
+    !input.forced &&
+    action &&
+    (action.kind === "SHOW_CARD" || action.kind === "HIDE_CARD" || action.kind === "EXTEND") &&
+    !/(?:حمل|اعلان|ترويج|campaign|\bads?\b)/iu.test(normalizeAdsSentence(input.message)) &&
+    !restored
+  ) {
+    const [linked] = await db
+      .select({ id: promotionCampaigns.id })
+      .from(promotionCampaigns)
+      .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
+      .limit(1);
+    if (!linked && !pendingExtension(input.conversationId, input.actorId, rows)) action = null;
+  }
   // The answer to «أي منتج تقصد؟»: «الثاني» or the product's name opens the campaign for it. Only
   // a choice list this conversation showed this seller, as its latest answer, is answered this way.
   if (!action) {

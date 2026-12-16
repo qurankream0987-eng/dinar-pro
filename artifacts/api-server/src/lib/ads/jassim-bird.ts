@@ -132,13 +132,15 @@ export function normalizeBirdAnswer(text: string): string {
     .slice(0, 200);
 }
 
-const CONTACT_OR_LINK = /(https?:\/\/|www\.|\.com\b|\.net\b|@[a-z0-9_]{3,}|(?:\+?\d[\s-]?){8,})/iu;
+// Links (any scheme, any domain such as wa.me, t.me, bit.ly or a .jo site), handles and phone
+// numbers. Digits are folded to ASCII first, so Arabic-Indic digits are caught too.
+const CONTACT_OR_LINK = /(https?:\/\/|www\.|\b[a-z0-9-]{1,63}\.(?:[a-z]{2,24})(?:\/|\b)|@[a-z0-9_]{3,}|(?:\+?\d[\s.\-]?){8,})/iu;
 
 function cleanText(value: string, max: number, what: string): string {
   const text = String(value ?? "").replace(/\s+/g, " ").trim();
   if (!text) throw new BirdError(400, "EMPTY", `${what} فارغ.`);
   if (text.length > max) throw new BirdError(400, "TOO_LONG", `${what} أطول من ${max} حرفًا.`);
-  if (CONTACT_OR_LINK.test(text)) throw new BirdError(400, "CONTACT_IN_TEXT", `${what} لا يقبل روابط أو أرقام تواصل.`);
+  if (CONTACT_OR_LINK.test(normalizeDigits(text))) throw new BirdError(400, "CONTACT_IN_TEXT", `${what} لا يقبل روابط أو أرقام تواصل.`);
   return text;
 }
 
@@ -166,6 +168,7 @@ function cleanStage(stage: BirdStage): BirdStage {
 // ─── Events ──────────────────────────────────────────────────────────────────
 
 export type BirdEventType =
+  | "STAFF_LOOKUP"
   | "DRAFT_CREATED"
   | "DRAFT_EDITED"
   | "CAMPAIGN_APPROVED"
@@ -435,8 +438,15 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
     }
     if (rulesChanged && live) next.rulesVersion = current.rulesVersion + 1;
     // A paid campaign that ran out and got more winners serves again.
-    if (current.status === "EXHAUSTED" && next.inventoryTotal && next.inventoryTotal > current.issuedCount) next.status = "ACTIVE";
+    const unlimitedNow = next.unlimited ?? current.unlimited;
+    if (current.status === "EXHAUSTED" && (unlimitedNow || (next.inventoryTotal && next.inventoryTotal > current.issuedCount))) next.status = "ACTIVE";
     await tx.update(birdCampaigns).set({ ...next, updatedAt: new Date() }).where(eq(birdCampaigns.id, current.id));
+    // A changed question ends the rounds open on the old one, so no player is left on a stale view.
+    if (next.rulesVersion !== undefined)
+      await tx
+        .update(birdExposures)
+        .set({ endedAt: new Date(), endReason: "CAMPAIGN_ENDED" })
+        .where(and(eq(birdExposures.birdCampaignId, current.id), isNull(birdExposures.endedAt)));
     await recordEvent(tx, {
       type: live ? "CAMPAIGN_EDITED" : "DRAFT_EDITED",
       birdCampaignId: current.id,
@@ -966,7 +976,18 @@ async function playableCampaigns(tx: Tx, userId: string, market: Market, now: Da
         .where(and(eq(birdParticipations.userId, userId), inArray(birdParticipations.birdCampaignId, rows.map((row) => row.id)), ne(birdParticipations.status, "PLAYING")))
     ).map((row: { id: string }) => row.id),
   );
-  return rows.filter((row) => published.has(row.listingId) && !stopped.has(row.listingId) && !done.has(row.id));
+  // The advertiser's own employees do not play the advertiser's campaigns.
+  const employers = new Set(
+    (
+      await tx
+        .select({ sellerId: businessDelegations.grantorActorId, capabilities: businessDelegations.capabilities, expiresAt: businessDelegations.expiresAt })
+        .from(businessDelegations)
+        .where(and(eq(businessDelegations.employeeUserId, userId), eq(businessDelegations.status, "ACTIVE"), inArray(businessDelegations.grantorActorId, rows.map((row) => row.sellerId))))
+    )
+      .filter((grant: { capabilities: unknown; expiresAt: Date }) => grant.expiresAt > now && (grant.capabilities as string[]).some((c) => (BIRD_STAFF_CAPABILITIES as readonly string[]).includes(c)))
+      .map((grant: { sellerId: string }) => grant.sellerId),
+  );
+  return rows.filter((row) => published.has(row.listingId) && !stopped.has(row.listingId) && !done.has(row.id) && !employers.has(row.sellerId));
 }
 
 export type BirdServe =
@@ -1174,19 +1195,26 @@ export async function answerBird(input: { userId: string; exposureId: string; an
   const key = String(input.idempotencyKey ?? "").slice(0, 80);
   if (!/^[\w:-]{8,80}$/u.test(key)) throw new BirdError(400, "IDEMPOTENCY_KEY", "مفتاح الطلب غير صالح.");
   const result = await db.transaction(async (tx: Tx) => {
+    // The per-user lock comes first, so two requests with the same key cannot both miss the replay.
+    await userLock(tx, input.userId);
     const [replay] = await tx.select().from(birdAttempts).where(and(eq(birdAttempts.userId, input.userId), eq(birdAttempts.idempotencyKey, key)));
     if (replay) return { replay: replay as typeof birdAttempts.$inferSelect };
+    // Lock order: campaign, then round — the same order a pause uses — so the two never deadlock.
+    const [peek] = await tx.select({ userId: birdExposures.userId, birdCampaignId: birdExposures.birdCampaignId }).from(birdExposures).where(eq(birdExposures.id, input.exposureId));
+    if (!peek || peek.userId !== input.userId) throw new BirdError(404, "NOT_FOUND", "انتهى ظهور الطائر.");
+    const [campaign] = (await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, peek.birdCampaignId)).for("update")) as CampaignRow[];
     const exposure = await lockedOpenExposure(tx, input.userId, input.exposureId, now);
     if (exposure.endedAt) throw new BirdError(409, "EXPOSURE_ENDED", exposure.endReason === "EXPIRED" ? "انتهى وقت الطائر." : "انتهى ظهور الطائر.");
-    const [campaign] = (await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, exposure.birdCampaignId)).for("update")) as CampaignRow[];
+    // A refusal that ends the round returns instead of throwing, so the end is committed; it is
+    // thrown after the transaction.
     // EXHAUSTED still takes answers already on screen: a correct one is told the rewards ran out.
     if (!campaign || !(campaign.status === "ACTIVE" || campaign.status === "EXHAUSTED") || !campaign.endsAt || campaign.endsAt <= now) {
       await endExposure(tx, exposure.id, now, "CAMPAIGN_ENDED");
-      throw new BirdError(409, "CAMPAIGN_ENDED", "انتهت هذه الحملة.");
+      return { refuse: new BirdError(409, "CAMPAIGN_ENDED", "انتهت هذه الحملة.") };
     }
     if (campaign.rulesVersion !== exposure.rulesVersion) {
       await endExposure(tx, exposure.id, now, "CAMPAIGN_ENDED");
-      throw new BirdError(409, "RULES_CHANGED", "غيّر المعلن سؤال الحملة؛ سيظهر السؤال الجديد في ظهور لاحق.");
+      return { refuse: new BirdError(409, "RULES_CHANGED", "غيّر المعلن سؤال الحملة؛ سيظهر السؤال الجديد في ظهور لاحق.") };
     }
     await tx
       .insert(birdParticipations)
@@ -1199,7 +1227,7 @@ export async function answerBird(input: { userId: string; exposureId: string; an
       .for("update");
     if (participation.status !== "PLAYING") {
       await endExposure(tx, exposure.id, now, "NO_ATTEMPTS");
-      throw new BirdError(409, "ALREADY_PLAYED", participation.status === "WON" ? "فزت بهذه الحملة من قبل." : "استنفدت محاولاتك في هذه الحملة.");
+      return { refuse: new BirdError(409, "ALREADY_PLAYED", participation.status === "WON" ? "فزت بهذه الحملة من قبل." : "استنفدت محاولاتك في هذه الحملة.") };
     }
     const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
     const stage = participation.stage;
@@ -1287,6 +1315,7 @@ export async function answerBird(input: { userId: string; exposureId: string; an
     return { outcome: "WON" as const, exposure, rewardId, rewardLabel: rewardLine(campaign) };
   });
   // Committed. Only now is the outcome told to the user.
+  if ("refuse" in result && result.refuse) throw result.refuse;
   const cooldown = async (exposureMode?: string) => (exposureMode === "AUTO" ? ((await cooldownUntil(db, input.userId))?.toISOString() ?? null) : null);
   if ("replay" in result && result.replay) {
     const attempt = result.replay;
@@ -1298,6 +1327,11 @@ export async function answerBird(input: { userId: string; exposureId: string; an
       return { outcome: "WRONG", message: BIRD_WRONG_MESSAGE, attemptsLeft: Math.max(0, (campaign?.maxAttempts ?? 1) - (participation?.attemptsUsed ?? 0)), cooldownUntil: await cooldown(exposure?.mode) };
     }
     if (attempt.outcome === "SOLD_OUT") return { outcome: "SOLD_OUT", message: "إجابتك صحيحة، لكن جوائز هذه الحملة نفدت قبل إجابتك. لم تُصرف لك جائزة.", cooldownUntil: await cooldown(exposure?.mode) };
+    if (attempt.outcome === "NEXT_QUESTION" && exposure) {
+      // The round is still open on the next question: a retry gets that question again.
+      const view = await exposureViewFor({ userId: input.userId, exposureId: exposure.id, now });
+      if (view) return { outcome: "NEXT_QUESTION", message: "إجابة صحيحة! السؤال التالي:", bird: view };
+    }
     return { outcome: "STAGE_COMPLETE", message: "إجابة صحيحة. تابع المرحلة التالية في ظهور قادم للطائر.", cooldownUntil: await cooldown(exposure?.mode) };
   }
   if (result.outcome === "WRONG") return { outcome: "WRONG", message: BIRD_WRONG_MESSAGE, attemptsLeft: result.attemptsLeft, cooldownUntil: await cooldown(result.exposure.mode) };
@@ -1355,6 +1389,28 @@ async function settleRewardExpiry(tx: Tx, now: Date, where: any) {
     .where(and(where, eq(birdRewards.status, "ISSUED"), lte(birdRewards.expiresAt, now)))
     .returning({ id: birdRewards.id });
   if (expired.length) await eraseContacts(tx, inArray(birdRewardContacts.rewardId, expired.map((row: { id: string }) => row.id)), "EXPIRED", now);
+}
+
+/**
+ * Housekeeping: settles every reward past its expiry and erases any shared phone number whose
+ * reward is no longer waiting to be collected, so a number never outlives its prize even when no
+ * one opens the pass again. Run on a timer by the server.
+ */
+export async function sweepBirdRewardContacts(now = new Date()): Promise<{ expired: number; erased: number }> {
+  return db.transaction(async (tx: Tx) => {
+    const expired = await tx
+      .update(birdRewards)
+      .set({ status: "EXPIRED" })
+      .where(and(eq(birdRewards.status, "ISSUED"), lte(birdRewards.expiresAt, now)))
+      .returning({ id: birdRewards.id });
+    const erased = await tx
+      .update(birdRewardContacts)
+      .set({ phone: null, erasedAt: now, eraseReason: sql`CASE WHEN r.status = 'REDEEMED' THEN 'REDEEMED' ELSE 'EXPIRED' END` })
+      .from(sql`bird_rewards r`)
+      .where(and(sql`r.id = ${birdRewardContacts.rewardId}`, sql`${birdRewardContacts.phone} IS NOT NULL`, sql`r.status <> 'ISSUED'`))
+      .returning({ id: birdRewardContacts.rewardId });
+    return { expired: expired.length, erased: erased.length };
+  });
 }
 
 /** Erases shared phone numbers (the row keeps only when it was shared and why it went). */
@@ -1527,7 +1583,10 @@ export async function redeemBirdReward(input: { merchantId: string; token?: stri
       return { kind: "DONE" as const, reward, redeemed: false };
     }
     if (reward.status !== "ISSUED" || reward.expiresAt <= now) {
-      if (reward.status === "ISSUED") await tx.update(birdRewards).set({ status: "EXPIRED" }).where(eq(birdRewards.id, reward.id));
+      if (reward.status === "ISSUED") {
+        await tx.update(birdRewards).set({ status: "EXPIRED" }).where(eq(birdRewards.id, reward.id));
+        await eraseContacts(tx, eq(birdRewardContacts.rewardId, reward.id), "EXPIRED", now);
+      }
       return { kind: "DONE" as const, reward: { ...reward, status: reward.status === "ISSUED" ? "EXPIRED" : reward.status }, redeemed: false };
     }
     await tx
@@ -1767,16 +1826,36 @@ async function staffTarget(input: { ownerId: string; market: { id: string; count
     .orderBy(asc(businessOperatingProfiles.createdAt))
     .limit(1);
   if (!business) throw new BirdError(409, "NO_BUSINESS", "يحتاج إضافة موظف إلى نشاط تجاري مسجل باسمك في جاسم. قل «عندي متجر اسمه …» لتسجيله، ثم أضف الموظف.");
-  const [employee] = await db.select({ id: users.id, status: users.status }).from(users).where(eq(users.normalizedPhone, parsed.number));
-  return { business, employee: employee && employee.status === "ACTIVE" ? employee : null, label: maskedPhone(parsed.number) };
+  const [employee] = await db
+    .select({ id: users.id, status: users.status, phoneVerified: users.phoneVerified, displayName: users.displayName })
+    .from(users)
+    .where(eq(users.normalizedPhone, parsed.number));
+  return { business, account: employee ?? null, label: maskedPhone(parsed.number) };
 }
 
-async function birdGrantsTo(ownerId: string, businessId: string, employeeId: string) {
+const STAFF_LOOKUP_LIMIT = 10;
+const STAFF_LOOKUP_WINDOW_MS = 60 * 60_000;
+
+/** At most ten employee look-ups an hour per owner, so the grant cannot be used to probe numbers. */
+async function staffLookupThrottle(ownerId: string, now: Date) {
+  const [{ n }] = await db
+    .select({ n: count() })
+    .from(birdEvents)
+    .where(and(eq(birdEvents.actorId, ownerId), eq(birdEvents.eventType, "STAFF_LOOKUP"), gte(birdEvents.createdAt, new Date(now.getTime() - STAFF_LOOKUP_WINDOW_MS))));
+  if (Number(n) >= STAFF_LOOKUP_LIMIT) throw new BirdError(429, "TOO_MANY_LOOKUPS", "أضفت أو أزلت موظفين كثيرًا خلال ساعة. حاول مجددًا بعد قليل.");
+  await db.transaction((tx: Tx) => recordEvent(tx, { type: "STAFF_LOOKUP", actorId: ownerId, dedupKey: randomUUID() }));
+}
+
+/** Every Bird grant this owner made to this account, under any of the owner's businesses. */
+async function birdGrantsTo(ownerId: string, employeeId: string, statuses: Array<"DRAFT" | "ACTIVE" | "SUSPENDED">, now: Date) {
   const rows = await db
     .select()
     .from(businessDelegations)
-    .where(and(eq(businessDelegations.grantorActorId, ownerId), eq(businessDelegations.businessId, businessId), eq(businessDelegations.employeeUserId, employeeId), eq(businessDelegations.status, "ACTIVE")));
-  return rows.filter((row: typeof businessDelegations.$inferSelect) => (row.capabilities as string[]).some((c) => (BIRD_STAFF_CAPABILITIES as readonly string[]).includes(c)));
+    .where(and(eq(businessDelegations.grantorActorId, ownerId), eq(businessDelegations.employeeUserId, employeeId), inArray(businessDelegations.status, statuses)));
+  return rows.filter(
+    (row: typeof businessDelegations.$inferSelect) =>
+      (row.status !== "ACTIVE" || row.expiresAt > now) && (row.capabilities as string[]).some((c) => (BIRD_STAFF_CAPABILITIES as readonly string[]).includes(c)),
+  );
 }
 
 /**
@@ -1787,15 +1866,26 @@ async function birdGrantsTo(ownerId: string, businessId: string, employeeId: str
 export async function grantBirdStaff(input: { ownerId: string; market: { id: string; countryCode: string }; phone: string; now?: Date }) {
   const now = input.now ?? new Date();
   const target = await staffTarget(input);
-  if (!target.employee) throw new BirdError(404, "EMPLOYEE_NOT_FOUND", `لا يوجد حساب جاسم نشط بالرقم ${target.label}. اطلب من الموظف التسجيل بهذا الرقم أولًا.`);
-  if (target.employee.id === input.ownerId) throw new BirdError(400, "SELF", "هذا رقمك أنت؛ اكتب رقم الموظف.");
-  const existing = (await birdGrantsTo(input.ownerId, target.business.id, target.employee.id)).find((row: typeof businessDelegations.$inferSelect) =>
-    BIRD_STAFF_CAPABILITIES.every((c) => (row.capabilities as string[]).includes(c)),
-  );
-  if (existing) return { created: false, employee: target.label, expiresAt: existing.expiresAt.toISOString() };
-  const employee = target.employee;
-  const expiresAt = new Date(now.getTime() + BIRD_STAFF_DAYS * 24 * 60 * 60_000);
+  await staffLookupThrottle(input.ownerId, now);
+  // Only an active account whose phone number was verified can be made an employee: an unverified
+  // number proves nothing about who holds the account.
+  const account = target.account;
+  if (!account || account.status !== "ACTIVE" || !account.phoneVerified)
+    throw new BirdError(404, "EMPLOYEE_NOT_FOUND", `لا يوجد حساب جاسم نشط برقم موثّق ${target.label}. اطلب من الموظف التسجيل بهذا الرقم وتوثيقه أولًا.`);
+  if (account.id === input.ownerId) throw new BirdError(400, "SELF", "هذا رقمك أنت؛ اكتب رقم الموظف.");
+  const grants = await birdGrantsTo(input.ownerId, account.id, ["ACTIVE", "DRAFT"], now);
+  const full = (row: typeof businessDelegations.$inferSelect) => BIRD_STAFF_CAPABILITIES.every((c) => (row.capabilities as string[]).includes(c));
+  const existing = grants.find((row: typeof businessDelegations.$inferSelect) => row.status === "ACTIVE" && full(row));
+  if (existing) return { created: false, employee: target.label, name: account.displayName, expiresAt: existing.expiresAt.toISOString() };
   const scope = { actorId: input.ownerId, marketId: input.market.id, businessId: target.business.id };
+  // A grant left in DRAFT by an earlier failed activation is activated, not duplicated.
+  const draft = grants.find((row: typeof businessDelegations.$inferSelect) => row.status === "DRAFT" && row.businessId === target.business.id && row.expiresAt > now && full(row));
+  if (draft) {
+    await delegationStep(() => activateBusinessDelegation({ ...scope, delegationId: draft.id, body: { confirm: true, expectedVersion: draft.version } }));
+    return { created: true, employee: target.label, name: account.displayName, expiresAt: draft.expiresAt.toISOString() };
+  }
+  const employee = account;
+  const expiresAt = new Date(now.getTime() + BIRD_STAFF_DAYS * 24 * 60 * 60_000);
   const created = await delegationStep(() => createBusinessDelegation({
     ...scope,
     body: {
@@ -1803,19 +1893,27 @@ export async function grantBirdStaff(input: { ownerId: string; market: { id: str
       capabilities: [...BIRD_STAFF_CAPABILITIES],
       resourceScope: { kind: "BUSINESS" },
       expiresAt: expiresAt.toISOString(),
-      idempotencyKey: `bird-staff-${employee.id}-${now.toISOString().slice(0, 10)}`,
+      // A fresh key per grant: a re-grant after a removal is a new request, not a replay.
+      idempotencyKey: `bird-staff-${randomUUID()}`,
     },
   }));
   if (created.delegation.status === "DRAFT")
     await delegationStep(() => activateBusinessDelegation({ ...scope, delegationId: created.delegation.id, body: { confirm: true, expectedVersion: created.delegation.version } }));
-  return { created: true, employee: target.label, expiresAt: expiresAt.toISOString() };
+  return { created: true, employee: target.label, name: account.displayName, expiresAt: expiresAt.toISOString() };
 }
 
-/** The owner removes an employee's Bird access (every active Bird grant to that account). */
-export async function revokeBirdStaff(input: { ownerId: string; market: { id: string; countryCode: string }; phone: string }) {
+/**
+ * The owner removes an employee's Bird access: every Bird grant this owner made to that account,
+ * under any of the owner's businesses, whatever the account's status.
+ */
+export async function revokeBirdStaff(input: { ownerId: string; market: { id: string; countryCode: string }; phone: string; now?: Date }) {
+  const now = input.now ?? new Date();
   const target = await staffTarget(input);
-  const grants = target.employee ? await birdGrantsTo(input.ownerId, target.business.id, target.employee.id) : [];
+  await staffLookupThrottle(input.ownerId, now);
+  const grants = target.account ? await birdGrantsTo(input.ownerId, target.account.id, ["ACTIVE", "DRAFT", "SUSPENDED"], new Date(0)) : [];
   for (const grant of grants)
-    await delegationStep(() => revokeBusinessDelegation({ actorId: input.ownerId, marketId: input.market.id, businessId: target.business.id, delegationId: grant.id, body: { confirm: true, expectedVersion: grant.version } }));
+    await delegationStep(() =>
+      revokeBusinessDelegation({ actorId: input.ownerId, marketId: grant.marketId, businessId: grant.businessId, delegationId: grant.id, body: { confirm: true, expectedVersion: grant.version } }),
+    );
   return { revoked: grants.length, employee: target.label };
 }

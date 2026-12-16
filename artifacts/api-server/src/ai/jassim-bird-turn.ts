@@ -432,14 +432,18 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
       const done = await grantBirdStaff({ ownerId: actorId, market: input.market, phone });
       return notice(
         actorId,
-        `${done.created ? "أضفت" : "سبق أن أضفت"} الموظف ${done.employee} لجاسم الطائر حتى ${new Date(done.expiresAt).toLocaleDateString("ar", { day: "numeric", month: "long" })}. يستطيع صرف جوائز حملاتك ورؤية أرقامها الإجمالية فقط؛ لا يعدّل الحملات ولا يموّلها ولا يرى أرقام الفائزين. لإزالته قل «أزل الموظف ${done.employee.replace("•••• ", "")}… من جاسم الطائر» برقمه.`,
+        `${done.created ? "أضفت" : "سبق أن أضفت"} الموظف ${done.name} (${done.employee}) لجاسم الطائر حتى ${new Date(done.expiresAt).toLocaleDateString("ar", { day: "numeric", month: "long" })}. يستطيع صرف جوائز حملاتك ورؤية أرقامها الإجمالية فقط؛ لا يعدّل الحملات ولا يموّلها ولا يرى أرقام الفائزين. لإزالته قل «أزل الموظف ${done.employee.replace("•••• ", "")}… من جاسم الطائر» برقمه.`,
       );
     }
 
-    // Rewards and merchant verification answer from anywhere in the chat.
-    if (REDEEM.test(t) || (latest?.view === "VERIFY" && REWARD_CODE.test(input.message.toUpperCase()) && /(?:استرد|سلم|تسليم|صرف)/u.test(t)))
+    // Rewards and merchant verification answer from anywhere in the chat, but a generic «تحقق من
+    // الكود» (an OTP, a discount code) is Bird only with the Bird name, a reward-shaped code or an
+    // open verification card.
+    const rewardCodeInText = REWARD_CODE.test(normalizeDigits(input.message).toUpperCase());
+    const verifyContext = mentions || rewardCodeInText || latest?.view === "VERIFY";
+    if ((REDEEM.test(t) && verifyContext) || (latest?.view === "VERIFY" && REWARD_CODE.test(input.message.toUpperCase()) && /(?:استرد|سلم|تسليم|صرف)/u.test(t)))
       return verifyTurn(actorId, t, input.message, true);
-    if (VERIFY.test(t) || (latest?.view === "VERIFY" && REWARD_CODE.test(normalizeDigits(input.message).toUpperCase())))
+    if ((VERIFY.test(t) && verifyContext) || (latest?.view === "VERIFY" && REWARD_CODE.test(normalizeDigits(input.message).toUpperCase())))
       return verifyTurn(actorId, t, input.message, false);
     if (REWARDS.test(t)) return rewardsTurn(actorId);
 
@@ -509,6 +513,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     if (inView && APPROVE.test(t)) {
       const outcome = await approveBirdCampaign({ actorId, market: input.market, id: inView });
       if (outcome.status === "REFUSED") return merchantTurn(actorId, input.market, inView, `لم أعتمد الحملة: ${outcome.message}`);
+      if (!outcome.created) return merchantTurn(actorId, input.market, inView, "هذه الحملة معتمدة من قبل، ولم يُخصم أي مبلغ جديد.");
       return merchantTurn(
         actorId,
         input.market,

@@ -20,6 +20,7 @@ import { TWILIO_MESSAGING_PROVIDER_KEY, twilioMessagingRegistration } from "./li
 import { ACCEPTANCE_SYNTHETIC_PROVIDER_KEY, acceptanceSyntheticRegistration } from "./lib/sms/acceptance-synthetic";
 import { startNotificationEmailWorker } from "./lib/notification-email-outbox";
 import { startRenewalReminderSweep } from "./lib/subscription-reminders";
+import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
 
 // Alerting: a provider/model circuit opening is a warning; closing is info. No prompt, user or key.
 onProviderBreakerTransition((event) =>
@@ -129,6 +130,16 @@ driverLocationSweep.unref?.();
 sweepExpiredReservations();
 const reservationSweep = setInterval(sweepExpiredReservations, 60_000);
 reservationSweep.unref();
+// Jassim Bird: a winner's shared phone number is erased once the prize is collected or expired.
+const sweepBirdContacts = () =>
+  void sweepBirdRewardContacts()
+    .then(({ expired, erased }) => {
+      if (expired || erased) logger.info({ expired, erased }, "Jassim Bird reward housekeeping");
+    })
+    .catch((err) => logger.error({ err }, "Jassim Bird reward housekeeping failed; the next sweep will retry"));
+sweepBirdContacts();
+const birdContactSweep = setInterval(sweepBirdContacts, 10 * 60_000);
+birdContactSweep.unref();
 // Whop phase 2: one reminder per paid period, three days before it ends (hourly, claim-before-send).
 startRenewalReminderSweep();
 

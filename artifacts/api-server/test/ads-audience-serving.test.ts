@@ -20,10 +20,11 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { eq, ne } from "drizzle-orm";
+import { and, eq, ne, notInArray } from "drizzle-orm";
+import { users } from "@workspace/db";
 import { businessSubscriptions, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
 import { account, run, server } from "./ads-harness";
-import { idOf, seedSearchFixture } from "./search-fixture";
+import { idOf, SELLERS, seedSearchFixture } from "./search-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { marketFor } from "../src/lib/markets";
 import { hasAdFreePlan } from "../src/lib/business";
@@ -38,7 +39,10 @@ import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
-await seedSearchFixture();
+// One shared database may already hold the search fixture (organic-ads-separation seeds the same
+// fixed ids when the suites run as one chain). Seed it only once; the rows are identical.
+const [seeded] = await db.select({ id: users.id }).from(users).where(eq(users.id, SELLERS.a));
+if (!seeded) await seedSearchFixture();
 await seedApprovedAdCatalog({ marketCode: "JO" });
 const market = await marketFor({ actor: { activeMarketId: "JO" } });
 after(async () => {
@@ -52,7 +56,11 @@ const running = () => ({ startsAt: new Date(Date.now() - DAY), expiresAt: new Da
 const A55 = idOf("هاتف سامسونج جالكسي A55");
 
 // Only this suite's campaigns serve.
-await db.update(listingPromotions).set({ status: "PAUSED" }).where(ne(listingPromotions.status, "PAUSED"));
+// Terminal rows (EXPIRED, CANCELLED, PAYMENT_FAILED) are final by trigger and never serve; leave them.
+await db
+  .update(listingPromotions)
+  .set({ status: "PAUSED" })
+  .where(and(ne(listingPromotions.status, "PAUSED"), notInArray(listingPromotions.status, ["EXPIRED", "CANCELLED", "PAYMENT_FAILED"])));
 await db.insert(promotionProducts).values([
   { id: `au-tb-${run}`, marketId: "JO", categoryId: null, name: "AU top bar", priceMinor: 6_000, currencyCode: "JOD", durationDays: 7, placement: "TOP_BAR", productType: "TOP_BAR_AD", subjectKinds: ["LISTING"] },
   { id: `au-pro-${run}`, marketId: "JO", name: `AU Pro ${run}`, placement: "NONE", productType: "DINAR_BUSINESS", planCode: "DINAR_PRO", priceMinor: 9_000, currencyCode: "JOD", durationDays: 30, chargingMode: "SUBSCRIPTION", businessEntitlements: ["AI_USAGE_BUSINESS_PRO"], enabled: false },
