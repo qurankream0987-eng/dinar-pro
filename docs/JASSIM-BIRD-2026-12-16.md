@@ -1,0 +1,224 @@
+# Jassim Bird («جاسم الطائر») — delivery report (2026-12-16)
+
+Evidence, not claims. Every database command ran on a disposable PostgreSQL 18.7 on 127.0.0.1:55432
+on the build machine, or on the throwaway `postgres:18` service of the GitHub Actions job. Nothing
+was merged, deployed, or run against a shared Acceptance or Production database. No payment provider
+was configured and no money moved. Jassim Connect is not imported, wrapped or depended on. Jassim
+Challenge is not implemented.
+
+## 1. Branch
+
+`claude/jassim-ads-unified-completion-2026-12-16` — the same branch as the Jassim Ads completion,
+by the owner's decision («ابنه بنفس الفرع فهو تابع له ولذكائه»).
+
+## 2. Final commit SHA
+
+See `git log -1` on the branch; the SHA of the commit that adds this report is given in the
+delivery message. The Actions run that holds the browser evidence is named in section 16.
+
+## 3. Base
+
+Bird work starts on the same branch at `3401ee873058f621ca7b548cad11e4c976a1d635` (Jassim Ads report
+with browser results). The branch itself started from `claude/jassim-ads-phase1-integration` @
+`88a081903f181440336c71178f2a83d8182bc6e4`.
+
+## 4. Commits
+
+| Commit | Content |
+|---|---|
+| c4e28e9 | Slice 1: tables (migration 0103) and the central JOD duration pricing |
+| 2d166ff | Slice 2: campaign service, REST routes, integration suite JB-01..14 |
+| f1fca0c | Slice 3: the conversation turn for merchants and players (JBC-01..05) |
+| ec0c4ad | Slice 4: animated falcon strip, campaign, round, Reward Pass and verification cards |
+| 11d733a | Browser journey in GitHub Actions; client reads the route envelopes |
+| e53a811 | Browser driver reads the m:ss timer |
+| 9befcc6 | Browser journey: manual round by a user who has not played; `routes/index.ts` back to CRLF |
+| 567e7a4 | A re-read manual list keeps the still-playable campaigns (defect found in the browser) |
+| (this commit) | This report |
+
+## 5. What it does
+
+- **A campaign format of Jassim Ads.** A Bird campaign is one canonical `promotion_campaigns` row
+  (product type `JASSIM_BIRD`, paid from the sandbox ad wallet) plus a `bird_campaigns` row with the
+  rules, reward, inventory and window. It is never listed as a placement campaign (`notBirdCampaign`
+  in the campaign readers).
+- **Merchant by conversation.** «أنشئ حملة جاسم الطائر» → product pick (or the only product) →
+  draft card; edits in plain Arabic (question, answers, reward, winners, attempts, mechanic,
+  duration in days/weeks/hours, «ونص»); price shown before approval; «موافق» charges once.
+  Pause, resume, stats («كم شخص شاف حملة جاسم الطائر؟»), cancel draft. The card re-reads the
+  server every 30 s while live, and on history reload.
+- **Mechanics:** single question, first N, multi-question (one appearance), multi-stage (one stage
+  per appearance), everyone wins, keyword, product discovery.
+- **Rewards:** coupon, physical, cash, digital; atomic reservation under a row lock.
+- **The automatic bird:** signed-in users only, never visitors; also ad-free paid subscribers
+  (owner decision 2026-12-16 08:09, Bird only — other ads stay hidden for them). One per account
+  every 3 hours, counted from when the bird left. Visible 60 s; ignored → it leaves and the cooldown
+  starts. Wrong answer → «ليست الإجابة الصحيحة هذه المرة، حظاً أوفر!», the bird leaves.
+- **Manual exception:** «أريد حملة جاسم الطائر» lists the playable campaigns; the user picks one.
+  Listing starts nothing; playing neither bypasses nor resets the cooldown.
+- **Reward Pass:** QR (`JASSIM-BIRD:<token>`) and a 10-character short code shown as `XXXXX-XXXXX`,
+  derived by HMAC from the reward id; only their hashes are stored. The merchant verifies by camera
+  (BarcodeDetector) or by typing the code, then redeems once. A repeat gets «هذه الجائزة سبق
+  استردادها ولا يمكن استخدامها مرة أخرى».
+- **Analytics:** idempotent `bird_events` (impression, manual start, dismiss, expiry, correct,
+  wrong, win, redeem, verify ok/fail, repeat).
+
+## 6. Source paths
+
+- `lib/db/src/schema/jassim-bird.ts`, `lib/db/drizzle/0103_jassim_bird.sql`
+- `artifacts/api-server/src/lib/ads/bird-pricing.ts`, `lib/ads/jassim-bird.ts`, `lib/ads/bird-exclusion.ts`
+- `artifacts/api-server/src/routes/jassim-bird.ts`
+- `artifacts/api-server/src/ai/jassim-bird-turn.ts` (gate in `conversation-runtime.ts`, reload in `promotion-turn.ts`)
+- `artifacts/dinar/src/features/ai/JassimBird.tsx`, `JassimBird.css`; wiring in `PromotionSurface.tsx`,
+  `promotion-types.ts`, `pages/Ai.tsx`
+- Tests: `artifacts/api-server/test/jassim-bird*.test.ts`, `artifacts/dinar/test/jassim-bird-ui.mjs`
+
+## 7. Migrations
+
+`0103_jassim_bird`, additive only: `bird_campaigns`, `bird_exposures` (partial unique index: one
+open automatic bird per user), `bird_participations`, `bird_attempts` (unique idempotency key),
+`bird_rewards` (token and code hashes, unique), `bird_events` (unique dedup key). Registered in the
+release manifest, `REVIEWED_PENDING_MIGRATIONS`, the development-tls journal test and the readiness
+head tag. Rehearsal: every local suite run applies 0000→0103 to a fresh database through the release
+migrator (prelude exit 0); readiness and development-tls pass on 0103. Not applied to any shared database.
+
+## 8. API and smart-card contract
+
+REST under `/api/jassim-bird/*` (404 unless `DINAR_JASSIM_ADS=true`; every route requires sign-in):
+`GET current`, `GET cooldown`, `GET exposures/:id`, `POST exposures/:id/dismiss`,
+`POST exposures/:id/answer`, `GET campaigns`, `POST campaigns/:id/play`, `GET rewards`,
+`GET rewards/:id`, `POST rewards/:id/confirm-cash`, `POST merchant/verify`, `POST merchant/redeem`,
+`GET merchant/campaigns/:id`.
+
+Conversation cards ride the existing `PROMOTION` surface as `promotion.view = "JASSIM_BIRD"` with
+`jassimBird` (one of MERCHANT, PICK_LISTING, MERCHANT_LIST, MANUAL_LIST, PLAY, REWARDS, VERIFY,
+NOTICE) and the server-written follow-up state `birdQuery`. The client accepts that view only on the
+PROMOTION surface and only with a known card kind; anything else is dropped. No new result-set kind
+was added, so search state is untouched.
+
+## 9. Reward issuance and redemption
+
+A win is told only after the reward row is committed. Reservation, issue and inventory are one
+transaction with the campaign row locked: the last reward goes to exactly one winner. Redemption is
+online only, by the campaign's own merchant, under a row lock; another merchant's code answers like
+an unknown code; failed checks are throttled (10-minute window). Cash: the merchant's redemption marks
+it handed over, the winner confirms receipt. No wallet, balance or escrow funds any prize.
+
+## 10. Pricing — verified examples
+
+5 JOD covers up to 72 hours; each extra day or hour is 1 JOD; part of an hour is billed as a full
+hour; JOD with three minor digits; integer arithmetic only. Verified (jassim-bird-pricing 6/6,
+JB-01, JBC-02): 72 h = 5.000; 3 d + 1.5 h = 7.000 (shown before approval, «جزء الساعة يُحسب ساعة
+كاملة»); 4 d = 6.000; a cheaper full-day option is offered when it exists. Price is the same in every
+market; non-JOD wallets are refused with no charge.
+
+## 11. Three-hour cooldown
+
+Server-side, per account, from the moment the bird ended (answer, dismiss, or 60-second expiry).
+Atomic per user: two tabs or devices get the same open bird or none. Verified in JB-04, JB-05, JB-06
+and in the browser (reload after a wrong answer and after dismiss shows no bird).
+
+## 12. Manual campaign discovery
+
+Verified in JBC-03 (conversation), JB-06 (service) and the browser: the list starts no round, the
+picked campaign plays with the sponsored label and the advertiser, and no automatic bird returns.
+
+## 13. Security and authorization
+
+Visitors get 401 from every route and the web app never asks (browser: zero bird requests). The
+accepted answers never leave the server (JB-03, JBC-02, browser page-content check). Foreign campaign
+reads are not 200 (JBC-02). Outsider verification gets «مرفوض» (JBC-04). Token and code stored only
+as hashes (JB-07). Reward Pass tokens are never written into the chat; the card fetches them on open.
+
+## 14. Concurrency
+
+JB-01 two parallel approvals charge once; JB-08 two correct answers for the last reward: one WON,
+one SOLD_OUT, never two issued; JB-09 parallel redemption: one wins, the other gets «already
+redeemed»; JB-10 a retried answer with the same key consumes nothing twice.
+
+## 15. Unit and integration results (disposable DB, outbound=0)
+
+| Suite | Result |
+|---|---|
+| jassim-bird-pricing | 6/6 |
+| jassim-bird (JB-01..14) | 14/14 |
+| jassim-bird-conversation (JBC-01..05) | 5/5 (rerun after 567e7a4: 5/5, with jassim-bird 14/14 and pricing 6/6 in one chain) |
+| Regression: ads-path-parity 7, jassim-ads-campaigns 16, jassim-ads-card-continuity 8, jassim-ads-conversation-integration 17, jassim-ads-phase1 5, jassim-ads-phase2 8, jassim-ads-reference-scenarios 7, promotion-intent 6, promotions 6, jassim-ads-wallet 7 | all pass |
+| readiness, development-tls on 0103 | pass |
+
+Typecheck: api-server, libs and the web app exit 0; web build exit 0. After 567e7a4: jassim-ads-conversation-integration 17/17, jassim-ads-card-continuity 8/8, promotions 6/6, promotion-intent 6/6.
+
+## 16. Browser evidence (GitHub Actions, real Chromium)
+
+Workflow `claude-jassim-ads-browser`, run 49757899458 on commit 567e7a4 (Chromium on ubuntu-latest,
+throwaway `postgres:18`, outbound=0): `jassim-bird-browser-journey` 1/1 pass, 77 of 77 checks, no page
+errors, no console errors, no external requests. Same run: batch1-ads 1/1, jassim-ads-plan 1/1,
+welcome-ads 3 skipped by design (unchanged baseline; not counted as passing).
+
+Checks cover: a visitor gets no bird and makes no bird request; on mobile (390 px) and desktop
+(1440 px) the strip is labelled «مُموَّل», names the advertiser, shows the campaign message, the
+question and a 60-second timer, never overlaps the composer or the send button, has no sound element
+and no horizontal overflow, and the accepted answer is nowhere in the page; wings animate when motion
+is allowed and every animation is `none` under reduced motion; a wrong answer shows the fixed message
+and the bird leaves; reload after a wrong answer or a dismiss shows no bird (cooldown); a played
+campaign is not offered again; the manual list starts nothing, its round is labelled sponsored and
+the automatic bird does not return; a win opens the Reward Pass with a QR image and an `XXXXX-XXXXX`
+code; the merchant verifies the code, redeems it once, a second check says it was already redeemed
+and no redeem button is offered; «أنشئ حملة جاسم الطائر» asks which product and opens a draft card
+with the price, the missing fields and no approve button. The test then reads the database: one
+reward, held by the winner, status REDEEMED; one draft created by the chat.
+
+Screenshots (artifact `jassim-ads-browser-evidence`, folder `jassim-bird`): bird-strip-mobile,
+bird-wrong-mobile, bird-manual-list-mobile, bird-strip-desktop, bird-reward-pass-desktop,
+bird-merchant-redeemed-desktop, bird-merchant-draft-desktop.
+
+The browser runs found two defects that are fixed on the branch: the client read the reward and
+verification routes without their envelopes (11d733a), and a manual list was replaced by a
+«previous list» notice when the web app re-read the conversation right after the turn (567e7a4;
+JBC-03 now covers the re-read).
+
+## 17. Arabic and RTL
+
+All Bird text is Arabic; the strip and cards compute `direction: rtl` in the browser; no horizontal
+overflow at 390 px and 1440 px; screenshots in the run's evidence artifact.
+
+## 18. No live payment, no Production
+
+Confirmed. The fee moved only in the sandbox ad wallet on disposable databases. No provider,
+no Railway variable, no shared database, no merge, no deployment.
+
+## 19. Known limitations and blockers
+
+| Requirement | Status |
+|---|---|
+| Campaign format, pricing, approval from sandbox wallet | VERIFIED IMPLEMENTED |
+| Automatic bird, 60 s, 3 h cooldown, wrong-answer message | VERIFIED IMPLEMENTED |
+| Manual discovery exception | VERIFIED IMPLEMENTED |
+| Merchant creation by conversation, edits, pause/resume/stats | VERIFIED IMPLEMENTED (deterministic Arabic phrases; no model call) |
+| Seven mechanics | VERIFIED IMPLEMENTED at the service level; the chat sets the mechanic by phrase |
+| Reward Pass, QR and code, single redemption | VERIFIED IMPLEMENTED |
+| Camera scanning | IMPLEMENTED — NOT VERIFIED (needs a real camera; the typed-code path is verified in the browser) |
+| Cash confirmed by a payment provider (PROVIDER_VERIFIED) | NOT IMPLEMENTED (no provider may be activated) |
+| Redemption by a store's staff account | PARTIALLY IMPLEMENTED (only the campaign owner's account redeems) |
+| Markets with a non-JOD ad wallet | PARTIALLY IMPLEMENTED (approval refused with no charge) |
+| Live payment, public serving | BLOCKED pending the owner's separate approval |
+
+Pre-existing and unrelated: running `jassim-ads-wallet` then `jassim-ads-campaigns` in one database
+fails CMP-10 and GSFM-02; it fails the same way at c4e28e9 before any Bird code. Each passes alone.
+
+## 20. Independent review
+
+```sh
+git fetch origin claude/jassim-ads-unified-completion-2026-12-16
+git checkout claude/jassim-ads-unified-completion-2026-12-16
+pnpm install --frozen-lockfile
+pnpm -w run typecheck:libs
+(cd artifacts/api-server && npx tsc -p tsconfig.json --noEmit)
+(cd artifacts/dinar && npx tsc -p tsconfig.json --noEmit && pnpm run build)
+# disposable Postgres only:
+cd artifacts/api-server
+DINAR_LOCAL_PG=postgres://<user>@127.0.0.1:<port> sh test/isolation/local-suite.sh \
+  jassim-bird-pricing.test BDINAR_PROMOTIONS_ENABLED=true BDINAR_TEST_DATABASE=development
+# repeat for jassim-bird.test and jassim-bird-conversation.test;
+# browser: push to the branch or read the claude-jassim-ads-browser workflow run and its artifact.
+```
