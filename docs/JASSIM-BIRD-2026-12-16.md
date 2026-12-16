@@ -330,7 +330,7 @@ test/isolation/local-suite.sh <suites…> BDINAR_PROMOTIONS_ENABLED=true BDINAR_
 | Baseline 88a0819, common | 25 of 29 | 4 | 12 |
 | Branch d4ba0de, common | 25 of 29 | 4 | 12 (same) |
 | Branch d4ba0de, full | 34 of 40 | 6 | 13 |
-| Branch ee3a861, common | 25 of 29 | 4 | 12 (same) |
+| Branch e590086, common (common set unchanged since) | 25 of 29 | 4 | 12 (same) |
 | Branch ee3a861, full | 36 of 40 | 4 | 12 (same) |
 
 The four files and twelve tests fail identically on the baseline and on the branch:
