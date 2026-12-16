@@ -21,7 +21,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, notLike } from "drizzle-orm";
 import { adClickEvents, commercialLedger, db, listingPromotions, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
 import { account, conversation, publish, run, server, turn } from "./ads-harness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -199,17 +199,25 @@ test("CP-08 stopping the campaign returns the unused reserve", async () => {
 });
 
 test("CP-09 Sponsored Search is quoted per click with its minimum daily budget", async (t) => {
-  // When suites share one database, the search fixture (seeded by organic-ads-separation) leaves its
-  // own 7-day electronics row "sf-product" in the search placement. Two rows for one placement and
-  // duration are refused as ambiguous, by design. This case is about the approved per-click row, so
-  // the foreign fixture row is switched off for this case only and restored afterwards.
+  // When suites share one database, earlier suites leave their own search rows behind (the search
+  // fixture's "sf-product", test products in the search placements). Two rows for one placement and
+  // duration are refused as ambiguous, by design. This case is about the approved per-click row
+  // (ids "dev-…" from seedApprovedAdCatalog), so other enabled JO search rows are switched off for
+  // this case only and restored afterwards.
   const foreign = await db
     .update(promotionProducts)
     .set({ enabled: false })
-    .where(and(eq(promotionProducts.id, "sf-product"), eq(promotionProducts.enabled, true)))
+    .where(
+      and(
+        eq(promotionProducts.marketId, "JO"),
+        eq(promotionProducts.enabled, true),
+        inArray(promotionProducts.placement, ["SEARCH_AND_CHAT", "SPONSORED_SEARCH"]),
+        notLike(promotionProducts.id, "dev-%"),
+      ),
+    )
     .returning({ id: promotionProducts.id });
   t.after(async () => {
-    for (const row of foreign) await db.update(promotionProducts).set({ enabled: true }).where(eq(promotionProducts.id, row.id));
+    if (foreign.length) await db.update(promotionProducts).set({ enabled: true }).where(inArray(promotionProducts.id, foreign.map((row) => row.id)));
   });
   const other = await publish(seller, `شاحن سريع ${run}`, "12.000");
   const second = await conversation(seller);

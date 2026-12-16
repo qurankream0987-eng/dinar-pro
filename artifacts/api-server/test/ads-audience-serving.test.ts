@@ -20,7 +20,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { and, eq, ne, notInArray } from "drizzle-orm";
+import { eq, ne } from "drizzle-orm";
 import { users } from "@workspace/db";
 import { businessSubscriptions, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
 import { account, run, server } from "./ads-harness";
@@ -56,11 +56,9 @@ const running = () => ({ startsAt: new Date(Date.now() - DAY), expiresAt: new Da
 const A55 = idOf("هاتف سامسونج جالكسي A55");
 
 // Only this suite's campaigns serve.
-// Terminal rows (EXPIRED, CANCELLED, PAYMENT_FAILED) are final by trigger and never serve; leave them.
-await db
-  .update(listingPromotions)
-  .set({ status: "PAUSED" })
-  .where(and(ne(listingPromotions.status, "PAUSED"), notInArray(listingPromotions.status, ["EXPIRED", "CANCELLED", "PAYMENT_FAILED"])));
+// Only ACTIVE rows serve. Rows other suites left in a shared database (terminal, or awaiting a
+// provider payment) cannot be paused by rule and never serve, so they are left as they are.
+await db.update(listingPromotions).set({ status: "PAUSED" }).where(eq(listingPromotions.status, "ACTIVE"));
 await db.insert(promotionProducts).values([
   { id: `au-tb-${run}`, marketId: "JO", categoryId: null, name: "AU top bar", priceMinor: 6_000, currencyCode: "JOD", durationDays: 7, placement: "TOP_BAR", productType: "TOP_BAR_AD", subjectKinds: ["LISTING"] },
   { id: `au-pro-${run}`, marketId: "JO", name: `AU Pro ${run}`, placement: "NONE", productType: "DINAR_BUSINESS", planCode: "DINAR_PRO", priceMinor: 9_000, currencyCode: "JOD", durationDays: 30, chargingMode: "SUBSCRIPTION", businessEntitlements: ["AI_USAGE_BUSINESS_PRO"], enabled: false },
