@@ -98,7 +98,9 @@ async function checkStrip(page, label) {
   check(`${label}: advertiser named`, (await strip.getByTestId("jassim-bird-advertiser").innerText()).includes(F.advertiser), await strip.getByTestId("jassim-bird-advertiser").innerText());
   check(`${label}: message from the campaign`, (await strip.getByTestId("jassim-bird-message").innerText()).includes(F.productTitle));
   check(`${label}: question shown`, (await strip.getByTestId("jassim-bird-question").innerText()).includes(F.prompt));
-  check(`${label}: timer counts down`, Number((await strip.getByTestId("jassim-bird-timer").innerText()).trim()) <= 60);
+  const timer = (await strip.getByTestId("jassim-bird-timer").innerText()).trim();
+  const seconds = timer.includes(":") ? Number(timer.split(":")[0]) * 60 + Number(timer.split(":")[1]) : Number(timer);
+  check(`${label}: 60-second timer`, seconds > 0 && seconds <= 60, timer);
   check(`${label}: the accepted answer is nowhere on the page`, !(await page.content()).includes(F.answer));
   check(`${label}: RTL`, (await strip.evaluate((el) => getComputedStyle(el).direction)) === "rtl");
   check(`${label}: no sound element`, (await page.locator("audio").count()) === 0);
