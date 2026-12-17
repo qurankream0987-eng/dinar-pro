@@ -26,13 +26,20 @@
  *        a question change bumps the rules version.
  *  JB-13 analytics: impression, wrong, win and redeem events are recorded once each; stats read them.
  *  JB-14 cash prize: merchant redemption marks it paid, the winner confirms; no provider state is reachable.
+ *  JB-21 the database refuses an attempt whose result contradicts it: a wrong answer recorded as a win, a
+ *        win without its reward, or a reward that does not exist.
+ *  JB-22 the database refuses a cash confirmation time that contradicts the cash state.
+ *  JB-23 the database refuses a reward or a shared contact whose merchant, campaign or winner is not the
+ *        campaign's and the reward's own.
+ *  JB-24 a stored policy version that sets no exchange rates has none: the sandbox reference rates apply
+ *        only when no version is stored, so a locked charge never names a version that lacks its rate.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { adCreativeReviews, birdCampaigns, birdEvents, birdExposures, birdRewards, businessSubscriptions, commercialLedger, db, offers, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
+import { adCreativeReviews, birdAttempts, birdCampaigns, birdEvents, birdExposures, birdRewardContacts, birdRewards, businessSubscriptions, commercialLedger, db, offers, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
 import { hasAdFreePlan } from "../src/lib/business";
 import "./local-object-storage";
 import app from "../src/app";
@@ -40,6 +47,8 @@ import { uploadListingPhoto } from "./listing-photo-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { createTopupIntent, reconcileAccount, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { marketFor } from "../src/lib/markets";
+import { getCommercialPolicy } from "../src/lib/commercial-policy";
+import { birdFxRateFor } from "../src/lib/ads/bird-fx";
 import { campaignResults } from "../src/lib/promotion-campaigns";
 import {
   BIRD_ALREADY_REDEEMED,
@@ -600,4 +609,72 @@ test("JB-20 the database refuses unlimited prizes without a prize kind, as it do
   await db.update(birdCampaigns).set({ ...unlimited, rewardKind: "COUPON" } as any).where(eq(birdCampaigns.id, draft.id));
   const [row] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
   assert.equal(row!.unlimited, true);
+});
+
+/** True when the error is the database refusing the write by `constraint`. */
+const refusedBy = (constraint: string) => (error: any) => [error?.constraint, error?.cause?.constraint].includes(constraint);
+
+test("JB-21 the database refuses an attempt whose result contradicts it", async () => {
+  const player = await account("attempt-row");
+  await liveCampaign(seller, { rules: question("ما اللون؟", "أحمر"), rewardKind: "COUPON", rewardLabel: "خصم 10%", inventoryTotal: 3 });
+  const shown = await request("/jassim-bird/current", "GET", undefined, player.cookie);
+  const won = await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/answer`, "POST", { answer: "أحمر", idempotencyKey: `k-${randomUUID()}` }, player.cookie);
+  assert.equal(won.data.outcome, "WON", won.raw);
+  const [attempt] = await db.select().from(birdAttempts).where(eq(birdAttempts.rewardId, won.data.rewardId));
+  assert.ok(attempt, "the winning attempt names its reward");
+  const copy = (patch: Record<string, unknown>) => ({ ...attempt!, id: randomUUID(), idempotencyKey: `k-${randomUUID()}`, ...patch });
+  await assert.rejects(db.insert(birdAttempts).values(copy({ correct: false })), refusedBy("bird_attempts_result_valid"), "a wrong answer recorded as a win");
+  await assert.rejects(db.insert(birdAttempts).values(copy({ outcome: "WRONG" })), refusedBy("bird_attempts_result_valid"), "a correct answer recorded as wrong");
+  await assert.rejects(db.insert(birdAttempts).values(copy({ rewardId: null })), refusedBy("bird_attempts_result_valid"), "a win without its reward");
+  await assert.rejects(db.insert(birdAttempts).values(copy({ outcome: "SOLD_OUT" })), refusedBy("bird_attempts_result_valid"), "a sold-out answer holding a reward");
+  await assert.rejects(db.insert(birdAttempts).values(copy({ rewardId: randomUUID() })), refusedBy("bird_attempts_reward_fk"), "a reward that does not exist");
+  await db.insert(birdAttempts).values(copy({ outcome: "SOLD_OUT", rewardId: null }));
+});
+
+test("JB-22 the database refuses a cash confirmation time that contradicts the cash state", async () => {
+  const id = await liveCampaign(seller, { rules: question("نقد؟", "نعم"), rewardKind: "CASH", rewardLabel: "جائزة نقدية", rewardValueMinor: 2_000, inventoryTotal: 5 });
+  const base = { birdCampaignId: id, sellerId: seller.id, kind: "CASH", label: "جائزة نقدية", valueMinor: 2_000, currency: "JOD", status: "ISSUED", expiresAt: new Date(Date.now() + 86_400_000) };
+  const fresh = async () => ({ id: randomUUID(), userId: (await account("cash-time")).id, tokenHash: randomUUID(), codeHash: randomUUID() });
+  const at = new Date();
+  for (const bad of [
+    { cashState: "USER_CONFIRMED", cashUserConfirmedAt: null },
+    { cashState: "NONE", cashUserConfirmedAt: at },
+    { cashState: "MERCHANT_MARKED_PAID", cashUserConfirmedAt: at },
+  ])
+    await assert.rejects(db.insert(birdRewards).values({ ...base, ...bad, ...(await fresh()) } as any), refusedBy("bird_rewards_cash_confirmed_valid"), JSON.stringify(bad));
+  await db.insert(birdRewards).values({ ...base, cashState: "USER_CONFIRMED", cashUserConfirmedAt: at, ...(await fresh()) } as any);
+  await db.insert(birdRewards).values({ ...base, cashState: "MERCHANT_MARKED_PAID", cashUserConfirmedAt: null, ...(await fresh()) } as any);
+});
+
+test("JB-23 the database refuses a reward or a contact that is not the campaign's and the reward's own", async () => {
+  const id = await liveCampaign(seller, { rules: question("هدية؟", "نعم"), rewardKind: "PHYSICAL", rewardLabel: "هدية", inventoryTotal: 5 });
+  const winner = await account("tie-row");
+  const reward = { birdCampaignId: id, userId: winner.id, kind: "PHYSICAL", label: "هدية", status: "ISSUED", expiresAt: new Date(Date.now() + 86_400_000) };
+  const fresh = () => ({ id: randomUUID(), tokenHash: randomUUID(), codeHash: randomUUID() });
+  await assert.rejects(db.insert(birdRewards).values({ ...reward, sellerId: playerA.id, ...fresh() }), refusedBy("bird_rewards_campaign_seller_fk"), "another merchant on the reward");
+  const own = fresh();
+  await db.insert(birdRewards).values({ ...reward, sellerId: seller.id, ...own });
+  const contact = { rewardId: own.id, birdCampaignId: id, sellerId: seller.id, userId: winner.id, phone: "+962790000000", consentVersion: 1, sharedAt: new Date() };
+  for (const bad of [{ sellerId: playerA.id }, { userId: playerB.id }])
+    await assert.rejects(db.insert(birdRewardContacts).values({ ...contact, ...bad }), refusedBy("bird_reward_contacts_reward_fk"), JSON.stringify(bad));
+  const other = await createBirdDraft({ actorId: seller.id, market, listingId: await publish(seller, `منتج آخر ${randomUUID().slice(0, 4)}`) });
+  await assert.rejects(db.insert(birdRewardContacts).values({ ...contact, birdCampaignId: other.id }), refusedBy("bird_reward_contacts_reward_fk"), "another campaign on the contact");
+  await db.insert(birdRewardContacts).values(contact);
+});
+
+test("JB-24 a stored policy version that sets no exchange rates has none", async () => {
+  const stub = (rows: unknown[]) => {
+    const chain: any = { select: () => chain, from: () => chain, where: () => chain, orderBy: () => chain, limit: async () => rows };
+    return chain;
+  };
+  const stored = (policy: object) => [{ marketId: "XX", version: 9, policy, effectiveFrom: new Date(0) }];
+  const bare = await getCommercialPolicy("XX", stub(stored({ welcomeSponsoredSlots: 2 })));
+  assert.equal(bare.version, 9);
+  assert.deepEqual(bare.birdExchangeRates, [], "a version without rates inherits none");
+  assert.equal(birdFxRateFor(bare, "KWD"), null, "so a KWD wallet is refused, never charged at a rate version 9 does not hold");
+  const withRates = await getCommercialPolicy("XX", stub(stored({ birdExchangeRates: [{ currencyCode: "KWD", perJod: "0.4400" }] })));
+  assert.deepEqual(birdFxRateFor(withRates, "KWD"), { currencyCode: "KWD", perJod: "0.4400", policyVersion: 9 });
+  const none = await getCommercialPolicy("XX", stub([]));
+  assert.equal(none.version, 0);
+  assert.ok(birdFxRateFor(none, "KWD"), "with no stored version the sandbox reference rates still apply");
 });
