@@ -197,3 +197,21 @@ test("REF-19: an ordinal whose listing is gone since the list was shown says so,
   // A number past the end of the shown list is no listing of it either.
   assert.equal((resolveListingReference({ message: "الخامس", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-phone", "L-sofa"] }) as { reason?: string }).reason, "NO_CONTEXT");
 });
+
+test("REF-20: «أول مرة» and «first time» are not a pick from the list; «الأول» and «first one» still are", () => {
+  const pick = ["L-bike", "L-phone", "L-sofa"];
+  for (const message of ["هذه أول مرة أروّج فيها", "اول مرة استخدم الاعلانات", "it is my first time promoting", "ثاني مرة اجرب"])
+    assert.equal(parseListingReference(message), null, message);
+  assert.deepEqual(resolveListingReference({ message: "الأول", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-phone", "L-sofa"] }), { status: "UNIQUE", id: "L-phone", via: "ORDINAL" });
+  assert.deepEqual(parseListingReference("first one"), { kind: "ORDINAL", index: 0 });
+  assert.equal(resolveListingReference({ message: "هذه أول مرة أروّج فيها", candidates: [sofa, phone], now: NOW, pendingPickIds: pick }).status, "NONE");
+});
+
+test("REF-21: «days ago» in an extend request is when it was published, never the extension; «one day» is one day", () => {
+  assert.deepEqual(adsCampaignAction("extend the campaign I started 3 days ago by a week"), { kind: "EXTEND", days: 7 });
+  assert.deepEqual(adsCampaignAction("مدد الحملة التي بدأتها قبل 3 ايام اسبوعا"), { kind: "EXTEND", days: 7 });
+  assert.deepEqual(adsCampaignAction("extend my campaign"), { kind: "EXTEND" });
+  assert.deepEqual(adsCampaignAction("for one day"), { kind: "DAYS", days: 1 });
+  assert.deepEqual(adsCampaignAction("extend the campaign by a day"), { kind: "EXTEND", days: 1 });
+});
+

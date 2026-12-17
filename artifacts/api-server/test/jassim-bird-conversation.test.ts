@@ -16,6 +16,7 @@
  *         QR token or code stored in the chat.
  *  JBC-04 the merchant verifies and redeems the winner's code in the chat, once; a repeat is refused.
  *  JBC-05 an unrelated sentence beside an open draft is not taken by the bird.
+ *  JBC-10 a cash amount is the number beside the currency, never another number in the prize line.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
@@ -371,3 +372,14 @@ test("JBC-09 only a missing campaign reads as «no results yet»; any other stat
   await assert.rejects(statsOrNone(Promise.reject(new BirdError(403, "FORBIDDEN", "x"))), (error: any) => error?.code === "FORBIDDEN");
   assert.deepEqual(await statsOrNone(Promise.resolve({ impressions: 3 })), { impressions: 3 });
 });
+
+test("JBC-10 the cash amount is the number beside the currency, never the winners count before it", () => {
+  const parsed = parseBirdFields("الجائزة نقداً لأول 3 فائزين 5 دنانير").patch;
+  assert.equal(parsed.rewardKind, "CASH");
+  assert.equal(parsed.rewardValueMinor, 5_000, "5 JOD, not 3");
+  assert.equal(parseBirdFields("الجائزة 5 دنانير نقداً").patch.rewardValueMinor, 5_000);
+  assert.equal(parseBirdFields("الجائزة: 7 نقدا").patch.rewardValueMinor, 7_000, "a single number with no currency word is the amount");
+  // Two bare numbers and no currency word: no amount is guessed.
+  assert.equal(parseBirdFields("الجائزة نقدا 3 او 5").patch.rewardValueMinor ?? null, null);
+});
+

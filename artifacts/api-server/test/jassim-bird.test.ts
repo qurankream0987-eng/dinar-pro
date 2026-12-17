@@ -33,6 +33,8 @@
  *        campaign's and the reward's own.
  *  JB-25 switching a prize to cash needs the amount in the same edit; an amount given for another
  *        prize kind is not kept, so it can never become the cash value later.
+ *  JB-26 a round already on screen whose campaign's paid window has ended is not shown again: it ends
+ *        as the merchant's (no cooldown) and another playable campaign is served in its place.
  *  JB-24 a stored policy version that sets no exchange rates has none: the sandbox reference rates apply
  *        only when no version is stored, so a locked charge never names a version that lacks its rate.
  */
@@ -696,4 +698,21 @@ test("JB-25 switching a prize to cash needs its amount in the same edit; an amou
   await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardLabel: "جائزة نقدية" } });
   const [kept] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
   assert.equal(kept!.rewardValueMinor, 2_000, "a later edit of a cash prize keeps its amount");
+});
+
+test("JB-26 a round on screen whose campaign has ended is not shown again; another campaign is served instead", async () => {
+  const player = await account("ended-round");
+  const other = await liveCampaign(seller, { rules: question("سؤال آخر؟", "نعم"), rewardKind: "DIGITAL", rewardLabel: "بطاقة", inventoryTotal: 3 });
+  const ending = await liveCampaign(seller, { rules: question("ما لون العلبة؟", "أحمر"), rewardKind: "DIGITAL", rewardLabel: "بطاقة", inventoryTotal: 3 });
+  const t0 = new Date();
+  const shown = await serveAutomaticBird({ userId: player.id, market, now: t0 });
+  assert.equal((shown as any).bird?.campaign?.id, ending, JSON.stringify(shown));
+  // The paid window ends while the round is still on screen; the other campaign is live again.
+  await db.update(birdCampaigns).set({ endsAt: new Date(t0.getTime() + 10_000) }).where(eq(birdCampaigns.id, ending));
+  await db.update(birdCampaigns).set({ status: "ACTIVE" }).where(eq(birdCampaigns.id, other));
+  const later = await serveAutomaticBird({ userId: player.id, market, now: new Date(t0.getTime() + 20_000) });
+  assert.equal(later.status, "SHOW", JSON.stringify(later));
+  assert.equal((later as any).bird.campaign.id, other, "the ended campaign is never offered as playable");
+  const [round] = await db.select().from(birdExposures).where(eq(birdExposures.id, (shown as any).bird.exposureId));
+  assert.equal(round!.endReason, "CAMPAIGN_ENDED", "the ended round is the merchant's, so it starts no cooldown");
 });
