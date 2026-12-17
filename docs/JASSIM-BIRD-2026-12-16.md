@@ -426,3 +426,29 @@ Evidence at `8dbfb8e`: typecheck clean (api-server, web, db); `development-tls` 
 `ads-listing-reference` 17/17, Bird chain 33/33, `jassim-ads-card-continuity` 9/9, `jassim-ads-cpc-wallet` 9/9,
 `ads-audience-serving` 7/7. Full combined chain: 36/40, failing only the same 4 files and 12 tests as the
 baseline. Browser run 49929685512: Bird journey 83/83.
+
+## 24. Second automated review of PR #8 (Graphify), fixed in `977a9ef`
+
+Each finding was checked against the code first. Each new server test fails on the previous code.
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| «موافق» can charge a catalog price changed since the quote | real | the wallet takes the amount shown; a different amount is refused, nothing charged, new price told (W-08, CE-10) |
+| A retried paid authorisation can be refused with «لم يُخصم أي مبلغ» | real | idempotent replay checked before every gate (W-09) |
+| A paused campaign can be bought again | partly: the unique index already blocked it, as a database error | duplicate check covers PENDING_PAYMENT, ACTIVE, PAUSED; clean refusal (W-10) |
+| `bird_campaigns_cash_value_valid` passes on NULL amount or currency | real | migration 0106 adds `IS NOT NULL` guards, NOT VALID then validated (phase-c JBC-01) |
+| «سلم» with Arabic-Indic digits on a verification card only verifies | real | the redeem branch reads digits like the others (JBC-04) |
+| Bird strip clears a new bird on the previous countdown's 0 | real (showed as a flicker and an extra request) | countdown derived in render; no unit harness renders the strip |
+| Reward pass sheet takes a late answer for a reward it left | real | answers for another reward are dropped; no automated test |
+| Name picked during a choice list is not checked against the list | by design | resolves only among the seller's own listings and opens a draft; paying needs its own «موافق» |
+| Ordinal with no shown list returns NONE | by design | the caller lists the products and asks |
+| Two scan loops after a fast stop and restart (P3) | optional | a second read-only verify at most; not changed |
+
+Migration 0106 (`0106_jassim_bird_cash_value_not_null`): replaces one CHECK on `bird_campaigns` with a strictly
+narrower one for rows the application never writes. Rollback: restore the 0103 CHECK.
+
+Evidence at `977a9ef`: typecheck clean (api-server, web, db); `development-tls` 7/7, `readiness` 16/16,
+`ads-listing-reference` 17/17, `jassim-ads-wallet` 10/10, `jassim-ads-card-continuity` 10/10,
+`jassim-ads-cpc-wallet` 9/9, `jassim-ads-season-category` 8/8, `ads-audience-serving` 7/7, Bird chain 33/33.
+Full combined chain: 36/40, failing only the same 4 files and 12 tests as the baseline. Browser run
+49937903380: Bird journey 83/83.
