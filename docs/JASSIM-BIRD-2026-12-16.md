@@ -452,3 +452,28 @@ Evidence at `977a9ef`: typecheck clean (api-server, web, db); `development-tls` 
 `jassim-ads-cpc-wallet` 9/9, `jassim-ads-season-category` 8/8, `ads-audience-serving` 7/7, Bird chain 33/33.
 Full combined chain: 36/40, failing only the same 4 files and 12 tests as the baseline. Browser run
 49937903380: Bird journey 83/83.
+
+## 25. Third automated review of PR #8 (Graphify), fixed in `6368606`
+
+Each finding was checked against the code first. Each new server test fails on the previous code
+(log `failbefore-r3`), and passes after the fix.
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| A listing unpublished or stopped by review can still award a prize to a round already on screen | real | `answerBird` applies the serving rules to the listing; the round ends as the merchant's, nothing is issued (JB-15) |
+| «الحلوى» or «محلنا» in a Bird question splits the question at «حل» | real | the answer keyword is a whole word (JBC-01) |
+| «120 days ago» is read as 20 days | real | the English count starts at a word boundary and takes up to three digits; the Arabic pattern already starts after «قبل/من» (REF-18) |
+| Wallet status says a provider is configured from an environment variable alone | real (status only; money was already gated by the sandbox mode) | no provider registry exists in this release, so the status never says configured (W-01) |
+| Draft lookup returns the per-day price for per-click campaigns | real but unread | the unused field is removed; its only caller reads the id, status and end date |
+| The manual campaign list stays hidden after one round | real | the list comes back after the outcome (browser check «manual: the list comes back after the outcome») |
+| Rounds ended by a merchant edit or pause start no cooldown | by design | an answered round ends at once with its own reason; only rounds the viewer did not finish are ended by the merchant |
+| Any short reply is claimed as a product choice | no change | a reply that names no listing returns null from the Ads turn, and the router goes on to the next handler |
+| An expired automatic round blocks new ones | no change | every serve and answer closes expired rounds under the per-user lock first (JB-05 shows a new bird after expiry) |
+| A number beats «two weeks» in a mixed sentence | by design | the number the seller wrote wins, as in Arabic; the card shows the days before any «موافق» |
+
+No migration in this round. Evidence at `6368606`: typecheck clean (api-server, web, db);
+`ads-listing-reference` 18/18, `jassim-ads-wallet` 10/10, `jassim-ads-card-continuity` 10/10,
+`jassim-ads-cpc-wallet` 9/9, `jassim-ads-reference-scenarios` 7/7, `development-tls` 7/7,
+`readiness` 16/16, Bird chain 34/34 (15 + 5 + 9 + 5). Full combined chain: 36/40, failing only the
+same 4 files and 12 tests as the baseline. Browser run 49945445355: Bird journey 84/84, with no page
+errors, console errors or external requests.
