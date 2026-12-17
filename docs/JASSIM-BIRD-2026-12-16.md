@@ -611,3 +611,25 @@ No migration. Evidence at `71386bf`: typecheck clean. `jassim-bird` 25/25,
 `jassim-bird-pricing` 9/9 (log `r7-after`). Full combined chain: 36/40 suites, 376 passing, failing
 only the same 4 files and 12 tests as the baseline (log `cmp-71386bf-full`), with no outbound calls.
 Browser run 49975980099 at `71386bf`: Bird journey 88/88, with no page errors, console errors or external requests.
+
+## 31. Eighth automated review of PR #8 (Graphify), fixed in `38e17cb`
+
+The review of `0b5d5ca` posted seven findings. Each was checked against the code. The tests came
+first, alone, in `4623b92`: JB-26, JBC-10, REF-20 and REF-21 fail there (log `r8-fail-before`).
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| A round on screen stays playable after its campaign ends | real | serving runs an open round through the checks an answer meets; a round that fails them ends as the merchant's (no cooldown) and another campaign is served (JB-26) |
+| The cash amount is the first number in the prize line | real | the amount is the number beside the currency word, or the line's only number; several bare numbers give no amount (JBC-10) |
+| «أول مرة» is read as a pick from the shown list | real | ordinals that count occasions («أول مرة», «ثاني مرة», «first time») are not a pick; «الأول» and «first one» still are (REF-20) |
+| «N days» matches inside other phrases | partly real: the DAYS path already strips «days ago»; the EXTEND path did not | an extend request reads its length without the when-published phrases, and «a/one day» is one day (REF-21) |
+| A date with separators is refused as a phone number | not changed: deliberate | Kuwaiti numbers are 8 digits, so the floor stays; a date exemption would pass landlines shaped like dates |
+| PROVIDER_VERIFIED is exempt from the cash-time check (repeat) | not changed: deliberate | the schema comment now says what the exemption is for |
+| The paid window starts at payment while a creative waits for review | held for the owner | a choice about money: start at approval, refuse payment until approval, or return unused days |
+
+No migration. Evidence at `38e17cb`: typecheck clean. `jassim-bird` 26/26,
+`jassim-bird-conversation` 10/10, `ads-listing-reference` 21/21, `ads-lifecycle-intent` 5/5,
+`jassim-bird-phase-c` 5/5, `jassim-ads-card-continuity` 10/10 (logs `r8-after`, `r8-after-ref`). Full
+combined chain: 36/40 suites, 380 passing, failing only the same 4 files and 12 tests as the baseline
+(log `cmp-38e17cb-full`), with no outbound calls. Browser run 49982647448 at `38e17cb`: Bird journey
+88/88, with no page errors, console errors or external requests.
