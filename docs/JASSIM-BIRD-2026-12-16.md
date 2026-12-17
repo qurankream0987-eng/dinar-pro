@@ -560,3 +560,33 @@ suites, 368 passing, failing only the same 4 files and 12 tests as the baseline 
 `cmp-0a27f82-full`), with no outbound calls. Browser run 49962397212 at `5e034e3`: Bird journey 88/88
 (the 87 before and the scan check), with no page errors, console errors or external requests;
 `batch1-ads-browser-journey` and `jassim-ads-plan-browser-journey` passed.
+
+## 29. Sixth automated review of PR #8 (Graphify), fixed in `aa76eef`
+
+The review of `c28a2f5` posted eight findings. Each was checked against the code. The tests came
+first, alone, in `ac20a9d`, on the unchanged code: JB-21, JB-22, JB-23 and JB-24 fail there (log
+`r6-fail-before-bird`, «Missing expected rejection» for the first three, the inherited rates for JB-24).
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| An attempt can be WON or SOLD_OUT while marked incorrect | real at the database (the application writes them consistently) | migration 0109 `bird_attempts_result_valid`: WRONG exactly when incorrect, WON exactly when the attempt names its reward (JB-21) |
+| `bird_attempts.reward_id` has no foreign key (reported twice, on the schema and on 0103) | real at the database | 0109 `bird_attempts_reward_fk`; the reward row is written first in the same transaction (JB-21) |
+| The cash confirmation time is not tied to the cash state | real at the database | 0109 `bird_rewards_cash_confirmed_valid`: a time exactly in USER_CONFIRMED, none in NONE or MERCHANT_MARKED_PAID; PROVIDER_VERIFIED, which nothing writes, is left free (JB-22) |
+| A reward's and a contact's merchant are not tied to the campaign's | real at the database | 0109: `bird_rewards_campaign_seller_fk` to bird_campaigns (id, seller_id), and `bird_reward_contacts_reward_fk` tying the contact's reward, campaign, merchant and winner to the reward's own row, each backed by a unique index (JB-23) |
+| A stored policy version without exchange rates inherits the unconfirmed sandbox rates | real: a charge locked at version N could name a rate version N does not hold | a stored version now carries only the rates it sets; with no stored version the v0 sandbox rates still apply. A market whose stored version sets none refuses a foreign wallet (NO_RATE, no charge) until the commercial admin adds rates (JB-24) |
+| An unlimited prize with no kind passes the check (on 0103) | already fixed in `5e034e3` by 0108 (JB-20) | none |
+| A title match outside the time window is offered with the time match | not changed: deliberate | the union only ever produces AMBIGUOUS, so the seller chooses; nothing is picked or charged from it, and dropping either signal would resolve «the sofa I posted yesterday» to yesterday's other listing without asking |
+
+Migration 0109 rollback: drop the five constraints (`bird_attempts_result_valid`,
+`bird_attempts_reward_fk`, `bird_rewards_cash_confirmed_valid`, `bird_rewards_campaign_seller_fk`,
+`bird_reward_contacts_reward_fk`), then the two indexes (`bird_campaigns_id_seller_unique`,
+`bird_rewards_contact_key_unique`). No row changed. The two unique indexes are built without
+CONCURRENTLY and briefly lock `bird_campaigns` and `bird_rewards` for writes; both tables are new in
+this PR and empty in Acceptance and Production. It was applied only to disposable local databases.
+
+Evidence at `aa76eef`: typecheck clean. Bird suites alone: `jassim-bird` 24/24,
+`jassim-bird-conversation` 7/7, `jassim-bird-phase-c` 5/5, `jassim-bird-pricing` 9/9,
+`development-tls` 7 passed (live TLS skipped as before), `readiness` 16/16 (log `r6-after-bird`).
+Full combined chain: 36/40 suites, 372 passing, failing only the same 4 files and 12 tests as the
+baseline (log `cmp-aa76eef-full`), with no outbound calls. Browser run 49969629699 at `aa76eef`:
+Bird journey 88/88, with no page errors, console errors or external requests.
