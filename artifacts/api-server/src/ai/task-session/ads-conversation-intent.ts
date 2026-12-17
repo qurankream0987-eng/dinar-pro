@@ -82,6 +82,7 @@ export function adsDaysIn(message: string): number | null {
     return Number.isInteger(days) && days >= 1 && days <= 365 ? days : null;
   }
   for (const [pattern, days] of DAY_WORDS) if (pattern.test(text)) return days;
+  if (/\b(?:a|one)\s+day\b/iu.test(text)) return 1;
   if (/\b(?:a|one)\s+week\b/iu.test(text)) return 7;
   if (/\btwo\s+weeks\b/iu.test(text)) return 14;
   if (/\b(?:a|one)\s+month\b/iu.test(text)) return 30;
@@ -115,7 +116,8 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
 
   // More of the same campaign: a fixed-price placement grows by duration, paid as one more period.
   if (EXTEND.test(text)) {
-    const days = adsDaysIn(text);
+    // «I started it 3 days ago» says when, not how long: the extension is read without it.
+    const days = adsDaysIn(stripListingReferenceText(text));
     return { kind: "EXTEND", ...(days !== null ? { days } : {}) };
   }
 

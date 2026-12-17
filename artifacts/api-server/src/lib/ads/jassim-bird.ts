@@ -958,6 +958,14 @@ async function cooldownUntil(tx: Tx, userId: string): Promise<Date | null> {
   return last?.endedAt ? new Date(last.endedAt.getTime() + BIRD_COOLDOWN_MS) : null;
 }
 
+/** Whether a round already on screen may still be answered: the checks `answerBird` applies. */
+async function roundStillPlayable(tx: Tx, campaign: CampaignRow | undefined, exposure: { rulesVersion: number }, now: Date) {
+  if (!campaign || !(campaign.status === "ACTIVE" || campaign.status === "EXHAUSTED") || !campaign.endsAt || campaign.endsAt <= now) return false;
+  if (campaign.rulesVersion !== exposure.rulesVersion) return false;
+  const [listing] = await tx.select({ status: offers.status }).from(offers).where(eq(offers.id, campaign.listingId));
+  return listing?.status === "PUBLISHED" && !(await listingsStoppedByReview([campaign.listingId])).has(campaign.listingId);
+}
+
 /** Campaigns this user may play now: live, in window, stock left, not their own, still published. */
 async function playableCampaigns(tx: Tx, userId: string, market: Market, now: Date) {
   // The filters below run on pages of live campaigns, so a page of campaigns this user cannot play
@@ -1044,12 +1052,18 @@ export async function serveAutomaticBird(input: { userId: string; market: Market
       .where(and(eq(birdExposures.userId, input.userId), eq(birdExposures.mode, "AUTO"), isNull(birdExposures.endedAt)))
       .limit(1);
     if (open) {
-      const [campaign] = await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, open.birdCampaignId));
-      const [participation] = await tx
-        .select()
-        .from(birdParticipations)
-        .where(and(eq(birdParticipations.birdCampaignId, open.birdCampaignId), eq(birdParticipations.userId, input.userId)));
-      return { status: "SHOW", bird: await viewOf(tx, open, campaign as CampaignRow, participation ?? null, now) } as const;
+      const [campaign] = (await tx.select().from(birdCampaigns).where(eq(birdCampaigns.id, open.birdCampaignId))) as CampaignRow[];
+      // The same test an answer meets: a round whose campaign has ended, changed its question or lost
+      // its listing is not shown as playable. It ends as the merchant's (no cooldown) and serving
+      // goes on to another campaign.
+      if (await roundStillPlayable(tx, campaign, open, now)) {
+        const [participation] = await tx
+          .select()
+          .from(birdParticipations)
+          .where(and(eq(birdParticipations.birdCampaignId, open.birdCampaignId), eq(birdParticipations.userId, input.userId)));
+        return { status: "SHOW", bird: await viewOf(tx, open, campaign!, participation ?? null, now) } as const;
+      }
+      await endExposure(tx, open.id, now, "CAMPAIGN_ENDED");
     }
     const until = await cooldownUntil(tx, input.userId);
     // The time left is given as the server counts it, so a page on a clock that differs waits it out.

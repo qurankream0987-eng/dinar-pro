@@ -126,12 +126,14 @@ export function parseListingReference(message: string): ListingReference | null 
   if (/(?:^|\s)(?:هذا|هذه|هذي|هاد|هادا|هاي)\s*(?:ال)?(?:منتج|اعلان|خدمه|عرض|بضاعه)|(?:^|\s)هال(?:منتج|اعلان|خدمه|عرض)|this\s+(?:product|listing|item|one)/u.test(text))
     return { kind: "IN_VIEW" };
 
+  // «أول مرة», «ثاني مرة», «first time» count occasions, not the shown list.
+  const notOccasion = "(?!\\s*(?:مره|مرات|مرتين|time|times)(?:\\s|$))";
   const ordinal: [RegExp, number][] = [
-    [/(?:^|\s)(?:لل|ل|ال)?(?:اول|الاولى|first)(?:\s|$)/u, 0],
-    [/(?:^|\s)(?:لل|ل|ال)?(?:ثاني|الثانيه|second)(?:\s|$)/u, 1],
-    [/(?:^|\s)(?:لل|ل|ال)?(?:ثالث|الثالثه|third)(?:\s|$)/u, 2],
-    [/(?:^|\s)(?:لل|ل|ال)?(?:رابع|الرابعه|fourth)(?:\s|$)/u, 3],
-    [/(?:^|\s)(?:لل|ل|ال)?(?:خامس|الخامسه|fifth)(?:\s|$)/u, 4],
+    [new RegExp(`(?:^|\\s)(?:لل|ل|ال)?(?:اول|الاولى|first)${notOccasion}(?:\\s|$)`, "u"), 0],
+    [new RegExp(`(?:^|\\s)(?:لل|ل|ال)?(?:ثاني|الثانيه|second)${notOccasion}(?:\\s|$)`, "u"), 1],
+    [new RegExp(`(?:^|\\s)(?:لل|ل|ال)?(?:ثالث|الثالثه|third)${notOccasion}(?:\\s|$)`, "u"), 2],
+    [new RegExp(`(?:^|\\s)(?:لل|ل|ال)?(?:رابع|الرابعه|fourth)${notOccasion}(?:\\s|$)`, "u"), 3],
+    [new RegExp(`(?:^|\\s)(?:لل|ل|ال)?(?:خامس|الخامسه|fifth)${notOccasion}(?:\\s|$)`, "u"), 4],
   ];
   const ord = ordinal.find(([pattern]) => pattern.test(text));
   if (ord) return { kind: "ORDINAL", index: ord[1] };

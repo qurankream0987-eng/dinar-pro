@@ -173,7 +173,11 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
     const label = untilNextField(reward[1]!).replace(/\s+/g, " ").trim();
     if (label) {
       const folded = normalizeBirdText(label);
-      const amount = folded.match(/(\d+(?:\.\d+)?)\s*(?:دينار|دنانير|د\s*ا|jod|ريال|دولار)?/u);
+      // The amount is the number beside the currency word; with none, the label's only number. Any
+      // other number (a winners count, «لأول 3») is never taken as the prize's value.
+      const numbers = folded.match(/\d+(?:\.\d+)?/gu) ?? [];
+      const beside = folded.match(/(\d+(?:\.\d+)?)\s*(?:دينار|دنانير|د\s*ا|jod|ريال|دولار)/u);
+      const amount = beside ?? (numbers.length === 1 ? [numbers[0]!, numbers[0]!] : null);
       let kind: BirdRewardKind = "PHYSICAL";
       if (/(?:نقد|نقدي|نقدا|كاش|مبلغ|دينار|دنانير)/u.test(folded) && amount) kind = "CASH";
       else if (/(?:كوبون|قسيمه|كود\s+خصم|رمز\s+خصم|خصم)/u.test(folded)) kind = "COUPON";

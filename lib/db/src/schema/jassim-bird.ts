@@ -187,7 +187,8 @@ export const birdRewards = pgTable(
     check("bird_rewards_redeemed_valid", sql`(${t.status} = 'REDEEMED') = (${t.redeemedAt} IS NOT NULL AND ${t.redeemedBy} IS NOT NULL)`),
     check("bird_rewards_cash_state_valid", sql`${t.cashState} IN ('NONE', 'MERCHANT_MARKED_PAID', 'USER_CONFIRMED', 'PROVIDER_VERIFIED')`),
     check("bird_rewards_cash_only", sql`${t.kind} = 'CASH' OR ${t.cashState} = 'NONE'`),
-    // 0109: the winner's confirmation time exists exactly in USER_CONFIRMED; the merchant is the campaign's.
+    // 0109: outside PROVIDER_VERIFIED (which nothing writes yet; the provider path will bring its own
+    // time and check), the winner's confirmation time exists exactly in USER_CONFIRMED. The merchant is the campaign's.
     check("bird_rewards_cash_confirmed_valid", sql`${t.cashState} = 'PROVIDER_VERIFIED' OR (${t.cashState} = 'USER_CONFIRMED') = (${t.cashUserConfirmedAt} IS NOT NULL)`),
     uniqueIndex("bird_rewards_contact_key_unique").on(t.id, t.birdCampaignId, t.sellerId, t.userId),
     foreignKey({ name: "bird_rewards_campaign_seller_fk", columns: [t.birdCampaignId, t.sellerId], foreignColumns: [birdCampaigns.id, birdCampaigns.sellerId] }),

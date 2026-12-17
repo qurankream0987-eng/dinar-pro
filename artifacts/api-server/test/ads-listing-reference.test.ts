@@ -204,7 +204,8 @@ test("REF-20: «أول مرة» and «first time» are not a pick from the list;
     assert.equal(parseListingReference(message), null, message);
   assert.deepEqual(resolveListingReference({ message: "الأول", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-phone", "L-sofa"] }), { status: "UNIQUE", id: "L-phone", via: "ORDINAL" });
   assert.deepEqual(parseListingReference("first one"), { kind: "ORDINAL", index: 0 });
-  assert.equal(resolveListingReference({ message: "هذه أول مرة أروّج فيها", candidates: [sofa, phone], now: NOW, pendingPickIds: pick }).status, "NONE");
+  // The sentence names no listing at all, so nothing is picked from the shown list.
+  assert.equal(resolveListingReference({ message: "هذه أول مرة أروّج فيها", candidates: [sofa, phone], now: NOW, pendingPickIds: pick }).status, "UNSPECIFIED");
 });
 
 test("REF-21: «days ago» in an extend request is when it was published, never the extension; «one day» is one day", () => {
