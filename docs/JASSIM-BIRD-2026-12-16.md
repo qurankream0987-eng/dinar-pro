@@ -670,3 +670,30 @@ No migration. Evidence at `497666d`: typecheck clean. `jassim-bird` 30/30, `jass
 failing only the same 4 files and 12 tests as the baseline (log `cmp-497666d-full`), with no outbound
 calls. Browser run 49995836813 at `497666d`: Bird journey 88/88, with no page errors, console errors or
 external requests.
+
+## 34. The same review's other seven findings, fixed in `40ac56f`
+
+The review of `cf057d6` also posted seven findings on other files. The tests came first, alone, in
+`e3c8e52`: JB-31, JBC-11, W-12 and CP-10 fail there (log `r10b-fail-before`).
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| A decimal prize («2.5 دينار») is read as 5 | real | the decimal point between digits survives normalisation; 2.5 is 2.500 (JBC-11) |
+| An attempt can point at another player's or campaign's reward | real | migration 0110: composite FK on (reward, campaign, player) over a new unique key (JB-31) |
+| A retried wallet authorisation calls a paused campaign live | real | the replay returns the campaign's current state and the reply names it (W-12) |
+| A click made at once after the ad is shown is charged | real | the attribution token carries the time the ad was served; the click is CLICK_TOO_SOON and not charged (CP-10) |
+| The QR scan stops on its first frame before the video mounts | real | the loop waits for the video while its own stream is live; browser run covers it |
+| No stored policy row applies the sandbox rates | not changed | deliberate and asserted by JB-24; sandbox wallet only; the owner confirms rates before live money |
+| Doubled backslashes in the hide-card pattern | not changed: not a bug | the template literal yields `\s`; checked against English and Arabic phrasings |
+
+Migration `0110_jassim_bird_attempt_reward_owner` adds `bird_rewards_owner_key_unique` and
+`bird_attempts_reward_owner_fk` (added NOT VALID, then validated). Rollback: drop the foreign key, then
+the unique index. Applied only to the disposable loopback database.
+
+Evidence at `40ac56f`: typecheck clean. `jassim-bird` 31/31, `jassim-bird-conversation` 11/11,
+`jassim-ads-wallet` 12/12, `jassim-ads-cpc-wallet` 10/10, `jassim-bird-phase-c` 5/5,
+`jassim-ads-conversation-integration` 17/17, `readiness` 16/16, `development-tls` 7 passing with its
+live TLS check skipped as before (log `r10b-after`). Full combined chain: 36/40 suites, 388 passing,
+failing only the same 4 files and 12 tests as the baseline (log `cmp-40ac56f-full`), with no outbound
+calls. Browser run 49998278692 at `40ac56f`: Bird journey 88/88, with no page errors, console errors or
+external requests.
