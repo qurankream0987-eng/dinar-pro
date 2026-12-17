@@ -520,3 +520,43 @@ Evidence at `3677854`: typecheck clean (api-server, web, db); Bird chain 39/39 (
 `ads-listing-reference` 19/19, `readiness` 16/16, `development-tls` 7/7. Full combined chain: 36/40
 suites, 363 passing, failing only the same 4 files and 12 tests as the baseline. Browser run
 49954744441: Bird journey 87/87, with no page errors, console errors or external requests.
+
+## 28. Fifth automated review of PR #8 (Graphify), fixed in `5e034e3`
+
+The review of `9355cc0` posted eight findings. Each was checked against the code. The tests came
+first, alone, in `d0e6ed4`, on the unchanged code: AU-08, AU-09, REF-DB-08, JB-20 and JBC-07 fail
+there (logs `failbefore-r5` and `failbefore-r5-au08-welcome`; JB-20 can only pass once migration 0108
+exists). Browser run 49961791413 on `d0e6ed4` failed the new scan check: two quick taps opened two
+cameras, and one was still on after stopping.
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| A winner can share a phone number that is not theirs | real | **not changed: waiting for the owner's decision** (share only the account's own verified number, keep free typing with a confirmation, or verify a typed number by SMS code) |
+| The frequency cap is applied after the 50 newest campaigns are read, so capped ones can hide an older uncapped one | real | the cap, the viewer's own campaigns and (for display) Product Boost are conditions of the campaign query itself; each candidate counts its impressions through the `(promotion_id, event_type)` index (AU-08: an older campaign behind 50 capped ones still serves on the top bar and in welcome cards) |
+| A saved result reopened later shows its ad to a viewer who has since subscribed or turned ads off | real | a restored ad is shown only when the viewer may see ads now: no ad-free plan, and both sponsored search and sponsored recommendations on (a stored result does not say which it came from). Otherwise the ad is left out, never put into the organic part. The viewer is now passed on every reopening path: `getResource`, compare, the result set, the restored conversation and the buyer's comparison (AU-09, including `getResource` itself) |
+| A campaign reference only looks at the seller's 60 newest listings | real for sellers with more than 60 | a reference is resolved over all of the seller's listings in the market, reading only id, title, status and publication time; the choices offered stay capped (REF-DB-08: «روج المنتج اللي نشرته 100 days ago» behind 60 newer ones) |
+| An unlimited prize with no prize kind passes the database check | real at the database (the application already refuses it) | migration 0108 replaces `bird_campaigns_unlimited_valid` with the same check plus `reward_kind IS NOT NULL`; NOT VALID, then validated (JB-20) |
+| «العب الأولى» starts the first campaign of a fresh list, which may differ from the one shown | real when no list was shown or another card came in between | a numbered pick reads the last list this user was shown in the conversation; with none, the list is shown and nothing starts (JBC-07) |
+| The countdown ignores a fresh time-left reading for the same bird | real, minor | the deadline follows `msLeft` too; no automated test, because the page never receives a second reading for the same bird today |
+| Merchant figures do not follow newer stats (P3) | real | newer figures replace the shown ones; a card without figures keeps them; no automated test |
+| A second tap while the camera is opening opens a second camera (P3) | real | a tap while the camera is opening or open does nothing (browser «scan: a double tap opens the camera once and stopping releases it», with a fake slow camera) |
+
+Three test fixes followed, with no product change. In `227a857`, AU-08 pauses only active campaigns:
+finished rows from other suites cannot be paused by rule, and in the full chain the broader update
+was refused. In `0a27f82`, account registration in the Ads suites (`ads-harness`) and in
+`jassim-bird-conversation` moves to the next phone number when the one it picked is already taken.
+Their number ranges overlap, and in one chain database a number another suite registered was refused
+with 409, which stopped a suite before its first test at random (it stopped `jassim-bird-conversation`
+and `jassim-ads-cpc-wallet` in two runs). Any other refusal still fails the test. `0ef1aa5` tried a
+separate range instead; its numbers were not valid Kuwaiti numbers, and `0a27f82` reverts it.
+
+Migration 0108 rollback: drop `bird_campaigns_unlimited_valid` and add it back without the
+`reward_kind IS NOT NULL` guard (the 0103 form). It was applied only to disposable local databases.
+
+Evidence at `0a27f82` (code as at `5e034e3`): typecheck clean (api-server, web, db). New and changed
+suites alone: `ads-audience-serving` 9/9, `jassim-ads-reference-scenarios` 8/8, `jassim-bird` 20/20,
+`jassim-bird-conversation` 7/7, `development-tls` 7 passed (its live TLS check is skipped without that database, as before), `readiness` 16/16. Full combined chain: 36/40
+suites, 368 passing, failing only the same 4 files and 12 tests as the baseline (log
+`cmp-0a27f82-full`), with no outbound calls. Browser run 49962397212 at `5e034e3`: Bird journey 88/88
+(the 87 before and the scan check), with no page errors, console errors or external requests;
+`batch1-ads-browser-journey` and `jassim-ads-plan-browser-journey` passed.
