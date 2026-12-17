@@ -33,23 +33,28 @@ export type Actor = { id: string; cookie: string };
 const phoneBase = 51_770_000 + ((Date.now() + process.pid) % 9_000);
 let offset = 0;
 export async function account(label: string): Promise<Actor> {
-  const phoneNumber = String(phoneBase + 3 * offset++);
-  const s = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
-  const v = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: s.data.challengeId, code: s.data.developmentCode });
-  const password = `Ad-${randomUUID().slice(0, 12)}!`;
-  const c = await request("/auth/register", "POST", {
-    displayName: `AdsWallet ${label}`,
-    accountCountry: "KW",
-    phoneCountryCode: "+965",
-    phoneNumber,
-    password,
-    confirmPassword: password,
-    acceptTerms: true,
-    verificationToken: v.data.verificationToken,
-  });
-  assert.equal(c.status, 201, c.raw);
-  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
-  return { id: c.data.user.id, cookie: c.cookie };
+  // Suites that run in one chain share a database, and their number ranges can overlap: a number
+  // another suite already registered is refused (409), so the next free number is taken instead.
+  for (let attempt = 0; ; attempt++) {
+    const phoneNumber = String(phoneBase + 3 * offset++);
+    const s = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+    const v = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: s.data.challengeId, code: s.data.developmentCode });
+    const password = `Ad-${randomUUID().slice(0, 12)}!`;
+    const c = await request("/auth/register", "POST", {
+      displayName: `AdsWallet ${label}`,
+      accountCountry: "KW",
+      phoneCountryCode: "+965",
+      phoneNumber,
+      password,
+      confirmPassword: password,
+      acceptTerms: true,
+      verificationToken: v.data.verificationToken,
+    });
+    if (c.status === 409 && attempt < 20) continue;
+    assert.equal(c.status, 201, c.raw);
+    assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
+    return { id: c.data.user.id, cookie: c.cookie };
+  }
 }
 export async function publish(seller: Actor, title: string, price: string, category: { label: string; id: string } = { label: "إلكترونيات", id: "electronics" }) {
   const photo = await uploadListingPhoto(base, seller.cookie);
