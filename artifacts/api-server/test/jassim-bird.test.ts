@@ -40,6 +40,9 @@
  *  JB-27 a stored policy version that fails validation never brings back the sandbox reference rates:
  *        a foreign wallet is refused until a valid version sets its rate.
  *  JB-28 a hint made only of spaces is left out, as an unused answer slot is; it is not an empty hint.
+ *  JB-29 more winners on a sold-out campaign whose paid window has ended do not make it active again.
+ *  JB-30 approving an already-paid campaign again reports its real state (paused stays paused) and
+ *        charges nothing.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
@@ -738,4 +741,24 @@ test("JB-28 a hint made only of spaces is left out; the question still saves", (
   assert.equal(rules.stages[0]!.hint, undefined, "a blank hint is dropped, not refused as empty");
   const kept = validateRules("SINGLE_QUESTION", { stages: [{ prompt: "ما لون السماء؟", answers: ["أزرق"], hint: "  لون البحر  " }] });
   assert.equal(kept.stages[0]!.hint, "لون البحر");
+});
+
+test("JB-29 more winners on a sold-out campaign whose paid window has ended do not make it active again", async () => {
+  const id = await liveCampaign(seller, { rules: question("ما الشكل؟", "دائرة"), rewardKind: "DIGITAL", rewardLabel: "بطاقة", inventoryTotal: 3 });
+  const hourAgo = new Date(Date.now() - 3_600_000);
+  await db.update(birdCampaigns).set({ status: "EXHAUSTED", issuedCount: 3, startsAt: new Date(hourAgo.getTime() - 3_600_000), endsAt: hourAgo }).where(eq(birdCampaigns.id, id));
+  const after = await updateBirdCampaign({ actorId: seller.id, id, patch: { inventoryTotal: 5 } }).catch((error) => error);
+  const [row] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, id));
+  assert.notEqual(row!.status, "ACTIVE", `an ended paid window is never revived by more stock (${JSON.stringify(after?.status ?? after?.code)})`);
+});
+
+test("JB-30 approving an already-paid campaign again reports its real state and charges nothing", async () => {
+  const id = await liveCampaign(seller, { rules: question("ما الطعم؟", "حلو"), rewardKind: "DIGITAL", rewardLabel: "بطاقة", inventoryTotal: 3 });
+  await setBirdCampaignPaused({ actorId: seller.id, id, paused: true });
+  const before = await db.select().from(commercialLedger).where(eq(commercialLedger.idempotencyKey, `bird-wallet:${id}`));
+  const again = await approveBirdCampaign({ actorId: seller.id, market, id });
+  assert.equal(again.status, "PAUSED", "a paused campaign is not reported as active");
+  assert.equal((again as any).created, false);
+  const after = await db.select().from(commercialLedger).where(eq(commercialLedger.idempotencyKey, `bird-wallet:${id}`));
+  assert.equal(after.length, before.length, "a repeat charges nothing");
 });
