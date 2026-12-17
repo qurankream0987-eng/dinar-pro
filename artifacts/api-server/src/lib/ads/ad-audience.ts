@@ -6,8 +6,8 @@
  *   - a campaign already shown to this viewer `cap` times in the last 24 hours is not shown again.
  * Every check reads only; nothing here records or charges anything.
  */
-import { and, count, eq, gt, inArray } from "drizzle-orm";
-import { db, promotionAttributions } from "@workspace/db";
+import { and, count, eq, gt, inArray, sql, type SQL } from "drizzle-orm";
+import { db, listingPromotions, promotionAttributions } from "@workspace/db";
 import { actorKey } from "../commercial-policy";
 import { hasAdFreePlan } from "../business";
 import { placementAllowedForViewer } from "../ad-preferences-store";
@@ -45,4 +45,19 @@ export async function frequencyCappedPromotions(viewerId: string | undefined, pr
     ))
     .groupBy(promotionAttributions.promotionId);
   return new Set(rows.filter((row) => Number(row.n) >= cap).map((row) => row.promotionId));
+}
+
+/**
+ * The same cap as a condition on the campaign query itself, so capped campaigns never take the
+ * places of uncapped ones before a limit is applied. Each candidate campaign counts its own
+ * impressions for this viewer through the (promotion_id, event_type) index. No viewer: no cap.
+ */
+export function notFrequencyCapped(viewerId: string | undefined, now: Date = new Date(), cap: number = frequencyCapFromEnv()): SQL | undefined {
+  if (!viewerId) return undefined;
+  const since = new Date(now.getTime() - DAY_MS);
+  return sql`(SELECT count(*) FROM ${promotionAttributions}
+    WHERE ${promotionAttributions.promotionId} = ${listingPromotions.id}
+      AND ${promotionAttributions.eventType} = 'IMPRESSION'
+      AND ${promotionAttributions.viewerKey} = ${actorKey(viewerId)}
+      AND ${promotionAttributions.createdAt} > ${since}) < ${cap}`;
 }

@@ -555,14 +555,14 @@ export async function guestComparison(message: string, resourceIds: string[], ma
   if (positions === undefined) return null;
   if (positions === "ASK")
     return notice(`اختر العروض التي تريد مقارنتها، مثل «قارن الأول بالثاني» (لديك ${resourceIds.length}).`);
-  return comparison({ id: randomUUID(), resourceIds, query: {} } as unknown as StoredSet, positions, market);
+  return comparison({ id: randomUUID(), resourceIds, query: {} } as unknown as StoredSet, positions, market, undefined);
 }
 
-async function comparison(set: StoredSet, positions: number[], market: Market): Promise<Turn> {
+async function comparison(set: StoredSet, positions: number[], market: Market, viewerId: string | undefined): Promise<Turn> {
   const ids = positions.map((position) => set.resourceIds[position - 1]);
   if (positions.length < 2 || ids.some((id) => !id))
     return notice(`اختر رقمين ظاهرين في النتائج الحالية للمقارنة (لديك ${set.resourceIds.length}).`);
-  const live = await searchMarketplaceListings(market, { search: "", allowedIds: ids as string[], sponsoredIds: storedSponsoredIds(set.query), limit: 6 });
+  const live = await searchMarketplaceListings(market, { search: "", allowedIds: ids as string[], sponsoredIds: storedSponsoredIds(set.query), viewerId, limit: 6 });
   const byId = new Map(live.map((listing) => [listing.id, listing]));
   const listings = (ids as string[]).map((id) => byId.get(id));
   if (listings.some((listing) => !listing)) return notice("أحد العروض لم يعد متاحًا؛ لم أقارن بيانات قديمة.");
@@ -944,7 +944,7 @@ export async function executeBuyerTurn(input: {
     const compared = comparisonRequest(input.message, set.resourceIds.length);
     if (compared === "ASK")
       return notice(`اختر العروض التي تريد مقارنتها، مثل «قارن الأول بالثاني» (لديك ${set.resourceIds.length}).`);
-    if (compared) return comparison(set, compared, input.market);
+    if (compared) return comparison(set, compared, input.market, actorId);
   }
 
   if (set && PREPARE_ORDER.test(text)) {

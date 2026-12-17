@@ -217,7 +217,7 @@ test("AU-08 the cap is applied in the campaign query: an older uncapped campaign
   assert.equal((await frequencyCappedPromotions(viewer.id, newer)).size, 100, "all 100 newer campaigns are capped for this viewer");
   const top = await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: viewer.id });
   assert.deepEqual(top.cards.map((card) => card.promotionId), [olderTop], JSON.stringify(top));
-  const welcome = await welcomeSponsoredCards({ actorId: viewer.id, welcomeKey: `au-cap50-${run}`, market });
+  const welcome = await welcomeSponsoredCards({ actorId: viewer.id, welcomeKey: randomUUID(), market });
   assert.deepEqual(welcome.cards.map((card) => card.promotionId), [olderWelcome], JSON.stringify(welcome));
   await db.update(listingPromotions).set({ status: "PAUSED" }).where(inArray(listingPromotions.id, [...newer, olderTop, olderWelcome]));
   await db.update(offers).set({ status: "ARCHIVED" } as any).where(inArray(offers.id, copies));

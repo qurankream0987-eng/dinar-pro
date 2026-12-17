@@ -20,7 +20,7 @@
  */
 import { seasonAt } from "./ads/seasons";
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNull, lte, ne } from "drizzle-orm";
 import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
 import { getCommercialPolicy } from "./commercial-policy";
 import { isSponsoredServingEnabled } from "./promotion-policy";
@@ -28,7 +28,7 @@ import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponso
 import { jassimAdsEnabled } from "./jassim-ads";
 import { recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
-import { adAudienceFor, frequencyCappedPromotions } from "./ads/ad-audience";
+import { adAudienceFor, frequencyCappedPromotions, notFrequencyCapped } from "./ads/ad-audience";
 import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -180,6 +180,9 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
       inArray(listingPromotions.paymentStatus, [...SERVING_PAYMENT_STATUSES]),
       lte(listingPromotions.startsAt, now),
       gt(listingPromotions.expiresAt, now),
+      // The viewer's own campaigns and capped ones are left out before the limit, not after it.
+      ne(listingPromotions.sellerId, input.actorId),
+      notFrequencyCapped(input.actorId, now),
     ))
     .orderBy(desc(listingPromotions.createdAt))
     .limit(50)).filter((row) => isServingCampaign(row, now) && row.sellerId !== input.actorId);
@@ -310,6 +313,11 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       inArray(listingPromotions.paymentStatus, [...SERVING_PAYMENT_STATUSES]),
       lte(listingPromotions.startsAt, now),
       gt(listingPromotions.expiresAt, now),
+      // Left out before the limit, not after it: the viewer's own campaigns, Product Boost (never
+      // on a display placement) and campaigns this viewer has already seen enough today.
+      input.viewerId ? ne(listingPromotions.sellerId, input.viewerId) : undefined,
+      ne(listingPromotions.productTypeSnapshot, "PRODUCT_BOOST"),
+      notFrequencyCapped(input.viewerId, now),
     ))
     .orderBy(desc(listingPromotions.createdAt))
     .limit(50)).filter((row) =>

@@ -275,6 +275,27 @@ async function latestBirdQuery(conversationId: string, actorId: string): Promise
   return query?.kind === "JASSIM_BIRD" && query.ownerId === actorId ? query : null;
 }
 
+/**
+ * The most recent list of Bird campaigns this user was shown in this conversation, even when other
+ * cards came after it. A numbered pick («العب الأولى») is read against this list only, never against
+ * a fresh one, whose order may have changed since.
+ */
+async function lastShownBirdList(conversationId: string, actorId: string): Promise<string[] | null> {
+  const recent = await db
+    .select({ payload: aiUiBlocks.payload })
+    .from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId))
+    .orderBy(desc(aiUiBlocks.createdAt), desc(aiUiBlocks.ordinal))
+    .limit(50);
+  for (const row of recent) {
+    const query = ((row.payload ?? {}) as { promotion?: { view?: unknown; birdQuery?: BirdQuery } }).promotion;
+    const stored = query?.view === "JASSIM_BIRD" ? query.birdQuery : undefined;
+    if (stored?.kind === "JASSIM_BIRD" && stored.ownerId === actorId && stored.view === "MANUAL_LIST" && stored.campaignIds?.length)
+      return stored.campaignIds;
+  }
+  return null;
+}
+
 /** Cheap text check the runtime uses before it asks the database. */
 export function mayBeBirdTurn(message: string) {
   const t = normalizeBirdText(message);
@@ -588,13 +609,20 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
 
     // A player asking Jassim for Bird campaigns: the live ones as cards; nothing starts yet.
     if (mentions) {
+      // «العب الأولى»: the first of the list this user was shown, never of a fresh list they have
+      // not seen. With no list shown yet, the list is shown and nothing starts.
+      const index = ordinalOf(t);
+      if (index !== undefined && PLAY_VERB.test(t)) {
+        const shown = await lastShownBirdList(input.conversationId, actorId);
+        if (shown) {
+          const id = shown[index];
+          if (!id) return notice(actorId, `اختر رقمًا من 1 إلى ${shown.length}.`);
+          const bird = await startManualBird({ userId: actorId, market: input.market, birdCampaignId: id });
+          return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: bird.exposureId }, { kind: "PLAY", exposureId: bird.exposureId, bird }, playPrompt(bird));
+        }
+      }
       const campaigns = await listManualBirdCampaigns({ userId: actorId, market: input.market });
       if (!campaigns.length) return notice(actorId, "لا توجد حملات جاسم الطائر متاحة لك الآن. سأخبرك حين يظهر الطائر.");
-      const index = ordinalOf(t);
-      if (index !== undefined && campaigns[index] && PLAY_VERB.test(t)) {
-        const bird = await startManualBird({ userId: actorId, market: input.market, birdCampaignId: campaigns[index]!.id });
-        return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: bird.exposureId }, { kind: "PLAY", exposureId: bird.exposureId, bird }, playPrompt(bird));
-      }
       return birdTurn(
         { kind: "JASSIM_BIRD", ownerId: actorId, view: "MANUAL_LIST", campaignIds: campaigns.map((item) => item.id) },
         { kind: "MANUAL_LIST", campaigns },

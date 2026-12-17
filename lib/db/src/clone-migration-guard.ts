@@ -153,6 +153,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0107 (2026-12-17): a Jassim Bird cash reward must carry its amount and currency, as its campaign
   // must. A new check on bird_rewards, added NOT VALID, then validated. No row changes.
   { tag: "0107_jassim_bird_reward_cash_value", sha256: "6344865da5fbb31bd4f459a89e1cc8b2ef816c7a577b1020345bb7402837208b" },
+  // 0108 (2026-12-17): an unlimited Jassim Bird prize must name its kind (a CHECK evaluating to NULL
+  // passed). The same check with an IS NOT NULL guard, replaced NOT VALID, then validated. No row changes.
+  { tag: "0108_jassim_bird_unlimited_kind_not_null", sha256: "d17226cdbac05c6d49fd2968487012c26d984348b18abb4d524423282e56de59" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

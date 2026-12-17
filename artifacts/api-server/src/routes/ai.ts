@@ -799,6 +799,7 @@ async function freshBlocksForConversation(
                 search: "",
                 allowedIds: payload.resourceIds,
                 sponsoredIds: storedSponsoredIds(resultSet.query),
+                viewerId: actorId,
                 limit: 24,
               }),
               resultSet.query,

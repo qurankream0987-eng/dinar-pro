@@ -140,8 +140,8 @@ export function JassimFalcon({ size = 72, still = false }: { size?: number; stil
 function useCountdown(expiresAt: string | undefined, msLeft?: number) {
   // The deadline on this device's clock: the time the server had left, counted from when it arrived,
   // so a device clock ahead of or behind the server neither ends a bird at once nor keeps it too long.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const deadline = useMemo(() => (expiresAt ? (typeof msLeft === "number" ? Date.now() + msLeft : Date.parse(expiresAt)) : 0), [expiresAt]);
+  // A fresh reading of the time left (the same bird, read again) moves the deadline too.
+  const deadline = useMemo(() => (expiresAt ? (typeof msLeft === "number" ? Date.now() + msLeft : Date.parse(expiresAt)) : 0), [expiresAt, msLeft]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!expiresAt) return;
@@ -619,6 +619,10 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
   const [card, setCard] = useState(initial);
   const [stats, setStats] = useState(initialStats);
   useEffect(() => setCard(initial), [initial]);
+  // Newer figures from the conversation replace the ones shown; a card without figures keeps them.
+  useEffect(() => {
+    if (initialStats) setStats(initialStats);
+  }, [initialStats]);
   // The card stays in step with the server: read once when shown, then while a live campaign is on screen.
   useEffect(() => {
     let alive = true;
@@ -894,11 +898,16 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
       setBusy(false);
     }
   };
+  // A second tap while the camera is still opening (the permission prompt) opens no second camera.
+  const opening = useRef(false);
   const scan = async () => {
-    if (!canScan) return;
+    if (!canScan || opening.current || stream.current) return;
+    opening.current = true;
     setError("");
     try {
-      const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      const media = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } }).finally(() => {
+        opening.current = false;
+      });
       // Closed while the permission prompt was open: release the camera at once.
       if (!mounted.current) {
         media.getTracks().forEach((track) => track.stop());

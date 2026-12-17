@@ -568,9 +568,19 @@ export async function searchMarketplaceListingsSplit(
   // placement was paid, and only for listings that are still publicly eligible.
   if (options.allowedIds) {
     const byId = new Map(matchedRows.map((row) => [row.offer.id, row]));
-    const paid = new Set(options.ownSellerId ? [] : options.sponsoredIds ?? []);
+    const stored = options.ownSellerId ? [] : options.sponsoredIds ?? [];
+    // The saved ad is shown again only to a viewer who may see ads now: not to one who has since
+    // subscribed, and not to one who has turned sponsored results off. The stored result does not
+    // say whether its ad came from search or from a recommendation, so both switches must be on.
+    // When not, the saved ad is left out entirely, never slipped into the organic part unlabelled.
+    const adsAllowed = stored.length > 0 &&
+      (await adAudienceFor(options.viewerId, market.id, "SPONSORED_SEARCH")).allowed &&
+      (await adAudienceFor(options.viewerId, market.id, "SPONSORED_RECOMMENDATION")).allowed;
+    const paid = new Set(adsAllowed ? stored : []);
+    const hidden = new Set(adsAllowed ? [] : stored);
     // A stored result is restored as it was shown: its organic part and its ad unit apart.
     const restored = options.allowedIds
+      .filter((id) => !hidden.has(id))
       .map((id) => byId.get(id))
       .filter((row): row is OfferRow => !!row)
       .slice(0, limit)

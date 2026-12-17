@@ -129,22 +129,26 @@ export async function adsCatalogRows(marketId: string, now = new Date()): Promis
 
 type OwnSubject = { kind: "LISTING" | "STORE"; id: string; title: string } | null;
 
-/** How many of the seller's own listings a reference is resolved over (newest published first). */
-const REFERENCE_CANDIDATES = 60;
+/** How many of the seller's own listings are offered as other choices (newest published first). */
+const OTHER_CHOICES = 60;
 
-/** The seller's own listings with their publication time, newest first. */
-async function ownListings(input: { actorId: string; marketId: string; statuses: string[] }) {
+/**
+ * The seller's own listings with their publication time, newest first. A reference («المنتج اللي
+ * نشرته قبل 100 يوم», a title) is resolved over all of them, so this reads every one of the
+ * seller's listings in the market, but only the few small columns a reference needs.
+ */
+async function ownListings(input: { actorId: string; marketId: string; statuses: string[] }, limit?: number) {
   const published = sql<Date>`coalesce(${offers.publishedAt}, ${offers.createdAt})`;
-  const rows = await db
-    .select({ id: offers.id, data: offers.data, status: offers.status, publishedAt: published })
+  const query = db
+    .select({ id: offers.id, title: sql<string | null>`${offers.data}->>'title'`, status: offers.status, publishedAt: published })
     .from(offers)
     .where(and(eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), inArray(offers.status, input.statuses)))
-    .orderBy(desc(published), desc(offers.id))
-    .limit(REFERENCE_CANDIDATES);
+    .orderBy(desc(published), desc(offers.id));
+  const rows = limit === undefined ? await query : await query.limit(limit);
   return rows.map((row) => ({
     id: row.id,
     status: row.status,
-    title: typeof row.data?.title === "string" ? row.data.title : "إعلان",
+    title: typeof row.title === "string" && row.title ? row.title : "إعلان",
     publishedAt: row.publishedAt instanceof Date ? row.publishedAt : new Date(String(row.publishedAt)),
   }));
 }
@@ -175,11 +179,12 @@ export async function ownSubject(input: {
       .from(offers)
       .where(and(eq(offers.id, input.subjectId), eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), eq(offers.status, "PUBLISHED")))
       .limit(1);
-    const others = (await ownListings({ ...input, statuses: ["PUBLISHED"] })).map(({ id, title }) => ({ id, title }));
+    const others = (await ownListings({ ...input, statuses: ["PUBLISHED"] }, OTHER_CHOICES)).map(({ id, title }) => ({ id, title }));
     if (!row) return { subject: null, others };
     return { subject: { kind: "LISTING", id: row.id, title: typeof row.data?.title === "string" ? row.data.title : "إعلان" }, others };
   }
-  const published = (await ownListings({ ...input, statuses: ["PUBLISHED"] })).map(({ id, title }) => ({ id, title }));
+  // The choices offered are capped; a named listing (subjectId, above) is read on its own, whatever its age.
+  const published = (await ownListings({ ...input, statuses: ["PUBLISHED"] }, OTHER_CHOICES)).map(({ id, title }) => ({ id, title }));
   // Scenario C: the newest listing is never assumed. One listing is that listing; several are the
   // seller's choice.
   const chosen = published.length === 1 ? published[0] : undefined;

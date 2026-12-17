@@ -609,6 +609,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
             search: "",
             allowedIds: [input.resourceId],
             sponsoredIds: storedSponsoredIds(resultSet.query),
+            viewerId: context.actorId,
             limit: 1,
           }),
           resultSet.query,
@@ -668,6 +669,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
         search: "",
         allowedIds: ids as string[],
         sponsoredIds: storedSponsoredIds(resultSet.query),
+        viewerId: context.actorId,
         limit: 6,
       });
       const byId = new Map(live.map((listing) => [listing.id, listing]));
@@ -816,6 +818,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
               search: "",
               allowedIds: resultSet.resourceIds,
               sponsoredIds: storedSponsoredIds(resultSet.query),
+              viewerId: context.actorId,
               limit: 24,
             }),
             resultSet.query,

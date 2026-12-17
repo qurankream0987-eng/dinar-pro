@@ -59,7 +59,7 @@ export const birdCampaigns = pgTable(
     ),
     check("bird_campaigns_inventory_valid", sql`${t.inventoryTotal} IS NULL OR ${t.inventoryTotal} BETWEEN 1 AND 100000`),
     check("bird_campaigns_issued_valid", sql`${t.issuedCount} >= 0 AND (${t.unlimited} OR ${t.inventoryTotal} IS NULL OR ${t.issuedCount} <= ${t.inventoryTotal})`),
-    check("bird_campaigns_unlimited_valid", sql`NOT ${t.unlimited} OR (${t.mechanic} = 'EVERYONE_WINS' AND ${t.rewardKind} IN ('COUPON', 'DIGITAL') AND ${t.inventoryTotal} IS NULL)`),
+    check("bird_campaigns_unlimited_valid", sql`NOT ${t.unlimited} OR (${t.mechanic} = 'EVERYONE_WINS' AND ${t.rewardKind} IS NOT NULL AND ${t.rewardKind} IN ('COUPON', 'DIGITAL') AND ${t.inventoryTotal} IS NULL)`),
     check("bird_campaigns_attempts_valid", sql`${t.maxAttempts} BETWEEN 1 AND 5`),
     check("bird_campaigns_duration_valid", sql`${t.durationMinutes} BETWEEN 60 AND 43200`),
     check("bird_campaigns_rules_version_valid", sql`${t.rulesVersion} >= 1`),
