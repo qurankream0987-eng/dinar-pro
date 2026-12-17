@@ -590,3 +590,24 @@ Evidence at `aa76eef`: typecheck clean. Bird suites alone: `jassim-bird` 24/24,
 Full combined chain: 36/40 suites, 372 passing, failing only the same 4 files and 12 tests as the
 baseline (log `cmp-aa76eef-full`), with no outbound calls. Browser run 49969629699 at `aa76eef`:
 Bird journey 88/88, with no page errors, console errors or external requests.
+
+## 30. Seventh automated review of PR #8 (Graphify), fixed in `71386bf`
+
+The review of `09050a5` posted six findings. Each was checked against the code. The tests came
+first, alone, in `56b3b7f`, on the unchanged code: JB-25 and W-11 fail there, and the conversation
+suite does not build because the stats helper does not exist yet (log `r7-fail-before`).
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| A switch to a cash prize can keep an amount stored under another kind | real | an amount is stored only for CASH and cleared for every other kind; a switch to CASH takes the amount only from that edit, so a stale value is refused with CASH_VALUE (JB-25) |
+| The stats answer turns any failure into «no results yet» | real | `statsOrNone` returns «no results» only for a missing campaign (404) and raises every other failure (JBC-09) |
+| «أضف السؤال الثالث» ignores the number | real | an add verb with a number inserts the question at that place; the old question moves down, nothing is replaced, a gap is refused with STAGE_GAP; «أضف سؤال» without a number still appends (JBC-08) |
+| The wallet sells a catalog product outside its effective dates | real | the payment applies the catalog's own effective-date test at the moment of payment and refuses with PRODUCT_CHANGED, nothing charged (W-11) |
+| `creditSplit` can return null after the balance check | not changed: unreachable | it returns null only when the balance is short, which is refused with INSUFFICIENT earlier under the same lock; the throw stays as a guard |
+| PROVIDER_VERIFIED is exempt from the cash-time check | not changed: deliberate | nothing writes that state; the provider path is not built here, and its own time and check come with it |
+
+No migration. Evidence at `71386bf`: typecheck clean. `jassim-bird` 25/25,
+`jassim-bird-conversation` 9/9, `jassim-ads-wallet` 11/11, `jassim-bird-phase-c` 5/5,
+`jassim-bird-pricing` 9/9 (log `r7-after`). Full combined chain: 36/40 suites, 376 passing, failing
+only the same 4 files and 12 tests as the baseline (log `cmp-71386bf-full`), with no outbound calls.
+Browser run 49975980099 at `71386bf`: Bird journey 88/88, with no page errors, console errors or external requests.
