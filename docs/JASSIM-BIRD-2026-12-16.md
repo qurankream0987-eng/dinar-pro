@@ -494,3 +494,29 @@ No migration in this round. Evidence at `8aed40d`: typecheck clean (api-server, 
 37/37 (18 + 5 + 5 + 9). Full combined chain: 36/40 suites, 360 passing, failing only the same 4 files
 and 12 tests as the baseline. Browser run 49952325104: Bird journey 84/84, with no page errors,
 console errors or external requests.
+
+## 27. Fourth automated review of PR #8, the other seven findings, fixed in `3677854`
+
+The same review posted seven more findings. Each was checked against the code. The tests came first,
+in `ffd4077`, on the unchanged code: JB-05, JB-19, JBC-06 and REF-19 fail there (log `failbefore-r4b`;
+for that run only, `withStage` was exported so JBC-06 could build). Browser run 49954049303 on
+`ffd4077` stopped at the clock-ahead check: the strip never stayed on screen. It stopped at its first
+failure, so it does not show the failed-dismiss and share-sheet checks failing.
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| A device clock ahead of the server makes the automatic bird re-fetch in a tight loop | real | the server sends the time left by its own clock (`msLeft`, and `cooldownMsLeft` for a cooldown); the page counts from when it arrived, and a bird that runs out waits at least a second before the next check (JB-05; browser «clock ahead: the bird stays and is not fetched again», with the device five minutes ahead) |
+| Closing the share sheet reads as saved and downloads nothing | real; a download after a closed sheet would go against the user's choice, so none is made | a closed sheet returns `cancelled` and shows no line (browser «pass: a closed share sheet says nothing was saved») |
+| An ordinal whose listing is gone gives a no-context answer instead of a choice | partly: the seller was already offered the published listings, but was told there was no list | the gone listing is named as gone (`GONE`), and the published listings are offered; nothing is picked in its place (REF-19) |
+| A cash reward row can be stored without an amount or currency | real at the database (the application copies both from a campaign that already must have them) | migration 0107 adds `bird_rewards_cash_value_valid`, as the campaign check; NOT VALID, then validated (JB-19) |
+| A question numbered past the next free place is stored at another place | real | refused and explained with `STAGE_GAP` («أضف سؤال» gives the next number); never moved (JBC-06) |
+| A failed dismiss leaves an unhandled error (P3) | real | the error is caught; the round still ends on the server after its 60 seconds (browser «dismiss failure: no unhandled error in the page») |
+| A stopped and restarted scan can run two camera loops (P3) | real, by timing | each loop belongs to its own camera stream and ends when that stream is no longer the current one; not covered by an automated test, because the browser run has no camera |
+
+Migration 0107 rollback: `ALTER TABLE bird_rewards DROP CONSTRAINT bird_rewards_cash_value_valid`.
+It was applied only to disposable local databases.
+
+Evidence at `3677854`: typecheck clean (api-server, web, db); Bird chain 39/39 (19 + 6 + 5 + 9);
+`ads-listing-reference` 19/19, `readiness` 16/16, `development-tls` 7/7. Full combined chain: 36/40
+suites, 363 passing, failing only the same 4 files and 12 tests as the baseline. Browser run
+49954744441: Bird journey 87/87, with no page errors, console errors or external requests.
