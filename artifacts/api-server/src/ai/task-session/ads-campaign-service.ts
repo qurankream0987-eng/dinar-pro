@@ -915,8 +915,21 @@ async function extensionApprovalTurn(input: { conversationId: string; actorId: s
     );
   const prompt = result.created
     ? `بموافقتك خصمتُ ${money(result.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية) وجدّدتُ الحملة ${input.pending.days} يومًا. المتاح الآن ${money(result.availableMinor)}.`
-    : "هذا التجديد تم من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.";
+    : ["هذا التجديد تم من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.", replayStateNote(result.campaignStatus)].filter(Boolean).join(" ");
   return noticeOutcome(input.actorId, prompt, "EXTENDED", { promotionId: result.promotionId, campaignId: result.campaignId });
+}
+
+/** A replayed payment names the campaign's state now when it is no longer live, so a retry never
+ * tells the seller that a paused, cancelled or ended campaign is running. */
+const REPLAY_STATE_AR: Record<string, string> = {
+  PAUSED: "الحملة الآن موقوفة مؤقتًا، ولا تظهر حتى تستأنفها.",
+  CANCELLED: "الحملة الآن ملغاة ولا تظهر.",
+  EXPIRED: "الحملة الآن منتهية ولا تظهر.",
+  BUDGET_EXHAUSTED: "الحملة الآن استنفدت ميزانيتها ولا تظهر.",
+  PAYMENT_FAILED: "الحملة الآن متوقفة لتعذّر الدفع ولا تظهر.",
+};
+function replayStateNote(status: string | undefined): string | null {
+  return status ? REPLAY_STATE_AR[status] ?? null : null;
 }
 
 /** «أخفِ بطاقة الحملة»: the card leaves the conversation; the campaign, its draft and its money stay. */
@@ -1414,7 +1427,8 @@ export async function adsCampaignConversationTurn(input: {
             : `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`
           : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
         `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
-        review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
+        (!walletPayment.created && replayStateNote(walletPayment.campaignStatus)) ||
+          (review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط."),
       );
     } else lines.push(walletPayment.code === "PRICE_CHANGED" ? `${walletPayment.message} قل «موافق» إن أردت الحملة بالسعر الجديد.` : walletPayment.message);
   }

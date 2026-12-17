@@ -920,7 +920,12 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
       const detector = new (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => Detector }).BarcodeDetector({ formats: ["qr_code"] });
       requestAnimationFrame(async function loop() {
         // Each scan's loop belongs to its own camera stream; one left over from a stopped scan ends here.
-        if (stream.current !== media || !video.current) return;
+        if (stream.current !== media) return;
+        // The <video> mounts on the render that follows the stream; wait for it rather than stop the scan.
+        if (!video.current) {
+          requestAnimationFrame(loop);
+          return;
+        }
         if (video.current.srcObject !== stream.current) {
           video.current.srcObject = stream.current;
           await video.current.play().catch(() => undefined);

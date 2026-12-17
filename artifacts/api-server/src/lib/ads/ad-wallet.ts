@@ -85,6 +85,8 @@ export type WalletPayment =
       season?: AdSeason;
       /** Per-click campaigns only: the price of one qualified click charged from the reserve. */
       perClickMinor?: number;
+      /** A replay only: the campaign's state now, so a retry never reports a paused or ended campaign as live. */
+      campaignStatus?: string;
     }
   | {
       status: "REFUSED";
@@ -171,6 +173,7 @@ export async function payCampaignFromWallet(input: {
         currencyCode: prior.currencyCodeSnapshot,
         availableMinor: account.paidAvailableMinor + account.promoAvailableMinor,
         ...(prior.unitChargeMinorSnapshot ? { perClickMinor: prior.unitChargeMinorSnapshot } : {}),
+        campaignStatus: prior.status,
       } as const;
     };
     const earlier = await replay();

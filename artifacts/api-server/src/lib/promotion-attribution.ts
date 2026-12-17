@@ -44,6 +44,8 @@ const TokenPayload = z
     m: z.string().min(1).max(8),
     v: z.string().min(1).max(64),
     e: z.number().int(),
+    /** When the ad was shown (the token is minted as it is served): a click's gap from it is judged. */
+    i: z.number().int().optional(),
   })
   .strict();
 
@@ -54,8 +56,11 @@ export async function mintAttributionToken(input: {
   resultSetId?: string;
   marketId: string;
   viewerUserId: string;
+  /** The moment the ad is shown; defaults to now. */
+  now?: Date;
 }): Promise<string> {
   const policy = await getCommercialPolicy(input.marketId);
+  const shownAt = (input.now ?? new Date()).getTime();
   const payload = Buffer.from(
     JSON.stringify({
       p: input.promotionId,
@@ -64,7 +69,8 @@ export async function mintAttributionToken(input: {
       ...(input.resultSetId ? { r: input.resultSetId } : {}),
       m: input.marketId,
       v: actorKey(input.viewerUserId),
-      e: Date.now() + policy.attributionTokenTtlMinutes * 60_000,
+      e: shownAt + policy.attributionTokenTtlMinutes * 60_000,
+      i: shownAt,
     }),
   ).toString("base64url");
   return `${payload}.${commercialSignature("attribution", payload)}`;
@@ -204,6 +210,8 @@ export async function recordTokenEvent(input: {
         viewerId: input.viewerUserId,
         ip: input.click?.ip ?? null,
         userAgent: input.click?.userAgent ?? null,
+        // A click too soon after its ad was shown is judged against the time the token was minted.
+        impressionAt: value.i !== undefined ? new Date(value.i) : null,
       });
       invalidTraffic = !verdict.qualified;
     }

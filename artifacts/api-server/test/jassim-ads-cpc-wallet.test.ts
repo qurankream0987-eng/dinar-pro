@@ -67,7 +67,8 @@ let promotionId = "";
 let creditAfterReserve = 0;
 
 async function click(viewerUserId: string, ip: string) {
-  const token = await mintAttributionToken({ promotionId, listingId: listing, placement: "SPONSORED_RECOMMENDATION", marketId: market.id, viewerUserId });
+  // Shown five seconds before the click, past the minimum gap, so these clicks are judged on their other facts.
+  const token = await mintAttributionToken({ promotionId, listingId: listing, placement: "SPONSORED_RECOMMENDATION", marketId: market.id, viewerUserId, now: new Date(Date.now() - 5_000) });
   return recordTokenEvent({ token, event: "DETAIL_OPENED", viewerUserId, market, click: { ip, userAgent: `cp-agent-${viewerUserId}` } });
 }
 

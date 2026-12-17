@@ -172,11 +172,13 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
   if (reward) {
     const label = untilNextField(reward[1]!).replace(/\s+/g, " ").trim();
     if (label) {
-      const folded = normalizeBirdText(label);
+      // A decimal point between digits («2.5», «1٫25») is kept as «_», which the text normaliser does
+      // not strip, so «2.5 دينار» is 2.5 and never the 5 after it.
+      const folded = normalizeBirdText(normalizeDigits(label).replace(/(\d)\s*[.٫]\s*(?=\d)/gu, "$1_"));
       // The amount is the number beside the currency word; with none, the label's only number. Any
       // other number (a winners count, «لأول 3») is never taken as the prize's value.
-      const numbers = folded.match(/\d+(?:\.\d+)?/gu) ?? [];
-      const beside = folded.match(/(\d+(?:\.\d+)?)\s*(?:دينار|دنانير|د\s*ا|jod|ريال|دولار)/u);
+      const numbers = folded.match(/\d+(?:_\d+)?/gu) ?? [];
+      const beside = folded.match(/(\d+(?:_\d+)?)\s*(?:دينار|دنانير|د\s*ا|jod|ريال|دولار)/u);
       const amount = beside ?? (numbers.length === 1 ? [numbers[0]!, numbers[0]!] : null);
       let kind: BirdRewardKind = "PHYSICAL";
       if (/(?:نقد|نقدي|نقدا|كاش|مبلغ|دينار|دنانير)/u.test(folded) && amount) kind = "CASH";
@@ -184,7 +186,7 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
       else if (/(?:رقمي|رقميه|اشتراك|كود\s+تفعيل|بطاقه\s+(?:هدايا|رقميه|شحن)|تحميل|رصيد\s+العاب)/u.test(folded)) kind = "DIGITAL";
       patch.rewardKind = kind;
       patch.rewardLabel = label;
-      patch.rewardValueMinor = kind === "CASH" && amount ? Math.round(Number(amount[1]) * 10 ** minorUnitScale) : null;
+      patch.rewardValueMinor = kind === "CASH" && amount ? Math.round(Number(amount[1]!.replace("_", ".")) * 10 ** minorUnitScale) : null;
     }
   }
 

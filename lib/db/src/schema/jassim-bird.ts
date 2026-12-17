@@ -148,6 +148,8 @@ export const birdAttempts = pgTable(
     // 0109: the outcome matches the answer and the reward; the reward exists.
     check("bird_attempts_result_valid", sql`(${t.outcome} = 'WRONG') = (NOT ${t.correct}) AND (${t.outcome} = 'WON') = (${t.rewardId} IS NOT NULL)`),
     foreignKey({ name: "bird_attempts_reward_fk", columns: [t.rewardId], foreignColumns: [birdRewards.id] }),
+    // 0110: the reward is this attempt's own campaign's and player's.
+    foreignKey({ name: "bird_attempts_reward_owner_fk", columns: [t.rewardId, t.birdCampaignId, t.userId], foreignColumns: [birdRewards.id, birdRewards.birdCampaignId, birdRewards.userId] }),
   ],
 );
 
@@ -191,6 +193,7 @@ export const birdRewards = pgTable(
     // time and check), the winner's confirmation time exists exactly in USER_CONFIRMED. The merchant is the campaign's.
     check("bird_rewards_cash_confirmed_valid", sql`${t.cashState} = 'PROVIDER_VERIFIED' OR (${t.cashState} = 'USER_CONFIRMED') = (${t.cashUserConfirmedAt} IS NOT NULL)`),
     uniqueIndex("bird_rewards_contact_key_unique").on(t.id, t.birdCampaignId, t.sellerId, t.userId),
+    uniqueIndex("bird_rewards_owner_key_unique").on(t.id, t.birdCampaignId, t.userId),
     foreignKey({ name: "bird_rewards_campaign_seller_fk", columns: [t.birdCampaignId, t.sellerId], foreignColumns: [birdCampaigns.id, birdCampaigns.sellerId] }),
     // 0107: a cash reward carries its amount and currency, as its campaign must (0106).
     check(

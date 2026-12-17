@@ -160,6 +160,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // the reward exists, the cash confirmation time matches the cash state, and a reward and a shared
   // contact belong to their campaign's merchant and winner. Checks and keys NOT VALID, then validated.
   { tag: "0109_jassim_bird_row_integrity", sha256: "cc68002a515fbe018545deb6e5f2bac776b97f91eb4f80004ad3082b81ed0a73" },
+  // 0110 (2026-12-17): a Jassim Bird attempt that names a reward names one of its own campaign and
+  // player (composite key to bird_rewards). NOT VALID, then validated. No row changes.
+  { tag: "0110_jassim_bird_attempt_reward_owner", sha256: "96351eabc97b2ebb2462163eab25e9a6b62ea45a1ca29336c286d276b83fd37d" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

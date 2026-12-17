@@ -166,11 +166,11 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     sha256: createHash("sha256").update(readFileSync(new URL(`${tag}.sql`, migrations))).digest("hex"),
   }));
   assert.equal(entries.length, EXPECTED_JOURNAL_ENTRIES);
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-18)?.tag, "0092_driver_public_card");
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-17)?.tag, "0093_ad_personalization");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-19)?.tag, "0092_driver_public_card");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-18)?.tag, "0093_ad_personalization");
   // 0094 stays the Arab-markets migration already applied on Acceptance; the Ads migrations follow it.
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-16)?.tag, "0094_arab_markets_open_at_launch");
-  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-15).map(({ tag }) => tag), [
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-17)?.tag, "0094_arab_markets_open_at_launch");
+  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-16).map(({ tag }) => tag), [
     "0095_ad_catalog_completion",
     "0096_ad_placement_preferences",
     "0097_ad_creative_reviews",
@@ -186,6 +186,7 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     "0107_jassim_bird_reward_cash_value",
     "0108_jassim_bird_unlimited_kind_not_null",
     "0109_jassim_bird_row_integrity",
+    "0110_jassim_bird_attempt_reward_owner",
   ]);
   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).

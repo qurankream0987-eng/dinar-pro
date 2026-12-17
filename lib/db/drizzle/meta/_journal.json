@@ -771,6 +771,13 @@
       "when": 1797595260000,
       "tag": "0109_jassim_bird_row_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1797595320000,
+      "tag": "0110_jassim_bird_attempt_reward_owner",
+      "breakpoints": true
     }
   ]
 }
