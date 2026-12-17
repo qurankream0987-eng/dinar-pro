@@ -270,12 +270,16 @@ test("JB-05 an ignored bird expires after 60 seconds; the cooldown counts from t
   assert.equal(shown.status, "SHOW");
   const expiresAt = new Date((shown as any).bird.expiresAt).getTime();
   assert.equal(expiresAt - t0.getTime(), 60_000);
+  // The time left is counted by the server's clock, so a page on a clock that differs counts from it.
+  assert.equal((shown as any).bird.msLeft, 60_000);
   const before = await serveAutomaticBird({ userId: player.id, market, now: new Date(t0.getTime() + 30_000) });
   assert.equal(before.status, "SHOW", "still the same bird within 60 seconds");
+  assert.equal((before as any).bird.msLeft, 30_000);
   const afterExpiry = await serveAutomaticBird({ userId: player.id, market, now: new Date(t0.getTime() + 61_000) });
   assert.equal(afterExpiry.status, "NONE");
   assert.equal((afterExpiry as any).reason, "COOLDOWN");
   assert.equal(new Date((afterExpiry as any).cooldownUntil).getTime(), expiresAt + BIRD_COOLDOWN_MS);
+  assert.equal((afterExpiry as any).cooldownMsLeft, expiresAt + BIRD_COOLDOWN_MS - (t0.getTime() + 61_000));
   const [row] = await db.select().from(birdExposures).where(eq(birdExposures.id, (shown as any).bird.exposureId));
   assert.equal(row!.endReason, "EXPIRED");
   const nearlyThere = await serveAutomaticBird({ userId: player.id, market, now: new Date(expiresAt + BIRD_COOLDOWN_MS - 1000) });
@@ -571,4 +575,17 @@ test("JB-18 clearing the winners count of a live limited campaign is refused cle
   await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { inventoryTotal: null } });
   const [kept] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
   assert.equal(kept!.inventoryTotal, null);
+});
+
+test("JB-19 the database refuses a cash reward without a positive amount and a currency, as it does a cash campaign", async () => {
+  const id = await liveCampaign(seller, { rules: question("نقد؟", "نعم"), rewardKind: "CASH", rewardLabel: "جائزة نقدية", rewardValueMinor: 3_000, inventoryTotal: 2 });
+  const player = await account("cash-row");
+  const base = { birdCampaignId: id, userId: player.id, sellerId: seller.id, kind: "CASH", label: "جائزة نقدية", status: "ISSUED", expiresAt: new Date(Date.now() + 86_400_000) };
+  const fresh = () => ({ id: randomUUID(), tokenHash: randomUUID(), codeHash: randomUUID() });
+  const refusedByCheck = (error: any) => [error?.constraint, error?.cause?.constraint].includes("bird_rewards_cash_value_valid");
+  for (const bad of [{ valueMinor: null, currency: "JOD" }, { valueMinor: 3_000, currency: null }, { valueMinor: 0, currency: "JOD" }])
+    await assert.rejects(db.insert(birdRewards).values({ ...base, ...bad, ...fresh() }), refusedByCheck, JSON.stringify(bad));
+  await db.insert(birdRewards).values({ ...base, valueMinor: 3_000, currency: "JOD", ...fresh() });
+  const [row] = await db.select().from(birdRewards).where(and(eq(birdRewards.birdCampaignId, id), eq(birdRewards.userId, player.id)));
+  assert.equal(row!.valueMinor, 3_000);
 });

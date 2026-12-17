@@ -22,8 +22,21 @@ const MOBILE = { width: 390, height: 844 };
 let lastPage;
 const DESKTOP = { width: 1440, height: 900 };
 
-async function open(actor, viewport, { reducedMotion = "no-preference", visitor = false } = {}) {
+// Requests a page is expected to see fail (a check that the page copes); their console line is not an error.
+const expectedFailures = new Set();
+async function open(actor, viewport, { reducedMotion = "no-preference", visitor = false, clockAheadMs = 0 } = {}) {
   const context = await browser.newContext({ baseURL: WEB, viewport, acceptDownloads: true, isMobile: viewport.width < 600, hasTouch: viewport.width < 600, locale: "ar", deviceScaleFactor: 2, reducedMotion });
+  const counts = { current: 0 };
+  // A device clock ahead of the server: every Date in the page reads that much later.
+  if (clockAheadMs)
+    await context.addInitScript((shift) => {
+      const Real = Date;
+      class Ahead extends Real {
+        constructor(...args) { if (args.length) super(...args); else super(Real.now() + shift); }
+        static now() { return Real.now() + shift; }
+      }
+      globalThis.Date = Ahead;
+    }, clockAheadMs);
   if (!visitor) {
     const conversationId = await newConversation(actor);
     await context.addInitScript(({ conversationId: id, userId }) => localStorage.setItem(`dinar-conversation:${userId}:JO`, id), { conversationId, userId: actor.id });
@@ -34,6 +47,7 @@ async function open(actor, viewport, { reducedMotion = "no-preference", visitor 
     const request = route.request();
     const url = new URL(request.url());
     if (visitor && url.pathname.startsWith("/api/jassim-bird")) report.birdRequestsByVisitor += 1;
+    if (url.pathname === "/api/jassim-bird/current") counts.current += 1;
     const headers = await request.allHeaders();
     for (const header of ["host", "origin", "referer", "content-length", "sec-fetch-site"]) delete headers[header];
     headers.origin = API;
@@ -48,6 +62,7 @@ async function open(actor, viewport, { reducedMotion = "no-preference", visitor 
     const text = message.text();
     // A 404 from the ended-round read is an expected answer, not an error in the page.
     if (/Failed to load resource: the server responded with a status of 404/.test(text)) return;
+    if (/Failed to load resource/.test(text) && [...expectedFailures].some((part) => (message.location()?.url ?? "").includes(part))) return;
     report.consoleErrors.push(text.slice(0, 400));
   });
   page.on("request", (request) => {
@@ -56,7 +71,7 @@ async function open(actor, viewport, { reducedMotion = "no-preference", visitor 
   });
   await page.goto("/");
   await page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
-  return { context, page };
+  return { context, page, counts };
 }
 async function newConversation(actor) {
   const r = await fetch(`${API}/api/ai/conversations`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie, origin: API }, body: "{}" });
@@ -186,11 +201,24 @@ try {
 
   // 5. Reduced motion: shown, but no flight, flap or drift.
   {
-    const { context, page } = await open(F.reduced, DESKTOP, { reducedMotion: "reduce" });
+    // This device's clock also runs five minutes ahead of the server: the bird still gets its own
+    // 60 seconds, and the page does not ask for it again and again.
+    const { context, page, counts } = await open(F.reduced, DESKTOP, { reducedMotion: "reduce", clockAheadMs: 5 * 60_000 });
     const strip = await checkStrip(page, "reduced motion");
     check("reduced motion: strip still", (await animationOf(strip)) === "none");
     check("reduced motion: wings still", (await animationOf(strip.locator(".jb-wing").first())) === "none");
     check("reduced motion: no drift", (await animationOf(strip.locator(".jb-flight"))) === "none");
+    const before = counts.current;
+    await page.waitForTimeout(3_000);
+    check("clock ahead: the bird stays and is not fetched again", (await page.getByTestId("jassim-bird-strip").count()) === 1 && counts.current - before <= 1, { before, after: counts.current });
+    // A dismiss the server never records closes the bird with no error left in the page.
+    expectedFailures.add("/dismiss");
+    await page.route("**/api/jassim-bird/exposures/*/dismiss", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "unavailable" }) }));
+    const errorsBefore = report.pageErrors.length;
+    await strip.getByTestId("jassim-bird-dismiss").click();
+    await page.waitForTimeout(1_500);
+    check("dismiss failure: no unhandled error in the page", report.pageErrors.length === errorsBefore, report.pageErrors.slice(errorsBefore));
+    expectedFailures.delete("/dismiss");
     await context.close();
   }
 
@@ -219,6 +247,16 @@ try {
     check("pass: saved as a picture", /\.png$/.test(download.suggestedFilename()), download.suggestedFilename());
     await pass.getByTestId("jassim-bird-saved").waitFor({ timeout: 15_000 });
     check("pass: saved status shown", true);
+    // Closing the system share sheet saves nothing: no «saved» line, no file.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
+      Object.defineProperty(navigator, "share", { configurable: true, value: () => Promise.reject(new DOMException("closed", "AbortError")) });
+    });
+    let downloadedAfterCancel = false;
+    page.once("download", () => { downloadedAfterCancel = true; });
+    await pass.getByTestId("jassim-bird-save-pass").click();
+    await page.waitForTimeout(1_500);
+    check("pass: a closed share sheet says nothing was saved", (await pass.getByTestId("jassim-bird-saved").count()) === 0 && !downloadedAfterCancel, { downloadedAfterCancel });
     // A physical prize: the winner may share a phone with this advertiser only, by consent.
     const contact = pass.getByTestId("jassim-bird-contact");
     await contact.waitFor({ timeout: 15_000 });

@@ -30,7 +30,7 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 import { createTopupIntent, reconcileAccount, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { marketFor } from "../src/lib/markets";
 import { BIRD_ALREADY_REDEEMED, BIRD_WRONG_MESSAGE, rewardCode, rewardToken } from "../src/lib/ads/jassim-bird";
-import { parseBirdFields } from "../src/ai/jassim-bird-turn";
+import { parseBirdFields, withStage } from "../src/ai/jassim-bird-turn";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -315,4 +315,14 @@ test("JBC-05 an unrelated sentence beside an open draft is not the bird's", asyn
   const cancelled = await turn(seller, conv, "ألغِ المسودة");
   assert.equal(cancelled.bird?.kind, "NOTICE", cancelled.raw);
   assert.match(cancelled.body, /ألغيت مسودة/);
+});
+
+test("JBC-06 a numbered question goes to its own place; a number past the next free place is refused, never moved", () => {
+  const third = parseBirdFields("السؤال الثالث: ما لون الشعار؟ والإجابة: أزرق").stage!;
+  assert.equal(third.index, 2);
+  assert.throws(() => withStage({ stages: [] }, third), (error: any) => error?.code === "STAGE_GAP" && /رقم 3/.test(error.message) && /رقم 1/.test(error.message));
+  assert.throws(() => withStage({ stages: [{ prompt: "سؤال؟", answers: ["نعم"] }] }, third), (error: any) => error?.code === "STAGE_GAP" && /رقم 2\./.test(error.message));
+  const two = { stages: [{ prompt: "أ؟", answers: ["1"] }, { prompt: "ب؟", answers: ["2"] }] };
+  assert.deepEqual(withStage(two, third).stages.map((s) => s.prompt), ["أ؟", "ب؟", "ما لون الشعار"], "the next free place is the third");
+  assert.deepEqual(withStage(two, { ...third, index: 0 }).stages.map((s) => s.prompt), ["ما لون الشعار", "ب؟"], "an existing number is replaced");
 });

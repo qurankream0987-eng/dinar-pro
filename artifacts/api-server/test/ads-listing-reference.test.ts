@@ -180,3 +180,20 @@ test("REF-18: a count of three digits before «days ago» is read whole, never a
   // A count glued to a word is no count at all.
   assert.equal(parseListingReference("promote item120 days ago"), null);
 });
+
+test("REF-19: an ordinal whose listing is gone since the list was shown says so, apart from having no list", () => {
+  // «الأول» was the bike, which is no longer published: named as gone, and nothing is picked in its place.
+  assert.deepEqual(resolveListingReference({ message: "الأول", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-bike", "L-phone", "L-sofa"] }), {
+    status: "NONE",
+    via: "ORDINAL",
+    reason: "GONE",
+  });
+  // No list was shown: there is nothing to count.
+  assert.deepEqual(resolveListingReference({ message: "الثاني", candidates: [sofa, phone], now: NOW, pendingPickIds: null }), {
+    status: "NONE",
+    via: "ORDINAL",
+    reason: "NO_CONTEXT",
+  });
+  // A number past the end of the shown list is no listing of it either.
+  assert.equal((resolveListingReference({ message: "الخامس", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-phone", "L-sofa"] }) as { reason?: string }).reason, "NO_CONTEXT");
+});
