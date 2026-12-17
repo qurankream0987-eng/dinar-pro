@@ -1056,7 +1056,7 @@ export async function adsCampaignConversationTurn(input: {
     // Defer to the promotion turn only when a commerce promotion review is pending in this
     // conversation; otherwise the Ads stop flow keeps its own «no pending stop» answer.
     if (action.kind === "CONFIRM_STOP" || action.kind === "CANCEL_STOP") {
-      const sets = await db.select().from(aiResultSets).where(eq(aiResultSets.conversationId, input.conversationId)).orderBy(desc(aiResultSets.createdAt)).limit(1);
+      const sets = await db.select({ query: aiResultSets.query }).from(aiResultSets).where(eq(aiResultSets.conversationId, input.conversationId)).orderBy(desc(aiResultSets.createdAt)).limit(1);
       const latestQuery = (sets[0]?.query ?? null) as { kind?: unknown; ownerId?: unknown; action?: unknown; status?: unknown } | null;
       const hasPendingCommerceReview =
         latestQuery?.kind === "COMMERCE" &&

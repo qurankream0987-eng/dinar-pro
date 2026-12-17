@@ -184,7 +184,10 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
   // sandbox references, and a charge locked at version N must name a rate version N really holds.
   // A version that sets none has none, so a foreign wallet is refused (NO_RATE) until rates are set.
   const merged = CommercialPolicySchema.safeParse({ ...withoutVersion(DEFAULT_COMMERCIAL_POLICY), birdExchangeRates: [], ...(row.policy as object) });
-  return merged.success ? { ...merged.data, version: row.version } : DEFAULT_COMMERCIAL_POLICY;
+  if (merged.success) return { ...merged.data, version: row.version };
+  // A stored version that fails validation falls back to the v0 prices, but never to the v0 sandbox
+  // exchange rates: a foreign wallet is refused (NO_RATE) until a valid version sets its rate.
+  return { ...DEFAULT_COMMERCIAL_POLICY, birdExchangeRates: [] };
 }
 
 function withoutVersion(policy: CommercialPolicy) {

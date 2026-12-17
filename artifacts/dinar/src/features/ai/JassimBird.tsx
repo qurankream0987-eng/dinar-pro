@@ -418,6 +418,8 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
   useEffect(() => {
     setPass(null);
     setQr("");
+    // The saved note belongs to the pass it was saved from, not to the next reward opened here.
+    setSaved("");
     void load();
   }, [load]);
   const confirmCash = async () => {

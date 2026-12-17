@@ -165,7 +165,8 @@ function cleanStage(stage: BirdStage): BirdStage {
   const answers = [...new Set((stage.answers ?? []).filter((answer) => String(answer ?? "").trim()).map((answer) => normalizeBirdAnswer(cleanText(answer, 60, "الإجابة"))).filter(Boolean))];
   if (!answers.length) throw new BirdError(400, "ANSWER_MISSING", "الإجابة الصحيحة مطلوبة.");
   if (answers.length > 5) throw new BirdError(400, "TOO_MANY_ANSWERS", "خمس صيغ للإجابة على الأكثر.");
-  return { prompt, answers, ...(stage.hint ? { hint: cleanText(stage.hint, 120, "التلميح") } : {}) };
+  // A hint made only of spaces is left out, as an unused answer slot is; it is not an empty hint.
+  return { prompt, answers, ...(String(stage.hint ?? "").trim() ? { hint: cleanText(stage.hint!, 120, "التلميح") } : {}) };
 }
 
 // ─── Events ──────────────────────────────────────────────────────────────────
