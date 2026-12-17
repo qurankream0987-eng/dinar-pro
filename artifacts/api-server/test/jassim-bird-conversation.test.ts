@@ -30,7 +30,8 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 import { createTopupIntent, reconcileAccount, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { marketFor } from "../src/lib/markets";
 import { BIRD_ALREADY_REDEEMED, BIRD_WRONG_MESSAGE, rewardCode, rewardToken } from "../src/lib/ads/jassim-bird";
-import { parseBirdFields, withStage } from "../src/ai/jassim-bird-turn";
+import { parseBirdFields, statsOrNone, withStage } from "../src/ai/jassim-bird-turn";
+import { BirdError } from "../src/lib/ads/jassim-bird";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -347,4 +348,26 @@ test("JBC-07 a numbered pick plays only from a list the user was shown, never fr
   assert.equal(picked.bird?.kind, "PLAY", picked.raw);
   const [exposure] = await db.select().from(birdExposures).where(eq(birdExposures.userId, playerC.id));
   assert.equal(exposure?.birdCampaignId, shown[0]);
+});
+
+test("JBC-08 «أضف السؤال الثالث» adds the question as the third, never at the end and never over one", () => {
+  const added = parseBirdFields("أضف السؤال الثالث: ما لون العلبة؟ والإجابة: أحمر").stage!;
+  assert.equal(added.index, 2, "the number is kept");
+  const q = (prompt: string) => ({ prompt, answers: ["x"] });
+  assert.deepEqual(withStage({ stages: [q("أ؟"), q("ب؟")] }, added).stages.map((s) => s.prompt), ["أ؟", "ب؟", "ما لون العلبة"]);
+  assert.deepEqual(
+    withStage({ stages: [q("أ؟"), q("ب؟"), q("ج؟"), q("د؟")] }, added).stages.map((s) => s.prompt),
+    ["أ؟", "ب؟", "ما لون العلبة", "ج؟", "د؟"],
+    "the old third moves to fourth; nothing is replaced and nothing goes to the end",
+  );
+  assert.throws(() => withStage({ stages: [q("أ؟")] }, added), (error: any) => error?.code === "STAGE_GAP");
+  const plain = parseBirdFields("أضف سؤال: ما المقاس؟ الجواب: كبير").stage!;
+  assert.equal(plain.index, "APPEND", "with no number it still goes to the end");
+});
+
+test("JBC-09 only a missing campaign reads as «no results yet»; any other stats failure is not hidden", async () => {
+  assert.equal(await statsOrNone(Promise.reject(new BirdError(404, "NOT_FOUND", "الحملة غير موجودة."))), null);
+  await assert.rejects(statsOrNone(Promise.reject(new Error("connection terminated"))), /connection terminated/);
+  await assert.rejects(statsOrNone(Promise.reject(new BirdError(403, "FORBIDDEN", "x"))), (error: any) => error?.code === "FORBIDDEN");
+  assert.deepEqual(await statsOrNone(Promise.resolve({ impressions: 3 })), { impressions: 3 });
 });

@@ -19,6 +19,7 @@
  *  W-09 a retried authorisation returns the campaign it already paid for, even after the product was
  *       withdrawn, and never charges twice.
  *  W-10 a paused campaign on the same listing and placement is a duplicate: a clean refusal, no charge.
+ *  W-11 a catalog price outside its effective dates when «موافق» arrives is not charged.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
@@ -350,4 +351,27 @@ test("W-10 a paused campaign on the same listing and placement is refused as a d
   assert.equal(second.status, "REFUSED", JSON.stringify(second));
   assert.equal(second.status === "REFUSED" && second.code, "ALREADY_LIVE");
   assert.equal((await purchasesOf(replaySeller.id)).length, 1, "no second charge");
+});
+
+test("W-11 a catalog price outside its effective dates is not charged", async () => {
+  const late = await account("late");
+  const lateListing = await publish(late, `غسالة ${run}`, "150.000");
+  await topUp(late.id, 10_000);
+  const [before] = await db.select().from(promotionProducts).where(eq(promotionProducts.id, BOOST_14D));
+  const now = new Date();
+  try {
+    for (const [label, dates] of [
+      ["expired", { effectiveFrom: null, effectiveTo: new Date(now.getTime() - 60_000) }],
+      ["not yet", { effectiveFrom: new Date(now.getTime() + 60_000), effectiveTo: null }],
+    ] as const) {
+      await db.update(promotionProducts).set(dates).where(eq(promotionProducts.id, BOOST_14D));
+      const paid = await payCampaignFromWallet({ actorId: late.id, market, listingId: lateListing, productId: BOOST_14D, idempotencyKey: `w11-${label}-${run}`, now });
+      assert.equal(paid.status, "REFUSED", `${label}: ${JSON.stringify(paid)}`);
+      assert.equal(paid.status === "REFUSED" && paid.code, "PRODUCT_CHANGED");
+    }
+  } finally {
+    await db.update(promotionProducts).set({ effectiveFrom: before!.effectiveFrom, effectiveTo: before!.effectiveTo }).where(eq(promotionProducts.id, BOOST_14D));
+  }
+  assert.equal((await purchasesOf(late.id)).length, 0, "nothing charged");
+  assert.equal((await promotionsOf(lateListing)).length, 0, "no campaign created");
 });

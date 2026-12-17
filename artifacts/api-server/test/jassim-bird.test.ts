@@ -31,6 +31,8 @@
  *  JB-22 the database refuses a cash confirmation time that contradicts the cash state.
  *  JB-23 the database refuses a reward or a shared contact whose merchant, campaign or winner is not the
  *        campaign's and the reward's own.
+ *  JB-25 switching a prize to cash needs the amount in the same edit; an amount given for another
+ *        prize kind is not kept, so it can never become the cash value later.
  *  JB-24 a stored policy version that sets no exchange rates has none: the sandbox reference rates apply
  *        only when no version is stored, so a locked charge never names a version that lacks its rate.
  */
@@ -677,4 +679,21 @@ test("JB-24 a stored policy version that sets no exchange rates has none", async
   const none = await getCommercialPolicy("XX", stub([]));
   assert.equal(none.version, 0);
   assert.ok(birdFxRateFor(none, "KWD"), "with no stored version the sandbox reference rates still apply");
+});
+
+test("JB-25 switching a prize to cash needs its amount in the same edit; an amount for another kind is not kept", async () => {
+  const draft = await createBirdDraft({ actorId: seller.id, market, listingId: await publish(seller, `منتج نقدي لاحقًا ${randomUUID().slice(0, 4)}`) });
+  await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardKind: "COUPON", rewardLabel: "خصم", rewardValueMinor: 500 } });
+  const [coupon] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
+  assert.equal(coupon!.rewardValueMinor, null, "an amount on a coupon is not stored");
+  await assert.rejects(updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardKind: "CASH" } }), (error: any) => error?.code === "CASH_VALUE");
+  // A row already holding a stale amount (written before this rule) is not reused either.
+  await db.update(birdCampaigns).set({ rewardValueMinor: 500 } as any).where(eq(birdCampaigns.id, draft.id));
+  await assert.rejects(updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardKind: "CASH" } }), (error: any) => error?.code === "CASH_VALUE", "a stored amount from another kind");
+  await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardKind: "CASH", rewardValueMinor: 2_000 } });
+  const [cash] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
+  assert.equal(cash!.rewardValueMinor, 2_000);
+  await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardLabel: "جائزة نقدية" } });
+  const [kept] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
+  assert.equal(kept!.rewardValueMinor, 2_000, "a later edit of a cash prize keeps its amount");
 });
