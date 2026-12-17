@@ -633,3 +633,23 @@ No migration. Evidence at `38e17cb`: typecheck clean. `jassim-bird` 26/26,
 combined chain: 36/40 suites, 380 passing, failing only the same 4 files and 12 tests as the baseline
 (log `cmp-38e17cb-full`), with no outbound calls. Browser run 49982647448 at `38e17cb`: Bird journey
 88/88, with no page errors, console errors or external requests.
+
+## 32. Ninth automated review of PR #8 (Graphify), fixed in `1ba0d05`
+
+The review of `eaa00c0` posted six findings. Each was checked against the code. The tests came
+first, alone, in `13324c4`: JB-27 and JB-28 fail there (log `r9-fail-before`).
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| An invalid stored policy version falls back to v0 and its sandbox exchange rates | real | the fallback keeps the v0 prices but no exchange rates, so a foreign wallet is refused until a valid version sets its rate (JB-27) |
+| A whitespace-only hint is refused as empty | real | a blank hint is left out, as an unused answer slot is (JB-28) |
+| The reward sheet keeps the "saved" note when another reward opens | real | the note is cleared with the pass and the code image; no component test harness, browser run 88/88 |
+| The stop/cancel check loads the whole result set | real, minor | it reads only the `query` column; no behaviour change |
+| The winners fallback can read a prize amount | not changed: not reproduced | a number directly before the prize noun counts prizes in Arabic («20 جائزة»); an amount is read beside its currency |
+| `paused_at` is not tied to the status by a check | not changed | one writer sets both; ENDED keeps the pause time as history, so a two-way check would break `settleEnded`; a migration for a P3 is out of proportion |
+
+No migration. Evidence at `1ba0d05`: typecheck clean. `jassim-bird` 28/28,
+`jassim-ads-conversation-integration` 17/17, `jassim-bird-conversation` 10/10 (log `r9-after`). Full
+combined chain: 36/40 suites, 382 passing, failing only the same 4 files and 12 tests as the baseline
+(log `cmp-1ba0d05-full`), with no outbound calls. Browser run 49988610462 at `1ba0d05`: Bird journey
+88/88, with no page errors, console errors or external requests.
