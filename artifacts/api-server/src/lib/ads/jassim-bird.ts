@@ -400,15 +400,18 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
     }
     if (patch.rewardLabel !== undefined) next.rewardLabel = cleanText(patch.rewardLabel, 80, "وصف الجائزة");
     const kind = (next.rewardKind ?? current.rewardKind) as BirdRewardKind | null;
-    if (patch.rewardValueMinor !== undefined) next.rewardValueMinor = patch.rewardValueMinor;
     if (kind === "CASH") {
-      // An explicit null clears the amount, so it is judged as null, not as the stored amount.
-      const value = patch.rewardValueMinor !== undefined ? patch.rewardValueMinor : current.rewardValueMinor;
+      // An explicit null clears the amount, so it is judged as null, not as the stored amount. A
+      // switch to cash from another kind takes the amount only from this edit: a stored value that
+      // belonged to another kind is never promoted to a cash prize.
+      const value = patch.rewardValueMinor !== undefined ? patch.rewardValueMinor : current.rewardKind !== "CASH" ? null : current.rewardValueMinor;
       if (!value || !Number.isSafeInteger(value) || value <= 0) throw new BirdError(400, "CASH_VALUE", "حدد قيمة الجائزة النقدية بعملة سوقك.");
+      next.rewardValueMinor = value;
       // The merchant names the prize in their own market's money (parsed at its precision).
       const [marketRow] = await tx.select({ currencyCode: markets.currencyCode }).from(markets).where(eq(markets.id, current.marketId));
       next.rewardCurrency = marketRow?.currencyCode ?? BIRD_PRICING_POLICY.currencyCode;
-    } else if (patch.rewardKind !== undefined) {
+    } else {
+      // Only a cash prize carries an amount; any other kind (or none) stores none.
       next.rewardValueMinor = null;
       next.rewardCurrency = null;
     }

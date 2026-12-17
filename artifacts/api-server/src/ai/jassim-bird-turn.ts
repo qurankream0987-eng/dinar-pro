@@ -143,7 +143,7 @@ function untilNextField(value: string) {
     .trim();
 }
 
-type ParsedFields = { patch: BirdDraftPatch; stage?: { index: number | "APPEND"; prompt: string; answers: string[] } };
+type ParsedFields = { patch: BirdDraftPatch; stage?: { index: number | "APPEND"; insert?: boolean; prompt: string; answers: string[] } };
 
 export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFields {
   const raw = normalizeDigits(message).replace(/\r/g, "");
@@ -162,7 +162,9 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
       .map((answer) => answer.trim().replace(/[.؟?!]+$/u, ""))
       .filter(Boolean);
     const named = question[2] ? STAGE_ORDINALS.find(([pattern]) => pattern.test(question[2]!))?.[1] : undefined;
-    if (prompt && answers.length) stage = { index: question[1] ? "APPEND" : (named ?? 0), prompt, answers };
+    // «أضف سؤال: …» goes to the end; «أضف السؤال الثالث: …» is inserted as the third; «السؤال الثالث: …» replaces it.
+    if (prompt && answers.length)
+      stage = question[1] && named !== undefined ? { index: named, insert: true, prompt, answers } : { index: question[1] ? "APPEND" : (named ?? 0), prompt, answers };
   }
 
   // «الجائزة: كوبون خصم 20%», «الجائزة 5 دنانير نقداً», «الجائزة سماعة بلوتوث».
@@ -248,12 +250,27 @@ export function withStage(current: BirdRules | null | undefined, stage: NonNulla
   const stages = [...(current?.stages ?? [])];
   const next = { prompt: stage.prompt, answers: stage.answers };
   if (stage.index === "APPEND") stages.push(next);
+  else if (stage.insert && stage.index <= stages.length) stages.splice(stage.index, 0, next);
   else if (stage.index <= stages.length) stages[stage.index] = next;
   else {
     const have = stages.length === 0 ? "لا أسئلة في الحملة بعد" : `في الحملة ${stages.length === 1 ? "سؤال واحد" : `${stages.length} أسئلة`} الآن`;
     throw new BirdError(400, "STAGE_GAP", `${have}، فلا يوجد سؤال رقم ${stage.index + 1}. اكتب «أضف سؤال: …» ليصبح السؤال رقم ${stages.length + 1}.`);
   }
   return { stages };
+}
+
+/**
+ * Only a campaign that is not there reads as «no results yet». Any other failure (a lost connection,
+ * a refused actor, a bug) is raised, so the merchant is never told that there are no results when
+ * the results could not be read.
+ */
+export async function statsOrNone<T>(pending: Promise<T>): Promise<T | null> {
+  try {
+    return await pending;
+  } catch (error) {
+    if (error instanceof BirdError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 // ─── Conversation context ────────────────────────────────────────────────────
@@ -593,7 +610,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
           return merchantTurn(actorId, input.market, id, "استأنفت حملة جاسم الطائر.");
         }
         if (STATS.test(t)) {
-          const stats = await birdCampaignStats(actorId, id).catch(() => null);
+          const stats = await statsOrNone(birdCampaignStats(actorId, id));
           return merchantTurn(actorId, input.market, id, stats ? statsAnswer(t, stats) : "لا توجد نتائج بعد لهذه الحملة.", true);
         }
         if (MERCHANT_OWN.test(t)) return merchantTurn(actorId, input.market, id, "حملة جاسم الطائر:", true);

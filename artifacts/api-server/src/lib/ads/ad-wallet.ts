@@ -176,7 +176,14 @@ export async function payCampaignFromWallet(input: {
     const earlier = await replay();
     if (earlier) return earlier;
     const [product] = await tx.select().from(promotionProducts).where(and(eq(promotionProducts.id, input.productId), eq(promotionProducts.marketId, input.market.id)));
-    if (!product || !product.enabled) return { status: "REFUSED", code: "PRODUCT_CHANGED", message: "سعر هذا الموضع لم يعد متاحًا. لم يُخصم أي مبلغ." } as const;
+    // The same test the catalog uses: a disabled product, or one outside its effective dates at the
+    // moment of payment, is never sold from the wallet.
+    const effective =
+      !!product &&
+      product.enabled &&
+      (!product.effectiveFrom || product.effectiveFrom.getTime() <= now.getTime()) &&
+      (!product.effectiveTo || product.effectiveTo.getTime() > now.getTime());
+    if (!product || !effective) return { status: "REFUSED", code: "PRODUCT_CHANGED", message: "سعر هذا الموضع لم يعد متاحًا. لم يُخصم أي مبلغ." } as const;
     // Per-click placements (Sponsored Search, the contextual card) reserve a daily budget for each
     // day of the run; each qualified click then moves its approved price from reserve to spent.
     const perClick = product.chargingMode === "PREPAID_BUDGET" && product.unitChargeMinor != null && product.unitChargeMinor > 0;
