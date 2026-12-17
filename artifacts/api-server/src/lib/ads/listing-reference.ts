@@ -34,7 +34,7 @@ export interface ListingCandidate {
 export type ListingResolution =
   | { status: "UNIQUE"; id: string; via: ListingReference["kind"] | "TITLE" | "ONLY_ONE" }
   | { status: "AMBIGUOUS"; ids: string[]; via: ListingReference["kind"] | "TITLE" | "UNSPECIFIED" }
-  | { status: "NONE"; via: ListingReference["kind"] | "TITLE"; reason: "NO_MATCH" | "NO_CONTEXT" | "NO_LISTINGS" }
+  | { status: "NONE"; via: ListingReference["kind"] | "TITLE"; reason: "NO_MATCH" | "NO_CONTEXT" | "NO_LISTINGS" | "GONE" }
   | { status: "UNSPECIFIED" };
 
 /** The sentence as the reference rules read it: Arabic letters folded, digits Western, no punctuation. */
@@ -223,8 +223,10 @@ export function resolveListingReference(input: {
     case "ORDINAL": {
       // The ordinal counts the list as it was shown; a listing gone since then is not skipped over.
       const shown = input.pendingPickIds?.[reference.index];
-      const id = shown && byId.has(shown) ? shown : undefined;
-      return id ? { status: "UNIQUE", id, via: "ORDINAL" } : { status: "NONE", via: "ORDINAL", reason: "NO_CONTEXT" };
+      // A listing that was on the list but is no longer published is named as gone, so the seller is
+      // told why and offered what is published now, never another listing in its place.
+      if (shown) return byId.has(shown) ? { status: "UNIQUE", id: shown, via: "ORDINAL" } : { status: "NONE", via: "ORDINAL", reason: "GONE" };
+      return { status: "NONE", via: "ORDINAL", reason: "NO_CONTEXT" };
     }
     case "LATEST": {
       const sorted = [...candidates].sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime());

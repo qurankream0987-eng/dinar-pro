@@ -182,6 +182,11 @@ export const birdRewards = pgTable(
     check("bird_rewards_redeemed_valid", sql`(${t.status} = 'REDEEMED') = (${t.redeemedAt} IS NOT NULL AND ${t.redeemedBy} IS NOT NULL)`),
     check("bird_rewards_cash_state_valid", sql`${t.cashState} IN ('NONE', 'MERCHANT_MARKED_PAID', 'USER_CONFIRMED', 'PROVIDER_VERIFIED')`),
     check("bird_rewards_cash_only", sql`${t.kind} = 'CASH' OR ${t.cashState} = 'NONE'`),
+    // 0107: a cash reward carries its amount and currency, as its campaign must (0106).
+    check(
+      "bird_rewards_cash_value_valid",
+      sql`${t.kind} IS DISTINCT FROM 'CASH' OR (${t.valueMinor} IS NOT NULL AND ${t.currency} IS NOT NULL AND ${t.valueMinor} > 0 AND ${t.currency} ~ '^[A-Z]{3}$')`,
+    ),
   ],
 );
 

@@ -750,6 +750,13 @@
       "when": 1797422400000,
       "tag": "0106_jassim_bird_cash_value_not_null",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1797508800000,
+      "tag": "0107_jassim_bird_reward_cash_value",
+      "breakpoints": true
     }
   ]
 }

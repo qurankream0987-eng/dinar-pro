@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { Camera, Check, Download, Gift, Pause, Phone, Play, ScanLine, X } from "lucide-react";
 import { Button } from "@/ui/Button";
@@ -22,6 +22,8 @@ export type BirdView = {
   exposureId: string;
   mode: "AUTO" | "MANUAL";
   expiresAt: string;
+  /** Milliseconds left as the server counted them when it answered; the device clock may differ. */
+  msLeft?: number;
   sponsoredLabel: string;
   campaign: { id: string; advertiser: string; productTitle: string; listingId: string };
   message: string;
@@ -135,7 +137,11 @@ export function JassimFalcon({ size = 72, still = false }: { size?: number; stil
  * Milliseconds left until `expiresAt`, derived in render from the time it is given: a new bird is
  * never read with the previous bird's 0 for one render (which cleared it at once).
  */
-function useCountdown(expiresAt: string | undefined) {
+function useCountdown(expiresAt: string | undefined, msLeft?: number) {
+  // The deadline on this device's clock: the time the server had left, counted from when it arrived,
+  // so a device clock ahead of or behind the server neither ends a bird at once nor keeps it too long.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const deadline = useMemo(() => (expiresAt ? (typeof msLeft === "number" ? Date.now() + msLeft : Date.parse(expiresAt)) : 0), [expiresAt]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!expiresAt) return;
@@ -143,7 +149,7 @@ function useCountdown(expiresAt: string | undefined) {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [expiresAt]);
-  return expiresAt ? Math.max(0, Date.parse(expiresAt) - now) : 0;
+  return expiresAt ? Math.max(0, deadline - now) : 0;
 }
 
 function PlayPanel({
@@ -161,7 +167,7 @@ function PlayPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const key = useRef(newKey());
-  const left = useCountdown(bird.expiresAt);
+  const left = useCountdown(bird.expiresAt, bird.msLeft);
   const seconds = Math.ceil(left / 1000);
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -250,7 +256,7 @@ type Pass = { id: string; kindLabel: string; label: string; valueLabel: string |
  * winner keeps on the device: shared to Photos or Files where the browser can, otherwise downloaded.
  * Nothing leaves the device here; the merchant still verifies the code online before handing over.
  */
-async function savePassPicture(pass: Pass, qr: string): Promise<"shared" | "downloaded"> {
+async function savePassPicture(pass: Pass, qr: string): Promise<"shared" | "cancelled" | "downloaded"> {
   const width = 720;
   const height = 1080;
   const canvas = document.createElement("canvas");
@@ -306,7 +312,8 @@ async function savePassPicture(pass: Pass, qr: string): Promise<"shared" | "down
       await nav.share({ files: [file], title: "جائزة جاسم الطائر" });
       return "shared";
     } catch (error) {
-      if ((error as { name?: string }).name === "AbortError") return "shared";
+      // Closing the share sheet saves nothing and is not an error: say nothing, download nothing.
+      if ((error as { name?: string }).name === "AbortError") return "cancelled";
     }
   }
   const url = URL.createObjectURL(blob);
@@ -446,7 +453,7 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
               data-testid="jassim-bird-save-pass"
               onClick={() =>
                 savePassPicture(pass, qr)
-                  .then((how) => setSaved(how === "shared" ? "اختر أين تحفظ الصورة." : "حُفظت صورة الجائزة على جهازك."))
+                  .then((how) => setSaved(how === "cancelled" ? "" : how === "shared" ? "اختر أين تحفظ الصورة." : "حُفظت صورة الجائزة على جهازك."))
                   .catch((err) => setError(err instanceof Error ? err.message : "تعذر حفظ الصورة."))
               }
             >
@@ -469,7 +476,7 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
 
 // ─── The automatic bird ──────────────────────────────────────────────────────
 
-type Serve = { status: "SHOW"; bird: BirdView } | { status: "NONE"; reason: string; cooldownUntil?: string };
+type Serve = { status: "SHOW"; bird: BirdView } | { status: "NONE"; reason: string; cooldownUntil?: string; cooldownMsLeft?: number };
 const MAX_TIMER = 2 ** 31 - 1;
 
 /** Mounted only for a signed-in user: visitors never ask for, and never get, a bird. */
@@ -503,7 +510,13 @@ export function JassimBirdStrip() {
         disabled.current = true;
         return;
       }
-      const at = serve.cooldownUntil ? Date.parse(serve.cooldownUntil) + 1000 : Date.now() + 10 * 60 * 1000;
+      // Wait out the cooldown as the server counts it, so a device clock ahead of it does not ask early.
+      const at =
+        typeof serve.cooldownMsLeft === "number"
+          ? Date.now() + serve.cooldownMsLeft + 1000
+          : serve.cooldownUntil
+            ? Date.parse(serve.cooldownUntil) + 1000
+            : Date.now() + 10 * 60 * 1000;
       schedule(at, () => void check());
     } catch (err) {
       if ((err as { status?: number }).status === 404 || (err as { status?: number }).status === 401) disabled.current = true;
@@ -523,14 +536,15 @@ export function JassimBirdStrip() {
     };
   }, [check]);
 
-  const left = useCountdown(bird?.expiresAt);
+  const left = useCountdown(bird?.expiresAt, bird?.msLeft);
   // An ignored bird leaves when its 60 seconds are over; the server counts the cooldown from then.
   useEffect(() => {
     if (bird && !outcome && left <= 0) {
       setBird(null);
-      void check();
+      // Never at once: the next check waits at least a second, so no answer can make a tight loop.
+      schedule(Date.now(), () => void check());
     }
-  }, [bird, outcome, left, check]);
+  }, [bird, outcome, left, check, schedule]);
 
   const leave = (after: number) => {
     setLeaving(true);
@@ -555,6 +569,8 @@ export function JassimBirdStrip() {
     setBird(null);
     try {
       await api(`/jassim-bird/exposures/${id}/dismiss`, "POST", {});
+    } catch {
+      // Not recorded: the round still ends on the server when its 60 seconds are over.
     } finally {
       void check();
     }
@@ -892,12 +908,14 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
       setScanning(true);
       const detector = new (window as unknown as { BarcodeDetector: new (o: { formats: string[] }) => Detector }).BarcodeDetector({ formats: ["qr_code"] });
       requestAnimationFrame(async function loop() {
-        if (!stream.current || !video.current) return;
+        // Each scan's loop belongs to its own camera stream; one left over from a stopped scan ends here.
+        if (stream.current !== media || !video.current) return;
         if (video.current.srcObject !== stream.current) {
           video.current.srcObject = stream.current;
           await video.current.play().catch(() => undefined);
         }
         const found = await detector.detect(video.current).catch(() => []);
+        if (stream.current !== media) return;
         const value = found[0]?.rawValue;
         if (value) {
           stop();

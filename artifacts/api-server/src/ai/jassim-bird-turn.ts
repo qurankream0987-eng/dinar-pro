@@ -240,12 +240,19 @@ function hasPatch(fields: ParsedFields) {
   return Boolean(fields.stage) || Object.keys(fields.patch).length > 0;
 }
 
-function withStage(current: BirdRules | null | undefined, stage: NonNullable<ParsedFields["stage"]>): BirdRules {
+/**
+ * Puts a question where the merchant numbered it. A number past the next free place is refused and
+ * explained, never moved to another place, so the question shown as «الثالث» is the third.
+ */
+export function withStage(current: BirdRules | null | undefined, stage: NonNullable<ParsedFields["stage"]>): BirdRules {
   const stages = [...(current?.stages ?? [])];
   const next = { prompt: stage.prompt, answers: stage.answers };
   if (stage.index === "APPEND") stages.push(next);
   else if (stage.index <= stages.length) stages[stage.index] = next;
-  else stages.push(next);
+  else {
+    const have = stages.length === 0 ? "لا أسئلة في الحملة بعد" : `في الحملة ${stages.length === 1 ? "سؤال واحد" : `${stages.length} أسئلة`} الآن`;
+    throw new BirdError(400, "STAGE_GAP", `${have}، فلا يوجد سؤال رقم ${stage.index + 1}. اكتب «أضف سؤال: …» ليصبح السؤال رقم ${stages.length + 1}.`);
+  }
   return { stages };
 }
 
@@ -615,8 +622,8 @@ async function applyEdits(actorId: string, input: { message: string; market: Mar
   const current = await loadOwnBirdCampaign(actorId, id);
   if (!current) return notice(actorId, "لم أجد هذه الحملة.");
   const patch: BirdDraftPatch = { ...fields.patch };
-  if (fields.stage) patch.rules = withStage(current.rules as BirdRules, fields.stage);
   try {
+    if (fields.stage) patch.rules = withStage(current.rules as BirdRules, fields.stage);
     await updateBirdCampaign({ actorId, id, patch });
   } catch (error) {
     if (error instanceof BirdError) return merchantTurn(actorId, input.market, id, `لم أغيّر شيئًا: ${error.message}`);

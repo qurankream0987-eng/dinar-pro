@@ -331,7 +331,9 @@ export async function resolveListingForCampaign(input: {
         : resolution.via === "PREVIOUS_CAMPAIGN"
           ? "لا أجد حملة سابقة لمنتج منشور من منتجاتك."
           : resolution.via === "ORDINAL"
-            ? "لا توجد قائمة منتجات أمامنا الآن لأختار منها بالترتيب."
+            ? resolution.reason === "GONE"
+              ? "المنتج الذي تقصده من القائمة السابقة لم يعد منشورًا، ولن أختار غيره عنك."
+              : "لا توجد قائمة منتجات أمامنا الآن لأختار منها بالترتيب."
             : "لم أجد منتجًا منشورًا يطابق كلامك.";
   return askAll(why);
 }

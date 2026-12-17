@@ -894,6 +894,8 @@ export type BirdView = {
   exposureId: string;
   mode: "AUTO" | "MANUAL";
   expiresAt: string;
+  /** Milliseconds left by the server's clock when this view was built; the page counts down from it. */
+  msLeft: number;
   sponsoredLabel: string;
   campaign: { id: string; advertiser: string; productTitle: string; listingId: string };
   message: string;
@@ -910,12 +912,13 @@ function questionView(campaign: CampaignRow, stage: number): BirdQuestionView {
   return { stage, totalStages: stages.length, prompt: current.prompt, hint: current.hint ?? null, claim: false };
 }
 
-async function viewOf(tx: Tx, exposure: typeof birdExposures.$inferSelect, campaign: CampaignRow, participation: { attemptsUsed: number; stage: number } | null): Promise<BirdView> {
+async function viewOf(tx: Tx, exposure: typeof birdExposures.$inferSelect, campaign: CampaignRow, participation: { attemptsUsed: number; stage: number } | null, now: Date): Promise<BirdView> {
   const facts = await subjectFacts(tx, campaign);
   return {
     exposureId: exposure.id,
     mode: exposure.mode as "AUTO" | "MANUAL",
     expiresAt: exposure.expiresAt.toISOString(),
+    msLeft: Math.max(0, exposure.expiresAt.getTime() - now.getTime()),
     sponsoredLabel: BIRD_SPONSORED_LABEL,
     campaign: { id: campaign.id, advertiser: facts.advertiser, productTitle: facts.productTitle, listingId: campaign.listingId },
     message: birdMessage(campaign, facts),
@@ -1018,7 +1021,7 @@ async function playableOf(tx: Tx, userId: string, rows: CampaignRow[], now: Date
 
 export type BirdServe =
   | { status: "SHOW"; bird: BirdView }
-  | { status: "NONE"; reason: "HIDDEN" | "COOLDOWN" | "NO_CAMPAIGN" | "DISABLED"; cooldownUntil?: string };
+  | { status: "NONE"; reason: "HIDDEN" | "COOLDOWN" | "NO_CAMPAIGN" | "DISABLED"; cooldownUntil?: string; cooldownMsLeft?: number };
 
 /**
  * The automatic bird for a signed-in user. Atomic per user: two tabs or two devices asking at the
@@ -1043,10 +1046,11 @@ export async function serveAutomaticBird(input: { userId: string; market: Market
         .select()
         .from(birdParticipations)
         .where(and(eq(birdParticipations.birdCampaignId, open.birdCampaignId), eq(birdParticipations.userId, input.userId)));
-      return { status: "SHOW", bird: await viewOf(tx, open, campaign as CampaignRow, participation ?? null) } as const;
+      return { status: "SHOW", bird: await viewOf(tx, open, campaign as CampaignRow, participation ?? null, now) } as const;
     }
     const until = await cooldownUntil(tx, input.userId);
-    if (until && until > now) return { status: "NONE", reason: "COOLDOWN", cooldownUntil: until.toISOString() } as const;
+    // The time left is given as the server counts it, so a page on a clock that differs waits it out.
+    if (until && until > now) return { status: "NONE", reason: "COOLDOWN", cooldownUntil: until.toISOString(), cooldownMsLeft: until.getTime() - now.getTime() } as const;
     const candidates = await playableCampaigns(tx, input.userId, input.market, now);
     if (!candidates.length) return { status: "NONE", reason: "NO_CAMPAIGN" } as const;
     // Rotation, not ranking: the campaign this user saw least recently goes first; ties are random.
@@ -1077,7 +1081,7 @@ export async function serveAutomaticBird(input: { userId: string; market: Market
       .select()
       .from(birdParticipations)
       .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
-    return { status: "SHOW", bird: await viewOf(tx, exposure as typeof birdExposures.$inferSelect, campaign, participation ?? null) } as const;
+    return { status: "SHOW", bird: await viewOf(tx, exposure as typeof birdExposures.$inferSelect, campaign, participation ?? null, now) } as const;
   });
 }
 
@@ -1144,7 +1148,7 @@ export async function startManualBird(input: { userId: string; market: Market; b
       .select()
       .from(birdParticipations)
       .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
-    if (open) return viewOf(tx, open, campaign, participation ?? null);
+    if (open) return viewOf(tx, open, campaign, participation ?? null, now);
     const exposure = {
       id: randomUUID(),
       userId: input.userId,
@@ -1158,7 +1162,7 @@ export async function startManualBird(input: { userId: string; market: Market; b
     };
     await tx.insert(birdExposures).values(exposure);
     await recordEvent(tx, { type: "MANUAL_START", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: exposure.id });
-    return viewOf(tx, exposure as typeof birdExposures.$inferSelect, campaign, participation ?? null);
+    return viewOf(tx, exposure as typeof birdExposures.$inferSelect, campaign, participation ?? null, now);
   });
 }
 
@@ -1188,7 +1192,7 @@ export async function exposureViewFor(input: { userId: string; exposureId: strin
     .select()
     .from(birdParticipations)
     .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
-  return viewOf(db, exposure as typeof birdExposures.$inferSelect, campaign as CampaignRow, participation ?? null);
+  return viewOf(db, exposure as typeof birdExposures.$inferSelect, campaign as CampaignRow, participation ?? null, now);
 }
 
 export async function dismissBird(input: { userId: string; exposureId: string; now?: Date }) {
@@ -1302,7 +1306,7 @@ export async function answerBird(input: { userId: string; exposureId: string; an
         return { outcome: "STAGE_COMPLETE" as const, exposure, stage: stage + 1, total: stages.length };
       }
       await tx.insert(birdAttempts).values({ ...attemptBase, outcome: "NEXT_QUESTION" });
-      const view = await viewOf(tx, exposure, campaign, { attemptsUsed: participation.attemptsUsed, stage: stage + 1 });
+      const view = await viewOf(tx, exposure, campaign, { attemptsUsed: participation.attemptsUsed, stage: stage + 1 }, now);
       return { outcome: "NEXT_QUESTION" as const, exposure, view };
     }
     // Final stage, correct: allocate under the campaign row lock. The counter and the reward row are
