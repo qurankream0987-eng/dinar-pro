@@ -24,7 +24,7 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { eq, inArray, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { users } from "@workspace/db";
 import { aiResultSets, businessSubscriptions, conversations, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
 import { account, run, server } from "./ads-harness";
@@ -184,8 +184,9 @@ test("AU-08 the cap is applied in the campaign query: an older uncapped campaign
   process.env.ADS_FREQUENCY_CAP = "2";
   const viewer = await account("au-cap50");
   const [listing] = await db.select({ sellerId: offers.sellerId }).from(offers).where(eq(offers.id, A55));
-  // Only this test's campaigns serve on the two placements read here.
-  await db.update(listingPromotions).set({ status: "PAUSED" }).where(inArray(listingPromotions.placementSnapshot, ["TOP_BAR", "SPONSORED_RECOMMENDATION"]));
+  // Only this test's campaigns serve on the two placements read here (finished rows other suites
+  // left cannot be paused by rule, and never serve).
+  await db.update(listingPromotions).set({ status: "PAUSED" }).where(and(eq(listingPromotions.status, "ACTIVE"), inArray(listingPromotions.placementSnapshot, ["TOP_BAR", "SPONSORED_RECOMMENDATION"])));
   // One live campaign per listing and placement, so each campaign gets its own copy of the A55 listing.
   const [source] = await db.select().from(offers).where(eq(offers.id, A55));
   const copies: string[] = [];
