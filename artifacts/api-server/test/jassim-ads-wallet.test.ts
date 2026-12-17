@@ -178,6 +178,17 @@ test("W-01 the wallet reports its three states and runs in sandbox only", () => 
     gateway: "GATEWAY_INTEGRATION_READY",
     mode: "SANDBOX",
   });
+  // An environment variable alone never reports a provider: none is registered in this release.
+  const saved = { payments: process.env.DINAR_JASSIM_ADS_PAYMENTS, provider: process.env.DINAR_ADS_WALLET_PROVIDER };
+  try {
+    process.env.DINAR_JASSIM_ADS_PAYMENTS = "true";
+    process.env.DINAR_ADS_WALLET_PROVIDER = "any-provider";
+    assert.equal(adWalletStatus().provider, "PROVIDER_NOT_CONFIGURED");
+  } finally {
+    if (saved.payments === undefined) delete process.env.DINAR_JASSIM_ADS_PAYMENTS;
+    else process.env.DINAR_JASSIM_ADS_PAYMENTS = saved.payments;
+    delete process.env.DINAR_ADS_WALLET_PROVIDER;
+  }
 });
 
 test("W-02 with no credit the quote shows the shortfall and approval charges nothing", async () => {

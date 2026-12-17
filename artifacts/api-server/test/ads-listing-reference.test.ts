@@ -167,3 +167,16 @@ test("REF-17: an ordinal counts the list as shown, even when an earlier listing 
   // «الأول» was the bike, which no longer exists: nothing is picked in its place.
   assert.equal(resolveListingReference({ message: "الأول", candidates: [sofa, phone], now: NOW, pendingPickIds: ["L-bike", "L-phone", "L-sofa"] }).status, "NONE");
 });
+
+test("REF-18: a count of three digits before «days ago» is read whole, never as its last two digits", () => {
+  assert.deepEqual(parseListingReference("promote the product I posted 120 days ago"), {
+    kind: "WINDOW",
+    fromDaysAgo: 120,
+    toDaysAgo: 120,
+    wide: [119, 121],
+    plural: false,
+  });
+  assert.equal((parseListingReference("promote the product I posted 20 days ago") as { fromDaysAgo: number }).fromDaysAgo, 20);
+  // A count glued to a word is no count at all.
+  assert.equal(parseListingReference("promote item120 days ago"), null);
+});

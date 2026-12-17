@@ -55,7 +55,8 @@ const EN_COUNTS: Record<string, number> = { one: 1, a: 1, two: 2, three: 3, four
 
 /** «قبل/من/صار له» + a time: the sentence says when something happened, not how long a campaign runs. */
 const AGO_AR = /(?:قبل|من|صار\s*له|صارلو|صار\s*لها|من\s*حوالي|قبل\s*حوالي)\s+(?:(\d{1,2})\s*(?:يوم|ايام|يومين)|(يومين|يوم)|(واحد|ثلاث|ثلاثه|تلات|تلاته|اربع|اربعه|خمس|خمسه|ست|سته|سبع|سبعه|ثمان|ثمانيه|تمان|تسع|تسعه|عشر|عشره)\s*(?:ايام|يوم)|(اسبوع|جمعه)|(اسبوعين)|(شهر))/u;
-const AGO_EN = /(\d{1,2}|one|a|two|three|four|five|six|seven|eight|nine|ten)\s+(day|days|week|weeks)\s+ago/u;
+// The count starts at a word boundary, so «120 days ago» is 120 and never the tail «20».
+const AGO_EN = /(?<![\p{L}\p{N}])(\d{1,3}|one|a|two|three|four|five|six|seven|eight|nine|ten)\s+(day|days|week|weeks)\s+ago/u;
 
 /** The reference phrases in a sentence; callers strip them before reading a campaign duration. */
 const TIME_REFERENCE_PHRASES: RegExp[] = [

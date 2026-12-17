@@ -20,7 +20,7 @@ import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { commercialAccounts, commercialLedger, db, listingPromotions, offers, promotionCampaigns, promotionProducts, users } from "@workspace/db";
 import { chargeAvailable, creditSplit, insufficient, lockedAccount, post } from "../commercial-ledger";
 import { getCommercialPolicy } from "../commercial-policy";
-import { isPaidAdsPaymentsEnabled, isPromotionSimulationEnabled } from "../promotion-policy";
+import { isPromotionSimulationEnabled } from "../promotion-policy";
 import { listingPromotionEligibility } from "../promotions";
 import { resolveMarketplaceCategory } from "../marketplace-categories";
 import { seasonForRun, upcomingSeasons, type AdSeason } from "./seasons";
@@ -30,7 +30,8 @@ type Market = { id: string; currencyCode: string; minorUnitScale: number };
 
 export type AdWalletStatus = {
   wallet: "WALLET_OPERATIONAL";
-  provider: "PROVIDER_NOT_CONFIGURED" | "PROVIDER_CONFIGURED";
+  /** No provider registry exists in this release, so no setting can report one as configured. */
+  provider: "PROVIDER_NOT_CONFIGURED";
   gateway: "GATEWAY_INTEGRATION_READY";
   /** SANDBOX: test credit only, no money moves. */
   mode: "SANDBOX" | "DISABLED";
@@ -43,9 +44,9 @@ export type AdWalletStatus = {
 export function adWalletStatus(): AdWalletStatus {
   return {
     wallet: "WALLET_OPERATIONAL",
-    // A live provider exists only when the owner turns paid ads on and registers one; neither is
-    // done in this release, and this module never registers one.
-    provider: isPaidAdsPaymentsEnabled() && process.env.DINAR_ADS_WALLET_PROVIDER ? "PROVIDER_CONFIGURED" : "PROVIDER_NOT_CONFIGURED",
+    // A live provider exists only once one is registered through the provider seam, and this
+    // release registers none: an environment variable alone never reports one as configured.
+    provider: "PROVIDER_NOT_CONFIGURED",
     gateway: "GATEWAY_INTEGRATION_READY",
     mode: isPromotionSimulationEnabled() ? "SANDBOX" : "DISABLED",
   };
@@ -352,7 +353,7 @@ export async function walletEntriesFor(actorId: string, promotionId: string) {
 /** The campaign a conversation draft already paid for, read from the server (never from the card). */
 export async function paidCampaignForDraft(actorId: string, draftId: string) {
   const [row] = await db
-    .select({ promotionId: listingPromotions.id, campaignId: listingPromotions.campaignId, status: listingPromotions.status, expiresAt: listingPromotions.expiresAt, priceMinor: listingPromotions.priceMinorSnapshot })
+    .select({ promotionId: listingPromotions.id, campaignId: listingPromotions.campaignId, status: listingPromotions.status, expiresAt: listingPromotions.expiresAt })
     .from(listingPromotions)
     .where(and(eq(listingPromotions.sellerId, actorId), eq(listingPromotions.idempotencyKey, `ads-wallet:${draftId}`)));
   return row ?? null;

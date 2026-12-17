@@ -180,6 +180,7 @@ try {
     await manualOutcome.waitFor({ timeout: 15_000 });
     check("manual: wrong answer message", (await manualOutcome.innerText()).includes(F.wrongMessage));
     check("manual: no automatic bird appeared", (await page.getByTestId("jassim-bird-strip").count()) === 0);
+    check("manual: the list comes back after the outcome", (await list.getByTestId("jassim-bird-play-1").count()) === 1);
     await context.close();
   }
 

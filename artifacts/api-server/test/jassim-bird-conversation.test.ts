@@ -169,6 +169,9 @@ test("JBC-01 one merchant sentence becomes draft fields", () => {
   assert.equal(parseBirdFields("الجميع يفوز").patch.mechanic, "EVERYONE_WINS");
   assert.equal(parseBirdFields("السؤال الثاني: كم سنة ضمان؟ والإجابة: سنتين").stage?.index, 1);
   assert.deepEqual(parseBirdFields("مرحبا كيف حالك").patch, {}, "nothing is invented");
+  // The answer keyword is a word of its own: «الحلوى» and «محلنا» inside a question never split it.
+  assert.deepEqual(parseBirdFields("السؤال: ما هي الحلوى المفضلة؟ الجواب: كنافة").stage, { index: 0, prompt: "ما هي الحلوى المفضلة", answers: ["كنافة"] });
+  assert.deepEqual(parseBirdFields("السؤال: أين محلنا؟ الحل: عمان").stage, { index: 0, prompt: "أين محلنا", answers: ["عمان"] });
 });
 
 test("JBC-02 merchant creates, prices, approves and asks about a campaign in conversation", async () => {

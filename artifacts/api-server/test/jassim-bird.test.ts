@@ -32,7 +32,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
-import { birdCampaigns, birdEvents, birdExposures, birdRewards, businessSubscriptions, commercialLedger, db, offers, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
+import { adCreativeReviews, birdCampaigns, birdEvents, birdExposures, birdRewards, businessSubscriptions, commercialLedger, db, offers, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
 import { hasAdFreePlan } from "../src/lib/business";
 import "./local-object-storage";
 import app from "../src/app";
@@ -513,4 +513,28 @@ test("JB-14 cash prize: merchant marks paid at redemption, the winner confirms; 
   const providerVerified = await db.select().from(birdRewards).where(eq(birdRewards.cashState, "PROVIDER_VERIFIED"));
   assert.equal(providerVerified.length, 0);
   assert.equal((await db.select().from(commercialLedger)).length, ledgerBefore, "no wallet or ledger moved for the prize");
+});
+
+test("JB-15 a round already on screen awards nothing once its listing is unpublished or stopped by review", async () => {
+  for (const stop of ["UNPUBLISHED", "REVIEW_REJECTED"] as const) {
+    const player = await account(`stop-${stop.toLowerCase()}`);
+    const id = await liveCampaign(seller, { rules: question("ما لون الغطاء؟", "فضي"), rewardKind: "COUPON", rewardLabel: "خصم 10%", inventoryTotal: 3 });
+    const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, id));
+    const shown = await request("/jassim-bird/current", "GET", undefined, player.cookie);
+    assert.equal(shown.data.bird?.campaign?.id, id, shown.raw);
+    if (stop === "UNPUBLISHED") await db.update(offers).set({ status: "PAUSED" }).where(eq(offers.id, campaign!.listingId));
+    else
+      await db
+        .insert(adCreativeReviews)
+        .values({ listingId: campaign!.listingId, state: "REJECTED" })
+        .onConflictDoUpdate({ target: adCreativeReviews.listingId, set: { state: "REJECTED" } });
+    const answered = await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/answer`, "POST", { answer: "فضي", idempotencyKey: `k-${randomUUID()}` }, player.cookie);
+    assert.equal(answered.status, 409, answered.raw);
+    assert.equal(answered.data?.code ?? answered.data?.error?.code, "LISTING_UNAVAILABLE", answered.raw);
+    assert.equal((await db.select().from(birdRewards).where(eq(birdRewards.birdCampaignId, id))).length, 0, `${stop}: no reward row`);
+    const [after] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, id));
+    assert.equal(after!.issuedCount, 0, `${stop}: nothing counted as issued`);
+    const [round] = await db.select().from(birdExposures).where(eq(birdExposures.id, shown.data.bird.exposureId));
+    assert.equal(round!.endReason, "CAMPAIGN_ENDED", `${stop}: the round ends as the merchant's`);
+  }
 });

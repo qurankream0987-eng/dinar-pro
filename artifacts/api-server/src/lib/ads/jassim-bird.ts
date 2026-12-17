@@ -1237,6 +1237,13 @@ export async function answerBird(input: { userId: string; exposureId: string; an
       await endExposure(tx, exposure.id, now, "CAMPAIGN_ENDED");
       return { refuse: new BirdError(409, "RULES_CHANGED", "غيّر المعلن سؤال الحملة؛ سيظهر السؤال الجديد في ظهور لاحق.") };
     }
+    // The serving rules hold for an answer too: a listing unpublished or stopped by review since the
+    // round opened awards nothing, and the round ends as the merchant's, so no cooldown starts.
+    const [listing] = await tx.select({ status: offers.status }).from(offers).where(eq(offers.id, campaign.listingId));
+    if (listing?.status !== "PUBLISHED" || (await listingsStoppedByReview([campaign.listingId])).has(campaign.listingId)) {
+      await endExposure(tx, exposure.id, now, "CAMPAIGN_ENDED");
+      return { refuse: new BirdError(409, "LISTING_UNAVAILABLE", "توقف عرض هذا الإعلان، فلا تُصرف جائزة من هذه الجولة.") };
+    }
     await tx
       .insert(birdParticipations)
       .values({ birdCampaignId: campaign.id, userId: input.userId })

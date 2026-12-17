@@ -755,7 +755,8 @@ function ManualList({ campaigns }: { campaigns: ManualCard[] }) {
     <Shell title="حملات جاسم الطائر" testId="jassim-bird-manual-list">
       {playing && !outcome && <PlayPanel bird={playing} testId="jassim-bird-manual-play" onOutcome={(result) => (result.outcome === "NEXT_QUESTION" && result.bird ? setPlaying(result.bird) : setOutcome(result))} />}
       {outcome && <OutcomeLine outcome={outcome} onShowReward={setRewardId} />}
-      {!playing && (
+      {/* After a round's outcome the list comes back, so another campaign can be played. */}
+      {(!playing || outcome) && (
         <ul className="jb-list">
           {campaigns.map((item) => (
             <li key={item.id} className="jb-list-item" data-testid={`jassim-bird-campaign-${item.position}`}>
