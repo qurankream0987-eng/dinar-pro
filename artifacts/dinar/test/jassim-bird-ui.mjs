@@ -24,7 +24,7 @@ const DESKTOP = { width: 1440, height: 900 };
 
 // Requests a page is expected to see fail (a check that the page copes); their console line is not an error.
 const expectedFailures = new Set();
-async function open(actor, viewport, { reducedMotion = "no-preference", visitor = false, clockAheadMs = 0 } = {}) {
+async function open(actor, viewport, { reducedMotion = "no-preference", visitor = false, clockAheadMs = 0, fakeCamera = false } = {}) {
   const context = await browser.newContext({ baseURL: WEB, viewport, acceptDownloads: true, isMobile: viewport.width < 600, hasTouch: viewport.width < 600, locale: "ar", deviceScaleFactor: 2, reducedMotion });
   const counts = { current: 0 };
   // A device clock ahead of the server: every Date in the page reads that much later.
@@ -37,6 +37,24 @@ async function open(actor, viewport, { reducedMotion = "no-preference", visitor 
       }
       globalThis.Date = Ahead;
     }, clockAheadMs);
+  // A camera that takes a moment to open (the permission prompt), and a QR reader that finds nothing.
+  // Every stream it hands out is kept, so the test can see which ones were never released.
+  if (fakeCamera)
+    await context.addInitScript(() => {
+      const opened = [];
+      window.__cameraStreams = opened;
+      window.BarcodeDetector = class { async detect() { return []; } };
+      const getUserMedia = () => new Promise((resolve) => setTimeout(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 2;
+        canvas.height = 2;
+        canvas.getContext("2d").fillRect(0, 0, 2, 2);
+        const stream = canvas.captureStream(1);
+        opened.push(stream);
+        resolve(stream);
+      }, 400));
+      Object.defineProperty(navigator, "mediaDevices", { value: { getUserMedia }, configurable: true });
+    });
   if (!visitor) {
     const conversationId = await newConversation(actor);
     await context.addInitScript(({ conversationId: id, userId }) => localStorage.setItem(`dinar-conversation:${userId}:JO`, id), { conversationId, userId: actor.id });
@@ -276,10 +294,21 @@ try {
 
   // 7. The merchant: verify the code, redeem once, a repeat is refused; then a new campaign card in chat.
   {
-    const { context, page } = await open(F.seller, DESKTOP);
+    const { context, page } = await open(F.seller, DESKTOP, { fakeCamera: true });
     const verifyMsg = await send(page, "تحقق من جائزة جاسم الطائر");
     const card = verifyMsg.getByTestId("jassim-bird-verify");
     await card.waitFor({ timeout: 15_000 });
+    // Two quick taps while the camera is still opening: one camera, and stopping releases it.
+    const scanButton = card.getByTestId("jassim-bird-scan");
+    await scanButton.click();
+    await scanButton.click();
+    await page.waitForTimeout(1_200);
+    const camera = () => page.evaluate(() => ({ opened: window.__cameraStreams.length, live: window.__cameraStreams.flatMap((stream) => stream.getTracks()).filter((track) => track.readyState === "live").length }));
+    const whileScanning = await camera();
+    await scanButton.click();
+    await page.waitForTimeout(300);
+    const afterStop = await camera();
+    check("scan: a double tap opens the camera once and stopping releases it", whileScanning.opened === 1 && whileScanning.live === 1 && afterStop.live === 0, { whileScanning, afterStop });
     await card.getByTestId("jassim-bird-code-input").fill(report.code);
     await card.getByTestId("jassim-bird-verify-submit").click();
     const result = card.getByTestId("jassim-bird-verify-result");

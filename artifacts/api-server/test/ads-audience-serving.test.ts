@@ -16,13 +16,17 @@
  *  AU-07 frequency cap: a campaign shown to a viewer the capped number of times in the last 24
  *        hours is not served to that viewer again (display and search); older impressions and other
  *        viewers are unaffected.
+ *  AU-08 the frequency cap is applied in the campaign query: when the 50 newest campaigns are all
+ *        capped for a viewer, an older uncapped one is still served (welcome cards and top bar).
+ *  AU-09 a stored result reopened later never shows its saved ad to a viewer who has since become
+ *        a subscriber or turned that kind of ad off; a free viewer still sees it labelled.
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { eq, ne } from "drizzle-orm";
+import { eq, inArray, ne } from "drizzle-orm";
 import { users } from "@workspace/db";
-import { businessSubscriptions, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
+import { aiResultSets, businessSubscriptions, conversations, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
 import { account, run, server } from "./ads-harness";
 import { idOf, SELLERS, seedSearchFixture } from "./search-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -33,6 +37,7 @@ import { recommendListings } from "../src/lib/recommendations";
 import { displayPlacementCards, welcomeSponsoredCards } from "../src/lib/welcome-ads";
 import { setAdPreferenceFor } from "../src/lib/ad-preferences-store";
 import { frequencyCapFromEnv, frequencyCappedPromotions } from "../src/lib/ads/ad-audience";
+import { executeRegisteredTool } from "../src/ai/tool-registry";
 import { actorKey } from "../src/lib/commercial-policy";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 
@@ -173,4 +178,79 @@ test("AU-07 frequency cap: a campaign seen enough times today is not served to t
   assert.ok(!(await searchMarketplaceListingsSplit(market, { ...searchOptions, viewerId: viewer.id })).sponsored.some((row) => row.sponsoredCampaignId === boostId), "capped in search");
   assert.equal((await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: other.id })).cards.length, 1, "another viewer is not capped");
   assert.ok((await searchMarketplaceListingsSplit(market, { ...searchOptions, viewerId: other.id })).sponsored.some((row) => row.sponsoredCampaignId === boostId));
+});
+
+test("AU-08 the cap is applied in the campaign query: an older uncapped campaign still serves behind 50 capped ones", async () => {
+  process.env.ADS_FREQUENCY_CAP = "2";
+  const viewer = await account("au-cap50");
+  const [listing] = await db.select({ sellerId: offers.sellerId }).from(offers).where(eq(offers.id, A55));
+  // Only this test's campaigns serve on the two placements read here.
+  await db.update(listingPromotions).set({ status: "PAUSED" }).where(inArray(listingPromotions.placementSnapshot, ["TOP_BAR", "SPONSORED_RECOMMENDATION"]));
+  // One live campaign per listing and placement, so each campaign gets its own copy of the A55 listing.
+  const [source] = await db.select().from(offers).where(eq(offers.id, A55));
+  const copies: string[] = [];
+  const copy = async () => {
+    const id = `au-cap-${run}-${copies.length}`;
+    await db.insert(offers).values({ ...source!, id } as any);
+    copies.push(id);
+    return id;
+  };
+  const olderTop = `au-old-top-${run}`;
+  const olderWelcome = `au-old-wel-${run}`;
+  const olderListing = await copy();
+  await campaign(olderTop, olderListing, `au-tb-${run}`, "TOP_BAR", "TOP_BAR_AD");
+  await campaign(olderWelcome, olderListing, `au-tb-${run}`, "SPONSORED_RECOMMENDATION", "TOP_BAR_AD");
+  const older = new Date(Date.now() - 60 * 60_000);
+  await db.update(listingPromotions).set({ createdAt: older }).where(inArray(listingPromotions.id, [olderTop, olderWelcome]));
+  const newer: string[] = [];
+  for (let n = 0; n < 50; n++) {
+    newer.push(`au-n-top-${run}-${n}`, `au-n-wel-${run}-${n}`);
+    const listingId = await copy();
+    await campaign(`au-n-top-${run}-${n}`, listingId, `au-tb-${run}`, "TOP_BAR", "TOP_BAR_AD");
+    await campaign(`au-n-wel-${run}-${n}`, listingId, `au-tb-${run}`, "SPONSORED_RECOMMENDATION", "TOP_BAR_AD");
+  }
+  const impression = (promotionId: string, placement: string) => ({
+    id: randomUUID(), promotionId, listingId: copies[Math.floor(newer.indexOf(promotionId) / 2) + 1], sellerId: listing!.sellerId, marketId: "JO", placement, viewerKey: actorKey(viewer.id),
+    eventType: "IMPRESSION", chargeMinor: 0, chargeStatus: "NOT_BILLABLE", dedupKey: `au-imp:${randomUUID()}`, createdAt: new Date(),
+  });
+  await db.insert(promotionAttributions).values(newer.flatMap((id) => { const placement = id.includes("-top-") ? "TOP_BAR" : "SPONSORED_RECOMMENDATION"; return [impression(id, placement), impression(id, placement)]; }) as any);
+  assert.equal((await frequencyCappedPromotions(viewer.id, newer)).size, 100, "all 100 newer campaigns are capped for this viewer");
+  const top = await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: viewer.id });
+  assert.deepEqual(top.cards.map((card) => card.promotionId), [olderTop], JSON.stringify(top));
+  const welcome = await welcomeSponsoredCards({ actorId: viewer.id, welcomeKey: `au-cap50-${run}`, market });
+  assert.deepEqual(welcome.cards.map((card) => card.promotionId), [olderWelcome], JSON.stringify(welcome));
+  await db.update(listingPromotions).set({ status: "PAUSED" }).where(inArray(listingPromotions.id, [...newer, olderTop, olderWelcome]));
+  await db.update(offers).set({ status: "ARCHIVED" } as any).where(inArray(offers.id, copies));
+  await db.update(listingPromotions).set({ status: "ACTIVE" }).where(eq(listingPromotions.id, topBarId));
+});
+
+test("AU-09 a reopened result never shows its saved ad to a viewer who may no longer see ads", async () => {
+  delete process.env.ADS_FREQUENCY_CAP;
+  const organicId = idOf("هاتف مستعمل رقم 1");
+  const stored = { allowedIds: [organicId, A55], sponsoredIds: [A55] };
+  // The library: the stored ad is left out (not shown unlabelled) for a subscriber and for a viewer
+  // who turned sponsored search off; a free viewer still gets it, labelled.
+  const freeResult = await searchMarketplaceListingsSplit(market, { search: "", ...stored, viewerId: free.id });
+  assert.deepEqual(freeResult.sponsored.map((row) => row.id), [A55]);
+  assert.ok(freeResult.sponsored[0]!.isSponsored);
+  const subResult = await searchMarketplaceListingsSplit(market, { search: "", ...stored, viewerId: subscriber.id });
+  assert.deepEqual(subResult.sponsored, []);
+  assert.ok(!subResult.organic.some((row) => row.id === A55), "the saved ad is not slipped into the organic list");
+  assert.deepEqual(subResult.organic.map((row) => row.id), [organicId], "the organic part is restored as it was");
+  const optedOut = await account("au-restore-pref");
+  await setAdPreferenceFor(optedOut.id, "SPONSORED_SEARCH", false);
+  assert.deepEqual((await searchMarketplaceListingsSplit(market, { search: "", ...stored, viewerId: optedOut.id })).sponsored, []);
+
+  // The reopening path itself: «افتح الثاني» from a saved result, as the conversation reads it.
+  const conversationId = randomUUID();
+  await db.insert(conversations).values({ id: conversationId, ownerUserId: subscriber.id, marketId: "JO", kind: "AI", title: "au restore" } as any);
+  const resultSetId = randomUUID();
+  await db.insert(aiResultSets).values({ id: resultSetId, conversationId, marketId: "JO", query: { sponsoredIds: [A55] }, resourceIds: [organicId, A55], expiresAt: new Date(Date.now() + DAY) } as any);
+  const read = async (actorId: string) =>
+    executeRegisteredTool("getResource", JSON.stringify({ resultSetId, resourceId: A55 }), { conversationId, market, actorId }).then((turn) => turn.result.listings ?? []);
+  const forSubscriber = await read(subscriber.id);
+  assert.ok(!forSubscriber.some((row: any) => row.isSponsored), JSON.stringify(forSubscriber));
+  await db.update(conversations).set({ ownerUserId: free.id }).where(eq(conversations.id, conversationId));
+  const forFree = await read(free.id);
+  assert.ok(forFree.some((row: any) => row.id === A55 && row.isSponsored), JSON.stringify(forFree));
 });

@@ -589,3 +589,15 @@ test("JB-19 the database refuses a cash reward without a positive amount and a c
   const [row] = await db.select().from(birdRewards).where(and(eq(birdRewards.birdCampaignId, id), eq(birdRewards.userId, player.id)));
   assert.equal(row!.valueMinor, 3_000);
 });
+
+test("JB-20 the database refuses unlimited prizes without a prize kind, as it does with the wrong kind", async () => {
+  const listingId = await publish(seller, `منتج غير محدود ${randomUUID().slice(0, 4)}`);
+  const draft = await createBirdDraft({ actorId: seller.id, market, listingId });
+  const refusedByCheck = (error: any) => [error?.constraint, error?.cause?.constraint].includes("bird_campaigns_unlimited_valid");
+  const unlimited = { mechanic: "EVERYONE_WINS", unlimited: true, inventoryTotal: null };
+  await assert.rejects(db.update(birdCampaigns).set({ ...unlimited, rewardKind: null } as any).where(eq(birdCampaigns.id, draft.id)), refusedByCheck, "no prize kind");
+  await assert.rejects(db.update(birdCampaigns).set({ ...unlimited, rewardKind: "PHYSICAL" } as any).where(eq(birdCampaigns.id, draft.id)), refusedByCheck, "a physical prize");
+  await db.update(birdCampaigns).set({ ...unlimited, rewardKind: "COUPON" } as any).where(eq(birdCampaigns.id, draft.id));
+  const [row] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
+  assert.equal(row!.unlimited, true);
+});

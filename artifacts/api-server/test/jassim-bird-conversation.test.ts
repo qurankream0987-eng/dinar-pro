@@ -326,3 +326,20 @@ test("JBC-06 a numbered question goes to its own place; a number past the next f
   assert.deepEqual(withStage(two, third).stages.map((s) => s.prompt), ["أ؟", "ب؟", "ما لون الشعار"], "the next free place is the third");
   assert.deepEqual(withStage(two, { ...third, index: 0 }).stages.map((s) => s.prompt), ["ما لون الشعار", "ب؟"], "an existing number is replaced");
 });
+
+test("JBC-07 a numbered pick plays only from a list the user was shown, never from a fresh one", async () => {
+  // The campaign gets more prizes, so it is playable again.
+  await db.update(birdCampaigns).set({ inventoryTotal: 10, status: "ACTIVE" }).where(eq(birdCampaigns.id, campaignId));
+  const playerC = await account("c");
+  const conv = await conversation(playerC);
+  const unseen = await turn(playerC, conv, "العب حملة جاسم الطائر الأولى");
+  assert.equal(unseen.bird?.kind, "MANUAL_LIST", unseen.raw);
+  assert.equal((await db.select().from(birdExposures).where(eq(birdExposures.userId, playerC.id))).length, 0, "no list was shown, so nothing starts");
+  const shown = unseen.bird.campaigns.map((item: any) => item.id);
+  // Another card comes between the list and the pick: the pick still reads the list that was shown.
+  await turn(playerC, conv, "جوائزي");
+  const picked = await turn(playerC, conv, "العب الأولى من حملات جاسم الطائر");
+  assert.equal(picked.bird?.kind, "PLAY", picked.raw);
+  const [exposure] = await db.select().from(birdExposures).where(eq(birdExposures.userId, playerC.id));
+  assert.equal(exposure?.birdCampaignId, shown[0]);
+});

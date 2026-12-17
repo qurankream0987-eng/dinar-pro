@@ -245,3 +245,24 @@ test("REF-DB-07: «المنتج الأخير» is the newest published product",
   const reply = await turn(seller, conv, "روّج المنتج الأخير");
   assert.equal(reply.card?.subject?.id, b, reply.raw);
 });
+
+test("REF-DB-08: a seller with more than 60 published products can still name an older one", async () => {
+  const seller = await account("many");
+  const old = await publish(seller, `مكتبة خشب ${run}`, "120.000");
+  await publishedDaysAgo(old, 100);
+  // Sixty newer products, published yesterday: copies of a real published row with their own ids.
+  const [row] = await db.select().from(offers).where(eq(offers.id, old));
+  const newer = Array.from({ length: 60 }, (_, n) => ({
+    ...row!,
+    id: randomUUID(),
+    data: { ...(row!.data as Record<string, unknown>), title: `منتج حديث ${n} ${run}` },
+    publishedAt: new Date(Date.now() - DAY),
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  }));
+  await db.insert(offers).values(newer as any);
+  const conv = await conversation(seller);
+  const byTime = await turn(seller, conv, "روج المنتج اللي نشرته 100 days ago");
+  assert.equal(byTime.status, 200, byTime.raw);
+  assert.equal(byTime.card?.subject?.id, old, byTime.body || byTime.raw);
+});
