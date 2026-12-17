@@ -422,5 +422,9 @@
   {
     "tag": "0105_jassim_bird_live_paid_not_null",
     "sha256": "2c4ff8be6143df1256c83a15b85d2197d4c5a50cfd677ec4f8bf0465745c23a4"
+  },
+  {
+    "tag": "0106_jassim_bird_cash_value_not_null",
+    "sha256": "5913961a1032d33d910b4181ecb78208b052f848b0d558be50d8e9e60328675c"
   }
 ]

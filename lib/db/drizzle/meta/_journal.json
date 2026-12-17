@@ -743,6 +743,13 @@
       "when": 1797336000000,
       "tag": "0105_jassim_bird_live_paid_not_null",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797422400000,
+      "tag": "0106_jassim_bird_cash_value_not_null",
+      "breakpoints": true
     }
   ]
 }

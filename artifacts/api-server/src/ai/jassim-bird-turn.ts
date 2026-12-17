@@ -441,7 +441,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     // open verification card.
     const rewardCodeInText = REWARD_CODE.test(normalizeDigits(input.message).toUpperCase());
     const verifyContext = mentions || rewardCodeInText || latest?.view === "VERIFY";
-    if ((REDEEM.test(t) && verifyContext) || (latest?.view === "VERIFY" && REWARD_CODE.test(input.message.toUpperCase()) && /(?:استرد|سلم|تسليم|صرف)/u.test(t)))
+    if ((REDEEM.test(t) && verifyContext) || (latest?.view === "VERIFY" && rewardCodeInText && /(?:استرد|سلم|تسليم|صرف)/u.test(t)))
       return verifyTurn(actorId, t, input.message, true);
     if ((VERIFY.test(t) && verifyContext) || (latest?.view === "VERIFY" && REWARD_CODE.test(normalizeDigits(input.message).toUpperCase())))
       return verifyTurn(actorId, t, input.message, false);

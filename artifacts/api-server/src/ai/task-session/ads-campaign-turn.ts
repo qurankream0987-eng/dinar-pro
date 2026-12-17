@@ -305,6 +305,8 @@ export type RestoredAdsTurn = {
   draft: CampaignDraft;
   taskId: string;
   stage: string;
+  /** The total the last card showed the seller, or null when no price was shown. */
+  shownTotalMinor: number | null;
 };
 
 /**
@@ -325,6 +327,7 @@ export function restoreAdsTurn(input: {
     draft: draftFromTaskFacts(task.facts, task.taskId),
     taskId: task.taskId,
     stage: task.stage,
+    shownTotalMinor: task.facts.quoteStatus === "QUOTED" && /^\d+$/.test(String(task.facts.totalMinor ?? "")) ? Number(task.facts.totalMinor) : null,
   };
 }
 

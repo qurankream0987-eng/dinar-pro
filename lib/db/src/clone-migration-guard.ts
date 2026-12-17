@@ -147,6 +147,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0105 (2026-12-16): the Jassim Bird live-paid check gains explicit NOT NULL guards on the end
   // time and price (a CHECK evaluating to NULL passed). Replaced NOT VALID, then validated. No row changes.
   { tag: "0105_jassim_bird_live_paid_not_null", sha256: "2c4ff8be6143df1256c83a15b85d2197d4c5a50cfd677ec4f8bf0465745c23a4" },
+  // 0106 (2026-12-17): the Jassim Bird cash-prize check gains explicit NOT NULL guards on the amount
+  // and currency (a CHECK evaluating to NULL passed). Replaced NOT VALID, then validated. No row changes.
+  { tag: "0106_jassim_bird_cash_value_not_null", sha256: "5913961a1032d33d910b4181ecb78208b052f848b0d558be50d8e9e60328675c" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

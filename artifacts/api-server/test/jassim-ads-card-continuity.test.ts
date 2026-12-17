@@ -17,12 +17,14 @@
  *  CE-08 «أوقف هذا الإعلان» stops the campaign authorised in this conversation; the rebuilt card says
  *        it is stopped; «جدّد الحملة» asks the duration, quotes, and «موافق» pays one new period for
  *        the same product and placement with nothing re-entered; a second «موافق» charges nothing.
+ *  CE-10 a renewal whose catalog price changed after the quote is not charged; the seller is told
+ *        the new price.
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
-import { commercialLedger, db, listingPromotions, pool, promotionCampaigns } from "@workspace/db";
+import { commercialLedger, db, listingPromotions, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
 import { account, conversation, publish, run, server, turn, type Actor } from "./ads-harness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
@@ -243,5 +245,25 @@ test("CE-09 «اعرض البطاقة» or «renew» with no campaign word stays
     const reply = await turn(other, fresh, sentence);
     assert.equal(reply.status, 200, reply.raw);
     assert.doesNotMatch(reply.body, /لا توجد لديك حملة/, `${sentence}: ${reply.body}`);
+  }
+});
+
+test("CE-10 a renewal whose catalog price changed after the quote is not charged", async () => {
+  const stop = await turn(seller, conv, "أوقف هذا الإعلان");
+  assert.equal(stop.status, 200, stop.raw);
+  assert.equal((await turn(seller, conv, "نعم")).status, 200);
+  assert.ok((await promotionsOf(listing)).every((row) => row.status !== "ACTIVE"), "the renewed period was stopped");
+  const charges = (await purchasesOf(seller.id)).length;
+  const quoted = await turn(seller, conv, "جدّد الحملة أسبوعًا");
+  assert.match(quoted.body, /السعر من كتالوج السوق: 4 JOD/, quoted.body);
+  const [product] = await db.select().from(promotionProducts).where(eq(promotionProducts.id, "dev-product_boost-7d-JO"));
+  await db.update(promotionProducts).set({ priceMinor: 5_000 }).where(eq(promotionProducts.id, "dev-product_boost-7d-JO"));
+  try {
+    const approved = await turn(seller, conv, "موافق");
+    assert.equal(approved.status, 200, approved.raw);
+    assert.match(approved.body, /تغيّر سعر هذا الموضع منذ عرضته عليك/, approved.body);
+    assert.equal((await purchasesOf(seller.id)).length, charges, "nothing charged at a price the seller did not see");
+  } finally {
+    await db.update(promotionProducts).set({ priceMinor: product!.priceMinor }).where(eq(promotionProducts.id, "dev-product_boost-7d-JO"));
   }
 });

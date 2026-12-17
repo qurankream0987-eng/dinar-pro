@@ -131,16 +131,19 @@ export function JassimFalcon({ size = 72, still = false }: { size?: number; stil
 
 // ─── Shared play panel (strip and card) ──────────────────────────────────────
 
+/**
+ * Milliseconds left until `expiresAt`, derived in render from the time it is given: a new bird is
+ * never read with the previous bird's 0 for one render (which cleared it at once).
+ */
 function useCountdown(expiresAt: string | undefined) {
-  const [left, setLeft] = useState(() => (expiresAt ? Math.max(0, Date.parse(expiresAt) - Date.now()) : 0));
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!expiresAt) return;
-    const tick = () => setLeft(Math.max(0, Date.parse(expiresAt) - Date.now()));
-    tick();
-    const timer = window.setInterval(tick, 1000);
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [expiresAt]);
-  return left;
+  return expiresAt ? Math.max(0, Date.parse(expiresAt) - now) : 0;
 }
 
 function PlayPanel({
@@ -388,14 +391,20 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [saved, setSaved] = useState("");
+  // The reward this sheet shows now: a slower answer for a reward the sheet has left is dropped.
+  const current = useRef(rewardId);
+  current.current = rewardId;
   const load = useCallback(async () => {
     if (!rewardId) return;
     setError("");
     try {
       const next = ((await api(`/jassim-bird/rewards/${rewardId}`)) as { reward: Pass }).reward;
+      const image = next.qrPayload ? await QRCode.toDataURL(next.qrPayload, { margin: 1, width: 240, errorCorrectionLevel: "M" }) : "";
+      if (current.current !== rewardId) return;
       setPass(next);
-      setQr(next.qrPayload ? await QRCode.toDataURL(next.qrPayload, { margin: 1, width: 240, errorCorrectionLevel: "M" }) : "");
+      setQr(image);
     } catch (err) {
+      if (current.current !== rewardId) return;
       setError(err instanceof Error ? err.message : "تعذر فتح الجائزة.");
     }
   }, [rewardId]);

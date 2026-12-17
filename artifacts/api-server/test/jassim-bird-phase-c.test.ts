@@ -223,6 +223,10 @@ test("JBC-01 a Kuwaiti-dinar wallet pays the JOD price converted, at the amount 
   assert.match(String(card.charge.rateLabel), /1 د\.أ = 0\.4337 د\.ك/);
   assert.match(JSON.stringify(card), /2\.500 د\.ك/, "the cash prize shows in KWD");
   assert.equal(card.canApprove, false, "an empty wallet cannot pay");
+  // A cash prize always carries its amount and its currency in the database (0106).
+  const cashRule = (e: any) => /bird_campaigns_cash_value_valid/.test(String(e?.cause?.constraint ?? e?.cause?.message ?? e?.message));
+  await assert.rejects(db.update(birdCampaigns).set({ rewardValueMinor: null }).where(eq(birdCampaigns.id, edited.id)), cashRule);
+  await assert.rejects(db.update(birdCampaigns).set({ rewardCurrency: null }).where(eq(birdCampaigns.id, edited.id)), cashRule);
 
   await topUp(merchant, 10_000, kw);
   const ledgerKey = `bird-wallet:${draft.id}`;

@@ -715,7 +715,8 @@ async function lifecycleTurn(input: {
 
 const EXTENSION_TTL_MS = 30 * 60 * 1000;
 
-type PendingExtension = { listingId: string; productId: string; days: number; key: string };
+/** `priceMinor` is the amount quoted to the seller; «موافق» authorises that amount and no other. */
+type PendingExtension = { listingId: string; productId: string; days: number; key: string; priceMinor: number };
 
 /** The renewal the newest assistant message quoted to this seller and is waiting for «موافق». */
 function pendingExtension(conversationId: string, actorId: string, rows: readonly ConversationMessageRow[]): PendingExtension | null {
@@ -724,8 +725,8 @@ function pendingExtension(conversationId: string, actorId: string, rows: readonl
   if (!record || record.conversationId !== conversationId || record.ownerId !== actorId) return null;
   const askedAt = Date.parse(String(record.askedAt));
   if (!Number.isFinite(askedAt) || Date.now() - askedAt > EXTENSION_TTL_MS) return null;
-  if (typeof record.listingId !== "string" || typeof record.productId !== "string" || typeof record.key !== "string" || typeof record.days !== "number") return null;
-  return { listingId: record.listingId, productId: record.productId, days: record.days, key: record.key };
+  if (typeof record.listingId !== "string" || typeof record.productId !== "string" || typeof record.key !== "string" || typeof record.days !== "number" || typeof record.priceMinor !== "number") return null;
+  return { listingId: record.listingId, productId: record.productId, days: record.days, key: record.key, priceMinor: record.priceMinor };
 }
 
 /** The seller's own recent listing campaigns, newest first, with the conversation each was bought in. */
@@ -878,7 +879,7 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
       days: period.durationDays,
       priceMinor: period.priceMinor,
       ...(enough
-        ? { adsPendingExtension: { conversationId: input.conversationId, ownerId: input.actorId, listingId: campaign.listingId, productId: period.productId, days: period.durationDays, key, askedAt: new Date().toISOString() } }
+        ? { adsPendingExtension: { conversationId: input.conversationId, ownerId: input.actorId, listingId: campaign.listingId, productId: period.productId, days: period.durationDays, priceMinor: period.priceMinor, key, askedAt: new Date().toISOString() } }
         : {}),
     },
     enough ? null : "INSUFFICIENT",
@@ -894,9 +895,17 @@ async function extensionApprovalTurn(input: { conversationId: string; actorId: s
     productId: input.pending.productId,
     idempotencyKey: input.pending.key,
     conversationId: input.conversationId,
+    expectedAmountMinor: input.pending.priceMinor,
   });
   const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
-  if (result.status === "REFUSED") return noticeOutcome(input.actorId, result.message, "EXTEND_REFUSED", { code: result.code }, result.code);
+  if (result.status === "REFUSED")
+    return noticeOutcome(
+      input.actorId,
+      result.code === "PRICE_CHANGED" ? `${result.message} قل «جدّد الحملة» لأعرض عليك التجديد بالسعر الجديد.` : result.message,
+      "EXTEND_REFUSED",
+      { code: result.code },
+      result.code,
+    );
   const prompt = result.created
     ? `بموافقتك خصمتُ ${money(result.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية) وجدّدتُ الحملة ${input.pending.days} يومًا. المتاح الآن ${money(result.availableMinor)}.`
     : "هذا التجديد تم من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.";
@@ -1333,6 +1342,8 @@ export async function adsCampaignConversationTurn(input: {
       idempotencyKey: draft.draftId,
       conversationId: input.conversationId,
       ...(quote.lines[0]!.perClickMinor ? { days: quote.lines[0]!.days } : {}),
+      // The total the seller was shown before this «موافق»; a different total today is asked again.
+      ...(restored?.shownTotalMinor != null ? { expectedAmountMinor: restored.shownTotalMinor } : {}),
     });
   }
   if (quote.status === "QUOTED") {
@@ -1398,7 +1409,7 @@ export async function adsCampaignConversationTurn(input: {
         `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
         review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
       );
-    } else lines.push(walletPayment.message);
+    } else lines.push(walletPayment.code === "PRICE_CHANGED" ? `${walletPayment.message} قل «موافق» إن أردت الحملة بالسعر الجديد.` : walletPayment.message);
   }
 
   // A draft this conversation already paid for is shown as what the server holds: paid, with its

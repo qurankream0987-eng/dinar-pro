@@ -87,7 +87,7 @@ export type WalletPayment =
     }
   | {
       status: "REFUSED";
-      code: "WALLET_SANDBOX_DISABLED" | "INSUFFICIENT" | "ALREADY_LIVE" | "NOT_ELIGIBLE" | "NOT_FIXED_PRICE" | "PRODUCT_CHANGED" | "CATEGORY_TAKEN" | "CATEGORY_INVALID" | "NO_SEASON";
+      code: "WALLET_SANDBOX_DISABLED" | "INSUFFICIENT" | "ALREADY_LIVE" | "NOT_ELIGIBLE" | "NOT_FIXED_PRICE" | "PRODUCT_CHANGED" | "PRICE_CHANGED" | "CATEGORY_TAKEN" | "CATEGORY_INVALID" | "NO_SEASON";
       message: string;
       shortfallMinor?: number;
       takenUntil?: Date;
@@ -143,6 +143,11 @@ export async function payCampaignFromWallet(input: {
   conversationId?: string;
   /** Per-click placements: how many days of daily budget to reserve (1 to 30). Ignored otherwise. */
   days?: number;
+  /**
+   * The amount the seller saw when they said «موافق». When the catalog price has changed since, the
+   * seller is asked again and nothing is charged.
+   */
+  expectedAmountMinor?: number;
   now?: Date;
 }): Promise<WalletPayment> {
   if (adWalletStatus().mode !== "SANDBOX")
@@ -150,6 +155,25 @@ export async function payCampaignFromWallet(input: {
   const now = input.now ?? new Date();
   const ledgerKey = `ads-wallet:${input.idempotencyKey}`;
   return db.transaction(async (tx) => {
+    // Idempotent replay: the same authorisation returns the campaign it already paid for, before any
+    // check of today's catalog or listing, so a retry is never told that nothing was charged.
+    const replay = async () => {
+      const [prior] = await tx.select().from(listingPromotions).where(and(eq(listingPromotions.sellerId, input.actorId), eq(listingPromotions.idempotencyKey, ledgerKey)));
+      if (!prior) return null;
+      const account = await lockedAccount(input.actorId, input.market, tx);
+      return {
+        status: "PAID",
+        created: false,
+        promotionId: prior.id,
+        campaignId: prior.campaignId ?? null,
+        amountMinor: prior.budgetMinor ?? prior.priceMinorSnapshot,
+        currencyCode: prior.currencyCodeSnapshot,
+        availableMinor: account.paidAvailableMinor + account.promoAvailableMinor,
+        ...(prior.unitChargeMinorSnapshot ? { perClickMinor: prior.unitChargeMinorSnapshot } : {}),
+      } as const;
+    };
+    const earlier = await replay();
+    if (earlier) return earlier;
     const [product] = await tx.select().from(promotionProducts).where(and(eq(promotionProducts.id, input.productId), eq(promotionProducts.marketId, input.market.id)));
     if (!product || !product.enabled) return { status: "REFUSED", code: "PRODUCT_CHANGED", message: "سعر هذا الموضع لم يعد متاحًا. لم يُخصم أي مبلغ." } as const;
     // Per-click placements (Sponsored Search, the contextual card) reserve a daily budget for each
@@ -170,25 +194,20 @@ export async function payCampaignFromWallet(input: {
       .for("update", { of: offers });
     if (!row) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: "هذا المنتج ليس من منتجاتك. لم يُخصم أي مبلغ." } as const;
     const account = await lockedAccount(input.actorId, input.market, tx);
-    // Idempotent replay: the same authorisation returns the campaign it already paid for.
-    const [prior] = await tx.select().from(listingPromotions).where(and(eq(listingPromotions.sellerId, input.actorId), eq(listingPromotions.idempotencyKey, ledgerKey)));
-    if (prior)
-      return {
-        status: "PAID",
-        created: false,
-        promotionId: prior.id,
-        campaignId: prior.campaignId ?? null,
-        amountMinor: prior.budgetMinor ?? prior.priceMinorSnapshot,
-        currencyCode: prior.currencyCodeSnapshot,
-        availableMinor: account.paidAvailableMinor + account.promoAvailableMinor,
-        ...(prior.unitChargeMinorSnapshot ? { perClickMinor: prior.unitChargeMinorSnapshot } : {}),
-      } as const;
+    // Checked again under the locks: a parallel request with the same authorisation may have paid.
+    const paid = await replay();
+    if (paid) return paid;
+    // The seller authorised the amount they were shown, and nothing else.
+    if (input.expectedAmountMinor !== undefined && amountMinor !== input.expectedAmountMinor) {
+      const money = `${(amountMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
+      return { status: "REFUSED", code: "PRICE_CHANGED", message: `تغيّر سعر هذا الموضع منذ عرضته عليك، وصار ${money}. لم يُخصم أي مبلغ.` } as const;
+    }
     const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market as any, tx);
     if (!eligible.ok) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${eligible.reason}. لم يُخصم أي مبلغ.` } as const;
     const [live] = await tx
       .select({ id: listingPromotions.id })
       .from(listingPromotions)
-      .where(and(eq(listingPromotions.listingId, row.offer.id), eq(listingPromotions.placementSnapshot, product.placement), eq(listingPromotions.status, "ACTIVE")));
+      .where(and(eq(listingPromotions.listingId, row.offer.id), eq(listingPromotions.placementSnapshot, product.placement), inArray(listingPromotions.status, ["PENDING_PAYMENT", "ACTIVE", "PAUSED"])));
     if (live) return { status: "REFUSED", code: "ALREADY_LIVE", message: "لهذا المنتج حملة قائمة على الموضع نفسه، فلن أنشئ حملة مكررة. لم يُخصم أي مبلغ." } as const;
     const endsAt = new Date(now.getTime() + runDays * DAY_MS);
     // Category Sponsorship: a real, active category, and only one sponsor for it at a time.

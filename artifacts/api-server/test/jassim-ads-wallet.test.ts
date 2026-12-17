@@ -14,13 +14,18 @@
  *  W-06 merchant authorisation is not creative approval: the paid campaign is not served in search
  *       until a reviewer approves it, and the organic results never change.
  *  W-07 another seller cannot pay for, or read the wallet of, this seller's listing.
+ *  W-08 a catalog price changed between the quote and «موافق» is not charged: the seller is told the
+ *       new price and asked again; the next «موافق» pays the price shown.
+ *  W-09 a retried authorisation returns the campaign it already paid for, even after the product was
+ *       withdrawn, and never charges twice.
+ *  W-10 a paused campaign on the same listing and placement is a duplicate: a clean refusal, no charge.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { commercialAccounts, commercialLedger, db, listingPromotions, offers, pool } from "@workspace/db";
+import { commercialAccounts, commercialLedger, db, listingPromotions, offers, pool, promotionProducts } from "@workspace/db";
 import "./local-object-storage";
 import app from "../src/app";
 import { uploadListingPhoto } from "./listing-photo-fixture";
@@ -272,4 +277,66 @@ test("W-07 another seller cannot pay for this listing or read this wallet", asyn
   assert.equal((await purchasesOf(thief.id)).length, 0);
   const theirs = await readAdWallet(thief.id, market);
   assert.equal(theirs.status === "AVAILABLE" && theirs.availableMinor, 10_000, "each seller reads only their own wallet");
+});
+
+const BOOST_7D = "dev-product_boost-7d-JO";
+const BOOST_14D = "dev-product_boost-14d-JO";
+
+test("W-08 a price changed since the quote is not charged; the seller is asked again", async () => {
+  const buyer = await account("price-change");
+  const title = `غسالة أطباق ${run}`;
+  const own = await publish(buyer, title, "150.000");
+  await topUp(buyer.id, 10_000);
+  const { conv, opened } = await boostDraft(buyer, title);
+  assert.equal(opened.card?.price?.totalMinor, 4_000, opened.raw);
+  const [product] = await db.select().from(promotionProducts).where(eq(promotionProducts.id, BOOST_7D));
+  await db.update(promotionProducts).set({ priceMinor: 5_000 }).where(eq(promotionProducts.id, BOOST_7D));
+  try {
+    const approved = await turn(buyer, conv, "موافق");
+    assert.equal(approved.status, 200, approved.raw);
+    assert.notEqual(approved.card?.payment?.state, "WALLET_CHARGED", approved.body);
+    assert.match(approved.body, /تغيّر سعر هذا الموضع منذ عرضته عليك/, approved.body);
+    assert.match(approved.body, /5 JOD/, approved.body);
+    assert.equal((await purchasesOf(buyer.id)).length, 0, "nothing charged at a price the seller did not see");
+    assert.equal((await promotionsOf(own)).length, 0);
+    const again = await turn(buyer, conv, "موافق");
+    assert.equal(again.card?.payment?.state, "WALLET_CHARGED", again.body);
+    const purchases = await purchasesOf(buyer.id);
+    assert.equal(purchases.length, 1);
+    assert.equal(purchases[0]!.amountMinor, 5_000, "the price the seller saw before the second «موافق»");
+  } finally {
+    await db.update(promotionProducts).set({ priceMinor: product!.priceMinor }).where(eq(promotionProducts.id, BOOST_7D));
+  }
+});
+
+let replayListing = "";
+let replaySeller: Actor;
+test("W-09 a retried authorisation returns its campaign even after the product was withdrawn", async () => {
+  replaySeller = await account("replay");
+  replayListing = await publish(replaySeller, `ثلاجة صغيرة ${run}`, "200.000");
+  await topUp(replaySeller.id, 10_000);
+  const key = `w09-${run}`;
+  const first = await payCampaignFromWallet({ actorId: replaySeller.id, market, listingId: replayListing, productId: BOOST_14D, idempotencyKey: key });
+  assert.equal(first.status, "PAID", JSON.stringify(first));
+  await db.update(promotionProducts).set({ enabled: false }).where(eq(promotionProducts.id, BOOST_14D));
+  try {
+    const retried = await payCampaignFromWallet({ actorId: replaySeller.id, market, listingId: replayListing, productId: BOOST_14D, idempotencyKey: key });
+    assert.equal(retried.status, "PAID", `a retry of a paid authorisation is not told that nothing was charged: ${JSON.stringify(retried)}`);
+    assert.equal(retried.status === "PAID" && retried.created, false);
+    assert.equal(retried.status === "PAID" && retried.promotionId, first.status === "PAID" && first.promotionId);
+  } finally {
+    await db.update(promotionProducts).set({ enabled: true }).where(eq(promotionProducts.id, BOOST_14D));
+  }
+  assert.equal((await purchasesOf(replaySeller.id)).length, 1, "one charge");
+});
+
+test("W-10 a paused campaign on the same listing and placement is refused as a duplicate", async () => {
+  await db.update(listingPromotions).set({ status: "PAUSED", pausedAt: new Date() }).where(eq(listingPromotions.listingId, replayListing));
+  const second = await payCampaignFromWallet({ actorId: replaySeller.id, market, listingId: replayListing, productId: BOOST_7D, idempotencyKey: `w10-${run}` }).catch((error) => ({
+    status: "THREW" as const,
+    message: String((error as Error)?.message ?? error),
+  }));
+  assert.equal(second.status, "REFUSED", JSON.stringify(second));
+  assert.equal(second.status === "REFUSED" && second.code, "ALREADY_LIVE");
+  assert.equal((await purchasesOf(replaySeller.id)).length, 1, "no second charge");
 });

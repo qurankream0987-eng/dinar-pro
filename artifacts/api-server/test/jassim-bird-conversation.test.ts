@@ -289,7 +289,9 @@ test("JBC-04 the merchant verifies and redeems the winner's code in conversation
   const checked = await turn(seller, conv, `تحقق من الجائزة ${winnerCode}`);
   assert.equal(checked.bird?.kind, "VERIFY", checked.raw);
   assert.equal(checked.bird.result?.statusLabel, "صالحة للاستلام");
-  const redeemed = await turn(seller, conv, `استرد الجائزة ${winnerCode}`);
+  // On the open verification card, «سلم» and the code in Arabic-Indic digits hands the prize over.
+  const arabicDigits = (code: string) => code.replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]!);
+  const redeemed = await turn(seller, conv, `سلم ${arabicDigits(winnerCode)}`);
   assert.equal(redeemed.bird?.result?.redeemed, true, redeemed.raw);
   const repeat = await turn(seller, conv, `استرد الجائزة ${winnerCode}`);
   assert.equal(repeat.bird?.result?.redeemed, false, repeat.raw);

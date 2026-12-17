@@ -52,7 +52,11 @@ export const birdCampaigns = pgTable(
     check("bird_campaigns_status_valid", sql`${t.status} IN ('DRAFT', 'ACTIVE', 'PAUSED', 'EXHAUSTED', 'ENDED', 'CANCELLED')`),
     check("bird_campaigns_mechanic_valid", sql`${t.mechanic} IN ('SINGLE_QUESTION', 'FIRST_N', 'MULTI_QUESTION', 'MULTI_STAGE', 'EVERYONE_WINS', 'KEYWORD', 'PRODUCT_DISCOVERY')`),
     check("bird_campaigns_reward_kind_valid", sql`${t.rewardKind} IS NULL OR ${t.rewardKind} IN ('COUPON', 'PHYSICAL', 'CASH', 'DIGITAL')`),
-    check("bird_campaigns_cash_value_valid", sql`${t.rewardKind} IS DISTINCT FROM 'CASH' OR (${t.rewardValueMinor} > 0 AND ${t.rewardCurrency} ~ '^[A-Z]{3}$')`),
+    // 0106: a cash prize carries its amount and currency; NULL no longer passes the comparison.
+    check(
+      "bird_campaigns_cash_value_valid",
+      sql`${t.rewardKind} IS DISTINCT FROM 'CASH' OR (${t.rewardValueMinor} IS NOT NULL AND ${t.rewardCurrency} IS NOT NULL AND ${t.rewardValueMinor} > 0 AND ${t.rewardCurrency} ~ '^[A-Z]{3}$')`,
+    ),
     check("bird_campaigns_inventory_valid", sql`${t.inventoryTotal} IS NULL OR ${t.inventoryTotal} BETWEEN 1 AND 100000`),
     check("bird_campaigns_issued_valid", sql`${t.issuedCount} >= 0 AND (${t.unlimited} OR ${t.inventoryTotal} IS NULL OR ${t.issuedCount} <= ${t.inventoryTotal})`),
     check("bird_campaigns_unlimited_valid", sql`NOT ${t.unlimited} OR (${t.mechanic} = 'EVERYONE_WINS' AND ${t.rewardKind} IN ('COUPON', 'DIGITAL') AND ${t.inventoryTotal} IS NULL)`),
