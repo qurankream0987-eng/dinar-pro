@@ -477,3 +477,20 @@ No migration in this round. Evidence at `6368606`: typecheck clean (api-server, 
 `readiness` 16/16, Bird chain 34/34 (15 + 5 + 9 + 5). Full combined chain: 36/40, failing only the
 same 4 files and 12 tests as the baseline. Browser run 49945445355: Bird journey 84/84, with no page
 errors, console errors or external requests.
+
+## 26. Fourth automated review of PR #8 (Graphify), fixed in `8aed40d`
+
+Each finding was checked against the code first. Each new server test fails on the previous code
+(log `failbefore-r4`: JB-16 and JB-18 hit a raw database CHECK error, JB-17 found no refusal), and
+passes after the fix.
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| Clearing a cash prize's amount (`rewardValueMinor: null`) falls back to the stored amount, so the check passes | real (the database CHECK `bird_campaigns_cash_value_valid` still refused the write, but as a raw error) | the check reads the patch's own value when it is given, so the merchant gets `CASH_VALUE` and the stored amount stays (JB-16) |
+| A null winners count is accepted | real for a live campaign that is not unlimited (the CHECK refused it as a raw error; nothing was stored); a draft may leave it empty by design | a live limited campaign is refused with `WINNERS_INVALID`; a draft still accepts null until approval asks for it (JB-18) |
+| «الكل يربح» keeps only the first question and drops the rest without a word | real | more than one question is refused with `TOO_MANY_QUESTIONS`, on new rules and on a switch of mechanic; one optional question is still accepted (JB-17) |
+
+No migration in this round. Evidence at `8aed40d`: typecheck clean (api-server, web); Bird chain
+37/37 (18 + 5 + 5 + 9). Full combined chain: 36/40 suites, 360 passing, failing only the same 4 files
+and 12 tests as the baseline. Browser run 49952325104: Bird journey 84/84, with no page errors,
+console errors or external requests.
