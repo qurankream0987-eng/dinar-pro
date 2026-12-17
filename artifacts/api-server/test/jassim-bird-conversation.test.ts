@@ -55,7 +55,9 @@ async function request(p: string, method = "GET", body?: unknown, cookie = "") {
   return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
 }
 type Actor = { id: string; cookie: string };
-const phoneBase = 51_770_000 + ((Date.now() + process.pid) % 9_000);
+// Its own number range: the Ads suites (ads-harness) use 51_770_000…, and in one shared chain database
+// a number already registered there is refused (409).
+const phoneBase = 56_710_000 + ((Date.now() + process.pid) % 9_000);
 let offset = 0;
 async function account(label: string): Promise<Actor> {
   const phoneNumber = String(phoneBase + 3 * offset++);
