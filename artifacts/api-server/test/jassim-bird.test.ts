@@ -538,3 +538,37 @@ test("JB-15 a round already on screen awards nothing once its listing is unpubli
     assert.equal(round!.endReason, "CAMPAIGN_ENDED", `${stop}: the round ends as the merchant's`);
   }
 });
+
+test("JB-16 clearing a cash prize's amount is refused cleanly and the stored amount stays", async () => {
+  const listingId = await publish(seller, `منتج نقدي ${randomUUID().slice(0, 4)}`);
+  const draft = await createBirdDraft({ actorId: seller.id, market, listingId });
+  await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rules: question("سؤال؟", "نعم"), rewardKind: "CASH", rewardLabel: "5 دنانير نقدًا", rewardValueMinor: 5_000, inventoryTotal: 2 } });
+  await assert.rejects(updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { rewardValueMinor: null } }), (error: any) => error?.code === "CASH_VALUE");
+  const [cash] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
+  assert.equal(cash!.rewardValueMinor, 5_000, "the stored amount is untouched");
+});
+
+test("JB-17 «الكل يربح» refuses extra questions instead of dropping them, on new rules and on a mechanic switch", async () => {
+  const multi = await createBirdDraft({ actorId: seller.id, market, listingId: await publish(seller, `منتج الأسئلة ${randomUUID().slice(0, 4)}`) });
+  const three = { stages: [1, 2, 3].map((n) => ({ prompt: `سؤال ${n}؟`, answers: [`جواب${n}`] })) };
+  await assert.rejects(updateBirdCampaign({ actorId: seller.id, id: multi.id, patch: { mechanic: "EVERYONE_WINS", rules: three } }), (error: any) => error?.code === "TOO_MANY_QUESTIONS");
+  await updateBirdCampaign({ actorId: seller.id, id: multi.id, patch: { mechanic: "MULTI_QUESTION", rules: three } });
+  await assert.rejects(updateBirdCampaign({ actorId: seller.id, id: multi.id, patch: { mechanic: "EVERYONE_WINS" } }), (error: any) => error?.code === "TOO_MANY_QUESTIONS");
+  const [kept] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, multi.id));
+  assert.equal(kept!.mechanic, "MULTI_QUESTION");
+  assert.equal((kept!.rules as { stages: unknown[] }).stages.length, 3, "no question is dropped");
+  const one = await updateBirdCampaign({ actorId: seller.id, id: multi.id, patch: { mechanic: "EVERYONE_WINS", rules: question("سؤال واحد؟", "نعم") } });
+  assert.equal(one.mechanic, "EVERYONE_WINS", "a single optional question is still accepted");
+});
+
+test("JB-18 clearing the winners count of a live limited campaign is refused cleanly; a draft may leave it for later", async () => {
+  const liveId = await liveCampaign(seller, { rules: question("سؤال؟", "نعم"), rewardKind: "DIGITAL", rewardLabel: "بطاقة رقمية", inventoryTotal: 3 });
+  await assert.rejects(updateBirdCampaign({ actorId: seller.id, id: liveId, patch: { inventoryTotal: null } }), (error: any) => error?.code === "WINNERS_INVALID");
+  const [live] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, liveId));
+  assert.equal(live!.inventoryTotal, 3);
+  const draft = await createBirdDraft({ actorId: seller.id, market, listingId: await publish(seller, `منتج المسودة ${randomUUID().slice(0, 4)}`) });
+  await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { inventoryTotal: 4 } });
+  await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch: { inventoryTotal: null } });
+  const [kept] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, draft.id));
+  assert.equal(kept!.inventoryTotal, null);
+});

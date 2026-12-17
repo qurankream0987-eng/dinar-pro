@@ -147,8 +147,10 @@ function cleanText(value: string, max: number, what: string): string {
 export function validateRules(mechanic: BirdMechanic, rules: BirdRules): BirdRules {
   const stages = Array.isArray(rules?.stages) ? rules.stages : [];
   if (mechanic === "EVERYONE_WINS") {
-    // No question: the participant claims. An optional single question is still allowed.
-    return { stages: stages.slice(0, 1).map((stage) => cleanStage(stage)) };
+    // No question: the participant claims. An optional single question is still allowed; more is
+    // refused, never cut, so no question the merchant wrote is dropped without a word.
+    if (stages.length > 1) throw new BirdError(400, "TOO_MANY_QUESTIONS", "«الكل يربح» تقبل سؤالًا واحدًا على الأكثر. احذف الأسئلة الزائدة أولًا.");
+    return { stages: stages.map((stage) => cleanStage(stage)) };
   }
   if (!stages.length) throw new BirdError(400, "QUESTION_MISSING", "السؤال والإجابة مطلوبان.");
   const multi = mechanic === "MULTI_QUESTION" || mechanic === "MULTI_STAGE";
@@ -400,7 +402,8 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
     const kind = (next.rewardKind ?? current.rewardKind) as BirdRewardKind | null;
     if (patch.rewardValueMinor !== undefined) next.rewardValueMinor = patch.rewardValueMinor;
     if (kind === "CASH") {
-      const value = next.rewardValueMinor ?? current.rewardValueMinor;
+      // An explicit null clears the amount, so it is judged as null, not as the stored amount.
+      const value = patch.rewardValueMinor !== undefined ? patch.rewardValueMinor : current.rewardValueMinor;
       if (!value || !Number.isSafeInteger(value) || value <= 0) throw new BirdError(400, "CASH_VALUE", "حدد قيمة الجائزة النقدية بعملة سوقك.");
       // The merchant names the prize in their own market's money (parsed at its precision).
       const [marketRow] = await tx.select({ currencyCode: markets.currencyCode }).from(markets).where(eq(markets.id, current.marketId));
@@ -423,7 +426,9 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
       if (mechanic !== "EVERYONE_WINS" || !(kind === "COUPON" || kind === "DIGITAL"))
         throw new BirdError(400, "UNLIMITED_INVALID", "الجوائز غير المحدودة متاحة فقط في «الكل يربح» مع كوبون أو جائزة رقمية لا تنفد فعلًا. حدد الكمية المتوفرة.");
       next.inventoryTotal = null;
-    }
+    } else if (live && (next.inventoryTotal !== undefined ? next.inventoryTotal : current.inventoryTotal) == null)
+      // A live campaign with limited prizes always has a count; a draft may leave it for later.
+      throw new BirdError(400, "WINNERS_INVALID", "حدد عدد الفائزين؛ الحملة القائمة لا تبقى بلا عدد.");
     if (patch.maxAttempts !== undefined) {
       if (!Number.isInteger(patch.maxAttempts) || patch.maxAttempts < 1 || patch.maxAttempts > 5) throw new BirdError(400, "ATTEMPTS_INVALID", "عدد المحاولات من 1 إلى 5.");
       next.maxAttempts = patch.maxAttempts;
