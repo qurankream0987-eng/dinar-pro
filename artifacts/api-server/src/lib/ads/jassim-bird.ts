@@ -447,9 +447,11 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
       next.durationMinutes = patch.durationMinutes;
     }
     if (rulesChanged && live) next.rulesVersion = current.rulesVersion + 1;
-    // A paid campaign that ran out and got more winners serves again.
+    // A paid campaign that ran out and got more winners serves again, but only inside its paid window:
+    // more stock never revives a campaign whose window has ended.
     const unlimitedNow = next.unlimited ?? current.unlimited;
-    if (current.status === "EXHAUSTED" && (unlimitedNow || (next.inventoryTotal && next.inventoryTotal > current.issuedCount))) next.status = "ACTIVE";
+    const windowOpen = !current.endsAt || current.endsAt.getTime() > Date.now();
+    if (current.status === "EXHAUSTED" && windowOpen && (unlimitedNow || (next.inventoryTotal && next.inventoryTotal > current.issuedCount))) next.status = "ACTIVE";
     await tx.update(birdCampaigns).set({ ...next, updatedAt: new Date() }).where(eq(birdCampaigns.id, current.id));
     // A changed question ends the rounds open on the old one, so no player is left on a stale view.
     if (next.rulesVersion !== undefined)
@@ -470,7 +472,8 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
 }
 
 export type BirdApproval =
-  | { status: "ACTIVE"; created: boolean; campaign: CampaignRow; quote: BirdPriceQuote; charge: BirdCharge; availableMinor: number }
+  // status is the campaign's real state: ACTIVE after a new approval; a repeat reports what it is now.
+  | { status: "ACTIVE" | "PAUSED" | "EXHAUSTED" | "ENDED"; created: boolean; campaign: CampaignRow; quote: BirdPriceQuote; charge: BirdCharge; availableMinor: number }
   | { status: "REFUSED"; code: string; message: string; shortfallMinor?: number; missing?: string[] };
 
 /** The JOD quote and what it costs in the wallet's currency, from the market's current policy. */
@@ -533,7 +536,11 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
     if (draft.campaignId) {
       const wallet = await readAdWallet(input.actorId, input.market);
       const paid = (draft.priceBreakdown as { charge?: BirdCharge } | null)?.charge ?? current.charge;
-      return { status: "ACTIVE", created: false, campaign: draft, quote, charge: paid, availableMinor: wallet.status === "AVAILABLE" ? wallet.availableMinor : 0 } as const;
+      // A repeat charges nothing and reports the campaign as it is: paused stays paused, and a passed
+      // paid window reads as ended even before a read settles it.
+      const ended = draft.endsAt !== null && draft.endsAt.getTime() <= now.getTime();
+      const state = ended || draft.status === "ENDED" ? "ENDED" : draft.status === "PAUSED" ? "PAUSED" : draft.status === "EXHAUSTED" ? "EXHAUSTED" : "ACTIVE";
+      return { status: state, created: false, campaign: draft, quote, charge: paid, availableMinor: wallet.status === "AVAILABLE" ? wallet.availableMinor : 0 } as const;
     }
     if (draft.status !== "DRAFT") return { status: "REFUSED", code: "CLOSED", message: "هذه المسودة لم تعد قابلة للتفعيل. لم يُخصم أي مبلغ." } as const;
     if (draft.marketId !== input.market.id) return { status: "REFUSED", code: "MARKET_CHANGED", message: "أُنشئت هذه الحملة في سوق آخر؛ بدّل إلى سوقها لاعتمادها. لم يُخصم أي مبلغ." } as const;
