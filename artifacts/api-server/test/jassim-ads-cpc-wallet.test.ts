@@ -17,6 +17,7 @@
  *  CP-07 no day spends more than its daily budget; the campaign stays live for the next day.
  *  CP-08 «أوقف الحملة» stops it and returns the unused reserve to the wallet.
  *  CP-09 Sponsored Search: quoted per click (0.10 JOD) with its 1 JOD minimum daily budget.
+ *  CP-10 a click made at once after its ad was shown is too soon: stored with CLICK_TOO_SOON, never charged.
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -169,6 +170,17 @@ test("CP-06 a click the invalid-traffic rule rejects is stored and never charged
     delete process.env.ADS_IVT_POLICY;
   }
   assert.equal((await promotionOf(promotionId)).spentMinor, 360);
+});
+
+test("CP-10 a click made at once after its ad was shown is too soon and never charged", async () => {
+  const viewerUserId = `cp-fast-${run}`;
+  const spent = (await promotionOf(promotionId)).spentMinor;
+  const token = await mintAttributionToken({ promotionId, listingId: listing, placement: "SPONSORED_RECOMMENDATION", marketId: market.id, viewerUserId });
+  const fast = await recordTokenEvent({ token, event: "DETAIL_OPENED", viewerUserId, market, click: { ip: "198.51.100.200", userAgent: "cp-fast-agent" } });
+  assert.equal(fast.chargeMinor, 0, JSON.stringify(fast));
+  const stored = (await db.select().from(adClickEvents).where(and(eq(adClickEvents.promotionId, promotionId), eq(adClickEvents.qualified, false)))).find((row) => row.flags?.includes("CLICK_TOO_SOON"));
+  assert.ok(stored, "the click is stored as not qualified");
+  assert.equal((await promotionOf(promotionId)).spentMinor, spent, "nothing charged");
 });
 
 test("CP-07 no day spends more than its daily budget; the campaign stays live", async () => {

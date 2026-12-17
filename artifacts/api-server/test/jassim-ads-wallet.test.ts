@@ -353,6 +353,15 @@ test("W-10 a paused campaign on the same listing and placement is refused as a d
   assert.equal((await purchasesOf(replaySeller.id)).length, 1, "no second charge");
 });
 
+test("W-12 a retried authorisation reports the campaign as it is now: paused is not told it is live", async () => {
+  // W-10 paused this listing's campaign; the W-09 authorisation is retried.
+  const retried = await payCampaignFromWallet({ actorId: replaySeller.id, market, listingId: replayListing, productId: BOOST_14D, idempotencyKey: `w09-${run}` });
+  assert.equal(retried.status, "PAID", JSON.stringify(retried));
+  assert.equal((retried as any).created, false);
+  assert.equal((retried as any).campaignStatus, "PAUSED", "the replay names the campaign's current state");
+  assert.equal((await purchasesOf(replaySeller.id)).length, 1, "no second charge");
+});
+
 test("W-11 a catalog price outside its effective dates is not charged", async () => {
   const late = await account("late");
   const lateListing = await publish(late, `غسالة ${run}`, "150.000");

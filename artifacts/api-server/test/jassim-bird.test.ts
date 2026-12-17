@@ -43,6 +43,7 @@
  *  JB-29 more winners on a sold-out campaign whose paid window has ended do not make it active again.
  *  JB-30 approving an already-paid campaign again reports its real state (paused stays paused) and
  *        charges nothing.
+ *  JB-31 the database refuses an attempt that names another player's or another campaign's reward.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
@@ -761,4 +762,21 @@ test("JB-30 approving an already-paid campaign again reports its real state and 
   assert.equal((again as any).created, false);
   const after = await db.select().from(commercialLedger).where(eq(commercialLedger.idempotencyKey, `bird-wallet:${id}`));
   assert.equal(after.length, before.length, "a repeat charges nothing");
+});
+
+test("JB-31 the database refuses an attempt that names another player's or another campaign's reward", async () => {
+  const player = await account("attempt-owner");
+  const other = await account("attempt-other");
+  const id = await liveCampaign(seller, { rules: question("ما الحيوان؟", "قطة"), rewardKind: "COUPON", rewardLabel: "خصم 5%", inventoryTotal: 3 });
+  const elsewhere = await liveCampaign(seller, { rules: question("ما الفاكهة؟", "تفاح"), rewardKind: "COUPON", rewardLabel: "خصم 5%", inventoryTotal: 3 });
+  await db.update(birdCampaigns).set({ status: "PAUSED" }).where(eq(birdCampaigns.id, elsewhere));
+  await db.update(birdCampaigns).set({ status: "ACTIVE" }).where(eq(birdCampaigns.id, id));
+  const shown = await request("/jassim-bird/current", "GET", undefined, player.cookie);
+  const won = await request(`/jassim-bird/exposures/${shown.data.bird.exposureId}/answer`, "POST", { answer: "قطة", idempotencyKey: `k-${randomUUID()}` }, player.cookie);
+  assert.equal(won.data.outcome, "WON", won.raw);
+  const [attempt] = await db.select().from(birdAttempts).where(eq(birdAttempts.rewardId, won.data.rewardId));
+  assert.ok(attempt);
+  const copy = (patch: Record<string, unknown>) => ({ ...attempt!, id: randomUUID(), idempotencyKey: `k-${randomUUID()}`, ...patch });
+  await assert.rejects(db.insert(birdAttempts).values(copy({ userId: other.id })), refusedBy("bird_attempts_reward_owner_fk"), "another player's reward");
+  await assert.rejects(db.insert(birdAttempts).values(copy({ birdCampaignId: elsewhere })), refusedBy("bird_attempts_reward_owner_fk"), "another campaign's reward");
 });

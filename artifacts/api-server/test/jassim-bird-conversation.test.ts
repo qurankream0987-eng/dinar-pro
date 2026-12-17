@@ -17,6 +17,7 @@
  *  JBC-04 the merchant verifies and redeems the winner's code in the chat, once; a repeat is refused.
  *  JBC-05 an unrelated sentence beside an open draft is not taken by the bird.
  *  JBC-10 a cash amount is the number beside the currency, never another number in the prize line.
+ *  JBC-11 a decimal cash amount keeps its decimal point: «2.5 دينار» is 2.5 JOD, never 5.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
@@ -383,3 +384,9 @@ test("JBC-10 the cash amount is the number beside the currency, never the winner
   assert.equal(parseBirdFields("الجائزة نقدا 3 او 5").patch.rewardValueMinor ?? null, null);
 });
 
+
+test("JBC-11 a decimal cash amount keeps its decimal point", () => {
+  assert.equal(parseBirdFields("الجائزة نقداً 2.5 دينار").patch.rewardValueMinor, 2_500, "2.5 JOD, not 5");
+  assert.equal(parseBirdFields("الجائزة: 1٫25 دينار نقدا").patch.rewardValueMinor, 1_250, "the Arabic decimal separator too");
+  assert.equal(parseBirdFields("الجائزة نقدا 4.75").patch.rewardValueMinor, 4_750, "a single decimal number with no currency word");
+});
