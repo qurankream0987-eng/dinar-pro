@@ -180,7 +180,10 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
     .limit(1);
   const row = rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === marketId) ?? rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === null);
   if (!row) return DEFAULT_COMMERCIAL_POLICY;
-  const merged = CommercialPolicySchema.safeParse({ ...withoutVersion(DEFAULT_COMMERCIAL_POLICY), ...(row.policy as object) });
+  // A stored version carries only the exchange rates it sets itself: the v0 rates are unconfirmed
+  // sandbox references, and a charge locked at version N must name a rate version N really holds.
+  // A version that sets none has none, so a foreign wallet is refused (NO_RATE) until rates are set.
+  const merged = CommercialPolicySchema.safeParse({ ...withoutVersion(DEFAULT_COMMERCIAL_POLICY), birdExchangeRates: [], ...(row.policy as object) });
   return merged.success ? { ...merged.data, version: row.version } : DEFAULT_COMMERCIAL_POLICY;
 }
 

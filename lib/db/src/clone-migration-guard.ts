@@ -156,6 +156,10 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0108 (2026-12-17): an unlimited Jassim Bird prize must name its kind (a CHECK evaluating to NULL
   // passed). The same check with an IS NOT NULL guard, replaced NOT VALID, then validated. No row changes.
   { tag: "0108_jassim_bird_unlimited_kind_not_null", sha256: "d17226cdbac05c6d49fd2968487012c26d984348b18abb4d524423282e56de59" },
+  // 0109 (2026-12-17): Jassim Bird row integrity: an attempt's outcome matches its answer and its reward,
+  // the reward exists, the cash confirmation time matches the cash state, and a reward and a shared
+  // contact belong to their campaign's merchant and winner. Checks and keys NOT VALID, then validated.
+  { tag: "0109_jassim_bird_row_integrity", sha256: "cc68002a515fbe018545deb6e5f2bac776b97f91eb4f80004ad3082b81ed0a73" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

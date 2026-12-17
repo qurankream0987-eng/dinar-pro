@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, timestamp, uniqueIndex, index, check, boolean, jsonb, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, timestamp, uniqueIndex, index, check, boolean, jsonb, primaryKey, foreignKey } from "drizzle-orm/pg-core";
 import { markets, offers, promotionCampaigns, users } from "./index";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
@@ -45,6 +45,8 @@ export const birdCampaigns = pgTable(
     updatedAt: updated(),
   },
   (t) => [
+    // 0109: backs the composite key that ties a reward to its campaign's merchant.
+    uniqueIndex("bird_campaigns_id_seller_unique").on(t.id, t.sellerId),
     uniqueIndex("bird_campaigns_campaign_unique").on(t.campaignId).where(sql`${t.campaignId} IS NOT NULL`),
     index("bird_campaigns_serving_idx").on(t.marketId, t.status, t.endsAt),
     index("bird_campaigns_seller_idx").on(t.sellerId, t.createdAt),
@@ -143,6 +145,9 @@ export const birdAttempts = pgTable(
     index("bird_attempts_campaign_idx").on(t.birdCampaignId, t.createdAt),
     check("bird_attempts_answer_valid", sql`char_length(${t.answerText}) <= 200`),
     check("bird_attempts_outcome_valid", sql`${t.outcome} IN ('WRONG', 'NEXT_QUESTION', 'STAGE_COMPLETE', 'WON', 'SOLD_OUT')`),
+    // 0109: the outcome matches the answer and the reward; the reward exists.
+    check("bird_attempts_result_valid", sql`(${t.outcome} = 'WRONG') = (NOT ${t.correct}) AND (${t.outcome} = 'WON') = (${t.rewardId} IS NOT NULL)`),
+    foreignKey({ name: "bird_attempts_reward_fk", columns: [t.rewardId], foreignColumns: [birdRewards.id] }),
   ],
 );
 
@@ -182,6 +187,10 @@ export const birdRewards = pgTable(
     check("bird_rewards_redeemed_valid", sql`(${t.status} = 'REDEEMED') = (${t.redeemedAt} IS NOT NULL AND ${t.redeemedBy} IS NOT NULL)`),
     check("bird_rewards_cash_state_valid", sql`${t.cashState} IN ('NONE', 'MERCHANT_MARKED_PAID', 'USER_CONFIRMED', 'PROVIDER_VERIFIED')`),
     check("bird_rewards_cash_only", sql`${t.kind} = 'CASH' OR ${t.cashState} = 'NONE'`),
+    // 0109: the winner's confirmation time exists exactly in USER_CONFIRMED; the merchant is the campaign's.
+    check("bird_rewards_cash_confirmed_valid", sql`${t.cashState} = 'PROVIDER_VERIFIED' OR (${t.cashState} = 'USER_CONFIRMED') = (${t.cashUserConfirmedAt} IS NOT NULL)`),
+    uniqueIndex("bird_rewards_contact_key_unique").on(t.id, t.birdCampaignId, t.sellerId, t.userId),
+    foreignKey({ name: "bird_rewards_campaign_seller_fk", columns: [t.birdCampaignId, t.sellerId], foreignColumns: [birdCampaigns.id, birdCampaigns.sellerId] }),
     // 0107: a cash reward carries its amount and currency, as its campaign must (0106).
     check(
       "bird_rewards_cash_value_valid",
@@ -235,5 +244,11 @@ export const birdRewardContacts = pgTable(
     index("bird_reward_contacts_seller_idx").on(t.sellerId, t.birdCampaignId, t.sharedAt),
     check("bird_reward_contacts_erased_valid", sql`(${t.phone} IS NULL) = (${t.erasedAt} IS NOT NULL AND ${t.eraseReason} IS NOT NULL)`),
     check("bird_reward_contacts_reason_valid", sql`${t.eraseReason} IS NULL OR ${t.eraseReason} IN ('WITHDRAWN', 'REDEEMED', 'EXPIRED')`),
+    // 0109: the contact names the reward's own campaign, merchant and winner.
+    foreignKey({
+      name: "bird_reward_contacts_reward_fk",
+      columns: [t.rewardId, t.birdCampaignId, t.sellerId, t.userId],
+      foreignColumns: [birdRewards.id, birdRewards.birdCampaignId, birdRewards.sellerId, birdRewards.userId],
+    }),
   ],
 );

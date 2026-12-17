@@ -434,5 +434,9 @@
   {
     "tag": "0108_jassim_bird_unlimited_kind_not_null",
     "sha256": "d17226cdbac05c6d49fd2968487012c26d984348b18abb4d524423282e56de59"
+  },
+  {
+    "tag": "0109_jassim_bird_row_integrity",
+    "sha256": "cc68002a515fbe018545deb6e5f2bac776b97f91eb4f80004ad3082b81ed0a73"
   }
 ]
