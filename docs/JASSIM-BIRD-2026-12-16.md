@@ -653,3 +653,20 @@ No migration. Evidence at `1ba0d05`: typecheck clean. `jassim-bird` 28/28,
 combined chain: 36/40 suites, 382 passing, failing only the same 4 files and 12 tests as the baseline
 (log `cmp-1ba0d05-full`), with no outbound calls. Browser run 49988610462 at `1ba0d05`: Bird journey
 88/88, with no page errors, console errors or external requests.
+
+## 33. Tenth automated review of PR #8 (Graphify), fixed in `497666d`
+
+The review of `cf057d6` posted three findings. The tests came first, alone, in `2870aaf`: JB-29 and
+JB-30 fail there (log `r10-fail-before`).
+
+| Finding | Verdict | Fix and test |
+|---|---|---|
+| More winners on a sold-out campaign whose paid window has ended set it back to ACTIVE | real | the revival happens only while the paid window is open (JB-29) |
+| Approving a paused, already-paid campaign again reports ACTIVE | real | a repeat charges nothing and reports the real state: PAUSED, EXHAUSTED or ENDED (JB-30) |
+| Eight digits, such as a date, are refused as a phone number | not changed: repeat of round 8 | Kuwaiti numbers are 8 digits; a date exemption would pass numbers written like dates |
+
+No migration. Evidence at `497666d`: typecheck clean. `jassim-bird` 30/30, `jassim-bird-phase-c` 5/5,
+`jassim-bird-conversation` 10/10 (log `r10-after`). Full combined chain: 36/40 suites, 384 passing,
+failing only the same 4 files and 12 tests as the baseline (log `cmp-497666d-full`), with no outbound
+calls. Browser run 49995836813 at `497666d`: Bird journey 88/88, with no page errors, console errors or
+external requests.
