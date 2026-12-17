@@ -37,6 +37,9 @@
  *        as the merchant's (no cooldown) and another playable campaign is served in its place.
  *  JB-24 a stored policy version that sets no exchange rates has none: the sandbox reference rates apply
  *        only when no version is stored, so a locked charge never names a version that lacks its rate.
+ *  JB-27 a stored policy version that fails validation never brings back the sandbox reference rates:
+ *        a foreign wallet is refused until a valid version sets its rate.
+ *  JB-28 a hint made only of spaces is left out, as an unused answer slot is; it is not an empty hint.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
@@ -66,6 +69,7 @@ import {
   serveAutomaticBird,
   setBirdCampaignPaused,
   updateBirdCampaign,
+  validateRules,
 } from "../src/lib/ads/jassim-bird";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -715,4 +719,23 @@ test("JB-26 a round on screen whose campaign has ended is not shown again; anoth
   assert.equal((later as any).bird.campaign.id, other, "the ended campaign is never offered as playable");
   const [round] = await db.select().from(birdExposures).where(eq(birdExposures.id, (shown as any).bird.exposureId));
   assert.equal(round!.endReason, "CAMPAIGN_ENDED", "the ended round is the merchant's, so it starts no cooldown");
+});
+
+test("JB-27 a stored policy version that fails validation never brings back the sandbox reference rates", async () => {
+  const stub = (rows: unknown[]) => {
+    const chain: any = { select: () => chain, from: () => chain, where: () => chain, orderBy: () => chain, limit: async () => rows };
+    return chain;
+  };
+  // A JOD rate is refused by the schema, so this stored version fails validation as a whole.
+  const invalid = [{ marketId: "XX", version: 11, policy: { birdExchangeRates: [{ currencyCode: "JOD", perJod: "1" }] }, effectiveFrom: new Date(0) }];
+  const policy = await getCommercialPolicy("XX", stub(invalid));
+  assert.deepEqual(policy.birdExchangeRates, [], "an invalid stored version holds no exchange rates");
+  assert.equal(birdFxRateFor(policy, "KWD"), null, "so a KWD wallet is refused, never charged at an unconfirmed sandbox rate");
+});
+
+test("JB-28 a hint made only of spaces is left out; the question still saves", () => {
+  const rules = validateRules("SINGLE_QUESTION", { stages: [{ prompt: "ما لون السماء؟", answers: ["أزرق"], hint: "   " }] });
+  assert.equal(rules.stages[0]!.hint, undefined, "a blank hint is dropped, not refused as empty");
+  const kept = validateRules("SINGLE_QUESTION", { stages: [{ prompt: "ما لون السماء؟", answers: ["أزرق"], hint: "  لون البحر  " }] });
+  assert.equal(kept.stages[0]!.hint, "لون البحر");
 });
