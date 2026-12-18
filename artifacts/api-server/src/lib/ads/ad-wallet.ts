@@ -6,7 +6,8 @@
  * and reconciliation already live there, append-only and idempotent. This module adds two things:
  *
  *  - `readAdWallet`: the read the conversational quote uses (available, held), never a client claim;
- *  - `payCampaignFromWallet`: after the seller authorises a quoted campaign in the conversation, the
+ *  - `payCampaignFromWallet` (listings) and `payStoreCampaignFromWallet` (stores, 2026-12-18): after
+ *    the seller authorises a quoted campaign in the conversation, the
  *    fixed price is charged from available credit and the delivery row is written in ONE transaction,
  *    idempotent per conversation draft. A second authorisation never charges twice.
  *
@@ -17,7 +18,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
-import { commercialAccounts, commercialLedger, db, listingPromotions, offers, promotionCampaigns, promotionProducts, users } from "@workspace/db";
+import { businessProfiles, commercialAccounts, commercialLedger, db, listingPromotions, offers, promotionCampaigns, promotionProducts, storePromotions, users } from "@workspace/db";
 import { chargeAvailable, creditSplit, insufficient, lockedAccount, post } from "../commercial-ledger";
 import { getCommercialPolicy } from "../commercial-policy";
 import { isPromotionSimulationEnabled } from "../promotion-policy";
@@ -25,6 +26,8 @@ import { listingPromotionEligibility } from "../promotions";
 import { resolveMarketplaceCategory } from "../marketplace-categories";
 import { seasonForRun, upcomingSeasons, type AdSeason } from "./seasons";
 import { MAX_CLICK_BUDGET_DAYS } from "./conversational-campaign";
+import { subjectMayUsePlacement } from "./placement-policy";
+import { storeSaleRefusal } from "../promotion-campaigns";
 
 type Market = { id: string; currencyCode: string; minorUnitScale: number };
 
@@ -352,6 +355,154 @@ export async function payCampaignFromWallet(input: {
   });
 }
 
+/**
+ * Jassim Ads (2026-12-18): a store campaign (Store Boost, Featured Store, or the main or side ad for
+ * a store) charged from the wallet after the owner's «موافق», with the same guarantees as a listing:
+ * the price is read again from the catalog inside the transaction, the owner sees what they pay,
+ * one authorisation charges once, and nothing is charged when any rule refuses. The delivery row is
+ * the existing `store_promotions` row, ACTIVE and PROVIDER_PAID, which the store placements serve;
+ * the sandbox wallet is its payment source (no provider, no money moves). The ledger's promotion
+ * reference names listing campaigns only, so a store charge carries its placement in metadata.
+ */
+export async function payStoreCampaignFromWallet(input: {
+  actorId: string;
+  market: Market;
+  businessId: string;
+  productId: string;
+  idempotencyKey: string;
+  conversationId?: string;
+  /** The amount the owner saw when they said «موافق»; a different catalog price is asked again. */
+  expectedAmountMinor?: number;
+  now?: Date;
+}): Promise<WalletPayment> {
+  if (adWalletStatus().mode !== "SANDBOX")
+    return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
+  const now = input.now ?? new Date();
+  const ledgerKey = `ads-wallet:${input.idempotencyKey}`;
+  return db.transaction(async (tx) => {
+    // The same authorisation returns the campaign it already paid for, before any of today's checks.
+    const replay = async () => {
+      const [prior] = await tx
+        .select({ item: storePromotions, campaign: promotionCampaigns })
+        .from(promotionCampaigns)
+        .innerJoin(storePromotions, eq(storePromotions.campaignId, promotionCampaigns.id))
+        .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.idempotencyKey, ledgerKey), eq(promotionCampaigns.subjectKind, "STORE")));
+      if (!prior) return null;
+      const account = await lockedAccount(input.actorId, input.market, tx);
+      return {
+        status: "PAID",
+        created: false,
+        promotionId: prior.item.id,
+        campaignId: prior.campaign.id,
+        amountMinor: prior.campaign.totalMinor,
+        currencyCode: prior.item.currencyCodeSnapshot,
+        availableMinor: account.paidAvailableMinor + account.promoAvailableMinor,
+        campaignStatus: prior.item.status,
+      } as const;
+    };
+    const earlier = await replay();
+    if (earlier) return earlier;
+    const [product] = await tx.select().from(promotionProducts).where(and(eq(promotionProducts.id, input.productId), eq(promotionProducts.marketId, input.market.id)));
+    const effective =
+      !!product &&
+      product.enabled &&
+      (!product.effectiveFrom || product.effectiveFrom.getTime() <= now.getTime()) &&
+      (!product.effectiveTo || product.effectiveTo.getTime() > now.getTime());
+    if (!product || !effective) return { status: "REFUSED", code: "PRODUCT_CHANGED", message: "سعر هذا الموضع لم يعد متاحًا. لم يُخصم أي مبلغ." } as const;
+    if (product.chargingMode !== "FIXED" || product.pricingUnit !== "PERIOD")
+      return { status: "REFUSED", code: "NOT_FIXED_PRICE", message: "هذا الموضع لا يُباع من المحفظة بهذه الطريقة. لم يُخصم أي مبلغ." } as const;
+    // D2: a store never buys a listing-only placement (the promoted-products strip, Product Boost).
+    if (!subjectMayUsePlacement(product.placement, "STORE", (product.subjectKinds ?? ["LISTING"]) as ("LISTING" | "STORE")[]))
+      return { status: "REFUSED", code: "NOT_ELIGIBLE", message: "هذا الموضع يعرض منتجات فقط، لا المتاجر. لم يُخصم أي مبلغ." } as const;
+    // The store: the owner's own, in this market (row lock against a parallel edit or payment).
+    const [store] = await tx
+      .select({ id: businessProfiles.id })
+      .from(businessProfiles)
+      .where(and(eq(businessProfiles.id, input.businessId), eq(businessProfiles.ownerUserId, input.actorId), eq(businessProfiles.marketId, input.market.id)))
+      .for("update");
+    if (!store) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: "هذا المتجر ليس من متاجرك. لم يُخصم أي مبلغ." } as const;
+    const account = await lockedAccount(input.actorId, input.market, tx);
+    const paid = await replay();
+    if (paid) return paid;
+    const amountMinor = product.priceMinor;
+    if (input.expectedAmountMinor !== undefined && amountMinor !== input.expectedAmountMinor) {
+      const money = `${(amountMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
+      return { status: "REFUSED", code: "PRICE_CHANGED", message: `تغيّر سعر هذا الموضع منذ عرضته عليك، وصار ${money}. لم يُخصم أي مبلغ.` } as const;
+    }
+    // One live campaign per store and placement: the same states the database's unique index holds.
+    const [live] = await tx
+      .select({ id: storePromotions.id })
+      .from(storePromotions)
+      .where(and(eq(storePromotions.businessId, store.id), eq(storePromotions.placementSnapshot, product.placement), inArray(storePromotions.status, ["PENDING_PAYMENT", "ACTIVE", "PAUSED"])));
+    if (live) return { status: "REFUSED", code: "ALREADY_LIVE", message: "لمتجرك حملة قائمة على الموضع نفسه، فلن أنشئ حملة مكررة. لم يُخصم أي مبلغ." } as const;
+    // The rest of the store checkout's rules: published store, served placement, photo, capacity.
+    const refusal = await storeSaleRefusal(input.actorId, input.market, store.id, product, tx);
+    if (refusal) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${refusal}. لم يُخصم أي مبلغ.` } as const;
+    const available = account.paidAvailableMinor + account.promoAvailableMinor;
+    if (available < amountMinor)
+      return { status: "REFUSED", code: "INSUFFICIENT", shortfallMinor: amountMinor - available, message: "الرصيد لا يكفي. لم يُخصم أي مبلغ." } as const;
+    const policy = await getCommercialPolicy(input.market.id, tx);
+    const campaignId = randomUUID();
+    const storePromotionId = randomUUID();
+    await tx.insert(promotionCampaigns).values({
+      id: campaignId,
+      sellerId: input.actorId,
+      marketId: input.market.id,
+      subjectKind: "STORE",
+      businessId: store.id,
+      currencyCode: product.currencyCode,
+      totalMinor: amountMinor,
+      itemsCount: 1,
+      paymentProviderKey: AD_WALLET_PAYMENT_KEY,
+      paymentReference: ledgerKey,
+      paymentStatus: "PROVIDER_PAID",
+      status: "ACTIVE",
+      idempotencyKey: ledgerKey,
+      conversationId: input.conversationId ?? null,
+    } as typeof promotionCampaigns.$inferInsert);
+    await tx.insert(storePromotions).values({
+      id: storePromotionId,
+      campaignId,
+      businessId: store.id,
+      sellerId: input.actorId,
+      marketId: input.market.id,
+      productId: product.id,
+      productNameSnapshot: product.name,
+      placementSnapshot: product.placement,
+      priceMinorSnapshot: product.priceMinor,
+      currencyCodeSnapshot: product.currencyCode,
+      durationDaysSnapshot: product.durationDays,
+      pricingVersionSnapshot: product.pricingVersion,
+      priorityWeightSnapshot: product.priorityWeight,
+      status: "ACTIVE",
+      paymentStatus: "PROVIDER_PAID",
+      startsAt: now,
+      expiresAt: new Date(now.getTime() + product.durationDays * DAY_MS),
+    });
+    const charged = await chargeAvailable(tx, account, {
+      entryType: "PROMOTION_PURCHASE",
+      amountMinor,
+      promotionId: null,
+      productId: product.id,
+      productType: product.productType,
+      pricingVersion: product.pricingVersion,
+      idempotencyKey: ledgerKey,
+      policyVersion: policy.version,
+      market: input.market,
+      metadata: { storePromotionId, campaignId, source: AD_WALLET_PAYMENT_KEY },
+    });
+    return {
+      status: "PAID",
+      created: true,
+      promotionId: storePromotionId,
+      campaignId,
+      amountMinor,
+      currencyCode: product.currencyCode,
+      availableMinor: charged.account.paidAvailableMinor + charged.account.promoAvailableMinor,
+    } as const;
+  });
+}
+
 /** The wallet entries of one campaign, for the seller's own reconciliation view. */
 export async function walletEntriesFor(actorId: string, promotionId: string) {
   return db
@@ -366,5 +517,12 @@ export async function paidCampaignForDraft(actorId: string, draftId: string) {
     .select({ promotionId: listingPromotions.id, campaignId: listingPromotions.campaignId, status: listingPromotions.status, expiresAt: listingPromotions.expiresAt })
     .from(listingPromotions)
     .where(and(eq(listingPromotions.sellerId, actorId), eq(listingPromotions.idempotencyKey, `ads-wallet:${draftId}`)));
-  return row ?? null;
+  if (row) return row;
+  // A store campaign keeps the draft's key on its campaign row (2026-12-18).
+  const [store] = await db
+    .select({ promotionId: storePromotions.id, campaignId: storePromotions.campaignId, status: storePromotions.status, expiresAt: storePromotions.expiresAt })
+    .from(promotionCampaigns)
+    .innerJoin(storePromotions, eq(storePromotions.campaignId, promotionCampaigns.id))
+    .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.idempotencyKey, `ads-wallet:${draftId}`), eq(promotionCampaigns.subjectKind, "STORE")));
+  return store ?? null;
 }

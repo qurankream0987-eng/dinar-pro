@@ -1102,12 +1102,16 @@ async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false)
   if (product.productType === "DINAR_BUSINESS") throw fail(400, "اشتراك جاسم بزنس له مراجعة خاصة", "WRONG_FLOW");
   const isListingProduct = (LISTING_PRODUCT_TYPES as readonly string[]).includes(product.productType);
   let listing: { offer: OfferRowData; sellerStatus: string } | undefined;
+  let listingCategoryId: string | undefined;
   if (isListingProduct) {
     if (!input.listingId) throw fail(400, "حدّد الإعلان أولًا");
     listing = await ownedOffer(input.actorId, input.market, input.listingId, tx, lock);
     const eligible = await listingPromotionEligibility(listing.offer, listing.sellerStatus, input.market, tx);
     if (!eligible.ok) throw fail(409, eligible.reason, "LISTING_INELIGIBLE");
-    if (product.categoryId !== eligible.categoryId) throw fail(409, "هذا المنتج لا يخص فئة هذا الإعلان", "LISTING_INELIGIBLE");
+    // A market-wide product (no category, as the approved catalog seeds them) fits any listing
+    // whose own category is valid; a category product fits its category only (2026-12-18).
+    if (product.categoryId !== null && product.categoryId !== eligible.categoryId) throw fail(409, "هذا المنتج لا يخص فئة هذا الإعلان", "LISTING_INELIGIBLE");
+    listingCategoryId = eligible.categoryId;
   } else if (input.listingId) throw fail(400, "هذا المنتج لا يخص إعلانًا محددًا");
   let budgetMinor: number | undefined;
   if (product.chargingMode === "PREPAID_BUDGET") {
@@ -1123,7 +1127,7 @@ async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false)
   if (paymentSource === "BUNDLE_ENTITLEMENT" && !(ENTITLEMENT_PRODUCT_TYPES as readonly string[]).includes(product.productType))
     throw fail(400, "لا تُستخدم الباقات لهذا المنتج");
   const amountMinor = paymentSource === "BUNDLE_ENTITLEMENT" ? 0 : budgetMinor ?? product.priceMinor;
-  return { product, listing, budgetMinor, entitlement, paymentSource, amountMinor };
+  return { product, listing, listingCategoryId, budgetMinor, entitlement, paymentSource, amountMinor };
 }
 
 /** What the seller is about to accept, from server state only. Changes nothing. */
@@ -1212,7 +1216,7 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
     const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, input.actorId)).for("share");
     if (actor?.status !== "ACTIVE") throw fail(403, "حسابك مقيّد حاليًا ولا يمكن شراء منتج تجاري.");
     const prepared = await preparePurchase(input, tx, true);
-    const { product, listing, budgetMinor, paymentSource } = prepared;
+    const { product, listing, listingCategoryId, budgetMinor, paymentSource } = prepared;
     const account = await lockedAccount(input.actorId, input.market, tx);
     const ledgerKey = `purchase:${input.idempotencyKey}`;
     const [priorEntry] = await tx
@@ -1292,7 +1296,8 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
       marketId: input.market.id,
       productId: product.id,
       productNameSnapshot: product.name,
-      categoryIdSnapshot: product.categoryId!,
+      // A market-wide product records the listing's own (eligible) category, the one it is served in.
+      categoryIdSnapshot: product.categoryId ?? listingCategoryId!,
       priceMinorSnapshot: product.priceMinor,
       currencyCodeSnapshot: product.currencyCode,
       placementSnapshot: product.placement,

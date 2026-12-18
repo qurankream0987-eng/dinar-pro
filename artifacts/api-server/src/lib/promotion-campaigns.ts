@@ -225,6 +225,23 @@ async function placementAvailability(product: ProductRow, subject: ResolvedSubje
   return undefined;
 }
 
+/**
+ * Jassim Ads wallet (2026-12-18): why this owner may not buy this store product now, by the rules
+ * the store checkout applies: their own published store in this market, a placement a store may
+ * use and that is served, a product photo where the placement shows one, and a free slot.
+ * Undefined when the sale may go ahead. Called inside the paying transaction.
+ */
+export async function storeSaleRefusal(actorId: string, market: Pick<Market, "id">, businessId: string, product: ProductRow, tx: any): Promise<string | undefined> {
+  let subject: ResolvedSubject;
+  try {
+    subject = await resolveSubject(actorId, market as Market, { kind: "STORE", businessId }, tx);
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === "SUBJECT_NOT_FOUND") return "هذا المتجر ليس من متاجرك في هذا السوق";
+    throw error;
+  }
+  return placementAvailability(product, subject, tx);
+}
+
 /** The placements this seller can buy now for this subject, each with its own price and days. */
 export async function placementCatalog(actorId: string, market: Market, subject: CampaignSubject) {
   const resolved = await resolveSubject(actorId, market, subject);

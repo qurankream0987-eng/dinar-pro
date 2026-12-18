@@ -18,7 +18,7 @@
  *    confirmation before it changes any row.
  */
 
-import { categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
+import { categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
@@ -1343,12 +1343,33 @@ export async function adsCampaignConversationTurn(input: {
   // one idempotent transaction keyed by this draft. A creative still waits for its reviewer: payment
   // never approves a creative, and a listing under review is not shown by any placement.
   let walletPayment: Awaited<ReturnType<typeof payCampaignFromWallet>> | null = null;
+  const storeDraft = draft.campaignType === "STORE";
   if (
     resolved.kind === "APPROVE" &&
     quote.status === "QUOTED" &&
     quote.budget.status === "SUFFICIENT" &&
     draft.subjectId &&
-    draft.campaignType !== "STORE" &&
+    quote.lines.length === 1 &&
+    storeDraft &&
+    // A store card is built by the server from the store's name and its own product photo; the
+    // owner writes no creative, so there is no creative record to wait for (2026-12-18).
+    !quote.lines[0]!.perClickMinor
+  ) {
+    walletPayment = await payStoreCampaignFromWallet({
+      actorId: input.actorId,
+      market: input.market,
+      businessId: draft.subjectId,
+      productId: quote.lines[0]!.productId,
+      idempotencyKey: draft.draftId,
+      conversationId: input.conversationId,
+      ...(restored?.shownTotalMinor != null ? { expectedAmountMinor: restored.shownTotalMinor } : {}),
+    });
+  } else if (
+    resolved.kind === "APPROVE" &&
+    quote.status === "QUOTED" &&
+    quote.budget.status === "SUFFICIENT" &&
+    draft.subjectId &&
+    !storeDraft &&
     quote.lines.length === 1 &&
     // Payment only after the creative is on record for a reviewer, so a paid campaign can never
     // serve unreviewed.
@@ -1426,7 +1447,7 @@ export async function adsCampaignConversationTurn(input: {
             ? `بموافقتك حجزتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي ميزانيةً للنقرات (لا تنتقل أموال حقيقية). يُخصم منها ${amount(walletPayment.perClickMinor)} لكل نقرة مؤهلة فقط. المتاح الآن ${amount(walletPayment.availableMinor)}.`
             : `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`
           : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
-        `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
+        `حملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
         (!walletPayment.created && replayStateNote(walletPayment.campaignStatus)) ||
           (review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط."),
       );
