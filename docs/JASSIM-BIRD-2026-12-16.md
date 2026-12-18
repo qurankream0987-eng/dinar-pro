@@ -703,13 +703,13 @@ external requests.
 The owner decided on 2026-12-18: the box starts with the number the winner registered with, and the
 winner may change it to any number they want. This answers the fifth review's open point (a winner can
 send a number that is not their own): that is allowed by the owner's rule. The test came first, alone,
-in `5b27d91` (JBC-04, log `r11-fail-before`).
+in `5b27d91` (JBC-06, log `r11-fail-before`).
 
 - The box already started with the registered number (`suggestedPhone`); unchanged.
 - The consent now names "the number written here", not "my number", and its version is 2.
 - The field reads "contact number (your registered number, which you can change)".
 
-No migration. Evidence at `e16d43e`: typecheck clean. `jassim-bird-phase-c` 6/6, `jassim-bird` 31/31,
+No migration. Evidence at `e16d43e`: typecheck clean. `jassim-bird-phase-c` 6/6 (the test is named JBC-06 since `d4fee14`; it was committed as a second JBC-04), `jassim-bird` 31/31,
 `jassim-bird-conversation` 11/11 (log `r11-after`). Full combined chain: 36/40 suites, 389 passing,
 failing only the same 4 files and 12 tests as the baseline (log `cmp-e16d43e-full`), with no outbound
 calls. Browser run 50234527114 at `e16d43e`: Bird journey 88/88, with no page errors, console errors or

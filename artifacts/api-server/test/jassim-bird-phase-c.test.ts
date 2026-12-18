@@ -13,7 +13,7 @@
  *  JBC-03 employee: the owner grants by phone in the conversation (a business delegation); the employee
  *         verifies and redeems the owner's rewards, reads aggregate statistics only, never numbers,
  *         never another merchant, never edits; revoking ends it.
- *  JBC-04 the owner's rule for the shared number: the registered number fills the box first, and the
+ *  JBC-06 the owner's rule for the shared number: the registered number fills the box first, and the
  *         winner may send another; the consent names the number written, not "my number".
  */
 import "./listing-photo-shim";
@@ -272,7 +272,7 @@ test("JBC-01 a Kuwaiti-dinar wallet pays the JOD price converted, at the amount 
   assert.equal(paidCard.charge.chargeLabel, "3.036 د.ك", "the paid card shows what was charged");
 });
 
-test("JBC-04 the owner's rule: the registered number is offered first and the winner may change it", async () => {
+test("JBC-06 the owner's rule: the registered number is offered first and the winner may change it", async () => {
   const player = await account("contact-change");
   const id = await liveCampaign(seller, { rules: question("ما لون القلم؟", "أزرق"), rewardKind: "PHYSICAL", rewardLabel: "قلم", inventoryTotal: 2 });
   const rewardId = await win(player, id, "أزرق");
