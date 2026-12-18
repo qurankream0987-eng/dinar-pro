@@ -714,3 +714,33 @@ No migration. Evidence at `e16d43e`: typecheck clean. `jassim-bird-phase-c` 6/6 
 failing only the same 4 files and 12 tests as the baseline (log `cmp-e16d43e-full`), with no outbound
 calls. Browser run 50234527114 at `e16d43e`: Bird journey 88/88, with no page errors, console errors or
 external requests.
+
+## 36. Bird records in the privacy export and on account deletion, in `d062438`
+
+The test came first, alone, in `85c22fd` (BP-01..04, all four failing for the expected reasons: no
+Bird section in the export, the shared number kept, the campaign still active).
+
+- **Export:** `buildPersonalDataExport` gains a `jassimBird` section: the rounds shown to the user, their
+  answers, their prizes (never the prize token or pickup code, not even hashed), the numbers they shared
+  and the Bird campaigns they run. The privacy summary counts the campaigns they played. An advertiser's
+  export never holds a winner's number; `withheld` lists `jassimBird.winnerContacts` with the reason.
+- **Deletion** (`eraseBirdDataForDeletedAccount`, called inside `deactivateOwnAccount`): every number
+  the user shared, and every number shared with them as an advertiser, is erased with reason
+  `ACCOUNT_DELETED`; their typed answers are emptied; their open rounds end. An advertiser's live
+  campaigns end (drafts are cancelled) and the rounds open on them end. Prize and campaign rows stay,
+  so stock and counts stay consistent.
+- **Migration 0113** adds `ACCOUNT_DELETED` to `bird_reward_contacts_reason_valid` and
+  `bird_exposures_end_reason_valid`. Rollback: the reason values must first be rewritten (for example
+  to `WITHDRAWN` and `CAMPAIGN_ENDED`), then the two checks re-created without it.
+- **Retention policy** gains a line for Jassim Bird play.
+- **Limitation:** a deleted advertiser's prizes that were won and not yet collected stay `ISSUED`; the
+  winner keeps the pass, but there is no longer anyone to hand it over.
+
+Evidence at `d062438`: typecheck clean. `jassim-bird-privacy` 4/4, `jassim-bird` 31/31,
+`jassim-bird-phase-c` 6/6, `readiness` 16/16, `development-tls` 8/8, `closure-privacy` 12/12,
+`closure-notifications` 7/7, `wave09-policy-consent-compliance` 19/19, `catalog-import-lifecycle` 5/5,
+`connect-partners` 31/31, `same-origin-web` 16/16, `w06-d16-adversarial` 19/19, all with no outbound
+calls (log `r17`). Four older suites that also touch deletion fail on this branch and fail with the
+same tests and the same messages on the unchanged parent `88a0819` (logs `r17` and `r17b`):
+`wave3-acceptance` (5), `block-c-acceptance` C23, `block-d-acceptance` D21 and D16,
+`block-e-acceptance` E34. Browser run 50243978977: Bird journey 88/88.

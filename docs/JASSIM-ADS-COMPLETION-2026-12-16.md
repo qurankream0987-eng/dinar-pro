@@ -56,11 +56,11 @@ jassim-ads-card-continuity 8/8, jassim-ads-cpc-wallet 9/9, ads-audience-serving 
 | A previously published product, no re-entry | VERIFIED | REF-01, REF-DB-02 |
 | B several products | VERIFIED | REF-04, REF-DB-03 |
 | C ambiguous reference asks, never guesses | VERIFIED | REF-05, REF-DB-04, CE-07 |
-| D store | PARTIAL | Store campaigns, serving and clicks verified (jassim-ads-campaigns); a store campaign is not paid from the ad wallet in the conversation |
+| D store | VERIFIED | Store campaigns, serving and clicks (jassim-ads-campaigns); paid from the sandbox ad wallet in the conversation (W-13..W-16); store display capped and paced (SD-01..05) |
 | E category sponsorship, one sponsor | VERIFIED | SC-05, SC-06, SC-07 |
 | F seasonal | VERIFIED | SC-01..04, SC-08 (lunar-calendar season dates in the default registry are approximate) |
-| G GO_SELL | PARTIAL | Aggregated demand and privacy threshold verified (ads-go-sell, jassim-go-sell); wallet payment for GO_SELL not tested |
-| H editing | PARTIAL | Renewal with nothing re-entered (CE-06, CE-08); a live campaign's window cannot be stretched in place (database rule), and raising a live click budget is not implemented |
+| G GO_SELL | VERIFIED | Aggregated demand and privacy threshold (ads-go-sell, jassim-go-sell); paid from the sandbox ad wallet (W-13..W-16) |
+| H editing | VERIFIED | Renewal with nothing re-entered (CE-06, CE-08); a live per-click budget is raised in place and spread over the days left (BR-01..08, migration 0111). A live fixed-price campaign's window still cannot be stretched in place (database rule): it is renewed instead |
 | I hide/restore card | VERIFIED | CE-03, CE-04, CE-05 |
 | J financial (sandbox) | VERIFIED | W-01..07, CP-03..08 |
 | K paid subscribers see no ads | VERIFIED | AU-01..05 — see the owner decision below |
@@ -75,20 +75,25 @@ jassim-ads-card-continuity 8/8, jassim-ads-cpc-wallet 9/9, ads-audience-serving 
 | Progressive flow, one question at a time, Smart Cards | VERIFIED (API level); browser: the Phase 1 ads-plan and BATCH1 journeys pass, new slice behaviour has no browser test |
 | Catalog prices as specified | VERIFIED (catalog suites, CP-02, CP-09, PB-01) |
 | Product Boost separate type | VERIFIED |
-| Store Boost route and auth | PARTIAL — click route now scoped to market and placement; no wallet payment |
+| Store Boost route and auth | VERIFIED — click route scoped to market and placement; paid from the sandbox ad wallet (W-13..W-16) |
 | Sponsored Search 0.10/click, min 1/day | VERIFIED (quote and reserve); serving of a SEARCH-placement campaign in search results not separately tested |
 | Contextual card 0.12/click, min 2/day, end to end | VERIFIED (CP-02..08) |
 | Merchant authorisation ≠ creative approval | VERIFIED (W-06, CP-04) |
-| Lifecycle, idempotency, concurrency, audit | VERIFIED for wallet, category exclusivity, stop; extend-in-place PARTIAL |
+| Lifecycle, idempotency, concurrency, audit | VERIFIED for wallet, category exclusivity, stop and raising a live click budget in place (BR-01..08) |
 | Paid subscribers see no ads | VERIFIED |
-| Frequency caps | VERIFIED for listing campaigns (AU-07); store cards are not capped |
+| Frequency caps | VERIFIED for listing campaigns (AU-07) and store cards (SD-01..05); a store impression is counted once per viewer per 30-minute window |
 | Invalid traffic never charged | VERIFIED (CP-05, CP-06, ads-ivt-click) |
 | Independent ad wallet and ledger, sandbox, provider abstraction | VERIFIED; no live provider (by instruction) |
-| Store-click invalid-traffic check | PARTIAL — store clicks are never charged and are deduplicated per viewer per day, but are not run through the click store (its table requires a listing) |
-| Reporting on a real data path | PARTIAL — campaign results read recorded events; `aggregateCampaignReport` has no caller |
-| Daily pacing | PARTIAL — clicks over the daily cap are not charged, but display serving does not stop at the cap |
-| Refund on stop | VERIFIED for click budgets (unused part returned); a fixed-price campaign stopped early is not refunded |
+| Store-click invalid-traffic check | VERIFIED (SD-01..05) — store clicks are never charged, are deduplicated per viewer, and pass the same invalid-traffic rules |
+| Reporting on a real data path | VERIFIED (RP-01..04) — each campaign result carries a daily report (impressions, clicks, invalid clicks, spend) built by `aggregateCampaignReport` from recorded events, by run day in the seller's time zone. A click rejected as invalid is no longer recorded as a listing attribution |
+| Daily pacing | VERIFIED (DP-01..05) — display serving stops once the day's cap is spent, and clicks over the cap are not charged |
+| Refund on stop | VERIFIED for click budgets (unused part returned). A fixed-price campaign is sold as consumed on activation and not refundable (`REFUND_POLICY_LABELS`); returning unused days is an owner decision, not built |
 | Arabic/RTL and English, mobile and desktop | VERIFIED in a browser for the BATCH1 journey (RTL, 390 and 1440 px) and the ads-plan journey (mobile and desktop); the new slice 1–7 behaviour is verified at API level only |
+
+## Dormant path
+
+`lib/promotion-payments.ts` (the provider-direct payment path) keeps its strict category check. It
+runs only once a live payment provider is configured, which this branch does not do.
 
 ## Owner decision (confirmed 2026-12-16)
 
