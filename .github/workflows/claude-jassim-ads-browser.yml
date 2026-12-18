@@ -79,6 +79,10 @@ jobs:
         if: always()
         working-directory: artifacts/api-server
         run: sh test/isolation/local-suite.sh jassim-bird-browser-journey.test BDINAR_PROMOTIONS_ENABLED=true BDINAR_TEST_DATABASE=development "$EVIDENCE"
+      - name: contact-first-browser-journey
+        if: always()
+        working-directory: artifacts/api-server
+        run: sh test/isolation/local-suite.sh contact-first-browser-journey.test BDINAR_PROMOTIONS_ENABLED=true BDINAR_TEST_DATABASE=development BDINAR_CONTACT_FIRST=development
       - name: Browser evidence
         if: always()
         uses: actions/upload-artifact@v4
