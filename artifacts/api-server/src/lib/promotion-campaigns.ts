@@ -26,6 +26,7 @@ import {
   offers,
   promotionAttributions,
   promotionCampaigns,
+  adClickEvents,
   promotionProducts,
   storePromotionEvents,
   storePromotions,
@@ -34,6 +35,7 @@ import {
 import { actorKey, getCommercialPolicy, trafficClass } from "./commercial-policy";
 import { frequencyCapFromEnv } from "./ads/ad-audience";
 import { recordAdClick } from "./ads/ad-click-store";
+import { aggregateCampaignReport, type AdDayRow } from "./ads/reporting";
 import { logger } from "./logger";
 import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { PROMOTION_PENDING_MINUTES, promotionPaymentAvailability, type PromotionWebhookResult } from "./promotion-payments";
@@ -878,9 +880,105 @@ export type CampaignResult = {
   /** orders: the sum of placements WITH reliable attribution; ordersPartial when some have none. */
   totals: { impressions: number; clicks: number; engagements: number; orders: number; ordersPartial: boolean };
   previous: { impressions: number; clicks: number; engagements: number; orders: number } | null;
+  /** Day by day, from the recorded events only (AD-07). null only if a recorded row is malformed. */
+  report: CampaignReport | null;
   advice: string[];
   createdAt: string;
 };
+
+export type CampaignReportDay = AdDayRow & { dayNumber: number; spendLabel: string | null };
+export type CampaignReport = {
+  impressions: number;
+  /** Every judged click: the valid ones plus the ones the invalid-traffic rule rejected. */
+  clicks: number;
+  invalidClicks: number;
+  validClicks: number;
+  ctrPercent: number;
+  /** Click charges only; a fixed-price campaign's cost is its price (spendLabel null). */
+  spendMinor: number;
+  spendLabel: string | null;
+  daily: CampaignReportDay[];
+};
+
+const dayLabel = (at: Date, timeZone: string) => {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  } catch {
+    return at.toISOString().slice(0, 10);
+  }
+};
+
+/**
+ * The campaign's results by run day: day 1 starts when the campaign starts, like its daily budget.
+ * Shown ads and clicks are the recorded attribution and store events; invalid clicks are the stored
+ * clicks the invalid-traffic rule rejected; spend is the recorded click charges. Nothing is estimated.
+ */
+async function campaignReport(campaignId: string, listingIds: string[], storeIds: string[], start: Date, perClick: boolean, timeZone: string, market: Market): Promise<CampaignReport | null> {
+  const day = (column: unknown) => sql<number>`floor(extract(epoch from (${column} - ${start.toISOString()}::timestamptz)) / 86400)::int`;
+  const listingRows = listingIds.length
+    ? ((await db
+        .select({
+          d: day(promotionAttributions.createdAt),
+          impressions: sql<number>`count(*) filter (where ${promotionAttributions.eventType} = 'IMPRESSION')::int`,
+          clicks: sql<number>`count(*) filter (where ${promotionAttributions.eventType} = 'ENGAGEMENT' and ${promotionAttributions.engagementKind} = 'DETAIL_OPENED')::int`,
+          spend: sql<number>`coalesce(sum(${promotionAttributions.chargeMinor}) filter (where ${promotionAttributions.chargeStatus} = 'CHARGED'), 0)::int`,
+        })
+        .from(promotionAttributions)
+        .where(and(inArray(promotionAttributions.promotionId, listingIds), ne(promotionAttributions.chargeStatus, "SKIPPED_SELF")))
+        .groupBy(sql`1`)) as { d: number; impressions: number; clicks: number; spend: number }[])
+    : [];
+  const storeRows = storeIds.length
+    ? ((await db
+        .select({
+          d: day(storePromotionEvents.createdAt),
+          impressions: sql<number>`count(*) filter (where ${storePromotionEvents.eventType} = 'IMPRESSION')::int`,
+          clicks: sql<number>`count(*) filter (where ${storePromotionEvents.eventType} = 'ENGAGEMENT')::int`,
+        })
+        .from(storePromotionEvents)
+        .where(inArray(storePromotionEvents.storePromotionId, storeIds))
+        .groupBy(sql`1`)) as { d: number; impressions: number; clicks: number }[])
+    : [];
+  const items = [...listingIds, ...storeIds];
+  const invalidRows = items.length
+    ? ((await db
+        .select({ d: day(adClickEvents.clickedAt), n: sql<number>`count(*)::int` })
+        .from(adClickEvents)
+        .where(and(inArray(adClickEvents.promotionId, items), eq(adClickEvents.qualified, false)))
+        .groupBy(sql`1`)) as { d: number; n: number }[])
+    : [];
+  const byDay = new Map<number, { impressions: number; clicks: number; invalidClicks: number; spendMinor: number }>();
+  const at = (d: number) => {
+    const key = Math.max(0, Number(d));
+    const current = byDay.get(key) ?? { impressions: 0, clicks: 0, invalidClicks: 0, spendMinor: 0 };
+    byDay.set(key, current);
+    return current;
+  };
+  for (const row of listingRows) Object.assign(at(row.d), { impressions: at(row.d).impressions + row.impressions, clicks: at(row.d).clicks + row.clicks, spendMinor: at(row.d).spendMinor + row.spend });
+  for (const row of storeRows) Object.assign(at(row.d), { impressions: at(row.d).impressions + row.impressions, clicks: at(row.d).clicks + row.clicks });
+  // A rejected click is never recorded as a click of the campaign: it is added to the day's clicks here
+  // and shown as invalid, so total clicks = valid + invalid.
+  for (const row of invalidRows) Object.assign(at(row.d), { clicks: at(row.d).clicks + row.n, invalidClicks: at(row.d).invalidClicks + row.n });
+  const rows: (AdDayRow & { dayNumber: number })[] = [...byDay.entries()]
+    .filter(([, v]) => v.impressions + v.clicks + v.spendMinor > 0)
+    .map(([d, v]) => ({ campaignId, dayNumber: d + 1, day: dayLabel(new Date(start.getTime() + d * DAY_MS), timeZone), ...v }));
+  const report = aggregateCampaignReport(campaignId, rows);
+  if ("error" in report) {
+    logger.warn({ event: "campaign_report_row_invalid", campaignId }, "campaign report skipped");
+    return null;
+  }
+  return {
+    impressions: report.impressions,
+    clicks: report.clicks,
+    invalidClicks: report.invalidClicks,
+    validClicks: report.validClicks,
+    ctrPercent: report.ctrPercent,
+    spendMinor: report.spendMinor,
+    spendLabel: perClick ? money(report.spendMinor, market) : null,
+    daily: (report.daily as (AdDayRow & { dayNumber: number })[])
+      .sort((a, b) => a.dayNumber - b.dayNumber)
+      .map((row) => ({ ...row, spendLabel: perClick ? money(row.spendMinor, market) : null })),
+  };
+}
 
 function itemStatus(row: { status: string; startsAt: Date; expiresAt: Date }, now: Date) {
   if ((row.status === "ACTIVE" || row.status === "PAUSED") && row.expiresAt.getTime() <= now.getTime()) return "EXPIRED";
@@ -939,6 +1037,7 @@ export async function campaignResults(actorId: string, market: Market, campaignI
     .orderBy(desc(promotionCampaigns.createdAt))
     .limit(12);
   if (campaignId && !campaigns.length) throw fail(404, "الحملة غير موجودة", "NOT_FOUND");
+  const sellerTimeZone = campaigns.length ? ((await db.select({ timeZone: users.timeZone }).from(users).where(eq(users.id, actorId)))[0]?.timeZone ?? "UTC") : "UTC";
   const results: CampaignResult[] = [];
   for (const campaign of campaigns) {
     const { listing, store } = await campaignItems(campaign.id);
@@ -1015,6 +1114,17 @@ export async function campaignResults(actorId: string, market: Market, campaignI
               ? "يوجد نزاع على الدفع؛ المواضع متوقفة حتى يُحسم."
               : "لم يكتمل الدفع.";
     const base = { status, totals, placements, subjectKind: campaign.subjectKind as "LISTING" | "STORE" };
+    const items = [...listing, ...store];
+    const start = items.length ? new Date(Math.min(...items.map((row) => row.startsAt.getTime()))) : campaign.createdAt;
+    const report = await campaignReport(
+      campaign.id,
+      listing.map((row) => row.id),
+      store.map((row) => row.id),
+      start,
+      listing.some((row) => row.budgetMinor != null),
+      sellerTimeZone,
+      market,
+    );
     results.push({
       campaignId: campaign.id,
       subjectKind: base.subjectKind,
@@ -1031,6 +1141,7 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       placements,
       totals,
       previous: previousTotals,
+      report,
       advice: adviceFor(base),
       createdAt: campaign.createdAt.toISOString(),
     });

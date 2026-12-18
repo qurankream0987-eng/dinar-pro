@@ -216,6 +216,9 @@ export async function recordTokenEvent(input: {
       invalidTraffic = !verdict.qualified;
     }
   }
+  // A rejected click stays in the click store with its reasons (the seller's report shows it as invalid)
+  // and is never recorded as a click of the campaign: it is not counted, charged or credited with a sale.
+  if (invalidTraffic) return { recorded: false, duplicate: false, chargeStatus: "NOT_BILLABLE", chargeMinor: 0 };
   return recordAttributionEvent({
     invalidTraffic,
     promotionId: value.p,
