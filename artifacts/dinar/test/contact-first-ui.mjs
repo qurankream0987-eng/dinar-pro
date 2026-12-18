@@ -35,7 +35,8 @@ let browser;
 let currentPage;
 
 try {
-  browser = await chromium.launch({ executablePath: process.env.DINAR_CHROMIUM || undefined });
+  // The isolated suite runner hands the browser over as CHROMIUM_PATH (with its host map); a direct run may set DINAR_CHROMIUM.
+  browser = await chromium.launch({ executablePath: process.env.DINAR_CHROMIUM || process.env.CHROMIUM_PATH || undefined });
   const buyer = await openUser(browser, { webBase, apiOrigin, cookie: env("CF_BUYER_COOKIE"), label: "buyer", recorder });
   const page = buyer.page;
   currentPage = page;
