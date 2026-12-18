@@ -20,19 +20,28 @@
  *       withdrawn, and never charges twice.
  *  W-10 a paused campaign on the same listing and placement is a duplicate: a clean refusal, no charge.
  *  W-11 a catalog price outside its effective dates when «موافق» arrives is not charged.
+ *  W-12 a retried authorisation names the campaign's current state (a paused campaign is not "live").
+ *  W-13 a store owner's «موافق» pays a store boost from the wallet once; the store card serves.
+ *  W-14 a second «موافق» on the paid store draft does not charge again.
+ *  W-15 a store payment is refused for another owner's store, a listing-only placement, a live
+ *       duplicate and a short wallet, and charges nothing; a retry returns the paid campaign.
+ *  W-16 «جاسم روح بيع لي» picked from the Go Sell plan is paid from the same wallet once.
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { commercialAccounts, commercialLedger, db, listingPromotions, offers, pool, promotionProducts } from "@workspace/db";
+import { businessProfiles, commercialAccounts, commercialLedger, db, listingPromotions, offers, pool, promotionCampaigns, promotionProducts, storePromotions } from "@workspace/db";
 import "./local-object-storage";
 import app from "../src/app";
 import { uploadListingPhoto } from "./listing-photo-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 import { adWalletStatus, payCampaignFromWallet, readAdWallet } from "../src/lib/ads/ad-wallet";
+// Store payment is read through the module, so the tests above still run where it does not exist.
+import * as adWallet from "../src/lib/ads/ad-wallet";
+import { servingStoreItems } from "../src/lib/promotion-campaigns";
 import { createTopupIntent, reconcileAccount, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { marketFor } from "../src/lib/markets";
 import { searchMarketplaceListingsSplit } from "../src/lib/marketplace-listings";
@@ -383,4 +392,154 @@ test("W-11 a catalog price outside its effective dates is not charged", async ()
   }
   assert.equal((await purchasesOf(late.id)).length, 0, "nothing charged");
   assert.equal((await promotionsOf(lateListing)).length, 0, "no campaign created");
+});
+
+// ─── Stores and «جاسم روح بيع لي» (2026-12-18) ──────────────────────────────────────────────────
+
+const STORE_7D = "dev-store_boost-7d-JO";
+const FEATURED_7D = "dev-featured_store-7d-JO";
+let storeReviewer: Actor | undefined;
+/** A published, verified store; its card shows the photo of one of its owner's products. */
+async function openStore(owner: Actor, name: string) {
+  await publish(owner, `منتج من ${name}`, "90.000");
+  storeReviewer ??= await account("store-reviewer");
+  const id = randomUUID();
+  await db.insert(businessProfiles).values({
+    id,
+    ownerUserId: owner.id,
+    marketId: "JO",
+    displayName: name,
+    normalizedName: `store-${id}`,
+    categoryKey: "OTHER",
+    legalName: "Synthetic Store",
+    legalForm: "COMPANY",
+    verificationStatus: "VERIFIED",
+    verifiedAt: new Date(),
+    verifiedBy: storeReviewer.id,
+    publicationStatus: "PUBLISHED",
+    idempotencyKey: randomUUID(),
+  });
+  return id;
+}
+const storeRowsOf = (businessId: string) => db.select().from(storePromotions).where(eq(storePromotions.businessId, businessId));
+
+let storeOwner: Actor;
+let storeId = "";
+let storeConv = "";
+test("W-13 a store owner's «موافق» pays a store boost from the wallet once, and the store card serves", async () => {
+  storeOwner = await account("store");
+  storeId = await openStore(storeOwner, `متجر الأمل ${run}`);
+  await topUp(storeOwner.id, 20_000);
+  storeConv = await conversation(storeOwner);
+  assert.equal((await turn(storeOwner, storeConv, "أريد ترويج متجر")).status, 200);
+  const opened = await turn(storeOwner, storeConv, "اجعل الحملة لمدة أسبوع");
+  assert.equal(opened.status, 200, opened.raw);
+  assert.equal(opened.card?.subject?.id, storeId, opened.raw);
+  assert.equal(opened.card?.price?.totalMinor, 8_000, opened.raw);
+  assert.equal((await storeRowsOf(storeId)).length, 0, "a quote alone writes nothing");
+  const approved = await turn(storeOwner, storeConv, "موافق");
+  assert.equal(approved.status, 200, approved.raw);
+  assert.equal(approved.card?.payment?.state, "WALLET_CHARGED", approved.body);
+  assert.match(approved.body, /خصمتُ 8 JOD من رصيدك التجريبي/, approved.body);
+  assert.match(approved.body, /لا تنتقل أموال حقيقية/);
+  assert.match(approved.body, /المتاح الآن 12 JOD/, approved.body);
+  const rows = await storeRowsOf(storeId);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(
+    [rows[0]!.productId, rows[0]!.placementSnapshot, rows[0]!.status, rows[0]!.paymentStatus, rows[0]!.priceMinorSnapshot, rows[0]!.durationDaysSnapshot, rows[0]!.sellerId],
+    [STORE_7D, "STORE_BOOST", "ACTIVE", "PROVIDER_PAID", 8_000, 7, storeOwner.id],
+  );
+  const [campaign] = await db.select().from(promotionCampaigns).where(eq(promotionCampaigns.id, rows[0]!.campaignId));
+  assert.deepEqual(
+    [campaign!.subjectKind, campaign!.businessId, campaign!.listingId, campaign!.paymentProviderKey, campaign!.status, campaign!.totalMinor, campaign!.conversationId],
+    ["STORE", storeId, null, "ADS_WALLET_SANDBOX", "ACTIVE", 8_000, storeConv],
+  );
+  const purchases = await purchasesOf(storeOwner.id);
+  assert.equal(purchases.length, 1);
+  assert.equal(purchases[0]!.amountMinor, 8_000);
+  assert.equal((purchases[0]!.metadata as { storePromotionId?: string })?.storePromotionId, rows[0]!.id, "the charge names the store placement it paid for");
+  const wallet = await readAdWallet(storeOwner.id, market);
+  assert.deepEqual(wallet.status === "AVAILABLE" && [wallet.availableMinor, wallet.spentMinor], [12_000, 8_000]);
+  const [acct] = await db.select().from(commercialAccounts).where(and(eq(commercialAccounts.userId, storeOwner.id), eq(commercialAccounts.marketId, market.id)));
+  assert.equal((await reconcileAccount(acct!.id)).matches, true, "the ledger sums equal the account");
+  const viewer = await account("store-viewer");
+  const served = await servingStoreItems("JO", "STORE_BOOST", new Date(), viewer.id);
+  assert.ok(served.some((item) => item.row.id === rows[0]!.id), "the paid store card is served to another user");
+});
+
+test("W-14 a second «موافق» on the paid store draft does not charge again", async () => {
+  const again = await turn(storeOwner, storeConv, "موافق");
+  assert.equal(again.status, 200, again.raw);
+  assert.equal(again.card?.payment?.state, "WALLET_CHARGED", again.body);
+  assert.match(again.body, /مدفوعة من قبل/, again.body);
+  assert.equal((await storeRowsOf(storeId)).length, 1);
+  assert.equal((await purchasesOf(storeOwner.id)).length, 1);
+});
+
+test("W-15 a store payment is refused for another owner's store, a listing-only placement, a live duplicate and a short wallet", async () => {
+  const other = await account("store-other");
+  await topUp(other.id, 50_000);
+  const stolen = await adWallet.payStoreCampaignFromWallet({ actorId: other.id, market, businessId: storeId, productId: FEATURED_7D, idempotencyKey: `w15-steal-${run}` });
+  assert.equal(stolen.status === "REFUSED" && stolen.code, "NOT_ELIGIBLE", JSON.stringify(stolen));
+  const own = await openStore(other, `متجر النخيل ${run}`);
+  // D2: the promoted-products strip and Product Boost are for listings, never for a store.
+  for (const productId of ["dev-top_bar-7d-JO", BOOST_7D]) {
+    const wrong = await adWallet.payStoreCampaignFromWallet({ actorId: other.id, market, businessId: own, productId, idempotencyKey: `w15-${productId}-${run}` });
+    assert.equal(wrong.status === "REFUSED" && wrong.code, "NOT_ELIGIBLE", `${productId}: ${JSON.stringify(wrong)}`);
+  }
+  assert.equal((await purchasesOf(other.id)).length, 0, "nothing charged for a refusal");
+  const paid = await adWallet.payStoreCampaignFromWallet({ actorId: other.id, market, businessId: own, productId: FEATURED_7D, idempotencyKey: `w15-featured-${run}` });
+  assert.equal(paid.status, "PAID", JSON.stringify(paid));
+  assert.equal(paid.status === "PAID" && paid.amountMinor, 15_000);
+  const duplicate = await adWallet.payStoreCampaignFromWallet({ actorId: other.id, market, businessId: own, productId: FEATURED_7D, idempotencyKey: `w15-featured-again-${run}` });
+  assert.equal(duplicate.status === "REFUSED" && duplicate.code, "ALREADY_LIVE", JSON.stringify(duplicate));
+  const retried = await adWallet.payStoreCampaignFromWallet({ actorId: other.id, market, businessId: own, productId: FEATURED_7D, idempotencyKey: `w15-featured-${run}` });
+  assert.equal(retried.status, "PAID", JSON.stringify(retried));
+  assert.equal(retried.status === "PAID" && retried.created, false);
+  assert.equal(retried.status === "PAID" && retried.promotionId, paid.status === "PAID" && paid.promotionId);
+  assert.equal((retried as { campaignStatus?: string }).campaignStatus, "ACTIVE");
+  const charged = await purchasesOf(other.id);
+  assert.deepEqual(charged.map((row) => row.amountMinor), [15_000], "one charge");
+  const poor = await account("store-poor");
+  const poorStore = await openStore(poor, `متجر الصغير ${run}`);
+  await topUp(poor.id, 5_000);
+  const short = await adWallet.payStoreCampaignFromWallet({ actorId: poor.id, market, businessId: poorStore, productId: STORE_7D, idempotencyKey: `w15-poor-${run}` });
+  assert.equal(short.status === "REFUSED" && short.code, "INSUFFICIENT", JSON.stringify(short));
+  assert.equal(short.status === "REFUSED" && short.shortfallMinor, 3_000);
+  assert.equal((await purchasesOf(poor.id)).length, 0);
+  assert.equal((await storeRowsOf(poorStore)).length, 0, "no campaign without payment");
+});
+
+test("W-16 «جاسم روح بيع لي» picked from the Go Sell plan is paid from the same wallet once", async () => {
+  const goSeller = await account("go-sell");
+  const title = `مكنسة روبوت ${run}`;
+  const own = await publish(goSeller, title, "120.000");
+  await topUp(goSeller.id, 10_000);
+  const conv = await conversation(goSeller);
+  const plan = await turn(goSeller, conv, "جاسم، أريد زبائن أكثر");
+  assert.equal(plan.status, 200, plan.raw);
+  assert.match(plan.body, /جاسم روح بيع لي/, plan.body);
+  assert.equal((await turn(goSeller, conv, "روح بيع لي 7 أيام")).status, 200);
+  // The packages are listed cheapest first: «الأول» is 7 days for 4 JOD.
+  const review = await turn(goSeller, conv, "الأول");
+  assert.equal(review.status, 200, review.raw);
+  assert.match(review.body, /من رصيدك/, review.body);
+  assert.match(review.body, /«تأكيد»/, review.body);
+  assert.equal((await purchasesOf(goSeller.id)).length, 0, "the review charges nothing");
+  const confirmed = await turn(goSeller, conv, "تأكيد");
+  assert.equal(confirmed.status, 200, confirmed.raw);
+  const purchases = await purchasesOf(goSeller.id);
+  assert.equal(purchases.length, 1, confirmed.body);
+  assert.equal(purchases[0]!.amountMinor, 4_000);
+  const rows = await promotionsOf(own);
+  assert.equal(rows.length, 1);
+  assert.deepEqual(
+    [rows[0]!.productId, rows[0]!.productTypeSnapshot, rows[0]!.status, rows[0]!.paymentStatus, rows[0]!.paymentSource, rows[0]!.priceMinorSnapshot],
+    ["dev-demand-7d-JO", "DEMAND_CAPTURE", "ACTIVE", "BALANCE_CHARGED", "COMMERCIAL_BALANCE", 4_000],
+  );
+  assert.ok(rows[0]!.categoryIdSnapshot, "the listing's own category is kept on the campaign");
+  assert.equal((await turn(goSeller, conv, "تأكيد")).status, 200);
+  assert.equal((await purchasesOf(goSeller.id)).length, 1, "a second «تأكيد» charges nothing more");
+  const wallet = await readAdWallet(goSeller.id, market);
+  assert.equal(wallet.status === "AVAILABLE" && wallet.availableMinor, 6_000);
 });
