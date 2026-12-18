@@ -166,6 +166,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0111 (2026-12-18): a live per-click campaign's budget may be raised, never lowered;
   // only the listing_promotions integrity trigger changes. No row changes.
   { tag: "0111_ads_live_budget_raise", sha256: "4a037fcd972af6733b8c6fcc495a47976b9f38062818d490386117c9767b4e31" },
+  // 0112: a store-card click is recorded in ad_click_events with business_id;
+  // exactly one subject per click (listing or store).
+  { tag: "0112_ad_click_store_subject", sha256: "4d78d5067accb9a09646d25c8ae958545a299ade6cbc722e756735823ad749dd" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

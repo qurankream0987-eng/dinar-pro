@@ -31,7 +31,9 @@ import {
   storePromotions,
   users,
 } from "@workspace/db";
-import { actorKey, trafficClass } from "./commercial-policy";
+import { actorKey, getCommercialPolicy, trafficClass } from "./commercial-policy";
+import { frequencyCapFromEnv } from "./ads/ad-audience";
+import { recordAdClick } from "./ads/ad-click-store";
 import { logger } from "./logger";
 import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { PROMOTION_PENDING_MINUTES, promotionPaymentAvailability, type PromotionWebhookResult } from "./promotion-payments";
@@ -740,8 +742,11 @@ export async function servingStoreItems(marketId: string, placement: string, now
     .from(storePromotions)
     .where(and(eq(storePromotions.marketId, marketId), eq(storePromotions.placementSnapshot, placement), eq(storePromotions.status, "ACTIVE"), eq(storePromotions.paymentStatus, "PROVIDER_PAID")))
     .limit(50);
+  // The same daily frequency cap as listing ads (2026-12-18): a store card this viewer has already
+  // seen the capped number of times in the last day is not shown to them again.
+  const capped = await frequencyCappedStores(viewerId, rows.map((row) => row.id), now);
   const live = rows.filter(
-    (row) => storePlacementMayServe(row.placementSnapshot) && storeItemServes(row, now) && row.sellerId !== viewerId,
+    (row) => storePlacementMayServe(row.placementSnapshot) && storeItemServes(row, now) && row.sellerId !== viewerId && !capped.has(row.id),
   );
   if (!live.length) return [];
   const stores = await db
@@ -761,15 +766,46 @@ export async function servingStoreItems(marketId: string, placement: string, now
   return out;
 }
 
-/** One impression per store placement, viewer and day (never billable; the viewer is an HMAC key). */
-export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT", now = new Date()) {
-  const viewerKey = viewerId ? actorKey(viewerId) : "anonymous";
-  const day = now.toISOString().slice(0, 10);
-  const dedupKey = createHash("sha256").update(`${storePromotionId}|${placement}|${viewerKey}|${eventType}|${viewerId ? day : now.toISOString()}`).digest("hex");
-  await db.insert(storePromotionEvents).values({ id: randomUUID(), storePromotionId, placement, viewerKey, eventType, dedupKey, trafficClass: trafficClass() }).onConflictDoNothing();
+/** Store cards this viewer has seen at least `cap` times in the 24 hours before `now`. No viewer: no cap. */
+async function frequencyCappedStores(viewerId: string | undefined, storePromotionIds: string[], now: Date, cap: number = frequencyCapFromEnv()): Promise<Set<string>> {
+  const ids = [...new Set(storePromotionIds)];
+  if (!viewerId || !ids.length) return new Set();
+  const rows: { id: string; n: number }[] = await db
+    .select({ id: storePromotionEvents.storePromotionId, n: sql<number>`count(*)::int` })
+    .from(storePromotionEvents)
+    .where(and(
+      inArray(storePromotionEvents.storePromotionId, ids),
+      eq(storePromotionEvents.eventType, "IMPRESSION"),
+      eq(storePromotionEvents.viewerKey, actorKey(viewerId)),
+      gt(storePromotionEvents.createdAt, new Date(now.getTime() - 86_400_000)),
+      lte(storePromotionEvents.createdAt, now),
+    ))
+    .groupBy(storePromotionEvents.storePromotionId);
+  return new Set(rows.filter((row) => Number(row.n) >= cap).map((row) => row.id));
 }
 
-export async function storeEngagement(storePromotionId: string, viewerId: string | undefined, scope?: { marketId: string; placement: string }) {
+/**
+ * A store-card event (never billable; the viewer is an HMAC key). A signed-in viewer's impression is
+ * counted once per impression window of the market's policy, as a listing impression is (2026-12-18;
+ * it was once a day, which left nothing for a frequency cap to count); an engagement once a day.
+ */
+export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT", now = new Date(), marketId?: string) {
+  const viewerKey = viewerId ? actorKey(viewerId) : "anonymous";
+  let window = now.toISOString().slice(0, 10);
+  if (viewerId && eventType === "IMPRESSION" && marketId) {
+    const minutes = (await getCommercialPolicy(marketId)).impressionDedupMinutes;
+    window = `w${minutes}:${Math.floor(now.getTime() / (minutes * 60_000))}`;
+  }
+  const dedupKey = createHash("sha256").update(`${storePromotionId}|${placement}|${viewerKey}|${eventType}|${viewerId ? window : now.toISOString()}`).digest("hex");
+  await db.insert(storePromotionEvents).values({ id: randomUUID(), storePromotionId, placement, viewerKey, eventType, dedupKey, trafficClass: trafficClass(), createdAt: now }).onConflictDoNothing();
+}
+
+export async function storeEngagement(
+  storePromotionId: string,
+  viewerId: string | undefined,
+  scope?: { marketId: string; placement: string },
+  click?: { ip?: string | null; userAgent?: string | null },
+) {
   const [row] = await db.select().from(storePromotions).where(eq(storePromotions.id, storePromotionId));
   // D2: a legacy store row on TOP_BAR is refused here too; a click cannot make it live.
   if (!row || !storeItemServes(row, new Date()) || !storePlacementMayServe(row.placementSnapshot))
@@ -778,7 +814,20 @@ export async function storeEngagement(storePromotionId: string, viewerId: string
   // the store card was served on (servingStoreItems), never a campaign of another market or slot.
   if (scope && (row.marketId !== scope.marketId || row.placementSnapshot !== scope.placement))
     throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
-  if (row.sellerId !== viewerId) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "ENGAGEMENT");
+  if (row.sellerId !== viewerId) {
+    // Every click on a store card is recorded with its facts and checked for invalid traffic first
+    // (2026-12-18), as a click on a listing ad is. A rejected click is stored and never counted.
+    const verdict = await recordAdClick({
+      campaignId: row.campaignId,
+      promotionId: row.id,
+      businessId: row.businessId,
+      marketId: row.marketId,
+      viewerId,
+      ip: click?.ip ?? null,
+      userAgent: click?.userAgent ?? null,
+    }).catch(() => ({ qualified: false, flags: ["UNRECORDED"] }));
+    if (verdict.qualified) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "ENGAGEMENT");
+  }
   return { path: `/business/${encodeURIComponent(row.businessId)}` };
 }
 

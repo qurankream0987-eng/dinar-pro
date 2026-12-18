@@ -446,5 +446,9 @@
   {
     "tag": "0111_ads_live_budget_raise",
     "sha256": "4a037fcd972af6733b8c6fcc495a47976b9f38062818d490386117c9767b4e31"
+  },
+  {
+    "tag": "0112_ad_click_store_subject",
+    "sha256": "4d78d5067accb9a09646d25c8ae958545a299ade6cbc722e756735823ad749dd"
   }
 ]

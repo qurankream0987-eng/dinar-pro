@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { pgTable, text, integer, timestamp, uniqueIndex, index, check, doublePrecision, primaryKey, boolean, jsonb } from "drizzle-orm/pg-core";
-import { conversations, listingPromotions, markets, offers, users } from "./index";
+import { businessProfiles, conversations, listingPromotions, markets, offers, users } from "./index";
 
 const created = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 const updated = () => timestamp("updated_at", { withTimezone: true }).defaultNow().notNull();
@@ -106,7 +106,7 @@ export const adPersonalizationSettings = pgTable(
  * seen. Never the message text. Rows older than the retention window are deleted on read and write.
  */
 /**
- * One recorded click on a listing ad (0097): who saw it as an opaque key, a salted hash of the
+ * One recorded click on a listing ad (0097) or a store card (0112): who saw it as an opaque key, a salted hash of the
  * address and the agent, when the impression was, and whether the click qualified. No personal
  * identity is stored, and no money is charged from this table.
  */
@@ -116,9 +116,10 @@ export const adClickEvents = pgTable(
     id: text("id").primaryKey(),
     campaignId: text("campaign_id").notNull(),
     promotionId: text("promotion_id").notNull(),
-    listingId: text("listing_id")
-      .notNull()
-      .references(() => offers.id),
+    /** The listing ad clicked, or null for a store card (0112: exactly one subject per click). */
+    listingId: text("listing_id").references(() => offers.id),
+    /** The store whose card was clicked (0112), or null for a listing ad. */
+    businessId: text("business_id").references(() => businessProfiles.id),
     marketId: text("market_id")
       .notNull()
       .references(() => markets.id),
@@ -136,6 +137,7 @@ export const adClickEvents = pgTable(
     index("ad_click_events_campaign_idx").on(t.campaignId, t.clickedAt),
     index("ad_click_events_promotion_idx").on(t.promotionId, t.clickedAt),
     index("ad_click_events_viewer_idx").on(t.viewerKey, t.clickedAt),
+    check("ad_click_events_one_subject", sql`(${t.listingId} IS NULL) <> (${t.businessId} IS NULL)`),
   ],
 );
 

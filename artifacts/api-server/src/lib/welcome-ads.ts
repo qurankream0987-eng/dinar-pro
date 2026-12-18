@@ -400,7 +400,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
         label: SPONSORED_LABEL,
         path: `/business/${encodeURIComponent(store.profile.id)}`,
       });
-      await recordStoreEvent(store.row.id, input.placement, input.viewerId, "IMPRESSION", now).catch(() => undefined);
+      await recordStoreEvent(store.row.id, input.placement, input.viewerId, "IMPRESSION", now, input.market.id).catch(() => undefined);
     }
   }
   const context = contextCategory ? "CONVERSATION" as const : "MARKET" as const;
@@ -419,7 +419,7 @@ export async function displayPlacementEngagement(input: {
 }) {
   if (input.kind === "STORE") {
     const { storeEngagement } = await import("./promotion-campaigns");
-    return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement });
+    return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement }, input.click);
   }
   const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
   if (!campaign || campaign.marketId !== input.market.id || !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot))
