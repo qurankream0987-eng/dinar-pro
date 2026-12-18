@@ -87,8 +87,28 @@ jassim-ads-card-continuity 8/8, jassim-ads-cpc-wallet 9/9, ads-audience-serving 
 | Store-click invalid-traffic check | VERIFIED (SD-01..05) — store clicks are never charged, are deduplicated per viewer, and are recorded with a verdict; clicks from one address past the flood limit are recorded as invalid and not counted |
 | Reporting on a real data path | VERIFIED (RP-01..04) — each campaign result carries a daily report (impressions, clicks, invalid clicks, spend) built by `aggregateCampaignReport` from recorded events, by run day in the seller's time zone. A click rejected as invalid is no longer recorded as a listing attribution |
 | Daily pacing | VERIFIED (DP-01..05) — display serving stops once the day's cap is spent, and clicks over the cap are not charged |
-| Refund on stop | VERIFIED for click budgets (unused part returned). A fixed-price campaign is sold as consumed on activation and not refundable (`REFUND_POLICY_LABELS`); returning unused days is an owner decision, not built |
+| Refund on stop | VERIFIED (FR-01..10). Click budgets return their unspent part. A fixed-price campaign paid from the ads wallet and stopped early returns its whole days left to the sandbox ads wallet (owner decision 2026-12-18, see below) |
 | Arabic/RTL and English, mobile and desktop | VERIFIED in a browser for the BATCH1 journey (RTL, 390 and 1440 px) and the ads-plan journey (mobile and desktop); the new slice 1–7 behaviour is verified at API level only |
+
+## Stopping a fixed-price campaign early (owner decision 2026-12-18)
+
+The owner chose to return the remaining days of a fixed-price campaign that is stopped before its
+end (`lib/ads/unused-days-refund.ts`, term `UNUSED_DAYS_TO_CREDIT`).
+
+- Amount: `floor(charged × fullDaysLeft / durationDays)`, where `fullDaysLeft` counts whole days
+  only. A stop on the first day of a 7-day campaign returns 6 days; less than one whole day left
+  returns nothing. Never more than was charged less earlier refunds.
+- Posting: one `REFUND` ledger entry that reverses the `PROMOTION_PURCHASE`, split back into the paid
+  and promotional shares that paid it, idempotency key `unused-days:<purchase id>`. Sandbox ledger
+  only (`paymentMode: SIMULATION_ONLY`); no money moves.
+- Term fixed at sale: stored in the listing campaign's `refund_policy_snapshot` (which the database
+  already refuses to change after activation) and in the store campaign's purchase metadata.
+- Shown before payment: the quote states the term before the seller approves; the stop question
+  names the amount that would return now; the confirmed stop says what returned.
+- Not covered, by design: products marked `NO_REFUND` keep that term; per-click campaigns keep
+  returning their unspent budget; bundle units and the older featured/VIP/refresh/bundle purchases
+  keep their existing refund rules. Go Sell bought through the commercial checkout is covered.
+- No migration: the snapshot column has no value constraint.
 
 ## Dormant path
 
