@@ -153,7 +153,11 @@ export async function servingCampaignsFor(
         inArray(listingPromotions.listingId, listingIds),
       ),
     );
-  return rows.filter((row) => hasBudgetForOneCharge(row));
+  const funded = rows.filter((row) => hasBudgetForOneCharge(row));
+  // A click budget bought in the conversation is spread over its days: once today's share is
+  // spent, it is not shown again until its next day (a click on it would not be charged).
+  const spentToday = await campaignsSpentForToday(db, funded, now);
+  return funded.filter((row) => !spentToday.has(row.id));
 }
 
 // ─── Sponsored score ─────────────────────────────────────────────────────────
@@ -1435,6 +1439,25 @@ export async function releaseCampaignBudget(tx: any, campaignId: string): Promis
   return remaining;
 }
 
+type RaiseReserve = { amountMinor: number; metadata: Record<string, unknown> | null };
+
+/** Whether a campaign's run has a daily share: a click budget bought in the conversation over more than one day. */
+function hasDailyShare(campaign: Pick<PromotionRow, "idempotencyKey" | "durationDaysSnapshot" | "budgetMinor">): boolean {
+  return Boolean(campaign.idempotencyKey?.startsWith("ads-wallet:")) && campaign.durationDaysSnapshot > 1 && campaign.budgetMinor != null;
+}
+
+/** The start of the day of the run that `now` falls in (each day of the run is 24 hours from its start). */
+function campaignDayStart(campaign: Pick<PromotionRow, "startsAt">, now: Date): Date {
+  return new Date(campaign.startsAt.getTime() + Math.floor((now.getTime() - campaign.startsAt.getTime()) / DAY_MS) * DAY_MS);
+}
+
+function dailyCapFrom(campaign: Pick<PromotionRow, "budgetMinor" | "durationDaysSnapshot">, raises: readonly RaiseReserve[]): number {
+  const raised = raises.reduce((sum, raise) => sum + raise.amountMinor, 0);
+  let cap = Math.floor((campaign.budgetMinor! - raised) / campaign.durationDaysSnapshot);
+  for (const raise of raises) cap += Math.floor(raise.amountMinor / Math.max(1, Number(raise.metadata?.daysLeft ?? 1)));
+  return cap;
+}
+
 /**
  * A conversation click budget's spending cap for one day of its run, or null when the run has no daily
  * cap (one day, or a budget not bought in the conversation). The budget the seller first reserved is
@@ -1443,15 +1466,43 @@ export async function releaseCampaignBudget(tx: any, campaignId: string): Promis
  * seller was quoted, and what a raise cannot spend before the run ends returns to the wallet.
  */
 export async function campaignDailyCapMinor(tx: any, campaign: PromotionRow): Promise<number | null> {
-  if (!campaign.idempotencyKey?.startsWith("ads-wallet:") || campaign.durationDaysSnapshot <= 1 || campaign.budgetMinor == null) return null;
-  const raises: { amountMinor: number; metadata: Record<string, unknown> | null }[] = await tx
+  if (!hasDailyShare(campaign)) return null;
+  const raises: RaiseReserve[] = await tx
     .select({ amountMinor: commercialLedger.amountMinor, metadata: commercialLedger.metadata })
     .from(commercialLedger)
     .where(and(eq(commercialLedger.promotionId, campaign.id), eq(commercialLedger.entryType, "CAMPAIGN_RESERVE"), sql`${commercialLedger.metadata}->>'raise' = 'true'`));
-  const raised = raises.reduce((sum, raise) => sum + raise.amountMinor, 0);
-  let cap = Math.floor((campaign.budgetMinor - raised) / campaign.durationDaysSnapshot);
-  for (const raise of raises) cap += Math.floor(raise.amountMinor / Math.max(1, Number(raise.metadata?.daysLeft ?? 1)));
-  return cap;
+  return dailyCapFrom(campaign, raises);
+}
+
+/**
+ * The campaigns among `rows` that cannot take another charge today because today's share of their
+ * budget is spent. Read in two queries for the whole set, by the same rule chargeCampaignEvent applies.
+ */
+export async function campaignsSpentForToday(tx: any, rows: readonly PromotionRow[], now: Date): Promise<Set<string>> {
+  const paced = rows.filter((row) => hasDailyShare(row) && row.unitChargeMinorSnapshot != null);
+  if (!paced.length) return new Set();
+  const ids = paced.map((row) => row.id);
+  const earliest = new Date(Math.min(...paced.map((row) => campaignDayStart(row, now).getTime())));
+  const [raises, charges]: [(RaiseReserve & { promotionId: string })[], { promotionId: string; amountMinor: number; createdAt: Date }[]] = await Promise.all([
+    tx
+      .select({ promotionId: commercialLedger.promotionId, amountMinor: commercialLedger.amountMinor, metadata: commercialLedger.metadata })
+      .from(commercialLedger)
+      .where(and(inArray(commercialLedger.promotionId, ids), eq(commercialLedger.entryType, "CAMPAIGN_RESERVE"), sql`${commercialLedger.metadata}->>'raise' = 'true'`)),
+    tx
+      .select({ promotionId: commercialLedger.promotionId, amountMinor: commercialLedger.amountMinor, createdAt: commercialLedger.createdAt })
+      .from(commercialLedger)
+      .where(and(inArray(commercialLedger.promotionId, ids), eq(commercialLedger.entryType, "CAMPAIGN_CHARGE"), gte(commercialLedger.createdAt, earliest))),
+  ]);
+  const spent = new Set<string>();
+  for (const row of paced) {
+    const cap = dailyCapFrom(row, raises.filter((raise) => raise.promotionId === row.id));
+    const dayStart = campaignDayStart(row, now).getTime();
+    const today = charges
+      .filter((charge) => charge.promotionId === row.id && charge.createdAt.getTime() >= dayStart)
+      .reduce((sum, charge) => sum + charge.amountMinor, 0);
+    if (today + row.unitChargeMinorSnapshot! > cap) spent.add(row.id);
+  }
+  return spent;
 }
 
 export type CampaignChargeOutcome = { status: "CHARGED" | "SKIPPED_BUDGET" | "SKIPPED_INACTIVE"; chargeMinor: number; ledgerEntryId?: string };
@@ -1478,7 +1529,7 @@ export async function chargeCampaignEvent(tx: any, campaignId: string, idempoten
   // recorded and not charged; the campaign is not ended for it.
   const dailyCapMinor = await campaignDailyCapMinor(tx, campaign);
   if (dailyCapMinor !== null) {
-    const dayStart = new Date(campaign.startsAt.getTime() + Math.floor((now.getTime() - campaign.startsAt.getTime()) / DAY_MS) * DAY_MS);
+    const dayStart = campaignDayStart(campaign, now);
     const [today] = await tx
       .select({ spent: sql<number>`coalesce(sum(${commercialLedger.amountMinor}), 0)::int` })
       .from(commercialLedger)
