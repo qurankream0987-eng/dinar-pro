@@ -13,6 +13,8 @@
  *  JBC-03 employee: the owner grants by phone in the conversation (a business delegation); the employee
  *         verifies and redeems the owner's rewards, reads aggregate statistics only, never numbers,
  *         never another merchant, never edits; revoking ends it.
+ *  JBC-04 the owner's rule for the shared number: the registered number fills the box first, and the
+ *         winner may send another; the consent names the number written, not "my number".
  */
 import "./listing-photo-shim";
 import { test, after } from "node:test";
@@ -268,6 +270,22 @@ test("JBC-01 a Kuwaiti-dinar wallet pays the JOD price converted, at the amount 
   assert.equal((await db.select().from(commercialLedger).where(eq(commercialLedger.idempotencyKey, ledgerKey))).length, 1, "a repeat charges nothing");
   const paidCard = await birdMerchantCard(row!, kw);
   assert.equal(paidCard.charge.chargeLabel, "3.036 د.ك", "the paid card shows what was charged");
+});
+
+test("JBC-04 the owner's rule: the registered number is offered first and the winner may change it", async () => {
+  const player = await account("contact-change");
+  const id = await liveCampaign(seller, { rules: question("ما لون القلم؟", "أزرق"), rewardKind: "PHYSICAL", rewardLabel: "قلم", inventoryTotal: 2 });
+  const rewardId = await win(player, id, "أزرق");
+  const pass = (await request(`/jassim-bird/rewards/${rewardId}`, "GET", undefined, player.cookie)).data.reward;
+  assert.equal(pass.contact.suggestedPhone, player.phone, "the box starts with the number the winner registered with");
+  // The consent names the number written in the box, which may be the registered one or another.
+  assert.match(pass.contact.consentText, /الرقم المكتوب/);
+  assert.doesNotMatch(pass.contact.consentText, /رقمي/);
+  const changed = await request(`/jassim-bird/rewards/${rewardId}/contact`, "POST", { phone: "0797654321", consent: true }, player.cookie);
+  assert.equal(changed.status, 200, changed.raw);
+  assert.equal(changed.data.reward.contact.phone, "0797654321", "a number other than the registered one is accepted");
+  const [row] = await db.select().from(birdRewardContacts).where(eq(birdRewardContacts.rewardId, rewardId));
+  assert.equal(row!.consentVersion, 2, "the consent given is the one that names the written number");
 });
 
 test("JBC-02 a physical prize: the winner chooses to share a number with that advertiser only", async () => {
