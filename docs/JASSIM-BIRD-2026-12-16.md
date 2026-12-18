@@ -730,8 +730,8 @@ Bird section in the export, the shared number kept, the campaign still active).
   campaigns end (drafts are cancelled) and the rounds open on them end. Prize and campaign rows stay,
   so stock and counts stay consistent.
 - **Migration 0113** adds `ACCOUNT_DELETED` to `bird_reward_contacts_reason_valid` and
-  `bird_exposures_end_reason_valid`. Rollback: the reason values must first be rewritten (for example
-  to `WITHDRAWN` and `CAMPAIGN_ENDED`), then the two checks re-created without it.
+  `bird_exposures_end_reason_valid`. Rollback: rewrite rows holding `ACCOUNT_DELETED` to `WITHDRAWN`
+  (contacts) and `DISMISSED` (rounds), then restore the two checks without it.
 - **Retention policy** gains a line for Jassim Bird play.
 - **Limitation:** a deleted advertiser's prizes that were won and not yet collected stay `ISSUED`; the
   winner keeps the pass, but there is no longer anyone to hand it over.

@@ -84,7 +84,7 @@ jassim-ads-card-continuity 8/8, jassim-ads-cpc-wallet 9/9, ads-audience-serving 
 | Frequency caps | VERIFIED for listing campaigns (AU-07) and store cards (SD-01..05); a store impression is counted once per viewer per 30-minute window |
 | Invalid traffic never charged | VERIFIED (CP-05, CP-06, ads-ivt-click) |
 | Independent ad wallet and ledger, sandbox, provider abstraction | VERIFIED; no live provider (by instruction) |
-| Store-click invalid-traffic check | VERIFIED (SD-01..05) — store clicks are never charged, are deduplicated per viewer, and pass the same invalid-traffic rules |
+| Store-click invalid-traffic check | VERIFIED (SD-01..05) — store clicks are never charged, are deduplicated per viewer, and are recorded with a verdict; clicks from one address past the flood limit are recorded as invalid and not counted |
 | Reporting on a real data path | VERIFIED (RP-01..04) — each campaign result carries a daily report (impressions, clicks, invalid clicks, spend) built by `aggregateCampaignReport` from recorded events, by run day in the seller's time zone. A click rejected as invalid is no longer recorded as a listing attribution |
 | Daily pacing | VERIFIED (DP-01..05) — display serving stops once the day's cap is spent, and clicks over the cap are not charged |
 | Refund on stop | VERIFIED for click budgets (unused part returned). A fixed-price campaign is sold as consumed on activation and not refundable (`REFUND_POLICY_LABELS`); returning unused days is an owner decision, not built |
