@@ -34,12 +34,20 @@ const DELEGATABLE_CAPABILITIES = [
   "business.inquiries.reply",
   "business.messages.send",
   "business.negotiations.escalate",
+  // Jassim Bird staff (owner decision 2026-12-16): redeem the owner's Bird rewards and read the
+  // aggregate statistics of the owner's Bird campaigns. Never edit, pause, fund or create campaigns,
+  // and never read winners' personal data (the shared phone numbers stay the owner's).
+  "business.bird.redeem",
+  "business.bird.stats",
 ] as const;
 export type SellerEmployeeCapability = typeof DELEGATABLE_CAPABILITIES[number];
+/** Capabilities a human employee may hold (the rest are the intelligent employee's, D5). */
+const HUMAN_CAPABILITIES = new Set<string>(["business.catalog.read", "business.bird.redeem", "business.bird.stats"]);
+export const BIRD_STAFF_CAPABILITIES = ["business.bird.redeem", "business.bird.stats"] as const;
 const D5_ONLY_CAPABILITIES = DELEGATABLE_CAPABILITIES.filter(
-  (capability) => capability !== "business.catalog.read",
+  (capability) => !HUMAN_CAPABILITIES.has(capability),
 );
-const BUSINESS_WIDE_CAPABILITIES = new Set<string>(D5_ONLY_CAPABILITIES);
+const BUSINESS_WIDE_CAPABILITIES = new Set<string>([...D5_ONLY_CAPABILITIES, ...BIRD_STAFF_CAPABILITIES]);
 const OWNER_APPROVAL_CAPABILITIES = [
   "business.catalog.draft",
   "business.catalog.draft.price",
@@ -642,6 +650,8 @@ async function expireGrantIfNeeded(
  * Caller owns the transaction; denial audit/expiry changes commit only with it. */
 export async function resolveBusinessDelegationAuthorityTx(tx: BusinessDelegationTx, input: {
   delegationId: string; marketId: string; principal: Principal;
+  /** When set, the grant must hold this capability (instead of catalog or inventory read). */
+  requiredCapability?: SellerEmployeeCapability;
 }) {
     const [initial] = await tx
       .select()
@@ -701,7 +711,9 @@ export async function resolveBusinessDelegationAuthorityTx(tx: BusinessDelegatio
       });
       return { allowed: false as const, denied: { status: 403, message: "هذا التفويض غير نشط", code: "DELEGATION_NOT_ACTIVE" } as const };
     }
-    if (!liveRow.capabilities.includes("business.catalog.read") &&
+    if (input.requiredCapability
+      ? !liveRow.capabilities.includes(input.requiredCapability)
+      : !liveRow.capabilities.includes("business.catalog.read") &&
         !liveRow.capabilities.includes("business.inventory.read")) {
       await recordDelegationAudit(tx, {
         businessId: row.businessId,

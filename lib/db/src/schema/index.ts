@@ -377,9 +377,15 @@ export const offers = pgTable(
      */
     searchRevision: bigint("search_revision", { mode: "number" }).default(0).notNull(),
     searchDocumentStale: boolean("search_document_stale").default(true).notNull(),
+    /**
+     * Jassim Ads (migration 0100): when the listing first became PUBLISHED. A trigger fills it; it
+     * is NULL for listings published before 0100, and readers fall back to created_at for those.
+     */
+    publishedAt: timestamp("published_at", { withTimezone: true }),
     ...dates(),
   },
   (t) => [
+    index("offers_seller_published_idx").on(t.sellerId, t.publishedAt).where(sql`${t.publishedAt} IS NOT NULL`),
     index("offers_business_profile_idx").on(t.businessProfileId).where(sql`${t.businessProfileId} IS NOT NULL`),
     check(
       "offers_inventory_valid",
@@ -501,7 +507,7 @@ export const promotionProducts = pgTable(
     // Each product type has exactly one placement; listing products need a category.
     check(
       "promotion_products_type_placement",
-              sql`(${t.productType}, ${t.placement}) IN (('STANDARD_PROMOTION', 'SEARCH_AND_CHAT'), ('FEATURED_LISTING', 'FEATURED'), ('VIP_LISTING', 'VIP'), ('REFRESH_LISTING', 'REFRESH'), ('SPONSORED_SEARCH', 'SPONSORED_SEARCH'), ('SPONSORED_RECOMMENDATION', 'SPONSORED_RECOMMENDATION'), ('DEMAND_CAPTURE', 'DEMAND'), ('PROMOTION_BUNDLE', 'NONE'), ('EXTRA_LISTING_QUOTA', 'NONE'), ('DINAR_BUSINESS', 'NONE'), ('SPONSORED_SURFACE', 'NONE'), ('HERO_BANNER', 'HERO'), ('SIDEBAR_AD', 'SIDEBAR'), ('TOP_BAR_AD', 'TOP_BAR'), ('PRODUCT_BOOST', 'FEATURED'), ('STORE_BOOST', 'STORE_BOOST'), ('FEATURED_STORE', 'FEATURED_STORE'), ('CATEGORY_SPONSORSHIP', 'CATEGORY_SPONSORSHIP'), ('SEASONAL_CAMPAIGN', 'SEASONAL'))`,
+              sql`(${t.productType}, ${t.placement}) IN (('STANDARD_PROMOTION', 'SEARCH_AND_CHAT'), ('FEATURED_LISTING', 'FEATURED'), ('VIP_LISTING', 'VIP'), ('REFRESH_LISTING', 'REFRESH'), ('SPONSORED_SEARCH', 'SPONSORED_SEARCH'), ('SPONSORED_RECOMMENDATION', 'SPONSORED_RECOMMENDATION'), ('DEMAND_CAPTURE', 'DEMAND'), ('PROMOTION_BUNDLE', 'NONE'), ('EXTRA_LISTING_QUOTA', 'NONE'), ('DINAR_BUSINESS', 'NONE'), ('SPONSORED_SURFACE', 'NONE'), ('HERO_BANNER', 'HERO'), ('SIDEBAR_AD', 'SIDEBAR'), ('TOP_BAR_AD', 'TOP_BAR'), ('PRODUCT_BOOST', 'FEATURED'), ('PRODUCT_BOOST', 'PRODUCT_BOOST'), ('STORE_BOOST', 'STORE_BOOST'), ('FEATURED_STORE', 'FEATURED_STORE'), ('CATEGORY_SPONSORSHIP', 'CATEGORY_SPONSORSHIP'), ('SEASONAL_CAMPAIGN', 'SEASONAL'))`,
     ),
     check(
       "promotion_products_category_scope",
@@ -3138,7 +3144,7 @@ export const businessDelegations = pgTable(
     ),
     check(
       "business_delegations_capabilities_valid",
-      sql`jsonb_typeof(${t.capabilities}) = 'array' AND jsonb_array_length(${t.capabilities}) BETWEEN 1 AND 8 AND ${t.capabilities} <@ '["business.catalog.read","business.catalog.draft","business.catalog.draft.price","business.inventory.read","business.orders.read","business.inquiries.reply","business.messages.send","business.negotiations.escalate"]'::jsonb`,
+      sql`jsonb_typeof(${t.capabilities}) = 'array' AND jsonb_array_length(${t.capabilities}) BETWEEN 1 AND 10 AND ${t.capabilities} <@ '["business.catalog.read","business.catalog.draft","business.catalog.draft.price","business.inventory.read","business.orders.read","business.inquiries.reply","business.messages.send","business.negotiations.escalate","business.bird.redeem","business.bird.stats"]'::jsonb`,
     ),
     check(
       "business_delegations_resource_scope_valid",
@@ -4427,12 +4433,15 @@ export const promotionCampaigns = pgTable(
     refundReviewMinor: integer("refund_review_minor").default(0).notNull(),
     failureCode: text("failure_code"),
     idempotencyKey: text("idempotency_key").notNull(),
+    /** Jassim Ads (0102): the conversation the seller authorised this campaign in, when there was one. */
+    conversationId: text("conversation_id"),
     ...dates(),
   },
   (t) => [
     uniqueIndex("promotion_campaigns_seller_idempotency_unique").on(t.sellerId, t.idempotencyKey),
     uniqueIndex("promotion_campaigns_payment_reference_unique").on(t.paymentProviderKey, t.paymentReference).where(sql`${t.paymentReference} IS NOT NULL`),
     index("promotion_campaigns_seller_idx").on(t.sellerId, t.createdAt),
+    index("promotion_campaigns_conversation_idx").on(t.conversationId, t.createdAt).where(sql`${t.conversationId} IS NOT NULL`),
     check("promotion_campaigns_subject_valid", sql`(${t.subjectKind} = 'LISTING' AND ${t.listingId} IS NOT NULL AND ${t.businessId} IS NULL) OR (${t.subjectKind} = 'STORE' AND ${t.businessId} IS NOT NULL AND ${t.listingId} IS NULL)`),
     check("promotion_campaigns_status_valid", sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PARTIAL', 'ENDED', 'CANCELLED', 'PAYMENT_FAILED')`),
     check("promotion_campaigns_payment_status_valid", sql`${t.paymentStatus} IN ('PROVIDER_PENDING', 'PROVIDER_PAID', 'PROVIDER_FAILED', 'PROVIDER_REFUNDED', 'PROVIDER_DISPUTED')`),
@@ -4543,3 +4552,5 @@ export const catalogImports = pgTable(
 );
 export * from "./push";
 export * from "./catalog";
+/** Jassim Bird (0103): a Jassim Ads campaign format with its own challenge, rewards and events. */
+export * from "./jassim-bird";

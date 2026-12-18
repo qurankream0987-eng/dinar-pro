@@ -44,6 +44,8 @@ const TokenPayload = z
     m: z.string().min(1).max(8),
     v: z.string().min(1).max(64),
     e: z.number().int(),
+    /** When the ad was shown (the token is minted as it is served): a click's gap from it is judged. */
+    i: z.number().int().optional(),
   })
   .strict();
 
@@ -54,8 +56,11 @@ export async function mintAttributionToken(input: {
   resultSetId?: string;
   marketId: string;
   viewerUserId: string;
+  /** The moment the ad is shown; defaults to now. */
+  now?: Date;
 }): Promise<string> {
   const policy = await getCommercialPolicy(input.marketId);
+  const shownAt = (input.now ?? new Date()).getTime();
   const payload = Buffer.from(
     JSON.stringify({
       p: input.promotionId,
@@ -64,7 +69,8 @@ export async function mintAttributionToken(input: {
       ...(input.resultSetId ? { r: input.resultSetId } : {}),
       m: input.marketId,
       v: actorKey(input.viewerUserId),
-      e: Date.now() + policy.attributionTokenTtlMinutes * 60_000,
+      e: shownAt + policy.attributionTokenTtlMinutes * 60_000,
+      i: shownAt,
     }),
   ).toString("base64url");
   return `${payload}.${commercialSignature("attribution", payload)}`;
@@ -112,6 +118,8 @@ export async function recordAttributionEvent(input: {
   viewerUserId: string;
   eventType: "IMPRESSION" | "ENGAGEMENT";
   kind?: EngagementKind;
+  /** The click's invalid-traffic verdict said no: the event is recorded and never charged. */
+  invalidTraffic?: boolean;
 }): Promise<AttributionOutcome> {
   const policy = await getCommercialPolicy(input.market.id);
   const viewerKey = actorKey(input.viewerUserId);
@@ -153,6 +161,7 @@ export async function recordAttributionEvent(input: {
     let chargeStatus = inserted.chargeStatus;
     let chargeMinor = 0;
     const billable =
+      !input.invalidTraffic &&
       !self &&
       serving &&
       input.eventType === "ENGAGEMENT" &&
@@ -178,10 +187,40 @@ export async function recordTokenEvent(input: {
   event: "IMPRESSION" | "DETAIL_OPENED";
   viewerUserId: string;
   market: Market;
+  /** The click's own facts, hashed before storage; used only to decide whether it qualifies. */
+  click?: { ip?: string | null; userAgent?: string | null };
 }): Promise<AttributionOutcome> {
   const value = verifyAttributionToken(input.token, { viewerUserId: input.viewerUserId, marketId: input.market.id });
   if (!value) throw Object.assign(new Error("رمز الإسناد غير صالح أو منتهي"), { status: 400, code: "ATTRIBUTION_INVALID" });
+  // A click is judged before it can be charged: the invalid-traffic rule runs first, and a click it
+  // rejects is stored with its reasons and never billed.
+  let invalidTraffic = false;
+  if (input.event === "DETAIL_OPENED") {
+    const [campaign] = await db
+      .select({ id: listingPromotions.id, campaignId: listingPromotions.campaignId, listingId: listingPromotions.listingId, marketId: listingPromotions.marketId })
+      .from(listingPromotions)
+      .where(eq(listingPromotions.id, value.p));
+    if (campaign && campaign.listingId === value.l && campaign.marketId === input.market.id) {
+      const { recordAdClick } = await import("./ads/ad-click-store");
+      const verdict = await recordAdClick({
+        campaignId: campaign.campaignId ?? campaign.id,
+        promotionId: campaign.id,
+        listingId: campaign.listingId,
+        marketId: campaign.marketId,
+        viewerId: input.viewerUserId,
+        ip: input.click?.ip ?? null,
+        userAgent: input.click?.userAgent ?? null,
+        // A click too soon after its ad was shown is judged against the time the token was minted.
+        impressionAt: value.i !== undefined ? new Date(value.i) : null,
+      });
+      invalidTraffic = !verdict.qualified;
+    }
+  }
+  // A rejected click stays in the click store with its reasons (the seller's report shows it as invalid)
+  // and is never recorded as a click of the campaign: it is not counted, charged or credited with a sale.
+  if (invalidTraffic) return { recorded: false, duplicate: false, chargeStatus: "NOT_BILLABLE", chargeMinor: 0 };
   return recordAttributionEvent({
+    invalidTraffic,
     promotionId: value.p,
     listingId: value.l,
     placement: value.pl,

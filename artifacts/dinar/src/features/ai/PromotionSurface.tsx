@@ -5,6 +5,7 @@ import { Button } from "@/ui/Button";
 import type { PromotionCampaign, PromotionPayload, PromotionPlan } from "./promotion-types";
 import { conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
 import { FactList, SurfacePanel, factRows } from "./surface/primitives";
+import { BirdSurface, type BirdCardPayload } from "./JassimBird";
 
 type Send = (text: string) => void;
 
@@ -108,6 +109,7 @@ export function PromotionSurface({
   onSend?: Send;
 }) {
   const send = active ? onSend : undefined;
+  if (promotion.view === "JASSIM_BIRD") return <BirdSurface card={promotion.jassimBird as BirdCardPayload} onSend={send} />;
   const { view } = promotion;
   const pending = promotion.action?.status === "PENDING";
   return (

@@ -35,13 +35,15 @@ test("SH-01: every placement the catalog sells has a serving surface", () => {
   const surfaces = new Set<string>([
     ...Object.keys(DISPLAY_PLACEMENTS),
     "FEATURED",
+    "PRODUCT_BOOST",
     "SPONSORED_SEARCH",
     "SPONSORED_RECOMMENDATION",
     "DEMAND",
   ]);
   for (const placement of SERVED_PLACEMENTS) assert.ok(surfaces.has(placement), `${placement} is sold with no surface`);
   // And the other direction: an unserved placement is not sold.
-  assert.deepEqual([...UNSERVED_PLACEMENTS], ["PRODUCT_BOOST"]);
+  // 2026-12-15: Product Boost now has its own placement and serving path, so nothing priced is unserved.
+  assert.deepEqual([...UNSERVED_PLACEMENTS], []);
   for (const placement of UNSERVED_PLACEMENTS) assert.equal(placementIsServed(placement), false);
 });
 

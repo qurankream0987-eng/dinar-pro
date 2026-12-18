@@ -14,7 +14,7 @@
  * Disabled plans: no new purchases; campaigns already bought keep their own window.
  */
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   commercialAccounts,
   commercialEntitlements,
@@ -58,6 +58,7 @@ import {
 } from "./promotion-policy";
 import { testOnlyPaymentAdapter } from "./payments/test-adapter";
 import { DEFAULT_COMMERCIAL_POLICY } from "./commercial-policy";
+import { refundUnusedDays, soldRefundPolicy, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "./ads/unused-days-refund";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type PromotionRow = typeof listingPromotions.$inferSelect;
@@ -75,8 +76,8 @@ export const MAX_SPONSORED_RECOMMENDATION_SLOTS = DEFAULT_COMMERCIAL_POLICY.reco
 export const SPONSORED_LABEL = "إعلان ممول";
 
 /** Where each paid placement may appear. Demand capture serves only demand rescue. */
-export const SEARCH_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "REFRESH", "SPONSORED_SEARCH"] as const;
-export const RECOMMENDATION_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "SPONSORED_RECOMMENDATION"] as const;
+export const SEARCH_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "REFRESH", "SPONSORED_SEARCH", "PRODUCT_BOOST"] as const;
+export const RECOMMENDATION_PLACEMENTS = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "SPONSORED_RECOMMENDATION", "PRODUCT_BOOST"] as const;
 export const DEMAND_PLACEMENTS = ["DEMAND"] as const;
 /** Payment outcomes that may serve: a verified simulated capture, a commercial-balance charge or a bundle unit. */
 export const SERVING_PAYMENT_STATUSES = ["SIMULATION_CAPTURED", "BALANCE_CHARGED", "ENTITLEMENT_CONSUMED", "PROVIDER_PAID"] as const;
@@ -153,7 +154,11 @@ export async function servingCampaignsFor(
         inArray(listingPromotions.listingId, listingIds),
       ),
     );
-  return rows.filter((row) => hasBudgetForOneCharge(row));
+  const funded = rows.filter((row) => hasBudgetForOneCharge(row));
+  // A click budget bought in the conversation is spread over its days: once today's share is
+  // spent, it is not shown again until its next day (a click on it would not be charged).
+  const spentToday = await campaignsSpentForToday(db, funded, now);
+  return funded.filter((row) => !spentToday.has(row.id));
 }
 
 // ─── Sponsored score ─────────────────────────────────────────────────────────
@@ -374,6 +379,7 @@ export const PLACEMENT_LABELS: Record<string, string> = {
   DEMAND: "خيار ممول عند طلب حقيقي غير مُلبّى يطابق إعلانك",
   HERO: "الشريط الإعلاني الرئيسي أعلى الصفحة (مع شارة «ممول»)",
   SIDEBAR: "المساحة الإعلانية في الشريط الجانبي (مع شارة «ممول»)",
+  PRODUCT_BOOST: "ترويج منتج في الخانات الممولة للبحث والاقتراحات (مع شارة «ممول»)",
 };
 
 const STATUS_NOTES: Record<string, string> = {
@@ -788,7 +794,9 @@ export async function changePromotion(input: {
   market: Market;
   promotionId: string;
   action: PromotionChange;
-}): Promise<{ changed: boolean; promotion: SellerPromotionView }> {
+  /** The server clock by default; tests pass a moment inside the run. Never taken from a request. */
+  now?: Date;
+}): Promise<{ changed: boolean; promotion: SellerPromotionView; returnedMinor: number }> {
   assertPromotionsAvailable();
   const outcome = await db.transaction(async (tx) => {
     const [row] = await tx
@@ -803,7 +811,7 @@ export async function changePromotion(input: {
       )
       .for("update");
     if (!row) throw fail(404, "الحملة غير موجودة");
-    const now = new Date();
+    const now = input.now ?? new Date();
     const effective = effectivePromotionStatus(row as PromotionRow, now);
     if (effective === "EXPIRED") throw fail(409, "انتهت مدة هذه الحملة؛ لا يمكن تغييرها.");
     const set = (values: Partial<PromotionRow>) =>
@@ -842,25 +850,37 @@ export async function changePromotion(input: {
     if (row.status === "CANCELLED") return { changed: false, row };
     if (!(LIVE_STATUSES as readonly string[]).includes(row.status))
       throw fail(409, "لا يمكن إلغاء حملة منتهية");
-    // No real refund: Wave 4 is simulation only and refund policy belongs to Integration.
-    // A budget campaign's unused reserve follows its snapshotted refund policy.
+    // No real money moves: the ledger is sandbox credit. A budget campaign's unused reserve and a
+    // fixed-price campaign's whole days left both follow the term snapshotted when it was sold.
     const [next] = await set({ status: "CANCELLED", endedAt: now });
     let cancelled = next;
+    let returnedMinor = 0;
     if (row.budgetMinor != null) {
       await releaseCampaignBudget(tx, row.id);
       const [released] = await tx.select().from(listingPromotions).where(eq(listingPromotions.id, row.id));
       if (released) cancelled = released;
+      returnedMinor = Math.max(0, (cancelled.releasedMinor ?? 0) - (row.releasedMinor ?? 0));
+    }
+    let refundedMinor = 0;
+    if (row.refundPolicySnapshot === UNUSED_DAYS_TO_CREDIT) {
+      refundedMinor = (await refundUnusedDays(tx, { kind: "LISTING", id: row.id, now })).refundedMinor;
+      returnedMinor += refundedMinor;
     }
     await tx.insert(marketAudit).values({
       id: randomUUID(),
       marketId: input.market.id,
       actorId: input.actorId,
       action: "PROMOTION_CANCEL",
-      data: { promotionId: row.id, listingId: row.listingId, from: row.status, to: "CANCELLED", releasedMinor: cancelled.releasedMinor },
+      data: { promotionId: row.id, listingId: row.listingId, from: row.status, to: "CANCELLED", releasedMinor: cancelled.releasedMinor, refundedMinor },
     });
-    return { changed: true, row: cancelled };
+    return { changed: true, row: cancelled, returnedMinor };
   });
-  return { changed: outcome.changed, promotion: (await promotionViews([outcome.row as PromotionRow], input.market))[0]! };
+  return {
+    changed: outcome.changed,
+    promotion: (await promotionViews([outcome.row as PromotionRow], input.market))[0]!,
+    // What this change put back in the wallet: a budget's unused reserve or a run's whole days left.
+    returnedMinor: "returnedMinor" in outcome ? (outcome.returnedMinor as number) : 0,
+  };
 }
 
 // ─── Admin (operational view, no buyer data) ────────────────────────────────
@@ -897,6 +917,7 @@ export const PRODUCT_TYPE_LABELS: Record<string, string> = {
   SIDEBAR_AD: "مساحة الشريط الجانبي",
 };
 export const REFUND_POLICY_LABELS: Record<string, string> = {
+  UNUSED_DAYS_TO_CREDIT: UNUSED_DAYS_LABEL,
   NON_REFUNDABLE_ON_ACTIVATION: "يُستهلك عند التفعيل ولا يُسترد",
   RELEASE_UNUSED_BUDGET: "الميزانية غير المستخدمة تعود إلى رصيدك عند الإلغاء أو الانتهاء",
   UNUSED_UNITS_TO_CREDIT: "الوحدات غير المستخدمة تخضع لسياسة الاسترداد إلى الرصيد",
@@ -978,7 +999,8 @@ export function commercialProductView(product: ProductRow, market: Market): Comm
     businessEntitlements: product.businessEntitlements ?? [],
     pricingVersion: product.pricingVersion,
     refundPolicy: product.refundPolicy,
-    refundPolicyLabel: REFUND_POLICY_LABELS[product.refundPolicy] ?? product.refundPolicy,
+    // What the seller is sold when they pay from their credit (item 6, 2026-12-18).
+    refundPolicyLabel: REFUND_POLICY_LABELS[soldRefundPolicy(product, "WALLET")] ?? product.refundPolicy,
     placement: product.placement,
     pricingUnit: product.pricingUnit,
     minDays: product.minDays,
@@ -1101,12 +1123,16 @@ async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false)
   if (product.productType === "DINAR_BUSINESS") throw fail(400, "اشتراك جاسم بزنس له مراجعة خاصة", "WRONG_FLOW");
   const isListingProduct = (LISTING_PRODUCT_TYPES as readonly string[]).includes(product.productType);
   let listing: { offer: OfferRowData; sellerStatus: string } | undefined;
+  let listingCategoryId: string | undefined;
   if (isListingProduct) {
     if (!input.listingId) throw fail(400, "حدّد الإعلان أولًا");
     listing = await ownedOffer(input.actorId, input.market, input.listingId, tx, lock);
     const eligible = await listingPromotionEligibility(listing.offer, listing.sellerStatus, input.market, tx);
     if (!eligible.ok) throw fail(409, eligible.reason, "LISTING_INELIGIBLE");
-    if (product.categoryId !== eligible.categoryId) throw fail(409, "هذا المنتج لا يخص فئة هذا الإعلان", "LISTING_INELIGIBLE");
+    // A market-wide product (no category, as the approved catalog seeds them) fits any listing
+    // whose own category is valid; a category product fits its category only (2026-12-18).
+    if (product.categoryId !== null && product.categoryId !== eligible.categoryId) throw fail(409, "هذا المنتج لا يخص فئة هذا الإعلان", "LISTING_INELIGIBLE");
+    listingCategoryId = eligible.categoryId;
   } else if (input.listingId) throw fail(400, "هذا المنتج لا يخص إعلانًا محددًا");
   let budgetMinor: number | undefined;
   if (product.chargingMode === "PREPAID_BUDGET") {
@@ -1122,7 +1148,7 @@ async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false)
   if (paymentSource === "BUNDLE_ENTITLEMENT" && !(ENTITLEMENT_PRODUCT_TYPES as readonly string[]).includes(product.productType))
     throw fail(400, "لا تُستخدم الباقات لهذا المنتج");
   const amountMinor = paymentSource === "BUNDLE_ENTITLEMENT" ? 0 : budgetMinor ?? product.priceMinor;
-  return { product, listing, budgetMinor, entitlement, paymentSource, amountMinor };
+  return { product, listing, listingCategoryId, budgetMinor, entitlement, paymentSource, amountMinor };
 }
 
 /** What the seller is about to accept, from server state only. Changes nothing. */
@@ -1171,7 +1197,7 @@ export async function reviewCommercialPurchase(input: PurchaseInput): Promise<Co
       product.productType === "PROMOTION_BUNDLE"
         ? "وحدات تُستخدم لاحقًا على إعلاناتك؛ كل استخدام يظهر بشارة «ممول»."
         : "ظهور مدفوع بشارة «ممول»: لا يتجاوز شروط المشتري ولا يعني أن البائع موثّق أو أن العرض الأفضل.",
-    refundNote: view.refundPolicyLabel,
+    refundNote: paymentSource === "BUNDLE_ENTITLEMENT" ? (REFUND_POLICY_LABELS[product.refundPolicy] ?? product.refundPolicy) : view.refundPolicyLabel,
     startNote: product.productType === "PROMOTION_BUNDLE" ? "تُضاف الوحدات إلى رصيد باقاتك فور التأكيد" : "يبدأ فور التأكيد",
     endNote:
       product.productType === "PROMOTION_BUNDLE"
@@ -1211,7 +1237,7 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
     const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, input.actorId)).for("share");
     if (actor?.status !== "ACTIVE") throw fail(403, "حسابك مقيّد حاليًا ولا يمكن شراء منتج تجاري.");
     const prepared = await preparePurchase(input, tx, true);
-    const { product, listing, budgetMinor, paymentSource } = prepared;
+    const { product, listing, listingCategoryId, budgetMinor, paymentSource } = prepared;
     const account = await lockedAccount(input.actorId, input.market, tx);
     const ledgerKey = `purchase:${input.idempotencyKey}`;
     const [priorEntry] = await tx
@@ -1291,7 +1317,8 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
       marketId: input.market.id,
       productId: product.id,
       productNameSnapshot: product.name,
-      categoryIdSnapshot: product.categoryId!,
+      // A market-wide product records the listing's own (eligible) category, the one it is served in.
+      categoryIdSnapshot: product.categoryId ?? listingCategoryId!,
       priceMinorSnapshot: product.priceMinor,
       currencyCodeSnapshot: product.currencyCode,
       placementSnapshot: product.placement,
@@ -1305,7 +1332,7 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
       productTypeSnapshot: product.productType,
       chargingModeSnapshot: product.chargingMode,
       pricingVersionSnapshot: product.pricingVersion,
-      refundPolicySnapshot: product.refundPolicy,
+      refundPolicySnapshot: soldRefundPolicy(product, entitlement ? "BUNDLE_UNIT" : "WALLET"),
       priorityWeightSnapshot: entitlement ? entitlement.unitPriorityWeight : product.priorityWeight,
       unitChargeMinorSnapshot: budget !== undefined ? product.unitChargeMinor : null,
       budgetMinor: budget ?? null,
@@ -1353,6 +1380,8 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
         pricingVersion: product.pricingVersion,
         idempotencyKey: ledgerKey,
         market: input.market,
+        // The refund term the seller was shown and bought (item 6, 2026-12-18).
+        metadata: { refundPolicy: soldRefundPolicy(product, "WALLET") },
       })).account;
     }
     logger.info({ event: `${product.productType.toLowerCase()}_activated`, marketId: input.market.id }, "commercial product activated");
@@ -1429,6 +1458,72 @@ export async function releaseCampaignBudget(tx: any, campaignId: string): Promis
   return remaining;
 }
 
+type RaiseReserve = { amountMinor: number; metadata: Record<string, unknown> | null };
+
+/** Whether a campaign's run has a daily share: a click budget bought in the conversation over more than one day. */
+function hasDailyShare(campaign: Pick<PromotionRow, "idempotencyKey" | "durationDaysSnapshot" | "budgetMinor">): boolean {
+  return Boolean(campaign.idempotencyKey?.startsWith("ads-wallet:")) && campaign.durationDaysSnapshot > 1 && campaign.budgetMinor != null;
+}
+
+/** The start of the day of the run that `now` falls in (each day of the run is 24 hours from its start). */
+function campaignDayStart(campaign: Pick<PromotionRow, "startsAt">, now: Date): Date {
+  return new Date(campaign.startsAt.getTime() + Math.floor((now.getTime() - campaign.startsAt.getTime()) / DAY_MS) * DAY_MS);
+}
+
+function dailyCapFrom(campaign: Pick<PromotionRow, "budgetMinor" | "durationDaysSnapshot">, raises: readonly RaiseReserve[]): number {
+  const raised = raises.reduce((sum, raise) => sum + raise.amountMinor, 0);
+  let cap = Math.floor((campaign.budgetMinor! - raised) / campaign.durationDaysSnapshot);
+  for (const raise of raises) cap += Math.floor(raise.amountMinor / Math.max(1, Number(raise.metadata?.daysLeft ?? 1)));
+  return cap;
+}
+
+/**
+ * A conversation click budget's spending cap for one day of its run, or null when the run has no daily
+ * cap (one day, or a budget not bought in the conversation). The budget the seller first reserved is
+ * spread evenly over the run; each raise (2026-12-18) adds its amount spread over the days that were
+ * left when it was reserved, today included. So a raise never lets an earlier day spend more than the
+ * seller was quoted, and what a raise cannot spend before the run ends returns to the wallet.
+ */
+export async function campaignDailyCapMinor(tx: any, campaign: PromotionRow): Promise<number | null> {
+  if (!hasDailyShare(campaign)) return null;
+  const raises: RaiseReserve[] = await tx
+    .select({ amountMinor: commercialLedger.amountMinor, metadata: commercialLedger.metadata })
+    .from(commercialLedger)
+    .where(and(eq(commercialLedger.promotionId, campaign.id), eq(commercialLedger.entryType, "CAMPAIGN_RESERVE"), sql`${commercialLedger.metadata}->>'raise' = 'true'`));
+  return dailyCapFrom(campaign, raises);
+}
+
+/**
+ * The campaigns among `rows` that cannot take another charge today because today's share of their
+ * budget is spent. Read in two queries for the whole set, by the same rule chargeCampaignEvent applies.
+ */
+export async function campaignsSpentForToday(tx: any, rows: readonly PromotionRow[], now: Date): Promise<Set<string>> {
+  const paced = rows.filter((row) => hasDailyShare(row) && row.unitChargeMinorSnapshot != null);
+  if (!paced.length) return new Set();
+  const ids = paced.map((row) => row.id);
+  const earliest = new Date(Math.min(...paced.map((row) => campaignDayStart(row, now).getTime())));
+  const [raises, charges]: [(RaiseReserve & { promotionId: string })[], { promotionId: string; amountMinor: number; createdAt: Date }[]] = await Promise.all([
+    tx
+      .select({ promotionId: commercialLedger.promotionId, amountMinor: commercialLedger.amountMinor, metadata: commercialLedger.metadata })
+      .from(commercialLedger)
+      .where(and(inArray(commercialLedger.promotionId, ids), eq(commercialLedger.entryType, "CAMPAIGN_RESERVE"), sql`${commercialLedger.metadata}->>'raise' = 'true'`)),
+    tx
+      .select({ promotionId: commercialLedger.promotionId, amountMinor: commercialLedger.amountMinor, createdAt: commercialLedger.createdAt })
+      .from(commercialLedger)
+      .where(and(inArray(commercialLedger.promotionId, ids), eq(commercialLedger.entryType, "CAMPAIGN_CHARGE"), gte(commercialLedger.createdAt, earliest))),
+  ]);
+  const spent = new Set<string>();
+  for (const row of paced) {
+    const cap = dailyCapFrom(row, raises.filter((raise) => raise.promotionId === row.id));
+    const dayStart = campaignDayStart(row, now).getTime();
+    const today = charges
+      .filter((charge) => charge.promotionId === row.id && charge.createdAt.getTime() >= dayStart)
+      .reduce((sum, charge) => sum + charge.amountMinor, 0);
+    if (today + row.unitChargeMinorSnapshot! > cap) spent.add(row.id);
+  }
+  return spent;
+}
+
 export type CampaignChargeOutcome = { status: "CHARGED" | "SKIPPED_BUDGET" | "SKIPPED_INACTIVE"; chargeMinor: number; ledgerEntryId?: string };
 
 /**
@@ -1447,6 +1542,18 @@ export async function chargeCampaignEvent(tx: any, campaignId: string, idempoten
   if (remaining < unit) {
     await exhaust(tx, campaign, now);
     return { status: "SKIPPED_BUDGET", chargeMinor: 0 };
+  }
+  // A click budget bought in the conversation covers several days: no single day spends more than
+  // its daily share, so the run is not used up on its first day. A click over the day's share is
+  // recorded and not charged; the campaign is not ended for it.
+  const dailyCapMinor = await campaignDailyCapMinor(tx, campaign);
+  if (dailyCapMinor !== null) {
+    const dayStart = campaignDayStart(campaign, now);
+    const [today] = await tx
+      .select({ spent: sql<number>`coalesce(sum(${commercialLedger.amountMinor}), 0)::int` })
+      .from(commercialLedger)
+      .where(and(eq(commercialLedger.promotionId, campaign.id), eq(commercialLedger.entryType, "CAMPAIGN_CHARGE"), gte(commercialLedger.createdAt, dayStart)));
+    if (Number(today?.spent ?? 0) + unit > dailyCapMinor) return { status: "SKIPPED_BUDGET", chargeMinor: 0 };
   }
   const account = await sellerAccount(tx, campaign);
   if (!account) return { status: "SKIPPED_INACTIVE", chargeMinor: 0 };

@@ -7860,7 +7860,7 @@ export const ListBusinessDelegationsResponse = zod.object({
   "type": zod.enum(['INTELLIGENT']),
   "configurationId": zod.uuid().nullable()
 })]),
-  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate'])),
+  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate', 'business.bird.redeem', 'business.bird.stats'])),
   "resourceScope": zod.union([zod.object({
   "kind": zod.enum(['BUSINESS'])
 }),zod.object({
@@ -7887,7 +7887,7 @@ export const CreateBusinessDelegationParams = zod.object({
   "id": zod.uuid()
 })
 
-export const createBusinessDelegationBodyCapabilitiesMax = 8;
+export const createBusinessDelegationBodyCapabilitiesMax = 10;
 
 export const createBusinessDelegationBodyResourceScopeTwoListingIdsMax = 100;
 
@@ -7903,7 +7903,7 @@ export const CreateBusinessDelegationBody = zod.object({
 }),zod.object({
   "type": zod.enum(['INTELLIGENT'])
 })]),
-  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate'])).min(1).max(createBusinessDelegationBodyCapabilitiesMax),
+  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate', 'business.bird.redeem', 'business.bird.stats'])).min(1).max(createBusinessDelegationBodyCapabilitiesMax),
   "resourceScope": zod.union([zod.object({
   "kind": zod.enum(['BUSINESS'])
 }),zod.object({
@@ -7932,7 +7932,7 @@ export const CreateBusinessDelegationResponse = zod.object({
   "type": zod.enum(['INTELLIGENT']),
   "configurationId": zod.uuid().nullable()
 })]),
-  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate'])),
+  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate', 'business.bird.redeem', 'business.bird.stats'])),
   "resourceScope": zod.union([zod.object({
   "kind": zod.enum(['BUSINESS'])
 }),zod.object({
@@ -7984,7 +7984,7 @@ export const ActivateBusinessDelegationResponse = zod.object({
   "type": zod.enum(['INTELLIGENT']),
   "configurationId": zod.uuid().nullable()
 })]),
-  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate'])),
+  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate', 'business.bird.redeem', 'business.bird.stats'])),
   "resourceScope": zod.union([zod.object({
   "kind": zod.enum(['BUSINESS'])
 }),zod.object({
@@ -8035,7 +8035,7 @@ export const SuspendBusinessDelegationResponse = zod.object({
   "type": zod.enum(['INTELLIGENT']),
   "configurationId": zod.uuid().nullable()
 })]),
-  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate'])),
+  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate', 'business.bird.redeem', 'business.bird.stats'])),
   "resourceScope": zod.union([zod.object({
   "kind": zod.enum(['BUSINESS'])
 }),zod.object({
@@ -8086,7 +8086,7 @@ export const ResumeBusinessDelegationResponse = zod.object({
   "type": zod.enum(['INTELLIGENT']),
   "configurationId": zod.uuid().nullable()
 })]),
-  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate'])),
+  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate', 'business.bird.redeem', 'business.bird.stats'])),
   "resourceScope": zod.union([zod.object({
   "kind": zod.enum(['BUSINESS'])
 }),zod.object({
@@ -8137,7 +8137,7 @@ export const RevokeBusinessDelegationResponse = zod.object({
   "type": zod.enum(['INTELLIGENT']),
   "configurationId": zod.uuid().nullable()
 })]),
-  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate'])),
+  "capabilities": zod.array(zod.enum(['business.catalog.read', 'business.catalog.draft', 'business.catalog.draft.price', 'business.inventory.read', 'business.orders.read', 'business.inquiries.reply', 'business.messages.send', 'business.negotiations.escalate', 'business.bird.redeem', 'business.bird.stats'])),
   "resourceScope": zod.union([zod.object({
   "kind": zod.enum(['BUSINESS'])
 }),zod.object({

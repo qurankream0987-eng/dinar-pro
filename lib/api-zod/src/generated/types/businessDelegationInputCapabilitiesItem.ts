@@ -18,4 +18,6 @@ export const BusinessDelegationInputCapabilitiesItem = {
   businessinquiriesreply: 'business.inquiries.reply',
   businessmessagessend: 'business.messages.send',
   businessnegotiationsescalate: 'business.negotiations.escalate',
+  businessbirdredeem: 'business.bird.redeem',
+  businessbirdstats: 'business.bird.stats',
 } as const;

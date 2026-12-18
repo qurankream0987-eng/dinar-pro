@@ -9,6 +9,7 @@
  * Pure: no database, no network, no model, no clock.
  */
 
+import { namesListingToPromote, stripListingReferenceText } from "../../lib/ads/listing-reference";
 import { foldArabicLetters, normalizeDigits } from "../arabic-normalization.ts";
 import {
   AD_SLOTS,
@@ -25,10 +26,20 @@ export type AdsConversationAction =
   | { kind: "PREPARE" }
   | { kind: "APPROVE" }
   | { kind: "LIST_CAMPAIGNS"; scope: "ACTIVE" | "PAST" | "ALL" }
-  | { kind: "CAMPAIGN_DETAILS"; index?: number }
+  | { kind: "CAMPAIGN_DETAILS"; index?: number; campaignId?: string }
   | { kind: "STOP_CAMPAIGN" }
   | { kind: "CONFIRM_STOP" }
-  | { kind: "CANCEL_STOP" };
+  | { kind: "CANCEL_STOP" }
+  /** «أخفِ بطاقة الحملة»: the card leaves the conversation; the campaign and its money do not move. */
+  | { kind: "HIDE_CARD" }
+  /** «أعد بطاقة حملتي»: the card comes back, rebuilt from what the server holds now. */
+  | { kind: "SHOW_CARD" }
+  /**
+   * «مدّد/جدّد الحملة السابقة أسبوعًا»: one more paid period, same product and placement.
+   * «زد ميزانية حملتي 3 دنانير» (`budget`, 2026-12-18): more budget for a live per-click campaign;
+   * `amount` is the sum named, in the market's major unit, when the sentence names one.
+   */
+  | { kind: "EXTEND"; days?: number; budget?: true; amount?: number };
 
 /** Letters folded and digits normalised, punctuation removed: «الشريط العلوي؟» reads as words. */
 export function normalizeAdsSentence(message: string): string {
@@ -44,6 +55,9 @@ const SLOT_PHRASES: [RegExp, AdSlot][] = [
   [/(?:الشريط\s+الجانبي|على\s+الجانب|في\s+الجانب|جانب\s+المحادثه)/u, "SIDEBAR"],
   [/(?:اسفل\s+الاجابه|تحت\s+الاجابه|اسفل\s+الرد|تحت\s+الرد)/u, "BELOW_ANSWER"],
   [/(?:داخل\s+المحادثه|في\s+المحادثه|الاعلان\s+السياقي|سياقي)/u, "IN_CONVERSATION"],
+  [/(?:\bboost\b|بوست|رفع\s+(?:ال)?ظهور|تعزيز\s+(?:ال)?ظهور|(?:الظهور|ظهور|ترويج)\s+(?:\S+\s+)?في\s+البحث\s+والاقتراحات)/iu, "BOOST"],
+  // After BOOST, so «في البحث والاقتراحات» stays Product Boost.
+  [/(?:نتائج\s+البحث|البحث\s+الممول|بحث\s+ممول|اعلان\s+(?:في\s+)?البحث|اعلان\s+بحث|\bsponsored\s+search\b|\bsearch\s+ads?\b)/iu, "SEARCH"],
   [/(?:الاعلان\s+الرئيسي|الشريط\s+الرئيسي|اعلى\s+الواجهه|في\s+الرئيسي|الرئيسي)/u, "MAIN"],
 ];
 
@@ -66,18 +80,38 @@ export function adsSlotIn(message: string): AdSlot | null {
 
 export function adsDaysIn(message: string): number | null {
   const text = normalizeAdsSentence(message);
-  const digits = text.match(/(\d{1,3})\s*(?:يوم|يوما|ايام)/u);
+  const digits = text.match(/(\d{1,3})\s*(?:يوم|يوما|ايام|days?\b)/iu);
   if (digits) {
     const days = Number(digits[1]);
     return Number.isInteger(days) && days >= 1 && days <= 365 ? days : null;
   }
   for (const [pattern, days] of DAY_WORDS) if (pattern.test(text)) return days;
+  if (/\b(?:a|one)\s+day\b/iu.test(text)) return 1;
+  if (/\b(?:a|one)\s+week\b/iu.test(text)) return 7;
+  if (/\btwo\s+weeks\b/iu.test(text)) return 14;
+  if (/\b(?:a|one)\s+month\b/iu.test(text)) return 30;
   return null;
 }
 
-const STOP = /(?:اوقف|ايقاف|وقف|اوقفها|الغاء|الغي|الغها)\s*(?:ال)?(?:حمله|الحمله|اعلان|الاعلان)/u;
+const STOP = /(?:اوقف|ايقاف|وقف|اوقفها|الغاء|الغي|الغها)\s*(?:هذا\s*|هذه\s*|هاد\s*|هاذا\s*|هاي\s*)?(?:ال|هال)?(?:حمله|الحمله|اعلان|الاعلان)|\b(?:stop|pause|cancel)\s+(?:this\s+|that\s+|my\s+|the\s+)?(?:ad|campaign)\b/iu;
 const CONFIRM_STOP = /^(?:نعم|اجل|اكيد|تمام|موافق|اوقفها|اوقفيه|الغيها|الغيه|نعم\s+اوقفها|نعم\s+الغها)$/u;
 const CANCEL_STOP = /^(?:لا|لا\s+توقف|الغ\s+الطلب|تراجع|خلاص\s+لا|مش\s+الان)$/u;
+
+const CARD = "(?:ال)?بطاق(?:ه|ات)?";
+const HIDE_CARD = new RegExp(`(?:اخف|اخفي|اخفاء|خبي|خبئ|شيل|ازل|ازيل|سكر|hide)\\s*(?:لي\\s*)?(?:هذه\\s*|هاي\\s*)?${CARD}|\\bhide\\s+(?:the\\s+|my\\s+)?(?:campaign\\s+)?card\\b`, "iu");
+const SHOW_CARD = new RegExp(
+  `(?:اعد|اعيد|ارجع|رجع|رجعلي|اظهر|اعرض|وريني|ورني|افتح|هات|جيب|show|restore)\\s*(?:لي\\s*)?${CARD}|\\b(?:show|restore|bring\\s+back)\\s+(?:the\\s+|my\\s+)?(?:campaign\\s+)?card\\b`,
+  "iu",
+);
+const EXTEND = /(?:^|\s)(?:مدد|مددها|تمديد|مد|جدد|جددها|تجديد)\s*(?:لي\s*)?(?:ال)?(?:حمله|حملتي|اعلان|اعلاني)|(?:^|\s)(?:زد|زيد|زود|ارفع|زياده)\s*(?:لي\s*)?(?:في\s*)?(?:ال)?(?:ميزانيه|ميزانيتي|مده)(?:\s|$)|(?:^|\s)(?:اضف|زد|زيد|زود)\s+(?:\S+\s+){0,4}(?:ل|الى\s+|على\s+)(?:ال)?(?:ميزانيه|ميزانيتي)(?:\s|$)|(?:^|\s)(?:اضف|زيد|زد)\s+(?:\S+\s+){0,2}(?:لل|الى\s+ال|على\s+ال)(?:حمله|حملتي)|\b(?:extend|renew|top\s*up\s+(?:the\s+)?budget|increase\s+(?:the\s+)?budget)\b/iu;
+
+/** «3 دنانير» / «2.5 دينار» / «4 JOD»: the sum a budget sentence names, in major units, or null. */
+export function budgetAmountIn(message: string): number | null {
+  const match = normalizeDigits(message).match(/(\d+(?:[.,٫]\d+)?)\s*(?:دينار|دنانير|jod\b|د\s*\.?\s*ا(?:\s|$))/iu);
+  if (!match) return null;
+  const amount = Number(match[1]!.replace(/[,٫]/u, "."));
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
 
 export function adsCampaignAction(message: string): AdsConversationAction | null {
   const text = normalizeAdsSentence(message);
@@ -87,6 +121,23 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
   if (CONFIRM_STOP.test(text)) return { kind: "CONFIRM_STOP" };
 
   if (STOP.test(text)) return { kind: "STOP_CAMPAIGN" };
+
+  // The campaign card: hiding it is presentation only; asking for it back rebuilds it from the server.
+  if (HIDE_CARD.test(text)) return { kind: "HIDE_CARD" };
+  if (SHOW_CARD.test(text)) return { kind: "SHOW_CARD" };
+
+  // More of the same campaign: a fixed-price placement grows by duration, paid as one more period.
+  if (EXTEND.test(text)) {
+    // More budget, not more days: the sum named is read from the sentence with its decimal point
+    // (the folded sentence drops punctuation), and a number there is never taken as days.
+    if (/ميزان|budget/iu.test(text)) {
+      const amount = budgetAmountIn(message);
+      return { kind: "EXTEND", budget: true, ...(amount !== null ? { amount } : {}) };
+    }
+    // «I started it 3 days ago» says when, not how long: the extension is read without it.
+    const days = adsDaysIn(stripListingReferenceText(text));
+    return { kind: "EXTEND", ...(days !== null ? { days } : {}) };
+  }
 
   // A question about this campaign's own numbers is a details request: the answer comes from the
   // recorded events, never from an estimate.
@@ -119,10 +170,15 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
 
   if (/(?:موافق|وافق|اعتمد|اطلق|شغلها|انشرها)/u.test(text)) return { kind: "APPROVE" };
 
-  const slot = adsSlotIn(text);
+  // «قبل يومين», «امس», «الأسبوع الماضي» say when a listing was published, never how long a
+  // campaign runs: a sentence that names a listing to promote opens the campaign for that listing.
+  if (namesListingToPromote(message)) return { kind: "OPEN", campaignType: "PRODUCT" };
+  const choiceText = stripListingReferenceText(text);
+
+  const slot = adsSlotIn(choiceText);
   if (slot) return { kind: "SLOT", slot };
 
-  const days = adsDaysIn(text);
+  const days = adsDaysIn(choiceText);
   if (days !== null) return { kind: "DAYS", days };
 
   // Opening: the seller names what to promote. The subject stays with the caller (its own listings).

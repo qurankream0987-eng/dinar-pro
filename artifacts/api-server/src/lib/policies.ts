@@ -68,6 +68,12 @@ export const DATA_RETENTION_POLICY = [
     period: "IMMEDIATE",
   },
   {
+    record: "Jassim Bird play (rounds shown, typed answers, prizes, phone numbers shared with an advertiser)",
+    handling: "ANONYMIZED_ON_DELETION",
+    reason: "A shared phone number is erased on deletion, withdrawal, collection or expiry; typed answers are emptied and open rounds end. Prize and campaign rows stay so the advertiser's stock and counts stay consistent; an advertiser's live campaigns end.",
+    period: "IMMEDIATE",
+  },
+  {
     record: "active listings",
     handling: "ARCHIVED_ON_DELETION",
     reason: "Removed from discovery; rows kept because orders may reference them.",

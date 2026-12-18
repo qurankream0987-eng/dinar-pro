@@ -184,6 +184,30 @@ export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; co
   );
 }
 
+/** The campaign's results by run day, from recorded events only: invalid clicks are shown, never hidden. */
+function CampaignDailyReport({ report }: { report: NonNullable<PlacementCampaignResult["report"]> }) {
+  return (
+    <div className="space-y-1 text-xs" data-testid="campaign-report">
+      <p className="flex flex-wrap gap-x-3 tabular-nums">
+        <span data-testid="campaign-report-clicks">نقرات صالحة: {report.validClicks}</span>
+        <span data-testid="campaign-report-invalid">نقرات غير صالحة لم تُحتسب: {report.invalidClicks}</span>
+        <span>نسبة النقر: {report.ctrPercent}%</span>
+        {report.spendLabel !== null && <span data-testid="campaign-report-spend">صُرف على النقرات: <bdi>{report.spendLabel}</bdi></span>}
+      </p>
+      {report.daily.length > 0 && (
+        <table className="w-full text-start tabular-nums" data-testid="campaign-report-daily">
+          <thead><tr className="text-muted-foreground"><th className="text-start font-normal">اليوم</th><th className="text-start font-normal">ظهور</th><th className="text-start font-normal">نقرات</th><th className="text-start font-normal">غير صالحة</th>{report.spendLabel !== null && <th className="text-start font-normal">صرف</th>}</tr></thead>
+          <tbody>
+            {report.daily.map((day) => (
+              <tr key={day.dayNumber} data-testid="campaign-report-day"><td>اليوم {day.dayNumber} <bdi className="text-muted-foreground">{day.day}</bdi></td><td>{day.impressions}</td><td>{day.clicks}</td><td>{day.invalidClicks}</td>{report.spendLabel !== null && <td><bdi>{day.spendLabel}</bdi></td>}</tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
 /** One campaign's results: every placement on its own, then the campaign totals (recorded counts only). */
 export function PlacementCampaignResults({ campaigns }: { campaigns: PlacementCampaignResult[] }) {
   return (
@@ -214,6 +238,7 @@ export function PlacementCampaignResults({ campaigns }: { campaigns: PlacementCa
           <p className="flex flex-wrap gap-x-3 text-xs font-medium tabular-nums" data-testid="placement-campaign-totals">
             <span>الإجمالي — ظهور: {campaign.totals.impressions}</span><span>نقرات: {campaign.totals.clicks}</span><span>تفاعل: {campaign.totals.engagements}</span><span data-testid="placement-campaign-orders">طلبات: {campaign.placements.every((item) => item.orders === null) ? "غير متاح" : `${campaign.totals.orders}${campaign.totals.ordersPartial ? " (من المواضع القابلة للإسناد فقط)" : ""}`}</span>
           </p>
+          {campaign.report && <CampaignDailyReport report={campaign.report} />}
           {campaign.placements.some((item) => item.orders === null) && <p className="text-xs text-muted-foreground" data-testid="placement-orders-note">الطلبات المنسوبة لإعلانات المتجر غير متاحة حتى يُبنى ربط موثوق؛ لا يُنسب بيع دون دليل.</p>}
           {campaign.previous && <p className="text-xs text-muted-foreground">الحملة السابقة: ظهور {campaign.previous.impressions}، نقرات {campaign.previous.clicks}، طلبات {campaign.previous.orders}.</p>}
           {campaign.advice.length > 0 && <ul className="list-inside list-disc text-xs">{campaign.advice.map((line, index) => <li key={index}>{line}</li>)}</ul>}

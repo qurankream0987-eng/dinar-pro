@@ -342,6 +342,11 @@ test("CMP-10 store promotion: only a published store, only hero/sidebar, served 
   assert.equal((await displayPlacementCards({ placement: "SIDEBAR", market: JO, viewerId: owner.id })).cards.some((item) => item.businessId === storeId), false, "never shown to its own owner");
   const click = await request("/ads/placements/engagement", "POST", { slot: "SIDEBAR", promotionId: card.promotionId, kind: "STORE" }, viewer.cookie);
   assert.equal(click.status, 200, click.raw);
+  // 2026-12-16: a store click counts only on the placement and in the market the card was served on.
+  const wrongSlot = await request("/ads/placements/engagement", "POST", { slot: "HERO", promotionId: card.promotionId, kind: "STORE" }, viewer.cookie);
+  assert.equal(wrongSlot.status, 404, wrongSlot.raw);
+  const { storeEngagement } = await import("../src/lib/promotion-campaigns");
+  await assert.rejects(storeEngagement(card.promotionId, viewer.id, { marketId: "KW", placement: "SIDEBAR" }), /الإعلان غير موجود/);
   const events = await db.select().from(storePromotionEvents).where(eq(storePromotionEvents.storePromotionId, card.promotionId));
   assert.deepEqual(events.map((e) => e.eventType).sort(), ["ENGAGEMENT", "IMPRESSION"]);
   assert.ok(events.every((e) => e.viewerKey !== viewer.id), "the viewer is a key, never an identity");

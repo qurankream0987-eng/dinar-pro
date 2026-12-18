@@ -1,3 +1,5 @@
+import { adAudienceFor, frequencyCappedPromotions } from "./ads/ad-audience";
+import { listingsStoppedByReview } from "./ads/ad-review-store";
 import { aliasStem, normalizeSearch } from "../ai/search-context";
 import { acceptedPaymentsOf } from "./accepted-payments";
 import { computeServerOfferSummary } from "./offer-metadata";
@@ -317,6 +319,8 @@ export async function searchMarketplaceListingsSplit(
     sponsoredPlacement?: false;
     sponsoredSlots?: number;
     limit?: number;
+    /** Who is searching: a paid subscriber gets no paid slot; the viewer's switch and frequency cap apply. */
+    viewerId?: string;
   },
 ): Promise<SearchSplit> {
   await assertMarketLegalCapability(market.id, "BROWSING");
@@ -564,9 +568,19 @@ export async function searchMarketplaceListingsSplit(
   // placement was paid, and only for listings that are still publicly eligible.
   if (options.allowedIds) {
     const byId = new Map(matchedRows.map((row) => [row.offer.id, row]));
-    const paid = new Set(options.ownSellerId ? [] : options.sponsoredIds ?? []);
+    const stored = options.ownSellerId ? [] : options.sponsoredIds ?? [];
+    // The saved ad is shown again only to a viewer who may see ads now: not to one who has since
+    // subscribed, and not to one who has turned sponsored results off. The stored result does not
+    // say whether its ad came from search or from a recommendation, so both switches must be on.
+    // When not, the saved ad is left out entirely, never slipped into the organic part unlabelled.
+    const adsAllowed = stored.length > 0 &&
+      (await adAudienceFor(options.viewerId, market.id, "SPONSORED_SEARCH")).allowed &&
+      (await adAudienceFor(options.viewerId, market.id, "SPONSORED_RECOMMENDATION")).allowed;
+    const paid = new Set(adsAllowed ? stored : []);
+    const hidden = new Set(adsAllowed ? [] : stored);
     // A stored result is restored as it was shown: its organic part and its ad unit apart.
     const restored = options.allowedIds
+      .filter((id) => !hidden.has(id))
       .map((id) => byId.get(id))
       .filter((row): row is OfferRow => !!row)
       .slice(0, limit)
@@ -584,7 +598,8 @@ export async function searchMarketplaceListingsSplit(
   const paidSlots: Map<string, PaidSlot> =
     options.ownSellerId ||
     options.sponsoredPlacement === false ||
-    !defaultView
+    !defaultView ||
+    !(await adAudienceFor(options.viewerId, market.id, "SPONSORED_SEARCH")).allowed
       ? new Map<string, PaidSlot>()
       : await sponsoredPlacementIds(
           market,
@@ -598,6 +613,7 @@ export async function searchMarketplaceListingsSplit(
                 ? offer.data.categoryId
                 : categoryIdsByLabel.get(String(offer.data.category ?? "")),
             activeCategoryIds,
+            viewerId: options.viewerId,
           },
           // Every eligible candidate is ranked; the cap is applied after the organic page is known.
           sponsoredSlotCount > 0 ? matchedRows.length : 0,
@@ -626,22 +642,29 @@ async function sponsoredPlacementIds(
     searchableText: (offer: typeof offers.$inferSelect) => string;
     categoryIdOf: (offer: typeof offers.$inferSelect) => string | undefined;
     activeCategoryIds: Set<string>;
+    viewerId?: string;
   },
   slots: number,
 ): Promise<Map<string, PaidSlot>> {
   if (slots <= 0 || !rankedRows.length || !isSponsoredServingEnabled())
     return new Map();
   const now = new Date();
-  const campaigns = await servingCampaignsFor(
+  const servable = await servingCampaignsFor(
     market.id,
     rankedRows.map((row) => row.offer.id),
     now,
   );
+  // A campaign this viewer has already seen enough times today is not served again.
+  const capped = await frequencyCappedPromotions(context.viewerId, servable.map((campaign) => campaign.id), now);
+  const campaigns = servable.filter((campaign) => !capped.has(campaign.id));
   const rowsById = new Map(rankedRows.map((row) => [row.offer.id, row]));
+  // A creative waiting for (or refused by) its reviewer is never a paid result. The organic copy of
+  // the listing is untouched: review gates the ad, not the search.
+  const stoppedByReview = await listingsStoppedByReview(campaigns.map((campaign) => campaign.listingId));
   const eligible = new Set<string>();
   for (const campaign of campaigns) {
     const row = rowsById.get(campaign.listingId);
-    if (!row) continue;
+    if (!row || stoppedByReview.has(campaign.listingId)) continue;
     const categoryId = context.categoryIdOf(row.offer);
     if (
       categoryId &&

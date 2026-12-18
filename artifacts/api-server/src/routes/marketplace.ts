@@ -297,6 +297,7 @@ router.get("/listings", async (req, res) => {
         typeof requestedSort === "string"
           ? (requestedSort as SearchSort)
           : undefined,
+      viewerId: req.actor?.id,
     }),
   );
 });

@@ -19,6 +19,7 @@ import {
 } from "@workspace/db";
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { ACCOUNT_STATUS, revokeUserSessions } from "./account-status";
+import { eraseBirdDataForDeletedAccount } from "./ads/jassim-bird";
 
 const fail = (status: number, message: string) =>
   Object.assign(new Error(message), { status });
@@ -395,6 +396,7 @@ export async function deactivateOwnAccount(tx: any, userId: string) {
     await tx.delete(carts).where(inArray(carts.id, cartIds));
   }
   await tx.delete(checkoutRequests).where(eq(checkoutRequests.userId, userId));
+  await eraseBirdDataForDeletedAccount(tx, userId, now);
 
   const aiConversations = await tx
     .select({ id: conversations.id })

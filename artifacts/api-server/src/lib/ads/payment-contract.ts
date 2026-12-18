@@ -102,6 +102,8 @@ export function verifyProviderReturn(input: {
 /** The states the conversation may show for a payment. Nothing here is a financial record. */
 export const PAYMENT_CARD_STATES = [
   "AWAITING_PAYMENT_INTEGRATION",
+  /** Paid from the seller's sandbox wallet after their authorisation (test credit, no money moved). */
+  "WALLET_CHARGED",
   "AWAITING_PROVIDER",
   "PROVIDER_FAILED",
   "VERIFIED",

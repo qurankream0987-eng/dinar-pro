@@ -92,6 +92,23 @@ export const CommercialPolicySchema = z
     advertisingBillingActivation: z.enum(["DISABLED", "PROVIDER_DIRECT"]),
     /** Which registered PromotionBillingProvider collects promotion payments in this market. */
     advertisingBillingProvider: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/),
+    /**
+     * Jassim Bird (owner decision 2026-12-16): the price stays in JOD and is converted into a
+     * non-JOD ad wallet's currency with these admin-set rates (wallet-currency units per 1 JOD,
+     * up to six decimals). A new policy version is a new rate; a currency with no entry is refused
+     * with no charge. No external rate service is ever called.
+     */
+    birdExchangeRates: z
+      .array(
+        z
+          .object({
+            currencyCode: z.string().regex(/^[A-Z]{3}$/),
+            perJod: z.string().regex(/^\d{1,6}(?:\.\d{1,6})?$/).refine((value) => Number(value) > 0, "rate must be positive"),
+          })
+          .strict(),
+      )
+      .max(60)
+      .refine((rows) => new Set(rows.map((row) => row.currencyCode)).size === rows.length && rows.every((row) => row.currencyCode !== "JOD"), "one rate per currency, none for JOD"),
     /** G1: AI usage allowances per plan tier and the global AI spending guard. */
     aiUsage: AiUsagePolicySchema,
     /** D1: the public Go / Pro / Business plan definitions (proposed until the owner approves). */
@@ -137,6 +154,18 @@ export const DEFAULT_COMMERCIAL_POLICY: CommercialPolicy = {
   ],
   advertisingBillingActivation: "DISABLED",
   advertisingBillingProvider: "whop",
+  // Sandbox reference rates (owner to confirm before any real charge). Derived from the fixed USD
+  // pegs (JOD 0.709 per USD; SAR 3.75, AED 3.6725, QAR 3.64, BHD 0.376, OMR 0.3845); KWD follows a
+  // basket, so its rate is an approximation the commercial admin replaces with a new policy version.
+  birdExchangeRates: [
+    { currencyCode: "KWD", perJod: "0.4337" },
+    { currencyCode: "SAR", perJod: "5.289139" },
+    { currencyCode: "AED", perJod: "5.179831" },
+    { currencyCode: "QAR", perJod: "5.133992" },
+    { currencyCode: "BHD", perJod: "0.530324" },
+    { currencyCode: "OMR", perJod: "0.542313" },
+    { currencyCode: "USD", perJod: "1.410437" },
+  ],
 };
 
 /** The effective policy for a market: its own latest version, else the global one, else v0. */
@@ -151,8 +180,14 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
     .limit(1);
   const row = rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === marketId) ?? rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === null);
   if (!row) return DEFAULT_COMMERCIAL_POLICY;
-  const merged = CommercialPolicySchema.safeParse({ ...withoutVersion(DEFAULT_COMMERCIAL_POLICY), ...(row.policy as object) });
-  return merged.success ? { ...merged.data, version: row.version } : DEFAULT_COMMERCIAL_POLICY;
+  // A stored version carries only the exchange rates it sets itself: the v0 rates are unconfirmed
+  // sandbox references, and a charge locked at version N must name a rate version N really holds.
+  // A version that sets none has none, so a foreign wallet is refused (NO_RATE) until rates are set.
+  const merged = CommercialPolicySchema.safeParse({ ...withoutVersion(DEFAULT_COMMERCIAL_POLICY), birdExchangeRates: [], ...(row.policy as object) });
+  if (merged.success) return { ...merged.data, version: row.version };
+  // A stored version that fails validation falls back to the v0 prices, but never to the v0 sandbox
+  // exchange rates: a foreign wallet is refused (NO_RATE) until a valid version sets its rate.
+  return { ...DEFAULT_COMMERCIAL_POLICY, birdExchangeRates: [] };
 }
 
 function withoutVersion(policy: CommercialPolicy) {

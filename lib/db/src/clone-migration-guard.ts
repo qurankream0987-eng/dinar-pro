@@ -128,6 +128,50 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // Ads market-wide catalog scope: one widened CHECK only; the three market-wide ad placements may
   // carry a NULL category, so the approved catalog seed agrees with the schema. No row changes.
   { tag: "0099_ad_market_wide_catalog_scope", sha256: "f08cc5307652e9594c78ee2f447cd670a6e8b8a007cc67bd1b36379d08bd8c16" },
+  // Ads listing reference: one nullable publication-time column on offers, a trigger that fills it
+  // the first time a listing is PUBLISHED, and one partial index. No existing row is rewritten.
+  { tag: "0100_offer_published_at", sha256: "2ddc8a6e5f33c61e6f44fb555a3e4729f873fb4f89b6b436f5830a2e5d7ea3d6" },
+  // 0101 (2026-12-15): Product Boost is its own placement. Additive: widens
+  // promotion_products_type_placement with ('PRODUCT_BOOST','PRODUCT_BOOST'); the legacy pair stays valid.
+  { tag: "0101_product_boost_placement", sha256: "66e81d1e92a997d301f5ccf18fcf9e5591bc39c682080870295018c8ab99ec30" },
+  // 0102 (2026-12-16): a Jassim Ads campaign remembers the conversation it was authorised in.
+  // Additive: one nullable column on promotion_campaigns and one partial index. No row changes.
+  { tag: "0102_promotion_campaign_conversation", sha256: "c770a16785dbfc5fb2bb3335c5eabe6000fd496c8b2116f84a01a564786c4a3e" },
+  // 0103 (2026-12-16): Jassim Bird, a Jassim Ads campaign format. Additive: six new tables
+  // (campaign rules and reward inventory, exposures, participations, attempts, rewards, events).
+  { tag: "0103_jassim_bird", sha256: "c872db205b5acac106bcec297b81ab71a53df58bd6a6312e49962bf1813d99b4" },
+  // 0104 (2026-12-16): Jassim Bird reward contact. One new table holding a winner's opt-in phone
+  // number for one campaign's advertiser, erased on withdrawal, redemption or expiry; and the
+  // business delegation capability check widened (strictly) with the two Bird employee capabilities.
+  { tag: "0104_jassim_bird_contacts", sha256: "553bce7ba60675514fcbc9cf54222919b4483b0c98bd87cd379f8c00a624b4a6" },
+  // 0105 (2026-12-16): the Jassim Bird live-paid check gains explicit NOT NULL guards on the end
+  // time and price (a CHECK evaluating to NULL passed). Replaced NOT VALID, then validated. No row changes.
+  { tag: "0105_jassim_bird_live_paid_not_null", sha256: "2c4ff8be6143df1256c83a15b85d2197d4c5a50cfd677ec4f8bf0465745c23a4" },
+  // 0106 (2026-12-17): the Jassim Bird cash-prize check gains explicit NOT NULL guards on the amount
+  // and currency (a CHECK evaluating to NULL passed). Replaced NOT VALID, then validated. No row changes.
+  { tag: "0106_jassim_bird_cash_value_not_null", sha256: "5913961a1032d33d910b4181ecb78208b052f848b0d558be50d8e9e60328675c" },
+  // 0107 (2026-12-17): a Jassim Bird cash reward must carry its amount and currency, as its campaign
+  // must. A new check on bird_rewards, added NOT VALID, then validated. No row changes.
+  { tag: "0107_jassim_bird_reward_cash_value", sha256: "6344865da5fbb31bd4f459a89e1cc8b2ef816c7a577b1020345bb7402837208b" },
+  // 0108 (2026-12-17): an unlimited Jassim Bird prize must name its kind (a CHECK evaluating to NULL
+  // passed). The same check with an IS NOT NULL guard, replaced NOT VALID, then validated. No row changes.
+  { tag: "0108_jassim_bird_unlimited_kind_not_null", sha256: "d17226cdbac05c6d49fd2968487012c26d984348b18abb4d524423282e56de59" },
+  // 0109 (2026-12-17): Jassim Bird row integrity: an attempt's outcome matches its answer and its reward,
+  // the reward exists, the cash confirmation time matches the cash state, and a reward and a shared
+  // contact belong to their campaign's merchant and winner. Checks and keys NOT VALID, then validated.
+  { tag: "0109_jassim_bird_row_integrity", sha256: "cc68002a515fbe018545deb6e5f2bac776b97f91eb4f80004ad3082b81ed0a73" },
+  // 0110 (2026-12-17): a Jassim Bird attempt that names a reward names one of its own campaign and
+  // player (composite key to bird_rewards). NOT VALID, then validated. No row changes.
+  { tag: "0110_jassim_bird_attempt_reward_owner", sha256: "96351eabc97b2ebb2462163eab25e9a6b62ea45a1ca29336c286d276b83fd37d" },
+  // 0111 (2026-12-18): a live per-click campaign's budget may be raised, never lowered;
+  // only the listing_promotions integrity trigger changes. No row changes.
+  { tag: "0111_ads_live_budget_raise", sha256: "4a037fcd972af6733b8c6fcc495a47976b9f38062818d490386117c9767b4e31" },
+  // 0112: a store-card click is recorded in ad_click_events with business_id;
+  // exactly one subject per click (listing or store).
+  { tag: "0112_ad_click_store_subject", sha256: "4d78d5067accb9a09646d25c8ae958545a299ade6cbc722e756735823ad749dd" },
+  // 0113 (2026-12-18, Jassim Bird): account deletion erases shared numbers and closes open rounds with
+  // its own reason; two allowed-value lists grow, no row changes.
+  { tag: "0113_bird_account_deletion", sha256: "e7077714af5f48a4f9d823a39966fa03bdd4fb96b8a4da771f9c47bf8fd5d786" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

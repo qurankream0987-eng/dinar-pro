@@ -166,16 +166,30 @@ test("clone migration accepts only the reviewed journal (every entry hashed and 
     sha256: createHash("sha256").update(readFileSync(new URL(`${tag}.sql`, migrations))).digest("hex"),
   }));
   assert.equal(entries.length, EXPECTED_JOURNAL_ENTRIES);
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-8)?.tag, "0092_driver_public_card");
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-7)?.tag, "0093_ad_personalization");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-22)?.tag, "0092_driver_public_card");
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-21)?.tag, "0093_ad_personalization");
   // 0094 stays the Arab-markets migration already applied on Acceptance; the Ads migrations follow it.
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-6)?.tag, "0094_arab_markets_open_at_launch");
-  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-5).map(({ tag }) => tag), [
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-20)?.tag, "0094_arab_markets_open_at_launch");
+  assert.deepEqual(REVIEWED_PENDING_MIGRATIONS.slice(-19).map(({ tag }) => tag), [
     "0095_ad_catalog_completion",
     "0096_ad_placement_preferences",
     "0097_ad_creative_reviews",
     "0098_ad_click_events",
     "0099_ad_market_wide_catalog_scope",
+    "0100_offer_published_at",
+    "0101_product_boost_placement",
+    "0102_promotion_campaign_conversation",
+    "0103_jassim_bird",
+    "0104_jassim_bird_contacts",
+    "0105_jassim_bird_live_paid_not_null",
+    "0106_jassim_bird_cash_value_not_null",
+    "0107_jassim_bird_reward_cash_value",
+    "0108_jassim_bird_unlimited_kind_not_null",
+    "0109_jassim_bird_row_integrity",
+    "0110_jassim_bird_attempt_reward_owner",
+    "0111_ads_live_budget_raise",
+    "0112_ad_click_store_subject",
+    "0113_bird_account_deletion",
   ]);
   // Drizzle applies a migration only if its journal timestamp is newer than the last applied one:
   // an out-of-order `when` is skipped silently (found 2026-11-25 when 0067 outdated 0068/0069).

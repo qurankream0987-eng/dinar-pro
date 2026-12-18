@@ -420,6 +420,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
           categoryId: input.categoryId,
           filters: input.filters as SearchFilter[] | undefined,
           sort: input.sort as SearchSort | undefined,
+          viewerId: context.actorId,
         });
       let listings = await run(input.query);
       // Interest-based ads: only for a signed-in buyer who turned them ON (checked inside).
@@ -608,6 +609,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
             search: "",
             allowedIds: [input.resourceId],
             sponsoredIds: storedSponsoredIds(resultSet.query),
+            viewerId: context.actorId,
             limit: 1,
           }),
           resultSet.query,
@@ -667,6 +669,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
         search: "",
         allowedIds: ids as string[],
         sponsoredIds: storedSponsoredIds(resultSet.query),
+        viewerId: context.actorId,
         limit: 6,
       });
       const byId = new Map(live.map((listing) => [listing.id, listing]));
@@ -746,6 +749,8 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
         ...input,
         filters: input.filters as SearchFilter[] | undefined,
         sort: input.sort as SearchSort | undefined,
+        // Set by the server after the model's arguments, so the model can never choose the viewer.
+        viewerId: context.actorId,
       });
       // An ordinary persisted result set: ordinals, back and refinements keep working.
       return {
@@ -813,6 +818,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
               search: "",
               allowedIds: resultSet.resourceIds,
               sponsoredIds: storedSponsoredIds(resultSet.query),
+              viewerId: context.actorId,
               limit: 24,
             }),
             resultSet.query,

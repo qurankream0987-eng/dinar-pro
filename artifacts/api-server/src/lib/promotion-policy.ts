@@ -45,7 +45,7 @@ export function campaignPaymentServes(campaign: { paymentMode: string; paymentSt
   if (!servingPaymentModes().includes(campaign.paymentMode)) return false;
   return campaign.paymentMode === "PROVIDER_LIVE" ? campaign.paymentStatus === "PROVIDER_PAID" : SIMULATED_SERVING_STATUSES.includes(campaign.paymentStatus);
 }
-const SEARCH_SERVING_PLACEMENTS: readonly string[] = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "REFRESH", "SPONSORED_SEARCH"];
+const SEARCH_SERVING_PLACEMENTS: readonly string[] = ["SEARCH_AND_CHAT", "FEATURED", "VIP", "REFRESH", "SPONSORED_SEARCH", "PRODUCT_BOOST"];
 
 export function isPromotionFeatureEnabled(
   configured?: string,

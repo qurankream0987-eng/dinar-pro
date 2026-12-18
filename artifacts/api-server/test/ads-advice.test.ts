@@ -53,13 +53,13 @@ test("ADV-01: the options card lists only placements the catalog prices, in cata
   assert.ok(!card.items.some((item) => item.id === "STORE_BOOST"));
 });
 
-test("ADV-02: a priced placement with no surface says it is not on sale", () => {
-  // Owner decision 2026-12-13: featured store now has a surface (the shared shelf), so the one
-  // placement still priced without a surface is product boost.
+test("ADV-02: Product Boost and Featured Store are both on sale now that each has a surface", () => {
+  // 2026-12-15: Product Boost has its own placement, served in the labelled search and
+  // recommendation slots, so no priced placement is left without a surface (was: not on sale).
   const card = optionsCard({ ...INPUT, rows: [...ROWS, row("PRODUCT_BOOST", 7, 4), row("FEATURED_STORE", 7, 15)] });
   const productBoost = card.items.find((item) => item.id === "PRODUCT_BOOST")!;
-  assert.equal(productBoost.forSale, false);
-  assert.ok(productBoost.note?.includes("غير مهيأ"));
+  assert.equal(productBoost.forSale, true);
+  assert.ok(!productBoost.note?.includes("غير مهيأ"));
   assert.equal(card.items.find((item) => item.id === "FEATURED_STORE")!.forSale, true);
 });
 
@@ -107,10 +107,12 @@ test("ADV-08: stopping, several types and duration changes are answered from the
   assert.ok(duration.text.includes("7 يومًا: 15 JOD"));
 });
 
-test("ADV-09: a question about a placement that is not on sale is refused honestly", () => {
+test("ADV-09: a question about Product Boost answers its benefit, not a refusal", () => {
+  // 2026-12-15: Product Boost is on sale (its own placement); the answer names what it does.
   const answer = answerCatalogQuestion("ايش فايدة ترويج منتج؟", INPUT)!;
   assert.equal(answer.kind, "BENEFIT");
-  assert.ok(answer.text.includes("غير معروض للبيع"));
+  assert.ok(!answer.text.includes("غير معروض للبيع"), answer.text);
+  assert.ok(answer.text.includes("تعزيز ظهور منتج محدد"), answer.text);
 });
 
 test("ADV-10: a campaign sentence is not a catalog question", () => {

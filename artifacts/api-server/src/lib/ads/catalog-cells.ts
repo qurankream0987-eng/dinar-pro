@@ -46,7 +46,7 @@ export const AD_PLACEMENT_LABELS: Record<AdPlacement, string> = {
   SIDEBAR: "الإعلان الجانبي",
   TOP_BAR: "شريط المنتجات المروّجة",
   FEATURED: "المنتجات المميزة في البحث",
-  PRODUCT_BOOST: "ترويج منتج",
+  PRODUCT_BOOST: "ترويج منتج في البحث والاقتراحات",
   STORE_BOOST: "ترويج متجر",
   FEATURED_STORE: "متجر مميز",
   CATEGORY_SPONSORSHIP: "رعاية فئة",
@@ -65,6 +65,9 @@ export const SERVED_PLACEMENTS: readonly AdPlacement[] = [
   "SIDEBAR",
   "TOP_BAR",
   "FEATURED",
+  // 2026-12-15: Product Boost is its own placement, served in the labelled sponsored slots of search
+  // and recommendations (never organic, never the sidebar). It is no longer stored as FEATURED.
+  "PRODUCT_BOOST",
   "STORE_BOOST",
   "FEATURED_STORE",
   "CATEGORY_SPONSORSHIP",
@@ -162,10 +165,10 @@ export const APPROVED_AD_CELLS: readonly AdCatalogCell[] = [
   fixed("TOP_BAR", "TOP_BAR_AD", LISTING, 14, 10, "شريط المنتجات المروّجة — 14 يومًا"),
   fixed("TOP_BAR", "TOP_BAR_AD", LISTING, 30, 18, "شريط المنتجات المروّجة — 30 يومًا"),
   // ترويج منتج — Product Boost
-  fixed("FEATURED", "PRODUCT_BOOST", LISTING, 3, 2, "ترويج منتج — 3 أيام"),
-  fixed("FEATURED", "PRODUCT_BOOST", LISTING, 7, 4, "ترويج منتج — 7 أيام"),
-  fixed("FEATURED", "PRODUCT_BOOST", LISTING, 14, 7, "ترويج منتج — 14 يومًا"),
-  fixed("FEATURED", "PRODUCT_BOOST", LISTING, 30, 12, "ترويج منتج — 30 يومًا"),
+  fixed("PRODUCT_BOOST", "PRODUCT_BOOST", LISTING, 3, 2, "ترويج منتج — 3 أيام"),
+  fixed("PRODUCT_BOOST", "PRODUCT_BOOST", LISTING, 7, 4, "ترويج منتج — 7 أيام"),
+  fixed("PRODUCT_BOOST", "PRODUCT_BOOST", LISTING, 14, 7, "ترويج منتج — 14 يومًا"),
+  fixed("PRODUCT_BOOST", "PRODUCT_BOOST", LISTING, 30, 12, "ترويج منتج — 30 يومًا"),
   // ترويج متجر — Store Boost
   fixed("STORE_BOOST", "STORE_BOOST", ["STORE"], 7, 8, "ترويج متجر — 7 أيام"),
   fixed("STORE_BOOST", "STORE_BOOST", ["STORE"], 14, 14, "ترويج متجر — 14 يومًا"),

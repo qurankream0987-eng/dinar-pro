@@ -26,12 +26,16 @@ import {
   offers,
   promotionAttributions,
   promotionCampaigns,
+  adClickEvents,
   promotionProducts,
   storePromotionEvents,
   storePromotions,
   users,
 } from "@workspace/db";
-import { actorKey, trafficClass } from "./commercial-policy";
+import { actorKey, getCommercialPolicy, trafficClass } from "./commercial-policy";
+import { frequencyCapFromEnv } from "./ads/ad-audience";
+import { recordAdClick } from "./ads/ad-click-store";
+import { aggregateCampaignReport, type AdDayRow } from "./ads/reporting";
 import { logger } from "./logger";
 import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { PROMOTION_PENDING_MINUTES, promotionPaymentAvailability, type PromotionWebhookResult } from "./promotion-payments";
@@ -46,6 +50,8 @@ import {
 } from "./promotions";
 import { storePlacementMayServe, subjectMayUsePlacement } from "./ads/placement-policy";
 import { placementIsServed } from "./ads/catalog-cells";
+import { notBirdCampaign } from "./ads/bird-exclusion";
+import { refundUnusedDays } from "./ads/unused-days-refund";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -70,6 +76,7 @@ export const PLACEMENT_WHERE: Record<string, string> = {
   FEATURED: "بطاقات المنتجات المميزة في قسم الإعلانات",
   VIP: "أولوية في الخانات الممولة (الرئيسي والجانبي والبحث)",
   SPONSORED_SEARCH: "إبراز ضمن نتائج البحث عندما يطابق بحث المشتري",
+  PRODUCT_BOOST: "إبراز المنتج في الخانات الممولة للبحث والاقتراحات، مع شارة «ممول» (لا يغيّر النتائج العادية)",
   SPONSORED_RECOMMENDATION: "اقتراح ممول داخل المحادثة عندما يطابق طلب المشتري",
   DEMAND: "«جاسم روح بيع لي»: تنبيه المشترين الذين طلبوا منتجًا مثله",
   REFRESH: "ظهور ممول مؤقت بعد تجديد الإعلان",
@@ -223,6 +230,23 @@ async function placementAvailability(product: ProductRow, subject: ResolvedSubje
   return undefined;
 }
 
+/**
+ * Jassim Ads wallet (2026-12-18): why this owner may not buy this store product now, by the rules
+ * the store checkout applies: their own published store in this market, a placement a store may
+ * use and that is served, a product photo where the placement shows one, and a free slot.
+ * Undefined when the sale may go ahead. Called inside the paying transaction.
+ */
+export async function storeSaleRefusal(actorId: string, market: Pick<Market, "id">, businessId: string, product: ProductRow, tx: any): Promise<string | undefined> {
+  let subject: ResolvedSubject;
+  try {
+    subject = await resolveSubject(actorId, market as Market, { kind: "STORE", businessId }, tx);
+  } catch (error) {
+    if ((error as { code?: unknown })?.code === "SUBJECT_NOT_FOUND") return "هذا المتجر ليس من متاجرك في هذا السوق";
+    throw error;
+  }
+  return placementAvailability(product, subject, tx);
+}
+
 /** The placements this seller can buy now for this subject, each with its own price and days. */
 export async function placementCatalog(actorId: string, market: Market, subject: CampaignSubject) {
   const resolved = await resolveSubject(actorId, market, subject);
@@ -231,6 +255,8 @@ export async function placementCatalog(actorId: string, market: Market, subject:
       row.placement !== "NONE" &&
       row.chargingMode === "FIXED" &&
       row.productType !== "REFRESH_LISTING" &&
+      // A Product Boost row stored on FEATURED before 0101 is not sold (it would reach the sidebar).
+      !(row.productType === "PRODUCT_BOOST" && row.placement !== "PRODUCT_BOOST") &&
       subjectMayUsePlacement(row.placement, resolved.kind, row.subjectKinds ?? ["LISTING"]),
   );
   const options: PlacementOption[] = [];
@@ -672,21 +698,33 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
  * payment and refund paths already use: no new lifecycle, no new table and no new engine.
  */
 export async function stopStorePlacements(input: { actorId: string; market: Market; campaignId: string }): Promise<string[]> {
+  return (await stopStorePlacementsWithRefund(input)).ids;
+}
+
+/**
+ * The same stop, with the refund it owes in the same transaction: a placement sold with the
+ * whole-days-left term (item 6, 2026-12-18) returns its whole days left to the wallet, once.
+ */
+export async function stopStorePlacementsWithRefund(input: { actorId: string; market: Market; campaignId: string }): Promise<{ ids: string[]; refundedMinor: number }> {
   const now = new Date();
-  const rows = await db
-    .update(storePromotions)
-    .set({ status: "CANCELLED", endedAt: now, updatedAt: now })
-    .where(
-      and(
-        eq(storePromotions.campaignId, input.campaignId),
-        eq(storePromotions.sellerId, input.actorId),
-        eq(storePromotions.marketId, input.market.id),
-        inArray(storePromotions.status, ["ACTIVE", "PAUSED"]),
-        gt(storePromotions.expiresAt, now),
-      ),
-    )
-    .returning({ id: storePromotions.id });
-  return rows.map((row) => row.id);
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(storePromotions)
+      .set({ status: "CANCELLED", endedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(storePromotions.campaignId, input.campaignId),
+          eq(storePromotions.sellerId, input.actorId),
+          eq(storePromotions.marketId, input.market.id),
+          inArray(storePromotions.status, ["ACTIVE", "PAUSED"]),
+          gt(storePromotions.expiresAt, now),
+        ),
+      )
+      .returning({ id: storePromotions.id });
+    let refundedMinor = 0;
+    for (const row of rows) refundedMinor += (await refundUnusedDays(tx, { kind: "STORE", id: row.id, now })).refundedMinor;
+    return { ids: rows.map((row) => row.id), refundedMinor };
+  });
 }
 
 // ─── Serving: store placements in HERO/SIDEBAR ──────────────────────────────────────────────────
@@ -719,8 +757,11 @@ export async function servingStoreItems(marketId: string, placement: string, now
     .from(storePromotions)
     .where(and(eq(storePromotions.marketId, marketId), eq(storePromotions.placementSnapshot, placement), eq(storePromotions.status, "ACTIVE"), eq(storePromotions.paymentStatus, "PROVIDER_PAID")))
     .limit(50);
+  // The same daily frequency cap as listing ads (2026-12-18): a store card this viewer has already
+  // seen the capped number of times in the last day is not shown to them again.
+  const capped = await frequencyCappedStores(viewerId, rows.map((row) => row.id), now);
   const live = rows.filter(
-    (row) => storePlacementMayServe(row.placementSnapshot) && storeItemServes(row, now) && row.sellerId !== viewerId,
+    (row) => storePlacementMayServe(row.placementSnapshot) && storeItemServes(row, now) && row.sellerId !== viewerId && !capped.has(row.id),
   );
   if (!live.length) return [];
   const stores = await db
@@ -740,20 +781,68 @@ export async function servingStoreItems(marketId: string, placement: string, now
   return out;
 }
 
-/** One impression per store placement, viewer and day (never billable; the viewer is an HMAC key). */
-export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT", now = new Date()) {
-  const viewerKey = viewerId ? actorKey(viewerId) : "anonymous";
-  const day = now.toISOString().slice(0, 10);
-  const dedupKey = createHash("sha256").update(`${storePromotionId}|${placement}|${viewerKey}|${eventType}|${viewerId ? day : now.toISOString()}`).digest("hex");
-  await db.insert(storePromotionEvents).values({ id: randomUUID(), storePromotionId, placement, viewerKey, eventType, dedupKey, trafficClass: trafficClass() }).onConflictDoNothing();
+/** Store cards this viewer has seen at least `cap` times in the 24 hours before `now`. No viewer: no cap. */
+async function frequencyCappedStores(viewerId: string | undefined, storePromotionIds: string[], now: Date, cap: number = frequencyCapFromEnv()): Promise<Set<string>> {
+  const ids = [...new Set(storePromotionIds)];
+  if (!viewerId || !ids.length) return new Set();
+  const rows: { id: string; n: number }[] = await db
+    .select({ id: storePromotionEvents.storePromotionId, n: sql<number>`count(*)::int` })
+    .from(storePromotionEvents)
+    .where(and(
+      inArray(storePromotionEvents.storePromotionId, ids),
+      eq(storePromotionEvents.eventType, "IMPRESSION"),
+      eq(storePromotionEvents.viewerKey, actorKey(viewerId)),
+      gt(storePromotionEvents.createdAt, new Date(now.getTime() - 86_400_000)),
+      lte(storePromotionEvents.createdAt, now),
+    ))
+    .groupBy(storePromotionEvents.storePromotionId);
+  return new Set(rows.filter((row) => Number(row.n) >= cap).map((row) => row.id));
 }
 
-export async function storeEngagement(storePromotionId: string, viewerId: string | undefined) {
+/**
+ * A store-card event (never billable; the viewer is an HMAC key). A signed-in viewer's impression is
+ * counted once per impression window of the market's policy, as a listing impression is (2026-12-18;
+ * it was once a day, which left nothing for a frequency cap to count); an engagement once a day.
+ */
+export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT", now = new Date(), marketId?: string) {
+  const viewerKey = viewerId ? actorKey(viewerId) : "anonymous";
+  let window = now.toISOString().slice(0, 10);
+  if (viewerId && eventType === "IMPRESSION" && marketId) {
+    const minutes = (await getCommercialPolicy(marketId)).impressionDedupMinutes;
+    window = `w${minutes}:${Math.floor(now.getTime() / (minutes * 60_000))}`;
+  }
+  const dedupKey = createHash("sha256").update(`${storePromotionId}|${placement}|${viewerKey}|${eventType}|${viewerId ? window : now.toISOString()}`).digest("hex");
+  await db.insert(storePromotionEvents).values({ id: randomUUID(), storePromotionId, placement, viewerKey, eventType, dedupKey, trafficClass: trafficClass(), createdAt: now }).onConflictDoNothing();
+}
+
+export async function storeEngagement(
+  storePromotionId: string,
+  viewerId: string | undefined,
+  scope?: { marketId: string; placement: string },
+  click?: { ip?: string | null; userAgent?: string | null },
+) {
   const [row] = await db.select().from(storePromotions).where(eq(storePromotions.id, storePromotionId));
   // D2: a legacy store row on TOP_BAR is refused here too; a click cannot make it live.
   if (!row || !storeItemServes(row, new Date()) || !storePlacementMayServe(row.placementSnapshot))
     throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
-  if (row.sellerId !== viewerId) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "ENGAGEMENT");
+  // Jassim Ads completion (2026-12-16): a store click counts only in the market and on the placement
+  // the store card was served on (servingStoreItems), never a campaign of another market or slot.
+  if (scope && (row.marketId !== scope.marketId || row.placementSnapshot !== scope.placement))
+    throw fail(404, "الإعلان غير موجود", "NOT_FOUND");
+  if (row.sellerId !== viewerId) {
+    // Every click on a store card is recorded with its facts and checked for invalid traffic first
+    // (2026-12-18), as a click on a listing ad is. A rejected click is stored and never counted.
+    const verdict = await recordAdClick({
+      campaignId: row.campaignId,
+      promotionId: row.id,
+      businessId: row.businessId,
+      marketId: row.marketId,
+      viewerId,
+      ip: click?.ip ?? null,
+      userAgent: click?.userAgent ?? null,
+    }).catch(() => ({ qualified: false, flags: ["UNRECORDED"] }));
+    if (verdict.qualified) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "ENGAGEMENT");
+  }
   return { path: `/business/${encodeURIComponent(row.businessId)}` };
 }
 
@@ -804,9 +893,105 @@ export type CampaignResult = {
   /** orders: the sum of placements WITH reliable attribution; ordersPartial when some have none. */
   totals: { impressions: number; clicks: number; engagements: number; orders: number; ordersPartial: boolean };
   previous: { impressions: number; clicks: number; engagements: number; orders: number } | null;
+  /** Day by day, from the recorded events only (AD-07). null only if a recorded row is malformed. */
+  report: CampaignReport | null;
   advice: string[];
   createdAt: string;
 };
+
+export type CampaignReportDay = AdDayRow & { dayNumber: number; spendLabel: string | null };
+export type CampaignReport = {
+  impressions: number;
+  /** Every judged click: the valid ones plus the ones the invalid-traffic rule rejected. */
+  clicks: number;
+  invalidClicks: number;
+  validClicks: number;
+  ctrPercent: number;
+  /** Click charges only; a fixed-price campaign's cost is its price (spendLabel null). */
+  spendMinor: number;
+  spendLabel: string | null;
+  daily: CampaignReportDay[];
+};
+
+const dayLabel = (at: Date, timeZone: string) => {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(at);
+  } catch {
+    return at.toISOString().slice(0, 10);
+  }
+};
+
+/**
+ * The campaign's results by run day: day 1 starts when the campaign starts, like its daily budget.
+ * Shown ads and clicks are the recorded attribution and store events; invalid clicks are the stored
+ * clicks the invalid-traffic rule rejected; spend is the recorded click charges. Nothing is estimated.
+ */
+async function campaignReport(campaignId: string, listingIds: string[], storeIds: string[], start: Date, perClick: boolean, timeZone: string, market: Market): Promise<CampaignReport | null> {
+  const day = (column: unknown) => sql<number>`floor(extract(epoch from (${column} - ${start.toISOString()}::timestamptz)) / 86400)::int`;
+  const listingRows = listingIds.length
+    ? ((await db
+        .select({
+          d: day(promotionAttributions.createdAt),
+          impressions: sql<number>`count(*) filter (where ${promotionAttributions.eventType} = 'IMPRESSION')::int`,
+          clicks: sql<number>`count(*) filter (where ${promotionAttributions.eventType} = 'ENGAGEMENT' and ${promotionAttributions.engagementKind} = 'DETAIL_OPENED')::int`,
+          spend: sql<number>`coalesce(sum(${promotionAttributions.chargeMinor}) filter (where ${promotionAttributions.chargeStatus} = 'CHARGED'), 0)::int`,
+        })
+        .from(promotionAttributions)
+        .where(and(inArray(promotionAttributions.promotionId, listingIds), ne(promotionAttributions.chargeStatus, "SKIPPED_SELF")))
+        .groupBy(sql`1`)) as { d: number; impressions: number; clicks: number; spend: number }[])
+    : [];
+  const storeRows = storeIds.length
+    ? ((await db
+        .select({
+          d: day(storePromotionEvents.createdAt),
+          impressions: sql<number>`count(*) filter (where ${storePromotionEvents.eventType} = 'IMPRESSION')::int`,
+          clicks: sql<number>`count(*) filter (where ${storePromotionEvents.eventType} = 'ENGAGEMENT')::int`,
+        })
+        .from(storePromotionEvents)
+        .where(inArray(storePromotionEvents.storePromotionId, storeIds))
+        .groupBy(sql`1`)) as { d: number; impressions: number; clicks: number }[])
+    : [];
+  const items = [...listingIds, ...storeIds];
+  const invalidRows = items.length
+    ? ((await db
+        .select({ d: day(adClickEvents.clickedAt), n: sql<number>`count(*)::int` })
+        .from(adClickEvents)
+        .where(and(inArray(adClickEvents.promotionId, items), eq(adClickEvents.qualified, false)))
+        .groupBy(sql`1`)) as { d: number; n: number }[])
+    : [];
+  const byDay = new Map<number, { impressions: number; clicks: number; invalidClicks: number; spendMinor: number }>();
+  const at = (d: number) => {
+    const key = Math.max(0, Number(d));
+    const current = byDay.get(key) ?? { impressions: 0, clicks: 0, invalidClicks: 0, spendMinor: 0 };
+    byDay.set(key, current);
+    return current;
+  };
+  for (const row of listingRows) Object.assign(at(row.d), { impressions: at(row.d).impressions + row.impressions, clicks: at(row.d).clicks + row.clicks, spendMinor: at(row.d).spendMinor + row.spend });
+  for (const row of storeRows) Object.assign(at(row.d), { impressions: at(row.d).impressions + row.impressions, clicks: at(row.d).clicks + row.clicks });
+  // A rejected click is never recorded as a click of the campaign: it is added to the day's clicks here
+  // and shown as invalid, so total clicks = valid + invalid.
+  for (const row of invalidRows) Object.assign(at(row.d), { clicks: at(row.d).clicks + row.n, invalidClicks: at(row.d).invalidClicks + row.n });
+  const rows: (AdDayRow & { dayNumber: number })[] = [...byDay.entries()]
+    .filter(([, v]) => v.impressions + v.clicks + v.spendMinor > 0)
+    .map(([d, v]) => ({ campaignId, dayNumber: d + 1, day: dayLabel(new Date(start.getTime() + d * DAY_MS), timeZone), ...v }));
+  const report = aggregateCampaignReport(campaignId, rows);
+  if ("error" in report) {
+    logger.warn({ event: "campaign_report_row_invalid", campaignId }, "campaign report skipped");
+    return null;
+  }
+  return {
+    impressions: report.impressions,
+    clicks: report.clicks,
+    invalidClicks: report.invalidClicks,
+    validClicks: report.validClicks,
+    ctrPercent: report.ctrPercent,
+    spendMinor: report.spendMinor,
+    spendLabel: perClick ? money(report.spendMinor, market) : null,
+    daily: (report.daily as (AdDayRow & { dayNumber: number })[])
+      .sort((a, b) => a.dayNumber - b.dayNumber)
+      .map((row) => ({ ...row, spendLabel: perClick ? money(row.spendMinor, market) : null })),
+  };
+}
 
 function itemStatus(row: { status: string; startsAt: Date; expiresAt: Date }, now: Date) {
   if ((row.status === "ACTIVE" || row.status === "PAUSED") && row.expiresAt.getTime() <= now.getTime()) return "EXPIRED";
@@ -861,10 +1046,11 @@ export async function campaignResults(actorId: string, market: Market, campaignI
   const campaigns: CampaignRow[] = await db
     .select()
     .from(promotionCampaigns)
-    .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.marketId, market.id), ...(campaignId ? [eq(promotionCampaigns.id, campaignId)] : [])))
+    .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.marketId, market.id), notBirdCampaign(), ...(campaignId ? [eq(promotionCampaigns.id, campaignId)] : [])))
     .orderBy(desc(promotionCampaigns.createdAt))
     .limit(12);
   if (campaignId && !campaigns.length) throw fail(404, "الحملة غير موجودة", "NOT_FOUND");
+  const sellerTimeZone = campaigns.length ? ((await db.select({ timeZone: users.timeZone }).from(users).where(eq(users.id, actorId)))[0]?.timeZone ?? "UTC") : "UTC";
   const results: CampaignResult[] = [];
   for (const campaign of campaigns) {
     const { listing, store } = await campaignItems(campaign.id);
@@ -913,6 +1099,7 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       .from(promotionCampaigns)
       .where(and(
         eq(promotionCampaigns.sellerId, actorId),
+        notBirdCampaign(),
         campaign.listingId ? eq(promotionCampaigns.listingId, campaign.listingId) : eq(promotionCampaigns.businessId, campaign.businessId!),
         inArray(promotionCampaigns.paymentStatus, ["PROVIDER_PAID", "PROVIDER_REFUNDED", "PROVIDER_DISPUTED"]),
         sql`${promotionCampaigns.createdAt} < ${campaign.createdAt}`,
@@ -928,7 +1115,9 @@ export async function campaignResults(actorId: string, market: Market, campaignI
     const paymentNote =
       campaign.paymentStatus === "PROVIDER_PENDING"
         ? "لم يُخصم شيء بعد."
-        : campaign.paymentStatus === "PROVIDER_PAID"
+        : campaign.paymentStatus === "PROVIDER_PAID" && campaign.paymentProviderKey === "ADS_WALLET_SANDBOX"
+          ? "دُفعت من رصيد محفظة الإعلانات التجريبي بموافقتك؛ لا تنتقل أموال حقيقية في هذه النسخة."
+          : campaign.paymentStatus === "PROVIDER_PAID"
           ? campaign.refundReviewMinor > 0
             ? "وصل الدفع. بعض المواضع لم تبدأ وسُجّلت لمراجعة الاسترداد؛ لم يُسترد شيء بعد."
             : "وصل الدفع وأكّده مزود الدفع."
@@ -938,6 +1127,17 @@ export async function campaignResults(actorId: string, market: Market, campaignI
               ? "يوجد نزاع على الدفع؛ المواضع متوقفة حتى يُحسم."
               : "لم يكتمل الدفع.";
     const base = { status, totals, placements, subjectKind: campaign.subjectKind as "LISTING" | "STORE" };
+    const items = [...listing, ...store];
+    const start = items.length ? new Date(Math.min(...items.map((row) => row.startsAt.getTime()))) : campaign.createdAt;
+    const report = await campaignReport(
+      campaign.id,
+      listing.map((row) => row.id),
+      store.map((row) => row.id),
+      start,
+      listing.some((row) => row.budgetMinor != null),
+      sellerTimeZone,
+      market,
+    );
     results.push({
       campaignId: campaign.id,
       subjectKind: base.subjectKind,
@@ -954,6 +1154,7 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       placements,
       totals,
       previous: previousTotals,
+      report,
       advice: adviceFor(base),
       createdAt: campaign.createdAt.toISOString(),
     });

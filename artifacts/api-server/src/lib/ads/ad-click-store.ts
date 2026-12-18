@@ -44,7 +44,9 @@ const toFacts = (row: typeof adClickEvents.$inferSelect): AdClickFacts => ({
 export async function recordAdClick(input: {
   campaignId: string;
   promotionId: string;
-  listingId: string;
+  /** Exactly one subject: the listing ad, or the store card (2026-12-18). */
+  listingId?: string | null;
+  businessId?: string | null;
   marketId: string;
   viewerId?: string;
   ip?: string | null;
@@ -75,7 +77,8 @@ export async function recordAdClick(input: {
     id: facts.clickId,
     campaignId: input.campaignId,
     promotionId: input.promotionId,
-    listingId: input.listingId,
+    listingId: input.listingId ?? null,
+    businessId: input.businessId ?? null,
     marketId: input.marketId,
     viewerKey: facts.visitorId!,
     ipHash: facts.ipHash ?? null,

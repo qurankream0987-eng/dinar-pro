@@ -74,6 +74,16 @@ async function grantingSubscription(userId: string, marketId: string) {
   return { row, planCode, entitlements };
 }
 
+/**
+ * Jassim Ads (2026-12-16 completion spec): a paid subscriber in this market sees no ads. The check
+ * only reads, so serving paths never write; an ended period or an unverified Business plan grants
+ * nothing here, exactly as for every other entitlement.
+ */
+export async function hasAdFreePlan(userId: string | undefined, marketId: string): Promise<boolean> {
+  if (!userId) return false;
+  return Boolean(await grantingSubscription(userId, marketId));
+}
+
 /** Period ends are settled on read, so an ended subscription never grants anything. */
 async function settle(userId: string, marketId: string) {
   await db

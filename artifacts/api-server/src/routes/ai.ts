@@ -799,6 +799,7 @@ async function freshBlocksForConversation(
                 search: "",
                 allowedIds: payload.resourceIds,
                 sponsoredIds: storedSponsoredIds(resultSet.query),
+                viewerId: actorId,
                 limit: 24,
               }),
               resultSet.query,
@@ -2715,6 +2716,19 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
                 : {}),
               ...((toolResult.query as { adsPendingStop?: unknown } | null)?.adsPendingStop
                 ? { adsPendingStop: (toolResult.query as { adsPendingStop: unknown }).adsPendingStop }
+                : {}),
+              // Jassim Ads: the product list the seller was just asked to choose from, so «الثاني»
+              // in the next turn answers it.
+              ...((toolResult.query as { adsSubjectPick?: unknown } | null)?.adsSubjectPick
+                ? { adsSubjectPick: (toolResult.query as { adsSubjectPick: unknown }).adsSubjectPick }
+                : {}),
+              // Jassim Ads: an extension quoted to the seller, so the next «موافق» authorises exactly it.
+              ...((toolResult.query as { adsPendingExtension?: unknown } | null)?.adsPendingExtension
+                ? { adsPendingExtension: (toolResult.query as { adsPendingExtension: unknown }).adsPendingExtension }
+                : {}),
+              // Jassim Ads: a budget raise quoted to the seller, so the next «موافق» authorises exactly it.
+              ...((toolResult.query as { adsPendingRaise?: unknown } | null)?.adsPendingRaise
+                ? { adsPendingRaise: (toolResult.query as { adsPendingRaise: unknown }).adsPendingRaise }
                 : {}),
             },
           })

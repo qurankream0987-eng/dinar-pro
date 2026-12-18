@@ -18,9 +18,14 @@
  *    confirmation before it changes any row.
  */
 
+import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
+import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "../../lib/ads/unused-days-refund.ts";
+import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
-import { aiResultSets, businessProfiles, db, listingPromotions, messages, offers, promotionProducts } from "@workspace/db";
+import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { aiResultSets, aiUiBlocks, businessProfiles, db, listingPromotions, messages, offers, promotionCampaigns, promotionProducts } from "@workspace/db";
+import { AD_PLACEMENT_LABELS } from "../../lib/ads/catalog-cells.ts";
+import { parseListingReference, resolveListingReference } from "../../lib/ads/listing-reference.ts";
 import {
   SLOT_CATALOG_PLACEMENT,
   applyDraftChoice,
@@ -42,7 +47,7 @@ import {
   adsPendingStopFromMessages,
   type AdsPendingStop,
 } from "./ads-stop-confirmation.ts";
-import { campaignResults, stopStorePlacements, type CampaignResult } from "../../lib/promotion-campaigns.ts";
+import { campaignResults, stopStorePlacementsWithRefund, type CampaignResult } from "../../lib/promotion-campaigns.ts";
 import { gateCampaignCreative } from "./ads-creative-gate.ts";
 import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
 import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
@@ -51,9 +56,10 @@ import { SHELF_PROFILES, shelfPlacementNamed } from "../../lib/ads/shelf.ts";
 import { changePromotion } from "../../lib/promotions.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
-import { adsCampaignAction, type AdsConversationAction } from "./ads-conversation-intent.ts";
+import { adsCampaignAction, normalizeAdsSentence, type AdsConversationAction } from "./ads-conversation-intent.ts";
 import { serializeTaskSession, type TaskActor, type TaskSessionState } from "./task-session.ts";
 import type { ConversationMessageRow } from "./task-session-store.ts";
+import { notBirdCampaign } from "../../lib/ads/bird-exclusion.ts";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -82,16 +88,38 @@ export type AdsTurnOutcome = {
 };
 
 /**
- * The wallet of Jassim Ads. No trusted service is connected in this release, so the answer is the
- * honest one: unavailable. This is read-only by construction; it never invents a balance.
+ * The wallet of Jassim Ads, read from the server's ledger (never a client claim). Outside the
+ * sandbox the answer is the honest one: unavailable. Read-only; it never invents a balance.
  */
-export async function adsWalletSnapshot(): Promise<WalletSnapshot> {
-  return { status: "UNAVAILABLE", reason: "WALLET_UNAVAILABLE" };
+export async function adsWalletSnapshot(actorId?: string, market?: { id: string; currencyCode: string; minorUnitScale: number }): Promise<WalletSnapshot> {
+  // The Jassim Ads wallet is the seller's commercial ledger account (sandbox credit in this
+  // release). Read only: the quote never changes a balance.
+  if (!actorId || !market) return { status: "UNAVAILABLE", reason: "WALLET_UNAVAILABLE" };
+  const wallet = await readAdWallet(actorId, market);
+  return wallet.status === "AVAILABLE"
+    ? { status: "AVAILABLE", availableMinor: wallet.availableMinor, heldMinor: wallet.heldMinor, currencyCode: wallet.currencyCode }
+    : { status: "UNAVAILABLE", reason: wallet.reason };
+}
+
+const moneyOf = (minor: number, market: { minorUnitScale: number; currencyCode: string }) =>
+  `${(minor / 10 ** market.minorUnitScale).toLocaleString("en-US", { maximumFractionDigits: market.minorUnitScale })} ${market.currencyCode}`;
+
+/**
+ * The refund term a fixed price is sold with from the wallet (item 6, 2026-12-18), told before
+ * «موافق»; null for a product without that term, which keeps its own wording.
+ */
+async function walletRefundTerm(productId: string | undefined): Promise<string | null> {
+  if (!productId) return null;
+  const [product] = await db.select().from(promotionProducts).where(eq(promotionProducts.id, productId));
+  return product && soldRefundPolicy(product, "WALLET") === UNUSED_DAYS_TO_CREDIT ? `${UNUSED_DAYS_LABEL}.` : null;
 }
 
 /** The market's own enabled catalog, in the shape the quote reads. Prices come only from here. */
 export async function adsCatalogRows(marketId: string, now = new Date()): Promise<CatalogRow[]> {
-  const rows = await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, marketId), eq(promotionProducts.enabled, true)));
+  const rows = (await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, marketId), eq(promotionProducts.enabled, true))))
+    // A Product Boost row stored on FEATURED before 0101 is not sold: Product Boost has its own
+    // placement now, and the FEATURED row would sell it into the sidebar.
+    .filter((row) => !(row.productType === "PRODUCT_BOOST" && row.placement !== "PRODUCT_BOOST"));
   return rows.map((row) => ({
     productId: row.id,
     placement: row.placement,
@@ -106,12 +134,40 @@ export async function adsCatalogRows(marketId: string, now = new Date()): Promis
       (!row.effectiveFrom || row.effectiveFrom.getTime() <= now.getTime()) &&
       (!row.effectiveTo || row.effectiveTo.getTime() > now.getTime()),
     ...(row.effectiveTo && row.effectiveTo.getTime() <= now.getTime() ? { reason: "سعر هذا الموضع لم يعد ساريًا." } : {}),
+    ...(row.chargingMode === "PREPAID_BUDGET" && row.unitChargeMinor ? { perClickMinor: row.unitChargeMinor } : {}),
   }));
 }
 
 type OwnSubject = { kind: "LISTING" | "STORE"; id: string; title: string } | null;
 
-/** The subject this seller may promote: an owned published listing or an owned published store. */
+/** How many of the seller's own listings are offered as other choices (newest published first). */
+const OTHER_CHOICES = 60;
+
+/**
+ * The seller's own listings with their publication time, newest first. A reference («المنتج اللي
+ * نشرته قبل 100 يوم», a title) is resolved over all of them, so this reads every one of the
+ * seller's listings in the market, but only the few small columns a reference needs.
+ */
+async function ownListings(input: { actorId: string; marketId: string; statuses: string[] }, limit?: number) {
+  const published = sql<Date>`coalesce(${offers.publishedAt}, ${offers.createdAt})`;
+  const query = db
+    .select({ id: offers.id, title: sql<string | null>`${offers.data}->>'title'`, status: offers.status, publishedAt: published })
+    .from(offers)
+    .where(and(eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), inArray(offers.status, input.statuses)))
+    .orderBy(desc(published), desc(offers.id));
+  const rows = limit === undefined ? await query : await query.limit(limit);
+  return rows.map((row) => ({
+    id: row.id,
+    status: row.status,
+    title: typeof row.title === "string" && row.title ? row.title : "إعلان",
+    publishedAt: row.publishedAt instanceof Date ? row.publishedAt : new Date(String(row.publishedAt)),
+  }));
+}
+
+/**
+ * The subject this seller may promote: an owned published listing or an owned published store.
+ * Without a subject id the seller's only subject is chosen; with several, none is (the caller asks).
+ */
 export async function ownSubject(input: {
   actorId: string;
   marketId: string;
@@ -124,23 +180,187 @@ export async function ownSubject(input: {
       .from(businessProfiles)
       .where(and(eq(businessProfiles.ownerUserId, input.actorId), eq(businessProfiles.marketId, input.marketId)));
     const published = rows.filter((row) => row.status === "PUBLISHED").map((row) => ({ id: row.id, title: row.name }));
-    const chosen = input.subjectId ? published.find((row) => row.id === input.subjectId) : published[0];
+    const chosen = input.subjectId ? published.find((row) => row.id === input.subjectId) : published.length === 1 ? published[0] : undefined;
     return { subject: chosen ? { kind: "STORE", ...chosen } : null, others: published };
   }
-  const rows = await db
-    .select({ id: offers.id, data: offers.data })
-    .from(offers)
-    .where(and(eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), eq(offers.status, "PUBLISHED")))
-    .orderBy(desc(offers.createdAt))
-    .limit(12);
-  const published = rows.map((row) => ({
-    id: row.id,
-    title: typeof row.data?.title === "string" ? row.data.title : "إعلان",
-  }));
-  // Newest first: a seller who opens a campaign without naming a product gets the latest one,
-  // and every later turn patches only the choice it names.
-  const chosen = input.subjectId ? published.find((row) => row.id === input.subjectId) : published[0];
+  if (input.subjectId) {
+    // Ownership and eligibility are re-read for the one listing named, whatever its age.
+    const [row] = await db
+      .select({ id: offers.id, data: offers.data })
+      .from(offers)
+      .where(and(eq(offers.id, input.subjectId), eq(offers.sellerId, input.actorId), eq(offers.marketId, input.marketId), eq(offers.status, "PUBLISHED")))
+      .limit(1);
+    const others = (await ownListings({ ...input, statuses: ["PUBLISHED"] }, OTHER_CHOICES)).map(({ id, title }) => ({ id, title }));
+    if (!row) return { subject: null, others };
+    return { subject: { kind: "LISTING", id: row.id, title: typeof row.data?.title === "string" ? row.data.title : "إعلان" }, others };
+  }
+  // The choices offered are capped; a named listing (subjectId, above) is read on its own, whatever its age.
+  const published = (await ownListings({ ...input, statuses: ["PUBLISHED"] }, OTHER_CHOICES)).map(({ id, title }) => ({ id, title }));
+  // Scenario C: the newest listing is never assumed. One listing is that listing; several are the
+  // seller's choice.
+  const chosen = published.length === 1 ? published[0] : undefined;
   return { subject: chosen ? { kind: "LISTING", ...chosen } : null, others: published };
+}
+
+/** The seller's own listing in view in this conversation (the latest card naming exactly one). */
+async function ownListingInView(conversationId: string, ownedIds: ReadonlySet<string>): Promise<string | null> {
+  const blocks = await db
+    .select({ payload: aiUiBlocks.payload })
+    .from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId))
+    .orderBy(desc(aiUiBlocks.createdAt))
+    .limit(10);
+  for (const block of blocks) {
+    const payload = (block.payload ?? {}) as { resourceId?: unknown; resourceIds?: unknown };
+    const ids = [payload.resourceId, ...(Array.isArray(payload.resourceIds) ? payload.resourceIds : [])].filter((id): id is string => typeof id === "string");
+    const owned = [...new Set(ids.filter((id) => ownedIds.has(id)))];
+    if (owned.length === 1) return owned[0]!;
+    if (owned.length > 1) return null;
+  }
+  return null;
+}
+
+/** The listing of the seller's previous campaign in this market, if any. */
+async function previousCampaignListing(actorId: string, marketId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ listingId: listingPromotions.listingId })
+    .from(listingPromotions)
+    .where(and(eq(listingPromotions.sellerId, actorId), eq(listingPromotions.marketId, marketId)))
+    .orderBy(desc(listingPromotions.createdAt))
+    .limit(1);
+  return row?.listingId ?? null;
+}
+
+/** How long a product choice the seller was shown stays answerable by «الأول». */
+const SUBJECT_PICK_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** The record stored beside the assistant message that asked «أي منتج تقصد؟». */
+function subjectPickRecord(input: { conversationId: string; actorId: string; ids: string[]; campaignType: "PRODUCT" | "STORE" }) {
+  return { conversationId: input.conversationId, ownerId: input.actorId, subjectIds: input.ids, campaignType: input.campaignType, askedAt: new Date().toISOString() };
+}
+
+/** The product list the newest assistant message asked this seller to choose from, if any. */
+async function pendingSubjectPick(conversationId: string, actorId: string, rows?: readonly ConversationMessageRow[]) {
+  const ordered = [...(rows ?? (await conversationRows(conversationId)))].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  const newest = ordered.find((row) => row.actor === "ASSISTANT");
+  const record = (newest?.metadata?.adsSubjectPick ?? null) as { conversationId?: unknown; ownerId?: unknown; subjectIds?: unknown; campaignType?: unknown; askedAt?: unknown } | null;
+  if (!record || record.conversationId !== conversationId || record.ownerId !== actorId || !Array.isArray(record.subjectIds)) return null;
+  const askedAt = Date.parse(String(record.askedAt));
+  if (!Number.isFinite(askedAt) || Date.now() - askedAt > SUBJECT_PICK_TTL_MS) return null;
+  return {
+    ids: record.subjectIds.filter((id): id is string => typeof id === "string"),
+    campaignType: (record.campaignType === "STORE" ? "STORE" : "PRODUCT") as "STORE" | "PRODUCT",
+  };
+}
+
+/**
+ * A short reply («الأول», «الثاني», a product name) that answers the product choice this
+ * conversation just showed this seller. Lets the router hand it to the Ads turn before any other
+ * handler reads «الأول» as something else.
+ */
+export async function answersPendingAdsPick(input: { conversationId: string; actorId?: string; message: string }): Promise<boolean> {
+  if (!input.actorId) return false;
+  const words = input.message.trim().split(/\s+/u).filter(Boolean);
+  if (!words.length || words.length > 6) return false;
+  return (await pendingSubjectPick(input.conversationId, input.actorId)) !== null;
+}
+
+const LISTING_STATUS_LABEL: Record<string, string> = {
+  PAUSED: "موقوف مؤقتًا",
+  SOLD_OUT: "نفدت كميته",
+  DRAFT: "مسودة لم تُنشر",
+  ARCHIVED: "مؤرشف",
+  MODERATION_HIDDEN: "مخفي بانتظار المراجعة",
+  MODERATION_REMOVED: "أزيل بقرار المراجعة",
+};
+
+export type ListingPick =
+  | { status: "CHOSEN"; id: string; title: string; via: string }
+  | { status: "ASK"; ids: string[]; titles: string[]; prompt: string }
+  | { status: "NONE"; prompt: string }
+  | { status: "UNSPECIFIED" };
+
+/**
+ * Scenarios A, B and C: which of the seller's own published listings the sentence names. Reads the
+ * seller's listings, the listing in view, the previous campaign and a pending choice on the
+ * server; the sentence only describes. Two equally plausible listings are always asked about.
+ */
+export async function resolveListingForCampaign(input: {
+  conversationId: string;
+  actorId: string;
+  marketId: string;
+  message: string;
+  now?: Date;
+}): Promise<ListingPick> {
+  const now = input.now ?? new Date();
+  const reference = parseListingReference(input.message);
+  const candidates = await ownListings({ actorId: input.actorId, marketId: input.marketId, statuses: ["PUBLISHED"] });
+  const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
+  const needsView = reference?.kind === "IN_VIEW";
+  const needsPrevious = reference?.kind === "PREVIOUS_CAMPAIGN";
+  const pick = reference?.kind === "ORDINAL" ? await pendingSubjectPick(input.conversationId, input.actorId) : null;
+  const resolution = resolveListingReference({
+    message: input.message,
+    reference,
+    candidates,
+    now,
+    inViewId: needsView ? await ownListingInView(input.conversationId, new Set(byId.keys())) : null,
+    previousCampaignListingId: needsPrevious ? await previousCampaignListing(input.actorId, input.marketId) : null,
+    pendingPickIds: pick?.ids ?? null,
+  });
+  const list = (ids: string[]) => ids.map((id, index) => `${index + 1}. «${byId.get(id)?.title ?? "إعلان"}»`).join("\n");
+  const askAll = (lead: string): ListingPick =>
+    candidates.length
+      ? { status: "ASK", ids: candidates.slice(0, 8).map((c) => c.id), titles: candidates.slice(0, 8).map((c) => c.title), prompt: `${lead}\nأي منتج تقصد؟\n${list(candidates.slice(0, 8).map((c) => c.id))}\nقل مثلًا «الأول».` }
+      : { status: "NONE", prompt: "لا توجد لديك إعلانات منشورة في هذا السوق. انشر إعلانك أولًا، ثم أجهز حملته." };
+
+  if (resolution.status === "UNIQUE") {
+    const chosen = byId.get(resolution.id)!;
+    return { status: "CHOSEN", id: chosen.id, title: chosen.title, via: resolution.via };
+  }
+  if (resolution.status === "UNSPECIFIED") return candidates.length ? { status: "UNSPECIFIED" } : askAll("");
+  if (resolution.status === "AMBIGUOUS") {
+    const ids = resolution.ids.slice(0, 8);
+    const lead =
+      resolution.via === "WINDOW"
+        ? "وجدت أكثر من منتج نشرته في ذلك الوقت، ولن أختار عنك."
+        : resolution.via === "LATEST"
+          ? "نشرت أكثر من منتج في الوقت نفسه تقريبًا، ولن أختار عنك."
+          : "أكثر من منتج يطابق كلامك، ولن أختار عنك.";
+    return { status: "ASK", ids, titles: ids.map((id) => byId.get(id)?.title ?? "إعلان"), prompt: `${lead}\nأي منتج تقصد؟\n${list(ids)}\nقل مثلًا «الأول».` };
+  }
+  // NONE: say why, and check whether the listing exists but may not be promoted.
+  if (resolution.reason === "NO_LISTINGS") return askAll("");
+  if (resolution.via === "WINDOW" || resolution.via === "LATEST" || resolution.via === "TITLE") {
+    const blocked = await ownListings({ actorId: input.actorId, marketId: input.marketId, statuses: Object.keys(LISTING_STATUS_LABEL) });
+    const ineligible = resolveListingReference({ message: input.message, reference, candidates: blocked, now });
+    if (ineligible.status === "UNIQUE") {
+      const row = blocked.find((item) => item.id === ineligible.id)!;
+      return askAll(`«${row.title}» ${LISTING_STATUS_LABEL[row.status] ?? "غير منشور"}، ولا يمكن ترويجه الآن. أعد نشره أولًا، أو اختر منتجًا منشورًا.`);
+    }
+  }
+  const why =
+    resolution.via === "WINDOW"
+      ? "لم أجد منتجًا منشورًا نشرته في ذلك الوقت."
+      : resolution.via === "IN_VIEW"
+        ? "لا أرى منتجًا من منتجاتك مفتوحًا في هذه المحادثة."
+        : resolution.via === "PREVIOUS_CAMPAIGN"
+          ? "لا أجد حملة سابقة لمنتج منشور من منتجاتك."
+          : resolution.via === "ORDINAL"
+            ? resolution.reason === "GONE"
+              ? "المنتج الذي تقصده من القائمة السابقة لم يعد منشورًا، ولن أختار غيره عنك."
+              : "لا توجد قائمة منتجات أمامنا الآن لأختار منها بالترتيب."
+            : "لم أجد منتجًا منشورًا يطابق كلامك.";
+  return askAll(why);
+}
+
+/** A live campaign on this listing (pending payment, active or paused): surfaced, never duplicated. */
+async function liveCampaignOn(listingId: string) {
+  const rows = await db
+    .select({ placement: listingPromotions.placementSnapshot, status: listingPromotions.status, expiresAt: listingPromotions.expiresAt })
+    .from(listingPromotions)
+    .where(and(eq(listingPromotions.listingId, listingId), inArray(listingPromotions.status, ["PENDING_PAYMENT", "ACTIVE", "PAUSED"])));
+  return rows;
 }
 
 async function conversationRows(conversationId: string): Promise<ConversationMessageRow[]> {
@@ -292,7 +512,7 @@ async function lifecycleTurn(input: {
       campaigns = [];
     }
     const index = action.index ? action.index - 1 : 0;
-    const campaign = campaigns[index];
+    const campaign = action.campaignId ? campaigns.find((item) => item.campaignId === action.campaignId) : campaigns[index];
     if (!campaign)
       return {
         turn: surfaceTurn({ resultSetId, resourceIds: [], prompt: "لا توجد حملة بهذا الرقم في حسابك. قل «حملاتي» لعرض القائمة.", query: query({ view: "CAMPAIGN_LIST" }) }),
@@ -332,7 +552,17 @@ async function lifecycleTurn(input: {
 
   if (action.kind === "STOP_CAMPAIGN") {
     // The seller is asked about a campaign that is running now, not about the newest past one.
-    const campaign = campaigns.find((candidate) => lifecycleOfCampaign(candidate) === "ACTIVE");
+    // «أوقف هذا الإعلان» in a conversation means the campaign authorised in this conversation first.
+    const here = new Set(
+      (
+        await db
+          .select({ id: promotionCampaigns.id })
+          .from(promotionCampaigns)
+          .where(and(eq(promotionCampaigns.sellerId, actorId), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
+      ).map((row) => row.id),
+    );
+    const running = campaigns.filter((candidate) => lifecycleOfCampaign(candidate) === "ACTIVE");
+    const campaign = running.find((candidate) => here.has(candidate.campaignId)) ?? running[0];
     if (!campaign)
       return {
         turn: surfaceTurn({ resultSetId, resourceIds: [], prompt: "لا توجد حملة نشطة لك لأوقفها. لم يتغير شيء.", query: query({ view: "CAMPAIGN_LIST" }) }),
@@ -346,11 +576,15 @@ async function lifecycleTurn(input: {
       campaignId: campaign.campaignId,
       title: campaign.subjectTitle,
     });
+    // What a stop now would put back: the whole days left of a fixed price sold with that term
+    // (item 6, 2026-12-18), and the unspent part of a click budget. The stop itself posts it.
+    const returnable = await stopReturnPreview(actorId, campaign.campaignId).catch(() => 0);
+    const returnNote = returnable > 0 ? `ويعود إلى رصيد محفظة الإعلانات ما لم يُستخدم منها: ${moneyOf(returnable, market)} لو أوقفتها الآن` : "ولا يعود أي مبلغ إلى رصيدك";
     return {
       turn: surfaceTurn({
         resultSetId,
         resourceIds: [],
-        prompt: `سأوقف حملة «${campaign.subjectTitle}» (${campaign.statusLabel}). هذا يوقف ظهورها فورًا ولا يعيد أي مبلغ. قل «نعم أوقفها» للتأكيد، أو «لا» للإبقاء عليها.`,
+        prompt: `سأوقف حملة «${campaign.subjectTitle}» (${campaign.statusLabel}). هذا يوقف ظهورها فورًا، ${returnNote}. قل «نعم أوقفها» للتأكيد، أو «لا» للإبقاء عليها.`,
         query: query({ view: "CAMPAIGN_STOP_CONFIRM", campaignId: campaign.campaignId }),
       }),
       taskSession: null,
@@ -450,6 +684,7 @@ async function lifecycleTurn(input: {
       .where(and(eq(listingPromotions.campaignId, owned.campaignId), eq(listingPromotions.sellerId, actorId)));
     const stopped: string[] = [];
     const kept: string[] = [];
+    let returnedMinor = 0;
     for (const row of listings) {
       if (row.status !== "ACTIVE" && row.status !== "PAUSED") {
         kept.push(row.status === "CANCELLED" ? "أحد المواضع ملغى بالفعل" : "أحد المواضع انتهى");
@@ -459,13 +694,16 @@ async function lifecycleTurn(input: {
       // Only the server's own answer counts as success.
       if (outcome.changed) stopped.push(row.id);
       else kept.push("لم يتغير أحد المواضع");
+      returnedMinor += outcome.returnedMinor;
     }
     // A store campaign's placements are its own store_promotions rows. They are stopped in one
     // conditional statement that names the seller and the campaign, so no other row can move.
     let storeStopped: string[] = [];
     let storeStopFailed = false;
     try {
-      storeStopped = await stopStorePlacements({ actorId, market, campaignId: owned.campaignId });
+      const storeStop = await stopStorePlacementsWithRefund({ actorId, market, campaignId: owned.campaignId });
+      storeStopped = storeStop.ids;
+      returnedMinor += storeStop.refundedMinor;
     } catch {
       storeStopFailed = true;
     }
@@ -481,7 +719,7 @@ async function lifecycleTurn(input: {
       ...(storeStopFailed ? ["لم أتمكن من إيقاف مواضع المتجر في هذه الحملة؛ بقيت كما هي."] : []),
       ...kept,
       `حالة الحملة الآن كما يسجلها الخادم: ${status}.`,
-      "الإيقاف لا يعيد أي مبلغ.",
+      ...(stoppedCount ? [returnedMinor > 0 ? `عاد إلى رصيد محفظة الإعلانات ${moneyOf(returnedMinor, market)} (لا تنتقل أموال حقيقية).` : "لم يعد أي مبلغ إلى رصيدك."] : []),
     ]
       .filter(Boolean)
       .join("\n");
@@ -497,6 +735,357 @@ async function lifecycleTurn(input: {
   }
 
   return null;
+}
+
+// ─── Card continuity and extension (2026-12-16) ─────────────────────────────────────────────────
+
+const EXTENSION_TTL_MS = 30 * 60 * 1000;
+
+/** `priceMinor` is the amount quoted to the seller; «موافق» authorises that amount and no other. */
+type PendingExtension = { listingId: string; productId: string; days: number; key: string; priceMinor: number };
+
+/** The renewal the newest assistant message quoted to this seller and is waiting for «موافق». */
+function pendingExtension(conversationId: string, actorId: string, rows: readonly ConversationMessageRow[]): PendingExtension | null {
+  const newest = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).find((row) => row.actor === "ASSISTANT");
+  const record = (newest?.metadata?.adsPendingExtension ?? null) as Record<string, unknown> | null;
+  if (!record || record.conversationId !== conversationId || record.ownerId !== actorId) return null;
+  const askedAt = Date.parse(String(record.askedAt));
+  if (!Number.isFinite(askedAt) || Date.now() - askedAt > EXTENSION_TTL_MS) return null;
+  if (typeof record.listingId !== "string" || typeof record.productId !== "string" || typeof record.key !== "string" || typeof record.days !== "number" || typeof record.priceMinor !== "number") return null;
+  return { listingId: record.listingId, productId: record.productId, days: record.days, key: record.key, priceMinor: record.priceMinor };
+}
+
+/** The seller's own recent listing campaigns, newest first, with the conversation each was bought in. */
+async function recentCampaigns(actorId: string, marketId: string) {
+  const rows = await db
+    .select({
+      promotionId: listingPromotions.id,
+      campaignId: listingPromotions.campaignId,
+      listingId: listingPromotions.listingId,
+      placement: listingPromotions.placementSnapshot,
+      status: listingPromotions.status,
+      expiresAt: listingPromotions.expiresAt,
+      startsAt: listingPromotions.startsAt,
+      durationDaysSnapshot: listingPromotions.durationDaysSnapshot,
+      budgetMinor: listingPromotions.budgetMinor,
+      spentMinor: listingPromotions.spentMinor,
+      unitChargeMinor: listingPromotions.unitChargeMinorSnapshot,
+      idempotencyKey: listingPromotions.idempotencyKey,
+      data: offers.data,
+      conversationId: promotionCampaigns.conversationId,
+    })
+    .from(listingPromotions)
+    .innerJoin(offers, eq(offers.id, listingPromotions.listingId))
+    .leftJoin(promotionCampaigns, eq(promotionCampaigns.id, listingPromotions.campaignId))
+    .where(and(eq(listingPromotions.sellerId, actorId), eq(listingPromotions.marketId, marketId), inArray(listingPromotions.status, ["ACTIVE", "PAUSED", "EXPIRED", "CANCELLED"])))
+    .orderBy(desc(listingPromotions.createdAt), desc(listingPromotions.id))
+    .limit(24);
+  const now = Date.now();
+  // One line per listing and placement: its newest campaign.
+  const seen = new Set<string>();
+  return rows
+    .filter((row) => {
+      const key = `${row.listingId}:${row.placement}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .map((row) => ({ ...row, live: (row.status === "ACTIVE" || row.status === "PAUSED") && row.expiresAt.getTime() > now, title: typeof row.data?.title === "string" ? row.data.title : "إعلان" }));
+}
+
+type RecentCampaign = Awaited<ReturnType<typeof recentCampaigns>>[number];
+
+/**
+ * Which campaign «الحملة السابقة» / «هذه الحملة» means, read from the server: one the sentence names
+ * by its product, then the one this conversation's draft paid for, then the newest bought in this
+ * conversation, then the seller's only one. Several and no name: ask.
+ */
+function campaignMeant(input: { campaigns: RecentCampaign[]; conversationId: string; draftId?: string; message: string }): { status: "ONE"; campaign: RecentCampaign } | { status: "NONE" } | { status: "AMBIGUOUS" } {
+  const { campaigns } = input;
+  if (!campaigns.length) return { status: "NONE" };
+  const text = normalizeAdsSentence(input.message);
+  const named = campaigns.filter((item) => {
+    const title = normalizeAdsSentence(item.title);
+    return title.length >= 3 && text.includes(title);
+  });
+  if (named.length === 1) return { status: "ONE", campaign: named[0]! };
+  const fromDraft = input.draftId ? campaigns.find((item) => item.idempotencyKey === `ads-wallet:${input.draftId}`) : undefined;
+  if (fromDraft) return { status: "ONE", campaign: fromDraft };
+  const here = campaigns.find((item) => item.conversationId === input.conversationId);
+  if (here) return { status: "ONE", campaign: here };
+  if (campaigns.length === 1) return { status: "ONE", campaign: campaigns[0]! };
+  return { status: "AMBIGUOUS" };
+}
+
+const day = (date: Date) => date.toISOString().slice(0, 10);
+
+function noticeOutcome(actorId: string, prompt: string, view: string, extra: Record<string, unknown> = {}, refusal: string | null = null): AdsTurnOutcome {
+  return {
+    turn: surfaceTurn({ resultSetId: randomUUID(), resourceIds: [], prompt, query: { kind: "ADS_CAMPAIGN", ownerId: actorId, view, ...extra } }),
+    taskSession: null,
+    pendingStop: null,
+    card: null,
+    refusal,
+  };
+}
+
+/**
+ * «مدّد الحملة السابقة» / «زد ميزانية الحملة» / «جدّد الحملة». A fixed-price campaign's window is
+ * fixed once it starts (a database rule: a new purchase is a new campaign), so a live campaign is
+ * not stretched: the seller is told when it ends and how to renew it then. An ended or stopped
+ * campaign is renewed as a new paid period on the same product and placement, with nothing re-entered.
+ */
+async function extensionQuoteTurn(input: { conversationId: string; actorId: string; market: Market; message: string; days?: number; draftId?: string; budget?: boolean; amount?: number }): Promise<AdsTurnOutcome> {
+  const campaigns = await recentCampaigns(input.actorId, input.market.id);
+  const meant = campaignMeant({ campaigns, conversationId: input.conversationId, draftId: input.draftId, message: input.message });
+  const where = (placement: string) => AD_PLACEMENT_LABELS[placement as keyof typeof AD_PLACEMENT_LABELS] ?? placement;
+  if (meant.status === "NONE")
+    return noticeOutcome(input.actorId, "لا توجد لديك حملة سابقة لأجددها. أستطيع تجهيز حملة جديدة لأي منتج من منتجاتك. لم يُخصم شيء.", "EXTEND_NONE", {}, "NO_CAMPAIGN");
+  if (meant.status === "AMBIGUOUS")
+    return noticeOutcome(
+      input.actorId,
+      [
+        "أي حملة تقصد؟",
+        ...campaigns.map((item, index) => `${index + 1}. «${item.title}» على ${where(item.placement)} ${item.live ? `قائمة حتى ${day(item.expiresAt)}` : "انتهت"}`),
+        `قل مثلًا: «جدّد حملة ${campaigns[0]!.title} أسبوعًا». لم يُخصم شيء.`,
+      ].join("\n"),
+      "EXTEND_PICK",
+      { promotionIds: campaigns.map((item) => item.promotionId) },
+      "AMBIGUOUS_CAMPAIGN",
+    );
+  const campaign = meant.campaign;
+  // More budget for a live per-click campaign (2026-12-18). A fixed-price campaign has no budget to
+  // raise; it is answered as before (its window is fixed, renew it when it ends).
+  if (input.budget && campaign.live && campaign.budgetMinor != null && campaign.unitChargeMinor != null)
+    return raiseQuoteTurn({ ...input, campaign: { ...campaign, budgetMinor: campaign.budgetMinor, unitChargeMinor: campaign.unitChargeMinor } });
+  const periods = (await adsCatalogRows(input.market.id)).filter((row) => row.placement === campaign.placement && row.pricingUnit === "PERIOD" && row.available).sort((a, b) => a.durationDays - b.durationDays);
+  const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
+  const choices = periods.map((row) => `${row.durationDays} يومًا بـ${money(row.priceMinor)}`).join("، ");
+  if (campaign.live)
+    return noticeOutcome(
+      input.actorId,
+      [
+        `حملة «${campaign.title}» على ${where(campaign.placement)} قائمة حتى ${day(campaign.expiresAt)}.`,
+        "مدة الحملة القائمة ثابتة بعد بدئها، فلا أمددها ولا أكرر الموضع نفسه الآن، ولم يُخصم شيء.",
+        `عند انتهائها قل «جدّد الحملة» وأجهز التجديد بالمنتج والموضع نفسيهما دون إعادة أي اختيار${choices ? ` (المتاح: ${choices})` : ""}. وإن أردت ظهورًا أكثر الآن أستطيع إضافة موضع آخر للمنتج نفسه.`,
+      ].join("\n"),
+      "EXTEND_LIVE",
+      { promotionId: campaign.promotionId, expiresAt: campaign.expiresAt.toISOString() },
+      "LIVE_WINDOW_FIXED",
+    );
+  if (!periods.length)
+    return noticeOutcome(input.actorId, `موضع «${where(campaign.placement)}» لا يُباع بمدة ثابتة الآن، فلا أجدد هذه الحملة. لم يُخصم شيء.`, "EXTEND_REFUSED", { promotionId: campaign.promotionId }, "NOT_FIXED_PRICE");
+  // One question at a time: without a duration, ask for it and list what the catalog sells.
+  if (!input.days)
+    return noticeOutcome(
+      input.actorId,
+      `حملة «${campaign.title}» على ${where(campaign.placement)} انتهت. لكم يوم تريد تجديدها؟ المتاح من الكتالوج: ${choices}. قل مثلًا «جدّد الحملة أسبوعًا».`,
+      "EXTEND_DAYS",
+      { promotionId: campaign.promotionId },
+    );
+  const period = periods.find((row) => row.durationDays === input.days);
+  if (!period)
+    return noticeOutcome(input.actorId, `لا يبيع الكتالوج ${input.days} يومًا على ${where(campaign.placement)}. المتاح: ${choices}. لم يُخصم شيء.`, "EXTEND_DAYS", { promotionId: campaign.promotionId }, "DURATION_NOT_SOLD");
+  const wallet = await readAdWallet(input.actorId, input.market).catch(() => null);
+  // A wallet that cannot be read is not a wallet that is short: say so, and quote nothing to approve.
+  if (wallet?.status !== "AVAILABLE")
+    return noticeOutcome(
+      input.actorId,
+      `تجديد حملة «${campaign.title}» لمدة ${period.durationDays} يومًا بسعر ${money(period.priceMinor)}، لكني لا أستطيع قراءة رصيد محفظة الإعلانات الآن، فلا أطلب موافقتك على الخصم. لم يُخصم شيء، وجرّب لاحقًا.`,
+      "EXTEND_REFUSED",
+      { promotionId: campaign.promotionId },
+      "WALLET_UNAVAILABLE",
+    );
+  const available = wallet.availableMinor;
+  const enough = available >= period.priceMinor;
+  const key = `renew-${campaign.promotionId}-${randomUUID()}`;
+  const prompt = [
+    `تجديد حملة «${campaign.title}» على ${where(campaign.placement)} لمدة ${period.durationDays} يومًا، تبدأ عند موافقتك.`,
+    `السعر من كتالوج السوق: ${money(period.priceMinor)}. المنتج والموضع كما في الحملة السابقة، دون إعادة أي اختيار.`,
+    ...[await walletRefundTerm(period.productId)].filter((line): line is string => !!line),
+    enough ? `رصيد المحفظة التجريبي يكفي (المتاح ${money(available)}). قل «موافق» لأخصم المبلغ وأبدأ الحملة.` : `الرصيد لا يكفي: ينقص ${money(period.priceMinor - available)}. لم يُخصم شيء.`,
+  ].join("\n");
+  return noticeOutcome(
+    input.actorId,
+    prompt,
+    "EXTEND_REVIEW",
+    {
+      promotionId: campaign.promotionId,
+      productId: period.productId,
+      days: period.durationDays,
+      priceMinor: period.priceMinor,
+      ...(enough
+        ? { adsPendingExtension: { conversationId: input.conversationId, ownerId: input.actorId, listingId: campaign.listingId, productId: period.productId, days: period.durationDays, priceMinor: period.priceMinor, key, askedAt: new Date().toISOString() } }
+        : {}),
+    },
+    enough ? null : "INSUFFICIENT",
+  );
+}
+
+type PendingRaise = { promotionId: string; amountMinor: number; budgetMinor: number; key: string };
+
+/** The budget raise the newest assistant message quoted to this seller and is waiting for «موافق». */
+function pendingRaise(conversationId: string, actorId: string, rows: readonly ConversationMessageRow[]): PendingRaise | null {
+  const newest = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).find((row) => row.actor === "ASSISTANT");
+  const record = (newest?.metadata?.adsPendingRaise ?? null) as Record<string, unknown> | null;
+  if (!record || record.conversationId !== conversationId || record.ownerId !== actorId) return null;
+  const askedAt = Date.parse(String(record.askedAt));
+  if (!Number.isFinite(askedAt) || Date.now() - askedAt > EXTENSION_TTL_MS) return null;
+  if (typeof record.promotionId !== "string" || typeof record.key !== "string" || typeof record.amountMinor !== "number" || typeof record.budgetMinor !== "number") return null;
+  return { promotionId: record.promotionId, amountMinor: record.amountMinor, budgetMinor: record.budgetMinor, key: record.key };
+}
+
+/**
+ * «زد ميزانية حملتي 3 دنانير» on a live per-click campaign: with no sum, name the budget and what was
+ * spent and ask how much; with a sum, quote the new total, how the raise is spread over the days left,
+ * the unchanged click price and the wallet. Nothing is reserved until «موافق».
+ */
+async function raiseQuoteTurn(input: {
+  conversationId: string;
+  actorId: string;
+  market: Market;
+  amount?: number;
+  campaign: RecentCampaign & { budgetMinor: number; unitChargeMinor: number };
+}): Promise<AdsTurnOutcome> {
+  const { campaign } = input;
+  const where = AD_PLACEMENT_LABELS[campaign.placement as keyof typeof AD_PLACEMENT_LABELS] ?? campaign.placement;
+  const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US", { maximumFractionDigits: input.market.minorUnitScale })} ${input.market.currencyCode}`;
+  const daysLeft = campaignDaysLeft(campaign, new Date());
+  if (input.amount === undefined)
+    return noticeOutcome(
+      input.actorId,
+      [
+        `حملة «${campaign.title}» على ${where} تعمل بميزانية ${money(campaign.budgetMinor)} (صُرف منها ${money(campaign.spentMinor)}) حتى ${day(campaign.expiresAt)}.`,
+        `كم تريد أن تضيف إلى ميزانيتها؟ قل مثلًا «زد ميزانية حملتي 3 دنانير». لم يُخصم شيء.`,
+      ].join("\n"),
+      "RAISE_AMOUNT",
+      { promotionId: campaign.promotionId },
+    );
+  const amountMinor = Math.round(input.amount * 10 ** input.market.minorUnitScale);
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < campaign.unitChargeMinor)
+    return noticeOutcome(input.actorId, `المبلغ المضاف يجب ألا يقل عن سعر نقرة واحدة (${money(campaign.unitChargeMinor)}). لم يُخصم شيء.`, "RAISE_REFUSED", { promotionId: campaign.promotionId }, "AMOUNT_INVALID");
+  const wallet = await readAdWallet(input.actorId, input.market).catch(() => null);
+  if (wallet?.status !== "AVAILABLE")
+    return noticeOutcome(
+      input.actorId,
+      `زيادة ميزانية حملة «${campaign.title}» بـ${money(amountMinor)}، لكني لا أستطيع قراءة رصيد محفظة الإعلانات الآن، فلا أطلب موافقتك على الحجز. لم يُخصم شيء، وجرّب لاحقًا.`,
+      "RAISE_REFUSED",
+      { promotionId: campaign.promotionId },
+      "WALLET_UNAVAILABLE",
+    );
+  const enough = wallet.availableMinor >= amountMinor;
+  const dailyAdd = Math.floor(amountMinor / Math.max(1, daysLeft));
+  const key = `raise-${campaign.promotionId}-${randomUUID()}`;
+  const prompt = [
+    `إضافة ${money(amountMinor)} إلى ميزانية حملة «${campaign.title}» على ${where}: تصبح الميزانية ${money(campaign.budgetMinor + amountMinor)}.`,
+    `تُوزَّع الإضافة على ما بقي من الحملة (${daysLeft} أيام)، أي ${money(dailyAdd)} أكثر لكل يوم، وما لا يُصرف منها يعود إلى رصيدك عند انتهاء الحملة أو إيقافها. سعر النقرة يبقى ${money(campaign.unitChargeMinor)}.`,
+    enough
+      ? `رصيد المحفظة التجريبي يكفي (المتاح ${money(wallet.availableMinor)}). قل «موافق» لأحجز المبلغ.`
+      : `الرصيد لا يكفي: ينقص ${money(amountMinor - wallet.availableMinor)}. لم يُخصم شيء.`,
+  ].join("\n");
+  return noticeOutcome(
+    input.actorId,
+    prompt,
+    "RAISE_REVIEW",
+    {
+      promotionId: campaign.promotionId,
+      amountMinor,
+      ...(enough
+        ? { adsPendingRaise: { conversationId: input.conversationId, ownerId: input.actorId, promotionId: campaign.promotionId, amountMinor, budgetMinor: campaign.budgetMinor, key, askedAt: new Date().toISOString() } }
+        : {}),
+    },
+    enough ? null : "INSUFFICIENT",
+  );
+}
+
+/** The seller's «موافق» to a quoted raise: one idempotent reserve from the wallet. */
+async function raiseApprovalTurn(input: { conversationId: string; actorId: string; market: Market; pending: PendingRaise }): Promise<AdsTurnOutcome> {
+  const result = await raiseCampaignBudgetFromWallet({
+    actorId: input.actorId,
+    market: input.market,
+    promotionId: input.pending.promotionId,
+    amountMinor: input.pending.amountMinor,
+    idempotencyKey: input.pending.key,
+    expectedBudgetMinor: input.pending.budgetMinor,
+  });
+  const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US", { maximumFractionDigits: input.market.minorUnitScale })} ${input.market.currencyCode}`;
+  if (result.status === "REFUSED")
+    return noticeOutcome(
+      input.actorId,
+      result.code === "BUDGET_CHANGED" ? `${result.message} قل «زد ميزانية حملتي» مع المبلغ لأعرضها عليك من جديد.` : result.message,
+      "RAISE_REFUSED",
+      { code: result.code },
+      result.code,
+    );
+  const prompt = result.created
+    ? `بموافقتك حجزتُ ${money(result.amountMinor)} إضافية من رصيدك التجريبي (لا تنتقل أموال حقيقية). ميزانية الحملة الآن ${money(result.budgetMinor)}، والمتاح في محفظتك ${money(result.availableMinor)}.`
+    : ["هذه الزيادة حُجزت من قبل بالموافقة نفسها؛ لم أحجز مرة ثانية.", replayStateNote(result.campaignStatus)].filter(Boolean).join(" ");
+  return noticeOutcome(input.actorId, prompt, "RAISED", { promotionId: result.promotionId });
+}
+
+/** The seller's «موافق» to a quoted renewal: one idempotent wallet payment for a new period. */
+async function extensionApprovalTurn(input: { conversationId: string; actorId: string; market: Market; pending: PendingExtension }): Promise<AdsTurnOutcome> {
+  const result = await payCampaignFromWallet({
+    actorId: input.actorId,
+    market: input.market,
+    listingId: input.pending.listingId,
+    productId: input.pending.productId,
+    idempotencyKey: input.pending.key,
+    conversationId: input.conversationId,
+    expectedAmountMinor: input.pending.priceMinor,
+  });
+  const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
+  if (result.status === "REFUSED")
+    return noticeOutcome(
+      input.actorId,
+      result.code === "PRICE_CHANGED" ? `${result.message} قل «جدّد الحملة» لأعرض عليك التجديد بالسعر الجديد.` : result.message,
+      "EXTEND_REFUSED",
+      { code: result.code },
+      result.code,
+    );
+  const prompt = result.created
+    ? `بموافقتك خصمتُ ${money(result.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية) وجدّدتُ الحملة ${input.pending.days} يومًا. المتاح الآن ${money(result.availableMinor)}.`
+    : ["هذا التجديد تم من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.", replayStateNote(result.campaignStatus)].filter(Boolean).join(" ");
+  return noticeOutcome(input.actorId, prompt, "EXTENDED", { promotionId: result.promotionId, campaignId: result.campaignId });
+}
+
+/** A replayed payment names the campaign's state now when it is no longer live, so a retry never
+ * tells the seller that a paused, cancelled or ended campaign is running. */
+const REPLAY_STATE_AR: Record<string, string> = {
+  PAUSED: "الحملة الآن موقوفة مؤقتًا، ولا تظهر حتى تستأنفها.",
+  CANCELLED: "الحملة الآن ملغاة ولا تظهر.",
+  EXPIRED: "الحملة الآن منتهية ولا تظهر.",
+  BUDGET_EXHAUSTED: "الحملة الآن استنفدت ميزانيتها ولا تظهر.",
+  PAYMENT_FAILED: "الحملة الآن متوقفة لتعذّر الدفع ولا تظهر.",
+};
+function replayStateNote(status: string | undefined): string | null {
+  return status ? REPLAY_STATE_AR[status] ?? null : null;
+}
+
+/** «أخفِ بطاقة الحملة»: the card leaves the conversation; the campaign, its draft and its money stay. */
+async function hideCardTurn(input: { conversationId: string; actorId: string; restored: ReturnType<typeof restoreAdsTurn> }): Promise<AdsTurnOutcome | null> {
+  if (!input.restored) {
+    const [linked] = await db
+      .select({ id: promotionCampaigns.id })
+      .from(promotionCampaigns)
+      .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
+      .limit(1);
+    // No campaign card of this seller in this conversation: another card's hide is not ours.
+    if (!linked) return null;
+  }
+  const taskSession = input.restored ? serializeTaskSession(input.restored.state) : null;
+  return {
+    turn: surfaceTurn({
+      resultSetId: randomUUID(),
+      resourceIds: [],
+      prompt: "أخفيتُ بطاقة الحملة من المحادثة. الحملة نفسها لم تتغير ولم تُحذف، ولم يُخصم شيء. قل «أعد بطاقة حملتي» لتعود بآخر حالة على الخادم.",
+      query: { kind: "ADS_CAMPAIGN", ownerId: input.actorId, view: "CARD_HIDDEN", ...(taskSession ? { taskSession } : {}) },
+    }),
+    taskSession,
+    pendingStop: null,
+    card: null,
+    refusal: null,
+  };
 }
 
 /**
@@ -515,14 +1104,91 @@ export async function adsCampaignConversationTurn(input: {
   forced?: AdsConversationAction;
   subjectId?: string;
 }): Promise<AdsTurnOutcome | null> {
-  const action = input.forced ?? adsCampaignAction(input.message);
+  let action = input.forced ?? adsCampaignAction(input.message);
+  let pickedSubjectId: string | undefined;
   const rows = await conversationRows(input.conversationId);
   const restored = restoreAdsTurn({ conversationId: input.conversationId, rows });
+  // «اعرض البطاقة», «أخفِ البطاقة», «جدد» or «renew» with no campaign word are Ads sentences only in a
+  // conversation that already holds this seller's campaign; anywhere else (a bank card, a reward
+  // card, «renew my passport») they keep their own routing and no Ads notice answers them.
+  if (
+    !input.forced &&
+    action &&
+    (action.kind === "SHOW_CARD" || action.kind === "HIDE_CARD" || action.kind === "EXTEND") &&
+    !/(?:حمل|اعلان|ترويج|campaign|\bads?\b)/iu.test(normalizeAdsSentence(input.message)) &&
+    !restored
+  ) {
+    const [linked] = await db
+      .select({ id: promotionCampaigns.id })
+      .from(promotionCampaigns)
+      .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
+      .limit(1);
+    if (!linked && !pendingExtension(input.conversationId, input.actorId, rows)) action = null;
+  }
+  // The answer to «أي منتج تقصد؟»: «الثاني» or the product's name opens the campaign for it. Only
+  // a choice list this conversation showed this seller, as its latest answer, is answered this way.
+  if (!action) {
+    const pending = await pendingSubjectPick(input.conversationId, input.actorId, rows);
+    if (pending) {
+      const pick = await resolveListingForCampaign({ conversationId: input.conversationId, actorId: input.actorId, marketId: input.market.id, message: input.message });
+      if (pick.status === "CHOSEN" && pick.via !== "ONLY_ONE") {
+        action = { kind: "OPEN", campaignType: "PRODUCT" };
+        pickedSubjectId = pick.id;
+      }
+    }
+  }
+  // «موافق» right after a quoted extension authorises that extension, and nothing else.
+  if (action && (action.kind === "APPROVE" || (action.kind === "CONFIRM_STOP" && /(?:موافق|وافق|اعتمد|نعم|اكيد|تمام)/u.test(normalizeAdsSentence(input.message))))) {
+    const extension = pendingExtension(input.conversationId, input.actorId, rows);
+    // The renewal quote is the newest assistant message, so this «موافق» answers it and not an older stop.
+    if (extension && adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status !== "PENDING")
+      return extensionApprovalTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, pending: extension });
+    const raise = pendingRaise(input.conversationId, input.actorId, rows);
+    if (raise && adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status !== "PENDING")
+      return raiseApprovalTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, pending: raise });
+  }
+  if (action?.kind === "EXTEND")
+    return extensionQuoteTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, message: input.message, days: action.days, draftId: restored?.draft.draftId, budget: action.budget === true, amount: action.amount });
+  if (action?.kind === "HIDE_CARD") return hideCardTurn({ conversationId: input.conversationId, actorId: input.actorId, restored });
+  let showCard = false;
+  if (action?.kind === "SHOW_CARD") {
+    if (restored) {
+      // The card is rebuilt from the stored draft and the server's own rows, never from the old card.
+      action = { kind: "RESUME_DRAFT" };
+      showCard = true;
+    } else {
+      const [linked] = await db
+        .select({ id: promotionCampaigns.id })
+        .from(promotionCampaigns)
+        .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.marketId, input.market.id), eq(promotionCampaigns.conversationId, input.conversationId), notBirdCampaign()))
+        .orderBy(desc(promotionCampaigns.createdAt))
+        .limit(1);
+      const [latest] = linked
+        ? [linked]
+        : await db
+            .select({ id: promotionCampaigns.id })
+            .from(promotionCampaigns)
+            .where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.marketId, input.market.id), notBirdCampaign()))
+            .orderBy(desc(promotionCampaigns.createdAt))
+            .limit(1);
+      if (!latest) return noticeOutcome(input.actorId, "لا توجد لديك حملة لأعرض بطاقتها. أستطيع تجهيز حملة جديدة لأي منتج من منتجاتك.", "NO_CAMPAIGN", {}, "NO_CAMPAIGN");
+      return lifecycleTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, action: { kind: "CAMPAIGN_DETAILS", campaignId: latest.id }, rows, state: null });
+    }
+  }
   // A slot, a duration or a budget question is an Ads turn only inside a campaign this
   // conversation already holds: outside it, the rest of the conversation keeps its routing.
   // An approval word is an Ads approval only inside a campaign this conversation already holds;
   // elsewhere it belongs to a negotiation, a deal or another review.
   if (!restored && action && ["SLOT", "DAYS", "BUDGET", "APPROVE"].includes(action.kind)) return null;
+  // «موافق» alone is both a stop confirmation and an approval word. With no stop pending and a
+  // campaign draft open in this conversation, it is the seller authorising that draft.
+  if (
+    action?.kind === "CONFIRM_STOP" &&
+    restored &&
+    /(?:موافق|وافق|اعتمد)/u.test(normalizeAdsSentence(input.message)) &&
+    adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status === "NONE"
+  )
+    action = { kind: "APPROVE" };
   // A bare yes/no answers a stop question only when one is pending in this conversation.
   if (
     action &&
@@ -536,7 +1202,7 @@ export async function adsCampaignConversationTurn(input: {
     // Defer to the promotion turn only when a commerce promotion review is pending in this
     // conversation; otherwise the Ads stop flow keeps its own «no pending stop» answer.
     if (action.kind === "CONFIRM_STOP" || action.kind === "CANCEL_STOP") {
-      const sets = await db.select().from(aiResultSets).where(eq(aiResultSets.conversationId, input.conversationId)).orderBy(desc(aiResultSets.createdAt)).limit(1);
+      const sets = await db.select({ query: aiResultSets.query }).from(aiResultSets).where(eq(aiResultSets.conversationId, input.conversationId)).orderBy(desc(aiResultSets.createdAt)).limit(1);
       const latestQuery = (sets[0]?.query ?? null) as { kind?: unknown; ownerId?: unknown; action?: unknown; status?: unknown } | null;
       const hasPendingCommerceReview =
         latestQuery?.kind === "COMMERCE" &&
@@ -596,14 +1262,49 @@ export async function adsCampaignConversationTurn(input: {
         refusal: "NO_DRAFT",
       };
     }
-    note.push("هذه هي الحملة التي كنا نجهزها، باختياراتك المحفوظة.");
+    note.push(showCard ? "هذه بطاقة حملتك من جديد، بآخر حالة محفوظة على الخادم." : "هذه هي الحملة التي كنا نجهزها، باختياراتك المحفوظة.");
   }
 
   if (resolved.kind === "OPEN") {
     // A named shelf shape already set the type and the subject kind; it is not overwritten here.
     if (!shelfNamed) draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
     const kind = shelfNamed ? SHELF_PROFILES[shelfNamed].subject : resolved.campaignType === "STORE" ? "STORE" : "LISTING";
-    const subjectId = input.subjectId ?? draft.subjectId;
+    let subjectId = input.subjectId ?? pickedSubjectId ?? null;
+    if (!subjectId && kind === "LISTING") {
+      // Scenarios A–C: «المنتج الذي نشرته قبل يومين», «هالمنتج», «نفس المنتج السابق» are resolved
+      // over the seller's own published listings; a sentence that names none keeps the draft's.
+      const pick = await resolveListingForCampaign({ conversationId: input.conversationId, actorId: input.actorId, marketId: input.market.id, message: input.message });
+      if (pick.status === "CHOSEN") subjectId = pick.id;
+      else if (pick.status === "ASK")
+        return {
+          turn: surfaceTurn({
+            resultSetId: randomUUID(),
+            resourceIds: pick.ids,
+            prompt: pick.prompt,
+            query: {
+              kind: "ADS_CAMPAIGN",
+              ownerId: input.actorId,
+              view: "SUBJECT_PICK",
+              subjectIds: pick.ids,
+              campaignType: "PRODUCT",
+              adsSubjectPick: subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids: pick.ids, campaignType: "PRODUCT" }),
+            },
+          }),
+          taskSession: null,
+          pendingStop: null,
+          card: null,
+          refusal: null,
+        };
+      else if (pick.status === "NONE")
+        return {
+          turn: surfaceTurn({ resultSetId: randomUUID(), resourceIds: [], prompt: pick.prompt, query: { kind: "ADS_CAMPAIGN", ownerId: input.actorId, view: "NO_SUBJECT" } }),
+          taskSession: null,
+          pendingStop: null,
+          card: null,
+          refusal: "NO_SUBJECT",
+        };
+      else subjectId = draft.subjectId ?? null;
+    } else if (!subjectId) subjectId = draft.subjectId ?? null;
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind, subjectId });
     if (!owned.others.length)
       return {
@@ -627,7 +1328,14 @@ export async function adsCampaignConversationTurn(input: {
           resultSetId: randomUUID(),
           resourceIds: owned.others.map((item) => item.id),
           prompt: `أي ${kind === "STORE" ? "متجر" : "إعلان"} تريد ترويجه؟\n${owned.others.map((item, index) => `${index + 1}. «${item.title}»`).join("\n")}\nقل مثلًا «الأول».`,
-          query: { kind: "ADS_CAMPAIGN", ownerId: input.actorId, view: "SUBJECT_PICK", subjectIds: owned.others.map((item) => item.id) },
+          query: {
+            kind: "ADS_CAMPAIGN",
+            ownerId: input.actorId,
+            view: "SUBJECT_PICK",
+            subjectIds: owned.others.map((item) => item.id),
+            campaignType: kind === "STORE" ? "STORE" : "PRODUCT",
+            adsSubjectPick: subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids: owned.others.map((item) => item.id), campaignType: kind === "STORE" ? "STORE" : "PRODUCT" }),
+          },
         }),
         taskSession: null,
         pendingStop: null,
@@ -636,6 +1344,14 @@ export async function adsCampaignConversationTurn(input: {
       };
     }
     draft = applyDraftChoice(draft, { kind: "SUBJECT", subjectId: owned.subject.id, subjectTitle: owned.subject.title }).draft;
+    if (owned.subject.kind === "LISTING") {
+      // An existing campaign on this product is shown, never silently duplicated.
+      const live = await liveCampaignOn(owned.subject.id);
+      if (live.length)
+        note.push(
+          `«${owned.subject.title}» عليه حملة ${live.map((row) => `${row.status === "ACTIVE" ? "نشطة" : row.status === "PAUSED" ? "موقوفة مؤقتًا" : "بانتظار الدفع"} في «${AD_PLACEMENT_LABELS[row.placement as keyof typeof AD_PLACEMENT_LABELS] ?? row.placement}» حتى ${row.expiresAt.toISOString().slice(0, 10)}`).join("، ")}. لن أنشئ حملة مكررة على الموضع نفسه؛ قل «تفاصيل الحملة» لرؤيتها.`,
+        );
+    }
   }
 
   if (resolved.kind === "SLOT") {
@@ -650,6 +1366,30 @@ export async function adsCampaignConversationTurn(input: {
     const kind = draft.campaignType === "STORE" ? "STORE" : "LISTING";
     const owned = await ownSubject({ actorId: input.actorId, marketId: input.market.id, kind });
     if (owned.subject) draft = applyDraftChoice(draft, { kind: "SUBJECT", subjectId: owned.subject.id, subjectTitle: owned.subject.title }).draft;
+    else if (owned.others.length > 1) {
+      // Still no product chosen: the one missing answer is asked again, never guessed, and no
+      // campaign is prepared or priced for a product the seller did not pick.
+      const ids = owned.others.slice(0, 8).map((item) => item.id);
+      return {
+        turn: surfaceTurn({
+          resultSetId: randomUUID(),
+          resourceIds: ids,
+          prompt: `قبل ذلك: أي ${kind === "STORE" ? "متجر" : "منتج"} تريد ترويجه؟\n${owned.others.slice(0, 8).map((item, index) => `${index + 1}. «${item.title}»`).join("\n")}\nقل مثلًا «الأول».`,
+          query: {
+            kind: "ADS_CAMPAIGN",
+            ownerId: input.actorId,
+            view: "SUBJECT_PICK",
+            subjectIds: ids,
+            campaignType: kind === "STORE" ? "STORE" : "PRODUCT",
+            adsSubjectPick: subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids, campaignType: kind === "STORE" ? "STORE" : "PRODUCT" }),
+          },
+        }),
+        taskSession: null,
+        pendingStop: null,
+        card: null,
+        refusal: null,
+      };
+    }
   }
   if (!draft.slot) {
     const preferred: AdSlot[] = ["MAIN", "SIDEBAR", "TOP_BAR"];
@@ -663,7 +1403,7 @@ export async function adsCampaignConversationTurn(input: {
     if (configured) draft = applyDraftChoice(draft, { kind: "SLOT", slot: configured }).draft;
   }
 
-  const quote: CampaignQuote = quoteCampaignDraft({ draft, catalog, wallet: await adsWalletSnapshot() });
+  const quote: CampaignQuote = quoteCampaignDraft({ draft, catalog, wallet: await adsWalletSnapshot(input.actorId, input.market) });
   const actor: TaskActor = {
     actorId: input.actorId,
     role: "SELLER",
@@ -732,11 +1472,84 @@ export async function adsCampaignConversationTurn(input: {
   }
 
   const lines: string[] = [...note];
+  // Merchant authorisation («وافقت»/«فعّل») pays the quoted fixed price from the sandbox wallet, in
+  // one idempotent transaction keyed by this draft. A creative still waits for its reviewer: payment
+  // never approves a creative, and a listing under review is not shown by any placement.
+  let walletPayment: Awaited<ReturnType<typeof payCampaignFromWallet>> | null = null;
+  const storeDraft = draft.campaignType === "STORE";
+  if (
+    resolved.kind === "APPROVE" &&
+    quote.status === "QUOTED" &&
+    quote.budget.status === "SUFFICIENT" &&
+    draft.subjectId &&
+    quote.lines.length === 1 &&
+    storeDraft &&
+    // A store card is built by the server from the store's name and its own product photo; the
+    // owner writes no creative, so there is no creative record to wait for (2026-12-18).
+    !quote.lines[0]!.perClickMinor
+  ) {
+    walletPayment = await payStoreCampaignFromWallet({
+      actorId: input.actorId,
+      market: input.market,
+      businessId: draft.subjectId,
+      productId: quote.lines[0]!.productId,
+      idempotencyKey: draft.draftId,
+      conversationId: input.conversationId,
+      ...(restored?.shownTotalMinor != null ? { expectedAmountMinor: restored.shownTotalMinor } : {}),
+    });
+  } else if (
+    resolved.kind === "APPROVE" &&
+    quote.status === "QUOTED" &&
+    quote.budget.status === "SUFFICIENT" &&
+    draft.subjectId &&
+    !storeDraft &&
+    quote.lines.length === 1 &&
+    // Payment only after the creative is on record for a reviewer, so a paid campaign can never
+    // serve unreviewed.
+    review !== null
+  ) {
+    walletPayment = await payCampaignFromWallet({
+      actorId: input.actorId,
+      market: input.market,
+      listingId: draft.subjectId,
+      productId: quote.lines[0]!.productId,
+      idempotencyKey: draft.draftId,
+      conversationId: input.conversationId,
+      ...(quote.lines[0]!.perClickMinor ? { days: quote.lines[0]!.days } : {}),
+      // The total the seller was shown before this «موافق»; a different total today is asked again.
+      ...(restored?.shownTotalMinor != null ? { expectedAmountMinor: restored.shownTotalMinor } : {}),
+    });
+  }
   if (quote.status === "QUOTED") {
     lines.push(
       `حملة ${card.title}${draft.subjectTitle ? ` لـ«${draft.subjectTitle}»` : ""}: ${card.slot.label ?? "موضع غير محدد"} لمدة ${draft.days} يومًا.`,
-      `السعر من كتالوج السوق: ${(quote.totalMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`,
+      ...(quote.lines[0]?.perClickMinor
+        ? [
+            `تُدفع لكل نقرة مؤهلة ${moneyOf(quote.lines[0].perClickMinor, input.market)} من كتالوج السوق، وأحجز من محفظتك ميزانية ${moneyOf(quote.lines[0].unitPriceMinor, input.market)} لكل يوم، أي ${moneyOf(quote.totalMinor, input.market)} لـ${draft.days} يومًا.`,
+            "لا يُخصم من المحجوز إلا النقرة المؤهلة: النقرات غير الصالحة ونقراتك أنت لا تُحسب، ولا يتجاوز الصرف ميزانية اليوم، والمتبقي يعود لرصيدك عند انتهاء المدة أو إيقاف الحملة.",
+          ]
+        : [
+            `السعر من كتالوج السوق: ${(quote.totalMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`,
+            ...[await walletRefundTerm(quote.lines[0]?.productId)].filter((line): line is string => !!line),
+          ]),
     );
+    // Before the seller authorises: which season a seasonal run covers, and whether the category's
+    // single sponsorship is free. The paying transaction checks both again under a lock.
+    const placement = quote.lines[0]?.placement;
+    if (placement === "SEASONAL") {
+      const season = seasonForRun(input.market.id, new Date(), draft.days ?? 0);
+      const next = season ? [] : upcomingSeasons(input.market.id, new Date(), 2);
+      lines.push(
+        season
+          ? `هذه المدة تغطي موسم «${season.labelAr}».${season.approximate ? " موعد هذا الموسم تقريبي حتى يُعتمد." : ""}`
+          : `لا يوجد موسم في هذه المدة، فلن تُباع الحملة الموسمية الآن.${next.length ? ` المواسم القادمة: ${next.map((item) => `${item.labelAr} (${item.startsOn})`).join("، ")}.` : ""}`,
+      );
+    }
+    if (placement === "CATEGORY_SPONSORSHIP" && draft.subjectId) {
+      const holder = await categorySponsorFor(input.market.id, draft.subjectId, draft.days ?? 0);
+      if (holder) lines.push(`رعاية فئة هذا المنتج محجوزة حتى ${holder.toISOString().slice(0, 10)}، والرعاية لمعلن واحد في الوقت نفسه.`);
+      else lines.push("فئة هذا المنتج متاحة للرعاية في هذه المدة، ولمعلن واحد فقط.");
+    }
     lines.push(quote.budget.status === "WALLET_UNAVAILABLE" ? NO_WALLET : quote.budget.status === "SUFFICIENT" ? "رصيد المحفظة يكفي هذه الحملة." : `الرصيد لا يكفي: ينقص ${(quote.budget.shortfallMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`);
   } else {
     lines.push(quote.message);
@@ -753,6 +1566,46 @@ export async function adsCampaignConversationTurn(input: {
   // The recorded review is told to the seller: a creative that passed the content rules still waits
   // for a reviewer, so nothing is shown to anyone until it is approved.
   if (review && !review.servable) lines.push("الإعلان اجتاز قواعد المحتوى، وسيُراجَع قبل أن يظهر لأي أحد.");
+  if (walletPayment) {
+    const amount = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
+    lines.length = note.length;
+    if (walletPayment.status === "PAID") {
+      card.payment = {
+        ...card.payment,
+        state: "WALLET_CHARGED",
+        availableMinor: walletPayment.availableMinor,
+        shortfallMinor: 0,
+        message: "دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة.",
+      };
+      lines.push(
+        walletPayment.created
+          ? walletPayment.perClickMinor
+            ? `بموافقتك حجزتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي ميزانيةً للنقرات (لا تنتقل أموال حقيقية). يُخصم منها ${amount(walletPayment.perClickMinor)} لكل نقرة مؤهلة فقط. المتاح الآن ${amount(walletPayment.availableMinor)}.`
+            : `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`
+          : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
+        `حملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
+        (!walletPayment.created && replayStateNote(walletPayment.campaignStatus)) ||
+          (review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط."),
+      );
+    } else lines.push(walletPayment.code === "PRICE_CHANGED" ? `${walletPayment.message} قل «موافق» إن أردت الحملة بالسعر الجديد.` : walletPayment.message);
+  }
+
+  // A draft this conversation already paid for is shown as what the server holds: paid, with its
+  // live status and end date. A rebuilt card never asks again for an authorisation already given.
+  if (!walletPayment && draft.draftId) {
+    const paid = await paidCampaignForDraft(input.actorId, draft.draftId).catch(() => null);
+    if (paid) {
+      const live = paid.status === "ACTIVE" && paid.expiresAt.getTime() > Date.now();
+      card.payment = { ...card.payment, state: "WALLET_CHARGED", shortfallMinor: 0, message: "دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة." };
+      lines.length = note.length;
+      lines.push(
+        `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} مدفوعة ومسجّلة على الخادم.`,
+        live ? `حالتها الآن: قائمة حتى ${paid.expiresAt.toISOString().slice(0, 10)}.` : paid.status === "CANCELLED" ? "حالتها الآن: موقوفة." : "حالتها الآن: انتهت مدتها.",
+        review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
+        live ? "لإيقافها قل «أوقف الحملة». مدتها ثابتة بعد بدئها، وعند انتهائها قل «جدّد الحملة»." : "لتجديدها بالمنتج والموضع نفسيهما قل «جدّد الحملة أسبوعًا».",
+      );
+    }
+  }
 
   return {
     turn: surfaceTurn({
@@ -768,6 +1621,7 @@ export async function adsCampaignConversationTurn(input: {
         campaignState: turn.campaignState,
         card,
         ...(review ? { creativeReview: review } : {}),
+        ...(walletPayment ? { walletPayment } : {}),
         // The route stores this beside the assistant message; the next turn restores from it.
         taskSession: serializeTaskSession(turn.state),
       },
@@ -783,4 +1637,16 @@ export async function adsCampaignConversationTurn(input: {
 export function taskIdForCard(query: Record<string, unknown> | null | undefined): string | undefined {
   const taskId = query?.taskId;
   return typeof taskId === "string" && /^[A-Za-z0-9:_-]{4,80}$/.test(taskId) ? taskId : undefined;
+}
+
+/** Read-only: when the single sponsorship of this listing's category is held for the run, until when. */
+async function categorySponsorFor(marketId: string, listingId: string, days: number): Promise<Date | null> {
+  const [offer] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
+  const categoryId = (offer?.data as { categoryId?: unknown } | undefined)?.categoryId;
+  if (typeof categoryId !== "string" || !categoryId) return null;
+  const now = new Date();
+  return db.transaction(async (tx) => {
+    const holder = await categorySponsorshipHolder(tx, { marketId, categoryId, startsAt: now, endsAt: new Date(now.getTime() + days * 86_400_000) });
+    return holder?.expiresAt ?? null;
+  });
 }

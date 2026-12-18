@@ -18,8 +18,9 @@
  *     them for that conversation.
  * No eligible campaign → no section at all (never filler).
  */
+import { seasonAt } from "./ads/seasons";
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gt, inArray, isNull, lte } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNull, lte, ne } from "drizzle-orm";
 import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
 import { getCommercialPolicy } from "./commercial-policy";
 import { isSponsoredServingEnabled } from "./promotion-policy";
@@ -27,7 +28,7 @@ import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponso
 import { jassimAdsEnabled } from "./jassim-ads";
 import { recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
-import { placementAllowedForViewer } from "./ad-preferences-store";
+import { adAudienceFor, frequencyCappedPromotions, notFrequencyCapped } from "./ads/ad-audience";
 import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -86,7 +87,7 @@ export type WelcomeCard = {
 export type WelcomeAds = {
   cards: WelcomeCard[];
   context?: "CONVERSATION" | "MARKET";
-  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN";
+  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN" | "NO_CATEGORY_CONTEXT" | "OUT_OF_SEASON" | "SUBSCRIBER";
 };
 
 async function whyShownText(reason: string | null | undefined): Promise<string> {
@@ -137,8 +138,10 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
 export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey: string; conversationId?: string; market: Market; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   if (!isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
-  // The viewer's own switch comes before any campaign: hiding a kind of ad hides it everywhere.
-  if (!(await placementAllowedForViewer(input.actorId, WELCOME_SOURCE_PLACEMENT))) return { cards: [], reason: "HIDDEN" };
+  // A paid subscriber sees no ads; then the viewer's own switch, before any campaign: hiding a
+  // kind of ad hides it everywhere.
+  const audience = await adAudienceFor(input.actorId, input.market.id, WELCOME_SOURCE_PLACEMENT);
+  if (!audience.allowed) return { cards: [], reason: audience.reason };
   if (input.conversationId) {
     const [conversation] = await db.select({ owner: conversations.ownerUserId }).from(conversations).where(eq(conversations.id, input.conversationId));
     if (!conversation || conversation.owner !== input.actorId) return { cards: [], reason: "NOT_OWNER" };
@@ -177,9 +180,15 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
       inArray(listingPromotions.paymentStatus, [...SERVING_PAYMENT_STATUSES]),
       lte(listingPromotions.startsAt, now),
       gt(listingPromotions.expiresAt, now),
+      // The viewer's own campaigns and capped ones are left out before the limit, not after it.
+      ne(listingPromotions.sellerId, input.actorId),
+      notFrequencyCapped(input.actorId, now),
     ))
     .orderBy(desc(listingPromotions.createdAt))
     .limit(50)).filter((row) => isServingCampaign(row, now) && row.sellerId !== input.actorId);
+  // Frequency cap: a campaign already shown to this viewer enough times today waits for tomorrow.
+  const welcomeCapped = await frequencyCappedPromotions(input.actorId, campaigns.map((row) => row.id), now);
+  campaigns.splice(0, campaigns.length, ...campaigns.filter((row) => !welcomeCapped.has(row.id)));
   if (!campaigns.length) return { cards: [], reason: "NO_ELIGIBLE" };
   const listings = await db
     .select({ offer: offers, sellerStatus: users.status })
@@ -278,12 +287,21 @@ export type DisplayPlacement = keyof typeof DISPLAY_PLACEMENTS;
 export async function displayPlacementCards(input: { placement: DisplayPlacement; market: Market; viewerId?: string; categoryId?: string; conversationId?: string; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   // The sidebar follows what the viewer is looking at in their own conversation (when there is one).
-  const contextCategory = input.categoryId ?? (input.placement === "SIDEBAR" ? await conversationAdContext(input.viewerId, input.conversationId) : undefined);
+  const contextCategory =
+    input.categoryId ??
+    (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? await conversationAdContext(input.viewerId, input.conversationId) : undefined);
   input = { ...input, categoryId: contextCategory };
   if (!jassimAdsEnabled() || !isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
+  // A category sponsor is shown only to a viewer who is in that category; with no category in view
+  // there is nothing to sponsor, so nothing is shown (never an unrelated category's sponsor).
+  if (input.placement === "CATEGORY_SPONSORSHIP" && !input.categoryId) return { cards: [], reason: "NO_CATEGORY_CONTEXT" };
+  // A seasonal banner is shown only while a season of the registry runs in this market.
+  if (input.placement === "SEASONAL" && !seasonAt(input.market.id, now)) return { cards: [], reason: "OUT_OF_SEASON" };
   // The viewer's own switch comes before the campaign query, so a paid campaign can never
   // override it, and hiding one placement leaves the others exactly as they were.
-  if (!(await placementAllowedForViewer(input.viewerId, input.placement))) return { cards: [], reason: "HIDDEN" };
+  // A paid subscriber in this market sees no ads on any placement.
+  const audience = await adAudienceFor(input.viewerId, input.market.id, input.placement);
+  if (!audience.allowed) return { cards: [], reason: audience.reason };
   const spec = DISPLAY_PLACEMENTS[input.placement];
   const campaigns = (await db
     .select()
@@ -295,9 +313,20 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       inArray(listingPromotions.paymentStatus, [...SERVING_PAYMENT_STATUSES]),
       lte(listingPromotions.startsAt, now),
       gt(listingPromotions.expiresAt, now),
+      // Left out before the limit, not after it: the viewer's own campaigns, Product Boost (never
+      // on a display placement) and campaigns this viewer has already seen enough today.
+      input.viewerId ? ne(listingPromotions.sellerId, input.viewerId) : undefined,
+      ne(listingPromotions.productTypeSnapshot, "PRODUCT_BOOST"),
+      notFrequencyCapped(input.viewerId, now),
     ))
     .orderBy(desc(listingPromotions.createdAt))
-    .limit(50)).filter((row) => isServingCampaign(row, now) && row.sellerId !== input.viewerId);
+    .limit(50)).filter((row) =>
+      isServingCampaign(row, now) && row.sellerId !== input.viewerId &&
+      // Product Boost is served only in the labelled search and recommendation slots. A legacy row
+      // stored on FEATURED before 0101 is never shown on a display placement (the sidebar).
+      row.productTypeSnapshot !== "PRODUCT_BOOST");
+  const displayCapped = await frequencyCappedPromotions(input.viewerId, campaigns.map((row) => row.id), now);
+  campaigns.splice(0, campaigns.length, ...campaigns.filter((row) => !displayCapped.has(row.id)));
   const scored: { id: string; kind: "LISTING" | "STORE"; listingId: string; promotionId: string; score: number }[] = [];
   if (campaigns.length) {
     const listings = await db
@@ -371,7 +400,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
         label: SPONSORED_LABEL,
         path: `/business/${encodeURIComponent(store.profile.id)}`,
       });
-      await recordStoreEvent(store.row.id, input.placement, input.viewerId, "IMPRESSION", now).catch(() => undefined);
+      await recordStoreEvent(store.row.id, input.placement, input.viewerId, "IMPRESSION", now, input.market.id).catch(() => undefined);
     }
   }
   const context = contextCategory ? "CONVERSATION" as const : "MARKET" as const;
@@ -390,17 +419,15 @@ export async function displayPlacementEngagement(input: {
 }) {
   if (input.kind === "STORE") {
     const { storeEngagement } = await import("./promotion-campaigns");
-    return storeEngagement(input.promotionId, input.viewerId);
+    return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement }, input.click);
   }
   const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
   if (!campaign || campaign.marketId !== input.market.id || !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot))
     throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
-  if (input.viewerId)
-    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED" }).catch(() => undefined);
-  // Every click is recorded with its facts and a verdict. A rejected click is stored, not counted:
-  // the seller sees both numbers, and nothing is billed from here.
+  // Every click is recorded with its facts and a verdict first. A rejected click is stored, not
+  // counted, and never charged: the charge below reads the verdict.
   const { recordAdClick } = await import("./ads/ad-click-store");
-  await recordAdClick({
+  const verdict = await recordAdClick({
     campaignId: campaign.campaignId ?? campaign.id,
     promotionId: campaign.id,
     listingId: campaign.listingId,
@@ -408,6 +435,8 @@ export async function displayPlacementEngagement(input: {
     viewerId: input.viewerId,
     ip: input.click?.ip ?? null,
     userAgent: input.click?.userAgent ?? null,
-  }).catch(() => undefined);
+  }).catch(() => ({ qualified: false, flags: ["UNRECORDED"] }));
+  if (input.viewerId)
+    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED", invalidTraffic: !verdict.qualified }).catch(() => undefined);
   return { path: `/listings/${encodeURIComponent(campaign.listingId)}` };
 }

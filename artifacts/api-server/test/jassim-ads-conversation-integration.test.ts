@@ -147,26 +147,38 @@ let firstSubject = "";
 
 test("JC-01 natural language opens the seller's campaign from the real route", async () => {
   conv = await conversation(seller);
-  const reply = await turn(seller, conv, "جاسم، أريد أن أروج بضاعتي");
+  // Scenario C: with two published listings and none named, the newest is never assumed; the
+  // seller is asked which one, and another seller's listing is never offered.
+  const asked = await turn(seller, conv, "جاسم، أريد أن أروج بضاعتي");
+  assert.equal(asked.status, 200, asked.raw);
+  assert.equal(asked.card, null, "no campaign card before the seller chooses the product");
+  assert.match(asked.body, /أي (?:منتج|إعلان)/);
+  assert.ok(asked.body.includes(`آيفون 13 برو ${run}`) && asked.body.includes(`لابتوب لينوفو ${run}`), asked.body);
+  assert.ok(!asked.raw.includes(foreign), "another seller's listing is never offered");
+  const offered = (asked.payload.resourceIds ?? []) as string[];
+  assert.deepEqual([...offered].sort(), [phone, laptop].sort());
+  const reply = await turn(seller, conv, "الأول");
   assert.equal(reply.status, 200, reply.raw);
   assert.equal(reply.payload.surface, "PROMOTION", reply.raw);
   assert.equal(reply.card?.disclosure, "SELLER_BUILDER");
   assert.ok(["MAIN", "SIDEBAR", "TOP_BAR"].includes(reply.card?.slot?.key), reply.raw);
   firstSubject = String(reply.card?.subject?.id ?? "");
-  assert.ok([phone, laptop].includes(firstSubject), "the subject is one of this seller's own listings");
+  assert.equal(firstSubject, offered[0], "«الأول» is the first listing the seller was shown");
   assert.notEqual(firstSubject, foreign, "another seller's listing is never the subject");
   assert.equal(reply.card?.state, "DRAFT");
   const stored = await storedSnapshot(conv);
   assert.equal(stored.count, 1, "the task snapshot is stored beside the assistant message");
 });
 
-test("JC-02 duration from words is priced from the catalog, and the wallet is reported unavailable", async () => {
+test("JC-02 duration from words is priced from the catalog, and the wallet's real balance is reported", async () => {
   const reply = await turn(seller, conv, "اجعل الحملة لمدة أسبوع");
   assert.equal(reply.status, 200, reply.raw);
   assert.equal(reply.card?.days, 7);
   assert.equal(reply.card?.subject?.id, firstSubject, "the earlier subject is kept");
   assert.equal(reply.card?.price?.source, "SERVER_CATALOG");
-  assert.equal(reply.card?.budget?.status, "WALLET_UNAVAILABLE");
+  // The ad wallet is operational (sandbox): a seller with no credit is told the real shortfall.
+  assert.equal(reply.card?.budget?.status, "INSUFFICIENT");
+  assert.equal(reply.card?.budget?.availableMinor, 0);
   assert.match(reply.body, /محفظة|رصيد/);
   assert.doesNotMatch(reply.body, /ACTIVE|نشطة الآن/);
 });
@@ -231,7 +243,7 @@ test("JC-07 preparing never activates: the highest state is awaiting payment int
 test("JC-08 budget question is answered with the wallet's real status, not a number", async () => {
   const reply = await turn(seller, conv, "هل رصيدي يكفي؟");
   assert.equal(reply.status, 200, reply.raw);
-  assert.equal(reply.card?.budget?.status, "WALLET_UNAVAILABLE");
+  assert.equal(reply.card?.budget?.status, "INSUFFICIENT", "read from the seller's own wallet, which holds no credit");
   assert.doesNotMatch(reply.body, /\d+\s*دينار\s*رصيد/);
 });
 
@@ -302,6 +314,8 @@ test("JC-15 «موافق» outside a campaign draft is not an Ads approval", asy
 test("JC-16 a valid creative passes the content rules and waits for review before it may serve", async () => {
   const fresh = await conversation(seller);
   await turn(seller, fresh, "جاسم، أريد أن أروج بضاعتي");
+  // This seller has two listings: the product is chosen once, then never asked again.
+  await turn(seller, fresh, "الأول");
   await turn(seller, fresh, "اجعل الحملة لمدة أسبوع");
   const reply = await turn(seller, fresh, "جهّز الإعلان");
   assert.equal(reply.status, 200, reply.raw);
