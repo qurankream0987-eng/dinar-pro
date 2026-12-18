@@ -1431,9 +1431,11 @@ export type RewardPass = {
   contact: { eligible: boolean; shared: boolean; phone: string | null; sharedAt: string | null; suggestedPhone: string | null; consentText: string } | null;
 };
 
-export const BIRD_CONTACT_CONSENT_VERSION = 1;
+/** Version 2 (owner's rule, 2026-12-18): the box starts with the registered number and the winner may
+ * change it, so the consent names the number written in the box rather than "my number". */
+export const BIRD_CONTACT_CONSENT_VERSION = 2;
 export function contactConsentText(advertiser: string) {
-  return `أوافق على أن يصل رقمي إلى «${advertiser}» وحده، لترتيب استلام هذه الجائزة فقط. لا يراه أي متجر آخر ولا موظفو المتجر، ويُحذف بعد الاستلام أو عند انتهاء الجائزة أو متى ألغيت المشاركة.`;
+  return `أوافق على أن يصل الرقم المكتوب هنا إلى «${advertiser}» وحده، لترتيب استلام هذه الجائزة فقط. لا يراه أي متجر آخر ولا موظفو المتجر، ويُحذف بعد الاستلام أو عند انتهاء الجائزة أو متى ألغيت المشاركة.`;
 }
 
 const REWARD_STATUS_LABELS: Record<string, string> = {

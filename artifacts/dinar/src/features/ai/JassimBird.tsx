@@ -377,7 +377,7 @@ function ContactBox({ pass, onChanged }: { pass: Pass; onChanged: (next: Pass) =
     <form className="jb-contact" onSubmit={share} data-testid="jassim-bird-contact" data-shared="false">
       <p className="jb-note">تريد أن يتواصل معك {pass.advertiser} لتسليم الجائزة؟ اكتب رقمك (اختياري).</p>
       <label className="jb-contact-field">
-        <span>رقم جوالك</span>
+        <span>رقم التواصل (رقم تسجيلك، ويمكنك تغييره)</span>
         <input type="tel" inputMode="tel" dir="ltr" autoComplete="tel" maxLength={20} required value={phone} onChange={(e) => setPhone(e.target.value)} data-testid="jassim-bird-contact-phone" />
       </label>
       <label className="jb-contact-consent">
