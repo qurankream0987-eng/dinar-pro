@@ -2726,6 +2726,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
               ...((toolResult.query as { adsPendingExtension?: unknown } | null)?.adsPendingExtension
                 ? { adsPendingExtension: (toolResult.query as { adsPendingExtension: unknown }).adsPendingExtension }
                 : {}),
+              // Jassim Ads: a budget raise quoted to the seller, so the next «موافق» authorises exactly it.
+              ...((toolResult.query as { adsPendingRaise?: unknown } | null)?.adsPendingRaise
+                ? { adsPendingRaise: (toolResult.query as { adsPendingRaise: unknown }).adsPendingRaise }
+                : {}),
             },
           })
           .returning();

@@ -69,7 +69,8 @@ test("CE-01 the sentences for hiding, restoring, extending and stopping", () => 
   for (const message of ["أخفِ بطاقة الحملة", "اخفي البطاقة", "شيل البطاقة", "hide the campaign card"]) assert.deepEqual(adsCampaignAction(message), { kind: "HIDE_CARD" }, message);
   for (const message of ["أعد بطاقة حملتي", "رجعلي البطاقة", "وريني بطاقة الحملة", "show my campaign card", "restore the card"])
     assert.deepEqual(adsCampaignAction(message), { kind: "SHOW_CARD" }, message);
-  assert.deepEqual(adsCampaignAction("زد ميزانية الحملة السابقة"), { kind: "EXTEND" });
+  // A budget sentence is marked as one (2026-12-18): a live per-click campaign can take more budget.
+  assert.deepEqual(adsCampaignAction("زد ميزانية الحملة السابقة"), { kind: "EXTEND", budget: true });
   assert.deepEqual(adsCampaignAction("مدّد الحملة أسبوعًا"), { kind: "EXTEND", days: 7 });
   assert.deepEqual(adsCampaignAction("مدد الحملة 14 يوم"), { kind: "EXTEND", days: 14 });
   assert.deepEqual(adsCampaignAction("أضف أسبوعًا للحملة"), { kind: "EXTEND", days: 7 });

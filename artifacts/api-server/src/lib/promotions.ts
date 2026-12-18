@@ -1435,6 +1435,25 @@ export async function releaseCampaignBudget(tx: any, campaignId: string): Promis
   return remaining;
 }
 
+/**
+ * A conversation click budget's spending cap for one day of its run, or null when the run has no daily
+ * cap (one day, or a budget not bought in the conversation). The budget the seller first reserved is
+ * spread evenly over the run; each raise (2026-12-18) adds its amount spread over the days that were
+ * left when it was reserved, today included. So a raise never lets an earlier day spend more than the
+ * seller was quoted, and what a raise cannot spend before the run ends returns to the wallet.
+ */
+export async function campaignDailyCapMinor(tx: any, campaign: PromotionRow): Promise<number | null> {
+  if (!campaign.idempotencyKey?.startsWith("ads-wallet:") || campaign.durationDaysSnapshot <= 1 || campaign.budgetMinor == null) return null;
+  const raises: { amountMinor: number; metadata: Record<string, unknown> | null }[] = await tx
+    .select({ amountMinor: commercialLedger.amountMinor, metadata: commercialLedger.metadata })
+    .from(commercialLedger)
+    .where(and(eq(commercialLedger.promotionId, campaign.id), eq(commercialLedger.entryType, "CAMPAIGN_RESERVE"), sql`${commercialLedger.metadata}->>'raise' = 'true'`));
+  const raised = raises.reduce((sum, raise) => sum + raise.amountMinor, 0);
+  let cap = Math.floor((campaign.budgetMinor - raised) / campaign.durationDaysSnapshot);
+  for (const raise of raises) cap += Math.floor(raise.amountMinor / Math.max(1, Number(raise.metadata?.daysLeft ?? 1)));
+  return cap;
+}
+
 export type CampaignChargeOutcome = { status: "CHARGED" | "SKIPPED_BUDGET" | "SKIPPED_INACTIVE"; chargeMinor: number; ledgerEntryId?: string };
 
 /**
@@ -1457,8 +1476,8 @@ export async function chargeCampaignEvent(tx: any, campaignId: string, idempoten
   // A click budget bought in the conversation covers several days: no single day spends more than
   // its daily share, so the run is not used up on its first day. A click over the day's share is
   // recorded and not charged; the campaign is not ended for it.
-  if (campaign.idempotencyKey?.startsWith("ads-wallet:") && campaign.durationDaysSnapshot > 1) {
-    const dailyCapMinor = Math.floor(campaign.budgetMinor / campaign.durationDaysSnapshot);
+  const dailyCapMinor = await campaignDailyCapMinor(tx, campaign);
+  if (dailyCapMinor !== null) {
     const dayStart = new Date(campaign.startsAt.getTime() + Math.floor((now.getTime() - campaign.startsAt.getTime()) / DAY_MS) * DAY_MS);
     const [today] = await tx
       .select({ spent: sql<number>`coalesce(sum(${commercialLedger.amountMinor}), 0)::int` })

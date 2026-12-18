@@ -163,6 +163,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0110 (2026-12-17): a Jassim Bird attempt that names a reward names one of its own campaign and
   // player (composite key to bird_rewards). NOT VALID, then validated. No row changes.
   { tag: "0110_jassim_bird_attempt_reward_owner", sha256: "96351eabc97b2ebb2462163eab25e9a6b62ea45a1ca29336c286d276b83fd37d" },
+  // 0111 (2026-12-18): a live per-click campaign's budget may be raised, never lowered;
+  // only the listing_promotions integrity trigger changes. No row changes.
+  { tag: "0111_ads_live_budget_raise", sha256: "4a037fcd972af6733b8c6fcc495a47976b9f38062818d490386117c9767b4e31" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

@@ -442,5 +442,9 @@
   {
     "tag": "0110_jassim_bird_attempt_reward_owner",
     "sha256": "96351eabc97b2ebb2462163eab25e9a6b62ea45a1ca29336c286d276b83fd37d"
+  },
+  {
+    "tag": "0111_ads_live_budget_raise",
+    "sha256": "4a037fcd972af6733b8c6fcc495a47976b9f38062818d490386117c9767b4e31"
   }
 ]

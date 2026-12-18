@@ -34,8 +34,12 @@ export type AdsConversationAction =
   | { kind: "HIDE_CARD" }
   /** «أعد بطاقة حملتي»: the card comes back, rebuilt from what the server holds now. */
   | { kind: "SHOW_CARD" }
-  /** «مدّد/جدّد الحملة السابقة أسبوعًا» / «زد ميزانية الحملة»: one more paid period, same product and placement. */
-  | { kind: "EXTEND"; days?: number };
+  /**
+   * «مدّد/جدّد الحملة السابقة أسبوعًا»: one more paid period, same product and placement.
+   * «زد ميزانية حملتي 3 دنانير» (`budget`, 2026-12-18): more budget for a live per-click campaign;
+   * `amount` is the sum named, in the market's major unit, when the sentence names one.
+   */
+  | { kind: "EXTEND"; days?: number; budget?: true; amount?: number };
 
 /** Letters folded and digits normalised, punctuation removed: «الشريط العلوي؟» reads as words. */
 export function normalizeAdsSentence(message: string): string {
@@ -99,7 +103,15 @@ const SHOW_CARD = new RegExp(
   `(?:اعد|اعيد|ارجع|رجع|رجعلي|اظهر|اعرض|وريني|ورني|افتح|هات|جيب|show|restore)\\s*(?:لي\\s*)?${CARD}|\\b(?:show|restore|bring\\s+back)\\s+(?:the\\s+|my\\s+)?(?:campaign\\s+)?card\\b`,
   "iu",
 );
-const EXTEND = /(?:^|\s)(?:مدد|مددها|تمديد|مد|جدد|جددها|تجديد)\s*(?:لي\s*)?(?:ال)?(?:حمله|حملتي|اعلان|اعلاني)|(?:^|\s)(?:زد|زيد|زود|ارفع|زياده)\s*(?:لي\s*)?(?:في\s*)?(?:ميزانيه|ميزانيتي|مده)(?:\s|$)|(?:^|\s)(?:اضف|زيد|زد)\s+(?:\S+\s+){0,2}(?:لل|الى\s+ال|على\s+ال)(?:حمله|حملتي)|\b(?:extend|renew|top\s*up\s+(?:the\s+)?budget|increase\s+(?:the\s+)?budget)\b/iu;
+const EXTEND = /(?:^|\s)(?:مدد|مددها|تمديد|مد|جدد|جددها|تجديد)\s*(?:لي\s*)?(?:ال)?(?:حمله|حملتي|اعلان|اعلاني)|(?:^|\s)(?:زد|زيد|زود|ارفع|زياده)\s*(?:لي\s*)?(?:في\s*)?(?:ال)?(?:ميزانيه|ميزانيتي|مده)(?:\s|$)|(?:^|\s)(?:اضف|زد|زيد|زود)\s+(?:\S+\s+){0,4}(?:ل|الى\s+|على\s+)(?:ال)?(?:ميزانيه|ميزانيتي)(?:\s|$)|(?:^|\s)(?:اضف|زيد|زد)\s+(?:\S+\s+){0,2}(?:لل|الى\s+ال|على\s+ال)(?:حمله|حملتي)|\b(?:extend|renew|top\s*up\s+(?:the\s+)?budget|increase\s+(?:the\s+)?budget)\b/iu;
+
+/** «3 دنانير» / «2.5 دينار» / «4 JOD»: the sum a budget sentence names, in major units, or null. */
+export function budgetAmountIn(message: string): number | null {
+  const match = normalizeDigits(message).match(/(\d+(?:[.,٫]\d+)?)\s*(?:دينار|دنانير|jod\b|د\s*\.?\s*ا(?:\s|$))/iu);
+  if (!match) return null;
+  const amount = Number(match[1]!.replace(/[,٫]/u, "."));
+  return Number.isFinite(amount) && amount > 0 ? amount : null;
+}
 
 export function adsCampaignAction(message: string): AdsConversationAction | null {
   const text = normalizeAdsSentence(message);
@@ -116,6 +128,12 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
 
   // More of the same campaign: a fixed-price placement grows by duration, paid as one more period.
   if (EXTEND.test(text)) {
+    // More budget, not more days: the sum named is read from the sentence with its decimal point
+    // (the folded sentence drops punctuation), and a number there is never taken as days.
+    if (/ميزان|budget/iu.test(text)) {
+      const amount = budgetAmountIn(message);
+      return { kind: "EXTEND", budget: true, ...(amount !== null ? { amount } : {}) };
+    }
     // «I started it 3 days ago» says when, not how long: the extension is read without it.
     const days = adsDaysIn(stripListingReferenceText(text));
     return { kind: "EXTEND", ...(days !== null ? { days } : {}) };

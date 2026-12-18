@@ -6,6 +6,7 @@
  * and reconciliation already live there, append-only and idempotent. This module adds two things:
  *
  *  - `readAdWallet`: the read the conversational quote uses (available, held), never a client claim;
+ *  - `raiseCampaignBudgetFromWallet` (2026-12-18): more budget for a live per-click campaign;
  *  - `payCampaignFromWallet` (listings) and `payStoreCampaignFromWallet` (stores, 2026-12-18): after
  *    the seller authorises a quoted campaign in the conversation, the
  *    fixed price is charged from available credit and the delivery row is written in ONE transaction,
@@ -499,6 +500,138 @@ export async function payStoreCampaignFromWallet(input: {
       amountMinor,
       currencyCode: product.currencyCode,
       availableMinor: charged.account.paidAvailableMinor + charged.account.promoAvailableMinor,
+    } as const;
+  });
+}
+
+export type BudgetRaise =
+  | {
+      status: "RAISED";
+      /** false: this raise was already reserved under the same key; nothing more was reserved. */
+      created: boolean;
+      promotionId: string;
+      amountMinor: number;
+      /** The campaign's whole budget now, the raise included. */
+      budgetMinor: number;
+      currencyCode: string;
+      availableMinor: number;
+      /** Days of the run left when the raise was reserved, today included. */
+      daysLeft: number;
+      /** What the raise adds to each of those days' spending cap. */
+      dailyAddMinor: number;
+      campaignStatus: string;
+    }
+  | {
+      status: "REFUSED";
+      code: "WALLET_SANDBOX_DISABLED" | "NOT_ELIGIBLE" | "NOT_PER_CLICK" | "NOT_LIVE" | "AMOUNT_INVALID" | "BUDGET_CHANGED" | "INSUFFICIENT";
+      message: string;
+      shortfallMinor?: number;
+    };
+
+
+/** Days of a campaign's run left at `now`, today included (0 once it has ended). */
+export function campaignDaysLeft(campaign: { startsAt: Date; durationDaysSnapshot: number }, now: Date): number {
+  const dayIndex = Math.floor((now.getTime() - campaign.startsAt.getTime()) / DAY_MS);
+  return Math.max(0, campaign.durationDaysSnapshot - Math.max(0, dayIndex));
+}
+
+/**
+ * Jassim Ads (2026-12-18): the seller raises the budget of a live per-click campaign from the
+ * sandbox wallet, after «موافق» on a quoted raise. In one transaction: the campaign row is locked,
+ * the raise is checked (the seller's own campaign, per-click, live, at least one click, the budget the
+ * seller was shown), the wallet is checked, the budget grows and the same amount moves from available
+ * to reserved in the ledger. The click price, the window and the creative do not change. The raise is
+ * spread over the days left (`campaignDailyCapMinor` in promotions.ts reads the raise entries), and
+ * what is not spent returns to the wallet when the run ends or is stopped, like the rest of the budget.
+ * Idempotent per key: a retry reserves nothing more. No money moves.
+ */
+export async function raiseCampaignBudgetFromWallet(input: {
+  actorId: string;
+  market: Market;
+  promotionId: string;
+  amountMinor: number;
+  idempotencyKey: string;
+  /** The whole budget the seller saw when they said «موافق». A different budget now is asked again. */
+  expectedBudgetMinor?: number;
+  now?: Date;
+}): Promise<BudgetRaise> {
+  if (adWalletStatus().mode !== "SANDBOX")
+    return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
+  const now = input.now ?? new Date();
+  const ledgerKey = `ads-raise:${input.promotionId}:${input.idempotencyKey}`;
+  return db.transaction(async (tx) => {
+    // Campaign row first, then the account: the same order a click charge takes, so a raise and a
+    // click on the same campaign queue behind each other instead of deadlocking.
+    const [campaign] = await tx
+      .select()
+      .from(listingPromotions)
+      .where(and(eq(listingPromotions.id, input.promotionId), eq(listingPromotions.sellerId, input.actorId), eq(listingPromotions.marketId, input.market.id)))
+      .for("update");
+    if (!campaign) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: "هذه الحملة ليست من حملاتك. لم يُخصم أي مبلغ." } as const;
+    const account = await lockedAccount(input.actorId, input.market, tx);
+    const [prior] = await tx.select().from(commercialLedger).where(and(eq(commercialLedger.accountId, account.id), eq(commercialLedger.idempotencyKey, ledgerKey)));
+    if (prior)
+      return {
+        status: "RAISED",
+        created: false,
+        promotionId: campaign.id,
+        amountMinor: prior.amountMinor,
+        budgetMinor: campaign.budgetMinor ?? 0,
+        currencyCode: campaign.currencyCodeSnapshot,
+        availableMinor: account.paidAvailableMinor + account.promoAvailableMinor,
+        daysLeft: Number(prior.metadata?.daysLeft ?? 0),
+        dailyAddMinor: Math.floor(prior.amountMinor / Math.max(1, Number(prior.metadata?.daysLeft ?? 1))),
+        campaignStatus: campaign.status,
+      } as const;
+    if (campaign.budgetMinor == null || campaign.unitChargeMinorSnapshot == null)
+      return { status: "REFUSED", code: "NOT_PER_CLICK", message: "هذه حملة بسعر ثابت لمدة محددة، وليس لها ميزانية نقرات تُزاد. لم يُخصم أي مبلغ." } as const;
+    const daysLeft = campaignDaysLeft(campaign, now);
+    if ((campaign.status !== "ACTIVE" && campaign.status !== "PAUSED") || campaign.expiresAt.getTime() <= now.getTime() || daysLeft < 1)
+      return { status: "REFUSED", code: "NOT_LIVE", message: "هذه الحملة انتهت أو أُوقفت، فلا تُزاد ميزانيتها. لم يُخصم أي مبلغ." } as const;
+    const amount = input.amountMinor;
+    // At least the price of one click; and the budget stays well inside the column's range.
+    if (!Number.isSafeInteger(amount) || amount < campaign.unitChargeMinorSnapshot || campaign.budgetMinor + amount > 1_000_000_000)
+      return { status: "REFUSED", code: "AMOUNT_INVALID", message: "المبلغ المضاف يجب ألا يقل عن سعر نقرة واحدة. لم يُخصم أي مبلغ." } as const;
+    if (input.expectedBudgetMinor !== undefined && input.expectedBudgetMinor !== campaign.budgetMinor)
+      return { status: "REFUSED", code: "BUDGET_CHANGED", message: "تغيّرت ميزانية هذه الحملة منذ عرضتُها عليك. لم يُخصم أي مبلغ." } as const;
+    const policy = await getCommercialPolicy(input.market.id, tx);
+    const split = creditSplit(account, amount, policy);
+    if (!split)
+      return {
+        status: "REFUSED",
+        code: "INSUFFICIENT",
+        message: "رصيد المحفظة لا يكفي لهذه الزيادة. لم يُخصم أي مبلغ.",
+        shortfallMinor: amount - (account.paidAvailableMinor + account.promoAvailableMinor),
+      } as const;
+    await tx
+      .update(listingPromotions)
+      .set({ budgetMinor: campaign.budgetMinor + amount, budgetPromoMinor: campaign.budgetPromoMinor + split.promo, updatedAt: now })
+      .where(eq(listingPromotions.id, campaign.id));
+    const reserved = await post(tx, account, {
+      entryType: "CAMPAIGN_RESERVE",
+      amountMinor: amount,
+      paidDelta: -split.paid,
+      promoDelta: -split.promo,
+      reservedDelta: amount,
+      promotionId: campaign.id,
+      productId: campaign.productId,
+      productType: campaign.productTypeSnapshot,
+      pricingVersion: campaign.pricingVersionSnapshot,
+      policyVersion: policy.version,
+      idempotencyKey: ledgerKey,
+      metadata: { raise: true, daysLeft, promoMinor: split.promo, consumption: policy.creditConsumptionOrder, source: "ADS_WALLET_SANDBOX" },
+    });
+    return {
+      status: "RAISED",
+      created: true,
+      promotionId: campaign.id,
+      amountMinor: amount,
+      budgetMinor: campaign.budgetMinor + amount,
+      currencyCode: campaign.currencyCodeSnapshot,
+      availableMinor: reserved.account.paidAvailableMinor + reserved.account.promoAvailableMinor,
+      daysLeft,
+      dailyAddMinor: Math.floor(amount / daysLeft),
+      campaignStatus: campaign.status,
     } as const;
   });
 }

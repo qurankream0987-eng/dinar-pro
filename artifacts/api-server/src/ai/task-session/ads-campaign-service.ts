@@ -18,7 +18,7 @@
  *    confirmation before it changes any row.
  */
 
-import { categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
+import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
@@ -746,6 +746,11 @@ async function recentCampaigns(actorId: string, marketId: string) {
       placement: listingPromotions.placementSnapshot,
       status: listingPromotions.status,
       expiresAt: listingPromotions.expiresAt,
+      startsAt: listingPromotions.startsAt,
+      durationDaysSnapshot: listingPromotions.durationDaysSnapshot,
+      budgetMinor: listingPromotions.budgetMinor,
+      spentMinor: listingPromotions.spentMinor,
+      unitChargeMinor: listingPromotions.unitChargeMinorSnapshot,
       idempotencyKey: listingPromotions.idempotencyKey,
       data: offers.data,
       conversationId: promotionCampaigns.conversationId,
@@ -811,7 +816,7 @@ function noticeOutcome(actorId: string, prompt: string, view: string, extra: Rec
  * not stretched: the seller is told when it ends and how to renew it then. An ended or stopped
  * campaign is renewed as a new paid period on the same product and placement, with nothing re-entered.
  */
-async function extensionQuoteTurn(input: { conversationId: string; actorId: string; market: Market; message: string; days?: number; draftId?: string }): Promise<AdsTurnOutcome> {
+async function extensionQuoteTurn(input: { conversationId: string; actorId: string; market: Market; message: string; days?: number; draftId?: string; budget?: boolean; amount?: number }): Promise<AdsTurnOutcome> {
   const campaigns = await recentCampaigns(input.actorId, input.market.id);
   const meant = campaignMeant({ campaigns, conversationId: input.conversationId, draftId: input.draftId, message: input.message });
   const where = (placement: string) => AD_PLACEMENT_LABELS[placement as keyof typeof AD_PLACEMENT_LABELS] ?? placement;
@@ -830,6 +835,10 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
       "AMBIGUOUS_CAMPAIGN",
     );
   const campaign = meant.campaign;
+  // More budget for a live per-click campaign (2026-12-18). A fixed-price campaign has no budget to
+  // raise; it is answered as before (its window is fixed, renew it when it ends).
+  if (input.budget && campaign.live && campaign.budgetMinor != null && campaign.unitChargeMinor != null)
+    return raiseQuoteTurn({ ...input, campaign: { ...campaign, budgetMinor: campaign.budgetMinor, unitChargeMinor: campaign.unitChargeMinor } });
   const periods = (await adsCatalogRows(input.market.id)).filter((row) => row.placement === campaign.placement && row.pricingUnit === "PERIOD" && row.available).sort((a, b) => a.durationDays - b.durationDays);
   const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${input.market.currencyCode}`;
   const choices = periods.map((row) => `${row.durationDays} يومًا بـ${money(row.priceMinor)}`).join("، ");
@@ -891,6 +900,107 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
     },
     enough ? null : "INSUFFICIENT",
   );
+}
+
+type PendingRaise = { promotionId: string; amountMinor: number; budgetMinor: number; key: string };
+
+/** The budget raise the newest assistant message quoted to this seller and is waiting for «موافق». */
+function pendingRaise(conversationId: string, actorId: string, rows: readonly ConversationMessageRow[]): PendingRaise | null {
+  const newest = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).find((row) => row.actor === "ASSISTANT");
+  const record = (newest?.metadata?.adsPendingRaise ?? null) as Record<string, unknown> | null;
+  if (!record || record.conversationId !== conversationId || record.ownerId !== actorId) return null;
+  const askedAt = Date.parse(String(record.askedAt));
+  if (!Number.isFinite(askedAt) || Date.now() - askedAt > EXTENSION_TTL_MS) return null;
+  if (typeof record.promotionId !== "string" || typeof record.key !== "string" || typeof record.amountMinor !== "number" || typeof record.budgetMinor !== "number") return null;
+  return { promotionId: record.promotionId, amountMinor: record.amountMinor, budgetMinor: record.budgetMinor, key: record.key };
+}
+
+/**
+ * «زد ميزانية حملتي 3 دنانير» on a live per-click campaign: with no sum, name the budget and what was
+ * spent and ask how much; with a sum, quote the new total, how the raise is spread over the days left,
+ * the unchanged click price and the wallet. Nothing is reserved until «موافق».
+ */
+async function raiseQuoteTurn(input: {
+  conversationId: string;
+  actorId: string;
+  market: Market;
+  amount?: number;
+  campaign: RecentCampaign & { budgetMinor: number; unitChargeMinor: number };
+}): Promise<AdsTurnOutcome> {
+  const { campaign } = input;
+  const where = AD_PLACEMENT_LABELS[campaign.placement as keyof typeof AD_PLACEMENT_LABELS] ?? campaign.placement;
+  const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US", { maximumFractionDigits: input.market.minorUnitScale })} ${input.market.currencyCode}`;
+  const daysLeft = campaignDaysLeft(campaign, new Date());
+  if (input.amount === undefined)
+    return noticeOutcome(
+      input.actorId,
+      [
+        `حملة «${campaign.title}» على ${where} تعمل بميزانية ${money(campaign.budgetMinor)} (صُرف منها ${money(campaign.spentMinor)}) حتى ${day(campaign.expiresAt)}.`,
+        `كم تريد أن تضيف إلى ميزانيتها؟ قل مثلًا «زد ميزانية حملتي 3 دنانير». لم يُخصم شيء.`,
+      ].join("\n"),
+      "RAISE_AMOUNT",
+      { promotionId: campaign.promotionId },
+    );
+  const amountMinor = Math.round(input.amount * 10 ** input.market.minorUnitScale);
+  if (!Number.isSafeInteger(amountMinor) || amountMinor < campaign.unitChargeMinor)
+    return noticeOutcome(input.actorId, `المبلغ المضاف يجب ألا يقل عن سعر نقرة واحدة (${money(campaign.unitChargeMinor)}). لم يُخصم شيء.`, "RAISE_REFUSED", { promotionId: campaign.promotionId }, "AMOUNT_INVALID");
+  const wallet = await readAdWallet(input.actorId, input.market).catch(() => null);
+  if (wallet?.status !== "AVAILABLE")
+    return noticeOutcome(
+      input.actorId,
+      `زيادة ميزانية حملة «${campaign.title}» بـ${money(amountMinor)}، لكني لا أستطيع قراءة رصيد محفظة الإعلانات الآن، فلا أطلب موافقتك على الحجز. لم يُخصم شيء، وجرّب لاحقًا.`,
+      "RAISE_REFUSED",
+      { promotionId: campaign.promotionId },
+      "WALLET_UNAVAILABLE",
+    );
+  const enough = wallet.availableMinor >= amountMinor;
+  const dailyAdd = Math.floor(amountMinor / Math.max(1, daysLeft));
+  const key = `raise-${campaign.promotionId}-${randomUUID()}`;
+  const prompt = [
+    `إضافة ${money(amountMinor)} إلى ميزانية حملة «${campaign.title}» على ${where}: تصبح الميزانية ${money(campaign.budgetMinor + amountMinor)}.`,
+    `تُوزَّع الإضافة على ما بقي من الحملة (${daysLeft} أيام)، أي ${money(dailyAdd)} أكثر لكل يوم، وما لا يُصرف منها يعود إلى رصيدك عند انتهاء الحملة أو إيقافها. سعر النقرة يبقى ${money(campaign.unitChargeMinor)}.`,
+    enough
+      ? `رصيد المحفظة التجريبي يكفي (المتاح ${money(wallet.availableMinor)}). قل «موافق» لأحجز المبلغ.`
+      : `الرصيد لا يكفي: ينقص ${money(amountMinor - wallet.availableMinor)}. لم يُخصم شيء.`,
+  ].join("\n");
+  return noticeOutcome(
+    input.actorId,
+    prompt,
+    "RAISE_REVIEW",
+    {
+      promotionId: campaign.promotionId,
+      amountMinor,
+      ...(enough
+        ? { adsPendingRaise: { conversationId: input.conversationId, ownerId: input.actorId, promotionId: campaign.promotionId, amountMinor, budgetMinor: campaign.budgetMinor, key, askedAt: new Date().toISOString() } }
+        : {}),
+    },
+    enough ? null : "INSUFFICIENT",
+  );
+}
+
+/** The seller's «موافق» to a quoted raise: one idempotent reserve from the wallet. */
+async function raiseApprovalTurn(input: { conversationId: string; actorId: string; market: Market; pending: PendingRaise }): Promise<AdsTurnOutcome> {
+  const result = await raiseCampaignBudgetFromWallet({
+    actorId: input.actorId,
+    market: input.market,
+    promotionId: input.pending.promotionId,
+    amountMinor: input.pending.amountMinor,
+    idempotencyKey: input.pending.key,
+    expectedBudgetMinor: input.pending.budgetMinor,
+  });
+  const money = (minor: number) => `${(minor / 10 ** input.market.minorUnitScale).toLocaleString("en-US", { maximumFractionDigits: input.market.minorUnitScale })} ${input.market.currencyCode}`;
+  if (result.status === "REFUSED")
+    return noticeOutcome(
+      input.actorId,
+      result.code === "BUDGET_CHANGED" ? `${result.message} قل «زد ميزانية حملتي» مع المبلغ لأعرضها عليك من جديد.` : result.message,
+      "RAISE_REFUSED",
+      { code: result.code },
+      result.code,
+    );
+  const prompt = result.created
+    ? `بموافقتك حجزتُ ${money(result.amountMinor)} إضافية من رصيدك التجريبي (لا تنتقل أموال حقيقية). ميزانية الحملة الآن ${money(result.budgetMinor)}، والمتاح في محفظتك ${money(result.availableMinor)}.`
+    : ["هذه الزيادة حُجزت من قبل بالموافقة نفسها؛ لم أحجز مرة ثانية.", replayStateNote(result.campaignStatus)].filter(Boolean).join(" ");
+  return noticeOutcome(input.actorId, prompt, "RAISED", { promotionId: result.promotionId });
 }
 
 /** The seller's «موافق» to a quoted renewal: one idempotent wallet payment for a new period. */
@@ -1013,9 +1123,12 @@ export async function adsCampaignConversationTurn(input: {
     // The renewal quote is the newest assistant message, so this «موافق» answers it and not an older stop.
     if (extension && adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status !== "PENDING")
       return extensionApprovalTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, pending: extension });
+    const raise = pendingRaise(input.conversationId, input.actorId, rows);
+    if (raise && adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status !== "PENDING")
+      return raiseApprovalTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, pending: raise });
   }
   if (action?.kind === "EXTEND")
-    return extensionQuoteTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, message: input.message, days: action.days, draftId: restored?.draft.draftId });
+    return extensionQuoteTurn({ conversationId: input.conversationId, actorId: input.actorId, market: input.market, message: input.message, days: action.days, draftId: restored?.draft.draftId, budget: action.budget === true, amount: action.amount });
   if (action?.kind === "HIDE_CARD") return hideCardTurn({ conversationId: input.conversationId, actorId: input.actorId, restored });
   let showCard = false;
   if (action?.kind === "SHOW_CARD") {
