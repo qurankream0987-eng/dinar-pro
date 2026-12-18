@@ -1,3 +1,4 @@
+import "./local-object-storage"; // outside Replit: loopback S3 server so seeded listing photos can be stored
 import { pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedAcceptanceFixtures, type AcceptanceFixtureModule } from "./acceptance-fixtures";
