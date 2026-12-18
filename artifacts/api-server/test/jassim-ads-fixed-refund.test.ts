@@ -13,10 +13,13 @@
  *  FR-03 before «موافق», the fixed quote tells the seller that stopping early returns the whole days
  *        left; the paid campaign records that term on the campaign and on its charge.
  *  FR-04 the stop question names the amount that would return now; the confirmed stop returns exactly
- *        the whole days left as one REFUND that reverses the purchase, and the ledger reconciles.
+ *        the whole days left (six of seven, on the first day) as one REFUND that reverses the purchase,
+ *        and the ledger reconciles.
  *  FR-05 a second stop returns nothing more: one refund per purchase.
- *  FR-06 a campaign with less than one whole day left returns nothing, and the seller is told so.
- *  FR-07 a campaign sold earlier as non-refundable keeps those terms: the stop returns nothing.
+ *  FR-06 mid-run, part of a day is not a day; with less than one whole day left nothing returns.
+ *  FR-07 a campaign sold without the term (a product marked NO_REFUND) keeps its terms: the quote
+ *        does not promise it, and the stop returns nothing and says so. The sold term cannot be
+ *        rewritten afterwards: the database refuses a change to the campaign's refund snapshot.
  *  FR-08 a store campaign stopped early returns its whole days left too, once.
  *  FR-09 a per-click campaign's stop says how much of its unspent budget returned, never «لا يعيد».
  *  FR-10 the commercial checkout's review shows the same term before payment, and its cancel returns
@@ -64,7 +67,7 @@ async function request(p: string, method = "GET", body?: unknown, cookie = "") {
   return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
 }
 type Actor = { id: string; cookie: string };
-const phoneBase = 51_880_000 + ((Date.now() + process.pid) % 9_000);
+const phoneBase = 51_680_000 + ((Date.now() + process.pid) % 9_000);
 let offset = 0;
 async function account(label: string): Promise<Actor> {
   const phoneNumber = String(phoneBase + 3 * offset++);
@@ -164,14 +167,6 @@ async function reconciles(userId: string) {
   const [acct] = await db.select().from(commercialAccounts).where(and(eq(commercialAccounts.userId, userId), eq(commercialAccounts.marketId, market.id)));
   assert.equal((await reconcileAccount(acct!.id)).matches, true, "the ledger sums equal the account");
 }
-/** Moves a running campaign's window into the past, as if it had started `ms` ago. */
-async function startedAgo(promotionId: string, ms: number) {
-  const [row] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, promotionId));
-  await db
-    .update(listingPromotions)
-    .set({ startsAt: new Date(row!.startsAt.getTime() - ms), expiresAt: new Date(row!.expiresAt.getTime() - ms) })
-    .where(eq(listingPromotions.id, promotionId));
-}
 /** A 7-day Product Boost (4 JOD) paid from the wallet through the conversation. */
 async function paidBoost(seller: Actor, title: string) {
   const listing = await publish(seller, title, "180.000");
@@ -246,21 +241,21 @@ test("FR-03 the quote states the term before «موافق»; the paid campaign r
 });
 
 test("FR-04 the stop names the amount, and returns exactly the whole days left once", async () => {
-  await startedAgo(boost.row.id, 1.5 * DAY); // 5.5 days left: 5 whole days
+  // Stopped on its first day: six whole days of seven are left, floor(4000 × 6 / 7) = 3428.
   const { ask, done } = await stop(seller);
-  assert.match(ask.body, /2\.857 JOD/, ask.body);
+  assert.match(ask.body, /3\.428 JOD/, ask.body);
   assert.doesNotMatch(ask.body, /لا يعيد أي مبلغ/, ask.body);
   assert.match(done.body, /أوقفت/, done.body);
-  assert.match(done.body, /عاد إلى رصيد محفظة الإعلانات 2\.857 JOD/, done.body);
+  assert.match(done.body, /عاد إلى رصيد محفظة الإعلانات 3\.428 JOD/, done.body);
   const [purchase] = await entriesOf(seller.id, "PROMOTION_PURCHASE");
   const refunds = await entriesOf(seller.id, "REFUND");
   assert.equal(refunds.length, 1);
   assert.deepEqual(
     [refunds[0]!.amountMinor, refunds[0]!.paidDeltaMinor, refunds[0]!.promoDeltaMinor, refunds[0]!.spentDeltaMinor, refunds[0]!.reversesEntryId, refunds[0]!.promotionId],
-    [2_857, 2_857, 0, -2_857, purchase!.id, boost.row.id],
+    [3_428, 3_428, 0, -3_428, purchase!.id, boost.row.id],
   );
-  assert.equal((refunds[0]!.metadata as { daysLeft?: number }).daysLeft, 5);
-  assert.equal(await available(seller.id), 6_000 + 2_857);
+  assert.equal((refunds[0]!.metadata as { daysLeft?: number }).daysLeft, 6);
+  assert.equal(await available(seller.id), 6_000 + 3_428);
   const [row] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, boost.row.id));
   assert.equal(row!.status, "CANCELLED");
   await reconciles(seller.id);
@@ -272,7 +267,7 @@ test("FR-05 a second stop returns nothing more", async () => {
   const repeated = await changePromotion({ actorId: seller.id, market, promotionId: boost.row.id, action: "CANCEL" });
   assert.equal(repeated.changed, false);
   assert.equal((await entriesOf(seller.id, "REFUND")).length, 1, "one refund per purchase");
-  assert.equal(await available(seller.id), 6_000 + 2_857);
+  assert.equal(await available(seller.id), 6_000 + 3_428);
   // Even called directly, the refund of one purchase is posted once.
   const direct = await db.transaction((tx) => unusedDays.refundUnusedDays(tx, { kind: "LISTING", id: boost.row.id, now: new Date() }));
   assert.equal(direct.refundedMinor, 0);
@@ -280,28 +275,47 @@ test("FR-05 a second stop returns nothing more", async () => {
   await reconciles(seller.id);
 });
 
-test("FR-06 less than one whole day left returns nothing, and the seller is told so", async () => {
-  const late = await account("late");
-  await topUp(late.id, 10_000);
-  const paid = await paidBoost(late, `سماعة ${run}`);
-  await startedAgo(paid.row.id, 6.2 * DAY); // 0.8 day left
-  const { ask, done } = await stop(late);
-  assert.match(ask.body, /لا يعود أي مبلغ/, ask.body);
-  assert.match(done.body, /لم يعد أي مبلغ إلى رصيدك/, done.body);
-  assert.equal((await entriesOf(late.id, "REFUND")).length, 0);
-  assert.equal(await available(late.id), 6_000);
-  await reconciles(late.id);
+test("FR-06 mid-run part of a day is not a day; less than one whole day left returns nothing", async () => {
+  const mid = await account("mid");
+  await topUp(mid.id, 10_000);
+  const first = await paidBoost(mid, `سماعة ${run}`);
+  // A day and a half into the run: five and a half days left, five whole days, floor(4000 × 5 / 7).
+  const midRun = await changePromotion({ actorId: mid.id, market, promotionId: first.row.id, action: "CANCEL", now: new Date(first.row.startsAt.getTime() + 1.5 * DAY) });
+  assert.deepEqual([midRun.changed, midRun.returnedMinor], [true, 2_857]);
+  const second = await paidBoost(mid, `ميكروفون ${run}`);
+  // Four fifths of the last day left: no whole day, nothing returns.
+  const late = await changePromotion({ actorId: mid.id, market, promotionId: second.row.id, action: "CANCEL", now: new Date(second.row.expiresAt.getTime() - 0.8 * DAY) });
+  assert.deepEqual([late.changed, late.returnedMinor], [true, 0]);
+  const refunds = await entriesOf(mid.id, "REFUND");
+  assert.deepEqual(refunds.map((entry) => [entry.amountMinor, entry.promotionId]), [[2_857, first.row.id]]);
+  assert.equal(await available(mid.id), 10_000 - 8_000 + 2_857);
+  await reconciles(mid.id);
 });
 
-test("FR-07 a campaign sold earlier as non-refundable keeps its terms", async () => {
+test("FR-07 a campaign sold without the term keeps its terms, and the term cannot be rewritten", async () => {
   const older = await account("older");
   await topUp(older.id, 10_000);
-  const paid = await paidBoost(older, `كاميرا ${run}`);
-  // The terms a campaign bought before this change was sold with.
-  await db.update(listingPromotions).set({ refundPolicySnapshot: "NON_REFUNDABLE_ON_ACTIVATION" }).where(eq(listingPromotions.id, paid.row.id));
-  const [purchase] = await entriesOf(older.id, "PROMOTION_PURCHASE");
-  await db.update(commercialLedger).set({ metadata: {} }).where(eq(commercialLedger.id, purchase!.id));
-  const { done } = await stop(older);
+  const [product] = await db
+    .select()
+    .from(promotionProducts)
+    .where(and(eq(promotionProducts.marketId, market.id), eq(promotionProducts.placement, "PRODUCT_BOOST"), eq(promotionProducts.durationDays, 7), eq(promotionProducts.chargingMode, "FIXED")));
+  assert.ok(product, "the 7-day Product Boost");
+  const before = product!.refundPolicy;
+  let paid: Awaited<ReturnType<typeof paidBoost>>;
+  try {
+    await db.update(promotionProducts).set({ refundPolicy: "NO_REFUND" }).where(eq(promotionProducts.id, product!.id));
+    paid = await paidBoost(older, `كاميرا ${run}`);
+  } finally {
+    await db.update(promotionProducts).set({ refundPolicy: before }).where(eq(promotionProducts.id, product!.id));
+  }
+  assert.doesNotMatch(paid.quoted.body, /تعود الأيام الكاملة المتبقية/, "the quote promises no refund it will not give");
+  assert.equal(paid.row.refundPolicySnapshot, "NO_REFUND");
+  // The sold term is part of the campaign's contract: the database refuses to rewrite it.
+  await assert.rejects(
+    db.update(listingPromotions).set({ refundPolicySnapshot: "UNUSED_DAYS_TO_CREDIT" }).where(eq(listingPromotions.id, paid.row.id)),
+  );
+  const { ask, done } = await stop(older);
+  assert.match(ask.body, /لا يعود أي مبلغ/, ask.body);
   assert.match(done.body, /أوقفت/, done.body);
   assert.match(done.body, /لم يعد أي مبلغ إلى رصيدك/, done.body);
   assert.equal((await entriesOf(older.id, "REFUND")).length, 0);
@@ -339,18 +353,15 @@ test("FR-08 a store campaign stopped early returns its whole days left, once", a
   const [row] = await db.select().from(storePromotions).where(eq(storePromotions.businessId, storeId));
   const [purchase] = await entriesOf(owner.id, "PROMOTION_PURCHASE");
   assert.equal((purchase!.metadata as { refundPolicy?: string }).refundPolicy, "UNUSED_DAYS_TO_CREDIT");
-  await db
-    .update(storePromotions)
-    .set({ startsAt: new Date(row!.startsAt.getTime() - 2.5 * DAY), expiresAt: new Date(row!.expiresAt.getTime() - 2.5 * DAY) })
-    .where(eq(storePromotions.id, row!.id)); // 4.5 days left: 4 whole days
+  // Stopped on its first day: six whole days of seven, floor(8000 × 6 / 7) = 6857.
   const { ask, done } = await stop(owner);
-  assert.match(ask.body, /4\.571 JOD/, ask.body);
-  assert.match(done.body, /عاد إلى رصيد محفظة الإعلانات 4\.571 JOD/, done.body);
+  assert.match(ask.body, /6\.857 JOD/, ask.body);
+  assert.match(done.body, /عاد إلى رصيد محفظة الإعلانات 6\.857 JOD/, done.body);
   const refunds = await entriesOf(owner.id, "REFUND");
   assert.equal(refunds.length, 1);
-  assert.deepEqual([refunds[0]!.amountMinor, refunds[0]!.reversesEntryId], [4_571, purchase!.id]);
+  assert.deepEqual([refunds[0]!.amountMinor, refunds[0]!.reversesEntryId], [6_857, purchase!.id]);
   assert.equal((refunds[0]!.metadata as { storePromotionId?: string }).storePromotionId, row!.id);
-  assert.equal(await available(owner.id), 12_000 + 4_571);
+  assert.equal(await available(owner.id), 12_000 + 6_857);
   const [stopped] = await db.select().from(storePromotions).where(eq(storePromotions.id, row!.id));
   assert.equal(stopped!.status, "CANCELLED");
   await stop(owner);
@@ -394,10 +405,10 @@ test("FR-10 the commercial checkout shows the term before payment and its cancel
   assert.ok(promotionId, JSON.stringify(bought));
   const [row] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, promotionId!));
   assert.equal(row!.refundPolicySnapshot, "UNUSED_DAYS_TO_CREDIT");
-  await startedAgo(row!.id, 3.5 * DAY); // 3.5 days left: 3 whole days
-  const cancelled = await changePromotion({ actorId: buyer.id, market, promotionId: row!.id, action: "CANCEL" });
+  // Three and a half days in: three whole days left, floor(4000 × 3 / 7) = 1714.
+  const cancelled = await changePromotion({ actorId: buyer.id, market, promotionId: row!.id, action: "CANCEL", now: new Date(row!.startsAt.getTime() + 3.5 * DAY) });
   assert.equal(cancelled.changed, true);
-  assert.equal(cancelled.returnedMinor, Math.floor((4_000 * 3) / 7));
+  assert.equal(cancelled.returnedMinor, 1_714);
   const refunds = await entriesOf(buyer.id, "REFUND");
   assert.equal(refunds.length, 1);
   assert.equal(refunds[0]!.amountMinor, 1_714);

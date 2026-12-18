@@ -58,6 +58,7 @@ import {
 } from "./promotion-policy";
 import { testOnlyPaymentAdapter } from "./payments/test-adapter";
 import { DEFAULT_COMMERCIAL_POLICY } from "./commercial-policy";
+import { refundUnusedDays, soldRefundPolicy, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "./ads/unused-days-refund";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type PromotionRow = typeof listingPromotions.$inferSelect;
@@ -793,7 +794,9 @@ export async function changePromotion(input: {
   market: Market;
   promotionId: string;
   action: PromotionChange;
-}): Promise<{ changed: boolean; promotion: SellerPromotionView }> {
+  /** The server clock by default; tests pass a moment inside the run. Never taken from a request. */
+  now?: Date;
+}): Promise<{ changed: boolean; promotion: SellerPromotionView; returnedMinor: number }> {
   assertPromotionsAvailable();
   const outcome = await db.transaction(async (tx) => {
     const [row] = await tx
@@ -808,7 +811,7 @@ export async function changePromotion(input: {
       )
       .for("update");
     if (!row) throw fail(404, "الحملة غير موجودة");
-    const now = new Date();
+    const now = input.now ?? new Date();
     const effective = effectivePromotionStatus(row as PromotionRow, now);
     if (effective === "EXPIRED") throw fail(409, "انتهت مدة هذه الحملة؛ لا يمكن تغييرها.");
     const set = (values: Partial<PromotionRow>) =>
@@ -847,25 +850,37 @@ export async function changePromotion(input: {
     if (row.status === "CANCELLED") return { changed: false, row };
     if (!(LIVE_STATUSES as readonly string[]).includes(row.status))
       throw fail(409, "لا يمكن إلغاء حملة منتهية");
-    // No real refund: Wave 4 is simulation only and refund policy belongs to Integration.
-    // A budget campaign's unused reserve follows its snapshotted refund policy.
+    // No real money moves: the ledger is sandbox credit. A budget campaign's unused reserve and a
+    // fixed-price campaign's whole days left both follow the term snapshotted when it was sold.
     const [next] = await set({ status: "CANCELLED", endedAt: now });
     let cancelled = next;
+    let returnedMinor = 0;
     if (row.budgetMinor != null) {
       await releaseCampaignBudget(tx, row.id);
       const [released] = await tx.select().from(listingPromotions).where(eq(listingPromotions.id, row.id));
       if (released) cancelled = released;
+      returnedMinor = Math.max(0, (cancelled.releasedMinor ?? 0) - (row.releasedMinor ?? 0));
+    }
+    let refundedMinor = 0;
+    if (row.refundPolicySnapshot === UNUSED_DAYS_TO_CREDIT) {
+      refundedMinor = (await refundUnusedDays(tx, { kind: "LISTING", id: row.id, now })).refundedMinor;
+      returnedMinor += refundedMinor;
     }
     await tx.insert(marketAudit).values({
       id: randomUUID(),
       marketId: input.market.id,
       actorId: input.actorId,
       action: "PROMOTION_CANCEL",
-      data: { promotionId: row.id, listingId: row.listingId, from: row.status, to: "CANCELLED", releasedMinor: cancelled.releasedMinor },
+      data: { promotionId: row.id, listingId: row.listingId, from: row.status, to: "CANCELLED", releasedMinor: cancelled.releasedMinor, refundedMinor },
     });
-    return { changed: true, row: cancelled };
+    return { changed: true, row: cancelled, returnedMinor };
   });
-  return { changed: outcome.changed, promotion: (await promotionViews([outcome.row as PromotionRow], input.market))[0]! };
+  return {
+    changed: outcome.changed,
+    promotion: (await promotionViews([outcome.row as PromotionRow], input.market))[0]!,
+    // What this change put back in the wallet: a budget's unused reserve or a run's whole days left.
+    returnedMinor: "returnedMinor" in outcome ? (outcome.returnedMinor as number) : 0,
+  };
 }
 
 // ─── Admin (operational view, no buyer data) ────────────────────────────────
@@ -902,6 +917,7 @@ export const PRODUCT_TYPE_LABELS: Record<string, string> = {
   SIDEBAR_AD: "مساحة الشريط الجانبي",
 };
 export const REFUND_POLICY_LABELS: Record<string, string> = {
+  UNUSED_DAYS_TO_CREDIT: UNUSED_DAYS_LABEL,
   NON_REFUNDABLE_ON_ACTIVATION: "يُستهلك عند التفعيل ولا يُسترد",
   RELEASE_UNUSED_BUDGET: "الميزانية غير المستخدمة تعود إلى رصيدك عند الإلغاء أو الانتهاء",
   UNUSED_UNITS_TO_CREDIT: "الوحدات غير المستخدمة تخضع لسياسة الاسترداد إلى الرصيد",
@@ -983,7 +999,8 @@ export function commercialProductView(product: ProductRow, market: Market): Comm
     businessEntitlements: product.businessEntitlements ?? [],
     pricingVersion: product.pricingVersion,
     refundPolicy: product.refundPolicy,
-    refundPolicyLabel: REFUND_POLICY_LABELS[product.refundPolicy] ?? product.refundPolicy,
+    // What the seller is sold when they pay from their credit (item 6, 2026-12-18).
+    refundPolicyLabel: REFUND_POLICY_LABELS[soldRefundPolicy(product, "WALLET")] ?? product.refundPolicy,
     placement: product.placement,
     pricingUnit: product.pricingUnit,
     minDays: product.minDays,
@@ -1180,7 +1197,7 @@ export async function reviewCommercialPurchase(input: PurchaseInput): Promise<Co
       product.productType === "PROMOTION_BUNDLE"
         ? "وحدات تُستخدم لاحقًا على إعلاناتك؛ كل استخدام يظهر بشارة «ممول»."
         : "ظهور مدفوع بشارة «ممول»: لا يتجاوز شروط المشتري ولا يعني أن البائع موثّق أو أن العرض الأفضل.",
-    refundNote: view.refundPolicyLabel,
+    refundNote: paymentSource === "BUNDLE_ENTITLEMENT" ? (REFUND_POLICY_LABELS[product.refundPolicy] ?? product.refundPolicy) : view.refundPolicyLabel,
     startNote: product.productType === "PROMOTION_BUNDLE" ? "تُضاف الوحدات إلى رصيد باقاتك فور التأكيد" : "يبدأ فور التأكيد",
     endNote:
       product.productType === "PROMOTION_BUNDLE"
@@ -1315,7 +1332,7 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
       productTypeSnapshot: product.productType,
       chargingModeSnapshot: product.chargingMode,
       pricingVersionSnapshot: product.pricingVersion,
-      refundPolicySnapshot: product.refundPolicy,
+      refundPolicySnapshot: soldRefundPolicy(product, entitlement ? "BUNDLE_UNIT" : "WALLET"),
       priorityWeightSnapshot: entitlement ? entitlement.unitPriorityWeight : product.priorityWeight,
       unitChargeMinorSnapshot: budget !== undefined ? product.unitChargeMinor : null,
       budgetMinor: budget ?? null,
@@ -1363,6 +1380,8 @@ export async function purchaseCommercialProduct(input: PurchaseInput & { idempot
         pricingVersion: product.pricingVersion,
         idempotencyKey: ledgerKey,
         market: input.market,
+        // The refund term the seller was shown and bought (item 6, 2026-12-18).
+        metadata: { refundPolicy: soldRefundPolicy(product, "WALLET") },
       })).account;
     }
     logger.info({ event: `${product.productType.toLowerCase()}_activated`, marketId: input.market.id }, "commercial product activated");

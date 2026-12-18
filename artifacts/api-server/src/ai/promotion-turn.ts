@@ -29,6 +29,7 @@ import {
   type PromotionChange,
 } from "../lib/promotions";
 import { isPromotionFeatureEnabled } from "../lib/promotion-policy";
+import { formatMinorAmount } from "../lib/commercial-policy";
 import { jassimAdsEnabled, legacyPromotionTurnEnabled } from "../lib/jassim-ads";
 import { adsCampaignConversationTurn, adsNoticeTurn } from "./task-session/ads-campaign-service";
 import type { AdsConversationAction } from "./task-session/ads-conversation-intent";
@@ -420,7 +421,11 @@ export async function applyPromotionAction(input: {
         status: "CONFIRMED",
         promotionId: result.promotion.id,
         message: result.changed
-          ? "أُلغيت الحملة. توقف ظهورها الممول فورًا، وبقي سجلها. لا استرداد حقيقي لأن الدفع تجريبي."
+          ? `أُلغيت الحملة. توقف ظهورها الممول فورًا، وبقي سجلها. ${
+              result.returnedMinor > 0
+                ? `عاد إلى رصيدك التجريبي ${formatMinorAmount(result.returnedMinor, input.market.minorUnitScale, input.market.currencyCode)}، ولا تنتقل أموال حقيقية.`
+                : "لا استرداد حقيقي لأن الدفع تجريبي."
+            }`
           : "الحملة ملغاة بالفعل؛ لم يتغير شيء.",
       };
     }

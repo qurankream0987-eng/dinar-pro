@@ -19,6 +19,7 @@
  */
 
 import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
+import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "../../lib/ads/unused-days-refund.ts";
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
@@ -46,7 +47,7 @@ import {
   adsPendingStopFromMessages,
   type AdsPendingStop,
 } from "./ads-stop-confirmation.ts";
-import { campaignResults, stopStorePlacements, type CampaignResult } from "../../lib/promotion-campaigns.ts";
+import { campaignResults, stopStorePlacementsWithRefund, type CampaignResult } from "../../lib/promotion-campaigns.ts";
 import { gateCampaignCreative } from "./ads-creative-gate.ts";
 import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
 import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
@@ -102,6 +103,16 @@ export async function adsWalletSnapshot(actorId?: string, market?: { id: string;
 
 const moneyOf = (minor: number, market: { minorUnitScale: number; currencyCode: string }) =>
   `${(minor / 10 ** market.minorUnitScale).toLocaleString("en-US", { maximumFractionDigits: market.minorUnitScale })} ${market.currencyCode}`;
+
+/**
+ * The refund term a fixed price is sold with from the wallet (item 6, 2026-12-18), told before
+ * «موافق»; null for a product without that term, which keeps its own wording.
+ */
+async function walletRefundTerm(productId: string | undefined): Promise<string | null> {
+  if (!productId) return null;
+  const [product] = await db.select().from(promotionProducts).where(eq(promotionProducts.id, productId));
+  return product && soldRefundPolicy(product, "WALLET") === UNUSED_DAYS_TO_CREDIT ? `${UNUSED_DAYS_LABEL}.` : null;
+}
 
 /** The market's own enabled catalog, in the shape the quote reads. Prices come only from here. */
 export async function adsCatalogRows(marketId: string, now = new Date()): Promise<CatalogRow[]> {
@@ -565,11 +576,15 @@ async function lifecycleTurn(input: {
       campaignId: campaign.campaignId,
       title: campaign.subjectTitle,
     });
+    // What a stop now would put back: the whole days left of a fixed price sold with that term
+    // (item 6, 2026-12-18), and the unspent part of a click budget. The stop itself posts it.
+    const returnable = await stopReturnPreview(actorId, campaign.campaignId).catch(() => 0);
+    const returnNote = returnable > 0 ? `ويعود إلى رصيد محفظة الإعلانات ما لم يُستخدم منها: ${moneyOf(returnable, market)} لو أوقفتها الآن` : "ولا يعود أي مبلغ إلى رصيدك";
     return {
       turn: surfaceTurn({
         resultSetId,
         resourceIds: [],
-        prompt: `سأوقف حملة «${campaign.subjectTitle}» (${campaign.statusLabel}). هذا يوقف ظهورها فورًا ولا يعيد أي مبلغ. قل «نعم أوقفها» للتأكيد، أو «لا» للإبقاء عليها.`,
+        prompt: `سأوقف حملة «${campaign.subjectTitle}» (${campaign.statusLabel}). هذا يوقف ظهورها فورًا، ${returnNote}. قل «نعم أوقفها» للتأكيد، أو «لا» للإبقاء عليها.`,
         query: query({ view: "CAMPAIGN_STOP_CONFIRM", campaignId: campaign.campaignId }),
       }),
       taskSession: null,
@@ -669,6 +684,7 @@ async function lifecycleTurn(input: {
       .where(and(eq(listingPromotions.campaignId, owned.campaignId), eq(listingPromotions.sellerId, actorId)));
     const stopped: string[] = [];
     const kept: string[] = [];
+    let returnedMinor = 0;
     for (const row of listings) {
       if (row.status !== "ACTIVE" && row.status !== "PAUSED") {
         kept.push(row.status === "CANCELLED" ? "أحد المواضع ملغى بالفعل" : "أحد المواضع انتهى");
@@ -678,13 +694,16 @@ async function lifecycleTurn(input: {
       // Only the server's own answer counts as success.
       if (outcome.changed) stopped.push(row.id);
       else kept.push("لم يتغير أحد المواضع");
+      returnedMinor += outcome.returnedMinor;
     }
     // A store campaign's placements are its own store_promotions rows. They are stopped in one
     // conditional statement that names the seller and the campaign, so no other row can move.
     let storeStopped: string[] = [];
     let storeStopFailed = false;
     try {
-      storeStopped = await stopStorePlacements({ actorId, market, campaignId: owned.campaignId });
+      const storeStop = await stopStorePlacementsWithRefund({ actorId, market, campaignId: owned.campaignId });
+      storeStopped = storeStop.ids;
+      returnedMinor += storeStop.refundedMinor;
     } catch {
       storeStopFailed = true;
     }
@@ -700,7 +719,7 @@ async function lifecycleTurn(input: {
       ...(storeStopFailed ? ["لم أتمكن من إيقاف مواضع المتجر في هذه الحملة؛ بقيت كما هي."] : []),
       ...kept,
       `حالة الحملة الآن كما يسجلها الخادم: ${status}.`,
-      "الإيقاف لا يعيد أي مبلغ.",
+      ...(stoppedCount ? [returnedMinor > 0 ? `عاد إلى رصيد محفظة الإعلانات ${moneyOf(returnedMinor, market)} (لا تنتقل أموال حقيقية).` : "لم يعد أي مبلغ إلى رصيدك."] : []),
     ]
       .filter(Boolean)
       .join("\n");
@@ -883,6 +902,7 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
   const prompt = [
     `تجديد حملة «${campaign.title}» على ${where(campaign.placement)} لمدة ${period.durationDays} يومًا، تبدأ عند موافقتك.`,
     `السعر من كتالوج السوق: ${money(period.priceMinor)}. المنتج والموضع كما في الحملة السابقة، دون إعادة أي اختيار.`,
+    ...[await walletRefundTerm(period.productId)].filter((line): line is string => !!line),
     enough ? `رصيد المحفظة التجريبي يكفي (المتاح ${money(available)}). قل «موافق» لأخصم المبلغ وأبدأ الحملة.` : `الرصيد لا يكفي: ينقص ${money(period.priceMinor - available)}. لم يُخصم شيء.`,
   ].join("\n");
   return noticeOutcome(
@@ -1508,7 +1528,10 @@ export async function adsCampaignConversationTurn(input: {
             `تُدفع لكل نقرة مؤهلة ${moneyOf(quote.lines[0].perClickMinor, input.market)} من كتالوج السوق، وأحجز من محفظتك ميزانية ${moneyOf(quote.lines[0].unitPriceMinor, input.market)} لكل يوم، أي ${moneyOf(quote.totalMinor, input.market)} لـ${draft.days} يومًا.`,
             "لا يُخصم من المحجوز إلا النقرة المؤهلة: النقرات غير الصالحة ونقراتك أنت لا تُحسب، ولا يتجاوز الصرف ميزانية اليوم، والمتبقي يعود لرصيدك عند انتهاء المدة أو إيقاف الحملة.",
           ]
-        : [`السعر من كتالوج السوق: ${(quote.totalMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`]),
+        : [
+            `السعر من كتالوج السوق: ${(quote.totalMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`,
+            ...[await walletRefundTerm(quote.lines[0]?.productId)].filter((line): line is string => !!line),
+          ]),
     );
     // Before the seller authorises: which season a seasonal run covers, and whether the category's
     // single sponsorship is free. The paying transaction checks both again under a lock.

@@ -51,6 +51,7 @@ import {
 import { storePlacementMayServe, subjectMayUsePlacement } from "./ads/placement-policy";
 import { placementIsServed } from "./ads/catalog-cells";
 import { notBirdCampaign } from "./ads/bird-exclusion";
+import { refundUnusedDays } from "./ads/unused-days-refund";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -697,21 +698,33 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
  * payment and refund paths already use: no new lifecycle, no new table and no new engine.
  */
 export async function stopStorePlacements(input: { actorId: string; market: Market; campaignId: string }): Promise<string[]> {
+  return (await stopStorePlacementsWithRefund(input)).ids;
+}
+
+/**
+ * The same stop, with the refund it owes in the same transaction: a placement sold with the
+ * whole-days-left term (item 6, 2026-12-18) returns its whole days left to the wallet, once.
+ */
+export async function stopStorePlacementsWithRefund(input: { actorId: string; market: Market; campaignId: string }): Promise<{ ids: string[]; refundedMinor: number }> {
   const now = new Date();
-  const rows = await db
-    .update(storePromotions)
-    .set({ status: "CANCELLED", endedAt: now, updatedAt: now })
-    .where(
-      and(
-        eq(storePromotions.campaignId, input.campaignId),
-        eq(storePromotions.sellerId, input.actorId),
-        eq(storePromotions.marketId, input.market.id),
-        inArray(storePromotions.status, ["ACTIVE", "PAUSED"]),
-        gt(storePromotions.expiresAt, now),
-      ),
-    )
-    .returning({ id: storePromotions.id });
-  return rows.map((row) => row.id);
+  return db.transaction(async (tx) => {
+    const rows = await tx
+      .update(storePromotions)
+      .set({ status: "CANCELLED", endedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(storePromotions.campaignId, input.campaignId),
+          eq(storePromotions.sellerId, input.actorId),
+          eq(storePromotions.marketId, input.market.id),
+          inArray(storePromotions.status, ["ACTIVE", "PAUSED"]),
+          gt(storePromotions.expiresAt, now),
+        ),
+      )
+      .returning({ id: storePromotions.id });
+    let refundedMinor = 0;
+    for (const row of rows) refundedMinor += (await refundUnusedDays(tx, { kind: "STORE", id: row.id, now })).refundedMinor;
+    return { ids: rows.map((row) => row.id), refundedMinor };
+  });
 }
 
 // ─── Serving: store placements in HERO/SIDEBAR ──────────────────────────────────────────────────

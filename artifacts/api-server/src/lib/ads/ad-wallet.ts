@@ -29,6 +29,7 @@ import { seasonForRun, upcomingSeasons, type AdSeason } from "./seasons";
 import { MAX_CLICK_BUDGET_DAYS } from "./conversational-campaign";
 import { subjectMayUsePlacement } from "./placement-policy";
 import { storeSaleRefusal } from "../promotion-campaigns";
+import { soldRefundPolicy } from "./unused-days-refund";
 
 type Market = { id: string; currencyCode: string; minorUnitScale: number };
 
@@ -298,8 +299,9 @@ export async function payCampaignFromWallet(input: {
       productTypeSnapshot: product.productType,
       chargingModeSnapshot: product.chargingMode,
       pricingVersionSnapshot: product.pricingVersion,
-      // A click budget's unused part returns to the wallet when the run ends or is stopped.
-      refundPolicySnapshot: perClick ? "RELEASE_UNUSED_BUDGET" : product.refundPolicy,
+      // A click budget's unused part returns to the wallet when the run ends or is stopped; a fixed
+      // price returns its whole days left when stopped early (item 6, 2026-12-18).
+      refundPolicySnapshot: perClick ? "RELEASE_UNUSED_BUDGET" : soldRefundPolicy(product, "WALLET"),
       priorityWeightSnapshot: product.priorityWeight,
       taxPolicyVersion: product.taxPolicyVersion,
       ...(perClick ? { budgetMinor: amountMinor, budgetPromoMinor: split!.promo, unitChargeMinorSnapshot: product.unitChargeMinor } : {}),
@@ -342,6 +344,7 @@ export async function payCampaignFromWallet(input: {
       idempotencyKey: ledgerKey,
       policyVersion: policy.version,
       market: input.market,
+      metadata: { refundPolicy: soldRefundPolicy(product, "WALLET") },
     });
     return {
       status: "PAID",
@@ -490,7 +493,7 @@ export async function payStoreCampaignFromWallet(input: {
       idempotencyKey: ledgerKey,
       policyVersion: policy.version,
       market: input.market,
-      metadata: { storePromotionId, campaignId, source: AD_WALLET_PAYMENT_KEY },
+      metadata: { storePromotionId, campaignId, source: AD_WALLET_PAYMENT_KEY, refundPolicy: soldRefundPolicy(product, "WALLET") },
     });
     return {
       status: "PAID",
