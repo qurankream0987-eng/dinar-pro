@@ -41,6 +41,7 @@ import {
 } from "@workspace/db";
 import { DATA_RETENTION_POLICY } from "./policies";
 import {connectPersonalDataExport} from "../connect/privacy";
+import { birdParticipationCount, birdPersonalDataExport } from "./ads/jassim-bird";
 import { listPolicyConsentEvents } from "./policy-lifecycle";
 import { logger } from "./logger";
 import { notifyUserAfterDecision } from "./notifications";
@@ -401,6 +402,7 @@ const CATEGORY_LABELS = {
   sharedLocations: "مواقع شاركتها لطلبات",
   privacyRequests: "طلبات الخصوصية",
   catalogImports: "ملفات PDF استوردت منها منتجات",
+  jassimBird: "حملات جاسم الطائر التي لعبتها",
 } as const;
 
 /** What DINAR holds about the user: own profile and per-category counts. No counterparty data. */
@@ -408,7 +410,7 @@ export async function personalDataSummary(userId: string) {
   const [user] = await db.select().from(users).where(eq(users.id, userId));
   if (!user) throw fail(404, "الحساب غير موجود");
   const n = async (query: Promise<Array<{ n: number }>>) => Number((await query)[0]?.n ?? 0);
-  const [listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, memories, derivedSummaries, reports, acceptances, consents, locations, requests, imports] = await Promise.all([
+  const [listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, memories, derivedSummaries, reports, acceptances, consents, locations, requests, imports, birdPlayed] = await Promise.all([
     n(db.select({ n: count() }).from(offers).where(eq(offers.sellerId, userId))),
     n(db.select({ n: count() }).from(orders).where(eq(orders.buyerId, userId))),
     n(db.select({ n: count() }).from(orders).where(eq(orders.sellerId, userId))),
@@ -422,8 +424,9 @@ export async function personalDataSummary(userId: string) {
     n(db.select({ n: count() }).from(transactionLocations).where(and(eq(transactionLocations.sharedBy, userId), isNull(transactionLocations.redactedAt)))),
     n(db.select({ n: count() }).from(privacyRequests).where(eq(privacyRequests.userId, userId))),
     n(db.select({ n: count() }).from(catalogImports).where(eq(catalogImports.ownerUserId, userId))),
+    birdParticipationCount(userId),
   ]);
-  const counts = { listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, personalMemories: memories, conversationSummaries: derivedSummaries, reportsFiled: reports, policyAcceptances: acceptances, policyConsents: consents, sharedLocations: locations, privacyRequests: requests, catalogImports: imports };
+  const counts = { listings, ordersAsBuyer, ordersAsSeller, messagesSent, aiConversations, personalMemories: memories, conversationSummaries: derivedSummaries, reportsFiled: reports, policyAcceptances: acceptances, policyConsents: consents, sharedLocations: locations, privacyRequests: requests, catalogImports: imports, jassimBird: birdPlayed };
   return {
     profile: {
       displayName: user.displayName,
@@ -553,10 +556,14 @@ export async function buildPersonalDataExport(userId: string) {
     // What was read from the merchant's PDFs, as stored; the files themselves are working copies
     // (removed when the review ends or expires) and are referenced, not embedded.
     catalogImports: bounded(importRows.map(catalogImportExport)),
+    // Rounds shown, answers, prizes (never their token or pickup code), numbers the user shared, and
+    // the Bird campaigns they run as an advertiser.
+    jassimBird: await birdPersonalDataExport(userId, EXPORT_LIMIT),
     privacyRequests: await listOwnPrivacyRequests(userId),
     withheld: [
       { field: "sharedLocations.latitude/longitude", reason: "إحداثيات الجهاز الدقيقة تُعرض على الطلب نفسه لطرفيه؛ إدراجها في التصدير بانتظار المراجعة القانونية." },
       { field: "orders.counterparty", reason: "بيانات الطرف الآخر شخصية له؛ يُذكر دورك فقط." },
+      { field: "jassimBird.winnerContacts", reason: "أرقام الفائزين في حملات جاسم الطائر بياناتهم هم؛ تظهر في تصدير كل فائز لا في تصدير المعلن." },
     ],
     retention: summary.retention,
   };

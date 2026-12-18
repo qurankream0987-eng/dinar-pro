@@ -450,5 +450,9 @@
   {
     "tag": "0112_ad_click_store_subject",
     "sha256": "4d78d5067accb9a09646d25c8ae958545a299ade6cbc722e756735823ad749dd"
+  },
+  {
+    "tag": "0113_bird_account_deletion",
+    "sha256": "e7077714af5f48a4f9d823a39966fa03bdd4fb96b8a4da771f9c47bf8fd5d786"
   }
 ]

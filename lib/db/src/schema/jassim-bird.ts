@@ -99,7 +99,7 @@ export const birdExposures = pgTable(
     check("bird_exposures_end_valid", sql`(${t.endedAt} IS NULL) = (${t.endReason} IS NULL)`),
     check(
       "bird_exposures_end_reason_valid",
-      sql`${t.endReason} IS NULL OR ${t.endReason} IN ('WRONG_ANSWER', 'WON', 'DISMISSED', 'EXPIRED', 'STAGE_COMPLETE', 'SOLD_OUT', 'NO_ATTEMPTS', 'CAMPAIGN_ENDED')`,
+      sql`${t.endReason} IS NULL OR ${t.endReason} IN ('WRONG_ANSWER', 'WON', 'DISMISSED', 'EXPIRED', 'STAGE_COMPLETE', 'SOLD_OUT', 'NO_ATTEMPTS', 'CAMPAIGN_ENDED', 'ACCOUNT_DELETED')`,
     ),
   ],
 );
@@ -247,7 +247,7 @@ export const birdRewardContacts = pgTable(
   (t) => [
     index("bird_reward_contacts_seller_idx").on(t.sellerId, t.birdCampaignId, t.sharedAt),
     check("bird_reward_contacts_erased_valid", sql`(${t.phone} IS NULL) = (${t.erasedAt} IS NOT NULL AND ${t.eraseReason} IS NOT NULL)`),
-    check("bird_reward_contacts_reason_valid", sql`${t.eraseReason} IS NULL OR ${t.eraseReason} IN ('WITHDRAWN', 'REDEEMED', 'EXPIRED')`),
+    check("bird_reward_contacts_reason_valid", sql`${t.eraseReason} IS NULL OR ${t.eraseReason} IN ('WITHDRAWN', 'REDEEMED', 'EXPIRED', 'ACCOUNT_DELETED')`),
     // 0109: the contact names the reward's own campaign, merchant and winner.
     foreignKey({
       name: "bird_reward_contacts_reward_fk",

@@ -169,6 +169,9 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0112: a store-card click is recorded in ad_click_events with business_id;
   // exactly one subject per click (listing or store).
   { tag: "0112_ad_click_store_subject", sha256: "4d78d5067accb9a09646d25c8ae958545a299ade6cbc722e756735823ad749dd" },
+  // 0113 (2026-12-18, Jassim Bird): account deletion erases shared numbers and closes open rounds with
+  // its own reason; two allowed-value lists grow, no row changes.
+  { tag: "0113_bird_account_deletion", sha256: "e7077714af5f48a4f9d823a39966fa03bdd4fb96b8a4da771f9c47bf8fd5d786" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

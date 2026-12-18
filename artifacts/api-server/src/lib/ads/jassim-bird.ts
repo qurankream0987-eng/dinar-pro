@@ -1478,7 +1478,7 @@ export async function sweepBirdRewardContacts(now = new Date()): Promise<{ expir
 }
 
 /** Erases shared phone numbers (the row keeps only when it was shared and why it went). */
-async function eraseContacts(tx: Tx, where: any, reason: "WITHDRAWN" | "REDEEMED" | "EXPIRED", now: Date) {
+async function eraseContacts(tx: Tx, where: any, reason: "WITHDRAWN" | "REDEEMED" | "EXPIRED" | "ACCOUNT_DELETED", now: Date) {
   await tx.update(birdRewardContacts).set({ phone: null, erasedAt: now, eraseReason: reason }).where(and(where, sql`${birdRewardContacts.phone} IS NOT NULL`));
 }
 
@@ -1980,4 +1980,91 @@ export async function revokeBirdStaff(input: { ownerId: string; market: { id: st
       revokeBusinessDelegation({ actorId: input.ownerId, marketId: grant.marketId, businessId: grant.businessId, delegationId: grant.id, body: { confirm: true, expectedVersion: grant.version } }),
     );
   return { revoked: grants.length, employee: target.label };
+}
+
+/**
+ * Account deletion, inside the deletion transaction. As a player: every phone number they shared
+ * is erased, their typed answers are emptied and their open rounds end. As an advertiser: their
+ * live campaigns end (drafts are cancelled), the rounds open on them end and every number winners
+ * shared with them is erased. Prize and campaign rows stay so stock and counts stay consistent.
+ */
+export async function eraseBirdDataForDeletedAccount(tx: Tx, userId: string, now = new Date()): Promise<void> {
+  await eraseContacts(tx, or(eq(birdRewardContacts.userId, userId), eq(birdRewardContacts.sellerId, userId)), "ACCOUNT_DELETED", now);
+  await tx.update(birdAttempts).set({ answerText: "" }).where(and(eq(birdAttempts.userId, userId), ne(birdAttempts.answerText, "")));
+  await tx
+    .update(birdExposures)
+    .set({ endedAt: now, endReason: "ACCOUNT_DELETED" })
+    .where(and(eq(birdExposures.userId, userId), isNull(birdExposures.endedAt)));
+  const live = await tx
+    .update(birdCampaigns)
+    .set({ status: "ENDED", updatedAt: now })
+    .where(and(eq(birdCampaigns.sellerId, userId), inArray(birdCampaigns.status, ["ACTIVE", "PAUSED", "EXHAUSTED"])))
+    .returning({ id: birdCampaigns.id });
+  await tx
+    .update(birdCampaigns)
+    .set({ status: "CANCELLED", updatedAt: now })
+    .where(and(eq(birdCampaigns.sellerId, userId), eq(birdCampaigns.status, "DRAFT")));
+  if (live.length)
+    await tx
+      .update(birdExposures)
+      .set({ endedAt: now, endReason: "CAMPAIGN_ENDED" })
+      .where(and(inArray(birdExposures.birdCampaignId, live.map((row: { id: string }) => row.id)), isNull(birdExposures.endedAt)));
+}
+
+/**
+ * The user's own Jassim Bird records for the personal-data export. Prize tokens and pickup codes
+ * are left out (not even hashed), and an advertiser's export never holds a winner's number:
+ * that number is the winner's data and appears only in the winner's own export.
+ */
+export async function birdPersonalDataExport(userId: string, limit: number) {
+  const take = limit + 1;
+  const bounded = <T>(rows: T[]) => ({ items: rows.slice(0, limit), truncated: rows.length > limit });
+  const iso = (value: Date | null | undefined) => value?.toISOString() ?? null;
+  const [participations, attempts, rounds, rewards, contacts, campaigns] = await Promise.all([
+    db.select().from(birdParticipations).where(eq(birdParticipations.userId, userId)).orderBy(desc(birdParticipations.createdAt)).limit(take),
+    db
+      .select({ birdCampaignId: birdAttempts.birdCampaignId, stage: birdAttempts.stage, answerText: birdAttempts.answerText, correct: birdAttempts.correct, outcome: birdAttempts.outcome, createdAt: birdAttempts.createdAt })
+      .from(birdAttempts)
+      .where(eq(birdAttempts.userId, userId))
+      .orderBy(desc(birdAttempts.createdAt))
+      .limit(take),
+    db
+      .select({ birdCampaignId: birdExposures.birdCampaignId, mode: birdExposures.mode, shownAt: birdExposures.shownAt, endedAt: birdExposures.endedAt, endReason: birdExposures.endReason })
+      .from(birdExposures)
+      .where(eq(birdExposures.userId, userId))
+      .orderBy(desc(birdExposures.shownAt))
+      .limit(take),
+    db
+      .select({ id: birdRewards.id, birdCampaignId: birdRewards.birdCampaignId, kind: birdRewards.kind, label: birdRewards.label, valueMinor: birdRewards.valueMinor, currency: birdRewards.currency, status: birdRewards.status, issuedAt: birdRewards.issuedAt, expiresAt: birdRewards.expiresAt, redeemedAt: birdRewards.redeemedAt })
+      .from(birdRewards)
+      .where(eq(birdRewards.userId, userId))
+      .orderBy(desc(birdRewards.issuedAt))
+      .limit(take),
+    db
+      .select({ rewardId: birdRewardContacts.rewardId, phone: birdRewardContacts.phone, sharedAt: birdRewardContacts.sharedAt, erasedAt: birdRewardContacts.erasedAt, eraseReason: birdRewardContacts.eraseReason })
+      .from(birdRewardContacts)
+      .where(eq(birdRewardContacts.userId, userId))
+      .orderBy(desc(birdRewardContacts.sharedAt))
+      .limit(take),
+    db
+      .select({ id: birdCampaigns.id, status: birdCampaigns.status, mechanic: birdCampaigns.mechanic, rewardKind: birdCampaigns.rewardKind, rewardLabel: birdCampaigns.rewardLabel, inventoryTotal: birdCampaigns.inventoryTotal, unlimited: birdCampaigns.unlimited, issuedCount: birdCampaigns.issuedCount, startsAt: birdCampaigns.startsAt, endsAt: birdCampaigns.endsAt, createdAt: birdCampaigns.createdAt })
+      .from(birdCampaigns)
+      .where(eq(birdCampaigns.sellerId, userId))
+      .orderBy(desc(birdCampaigns.createdAt))
+      .limit(take),
+  ]);
+  return {
+    participations: bounded(participations.map((row: any) => ({ birdCampaignId: row.birdCampaignId, status: row.status, attemptsUsed: row.attemptsUsed, stage: row.stage, createdAt: iso(row.createdAt) }))),
+    attempts: bounded(attempts.map((row: any) => ({ ...row, createdAt: iso(row.createdAt) }))),
+    rounds: bounded(rounds.map((row: any) => ({ ...row, shownAt: iso(row.shownAt), endedAt: iso(row.endedAt) }))),
+    rewards: bounded(rewards.map((row: any) => ({ ...row, issuedAt: iso(row.issuedAt), expiresAt: iso(row.expiresAt), redeemedAt: iso(row.redeemedAt) }))),
+    sharedContacts: bounded(contacts.map((row: any) => ({ ...row, sharedAt: iso(row.sharedAt), erasedAt: iso(row.erasedAt) }))),
+    campaigns: bounded(campaigns.map((row: any) => ({ ...row, startsAt: iso(row.startsAt), endsAt: iso(row.endsAt), createdAt: iso(row.createdAt) }))),
+  };
+}
+
+/** How many Bird campaigns the user has played, for the privacy summary. */
+export async function birdParticipationCount(userId: string): Promise<number> {
+  const [row] = await db.select({ n: count() }).from(birdParticipations).where(eq(birdParticipations.userId, userId));
+  return Number(row?.n ?? 0);
 }
