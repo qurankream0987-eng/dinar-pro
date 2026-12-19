@@ -129,7 +129,7 @@ export function validateOffer(
     )
       e.pricingMode = "طريقة التسعير غير مسموحة لهذا التصنيف.";
     if (form.priceRepresentation === "QUOTE_REQUIRED" && form.unitPrice.trim()) {
-      e.unitPrice = "أزل السعر عند اختيار «حسب التسعيرة»؛ ترسل تسعيرتك لكل مشترٍ.";
+      e.unitPrice = "أزل السعر عند اختيار «السعر عند الطلب»؛ ترسل تسعيرتك لكل مشترٍ.";
     } else if (form.priceRepresentation === "QUOTE_REQUIRED") {
       // No amount: the seller quotes each buyer.
     } else if (form.pricingMode !== "OPEN_TO_OFFERS" || form.priceRepresentation === "STARTING_FROM" || form.unitPrice.trim()) {

@@ -35,7 +35,7 @@ export const PRICE_REPRESENTATION_LABELS: Record<PriceRepresentation, string> = 
   NEGOTIABLE: "سعر قابل للتفاوض",
   OPEN_TO_OFFERS: "يستقبل العروض",
   STARTING_FROM: "يبدأ من",
-  QUOTE_REQUIRED: "حسب التسعيرة",
+  QUOTE_REQUIRED: "السعر عند الطلب",
 };
 
 /** The short label shown next to (or instead of) a price on cards and details. */
@@ -133,7 +133,7 @@ export function storedPricingFor(
     case "QUOTE_REQUIRED":
       return unitPriceMinor === null
         ? { pricingMode: "OPEN_TO_OFFERS", priceRepresentation: "QUOTE_REQUIRED" }
-        : { problem: "أزل السعر عند اختيار «حسب التسعيرة»؛ يرسل البائع تسعيرته للمشتري." };
+        : { problem: "أزل السعر عند اختيار «السعر عند الطلب»؛ يرسل البائع تسعيرته للمشتري." };
     case "OPEN_TO_OFFERS":
       return unitPriceMinor === null || isPositive(unitPriceMinor)
         ? { pricingMode: "OPEN_TO_OFFERS", priceRepresentation: null }

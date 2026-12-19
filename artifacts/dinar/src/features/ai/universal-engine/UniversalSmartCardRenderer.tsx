@@ -83,7 +83,7 @@ const PRICING_BADGE: Record<PricingClassification, { ar: string; en: string; cla
   },
   FIXED: { ar: "سعر ثابت", en: "Fixed Price", className: "border-border bg-muted/60 text-foreground" },
   NEGOTIABLE: { ar: "قابل للتفاوض", en: "Negotiable", className: "border-border bg-muted/60 text-foreground" },
-  QUOTE_REQUIRED: { ar: "حسب التسعيرة", en: "Quote Required", className: "border-border bg-muted/60 text-muted-foreground" },
+  QUOTE_REQUIRED: { ar: "السعر عند الطلب", en: "Price on request", className: "border-border bg-muted/60 text-muted-foreground" },
   PROJECT_BASED: { ar: "تسعير حسب المشروع", en: "Project-Based", className: "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300" },
   HOURLY: { ar: "تسعير بالساعة", en: "Hourly Rate", className: "border-border bg-muted/60 text-foreground" },
 };

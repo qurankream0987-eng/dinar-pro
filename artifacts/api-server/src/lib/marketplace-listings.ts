@@ -21,7 +21,7 @@ import {
 import { and, asc, desc, eq, inArray, ne, or, sql, type SQL } from "drizzle-orm";
 import type { ListingRecord } from "./dinar-data";
 import { contactSharingOf } from "./listing-contact-consent";
-import { listingPublicationGaps, publicListingCompliant, publicListingCompliantSql } from "./publication-requirements";
+import { listingPublicationGaps, paidAdsExclusion, publicListingCompliant, publicListingCompliantSql } from "./publication-requirements";
 import { acceptsPriceProposals, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { marketError, type marketFor } from "./markets";
 import {
@@ -520,6 +520,11 @@ export async function searchMarketplaceListingsSplit(
               : [],
           sponsoredSlots: sponsoredSlotCount,
         });
+  // «السعر عند الطلب» (and any listing without an amount) stays out of price sorting.
+  if (sortField === "PRICE") {
+    for (let index = matchedRows.length - 1; index >= 0; index -= 1)
+      if (matchedRows[index].offer.unitPriceMinor === null) matchedRows.splice(index, 1);
+  }
   if (sortField) {
     const field = sortField;
     const direction: SortDirection = sortDirection;
@@ -670,6 +675,7 @@ async function sponsoredPlacementIds(
       categoryId &&
       context.activeCategoryIds.has(categoryId) &&
       row.seller.status === "ACTIVE" &&
+      !paidAdsExclusion(row.offer.data, row.offer) &&
       isEligibleSearchPromotion(
         campaign,
         {
@@ -782,6 +788,7 @@ async function sqlCandidates(input: {
   // (market, status, created_at, id) index in order and stop at the batch size. The active-seller
   // rule stays in `accepted` (sellers are loaded per batch by id).
   const conditions: SQL[] = [eq(offers.marketId, market.id)];
+  if (input.sortField === "PRICE") conditions.push(sql`${offers.unitPriceMinor} IS NOT NULL`);
   conditions.push(options.ownSellerId ? eq(offers.sellerId, options.ownSellerId) : and(eq(offers.status, "PUBLISHED"), publicListingCompliantSql())!);
   // Same rule as `accepted`: a listing whose business is not ACTIVE is not a candidate.
   conditions.push(sql`NOT EXISTS (

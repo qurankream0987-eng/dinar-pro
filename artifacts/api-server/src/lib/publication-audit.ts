@@ -20,7 +20,7 @@ export async function auditPublicationRequirements(): Promise<PublicationAudit> 
     businesses: { published: 0, hidden: 0, missingImage: 0, missingPhone: 0, byMarket: {} },
   };
   const listings = await db
-    .select({ data: offers.data, marketId: offers.marketId, unitPriceMinor: offers.unitPriceMinor, normalizedPhone: users.normalizedPhone })
+    .select({ data: offers.data, marketId: offers.marketId, unitPriceMinor: offers.unitPriceMinor, pricingMode: offers.pricingMode, businessProfileId: offers.businessProfileId, normalizedPhone: users.normalizedPhone })
     .from(offers)
     .innerJoin(users, eq(users.id, offers.sellerId))
     .where(eq(offers.status, "PUBLISHED"));
