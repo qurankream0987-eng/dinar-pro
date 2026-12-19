@@ -1671,7 +1671,9 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
     "المشاهدات: زوار مختلفون في اليوم خلال آخر 30 يومًا، دون مشاهداتك أنت.",
     ...(campaignsAvailable ? [] : ["إحصاءات الترويج غير متاحة الآن."]),
   ].join("\n");
-  const listings = await resolveCurrentOwnedListings(input.market, input.actorId, ids);
+  // The stored list follows the card's order, so «الأول» (the card's «افتح» button) opens row 1.
+  const order = new Map(metrics.map((item, index) => [item.listingId, index]));
+  const listings = (await resolveCurrentOwnedListings(input.market, input.actorId, ids)).sort((a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99));
   const result = await makeSellerContextResult(context, listings, prompt);
   result.result.sellerInsight = SellerBusinessInsight.parse({ kind: "BUSINESS_SUMMARY", topic: "PERFORMANCE", source: "DINAR_ONLY", metrics });
   return result;

@@ -4,6 +4,7 @@ import { executeConnectReadTurn } from "../connect/conversation";
 import { businessDirectoryRequest } from "../lib/business-directory";
 import { businessDirectoryTurn } from "./business-directory-turn";
 import { executeContactFirstTurn } from "./contact-first-turns";
+import { executeRequestTurn } from "./request-turns";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
   hasResumableListingDraft,
@@ -789,6 +790,14 @@ export async function executeAiConversationTurn(
     if (contactFirst) {
       options.onToolSelected?.(contactFirst.tool);
       return contactFirst;
+    }
+  }
+  // Batch 1: requests for quotes and the services request board, drafted, sent and followed here.
+  if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const request = await executeRequestTurn({ conversationId: context.conversationId, market: context.market, actorId: context.actorId, message: context.message });
+    if (request) {
+      options.onToolSelected?.(request.tool);
+      return request;
     }
   }
   // An explicit request for a place or provider («أبي عيادة أسنان في حولي», «find a restaurant»).

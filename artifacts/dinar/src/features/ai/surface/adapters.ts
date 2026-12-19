@@ -10,6 +10,8 @@ import type { CommercialPayload } from "../commercial-types";
  */
 
 const number = (value: number) => value.toLocaleString("en-US");
+/** What the «افتح» button says: the shared ordinal the seller context reads («الأول» opens row 1). */
+const ORDINALS = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
 
 // ─── Seller analytics ─────────────────────────────────────────────────────────
 
@@ -139,18 +141,22 @@ export function businessSurface(insight: SellerBusinessInsight): ComposedSurface
     sections: [
       header,
       {
-        type: "facts",
-        rows: insight.metrics.map((row) => ({
-          label: row.label || "إعلان بلا عنوان",
-          value: [
-            ...(row.views !== undefined ? [`${number(row.views)} مشاهدة`] : []),
-            ...(row.inquiries !== undefined ? [`${number(row.inquiries)} استفسار`] : []),
-            ...(row.contactReveals !== undefined ? [`${number(row.contactReveals)} طلب تواصل`] : []),
-            `${number(row.priceOffers)} عرض سعر`,
-            ...(row.reportedSales ? [`${number(row.reportedSales)} بيع مؤكد`] : []),
-            ...(row.orders ? [`${number(row.orders)} طلب`] : []),
-            ...(row.campaignImpressions !== undefined ? [`${number(row.campaignImpressions)} ظهور ممول مؤهل`] : []),
-          ].join(" · "),
+        type: "options",
+        label: "إعلاناتك (الأكثر اهتمامًا أولًا)",
+        layout: "LIST",
+        items: insight.metrics.slice(0, 6).map((row, index) => ({
+          key: `perf-${index + 1}`,
+          title: `${index + 1}. ${row.label || "إعلان بلا عنوان"}`.slice(0, 120),
+          facts: [
+            ...(row.views !== undefined ? [{ label: "مشاهدات", value: number(row.views) }] : []),
+            ...(row.inquiries !== undefined ? [{ label: "استفسارات", value: number(row.inquiries) }] : []),
+            ...(row.contactReveals !== undefined ? [{ label: "طلبات تواصل", value: number(row.contactReveals) }] : []),
+            { label: "عروض أسعار", value: row.acceptedOffers ? `${number(row.priceOffers)} (مقبولة ${number(row.acceptedOffers)})` : number(row.priceOffers) },
+            ...(row.reportedSales ? [{ label: "بيع مؤكد", value: number(row.reportedSales) }] : []),
+            ...(row.orders ? [{ label: "طلبات شراء", value: number(row.orders) }] : []),
+            ...(row.campaignImpressions !== undefined ? [{ label: "ظهور ممول مؤهل", value: number(row.campaignImpressions) }] : []),
+          ].slice(0, 8),
+          actions: [{ kind: "SEND" as const, label: "افتح", message: ORDINALS[index] ?? `${index + 1}`, emphasis: "SECONDARY" as const }],
           testId: "business-row",
         })),
       },

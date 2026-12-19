@@ -72,9 +72,13 @@ CREATE TABLE "service_requests" (
 	"minor_unit_scale" integer NOT NULL,
 	"budget_minor" integer,
 	"status" text NOT NULL,
+	"selected_provider_id" text,
+	"contact_shared_at" timestamp with time zone,
 	"expires_at" timestamp with time zone NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "service_requests_selection_consistent" CHECK ("service_requests"."selected_provider_id" IS NULL OR "service_requests"."status" = 'CLOSED'),
+	CONSTRAINT "service_requests_contact_needs_selection" CHECK ("service_requests"."contact_shared_at" IS NULL OR "service_requests"."selected_provider_id" IS NOT NULL),
 	CONSTRAINT "service_requests_status_valid" CHECK ("service_requests"."status" IN ('OPEN', 'CLOSED')),
 	CONSTRAINT "service_requests_budget_valid" CHECK ("service_requests"."budget_minor" IS NULL OR "service_requests"."budget_minor" >= 1),
 	CONSTRAINT "service_requests_text_valid" CHECK (char_length("service_requests"."title") BETWEEN 3 AND 120 AND char_length("service_requests"."details") BETWEEN 1 AND 2000)
@@ -97,6 +101,8 @@ ALTER TABLE "service_request_responses" ADD CONSTRAINT "service_request_response
 ALTER TABLE "service_request_responses" ADD CONSTRAINT "service_request_responses_provider_id_users_id_fk" FOREIGN KEY ("provider_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
 --> statement-breakpoint
 ALTER TABLE "service_requests" ADD CONSTRAINT "service_requests_requester_id_users_id_fk" FOREIGN KEY ("requester_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+--> statement-breakpoint
+ALTER TABLE "service_requests" ADD CONSTRAINT "service_requests_selected_provider_id_users_id_fk" FOREIGN KEY ("selected_provider_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
 --> statement-breakpoint
 ALTER TABLE "service_requests" ADD CONSTRAINT "service_requests_market_id_markets_id_fk" FOREIGN KEY ("market_id") REFERENCES "public"."markets"("id") ON DELETE no action ON UPDATE no action;
 --> statement-breakpoint

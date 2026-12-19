@@ -85,5 +85,6 @@ export async function turn(cookie: string, message: string, conversationId?: str
     })
     .find((e: any) => e.type === "complete");
   const payloads = (done?.assistantMessage?.blocks ?? []).map((x: any) => x.payload);
-  return { insight: payloads.find((p: any) => p?.sellerInsight)?.sellerInsight, body: String(done?.assistantMessage?.body ?? "") };
+  const card = payloads.find((p: any) => p?.displaySurface)?.displaySurface;
+  return { conversationId: conv as string, insight: payloads.find((p: any) => p?.sellerInsight)?.sellerInsight, surface: payloads.find((p: any) => p?.surface)?.surface, card, body: String(done?.assistantMessage?.body ?? "") };
 }

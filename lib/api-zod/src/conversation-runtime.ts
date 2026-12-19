@@ -126,6 +126,8 @@ export const CONVERSATION_SURFACE_FAMILIES = {
   directory: ["BUSINESS_DIRECTORY"],
   /** Contact-first release: seller contact, optional drivers, the two parties' sale answers. */
   contact: ["SELLER_CONTACT", "DRIVER_DIRECTORY", "SALE_CONFIRMATION"],
+  /** Batch 1: requests for quotes and the services request board, run inside the conversation. */
+  requests: ["RFQ_REVIEW", "RFQ_STATUS", "RFQ_INBOX", "SERVICE_REQUEST_REVIEW", "SERVICE_REQUESTS", "SERVICE_BOARD"],
 } as const;
 
 export const TUTORIAL_IDS = [
@@ -250,6 +252,7 @@ export const CONVERSATION_SURFACE_TOKENS = [
   ...CONVERSATION_SURFACE_FAMILIES.business,
   ...CONVERSATION_SURFACE_FAMILIES.directory,
   ...CONVERSATION_SURFACE_FAMILIES.contact,
+  ...CONVERSATION_SURFACE_FAMILIES.requests,
 ] as const;
 
 export type ConversationSurfaceToken =
@@ -410,6 +413,7 @@ export const CONVERSATION_SURFACE_REGISTRY = {
   SELLER_CONTACT: surface(["SELLER_CONTACT"], "entity-cards"),
   DRIVER_DIRECTORY: surface(["DRIVER_DIRECTORY"], "entity-cards"),
   SALE_CONFIRMATION: surface(["SALE_CONFIRMATION"], "entity-cards"),
+  REQUEST_BOARDS: surface(CONVERSATION_SURFACE_FAMILIES.requests, "entity-cards"),
 } as const;
 
 export type ConversationSemanticSurface =

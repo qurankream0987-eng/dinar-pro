@@ -95,11 +95,17 @@ export const serviceRequests = pgTable(
     minorUnitScale: integer("minor_unit_scale").notNull(),
     budgetMinor: integer("budget_minor"),
     status: text("status").notNull(),
+    /** The provider the requester chose; choosing closes the request. */
+    selectedProviderId: text("selected_provider_id").references(() => users.id),
+    /** Set only when the requester explicitly shares their phone with the chosen provider. */
+    contactSharedAt: timestamp("contact_shared_at", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
+    check("service_requests_selection_consistent", sql`${t.selectedProviderId} IS NULL OR ${t.status} = 'CLOSED'`),
+    check("service_requests_contact_needs_selection", sql`${t.contactSharedAt} IS NULL OR ${t.selectedProviderId} IS NOT NULL`),
     index("service_requests_board_idx").on(t.marketId, t.status, t.createdAt),
     index("service_requests_requester_idx").on(t.requesterId, t.createdAt),
     check("service_requests_status_valid", sql`${t.status} IN ('OPEN', 'CLOSED')`),

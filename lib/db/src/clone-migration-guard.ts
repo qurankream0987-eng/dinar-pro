@@ -174,7 +174,7 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0113_bird_account_deletion", sha256: "e7077714af5f48a4f9d823a39966fa03bdd4fb96b8a4da771f9c47bf8fd5d786" },
   // 0114 (2026-12-19, batch 1): listing views, requests for quotes and the services request board;
   // five new tables, no existing row changes.
-  { tag: "0114_views_rfq_service_requests", sha256: "fab1a726a7b568bb90213eb6e8cbcb1cf4403a93d6685f30e242b9b6088ea69f" },
+  { tag: "0114_views_rfq_service_requests", sha256: "004430555021a3c45a81090b405133e1a77888fec57d58382a2589404aea083c" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

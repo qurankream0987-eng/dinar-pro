@@ -147,3 +147,46 @@ export async function closeServiceRequest(requesterId: string, requestId: string
   if (!updated.length) throw notFound();
   return requestView(updated[0]!, now, { responses: 0, mine: true });
 }
+
+/**
+ * The requester chooses one provider who answered (`place` is 1-based in the answers' order);
+ * choosing closes the request. With `shareContact`, the requester also shares their own phone
+ * with that provider only: the explicit consent the phone rule needs. Nothing else is shared.
+ */
+export async function chooseServiceProvider(input: { requestId: string; requesterId: string; place: number; shareContact?: boolean; now?: Date }) {
+  const now = input.now ?? new Date();
+  const [row] = await db.select().from(serviceRequests).where(and(eq(serviceRequests.id, input.requestId), eq(serviceRequests.requesterId, input.requesterId)));
+  if (!row) throw notFound();
+  const answers = await db.select().from(serviceRequestResponses).where(eq(serviceRequestResponses.requestId, row.id)).orderBy(serviceRequestResponses.createdAt);
+  const chosen = answers[input.place - 1];
+  if (!chosen) throw fail(404, "لا يوجد رد بهذا الرقم على طلبك.", "SERVICE_RESPONSE_NOT_FOUND");
+  if (row.selectedProviderId && row.selectedProviderId !== chosen.providerId) throw fail(409, "اخترت مقدم خدمة آخر لهذا الطلب من قبل.", "SERVICE_ALREADY_CHOSEN");
+  const [updated] = await db
+    .update(serviceRequests)
+    .set({ status: "CLOSED", selectedProviderId: chosen.providerId, ...(input.shareContact ? { contactSharedAt: row.contactSharedAt ?? now } : {}), updatedAt: now })
+    .where(eq(serviceRequests.id, row.id))
+    .returning();
+  const [provider] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, chosen.providerId));
+  return { request: requestView(updated!, now, { responses: answers.length, mine: true }), providerName: provider?.displayName ?? "", contactShared: updated!.contactSharedAt !== null };
+}
+
+/** A provider's own answers, with whether they were chosen and the requester's phone if shared with them. */
+export async function myServiceResponses(providerId: string, market: Market, now = new Date()) {
+  const rows = await db
+    .select({ request: serviceRequests, response: serviceRequestResponses, phone: users.phoneNumber, phoneCountry: users.phoneCountryCode })
+    .from(serviceRequestResponses)
+    .innerJoin(serviceRequests, eq(serviceRequests.id, serviceRequestResponses.requestId))
+    .innerJoin(users, eq(users.id, serviceRequests.requesterId))
+    .where(and(eq(serviceRequestResponses.providerId, providerId), eq(serviceRequests.marketId, market.id)))
+    .orderBy(desc(serviceRequestResponses.createdAt))
+    .limit(20);
+  return rows.map(({ request, response, phone, phoneCountry }) => {
+    const chosen = request.selectedProviderId === providerId;
+    return {
+      ...requestView(request, now, { responses: 0, mine: false, responded: true }),
+      myMessage: response.message,
+      chosen,
+      requesterPhone: chosen && request.contactSharedAt ? `${phoneCountry}${phone.replace(/^0/, "")}` : null,
+    };
+  });
+}
