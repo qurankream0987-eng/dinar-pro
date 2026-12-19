@@ -1,6 +1,6 @@
 import { contactSharingLabel, contactSharingOf } from "../lib/listing-contact-consent";
 import { activeTemporaryOffer, temporaryOfferProblem } from "../lib/offer-metadata";
-import { and, count, desc, eq, inArray, ne } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import {
@@ -8,11 +8,14 @@ import {
   aiUiBlocks,
   conversations,
   db,
+  marketplaceInquiries,
   negotiations,
   offers,
   orderItems,
   orders,
+  saleReports,
 } from "@workspace/db";
+import { commerceMode } from "../lib/commerce-mode";
 import { comparablePrices } from "../lib/recommendations";
 import { campaignAnalytics, servingCampaignsFor } from "../lib/promotions";
 import type { ClaimKind, SellerListingFacts } from "./model-turn";
@@ -1588,14 +1591,32 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
   const rows = (await ownedRows(input.market, input.actorId)).filter((row) => ["PUBLISHED", "PAUSED"].includes(row.status)).slice(0, 10);
   if (!rows.length) return makeSellerContextResult(context, [], "لا توجد لديك إعلانات منشورة في هذا السوق لقياس أدائها.");
   const ids = rows.map((row) => row.id);
-  const [orderCounts, negotiationCounts] = await Promise.all([
+  // Every count is the seller's own records on these listings: buyer inquiry threads, contact
+  // reveals, price negotiations (and how many ended agreed), sales both sides reported, and
+  // orders where checkout runs. Nothing is estimated; views are not recorded.
+  const own = (column: any, sellerColumn: any) => and(eq(sellerColumn, input.actorId), inArray(column, ids));
+  const [orderCounts, negotiationCounts, inquiryCounts, reportCounts] = await Promise.all([
     db.select({ offerId: orderItems.offerId, total: count() }).from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))
       .where(and(eq(orders.sellerId, input.actorId), eq(orders.marketId, input.market.id), inArray(orderItems.offerId, ids))).groupBy(orderItems.offerId),
-    db.select({ listingId: negotiations.listingId, total: count() }).from(negotiations)
-      .where(and(eq(negotiations.sellerId, input.actorId), inArray(negotiations.listingId, ids))).groupBy(negotiations.listingId),
+    db.select({
+      listingId: negotiations.listingId,
+      total: count(),
+      accepted: sql<number>`count(*) filter (where ${negotiations.status} = 'ACCEPTED')::int`,
+    }).from(negotiations).where(own(negotiations.listingId, negotiations.sellerId)).groupBy(negotiations.listingId),
+    db.select({ listingId: marketplaceInquiries.listingId, total: sql<number>`count(distinct ${marketplaceInquiries.buyerId})::int` })
+      .from(marketplaceInquiries)
+      .where(and(own(marketplaceInquiries.listingId, marketplaceInquiries.sellerId), eq(marketplaceInquiries.initiatorRole, "BUYER")))
+      .groupBy(marketplaceInquiries.listingId),
+    db.select({
+      listingId: saleReports.listingId,
+      reveals: sql<number>`count(*) filter (where ${saleReports.source} = 'CONTACT_REVEAL')::int`,
+      sold: sql<number>`count(*) filter (where ${saleReports.buyerAnswer} = 'YES' and ${saleReports.sellerAnswer} = 'YES')::int`,
+    }).from(saleReports).where(own(saleReports.listingId, saleReports.sellerId)).groupBy(saleReports.listingId),
   ]);
   const ordersBy = new Map(orderCounts.map((row) => [row.offerId, Number(row.total)]));
-  const offersBy = new Map(negotiationCounts.map((row) => [row.listingId, Number(row.total)]));
+  const offersBy = new Map(negotiationCounts.map((row) => [row.listingId, row]));
+  const inquiriesBy = new Map(inquiryCounts.map((row) => [row.listingId, Number(row.total)]));
+  const reportsBy = new Map(reportCounts.map((row) => [row.listingId, row]));
   // Paid-campaign analytics exist only where a campaign ran; promotions may be unavailable.
   let campaigns: Awaited<ReturnType<typeof campaignAnalytics>> = [];
   let campaignsAvailable = true;
@@ -1604,23 +1625,45 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
   } catch {
     campaignsAvailable = false;
   }
-  const metrics = rows.map((row) => {
-    const title = String(row.data.title ?? "");
-    const campaign = campaigns.find((item) => item.listingTitle === title);
-    return {
-      listingId: row.id,
-      label: title.slice(0, 250),
-      orders: ordersBy.get(row.id) ?? 0,
-      priceOffers: offersBy.get(row.id) ?? 0,
-      ...(campaign ? { campaignImpressions: campaign.qualifiedImpressions, campaignEngagements: campaign.qualifiedEngagements } : {}),
-    };
+  const checkout = commerceMode() === "CHECKOUT";
+  const metrics = rows
+    .map((row) => {
+      const title = String(row.data.title ?? "");
+      const campaign = campaigns.find((item) => item.listingTitle === title);
+      const negotiation = offersBy.get(row.id);
+      const report = reportsBy.get(row.id);
+      return {
+        listingId: row.id,
+        label: title.slice(0, 250),
+        orders: ordersBy.get(row.id) ?? 0,
+        priceOffers: Number(negotiation?.total ?? 0),
+        acceptedOffers: Number(negotiation?.accepted ?? 0),
+        inquiries: inquiriesBy.get(row.id) ?? 0,
+        contactReveals: Number(report?.reveals ?? 0),
+        reportedSales: Number(report?.sold ?? 0),
+        ...(campaign ? { campaignImpressions: campaign.qualifiedImpressions, campaignEngagements: campaign.qualifiedEngagements } : {}),
+      };
+    })
+    // Most buyer interest first; ties keep the seller's own listing order.
+    .map((item, index) => ({ item, index, interest: item.inquiries + item.contactReveals + item.priceOffers + item.orders }))
+    .sort((a, b) => b.interest - a.interest || a.index - b.index)
+    .map(({ item }) => item);
+  const lines = metrics.map((item, index) => {
+    const parts = [
+      `استفسارات ${item.inquiries}`,
+      `طلبات تواصل ${item.contactReveals}`,
+      `عروض أسعار ${item.priceOffers}${item.acceptedOffers ? ` (مقبولة ${item.acceptedOffers})` : ""}`,
+      ...(item.reportedSales ? [`بيع أكّده الطرفان ${item.reportedSales}`] : []),
+      ...(checkout || item.orders ? [`طلبات شراء ${item.orders}`] : []),
+      ...("campaignImpressions" in item ? [`ظهور مموّل مؤهل ${item.campaignImpressions}`] : []),
+    ];
+    return `${index + 1}. «${item.label}» — ${parts.join("، ")}`;
   });
-  const lines = metrics.map((item, index) =>
-    `${index + 1}. «${item.label}» — طلبات ${item.orders}، عروض أسعار ${item.priceOffers}${"campaignImpressions" in item ? `، ظهور مموّل مؤهل ${item.campaignImpressions}` : ""}`,
-  );
+  const quiet = metrics.filter((item) => item.inquiries + item.contactReveals + item.priceOffers + item.orders === 0).length;
   const prompt = [
-    "أداء إعلاناتك من سجل جاسم:",
+    "أداء إعلاناتك من سجل جاسم (الأكثر اهتمامًا أولًا):",
     ...lines,
+    ...(quiet ? [`${quiet === metrics.length ? "لم يصل أي اهتمام بعد إلى إعلاناتك" : `${quiet} من إعلاناتك لم يصلها اهتمام بعد`}؛ قل «ليش إعلاني ما ينباع؟» لأراجع السعر والصور والوصف.`] : []),
     "لا يسجّل جاسم مشاهدات الإعلانات العادية، لذلك لا أستطيع إعطاء أرقام مشاهدات.",
     ...(campaignsAvailable ? [] : ["إحصاءات الترويج غير متاحة الآن."]),
   ].join("\n");

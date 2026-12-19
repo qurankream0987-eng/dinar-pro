@@ -143,8 +143,11 @@ export function businessSurface(insight: SellerBusinessInsight): ComposedSurface
         rows: insight.metrics.map((row) => ({
           label: row.label || "إعلان بلا عنوان",
           value: [
-            `${number(row.orders)} طلب`,
+            ...(row.inquiries !== undefined ? [`${number(row.inquiries)} استفسار`] : []),
+            ...(row.contactReveals !== undefined ? [`${number(row.contactReveals)} طلب تواصل`] : []),
             `${number(row.priceOffers)} عرض سعر`,
+            ...(row.reportedSales ? [`${number(row.reportedSales)} بيع مؤكد`] : []),
+            ...(row.orders ? [`${number(row.orders)} طلب`] : []),
             ...(row.campaignImpressions !== undefined ? [`${number(row.campaignImpressions)} ظهور ممول مؤهل`] : []),
           ].join(" · "),
           testId: "business-row",
