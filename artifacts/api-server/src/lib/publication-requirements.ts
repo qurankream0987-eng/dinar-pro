@@ -1,15 +1,17 @@
 /**
  * Core readiness (contact-first release) — what every PUBLIC card must carry.
  *
- *   1. At least one photo uploaded to Jassim (`/objects/listing-photos/...`, validated in object
+ *   1. At least one photo uploaded to Jassim (a business catalog product may instead show a
+ *      placeholder image, owner decision 2026-12-19; it then stays out of paid ads) (`/objects/listing-photos/...`, validated in object
  *      storage for its owner when it is published). Owner decision 2026-12-12: an external https
  *      image may be shown as an extra image but never satisfies the requirement on its own.
  *   2. At least one public contact phone the owner consented to show (listings:
  *      `contactSharing.phone` with its server-stamped `grantedAt`; businesses: `phoneVisibility`
  *      PUBLIC with `phonePublicConsentAt`). Owner decision 2026-12-12: at launch the seller may
  *      show any valid number they choose (no SMS verification is required to publish).
- *   3. A fixed price (`unit_price_minor` >= 1) in the market currency. "Open to offers", "quote
- *      required" or "starting from" without an amount is not publishable (owner decision).
+ *   3. A fixed price (`unit_price_minor` >= 1) in the market currency, or «السعر عند الطلب»
+ *      (QUOTE_REQUIRED with no amount; owner decision 2026-12-19: shown with that label, out of
+ *      price sorting and paid ads). "Open to offers" or "starting from" without an amount is not.
  *
  * Enforced on the server: by the one listing create-and-publish authority (createListingForActor,
  * used by the seller form, the conversation, business catalogs, catalog imports and provider sync),
@@ -20,14 +22,18 @@
 import { sql, type SQL } from "drizzle-orm";
 import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js";
 import { offers } from "@workspace/db";
+import { priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { contactSharingOf } from "./listing-contact-consent";
 
 export type PublicationGap = "IMAGE" | "PHONE" | "PRICE";
 
 /** The seller field the rule reads: the account number (used when the listing names none). */
 export type PublicationSeller = { normalizedPhone: string | null };
-/** The listing's stored price (minor units of the market currency; null when it has no amount). */
-export type PublicationPrice = { unitPriceMinor: number | null };
+/**
+ * The listing's stored price (minor units of the market currency; null when it has no amount), its
+ * pricing mode (to recognise «السعر عند الطلب») and its business link (catalog products).
+ */
+export type PublicationPrice = { unitPriceMinor: number | null; pricingMode?: string | null; businessProfileId?: string | null };
 
 const IMAGE_FORM = /^(?:https:\/\/[^\s"'<>]{4,1990}|\/objects\/listing-photos\/[A-Za-z0-9/_.-]{3,400})$/u;
 export const MAX_EXTRA_CONTACT_PHONES = 2;
@@ -87,6 +93,30 @@ export function listingStoredPhotos(data: unknown): string[] {
   return listingImages(data).filter((url) => STORED_PHOTO.test(url));
 }
 
+/**
+ * Owner decision 2026-12-19: «السعر عند الطلب» (QUOTE_REQUIRED, no stored amount) is publishable.
+ * It shows that label instead of a price and stays out of price sorting and paid ads.
+ */
+export function listingPriceOnRequest(data: unknown, price: PublicationPrice): boolean {
+  return Boolean(price.pricingMode) && price.unitPriceMinor === null &&
+    priceRepresentationOf({ pricingMode: price.pricingMode as string, unitPriceMinor: null, data }) === "QUOTE_REQUIRED";
+}
+
+/**
+ * Owner decision 2026-12-19: a business catalog product (listing linked to a business) may publish
+ * without a photo; it shows a placeholder image and stays out of paid ads.
+ */
+export function listingCatalogPlaceholder(data: unknown, price: PublicationPrice): boolean {
+  return Boolean(price.businessProfileId) && !listingStoredPhotos(data).length;
+}
+
+/** Why a public listing cannot carry a paid ad, or undefined when it can. */
+export function paidAdsExclusion(data: unknown, price: PublicationPrice): string | undefined {
+  if (listingPriceOnRequest(data, price)) return "لا يمكن ترويج عرض «السعر عند الطلب»؛ أضف سعرًا محددًا أولًا";
+  if (!listingStoredPhotos(data).length) return "أضف صورة حقيقية للعرض قبل ترويجه";
+  return undefined;
+}
+
 export function listingPublicationGaps(
   data: unknown,
   seller: PublicationSeller | undefined,
@@ -94,14 +124,15 @@ export function listingPublicationGaps(
   price: PublicationPrice,
 ): PublicationGap[] {
   const gaps: PublicationGap[] = [];
-  if (!listingStoredPhotos(data).length) gaps.push("IMAGE");
+  if (!listingStoredPhotos(data).length && !price.businessProfileId) gaps.push("IMAGE");
   if (!listingPublicPhones(data, seller, marketId).length) gaps.push("PHONE");
-  if (!(Number.isSafeInteger(price.unitPriceMinor) && (price.unitPriceMinor as number) >= 1)) gaps.push("PRICE");
+  if (!(Number.isSafeInteger(price.unitPriceMinor) && (price.unitPriceMinor as number) >= 1) && !listingPriceOnRequest(data, price))
+    gaps.push("PRICE");
   return gaps;
 }
 
 export function publicListingCompliant(
-  offer: { data: unknown; marketId: string; unitPriceMinor: number | null },
+  offer: { data: unknown; marketId: string } & PublicationPrice,
   seller: PublicationSeller | undefined,
 ): boolean {
   return listingPublicationGaps(offer.data, seller, offer.marketId, offer).length === 0;
@@ -110,7 +141,7 @@ export function publicListingCompliant(
 export const PUBLICATION_GAP_TEXT: Record<PublicationGap, string> = {
   IMAGE: "صورة حقيقية واحدة على الأقل ترفعها إلى جاسم",
   PHONE: "رقم هاتف عام توافق على إظهاره للمشترين",
-  PRICE: "سعر محدد بعملة السوق",
+  PRICE: "سعر محدد بعملة السوق أو اختيار «السعر عند الطلب»",
 };
 
 export function publicationRequirementsError(gaps: PublicationGap[], subject = "العرض") {
@@ -132,14 +163,21 @@ export function assertListingPublicationRequirements(
 
 /**
  * SQL superset of `publicListingCompliant` for candidate scans (the JavaScript predicate decides):
- * some uploaded-photo-shaped value, a phone consent with its grant time and a stored price.
+ * some uploaded-photo-shaped value (or a business catalog product), a phone consent with its grant
+ * time, and a stored price (or «السعر عند الطلب» with no amount).
  */
 export function publicListingCompliantSql(): SQL {
   return sql`(
     (coalesce(${offers.data}->>'imageUrl', '') LIKE '/objects/listing-photos/%'
-      OR (jsonb_typeof(${offers.data}->'imageUrls') = 'array' AND (${offers.data}->'imageUrls')::text LIKE '%"/objects/listing-photos/%'))
+      OR (jsonb_typeof(${offers.data}->'imageUrls') = 'array' AND (${offers.data}->'imageUrls')::text LIKE '%"/objects/listing-photos/%')
+      OR ${offers.businessProfileId} IS NOT NULL)
     AND ${offers.data}->'contactSharing'->>'phone' = 'true'
     AND coalesce(${offers.data}->'contactSharing'->>'grantedAt', '') <> ''
-    AND ${offers.unitPriceMinor} IS NOT NULL AND ${offers.unitPriceMinor} >= 1
+    AND (
+      (${offers.unitPriceMinor} IS NOT NULL AND ${offers.unitPriceMinor} >= 1)
+      OR (${offers.unitPriceMinor} IS NULL AND (
+        ${offers.pricingMode} = 'QUOTE_REQUIRED'
+        OR (${offers.pricingMode} = 'OPEN_TO_OFFERS' AND ${offers.data}->>'priceRepresentation' = 'QUOTE_REQUIRED')))
+    )
   )`;
 }

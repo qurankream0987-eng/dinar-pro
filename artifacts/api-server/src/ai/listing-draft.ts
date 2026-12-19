@@ -663,7 +663,7 @@ export function buildDraftReview(
   }
   if (draft.priceRepresentation)
     push("priceRepresentation", "معنى السعر", [{
-      value: draft.priceRepresentation === "STARTING_FROM" ? "يبدأ من — ليس سعرًا نهائيًا" : "حسب التسعيرة — ترسلها للمشتري",
+      value: draft.priceRepresentation === "STARTING_FROM" ? "يبدأ من — ليس سعرًا نهائيًا" : "السعر عند الطلب — ترسلها للمشتري",
       source: sourceOf("priceRepresentation"),
     }]);
   // Universal negotiation: «final» describes the displayed price; buyers may still propose one.

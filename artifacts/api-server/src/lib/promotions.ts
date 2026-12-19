@@ -13,6 +13,7 @@
  *
  * Disabled plans: no new purchases; campaigns already bought keep their own window.
  */
+import { paidAdsExclusion } from "./publication-requirements";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
 import {
@@ -217,6 +218,8 @@ export async function listingPromotionEligibility(
   if (sellerStatus !== "ACTIVE") return { ok: false, reason: "حساب البائع غير نشط حاليًا" };
   if (offer.status !== "PUBLISHED")
     return { ok: false, reason: "يجب أن يكون العرض منشورًا للترويج له" };
+  const adsExclusion = paidAdsExclusion(offer.data, offer);
+  if (adsExclusion) return { ok: false, reason: adsExclusion };
   if (
     offer.inventoryMode === "LIMITED" &&
     (offer.availableQuantity ?? 0) - offer.reservedQuantity <= 0
