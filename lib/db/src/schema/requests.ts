@@ -1,0 +1,134 @@
+/**
+ * 0114 (2026-12-19): listing views, requests for quotes (RFQ) and the services request board.
+ * Additive only: four new tables, no change to an existing row.
+ */
+import { sql } from "drizzle-orm";
+import { pgTable, text, integer, timestamp, date, uniqueIndex, index, check, primaryKey } from "drizzle-orm/pg-core";
+import { markets, offers, users } from "./index";
+
+/**
+ * One row per listing, day and viewer. The viewer is a salted hash of the account (or, for a
+ * guest, of the address), never the account id itself; the owner's own views are not recorded.
+ */
+export const listingViewDays = pgTable(
+  "listing_view_days",
+  {
+    listingId: text("listing_id").notNull().references(() => offers.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    viewerKey: text("viewer_key").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.listingId, t.day, t.viewerKey] }),
+    index("listing_view_days_listing_day_idx").on(t.listingId, t.day),
+    check("listing_view_days_viewer_key_valid", sql`char_length(${t.viewerKey}) BETWEEN 16 AND 64`),
+  ],
+);
+
+/** A buyer's request for quotes, sent to at most five sellers. */
+export const rfqs = pgTable(
+  "rfqs",
+  {
+    id: text("id").primaryKey(),
+    buyerId: text("buyer_id").notNull().references(() => users.id),
+    marketId: text("market_id").notNull().references(() => markets.id),
+    title: text("title").notNull(),
+    details: text("details").notNull(),
+    quantity: integer("quantity").notNull(),
+    status: text("status").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("rfqs_buyer_idx").on(t.buyerId, t.createdAt),
+    check("rfqs_status_valid", sql`${t.status} IN ('OPEN', 'CLOSED')`),
+    check("rfqs_quantity_valid", sql`${t.quantity} BETWEEN 1 AND 100000`),
+    check("rfqs_text_valid", sql`char_length(${t.title}) BETWEEN 3 AND 120 AND char_length(${t.details}) BETWEEN 1 AND 2000`),
+  ],
+);
+
+/** One seller's copy of an RFQ and their single quote (or decline). */
+export const rfqRecipients = pgTable(
+  "rfq_recipients",
+  {
+    id: text("id").primaryKey(),
+    rfqId: text("rfq_id").notNull().references(() => rfqs.id),
+    sellerId: text("seller_id").notNull().references(() => users.id),
+    listingId: text("listing_id").references(() => offers.id),
+    status: text("status").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    minorUnitScale: integer("minor_unit_scale").notNull(),
+    quoteUnitPriceMinor: integer("quote_unit_price_minor"),
+    quoteQuantity: integer("quote_quantity"),
+    quoteNote: text("quote_note"),
+    quoteValidUntil: timestamp("quote_valid_until", { withTimezone: true }),
+    respondedAt: timestamp("responded_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("rfq_recipients_one_per_seller").on(t.rfqId, t.sellerId),
+    index("rfq_recipients_seller_idx").on(t.sellerId, t.createdAt),
+    check("rfq_recipients_status_valid", sql`${t.status} IN ('PENDING', 'QUOTED', 'DECLINED')`),
+    check(
+      "rfq_recipients_quote_consistent",
+      sql`(${t.status} = 'QUOTED') = (${t.quoteUnitPriceMinor} IS NOT NULL AND ${t.quoteUnitPriceMinor} >= 1 AND ${t.quoteQuantity} IS NOT NULL AND ${t.quoteQuantity} >= 1)`,
+    ),
+    check("rfq_recipients_responded_consistent", sql`(${t.status} = 'PENDING') = (${t.respondedAt} IS NULL)`),
+    check("rfq_recipients_note_valid", sql`${t.quoteNote} IS NULL OR char_length(${t.quoteNote}) <= 500`),
+  ],
+);
+
+/** A service request on the market's board («أحتاج سباك في خلدا»). */
+export const serviceRequests = pgTable(
+  "service_requests",
+  {
+    id: text("id").primaryKey(),
+    requesterId: text("requester_id").notNull().references(() => users.id),
+    marketId: text("market_id").notNull().references(() => markets.id),
+    categoryId: text("category_id").notNull(),
+    title: text("title").notNull(),
+    details: text("details").notNull(),
+    city: text("city"),
+    area: text("area"),
+    currencyCode: text("currency_code").notNull(),
+    minorUnitScale: integer("minor_unit_scale").notNull(),
+    budgetMinor: integer("budget_minor"),
+    status: text("status").notNull(),
+    /** The provider the requester chose; choosing closes the request. */
+    selectedProviderId: text("selected_provider_id").references(() => users.id),
+    /** Set only when the requester explicitly shares their phone with the chosen provider. */
+    contactSharedAt: timestamp("contact_shared_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    check("service_requests_selection_consistent", sql`${t.selectedProviderId} IS NULL OR ${t.status} = 'CLOSED'`),
+    check("service_requests_contact_needs_selection", sql`${t.contactSharedAt} IS NULL OR ${t.selectedProviderId} IS NOT NULL`),
+    index("service_requests_board_idx").on(t.marketId, t.status, t.createdAt),
+    index("service_requests_requester_idx").on(t.requesterId, t.createdAt),
+    check("service_requests_status_valid", sql`${t.status} IN ('OPEN', 'CLOSED')`),
+    check("service_requests_budget_valid", sql`${t.budgetMinor} IS NULL OR ${t.budgetMinor} >= 1`),
+    check("service_requests_text_valid", sql`char_length(${t.title}) BETWEEN 3 AND 120 AND char_length(${t.details}) BETWEEN 1 AND 2000`),
+  ],
+);
+
+/** A provider's single response to a service request; seen only by the requester and the provider. */
+export const serviceRequestResponses = pgTable(
+  "service_request_responses",
+  {
+    id: text("id").primaryKey(),
+    requestId: text("request_id").notNull().references(() => serviceRequests.id),
+    providerId: text("provider_id").notNull().references(() => users.id),
+    message: text("message").notNull(),
+    priceMinor: integer("price_minor"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("service_request_responses_one_per_provider").on(t.requestId, t.providerId),
+    index("service_request_responses_provider_idx").on(t.providerId, t.createdAt),
+    check("service_request_responses_message_valid", sql`char_length(${t.message}) BETWEEN 1 AND 1000`),
+    check("service_request_responses_price_valid", sql`${t.priceMinor} IS NULL OR ${t.priceMinor} >= 1`),
+  ],
+);

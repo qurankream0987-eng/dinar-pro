@@ -58,7 +58,7 @@ async function turn(cookie: string, conv: string, message: string) {
 type Actor = { id: string; cookie: string };
 async function register(name: string): Promise<Actor> {
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
-  const n = `77${String((Date.now() + 7919 * ip++) % 1_000_000).padStart(6, "0")}${ip % 10}`;
+  const n = `79${String((Date.now() * 3 + 7919 * ip++) % 10_000_000).padStart(7, "0")}`;
   const created = await req("/auth/register", "POST", { displayName: name, phoneCountryCode: "+962", phoneNumber: n, accountCountry: "JO", password: "probe-password-1", confirmPassword: "probe-password-1", acceptTerms: true });
   assert.equal(created.status, 201, created.text);
   await req("/account/market", "PATCH", { marketId: "JO" }, created.cookie);
@@ -123,7 +123,7 @@ test("performance counts each listing's own inquiries, contacts, offers and repo
     JSON.stringify(top),
   );
   assert.deepEqual([rows[1].inquiries, rows[1].contactReveals, rows[1].priceOffers], [0, 0, 0]);
-  assert.match(shown.body, /«سماعة رأس مطلوبة» — استفسارات 2، طلبات تواصل 1، عروض أسعار 1، بيع أكّده الطرفان 1/u, shown.body);
+  assert.match(shown.body, /«سماعة رأس مطلوبة» — مشاهدات 0، استفسارات 2، طلبات تواصل 1، عروض أسعار 1، بيع أكّده الطرفان 1/u, shown.body);
   assert.match(shown.body, /1 من إعلاناتك لم يصلها اهتمام بعد/u);
   assert.doesNotMatch(shown.body, /طلبات شراء/u, "no order counts while checkout is off and none exist");
   assert.doesNotMatch(JSON.stringify(shown.insight), new RegExp(foreign));

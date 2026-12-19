@@ -82,6 +82,7 @@ const LABELS: Record<string, string> = {
   SELLER_CONTACT: "تواصل مع البائع",
   DRIVER_DIRECTORY: "مندوبو توصيل",
   SALE_CONFIRMATION: "تأكيدات البيع",
+  REQUEST_BOARDS: "عروض الأسعار وطلبات الخدمات",
 };
 
 function purchaseCapabilities(review: Record<string, unknown>): string[] {
