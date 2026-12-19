@@ -35,6 +35,16 @@ RUN \
   fi; \
   pnpm install --frozen-lockfile
 
+# Local OCR models for catalog import (Arabic + English), pinned and sha256-checked; nothing is
+# downloaded at request time. Kept before the source copy so a code change does not refetch them.
+COPY artifacts/api-server/ocr/ocr-models.json artifacts/api-server/ocr/fetch-ocr-models.mjs /app/ocr/
+RUN \
+  set -eu; \
+  if [ -s /run/secrets/proxy_ca ]; then \
+    export NODE_EXTRA_CA_CERTS=/run/secrets/proxy_ca NODE_USE_ENV_PROXY=1; \
+  fi; \
+  node /app/ocr/fetch-ocr-models.mjs /app/ocr/tessdata
+
 # Managed worktrees may have private 0700/0600 source modes. Preserve those modes
 # while making the runtime user their owner; do not rely on a world-readable clone.
 COPY --chown=node:node . .
@@ -62,6 +72,7 @@ COPY --from=builder --chown=node:node /app/ /app/
 
 ENV NODE_ENV=production
 ENV DINAR_WEB_DIST=/app/artifacts/dinar/dist/public
+ENV DINAR_OCR_TESSDATA=/app/ocr/tessdata
 
 # /api/readyz resolves the checked-in migration journal relative to process.cwd().
 WORKDIR /app/artifacts/api-server

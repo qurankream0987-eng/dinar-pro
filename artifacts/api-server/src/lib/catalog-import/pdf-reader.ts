@@ -26,7 +26,12 @@ import * as nodeModule from "node:module";
 
 export type RawTextItem = { str: string; x: number; y: number; w: number; size: number; dir: "ltr" | "rtl" | "ttb" };
 export type RawImage = { x: number; y: number; w: number; h: number; width: number; height: number; /** PNG bytes, encoded (and reduced) in the reader process. */ png: Uint8Array };
-export type RawPage = { page: number; width: number; height: number; items: RawTextItem[]; images: RawImage[] };
+/**
+ * A page with no text layer whose largest image covers most of it (a scanned page): that image at
+ * OCR resolution (longer side ≤ maxScanSide), placed in page coordinates like a RawImage.
+ */
+export type RawScan = { x: number; y: number; w: number; h: number; width: number; height: number; png: Uint8Array };
+export type RawPage = { page: number; width: number; height: number; items: RawTextItem[]; images: RawImage[]; scan?: RawScan };
 export type PdfReadFailure = "PDF_ENCRYPTED" | "PDF_MALFORMED" | "PDF_TOO_MANY_PAGES" | "PDF_TIMEOUT" | "PDF_TOO_COMPLEX" | "PDF_BUSY";
 export type PdfReadResult = { ok: true; pageCount: number; pages: RawPage[]; /** Product photos left out by the per-document limits (reported to the merchant). */ skippedImages: number } | { ok: false; code: PdfReadFailure };
 
@@ -40,6 +45,10 @@ export const PDF_LIMITS = {
   maxImagePixels: 4_000_000,
   /** Photos are reduced to at most this many pixels on the longer side before encoding. */
   maxImageSide: 800,
+  /** A scanned page's image is kept for OCR at this longer side (≈ 200 dpi for A4). */
+  maxScanSide: 2400,
+  /** A textless page's image counts as a scan when it covers at least this share of the page. */
+  minScanCoverage: 0.3,
   maxPngBytes: 5 * 1024 * 1024,
   /** All kept images of one document together, as encoded PNG. */
   maxTotalPngBytes: 64 * 1024 * 1024,
@@ -67,11 +76,11 @@ process.once("message", (workerData) => (async () => {
   const { PNG } = require(pngjsPath);
   // pdfjs ImageKind 1: 1-bit gray, 2: RGB, 3: RGBA → PNG bytes (undefined for anything else),
   // reduced (box average) so the longer side is at most limits.maxImageSide.
-  const encode = (img) => {
+  const encode = (img, maxSide = limits.maxImageSide) => {
     const { width, height, kind, data } = img;
     const rowBytes = (width + 7) >> 3;
     if (kind === 3 ? data.length < width * height * 4 : kind === 2 ? data.length < width * height * 3 : kind === 1 ? data.length < rowBytes * height : true) return undefined;
-    const scale = Math.max(1, Math.max(width, height) / limits.maxImageSide);
+    const scale = Math.max(1, Math.max(width, height) / maxSide);
     const w = Math.max(1, Math.round(width / scale));
     const h = Math.max(1, Math.round(height / scale));
     // One fixed filter and a mid compression level: adaptive filtering tripled the encoding time.
@@ -146,6 +155,8 @@ process.once("message", (workerData) => (async () => {
       items.push({ str: item.str, x: item.transform[4], y: item.transform[5], w: item.width, size: Math.abs(item.height || item.transform[3] || 0), dir: item.dir || "ltr" });
     }
     const found = [];
+    let scan;
+    const pageArea = Math.max(1, (view[2] - view[0]) * (view[3] - view[1]));
     const ops = await page.getOperatorList();
     const stack = [];
     let ctm = [1, 0, 0, 1, 0, 0];
@@ -180,10 +191,21 @@ process.once("message", (workerData) => (async () => {
         const ys = [ctm[5], ctm[5] + ctm[1], ctm[5] + ctm[3], ctm[5] + ctm[1] + ctm[3]];
         const png = new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.length).slice();
         images++;
-        found.push({ x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys), width: img.width, height: img.height, png });
+        const placed = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+        found.push({ ...placed, width: img.width, height: img.height, png });
+        // Scanned page: no text layer and one image over most of the page. Keep it at OCR resolution.
+        if (!items.length && placed.w * placed.h >= pageArea * limits.minScanCoverage && (!scan || placed.w * placed.h > scan.w * scan.h)) {
+          const large = encode(img, limits.maxScanSide);
+          if (large && large.length <= limits.maxPngBytes && pngBytes + large.length <= limits.maxTotalPngBytes) {
+            pngBytes += large.length;
+            const scale = Math.max(1, Math.max(img.width, img.height) / limits.maxScanSide);
+            scan = { ...placed, width: Math.max(1, Math.round(img.width / scale)), height: Math.max(1, Math.round(img.height / scale)), png: new Uint8Array(large.buffer, large.byteOffset, large.length).slice() };
+            if (typeof gc === "function") gc();
+          }
+        }
       }
     }
-    pages.push({ page: n, width: view[2] - view[0], height: view[3] - view[1], items, images: found });
+    pages.push({ page: n, width: view[2] - view[0], height: view[3] - view[1], items, images: found, ...(scan ? { scan } : {}) });
     page.cleanup();
     // Decoded images of this page are garbage now: give the memory back before the next page.
     if (typeof gc === "function") gc();

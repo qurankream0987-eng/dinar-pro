@@ -36,7 +36,9 @@ import { resolveMarketplaceCategory } from "../marketplace-categories";
 import { createListingForActor } from "../../routes/marketplace";
 import { findListingContactText, listingContactTextRefusal } from "../listing-contact";
 import { readPdf, PDF_LIMITS, type RawImage, type PdfReadFailure } from "./pdf-reader";
-import { pageLines } from "./lines";
+import { normalizeLineText, pageLines } from "./lines";
+import { ocrScannedPages } from "./ocr-lines";
+import type { OcrPort } from "../../catalog/ocr-port";
 import { extractProducts, type ExtractedItem } from "./extract";
 import { catalogPhotoSnapshotPath, publishIntentPath, resolvePublishIntents } from "./retention";
 import { logger } from "../logger";
@@ -77,7 +79,7 @@ const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT"
   PDF_TIMEOUT: [422, "استغرقت قراءة الملف وقتًا أطول من المسموح فأوقفتها. جرّب ملفًا أبسط أو أصغر."],
   PDF_TOO_COMPLEX: [422, "الملف معقد جدًا للقراءة الآمنة. جرّب ملفًا أبسط أو أصغر."],
   PDF_BUSY: [503, "أقرأ ملفات أخرى الآن. أعد إرسال الملف بعد دقيقة؛ لم يُحفظ منه شيء."],
-  NO_TEXT: [422, "لم أجد نصًا قابلًا للقراءة في الملف؛ يبدو صورًا ممسوحة ضوئيًا. لا أقرأ الصور الممسوحة حاليًا، ولم أختلق أي منتج. أرسل ملف PDF فيه نص، أو أضف المنتجات بالمحادثة."],
+  NO_TEXT: [422, "لم أجد نصًا قابلًا للقراءة في الملف، ولم أختلق أي منتج. إن كان صورًا ممسوحة ضوئيًا فقراءتها غير متاحة الآن أو الصورة غير واضحة؛ أرسل ملف PDF فيه نص أو صورًا أوضح، أو أضف المنتجات بالمحادثة."],
   NO_PRODUCTS: [422, "قرأتُ الملف لكن لم أجد فيه منتجات بأسعار أو أسماء واضحة، ولم أختلق شيئًا. أرسل قائمة فيها اسم كل منتج وسعره."],
 };
 const readFailure = (code: keyof typeof READ_FAILURES) => {
@@ -281,7 +283,7 @@ function itemsFrom(extracted: ExtractedItem[], existing: { id: string; title: st
  * The family currency of the document ("دينار" alone) is the market's own currency only when the
  * merchant says so (SET_CURRENCY); here an item keeps exactly what its line printed.
  */
-export async function createCatalogImport(input: { ownerId: string; market: Market; conversationId?: string; fileName: string; bytes: Buffer }) {
+export async function createCatalogImport(input: { ownerId: string; market: Market; conversationId?: string; fileName: string; bytes: Buffer; /** Tests only: a local OCR port. */ ocrPort?: OcrPort }) {
   const { ownerId, market, bytes } = input;
   if (bytes.length > PDF_LIMITS.maxBytes) throw readFailure("TOO_LARGE");
   if (bytes.length < 8 || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw readFailure("NOT_PDF");
@@ -304,9 +306,16 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
 
   const read = await readPdf(bytes);
   if (!read.ok) throw readFailure(read.code);
-  const lines = read.pages.flatMap((page) => pageLines(page.page, page.items, page.width));
+  const textLines = read.pages.flatMap((page) => pageLines(page.page, page.items, page.width));
+  // Scanned pages go through the local OCR port, then the same extractor (one PDF path).
+  const scanned = await ocrScannedPages(read.pages, new Set(textLines.map((line) => line.page)), { injected: input.ocrPort });
+  const lines = [...textLines, ...scanned.lines.map((line) => ({ ...line, text: normalizeLineText(line.text) }))]
+    .filter((line) => line.text)
+    .sort((a, b) => a.page - b.page);
   const images = read.pages.flatMap((page) => page.images.map((image, index) => ({ ...image, page: page.page, index })));
   const extraction = extractProducts(lines, images);
+  if (scanned.pages.length) extraction.notes.push({ code: "OCR_PAGES", count: scanned.pages.length, text: scanned.pages.join("، ") });
+  if (scanned.unread.length) extraction.notes.push({ code: "NO_TEXT", count: scanned.unread.length, text: scanned.unread.join("، ") });
   if (!lines.length) throw readFailure("NO_TEXT");
   if (!extraction.items.length) throw readFailure("NO_PRODUCTS");
   // Photos left out by the per-document limits are said, never dropped silently.
