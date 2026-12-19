@@ -434,6 +434,7 @@ export * from './listingUpdateAttributes';
 export * from './listingUpdateFulfilmentType';
 export * from './listingUpdateInventoryMode';
 export * from './listingVisualMatch';
+export * from './listingWholesaleTier';
 export * from './listSaleReportsParams';
 export * from './listSaleReportsPending';
 export * from './marketCapabilityCounselReviewInput';

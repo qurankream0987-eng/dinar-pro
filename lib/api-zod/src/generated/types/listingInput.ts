@@ -13,6 +13,7 @@ import type { ListingInputInventoryMode } from './listingInputInventoryMode';
 import type { ListingInputPaymentMethodsItem } from './listingInputPaymentMethodsItem';
 import type { ListingPriceRepresentation } from './listingPriceRepresentation';
 import type { ListingPricingMode } from './listingPricingMode';
+import type { ListingWholesaleTier } from './listingWholesaleTier';
 
 export interface ListingInput {
   /** @minLength 2 */
@@ -65,5 +66,16 @@ export interface ListingInput {
      */
   extraContactPhones?: string[];
   negotiable?: boolean;
+  /**
+     * Seller quantity price tiers (each cheaper than the listing's fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.
+     * @maxItems 6
+     */
+  wholesaleTiers?: ListingWholesaleTier[];
+  /**
+     * @minimum 2
+     * @maximum 100000
+     * @nullable
+     */
+  minOrderQuantity?: number | null;
   contactSharing?: ListingContactSharing;
 }
