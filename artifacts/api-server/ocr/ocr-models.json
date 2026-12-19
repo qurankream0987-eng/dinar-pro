@@ -1,0 +1,8 @@
+{
+  "repository": "tesseract-ocr/tessdata",
+  "commit": "ced78752cc61322fb554c280d13360b35b8684e4",
+  "files": {
+    "ara.traineddata": "2005976778bbc14fc56a4ea8d43c6080847aeee72fcc2201488f240daca15c5b",
+    "eng.traineddata": "daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047"
+  }
+}
