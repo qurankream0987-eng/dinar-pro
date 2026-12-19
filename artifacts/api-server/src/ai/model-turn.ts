@@ -755,8 +755,10 @@ export function clampAdvisoryFields(value: unknown): { value: unknown; normalize
  * The most text one model call can carry: the fixed prompt, bounded history, bounded data,
  * the server context and the message, each joined by a newline. Tests hold every call to it.
  */
+/** Dialect guidance sent with every model call (fixed text, so counted once in the input cap). */
+const DIALECT_GUIDANCE = buildModelFirstDialectPrompt();
 export const MAX_MODEL_INPUT_CHARS =
-  SYSTEM_PROMPT.length + CANONICAL_REQUEST_INSTRUCTION.length + 1 + MAX_HISTORY_CHARS + MAX_CONTEXT + MAX_SERVER_CONTEXT + MAX_ACTION_RECEIPTS_CHARS + MAX_CONVERSATION_MEMORY_CHARS + ACTION_RECEIPTS_FRAMING + MAX_TOOL_FEEDBACK_CHARS + TOOL_FEEDBACK_FRAMING + MAX_MESSAGE + CONTEXT_FRAMING + 600 + HISTORY_TURNS + 3;
+  SYSTEM_PROMPT.length + DIALECT_GUIDANCE.length + 1 + CANONICAL_REQUEST_INSTRUCTION.length + 1 + MAX_HISTORY_CHARS + MAX_CONTEXT + MAX_SERVER_CONTEXT + MAX_ACTION_RECEIPTS_CHARS + MAX_CONVERSATION_MEMORY_CHARS + ACTION_RECEIPTS_FRAMING + MAX_TOOL_FEEDBACK_CHARS + TOOL_FEEDBACK_FRAMING + MAX_MESSAGE + CONTEXT_FRAMING + 600 + HISTORY_TURNS + 3;
 
 let sharedGateway: Promise<ConversationModelGateway> | undefined;
 /**
@@ -845,7 +847,7 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
   const systemInstructions = [
     SYSTEM_PROMPT,
     // Dialect guidance for every model call, so the LEGACY model fallback gets it too (not only MODEL_FIRST).
-    buildModelFirstDialectPrompt(),
+    DIALECT_GUIDANCE,
     context.canonicalRequests ? CANONICAL_REQUEST_INSTRUCTION : "",
     context.modelTools?.length
       ? "You may call one of the listed DINAR read-only tools to obtain current, server-authorized facts. After each result, either make another allowed read or return the normal structured response. Never claim a tool succeeded before its result is returned. Never use tools to change data, send messages, publish, approve, pay, or purchase."
