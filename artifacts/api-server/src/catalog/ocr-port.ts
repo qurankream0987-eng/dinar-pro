@@ -7,11 +7,17 @@
  *   2. The engine reads the model from a local directory (`DINAR_OCR_TESSDATA`); nothing is
  *      downloaded at request time.
  *
- * The only shipped engine is tesseract.js (WASM) driven by the `ara+eng` model. It is imported
- * lazily so the digital-PDF path never pays for it, and its absence is a normal, reported state.
+ * Two local engines, both reading `ara+eng`:
+ *   - native Tesseract (`ocr-native.ts`) with the float `tessdata_best` models, page preparation
+ *     and cell-by-cell table reading, used when the binary runs and `DINAR_OCR_TESSDATA_BEST` holds
+ *     the models;
+ *   - otherwise tesseract.js (WASM) with the integer `tessdata` models in `DINAR_OCR_TESSDATA`,
+ *     imported lazily so the digital-PDF path never pays for it.
+ * Neither is available → a normal, reported OCR_UNAVAILABLE.
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { NATIVE_ENGINE_PREFIX, nativeModelsPresent, nativeTesseractPort, nativeTesseractVersion } from "./ocr-native";
 
 export type OcrWord = { text: string; confidence: number; bbox: { x0: number; y0: number; x1: number; y1: number } };
 export type OcrPage = { page: number; text: string; words: OcrWord[]; meanConfidence: number };
@@ -20,7 +26,8 @@ export type OcrPort = {
   /** Identifier recorded in provenance, e.g. "tesseract.js/local/ara+eng". */
   readonly engine: string;
   readonly languages: readonly string[];
-  recognize(image: Uint8Array, page: number): Promise<OcrPage>;
+  /** `widthPoints`: the page width the image covers, so the engine can tell its resolution. */
+  recognize(image: Uint8Array, page: number, hint?: { widthPoints?: number }): Promise<OcrPage>;
 };
 
 export type OcrUnavailable = {
@@ -50,6 +57,8 @@ export async function resolveOcrPort(input: {
 } = {}): Promise<OcrResolution> {
   if (input.injected) return { available: true, port: input.injected };
   const env = input.env ?? process.env;
+  const native = await resolveNativePort(env);
+  if (native) return { available: true, port: native };
   const directory = ocrModelDirectory(env);
   if (!directory) {
     return {
@@ -77,6 +86,19 @@ export async function resolveOcrPort(input: {
     };
   }
   return { available: true, port: localTesseractPort(module, directory) };
+}
+
+let nativeChecked: { key: string; ok: boolean } | undefined;
+/** The native engine when its binary runs and the best models are present (checked once per setting). */
+async function resolveNativePort(env: NodeJS.ProcessEnv): Promise<OcrPort | undefined> {
+  const configured = env.DINAR_OCR_TESSDATA_BEST?.trim();
+  if (!configured) return undefined;
+  const directory = path.resolve(configured);
+  if (!nativeModelsPresent(directory)) return undefined;
+  const binary = env.DINAR_OCR_TESSERACT_BIN?.trim() || "tesseract";
+  const key = `${binary}\0${directory}`;
+  if (nativeChecked?.key !== key) nativeChecked = { key, ok: Boolean(await nativeTesseractVersion(binary)) };
+  return nativeChecked.ok ? nativeTesseractPort(binary, directory) : undefined;
 }
 
 /**
@@ -135,7 +157,7 @@ function localTesseractPort(module: typeof import("tesseract.js"), directory: st
 
 /** Every adapter must declare where the document goes; only a local engine may answer. */
 export function assertLocalOcrEngine(engine: string): void {
-  if (!engine.startsWith("tesseract.js/local/")) {
+  if (!engine.startsWith("tesseract.js/local/") && !engine.startsWith(NATIVE_ENGINE_PREFIX)) {
     throw Object.assign(new Error("لا يُسمح بإرسال المستند إلى مزوّد OCR خارجي."), { status: 409, code: "EXTERNAL_OCR_FORBIDDEN" });
   }
 }

@@ -59,7 +59,7 @@ export async function ocrScannedPages(
   const result: ScanOcrResult = { lines: [], pages: [], unread: [] };
   try {
     for (const page of scanned) {
-      const read = await resolution.port.recognize(page.scan!.png, page.page);
+      const read = await resolution.port.recognize(page.scan!.png, page.page, { widthPoints: page.scan!.w });
       const words: PositionedRun[] = read.words.map((word) => ({
         text: word.text,
         x: word.bbox.x0,

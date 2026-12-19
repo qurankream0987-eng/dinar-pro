@@ -1,8 +1,24 @@
 {
-  "repository": "tesseract-ocr/tessdata",
-  "commit": "ced78752cc61322fb554c280d13360b35b8684e4",
-  "files": {
-    "ara.traineddata": "2005976778bbc14fc56a4ea8d43c6080847aeee72fcc2201488f240daca15c5b",
-    "eng.traineddata": "daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047"
-  }
+  "sets": [
+    {
+      "purpose": "tesseract.js (WASM) fallback: integer LSTM models",
+      "directory": ".",
+      "repository": "tesseract-ocr/tessdata",
+      "commit": "ced78752cc61322fb554c280d13360b35b8684e4",
+      "files": {
+        "ara.traineddata": "2005976778bbc14fc56a4ea8d43c6080847aeee72fcc2201488f240daca15c5b",
+        "eng.traineddata": "daa0c97d651c19fba3b25e81317cd697e9908c8208090c94c3905381c23fc047"
+      }
+    },
+    {
+      "purpose": "native tesseract binary: float LSTM models (most accurate)",
+      "directory": "best",
+      "repository": "tesseract-ocr/tessdata_best",
+      "commit": "e12c65a915945e4c28e237a9b52bc4a8f39a0cec",
+      "files": {
+        "ara.traineddata": "ab9d157d8e38ca00e7e39c7d5363a5239e053f5b0dbdb3167dde9d8124335896",
+        "eng.traineddata": "8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba"
+      }
+    }
+  ]
 }
