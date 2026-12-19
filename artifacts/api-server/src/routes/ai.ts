@@ -310,6 +310,17 @@ const SurfaceBlock = z.object({
     draft: ConversationDraft.optional(),
     draftStep: z.string().optional(),
     draftReview: z.record(z.string(), z.unknown()).optional(),
+    // Multi-product sale (listing-draft.ts splitMultiProductSale): server state for «المنتج التالي».
+    saleBatch: z
+      .object({
+        batchId: z.string().uuid(),
+        items: z.array(z.object({ key: z.number().int().min(0).max(9), text: z.string().max(2000), images: z.array(z.string().max(400)).max(1) }).strict()).min(2).max(10),
+        photosPaired: z.boolean(),
+        unpairedPhotos: z.number().int().min(0).max(20),
+      })
+      .strict()
+      .optional(),
+    saleBatchItem: z.object({ batchId: z.string().uuid(), key: z.number().int().min(0).max(9) }).strict().optional(),
     cardPresentation: CardPresentationSchema.optional(),
     sellerInsight: z.record(z.string(), z.unknown()).optional(),
     universalCards: UniversalCardsPayloadSchema.optional(),
@@ -2635,6 +2646,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         draft: toolResult.draft,
         draftStep: toolResult.draftStep,
         draftReview: toolResult.draftReview,
+        saleBatch: toolResult.saleBatch,
+        saleBatchItem: toolResult.saleBatchItem,
         cardPresentation: toolResult.cardPresentation,
         sellerInsight: toolResult.sellerInsight,
         universalCards: toolResult.universalCards,

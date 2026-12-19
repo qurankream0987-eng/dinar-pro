@@ -1419,6 +1419,77 @@ function collapseWhitespace(message: string): string {
   return message.replace(/[^\S\n]+/g, " ").replace(/\n{2,}/g, "\n");
 }
 
+/**
+ * Several products in one message (owner decision 2026-12-19): «أبي أبيع ساعة ب20، حقيبة ب15،
+ * حذاء ب30» opens one draft per product, one after another. A message is a batch only when it names
+ * at least two products and every part has its own name and price; anything else stays one sale.
+ * Photos are paired with products in order only when their counts match; otherwise none is paired
+ * (never guessed) and each draft asks for its own photo.
+ */
+export type SaleBatchItem = { key: number; text: string; images: string[] };
+export type SaleBatch = { batchId: string; items: SaleBatchItem[]; photosPaired: boolean; unpairedPhotos: number };
+export const MAX_SALE_BATCH = 10;
+const BATCH_LEAD =
+  /^\s*(?:(?:جاسم|دينار)\s+)?(?:روح\s+بيع(?:ه|ها)?\s*لي|(?:أبي|ابي|أبغى|ابغى|أريد|اريد|بدي)\s+(?:أن\s+|ان\s+)?(?:أبيع|ابيع|أعرض|اعرض)|(?:عندي|لدي|عندنا)(?:\s+للبيع)?|للبيع)\s*[:：]?\s*/u;
+
+export function splitMultiProductSale(message: string, images: readonly string[] = []): SaleBatch | undefined {
+  const lead = BATCH_LEAD.exec(message);
+  if (!lead) return undefined;
+  const parts = message
+    .slice(lead[0].length)
+    .split(/\s*(?:\n|،|,|؛|;)\s*/u)
+    .map((part) => part.replace(/^\s*(?:[-•*]|\d{1,2}\s*[.)\-])\s*/u, "").replace(/^و\s*/u, "").trim())
+    .filter(Boolean);
+  if (parts.length < 2 || parts.length > MAX_SALE_BATCH) return undefined;
+  if (!parts.every((part) => extractInitialUnitPrice(part) && cleanTitle(part).length >= 3)) return undefined;
+  const photos = [...new Set(images)];
+  const photosPaired = photos.length === parts.length;
+  return {
+    batchId: randomUUID(),
+    items: parts.map((part, key) => ({ key, text: `أبي أبيع ${part}`, images: photosPaired ? [photos[key]!] : [] })),
+    photosPaired,
+    unpairedPhotos: photosPaired ? 0 : photos.length,
+  };
+}
+
+/** The open batch of this conversation and the products not started yet (latest batch only). */
+export async function pendingSaleBatch(conversationId: string): Promise<{ batch: SaleBatch; remaining: SaleBatchItem[] } | undefined> {
+  if (!conversationId) return undefined;
+  const rows = await db
+    .select({ payload: aiUiBlocks.payload })
+    .from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId))
+    .orderBy(desc(aiUiBlocks.createdAt))
+    .limit(80);
+  const started = new Set<number>();
+  for (const row of rows) {
+    const payload = row.payload as { saleBatch?: SaleBatch; saleBatchItem?: { batchId?: string; key?: number } };
+    const origin = payload.saleBatch;
+    if (origin?.batchId && Array.isArray(origin.items)) {
+      const ofThis = rows
+        .map((other) => (other.payload as { saleBatchItem?: { batchId?: string; key?: number } }).saleBatchItem)
+        .filter((item) => item?.batchId === origin.batchId && typeof item.key === "number")
+        .map((item) => item!.key!);
+      for (const key of ofThis) started.add(key);
+      const remaining = origin.items.filter((item) => !started.has(item.key));
+      return remaining.length ? { batch: origin, remaining } : undefined;
+    }
+  }
+  return undefined;
+}
+
+/** «المنتج التالي» / «التالي»: continue the batch. */
+export function isNextBatchProduct(message: string): boolean {
+  return /^(?:(?:جاسم\s+)?(?:كمل|كمّل|أكمل|اكمل)\s+)?(?:المنتج\s+)?التالي$/u.test(message.trim().replace(/[.!؟?]+$/u, ""));
+}
+
+const batchRemainingNote = (remaining: number) =>
+  remaining ? ` بقي ${remaining} من منتجات رسالتك؛ قل «المنتج التالي» لنكمل.` : "";
+
+export async function saleBatchRemainingNote(conversationId: string): Promise<string> {
+  return batchRemainingNote((await pendingSaleBatch(conversationId))?.remaining.length ?? 0);
+}
+
 export function createInitialSaleDraft(
   rawMessage: string,
   configured?: readonly MarketplaceCategorySchema[],
@@ -1977,6 +2048,8 @@ export async function listingDraft(
   actorId?: string,
   /** Guest-first (G1): no conversation rows; the previous draft is the guest's (guestDraftPayload). */
   guest?: { previous?: Record<string, unknown> },
+  /** Internal: this sale is product `key` of a multi-product message (splitMultiProductSale). */
+  fromBatch?: { batchId: string; key: number; total: number },
 ): Promise<ToolResult | undefined> {
   if (surface && surface !== "SELL") return;
   const originalMessage = rawMessage.trim();
@@ -2001,6 +2074,18 @@ export async function listingDraft(
   // An explicit field edit also reaches a draft that is not the last reply (another answer came in
   // between); bare answers keep the strict rule so they never hijack another conversation.
   const previous = latestDraft ?? (!guest && draftFieldEdit(message) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
+  // «المنتج التالي» after a product of a multi-product message was published or cancelled.
+  if (!guest && !fromBatch && isNextBatchProduct(message) && (!latestDraft || latestDraft.draftStep === "cancelled")) {
+    const pending = await pendingSaleBatch(conversationId);
+    if (pending) {
+      const item = pending.remaining[0]!;
+      return listingDraft(conversationId, item.text, "SELL", item.images, photoSuggestionProvider, actorId, undefined, {
+        batchId: pending.batch.batchId,
+        key: item.key,
+        total: pending.batch.items.length,
+      });
+    }
+  }
   const previousPhotoCandidates = previousSuggestions(previous);
   const priorPhotoUncertainties = previousPhotoUncertainties(previous);
   const photoAction = photoSuggestionCommand(originalMessage);
@@ -2087,7 +2172,7 @@ export async function listingDraft(
       query: {},
       listings: [],
       draftStep: "cancelled",
-      prompt: "أُلغيت مسودة الإعلان. ابدأ من جديد عندما تكون مستعدًا.",
+      prompt: `أُلغيت مسودة الإعلان. ابدأ من جديد عندما تكون مستعدًا.${guest ? "" : await saleBatchRemainingNote(conversationId)}`,
     };
   }
   // «أعرض 15» / «بعرض 15 بدل 20» name an amount and no item: in a draft, its asking price.
@@ -2144,16 +2229,22 @@ export async function listingDraft(
     );
   const startNewDraft =
     !deicticPrice && (!previous?.draft || startsAnotherSale);
+  let saleBatch: SaleBatch | undefined;
+  let activeImages: readonly string[] = imageObjectPaths;
   if (startNewDraft && publishedProhibitedItem(message)) {
     // Refused before any draft exists: nothing to publish, nothing stored as a sale.
     return { kind: "SURFACE", surface: "SELL", query: {}, listings: [], draftStep: "cancelled", prompt: PROHIBITED_ITEM_REFUSAL } as ToolResult;
   }
+  if (startNewDraft && !guest && !fromBatch && !restatesItem) saleBatch = splitMultiProductSale(message, imageObjectPaths);
+  if (saleBatch) activeImages = saleBatch.items[0]!.images;
   if (startNewDraft) {
     const initial = createInitialSaleDraft(
-      // «جاسم روح بيع لي تلفوني»: the item is what follows the request, not the request itself.
-      message.replace(/^\s*(?:(?:جاسم|دينار)\s+)?روح\s+بيع(?:ه|ها)?\s*لي\s+/u, "أبي أبيع "),
+      saleBatch
+        ? saleBatch.items[0]!.text
+        // «جاسم روح بيع لي تلفوني»: the item is what follows the request, not the request itself.
+        : message.replace(/^\s*(?:(?:جاسم|دينار)\s+)?روح\s+بيع(?:ه|ها)?\s*لي\s+/u, "أبي أبيع "),
       configured,
-      imageObjectPaths,
+      activeImages,
     );
     draft = initial.draft;
     step = initial.step;
@@ -2281,7 +2372,7 @@ export async function listingDraft(
     step = decided.step;
     askPayments = decided.askPayments;
   }
-  const uploadedImages = [...new Set(imageObjectPaths)].slice(0, 4);
+  const uploadedImages = [...new Set(activeImages)].slice(0, 4);
   // G1: image understanding is metered. Without allowance the photos are still attached and
   // the draft continues manually; nothing is inferred and nothing is charged.
   const imageUsage = uploadedImages.length && photoSuggestionProvider && actorId
@@ -2383,7 +2474,17 @@ export async function listingDraft(
     ...(activePhotoUncertainties.length
       ? { photoSuggestionUncertainties: activePhotoUncertainties }
       : {}),
+    ...(saleBatch ? { saleBatch, saleBatchItem: { batchId: saleBatch.batchId, key: 0 } } : {}),
+    ...(fromBatch ? { saleBatchItem: { batchId: fromBatch.batchId, key: fromBatch.key } } : {}),
     prompt: [
+      saleBatch
+        ? `سجّلت ${saleBatch.items.length} منتجات من رسالتك، وسأجهّز مسودة لكل منتج على حدة. نبدأ بالمنتج 1 من ${saleBatch.items.length}.` +
+          (saleBatch.unpairedPhotos
+            ? ` أرسلت ${saleBatch.unpairedPhotos} صور لـ ${saleBatch.items.length} منتجات، فلم أربطها حتى لا أخطئ؛ أرسل صورة كل منتج أثناء مسودته.`
+            : "")
+        : fromBatch
+          ? `المنتج ${fromBatch.key + 1} من ${fromBatch.total}.`
+          : "",
       editAck,
       step === "category"
         ? categoryPrompt

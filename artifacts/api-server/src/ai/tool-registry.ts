@@ -110,6 +110,10 @@ export type ToolResult = {
   };
   draft?: Record<string, unknown>;
   draftStep?: string;
+  /** Multi-product sale (one message, several products): recorded on the batch's first block. */
+  saleBatch?: import("./listing-draft").SaleBatch;
+  /** Which product of a multi-product sale this draft is. */
+  saleBatchItem?: { batchId: string; key: number };
   /** Block F typed draft review: values with provenance and every missing field. */
   draftReview?: Record<string, unknown>;
   /** Flexible cards: the arrangement of the seller's draft card (never its content). */
