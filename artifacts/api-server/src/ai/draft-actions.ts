@@ -24,7 +24,7 @@ function sameNumber(typed: string | undefined, account: string | null, marketId:
 }
 import { confirmPendingAction, createPendingAction, proposeAction, type DelegatedActionAuthority } from "./action-foundation";
 import { findOrdinalMention, parseResultReference } from "./arabic-normalization";
-import { ConversationDraft, buildDraftReview, promptForDraftStep } from "./listing-draft";
+import { ConversationDraft, buildDraftReview, promptForDraftStep, saleBatchRemainingNote } from "./listing-draft";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
 
@@ -326,7 +326,7 @@ export async function executeDraftActionTurn(input: {
       decision: CANCEL.test(said) || changeRequested ? "CANCEL" : "CONFIRM",
     });
     if (outcome.status === "CONFIRMED" && outcome.result?.listingId)
-      return sellTurn(read!.draft!, "published", `تم نشر الإعلان «${String(outcome.result.title)}» عبر نموذج النشر نفسه بعد التحقق من البيانات الحالية. يظهر الآن في «إعلاناتي».`, {
+      return sellTurn(read!.draft!, "published", `تم نشر الإعلان «${String(outcome.result.title)}» عبر نموذج النشر نفسه بعد التحقق من البيانات الحالية. يظهر الآن في «إعلاناتي».${await saleBatchRemainingNote(input.conversationId)}`, {
         resourceId: String(outcome.result.listingId),
         resourceIds: [String(outcome.result.listingId)],
       });
