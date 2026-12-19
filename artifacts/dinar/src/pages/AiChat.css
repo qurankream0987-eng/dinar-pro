@@ -3340,3 +3340,7 @@ body:has(.dinar-chatgpt) {
   .ai-shelf__row { flex-direction: column; }
   .ai-shelf__card--hero .ai-shelf__image { width: 56px; height: 56px; }
 }
+
+/* Batch 2 (A2): the optional "send the transcript at once" switch under the composer. */
+.ai-composer-voice-option { display: flex; align-items: center; gap: 6px; padding: 0 12px 6px; font-size: 12px; color: var(--chat-ink-3); }
+.ai-composer-voice-option input { inline-size: 14px; block-size: 14px; }

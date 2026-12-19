@@ -1,3 +1,6 @@
+import { unavailableCapabilityTurn } from "./capability-honesty";
+import { imageDocumentSurface } from "./image-document-card";
+import type { VisualAnalysis } from "./visual-search";
 import { parseStructuredSearch } from "./search-query";
 import { claimsCompletedAction } from "./action-receipts";
 import { executeConnectReadTurn } from "../connect/conversation";
@@ -743,7 +746,7 @@ export async function executeAiConversationTurn(
     modelToolContinuation?: unknown;
     imageObjectPaths?: string[];
     /** Server-only visual interpretation after private ownership, budget and provider validation. */
-    imageUnderstanding?: { answer: string; status: "ANALYZED" | "UNAVAILABLE" };
+    imageUnderstanding?: { answer: string; status: "ANALYZED" | "UNAVAILABLE"; document?: VisualAnalysis["document"] };
     reasoningEffort?: "low" | "medium" | "high";
     modelPreference?: "DEFAULT" | "PREMIUM_TRIAL" | "AUTO" | "ECONOMY" | "CORE" | "ADVANCED";
     /** Explicit one-time location submission against a delivery request (Block D). */
@@ -774,6 +777,7 @@ export async function executeAiConversationTurn(
   const addressed = context.message.replace(/^\s*(?:يا\s+)?جاسم\s*[،,:!]?\s+(?=\S)(?!(?:بزنس|بيزنس|business|جو|go|برو|pro|كونكت|كونيكت|connect)(?:\s|[؟?!.،,]|$))/iu, "");
   if (addressed !== context.message) context = { ...context, message: addressed };
   if (context.imageUnderstanding) {
+    const documentCard = context.imageUnderstanding.status === "ANALYZED" && context.imageUnderstanding.document ? imageDocumentSurface(context.imageUnderstanding.document) : undefined;
     const prompt = claimsCompletedAction(context.imageUnderstanding.answer)
       ? "أستطيع شرح محتوى الصورة فقط؛ لم أنفّذ أي إجراء أو أؤكد شراءً أو دفعًا."
       : context.imageUnderstanding.answer;
@@ -781,7 +785,16 @@ export async function executeAiConversationTurn(
       kind: "SURFACE", surface: "ADVICE", listings: [],
       query: { kind: "CONVERSATION", ownerId: context.actorId ?? null },
       advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "MODEL", modelStatus: context.imageUnderstanding.status }, prompt,
+      ...(documentCard ? { displaySurface: documentCard } : {}),
     } };
+  }
+  // Batch 2 (A6): capabilities that do not exist yet answer honestly, before any model or search.
+  if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const unavailable = unavailableCapabilityTurn(context.message);
+    if (unavailable) {
+      options.onToolSelected?.(unavailable.tool);
+      return unavailable;
+    }
   }
   // Contact-first release: «تواصل مع البائع», «ابحث عن مندوب توصيل», «تأكيدات البيع» and the
   // Yes/No answers of the sale questions. Narrow phrases; everything else continues below.

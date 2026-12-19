@@ -204,9 +204,16 @@ export async function searchConversationMemory(input: {
   limit?: unknown;
   offset?: unknown;
   excludeMessageId?: string | null;
+  /** A5: optional time window (inclusive start, exclusive end), e.g. from parseMemoryTimeRange. */
+  from?: Date | null;
+  to?: Date | null;
 }): Promise<ConversationMemoryHit[]> {
   const query = normalizeMemoryQuery(input.query);
   if (!query || !input.actorId) return [];
+  const validDate = (value: Date | null | undefined) => (value instanceof Date && Number.isFinite(value.getTime()) ? value.toISOString() : null);
+  const from = validDate(input.from);
+  const to = validDate(input.to);
+  if (from && to && from >= to) return [];
   const limit = clampMemoryLimit(input.limit);
   const parsedOffset = typeof input.offset === "number" ? input.offset : Number(input.offset);
   const offset = Number.isFinite(parsedOffset) ? Math.min(10_000, Math.max(0, Math.trunc(parsedOffset))) : 0;
@@ -227,6 +234,8 @@ export async function searchConversationMemory(input: {
           AND c.kind = 'AI'
           AND (${input.conversationId ?? null}::text IS NULL OR c.id = ${input.conversationId ?? null})
           AND (${input.excludeMessageId ?? null}::text IS NULL OR m.id <> ${input.excludeMessageId ?? null})
+          AND (${from}::timestamptz IS NULL OR m.created_at >= ${from}::timestamptz)
+          AND (${to}::timestamptz IS NULL OR m.created_at < ${to}::timestamptz)
           AND m.body ILIKE ${pattern}
           AND coalesce(m.metadata->>'inquiryDelivery', 'false') <> 'true'
           AND coalesce(m.metadata->>'inquiryContent', 'false') <> 'true'
@@ -452,4 +461,73 @@ export async function forgetConversationMemory(actorId: string, conversationId: 
     ))
     .returning({ conversationId: conversationSummaries.conversationId });
   return removed.length > 0;
+}
+
+// ─── A5: Arabic time phrases in the user's time zone ─────────────────────────
+
+/** Minutes the zone is ahead of UTC at `at` (an invalid zone reads as UTC). */
+function zoneOffsetMs(at: Date, timeZone: string): number {
+  try {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+        .formatToParts(at)
+        .map((part) => [part.type, part.value]),
+    );
+    return Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second)) - Math.floor(at.getTime() / 1000) * 1000;
+  } catch {
+    return 0;
+  }
+}
+
+/** The calendar day (y, m, d) it is in `timeZone` at `at`. */
+function zonedDay(at: Date, timeZone: string) {
+  const local = new Date(at.getTime() + zoneOffsetMs(at, timeZone));
+  return { y: local.getUTCFullYear(), m: local.getUTCMonth(), d: local.getUTCDate() };
+}
+
+/** The instant local midnight starts on day (y, m, d + shift) in `timeZone`. */
+function zonedMidnight(day: { y: number; m: number; d: number }, timeZone: string, shift = 0): Date {
+  const guess = Date.UTC(day.y, day.m, day.d + shift);
+  const first = guess - zoneOffsetMs(new Date(guess), timeZone);
+  return new Date(guess - zoneOffsetMs(new Date(first), timeZone));
+}
+
+export type MemoryTimeRange = { from: Date; to: Date; label: string };
+
+/**
+ * «أمس», «قبل أمس», «اليوم», «الأسبوع الماضي», «هذا الأسبوع», «الشهر الماضي», «هذا الشهر»,
+ * «آخر 3 أيام», «قبل 5 أيام» → a [from, to) window of whole local days in the user's time zone.
+ * «الأسبوع الماضي» is the seven days before today; «الشهر الماضي» the previous calendar month.
+ * Returns null when the text names no time.
+ */
+export function parseMemoryTimeRange(text: string, timeZone = "UTC", now = new Date()): MemoryTimeRange | null {
+  const value = text
+    .replace(/[٠-٩]/gu, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[إأآ]/gu, "ا")
+    .replace(/ى/gu, "ي")
+    .replace(/\s+/gu, " ");
+  const today = zonedDay(now, timeZone);
+  const day = (shift: number) => zonedMidnight(today, timeZone, shift);
+  const range = (from: Date, to: Date, label: string) => ({ from, to, label });
+  if (/(?:قبل|اول)\s+امس|اول\s+البارح[ةه]/u.test(value)) return range(day(-2), day(-1), "قبل أمس");
+  if (/(?:^|\s)(?:امس|البارح[ةه]?|مبارح|امبارح|yesterday)(?:\s|$|[؟?.,،])/iu.test(value)) return range(day(-1), day(0), "أمس");
+  if (/(?:^|\s)(?:اليوم|today)(?:\s|$|[؟?.,،])/iu.test(value)) return range(day(0), day(1), "اليوم");
+  const lastDays = value.match(/(?:اخر|خلال|في)\s+(\d{1,2})\s+(?:ايام|يوم)/u);
+  if (lastDays) {
+    const n = Math.min(90, Math.max(1, Number(lastDays[1])));
+    return range(day(-n + 1), day(1), `آخر ${n} أيام`);
+  }
+  const ago = value.match(/قبل\s+(\d{1,2})\s+(?:ايام|يوم)/u);
+  if (ago) {
+    const n = Math.min(90, Math.max(1, Number(ago[1])));
+    return range(day(-n), day(-n + 1), `قبل ${n} أيام`);
+  }
+  if (/(?:الاسبوع|الجمع[ةه])\s+(?:الماضي|الفائت|اللي\s+فات|السابق)|last\s+week/iu.test(value)) return range(day(-7), day(0), "الأسبوع الماضي");
+  if (/(?:هذا|هاد|هذ)\s+الاسبوع|this\s+week/iu.test(value)) return range(day(-6), day(1), "آخر سبعة أيام");
+  if (/الشهر\s+(?:الماضي|الفائت|اللي\s+فات|السابق)|last\s+month/iu.test(value)) {
+    const start = zonedMidnight({ y: today.y, m: today.m - 1, d: 1 }, timeZone);
+    return range(start, zonedMidnight({ y: today.y, m: today.m, d: 1 }, timeZone), "الشهر الماضي");
+  }
+  if (/(?:هذا|هاد)\s+الشهر|this\s+month/iu.test(value)) return range(zonedMidnight({ y: today.y, m: today.m, d: 1 }, timeZone), day(1), "هذا الشهر");
+  return null;
 }

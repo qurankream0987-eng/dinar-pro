@@ -89,22 +89,27 @@ const RFQ_INBOX = /^(?:(?:اعرض|وريني|شوف)\s+)?(?:لي\s+)?(?:طلب�
 const RFQ_QUOTE = /^(?:سعري|عرضي)\s+(?:لل|ل|عل[ىي]\s+(?:ال)?)?(?:ال)?طلب\s+(\d)\s*[:：]?\s*(\d+(?:\.\d+)?)(?:\s+(?:ملاحظ[ةه]\s*[:：]?\s*)?(.{1,400}))?$/su;
 const RFQ_DECLINE = /^(?:اعتذر|اعتذار)\s+(?:عن\s+)?(?:ال)?طلب\s+(\d)$/u;
 
-const TRADES = "(?:سباك|كهربائي|كهربجي|فني\\s+\\S+|نجار|دهان|حداد|منظف(?:[ةه])?|عامل[ةه]?\\s+\\S+|مصمم|مبرمج|مدرس|معلم|مصور|نقل\\s+عفش|صيانه\\s+\\S+|صيانة\\s+\\S+|تنظيف\\s+\\S+|مكيفات|ميكانيكي)";
+const TRADES = "(?:سباك|كهربائي|كهربجي|فني\\s+\\S+|نجار|دهان|حداد|منظف(?:[ةه])?|عامل[ةه]?\\s+\\S+|مدرس|معلم|مصور|نقل\\s+عفش|صيانه\\s+\\S+|صيانة\\s+\\S+|تنظيف\\s+\\S+|مكيفات|ميكانيكي)";
 const SERVICE_START = new RegExp(`^(?:انا\\s+)?(?:احتاج|ابي|ابغي|ابغى|اريد|بدي|مطلوب|محتاج)\\s+(?:لي\\s+)?(?:واحد\\s+)?${TRADES}(?:\\s|$)|^(?:انشر|اطلب)\\s+(?:لي\\s+)?(?:طلب\\s+)?خدم[ةه]\\s*[:：]?\\s*\\S`, "u");
-const SERVICE_PUBLISH = /^(?:نعم\s+)?انشر\s+طلب\s+(?:ال)?خدم[ةه]$/u;
-const SERVICE_CANCEL = /^(?:الغ|الغي|احذف)\s+طلب\s+(?:ال)?خدم[ةه]$/u;
+const SERVICE_PUBLISH = /^(?:نعم\s+)?انشر\s+(?:طلب\s+(?:ال)?خدم[ةه]|(?:ال)?مشروع)$/u;
+const SERVICE_CANCEL = /^(?:الغ|الغي|احذف)\s+(?:طلب\s+(?:ال)?خدم[ةه]|(?:ال)?مشروع)$/u;
 const SERVICE_BUDGET = /^(?:ال)?ميزاني[ةه]\s+(\d+(?:\.\d+)?)$/u;
 const SERVICE_BOARD = /^(?:(?:اعرض|وريني|شوف|افتح)\s+)?(?:لي\s+)?(?:طلبات\s+(?:ال)?خدمات|لوح[ةه]\s+(?:ال)?خدمات)$/u;
 const SERVICE_REPLY = /^ردي\s+عل[ىي]\s+طلب\s+(?:ال)?خدم[ةه]\s+(\d)\s*[:：]\s*(.{1,1000})$/su;
-const SERVICE_FOLLOW = /^(?:(?:تابع|اعرض|وريني|شوف)\s+)?(?:لي\s+)?(?:ردود\s+طلب\s+(?:ال)?خدم[ةه]|طلباتي\s+(?:لل)?خدمات|ردود\s+(?:ال)?خدم[ةه])$/u;
-const SERVICE_CHOOSE = /^(?:اختر|اختار|اعتمد)\s+مقدم\s+(?:ال)?خدم[ةه]\s+(\d)$/u;
-const SERVICE_SHARE = /^شارك\s+رقمي\s+مع\s+مقدم\s+(?:ال)?خدم[ةه]$/u;
+const SERVICE_FOLLOW = /^(?:(?:تابع|اعرض|وريني|شوف)\s+)?(?:لي\s+)?(?:ردود\s+طلب\s+(?:ال)?خدم[ةه]|طلباتي\s+(?:لل)?خدمات|ردود\s+(?:ال)?خدم[ةه]|ردود\s+(?:ال)?مشروع|(?:ال)?عروض\s+علي\s+(?:ال)?مشروع)$/u;
+const SERVICE_CHOOSE = /^(?:اختر|اختار|اعتمد)\s+(?:مقدم\s+(?:ال)?خدم[ةه]|(?:ال)?مستقل)\s+(\d)$/u;
+const SERVICE_SHARE = /^شارك\s+رقمي\s+مع\s+(?:مقدم\s+(?:ال)?خدم[ةه]|(?:ال)?مستقل)$/u;
+// Freelance projects: service requests in the «digital-services» category, done remotely by default.
+const FREELANCE_ROLES = "(?:مصمم|مصممه|مصممة|مبرمج|مطور|مترجم|كاتب\\s+محتوي|مسوق|مونتير|محرر\\s+فيديو|مستقل|فريلانسر)";
+const PROJECT_START = new RegExp(`^(?:انا\\s+)?(?:احتاج|ابي|ابغي|ابغى|اريد|بدي|مطلوب|محتاج|عندي|انشر|اطلب)\\s+(?:لي\\s+)?(?:مشروع|(?:واحد\\s+)?${FREELANCE_ROLES})(?:\\s|$|[:：])`, "u");
+const PROJECT_BOARD = /^(?:(?:اعرض|وريني|شوف|افتح)\s+)?(?:لي\s+)?(?:مشاريع\s+(?:ال)?عمل\s+(?:ال)?حر|(?:ال)?مشاريع(?:\s+(?:ال)?مفتوح[ةه])?)$/u;
+const PROJECT_REPLY = /^ردي\s+عل[ىي]\s+(?:ال)?مشروع\s+(\d)\s*[:：]\s*(.{1,1000})$/su;
 const SERVICE_MY_REPLIES = /^(?:(?:اعرض|وريني|شوف)\s+)?(?:لي\s+)?ردودي\s+عل[ىي]\s+(?:طلبات\s+)?(?:ال)?خدمات$/u;
 
 /** Whether a sentence belongs to this module (used before the turn runs, to keep routing narrow). */
 export function isRequestTurn(message: string): boolean {
   const text = norm(message);
-  return [RFQ_START, RFQ_SEND, RFQ_CANCEL, RFQ_FOLLOW, RFQ_CONTACT, RFQ_INBOX, RFQ_QUOTE, RFQ_DECLINE, SERVICE_START, SERVICE_PUBLISH, SERVICE_CANCEL, SERVICE_BOARD, SERVICE_REPLY, SERVICE_FOLLOW, SERVICE_CHOOSE, SERVICE_SHARE, SERVICE_MY_REPLIES].some((pattern) => pattern.test(text));
+  return [RFQ_START, RFQ_SEND, RFQ_CANCEL, RFQ_FOLLOW, RFQ_CONTACT, RFQ_INBOX, RFQ_QUOTE, RFQ_DECLINE, SERVICE_START, SERVICE_PUBLISH, SERVICE_CANCEL, SERVICE_BOARD, SERVICE_REPLY, SERVICE_FOLLOW, SERVICE_CHOOSE, SERVICE_SHARE, SERVICE_MY_REPLIES, PROJECT_START, PROJECT_BOARD, PROJECT_REPLY].some((pattern) => pattern.test(text));
 }
 
 const errorText = (error: unknown) => ((error as { expose?: boolean }).expose ? (error as Error).message : "تعذر تنفيذ الطلب الآن. لم يتغير شيء.");
@@ -321,44 +326,46 @@ async function inboxRfqId(input: Input, place: number) {
 
 // ─── Services ───────────────────────────────────────────────────────────────
 
-type ServiceDraft = { kind: "SERVICE_DRAFT"; title: string; details: string; area: string | null; budget: string | null };
+type ServiceDraft = { kind: "SERVICE_DRAFT"; title: string; details: string; area: string | null; budget: string | null; project?: boolean };
+const DIGITAL = "digital-services";
 
-function serviceWhat(message: string): ServiceDraft {
+function serviceWhat(message: string, project = false): ServiceDraft {
   const raw = message.trim();
   const text = norm(raw);
   const budget = text.match(/(?:بميزاني[ةه]|الميزاني[ةه]|ميزانيتي|ب)\s*(\d+(?:\.\d+)?)\s*(?:دينار|د\s*ا|jod)?(?:\s|$)/u)?.[1] ?? null;
   const area = raw.replace(/\s*(?:بميزاني[ةه]|الميزاني[ةه]|ميزانيتي)\s*\d+(?:[.,]\d+)?.*$/u, "").match(/(?:^|\s)في\s+([^\s،,.؟?]{2,30}(?:\s+[^\s،,.؟?]{2,30})?)/u)?.[1]?.trim() ?? null;
   const title = raw
-    .replace(/^(?:أنا\s+|انا\s+)?(?:أحتاج|احتاج|أبي|ابي|أبغى|ابغى|ابغي|أريد|اريد|بدي|مطلوب|محتاج|انشر|أنشر|اطلب|أطلب)\s+(?:لي\s+)?(?:طلب\s+)?(?:خدمة\s*[:：]?\s*)?/u, "")
+    .replace(/^(?:أنا\s+|انا\s+)?(?:أحتاج|احتاج|أبي|ابي|أبغى|ابغى|ابغي|أريد|اريد|بدي|مطلوب|محتاج|عندي|انشر|أنشر|اطلب|أطلب)\s+(?:لي\s+)?(?:طلب\s+)?(?:خدمة\s*[:：]?\s*|مشروع(?:\s+عمل\s+حر)?\s*[:：]?\s*)?/u, "")
     .replace(/(?:بميزانية|الميزانية|ميزانيتي)\s*\d+(?:[.,]\d+)?.*$/u, "")
     .trim();
-  return { kind: "SERVICE_DRAFT", title: clip(title.length >= 3 ? title : raw, 120), details: clip(raw, 2000), area: area ? clip(area, 80) : null, budget };
+  return { kind: "SERVICE_DRAFT", title: clip(title.length >= 3 ? title : raw, 120), details: clip(raw, 2000), area: area ? clip(area, 80) : project ? "عن بُعد" : null, budget, ...(project ? { project: true } : {}) };
 }
 
 function serviceDraftSurface(draft: ServiceDraft, currency: string): ComposedSurface {
+  const what = draft.project ? "المشروع" : "طلب الخدمة";
   return ComposedSurfaceSchema.parse({
     version: 1,
-    label: "مراجعة طلب الخدمة",
+    label: `مراجعة ${what}`,
     size: "MEDIUM",
     state: "PENDING_REVIEW",
     testId: "service-review",
     sections: [
-      { type: "header", title: "طلب خدمة — مراجعة قبل النشر", icon: "SEND", source: "مسودة في هذه المحادثة" },
+      { type: "header", title: draft.project ? "مشروع عمل حر — مراجعة قبل النشر" : "طلب خدمة — مراجعة قبل النشر", icon: draft.project ? "BRIEFCASE" : "SEND", source: "مسودة في هذه المحادثة" },
       {
         type: "facts",
         rows: [
-          { label: "الخدمة", value: clip(draft.title, 120), testId: "service-review-title" },
+          { label: draft.project ? "المشروع" : "الخدمة", value: clip(draft.title, 120), testId: "service-review-title" },
           { label: "المنطقة", value: draft.area ?? "غير محددة", testId: "service-review-area" },
           { label: "الميزانية", value: draft.budget ? `${draft.budget} ${currency}` : "غير محددة", testId: "service-review-budget" },
           { label: "التفاصيل", value: clip(draft.details, 120), testId: "service-review-details" },
         ],
       },
-      { type: "notice", tone: "INFO", text: "يرى مقدمو الخدمة في سوقك الطلب دون اسمك أو رقمك. عدّل بالكلام: «الميزانية 30» أو «التفاصيل: …». لا يُنشر شيء قبل «انشر طلب الخدمة».", testId: "service-review-note" },
+      { type: "notice", tone: "INFO", text: draft.project ? "يرى المستقلون في سوقك المشروع دون اسمك أو رقمك. عدّل بالكلام: «الميزانية 50» أو «التفاصيل: …». لا يُنشر شيء قبل «انشر المشروع»." : "يرى مقدمو الخدمة في سوقك الطلب دون اسمك أو رقمك. عدّل بالكلام: «الميزانية 30» أو «التفاصيل: …». لا يُنشر شيء قبل «انشر طلب الخدمة».", testId: "service-review-note" },
       {
         type: "actions",
         items: [
-          { kind: "SEND", label: "انشر طلب الخدمة", message: "انشر طلب الخدمة", emphasis: "PRIMARY", icon: "SEND", actionId: "SERVICE_PUBLISH", testId: "service-publish" },
-          { kind: "SEND", label: "إلغاء", message: "ألغ طلب الخدمة", emphasis: "QUIET", actionId: "SERVICE_CANCEL", testId: "service-cancel" },
+          { kind: "SEND", label: `انشر ${what}`, message: `انشر ${what}`, emphasis: "PRIMARY", icon: "SEND", actionId: "SERVICE_PUBLISH", testId: "service-publish" },
+          { kind: "SEND", label: "إلغاء", message: draft.project ? "ألغ المشروع" : "ألغ طلب الخدمة", emphasis: "QUIET", actionId: "SERVICE_CANCEL", testId: "service-cancel" },
         ],
       },
     ],
@@ -367,7 +374,7 @@ function serviceDraftSurface(draft: ServiceDraft, currency: string): ComposedSur
 
 async function showServiceDraft(input: Input, draft: ServiceDraft, lead: string): Promise<Turn> {
   const resultSetId = await storeSet(input, "SERVICE_DRAFT", [], draft);
-  return turn("serviceDraft", "SERVICE_REQUEST_REVIEW", `${lead} قل «انشر طلب الخدمة» لنشره لمقدمي الخدمة في سوقك.`, serviceDraftSurface(draft, input.market.currencyCode), { resultSetId });
+  return turn("serviceDraft", "SERVICE_REQUEST_REVIEW", draft.project ? `${lead} قل «انشر المشروع» لنشره للمستقلين في سوقك.` : `${lead} قل «انشر طلب الخدمة» لنشره لمقدمي الخدمة في سوقك.`, serviceDraftSurface(draft, input.market.currencyCode), { resultSetId });
 }
 
 async function pendingServiceDraft(input: Input) {
@@ -375,18 +382,18 @@ async function pendingServiceDraft(input: Input) {
   return set && (set.query as { kind?: string }).kind === "SERVICE_DRAFT" ? { set, draft: set.query as ServiceDraft } : undefined;
 }
 
-async function serviceBoardTurn(input: Input & { actorId: string }): Promise<Turn> {
-  const board = (await serviceBoard({ viewerId: input.actorId, market: input.market })).filter((row) => !row.mine).slice(0, 6);
-  if (!board.length) return plain("serviceBoard", "لا توجد طلبات خدمات مفتوحة في سوقك الآن.");
+async function serviceBoardTurn(input: Input & { actorId: string }, project = false): Promise<Turn> {
+  const board = (await serviceBoard({ viewerId: input.actorId, market: input.market })).filter((row) => !row.mine && (row.categoryId === DIGITAL) === project).slice(0, 6);
+  if (!board.length) return plain("serviceBoard", project ? "لا توجد مشاريع عمل حر مفتوحة في سوقك الآن." : "لا توجد طلبات خدمات مفتوحة في سوقك الآن.");
   await storeSet(input, "SERVICE_BOARD", board.map((row) => row.id));
   const surface = ComposedSurfaceSchema.parse({
     version: 1,
-    label: "طلبات الخدمات",
+    label: project ? "مشاريع العمل الحر" : "طلبات الخدمات",
     size: "MEDIUM",
     state: "READY",
-    testId: "service-board",
+    testId: project ? "project-board" : "service-board",
     sections: [
-      { type: "header", title: "طلبات خدمات مفتوحة في سوقك", icon: "TAG", source: "دون أسماء أصحابها أو أرقامهم" },
+      { type: "header", title: project ? "مشاريع عمل حر مفتوحة في سوقك" : "طلبات خدمات مفتوحة في سوقك", icon: project ? "BRIEFCASE" : "TAG", source: "دون أسماء أصحابها أو أرقامهم" },
       {
         type: "options",
         label: "الطلبات",
@@ -400,10 +407,10 @@ async function serviceBoardTurn(input: Input & { actorId: string }): Promise<Tur
           testId: `service-board-${index + 1}`,
         })),
       },
-      { type: "notice", tone: "INFO", text: "للرد قل: «ردي على طلب الخدمة 1: أصل خلال ساعة بـ 20». ترد مرة واحدة على كل طلب، ولا يرى ردك إلا صاحب الطلب.", testId: "service-board-note" },
+      { type: "notice", tone: "INFO", text: project ? "لتقديم عرض قل: «ردي على المشروع 1: أنجزه خلال 3 أيام بـ 40». ترد مرة واحدة على كل مشروع، ولا يرى عرضك إلا صاحبه." : "للرد قل: «ردي على طلب الخدمة 1: أصل خلال ساعة بـ 20». ترد مرة واحدة على كل طلب، ولا يرى ردك إلا صاحب الطلب.", testId: "service-board-note" },
     ],
   });
-  return turn("serviceBoard", "SERVICE_BOARD", `في سوقك ${board.length} ${board.length === 1 ? "طلب خدمة مفتوح" : "طلبات خدمات مفتوحة"}.`, surface);
+  return turn("serviceBoard", "SERVICE_BOARD", project ? `في سوقك ${board.length} ${board.length === 1 ? "مشروع مفتوح" : "مشاريع مفتوحة"}.` : `في سوقك ${board.length} ${board.length === 1 ? "طلب خدمة مفتوح" : "طلبات خدمات مفتوحة"}.`, surface);
 }
 
 async function serviceFollow(input: Input & { actorId: string }, lead = ""): Promise<Turn> {
@@ -570,9 +577,9 @@ export async function executeRequestTurn(input: Input): Promise<Turn | null> {
     // ── Services ──
     if (SERVICE_PUBLISH.test(text)) {
       if (!draftService) return plain("servicePublish", "لا توجد مسودة طلب خدمة لنشرها في هذه المحادثة. لم يُنشر شيء.");
-      const created = await createServiceRequest({ requesterId: actor.actorId, market: input.market, categoryId: "services", title: draftService.draft.title, details: draftService.draft.details, area: draftService.draft.area, budget: draftService.draft.budget });
+      const created = await createServiceRequest({ requesterId: actor.actorId, market: input.market, categoryId: draftService.draft.project ? DIGITAL : "services", title: draftService.draft.title, details: draftService.draft.details, area: draftService.draft.area, budget: draftService.draft.budget });
       await storeSet(input, "SERVICE_PUBLISHED", [created.id]);
-      return serviceFollow(actor, "نشرت طلب الخدمة لمقدمي الخدمة في سوقك. ");
+      return serviceFollow(actor, draftService.draft.project ? "نشرت المشروع للمستقلين في سوقك. " : "نشرت طلب الخدمة لمقدمي الخدمة في سوقك. ");
     }
     if (SERVICE_CANCEL.test(text)) {
       if (!draftService) return plain("serviceCancel", "لا توجد مسودة طلب خدمة مفتوحة.");
@@ -580,16 +587,18 @@ export async function executeRequestTurn(input: Input): Promise<Turn | null> {
       return plain("serviceCancel", "ألغيت مسودة طلب الخدمة. لم يُنشر شيء.");
     }
     if (SERVICE_BOARD.test(text)) return serviceBoardTurn(actor);
-    const reply = input.message.trim().match(/^ردي\s+على\s+طلب\s+(?:ال)?خدم[ةه]\s+([0-9٠-٩])\s*[:：]\s*([\s\S]{1,1000})$/u);
-    if (reply || SERVICE_REPLY.test(text)) {
-      const parts = text.match(SERVICE_REPLY)!;
+    if (PROJECT_BOARD.test(text)) return serviceBoardTurn(actor, true);
+    const projectReply = PROJECT_REPLY.test(text);
+    const reply = input.message.trim().match(/^ردي\s+على\s+(?:طلب\s+(?:ال)?خدم[ةه]|(?:ال)?مشروع)\s+([0-9٠-٩])\s*[:：]\s*([\s\S]{1,1000})$/u);
+    if (reply || SERVICE_REPLY.test(text) || projectReply) {
+      const parts = text.match(projectReply ? PROJECT_REPLY : SERVICE_REPLY)!;
       const set = await latestSet(input, ["SERVICE_BOARD"]);
       const requestId = set?.resourceIds[Number(parts[1]) - 1];
-      if (!requestId) return plain("serviceReply", "اعرض «طلبات الخدمات» أولًا ثم رد برقم الطلب الظاهر.");
+      if (!requestId) return plain("serviceReply", projectReply ? "اعرض «المشاريع» أولًا ثم رد برقم المشروع الظاهر." : "اعرض «طلبات الخدمات» أولًا ثم رد برقم الطلب الظاهر.");
       const message = (reply?.[2] ?? parts[2]!).trim();
       const price = norm(message).match(/(?:^|\s)(?:بـ|ب|بسعر|السعر)\s*(\d+(?:\.\d+)?)(?:\s|$)/u)?.[1] ?? null;
       await respondToServiceRequest({ requestId, providerId: actor.actorId, market: input.market, message, price });
-      return serviceBoardTurn(actor).then((board) => ({ ...board, result: { ...board.result, prompt: `أرسلت ردك لصاحب الطلب${price ? ` بسعر ${price} ${input.market.currencyCode}` : ""}. ${board.result.prompt ?? ""}`.trim() } }));
+      return serviceBoardTurn(actor, projectReply).then((board) => ({ ...board, result: { ...board.result, prompt: `أرسلت ردك لصاحب الطلب${price ? ` بسعر ${price} ${input.market.currencyCode}` : ""}. ${board.result.prompt ?? ""}`.trim() } }));
     }
     if (SERVICE_FOLLOW.test(text)) return serviceFollow(actor);
     const choose = text.match(SERVICE_CHOOSE);
@@ -609,6 +618,7 @@ export async function executeRequestTurn(input: Input): Promise<Turn | null> {
       );
     }
     if (SERVICE_MY_REPLIES.test(text)) return myRepliesTurn(actor);
+    if (PROJECT_START.test(text)) return showServiceDraft(actor, serviceWhat(input.message, true), "جهزت المشروع.");
     if (SERVICE_START.test(text)) return showServiceDraft(actor, serviceWhat(input.message), "جهزت طلب الخدمة.");
   } catch (error) {
     return plain("requestRefused", `${errorText(error)}`);

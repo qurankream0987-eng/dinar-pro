@@ -4,6 +4,7 @@ import { normalizeInquiry } from "./inquiry-types";
 import { ControlSurface, normalizeControl } from "./ControlSurface";
 import { conversationSurfaceSize, conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
 import { privateTranscript } from "./transcript-privacy";
+import { ListenButton } from "./voice-output";
 import { Router, Route, Switch, Redirect } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import {
@@ -1762,6 +1763,7 @@ const MessageTurn = memo(function MessageTurn({
                   <Copy size={16} aria-hidden />
                 )}
               </button>}
+              {message.body && <ListenButton text={privateTranscript(message.body)} />}
               {chip && (
                 <span className="ai-scope-chip" data-testid="advice" data-scope={chipAdvice?.scope} data-kind={chipAdvice?.kind}>
                   {chip}
