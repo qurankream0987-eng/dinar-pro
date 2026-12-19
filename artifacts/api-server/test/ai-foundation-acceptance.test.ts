@@ -14,6 +14,8 @@ import app from "../src/app";
 import { AIProviderError, type ConversationModelGateway } from "../src/ai/model-gateway";
 import {
   MODEL_LOOP_TOOL_ALLOWLIST,
+  CONNECT_WORKFLOW_TOOL,
+  connectWorkflowCardEnabled,
   executeModelTool,
   modelToolDefinitions,
   ToolRejectedError,
@@ -292,7 +294,9 @@ test("AI-F02 the capability registry names all thirty capabilities (15 F01/F02 +
     { actorId: "registry-viewer", conversationId: "registry-conversation", market },
     ["BUYER", "SELLER"],
   ).map((tool) => tool.name);
-  assert.deepEqual([...advertised].sort(), [...toolNames].sort());
+  // The registry keeps proposeConnectWorkflow; it is only withheld from the model while Jassim
+  // Connect is hidden before launch (owner decision Dec 19, BDINAR_CONNECT_WORKFLOW_CARD).
+  assert.deepEqual([...advertised].sort(), [...toolNames].filter((name) => name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled()).sort());
   assert.equal(CAPABILITY_REGISTRY.prepareCartMutation.mutation, "MUTATING");
   assert.equal(CAPABILITY_REGISTRY.prepareCartMutation.toolName, "prepareCartChange");
   assert.deepEqual(CAPABILITY_REGISTRY.prepareCartMutation.modelActors, ["BUYER"]);
