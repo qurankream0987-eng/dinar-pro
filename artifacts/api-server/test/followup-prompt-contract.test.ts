@@ -11,4 +11,10 @@ test('canonical identity opens the request while retaining Claude presentation a
  assert.ok(system.includes("DINAR's server decides and executes"));
  assert.ok(String(rows.at(-1)!.content).endsWith('USER: اشرح فكرة بسيطة'));
 });
+test('dialect guidance reaches every model call, LEGACY fallback included',()=>{
+ const system=String(modelMessagesFor('أبي جوال رخيص',{})[0].content);
+ assert.ok(system.includes('مرجع تطبيع اللهجات'));
+ assert.ok(system.includes('«هاتف»'));
+ assert.ok(system.includes('احترم السوق والعملة المختارة من الخادم فقط'));
+});
 after(async()=>{await pool.end()});
