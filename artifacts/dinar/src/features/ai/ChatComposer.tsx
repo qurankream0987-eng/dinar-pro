@@ -9,6 +9,7 @@ import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
 import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
+import { readVoiceAutoSend, transcriptAction, VoiceAutoSendToggle, writeVoiceAutoSend } from "./voice-output";
 import { EffortPicker } from "./EffortPicker";
 
 export type ReasoningEffort = "low" | "medium" | "high";
@@ -119,6 +120,18 @@ export const ChatComposer = memo(function ChatComposer({
   const [cameraOpen, setCameraOpen] = useState(false);
   const searching = photos.some(isSearchPhoto);
   const [transcribing, setTranscribing] = useState(false);
+  // A2: off by default (review first, as before); the choice stays on this device.
+  const [autoSend, setAutoSend] = useState(readVoiceAutoSend);
+  const pendingSend = useRef<string | null>(null);
+  const autoSendRef = useRef(autoSend);
+  autoSendRef.current = autoSend;
+  const liveState = useRef({ busy, offline });
+  liveState.current = { busy, offline };
+  useEffect(() => {
+    if (pendingSend.current === null || draft !== pendingSend.current) return;
+    pendingSend.current = null;
+    onSubmit();
+  }, [draft, onSubmit]);
   const [previews, setPreviews] = useState<Array<{ file: File; url: string }>>(
     [],
   );
@@ -211,10 +224,15 @@ export const ChatComposer = memo(function ChatComposer({
         setHint("أحوّل التسجيل إلى نص عربي…");
         try {
           const transcript = await transcribeAiVoiceRecording(audio);
-          onDraftChange(
-            [voiceBase.current, transcript].filter(Boolean).join(voiceBase.current ? " " : ""),
-          );
-          setHint("راجع النص المحوّل، ثم أرسله إلى جاسم.");
+          const text = [voiceBase.current, transcript].filter(Boolean).join(voiceBase.current ? " " : "");
+          if (transcriptAction({ autoSend: autoSendRef.current, transcript, busy: liveState.current.busy, offline: liveState.current.offline }) === "SEND") {
+            pendingSend.current = text;
+            onDraftChange(text);
+            setHint("أرسلت النص المحوّل إلى جاسم.");
+          } else {
+            onDraftChange(text);
+            setHint("راجع النص المحوّل، ثم أرسله إلى جاسم.");
+          }
         } catch (error) {
           setHint(error instanceof Error ? error.message : "تعذر تحويل التسجيل إلى نص.");
         } finally {
@@ -553,6 +571,15 @@ export const ChatComposer = memo(function ChatComposer({
       >
         {hint}
       </p>
+      {(recording || transcribing || autoSend) && (
+        <VoiceAutoSendToggle
+          checked={autoSend}
+          onChange={(value) => {
+            setAutoSend(value);
+            writeVoiceAutoSend(value);
+          }}
+        />
+      )}
       {!hint && <p className="ai-composer-helper">راجع تفاصيل الإجراء قبل تأكيده.</p>}
     </form>
     </>

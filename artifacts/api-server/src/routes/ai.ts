@@ -14,7 +14,8 @@ import { type AiCallRecord } from "../lib/ai-spend";
 import { getCommercialPolicy } from "../lib/commercial-policy";
 import { NO_CAPACITY_MESSAGE } from "../ai/model-routing";
 import { isVisualSearchPath, loadVisualSearchImage, MAX_VISUAL_SEARCH_IMAGES } from "../lib/visual-search-images";
-import { isImageQuestion, isNeutralAttachmentMessage, NEUTRAL_ATTACHMENT_QUESTION, createVisualAnalyzer, visionModel, rankVisualMatches, visualFallbackTerms, visualSearchTerms, type VisualAnalysis, type VisualAnalyzer } from "../ai/visual-search";
+import { unavailableCapability } from "../ai/capability-honesty";
+import { isDocumentQuestion, isImageQuestion, isNeutralAttachmentMessage, NEUTRAL_ATTACHMENT_QUESTION, createVisualAnalyzer, visionModel, rankVisualMatches, visualFallbackTerms, visualSearchTerms, type VisualAnalysis, type VisualAnalyzer } from "../ai/visual-search";
 import { UniversalCardsPayloadSchema } from "@workspace/api-zod/connect";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
@@ -2512,11 +2513,13 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   let visualNotice = videoObjectPaths.length
     ? "أرفقتُ الفيديو بالمحادثة وهو محفوظ لك بشكل خاص. فهم محتوى الفيديو غير مفعّل بعد، فلم أستنتج منه شيئًا؛ صف لي ما فيه إن أردت."
     : "";
-  let imageUnderstanding: { answer: string; status: "ANALYZED" | "UNAVAILABLE" } | undefined;
+  let imageUnderstanding: { answer: string; status: "ANALYZED" | "UNAVAILABLE"; document?: VisualAnalysis["document"] } | undefined;
   // A picture sent without words is not assumed to be a product: Jassim asks what to do with it
   // (no vision call is spent on a guess).
   if (visualImage && isNeutralAttachmentMessage(message)) {
     imageUnderstanding = { status: "UNAVAILABLE", answer: NEUTRAL_ATTACHMENT_QUESTION };
+  } else if (visualImage && unavailableCapability(message)) {
+    imageUnderstanding = { status: "UNAVAILABLE", answer: unavailableCapability(message)!.answer };
   } else if (visualImage) {
     const visionCalls: AiCallRecord[] = [];
     const question = isImageQuestion(message);
@@ -2531,7 +2534,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       ? await reserveAiUsage({owner:{kind:"USER",userId:req.actor!.id,market},resource:"IMAGE_UNDERSTANDING",idempotencyKey:`vision:${conversation.id}:${userMessageId}`,expectedModel}) : undefined;
     const analyzed: Awaited<ReturnType<VisualAnalyzer["analyze"]>> = metered && !reserved?.ok
       ? { status: "BLOCKED_PROVIDER", reason: "NO_IMAGE_MODEL" }
-      : await analyzer.analyze(visualImage, message, question ? "QUESTION" : "SEARCH").catch(() => ({ status: "FAILED" as const, reason: "ANALYZER_ERROR" }));
+      : await analyzer.analyze(visualImage, message, question ? (isDocumentQuestion(message) ? "DOCUMENT" : "QUESTION") : "SEARCH").catch(() => ({ status: "FAILED" as const, reason: "ANALYZER_ERROR" }));
     if (reserved?.ok) {
       const reported=visionCalls.length>0 && visionCalls.every(call=>Number.isInteger(call.inputTokens)&&Number.isInteger(call.outputTokens));
       await settleAiUsage(reserved.reservation.id,{outcome:analyzed.status==="ANALYZED" && (!question||Boolean(analyzed.analysis.answer)) ? "SUCCESS" : "PROVIDER_FAILED",providerCalls:visionCalls.length,calls:visionCalls,...(reported?{inputTokens:visionCalls.reduce((n,c)=>n+c.inputTokens!,0),outputTokens:visionCalls.reduce((n,c)=>n+c.outputTokens!,0)}:{})}).catch(()=>{
@@ -2540,7 +2543,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     }
     if (question) {
       imageUnderstanding = analyzed.status === "ANALYZED" && analyzed.analysis.answer
-        ? { status: "ANALYZED", answer: analyzed.analysis.answer }
+        ? { status: "ANALYZED", answer: analyzed.analysis.answer, ...(analyzed.analysis.document && isDocumentQuestion(message) ? { document: analyzed.analysis.document } : {}) }
         : { status: "UNAVAILABLE", answer: analyzed.status === "ANALYZED" && !analyzed.analysis.isProduct
           ? "لا تبدو الصورة لمنتج. لم يقدم مزود الصور شرحًا كافيًا لسؤالك، فلم أفترض تفاصيل. صف ما يظهر فيها بالكلمات وسأساعدك."
           : "تعذر تحليل الصورة الآن، فلم أستنتج منها شيئًا. صف ما يظهر فيها بالكلمات وسأساعدك." };

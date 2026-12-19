@@ -109,3 +109,36 @@ test("service journey: need → review card → publish → provider answers in 
   const outsider = await turn(other.cookie, "ردودي على الخدمات");
   assert.ok(!JSON.stringify(outsider).includes("service-requester-phone"), "nobody else sees it");
 });
+
+test("freelance project journey: need → review card → publish → freelancer offers → owner chooses and shares", async () => {
+  const [owner, freelancer] = await Promise.all(["صاحب مشروع رحلة", "مستقل رحلة"].map(register));
+  for (const phrase of ["أحتاج مصمم لشعار مطعم", "عندي مشروع: موقع لمحل ورد", "انشر المشروع", "المشاريع", "ردي على المشروع 1: أنجزه خلال 3 أيام بـ 40", "اختر المستقل 1", "شارك رقمي مع المستقل"]) assert.ok(isRequestTurn(phrase), phrase);
+  const draft = await turn(owner.cookie, "أحتاج مصمم لشعار مطعم شاورما بميزانية 50");
+  assert.equal(draft.surface, "SERVICE_REQUEST_REVIEW", draft.body);
+  assert.match(JSON.stringify(draft.card), /مشروع عمل حر/u);
+  assert.match(JSON.stringify(draft.card), /عن بُعد/u, "a freelance project is remote unless a place is named");
+  assert.ok(actions(draft.card).some((a) => a.includes("انشر المشروع")));
+  assert.equal((await db.select().from(serviceRequests).where(eq(serviceRequests.requesterId, owner.id))).length, 0, "nothing is published before «انشر»");
+  const conv = draft.conversationId;
+  const published = await turn(owner.cookie, "انشر المشروع", conv);
+  assert.match(published.body, /نشرت المشروع للمستقلين/u, published.body);
+  const [stored] = await db.select().from(serviceRequests).where(eq(serviceRequests.requesterId, owner.id));
+  assert.equal(stored?.categoryId, "digital-services");
+
+  const board = await turn(freelancer.cookie, "المشاريع");
+  assert.equal(board.surface, "SERVICE_BOARD", board.body);
+  const place = (JSON.stringify(board.card).match(/"title":"(\d)\. مصمم لشعار مطعم/u) ?? [])[1];
+  assert.ok(place, JSON.stringify(board.card));
+  const services = await turn(freelancer.cookie, "طلبات الخدمات");
+  assert.ok(!JSON.stringify(services.card ?? {}).includes("مصمم لشعار مطعم"), "projects stay on their own board");
+  const offered = await turn(freelancer.cookie, `ردي على المشروع ${place}: أنجزه خلال 3 أيام بـ 40`, board.conversationId);
+  assert.match(offered.body, /أرسلت ردك لصاحب الطلب بسعر 40/u, offered.body);
+
+  const followed = await turn(owner.cookie, "ردود المشروع", conv);
+  assert.match(followed.body, /وصله 1 رد/u, followed.body);
+  const chosen = await turn(owner.cookie, "اختر المستقل 1", conv);
+  assert.match(chosen.body, /لم يُشارك رقمك بعد/u, chosen.body);
+  await turn(owner.cookie, "شارك رقمي مع المستقل", conv);
+  const mine = await turn(freelancer.cookie, "ردودي على الخدمات", board.conversationId);
+  assert.ok(JSON.stringify(mine.card).includes("service-requester-phone"), "the chosen freelancer sees the shared number");
+});

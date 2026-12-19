@@ -27,6 +27,7 @@
     "./p1b-product-options.test.tsx",
     "./catalog-import-card.test.tsx",
     "./core-entity-cards.test.tsx",
-    "./universal-cards-foundation.test.tsx"
+    "./universal-cards-foundation.test.tsx",
+    "./voice-output.test.tsx"
   ]
 }
