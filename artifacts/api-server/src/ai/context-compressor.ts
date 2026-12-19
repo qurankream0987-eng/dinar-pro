@@ -29,6 +29,10 @@ export const ConversationDigestSchema = z.object({
   }),
   settledDecisions: z.array(z.string().max(140)).max(10),
   rejectedOptions: z.array(z.string().max(140)).max(10),
+  /** The user's opening words of the topic the older turns ended on (deterministic, no model). */
+  activeTopic: z.string().max(160).optional(),
+  /** True when a later user message (recent window or current turn) has moved off activeTopic. */
+  topicChanged: z.boolean().optional(),
 });
 export type ConversationDigest = z.infer<typeof ConversationDigestSchema>;
 
@@ -68,7 +72,59 @@ function uniqueBounded(items: string[], max: number): string[] {
   return out;
 }
 
-function extractHeuristicDigest(olderTurns: ConversationTurn[], existing: ConversationDigest | null): ConversationDigest {
+const TOPIC_STOPWORDS = new Set([
+  "اريد", "أريد", "ابي", "أبي", "ابغى", "أبغى", "بدي", "عايز", "ممكن", "لو", "سمحت", "من", "الى", "إلى", "على", "عن", "في",
+  "هل", "ما", "ماذا", "كيف", "كم", "هذا", "هذه", "ذلك", "التي", "الذي", "مع", "او", "أو", "ثم", "لكن", "شكرا", "شكراً", "طيب",
+  "تمام", "يعني", "انا", "أنا", "انت", "أنت", "لي", "عندي", "the", "and", "for", "with", "what", "how", "can", "you", "please",
+]);
+
+/** Content words of one user message: lowercased, diacritics and the article stripped, short words dropped. */
+export function topicTokens(text: string): Set<string> {
+  const words = text.toLowerCase().replace(/[\u064B-\u0652\u0640]/g, "").split(/[^\p{L}\p{N}]+/u);
+  const out = new Set<string>();
+  for (const raw of words) {
+    const word = raw.replace(/^(?:وال|بال|فال|كال|لل|ال)(?=\p{L}{3})/u, "");
+    if (word.length >= 3 && !TOPIC_STOPWORDS.has(raw) && !TOPIC_STOPWORDS.has(word)) out.add(word);
+  }
+  return out;
+}
+
+/**
+ * A message starts a new topic when it has at least three content words and shares none with the
+ * running topic. Short follow-ups («أرخص», «والثاني؟») always continue the running topic.
+ */
+function startsNewTopic(running: Set<string>, tokens: Set<string>): boolean {
+  if (tokens.size < 3 || running.size === 0) return false;
+  for (const token of tokens) if (running.has(token)) return false;
+  return true;
+}
+
+/** Deterministic topic tracking: the topic the older turns ended on, and whether later messages left it. */
+export function trackTopic(olderUserTexts: string[], laterUserTexts: string[] = []): { activeTopic?: string; topicChanged: boolean } {
+  let activeTopic: string | undefined;
+  let running = new Set<string>();
+  for (const text of olderUserTexts) {
+    const tokens = topicTokens(text);
+    if (!activeTopic || startsNewTopic(running, tokens)) {
+      activeTopic = text;
+      running = new Set(tokens);
+    } else {
+      for (const token of tokens) running.add(token);
+    }
+  }
+  let topicChanged = false;
+  for (const text of laterUserTexts) {
+    const tokens = topicTokens(text);
+    if (startsNewTopic(running, tokens)) {
+      topicChanged = true;
+      break;
+    }
+    for (const token of tokens) running.add(token);
+  }
+  return { ...(activeTopic ? { activeTopic: activeTopic.slice(0, 160) } : {}), topicChanged };
+}
+
+function extractHeuristicDigest(olderTurns: ConversationTurn[], existing: ConversationDigest | null, laterUserTexts: string[] = []): ConversationDigest {
   const userTexts = olderTurns.filter((t) => t.role === "user").map((t) => sanitizeText(t.text, 140));
   const constraints: string[] = [...(existing?.constraints ?? [])];
   const rejectedOptions: string[] = [...(existing?.rejectedOptions ?? [])];
@@ -97,6 +153,7 @@ function extractHeuristicDigest(olderTurns: ConversationTurn[], existing: Conver
     activeEntities: existing?.activeEntities ?? { orderIds: [], cardIds: [], listingIds: [] },
     settledDecisions: uniqueBounded(settledDecisions, 10),
     rejectedOptions: uniqueBounded(rejectedOptions, 10),
+    ...trackTopic(userTexts, laterUserTexts.map((text) => sanitizeText(text, 140))),
   });
 }
 
@@ -106,6 +163,8 @@ export function compressConversationWindow(input: {
   activeCardDelta?: ActiveCardDelta | null;
   hotWindowSize?: number;
   maxPromptChars?: number;
+  /** User messages after the older turns (recent window, then the current message), for topic tracking only. */
+  laterUserTexts?: string[];
 }): CompressedContextResult {
   const hotSize = Math.max(2, Math.min(20, input.hotWindowSize ?? DEFAULT_HOT_WINDOW_TURNS));
   const maxChars = Math.max(1200, input.maxPromptChars ?? DEFAULT_MAX_PROMPT_CHARS);
@@ -117,7 +176,10 @@ export function compressConversationWindow(input: {
 
   const l2WarmDigest =
     olderTurns.length > 0
-      ? extractHeuristicDigest(olderTurns, input.existingDigest ?? null)
+      ? extractHeuristicDigest(olderTurns, input.existingDigest ?? null, [
+          ...sorted.slice(splitAt).filter((t) => t.role === "user").map((t) => t.text),
+          ...(input.laterUserTexts ?? []),
+        ])
       : input.existingDigest ?? null;
 
   const activeCardCompact = input.activeCardDelta

@@ -10,6 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MAX_MODEL_INPUT_CHARS, modelMessagesFor, type ModelContext } from "../src/ai/model-turn";
+import { compressConversationWindow, trackTopic } from "../src/ai/context-compressor";
 
 const filler = (index: number) => [
   { actor: "USER" as const, body: `سؤال عام رقم ${index} عن الطاقة الشمسية والبطاريات وطريقة التركيب` },
@@ -69,4 +70,49 @@ test("CC-04 the server's operation state is in the context, first", () => {
 test("CC-05 a short conversation adds no digest", () => {
   const { data } = dataOf("مرحبا", { history: longHistory.slice(0, 4) });
   assert.doesNotMatch(data, /conversationDigest/);
+});
+
+// Spec §6 active topic: deterministic, no model call.
+test("CC-06 topic tracking: short follow-ups continue a topic; a new subject with no shared words changes it", () => {
+  const laptop = ["ابحث لي عن لابتوب للبرمجة، ميزانيتي أقل من 400 دينار", "أرخص", "لابتوب بذاكرة 16 جيجا للبرمجة"];
+  assert.deepEqual(trackTopic(laptop), { activeTopic: laptop[0], topicChanged: false });
+  assert.equal(trackTopic(laptop, ["والثاني؟"]).topicChanged, false);
+  assert.equal(trackTopic(laptop, ["اشرح لي كيف تعمل الطاقة الشمسية والبطاريات"]).topicChanged, true);
+  const moved = trackTopic([...laptop, "اشرح لي كيف تعمل الطاقة الشمسية والبطاريات"]);
+  assert.equal(moved.activeTopic, "اشرح لي كيف تعمل الطاقة الشمسية والبطاريات");
+  assert.equal(moved.topicChanged, false);
+  // Deterministic: the same input gives the same output.
+  assert.deepEqual(trackTopic(laptop, ["وصفة كبسة دجاج سهلة للعشاء"]), trackTopic(laptop, ["وصفة كبسة دجاج سهلة للعشاء"]));
+});
+
+test("CC-07 the digest carries activeTopic and topicChanged; constraints are kept, never dropped for them", () => {
+  const turns = [
+    { turnIndex: 1, role: "user" as const, text: "ابحث لي عن لابتوب للبرمجة، ميزانيتي أقل من 400 دينار" },
+    { turnIndex: 2, role: "assistant" as const, text: "وجدت عدة خيارات." },
+    { turnIndex: 3, role: "user" as const, text: "اشرح لي كيف تعمل الطاقة الشمسية والبطاريات" },
+    { turnIndex: 4, role: "assistant" as const, text: "تعمل الألواح..." },
+  ];
+  const digest = compressConversationWindow({ turns, hotWindowSize: 2 }).l2WarmDigest!;
+  assert.equal(digest.activeTopic, turns[0].text);
+  assert.equal(digest.topicChanged, true);
+  assert.ok(digest.constraints.some((item) => item.includes("400")));
+});
+
+test("CC-08 the model sees topicChanged and the instruction not to carry the old topic's constraints", () => {
+  const history: NonNullable<ModelContext["history"]> = [
+    { actor: "USER", body: "ابحث لي عن لابتوب للبرمجة، ميزانيتي أقل من 400 دينار" },
+    { actor: "ASSISTANT", body: "وجدت عدة خيارات." },
+  ];
+  for (let index = 0; index < 6; index++) history.push(
+    { actor: "USER", body: `لابتوب للبرمجة رقم ${index} بشاشة كبيرة` },
+    { actor: "ASSISTANT", body: "خيارات اللابتوب." },
+  );
+  const rows = modelMessagesFor("اشرح لي كيف تعمل الطاقة الشمسية والبطاريات", { history });
+  const system = String(rows[0].content);
+  const data = String(rows.at(-1)!.content);
+  assert.ok(system.includes("do not carry that earlier topic's constraints"));
+  assert.ok(data.includes('"topicChanged":true'), data.slice(0, 600));
+  assert.ok(data.includes("activeTopic"));
+  const same = String(modelMessagesFor("لابتوب للبرمجة أخف وزنا", { history }).at(-1)!.content);
+  assert.ok(!same.includes('"topicChanged":true'));
 });

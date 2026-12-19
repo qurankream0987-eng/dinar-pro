@@ -19,6 +19,7 @@ import { gatewayLocallyAvailable, type ConversationModelGateway, type ReasoningE
 import type { ModelFailure } from "./model-turn";
 import { isDecisionUtterance } from "./routing-mode";
 import { normalizeSearch } from "./search-context";
+import { selectSlotForTask, type SlotProfile, type TaskCriteria } from "./model-profiles";
 
 export type ModelTier = "LIGHT" | "HEAVY";
 export type TierReason =
@@ -33,7 +34,8 @@ export type TierReason =
   | "WRITING"
   | "LIGHT_OUTPUT_INVALID"
   | "HEAVY_CAP_REACHED"
-  | "HEAVY_UNAVAILABLE";
+  | "HEAVY_UNAVAILABLE"
+  | "PROFILE_CAPABILITY";
 export type TierDecision = { tier: ModelTier; reason: TierReason };
 
 export function modelTieringEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -75,7 +77,12 @@ export function instructionText(message: string): string {
 export function selectModelTier(
   message: string,
   env: NodeJS.ProcessEnv = process.env,
-  options: { requestedEffort?: ReasoningEffort } = {},
+  options: {
+    requestedEffort?: ReasoningEffort;
+    /** Declared slot profiles and the task's needs: consulted only with DINAR_AI_TIERING on (no caller passes them yet). */
+    slotProfiles?: SlotProfile[];
+    taskCriteria?: TaskCriteria;
+  } = {},
 ): TierDecision {
   if (!modelTieringEnabled(env)) return { tier: "LIGHT", reason: "TIERING_OFF" };
   if (isDecisionUtterance(message)) return { tier: "LIGHT", reason: "DECISION_NEVER_ESCALATES" };
@@ -88,6 +95,10 @@ export function selectModelTier(
   if ((text.match(/\d+(?:[.,]\d+)?/gu) ?? []).length >= 3 && CALCULATION_TERMS.test(text)) return { tier: "HEAVY", reason: "CALCULATION" };
   if (WRITE_VERB.test(text) && LONG_FORM.test(text)) return { tier: "HEAVY", reason: "WRITING" };
   if ((instruction.match(/[?؟]/gu) ?? []).length >= 3) return { tier: "HEAVY", reason: "MULTI_QUESTION" };
+  // Declared registry fields can only move a default-LIGHT turn to HEAVY, never the reverse, and
+  // only when the declared HEAVY slot is the best match (the primary keeps every tie).
+  if (options.slotProfiles?.length && options.taskCriteria && selectSlotForTask(options.taskCriteria, options.slotProfiles)?.slot === "HEAVY")
+    return { tier: "HEAVY", reason: "PROFILE_CAPABILITY" };
   return { tier: "LIGHT", reason: "DEFAULT_LIGHT" };
 }
 
