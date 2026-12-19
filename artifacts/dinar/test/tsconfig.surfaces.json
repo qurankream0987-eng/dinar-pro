@@ -26,6 +26,7 @@
     "./smart-card-sync.test.ts",
     "./p1b-product-options.test.tsx",
     "./catalog-import-card.test.tsx",
-    "./core-entity-cards.test.tsx"
+    "./core-entity-cards.test.tsx",
+    "./universal-cards-foundation.test.tsx"
   ]
 }

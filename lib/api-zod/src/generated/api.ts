@@ -6077,6 +6077,8 @@ export const sendAiConversationTurnBodyLocationAddressTextMax = 300;
 
 export const sendAiConversationTurnBodyLocationNoteMax = 300;
 
+export const sendAiConversationTurnBodySurfaceRefMax = 160;
+
 
 
 export const SendAiConversationTurnBody = zod.object({
@@ -6095,7 +6097,8 @@ export const SendAiConversationTurnBody = zod.object({
   "area": zod.string().max(sendAiConversationTurnBodyLocationAreaMax).optional(),
   "addressText": zod.string().max(sendAiConversationTurnBodyLocationAddressTextMax).optional(),
   "note": zod.string().max(sendAiConversationTurnBodyLocationNoteMax).optional()
-}).optional().describe('One explicit, user-initiated location: a single device reading or a typed address. Never sent automatically; validated and scoped by the delivery authority.\n')
+}).optional().describe('One explicit, user-initiated location: a single device reading or a typed address. Never sent automatically; validated and scoped by the delivery authority.\n'),
+  "surfaceRef": zod.string().min(1).max(sendAiConversationTurnBodySurfaceRefMax).optional().describe('Opaque referenceToken of the result card the user has in view (the newest rendered card, when it carries one). Passed back unchanged; the server checks it against the conversation, owner, market and stored result set before using it to resolve ordinals such as «الثاني».')
 })
 
 export const SendAiConversationTurnResponse = zod.unknown()

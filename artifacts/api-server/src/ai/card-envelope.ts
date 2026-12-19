@@ -144,7 +144,55 @@ export type CardEnvelopeSource = {
   payload: Record<string, unknown>;
   sourceTimestamp: Date;
   expiresAt?: Date | null;
+  /**
+   * Evidence about the data the card shows, from the caller that knows how it got it. Omitted, the
+   * data state is UNKNOWN: a refresh policy or a timestamp alone never makes a card LIVE.
+   *   LIVE     — the caller read or revalidated the source records for this presentation;
+   *   SNAPSHOT — the caller is showing a stored copy.
+   * Either becomes STALE when `expiresAt` (the stored record's expiry) is at or before `checkedAt`.
+   */
+  data?: {
+    freshness: "LIVE" | "SNAPSHOT";
+    /** When this system read or assembled the data shown. */
+    retrievedAt?: Date;
+    /** When the authoritative record last changed, if known. */
+    sourceUpdatedAt?: Date;
+    /** When the source was last checked, if known. */
+    verifiedAt?: Date;
+    /** The moment the expiry is compared against (defaults to sourceTimestamp). */
+    checkedAt?: Date;
+  };
 };
+
+/** The opaque token a client sends back to name this card's result set (decoded server-side only). */
+export function cardReferenceToken(resultSetId: string, surfaceType: string): string | undefined {
+  const token = `rs1.${resultSetId}.${surfaceType}`;
+  return /^rs1\.[A-Za-z0-9-]{1,80}\.[A-Z][A-Z0-9_]{0,63}$/.test(token) ? token : undefined;
+}
+
+/** Decodes a client-sent reference token; anything malformed is no reference at all. */
+export function parseCardReferenceToken(token: unknown): { resultSetId: string; surfaceId: string } | undefined {
+  if (typeof token !== "string") return undefined;
+  const match = /^rs1\.([A-Za-z0-9-]{1,80})\.([A-Z][A-Z0-9_]{0,63})$/.exec(token);
+  return match ? { resultSetId: match[1]!, surfaceId: `${match[1]}:${match[2]}` } : undefined;
+}
+
+function dataStateOf(source: CardEnvelopeSource): NonNullable<CardEnvelope["data"]> {
+  const evidence = source.data;
+  if (!evidence) return { freshness: "UNKNOWN" };
+  const checkedAt = evidence.checkedAt ?? source.sourceTimestamp;
+  const expired = source.expiresAt ? source.expiresAt.getTime() <= checkedAt.getTime() : false;
+  const iso = (date: Date | undefined) => (date && !Number.isNaN(date.getTime()) ? date.toISOString() : undefined);
+  const retrievedAt = iso(evidence.retrievedAt);
+  const sourceUpdatedAt = iso(evidence.sourceUpdatedAt);
+  const verifiedAt = iso(evidence.verifiedAt);
+  return {
+    freshness: expired ? "STALE" : evidence.freshness,
+    ...(retrievedAt ? { retrievedAt } : {}),
+    ...(sourceUpdatedAt ? { sourceUpdatedAt } : {}),
+    ...(verifiedAt ? { verifiedAt } : {}),
+  };
+}
 
 function semanticType(source: CardEnvelopeSource): string {
   if (source.token) {
@@ -304,6 +352,11 @@ export function buildCardEnvelope(source: CardEnvelopeSource): CardEnvelope | nu
     ...(pending && expiresAt ? { expiresAt: expiresAt.toISOString() } : {}),
     refresh: { strategy: refresh },
     sourceTimestamp: source.sourceTimestamp.toISOString(),
+    data: dataStateOf(source),
+    // Only a listing result rail is something «الثاني» can point at; the client sends it back.
+    ...(!source.token && cardReferenceToken(source.resultSetId, surfaceType)
+      ? { referenceToken: cardReferenceToken(source.resultSetId, surfaceType) }
+      : {}),
     accessibility: {
       label: LABELS[surfaceType] ?? "بطاقة المحادثة",
       ...(pending ? { description: "بانتظار قرارك." } : {}),

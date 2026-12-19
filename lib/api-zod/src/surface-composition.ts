@@ -90,6 +90,35 @@ const icon = z.enum(SURFACE_ICONS);
 const emphasis = z.enum(VALUE_EMPHASES);
 
 /**
+ * Where one displayed value comes from. Same values as the server's fact provenance
+ * (`FACT_SOURCES` in api-server `ai/fact-provenance.ts`); optional on every value that carries it,
+ * so a stored card without it still parses. It labels the value, it never verifies it: an
+ * IMAGE_INFERRED value stays an inference, and no confidence percentage is attached.
+ */
+export const VALUE_SOURCES = ["SERVER_FACT", "USER_DECLARED", "IMAGE_INFERRED", "DINAR_DERIVED", "UNKNOWN"] as const;
+export type ValueSource = (typeof VALUE_SOURCES)[number];
+const valueSource = z.enum(VALUE_SOURCES);
+/** Short Arabic label shown beside a value with a known non-server source; SERVER_FACT shows none. */
+export const VALUE_SOURCE_LABELS: Record<ValueSource, string | undefined> = {
+  SERVER_FACT: undefined,
+  USER_DECLARED: "من كلامك",
+  IMAGE_INFERRED: "تقدير من الصورة",
+  DINAR_DERIVED: "محسوب",
+  UNKNOWN: "مصدر غير مؤكد",
+};
+/** Shown in place of a missing value: an absent number is never written as 0. */
+export const VALUE_UNAVAILABLE_TEXT = "غير متوفر";
+/**
+ * Text for a value that may be absent. null, undefined, NaN and "" become VALUE_UNAVAILABLE_TEXT;
+ * a genuine 0 stays "0" (or whatever `format` makes of it).
+ */
+export function surfaceValueText(value: number | string | null | undefined, format: (value: number) => string = String): string {
+  if (value === null || value === undefined) return VALUE_UNAVAILABLE_TEXT;
+  if (typeof value === "number") return Number.isFinite(value) ? format(value) : VALUE_UNAVAILABLE_TEXT;
+  return value.trim() ? value : VALUE_UNAVAILABLE_TEXT;
+}
+
+/**
  * What a button may do. SEND is a user utterance the conversation runtime resolves again
  * (ownership, market, confirmation, expiry and idempotency stay server-side); NAVIGATE is an
  * in-app path. The model never supplies either: adapters build them from typed payloads.
@@ -174,7 +203,7 @@ export const SurfaceSectionSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("facts"),
     /** `testId` marks the value itself, so a reader of the value gets only the value. */
-    rows: z.array(z.object({ label: z.string().trim().min(1).max(250), value, ltr: z.boolean().optional(), emphasis: emphasis.optional(), testId: testId.optional() }).strict()).min(1).max(24),
+    rows: z.array(z.object({ label: z.string().trim().min(1).max(250), value, ltr: z.boolean().optional(), emphasis: emphasis.optional(), testId: testId.optional(), source: valueSource.optional() }).strict()).min(1).max(24),
   }).strict(),
   z.object({
     type: z.literal("metrics"),
@@ -197,9 +226,9 @@ export const SurfaceSectionSchema = z.discriminatedUnion("type", [
   }).strict(),
   z.object({
     type: z.literal("money"),
-    lines: z.array(z.object({ label: short, value, emphasis: emphasis.optional(), testId: testId.optional() }).strict()).max(8),
+    lines: z.array(z.object({ label: short, value, emphasis: emphasis.optional(), testId: testId.optional(), source: valueSource.optional() }).strict()).max(8),
     /** `verified`: the server priced this total from canonical records; only then is it gold. */
-    total: z.object({ label: short, value, verified: z.boolean().default(false), testId: testId.optional() }).strict().optional(),
+    total: z.object({ label: short, value, verified: z.boolean().default(false), testId: testId.optional(), source: valueSource.optional() }).strict().optional(),
     disclosure: line.optional(),
   }).strict(),
   z.object({
@@ -402,6 +431,23 @@ export const CARD_ROLES = ["BUYER", "SELLER", "GUEST", "ADMIN", "DRIVER", "PROVI
  * conversation's SSE stream, a resource re-fetch on reload, or plain history restoration.
  */
 export const CARD_REFRESH_STRATEGIES = ["SSE", "REFETCH", "RESTORE", "NONE"] as const;
+/**
+ * How fresh the data a card shows is, kept apart from `status.lifecycle` (the action/review state)
+ * and from `refresh.strategy` (a refresh policy, which proves nothing about freshness):
+ *   LIVE     — the source records were read or revalidated for this presentation;
+ *   SNAPSHOT — a previously captured copy is shown (not necessarily out of date);
+ *   STALE    — the source or stored record is known to be expired or invalidated;
+ *   UNKNOWN  — not enough evidence to say. Also what a stored envelope without `data` means.
+ */
+export const CARD_DATA_FRESHNESS = ["LIVE", "SNAPSHOT", "STALE", "UNKNOWN"] as const;
+export type CardDataFreshness = (typeof CARD_DATA_FRESHNESS)[number];
+/** Whether the card is shown. Separate from the task and the action: hiding a card stops nothing. */
+export const CARD_VISIBILITIES = ["VISIBLE", "HIDDEN"] as const;
+/**
+ * The opaque reference a client sends back with a turn to say which visible result set it means
+ * («الثاني» on that card). Only the server reads its contents; clients pass it through unchanged.
+ */
+export const CARD_REFERENCE_TOKEN_PATTERN = /^rs1\.[A-Za-z0-9-]{1,80}\.[A-Z][A-Z0-9_]{0,63}$/;
 
 const cardSurfaceType = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/);
 const cardActionId = z.string().regex(/^[A-Z][A-Z0-9_]{0,39}$/);
@@ -435,6 +481,21 @@ export const CardEnvelopeSchema = z.object({
   expiresAt: z.string().datetime().optional(),
   refresh: z.object({ strategy: z.enum(CARD_REFRESH_STRATEGIES) }).strict(),
   sourceTimestamp: z.string().datetime(),
+  /** Presentation state (shown or hidden), apart from data, action and task state. Optional. */
+  presentation: z.object({ visibility: z.enum(CARD_VISIBILITIES) }).strict().optional(),
+  /**
+   * Data state. Timestamps appear only when their meaning is known: `retrievedAt` when this system
+   * read or assembled the data, `sourceUpdatedAt` when the authoritative record last changed,
+   * `verifiedAt` when the source was last checked. Absent means UNKNOWN (see cardDataState).
+   */
+  data: z.object({
+    freshness: z.enum(CARD_DATA_FRESHNESS),
+    retrievedAt: z.string().datetime().optional(),
+    sourceUpdatedAt: z.string().datetime().optional(),
+    verifiedAt: z.string().datetime().optional(),
+  }).strict().optional(),
+  /** Opaque reference to the result set this card shows; sent back as the turn's `surfaceRef`. */
+  referenceToken: z.string().regex(CARD_REFERENCE_TOKEN_PATTERN).optional(),
   accessibility: z.object({
     label: z.string().trim().min(1).max(120),
     description: z.string().trim().min(1).max(300).optional(),
@@ -452,6 +513,11 @@ export type CardEnvelopeInput = z.input<typeof CardEnvelopeSchema>;
 export function parseCardEnvelope(value: unknown): CardEnvelope | null {
   const result = CardEnvelopeSchema.safeParse(value);
   return result.success ? result.data : null;
+}
+
+/** The card's data state; a legacy envelope without one is UNKNOWN, never LIVE. */
+export function cardDataState(envelope: Pick<CardEnvelope, "data"> | null | undefined): NonNullable<CardEnvelope["data"]> {
+  return envelope?.data ?? { freshness: "UNKNOWN" };
 }
 
 /**

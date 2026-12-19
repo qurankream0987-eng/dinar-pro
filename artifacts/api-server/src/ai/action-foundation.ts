@@ -91,7 +91,7 @@ const fail = (status: number, message: string, code?: string) =>
 
 export { FACT_SOURCES, resolveFact, type Fact, type FactSource } from "./fact-provenance";
 import { resolveFact, type Fact } from "./fact-provenance";
-import { currentTurnId } from "./turn-context";
+import { currentTurnId, currentTurnSurface, type TurnSurfaceReference } from "./turn-context";
 
 export function resolveFacts(candidates: Record<string, readonly Fact[]>): Record<string, Fact> {
   return Object.fromEntries(Object.entries(candidates).map(([field, facts]) => [field, resolveFact(facts)]));
@@ -230,21 +230,64 @@ async function focusedResource(conversationId: string): Promise<{ resourceId: st
   return undefined;
 }
 
-export type ResolvedReference = { resourceId: string; resultSetId: string; ordinal?: number };
+export type ResolvedReference = { resourceId: string; resultSetId: string; ordinal?: number; sourceSurfaceId?: string };
+
+const RESULT_SET_ID = /^[A-Za-z0-9-]{1,80}$/;
 
 /**
- * "الثاني", "الإعلان الأول", "السيارة الثالثة" resolve only against the latest live,
- * persisted result set this actor may act on; "هذا" resolves to the resource in focus.
- * Nothing is resolved from model memory, and an out-of-range ordinal resolves to nothing.
+ * The result set a card reference names, only when it belongs to this conversation, market and
+ * owner, is still live, and is a listing set this actor may act on. Anything else is no set.
+ */
+async function referencedListingSet(
+  input: { conversationId: string; marketId: string; actorId: string },
+  resultSetId: string,
+): Promise<StoredSet | undefined> {
+  if (!RESULT_SET_ID.test(resultSetId)) return undefined;
+  const [row] = await db
+    .select({ set: aiResultSets })
+    .from(aiResultSets)
+    .innerJoin(conversations, eq(aiResultSets.conversationId, conversations.id))
+    .where(and(
+      eq(aiResultSets.id, resultSetId),
+      eq(aiResultSets.conversationId, input.conversationId),
+      eq(aiResultSets.marketId, input.marketId),
+      eq(conversations.ownerUserId, input.actorId),
+    ))
+    .limit(1);
+  const set = row?.set;
+  return set && live(set) && isListingSet(set, input.actorId) ? set : undefined;
+}
+
+/**
+ * "الثاني", "الإعلان الأول", "السيارة الثالثة" resolve against a live, persisted result set this
+ * actor may act on; "هذا" resolves to the resource in focus. Nothing is resolved from model memory,
+ * and an out-of-range ordinal resolves to nothing.
+ *
+ * Which set: the card the user had in view when the turn carries its reference (`surface`, or the
+ * turn's own, see turn-context.ts), checked here against conversation, market, owner, expiry and
+ * kind. A reference that does not check out resolves to nothing — never silently to another set,
+ * so a newer result the user has not seen cannot take its place. Without a reference the latest
+ * live listing set is used, as before.
  */
 export async function resolveReference(input: {
   conversationId: string;
   marketId: string;
   actorId: string;
   message: string;
+  surface?: TurnSurfaceReference;
 }): Promise<ResolvedReference | undefined> {
   const parsed = parseCommandNumbers(input.message);
   if (parsed.ordinal !== undefined) {
+    const surface = input.surface ?? currentTurnSurface();
+    if (surface) {
+      const referenced = await referencedListingSet(input, surface.resultSetId);
+      if (!referenced) return undefined;
+      surface.verified = { resourceIds: [...referenced.resourceIds] };
+      const resourceId = referenced.resourceIds[parsed.ordinal - 1];
+      return resourceId
+        ? { resourceId, resultSetId: referenced.id, ordinal: parsed.ordinal, sourceSurfaceId: surface.surfaceId }
+        : undefined;
+    }
     const set = (await conversationSets(input.conversationId, input.marketId)).find(
       (candidate) => live(candidate) && isListingSet(candidate, input.actorId),
     );
@@ -1184,6 +1227,12 @@ type PendingQuery = {
   notice?: string;
   /** The turns that opened and last settled this action (turn-context.ts). */
   openedByTurn?: string;
+  /**
+   * The card the action came from (its envelope surfaceId), only when it is known: the turn carried
+   * a checked card reference and the action targets a resource that card shows. Attribution only;
+   * it changes no check, lock, confirmation or expiry.
+   */
+  sourceSurfaceId?: string;
   settledByTurn?: string;
   /** What the authority created, e.g. the order id; set only after it succeeded. */
   result?: Record<string, unknown>;
@@ -1203,6 +1252,12 @@ type PendingQuery = {
 
 export type DelegatedActionAuthority = NonNullable<PendingQuery["delegatedAuthority"]>;
 
+/** The card an action came from: only a checked turn reference whose card shows the target. */
+export function pendingSourceSurface(surface: TurnSurfaceReference | undefined, targetResource: string | undefined): string | undefined {
+  if (!surface?.verified || !targetResource) return undefined;
+  return surface.verified.resourceIds.includes(targetResource) ? surface.surfaceId : undefined;
+}
+
 export type ActionReview = { actionId: string; action: string; targetResource: string; lines: string[]; expiresAt: string };
 
 /**
@@ -1221,6 +1276,8 @@ export async function createPendingAction(input: {
    * the stored resource equals what the reviewer saw; anything else asks for a new review.
    */
   expectedVersion?: string;
+  /** The originating card's surfaceId, when the caller knows it; otherwise taken from the turn. */
+  sourceSurfaceId?: string;
 }): Promise<ActionReview> {
   const { proposal } = input;
   const definition = Object.prototype.hasOwnProperty.call(ACTION_REGISTRY, proposal.action) ? ACTION_REGISTRY[proposal.action] : undefined;
@@ -1263,6 +1320,10 @@ export async function createPendingAction(input: {
     review,
     ...(input.delegatedAuthority ? { delegatedAuthority: input.delegatedAuthority } : {}),
     ...(currentTurnId() ? { openedByTurn: currentTurnId() } : {}),
+    ...(() => {
+      const sourceSurfaceId = input.sourceSurfaceId ?? pendingSourceSurface(currentTurnSurface(), proposal.targetResource);
+      return sourceSurfaceId ? { sourceSurfaceId } : {};
+    })(),
   };
   await db.insert(aiResultSets).values({
     id,

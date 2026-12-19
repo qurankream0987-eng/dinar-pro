@@ -30,4 +30,10 @@ export interface AiTurnInput {
   /** The delivery location request or preview this explicit submission answers. */
   locationRequestId?: string;
   location?: TransactionLocationInput;
+  /**
+     * Opaque referenceToken of the result card the user has in view (the newest rendered card, when it carries one). Passed back unchanged; the server checks it against the conversation, owner, market and stored result set before using it to resolve ordinals such as «الثاني».
+     * @minLength 1
+     * @maxLength 160
+     */
+  surfaceRef?: string;
 }

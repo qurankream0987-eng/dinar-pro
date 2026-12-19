@@ -64,6 +64,7 @@ function isDealCard(value: unknown): value is DealCard {
 const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard").then((m) => ({ default: m.GuestSmartStoreCard })));
 const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
 const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
+import { workflowCardVisible } from "./connect-visibility";
 const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));
 const MessageSmartStoreCard = lazy(() => import("./smart-store/MessageSmartStoreCard").then((m) => ({ default: m.MessageSmartStoreCard })));
 const UniversalCards = lazy(() => import("./UniversalCards").then((m) => ({ default: m.UniversalCards })));
@@ -1104,12 +1105,14 @@ function ResultBlock({
         </p>
       </>
     );
+  // Owner decision (Dec 19): Jassim Connect stays hidden before launch. An old, stored or
+  // unexpected workflow payload renders nothing; the card itself is kept for when it is approved.
   if (block.type === "SURFACE" && block.payload.connectWorkflow)
-    return (
+    return workflowCardVisible(block.payload) ? (
       <Suspense fallback={<SurfaceLoading />}>
         <WorkflowCard plan={block.payload.connectWorkflow as never} active={activeResults !== false} />
       </Suspense>
-    );
+    ) : null;
   if (block.type === "SURFACE" && block.payload.connectToolResult)
     return (
       <Suspense fallback={<SurfaceLoading />}>

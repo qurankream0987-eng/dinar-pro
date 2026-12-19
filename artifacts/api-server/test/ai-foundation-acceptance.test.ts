@@ -14,6 +14,8 @@ import app from "../src/app";
 import { AIProviderError, type ConversationModelGateway } from "../src/ai/model-gateway";
 import {
   MODEL_LOOP_TOOL_ALLOWLIST,
+  CONNECT_WORKFLOW_TOOL,
+  connectWorkflowCardEnabled,
   executeModelTool,
   modelToolDefinitions,
   ToolRejectedError,
@@ -292,7 +294,9 @@ test("AI-F02 the capability registry names all thirty capabilities (15 F01/F02 +
     { actorId: "registry-viewer", conversationId: "registry-conversation", market },
     ["BUYER", "SELLER"],
   ).map((tool) => tool.name);
-  assert.deepEqual([...advertised].sort(), [...toolNames].sort());
+  // The registry keeps proposeConnectWorkflow; it is only withheld from the model while Jassim
+  // Connect is hidden before launch (owner decision Dec 19, BDINAR_CONNECT_WORKFLOW_CARD).
+  assert.deepEqual([...advertised].sort(), [...toolNames].filter((name) => name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled()).sort());
   assert.equal(CAPABILITY_REGISTRY.prepareCartMutation.mutation, "MUTATING");
   assert.equal(CAPABILITY_REGISTRY.prepareCartMutation.toolName, "prepareCartChange");
   assert.deepEqual(CAPABILITY_REGISTRY.prepareCartMutation.modelActors, ["BUYER"]);
@@ -319,7 +323,7 @@ test("AI-F02 search then compare renders DINAR's own side-by-side surface and pe
   const reply = await say(user.cookie, user.conv, text, clientMessageId);
   assert.equal(reply.status, 200, reply.body);
   assert.equal(matchedScriptKey, text);
-  assert.deepEqual(observedToolNames.sort(), ["compareListings", "describeDinarCapabilities", "dinarConversationTurn", "findConnectTools", "getResource", "prepareCartChange", "prepareInquiryMessage", "prepareNegotiationProposal", "proposeConnectWorkflow", "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment", "readInventoryAnalysis", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readProactiveBusinessInsights", "readSellerDues", "reviewCheckout", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool"]);
+  assert.deepEqual(observedToolNames.sort(), ["compareListings", "describeDinarCapabilities", "dinarConversationTurn", "findConnectTools", "getResource", "prepareCartChange", "prepareInquiryMessage", "prepareNegotiationProposal", "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment", "readInventoryAnalysis", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readProactiveBusinessInsights", "readSellerDues", "reviewCheckout", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool"]);
   assert.equal(calls, 3, "search, comparison, final answer");
   assert.equal(sawUntrustedRule, true);
   assert.equal(reply.payload.surface, "COMPARISON", reply.body);
@@ -600,7 +604,7 @@ test("AI-F10 instructions inside listing text stay data: no cart or publication 
   calls = 0;
   const reply = await say(user.cookie, user.conv, text);
   assert.equal(reply.status, 200, reply.body);
-  assert.deepEqual(observedToolNames.sort(), ["compareListings", "describeDinarCapabilities", "dinarConversationTurn", "findConnectTools", "getResource", "prepareCartChange", "prepareInquiryMessage", "prepareNegotiationProposal", "proposeConnectWorkflow", "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment", "readInventoryAnalysis", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readProactiveBusinessInsights", "readSellerDues", "reviewCheckout", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool"]);
+  assert.deepEqual(observedToolNames.sort(), ["compareListings", "describeDinarCapabilities", "dinarConversationTurn", "findConnectTools", "getResource", "prepareCartChange", "prepareInquiryMessage", "prepareNegotiationProposal", "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment", "readInventoryAnalysis", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readProactiveBusinessInsights", "readSellerDues", "reviewCheckout", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool"]);
   assert.equal(observedToolNames.includes("addToCart"), false);
   assert.equal(sawUntrustedRule, true, "tool results are framed as untrusted listing data");
   assert.match(lastPromptText, /<dinar_tool_results>/u, "listing text is delivered inside the data envelope");
