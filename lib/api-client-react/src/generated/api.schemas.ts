@@ -1802,6 +1802,16 @@ export interface ListingInput {
   contactSharing?: ListingContactSharing;
 }
 
+export interface ListingTemporaryOffer {
+  /**
+     * @minLength 1
+     * @maxLength 32
+     * @pattern ^[0-9]+(\.[0-9]+)?$
+     */
+  unitPrice: string;
+  endsAt: string;
+}
+
 export type ListingStatusActionAction = typeof ListingStatusActionAction[keyof typeof ListingStatusActionAction];
 
 
@@ -1896,6 +1906,8 @@ export interface ListingUpdate {
      * @nullable
      */
   minOrderQuantity?: number | null;
+  /** A time-limited offer below the listing's fixed unit price (1–95% off, one hour to 30 days); null ends it. The unit price itself is unchanged. */
+  temporaryOffer?: ListingTemporaryOffer | null;
   contactSharing?: ListingContactSharing;
   acceptedPayments?: ListingAcceptedPayments | null;
 }

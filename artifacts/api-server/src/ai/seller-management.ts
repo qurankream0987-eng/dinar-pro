@@ -1,4 +1,5 @@
 import { contactSharingLabel, contactSharingOf } from "../lib/listing-contact-consent";
+import { activeTemporaryOffer, temporaryOfferProblem } from "../lib/offer-metadata";
 import { and, count, desc, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
@@ -239,6 +240,42 @@ export function contactSharingRequest(folded: string): { phone: boolean; whatsap
 function bareContextPrice(message: string): { field: "unitPrice"; value: string } | undefined {
   const match = normalizeDigits(normalizeSearch(message)).trim().match(/^(?:خله|خليه|خليها|خلها|اجعله|اجعلها)\s+([0-9]+(?:[.,][0-9]+)?)$/u);
   return match ? { field: "unitPrice", value: match[1]!.replace(",", ".") } : undefined;
+}
+
+type TemporaryOfferRequest =
+  | { field: "temporaryOffer"; price?: string; percent?: number; durationMs: number }
+  | { field: "temporaryOffer"; clear: true };
+
+const OFFER_DURATION_UNITS: Array<[RegExp, number]> = [
+  [/^ساعتين$/u, 2 * 3_600_000],
+  [/^(?:ساع[ةه]|ساعات)$/u, 3_600_000],
+  [/^يومين$/u, 2 * 86_400_000],
+  [/^(?:يوم|ايام)$/u, 86_400_000],
+  [/^اسبوعين$/u, 14 * 86_400_000],
+  [/^(?:اسبوع|اسابيع)$/u, 7 * 86_400_000],
+];
+
+/**
+ * A time-limited offer on the listing in focus, in the seller's words: «عرض بـ15 لمدة 3 أيام»,
+ * «خصم 20% لمدة يومين», «سوّ عرض مؤقت بسعر 12 لمدة أسبوع»; «ألغِ العرض المؤقت» ends it. Separate
+ * from a price change: the unit price stays, and the offer lapses by itself.
+ */
+export function temporaryOfferRequest(message: string): TemporaryOfferRequest | undefined {
+  const text = normalizeDigits(normalizeSearch(message)).replace(/ـ/g, "").trim();
+  if (/^(?:الغ|الغي|اوقف|انه|انهي|احذف|شيل)\s+(?:العرض\s+المؤقت[ةه]?|الخصم(?:\s+المؤقت)?)$/u.test(text)) return { field: "temporaryOffer", clear: true };
+  if (!/^(?:(?:سوي|سو|اعمل|حط|نزل|ضيف|اضف)\s+)?(?:عرض(?:\s+مؤقت)?|خصم)\s/u.test(text)) return undefined;
+  const duration = text.match(/لمد[ةه]\s+(?:(\d{1,3})\s*)?(ساعتين|ساع[ةه]|ساعات|يومين|يوم|ايام|اسبوعين|اسبوع|اسابيع)(?:\s|$)/u);
+  if (!duration) return undefined;
+  const unit = OFFER_DURATION_UNITS.find(([pattern]) => pattern.test(duration[2]!));
+  if (!unit) return undefined;
+  const count = duration[1] ? Number(duration[1]) : 1;
+  const durationMs = /^(?:ساعتين|يومين|اسبوعين)$/u.test(duration[2]!) ? unit[1] : count * unit[1];
+  const head = text.slice(0, duration.index);
+  const percent = head.match(/(\d{1,2})\s*(?:%|٪|بالمي[ةه]|في\s+المي[ةه])/u);
+  if (percent) return { field: "temporaryOffer", percent: Number(percent[1]), durationMs };
+  const price = head.match(/(?:ب|بسعر|سعره|سعر)\s*(\d+(?:[.,]\d+)?)/u);
+  if (price) return { field: "temporaryOffer", price: price[1]!.replace(",", "."), durationMs };
+  return undefined;
 }
 
 function getAttributeUpdateRequest(
@@ -497,7 +534,7 @@ async function createListingPreview(
     );
     const schema = categoryRow ? schemaFromRow(categoryRow) : undefined;
     const requested =
-      explicit ?? getUpdateRequest(message) ?? bareContextPrice(message) ?? getAttributeUpdateRequest(message, schema);
+      explicit ?? getUpdateRequest(message) ?? temporaryOfferRequest(message) ?? bareContextPrice(message) ?? getAttributeUpdateRequest(message, schema);
     if (!requested)
       return makeSellerContextResult(
         context,
@@ -508,7 +545,7 @@ async function createListingPreview(
         listingId,
       );
     // G1: a provider-synchronized field is changed at its source, never by a local override.
-    if (requested.field !== "contactPhone" && requested.field !== "contactSharing" && (await listingSource(listingId)) === "PROVIDER")
+    if (requested.field !== "contactPhone" && requested.field !== "contactSharing" && requested.field !== "temporaryOffer" && (await listingSource(listingId)) === "PROVIDER")
       return makeSellerContextResult(
         context,
         await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
@@ -535,7 +572,9 @@ async function createListingPreview(
                 ? schema?.attributes[requested.key]?.label ?? requested.key
                 : requested.field === "contactSharing"
                   ? "إظهار التواصل للمشترين"
-                  : "رقم التواصل";
+                  : requested.field === "temporaryOffer"
+                    ? "عرض مؤقت"
+                    : "رقم التواصل";
     if (requested.field === "unitPrice") {
       const pricing = schema?.rules.pricing;
       const pricingMode: ListingPricingMode | undefined =
@@ -640,6 +679,43 @@ async function createListingPreview(
       beforeValue = String(attributes[requested.key] ?? "غير محدد");
       afterValue = String(requested.value);
       body.attributes = { ...attributes, [requested.key]: requested.value };
+    } else if (requested.field === "temporaryOffer") {
+      const scale = context.market.minorUnitScale;
+      const running = activeTemporaryOffer(row.data, row.unitPriceMinor, row.pricingMode, new Date());
+      const until = (iso: string) =>
+        new Intl.DateTimeFormat("ar", { timeZone: "Asia/Amman", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+      beforeValue = running ? `${formatMinor(running.priceMinor, scale)} حتى ${until(running.endsAt)}` : "لا يوجد";
+      const refuse = async (reason: string) =>
+        makeSellerContextResult(
+          context,
+          await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
+          `${reason} لم يتم حفظ أي تغيير.`,
+          listingId,
+        );
+      if ("clear" in requested) {
+        if (!running) return refuse("لا يوجد عرض مؤقت جارٍ على هذا الإعلان.");
+        afterValue = "ينتهي العرض الآن ويعود السعر المعروض إلى سعر الإعلان";
+        body.temporaryOffer = null;
+      } else {
+        const base = row.pricingMode === "FIXED" ? row.unitPriceMinor : null;
+        const offerMinor =
+          requested.percent !== undefined
+            ? base === null ? null : Math.round((base * (100 - requested.percent)) / 100)
+            : (() => {
+                try {
+                  return parseListingPriceMinor(requested.price!, context.market.currencyCode);
+                } catch {
+                  return null;
+                }
+              })();
+        const now = new Date();
+        const endsAt = new Date(now.getTime() + requested.durationMs);
+        const problem = temporaryOfferProblem({ priceMinor: offerMinor, endsAt, now, pricingMode: row.pricingMode, unitPriceMinor: row.unitPriceMinor });
+        if (problem) return refuse(problem);
+        const percent = Math.round(((base! - offerMinor!) / base!) * 100);
+        afterValue = `${formatMinor(offerMinor!, scale)} بدل ${formatMinor(base!, scale)} (خصم ${percent}%) حتى ${until(endsAt.toISOString())}؛ سعر الإعلان لا يتغير`;
+        body.temporaryOffer = { unitPrice: formatMinor(offerMinor!, scale), endsAt };
+      }
     } else if (requested.field === "contactSharing") {
       beforeValue = contactSharingLabel(contactSharingOf(row.data));
       afterValue = contactSharingLabel(requested.value);
@@ -962,8 +1038,16 @@ export async function executeSellerListingManagementTurn(input: {
     /^(?:غير|عدل|حدث|خلي|اجعل)\s+(?:رقم التواصل|رقم الهاتف|التواصل)/u.test(
       normalizeSearch(input.message).trim(),
     );
+  // «سوي خصم 10% لمدة 3 أيام» / «الغ العرض المؤقت» belong to the seller's own listing: the open
+  // listing context, or a listing the message names by its position.
+  const offerPhrase = temporaryOfferRequest(input.message);
+  const offerIntent = Boolean(
+    offerPhrase &&
+      (explicitListingOrdinal(input.message) !== undefined ||
+        (await currentSellerContext(input.conversationId, input.market, actorId))),
+  );
   const hasUpdateIntent =
-    Boolean(update || isContactCommand) ||
+    Boolean(update || isContactCommand || offerIntent) ||
     new RegExp(`^${UPDATE_VERBS}\\s+.+\\s+(?:الي|الى|ل|ب)\\s+.+$`, "u").test(
       normalizeSearch(input.message).trim(),
     );

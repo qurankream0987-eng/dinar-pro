@@ -42,6 +42,7 @@ export type OfferSummary = {
   minOrderQuantity: number | null;
   serverMinOrderTotal: string | null;
   wholesaleTiers: Array<{ minQuantity: number; unitPrice: string }>;
+  temporaryOffer?: { price: string; priceMinor: number; endsAt: string; percent: number } | null;
   bundleItems: string[];
   offerConditions: string | null;
   startsAt: string | null;

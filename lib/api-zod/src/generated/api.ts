@@ -1555,6 +1555,10 @@ export const updateListingBodyWholesaleTiersMax = 6;
 export const updateListingBodyMinOrderQuantityMin = 2;
 export const updateListingBodyMinOrderQuantityMax = 100000;
 
+export const updateListingBodyTemporaryOfferOneUnitPriceMax = 32;
+
+
+export const updateListingBodyTemporaryOfferOneUnitPriceRegExp = new RegExp('^[0-9]+(\\.[0-9]+)?$');
 export const updateListingBodyContactSharingGrantedAtMax = 40;
 
 export const updateListingBodyAcceptedPaymentsOneMethodsMax = 5;
@@ -1590,6 +1594,10 @@ export const UpdateListingBody = zod.object({
   "unitPrice": zod.string().min(1).max(updateListingBodyWholesaleTiersItemUnitPriceMax).regex(updateListingBodyWholesaleTiersItemUnitPriceRegExp)
 })).max(updateListingBodyWholesaleTiersMax).optional().describe('Seller quantity price tiers (each cheaper than the listing\'s fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.'),
   "minOrderQuantity": zod.int().min(updateListingBodyMinOrderQuantityMin).max(updateListingBodyMinOrderQuantityMax).nullish(),
+  "temporaryOffer": zod.union([zod.object({
+  "unitPrice": zod.string().min(1).max(updateListingBodyTemporaryOfferOneUnitPriceMax).regex(updateListingBodyTemporaryOfferOneUnitPriceRegExp),
+  "endsAt": zod.coerce.date()
+}),zod.null()]).optional().describe('A time-limited offer below the listing\'s fixed unit price (1–95% off, one hour to 30 days); null ends it. The unit price itself is unchanged.'),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),

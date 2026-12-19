@@ -10,6 +10,24 @@ import { Skeleton } from "@/ui/Feedback";
 
 function OfferIntegrityBadges({ offerId, summary }: { offerId: string; summary?: OfferSummary }) {
   if (!summary || summary.expired) return null;
+  const temporary = summary.temporaryOffer;
+  if (temporary && Date.parse(temporary.endsAt) > Date.now()) {
+    const until = new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(new Date(temporary.endsAt));
+    return (
+      <div className="mb-1 flex flex-wrap items-center gap-1.5" data-testid={`offer-temporary-${offerId}`}>
+        <span className="inline-flex items-center rounded-full bg-rose-500/15 px-2 py-0.5 text-2xs font-bold text-rose-700 dark:text-rose-300">
+          عرض مؤقت -{temporary.percent}%
+        </span>
+        <span className="text-2xs font-semibold" dir="ltr">{temporary.price}</span>
+        {summary.verifiedReferencePrice && (
+          <span className="text-2xs text-muted-foreground line-through" dir="ltr">
+            {summary.verifiedReferencePrice}
+          </span>
+        )}
+        <span className="text-2xs text-muted-foreground">حتى {until}</span>
+      </div>
+    );
+  }
   if (summary.classification === "VERIFIED_DISCOUNT" && summary.referencePriceVerified && summary.verifiedDiscountPercent) {
     return (
       <div className="mb-1 flex flex-wrap items-center gap-1.5" data-testid={`offer-integrity-${offerId}`}>

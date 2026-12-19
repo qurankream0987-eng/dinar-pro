@@ -9,6 +9,7 @@ import type { ListingAcceptedPayments } from './listingAcceptedPayments';
 import type { ListingContactSharing } from './listingContactSharing';
 import type { ListingPriceRepresentation } from './listingPriceRepresentation';
 import type { ListingPricingMode } from './listingPricingMode';
+import type { ListingTemporaryOffer } from './listingTemporaryOffer';
 import type { ListingUpdateAttributes } from './listingUpdateAttributes';
 import type { ListingUpdateFulfilmentType } from './listingUpdateFulfilmentType';
 import type { ListingUpdateInventoryMode } from './listingUpdateInventoryMode';
@@ -76,6 +77,8 @@ export interface ListingUpdate {
      * @nullable
      */
   minOrderQuantity?: number | null;
+  /** A time-limited offer below the listing's fixed unit price (1–95% off, one hour to 30 days); null ends it. The unit price itself is unchanged. */
+  temporaryOffer?: ListingTemporaryOffer | null;
   contactSharing?: ListingContactSharing;
   acceptedPayments?: ListingAcceptedPayments | null;
 }
