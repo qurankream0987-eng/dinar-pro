@@ -26,7 +26,7 @@ import {
 } from "../ai/smart-turn";
 import { refreshNegotiationPayload } from "../ai/negotiation-turn";
 import { refreshInquiryPayload } from "../ai/inquiry-turn";
-import { buildCardEnvelope } from "../ai/card-envelope";
+import { buildCardEnvelope, parseCardReferenceToken } from "../ai/card-envelope";
 import { draftTaskId, handleCardAction, registerDraftActionHandler } from "../ai/card-action-gateway";
 import { applyDraftCardEdits } from "../ai/card-draft-edit";
 import { parseTaskSession } from "../ai/task-session/task-session";
@@ -161,6 +161,7 @@ import {
   unavailableListingPhotoVisionCapability,
 } from "../ai/groq-listing-photo-provider";
 import {
+  connectWorkflowCardEnabled,
   executeRegisteredTool,
   ToolRejectedError,
 } from "../ai/tool-registry";
@@ -751,6 +752,9 @@ async function freshBlocksForConversation(
       payload: item.block.payload as unknown as Record<string, unknown>,
       sourceTimestamp: item.createdAt,
       expiresAt: cardExpiry.get(item.block.payload.resultSetId),
+      // History shows the payload stored when the card was built; it is a snapshot from then, and
+      // STALE once its result set has expired.
+      data: { freshness: "SNAPSHOT", retrievedAt: item.createdAt, checkedAt: new Date() },
     }) ?? undefined;
   }
   const parsedBlocks = rows.flatMap((row) => {
@@ -839,6 +843,8 @@ async function freshBlocksForConversation(
             },
             sourceTimestamp: row.createdAt,
             expiresAt: resultSet.expiresAt,
+            // The listings above were just re-read from the marketplace (searchMarketplaceListings).
+            data: { freshness: "LIVE", retrievedAt: new Date(), checkedAt: new Date() },
           }) ?? undefined,
         },
       });
@@ -2233,6 +2239,8 @@ router.post(
                   resultSetId: String(receipt.block.resultSetId ?? ""),
                   payload: receipt.block,
                   sourceTimestamp: receipt.createdAt,
+                  // The cart receipt was written and read back by this request.
+                  data: { freshness: "LIVE", retrievedAt: new Date() },
                 }) ?? undefined,
               },
             }),
@@ -2304,6 +2312,8 @@ registerDraftActionHandler(async ({ tx, conversationId, market, actorId, event, 
         conversationId, marketId: market.id, currency: market.currencyCode, token: "SELL",
         resultSetId: payload.resultSetId, taskId: draftTaskId(conversationId), taskSeq: nextSeq,
         payload, sourceTimestamp: new Date(),
+        // The draft was just rebuilt from the stored draft and the card's edits.
+        data: { freshness: "LIVE", retrievedAt: new Date() },
       }) ?? undefined,
     },
   });
@@ -2538,6 +2548,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   try {
     // Receipts are the ledger rows this turn opened or settled (stamped through the turn
     // context), read by the server; no handler claims them.
+    // The card the user has in view, as its opaque reference; only a claim until resolveReference
+    // checks it against this conversation, owner, market and the stored result set.
+    const surfaceReference = parseCardReferenceToken(input.surfaceRef);
     const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnText(turnMessage, () => executeAiConversationTurn(
       {
         conversationId: conversation.id,
@@ -2582,7 +2595,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           ));
         },
       },
-    )));
+    )), surfaceReference ? { surface: surfaceReference } : undefined);
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
     let draftSeq = 0;
     const draftTurn = (message: string) =>
@@ -2626,7 +2639,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         sellerInsight: toolResult.sellerInsight,
         universalCards: toolResult.universalCards,
         connectToolResult: toolResult.connectToolResult,
-        connectWorkflow: toolResult.connectWorkflow,
+        // Connect is hidden before launch (owner decision): no workflow card reaches the chat.
+        ...(connectWorkflowCardEnabled() ? { connectWorkflow: toolResult.connectWorkflow } : {}),
         displaySurface: toolResult.displaySurface,
         comparison: toolResult.comparison,
         purchaseReview: toolResult.purchaseReview,
@@ -2686,6 +2700,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
               : toolResult.surface === "SELL" ? { taskId: draftTaskId(conversation.id), taskSeq: (await draftCardCount(conversation.id)) + 1 } : {}),
             payload: surfacePayload,
             sourceTimestamp: new Date(),
+            // Built in this turn from the records the tool just read.
+            data: { freshness: "LIVE", retrievedAt: new Date() },
           }) ?? undefined,
         },
       });
@@ -2997,6 +3013,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
                     ...(searchState ? { searchState } : {}),
                   },
                   sourceTimestamp: messageCreatedAt,
+                  // The listings were searched in this turn.
+                  data: { freshness: "LIVE", retrievedAt: new Date() },
                 }) ?? undefined,
               },
             }),

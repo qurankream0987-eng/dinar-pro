@@ -27,9 +27,10 @@ process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the 
 
 test("the model sees the three F01 reads plus every F02 prepare/read, and no direct writer", () => {
   const names = modelToolDefinitions().map((definition: any) => definition.function?.name ?? definition.name).sort();
+  // proposeConnectWorkflow is withheld while Jassim Connect is hidden before launch (owner decision Dec 19).
   assert.deepEqual(names, [
     "compareListings", "describeDinarCapabilities", "findConnectTools", "getResource", "openSurface",
-    "prepareBusinessListingAction", "prepareCartChange", "prepareInquiryMessage", "prepareListingDraft", "prepareNegotiationProposal", "proposeConnectWorkflow",
+    "prepareBusinessListingAction", "prepareCartChange", "prepareInquiryMessage", "prepareListingDraft", "prepareNegotiationProposal",
     "readAiUsage", "readBusinessInquiries", "readBusinessOverview", "readCart", "readConnectPartnerStatus", "readFulfillment",
     "readInventory", "readInventoryAnalysis", "readMyAccountStatus", "readNegotiationStatus", "readOrderIssues", "readOrders", "readPolicy", "readProactiveBusinessInsights", "readSellerDues",
     "requestPublicationReview", "reviewCheckout", "searchBusinesses", "searchDomains", "searchListings", "searchPartnerOffers", "useConnectTool",

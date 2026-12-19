@@ -1262,6 +1262,16 @@ export const MODEL_LOOP_TOOL_ALLOWLIST = [
   "readPolicy",
 ] as const;
 
+/**
+ * Owner decision (Dec 19): Jassim Connect stays hidden before launch, so its multi-store workflow
+ * card is not offered. The implementation is kept; BDINAR_CONNECT_WORKFLOW_CARD=enabled turns it
+ * back on (Connect's own suites), and nothing else does.
+ */
+export const CONNECT_WORKFLOW_TOOL = "proposeConnectWorkflow";
+export function connectWorkflowCardEnabled(): boolean {
+  return process.env.BDINAR_CONNECT_WORKFLOW_CARD === "enabled";
+}
+
 /** F01 read-only tools plus every F02 capability tool, filtered by server-derived roles. */
 export function modelToolDefinitions(
   context?: ToolContext,
@@ -1281,7 +1291,7 @@ export function modelToolDefinitions(
   return [
     ...readOnly,
     ...modelCapabilityToolDefinitions(roles ?? (context ? ["BUYER"] : ["BUYER", "SELLER"])),
-  ];
+  ].filter((definition) => definition.name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled());
 }
 
 /**
@@ -1299,6 +1309,8 @@ export async function executeModelTool(
       "This read-only tool is not available in the current conversation.",
       "TOOL_NOT_ALLOWED",
     );
+  if (name === CONNECT_WORKFLOW_TOOL && !connectWorkflowCardEnabled())
+    throw new ToolRejectedError("This tool is not available in the current conversation.", "TOOL_NOT_ALLOWED");
   let capabilityTool = false;
   if (isModelCapabilityTool(name)) {
     const roles = await modelRolesForActor(context.actorId, context.market.id);

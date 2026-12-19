@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import {
   applyCardEnvelope,
+  cardDataState,
   parseCardEnvelope,
   parseComposedSurface,
   surfaceAllowsActions,
@@ -44,6 +45,22 @@ const STATE_TEXT: Partial<Record<ComposedSurface["state"], string>> = {
   DENIED: "لا تملك صلاحية عرض هذه البيانات.",
   FAILED: "تعذر تحميل هذه البطاقة الآن.",
 };
+
+/**
+ * A quiet line about the card's data state (not its action state). A saved copy says it is saved,
+ * with the time only when the server gave the moment it was assembled; it does not claim to be out
+ * of date. Known-stale data says so and asks for a fresh copy before acting. LIVE and UNKNOWN (also
+ * every older card without a data state) show nothing. No refetch happens here.
+ */
+export function cardDataNotice(envelope: Pick<CardEnvelope, "data"> | null | undefined, locale = "ar"): string | undefined {
+  const data = cardDataState(envelope);
+  if (data.freshness === "STALE") return "بيانات هذه البطاقة لم تعد حالية؛ اطلبها من جديد في المحادثة قبل أي إجراء.";
+  if (data.freshness !== "SNAPSHOT") return undefined;
+  const at = data.retrievedAt ? new Date(data.retrievedAt) : undefined;
+  if (!at || Number.isNaN(at.getTime())) return "هذه نسخة محفوظة من البطاقة.";
+  const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+  return `هذه نسخة محفوظة من البطاقة كما عُرضت في ${when}.`;
+}
 
 /** The envelope travels with the message block; a panel nested inside it reads it here. */
 const CardEnvelopeContext = createContext<CardEnvelope | undefined>(undefined);
@@ -123,6 +140,7 @@ export function ComposedSurfaceView({
   // A composition that already explains its state (e.g. an outcome notice) is not repeated.
   const explainsState = view.sections.some((section) => section.type === "notice");
   const send = active && surfaceAllowsActions(view.state) ? onSend : undefined;
+  const dataNotice = cardDataNotice(parsedEnvelope);
   return (
     <div className="ds-size" data-size={view.size} data-illustrative={view.illustrative ? "true" : undefined}>
       {view.illustrative && (
@@ -151,6 +169,10 @@ export function ComposedSurfaceView({
           <Section key={index} section={section} onSend={send} />
         ))}
         {!explainsState && notice && STATE_TEXT[view.state] && <SurfaceNotice tone={notice.tone} text={STATE_TEXT[view.state]!} />}
+        {/* An EXPIRED card already says it ended; the data line would repeat it. */}
+        {dataNotice && view.state !== "EXPIRED" && (
+          <p className="ds-data-notice" data-testid="card-data-notice" data-freshness={parsedEnvelope?.data?.freshness}>{dataNotice}</p>
+        )}
       </SurfaceCard>
     </div>
   );

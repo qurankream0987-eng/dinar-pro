@@ -127,6 +127,7 @@ import {
   type AiMessage,
   type AiStreamEvent,
 } from "@/features/ai/ai-api";
+import { latestCardReference } from "@/features/ai/card-reference";
 import type { LocationSubmission } from "@/features/ai/delivery-types";
 
 type PendingGuestHandoff = {
@@ -1518,6 +1519,8 @@ export default function AiPage() {
         location,
         reasoningEffort,
         modelPreference,
+        // The card the user has in view when they wrote; the server checks it before using it.
+        latestCardReference(prior),
       );
     } catch (cause) {
       if (epoch !== requestEpoch.current) return;

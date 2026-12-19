@@ -5970,6 +5970,11 @@ components:
           format: uuid
           description: The delivery location request or preview this explicit submission answers.
         location: { $ref: "#/components/schemas/TransactionLocationInput" }
+        surfaceRef:
+          type: string
+          minLength: 1
+          maxLength: 160
+          description: "Opaque referenceToken of the result card the user has in view (the newest rendered card, when it carries one). Passed back unchanged; the server checks it against the conversation, owner, market and stored result set before using it to resolve ordinals such as «الثاني»."
     AiPreviewHistoryMessage:
       type: object
       additionalProperties: false

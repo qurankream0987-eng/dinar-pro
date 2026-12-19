@@ -2450,6 +2450,11 @@ body:has(.dinar-chatgpt) {
 .ds-fact dd[data-emphasis="STRONG"] { font-size: 15px; font-weight: 700; }
 .ds-fact dd[data-emphasis="GOLD"] { font-size: 16px; font-weight: 700; color: var(--ds-gold); }
 .ds-fact dd[data-emphasis="MUTED"] { font-weight: 500; color: var(--ds-muted); }
+/* Where a value came from («من كلامك», «محسوب»): quiet, after the value, never a figure. */
+.ds-fact dd.ds-value-source, .ds-value-source { flex: none; font-size: 11px; font-weight: 500; color: var(--ds-muted); }
+.ds-total .ds-value-source { margin-inline-start: var(--ds-2); }
+/* A saved or out-of-date card says so quietly (data state, apart from the action state). */
+.ds-data-notice { margin: var(--ds-2) 0 0; font-size: 12px; color: var(--ds-muted); }
 .ds-facts-compact .ds-fact { padding: 5px 0; font-size: 12.5px; }
 .ds-facts-compact .ds-fact dt { font-size: 12px; }
 

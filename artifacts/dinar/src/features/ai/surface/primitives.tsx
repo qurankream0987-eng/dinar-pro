@@ -9,7 +9,7 @@ import {
 import { Button, buttonClass, type ButtonVariant } from "@/ui/Button";
 import { CopyPhoneButton } from "@/ui/CopyPhoneButton";
 import { cn } from "@/lib/utils";
-import type { SURFACE_ICONS, SurfaceAction, SurfaceSection, VALUE_EMPHASES } from "@workspace/api-zod/surface-composition";
+import { VALUE_SOURCE_LABELS, type SURFACE_ICONS, type SurfaceAction, type SurfaceSection, type VALUE_EMPHASES, type ValueSource } from "@workspace/api-zod/surface-composition";
 
 /**
  * DINAR surface primitives: the one visual vocabulary every conversation card is built from.
@@ -110,7 +110,18 @@ export function SurfaceText({ text, muted, testId }: { text: string; muted?: boo
   return <p className={cn("ds-text", muted && "ds-muted")} dir="auto" data-testid={testId}>{text}</p>;
 }
 
-type Fact = { label: string; value: ReactNode; ltr?: boolean; emphasis?: Emphasis; testId?: string };
+type Fact = { label: string; value: ReactNode; ltr?: boolean; emphasis?: Emphasis; testId?: string; source?: ValueSource };
+
+/**
+ * Where a value came from, in a few words («من كلامك», «محسوب», «تقدير من الصورة»). A server
+ * fact or a value without a source shows nothing; the label never claims more than its source.
+ */
+function ValueSourceLabel({ source, as = "small" }: { source?: ValueSource; as?: "small" | "dd" }) {
+  const label = source ? VALUE_SOURCE_LABELS[source] : undefined;
+  if (!label) return null;
+  const Tag = as;
+  return <Tag className="ds-value-source ds-muted" data-source={source}>{label}</Tag>;
+}
 
 /** Label/value pairs; values are bidi-isolated so numbers and codes keep their order. */
 export function FactList({ rows, className }: { rows: Fact[]; className?: string }) {
@@ -122,6 +133,8 @@ export function FactList({ rows, className }: { rows: Fact[]; className?: string
         <div className="ds-fact" key={index}>
           <dt>{row.label}</dt>
           <dd data-emphasis={row.emphasis} data-testid={row.testId}>{row.ltr ? <bdi dir="ltr">{row.value}</bdi> : <bdi>{row.value}</bdi>}</dd>
+          {/* Its own element, so the value's test id still reads the value alone. */}
+          <ValueSourceLabel source={row.source} as="dd" />
         </div>
       ))}
     </dl>
@@ -196,6 +209,7 @@ export function MoneyBreakdown({ lines, total, disclosure }: Omit<Section<"money
         <p className="ds-total" data-verified={total.verified || undefined}>
           <span>{total.label}</span>
           <bdi dir="ltr" data-testid={total.testId}>{total.value}</bdi>
+          <ValueSourceLabel source={total.source} />
         </p>
       )}
       {disclosure && <p className="ds-text ds-muted">{disclosure}</p>}
