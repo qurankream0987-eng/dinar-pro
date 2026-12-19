@@ -2,6 +2,10 @@
  * Catalog PDF/OCR routes: upload a merchant price list, review the extracted draft, and read the
  * approved Smart Catalog Contract. No listing is created here — publication stays with the existing
  * seller/listing authority, and the card engine stays the only card builder.
+ *
+ * Superseded (owner decision 2026-12-19, one PDF path): catalog import (`lib/catalog-import`) now
+ * reads scanned pages through the same OCR port and layout. This route is kept until its callers
+ * move to catalog import, then removed; do not add features here.
  */
 import express, { Router } from "express";
 import { and, desc, eq } from "drizzle-orm";
