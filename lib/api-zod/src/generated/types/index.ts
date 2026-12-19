@@ -429,6 +429,7 @@ export * from './listingSponsoredTier';
 export * from './listingStatus';
 export * from './listingStatusAction';
 export * from './listingStatusActionAction';
+export * from './listingTemporaryOffer';
 export * from './listingUpdate';
 export * from './listingUpdateAttributes';
 export * from './listingUpdateFulfilmentType';

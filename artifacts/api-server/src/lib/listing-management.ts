@@ -1,5 +1,5 @@
 import { contactSharingOf, storedContactSharing } from "./listing-contact-consent";
-import { nextServerPriceHistory, sanitizeClientOfferAttributes, wholesaleTermsProblem } from "./offer-metadata";
+import { nextServerPriceHistory, sanitizeClientOfferAttributes, temporaryOfferProblem, wholesaleTermsProblem, type StoredTemporaryOffer } from "./offer-metadata";
 import { acceptedPaymentsOf, normalizeAcceptedPayments } from "./accepted-payments";
 import { assertListingPublicationRequirements } from "./publication-requirements";
 import {
@@ -310,6 +310,23 @@ export async function updateOwnedListing(
     });
     if (wholesaleProblem) throw Object.assign(fail(400, wholesaleProblem), { code: "WHOLESALE_TERMS_INVALID", expose: true });
   }
+  // A time-limited offer is checked against the edited price and stored in the server's own shape
+  // (never the request's); null ends it. It lapses by itself at endsAt (offer-metadata.ts).
+  let temporaryOffer: StoredTemporaryOffer | null | undefined;
+  if (body.temporaryOffer === null) temporaryOffer = null;
+  else if (body.temporaryOffer !== undefined) {
+    const now = new Date();
+    const endsAt = new Date(body.temporaryOffer.endsAt);
+    let priceMinor: number | null = null;
+    try {
+      priceMinor = parseListingPriceMinor(body.temporaryOffer.unitPrice, currentMarket.currencyCode);
+    } catch {
+      priceMinor = null;
+    }
+    const offerProblem = temporaryOfferProblem({ priceMinor, endsAt, now, pricingMode: behavior.pricingMode, unitPriceMinor: behavior.unitPriceMinor });
+    if (offerProblem) throw Object.assign(fail(400, offerProblem), { code: "TEMPORARY_OFFER_INVALID", expose: true });
+    temporaryOffer = { priceMinor: priceMinor!, endsAt: endsAt.toISOString(), startedAt: now.toISOString() };
+  }
   const [seller] = await tx.select().from(users).where(eq(users.id, ownerId));
   if (!seller) throw fail(404, "الحساب غير موجود");
   const item = listing(row, seller, currentMarket, true);
@@ -332,6 +349,8 @@ export async function updateOwnedListing(
   const sanitizedData = {
     ...updatedData,
     attributes: sanitizeClientOfferAttributes(updatedData.attributes),
+    // The stored offer: the new one, null when ended, else the one already stored (never body's).
+    temporaryOffer: temporaryOffer === undefined ? row.data.temporaryOffer ?? null : temporaryOffer,
   };
   const priceHistory = nextServerPriceHistory({
     previousStatus: row.status,

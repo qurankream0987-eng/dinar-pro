@@ -5497,6 +5497,13 @@ components:
       properties:
         minQuantity: { type: integer, minimum: 2, maximum: 100000 }
         unitPrice: { type: string, minLength: 1, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?$' }
+    ListingTemporaryOffer:
+      type: object
+      required: [unitPrice, endsAt]
+      additionalProperties: false
+      properties:
+        unitPrice: { type: string, minLength: 1, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?$' }
+        endsAt: { type: string, format: date-time }
     ListingStatusAction:
       type: object
       required: [action]
@@ -5540,6 +5547,11 @@ components:
           description: Seller quantity price tiers (each cheaper than the listing's fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.
           items: { $ref: "#/components/schemas/ListingWholesaleTier" }
         minOrderQuantity: { type: ["integer", "null"], minimum: 2, maximum: 100000 }
+        temporaryOffer:
+          description: A time-limited offer below the listing's fixed unit price (1–95% off, one hour to 30 days); null ends it. The unit price itself is unchanged.
+          anyOf:
+            - $ref: "#/components/schemas/ListingTemporaryOffer"
+            - type: "null"
         contactSharing:
           $ref: "#/components/schemas/ListingContactSharing"
         acceptedPayments:

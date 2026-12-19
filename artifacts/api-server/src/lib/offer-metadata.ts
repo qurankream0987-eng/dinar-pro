@@ -55,7 +55,10 @@ export type ServerPriceHistoryRecord = {
 export type ServerOfferSummary = {
   classification: ServerOfferClassification;
   isSpecialOffer: boolean;
-  /** True ONLY when `verifiedReferencePrice` comes from server-observed price history. */
+  /**
+   * True ONLY when `verifiedReferencePrice` is a server-observed price: the price history, or the
+   * live unit price a running `temporaryOffer` is discounted from.
+   */
   referencePriceVerified: boolean;
   verifiedReferencePrice: string | null;
   verifiedReferencePriceMinor: number | null;
@@ -70,6 +73,8 @@ export type ServerOfferSummary = {
   serverMinOrderTotal: string | null;
   serverMinOrderTotalMinor: number | null;
   wholesaleTiers: ServerWholesaleTier[];
+  /** The seller's time-limited offer while it runs (price below the live unit price, until endsAt). */
+  temporaryOffer: { price: string; priceMinor: number; endsAt: string; percent: number } | null;
   bundleItems: string[];
   offerConditions: string | null;
   startsAt: string | null;
@@ -333,13 +338,17 @@ export function computeServerOfferSummary(input: {
     historyPrevMinor !== null && verifiedDiscountMinor !== null
       ? Math.round((verifiedDiscountMinor / historyPrevMinor) * 100)
       : null;
-  const hasVerifiedDiscount =
+  const historyDiscount =
     historyPrevMinor !== null &&
     verifiedDiscountMinor !== null &&
     verifiedDiscountMinor > 0 &&
     verifiedDiscountPercent !== null &&
     verifiedDiscountPercent >= 1 &&
     verifiedDiscountPercent <= 95;
+  // A seller's time-limited offer (data.temporaryOffer, server-checked on write) is a discount from
+  // the live unit price while it runs; it lapses on its own at endsAt (nothing is reverted).
+  const temporary = historyDiscount ? null : activeTemporaryOffer(data, unitPriceMinor, pricingMode, now);
+  const hasVerifiedDiscount = historyDiscount || temporary !== null;
 
   // 2. Check seller-declared promotional original price (unverified if no server price history).
   const declaredOriginalMinor = parsePositiveMinorFromAttr(
@@ -388,11 +397,18 @@ export function computeServerOfferSummary(input: {
     classification,
     isSpecialOffer,
     referencePriceVerified: hasVerifiedDiscount,
-    verifiedReferencePrice: hasVerifiedDiscount && historyPrevMinor !== null ? formatMinorAmount(historyPrevMinor, minorUnitScale) : null,
-    verifiedReferencePriceMinor: hasVerifiedDiscount ? historyPrevMinor : null,
-    verifiedDiscountAmount: hasVerifiedDiscount && verifiedDiscountMinor !== null ? formatMinorAmount(verifiedDiscountMinor, minorUnitScale) : null,
-    verifiedDiscountMinor: hasVerifiedDiscount ? verifiedDiscountMinor : null,
-    verifiedDiscountPercent: hasVerifiedDiscount ? verifiedDiscountPercent : null,
+    verifiedReferencePrice: temporary
+      ? formatMinorAmount(unitPriceMinor!, minorUnitScale)
+      : hasVerifiedDiscount && historyPrevMinor !== null ? formatMinorAmount(historyPrevMinor, minorUnitScale) : null,
+    verifiedReferencePriceMinor: temporary ? unitPriceMinor : hasVerifiedDiscount ? historyPrevMinor : null,
+    verifiedDiscountAmount: temporary
+      ? formatMinorAmount(unitPriceMinor! - temporary.priceMinor, minorUnitScale)
+      : hasVerifiedDiscount && verifiedDiscountMinor !== null ? formatMinorAmount(verifiedDiscountMinor, minorUnitScale) : null,
+    verifiedDiscountMinor: temporary ? unitPriceMinor! - temporary.priceMinor : hasVerifiedDiscount ? verifiedDiscountMinor : null,
+    verifiedDiscountPercent: temporary ? temporary.percent : hasVerifiedDiscount ? verifiedDiscountPercent : null,
+    temporaryOffer: temporary
+      ? { price: formatMinorAmount(temporary.priceMinor, minorUnitScale), priceMinor: temporary.priceMinor, endsAt: temporary.endsAt, percent: temporary.percent }
+      : null,
     sellerPromoReferencePrice:
       hasUnverifiedPromo && declaredOriginalMinor !== null
         ? formatMinorAmount(declaredOriginalMinor, minorUnitScale)
@@ -587,4 +603,46 @@ export function wholesaleTermsProblem(input: {
   if (input.minOrderQuantity != null && priced[0]!.minQuantity < input.minOrderQuantity)
     return "أصغر شريحة جملة أقل من الحد الأدنى للطلب.";
   return null;
+}
+
+/** A seller's time-limited offer as stored in listing data (written only by the listing update). */
+export type StoredTemporaryOffer = { priceMinor: number; endsAt: string; startedAt: string };
+
+export const TEMPORARY_OFFER_LIMITS = { minDurationMs: 60 * 60 * 1000, maxDurationMs: 30 * 24 * 60 * 60 * 1000, minPercent: 1, maxPercent: 95 };
+
+const discountPercent = (baseMinor: number, offerMinor: number) => Math.round(((baseMinor - offerMinor) / baseMinor) * 100);
+
+/**
+ * Why a time-limited offer is refused, or null: it needs a fixed unit price, is 1–95% below it,
+ * and runs between one hour and 30 days from now.
+ */
+export function temporaryOfferProblem(input: { priceMinor: number | null; endsAt: Date; now: Date; pricingMode: string; unitPriceMinor: number | null }): string | null {
+  if (input.pricingMode !== "FIXED" || input.unitPriceMinor === null || input.unitPriceMinor <= 0)
+    return "العرض المؤقت يحتاج سعرًا ثابتًا للإعلان يُخصم منه.";
+  if (input.priceMinor === null || !Number.isSafeInteger(input.priceMinor) || input.priceMinor <= 0) return "سعر العرض غير صالح.";
+  if (input.priceMinor >= input.unitPriceMinor) return "سعر العرض يجب أن يكون أقل من سعر الإعلان الحالي.";
+  const percent = discountPercent(input.unitPriceMinor, input.priceMinor);
+  if (percent < TEMPORARY_OFFER_LIMITS.minPercent || percent > TEMPORARY_OFFER_LIMITS.maxPercent)
+    return "الخصم يجب أن يكون بين 1% و95% من سعر الإعلان.";
+  const duration = input.endsAt.getTime() - input.now.getTime();
+  if (!Number.isFinite(duration) || duration < TEMPORARY_OFFER_LIMITS.minDurationMs || duration > TEMPORARY_OFFER_LIMITS.maxDurationMs)
+    return "مدة العرض يجب أن تكون بين ساعة و30 يومًا.";
+  return null;
+}
+
+/** The stored offer while it runs and is still below the live price (a later price cut can end it). */
+export function activeTemporaryOffer(
+  data: Record<string, unknown>,
+  unitPriceMinor: number | null,
+  pricingMode: string,
+  now: Date,
+): { priceMinor: number; endsAt: string; percent: number } | null {
+  const raw = data.temporaryOffer as Partial<StoredTemporaryOffer> | null | undefined;
+  if (!raw || typeof raw !== "object" || typeof raw.priceMinor !== "number" || typeof raw.endsAt !== "string") return null;
+  if (pricingMode !== "FIXED" || unitPriceMinor === null || !Number.isSafeInteger(raw.priceMinor) || raw.priceMinor <= 0 || raw.priceMinor >= unitPriceMinor) return null;
+  const ends = Date.parse(raw.endsAt);
+  if (!Number.isFinite(ends) || ends <= now.getTime()) return null;
+  const percent = discountPercent(unitPriceMinor, raw.priceMinor);
+  if (percent < TEMPORARY_OFFER_LIMITS.minPercent || percent > TEMPORARY_OFFER_LIMITS.maxPercent) return null;
+  return { priceMinor: raw.priceMinor, endsAt: new Date(ends).toISOString(), percent };
 }
