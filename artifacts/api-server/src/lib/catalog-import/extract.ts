@@ -128,13 +128,28 @@ export function priceTokens(text: string): PriceToken[] {
   return tokens;
 }
 
+/**
+ * A table cell amount without currency or leader («برغر كلاسيك 2.500», or «2.500» alone in its
+ * column). Counted only when the document stated its currency and only as a decimal amount ending
+ * the line, so a year, a model number or a quantity never becomes a price.
+ */
+function tableAmount(text: string): PriceToken[] {
+  const match = /(?:^|\s)(\d{1,6}[.,]\d{2,3})\s*$/.exec(text);
+  if (!match || /\d/.test(text.slice(0, match.index))) return [];
+  const amount = normalizeAmount(match[1]!);
+  if (!amount) return [];
+  const start = match.index + match[0].indexOf(match[1]!);
+  return [{ raw: match[1]!, amount, start, end: start + match[1]!.length, strong: false }];
+}
+
 // ─── Line classification ────────────────────────────────────────────────────────────────────────
 
 const strip = (text: string) => text.replace(/^[\s.…·_\-—–:|=+،,]+|[\s.…·_\-—–:|=+،,]+$/g, "").replace(/\s*[.…·_]{2,}\s*/g, " ").replace(/\s+/g, " ").trim();
 const hasLetters = (text: string) => /[A-Za-z؀-ۿ]/.test(text);
 
 const ON_REQUEST = /(?:السعر\s*عند\s*الطلب|حسب\s*الطلب|اتصل\s*(?:لمعرفة\s*)?(?:بال)?سعر|price\s*on\s*request|call\s*for\s*price|ask\s*for\s*price|\bPOA\b)/i;
-const CURRENCY_STATEMENT = new RegExp(`(?:الأسعار|الاسعار|جميع\\s*الأسعار|كل\\s*الأسعار|all\\s*prices|prices)\\s*(?:\\S+\\s*){0,3}?(?:بال|ب|in)\\s*(${CURRENCY_ALT}(?:\\s*(?:الأردني|الاردني|الكويتي|العراقي|البحريني|السعودي|القطري|العماني|الإماراتي|المصري|السوري|اللبناني|الأمريكي))?)`, "i");
+// Also a currency header line («العملة: د.أ», "Currency: JOD"), as price lists often state it once.
+const CURRENCY_STATEMENT = new RegExp(`(?:(?:الأسعار|الاسعار|جميع\\s*الأسعار|كل\\s*الأسعار|all\\s*prices|prices)\\s*(?:\\S+\\s*){0,3}?(?:بال|ب|in)|^\\s*(?:العملة|العمله|currency)\\s*[:：])\\s*(${CURRENCY_ALT}(?:\\s*(?:الأردني|الاردني|الكويتي|العراقي|البحريني|السعودي|القطري|العماني|الإماراتي|المصري|السوري|اللبناني|الأمريكي))?)`, "i");
 const ADDON_START = /^(?:[+＋]|(?:إضافة|اضافة|إضافات|اضافات|زيادة|extra|add-?ons?|add)\b\s*[:：]?)/i;
 const OPTION_LIST: Array<[ExtractedOptionGroup["kind"], RegExp]> = [
   ["COLOR", /^(?:الألوان|الالوان|ألوان|الوان|اللون|الألوان\s*المتوفرة|colou?rs?|available\s*colou?rs?)\s*[:：\-–]\s*(.+)$/i],
@@ -174,18 +189,9 @@ export function extractProducts(lines: Line[], images: Array<RawImage & { page: 
   const notes: ExtractionNote[] = [];
   if (!lines.length) return { items: [], notes: [{ code: "NO_TEXT" }] };
 
-  // Column segments on one baseline: a price-only segment belongs to the text segment before it.
-  const merged: Line[] = [];
-  for (const line of lines) {
-    const prev = merged[merged.length - 1];
-    const priceOnly = !hasLetters(line.text.replace(new RegExp(CURRENCY_ALT, "gi"), "")) && priceTokens(` ${line.text}`).some((token) => token.strong);
-    if (prev && prev.page === line.page && Math.abs(prev.y - line.y) < 1 && priceOnly && !priceTokens(prev.text).length) merged.push({ ...merged.pop()!, text: `${prev.text} ${line.text}` });
-    else merged.push(line);
-  }
-
   // Document currency, stated in words («الأسعار بالدينار الأردني», "All prices in USD").
   let documentCurrency: string | undefined;
-  for (const line of merged) {
+  for (const line of lines) {
     const match = line.text.match(CURRENCY_STATEMENT);
     if (match) {
       const raw = match[1]!.replace(/^ال/, "");
@@ -194,6 +200,15 @@ export function extractProducts(lines: Line[], images: Array<RawImage & { page: 
       notes.push({ code: "CURRENCY_STATEMENT", page: line.page, text: line.text });
       break;
     }
+  }
+
+  // Column segments on one baseline: a price-only segment belongs to the text segment before it.
+  const merged: Line[] = [];
+  for (const line of lines) {
+    const prev = merged[merged.length - 1];
+    const priceOnly = !hasLetters(line.text.replace(new RegExp(CURRENCY_ALT, "gi"), "")) && (priceTokens(` ${line.text}`).some((token) => token.strong) || (documentCurrency !== undefined && tableAmount(line.text).length > 0));
+    if (prev && prev.page === line.page && Math.abs(prev.y - line.y) < 1 && priceOnly && !priceTokens(prev.text).length) merged.push({ ...merged.pop()!, text: `${prev.text} ${line.text}` });
+    else merged.push(line);
   }
 
   const priced = merged.filter((line) => priceTokens(line.text).length);
@@ -235,7 +250,9 @@ export function extractProducts(lines: Line[], images: Array<RawImage & { page: 
   for (const line of merged) {
     const text = line.text;
     if (CURRENCY_STATEMENT.test(text) && !priceTokens(text).some((token) => token.strong && token.amount)) continue;
-    const tokens = priceTokens(text);
+    const stated = priceTokens(text);
+    // Option and add-on lists keep their own price rules; only a product line takes a table amount.
+    const tokens = stated.length || !documentCurrency || OPTION_LIST.some(([, pattern]) => pattern.test(text)) || ADDON_START.test(text) ? stated : tableAmount(text);
 
     // Option lists: «الألوان: أسود، أبيض», "Sizes: S, M, L", «الإضافات: جبنة 0.350، بيكون 0.500».
     const list = OPTION_LIST.map(([kind, pattern]) => ({ kind, match: text.match(pattern) })).find((entry) => entry.match);

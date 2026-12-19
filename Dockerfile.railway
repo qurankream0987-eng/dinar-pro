@@ -68,11 +68,24 @@ RUN CI=true pnpm install --prod --frozen-lockfile --offline \
 FROM node:24-bookworm-slim AS runtime
 
 WORKDIR /app
+
+# Native Tesseract (Debian bookworm package) for scanned catalog pages: a local process that runs
+# the float tessdata_best models; no network at request time. Only the binary and its libraries:
+# the models are the sha256-pinned ones fetched in the builder (/app/ocr/tessdata/best).
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends tesseract-ocr \
+  && rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder --chown=node:node /app/ /app/
+
+# Fail the build, not a seller's import, if the binary cannot load both pinned models.
+RUN langs="$(tesseract --list-langs --tessdata-dir /app/ocr/tessdata/best 2>&1)" \
+  && echo "$langs" | grep -qx ara && echo "$langs" | grep -qx eng
 
 ENV NODE_ENV=production
 ENV DINAR_WEB_DIST=/app/artifacts/dinar/dist/public
 ENV DINAR_OCR_TESSDATA=/app/ocr/tessdata
+ENV DINAR_OCR_TESSDATA_BEST=/app/ocr/tessdata/best
 
 # /api/readyz resolves the checked-in migration journal relative to process.cwd().
 WORKDIR /app/artifacts/api-server
