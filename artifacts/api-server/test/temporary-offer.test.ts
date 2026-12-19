@@ -58,7 +58,7 @@ async function turn(cookie: string, conv: string, message: string) {
 }
 async function seller(name: string) {
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
-  const n = `78${String((Date.now() + 7919 * ip++) % 1_000_000).padStart(6, "0")}${ip % 10}`;
+  const n = `79${String((Date.now() * 5 + 7919 * ip++) % 10_000_000).padStart(7, "0")}`;
   const created = await req("/auth/register", "POST", { displayName: name, phoneCountryCode: "+962", phoneNumber: n, accountCountry: "JO", password: "probe-password-1", confirmPassword: "probe-password-1", acceptTerms: true });
   assert.equal(created.status, 201, created.text);
   await req("/account/market", "PATCH", { marketId: "JO" }, created.cookie);

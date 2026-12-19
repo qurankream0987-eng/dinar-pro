@@ -1168,6 +1168,7 @@ export const SellerBusinessInsight = z.discriminatedUnion("topic", [
       orders: CountMetric,
       priceOffers: CountMetric,
       acceptedOffers: CountMetric.optional(),
+      views: CountMetric.optional(),
       inquiries: CountMetric.optional(),
       contactReveals: CountMetric.optional(),
       reportedSales: CountMetric.optional(),

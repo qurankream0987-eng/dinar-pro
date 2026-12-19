@@ -454,5 +454,9 @@
   {
     "tag": "0113_bird_account_deletion",
     "sha256": "e7077714af5f48a4f9d823a39966fa03bdd4fb96b8a4da771f9c47bf8fd5d786"
+  },
+  {
+    "tag": "0114_views_rfq_service_requests",
+    "sha256": "fab1a726a7b568bb90213eb6e8cbcb1cf4403a93d6685f30e242b9b6088ea69f"
   }
 ]

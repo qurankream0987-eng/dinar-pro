@@ -1,4 +1,5 @@
 import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
+import { recordListingView } from "../lib/listing-views";
 import { sellerDuesView } from "../lib/seller-dues";
 import {
   validateCategoryAttributesAgainstSchema,
@@ -370,6 +371,7 @@ router.get("/listings/:id", async (req, res) => {
   // G-12: a paused store or an out-of-stock listing with the merchant's policy shows that message instead.
   const contactBlocked = row.offer.sellerId === req.actor?.id ? null : await contactBlock(row.offer);
   const sellerContact = contactBlocked ? undefined : consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: req.actor?.id, countryCode: row.offer.marketId });
+  if (row.offer.status === "PUBLISHED") await recordListingView({ listingId: row.offer.id, sellerId: row.offer.sellerId, actorId: req.actor?.id, address: req.ip });
   res.set("Cache-Control", "private, no-store").json({ ...listing(row.offer, row.seller, market, row.offer.sellerId === req.actor?.id), ...(sellerContact ? { sellerContact } : {}), ...(contactBlocked ? { contactBlocked } : {}) });
 });
 /**

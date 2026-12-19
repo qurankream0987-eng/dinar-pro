@@ -16,6 +16,7 @@ import {
   saleReports,
 } from "@workspace/db";
 import { commerceMode } from "../lib/commerce-mode";
+import { listingViewCounts } from "../lib/listing-views";
 import { comparablePrices } from "../lib/recommendations";
 import { campaignAnalytics, servingCampaignsFor } from "../lib/promotions";
 import type { ClaimKind, SellerListingFacts } from "./model-turn";
@@ -1595,7 +1596,7 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
   // reveals, price negotiations (and how many ended agreed), sales both sides reported, and
   // orders where checkout runs. Nothing is estimated; views are not recorded.
   const own = (column: any, sellerColumn: any) => and(eq(sellerColumn, input.actorId), inArray(column, ids));
-  const [orderCounts, negotiationCounts, inquiryCounts, reportCounts] = await Promise.all([
+  const [orderCounts, negotiationCounts, inquiryCounts, reportCounts, viewsBy] = await Promise.all([
     db.select({ offerId: orderItems.offerId, total: count() }).from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))
       .where(and(eq(orders.sellerId, input.actorId), eq(orders.marketId, input.market.id), inArray(orderItems.offerId, ids))).groupBy(orderItems.offerId),
     db.select({
@@ -1612,6 +1613,7 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
       reveals: sql<number>`count(*) filter (where ${saleReports.source} = 'CONTACT_REVEAL')::int`,
       sold: sql<number>`count(*) filter (where ${saleReports.buyerAnswer} = 'YES' and ${saleReports.sellerAnswer} = 'YES')::int`,
     }).from(saleReports).where(own(saleReports.listingId, saleReports.sellerId)).groupBy(saleReports.listingId),
+    listingViewCounts(ids),
   ]);
   const ordersBy = new Map(orderCounts.map((row) => [row.offerId, Number(row.total)]));
   const offersBy = new Map(negotiationCounts.map((row) => [row.listingId, row]));
@@ -1635,6 +1637,7 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
       return {
         listingId: row.id,
         label: title.slice(0, 250),
+        views: viewsBy.get(row.id) ?? 0,
         orders: ordersBy.get(row.id) ?? 0,
         priceOffers: Number(negotiation?.total ?? 0),
         acceptedOffers: Number(negotiation?.accepted ?? 0),
@@ -1650,6 +1653,7 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
     .map(({ item }) => item);
   const lines = metrics.map((item, index) => {
     const parts = [
+      `مشاهدات ${item.views}`,
       `استفسارات ${item.inquiries}`,
       `طلبات تواصل ${item.contactReveals}`,
       `عروض أسعار ${item.priceOffers}${item.acceptedOffers ? ` (مقبولة ${item.acceptedOffers})` : ""}`,
@@ -1664,7 +1668,7 @@ async function performanceTurn(input: { conversationId: string; market: Market; 
     "أداء إعلاناتك من سجل جاسم (الأكثر اهتمامًا أولًا):",
     ...lines,
     ...(quiet ? [`${quiet === metrics.length ? "لم يصل أي اهتمام بعد إلى إعلاناتك" : `${quiet} من إعلاناتك لم يصلها اهتمام بعد`}؛ قل «ليش إعلاني ما ينباع؟» لأراجع السعر والصور والوصف.`] : []),
-    "لا يسجّل جاسم مشاهدات الإعلانات العادية، لذلك لا أستطيع إعطاء أرقام مشاهدات.",
+    "المشاهدات: زوار مختلفون في اليوم خلال آخر 30 يومًا، دون مشاهداتك أنت.",
     ...(campaignsAvailable ? [] : ["إحصاءات الترويج غير متاحة الآن."]),
   ].join("\n");
   const listings = await resolveCurrentOwnedListings(input.market, input.actorId, ids);
