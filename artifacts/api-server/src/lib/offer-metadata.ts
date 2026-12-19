@@ -548,3 +548,43 @@ export function matchesServerOfferIntent(
       return summary.classification !== "QUOTE_REQUIRED";
   }
 }
+
+/**
+ * Seller-entered quantity tiers and minimum order (listing create/update and the conversation
+ * draft). A tier needs a fixed unit price to discount from, each tier is cheaper than that price,
+ * and the price falls as the quantity rises. Returns why the terms are refused, or null.
+ *
+ * Contact-first release: tiers are shown to buyers and agreed outside Jassim; the listing's
+ * unit price is unchanged, and the dormant checkout module does not read them.
+ */
+export function wholesaleTermsProblem(input: {
+  tiers?: ReadonlyArray<{ minQuantity: number; unitPrice: string }> | null;
+  minOrderQuantity?: number | null;
+  pricingMode: string;
+  unitPriceMinor: number | null;
+  scale: number;
+}): string | null {
+  const tiers = input.tiers ?? [];
+  if (input.minOrderQuantity != null && (!Number.isInteger(input.minOrderQuantity) || input.minOrderQuantity < 2 || input.minOrderQuantity > 100_000))
+    return "الحد الأدنى للطلب يجب أن يكون عددًا بين 2 و100000.";
+  if (!tiers.length) return null;
+  if (tiers.length > 6) return "يمكن تحديد 6 شرائح جملة على الأكثر.";
+  if (input.pricingMode !== "FIXED" || input.unitPriceMinor === null)
+    return "أسعار الجملة تحتاج سعرًا ثابتًا للقطعة تُخصم منه.";
+  const priced = tiers.map((tier) => {
+    const decimals = tier.unitPrice.split(".")[1]?.length ?? 0;
+    return { minQuantity: tier.minQuantity, minor: decimals > input.scale ? null : parsePositiveMinorFromAttr(tier.unitPrice, input.scale) };
+  });
+  if (priced.some((tier) => tier.minor === null || !Number.isInteger(tier.minQuantity) || tier.minQuantity < 2 || tier.minQuantity > 100_000))
+    return "شريحة جملة غير صالحة: اكتب الكمية (2 أو أكثر) وسعر القطعة.";
+  priced.sort((a, b) => a.minQuantity - b.minQuantity);
+  for (const [index, tier] of priced.entries()) {
+    if (tier.minor! >= input.unitPriceMinor) return `سعر الجملة لـ ${tier.minQuantity} قطعة يجب أن يكون أقل من سعر القطعة.`;
+    const previous = priced[index - 1];
+    if (previous && previous.minQuantity === tier.minQuantity) return `الكمية ${tier.minQuantity} مكررة في شرائح الجملة.`;
+    if (previous && tier.minor! >= previous.minor!) return `سعر ${tier.minQuantity} قطعة يجب أن يكون أقل من سعر ${previous.minQuantity} قطعة.`;
+  }
+  if (input.minOrderQuantity != null && priced[0]!.minQuantity < input.minOrderQuantity)
+    return "أصغر شريحة جملة أقل من الحد الأدنى للطلب.";
+  return null;
+}

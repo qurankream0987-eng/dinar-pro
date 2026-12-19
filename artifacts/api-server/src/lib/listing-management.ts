@@ -1,5 +1,5 @@
 import { contactSharingOf, storedContactSharing } from "./listing-contact-consent";
-import { nextServerPriceHistory, sanitizeClientOfferAttributes } from "./offer-metadata";
+import { nextServerPriceHistory, sanitizeClientOfferAttributes, wholesaleTermsProblem } from "./offer-metadata";
 import { acceptedPaymentsOf, normalizeAcceptedPayments } from "./accepted-payments";
 import { assertListingPublicationRequirements } from "./publication-requirements";
 import {
@@ -298,6 +298,18 @@ export async function updateOwnedListing(
     currentMarket.currencyCode,
     row,
   );
+  // Tiers sent with this edit are checked against the edited price; stored tiers a later price
+  // cut leaves above the price are hidden on read (parseWholesaleTiers), never charged.
+  if (body.wholesaleTiers !== undefined || body.minOrderQuantity !== undefined) {
+    const wholesaleProblem = wholesaleTermsProblem({
+      tiers: body.wholesaleTiers,
+      minOrderQuantity: body.minOrderQuantity,
+      pricingMode: behavior.pricingMode,
+      unitPriceMinor: behavior.unitPriceMinor,
+      scale: currentMarket.minorUnitScale,
+    });
+    if (wholesaleProblem) throw Object.assign(fail(400, wholesaleProblem), { code: "WHOLESALE_TERMS_INVALID", expose: true });
+  }
   const [seller] = await tx.select().from(users).where(eq(users.id, ownerId));
   if (!seller) throw fail(404, "الحساب غير موجود");
   const item = listing(row, seller, currentMarket, true);

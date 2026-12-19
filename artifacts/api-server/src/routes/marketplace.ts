@@ -126,6 +126,7 @@ import {
   validateListingImages,
   withPriceRepresentation,
 } from "../lib/listing-management";
+import { wholesaleTermsProblem } from "../lib/offer-metadata";
 import { assertPublishable, requireBusinessCapability } from "../lib/business-access";
 
 function canonicalJson(value: unknown): unknown {
@@ -454,6 +455,14 @@ export async function createListingForActor(
     body,
     market.currencyCode,
   );
+  const wholesaleProblem = wholesaleTermsProblem({
+    tiers: body.wholesaleTiers,
+    minOrderQuantity: body.minOrderQuantity,
+    pricingMode: behavior.pricingMode,
+    unitPriceMinor: behavior.unitPriceMinor,
+    scale: market.minorUnitScale,
+  });
+  if (wholesaleProblem) throw Object.assign(fail(400, wholesaleProblem), { code: "WHOLESALE_TERMS_INVALID", expose: true });
   const contactPhone = normalizeListingContactPhone(body.contactPhone);
   const extraContactPhones = normalizeExtraContactPhones(body.extraContactPhones);
   const storedSharing = body.contactSharing ? storedContactSharing(body.contactSharing, undefined) : null;
@@ -494,6 +503,9 @@ export async function createListingForActor(
           paymentMethods: body.paymentMethods ?? [],
           ...(normalizeAcceptedPayments(body.acceptedPayments) ? { acceptedPayments: normalizeAcceptedPayments(body.acceptedPayments) } : {}),
           negotiable: body.negotiable === true,
+          // Present only when set, so existing publish fingerprints are unchanged.
+          ...(body.wholesaleTiers?.length ? { wholesaleTiers: body.wholesaleTiers } : {}),
+          ...(body.minOrderQuantity != null ? { minOrderQuantity: body.minOrderQuantity } : {}),
           businessId: business?.id ?? null,
         }),
       ),

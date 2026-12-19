@@ -571,6 +571,18 @@ export const createListingBodyExtraContactPhonesItemMax = 30;
 
 export const createListingBodyExtraContactPhonesMax = 2;
 
+export const createListingBodyWholesaleTiersItemMinQuantityMin = 2;
+export const createListingBodyWholesaleTiersItemMinQuantityMax = 100000;
+
+export const createListingBodyWholesaleTiersItemUnitPriceMax = 32;
+
+
+export const createListingBodyWholesaleTiersItemUnitPriceRegExp = new RegExp('^[0-9]+(\\.[0-9]+)?$');
+export const createListingBodyWholesaleTiersMax = 6;
+
+export const createListingBodyMinOrderQuantityMin = 2;
+export const createListingBodyMinOrderQuantityMax = 100000;
+
 export const createListingBodyContactSharingGrantedAtMax = 40;
 
 
@@ -600,6 +612,11 @@ export const CreateListingBody = zod.object({
   "contactPhone": zod.string().max(createListingBodyContactPhoneMax).nullish(),
   "extraContactPhones": zod.array(zod.string().max(createListingBodyExtraContactPhonesItemMax)).max(createListingBodyExtraContactPhonesMax).optional().describe('Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.'),
   "negotiable": zod.boolean().optional(),
+  "wholesaleTiers": zod.array(zod.object({
+  "minQuantity": zod.int().min(createListingBodyWholesaleTiersItemMinQuantityMin).max(createListingBodyWholesaleTiersItemMinQuantityMax),
+  "unitPrice": zod.string().min(1).max(createListingBodyWholesaleTiersItemUnitPriceMax).regex(createListingBodyWholesaleTiersItemUnitPriceRegExp)
+})).max(createListingBodyWholesaleTiersMax).optional().describe('Seller quantity price tiers (each cheaper than the listing\'s fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.'),
+  "minOrderQuantity": zod.int().min(createListingBodyMinOrderQuantityMin).max(createListingBodyMinOrderQuantityMax).nullish(),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
@@ -1526,6 +1543,18 @@ export const updateListingBodyExtraContactPhonesItemMax = 30;
 
 export const updateListingBodyExtraContactPhonesMax = 2;
 
+export const updateListingBodyWholesaleTiersItemMinQuantityMin = 2;
+export const updateListingBodyWholesaleTiersItemMinQuantityMax = 100000;
+
+export const updateListingBodyWholesaleTiersItemUnitPriceMax = 32;
+
+
+export const updateListingBodyWholesaleTiersItemUnitPriceRegExp = new RegExp('^[0-9]+(\\.[0-9]+)?$');
+export const updateListingBodyWholesaleTiersMax = 6;
+
+export const updateListingBodyMinOrderQuantityMin = 2;
+export const updateListingBodyMinOrderQuantityMax = 100000;
+
 export const updateListingBodyContactSharingGrantedAtMax = 40;
 
 export const updateListingBodyAcceptedPaymentsOneMethodsMax = 5;
@@ -1556,6 +1585,11 @@ export const UpdateListingBody = zod.object({
   "contactPhone": zod.string().max(updateListingBodyContactPhoneMax).nullish(),
   "extraContactPhones": zod.array(zod.string().max(updateListingBodyExtraContactPhonesItemMax)).max(updateListingBodyExtraContactPhonesMax).optional().describe('Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.'),
   "negotiable": zod.boolean().optional(),
+  "wholesaleTiers": zod.array(zod.object({
+  "minQuantity": zod.int().min(updateListingBodyWholesaleTiersItemMinQuantityMin).max(updateListingBodyWholesaleTiersItemMinQuantityMax),
+  "unitPrice": zod.string().min(1).max(updateListingBodyWholesaleTiersItemUnitPriceMax).regex(updateListingBodyWholesaleTiersItemUnitPriceRegExp)
+})).max(updateListingBodyWholesaleTiersMax).optional().describe('Seller quantity price tiers (each cheaper than the listing\'s fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.'),
+  "minOrderQuantity": zod.int().min(updateListingBodyMinOrderQuantityMin).max(updateListingBodyMinOrderQuantityMax).nullish(),
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),

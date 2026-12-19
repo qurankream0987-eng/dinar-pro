@@ -123,6 +123,8 @@ export function draftCreateBody(draft: Draft, accountPhone?: string) {
     // Seller-declared methods (paid outside Jassim); omitted when the seller declared none.
     ...(draft.acceptedPayments ? { acceptedPayments: draft.acceptedPayments } : {}),
     ...(draft.negotiable !== undefined ? { negotiable: draft.negotiable } : {}),
+    ...(draft.wholesaleTiers?.length ? { wholesaleTiers: draft.wholesaleTiers } : {}),
+    ...(draft.minOrderQuantity !== undefined ? { minOrderQuantity: draft.minOrderQuantity } : {}),
   };
 }
 

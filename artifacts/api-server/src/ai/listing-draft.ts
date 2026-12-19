@@ -39,6 +39,7 @@ import { priceProposal } from "./price-proposal";
 import { priceEdit } from "./context-intent";
 
 import { titleCorrection as correctedDraftTitle, applyDraftFieldEdit, draftFieldEdit, statedQuantity } from "./draft-field-edit";
+import { applyWholesaleEdit, describeWholesale, wholesaleEdit } from "./draft-wholesale";
 
 export const ConversationDraft = z.object({
   draftId: z.string().uuid().optional(),
@@ -84,6 +85,9 @@ export const ConversationDraft = z.object({
   fulfilmentType: z.enum(["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"]).optional(),
   /** G2: the seller accepts price offers («قابل للمساومة»). */
   negotiable: z.boolean().optional(),
+  /** Seller-stated quantity tiers and minimum order (draft-wholesale.ts). */
+  wholesaleTiers: z.array(z.object({ minQuantity: z.number().int(), unitPrice: z.string().max(32) })).max(6).optional(),
+  minOrderQuantity: z.number().int().optional(),
   /** Block F provenance per draft field ("attributes.color" for attributes). */
   sources: z.record(z.string().max(100), z.enum(FACT_SOURCES)).optional(),
 });
@@ -615,6 +619,8 @@ export function buildDraftReview(
   push("availableQuantity", "الكمية", [
     { value: draft.inventoryMode === "UNLIMITED" ? "غير محدودة" : draft.availableQuantity ?? null, source: sourceOf(draft.inventoryMode === "UNLIMITED" ? "inventoryMode" : "availableQuantity") },
   ]);
+  const wholesale = describeWholesale(draft);
+  if (wholesale) push("wholesaleTiers", "الجملة", [{ value: wholesale, source: sourceOf("wholesaleTiers") }]);
   const attributeKeys = new Set([
     ...Object.keys(schema?.attributes ?? {}),
     ...Object.keys(draft.attributes ?? {}),
@@ -2211,7 +2217,9 @@ export async function listingDraft(
   }
   // "اعرض هذا بـ10" / "بيعه بـ10" names no new item: it edits the draft in progress;
   // so does «خلنا نحطه 500» (G2).
-  const explicitEdit = previous?.draft && !imageObjectPaths.length ? draftFieldEdit(message) ?? (titleFix ? { field: "title" as const, value: titleFix } : undefined) : undefined;
+  const explicitEdit = previous?.draft && !imageObjectPaths.length
+    ? wholesaleEdit(message) ?? draftFieldEdit(message) ?? (titleFix ? { field: "title" as const, value: titleFix } : undefined)
+    : undefined;
   const deicticPrice = previous?.draft && !imageObjectPaths.length && !explicitEdit
     ? (draftEdit?.amount !== undefined ? { value: draftEdit.amount } : undefined) ?? (!cleanTitle(message) ? extractInitialUnitPrice(message) : undefined) ?? draftPricePhrase(message) ?? (proposedPrice !== undefined ? { value: proposedPrice } : undefined)
     : undefined;
@@ -2272,6 +2280,8 @@ export async function listingDraft(
       delete draft.contactPhoneConfirmed;
         editAck = "أضفت رقم التواصل لهذا الإعلان.";
       } else editAck = "لم أتعرف على رقم صالح؛ اكتبه كاملًا مع رمز الدولة.";
+    } else if (fieldEdit?.field === "wholesale") {
+      editAck = applyWholesaleEdit(draft, fieldEdit).ack;
     } else if (fieldEdit?.field === "contactChatOnly") {
       delete draft.contactPhone;
       draft.contactPreference = "CHAT_ONLY";

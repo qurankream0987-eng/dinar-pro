@@ -39,6 +39,15 @@ function OfferIntegrityBadges({ offerId, summary }: { offerId: string; summary?:
         <span className="inline-flex items-center rounded-full bg-sky-500/15 px-2 py-0.5 text-2xs font-bold text-sky-800 dark:text-sky-300">
           سعر جملة{summary.minOrderQuantity ? ` · حد أدنى ${summary.minOrderQuantity}` : ""}
         </span>
+        {(summary.wholesaleTiers ?? []).map((tier) => (
+          <span
+            key={tier.minQuantity}
+            className="inline-flex items-center rounded-full border border-sky-500/30 px-2 py-0.5 text-2xs text-sky-800 dark:text-sky-300"
+            data-testid={`offer-wholesale-tier-${offerId}-${tier.minQuantity}`}
+          >
+            {tier.minQuantity}+ قطعة: <span dir="ltr" className="ms-1">{tier.unitPrice}</span>
+          </span>
+        ))}
       </div>
     );
   }

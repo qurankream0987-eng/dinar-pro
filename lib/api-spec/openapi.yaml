@@ -5482,8 +5482,21 @@ components:
           items: { type: string, maxLength: 30 }
           description: Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.
         negotiable: { type: boolean }
+        wholesaleTiers:
+          type: array
+          maxItems: 6
+          description: Seller quantity price tiers (each cheaper than the listing's fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.
+          items: { $ref: "#/components/schemas/ListingWholesaleTier" }
+        minOrderQuantity: { type: ["integer", "null"], minimum: 2, maximum: 100000 }
         contactSharing:
           $ref: "#/components/schemas/ListingContactSharing"
+    ListingWholesaleTier:
+      type: object
+      required: [minQuantity, unitPrice]
+      additionalProperties: false
+      properties:
+        minQuantity: { type: integer, minimum: 2, maximum: 100000 }
+        unitPrice: { type: string, minLength: 1, maxLength: 32, pattern: '^[0-9]+(\.[0-9]+)?$' }
     ListingStatusAction:
       type: object
       required: [action]
@@ -5521,6 +5534,12 @@ components:
           items: { type: string, maxLength: 30 }
           description: Up to two more numbers the seller provides; shown only under the same contactSharing.phone consent.
         negotiable: { type: boolean }
+        wholesaleTiers:
+          type: array
+          maxItems: 6
+          description: Seller quantity price tiers (each cheaper than the listing's fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.
+          items: { $ref: "#/components/schemas/ListingWholesaleTier" }
+        minOrderQuantity: { type: ["integer", "null"], minimum: 2, maximum: 100000 }
         contactSharing:
           $ref: "#/components/schemas/ListingContactSharing"
         acceptedPayments:

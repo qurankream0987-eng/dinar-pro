@@ -1723,6 +1723,20 @@ export const ListingInputFulfilmentType = {
   SERVICE: 'SERVICE',
 } as const;
 
+export interface ListingWholesaleTier {
+  /**
+     * @minimum 2
+     * @maximum 100000
+     */
+  minQuantity: number;
+  /**
+     * @minLength 1
+     * @maxLength 32
+     * @pattern ^[0-9]+(\.[0-9]+)?$
+     */
+  unitPrice: string;
+}
+
 export interface ListingInput {
   /** @minLength 2 */
   title: string;
@@ -1774,6 +1788,17 @@ export interface ListingInput {
      */
   extraContactPhones?: string[];
   negotiable?: boolean;
+  /**
+     * Seller quantity price tiers (each cheaper than the listing's fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.
+     * @maxItems 6
+     */
+  wholesaleTiers?: ListingWholesaleTier[];
+  /**
+     * @minimum 2
+     * @maximum 100000
+     * @nullable
+     */
+  minOrderQuantity?: number | null;
   contactSharing?: ListingContactSharing;
 }
 
@@ -1860,6 +1885,17 @@ export interface ListingUpdate {
      */
   extraContactPhones?: string[];
   negotiable?: boolean;
+  /**
+     * Seller quantity price tiers (each cheaper than the listing's fixed unit price, cheaper as quantity rises). Shown to buyers; the listing price stays the unit price.
+     * @maxItems 6
+     */
+  wholesaleTiers?: ListingWholesaleTier[];
+  /**
+     * @minimum 2
+     * @maximum 100000
+     * @nullable
+     */
+  minOrderQuantity?: number | null;
   contactSharing?: ListingContactSharing;
   acceptedPayments?: ListingAcceptedPayments | null;
 }
