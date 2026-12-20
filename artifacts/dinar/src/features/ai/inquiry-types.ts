@@ -17,6 +17,20 @@ const Message = z.object({
   readAt: time,
 });
 const Fact = z.object({ kind: z.literal("INVENTORY"), source: z.literal("DINAR_RECORD"), text }).optional();
+const Suggestion = z.object({ text: z.string().max(200), kind: z.string().max(20).optional(), topic: z.string().max(20).optional() });
+/** Deal thread (DINAR_DEAL_THREAD): the temporary deal conversation's server-built state. */
+const Deal = z.object({
+  open: z.boolean(),
+  expiresAt: time,
+  daysLeft: z.number().int().min(0).max(60).nullable(),
+  expiryLabel: text.nullable(),
+  closedReason: z.enum(["IDLE_EXPIRED", "LISTING_ENDED", "PARTY_CLOSED", "PARTY_BLOCKED"]).nullable(),
+  closedLabel: text.nullable(),
+  offer: z.object({ status: z.string().max(20), statusLabel: text, amountLabel: text }).nullable(),
+  summary: z.array(text).max(8),
+  suggestions: z.array(Suggestion).max(6),
+  privacyNote: text,
+}).optional();
 const schema = z.object({
   view: z.enum(["DRAFT", "STATUS", "INCOMING", "LIST", "NOTICE"]),
   notice: text.optional(),
@@ -38,6 +52,9 @@ const schema = z.object({
     label: text,
   }).optional(),
   privacyNote: text.optional(),
+  deal: Deal,
+  // NOTICE: a next step Jassim offers (e.g. send the typed price as an offer)
+  suggestions: z.array(Suggestion).max(4).optional(),
   // LIST
   items: z.array(z.object({ inquiryId: z.string().max(80), listingTitle: text, counterpartLabel: text, statusLabel: text, awaitingMe: z.boolean(), lastMessage: z.object({ authorLabel: text, body: text }).nullable() })).max(20).optional(),
 });

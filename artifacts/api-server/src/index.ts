@@ -21,6 +21,7 @@ import { ACCEPTANCE_SYNTHETIC_PROVIDER_KEY, acceptanceSyntheticRegistration } fr
 import { startNotificationEmailWorker } from "./lib/notification-email-outbox";
 import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
+import { sweepDealThreads } from "./lib/deal-thread";
 
 // Alerting: a provider/model circuit opening is a warning; closing is info. No prompt, user or key.
 onProviderBreakerTransition((event) =>
@@ -107,6 +108,10 @@ const sweepExpiredReservations = () => {
   void sendClosureReminders()
     .then((count) => { if (count > 0) logger.info({ count }, "Deal-closure reminders sent"); })
     .catch((err) => logger.error({ err }, "Failed to send deal-closure reminders; the next sweep will retry"));
+  // Deal threads (DINAR_DEAL_THREAD): close after 14 idle days or once the listing is unpublished.
+  void sweepDealThreads()
+    .then((count) => { if (count > 0) logger.info({ count }, "Deal threads closed"); })
+    .catch((err) => logger.error({ err }, "Failed to close idle deal threads; the next sweep will retry"));
   // An EXECUTING claim whose process died is settled as UNKNOWN, never re-executed.
   void settleAbandonedExecutions()
     .then((count) => {

@@ -39,6 +39,7 @@ import {
   type SellerEmployeeSessionContext,
 } from "../lib/business-delegations";
 import { focusedListing, isBestPriceRequest } from "./negotiation-turn";
+import { dealThreadEnabled, dealThreadView, priceInText } from "../lib/deal-thread";
 import { latestListingSet } from "./buyer-turn";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
@@ -263,6 +264,8 @@ async function draft(
   const quoted = target.kind === "LISTING" ? (await listingFacts(target.listingId))?.title : undefined;
   const problem = inquiryBodyProblem(body, quoted);
   if (problem) return notice(`${problem}. لم يُرسل شيء.`);
+  const priced = await dealPriceRedirect(input.actorId, target, body);
+  if (priced) return priced;
   try {
     let delegatedAuthority: DelegatedActionAuthority | undefined;
     if (input.employeeSession) {
@@ -309,6 +312,33 @@ async function draft(
     if (typeof status === "number" && status < 500 && error instanceof Error) return notice(`${error.message}. لم يُرسل شيء.`);
     throw error;
   }
+}
+
+/**
+ * Deal thread: a price typed into a buyer's message is not refused outright; Jassim offers to send it
+ * as a price offer through the negotiation authority («أعطيه 100»), which the seller alone decides on.
+ */
+async function dealPriceRedirect(actorId: string, target: InquiryTarget, body: string): Promise<Turn | undefined> {
+  if (!dealThreadEnabled() || !containsPriceOffer(body)) return undefined;
+  const inquiry = target.kind === "INQUIRY" ? await inquiryForParty(actorId, target.inquiryId) : undefined;
+  const listingId = target.kind === "LISTING" ? target.listingId : inquiry?.listingId;
+  const buyer = target.kind === "LISTING" || inquiry?.buyerId === actorId;
+  const amount = priceInText(body);
+  if (!listingId || !buyer || amount === undefined) return undefined;
+  const offer = `أعطيه ${amount}`;
+  return notice(`العروض المالية لا تُرسل كاستفسار: رسالتك تتضمن سعرًا، والأسعار تُرسل كعرض سعر لا كرسالة، ليقرر البائع قبوله أو يرسل عرضًا مضادًا. اضغط «${offer}» لتراجع العرض قبل إرساله، أو احذف السعر من الرسالة. لم يُرسل شيء.`, { failure: "PRICE_OFFER", suggestions: [{ text: offer, kind: "OFFER" }] }, listingId);
+}
+
+/** «نعم، ما زال متوفرًا.»: a suggestion Jassim showed in this party's deal card, sent as a Jassim draft. */
+async function dealSuggestionDraft(input: Input & { actorId: string }, sets: Awaited<ReturnType<typeof recentSets>>): Promise<Turn | undefined> {
+  if (!dealThreadEnabled()) return undefined;
+  const inquiryId = threadInView(sets, input.actorId);
+  const inquiry = inquiryId ? await inquiryForParty(input.actorId, inquiryId) : undefined;
+  if (!inquiry || inquiry.marketId !== input.market.id) return undefined;
+  const view = await dealThreadView(inquiry, input.actorId, input.market);
+  const chosen = view.suggestions.find((suggestion) => suggestion.text === input.message.trim());
+  if (!chosen) return undefined;
+  return draft(input, { kind: "INQUIRY", inquiryId: inquiry.id }, chosen.text, "DINAR_DRAFT_APPROVED", `اقتراح من جاسم؛ سأرسله إلى ${chosen.role === "SELLER" ? "المشتري" : "البائع"} بعد موافقتك:`);
 }
 
 type AssignedSellerInquiry = {
@@ -539,7 +569,7 @@ async function askSeller(input: Input & { actorId: string }, question: string, c
   const facts = (await listingFacts(listingId))!;
   const normalized = normalizeInquiryText(question);
   if (!normalized) return notice(`ما سؤالك لبائع «${facts.title}»؟ مثل «اسأل البائع هل يوصل إلى إربد». لم يُرسل شيء.`, {}, listingId);
-  if (containsPriceOffer(question) || containsPriceOffer(normalized)) return notice(PRICE_SEPARATION, { failure: "PRICE_OFFER" }, listingId);
+  if (containsPriceOffer(question) || containsPriceOffer(normalized)) return (await dealPriceRedirect(input.actorId, target, question)) ?? notice(PRICE_SEPARATION, { failure: "PRICE_OFFER" }, listingId);
   const quantity = /(?:عنده|عندكم|لديه|لديكم|يتوفر|تتوفر|متوفر|متوفره|في|فيه|يقدر|يوفر|توفير|كميه)/u.test(normalized) ? Number(normalized.match(QUANTITY)?.[1]) : NaN;
   const wantsConfirmation = CONFIRM_WANTED.test(normalized);
   if (Number.isInteger(quantity) && quantity > 0) {
@@ -678,6 +708,8 @@ export async function executeInquiryTurn(input: Input & { employeeInquiryId?: st
   }
 
   // ── Outgoing messages: always a review first.
+  const suggested = await dealSuggestionDraft(actor, sets);
+  if (suggested) return suggested;
   if (isBestPriceRequest(input.message)) return null; // the negotiation authority handles price requests
   // A «don't send until I approve» clause is honoured by the review itself and dropped from the text.
   const held = HOLD_CLAUSE.test(input.message) ? { ...actor, message: input.message.replace(HOLD_CLAUSE, "") } : actor;
@@ -803,7 +835,7 @@ export async function composeInquiryPayload(payload: Record<string, unknown>, ac
       status: status === "SUPERSEDED" ? "EXPIRED" : status,
     };
   }
-  return { view: "NOTICE", notice: typeof payload.notice === "string" ? payload.notice : "", ...(payload.fact ? { fact: payload.fact } : {}), ...(payload.failure ? { failure: payload.failure } : {}) };
+  return { view: "NOTICE", notice: typeof payload.notice === "string" ? payload.notice : "", ...(payload.fact ? { fact: payload.fact } : {}), ...(payload.failure ? { failure: payload.failure } : {}), ...(Array.isArray(payload.suggestions) ? { suggestions: payload.suggestions } : {}) };
 }
 
 export const refreshInquiryPayload = (payload: Record<string, unknown>, actorId: string, market: Market) =>

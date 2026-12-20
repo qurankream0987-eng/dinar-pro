@@ -32,6 +32,7 @@ import { assertSellerEmployeeCapabilityTx } from "./business-delegations";
 import type { SellerEmployeeCapability } from "./business-delegations";
 import { logger } from "./logger";
 import { enqueueBuyerInterestEmailBestEffort } from "./notification-email-outbox";
+import { DEAL_THREAD_EXPIRED_MESSAGE, DEAL_THREAD_IDLE_DAYS, dealThreadEnabled, dealThreadView, settleDealThread } from "./deal-thread";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type MarketRef = { id: string; minorUnitScale: number; currencyCode: string };
@@ -106,15 +107,17 @@ export async function resolveRelationship(actorId: string, market: { id: string 
     if (!listing || listing.marketId !== market.id) throw fail(404, "الإعلان غير موجود في سوقك الحالي", "WRONG_LISTING");
     if (listing.sellerId === actorId) throw fail(409, "هذا إعلانك؛ لا يمكنك مراسلة نفسك", "OWN_LISTING");
     if (listing.status !== "PUBLISHED") throw fail(409, "الإعلان غير منشور حاليًا، فلا يمكن مراسلة بائعه عبره", "LISTING_UNAVAILABLE");
-    const [open] = await tx
+    const [found] = await tx
       .select()
       .from(marketplaceInquiries)
       .where(and(eq(marketplaceInquiries.listingId, listing.id), eq(marketplaceInquiries.buyerId, actorId), notInArray(marketplaceInquiries.status, ["CLOSED", "BLOCKED"])));
+    const open = await liveThread(found, tx);
     return { listingId: listing.id, marketId: listing.marketId, buyerId: actorId, sellerId: listing.sellerId, actorRole: "BUYER", relationship: open?.relationship ?? "LISTING_INQUIRY", ...(open ? { inquiry: open } : {}) };
   }
   if (target.kind === "INQUIRY") {
-    const [inquiry] = await tx.select().from(marketplaceInquiries).where(eq(marketplaceInquiries.id, target.inquiryId));
-    if (!inquiry || (inquiry.buyerId !== actorId && inquiry.sellerId !== actorId)) throw fail(404, "الاستفسار غير موجود", "UNAUTHORIZED_INQUIRY");
+    const [stored] = await tx.select().from(marketplaceInquiries).where(eq(marketplaceInquiries.id, target.inquiryId));
+    if (!stored || (stored.buyerId !== actorId && stored.sellerId !== actorId)) throw fail(404, "الاستفسار غير موجود", "UNAUTHORIZED_INQUIRY");
+    const inquiry = await settleDealThread(stored, new Date(), tx);
     if (inquiry.marketId !== market.id) throw fail(409, "هذا الاستفسار في سوق آخر؛ انتقل إلى سوقه للمتابعة", "CROSS_MARKET");
     return {
       listingId: inquiry.listingId, marketId: inquiry.marketId, buyerId: inquiry.buyerId, sellerId: inquiry.sellerId,
@@ -128,10 +131,11 @@ export async function resolveRelationship(actorId: string, market: { id: string 
       : await tx.select({ id: orders.id, listingId: sql<string>`${orders.data} -> 'items' -> 0 ->> 'listingId'`, marketId: orders.marketId, buyerId: orders.buyerId, sellerId: orders.sellerId }).from(orders).where(eq(orders.id, target.orderId));
   if (!row || (row.buyerId !== actorId && row.sellerId !== actorId) || !row.listingId) throw fail(404, "لا توجد علاقة تجارية بينك وبين هذا الطرف", "NO_RELATIONSHIP");
   if (row.marketId !== market.id) throw fail(409, "هذه العلاقة في سوق آخر", "CROSS_MARKET");
-  const [open] = await tx
+  const [found] = await tx
     .select()
     .from(marketplaceInquiries)
     .where(and(eq(marketplaceInquiries.listingId, row.listingId), eq(marketplaceInquiries.buyerId, row.buyerId), notInArray(marketplaceInquiries.status, ["CLOSED", "BLOCKED"])));
+  const open = await liveThread(found, tx);
   return {
     listingId: row.listingId, marketId: row.marketId, buyerId: row.buyerId, sellerId: row.sellerId,
     actorRole: row.sellerId === actorId ? "SELLER" : "BUYER",
@@ -139,6 +143,13 @@ export async function resolveRelationship(actorId: string, market: { id: string 
     ...(target.kind === "NEGOTIATION" ? { negotiationId: row.id } : { orderId: row.id }),
     ...(open ? { inquiry: open } : {}),
   };
+}
+
+/** An open thread that is due (deal thread: idle or listing ended) is closed first and not reused. */
+async function liveThread(row: InquiryRow | undefined, tx: Tx | typeof db) {
+  if (!row) return undefined;
+  const settled = await settleDealThread(row, new Date(), tx);
+  return settled.status === "CLOSED" || settled.status === "BLOCKED" ? undefined : settled;
 }
 
 async function userStatuses(ids: string[], tx: Tx | typeof db = db) {
@@ -332,7 +343,10 @@ export async function submitInquiryMessage(input: {
       if (problem) throw fail(400, problem, "INVALID_BODY");
     }
     if (inquiry && ["CLOSED", "BLOCKED"].includes(inquiry.status)) {
-      if (input.target.kind === "INQUIRY") throw fail(409, inquiry.status === "BLOCKED" ? "المراسلة في هذا الاستفسار موقوفة" : "هذا الاستفسار مغلق؛ ابدأ استفسارًا جديدًا من الإعلان", "INQUIRY_CLOSED");
+      if (input.target.kind === "INQUIRY") {
+        const expired = dealThreadEnabled() && inquiry.status === "CLOSED" && now.getTime() - inquiry.lastMessageAt.getTime() >= DEAL_THREAD_IDLE_DAYS * 86_400_000;
+        throw fail(409, inquiry.status === "BLOCKED" ? "المراسلة في هذا الاستفسار موقوفة" : expired ? DEAL_THREAD_EXPIRED_MESSAGE : "هذا الاستفسار مغلق؛ ابدأ استفسارًا جديدًا من الإعلان", expired ? "DEAL_THREAD_EXPIRED" : "INQUIRY_CLOSED");
+      }
       inquiry = undefined;
     }
     if (!inquiry) {
@@ -482,7 +496,8 @@ const STATUS_LABELS: Record<string, string> = {
 };
 
 /** One party's view, rebuilt from the thread on every read. */
-export async function inquiryView(inquiry: InquiryRow, actorId: string, market: MarketRef) {
+export async function inquiryView(stored: InquiryRow, actorId: string, market: MarketRef) {
+  const inquiry = await settleDealThread(stored);
   const role: InquiryRole = inquiry.sellerId === actorId ? "SELLER" : "BUYER";
   const awaitingMe = (role === "SELLER" && inquiry.status === "AWAITING_SELLER") || (role === "BUYER" && inquiry.status === "AWAITING_BUYER");
   const [listing] = await db.select().from(offers).where(eq(offers.id, inquiry.listingId));
@@ -549,6 +564,7 @@ export async function inquiryView(inquiry: InquiryRow, actorId: string, market: 
     notification: { status: notificationStatus, label: notificationLabels[notificationStatus] ?? notificationLabels.FAILED },
     privacyNote: "لا تُشارك أرقام الهواتف أو العناوين عبر الاستفسار. الاستفسار ليس عرض سعر ولا طلب شراء ولا يغيّر المخزون.",
     currencyCode: market.currencyCode,
+    ...(dealThreadEnabled() ? { deal: await dealThreadView(inquiry, actorId, market) } : {}),
   };
 }
 export type InquiryView = Awaited<ReturnType<typeof inquiryView>>;
@@ -573,7 +589,7 @@ export async function closeInquiry(inquiry: InquiryRow, actorId: string, block =
     .where(and(eq(marketplaceInquiries.id, inquiry.id), notInArray(marketplaceInquiries.status, ["CLOSED", "BLOCKED"])))
     .returning();
   if (!row) return false;
-  await db.insert(marketplaceInquiryEvents).values({ id: randomUUID(), inquiryId: inquiry.id, eventType: block ? "INQUIRY_BLOCKED" : "INQUIRY_CLOSED", actorRole: role, actorId });
+  await db.insert(marketplaceInquiryEvents).values({ id: randomUUID(), inquiryId: inquiry.id, eventType: block ? "INQUIRY_BLOCKED" : "INQUIRY_CLOSED", actorRole: role, actorId, detail: { reason: block ? "PARTY_BLOCKED" : "PARTY_CLOSED" } });
   return true;
 }
 

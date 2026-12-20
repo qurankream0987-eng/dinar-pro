@@ -63,6 +63,33 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
           ))}
         </ol>
       )}
+      {inquiry.deal && (
+        <div className="space-y-2 rounded-lg border border-border bg-background p-3" data-testid="deal-thread" data-open={inquiry.deal.open ? "true" : "false"}>
+          <p className="flex flex-wrap items-center gap-2 text-xs"><Chip tone="primary">محادثة الصفقة</Chip>{inquiry.deal.expiryLabel && <span className="text-muted-foreground" data-testid="deal-expiry">{inquiry.deal.expiryLabel}</span>}</p>
+          {inquiry.deal.closedLabel && <p role="status" className="text-xs" data-testid="deal-closed" data-reason={inquiry.deal.closedReason ?? ""}>{inquiry.deal.closedLabel}</p>}
+          {inquiry.deal.offer && <p className="text-xs" data-testid="deal-offer"><b>{inquiry.deal.offer.statusLabel}</b> <bdi>{inquiry.deal.offer.amountLabel}</bdi></p>}
+          {inquiry.deal.summary.length > 0 && (
+            <div className="text-xs text-muted-foreground" data-testid="deal-summary">
+              <p className="font-medium text-foreground">ملخص جاسم</p>
+              <ul className="list-inside list-disc">{inquiry.deal.summary.map((line, index) => <li key={index} dir="auto">{line}</li>)}</ul>
+            </div>
+          )}
+          {inquiry.deal.suggestions.length > 0 && send && (
+            <div className="flex flex-wrap gap-2" aria-label="اقتراحات جاسم" data-testid="deal-suggestions">
+              {inquiry.deal.suggestions.map((suggestion) => (
+                <Button key={suggestion.text} size="sm" variant="ghost" onClick={() => send(suggestion.text)} data-testid="deal-suggestion">{suggestion.text}</Button>
+              ))}
+            </div>
+          )}
+          {inquiry.deal.suggestions.length > 0 && send && <p className="text-[11px] text-muted-foreground">اقتراحات جاسم لا تُرسل إلا بعد أن تراجعها وتوافق عليها.</p>}
+          <p className="text-[11px] text-muted-foreground">{inquiry.deal.privacyNote}</p>
+        </div>
+      )}
+      {inquiry.view === "NOTICE" && inquiry.suggestions && inquiry.suggestions.length > 0 && send && (
+        <div className="flex flex-wrap gap-2" data-testid="inquiry-notice-suggestions">
+          {inquiry.suggestions.map((suggestion) => <Button key={suggestion.text} size="sm" onClick={() => send(suggestion.text)}>{suggestion.text}</Button>)}
+        </div>
+      )}
       {inquiry.statusLabel && <p role="status" className="text-xs" data-testid="inquiry-status">{inquiry.statusLabel}</p>}
       {inquiry.view === "INCOMING" && inquiry.awaitingMe && send && <p className="text-xs text-muted-foreground">اكتب ردك في المحادثة، وسأعرضه عليك قبل إرساله كما هو.</p>}
       {inquiry.items && (
