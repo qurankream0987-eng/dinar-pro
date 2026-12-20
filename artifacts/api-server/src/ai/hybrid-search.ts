@@ -29,7 +29,8 @@ export interface FusedResult {
 
 export interface VectorIndexAdapter {
   embedQuery(text: string): Promise<number[]>;
-  searchNearest(input: { marketId: string; vector: number[]; limit: number }): Promise<RankedCandidate[]>;
+  /** candidateIds: the lexical candidates; an adapter may rank only those. */
+  searchNearest(input: { marketId: string; vector: number[]; limit: number; candidateIds?: readonly string[] }): Promise<RankedCandidate[]>;
 }
 
 export function cosineSimilarity(a: readonly number[], b: readonly number[]): number {
@@ -120,6 +121,12 @@ export function hybridSearchEnabled(env: NodeJS.ProcessEnv = process.env): boole
   return env.DINAR_HYBRID_SEARCH === "true" && semanticAdapter !== undefined;
 }
 
+/** DINAR_HYBRID_SEARCH_TIMEOUT_MS (100–2000, default 400): the most the stage may add to a search. */
+export function hybridTimeoutMs(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.DINAR_HYBRID_SEARCH_TIMEOUT_MS);
+  return Number.isInteger(value) && value >= 100 && value <= 2000 ? value : 400;
+}
+
 export type HybridStageOutcome =
   | { applied: true; order: string[] }
   | { applied: false; reason: "DISABLED" | "NO_QUERY" | "NO_CANDIDATES" | "ADAPTER_FAILED" | "TIMEOUT" };
@@ -138,11 +145,11 @@ export async function semanticRerank(input: {
   if (input.lexicalIds.length < 2) return { applied: false, reason: "NO_CANDIDATES" };
   const allowed = new Set(input.lexicalIds);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<"TIMEOUT">((resolve) => { timer = setTimeout(() => resolve("TIMEOUT"), input.timeoutMs ?? 400); });
+  const timeout = new Promise<"TIMEOUT">((resolve) => { timer = setTimeout(() => resolve("TIMEOUT"), input.timeoutMs ?? hybridTimeoutMs(input.env)); });
   try {
     const work = (async () => {
       const vector = await adapter.embedQuery(query);
-      return adapter.searchNearest({ marketId: input.marketId, vector, limit: Math.min(200, input.lexicalIds.length * 2) });
+      return adapter.searchNearest({ marketId: input.marketId, vector, limit: Math.min(200, input.lexicalIds.length * 2), candidateIds: input.lexicalIds });
     })();
     const nearest = await Promise.race([work, timeout]);
     if (nearest === "TIMEOUT") return { applied: false, reason: "TIMEOUT" };

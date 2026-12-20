@@ -16,8 +16,10 @@ import { createWebFrontend } from "./lib/web-frontend";
 import { googleClientId } from "./lib/google-identity";
 import { driverLocationSharingEnabled, firstPartyTrackingProvider } from "./lib/driver-location";
 import { receiveWhopWebhook } from "./lib/whop/webhooks";
+import { registerSemanticSearch } from "./ai/semantic-embeddings";
 
 const app: Express = express();
+registerSemanticSearch();
 const listingPhotoSuggestionProvider =
   createDevelopmentListingPhotoSuggestionProvider();
 if (listingPhotoSuggestionProvider)

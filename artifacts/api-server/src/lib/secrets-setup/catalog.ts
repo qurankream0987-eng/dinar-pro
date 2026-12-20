@@ -104,13 +104,13 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
   },
   {
     id: "embeddings", provider: "Embeddings (عبر OpenRouter أو Vercel AI Gateway)", purpose: "البحث الدلالي (pgvector)", status: "CONFIGURABLE",
-    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/hybrid-search.ts"], planned: true,
+    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/semantic-embeddings.ts"],
     fields: [
       c("DINAR_EMBEDDINGS_ENDPOINT", "البوابة", { options: ["OPENROUTER", "VERCEL"], required: true }),
       c("DINAR_EMBEDDINGS_MODEL", "اسم نموذج التضمين", { required: true }),
     ],
     lockedNames: ["DINAR_HYBRID_SEARCH"],
-    notes: ["يستخدم مفتاح البوابة المختارة نفسه، بلا مزوّد جديد. التشغيل (DINAR_HYBRID_SEARCH) لا يُكتب من هنا. يُقرأ في خطوة البحث الدلالي."],
+    notes: ["يستخدم مفتاح البوابة المختارة نفسه، بلا مزوّد جديد. التشغيل (DINAR_HYBRID_SEARCH=true) لا يُكتب من هنا؛ يضبطه المالك في Railway ثم يُعاد النشر."],
   },
   {
     id: "web-search", provider: "Brave / Tavily / Google CSE / SearXNG", purpose: "البحث في الويب داخل المحادثة", status: "CONFIGURABLE",
