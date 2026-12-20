@@ -83,6 +83,7 @@ import {
   PHONE_VERIFICATION_CODE_TTL_MS,
   PHONE_VERIFICATION_MAX_ATTEMPTS,
 } from "./phone-verification";
+import { acceptancePhoneVerificationOff } from "./acceptance-phone-verification";
 const scrypt = (password: string, salt: string, length: number, options: any) =>
   new Promise<Buffer>((resolve, reject) =>
     scryptCallback(password, salt, length, options, (error, key) =>
@@ -90,8 +91,9 @@ const scrypt = (password: string, salt: string, length: number, options: any) =>
     ),
   );
 const phoneVerificationRequired = () =>
-  process.env.NODE_ENV !== "development" ||
-  process.env.BDINAR_REQUIRE_PHONE_VERIFICATION === "1";
+  (process.env.NODE_ENV !== "development" ||
+    process.env.BDINAR_REQUIRE_PHONE_VERIFICATION === "1") &&
+  !acceptancePhoneVerificationOff();
 /**
  * Owner decision 2026-11-26 (no SMS provider at launch): DINAR_PHONE_VERIFICATION_MODE=
  * DEFERRED_WITH_VERIFIED_EMAIL lets an account hold a session when its EMAIL is verified (by Google)
@@ -283,6 +285,9 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     // Whether a new account can be created with a phone number (SMS available, or development).
     // False in deferred mode: new accounts are created with Google instead.
     phoneSignup: !phoneVerificationRequired() || getPhoneVerificationProvider() !== undefined,
+    // Whether sign-up and sign-in ask for a phone code (false in development, or in Acceptance
+    // with DINAR_ACCEPTANCE_PHONE_VERIFICATION_OFF). It grants nothing; the server decides.
+    phoneVerification: phoneVerificationRequired(),
     // G-13: whether the client may offer PDF catalog upload (DINAR_CATALOG_IMPORT, off by default).
     catalogImport: catalogImportEnabled(),
     // G-16: CONTACT_FIRST (1.0 default) hides order-only entries such as «طلباتي».
