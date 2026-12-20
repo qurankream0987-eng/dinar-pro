@@ -175,6 +175,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0114 (2026-12-19, batch 1): listing views, requests for quotes and the services request board;
   // five new tables, no existing row changes.
   { tag: "0114_views_rfq_service_requests", sha256: "004430555021a3c45a81090b405133e1a77888fec57d58382a2589404aea083c" },
+  // 0115 (2026-12-20, step 3): listing_embeddings for the semantic search stage; one additive table.
+  { tag: "0115_listing_embeddings", sha256: "7522ec7acbe92e873638c7f6a02f811c8c8bb67b4ba4d190d4610b5bd115a3eb" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

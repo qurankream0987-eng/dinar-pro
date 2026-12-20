@@ -1513,6 +1513,12 @@ export function endpointSlotEnv(endpoint: EndpointName, model: string, env: Node
   return scoped;
 }
 
+/** The endpoint's URL and key for a non-chat call (embeddings); undefined when not usable here. */
+export function endpointCredentials(endpoint: string, env: NodeJS.ProcessEnv = process.env): { baseURL: string; apiKey: string } | undefined {
+  if (!catalogEndpointConfigured(endpoint, env) || !isCatalogEndpoint(endpoint)) return undefined;
+  return { baseURL: ENDPOINTS[endpoint].baseURL(env)!, apiKey: env[ENDPOINTS[endpoint].key]! };
+}
+
 /** True when the endpoint has its key (and account) here and is permitted in this deployment. */
 export function catalogEndpointConfigured(endpoint: string, env: NodeJS.ProcessEnv = process.env): boolean {
   if (!isCatalogEndpoint(endpoint)) return false;

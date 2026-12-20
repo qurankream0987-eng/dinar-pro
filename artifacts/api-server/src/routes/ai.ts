@@ -129,6 +129,7 @@ import {
   TranscribeAiVoiceMessageResponse,
 } from "@workspace/api-zod";
 import { requireAuth } from "../lib/auth";
+import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
   consumeRateLimit,
@@ -1498,6 +1499,32 @@ router.post("/ai/preview", async (req, res) => {
       },
     ],
   });
+});
+
+// Voice output: the server says which engine reads replies; BROWSER means the device does it.
+router.get("/ai/speech-config", requireAuth, (_req, res) => {
+  const engine = speechEngine();
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ engine, maxChars: speechMaxChars(engine) });
+});
+
+const SpeechInput = z.object({ text: z.string().min(1).max(PIPER_TTS_MAX_CHARS) }).strict();
+router.post("/ai/speech", requireAuth, async (req, res): Promise<void> => {
+  const parsed = SpeechInput.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "نص غير صالح للقراءة." });
+    return;
+  }
+  const result = await synthesizeSpeech({ text: parsed.data.text, accountId: req.actor!.id });
+  if (!result.ok) {
+    // The client reads the text with the device's own voice instead; nothing was charged.
+    res.status(result.reason === "DAILY_LIMIT" ? 429 : result.reason === "NOT_ARABIC" || result.reason === "TOO_LONG" ? 422 : 503).json({ error: "القراءة الصوتية من الخادم غير متاحة الآن.", code: result.reason });
+    return;
+  }
+  res.setHeader("Content-Type", result.contentType);
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Speech-Engine", result.engine);
+  res.send(result.audio);
 });
 
 router.post("/ai/conversations", requireAuth, async (req, res) => {

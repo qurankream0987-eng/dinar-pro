@@ -3,7 +3,7 @@
  * Additive only: four new tables, no change to an existing row.
  */
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, timestamp, date, uniqueIndex, index, check, primaryKey } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision } from "drizzle-orm/pg-core";
 import { markets, offers, users } from "./index";
 
 /**
@@ -130,5 +130,29 @@ export const serviceRequestResponses = pgTable(
     index("service_request_responses_provider_idx").on(t.providerId, t.createdAt),
     check("service_request_responses_message_valid", sql`char_length(${t.message}) BETWEEN 1 AND 1000`),
     check("service_request_responses_price_valid", sql`${t.priceMinor} IS NULL OR ${t.priceMinor} >= 1`),
+  ],
+);
+
+/**
+ * 0115 (2026-12-20): one stored embedding per listing for the semantic search stage, which only
+ * reorders what the lexical search admitted. `source_hash` is the SHA-256 of the embedded text and
+ * model, so an edited listing or a changed model is re-embedded instead of served stale.
+ */
+export const listingEmbeddings = pgTable(
+  "listing_embeddings",
+  {
+    listingId: text("listing_id").primaryKey().references(() => offers.id, { onDelete: "cascade" }),
+    marketId: text("market_id").notNull(),
+    model: text("model").notNull(),
+    dimensions: integer("dimensions").notNull(),
+    embedding: doublePrecision("embedding").array().notNull(),
+    sourceHash: text("source_hash").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("listing_embeddings_market_idx").on(t.marketId),
+    check("listing_embeddings_dimensions_valid", sql`${t.dimensions} BETWEEN 16 AND 4096`),
+    check("listing_embeddings_vector_valid", sql`cardinality(${t.embedding}) = ${t.dimensions}`),
+    check("listing_embeddings_source_hash_valid", sql`char_length(${t.sourceHash}) = 64`),
   ],
 );

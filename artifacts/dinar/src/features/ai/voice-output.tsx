@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Square, Volume2 } from "lucide-react";
 
 /**
- * Batch 2 (A1, A2): reading a reply aloud in the browser and the composer's optional
- * "send the transcript at once". Both run on the device only: the browser's own speech engine
- * reads the text already on screen, and nothing is sent to the server.
+ * Batch 2 (A1, A2) and step 3: reading a reply aloud and the composer's optional "send the
+ * transcript at once". «استمع» uses the server voice the owner chose (Groq Orpheus or Piper) for
+ * Arabic when one is offered, and the device's own voice otherwise or when the server voice fails.
  */
 
 type SpeechHost = {
@@ -37,10 +37,81 @@ export type BrowserSpeech = NonNullable<ReturnType<typeof browserSpeech>>;
 export const speechLanguage = (text: string) => (/[\u0600-\u06FF]/u.test(text) ? "ar" : "en");
 
 /** «استمع»: reads the visible reply text; pressed again it stops. Hidden when unsupported. */
-export function ListenButton({ text, speech = browserSpeech() }: { text: string; speech?: BrowserSpeech }) {
+/** The server voice (Groq Orpheus or Piper), injected so this file needs no network client. */
+export type SpeechServer = {
+  config(): Promise<{ engine: string; maxChars: number }>;
+  speak(text: string): Promise<Blob>;
+};
+/** Plays one audio clip; `done` settles when it ends or fails. */
+export type AudioPlayer = (clip: Blob) => { done: Promise<void>; stop(): void };
+
+/** Client copy of the server's segmenting: sentence, then word boundaries, at most `max` characters. */
+export function speechSegments(text: string, max: number): string[] {
+  const out: string[] = [];
+  for (const sentence of text.replace(/\s+/gu, " ").trim().split(/(?<=[.!؟?،:\n])\s+/u)) {
+    let rest = sentence;
+    while (rest.length > max) {
+      const cut = rest.lastIndexOf(" ", max);
+      const at = cut > max / 2 ? cut : max;
+      out.push(rest.slice(0, at).trim());
+      rest = rest.slice(at).trim();
+    }
+    if (!rest) continue;
+    const last = out.at(-1);
+    if (last !== undefined && last.length + 1 + rest.length <= max) out[out.length - 1] = `${last} ${rest}`;
+    else out.push(rest);
+  }
+  return out.filter(Boolean);
+}
+
+/**
+ * Reads `text` aloud: the server voice for Arabic when the server offers one, segment by segment;
+ * the device's own voice otherwise, and for whatever is left the moment the server voice fails.
+ * Resolves when reading ends or `control.stopped()` turns true.
+ */
+export async function readAloud(input: {
+  text: string;
+  speech?: BrowserSpeech;
+  server?: SpeechServer;
+  play?: AudioPlayer;
+  control: { stopped(): boolean; onStop(stop: () => void): void };
+}): Promise<"SERVER" | "BROWSER" | "NONE"> {
+  const { text, speech, server, play, control } = input;
+  const viaBrowser = (rest: string) =>
+    speech ? new Promise<"BROWSER">((resolve) => { control.onStop(() => speech.stop()); speech.speak(rest, () => resolve("BROWSER")); }) : Promise.resolve("NONE" as const);
+  const config = server && play && speechLanguage(text) === "ar" ? await server.config().catch(() => undefined) : undefined;
+  if (!config || config.engine === "BROWSER" || config.maxChars < 1) return viaBrowser(text);
+  const segments = speechSegments(text, config.maxChars);
+  for (const [index, segment] of segments.entries()) {
+    if (control.stopped()) return "SERVER";
+    let clip: Blob;
+    try {
+      clip = await server!.speak(segment);
+    } catch {
+      return control.stopped() ? "SERVER" : viaBrowser(segments.slice(index).join(" "));
+    }
+    if (control.stopped()) return "SERVER";
+    const playback = play!(clip);
+    control.onStop(() => playback.stop());
+    await playback.done;
+  }
+  return "SERVER";
+}
+
+export function ListenButton({ text, speech = browserSpeech(), server, play }: { text: string; speech?: BrowserSpeech; server?: SpeechServer; play?: AudioPlayer }) {
   const [speaking, setSpeaking] = useState(false);
-  useEffect(() => () => { if (speaking) speech?.stop(); }, [speaking, speech]);
-  if (!speech || !text.trim()) return null;
+  const run = useRef<{ stopped: boolean; stops: Array<() => void> } | null>(null);
+  const stop = () => {
+    const current = run.current;
+    run.current = null;
+    if (current) {
+      current.stopped = true;
+      for (const halt of current.stops) halt();
+    }
+    speech?.stop();
+  };
+  useEffect(() => () => stop(), []);
+  if ((!speech && !(server && play)) || !text.trim()) return null;
   return (
     <button
       type="button"
@@ -51,12 +122,15 @@ export function ListenButton({ text, speech = browserSpeech() }: { text: string;
       title={speaking ? "إيقاف القراءة" : "استمع"}
       onClick={() => {
         if (speaking) {
-          speech.stop();
+          stop();
           setSpeaking(false);
           return;
         }
+        const current = { stopped: false, stops: [] as Array<() => void> };
+        run.current = current;
         setSpeaking(true);
-        speech.speak(text, () => setSpeaking(false));
+        void readAloud({ text, speech, server, play, control: { stopped: () => current.stopped, onStop: (halt) => current.stops.push(halt) } })
+          .finally(() => { if (run.current === current) { run.current = null; setSpeaking(false); } });
       }}
     >
       {speaking ? <Square size={15} aria-hidden /> : <Volume2 size={16} aria-hidden />}

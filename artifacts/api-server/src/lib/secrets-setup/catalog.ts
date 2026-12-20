@@ -103,14 +103,25 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     notes: ["للتقييم فقط: لا يُستخدم أبداً في الإنتاج، حتى لو وُضع المفتاح."],
   },
   {
-    id: "embeddings", provider: "Embeddings (عبر OpenRouter أو Vercel AI Gateway)", purpose: "البحث الدلالي (pgvector)", status: "CONFIGURABLE",
-    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/hybrid-search.ts"], planned: true,
+    id: "embeddings", provider: "Embeddings (عبر OpenRouter أو Vercel AI Gateway)", purpose: "البحث الدلالي (داخل قاعدة البيانات، بلا إضافات)", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/semantic-embeddings.ts"],
     fields: [
       c("DINAR_EMBEDDINGS_ENDPOINT", "البوابة", { options: ["OPENROUTER", "VERCEL"], required: true }),
       c("DINAR_EMBEDDINGS_MODEL", "اسم نموذج التضمين", { required: true }),
     ],
     lockedNames: ["DINAR_HYBRID_SEARCH"],
-    notes: ["يستخدم مفتاح البوابة المختارة نفسه، بلا مزوّد جديد. التشغيل (DINAR_HYBRID_SEARCH) لا يُكتب من هنا. يُقرأ في خطوة البحث الدلالي."],
+    notes: ["يستخدم مفتاح البوابة المختارة نفسه، بلا مزوّد جديد. التشغيل (DINAR_HYBRID_SEARCH=true) لا يُكتب من هنا؛ يضبطه المالك في Railway ثم يُعاد النشر."],
+  },
+  {
+    id: "voice-output", provider: "صوت «استمع» (المتصفح / Groq Orpheus / Piper)", purpose: "قراءة ردود جاسم بصوت عربي", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/lib/voice-speech.ts", "deploy/piper-tts/README.md"],
+    fields: [
+      c("DINAR_TTS_ENGINE", "محرك الصوت", { options: ["BROWSER", "GROQ", "PIPER"] }),
+      c("DINAR_GROQ_TTS_VOICE", "صوت Groq", { options: ["abdullah", "fahad", "sultan", "lulwa", "noura", "aisha"] }),
+      c("DINAR_PIPER_TTS_URL", "عنوان خدمة Piper الداخلي"),
+      c("DINAR_PIPER_VOICE", "صوت Piper"),
+    ],
+    notes: ["GROQ يستخدم مفتاح Groq نفسه، وإذا تعذّر ينتقل إلى Piper ثم إلى صوت الجهاز. خدمة Piper منفصلة (deploy/piper-tts) ولا تُنشر إلا بموافقة المالك."],
   },
   {
     id: "web-search", provider: "Brave / Tavily / Google CSE / SearXNG", purpose: "البحث في الويب داخل المحادثة", status: "CONFIGURABLE",

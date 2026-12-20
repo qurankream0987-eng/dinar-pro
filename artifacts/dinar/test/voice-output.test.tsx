@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { browserSpeech, ListenButton, readVoiceAutoSend, speechLanguage, transcriptAction, VoiceAutoSendToggle, writeVoiceAutoSend } from "../src/features/ai/voice-output";
+import { browserSpeech, ListenButton, readAloud, readVoiceAutoSend, speechLanguage, speechSegments, transcriptAction, VoiceAutoSendToggle, writeVoiceAutoSend } from "../src/features/ai/voice-output";
 
 function fakeHost() {
   const spoken: Array<{ text: string; lang: string }> = [];
@@ -66,4 +66,54 @@ test("A2: off by default; sends only when chosen and the chat can send", () => {
   const html = renderToStaticMarkup(<VoiceAutoSendToggle checked={false} onChange={() => {}} />);
   assert.match(html, /أرسل النص المحوّل فورًا/);
   assert.doesNotMatch(html, /checked=""/);
+});
+
+// ---------------------------------------------------------------- step 3: server voice
+const blob = (text: string) => new Blob([text]);
+const control = () => { let stopped = false; const stops: Array<() => void> = []; return { c: { stopped: () => stopped, onStop: (f: () => void) => stops.push(f) }, stop: () => { stopped = true; stops.forEach((f) => f()); } }; };
+const player = (played: string[]) => ((clip: Blob) => ({ done: clip.text().then((t) => { played.push(t); }), stop() {} }));
+
+test("V1: Arabic is read by the server voice segment by segment; the device voice is not used", async () => {
+  const { host, spoken } = fakeHost();
+  const asked: string[] = [];
+  const played: string[] = [];
+  const server = { config: async () => ({ engine: "GROQ", maxChars: 20 }), speak: async (t: string) => { asked.push(t); return blob(t); } };
+  const text = "مرحبا بك. هذه جملة ثانية أطول قليلا من الحد.";
+  assert.equal(await readAloud({ text, speech: browserSpeech(host as any), server, play: player(played), control: control().c }), "SERVER");
+  assert.ok(asked.length >= 2 && asked.every((s) => s.length <= 20));
+  assert.deepEqual(played, asked);
+  assert.equal(spoken.length, 0);
+});
+
+test("V2: BROWSER engine, English text, a failing config or a failed segment fall back to the device voice", async () => {
+  const run = async (server: any, text = "مرحبا بك. جملة ثانية هنا.") => {
+    const { host, spoken } = fakeHost();
+    const result = readAloud({ text, speech: browserSpeech(host as any), server, play: player([]), control: control().c });
+    await new Promise((r) => setTimeout(r, 0));
+    return { result, spoken };
+  };
+  assert.equal((await run({ config: async () => ({ engine: "BROWSER", maxChars: 0 }), speak: async () => blob("x") })).spoken.length, 1);
+  assert.equal((await run({ config: async () => { throw new Error("401"); }, speak: async () => blob("x") })).spoken.length, 1);
+  const english = await run({ config: async () => ({ engine: "GROQ", maxChars: 200 }), speak: async () => { throw new Error("must not be asked"); } }, "Hello there");
+  assert.equal(english.spoken[0]?.lang, "en");
+  let calls = 0;
+  const failing = await run({ config: async () => ({ engine: "GROQ", maxChars: 12 }), speak: async (t: string) => { if (++calls > 1) throw new Error("429"); return blob(t); } });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(failing.spoken.length, 1, "the rest is read by the device");
+  assert.ok(failing.spoken[0]!.text.length > 0);
+});
+
+test("V3: stopping halts the server reading before the next segment", async () => {
+  const ctl = control();
+  const asked: string[] = [];
+  const server = { config: async () => ({ engine: "PIPER", maxChars: 10 }), speak: async (t: string) => { asked.push(t); ctl.stop(); return blob(t); } };
+  assert.equal(await readAloud({ text: "واحد اثنان ثلاثة أربعة خمسة ستة سبعة", server, play: player([]), control: ctl.c }), "SERVER");
+  assert.equal(asked.length, 1);
+});
+
+test("V4: segments never exceed the limit and keep every word", () => {
+  const text = "هذا نص طويل جدا يحتوي على كلمات كثيرة، ويجب أن يقسم بدقة! هل ينجح التقسيم؟ نعم.";
+  const parts = speechSegments(text, 25);
+  assert.ok(parts.every((p) => p.length <= 25));
+  assert.equal(parts.join(" ").replace(/\s+/g, " "), text);
 });

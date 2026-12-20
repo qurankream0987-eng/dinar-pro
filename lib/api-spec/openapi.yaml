@@ -1428,6 +1428,45 @@ paths:
           description: Voice transcription rate limit reached
         "503":
           description: Transcription service unavailable
+  /ai/speech-config:
+    get:
+      operationId: getAiSpeechConfig
+      tags: [ai]
+      summary: Which engine reads replies aloud (BROWSER means the device reads them)
+      responses:
+        "200":
+          description: The server-chosen speech engine and its per-segment character limit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AiSpeechConfig" }
+        "401":
+          description: Authentication required
+  /ai/speech:
+    post:
+      operationId: synthesizeAiSpeech
+      tags: [ai]
+      summary: Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AiSpeechInput" }
+      responses:
+        "200":
+          description: WAV audio; the text is not retained
+          content:
+            audio/wav:
+              schema: { type: string, format: binary }
+        "400":
+          description: Invalid text
+        "401":
+          description: Authentication required
+        "422":
+          description: Not Arabic or longer than the engine accepts; the device reads it instead
+        "429":
+          description: Daily voice limit reached; the device reads it instead
+        "503":
+          description: No server voice available; the device reads it instead
   /ai/preview:
     post:
       operationId: previewAiConversation
@@ -6044,6 +6083,19 @@ components:
     AiVoiceRecording:
       type: string
       description: Raw audio bytes sent with an audio media type.
+    AiSpeechConfig:
+      type: object
+      additionalProperties: false
+      required: [engine, maxChars]
+      properties:
+        engine: { type: string, enum: [BROWSER, GROQ, PIPER] }
+        maxChars: { type: integer, minimum: 0, maximum: 600 }
+    AiSpeechInput:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 600 }
     AiVoiceTranscriptionResponse:
       type: object
       additionalProperties: false
