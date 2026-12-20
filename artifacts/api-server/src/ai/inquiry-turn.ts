@@ -38,7 +38,7 @@ import {
   requireSellerEmployeeCapability,
   type SellerEmployeeSessionContext,
 } from "../lib/business-delegations";
-import { focusedListing, isBestPriceRequest } from "./negotiation-turn";
+import { executeNegotiationTurn, focusedListing, isBestPriceRequest } from "./negotiation-turn";
 import { dealThreadEnabled, dealThreadView, priceInText } from "../lib/deal-thread";
 import { latestListingSet } from "./buyer-turn";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
@@ -339,6 +339,56 @@ async function dealSuggestionDraft(input: Input & { actorId: string }, sets: Awa
   const chosen = view.suggestions.find((suggestion) => suggestion.text === input.message.trim());
   if (!chosen) return undefined;
   return draft(input, { kind: "INQUIRY", inquiryId: inquiry.id }, chosen.text, "DINAR_DRAFT_APPROVED", `اقتراح من جاسم؛ سأرسله إلى ${chosen.role === "SELLER" ? "المشتري" : "البائع"} بعد موافقتك:`);
+}
+
+// ─── Deal thread: spoken commands on the thread, inside the same conversation ─────
+// Normalized text (أ→ا, ة→ه, digits ASCII). «جاسم/دينار» and courtesy words may lead.
+const DEAL_LEAD = /^(?:(?:يا\s+)?(?:جاسم|دينار)\s+)?(?:(?:لو\s+سمحت|من\s+فضلك|ممكن|طيب)\s+)?/u;
+const PARTY = String.raw`(?:ال)?(?:بائع|بايع|مشتري|زبون|تاجر|عميل)`;
+const DEAL_SHOW = new RegExp(String.raw`^(?:اظهر|اعرض|افتح|وريني|ورني|ارني|رجع)\s+(?:لي\s+)?(?:ال)?(?:محادثه|محادثتي|دردشه|مراسله|رسائل)(?:\s+(?:مع\s+)?${PARTY})?$`, "u");
+const DEAL_SUMMARY = new RegExp(String.raw`^(?:لخص|ملخص)\s+(?:لي\s+)?(?:ال)?(?:محادثه|دردشه|مراسله|رسائل|صفقه)(?:\s+(?:مع\s+)?${PARTY})?$`, "u");
+const DEAL_SEND_PRICE = /^(?:ارسل|ابعث|قدم|اعرض)\s+(?:له|لها|عليه|عليها|للبائع|للمشتري)\s+(?:(?:هذا|هذي|هذه)\s+)?(?:(?:ال)?(?:سعر|عرض|مبلغ)\s*)?(?:ب\s*)?(\d+(?:\.\d+)?)?$/u;
+const DEAL_SEND_TEXT = /^(?:ارسل|ابعث|قل|قول|اكتب)\s+(?:له|لها)\s*(.+)$/u;
+
+/** The thread a spoken command means: the one in view, else the focused listing's, else the latest. */
+async function dealThreadFor(input: Input & { actorId: string }, sets: Awaited<ReturnType<typeof recentSets>>) {
+  const inView = threadInView(sets, input.actorId);
+  const viewed = inView ? await inquiryForParty(input.actorId, inView) : undefined;
+  if (viewed && viewed.marketId === input.market.id) return viewed;
+  const mine = await listInquiries(input.actorId, input.market, 10);
+  const listingId = await focusedListing({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, message: input.message });
+  return mine.find((row) => row.listingId === listingId) ?? mine[0];
+}
+
+async function dealCommand(input: Input & { actorId: string }, sets: Awaited<ReturnType<typeof recentSets>>, normalized: string): Promise<Turn | undefined> {
+  if (!dealThreadEnabled()) return undefined;
+  const text = normalized.replace(DEAL_LEAD, "");
+  const show = DEAL_SHOW.test(text);
+  const summary = DEAL_SUMMARY.test(text);
+  const price = text.match(DEAL_SEND_PRICE);
+  const said = price ? undefined : text.match(DEAL_SEND_TEXT);
+  if (!show && !summary && !price && !said) return undefined;
+  const thread = await dealThreadFor(input, sets);
+  if (!thread) return notice("لا توجد محادثة صفقة بعد. اسأل البائع عن منتج، مثل «اسأل البائع هل ما زال متوفرًا»، وسأفتح لك محادثة معه هنا. لم يُرسل شيء.");
+  const role = thread.sellerId === input.actorId ? "SELLER" : "BUYER";
+  const counterpart = ROLE_LABELS[role === "SELLER" ? "BUYER" : "SELLER"];
+  if (show || summary) {
+    const view = await dealThreadView(thread, input.actorId, input.market);
+    const prompt = summary
+      ? [`ملخص محادثتك مع ${counterpart}:`, ...view.summary.map((line) => `• ${line}`), view.closedLabel ?? view.expiryLabel ?? ""].filter(Boolean).join("\n")
+      : `محادثتك مع ${counterpart}. اكتب ردك هنا، أو قل «أرسل له 100» لعرض سعر. لن يُرسل شيء قبل موافقتك.`;
+    return stateTurn(input.actorId, input.market, "STATUS", thread.id, prompt);
+  }
+  if (price) {
+    if (!price[1]) return notice(`كم السعر الذي تريد إرساله إلى ${counterpart}؟ قل مثلًا «أرسل له 100». لم يُرسل شيء.`, {}, thread.listingId);
+    // The negotiation authority makes its own review; the thread only names the listing.
+    const negotiation = await executeNegotiationTurn({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, focusListingId: thread.listingId, message: role === "BUYER" ? `اعطيه ${price[1]}` : `عرض مضاد ${price[1]}` });
+    return negotiation ?? notice(`تعذر تجهيز عرض السعر لهذا الإعلان. لم يُرسل شيء.`, { failure: "NO_NEGOTIATION" }, thread.listingId);
+  }
+  // The author's own words, from the raw message (after «أرسل له:» / «قل لها …»), never rewritten.
+  const words = input.message.match(/(?:أرسل|ارسل|إرسل|ابعث|قل|قول|اكتب)\s+(?:له|لها)\s*[:：،,-]?\s*([\s\S]+)$/u)?.[1]?.trim() ?? "";
+  if (!words) return notice("ما نص الرسالة؟ لم يُرسل شيء.");
+  return draft(input, { kind: "INQUIRY", inquiryId: thread.id }, words, role === "SELLER" ? "SELLER_AUTHORED" : "BUYER_AUTHORED", `سأرسل إلى ${counterpart} كما كتبته:`);
 }
 
 type AssignedSellerInquiry = {
@@ -693,6 +743,9 @@ export async function executeInquiryTurn(input: Input & { employeeInquiryId?: st
       return notice("لا توجد رسالة بانتظار الإرسال الآن؛ لم يُرسل شيء. اكتب رسالتك من جديد إن أردت.");
   }
 
+  // ── Deal thread commands: show, summarize, send a price or a message (DINAR_DEAL_THREAD).
+  const dealTurn = await dealCommand(actor, sets, text);
+  if (dealTurn) return dealTurn;
   // ── Read-only: status and list (no model, no allowance).
   if (STATUS.test(text)) return statusTurn(actor, sets, text);
   if (LIST.test(text)) return stateTurn(input.actorId, input.market, "LIST", undefined, "رسائلك مع البائعين والمشترين في هذا السوق؛ الرسائل التي تنتظر ردك أولًا.");

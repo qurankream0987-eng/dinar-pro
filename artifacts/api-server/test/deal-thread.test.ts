@@ -207,6 +207,34 @@ await test("DT-4 privacy and ownership: no number in any deal view; a stranger c
   assert.notEqual(inquiryOf(attempt)?.surface, "INQUIRY_DRAFT", "a suggestion text means nothing outside the party's own thread");
 });
 
+await test("DT-8 spoken commands in a fresh conversation: show, summarize, send a message, send a price", async () => {
+  const modelCallsBefore = modelInputs.length;
+  const conv = await conversation(buyer);
+  const shown = await say(buyer, conv, "جاسم أظهر لي المحادثة مع البائع");
+  const card = inquiryOf(shown);
+  assert.equal(card?.surface, "INQUIRY_STATUS", shown.body);
+  assert.equal(card.inquiry.inquiryId, inquiryId, "the buyer's thread, generated inside this conversation");
+  assert.ok(card.inquiry.deal, "the compact deal card");
+  assert.match(shown.body, /محادثتك مع البائع/u);
+  const summary = await say(buyer, conv, "لخص المحادثة");
+  assert.match(summary.body, /ملخص محادثتك مع البائع:/u, summary.body);
+  assert.match(summary.body, /رسالة منذ/u);
+  const message = await say(buyer, conv, "أرسل له: هل يمكن الاستلام غدًا؟");
+  assert.equal(inquiryOf(message)?.surface, "INQUIRY_DRAFT", message.body);
+  assert.equal(inquiryOf(message).inquiry.body, "هل يمكن الاستلام غدًا؟");
+  assert.equal(inquiryOf(message).inquiry.provenance, "BUYER_AUTHORED");
+  await say(buyer, conv, "إلغاء");
+  const noAmount = await say(buyer, conv, "أرسل له هذا السعر");
+  assert.match(noAmount.body, /كم السعر الذي تريد إرساله إلى البائع/u, noAmount.body);
+  const priced = await say(buyer, conv, "أرسل له هذا السعر 26");
+  assert.ok(priced.blocks.some((block) => block.payload?.surface === "NEGOTIATION_REVIEW"), priced.body);
+  assert.equal((await db.select().from(negotiations).where(eq(negotiations.buyerId, buyer.id))).length, 0, "a review only; nothing sent before confirmation");
+  await say(buyer, conv, "إلغاء");
+  const none = await say(stranger, await conversation(stranger), "جاسم أظهر لي المحادثة");
+  assert.match(none.body, /لا توجد محادثة صفقة بعد/u, none.body);
+  assert.equal(modelInputs.length, modelCallsBefore, "commands never call the model");
+});
+
 await test("DT-5 after 14 idle days the thread closes: labelled, recorded with its reason, refused for writing, and a new one can start", async () => {
   await db.update(marketplaceInquiries).set({ lastMessageAt: new Date(Date.now() - 15 * 86_400_000) }).where(eq(marketplaceInquiries.id, inquiryId));
   const status = inquiryOf(await say(buyer, buyerConv, "دينار ماذا رد البائع؟")).inquiry;

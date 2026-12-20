@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/ui/Button";
 
 /**
@@ -25,6 +26,12 @@ function Chip({ children, tone = "muted" }: { children: string; tone?: "muted" |
 
 export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPayload; active: boolean; onSend?: (text: string) => void }) {
   const send = active ? onSend : undefined;
+  const [expanded, setExpanded] = useState(false);
+  // Deal thread: a compact card in the conversation — the latest messages, the rest on request.
+  const COMPACT = 3;
+  const allMessages = inquiry.messages ?? [];
+  const hidden = inquiry.deal && !expanded ? Math.max(0, allMessages.length - COMPACT) : 0;
+  const shownMessages = hidden ? allMessages.slice(-COMPACT) : allMessages;
   const title = inquiry.view === "DRAFT" ? "مراجعة الرسالة قبل الإرسال" : inquiry.view === "LIST" ? "رسائل البيع والشراء" : inquiry.view === "INCOMING" ? "رسالة وصلتك عبر جاسم" : inquiry.view === "STATUS" ? "محادثة الاستفسار" : "استفسار";
   return (
     <section dir="rtl" aria-label={title} data-testid="inquiry-surface" data-view={inquiry.view} className="ai-surface mt-3 min-w-0 max-w-xl space-y-3 rounded-xl border border-border bg-card p-4 text-sm [overflow-wrap:anywhere]">
@@ -54,7 +61,10 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
       )}
       {inquiry.messages && (
         <ol className="space-y-2" aria-label="الرسائل">
-          {inquiry.messages.map((message) => (
+          {hidden > 0 && (
+            <li><Button size="sm" variant="ghost" onClick={() => setExpanded(true)} data-testid="deal-show-all">عرض الرسائل السابقة ({hidden})</Button></li>
+          )}
+          {shownMessages.map((message) => (
             <li key={message.id} data-testid="inquiry-message" data-author={message.authorRole} data-provenance={message.provenance} className={`space-y-1 rounded-lg p-3 ${message.mine ? "bg-primary/5" : "border border-border bg-background"}`}>
               <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><b className="text-foreground">{message.authorLabel}</b><Chip>{message.provenanceLabel}</Chip><span>{clock(message.createdAt)}</span></p>
               <p className="leading-7" dir="auto">{message.body}</p>
