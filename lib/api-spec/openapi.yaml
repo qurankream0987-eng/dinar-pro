@@ -692,7 +692,7 @@ paths:
     post:
       operationId: contactListingSeller
       tags: [marketplace]
-      summary: "Contact-first (contact-first.ts). Access: AUTHENTICATED. Returns the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. Nothing is bought or paid."
+      summary: "Contact-first (contact-first.ts). Access: AUTHENTICATED; PUBLIC for visitors only while DINAR_GUEST_SELLER_CONTACT=true. A signed-in buyer gets the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. A visitor gets the listing card with numbers only under the seller's separate visitor consent (numbersShown, note); nothing is recorded about the visitor. Nothing is bought or paid."
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, maxLength: 120 } }
       responses:
@@ -701,9 +701,9 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServerValidatedObject" }
-        "401": { description: Not signed in }
+        "401": { description: Not signed in (visitor contact off) }
         "404": { description: "Listing not public, not compliant or without consented contact" }
-        "409": { description: Own listing }
+        "409": { description: "Own listing, or the merchant withholds contact" }
   /push/tokens:
     post:
       operationId: registerPushToken
@@ -5366,6 +5366,13 @@ components:
         phone: { type: boolean }
         whatsapp: { type: boolean }
         grantedAt: { type: ["string", "null"], maxLength: 40 }
+        visitors:
+          type: boolean
+          description: >-
+            Separate, explicit consent to show the same channels to visitors who are not signed in
+            («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on
+            an edit: kept only while the channels stay the same.
+        visitorsGrantedAt: { type: ["string", "null"], maxLength: 40, description: Server-stamped; ignored on input. }
     ListingSellerContact:
       type: object
       required: [phone, whatsapp, phoneVerified, consentedAt]

@@ -7,8 +7,11 @@ import { parsePhoneNumberFromString, type CountryCode } from "libphonenumber-js"
  *     showing a number in the product card needs the separate consent here
  *     (`offers.data.contactSharing`), set only through the seller's own confirmed change
  *     («أظهر رقمي للمشترين» → review → «أكد»). No consent, no number in the card.
- *   - Shown only to a signed-in buyer who opened the listing; never to a guest, never in search
- *     results, never to the model as text it could repeat to someone else.
+ *   - Shown only to a signed-in buyer who opened the listing; never in search results, never to
+ *     the model as text it could repeat to someone else. A guest (visitor) sees it only under the
+ *     seller's separate, later consent «أظهر رقمي للزوار أيضاً» (`visitors`, owner decision
+ *     2026-12-20, behind DINAR_GUEST_SELLER_CONTACT). Consents given before that option existed
+ *     covered registered buyers only and are never read as visitor consent.
  *   - Consent to share is not verification: `phoneVerified` is true only when the number shown is
  *     the account number and that account's phone ownership was verified. A listing-specific number
  *     is always shown as unverified. Nothing here sends an SMS or verifies anything.
@@ -19,6 +22,9 @@ export const ContactSharingSchema = z.object({
   phone: z.boolean(),
   whatsapp: z.boolean(),
   grantedAt: z.string().max(40).nullable().optional(),
+  /** Separate consent to show the same channels to visitors who are not signed in. */
+  visitors: z.boolean().optional(),
+  visitorsGrantedAt: z.string().max(40).nullable().optional(),
 }).strict();
 export type ContactSharing = z.infer<typeof ContactSharingSchema>;
 
@@ -42,25 +48,42 @@ export function contactSharingOf(data: unknown): ContactSharing | undefined {
  * The consent as it will be stored: a grant is timestamped by the server (never by the caller),
  * an unchanged grant keeps its first timestamp, and a full withdrawal clears it.
  */
-export function storedContactSharing(next: { phone: boolean; whatsapp: boolean }, previous: ContactSharing | undefined, now = new Date()): ContactSharing {
+export function storedContactSharing(next: { phone: boolean; whatsapp: boolean; visitors?: boolean }, previous: ContactSharing | undefined, now = new Date()): ContactSharing {
   const granted = next.phone || next.whatsapp;
   const unchanged = previous && previous.phone === next.phone && previous.whatsapp === next.whatsapp;
-  return { phone: next.phone, whatsapp: next.whatsapp, grantedAt: granted ? (unchanged && previous.grantedAt ? previous.grantedAt : now.toISOString()) : null };
+  // Visitor consent is only ever the seller's explicit choice: an edit that does not mention it
+  // keeps the earlier choice only while the channels stay the same (a newly shared channel is never
+  // shown to visitors without asking again); a full withdrawal clears it; buyer consent never counts.
+  const visitors = granted && (next.visitors ?? (Boolean(unchanged) && previous?.visitors === true));
+  return {
+    phone: next.phone,
+    whatsapp: next.whatsapp,
+    grantedAt: granted ? (unchanged && previous.grantedAt ? previous.grantedAt : now.toISOString()) : null,
+    ...(visitors ? { visitors: true, visitorsGrantedAt: unchanged && previous?.visitors && previous.visitorsGrantedAt ? previous.visitorsGrantedAt : now.toISOString() } : {}),
+  };
+}
+
+/** Whether the stored consent explicitly covers visitors (never true for older consents). */
+export function visitorConsentOf(data: unknown): boolean {
+  const sharing = contactSharingOf(data);
+  return Boolean(sharing && (sharing.phone || sharing.whatsapp) && sharing.grantedAt && sharing.visitors === true && sharing.visitorsGrantedAt);
 }
 
 /**
- * What a viewer may see. Undefined unless the viewer is signed in, is not the seller, and the
- * seller consented to at least one channel.
+ * What a viewer may see. Undefined unless the viewer is signed in (or is a visitor and the seller
+ * gave the separate visitor consent), is not the seller, and the seller consented to a channel.
  */
 export function consentedSellerContact(input: {
   data: unknown;
   sellerId: string;
   seller: { normalizedPhone: string | null; phoneVerified: boolean };
   viewerId: string | undefined;
+  /** A visitor who is not signed in: sees a number only under the seller's visitor consent. */
+  guestViewer?: boolean;
   /** The listing's market (ISO country): local numbers are shown in the same E.164 form (G-16). */
   countryCode?: string;
 }): SellerContact | undefined {
-  if (!input.viewerId || input.viewerId === input.sellerId) return undefined;
+  if (input.viewerId ? input.viewerId === input.sellerId : !(input.guestViewer && visitorConsentOf(input.data))) return undefined;
   const sharing = contactSharingOf(input.data);
   if (!sharing || (!sharing.phone && !sharing.whatsapp) || !sharing.grantedAt) return undefined;
   const listingPhone = (input.data as { contactPhone?: unknown }).contactPhone;
@@ -82,8 +105,12 @@ export function consentedSellerContact(input: {
 }
 
 /** Plain Arabic for the review card and the buyer's card. */
-export function contactSharingLabel(sharing: { phone: boolean; whatsapp: boolean } | undefined): string {
+export function contactSharingLabel(sharing: { phone: boolean; whatsapp: boolean; visitors?: boolean } | undefined): string {
   if (!sharing || (!sharing.phone && !sharing.whatsapp)) return "لا يظهر أي رقم للمشترين (التواصل عبر محادثة جاسم فقط)";
+  if (sharing.visitors) {
+    if (sharing.phone && sharing.whatsapp) return "يظهر رقمك وواتساب للمشترين المسجلين وللزوار الذين يفتحون الإعلان";
+    return sharing.phone ? "يظهر رقمك للمشترين المسجلين وللزوار الذين يفتحون الإعلان" : "يظهر واتساب للمشترين المسجلين وللزوار الذين يفتحون الإعلان";
+  }
   if (sharing.phone && sharing.whatsapp) return "يظهر رقمك وواتساب للمشترين المسجلين الذين يفتحون الإعلان";
   return sharing.phone ? "يظهر رقمك للمشترين المسجلين الذين يفتحون الإعلان" : "يظهر واتساب للمشترين المسجلين الذين يفتحون الإعلان";
 }

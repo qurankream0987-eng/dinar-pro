@@ -176,6 +176,35 @@ export async function rateLimitReached(identity: AuthRateLimitIdentity, maxAttem
   return Boolean(bucket && bucket.attempts >= maxAttempts);
 }
 
+/**
+ * Counters above AUTH_RATE_LIMIT_MAX_ATTEMPTS: a bucket row holds at most 21 attempts (DB check
+ * auth_rate_limit_attempts_valid), so a larger limit is split into shards of 20 under the same
+ * identity («scope#0», «scope#1», …). Each shard keeps its own window; together they allow `limit`.
+ */
+const shardsOf = (identity: AuthRateLimitIdentity, limit: number) =>
+  Array.from({ length: Math.max(1, Math.ceil(limit / AUTH_RATE_LIMIT_MAX_ATTEMPTS)) }, (_, index) => ({
+    identity: { scope: `${identity.scope}#${index}`, value: identity.value },
+    cap: Math.min(AUTH_RATE_LIMIT_MAX_ATTEMPTS, limit - index * AUTH_RATE_LIMIT_MAX_ATTEMPTS),
+  }));
+
+/** Counts one attempt against a limit of any size; null while under it, a decision once it is used up. */
+export async function consumeShardedRateLimit(identity: AuthRateLimitIdentity, windowSeconds: number, limit: number): Promise<AuthRateLimitDecision> {
+  let retryAfterSeconds = 1;
+  for (const shard of shardsOf(identity, limit)) {
+    if (await rateLimitReached(shard.identity, shard.cap)) continue;
+    const decision = await consumeRateLimit([shard.identity], windowSeconds, shard.cap);
+    if (!decision) return null;
+    retryAfterSeconds = Math.max(retryAfterSeconds, decision.retryAfterSeconds);
+  }
+  return { retryAfterSeconds };
+}
+
+/** Read-only: whether a sharded counter already used its whole limit. */
+export async function shardedRateLimitReached(identity: AuthRateLimitIdentity, limit: number): Promise<boolean> {
+  for (const shard of shardsOf(identity, limit)) if (!(await rateLimitReached(shard.identity, shard.cap))) return false;
+  return true;
+}
+
 export function createAuthRateLimitMiddleware(
   getIdentity?: (request: Request) => AuthRateLimitIdentity | undefined,
   consume: AuthRateLimitConsumer = consumeAuthRateLimit,

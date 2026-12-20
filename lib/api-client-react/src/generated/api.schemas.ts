@@ -942,6 +942,14 @@ export interface ListingContactSharing {
      * @nullable
      */
   grantedAt?: string | null;
+  /** Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same. */
+  visitors?: boolean;
+  /**
+     * Server-stamped; ignored on input.
+     * @maxLength 40
+     * @nullable
+     */
+  visitorsGrantedAt?: string | null;
 }
 
 /**

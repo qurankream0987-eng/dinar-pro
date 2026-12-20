@@ -42,17 +42,36 @@ export type SellerContactCard = {
   saleReportId: string;
 };
 
-/** The listing's public contact for a signed-in buyer; records the contact for the later question. */
-export async function revealSellerContact(input: { listingId: string; buyerId: string; market: Market; source?: "CONTACT_REVEAL" | "INQUIRY" }): Promise<SellerContactCard> {
+async function publicContactListing(listingId: string, market: Market) {
   const [row] = await db
     .select({ offer: offers, seller: users })
     .from(offers)
     .innerJoin(users, eq(users.id, offers.sellerId))
-    .where(and(eq(offers.id, input.listingId), eq(offers.marketId, input.market.id)))
+    .where(and(eq(offers.id, listingId), eq(offers.marketId, market.id)))
     .limit(1);
   if (!row || row.offer.status !== "PUBLISHED" || row.seller.status !== "ACTIVE" || !publicListingCompliant(row.offer, row.seller))
     throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
-  if ((await inactiveBusinessListingIds(input.market.id)).has(row.offer.id)) throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
+  if ((await inactiveBusinessListingIds(market.id)).has(row.offer.id)) throw fail(404, "العرض غير موجود", "LISTING_UNAVAILABLE");
+  return row;
+}
+
+function listingSummary(row: Awaited<ReturnType<typeof publicContactListing>>, market: Market) {
+  const scale = market.minorUnitScale;
+  const data = row.offer.data as { title?: unknown };
+  return {
+    listingId: row.offer.id,
+    title: typeof data.title === "string" ? data.title : "",
+    sellerName: row.seller.displayName,
+    unitPrice: row.offer.unitPriceMinor === null ? null : (row.offer.unitPriceMinor / 10 ** scale).toFixed(scale),
+    currency: market.currencyCode,
+    images: listingImages(row.offer.data).slice(0, 6),
+    ...(acceptedPaymentsOf(row.offer.data) ? { acceptedPayments: acceptedPaymentsOf(row.offer.data) } : {}),
+  };
+}
+
+/** The listing's public contact for a signed-in buyer; records the contact for the later question. */
+export async function revealSellerContact(input: { listingId: string; buyerId: string; market: Market; source?: "CONTACT_REVEAL" | "INQUIRY" }): Promise<SellerContactCard> {
+  const row = await publicContactListing(input.listingId, input.market);
   if (row.offer.sellerId === input.buyerId) throw fail(409, "هذا عرضك؛ لا تحتاج إلى التواصل مع نفسك.", "OWN_LISTING");
   // G-12 in contact-first: a paused store or an out-of-stock listing with the merchant's message
   // withholds the number here exactly as on the offer page (kill switch DINAR_MERCHANT_POLICIES).
@@ -67,21 +86,49 @@ export async function revealSellerContact(input: { listingId: string; buyerId: s
     .values({ id, listingId: row.offer.id, marketId: row.offer.marketId, buyerId: input.buyerId, sellerId: row.offer.sellerId, source: input.source ?? "CONTACT_REVEAL" })
     .onConflictDoNothing();
   const [report] = await db.select({ id: saleReports.id }).from(saleReports).where(and(eq(saleReports.listingId, row.offer.id), eq(saleReports.buyerId, input.buyerId))).limit(1);
-  const scale = input.market.minorUnitScale;
-  const data = row.offer.data as { title?: unknown };
   return {
-    listingId: row.offer.id,
-    title: typeof data.title === "string" ? data.title : "",
-    sellerName: row.seller.displayName,
-    unitPrice: row.offer.unitPriceMinor === null ? null : (row.offer.unitPriceMinor / 10 ** scale).toFixed(scale),
-    currency: input.market.currencyCode,
-    images: listingImages(row.offer.data).slice(0, 6),
+    ...listingSummary(row, input.market),
     phones,
     whatsapp: consented.whatsapp ? phones[0]!.e164 : null,
     phoneVerified: consented.phoneVerified,
-    ...(acceptedPaymentsOf(row.offer.data) ? { acceptedPayments: acceptedPaymentsOf(row.offer.data) } : {}),
     canMessage: true,
     saleReportId: report?.id ?? id,
+  };
+}
+
+/**
+ * Guest contact (owner decision 2026-12-20, option A, behind DINAR_GUEST_SELLER_CONTACT): a visitor
+ * who is not signed in sees the seller's numbers only when the seller gave the separate visitor
+ * consent. Otherwise the card names the seller and the listing without any number, and points to
+ * asking Jassim about the product here, or a free sign-up to message the seller through Jassim.
+ * Nothing is recorded about the visitor (no sale report, no identity).
+ */
+export type GuestSellerContactCard = Omit<SellerContactCard, "saleReportId" | "canMessage"> & {
+  canMessage: false;
+  numbersShown: boolean;
+  note: string | null;
+};
+
+export const GUEST_CONTACT_HIDDEN_NOTE =
+  "البائع لم يسمح بإظهار رقمه للزوار. اسأل جاسم عن المنتج هنا، أو سجّل مجاناً لمراسلة البائع عبر جاسم.";
+
+export async function revealSellerContactToGuest(input: { listingId: string; market: Market; withholdNumbers?: boolean }): Promise<GuestSellerContactCard> {
+  const row = await publicContactListing(input.listingId, input.market);
+  const blocked = await contactBlock(row.offer);
+  if (blocked) throw fail(409, blocked.message, blocked.code);
+  const consented = input.withholdNumbers
+    ? undefined
+    : consentedSellerContact({ data: row.offer.data, sellerId: row.offer.sellerId, seller: row.seller, viewerId: undefined, guestViewer: true, countryCode: row.offer.marketId });
+  const phones = consented ? listingPublicPhones(row.offer.data, row.seller, row.offer.marketId) : [];
+  const shown = Boolean(consented && phones.length);
+  return {
+    ...listingSummary(row, input.market),
+    phones: shown ? phones : [],
+    whatsapp: shown && consented!.whatsapp ? phones[0]!.e164 : null,
+    phoneVerified: shown ? consented!.phoneVerified : false,
+    canMessage: false,
+    numbersShown: shown,
+    note: shown ? null : GUEST_CONTACT_HIDDEN_NOTE,
   };
 }
 

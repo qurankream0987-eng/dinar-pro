@@ -11,7 +11,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import { commercialSignature } from "./commercial-policy";
-import { consumeRateLimit, rateLimitReached } from "./auth-rate-limiter";
+import { consumeShardedRateLimit, shardedRateLimitReached } from "./auth-rate-limiter";
 
 export const GUEST_ID_COOKIE = "bdinar_guest";
 const GUEST_ID_MAX_AGE_MS = 30 * 86_400_000;
@@ -88,11 +88,11 @@ const ADDRESS_SCOPE = "guest-ai-daily-ip";
  */
 export async function guestAddressDayLimited(clientIp: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   if (!guestPolicyV2(env)) return false;
-  return rateLimitReached({ scope: ADDRESS_SCOPE, value: clientIp }, guestIpDailyLimit(env)).catch(() => false);
+  return shardedRateLimitReached({ scope: ADDRESS_SCOPE, value: clientIp }, guestIpDailyLimit(env)).catch(() => false);
 }
 
 /** Counts one successful guest model reply against the client address (only after SUCCESS). */
 export async function countGuestAddressReply(clientIp: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   if (!guestPolicyV2(env)) return;
-  await consumeRateLimit([{ scope: ADDRESS_SCOPE, value: clientIp }], secondsToUtcMidnight(), guestIpDailyLimit(env)).catch(() => null);
+  await consumeShardedRateLimit({ scope: ADDRESS_SCOPE, value: clientIp }, secondsToUtcMidnight(), guestIpDailyLimit(env)).catch(() => null);
 }

@@ -53,6 +53,8 @@ export type OfferFormState = {
   contactPhone: string;
   /** The seller confirmed the typed number is their business contact and may be shown to buyers. */
   contactPhoneConfirmed: boolean;
+  /** Separate consent «أظهر رقمي للزوار أيضاً»: visitors who are not signed in see the number too. */
+  contactVisitors: boolean;
   /** Payment methods the seller declares (paid outside Jassim). Empty = not declared. */
   acceptedMethods: AcceptedMethod[];
   acceptedOtherLabel: string;
@@ -87,6 +89,7 @@ export const EMPTY_OFFER: OfferFormState = {
   contactPreference: "UNSET",
   contactPhone: "",
   contactPhoneConfirmed: false,
+  contactVisitors: false,
   acceptedMethods: [],
   acceptedOtherLabel: "",
   acceptedNote: "",
@@ -778,6 +781,18 @@ export function FulfilmentFields({ form, set, errors }: Props) {
         {errors.contactPhoneConfirmed && (
           <p role="alert" className="text-sm text-danger">{errors.contactPhoneConfirmed}</p>
         )}
+        {(form.contactPreference === "ACCOUNT_PHONE" || form.contactPreference === "LISTING_PHONE") && (
+          <label className="flex items-start gap-2 text-sm" data-testid="label-contact-visitors">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={form.contactVisitors}
+              onChange={(event) => set("contactVisitors", event.target.checked)}
+              data-testid="checkbox-contact-visitors"
+            />
+            <span>أظهر رقمي للزوار أيضاً (من يفتح الإعلان دون تسجيل). بدون هذا الخيار يظهر رقمك للمشترين المسجلين فقط، ويتواصل معك الزوار عبر جاسم.</span>
+          </label>
+        )}
       </fieldset>
       <fieldset className="space-y-2 sm:col-span-2" data-testid="fieldset-accepted-payments">
         <legend className="mb-1 text-sm font-semibold">
@@ -870,7 +885,7 @@ export const offerPayload = (
   // seller confirmed as their business contact). Chat-only gives no consent.
   ...(form.contactPreference === "ACCOUNT_PHONE" ||
   (form.contactPreference === "LISTING_PHONE" && form.contactPhoneConfirmed)
-    ? { contactSharing: { phone: true, whatsapp: false } }
+    ? { contactSharing: { phone: true, whatsapp: false, visitors: form.contactVisitors } }
     : form.contactPreference === "CHAT_ONLY"
       ? { contactSharing: { phone: false, whatsapp: false } }
       : {}),

@@ -373,7 +373,9 @@ await check("CF-16", "surfaces and routes are registered: tokens, registry, Open
   for (const path of ["/listings/{id}/contact:", "/sale-reports:", "/sale-reports/{id}/answer:", "/drivers/me/public-contact:", "/drivers/available:"]) {
     const at = spec.indexOf(`\n  ${path}\n`);
     assert.ok(at >= 0, path);
-    assert.match(spec.slice(at, at + 400), /Access: AUTHENTICATED\./u, path);
+    // Guest seller contact (owner option A, 2026-12-20): public for visitors only behind its own flag.
+    const access = path === "/listings/{id}/contact:" ? /Access: AUTHENTICATED; PUBLIC for visitors only while DINAR_GUEST_SELLER_CONTACT=true\./u : /Access: AUTHENTICATED\./u;
+    assert.match(spec.slice(at, at + 400), access, path);
   }
 });
 
