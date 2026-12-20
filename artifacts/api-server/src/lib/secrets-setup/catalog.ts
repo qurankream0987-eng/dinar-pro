@@ -108,6 +108,9 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     fields: [
       c("DINAR_EMBEDDINGS_ENDPOINT", "البوابة", { options: ["OPENROUTER", "VERCEL"], required: true }),
       c("DINAR_EMBEDDINGS_MODEL", "اسم نموذج التضمين", { required: true }),
+      c("DINAR_EMBEDDINGS_DAILY_CALL_LIMIT", "سقف الاستدعاءات اليومي (افتراضي 2000)"),
+      c("DINAR_EMBEDDINGS_DAILY_TOKEN_LIMIT", "سقف الرموز اليومي (افتراضي 500000)"),
+      c("DINAR_EMBEDDINGS_PRICE_PER_MTOK_USD", "سعر المليون رمز بالدولار (لتقدير التكلفة)"),
     ],
     lockedNames: ["DINAR_HYBRID_SEARCH"],
     notes: ["يستخدم مفتاح البوابة المختارة نفسه، بلا مزوّد جديد. التشغيل (DINAR_HYBRID_SEARCH=true) لا يُكتب من هنا؛ يضبطه المالك في Railway ثم يُعاد النشر."],
