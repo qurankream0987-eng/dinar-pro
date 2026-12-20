@@ -17,10 +17,12 @@ import type { NotificationTemplateKey } from "./notifications";
 export const PUSH_DEVICE_CAP = 10;
 export const PUSH_PLATFORMS = ["WEB", "ANDROID", "IOS"] as const;
 export type PushPlatform = (typeof PUSH_PLATFORMS)[number];
-export const PUSH_CATEGORIES = ["ACCOUNT", "TRUST", "SUPPORT", "BUYER_INTEREST", "LISTINGS", "BILLING"] as const;
+export const PUSH_CATEGORIES = ["ACCOUNT", "TRUST", "SUPPORT", "BUYER_INTEREST", "LISTINGS", "BILLING", "DEALS"] as const;
 export type PushCategory = (typeof PUSH_CATEGORIES)[number];
 
 const TOKEN = /^[^\s]{20,4096}$/;
+/** The deal inbox inside the chat (deal thread PR-5). */
+export const DEAL_INBOX_LINK = "/ai?openSurface=deals";
 
 /** Category, generic text and in-app link per template. The link uses at most one validated id. */
 const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; title: string; body: string; link: (data: Record<string, string>) => string }> = {
@@ -31,10 +33,16 @@ const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; 
   BUYER_INTEREST: { category: "BUYER_INTEREST", title: "جاسم", body: "مشترٍ مهتم بعرضك", link: () => "/account" },
   SUBSCRIPTION_RENEWAL_REMINDER: { category: "BILLING", title: "جاسم", body: "تذكير بتجديد الاشتراك", link: () => "/account" },
   OFFER_PUBLISHED: { category: "LISTINGS", title: "جاسم", body: "نُشر عرضك", link: (d) => `/offers/${d.listingId}` },
+  DEAL_MESSAGE: { category: "DEALS", title: "جاسم", body: "رسالة جديدة في محادثة صفقة", link: () => DEAL_INBOX_LINK },
+  DEAL_REMINDER: { category: "DEALS", title: "جاسم", body: "محادثة صفقة بانتظار ردك", link: () => DEAL_INBOX_LINK },
+  DEAL_AGREEMENT: { category: "DEALS", title: "جاسم", body: "اتفاق صفقة بانتظار تأكيدك", link: () => DEAL_INBOX_LINK },
+  DEAL_AGREED: { category: "DEALS", title: "جاسم", body: "تم تأكيد اتفاق الصفقة", link: () => DEAL_INBOX_LINK },
+  DEAL_EXPIRING: { category: "DEALS", title: "جاسم", body: "محادثة صفقة ستُغلق قريبًا لعدم وجود رسائل", link: () => DEAL_INBOX_LINK },
 };
 
 /** Only allowlisted same-origin app paths; anything else falls back to the home screen. */
 export function safeDeepLink(path: string): string {
+  if (path === DEAL_INBOX_LINK) return path;
   return /^\/(?:account|offers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(path) ? path : "/";
 }
 

@@ -40,6 +40,12 @@ export const NOTIFICATION_TEMPLATES = {
   BUYER_INTEREST: { inquiryId: "ID" },
   SUBSCRIPTION_RENEWAL_REMINDER: { subscriptionId: "ID", status: "STATUS" },
   OFFER_PUBLISHED: { listingId: "ID" },
+  // Deal thread (PR-5): push only, sent by lib/deal-push.ts; no email adapter handles these.
+  DEAL_MESSAGE: { inquiryId: "ID" },
+  DEAL_REMINDER: { inquiryId: "ID" },
+  DEAL_AGREEMENT: { inquiryId: "ID" },
+  DEAL_AGREED: { inquiryId: "ID" },
+  DEAL_EXPIRING: { inquiryId: "ID" },
 } as const satisfies Record<string, Record<string, keyof typeof FIELD_SHAPES>>;
 export type NotificationTemplateKey = keyof typeof NOTIFICATION_TEMPLATES;
 

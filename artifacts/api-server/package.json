@@ -76,6 +76,7 @@
     "test:model-native": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs model-native-routing.test",
     "test:bounded-multistep": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs bounded-multistep.test",
     "test:deal-thread": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_G2_ACCEPTANCE=development BDINAR_WAVE4_ACCEPTANCE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs deal-thread.test",
+    "test:deal-thread-batch": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_G2_ACCEPTANCE=development BDINAR_WAVE4_ACCEPTANCE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs deal-thread-batch.test",
     "test:ai-cost-tracking": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_CLOSURE_ACCEPTANCE=development node test/run.mjs ai-cost-tracking.test",
     "test:model-tiers": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs model-tiers.test",
     "test:operation-contracts": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs operation-contracts.test",

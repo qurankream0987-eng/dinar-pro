@@ -2039,6 +2039,7 @@ export default function AiPage() {
       ["listings", "اعرض إعلاناتي"],
       ["sales", "جاسم، أعطني إحصائيات مبيعاتي"],
       ["dues", "اعرض مستحقاتي"],
+      ["deals", "اعرض صندوق الصفقات"],
     ]);
     const command = params.get("openOrders") === "1"
       ? "طلباتي"

@@ -820,6 +820,13 @@
       "when": 1797840060000,
       "tag": "0116_embedding_usage_daily",
       "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "7",
+      "when": 1797840120000,
+      "tag": "0117_push_preferences_deals",
+      "breakpoints": true
     }
   ]
 }

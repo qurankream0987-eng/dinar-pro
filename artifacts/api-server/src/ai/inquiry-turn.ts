@@ -7,7 +7,7 @@
  * allowance is exhausted. Replies are shown verbatim with their author; nothing is invented.
  */
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { CONVERSATION_SURFACE_FAMILIES } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, aiUiBlocks, db, marketplaceInquiries, messages, offers } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
@@ -39,7 +39,11 @@ import {
   type SellerEmployeeSessionContext,
 } from "../lib/business-delegations";
 import { executeNegotiationTurn, focusedListing, isBestPriceRequest } from "./negotiation-turn";
-import { dealThreadEnabled, dealThreadView, priceInText } from "../lib/deal-thread";
+import { DEAL_AGREEMENT_COMMANDS, DEAL_CLOSE_LABELS, dealThreadEnabled, dealThreadView, priceInText } from "../lib/deal-thread";
+import { checkDealPhoto, DEAL_PHOTOS_PER_PARTY } from "../lib/deal-photos";
+import { AGREEMENT_CONFIRMATION_TEXT, agreementText, currentAgreementTerms, type DealHandover } from "../lib/deal-agreement";
+import { sellerResponseTime } from "../lib/deal-reminders";
+import { pushEnabled } from "../lib/push";
 import { latestListingSet } from "./buyer-turn";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
@@ -55,6 +59,8 @@ type Input = {
   actorId?: string;
   employeeSession?: SellerEmployeeSessionContext;
   employeeReply?: string;
+  /** Deal thread PR-3: the one search photo attached to «أرسل له هذه الصورة». */
+  dealPhotoPath?: string;
 };
 
 export const INQUIRY_SURFACES = CONVERSATION_SURFACE_FAMILIES.inquiry;
@@ -260,12 +266,15 @@ async function draft(
   lead: string,
   extra: Record<string, unknown> = {},
   evidence?: { sourceQuestion: string; inventorySnapshot: InventorySnapshot },
+  deal?: { facts: Record<string, unknown>; serverBuilt?: boolean },
 ): Promise<Turn> {
-  const quoted = target.kind === "LISTING" ? (await listingFacts(target.listingId))?.title : undefined;
-  const problem = inquiryBodyProblem(body, quoted);
-  if (problem) return notice(`${problem}. لم يُرسل شيء.`);
-  const priced = await dealPriceRedirect(input.actorId, target, body);
-  if (priced) return priced;
+  if (!deal?.serverBuilt) {
+    const quoted = target.kind === "LISTING" ? (await listingFacts(target.listingId))?.title : undefined;
+    const problem = inquiryBodyProblem(body, quoted);
+    if (problem) return notice(`${problem}. لم يُرسل شيء.`);
+    const priced = await dealPriceRedirect(input.actorId, target, body);
+    if (priced) return priced;
+  }
   try {
     let delegatedAuthority: DelegatedActionAuthority | undefined;
     if (input.employeeSession) {
@@ -301,6 +310,7 @@ async function draft(
                 inventorySnapshot: { value: evidence.inventorySnapshot, source: "SERVER_FACT" },
               }
             : {}),
+          ...Object.fromEntries(Object.entries(deal?.facts ?? {}).map(([key, value]) => [key, { value, source: "SERVER_FACT" }])),
         },
         missingFields: [],
         requiresConfirmation: true,
@@ -349,6 +359,10 @@ const DEAL_SHOW = new RegExp(String.raw`^(?:اظهر|اعرض|افتح|ورين�
 const DEAL_SUMMARY = new RegExp(String.raw`^(?:لخص|ملخص)\s+(?:لي\s+)?(?:ال)?(?:محادثه|دردشه|مراسله|رسائل|صفقه)(?:\s+(?:مع\s+)?${PARTY})?$`, "u");
 const DEAL_SEND_PRICE = /^(?:ارسل|ابعث|قدم|اعرض)\s+(?:له|لها|عليه|عليها|للبائع|للمشتري)\s+(?:(?:هذا|هذي|هذه)\s+)?(?:(?:ال)?(?:سعر|عرض|مبلغ)\s*)?(?:ب\s*)?(\d+(?:\.\d+)?)?$/u;
 const DEAL_SEND_TEXT = /^(?:ارسل|ابعث|قل|قول|اكتب)\s+(?:له|لها)\s*(.+)$/u;
+const DEAL_PHOTO = /^(?:ارسل|ابعث)\s+(?:له|لها|للبائع|للمشتري)\s+(?:(?:هذه|هذي|هاي|هذا)\s+)?(?:ال)?صوره(?:\s*[:،,-]?\s*(.*))?$/u;
+const DEAL_AGREE_CONFIRM = /^(?:اؤكد|اكد|أكد|اوافق\s+علي|موافق\s+علي|اقبل)\s+(?:ال)?اتفاق(?:\s+كما\s+هو)?$/u;
+const DEAL_AGREE_PROPOSE = /^(?:(?:جهز|اكتب|اعمل|سو|انشئ|حضر|ابعث|ارسل)\s+(?:لنا\s+|له\s+|لها\s+)?(?:بطاقه\s+)?اتفاق|اتفقنا)(?:\s+(.*))?$/u;
+const DEAL_INBOX = /^(?:(?:اعرض|افتح|اظهر|وريني)\s+(?:لي\s+)?)?(?:صندوق\s+(?:ال)?(?:صفقات|بائع|البيع)|محادثات\s+(?:ال)?صفقات)$/u;
 
 /** The thread a spoken command means: the one in view, else the focused listing's, else the latest. */
 async function dealThreadFor(input: Input & { actorId: string }, sets: Awaited<ReturnType<typeof recentSets>>) {
@@ -360,18 +374,89 @@ async function dealThreadFor(input: Input & { actorId: string }, sets: Awaited<R
   return mine.find((row) => row.listingId === listingId) ?? mine[0];
 }
 
+/** PR-5: the deal inbox — every thread in this market, the ones awaiting the actor first. */
+async function dealInbox(input: Input & { actorId: string }): Promise<Turn> {
+  const rows = await listInquiries(input.actorId, input.market, 10);
+  const waiting = rows.filter((row) => (row.sellerId === input.actorId ? row.status === "AWAITING_SELLER" : row.status === "AWAITING_BUYER")).length;
+  const selling = rows.some((row) => row.sellerId === input.actorId);
+  const timing = selling ? await sellerResponseTime(input.actorId, input.market.id) : undefined;
+  const prompt = [
+    rows.length ? `صندوق الصفقات: ${rows.length} محادثة${waiting ? `، ${waiting} منها بانتظار ردك` : ""}. المحادثات التي تنتظرك أولًا.` : "صندوق الصفقات فارغ في هذا السوق.",
+    timing?.label,
+  ].filter(Boolean).join("\n");
+  return stateTurn(input.actorId, input.market, "LIST", undefined, prompt);
+}
+
 async function dealCommand(input: Input & { actorId: string }, sets: Awaited<ReturnType<typeof recentSets>>, normalized: string): Promise<Turn | undefined> {
   if (!dealThreadEnabled()) return undefined;
   const text = normalized.replace(DEAL_LEAD, "");
   const show = DEAL_SHOW.test(text);
   const summary = DEAL_SUMMARY.test(text);
-  const price = text.match(DEAL_SEND_PRICE);
-  const said = price ? undefined : text.match(DEAL_SEND_TEXT);
-  if (!show && !summary && !price && !said) return undefined;
+  if (DEAL_INBOX.test(text)) return dealInbox(input);
+  const photo = text.match(DEAL_PHOTO);
+  const confirmAgreement = DEAL_AGREE_CONFIRM.test(text);
+  const propose = confirmAgreement ? undefined : text.match(DEAL_AGREE_PROPOSE);
+  const price = photo ? undefined : text.match(DEAL_SEND_PRICE);
+  const said = price || photo ? undefined : text.match(DEAL_SEND_TEXT);
+  if (!show && !summary && !price && !said && !photo && !confirmAgreement && !propose) return undefined;
   const thread = await dealThreadFor(input, sets);
   if (!thread) return notice("لا توجد محادثة صفقة بعد. اسأل البائع عن منتج، مثل «اسأل البائع هل ما زال متوفرًا»، وسأفتح لك محادثة معه هنا. لم يُرسل شيء.");
   const role = thread.sellerId === input.actorId ? "SELLER" : "BUYER";
   const counterpart = ROLE_LABELS[role === "SELLER" ? "BUYER" : "SELLER"];
+  const target: InquiryTarget = { kind: "INQUIRY", inquiryId: thread.id };
+  const openThread = thread.status === "AWAITING_SELLER" || thread.status === "AWAITING_BUYER";
+  if ((photo || confirmAgreement || propose) && !openThread) {
+    const view = await dealThreadView(thread, input.actorId, input.market);
+    return notice(`${view.closedLabel ?? DEAL_CLOSE_LABELS.PARTY_CLOSED} لم يُرسل شيء.`, { failure: "DEAL_CLOSED" }, thread.listingId);
+  }
+  if (photo) {
+    if (!input.dealPhotoPath) return notice(`أرفق صورة واحدة مع رسالتك ثم اكتب «أرسل له هذه الصورة»، وسأفحصها قبل أن أعرضها عليك للإرسال إلى ${counterpart}. لم يُرسل شيء.`, { failure: "DEAL_PHOTO_MISSING" }, thread.listingId);
+    const [sent] = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.conversationId, thread.threadConversationId), eq(messages.senderId, input.actorId), sql`${messages.metadata} ->> 'photoPath' is not null`))
+      .limit(DEAL_PHOTOS_PER_PARTY);
+    if (sent) return notice("أرسلت صورة في هذه المحادثة من قبل، ويمكن لكل طرف إرسال صورة واحدة. لم يُرسل شيء.", { failure: "DEAL_PHOTO_LIMIT" }, thread.listingId);
+    let checked;
+    try {
+      checked = await checkDealPhoto(input.dealPhotoPath, input.actorId);
+    } catch (error) {
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === "number" && status < 600 && error instanceof Error)
+        return notice(error.message.endsWith("لم يُرسل شيء.") ? error.message : `${error.message} لم يُرسل شيء.`, { failure: (error as { code?: string }).code ?? "DEAL_PHOTO_REFUSED" }, thread.listingId);
+      throw error;
+    }
+    const caption = input.message.match(/صور[ةه]\s*[:،,-]?\s*([\s\S]+)$/u)?.[1]?.trim();
+    const body = caption && caption.length >= 2 ? caption : `صورة من ${ROLE_LABELS[role]}`;
+    return draft(input, target, body, role === "SELLER" ? "SELLER_AUTHORED" : "BUYER_AUTHORED", `فحصت الصورة: لا رقم ولا رابط فيها، وأزلت بياناتها الوصفية (مثل الموقع). سأرسلها إلى ${counterpart} مع النص:`, {}, undefined, { facts: { photo: checked } });
+  }
+  if (confirmAgreement) {
+    const view = await dealThreadView(thread, input.actorId, input.market);
+    if (!view.agreement?.canConfirm)
+      return notice(view.agreement?.status === "PROPOSED" ? `الاتفاق كتبته أنت، وينتظر تأكيد ${counterpart}. لم يُرسل شيء.` : "لا يوجد اتفاق بانتظار تأكيدك في هذه المحادثة. لم يُرسل شيء.", { failure: "AGREEMENT_NOT_PENDING" }, thread.listingId);
+    const agreement = view.agreement;
+    return draft(input, target, AGREEMENT_CONFIRMATION_TEXT, "DINAR_DRAFT_APPROVED",
+      `ستؤكد الاتفاق: ${agreement.quantityLabel} × ${agreement.unitLabel} = ${agreement.totalLabel}، ${agreement.handoverLabel}، ${agreement.paymentLabel}. بعد التأكيد تُغلق محادثة الصفقة. سأرسل إلى ${counterpart}:`,
+      {}, undefined, { facts: { agreementMessageId: agreement.messageId }, serverBuilt: true });
+  }
+  if (propose) {
+    const rest = propose[1] ?? propose[2] ?? "";
+    const handover: DealHandover | undefined = /استلام|استلم|اخذه|من\s+عنده/u.test(rest) ? "PICKUP" : /توصيل|يوصل|توصل|شحن/u.test(rest) ? "DELIVERY" : undefined;
+    if (!handover)
+      return notice("كيف يكون التسليم في الاتفاق: استلام من البائع أم توصيل؟ اختر أحدهما. لم يُرسل شيء.", { failure: "AGREEMENT_HANDOVER", suggestions: [{ text: DEAL_AGREEMENT_COMMANDS.PICKUP, kind: "AGREEMENT_PROPOSE" }, { text: DEAL_AGREEMENT_COMMANDS.DELIVERY, kind: "AGREEMENT_PROPOSE" }] }, thread.listingId);
+    const quantityText = rest.match(/(?<!\d)(\d{1,4})(?!\d)/u)?.[1];
+    try {
+      const terms = await currentAgreementTerms({ listingId: thread.listingId, buyerId: thread.buyerId, quantity: quantityText ? Number(quantityText) : undefined, handover, market: input.market });
+      const title = (await listingFacts(thread.listingId))?.title ?? "الإعلان";
+      return draft(input, target, agreementText(terms, title), "DINAR_DRAFT_APPROVED",
+        `جهّزت بطاقة الاتفاق من سجل جاسم (السعر ${terms.priceSource === "NEGOTIATION" ? "الذي قبله البائع في التفاوض" : "المسجل في الإعلان"}، لا من نص الرسالة). سأرسلها إلى ${counterpart} ليؤكدها:`,
+        {}, undefined, { facts: { agreement: terms }, serverBuilt: true });
+    } catch (error) {
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === "number" && status < 500 && error instanceof Error) return notice(`${error.message} لم يُرسل شيء.`, { failure: (error as { code?: string }).code ?? "AGREEMENT_REFUSED" }, thread.listingId);
+      throw error;
+    }
+  }
   if (show || summary) {
     const view = await dealThreadView(thread, input.actorId, input.market);
     const prompt = summary
@@ -667,6 +752,11 @@ async function writeToBuyer(input: Input & { actorId: string }, text: string, ki
 
 // ─── Turn ────────────────────────────────────────────────────────────────────
 
+/** Deal thread PR-3: «أرسل له هذه الصورة» (only meaningful with one attached photo and the flag on). */
+export function isDealPhotoCommand(message: string): boolean {
+  return dealThreadEnabled() && DEAL_PHOTO.test(normalizeInquiryText(message).replace(DEAL_LEAD, ""));
+}
+
 export function isInquiryCommand(message: string): boolean {
   const text = normalizeInquiryText(message);
   return [ASK_SELLER, ASK_BUYER, TELL_BUYER, TELL_SELLER, STATUS, LIST, REPLY_EXPLICIT, SEND_THIS].some((pattern) => pattern.test(text));
@@ -726,7 +816,11 @@ export async function executeInquiryTurn(input: Input & { employeeInquiryId?: st
       const counterpart = view?.sellerId === input.actorId ? "المشتري" : "البائع";
       return stateTurn(input.actorId, input.market, "STATUS", inquiryId, outcome.result.duplicate
         ? "أُرسلت هذه الرسالة من قبل؛ لم أكررها."
-        : `أُرسلت رسالتك ووصلت إلى محادثة ${counterpart} داخل جاسم. لا توجد إشعارات خارجية مفعّلة، فسيراها عند فتح جاسم. سيظهر الرد هنا عند كتابته، ويمكنك أن تسأل «ماذا رد ${counterpart}؟» في أي وقت.`);
+        : view?.status === "CLOSED" && dealThreadEnabled()
+          ? `أكّدت الاتفاق ووصل تأكيدك إلى ${counterpart}. أُغلقت محادثة الصفقة وسُجل البيع في إحصاءاتكما كإفادة من الطرفين. الدفع والتسليم بينكما مباشرة خارج جاسم.`
+          : dealThreadEnabled() && pushEnabled()
+            ? `أُرسلت رسالتك ووصلت إلى محادثة ${counterpart} داخل جاسم، ويصله تنبيه على جهازه إن فعّل الإشعارات. سيظهر الرد هنا عند كتابته، ويمكنك أن تسأل «ماذا رد ${counterpart}؟» في أي وقت.`
+            : `أُرسلت رسالتك ووصلت إلى محادثة ${counterpart} داخل جاسم. لا توجد إشعارات خارجية مفعّلة، فسيراها عند فتح جاسم. سيظهر الرد هنا عند كتابته، ويمكنك أن تسأل «ماذا رد ${counterpart}؟» في أي وقت.`);
     }
   }
 
@@ -862,8 +956,13 @@ export async function composeInquiryPayload(payload: Record<string, unknown>, ac
     const items = await Promise.all(rows.map(async (row) => {
       const detail = await inquiryView(row, actorId, market);
       const last = detail.messages.at(-1);
-      return { inquiryId: row.id, listingTitle: detail.listing.title, counterpartLabel: detail.counterpartLabel, statusLabel: detail.statusLabel, awaitingMe: detail.awaitingMe, lastMessage: last ? { authorLabel: last.authorLabel, body: last.body.slice(0, 160) } : null };
+      const deal = "deal" in detail && detail.deal
+        ? { daysLeft: detail.deal.daysLeft, open: detail.deal.open, agreementLabel: detail.deal.agreement?.statusLabel ?? null, closedLabel: detail.deal.closedLabel }
+        : undefined;
+      return { inquiryId: row.id, listingTitle: detail.listing.title, counterpartLabel: detail.counterpartLabel, statusLabel: detail.statusLabel, awaitingMe: detail.awaitingMe, lastMessage: last ? { authorLabel: last.authorLabel, body: last.body.slice(0, 160) } : null, ...(deal ? { deal } : {}) };
     }));
+    if (dealThreadEnabled() && rows.some((row) => row.sellerId === actorId))
+      return { view: "LIST", items, responseTime: (await sellerResponseTime(actorId, market.id)).label };
     return { view: "LIST", items };
   }
   if ((view === "STATUS" || view === "INCOMING") && typeof payload.inquiryId === "string") {

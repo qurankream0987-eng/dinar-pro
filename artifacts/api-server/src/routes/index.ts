@@ -7,6 +7,7 @@ import marketplace from "./marketplace";
 import profileAvatar from "./profile-avatar";
 import listingPhotos from "./listing-photos";
 import visualSearch from "./visual-search";
+import dealThread from "./deal-thread";
 import chatVideo from "./chat-video";
 import adminMarkets from "./admin-markets";
 import categories from "./categories";
@@ -64,6 +65,7 @@ router.use(listingPhotos);
 // PDF-to-Product-Catalog: owner-only review of a merchant PDF; approved items become DRAFT offers.
 router.use(catalogImports);
 router.use(visualSearch);
+router.use(dealThread);
 router.use(chatVideo);
 router.use(ai);
 router.use(promotions);

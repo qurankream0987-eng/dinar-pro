@@ -179,6 +179,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0115_listing_embeddings", sha256: "7522ec7acbe92e873638c7f6a02f811c8c8bb67b4ba4d190d4610b5bd115a3eb" },
   // 0116 (2026-12-20): embedding_usage_daily, the durable daily embeddings usage record; one additive table.
   { tag: "0116_embedding_usage_daily", sha256: "98fff1319cfa324f9b646e339e993a57636da9dc9e3d1e32b23a473e15014209" },
+  // 0117 (2026-12-20, deal thread batch): push_preferences accepts the DEALS category; check widened only.
+  { tag: "0117_push_preferences_deals", sha256: "4a886b5ba7ef984e8ff6cd8c441ba46432257384d80aa0a17c7c67fc5d8cf8a2" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

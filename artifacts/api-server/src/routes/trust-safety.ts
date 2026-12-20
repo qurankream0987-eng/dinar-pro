@@ -39,6 +39,7 @@ import {
 import { PLATFORM_FEE_BASIS_POINTS } from "../lib/market-pricing";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { deleteVisualSearchImagesForOwner } from "../lib/visual-search-images";
+import { deleteDealPhotosForOwner } from "../lib/deal-photos";
 import { deleteChatVideosForOwner } from "../lib/chat-video";
 import { deleteCatalogImportFilesForOwner, deleteCatalogImportRecordsForOwner } from "../lib/catalog-import/retention";
 import { logger } from "../lib/logger";
@@ -365,6 +366,12 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
   } catch (error) {
     // Account closure remains committed; the scheduled expiry sweep retries failed private-photo cleanup.
     logger.warn({ err: error }, "Closed account visual-search photos could not all be removed");
+  }
+  try {
+    const removedDealPhotos = await deleteDealPhotosForOwner(req.actor!.id);
+    if (removedDealPhotos > 0) logger.info({ count: removedDealPhotos }, "Closed account deal photos removed");
+  } catch (error) {
+    logger.warn({ err: error }, "Closed account deal photos could not all be removed");
   }
   try {
     const removedImports = await deleteCatalogImportFilesForOwner(req.actor!.id);

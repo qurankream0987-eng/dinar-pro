@@ -747,6 +747,8 @@ export async function executeAiConversationTurn(
     imageObjectPaths?: string[];
     /** Server-only visual interpretation after private ownership, budget and provider validation. */
     imageUnderstanding?: { answer: string; status: "ANALYZED" | "UNAVAILABLE"; document?: VisualAnalysis["document"] };
+    /** Deal thread PR-3: «أرسل له هذه الصورة» with one private search photo; no vision call is made. */
+    dealPhotoPath?: string;
     reasoningEffort?: "low" | "medium" | "high";
     modelPreference?: "DEFAULT" | "PREMIUM_TRIAL" | "AUTO" | "ECONOMY" | "CORE" | "ADVANCED";
     /** Explicit one-time location submission against a delivery request (Block D). */
@@ -787,6 +789,14 @@ export async function executeAiConversationTurn(
       advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "MODEL", modelStatus: context.imageUnderstanding.status }, prompt,
       ...(documentCard ? { displaySurface: documentCard } : {}),
     } };
+  }
+  // Deal thread PR-3: the photo goes to the inquiry authority (checked, reviewed, then sent).
+  if (context.dealPhotoPath && context.actorId) {
+    const photoTurn = await executeInquiryTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId, dealPhotoPath: context.dealPhotoPath });
+    if (photoTurn) {
+      options.onToolSelected?.(photoTurn.tool);
+      return photoTurn;
+    }
   }
   // Batch 2 (A6): capabilities that do not exist yet answer honestly, before any model or search.
   if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {

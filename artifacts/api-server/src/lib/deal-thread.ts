@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, notInArray } from "drizzle-orm";
 import { db, marketplaceInquiries, marketplaceInquiryEvents, messages, negotiations, offers } from "@workspace/db";
 import { formatMinorAmount } from "./commercial-policy";
+import { AGREEMENT_CONFIRMATION_TEXT, AGREEMENT_NOTE, agreementLabels, parseAgreementTerms } from "./deal-agreement";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type InquiryRow = typeof marketplaceInquiries.$inferSelect;
@@ -29,12 +30,13 @@ export function dealThreadEnabled(env: NodeJS.ProcessEnv = process.env): boolean
   return env.DINAR_DEAL_THREAD === "true";
 }
 
-export type DealCloseReason = "IDLE_EXPIRED" | "LISTING_ENDED" | "PARTY_CLOSED" | "PARTY_BLOCKED";
+export type DealCloseReason = "IDLE_EXPIRED" | "LISTING_ENDED" | "PARTY_CLOSED" | "PARTY_BLOCKED" | "AGREED";
 export const DEAL_CLOSE_LABELS: Record<DealCloseReason, string> = {
   IDLE_EXPIRED: `أُغلقت محادثة الصفقة تلقائيًا بعد ${DEAL_THREAD_IDLE_DAYS} يومًا بلا رسائل. يمكن بدء محادثة جديدة من الإعلان.`,
   LISTING_ENDED: "أُغلقت محادثة الصفقة لأن الإعلان لم يعد منشورًا.",
   PARTY_CLOSED: "أغلق أحد الطرفين محادثة الصفقة.",
   PARTY_BLOCKED: "أوقف أحد الطرفين المراسلة.",
+  AGREED: "اتفق الطرفان وأُغلقت محادثة الصفقة. الدفع والتسليم بينكما مباشرة خارج جاسم.",
 };
 export const DEAL_THREAD_EXPIRED_MESSAGE = DEAL_CLOSE_LABELS.IDLE_EXPIRED;
 
@@ -121,9 +123,13 @@ const SELLER_REPLIES: SellerReply[] = [
 
 export type DealSuggestion = { text: string; topic: DealTopic | "GENERAL"; role: Role };
 
-type ThreadMessage = { senderId: string | null; body: string; createdAt: Date };
+type ThreadMessage = { senderId: string | null; body: string; createdAt: Date; metadata?: Record<string, unknown> };
 
 /** What Jassim may suggest to this party now. Only these exact texts are sent as Jassim drafts. */
+/** Spoken commands Jassim offers as buttons; they are commands, never sent as message text. */
+export const DEAL_AGREEMENT_COMMANDS = { CONFIRM: "أؤكد الاتفاق", PICKUP: "جهّز اتفاق استلام", DELIVERY: "جهّز اتفاق توصيل" } as const;
+export type DealCommandSuggestion = { text: string; kind: "AGREEMENT_CONFIRM" | "AGREEMENT_PROPOSE" };
+
 export function dealSuggestions(input: { role: Role; open: boolean; awaitingMe: boolean; thread: ThreadMessage[]; actorId: string; availableQuantity: number | null }): DealSuggestion[] {
   if (!input.open) return [];
   if (input.role === "BUYER") {
@@ -149,8 +155,8 @@ export async function dealThreadView(row: InquiryRow, actorId: string, market: {
   const counterpart = role === "BUYER" ? "البائع" : "المشتري";
   const open = isOpen(row);
   const awaitingMe = (role === "SELLER" && row.status === "AWAITING_SELLER") || (role === "BUYER" && row.status === "AWAITING_BUYER");
-  const thread: ThreadMessage[] = await db
-    .select({ senderId: messages.senderId, body: messages.body, createdAt: messages.createdAt })
+  const thread: (ThreadMessage & { id: string })[] = await db
+    .select({ id: messages.id, senderId: messages.senderId, body: messages.body, createdAt: messages.createdAt, metadata: messages.metadata })
     .from(messages)
     .where(eq(messages.conversationId, row.threadConversationId))
     .orderBy(messages.createdAt)
@@ -163,7 +169,7 @@ export async function dealThreadView(row: InquiryRow, actorId: string, market: {
     .limit(1);
   const closedReason: DealCloseReason | null = open ? null
     : row.status === "BLOCKED" ? "PARTY_BLOCKED"
-      : (["IDLE_EXPIRED", "LISTING_ENDED", "PARTY_CLOSED"] as const).find((reason) => reason === closedEvent?.detail?.reason) ?? "PARTY_CLOSED";
+      : (["IDLE_EXPIRED", "LISTING_ENDED", "PARTY_CLOSED", "AGREED"] as const).find((reason) => reason === closedEvent?.detail?.reason) ?? "PARTY_CLOSED";
   const [negotiation] = await db
     .select()
     .from(negotiations)
@@ -189,8 +195,35 @@ export async function dealThreadView(row: InquiryRow, actorId: string, market: {
     askedTopics.length ? `سأل المشتري عن: ${askedTopics.map((topic) => topicNames[topic]).join("، ")}.` : null,
     offer ? `السعر: ${offer.statusLabel} (${offer.amountLabel}).` : null,
   ].filter((line): line is string => Boolean(line));
+  // PR-4: the latest agreement card in the thread and whether the other party confirmed it.
+  const proposals = thread.filter((message) => message.metadata?.dealKind === "AGREEMENT");
+  const latestProposal = proposals.at(-1);
+  const terms = parseAgreementTerms(latestProposal?.metadata?.agreement);
+  const confirmed = latestProposal ? thread.some((message) => message.metadata?.dealKind === "AGREEMENT_CONFIRMED" && message.metadata?.agreementMessageId === latestProposal.id) : false;
+  const proposerRole: Role | null = latestProposal ? (latestProposal.senderId === row.sellerId ? "SELLER" : "BUYER") : null;
+  const agreement = latestProposal && terms ? {
+    messageId: latestProposal.id,
+    status: confirmed ? "CONFIRMED" as const : open ? "PROPOSED" as const : "CLOSED" as const,
+    statusLabel: confirmed ? "أكّد الطرفان الاتفاق" : open ? (latestProposal.senderId === actorId ? `بانتظار تأكيد ${counterpart}` : "بانتظار تأكيدك") : "لم يُؤكد قبل إغلاق المحادثة",
+    proposerLabel: proposerRole === role ? "أنت" : counterpart,
+    ...agreementLabels(terms),
+    note: AGREEMENT_NOTE,
+    canConfirm: open && !confirmed && latestProposal.senderId !== actorId,
+  } : null;
+  const commands: DealCommandSuggestion[] = !open ? []
+    : agreement?.canConfirm ? [{ text: DEAL_AGREEMENT_COMMANDS.CONFIRM, kind: "AGREEMENT_CONFIRM" }]
+      : !agreement || agreement.status !== "PROPOSED" ? (offer?.status === "ACCEPTED" || thread.length >= 2
+        ? [{ text: DEAL_AGREEMENT_COMMANDS.PICKUP, kind: "AGREEMENT_PROPOSE" as const }, { text: DEAL_AGREEMENT_COMMANDS.DELIVERY, kind: "AGREEMENT_PROPOSE" as const }]
+        : [])
+        : [];
+  const photos = thread.filter((message) => typeof message.metadata?.photoPath === "string");
+  const myPhotos = photos.filter((message) => message.senderId === actorId).length;
+  if (agreement) summary.push(`الاتفاق: ${agreement.statusLabel} (${agreement.quantityLabel} × ${agreement.unitLabel}، ${agreement.handoverLabel}).`);
   return {
     open,
+    agreement,
+    commands,
+    photo: { canSend: open && myPhotos < 1, hint: open && myPhotos < 1 ? "لإرسال صورة: أرفق صورة واحدة هنا واكتب «أرسل له هذه الصورة». تُفحص قبل الإرسال ولا تُرسل إن ظهر فيها رقم أو رابط." : null },
     expiresAt: expiresAt?.toISOString() ?? null,
     daysLeft,
     expiryLabel: open ? `محادثة مؤقتة: تُغلق تلقائيًا بعد ${DEAL_THREAD_IDLE_DAYS} يومًا بلا رسائل (متبقٍ ${daysLeft} يوم).` : null,
@@ -202,6 +235,7 @@ export async function dealThreadView(row: InquiryRow, actorId: string, market: {
     privacyNote: "الأرقام لا تظهر هنا. يتواصل الطرفان عبر جاسم حتى يوافق كل منهما صراحة على مشاركة رقمه.",
   };
 }
+export { AGREEMENT_CONFIRMATION_TEXT };
 export type DealThreadView = Awaited<ReturnType<typeof dealThreadView>>;
 
 /**
