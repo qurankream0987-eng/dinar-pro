@@ -13,6 +13,7 @@
  * The plan tier is resolved on the server from the live subscription; clients cannot set it.
  * No prompt or reply text is stored.
  */
+import { guestDailyTokens, guestPolicyV2 } from "./guest-policy";
 import { randomUUID } from "node:crypto";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { aiSpendHolds, aiUsageCounters, aiUsageReservations, db } from "@workspace/db";
@@ -78,6 +79,22 @@ export const GLOBAL_OWNER_KEY = "GLOBAL";
 
 export function guestUsageKey(clientIp: string): string {
   return `guest:${commercialSignature("ai-usage-guest", clientIp).slice(0, 32)}`;
+}
+
+/** Guest policy v2: the allowance follows the server-issued guest id, not the client address. */
+export function guestIdUsageKey(guestId: string): string {
+  return `guest:${commercialSignature("ai-usage-guest-id", guestId).slice(0, 32)}`;
+}
+
+/** The usage period of a tier: with guest policy v2 the GUEST allowance renews every UTC day. */
+export function periodForTier(policy: AiUsagePolicy, tier: AiPlanTier): AiUsagePolicy["period"] {
+  return tier === "GUEST" && guestPolicyV2() ? { kind: "CALENDAR_DAY", timeZone: "UTC" } : policy.period;
+}
+
+/** The allowance of a tier: with guest policy v2 the GUEST tokens are capped per day. */
+export function allowanceForTier(policy: AiUsagePolicy, tier: AiPlanTier): AiUsagePolicy["tiers"][AiPlanTier] {
+  const allowance = policy.tiers[tier];
+  return tier === "GUEST" && guestPolicyV2() ? { ...allowance, tokens: Math.min(allowance.tokens, guestDailyTokens()) } : allowance;
 }
 
 export function ownerKeyOf(owner: AiUsageOwner): string {
@@ -161,7 +178,7 @@ export async function reserveAiUsage(input: {
   const commercial = await getCommercialPolicy(input.owner.market.id);
   const policy = commercial.aiUsage;
   const { tier, source } = await tierFor(input.owner);
-  const period = usagePeriod(policy.period, now);
+  const period = usagePeriod(periodForTier(policy, tier), now);
   const refusal = (reason: AiUsageRefusalReason): AiUsageRefusal => ({
     ok: false,
     reason,
@@ -176,7 +193,7 @@ export async function reserveAiUsage(input: {
   });
   if (!/^[A-Za-z0-9._:#-]{4,160}$/.test(input.idempotencyKey)) throw new Error("Invalid AI usage idempotency key");
   await reconcileAbandonedAiReservations({ ownerKey, now });
-  const allowance = policy.tiers[tier];
+  const allowance = allowanceForTier(policy, tier);
   const requestLimit = allowance.requests[input.resource];
   if (requestLimit <= 0 && !input.premiumTrial) return refusal("NOT_INCLUDED");
   if (
@@ -427,7 +444,8 @@ export type AiUsageSummary = Awaited<ReturnType<typeof aiUsageSummary>>;
 export async function aiUsageSummary(owner: AiUsageOwner, now = new Date()) {
   const policy = await aiUsagePolicyFor(owner.market);
   const { tier, source } = await tierFor(owner);
-  const period = usagePeriod(policy.period, now);
+  const tierPeriod = periodForTier(policy, tier);
+  const period = usagePeriod(tierPeriod, now);
   const ownerKey = ownerKeyOf(owner);
   await reconcileAbandonedAiReservations({ ownerKey, now });
   const rows = await db
@@ -448,7 +466,7 @@ export async function aiUsageSummary(owner: AiUsageOwner, now = new Date()) {
         )
         .limit(1)
     : [];
-  const allowance = policy.tiers[tier];
+  const allowance = allowanceForTier(policy, tier);
   const percent = (used: number, limit: number) => (limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : null);
   const resources = AI_USAGE_RESOURCES.map((resource) => {
     const row = byResource.get(resource);
@@ -499,7 +517,7 @@ export async function aiUsageSummary(owner: AiUsageOwner, now = new Date()) {
     tierLabel: AI_TIER_LABELS[tier],
     entitlementSource: source.startsWith("subscription:") ? ("SUBSCRIPTION" as const) : source === "GUEST" ? ("GUEST" as const) : ("DEFAULT_FREE" as const),
     approved: policy.approved,
-    period: { kind: policy.period.kind, timeZone: policy.period.timeZone, start: period.start.toISOString(), renewsAt: period.end.toISOString() },
+    period: { kind: tierPeriod.kind, timeZone: tierPeriod.timeZone, start: period.start.toISOString(), renewsAt: period.end.toISOString() },
     resources,
     tokens,
     premiumTrial,
