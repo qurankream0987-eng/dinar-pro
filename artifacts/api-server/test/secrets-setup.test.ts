@@ -28,15 +28,16 @@ test("catalog: only configurable integrations are writable; deferred ones expose
 });
 
 test("catalog: model gateways and Whop credentials are writable; payment switches never are", () => {
-  for (const name of ["OPENROUTER_API_KEY", "GROQ_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_VERCEL_AI_GATEWAY_API_KEY", "DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "DINAR_CLOUDFLARE_AI_API_TOKEN", "DINAR_GEMINI_API_KEY", "WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_COMPANY_ID"]) {
+  for (const name of ["OPENROUTER_API_KEY", "GROQ_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_VERCEL_AI_GATEWAY_API_KEY", "DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "DINAR_CLOUDFLARE_AI_API_TOKEN", "DINAR_GEMINI_API_KEY", "DINAR_EMBEDDINGS_ENDPOINT", "DINAR_EMBEDDINGS_MODEL", "WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_COMPANY_ID"]) {
     assert.ok(WRITABLE_FIELDS.has(name), name);
   }
-  for (const name of ["WHOP_ENABLED", "WHOP_ENVIRONMENT", "DINAR_WHOP_BILLING_ENABLED", "WHOP_BILLING_WEBHOOK_SECRET", "BDINAR_BLOCK_MODEL_CALLS", "DINAR_LIVE_PROVIDERS_ENABLED"]) {
+  for (const name of ["WHOP_ENABLED", "WHOP_ENVIRONMENT", "DINAR_WHOP_BILLING_ENABLED", "WHOP_BILLING_WEBHOOK_SECRET", "BDINAR_BLOCK_MODEL_CALLS", "DINAR_LIVE_PROVIDERS_ENABLED", "DINAR_HYBRID_SEARCH"]) {
     assert.equal(WRITABLE_FIELDS.has(name), false, name);
   }
   const whop = INTEGRATIONS.find((i) => i.id === "whop")!;
   assert.equal(whop.status, "CONFIGURABLE");
   for (const locked of ["WHOP_ENABLED", "WHOP_ENVIRONMENT", "DINAR_WHOP_BILLING_ENABLED"]) assert.ok(whop.lockedNames?.includes(locked), locked);
+  assert.equal(checkFieldValue(WRITABLE_FIELDS.get("DINAR_EMBEDDINGS_ENDPOINT")!.field, "NVIDIA").ok, false);
   assert.equal(checkFieldValue(WRITABLE_FIELDS.get("WHOP_COMPANY_ID")!.field, "biz_abc123").ok, true);
 });
 
