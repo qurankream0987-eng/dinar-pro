@@ -47,6 +47,8 @@ import type {
   AiPreviewInput,
   AiPreviewResponse,
   AiPromotionActionResult,
+  AiSpeechConfig,
+  AiSpeechInput,
   AiTurnInput,
   AiVoiceTranscriptionResponse,
   AuthLoginRequest,
@@ -7457,6 +7459,195 @@ export const useTranscribeAiVoiceMessage = <TError = ErrorType<void>,
         TContext
       > => {
       return useMutation(getTranscribeAiVoiceMessageMutationOptions(options), queryClient);
+    }
+
+export const getGetAiSpeechConfigUrl = () => {
+
+
+
+
+  return `/api/ai/speech-config`
+}
+
+/**
+ * @summary Which engine reads replies aloud (BROWSER means the device reads them)
+ */
+export const getAiSpeechConfig = async ( options?: Parameters<typeof customFetch>[1]): Promise<AiSpeechConfig> => {
+
+  return customFetch<AiSpeechConfig>(getGetAiSpeechConfigUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAiSpeechConfigQueryKey = () => {
+    return [
+    `/api/ai/speech-config`
+    ] as const;
+    }
+
+
+export const getGetAiSpeechConfigQueryOptions = <TData = Awaited<ReturnType<typeof getAiSpeechConfig>>, TError = ErrorType<void>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiSpeechConfig>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAiSpeechConfigQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAiSpeechConfig>>> = ({ signal }) => getAiSpeechConfig({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAiSpeechConfig>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAiSpeechConfigQueryResult = NonNullable<Awaited<ReturnType<typeof getAiSpeechConfig>>>
+export type GetAiSpeechConfigQueryError = ErrorType<void>
+
+
+export function useGetAiSpeechConfig<TData = Awaited<ReturnType<typeof getAiSpeechConfig>>, TError = ErrorType<void>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiSpeechConfig>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiSpeechConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getAiSpeechConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiSpeechConfig<TData = Awaited<ReturnType<typeof getAiSpeechConfig>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiSpeechConfig>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAiSpeechConfig>>,
+          TError,
+          Awaited<ReturnType<typeof getAiSpeechConfig>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAiSpeechConfig<TData = Awaited<ReturnType<typeof getAiSpeechConfig>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiSpeechConfig>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Which engine reads replies aloud (BROWSER means the device reads them)
+ */
+
+export function useGetAiSpeechConfig<TData = Awaited<ReturnType<typeof getAiSpeechConfig>>, TError = ErrorType<void>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAiSpeechConfig>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAiSpeechConfigQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSynthesizeAiSpeechUrl = () => {
+
+
+
+
+  return `/api/ai/speech`
+}
+
+/**
+ * @summary Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+ */
+export const synthesizeAiSpeech = async (aiSpeechInput: AiSpeechInput, options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<Blob>(getSynthesizeAiSpeechUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(aiSpeechInput)
+  }
+);}
+
+
+
+
+
+export const getSynthesizeAiSpeechMutationKey = () => ['synthesizeAiSpeech'] as const;
+
+export const getSynthesizeAiSpeechMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof synthesizeAiSpeech>>, TError,SynthesizeAiSpeechMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof synthesizeAiSpeech>>, TError,SynthesizeAiSpeechMutationVariables, TContext> => {
+
+const mutationKey = getSynthesizeAiSpeechMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof synthesizeAiSpeech>>, SynthesizeAiSpeechMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  synthesizeAiSpeech(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SynthesizeAiSpeechMutationResult = NonNullable<Awaited<ReturnType<typeof synthesizeAiSpeech>>>
+    export type SynthesizeAiSpeechMutationBody = BodyType<AiSpeechInput>
+    export type SynthesizeAiSpeechMutationError = ErrorType<void>
+    export type SynthesizeAiSpeechMutationVariables = {data: BodyType<AiSpeechInput>}
+
+    /**
+ * @summary Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+ */
+export const useSynthesizeAiSpeech = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof synthesizeAiSpeech>>, TError,SynthesizeAiSpeechMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof synthesizeAiSpeech>>,
+        TError,
+        SynthesizeAiSpeechMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSynthesizeAiSpeechMutationOptions(options), queryClient);
     }
 
 export const getPreviewAiConversationUrl = () => {

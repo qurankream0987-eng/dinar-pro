@@ -2862,6 +2862,32 @@ export interface AiPreviewInput {
  */
 export type AiVoiceRecording = string;
 
+export type AiSpeechConfigEngine = typeof AiSpeechConfigEngine[keyof typeof AiSpeechConfigEngine];
+
+
+export const AiSpeechConfigEngine = {
+  BROWSER: 'BROWSER',
+  GROQ: 'GROQ',
+  PIPER: 'PIPER',
+} as const;
+
+export interface AiSpeechConfig {
+  engine: AiSpeechConfigEngine;
+  /**
+     * @minimum 0
+     * @maximum 600
+     */
+  maxChars: number;
+}
+
+export interface AiSpeechInput {
+  /**
+     * @minLength 1
+     * @maxLength 600
+     */
+  text: string;
+}
+
 export interface AiVoiceTranscriptionResponse {
   /**
      * @minLength 1

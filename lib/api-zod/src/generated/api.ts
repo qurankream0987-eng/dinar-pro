@@ -4128,6 +4128,34 @@ export const TranscribeAiVoiceMessageResponse = zod.object({
 
 
 /**
+ * @summary Which engine reads replies aloud (BROWSER means the device reads them)
+ */
+export const getAiSpeechConfigResponseMaxCharsMin = 0;
+export const getAiSpeechConfigResponseMaxCharsMax = 600;
+
+
+
+export const GetAiSpeechConfigResponse = zod.object({
+  "engine": zod.enum(['BROWSER', 'GROQ', 'PIPER']),
+  "maxChars": zod.int().min(getAiSpeechConfigResponseMaxCharsMin).max(getAiSpeechConfigResponseMaxCharsMax)
+})
+
+
+/**
+ * @summary Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+ */
+export const synthesizeAiSpeechBodyTextMax = 600;
+
+
+
+export const SynthesizeAiSpeechBody = zod.object({
+  "text": zod.string().min(1).max(synthesizeAiSpeechBodyTextMax)
+})
+
+export const SynthesizeAiSpeechResponse = zod.unknown()
+
+
+/**
  * @summary Send a bounded guest conversation turn or read-only marketplace preview
  */
 export const previewAiConversationBodyMessageMax = 2000;
