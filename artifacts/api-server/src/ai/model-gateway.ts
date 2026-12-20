@@ -129,8 +129,11 @@ const REPLIT_OPENAI_MODEL = "gpt-5-mini";
  * (DINAR_AI_BASE_URL + DINAR_AI_MODEL + DINAR_AI_API_KEY); nothing is chosen for the owner.
  * `slot: "FALLBACK"` reads the DINAR_AI_FALLBACK_* variables; a fallback exists only when set.
  */
-/** Owner decision (2026-12-06): the production model family is Google Gemma 4. */
-export const APPROVED_PRODUCTION_MODEL_FAMILY = /^google\/gemma-4-[a-z0-9.-]+$/i;
+/**
+ * Owner decision (2026-12-06): the production model family is Google Gemma 4. Cloudflare Workers AI
+ * names the same family with its own prefix (@cf/google/gemma-4-…), which is accepted too.
+ */
+export const APPROVED_PRODUCTION_MODEL_FAMILY = /^(?:@cf\/)?google\/gemma-4-[a-z0-9.-]+$/i;
 
 export function resolveAIProviderConfiguration(
   env: NodeJS.ProcessEnv = process.env,
