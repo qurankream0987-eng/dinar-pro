@@ -1293,6 +1293,7 @@ export interface PushPreferencesInput {
   BUYER_INTEREST?: boolean;
   LISTINGS?: boolean;
   BILLING?: boolean;
+  DEALS?: boolean;
 }
 
 export type CategoryAttributeDefinitionType = typeof CategoryAttributeDefinitionType[keyof typeof CategoryAttributeDefinitionType];

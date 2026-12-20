@@ -14,6 +14,7 @@ import {
   LogOut,
   Mail,
   MapPin,
+  MessagesSquare,
   Moon,
   ReceiptText,
   ShieldCheck,
@@ -138,6 +139,12 @@ export function ProfilePage() {
       icon: Tag,
       value: d?.activeListings,
       testId: "link-profile-offers",
+    },
+    {
+      href: "/ai?openSurface=deals",
+      label: "صندوق الصفقات",
+      icon: MessagesSquare,
+      testId: "link-profile-deals",
     },
     {
       href: "/ai?openSurface=sales",

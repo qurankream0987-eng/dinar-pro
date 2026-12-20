@@ -25,6 +25,7 @@ import {
   notificationEmailJobs,
   offers,
   orders,
+  saleReports,
   users,
 } from "@workspace/db";
 import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "./auth-rate-limiter";
@@ -33,6 +34,9 @@ import type { SellerEmployeeCapability } from "./business-delegations";
 import { logger } from "./logger";
 import { enqueueBuyerInterestEmailBestEffort } from "./notification-email-outbox";
 import { DEAL_THREAD_EXPIRED_MESSAGE, DEAL_THREAD_IDLE_DAYS, dealThreadEnabled, dealThreadView, settleDealThread } from "./deal-thread";
+import { DEAL_PHOTOS_PER_PARTY, sealDealPhoto, type CheckedDealPhoto } from "./deal-photos";
+import { AGREEMENT_CONFIRMATION_TEXT, agreementText, currentAgreementTerms, parseAgreementTerms, sameTerms, type AgreementTerms } from "./deal-agreement";
+import { sendDealPush } from "./deal-push";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type MarketRef = { id: string; minorUnitScale: number; currencyCode: string };
@@ -181,7 +185,7 @@ export async function inquiryPreconditions(actorId: string, market: { id: string
 }
 
 /** The recipient's DINAR conversation for this thread: the one they used, else their inbox. */
-async function deliveryConversation(tx: Tx, userId: string, marketId: string, preferred: string | null) {
+export async function deliveryConversation(tx: Tx, userId: string, marketId: string, preferred: string | null) {
   if (preferred) {
     const [owned] = await tx
       .select({ id: conversations.id })
@@ -234,10 +238,24 @@ export async function submitInquiryMessage(input: {
   originConversationId: string;
   sourceQuestion?: string;
   delegatedAuthority?: DelegatedInquiryAuthority;
+  /** Deal thread PR-3: one checked photo (already screened at review). */
+  photo?: CheckedDealPhoto;
+  /** Deal thread PR-4: an agreement card whose text the server builds from these terms. */
+  agreement?: AgreementTerms;
+  /** Deal thread PR-4: the other party's confirmation of that agreement message. */
+  agreementConfirmation?: { agreementMessageId: string };
 }): Promise<SubmitResult> {
-  const problem = inquiryBodyProblem(input.body, input.target.kind === "LISTING" ? await listingTitle(input.target.listingId) : undefined);
-  if (problem) throw fail(400, problem, "INVALID_BODY");
-  if (containsPriceOffer(input.body)) throw fail(409, "الرسالة تتضمن عرض سعر؛ العروض المالية تُرسل عبر التفاوض لا عبر الاستفسار", "PRICE_OFFER");
+  const dealExtra = Boolean(input.photo || input.agreement || input.agreementConfirmation);
+  if (dealExtra && (!dealThreadEnabled() || input.target.kind !== "INQUIRY" || input.delegatedAuthority))
+    throw fail(409, "هذه الميزة متاحة داخل محادثة صفقة قائمة فقط", "DEAL_THREAD_REQUIRED");
+  if (input.agreement || input.agreementConfirmation) {
+    // Server-built text: the figures are checked against server rows below, not screened as typed words.
+    if (input.agreementConfirmation && input.body !== AGREEMENT_CONFIRMATION_TEXT) throw fail(400, "نص التأكيد غير صالح", "INVALID_BODY");
+  } else {
+    const problem = inquiryBodyProblem(input.body, input.target.kind === "LISTING" ? await listingTitle(input.target.listingId) : undefined);
+    if (problem) throw fail(400, problem, "INVALID_BODY");
+    if (containsPriceOffer(input.body)) throw fail(409, "الرسالة تتضمن عرض سعر؛ العروض المالية تُرسل عبر التفاوض لا عبر الاستفسار", "PRICE_OFFER");
+  }
   const messageId = `inq-${input.actionId}`;
   const [already] = input.delegatedAuthority
     ? []
@@ -250,6 +268,9 @@ export async function submitInquiryMessage(input: {
   }
   const limited = await consumeRateLimit([{ scope: AUTH_RATE_LIMIT_SCOPE.inquiryActor, value: input.actorId }], 3600, INQUIRIES_PER_HOUR).catch(() => ({ retryAfterSeconds: 60 }));
   if (limited) throw fail(429, `أرسلت رسائل كثيرة خلال وقت قصير. حاول بعد ${Math.max(1, Math.ceil(limited.retryAfterSeconds / 60))} دقيقة`, "RATE_LIMITED");
+  // The reviewed bytes are cleaned and sealed for the thread before the message is stored.
+  const sealedPhoto = input.photo ? await sealDealPhoto({ checked: input.photo, senderId: input.actorId, messageUuid: input.actionId }) : undefined;
+  let agreementReached = false;
   const transactionOutcome = await db.transaction(async (tx) => {
     let newlyCreatedInquiry = false;
     let relationship = await resolveRelationship(input.actorId, input.market, input.target, tx);
@@ -389,6 +410,42 @@ export async function submitInquiryMessage(input: {
     if (unanswered >= MAX_UNANSWERED_MESSAGES)
       throw fail(429, `أرسلت ${MAX_UNANSWERED_MESSAGES} رسائل دون رد؛ انتظر رد ${ROLE_LABELS[counterpartRole]} قبل إرسال المزيد`, "TOO_MANY_UNANSWERED");
     const replied = inquiry.status === (relationship.actorRole === "SELLER" ? "AWAITING_SELLER" : "AWAITING_BUYER") && thread.length > 0;
+    const dealMetadata: Record<string, unknown> = {};
+    if (sealedPhoto) {
+      const [sent] = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(messages)
+        .where(and(eq(messages.conversationId, inquiry.threadConversationId), eq(messages.senderId, input.actorId), sql`${messages.metadata} ->> 'photoPath' is not null`));
+      if ((sent?.count ?? 0) >= DEAL_PHOTOS_PER_PARTY)
+        throw fail(409, `يمكن لكل طرف إرسال ${DEAL_PHOTOS_PER_PARTY === 1 ? "صورة واحدة" : `${DEAL_PHOTOS_PER_PARTY} صور`} في محادثة الصفقة، وقد أرسلتها. لم يُرسل شيء.`, "DEAL_PHOTO_LIMIT");
+      Object.assign(dealMetadata, { photoPath: sealedPhoto.objectPath, photoContentType: sealedPhoto.contentType, photoChecked: true });
+    }
+    const terms = async (reviewed: AgreementTerms) => {
+      const fresh = await currentAgreementTerms({ listingId: inquiry!.listingId, buyerId: inquiry!.buyerId, quantity: reviewed.quantity, handover: reviewed.handover, market: input.market }, tx);
+      if (!sameTerms(fresh, reviewed)) throw fail(409, "تغيّر السعر أو الكمية أو المخزون منذ كتابة الاتفاق؛ اطلب اتفاقًا جديدًا. لم يُرسل شيء.", "AGREEMENT_CHANGED");
+      return fresh;
+    };
+    if (input.agreement) {
+      if (input.agreement.listingId !== inquiry.listingId) throw fail(409, "الاتفاق لا يخص هذا الإعلان", "AGREEMENT_CHANGED");
+      const fresh = await terms(input.agreement);
+      if (input.body.trim() !== agreementText(fresh, await listingTitle(inquiry.listingId, tx))) throw fail(409, "نص الاتفاق لا يطابق السجل؛ اطلب اتفاقًا جديدًا.", "AGREEMENT_CHANGED");
+      Object.assign(dealMetadata, { dealKind: "AGREEMENT", agreement: fresh });
+    }
+    if (input.agreementConfirmation) {
+      const [proposal] = await tx.select().from(messages).where(and(eq(messages.id, input.agreementConfirmation.agreementMessageId), eq(messages.conversationId, inquiry.threadConversationId)));
+      const proposed = parseAgreementTerms(proposal?.metadata?.agreement);
+      if (!proposal || !proposed) throw fail(404, "الاتفاق غير موجود في هذه المحادثة", "AGREEMENT_NOT_FOUND");
+      if (proposal.senderId === input.actorId) throw fail(409, "لا يمكنك تأكيد اتفاق كتبته أنت؛ ينتظر تأكيد الطرف الآخر.", "AGREEMENT_OWN");
+      const [latestAgreement] = await tx
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.conversationId, inquiry.threadConversationId), sql`${messages.metadata} ->> 'dealKind' = 'AGREEMENT'`))
+        .orderBy(desc(messages.createdAt))
+        .limit(1);
+      if (latestAgreement?.id !== proposal.id) throw fail(409, "كُتب اتفاق أحدث في هذه المحادثة؛ راجع الاتفاق الأحدث.", "AGREEMENT_SUPERSEDED");
+      await terms(proposed);
+      Object.assign(dealMetadata, { dealKind: "AGREEMENT_CONFIRMED", agreementMessageId: proposal.id });
+    }
     await tx.insert(messages).values({
       id: messageId,
       conversationId: inquiry.threadConversationId,
@@ -396,7 +453,7 @@ export async function submitInquiryMessage(input: {
       body: input.body.trim(),
       actor: "USER",
       contentType: "TEXT",
-      metadata: { inquiryId: inquiry.id, authorRole: relationship.actorRole, provenance: input.provenance, kind: replied ? "REPLY" : "MESSAGE" },
+      metadata: { inquiryId: inquiry.id, authorRole: relationship.actorRole, provenance: input.provenance, kind: replied ? "REPLY" : "MESSAGE", ...dealMetadata },
     });
     const event = (eventType: string, extra: Partial<typeof marketplaceInquiryEvents.$inferInsert> = {}) =>
       tx.insert(marketplaceInquiryEvents).values({ id: randomUUID(), inquiryId: inquiry!.id, messageId, eventType, actorRole: relationship.actorRole, actorId: input.actorId, ...extra });
@@ -408,9 +465,15 @@ export async function submitInquiryMessage(input: {
     const title = await listingTitle(relationship.listingId, tx);
     const deliveredMessageId = randomUUID();
     const resultSetId = randomUUID();
-    const lead = replied
-      ? `ردّ ${ROLE_LABELS[relationship.actorRole]} على رسالتك بخصوص «${title}»:`
-      : `وصلتك رسالة من ${ROLE_LABELS[relationship.actorRole]} بخصوص «${title}»:`;
+    const lead = input.agreementConfirmation
+      ? `أكّد ${ROLE_LABELS[relationship.actorRole]} الاتفاق على «${title}». أُغلقت محادثة الصفقة؛ الدفع والتسليم بينكما خارج جاسم:`
+      : input.agreement
+        ? `أرسل ${ROLE_LABELS[relationship.actorRole]} اتفاقًا بخصوص «${title}» بانتظار تأكيدك:`
+        : sealedPhoto
+          ? `أرسل ${ROLE_LABELS[relationship.actorRole]} صورة بخصوص «${title}» (فُحصت وأُزيلت بياناتها الوصفية):`
+          : replied
+            ? `ردّ ${ROLE_LABELS[relationship.actorRole]} على رسالتك بخصوص «${title}»:`
+            : `وصلتك رسالة من ${ROLE_LABELS[relationship.actorRole]} بخصوص «${title}»:`;
     await tx.insert(messages).values({
       id: deliveredMessageId,
       conversationId: recipientConversation,
@@ -451,10 +514,19 @@ export async function submitInquiryMessage(input: {
       actorId: null,
       detail: { channel: "IN_APP", notification: emailQueued ? "QUEUED" : NOTIFICATION_STATUS },
     });
+    if (input.agreementConfirmation) {
+      // The sale is recorded for statistics as reported by both parties (not an order, not a payment).
+      await tx
+        .insert(saleReports)
+        .values({ id: randomUUID(), listingId: inquiry.listingId, marketId: inquiry.marketId, buyerId: inquiry.buyerId, sellerId: inquiry.sellerId, source: "INQUIRY", buyerAnswer: "YES", buyerAnsweredAt: now, sellerAnswer: "YES", sellerAnsweredAt: now })
+        .onConflictDoUpdate({ target: [saleReports.listingId, saleReports.buyerId], set: { buyerAnswer: "YES", buyerAnsweredAt: now, sellerAnswer: "YES", sellerAnsweredAt: now, updatedAt: now } });
+      await tx.insert(marketplaceInquiryEvents).values({ id: randomUUID(), inquiryId: inquiry.id, eventType: "INQUIRY_CLOSED", actorRole: "SYSTEM", actorId: null, detail: { reason: "AGREED" }, createdAt: now });
+      agreementReached = true;
+    }
     await tx
       .update(marketplaceInquiries)
       .set({
-        status: relationship.actorRole === "BUYER" ? "AWAITING_SELLER" : "AWAITING_BUYER",
+        status: input.agreementConfirmation ? "CLOSED" : relationship.actorRole === "BUYER" ? "AWAITING_SELLER" : "AWAITING_BUYER",
         lastMessageAt: now,
         updatedAt: now,
         ...(relationship.actorRole === "BUYER" ? { buyerConversationId: input.originConversationId, sellerConversationId: recipientConversation } : { sellerConversationId: input.originConversationId, buyerConversationId: recipientConversation }),
@@ -466,6 +538,14 @@ export async function submitInquiryMessage(input: {
   });
   const result = transactionOutcome.result;
   logger.info({ event: "dinar_inquiry_submitted", replied: result.replied }, "inquiry message submitted");
+  // Deal thread PR-5: a push to the other party (flag-gated, generic text, never the message).
+  if (dealThreadEnabled() && !result.duplicate && result.deliveredConversationId) {
+    const [stored] = await db.select({ buyerId: marketplaceInquiries.buyerId, sellerId: marketplaceInquiries.sellerId }).from(marketplaceInquiries).where(eq(marketplaceInquiries.id, result.inquiryId));
+    if (stored) {
+      const recipientId = stored.buyerId === input.actorId ? stored.sellerId : stored.buyerId;
+      void sendDealPush(recipientId, input.agreement ? "DEAL_AGREEMENT" : agreementReached ? "DEAL_AGREED" : "DEAL_MESSAGE", result.inquiryId);
+    }
+  }
   return result;
 }
 
@@ -559,6 +639,9 @@ export async function inquiryView(stored: InquiryRow, actorId: string, market: M
         submittedAt: at(row.id, "INQUIRY_SUBMITTED"),
         deliveredAt: at(row.id, "INQUIRY_DELIVERED"),
         readAt: at(row.id, "INQUIRY_READ"),
+        // Deal thread: a sealed photo is served only to the two parties, through the thread.
+        ...(typeof row.metadata.photoPath === "string" ? { photoUrl: `/api/inquiries/${inquiry.id}/messages/${row.id}/photo` } : {}),
+        ...(row.metadata.dealKind === "AGREEMENT" || row.metadata.dealKind === "AGREEMENT_CONFIRMED" ? { dealKind: row.metadata.dealKind as "AGREEMENT" | "AGREEMENT_CONFIRMED" } : {}),
       };
     }),
     notification: { status: notificationStatus, label: notificationLabels[notificationStatus] ?? notificationLabels.FAILED },

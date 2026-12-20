@@ -2073,7 +2073,8 @@ export const PutPushPreferencesBody = zod.object({
   "SUPPORT": zod.boolean().optional(),
   "BUYER_INTEREST": zod.boolean().optional(),
   "LISTINGS": zod.boolean().optional(),
-  "BILLING": zod.boolean().optional()
+  "BILLING": zod.boolean().optional(),
+  "DEALS": zod.boolean().optional()
 })
 
 export const PutPushPreferencesResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')

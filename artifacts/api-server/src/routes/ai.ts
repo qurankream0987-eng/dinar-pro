@@ -26,7 +26,7 @@ import {
   prepareGuestModelTurn,
 } from "../ai/smart-turn";
 import { refreshNegotiationPayload } from "../ai/negotiation-turn";
-import { refreshInquiryPayload } from "../ai/inquiry-turn";
+import { isDealPhotoCommand, refreshInquiryPayload } from "../ai/inquiry-turn";
 import { buildCardEnvelope, parseCardReferenceToken } from "../ai/card-envelope";
 import { draftTaskId, handleCardAction, registerDraftActionHandler } from "../ai/card-action-gateway";
 import { applyDraftCardEdits } from "../ai/card-draft-edit";
@@ -2576,7 +2576,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   let imageUnderstanding: { answer: string; status: "ANALYZED" | "UNAVAILABLE"; document?: VisualAnalysis["document"] } | undefined;
   // A picture sent without words is not assumed to be a product: Jassim asks what to do with it
   // (no vision call is spent on a guess).
-  if (visualImage && isNeutralAttachmentMessage(message)) {
+  // Deal thread PR-3: «أرسل له هذه الصورة» sends the photo into the deal conversation after a local
+  // check and a review; it is not a photo search, so no vision model is called.
+  const dealPhotoPath = visualImage && isDealPhotoCommand(message) ? visualImage.objectPath : undefined;
+  if (dealPhotoPath) {
+    // handled by the inquiry authority inside the turn
+  } else if (visualImage && isNeutralAttachmentMessage(message)) {
     imageUnderstanding = { status: "UNAVAILABLE", answer: NEUTRAL_ATTACHMENT_QUESTION };
   } else if (visualImage && unavailableCapability(message)) {
     imageUnderstanding = { status: "UNAVAILABLE", answer: unavailableCapability(message)!.answer };
@@ -2635,6 +2640,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           actorId: req.actor!.id,
         imageObjectPaths: visualImage ? [] : imageObjectPaths,
         ...(imageUnderstanding ? { imageUnderstanding } : {}),
+        ...(dealPhotoPath ? { dealPhotoPath } : {}),
         reasoningEffort: input.reasoningEffort,
         modelPreference,
         location: input.location,

@@ -18,6 +18,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   BUYER_INTEREST: "اهتمام المشترين",
   LISTINGS: "العروض والمنشورات",
   BILLING: "الاشتراكات والفواتير",
+  DEALS: "محادثات الصفقات",
 };
 
 export function PushSettingsCard() {

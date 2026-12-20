@@ -22,6 +22,7 @@ import { startNotificationEmailWorker } from "./lib/notification-email-outbox";
 import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
 import { sweepDealThreads } from "./lib/deal-thread";
+import { sweepDealReminders } from "./lib/deal-reminders";
 
 // Alerting: a provider/model circuit opening is a warning; closing is info. No prompt, user or key.
 onProviderBreakerTransition((event) =>
@@ -112,6 +113,10 @@ const sweepExpiredReservations = () => {
   void sweepDealThreads()
     .then((count) => { if (count > 0) logger.info({ count }, "Deal threads closed"); })
     .catch((err) => logger.error({ err }, "Failed to close idle deal threads; the next sweep will retry"));
+  // Deal threads PR-5: one reply reminder per unanswered message, one expiry warning per idle period.
+  void sweepDealReminders()
+    .then((count) => { if (count > 0) logger.info({ count }, "Deal thread reminders sent"); })
+    .catch((err) => logger.error({ err }, "Failed to send deal thread reminders; the next sweep will retry"));
   // An EXECUTING claim whose process died is settled as UNKNOWN, never re-executed.
   void settleAbandonedExecutions()
     .then((count) => {

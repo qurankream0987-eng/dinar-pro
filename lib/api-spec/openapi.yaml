@@ -5172,6 +5172,7 @@ components:
         BUYER_INTEREST: { type: boolean }
         LISTINGS: { type: boolean }
         BILLING: { type: boolean }
+        DEALS: { type: boolean }
     CategoryAttributeDefinition:
       type: object
       required: [label, type, operators]

@@ -32,6 +32,6 @@ export const pushPreferences = pgTable(
   },
   (t) => [
     primaryKey({ name: "push_preferences_pk", columns: [t.userId, t.category] }),
-    check("push_preferences_category_valid", sql`${t.category} IN ('ACCOUNT', 'TRUST', 'SUPPORT', 'BUYER_INTEREST', 'LISTINGS', 'BILLING')`),
+    check("push_preferences_category_valid", sql`${t.category} IN ('ACCOUNT', 'TRUST', 'SUPPORT', 'BUYER_INTEREST', 'LISTINGS', 'BILLING', 'DEALS')`),
   ],
 );

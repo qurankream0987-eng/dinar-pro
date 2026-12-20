@@ -38,6 +38,8 @@ import {
 } from "../lib/driver";
 import { publishDraft, readDraftSnapshot } from "./draft-actions";
 import { containsPriceOffer, inquiryBodyProblem, inquiryPreconditions, parseTargetKey, submitInquiryMessage, type InquiryProvenance } from "../lib/inquiries";
+import type { CheckedDealPhoto } from "../lib/deal-photos";
+import { parseAgreementTerms } from "../lib/deal-agreement";
 import {
   MAX_ACTIVE_PROVIDER_CONNECTIONS,
   PROVIDER_SCOPE_LABELS,
@@ -517,6 +519,8 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     read: readInquiryTarget,
     allowed: (snapshot, _actorId, input) => {
       if (snapshot.reason) return snapshot.reason;
+      // Deal thread PR-4: agreement text is built by the server; its figures are re-checked on send.
+      if (input.agreement || input.agreementMessageId) return undefined;
       const problem = inquiryBodyProblem(String(input.body ?? ""), snapshot.inquiryTitle ?? undefined);
       if (problem) return problem;
       if (containsPriceOffer(String(input.body ?? ""))) return "الرسالة تتضمن عرض سعر؛ العروض المالية تُرسل عبر التفاوض";
@@ -538,8 +542,12 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
           })()]
         : []),
       `الرسالة كما ستصل: «${String(input.body)}»`,
+      ...(input.photo ? ["مع صورة واحدة فُحصت محليًا (لا أرقام ولا روابط فيها) وأُزيلت بياناتها الوصفية مثل الموقع"] : []),
       input.provenance === "DINAR_DRAFT_APPROVED" ? "صاغ جاسم هذه الرسالة؛ لن تُرسل إلا بموافقتك" : "بكلماتك كما كتبتها",
-      "استفسار وليس عرض سعر ولا طلب شراء، ولا يغيّر المخزون",
+      input.agreement || input.agreementMessageId
+        ? "اتفاق بلا دفع عبر جاسم: لا يُنشئ طلبًا ولا يحجز المخزون؛ الدفع نقدًا عند التسليم بينكما"
+        : "استفسار وليس عرض سعر ولا طلب شراء، ولا يغيّر المخزون",
+      ...(input.agreementMessageId ? ["بعد التأكيد تُغلق محادثة الصفقة ويُسجل البيع في إحصاءاتكما كإفادة من الطرفين"] : []),
       "لا يُشارك رقم هاتفك أو عنوانك",
     ],
     execute: async ({ actionId, actorId, market, resourceId, values, delegatedAuthority }) => {
@@ -555,6 +563,9 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         provenance: values.provenance as InquiryProvenance,
         originConversationId: set!.conversationId,
         ...(typeof values.sourceQuestion === "string" ? { sourceQuestion: values.sourceQuestion } : {}),
+        ...(values.photo && typeof values.photo === "object" ? { photo: values.photo as CheckedDealPhoto } : {}),
+        ...(parseAgreementTerms(values.agreement) ? { agreement: parseAgreementTerms(values.agreement)! } : {}),
+        ...(typeof values.agreementMessageId === "string" ? { agreementConfirmation: { agreementMessageId: values.agreementMessageId } } : {}),
         ...(delegatedAuthority
           ? { delegatedAuthority: { ...delegatedAuthority, listingId: delegatedAuthority.listingId! } }
           : {}),

@@ -68,6 +68,12 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
             <li key={message.id} data-testid="inquiry-message" data-author={message.authorRole} data-provenance={message.provenance} className={`space-y-1 rounded-lg p-3 ${message.mine ? "bg-primary/5" : "border border-border bg-background"}`}>
               <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><b className="text-foreground">{message.authorLabel}</b><Chip>{message.provenanceLabel}</Chip><span>{clock(message.createdAt)}</span></p>
               <p className="leading-7" dir="auto">{message.body}</p>
+              {message.photoUrl && (
+                <a href={message.photoUrl} target="_blank" rel="noreferrer" className="block" data-testid="deal-photo">
+                  <img src={message.photoUrl} alt={`صورة من ${message.authorLabel}`} loading="lazy" className="max-h-64 max-w-full rounded-lg border border-border object-contain" />
+                </a>
+              )}
+              {message.photoUrl && <p className="text-[11px] text-muted-foreground">صورة فحصها جاسم قبل الإرسال وأزال بياناتها الوصفية.</p>}
               {message.mine && <p className="text-[11px] text-muted-foreground">{message.readAt ? "قرأها الطرف الآخر" : message.deliveredAt ? "وصلت إلى محادثته في جاسم ولم تُفتح بعد" : "أُرسلت"}</p>}
             </li>
           ))}
@@ -78,6 +84,27 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
           <p className="flex flex-wrap items-center gap-2 text-xs"><Chip tone="primary">محادثة الصفقة</Chip>{inquiry.deal.expiryLabel && <span className="text-muted-foreground" data-testid="deal-expiry">{inquiry.deal.expiryLabel}</span>}</p>
           {inquiry.deal.closedLabel && <p role="status" className="text-xs" data-testid="deal-closed" data-reason={inquiry.deal.closedReason ?? ""}>{inquiry.deal.closedLabel}</p>}
           {inquiry.deal.offer && <p className="text-xs" data-testid="deal-offer"><b>{inquiry.deal.offer.statusLabel}</b> <bdi>{inquiry.deal.offer.amountLabel}</bdi></p>}
+          {inquiry.deal.agreement && (
+            <div className="space-y-1 rounded-lg border border-primary/30 bg-primary/5 p-3 text-xs" data-testid="deal-agreement" data-status={inquiry.deal.agreement.status}>
+              <p className="flex flex-wrap items-center gap-2"><Chip tone="primary">اتفاق بلا دفع</Chip><b>{inquiry.deal.agreement.statusLabel}</b></p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                <dt className="text-muted-foreground">الكمية</dt><dd><bdi>{inquiry.deal.agreement.quantityLabel}</bdi></dd>
+                <dt className="text-muted-foreground">سعر الوحدة</dt><dd><bdi>{inquiry.deal.agreement.unitLabel}</bdi> <span className="text-muted-foreground">({inquiry.deal.agreement.priceSourceLabel})</span></dd>
+                <dt className="text-muted-foreground">الإجمالي</dt><dd><b><bdi>{inquiry.deal.agreement.totalLabel}</bdi></b></dd>
+                <dt className="text-muted-foreground">التسليم</dt><dd>{inquiry.deal.agreement.handoverLabel}</dd>
+                <dt className="text-muted-foreground">الدفع</dt><dd>{inquiry.deal.agreement.paymentLabel}</dd>
+                <dt className="text-muted-foreground">كتبه</dt><dd>{inquiry.deal.agreement.proposerLabel}</dd>
+              </dl>
+              <p className="text-[11px] text-muted-foreground">{inquiry.deal.agreement.note}</p>
+            </div>
+          )}
+          {inquiry.deal.commands && inquiry.deal.commands.length > 0 && send && (
+            <div className="flex flex-wrap gap-2" data-testid="deal-commands">
+              {inquiry.deal.commands.map((command) => (
+                <Button key={command.text} size="sm" onClick={() => send(command.text)} data-testid="deal-command" data-kind={command.kind}>{command.text}</Button>
+              ))}
+            </div>
+          )}
           {inquiry.deal.summary.length > 0 && (
             <div className="text-xs text-muted-foreground" data-testid="deal-summary">
               <p className="font-medium text-foreground">ملخص جاسم</p>
@@ -92,6 +119,7 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
             </div>
           )}
           {inquiry.deal.suggestions.length > 0 && send && <p className="text-[11px] text-muted-foreground">اقتراحات جاسم لا تُرسل إلا بعد أن تراجعها وتوافق عليها.</p>}
+          {inquiry.deal.photo?.hint && send && <p className="text-[11px] text-muted-foreground" data-testid="deal-photo-hint">{inquiry.deal.photo.hint}</p>}
           <p className="text-[11px] text-muted-foreground">{inquiry.deal.privacyNote}</p>
         </div>
       )}
@@ -102,12 +130,20 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
       )}
       {inquiry.statusLabel && <p role="status" className="text-xs" data-testid="inquiry-status">{inquiry.statusLabel}</p>}
       {inquiry.view === "INCOMING" && inquiry.awaitingMe && send && <p className="text-xs text-muted-foreground">اكتب ردك في المحادثة، وسأعرضه عليك قبل إرساله كما هو.</p>}
+      {inquiry.responseTime && <p className="text-xs text-muted-foreground" data-testid="deal-response-time">{inquiry.responseTime}</p>}
       {inquiry.items && (
         <ul className="space-y-2" aria-label="المحادثات">
           {inquiry.items.map((item) => (
             <li key={item.inquiryId} className="rounded-lg border border-border p-3" data-testid="inquiry-item">
               <p className="flex flex-wrap justify-between gap-2"><span className="font-medium" dir="auto">{item.listingTitle}</span><Chip tone={item.awaitingMe ? "primary" : "muted"}>{item.awaitingMe ? "بانتظار ردك" : item.statusLabel}</Chip></p>
               {item.lastMessage && <p className="mt-1 truncate text-xs text-muted-foreground" dir="auto">{item.lastMessage.authorLabel}: {item.lastMessage.body}</p>}
+              {item.deal && (
+                <p className="mt-1 flex flex-wrap gap-2 text-[11px] text-muted-foreground" data-testid="inquiry-item-deal">
+                  {item.deal.open && item.deal.daysLeft !== null && <span>تُغلق بعد {item.deal.daysLeft} يوم بلا رسائل</span>}
+                  {item.deal.agreementLabel && <Chip tone="primary">{`الاتفاق: ${item.deal.agreementLabel}`}</Chip>}
+                  {!item.deal.open && item.deal.closedLabel && <span>{item.deal.closedLabel}</span>}
+                </p>
+              )}
             </li>
           ))}
           {!inquiry.items.length && <li role="status">لا توجد رسائل بعد.</li>}
