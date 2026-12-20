@@ -4,6 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   AIProviderError,
+  APPROVED_PRODUCTION_MODEL_FAMILY,
   createConversationModelGateway,
   normalizeAIProviderError,
   resolveAIModelRuntimeConfiguration,
@@ -1143,4 +1144,11 @@ await test("R3 replay: R3 is consumed for good — refused by the registry in gi
   const state = JSON.parse(readFileSync("test/deepseek-approval-state.json", "utf8"))["DINAR-DEEPSEEK-R3-LIVE-2026-10-25"];
   assert.deepEqual([state.status, state.summary.requests], ["CONSUMED", 6]);
   assert.equal(r3.approvalId, "DINAR-DEEPSEEK-R3-LIVE-2026-10-25");
+});
+
+test("the Gemma 4 family rule accepts Cloudflare Workers AI ids and nothing wider", () => {
+  for (const model of ["google/gemma-4-31b-it", "@cf/google/gemma-4-26b-a4b-it"])
+    assert.equal(APPROVED_PRODUCTION_MODEL_FAMILY.test(model), true, model);
+  for (const model of ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "x@cf/google/gemma-4-26b-a4b-it", "@cf/google/gemma-3-12b-it", "@workers-ai/google/gemma-4-26b-a4b-it"])
+    assert.equal(APPROVED_PRODUCTION_MODEL_FAMILY.test(model), false, model);
 });
