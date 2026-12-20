@@ -82,6 +82,8 @@ export function planModelRoute(input: {
   freeAllowlisted: (entry: CatalogModel) => boolean;
   /** DINAR_PAID_FALLBACK_KILL=1: no paid catalog model is routed to, for anyone. */
   paidKilled: boolean;
+  /** A greeting, thanks or short confirmation: the cheapest permitted model answers first. */
+  cheapestFirst?: boolean;
 }): RoutePlan {
   const audience = input.policy.audiences[input.tier];
   const order = classOrder(input.preference, input.difficulty).filter((cls) => audience.classes.includes(cls));
@@ -111,6 +113,7 @@ export function planModelRoute(input: {
   // yet used (FREE → ECONOMY), so a free-quota outage still has an authorized answer path; an
   // unavailable (breaker-open) model is already excluded above, which is how a second free model
   // takes over from an exhausted first.
+  if (input.cheapestFirst) attempts.sort((a, b) => a.projectedMicros - b.projectedMicros);
   const limit = input.policy.maxAttempts ?? 2;
   const chain: RouteCandidate[] = [];
   for (const _ of Array.from({ length: limit })) {
@@ -129,3 +132,21 @@ export const NO_CAPACITY_MESSAGE =
 
 /** Emergency switch outside the database: an operator can stop all paid catalog routing instantly. */
 export const paidFallbackKilled = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_PAID_FALLBACK_KILL === "1";
+
+const SOCIAL_FOLD = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/gu, "")
+    .replace(/[أإآ]/gu, "ا")
+    .replace(/ى/gu, "ي")
+    .replace(/ة/gu, "ه")
+    .replace(/[!؟?.,،:;)(\s]+/gu, " ")
+    .trim();
+const SOCIAL =
+  /^(?:(?:و\s*)?(?:مرحبا|اهلا|هلا|هلا والله|السلام عليكم|عليكم السلام|صباح الخير|مساء الخير|صباح النور|مساء النور|hi|hello|hey|شكرا|مشكور|مشكوره|تسلم|تسلمي|يعطيك العافيه|الله يعطيك العافيه|جزاك الله خير|الف شكر|thanks|thank you|تمام|ok|okay|اوكي|حسنا|ماشي|طيب|نعم|اكيد|ممتاز|رائع)(?: (?:جزيلا|لك|كثير|كتير|يا جاسم|جاسم|اخي|اختي|حبيبي))*)(?: (?:و\s*)?(?:شكرا|مشكور|تسلم|تمام))?$/u;
+
+/** A greeting, thanks or short confirmation with nothing else asked: no task, no tool needed. */
+export function isSimpleSocialTurn(message: string): boolean {
+  const text = SOCIAL_FOLD(message);
+  return text.length > 0 && text.length <= 40 && SOCIAL.test(text);
+}

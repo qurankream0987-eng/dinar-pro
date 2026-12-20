@@ -101,3 +101,20 @@ test("G05-4 a throwing sink never breaks the model call", async () => {
 
 // Non-OpenRouter providers keep their canonical non-streaming request: asserted on the real route by
 // deepseek-chat-compatibility DS-01 (`stream` must be absent).
+
+test("G05-5 catalog gateways stream too and report time to the first reply text; Groq stays non-streamed", async () => {
+  const argsJson = JSON.stringify({ conversationalReply: "أهلاً بك، كيف أساعدك اليوم؟" });
+  for (const provider of ["VERCEL", "CLOUDFLARE", "GEMINI", "OPENROUTER"]) {
+    const calls: { stream: boolean }[] = [];
+    const r = await withReplyDraftSink(() => {}, () =>
+      new OpenAICompatibleChatGateway(fakeClient(argsJson, seeded(3), calls), { provider: provider as any, requestedModel: MODEL }).proposeToolCall([{ role: "user", content: "x" }] as any, [TOOL]));
+    assert.deepEqual(calls, [{ stream: true }], provider);
+    assert.equal(typeof r.firstTokenMs, "number", provider);
+    assert.ok(r.firstTokenMs! <= r.latencyMs!, provider);
+  }
+  const calls: { stream: boolean }[] = [];
+  const r = await withReplyDraftSink(() => {}, () =>
+    new OpenAICompatibleChatGateway(fakeClient(argsJson, seeded(3), calls), { provider: "GROQ" as any, requestedModel: MODEL }).proposeToolCall([{ role: "user", content: "x" }] as any, [TOOL]));
+  assert.deepEqual(calls, [{ stream: false }]);
+  assert.equal(r.firstTokenMs, undefined);
+});

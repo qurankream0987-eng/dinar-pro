@@ -78,7 +78,7 @@ import { premiumTrialDeploymentAuthorized } from "../lib/ai-premium-trial";
 import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model-policy";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
-import { NO_CAPACITY_MESSAGE, paidFallbackKilled, planModelRoute, type ModelPreference, type RoutePlan } from "./model-routing";
+import { NO_CAPACITY_MESSAGE, isSimpleSocialTurn, paidFallbackKilled, planModelRoute, type ModelPreference, type RoutePlan } from "./model-routing";
 import { catalogEndpointConfigured, catalogModelGateway, gatewayLocallyAvailable, isApprovedFreeEndpointModel } from "./model-gateway";
 import type { AiPlanTier, AiUsagePolicy } from "../lib/ai-usage-policy";
 import {
@@ -1181,7 +1181,9 @@ async function catalogRoute(policy: AiUsagePolicy, tier: AiPlanTier, preference:
   const prices = new Map<string, Awaited<ReturnType<typeof applicableApprovedPrice>>>();
   for (const entry of routing.models)
     prices.set(`${entry.provider}\u0000${entry.model}`, await applicableApprovedPrice(entry.provider, [entry.model], now));
-  const difficulty = selectModelTier(message, { ...process.env, DINAR_AI_TIERING: "on" }, { requestedEffort: effort }).tier;
+  // Greetings, thanks and short confirmations go to the cheapest permitted model first (faster, fewer tokens).
+  const social = preference === "AUTO" && isSimpleSocialTurn(message);
+  const difficulty = social ? "LIGHT" : selectModelTier(message, { ...process.env, DINAR_AI_TIERING: "on" }, { requestedEffort: effort }).tier;
   const plan = planModelRoute({
     policy: routing,
     tier,
@@ -1198,6 +1200,7 @@ async function catalogRoute(policy: AiUsagePolicy, tier: AiPlanTier, preference:
         ? isApprovedFreeEndpointModel(entry.endpoint, entry.model)
         : (entry.provider === "OPENROUTER" || entry.provider === "OPENAI_COMPATIBLE") && isApprovedFreeOpenRouterModel("OPENROUTER", entry.model),
     paidKilled: paidFallbackKilled(),
+    cheapestFirst: social,
   });
   // Privacy-safe diagnostics: classes, model ids and reasons only — no message, user or key.
   logger.info({
@@ -1205,6 +1208,7 @@ async function catalogRoute(policy: AiUsagePolicy, tier: AiPlanTier, preference:
     tier,
     preference,
     difficulty,
+    social,
     outcome: plan.kind,
     attempts: plan.kind === "ROUTE" ? plan.attempts.map((item) => ({ cls: item.class, model: item.model, paid: item.paid, projectedMicros: item.projectedMicros })) : [],
     excluded: plan.excluded,
