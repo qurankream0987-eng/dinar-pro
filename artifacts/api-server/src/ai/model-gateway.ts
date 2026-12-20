@@ -3,7 +3,7 @@ import OpenAI from "openai";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
 
-export type AIProvider = "GROQ" | "OPENROUTER" | "OPENAI" | "REPLIT_OPENAI" | "OPENAI_COMPATIBLE" | "GEMINI" | "DEEPSEEK";
+export type AIProvider = "GROQ" | "OPENROUTER" | "OPENAI" | "REPLIT_OPENAI" | "OPENAI_COMPATIBLE" | "GEMINI" | "DEEPSEEK" | "VERCEL" | "CLOUDFLARE" | "NVIDIA";
 
 export type AIProviderErrorCode =
   | "NOT_CONFIGURED"
@@ -1455,14 +1455,90 @@ export async function transcribeVoiceRecording(
 }
 
 /**
+ * Gateways a catalog model or the vision slot can use, each with its own base URL and credential
+ * (keys are entered on the owner's secrets page). They are OpenAI-compatible chat endpoints, so a
+ * call goes through the same OPENAI_COMPATIBLE validation as the configured slot: HTTPS only, the
+ * Gemma 4 family rule in staging/production, and OpenRouter's pinned, no-free-ID rules.
+ * NVIDIA's free endpoint is evaluation-only and never used in production.
+ */
+type EndpointName = "OPENROUTER" | "VERCEL" | "CLOUDFLARE" | "GEMINI" | "NVIDIA";
+const ENDPOINTS: Record<EndpointName, { key: string; freeAllowlist: string; baseURL: (env: NodeJS.ProcessEnv) => string | undefined; notInProduction?: true }> = {
+  OPENROUTER: { key: "OPENROUTER_API_KEY", freeAllowlist: "DINAR_APPROVED_FREE_OPENROUTER_MODELS", baseURL: () => OPENROUTER_API_BASE_URL },
+  VERCEL: { key: "DINAR_VERCEL_AI_GATEWAY_API_KEY", freeAllowlist: "DINAR_APPROVED_FREE_VERCEL_MODELS", baseURL: () => "https://ai-gateway.vercel.sh/v1" },
+  CLOUDFLARE: {
+    key: "DINAR_CLOUDFLARE_AI_API_TOKEN",
+    freeAllowlist: "DINAR_APPROVED_FREE_CLOUDFLARE_MODELS",
+    baseURL: (env) => {
+      const account = env.DINAR_CLOUDFLARE_AI_ACCOUNT_ID?.trim() ?? "";
+      return /^[a-f0-9]{32}$/.test(account) ? `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1` : undefined;
+    },
+  },
+  GEMINI: { key: "DINAR_GEMINI_API_KEY", freeAllowlist: "DINAR_APPROVED_FREE_GEMINI_MODELS", baseURL: () => "https://generativelanguage.googleapis.com/v1beta/openai" },
+  NVIDIA: { key: "DINAR_NVIDIA_API_KEY", freeAllowlist: "DINAR_APPROVED_FREE_NVIDIA_MODELS", baseURL: () => "https://integrate.api.nvidia.com/v1", notInProduction: true },
+};
+export const isCatalogEndpoint = (value: string | undefined): value is EndpointName => Boolean(value && Object.hasOwn(ENDPOINTS, value));
+
+function productionDeployment(env: NodeJS.ProcessEnv): boolean {
+  const label = env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase();
+  if (label) return !["development", "test", "staging"].includes(label);
+  return env.NODE_ENV === "production" || env.REPLIT_DEPLOYMENT !== undefined;
+}
+
+/**
+ * The slot environment for one endpoint: DINAR_AI_* set to an OPENAI_COMPATIBLE route at the
+ * endpoint's URL with its own key, every other slot setting removed (the deployment-wide
+ * DINAR_AI_ALLOW_NON_GEMMA carries over). Throws when the endpoint is refused here.
+ */
+export function endpointSlotEnv(endpoint: EndpointName, model: string, env: NodeJS.ProcessEnv, openRouterOrder?: readonly string[]): NodeJS.ProcessEnv {
+  const spec = ENDPOINTS[endpoint];
+  if (spec.notInProduction && productionDeployment(env)) throw new AIProviderError(endpoint, "NOT_CONFIGURED", model);
+  const baseURL = spec.baseURL(env);
+  const key = env[spec.key];
+  if (!baseURL || !key) throw new AIProviderError(endpoint, "NOT_CONFIGURED", model);
+  const scoped: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env))
+    if (!name.startsWith("DINAR_AI_") || name === "DINAR_AI_ALLOW_NON_GEMMA") scoped[name] = value;
+  Object.assign(scoped, { DINAR_AI_PROVIDER: "OPENAI_COMPATIBLE", DINAR_AI_BASE_URL: baseURL, DINAR_AI_MODEL: model, DINAR_AI_API_KEY: key });
+  if (endpoint === "OPENROUTER")
+    Object.assign(scoped, { DINAR_AI_PROVIDER_ORDER: (openRouterOrder ?? []).join(","), DINAR_AI_DATA_COLLECTION: "deny", DINAR_AI_ZDR: "true", DINAR_AI_REQUIRE_PARAMETERS: "true" });
+  return scoped;
+}
+
+/** True when the endpoint has its key (and account) here and is permitted in this deployment. */
+export function catalogEndpointConfigured(endpoint: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!isCatalogEndpoint(endpoint)) return false;
+  const spec = ENDPOINTS[endpoint];
+  return !(spec.notInProduction && productionDeployment(env)) && Boolean(spec.baseURL(env)) && Boolean(env[spec.key]);
+}
+
+/**
+ * Exact owner-reviewed free models per endpoint (DINAR_APPROVED_FREE_<ENDPOINT>_MODELS). The
+ * router still requires an approved zero-price row; this list never makes a paid model free.
+ */
+export function isApprovedFreeEndpointModel(endpoint: string, model: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  if (!isCatalogEndpoint(endpoint) || !/^[A-Za-z0-9._:/@-]{1,120}$/.test(model) || model.toLowerCase() === "openrouter/free") return false;
+  if (ENDPOINTS[endpoint].notInProduction && productionDeployment(env)) return false;
+  return (env[ENDPOINTS[endpoint].freeAllowlist] ?? "").split(",").map((item) => item.trim()).includes(model);
+}
+
+/**
  * A gateway for one owner-approved catalog model (model-routing.ts), built through the same
  * provider resolution and gateway classes as the configured route: the provider's own credential,
  * base URL and deployment safety rules apply unchanged. Routing chooses; this never widens access.
+ * A model with an endpoint is labelled (priced, metered, circuit-broken) under the endpoint's name.
  */
-type CatalogGatewayEntry = { provider: string; model: string; contextWindow?: number };
+type CatalogGatewayEntry = { provider: string; model: string; contextWindow?: number; endpoint?: string; openRouterOrder?: readonly string[] };
 export type CatalogGatewayFactory = (entry: CatalogGatewayEntry, fallback?: ConversationModelGateway) => ConversationModelGateway;
 let catalogFactory: CatalogGatewayFactory = (entry, fallback) => {
   if (process.env.BDINAR_BLOCK_MODEL_CALLS === "1") return new BlockedTestModelGateway();
+  if (entry.endpoint !== undefined) {
+    if (!isCatalogEndpoint(entry.endpoint)) throw new AIProviderError("OPENAI_COMPATIBLE", "NOT_CONFIGURED", entry.model);
+    const scoped = endpointSlotEnv(entry.endpoint, entry.model, process.env, entry.openRouterOrder);
+    const configuration = resolveAIProviderConfiguration(scoped, "PRIMARY");
+    if (configuration.requestedModel !== entry.model || !providerConfigured(configuration, scoped))
+      throw new AIProviderError(entry.endpoint, "NOT_CONFIGURED", entry.model);
+    return chatGateway({ ...configuration, provider: entry.endpoint }, scoped, fallback);
+  }
   const scoped: NodeJS.ProcessEnv = { ...process.env, DINAR_AI_PROVIDER: entry.provider, DINAR_AI_MODEL: entry.model };
   const configuration = resolveAIProviderConfiguration(scoped, "PRIMARY");
   if (configuration.requestedModel !== entry.model)

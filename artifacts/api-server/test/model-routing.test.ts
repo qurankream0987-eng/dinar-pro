@@ -11,9 +11,10 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { aiModelPrices, aiCostEvents, aiResultSets, aiUsageReservations, businessSubscriptions, commercialPolicies, db, pool, users } from "@workspace/db";
 import app from "../src/app";
-import { AIProviderError, useCatalogGatewayFactory, type ConversationModelGateway, type ModelMessage } from "../src/ai/model-gateway";
+import { AIProviderError, catalogEndpointConfigured, endpointSlotEnv, isApprovedFreeEndpointModel, useCatalogGatewayFactory, type ConversationModelGateway, type ModelMessage } from "../src/ai/model-gateway";
 import { classOrder, planModelRoute, NO_CAPACITY_MESSAGE, type ModelPreference } from "../src/ai/model-routing";
 import { parseResultReference } from "../src/ai/arabic-normalization";
+import { visionModel } from "../src/ai/visual-search";
 import { latestListingSet } from "../src/ai/buyer-turn";
 import { CatalogModelSchema, DEFAULT_MODEL_ROUTING_POLICY, ModelRoutingPolicySchema, type CatalogModel, type ModelRoutingPolicy } from "../src/lib/ai-usage-policy";
 import { aiUsagePolicyFor, aiUsageSummary } from "../src/lib/ai-usage";
@@ -76,8 +77,80 @@ test("R4 economy rate-limited too: CORE is the last authorized step; nothing els
   assert.deepEqual(models(plan({ down: [FREE_A.model, FREE_B.model, ECO.model] })), [CORE.model]);
 });
 test("R5 a task that needs CORE goes to CORE directly, not through weaker models", () => {
-  assert.deepEqual(classOrder("AUTO", "HEAVY"), ["CORE", "ECONOMY", "FREE"]);
+  assert.deepEqual(classOrder("AUTO", "HEAVY"), ["ADVANCED", "CORE", "ECONOMY", "FREE"]);
   assert.equal(models(plan({ difficulty: "HEAVY" }))[0], CORE.model);
+});
+
+// ---------------------------------------------------------------- owner tiers and gateways (2026-12-20)
+test("T1 default tiers: visitor FREE only; registered FREE+ECONOMY; GO ECONOMY+CORE; PRO ECONOMY+CORE+ADVANCED", () => {
+  const a = DEFAULT_MODEL_ROUTING_POLICY.audiences;
+  assert.deepEqual(a.GUEST.classes, ["FREE"]);
+  assert.equal(a.GUEST.paidFallback, false);
+  assert.deepEqual(a.FREE.classes, ["FREE", "ECONOMY"]);
+  assert.deepEqual(a.BUSINESS_GO.classes, ["ECONOMY", "CORE"]);
+  assert.deepEqual(a.BUSINESS_PRO.classes, ["ECONOMY", "CORE", "ADVANCED"]);
+  assert.equal(DEFAULT_MODEL_ROUTING_POLICY.enabled, false, "routing stays off until the owner enables it");
+  assert.equal(a.BUSINESS_PRO.heavy, undefined, "heavy keeps the existing allowance unless the owner sets it");
+  assert.equal(routing({ audiences: { ...a, FREE: { ...a.FREE, heavy: false } } }).audiences.FREE.heavy, false);
+  const tiers = routing({ audiences: DEFAULT_MODEL_ROUTING_POLICY.audiences });
+  assert.deepEqual(models(plan({ policy: tiers, tier: "GUEST" })), [FREE_A.model, FREE_B.model], "a visitor never reaches a paid class");
+  assert.deepEqual(models(plan({ policy: tiers, tier: "FREE" })), [FREE_A.model, ECO.model]);
+  assert.deepEqual(models(plan({ policy: tiers, tier: "BUSINESS_GO" })), [ECO.model, CORE.model]);
+  assert.ok(!models(plan({ policy: tiers, tier: "BUSINESS_GO", preference: "ADVANCED" })).includes(ADV.model));
+});
+test("T2 a PRO heavy task goes ADVANCED then CORE; GO heavy goes CORE then ECONOMY", () => {
+  const tiers = routing({ audiences: DEFAULT_MODEL_ROUTING_POLICY.audiences });
+  assert.deepEqual(models(plan({ policy: tiers, tier: "BUSINESS_PRO", difficulty: "HEAVY" })), [ADV.model, CORE.model]);
+  assert.deepEqual(models(plan({ policy: tiers, tier: "BUSINESS_GO", difficulty: "HEAVY" })), [CORE.model, ECO.model]);
+  assert.deepEqual(models(plan({ policy: tiers, tier: "BUSINESS_PRO" })), [ECO.model, CORE.model], "a light PRO turn stays economical");
+});
+test("T3 optional three-step chain: primary and two failovers of different classes; default stays two", () => {
+  assert.deepEqual(models(plan({ policy: routing({ maxAttempts: 3 }) })), [FREE_A.model, ECO.model, CORE.model]);
+  assert.equal(models(plan()).length, 2);
+  assert.throws(() => routing({ maxAttempts: 4 as never }));
+});
+test("T4 endpoint models: priced under the endpoint name; schema refuses a mismatch", () => {
+  const viaVercel = entry(`google/gemma-4-31b-it-${s}`, "ECONOMY", { provider: "VERCEL", endpoint: "VERCEL" });
+  const viaOpenRouter = entry(`google/gemma-4-31b-it-${s}`, "ECONOMY", { provider: "OPENROUTER", endpoint: "OPENROUTER", openRouterOrder: ["deepinfra"] });
+  const cf = entry(`@cf/google/gemma-4-${s}`, "FREE", { provider: "CLOUDFLARE", endpoint: "CLOUDFLARE" });
+  const policy = routing({ models: [cf, viaVercel, viaOpenRouter] });
+  assert.equal(policy.models.length, 3, "the same model through two gateways keeps two catalog rows");
+  assert.throws(() => CatalogModelSchema.parse({ ...viaVercel, endpoint: "OPENROUTER" }));
+  assert.throws(() => CatalogModelSchema.parse({ ...viaVercel, endpoint: undefined }), "a gateway provider needs its endpoint");
+  assert.throws(() => CatalogModelSchema.parse({ ...viaVercel, openRouterOrder: ["x"] }));
+  const prices = new Map<string, any>([[key(cf), priceRow(cf, 0, 0)], [key(viaVercel), priceRow(viaVercel, 100_000, 400_000)]]);
+  const p = plan({ policy, prices, allow: [cf.model] });
+  assert.deepEqual(p.kind === "ROUTE" ? p.attempts.map((a) => a.provider) : [], ["CLOUDFLARE", "VERCEL"]);
+  assert.ok(p.excluded.some((x) => x.model === viaOpenRouter.model && x.reason === "NO_APPROVED_PRICE"));
+});
+test("T5 endpoint keys, free allowlists and NVIDIA's production exclusion", () => {
+  const env = { DINAR_DEPLOYMENT_ENV: "staging", DINAR_VERCEL_AI_GATEWAY_API_KEY: "k", DINAR_CLOUDFLARE_AI_API_TOKEN: "k", DINAR_CLOUDFLARE_AI_ACCOUNT_ID: "nope", DINAR_NVIDIA_API_KEY: "k", DINAR_APPROVED_FREE_NVIDIA_MODELS: "m", DINAR_APPROVED_FREE_CLOUDFLARE_MODELS: "@cf/a, @cf/b" };
+  assert.equal(catalogEndpointConfigured("VERCEL", env), true);
+  assert.equal(catalogEndpointConfigured("GEMINI", env), false, "no key: skipped, not an outage");
+  assert.equal(catalogEndpointConfigured("CLOUDFLARE", env), false, "an invalid account id never builds a URL");
+  assert.equal(catalogEndpointConfigured("CLOUDFLARE", { ...env, DINAR_CLOUDFLARE_AI_ACCOUNT_ID: "a".repeat(32) }), true);
+  assert.equal(catalogEndpointConfigured("NVIDIA", env), true);
+  assert.equal(catalogEndpointConfigured("NVIDIA", { ...env, DINAR_DEPLOYMENT_ENV: "production" }), false);
+  assert.equal(isApprovedFreeEndpointModel("NVIDIA", "m", { ...env, DINAR_DEPLOYMENT_ENV: "production" }), false);
+  assert.equal(isApprovedFreeEndpointModel("CLOUDFLARE", "@cf/b", env), true);
+  assert.equal(isApprovedFreeEndpointModel("CLOUDFLARE", "@cf/c", env), false);
+  assert.equal(isApprovedFreeEndpointModel("OPENROUTER", "openrouter/free", { DINAR_APPROVED_FREE_OPENROUTER_MODELS: "openrouter/free" }), false);
+  assert.throws(() => endpointSlotEnv("NVIDIA", "m", { ...env, DINAR_DEPLOYMENT_ENV: "production" }), AIProviderError);
+  const slot = endpointSlotEnv("VERCEL", "google/gemma-4-31b-it", { ...env, DINAR_AI_BASE_URL: "https://evil.example", DINAR_AI_ALLOW_NON_GEMMA: "true" });
+  assert.equal(slot.DINAR_AI_BASE_URL, "https://ai-gateway.vercel.sh/v1", "the endpoint URL replaces any slot URL");
+  assert.equal(slot.DINAR_AI_PROVIDER, "OPENAI_COMPATIBLE");
+  assert.equal(slot.DINAR_AI_ALLOW_NON_GEMMA, "true");
+  const or = endpointSlotEnv("OPENROUTER", "google/gemma-4-31b-it", { OPENROUTER_API_KEY: "k" }, ["deepinfra"]);
+  assert.equal(or.DINAR_AI_PROVIDER_ORDER, "deepinfra");
+  assert.equal(or.DINAR_AI_DATA_COLLECTION, "deny");
+  assert.equal(or.DINAR_AI_ZDR, "true");
+});
+test("T6 vision through a gateway endpoint; unconfigured endpoint is honestly unavailable", () => {
+  const base = { DINAR_DEPLOYMENT_ENV: "staging", DINAR_VERCEL_AI_GATEWAY_API_KEY: "k" };
+  assert.deepEqual(visionModel({ ...base, DINAR_AI_VISION_ENDPOINT: "VERCEL", DINAR_AI_VISION_MODEL: "google/gemma-4-31b-it" }), { provider: "OPENAI_COMPATIBLE", model: "google/gemma-4-31b-it" });
+  assert.equal(visionModel({ ...base, DINAR_AI_VISION_ENDPOINT: "GEMINI", DINAR_AI_VISION_MODEL: "google/gemma-4-31b-it" }), undefined, "no Gemini key");
+  assert.equal(visionModel({ ...base, DINAR_AI_VISION_ENDPOINT: "EVIL", DINAR_AI_VISION_MODEL: "x" }), undefined);
+  assert.equal(visionModel({ ...base, DINAR_AI_VISION_ENDPOINT: "VERCEL", DINAR_AI_VISION_MODEL: "openai/gpt-5" }), undefined, "the Gemma 4 rule still applies in staging");
 });
 test("R6 user-selected CORE and ADVANCED are honoured only where the audience allows them", () => {
   assert.equal(models(plan({ preference: "CORE", tier: "BUSINESS_GO" }))[0], CORE.model);

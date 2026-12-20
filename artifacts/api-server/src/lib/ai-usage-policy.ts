@@ -217,12 +217,24 @@ export function isValidTimeZone(timeZone: string): boolean {
  */
 export const MODEL_CLASSES = ["FREE", "ECONOMY", "CORE", "ADVANCED"] as const;
 export type ModelClass = (typeof MODEL_CLASSES)[number];
-const ModelId = z.string().regex(/^[A-Za-z0-9._:/-]{1,120}$/);
+const ModelId = z.string().regex(/^[A-Za-z0-9._:/@-]{1,120}$/);
+
+/**
+ * Gateways a catalog model can be reached through (model-gateway.ts CATALOG_ENDPOINTS): each has
+ * its own base URL and credential. A model with an endpoint is priced and metered under the
+ * endpoint's name, so the same model id through two gateways keeps two prices.
+ */
+export const CATALOG_ENDPOINTS = ["OPENROUTER", "VERCEL", "CLOUDFLARE", "GEMINI", "NVIDIA"] as const;
+export type CatalogEndpoint = (typeof CATALOG_ENDPOINTS)[number];
 
 export const CatalogModelSchema = z
   .object({
     /** Gateway provider exactly as model-gateway.ts names it (OpenRouter in staging/production is OPENAI_COMPATIBLE). */
-    provider: z.enum(["OPENROUTER", "OPENAI_COMPATIBLE", "DEEPSEEK", "OPENAI", "GROQ", "GEMINI"]),
+    provider: z.enum(["OPENROUTER", "OPENAI_COMPATIBLE", "DEEPSEEK", "OPENAI", "GROQ", "GEMINI", "VERCEL", "CLOUDFLARE", "NVIDIA"]),
+    /** Optional gateway; when set it must equal `provider` (the price and meter key). */
+    endpoint: z.enum(CATALOG_ENDPOINTS).optional(),
+    /** OpenRouter endpoint only: the pinned upstream provider order (fallbacks off). */
+    openRouterOrder: z.array(z.string().regex(/^[a-z0-9][a-z0-9._/-]{0,63}$/)).min(1).max(4).optional(),
     model: ModelId.refine((value) => value.toLowerCase() !== "openrouter/free", "dynamic aliases are not exact models"),
     class: z.enum(MODEL_CLASSES),
     /** Owner-recorded qualification; a model without it is never routed to. */
@@ -231,7 +243,10 @@ export const CatalogModelSchema = z
     /** Ceiling for one turn on this model, in spend micros; the router refuses a projection above it. */
     maxTurnMicros: Micros,
   })
-  .strict();
+  .strict()
+  .refine((entry) => !entry.endpoint || entry.endpoint === entry.provider, { message: "an endpoint model is priced under its endpoint: provider must equal endpoint" })
+  .refine((entry) => ["VERCEL", "CLOUDFLARE", "NVIDIA"].includes(entry.provider) ? entry.endpoint === entry.provider : true, { message: "gateway providers need their endpoint" })
+  .refine((entry) => !entry.openRouterOrder || entry.endpoint === "OPENROUTER", { message: "openRouterOrder applies only to the OpenRouter endpoint" });
 export type CatalogModel = z.infer<typeof CatalogModelSchema>;
 
 const AudienceRoutingSchema = z
@@ -242,6 +257,8 @@ const AudienceRoutingSchema = z
     paidFallback: z.boolean(),
     /** Projected cost ceiling of one turn, in spend micros. */
     perTurnMaxMicros: Micros,
+    /** Legacy tiering: false keeps every turn of this audience LIGHT. Absent = the existing heavy allowance. */
+    heavy: z.boolean().optional(),
   })
   .strict();
 
@@ -253,6 +270,8 @@ export const ModelRoutingPolicySchema = z
     paidFallbackEnabled: z.boolean(),
     models: z.array(CatalogModelSchema).max(24),
     audiences: perTier(AudienceRoutingSchema),
+    /** Models one turn may reach: a primary and one or two failovers. Absent = 2. */
+    maxAttempts: z.union([z.literal(2), z.literal(3)]).optional(),
     /** Tokens assumed for the cost projection of one turn (input, output). */
     projection: z.object({ inputTokens: z.number().int().min(1).max(500_000), outputTokens: z.number().int().min(1).max(100_000) }).strict(),
   })
@@ -260,16 +279,20 @@ export const ModelRoutingPolicySchema = z
   .refine((policy) => new Set(policy.models.map((m) => `${m.provider}\u0000${m.model}`)).size === policy.models.length, { message: "duplicate catalog model" });
 export type ModelRoutingPolicy = z.infer<typeof ModelRoutingPolicySchema>;
 
-/** Off: no catalog, no paid fallback. The owner enables it per market through commercial_policies. */
+/**
+ * Off: no catalog, no paid fallback. The owner enables it per market through commercial_policies.
+ * Owner tiers (2026-12-20): visitor FREE only; registered FREE + ECONOMY; Jassim GO ECONOMY + CORE
+ * (standard); Jassim PRO ECONOMY + CORE + ADVANCED. Paid classes still need paidFallbackEnabled.
+ */
 export const DEFAULT_MODEL_ROUTING_POLICY: ModelRoutingPolicy = {
   enabled: false,
   paidFallbackEnabled: false,
   models: [],
   audiences: {
-    GUEST: { classes: ["FREE", "ECONOMY"], paidFallback: false, perTurnMaxMicros: 2_000 },
-    FREE: { classes: ["FREE", "ECONOMY", "CORE"], paidFallback: false, perTurnMaxMicros: 5_000 },
-    BUSINESS_GO: { classes: ["FREE", "ECONOMY", "CORE"], paidFallback: true, perTurnMaxMicros: 20_000 },
-    BUSINESS_PRO: { classes: ["FREE", "ECONOMY", "CORE", "ADVANCED"], paidFallback: true, perTurnMaxMicros: 60_000 },
+    GUEST: { classes: ["FREE"], paidFallback: false, perTurnMaxMicros: 2_000 },
+    FREE: { classes: ["FREE", "ECONOMY"], paidFallback: true, perTurnMaxMicros: 5_000 },
+    BUSINESS_GO: { classes: ["ECONOMY", "CORE"], paidFallback: true, perTurnMaxMicros: 20_000 },
+    BUSINESS_PRO: { classes: ["ECONOMY", "CORE", "ADVANCED"], paidFallback: true, perTurnMaxMicros: 60_000 },
   },
   projection: { inputTokens: 6_000, outputTokens: 800 },
 };

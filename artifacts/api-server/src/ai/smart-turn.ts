@@ -79,7 +79,7 @@ import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
 import { NO_CAPACITY_MESSAGE, paidFallbackKilled, planModelRoute, type ModelPreference, type RoutePlan } from "./model-routing";
-import { catalogModelGateway, gatewayLocallyAvailable } from "./model-gateway";
+import { catalogEndpointConfigured, catalogModelGateway, gatewayLocallyAvailable, isApprovedFreeEndpointModel } from "./model-gateway";
 import type { AiPlanTier, AiUsagePolicy } from "../lib/ai-usage-policy";
 import {
   applicableApprovedPrice,
@@ -1190,8 +1190,13 @@ async function catalogRoute(policy: AiUsagePolicy, tier: AiPlanTier, preference:
     needs: { tools: true, structuredOutput: true, contextTokens: routing.projection.inputTokens },
     prices,
     spendCurrency: policy.spend.currencyCode,
-    available: (entry) => gatewayLocallyAvailable({ providerInfo: { provider: entry.provider as never, requestedModel: entry.model } } as unknown as ConversationModelGateway),
-    freeAllowlisted: (entry) => (entry.provider === "OPENROUTER" || entry.provider === "OPENAI_COMPATIBLE") && isApprovedFreeOpenRouterModel("OPENROUTER", entry.model),
+    available: (entry) =>
+      (entry.endpoint === undefined || catalogEndpointConfigured(entry.endpoint)) &&
+      gatewayLocallyAvailable({ providerInfo: { provider: entry.provider as never, requestedModel: entry.model } } as unknown as ConversationModelGateway),
+    freeAllowlisted: (entry) =>
+      entry.endpoint !== undefined
+        ? isApprovedFreeEndpointModel(entry.endpoint, entry.model)
+        : (entry.provider === "OPENROUTER" || entry.provider === "OPENAI_COMPATIBLE") && isApprovedFreeOpenRouterModel("OPENROUTER", entry.model),
     paidKilled: paidFallbackKilled(),
   });
   // Privacy-safe diagnostics: classes, model ids and reasons only — no message, user or key.
@@ -1206,9 +1211,16 @@ async function catalogRoute(policy: AiUsagePolicy, tier: AiPlanTier, preference:
   }, "model route");
   if (plan.kind === "NO_CAPACITY") return { kind: "NO_CAPACITY", plan };
   try {
-    const [first, second] = plan.attempts;
-    const failover = second ? exactModelIdentityGateway(catalogModelGateway(second)) : undefined;
-    const gateway = exactModelIdentityGateway(catalogModelGateway(first!), failover);
+    // Built from the last failover back to the primary: each model fails over to the next once.
+    const byModel = new Map(routing.models.map((entry) => [`${entry.provider}\u0000${entry.model}`, entry]));
+    const gatewayFor = (item: (typeof plan.attempts)[number], fallback?: ConversationModelGateway) => {
+      const entry = byModel.get(`${item.provider}\u0000${item.model}`);
+      return exactModelIdentityGateway(
+        catalogModelGateway({ ...item, ...(entry?.endpoint ? { endpoint: entry.endpoint } : {}), ...(entry?.openRouterOrder ? { openRouterOrder: entry.openRouterOrder } : {}) }),
+        fallback,
+      );
+    };
+    const gateway = plan.attempts.reduceRight<ConversationModelGateway | undefined>((fallback, item) => gatewayFor(item, fallback), undefined)!;
     return { kind: "ROUTE", gateway, expectedModels: plan.attempts.map(({ provider, model }) => ({ provider, model })), plan };
   } catch (error) {
     if (error instanceof AIProviderError) return { kind: "NO_CAPACITY", plan: { kind: "NO_CAPACITY", order: plan.order, excluded: plan.excluded } };
@@ -2289,7 +2301,9 @@ export async function executeModelFallback(
     let tiering: Parameters<typeof draftWithClaimGuard>[3];
     if (modelTieringEnabled()) {
       let decision = selectModelTier(input.message, process.env, { requestedEffort: input.reasoningEffort });
-      if (decision.tier === "HEAVY" && !(await heavyAllowed(actorId))) decision = { tier: "LIGHT", reason: "HEAVY_CAP_REACHED" };
+      // The owner can keep a whole plan tier LIGHT (routing.audiences[tier].heavy=false); absent keeps the existing allowance.
+      const tierHeavy = routingPolicy.routing.audiences[usageSummary.tier].heavy !== false;
+      if (decision.tier === "HEAVY" && (!tierHeavy || !(await heavyAllowed(actorId)))) decision = { tier: "LIGHT", reason: "HEAVY_CAP_REACHED" };
       const noEscalation = decision.reason === "HEAVY_CAP_REACHED" || decision.reason === "DECISION_NEVER_ESCALATES";
       tiering = { decision, allowEscalation: () => (noEscalation ? Promise.resolve(false) : heavyAllowed(actorId)) };
     }
