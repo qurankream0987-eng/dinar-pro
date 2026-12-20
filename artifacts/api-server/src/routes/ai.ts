@@ -34,7 +34,8 @@ import { parseTaskSession } from "../ai/task-session/task-session";
 import { parseCardActionEvent } from "@workspace/api-zod/card-action";
 import { CardEnvelopeSchema, CardPresentationSchema, ComposedSurfaceSchema, ResultCompositionSchema } from "@workspace/api-zod/surface-composition";
 import { acknowledgeClientAction, refreshControlPayload } from "../ai/product-control-turn";
-import { guestUsageKey, reserveAiUsage, settleAiUsage, type AiUsageMeasurement, type AiUsageOwner } from "../lib/ai-usage";
+import { aiUsageSummary, guestIdUsageKey, guestUsageKey, releaseAiUsage, reserveAiUsage, settleAiUsage, type AiUsageMeasurement, type AiUsageOwner, type AiUsageRefusal } from "../lib/ai-usage";
+import { countGuestAddressReply, guestAddressDayLimited, guestIdFor, guestPolicyV2 } from "../lib/guest-policy";
 import { usageLimitMessage } from "../ai/usage-turn";
 import {
   AIProviderError,
@@ -80,7 +81,7 @@ import { executeListingFactQuestion } from "../ai/listing-fact-question";
 import { refreshBusinessPayload, type BusinessPayload } from "../ai/business-turn";
 import { recordSellerEmployeeDraftBindingTx } from "../lib/business-delegations";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import express, { Router } from "express";
+import express, { Router, type Request, type Response } from "express";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -952,6 +953,34 @@ function marketSelectionPreview(
   };
 }
 
+/** The guest's allowance key: the server-issued guest id with guest policy v2, else the client address. */
+function guestKeyFor(req: Request, res: Response): string {
+  return guestPolicyV2() ? guestIdUsageKey(guestIdFor(req, res)) : guestUsageKey(normalizeClientIp(req.ip || req.socket.remoteAddress || ""));
+}
+
+/** Guest policy v2: one address may start a bounded number of guest model replies per UTC day. */
+const guestClientIp = (req: Request) => normalizeClientIp(req.ip || req.socket.remoteAddress || "");
+
+export const GUEST_DAY_EXHAUSTED_MESSAGE =
+  "انتهت ردودك المجانية لهذا اليوم. البحث في السوق وتصفح العروض والتواصل مع البائعين متاحة بلا حد، وتتجدد الردود غدًا. سجّل مجانًا لتحصل على ردود أكثر.";
+
+function guestRefusalMessage(refusal: AiUsageRefusal): string {
+  if (guestPolicyV2() && (refusal.reason === "USER_ALLOWANCE_EXHAUSTED" || refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED"))
+    return GUEST_DAY_EXHAUSTED_MESSAGE;
+  return usageLimitMessage(refusal, undefined, { plansConfigured: false, planHintAlreadyShown: true });
+}
+
+/** Guest policy v2: «بقي لك N ردود اليوم» once three or fewer remain. */
+async function guestRemainingNote(owner: AiUsageOwner): Promise<string> {
+  if (!guestPolicyV2()) return "";
+  const summary = await aiUsageSummary(owner).catch(() => undefined);
+  const remaining = summary?.resources.find((item) => item.resource === "TEXT_REQUEST")?.remaining;
+  if (remaining === undefined || remaining > 3) return "";
+  return remaining === 0
+    ? "\n\nكان هذا آخر رد مجاني لك اليوم. سجّل مجانًا لتحصل على المزيد."
+    : `\n\nبقي لك ${remaining === 1 ? "رد واحد" : remaining === 2 ? "ردّان" : "3 ردود"} اليوم. سجّل مجانًا لتحصل على المزيد.`;
+}
+
 function guestUsageMeasurement(outcome: Awaited<ReturnType<typeof executeGuestModelTurn>>): AiUsageMeasurement {
   if (!outcome) return { outcome: "CANCELLED", providerCalls: 0 };
   const call = outcome.modelCall;
@@ -1012,7 +1041,7 @@ router.post(
     const market = await marketFor(req);
     const owner: AiUsageOwner = req.actor
       ? { kind: "USER", userId: req.actor.id, market }
-      : { kind: "GUEST", guestKey: guestUsageKey(normalizeClientIp(req.ip || req.socket.remoteAddress || "")), market };
+      : { kind: "GUEST", guestKey: guestKeyFor(req, res), market };
     const reserved = await reserveAiUsage({ owner, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `voice:${randomUUID()}`, expectedModel: VOICE_TRANSCRIPTION_MODEL });
     if (!reserved.ok) {
       res.status(429).json({ error: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), code: reserved.reason });
@@ -1276,7 +1305,7 @@ router.post("/ai/preview", async (req, res) => {
   if (generalTurn) {
     // G1: guests have their own small allowance keyed by an HMAC of the client address; it is
     // never merged into an account after sign-in (the account starts its own FREE allowance).
-    const guestOwner = { kind: "GUEST" as const, guestKey: guestUsageKey(normalizeClientIp(req.ip || req.socket.remoteAddress || "")), market };
+    const guestOwner = { kind: "GUEST" as const, guestKey: guestKeyFor(req, res), market };
     const prepared = await prepareGuestModelTurn(
       { market, message },
       (req.app.locals as { conversationModelGateway?: ConversationModelGateway })
@@ -1294,6 +1323,8 @@ router.post("/ai/preview", async (req, res) => {
         body: "لم يُعتمد نموذج مجاني ثابت من OpenRouter لهذا الطلب؛ لم أرسل أي طلب إلى مزود آخر.",
         blocks: [],
       });
+    // Own allowance first: a visitor whose allowance is spent is refused here and never touches the
+    // address counter, which counts successful replies only (see guestAddressDayLimited).
     const reserved = await reserveAiUsage({
       owner: guestOwner,
       resource: "TEXT_REQUEST",
@@ -1303,10 +1334,11 @@ router.post("/ai/preview", async (req, res) => {
         : {}),
     });
     if (!reserved.ok)
-      return sendGuestPreview(res, {
-        body: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }),
-        blocks: [],
-      });
+      return sendGuestPreview(res, { body: guestRefusalMessage(reserved), blocks: [] });
+    if (await guestAddressDayLimited(guestClientIp(req))) {
+      await releaseAiUsage(reserved.reservation.id).catch(() => undefined);
+      return sendGuestPreview(res, { body: GUEST_DAY_EXHAUSTED_MESSAGE, blocks: [] });
+    }
     let outcome: Awaited<ReturnType<typeof executeGuestModelTurn>>;
     try {
       outcome = await executeGuestModelTurn(
@@ -1318,6 +1350,7 @@ router.post("/ai/preview", async (req, res) => {
       throw error;
     }
     await settleAiUsage(reserved.reservation.id, guestUsageMeasurement(outcome));
+    if (outcome?.ok) await countGuestAddressReply(guestClientIp(req));
     if (!outcome)
       return sendGuestPreview(res, {
         body: modelFailureMessage("NOT_CONFIGURED"),
@@ -1395,7 +1428,7 @@ router.post("/ai/preview", async (req, res) => {
         // A guest has no ledger at all: model text that reports a commercial outcome is withheld.
         body: ((turn.goal === "BUY" || turn.goal === "SELL" || turn.goal === "NEGOTIATE") ? claimsCompletedAction(turn.conversationalReply) : claimsUsersCompletedAction(turn.conversationalReply))
           ? MODEL_CLAIM_WITHHELD
-          : turn.conversationalReply,
+          : turn.conversationalReply + (await guestRemainingNote(guestOwner)),
         blocks: [],
       });
     }

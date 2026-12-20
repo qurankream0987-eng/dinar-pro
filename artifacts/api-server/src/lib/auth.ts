@@ -1,3 +1,4 @@
+import { clearGuestId } from "./guest-policy";
 import {
   randomBytes,
   randomUUID,
@@ -270,6 +271,8 @@ async function startSession(
     maxAge: 7 * 86400000,
   });
   res.clearCookie(GUEST_MARKET_COOKIE, cookieOptions);
+  // Guest policy v2: the account starts its own allowance; a later guest visit gets a new guest id.
+  clearGuestId(res);
   return safeUser(sessionUser);
 }
 router.get("/auth/me", async (req, res): Promise<void> => {

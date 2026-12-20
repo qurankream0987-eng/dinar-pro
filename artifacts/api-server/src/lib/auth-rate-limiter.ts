@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { isIP } from "node:net";
 import type { Request, RequestHandler } from "express";
-import { sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { authRateLimitBuckets, db } from "@workspace/db";
 import { logger } from "./logger";
 
@@ -160,6 +160,20 @@ export async function consumeRateLimit(
       ),
     ),
   };
+}
+
+/**
+ * Reads a counter without counting: true when the bucket's live window already holds
+ * maxAttempts. A refused or failed request can therefore be checked without using the bucket up.
+ */
+export async function rateLimitReached(identity: AuthRateLimitIdentity, maxAttempts: number): Promise<boolean> {
+  const keyHash = authRateLimitKeyHash(identity.scope, identity.value);
+  const [bucket] = await db
+    .select({ attempts: authRateLimitBuckets.attempts })
+    .from(authRateLimitBuckets)
+    .where(and(eq(authRateLimitBuckets.keyHash, keyHash), sql`${authRateLimitBuckets.resetAt} > clock_timestamp()`))
+    .limit(1);
+  return Boolean(bucket && bucket.attempts >= maxAttempts);
 }
 
 export function createAuthRateLimitMiddleware(
