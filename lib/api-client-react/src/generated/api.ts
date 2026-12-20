@@ -3398,7 +3398,7 @@ export const getContactListingSellerUrl = (id: string,) => {
 }
 
 /**
- * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Returns the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. Nothing is bought or paid.
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED; PUBLIC for visitors only while DINAR_GUEST_SELLER_CONTACT=true. A signed-in buyer gets the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. A visitor gets the listing card with numbers only under the seller's separate visitor consent (numbersShown, note); nothing is recorded about the visitor. Nothing is bought or paid.
  */
 export const contactListingSeller = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ServerValidatedObject> => {
 
@@ -3450,7 +3450,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ContactListingSellerMutationVariables = {id: string}
 
     /**
- * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Returns the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. Nothing is bought or paid.
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED; PUBLIC for visitors only while DINAR_GUEST_SELLER_CONTACT=true. A signed-in buyer gets the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. A visitor gets the listing card with numbers only under the seller's separate visitor consent (numbersShown, note); nothing is recorded about the visitor. Nothing is bought or paid.
  */
 export const useContactListingSeller = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof contactListingSeller>>, TError,ContactListingSellerMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}

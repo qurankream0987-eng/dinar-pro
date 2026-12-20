@@ -97,6 +97,8 @@ export default function EditOffer() {
       contactPhone: d.contactPhone ?? "",
       // A number already shown with the seller's consent stays confirmed until it is changed.
       contactPhoneConfirmed: Boolean(d.contactPhone && d.contactSharing?.phone),
+      // Only the seller's explicit visitor consent; an older buyer consent never ticks it.
+      contactVisitors: d.contactSharing?.visitors === true,
       acceptedMethods: d.acceptedPayments?.methods ?? [],
       acceptedOtherLabel: d.acceptedPayments?.otherLabel ?? "",
       acceptedNote: d.acceptedPayments?.note ?? "",

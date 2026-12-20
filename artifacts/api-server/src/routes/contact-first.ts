@@ -1,13 +1,15 @@
 /**
  * Contact-first release — REST twins of the conversation turns (contact-first-turns.ts).
- * Every route needs a signed-in account; the services decide everything else (consent, publication
+ * Every route needs a signed-in account, except a visitor's «تواصل مع البائع» under
+ * DINAR_GUEST_SELLER_CONTACT (numbers only with the seller's separate visitor consent); the services decide everything else (consent, publication
  * requirements, own-record checks; strangers get 404). Nothing here buys, pays, assigns or tracks.
  */
 import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
 import { marketFor } from "../lib/markets";
-import { revealSellerContact, listSaleReports, answerSaleReport } from "../lib/seller-contact";
+import { revealSellerContact, revealSellerContactToGuest, listSaleReports, answerSaleReport } from "../lib/seller-contact";
+import { consumeShardedRateLimit, normalizeClientIp } from "../lib/auth-rate-limiter";
 import { driverCardView, searchAvailableDrivers, setDriverPublicContact, updateDriverPublicCard } from "../lib/driver-directory";
 import { and, eq } from "drizzle-orm";
 import { db, driverProfiles } from "@workspace/db";
@@ -21,9 +23,26 @@ const DriverContactBody = z.object({
   priceNote: z.string().trim().max(200).nullable().optional(),
 }).strict();
 
-router.post("/listings/:id/contact", requireAuth, async (req, res) => {
+/** Guest seller contact (owner option A, 2026-12-20): off unless DINAR_GUEST_SELLER_CONTACT=true. */
+export const guestSellerContactEnabled = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_GUEST_SELLER_CONTACT === "true";
+export const GUEST_CONTACT_HOURLY_LIMIT = 100;
+
+router.post("/listings/:id/contact", async (req, res, next) => {
+  const listingId = String(req.params.id).slice(0, 120);
+  if (req.actor) {
+    const market = await marketFor(req);
+    res.json(await revealSellerContact({ listingId, buyerId: req.actor.id, market }));
+    return;
+  }
+  if (!guestSellerContactEnabled()) {
+    requireAuth(req, res, next);
+    return;
+  }
+  // Silent limit: past 100 reveals an hour from one address the card still answers, without numbers,
+  // exactly like a seller who did not consent; nothing tells the caller a limit exists.
+  const limited = await consumeShardedRateLimit({ scope: "guest-contact-ip", value: normalizeClientIp(req.ip || req.socket.remoteAddress || "") }, 3600, GUEST_CONTACT_HOURLY_LIMIT).catch(() => ({ retryAfterSeconds: 1 }));
   const market = await marketFor(req);
-  res.json(await revealSellerContact({ listingId: String(req.params.id).slice(0, 120), buyerId: req.actor!.id, market }));
+  res.json(await revealSellerContactToGuest({ listingId, market, withholdNumbers: Boolean(limited) }));
 });
 
 router.get("/sale-reports", requireAuth, async (req, res) => {

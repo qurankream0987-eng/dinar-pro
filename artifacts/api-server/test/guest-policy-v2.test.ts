@@ -78,14 +78,15 @@ await test("GP2-3 at most 15k guest tokens a day, whatever the policy allows", a
   assert.ok(!refused.ok && refused.reason === "TOKEN_ALLOWANCE_EXHAUSTED", "the next estimate does not fit the day");
 });
 
-await test("GP2-4 the address ceiling is read-only; only counted successes reach it", async () => {
-  const env = { DINAR_GUEST_POLICY_V2: "true", DINAR_GUEST_IP_DAILY_LIMIT: "10" };
+await test("GP2-4 the address ceiling (default 50) is read-only; only counted successes reach it", async () => {
+  // The default ceiling (50) is above the 21 attempts one counter row may hold: it is sharded.
+  const env = { DINAR_GUEST_POLICY_V2: "true" };
   const ip = `198.51.100.${Math.floor(Math.random() * 200) + 1}`;
   for (let index = 0; index < 25; index += 1) assert.equal(await guestAddressDayLimited(ip, env), false, "checking never counts");
-  for (let index = 0; index < 9; index += 1) await countGuestAddressReply(ip, env);
-  assert.equal(await guestAddressDayLimited(ip, env), false, "nine successes: still open");
+  for (let index = 0; index < 49; index += 1) await countGuestAddressReply(ip, env);
+  assert.equal(await guestAddressDayLimited(ip, env), false, "49 successes: still open");
   await countGuestAddressReply(ip, env);
-  assert.equal(await guestAddressDayLimited(ip, env), true, "ten successes: the address is at its ceiling");
+  assert.equal(await guestAddressDayLimited(ip, env), true, "50 successes: the address is at its ceiling");
   assert.equal(await guestAddressDayLimited(ip, { DINAR_GUEST_POLICY_V2: "false" }), false, "off without the flag");
   assert.ok(secondsToUtcMidnight(new Date("2026-12-20T23:59:30Z")) === 30);
 });

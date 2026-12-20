@@ -469,6 +469,8 @@ export const getListingsResponsePublicationGapsMax = 3;
 
 export const getListingsResponseContactSharingGrantedAtMax = 40;
 
+export const getListingsResponseContactSharingVisitorsGrantedAtMax = 40;
+
 export const getListingsResponseSellerContactPhoneMax = 30;
 
 export const getListingsResponseSellerContactWhatsappMax = 30;
@@ -523,7 +525,9 @@ export const GetListingsResponseItem = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(getListingsResponseContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(getListingsResponseContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(getListingsResponseContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(getListingsResponseSellerContactPhoneMax).nullable(),
@@ -585,6 +589,8 @@ export const createListingBodyMinOrderQuantityMax = 100000;
 
 export const createListingBodyContactSharingGrantedAtMax = 40;
 
+export const createListingBodyContactSharingVisitorsGrantedAtMax = 40;
+
 
 
 export const CreateListingBody = zod.object({
@@ -620,7 +626,9 @@ export const CreateListingBody = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(createListingBodyContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(createListingBodyContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(createListingBodyContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.')
 })
 
@@ -653,6 +661,8 @@ export const createListingResponseExtraContactPhonesMax = 2;
 export const createListingResponsePublicationGapsMax = 3;
 
 export const createListingResponseContactSharingGrantedAtMax = 40;
+
+export const createListingResponseContactSharingVisitorsGrantedAtMax = 40;
 
 export const createListingResponseSellerContactPhoneMax = 30;
 
@@ -708,7 +718,9 @@ export const CreateListingResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(createListingResponseContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(createListingResponseContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(createListingResponseContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(createListingResponseSellerContactPhoneMax).nullable(),
@@ -1442,6 +1454,8 @@ export const getListingResponsePublicationGapsMax = 3;
 
 export const getListingResponseContactSharingGrantedAtMax = 40;
 
+export const getListingResponseContactSharingVisitorsGrantedAtMax = 40;
+
 export const getListingResponseSellerContactPhoneMax = 30;
 
 export const getListingResponseSellerContactWhatsappMax = 30;
@@ -1496,7 +1510,9 @@ export const GetListingResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(getListingResponseContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(getListingResponseContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(getListingResponseContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(getListingResponseSellerContactPhoneMax).nullable(),
@@ -1561,6 +1577,8 @@ export const updateListingBodyTemporaryOfferOneUnitPriceMax = 32;
 export const updateListingBodyTemporaryOfferOneUnitPriceRegExp = new RegExp('^[0-9]+(\\.[0-9]+)?$');
 export const updateListingBodyContactSharingGrantedAtMax = 40;
 
+export const updateListingBodyContactSharingVisitorsGrantedAtMax = 40;
+
 export const updateListingBodyAcceptedPaymentsOneMethodsMax = 5;
 
 export const updateListingBodyAcceptedPaymentsOneOtherLabelMax = 40;
@@ -1601,7 +1619,9 @@ export const UpdateListingBody = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(updateListingBodyContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(updateListingBodyContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(updateListingBodyContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "acceptedPayments": zod.union([zod.object({
   "methods": zod.array(zod.enum(['CASH', 'CLIQ', 'BANK_TRANSFER', 'MOBILE_WALLET', 'OTHER'])).min(1).max(updateListingBodyAcceptedPaymentsOneMethodsMax),
@@ -1639,6 +1659,8 @@ export const updateListingResponseExtraContactPhonesMax = 2;
 export const updateListingResponsePublicationGapsMax = 3;
 
 export const updateListingResponseContactSharingGrantedAtMax = 40;
+
+export const updateListingResponseContactSharingVisitorsGrantedAtMax = 40;
 
 export const updateListingResponseSellerContactPhoneMax = 30;
 
@@ -1694,7 +1716,9 @@ export const UpdateListingResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(updateListingResponseContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(updateListingResponseContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(updateListingResponseContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(updateListingResponseSellerContactPhoneMax).nullable(),
@@ -1745,6 +1769,8 @@ export const archiveListingResponseExtraContactPhonesMax = 2;
 export const archiveListingResponsePublicationGapsMax = 3;
 
 export const archiveListingResponseContactSharingGrantedAtMax = 40;
+
+export const archiveListingResponseContactSharingVisitorsGrantedAtMax = 40;
 
 export const archiveListingResponseSellerContactPhoneMax = 30;
 
@@ -1800,7 +1826,9 @@ export const ArchiveListingResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(archiveListingResponseContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(archiveListingResponseContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(archiveListingResponseContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(archiveListingResponseSellerContactPhoneMax).nullable(),
@@ -1913,6 +1941,8 @@ export const changeListingStatusResponsePublicationGapsMax = 3;
 
 export const changeListingStatusResponseContactSharingGrantedAtMax = 40;
 
+export const changeListingStatusResponseContactSharingVisitorsGrantedAtMax = 40;
+
 export const changeListingStatusResponseSellerContactPhoneMax = 30;
 
 export const changeListingStatusResponseSellerContactWhatsappMax = 30;
@@ -1967,7 +1997,9 @@ export const ChangeListingStatusResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(changeListingStatusResponseContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(changeListingStatusResponseContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(changeListingStatusResponseContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(changeListingStatusResponseSellerContactPhoneMax).nullable(),
@@ -1983,7 +2015,7 @@ export const ChangeListingStatusResponse = zod.object({
 
 
 /**
- * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED. Returns the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. Nothing is bought or paid.
+ * @summary Contact-first (contact-first.ts). Access: AUTHENTICATED; PUBLIC for visitors only while DINAR_GUEST_SELLER_CONTACT=true. A signed-in buyer gets the seller's consented public numbers for a public, compliant listing and opens the buyer's sale question. A visitor gets the listing card with numbers only under the seller's separate visitor consent (numbersShown, note); nothing is recorded about the visitor. Nothing is bought or paid.
  */
 export const contactListingSellerPathIdMax = 120;
 
@@ -4365,6 +4397,8 @@ export const previewAiConversationResponseBlocksItemPayloadListingsItemPublicati
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
+export const previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax = 40;
+
 export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
@@ -4594,7 +4628,9 @@ export const PreviewAiConversationResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(previewAiConversationResponseBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
@@ -4911,6 +4947,8 @@ export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsIt
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax = 40;
+
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
@@ -5158,7 +5196,9 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
@@ -5353,6 +5393,8 @@ export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemE
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 3;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
+
+export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax = 40;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
@@ -5601,7 +5643,9 @@ export const GetAiConversationResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
@@ -5834,6 +5878,8 @@ export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItem
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemPublicationGapsMax = 3;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
+
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax = 40;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
@@ -6082,7 +6128,9 @@ export const CopyAiConversationResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
@@ -6342,6 +6390,8 @@ export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListings
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingGrantedAtMax = 40;
 
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax = 40;
+
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactPhoneMax = 30;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactWhatsappMax = 30;
@@ -6581,7 +6631,9 @@ export const AddAiListingToCartResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadListingsItemSellerContactPhoneMax).nullable(),
@@ -8315,6 +8367,8 @@ export const getBusinessStorefrontResponseListingsItemPublicationGapsMax = 3;
 
 export const getBusinessStorefrontResponseListingsItemContactSharingGrantedAtMax = 40;
 
+export const getBusinessStorefrontResponseListingsItemContactSharingVisitorsGrantedAtMax = 40;
+
 export const getBusinessStorefrontResponseListingsItemSellerContactPhoneMax = 30;
 
 export const getBusinessStorefrontResponseListingsItemSellerContactWhatsappMax = 30;
@@ -8390,7 +8444,9 @@ export const GetBusinessStorefrontResponse = zod.object({
   "contactSharing": zod.object({
   "phone": zod.boolean(),
   "whatsapp": zod.boolean(),
-  "grantedAt": zod.string().max(getBusinessStorefrontResponseListingsItemContactSharingGrantedAtMax).nullish()
+  "grantedAt": zod.string().max(getBusinessStorefrontResponseListingsItemContactSharingGrantedAtMax).nullish(),
+  "visitors": zod.boolean().optional().describe('Separate, explicit consent to show the same channels to visitors who are not signed in («أظهر رقمي للزوار أيضاً»). Consents given without it never count for visitors. Omitted on an edit: kept only while the channels stay the same.'),
+  "visitorsGrantedAt": zod.string().max(getBusinessStorefrontResponseListingsItemContactSharingVisitorsGrantedAtMax).nullish().describe('Server-stamped; ignored on input.')
 }).optional().describe('The seller\'s explicit consent to show contact details to signed-in buyers who open this listing. Set only through the seller\'s own confirmed change; returned only to the seller. Consent to share is not verification of the number.'),
   "sellerContact": zod.object({
   "phone": zod.string().max(getBusinessStorefrontResponseListingsItemSellerContactPhoneMax).nullable(),

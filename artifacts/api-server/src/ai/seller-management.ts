@@ -164,7 +164,7 @@ function getUpdateRequest(message: string):
   | { field: "title"; value: string }
   | { field: "description"; value: string }
   | { field: "contactPhone"; value: string | null }
-  | { field: "contactSharing"; value: { phone: boolean; whatsapp: boolean } }
+  | { field: "contactSharing"; value: ContactSharingRequest }
   | { field: "attribute"; key: string; value: string | number }
   | undefined {
   const text = normalizeDigits(normalizeSearch(message)).trim();
@@ -228,16 +228,26 @@ function getUpdateRequest(message: string):
  * «اسمح للمشترين يشوفون رقمي وواتساب», «شارك واتسابي», «أخفِ رقمي». Short commands only; a
  * sentence that merely mentions a number is never consent. Always confirmed through the review.
  */
-export function contactSharingRequest(folded: string): { phone: boolean; whatsapp: boolean } | undefined {
+export type ContactSharingRequest = {
+  phone: boolean;
+  whatsapp: boolean;
+  /** «أظهر رقمي للزوار» / «أخفِ رقمي عن الزوار»: the separate visitor consent, only when named. */
+  visitors?: boolean;
+  /** «أخفِ رقمي عن الزوار»: the buyer channels stay as they are; only visitors lose them. */
+  keepChannels?: true;
+};
+
+export function contactSharingRequest(folded: string): ContactSharingRequest | undefined {
   const text = folded.replace(/[؟?!.،,]/gu, " ").replace(/\s+/gu, " ").trim();
   if (text.length > 90) return undefined;
   const phoneWord = /(?:^|\s)(?:رقمي|رقم(?:\s+(?:الهاتف|التواصل|الجوال|جوالي|موبايلي))|جوالي|موبايلي|تلفوني|تلفوني)(?=\s|$)/u.test(text);
   const whatsappWord = /(?:واتس(?:اب)?(?:ي)?|الواتس(?:اب)?)/u.test(text);
   if (!phoneWord && !whatsappWord) return undefined;
+  const visitorWord = /(?:^|\s)(?:لل|ل|ال|عن\s+ال|من\s+ال)?(?:زوار|زائر|زائرين)(?=\s|$)/u.test(text);
   if (/(?:^|\s)(?:اخف|اخفي|خبي|خب|احجب|اوقف\s+(?:عرض|اظهار|مشاركه)|الغ\s+(?:عرض|اظهار|مشاركه)|لا\s+(?:تظهر|تعرض|تشارك|تبين))(?=\s|$)/u.test(text))
-    return { phone: false, whatsapp: false };
-  if (!/(?:^|\s)(?:اظهر|اعرض|شارك|بين|اسمح|خل\s+المشترين|خلي\s+المشترين)(?=\s|$)/u.test(text)) return undefined;
-  return { phone: phoneWord, whatsapp: whatsappWord };
+    return visitorWord ? { phone: false, whatsapp: false, visitors: false, keepChannels: true } : { phone: false, whatsapp: false };
+  if (!/(?:^|\s)(?:اظهر|اعرض|شارك|بين|اسمح|خل\s+المشترين|خلي\s+المشترين|خل\s+الزوار|خلي\s+الزوار)(?=\s|$)/u.test(text)) return undefined;
+  return visitorWord ? { phone: phoneWord, whatsapp: whatsappWord, visitors: true } : { phone: phoneWord, whatsapp: whatsappWord };
 }
 
 /** «خله 250» on a listing already in the seller's own context: the number is its price. */
@@ -575,7 +585,7 @@ async function createListingPreview(
               : requested.field === "attribute"
                 ? schema?.attributes[requested.key]?.label ?? requested.key
                 : requested.field === "contactSharing"
-                  ? "إظهار التواصل للمشترين"
+                  ? (requested.value.visitors === undefined ? "إظهار التواصل للمشترين" : "إظهار التواصل للزوار")
                   : requested.field === "temporaryOffer"
                     ? "عرض مؤقت"
                     : "رقم التواصل";
@@ -721,12 +731,24 @@ async function createListingPreview(
         body.temporaryOffer = { unitPrice: formatMinor(offerMinor!, scale), endsAt };
       }
     } else if (requested.field === "contactSharing") {
-      beforeValue = contactSharingLabel(contactSharingOf(row.data));
-      afterValue = contactSharingLabel(requested.value);
+      const current = contactSharingOf(row.data);
+      let value = requested.value;
+      if (value.keepChannels) {
+        if (!current?.visitors)
+          return makeSellerContextResult(
+            context,
+            await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
+            "رقمك غير ظاهر للزوار أصلًا؛ لا يوجد ما أخفيه. لم يتم حفظ أي تغيير.",
+            listingId,
+          );
+        value = { phone: current.phone, whatsapp: current.whatsapp, visitors: false };
+      }
+      beforeValue = contactSharingLabel(current);
+      afterValue = contactSharingLabel(value);
       const number = typeof row.data.contactPhone === "string" && row.data.contactPhone.trim() ? "رقم الإعلان" : "رقم حسابك";
-      if (requested.value.phone || requested.value.whatsapp)
+      if (value.phone || value.whatsapp)
         afterValue = `${afterValue} (${number}؛ موافقتك لا تعني أن الرقم متحقق منه)`;
-      body.contactSharing = requested.value;
+      body.contactSharing = { phone: value.phone, whatsapp: value.whatsapp, ...(value.visitors === undefined ? {} : { visitors: value.visitors }) };
     } else {
       const normalizedPhone =
         requested.value === null

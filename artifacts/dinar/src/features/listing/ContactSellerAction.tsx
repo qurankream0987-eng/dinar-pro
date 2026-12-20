@@ -1,8 +1,10 @@
 /**
  * Contact-first release — «تواصل مع البائع» replaces add-to-cart and buy-now.
  *
- * A guest is sent to sign in (the seller consented to show the number to signed-in buyers only).
- * A signed-in buyer asks the server (POST /listings/:id/contact), which checks consent and the
+ * A guest asks the server too (owner option A, 2026-12-20): while visitor contact is on, the card
+ * shows numbers only when the seller separately consented to visitors; otherwise it says so and
+ * offers asking Jassim here or a free sign-up to message the seller. While it is off (401) the guest
+ * is sent to sign in, as before. A signed-in buyer asks the server (POST /listings/:id/contact), which checks consent and the
  * publication rules and returns only the seller's consented numbers; each is a tel: link. Nothing
  * is added to a cart, ordered or paid: the two parties agree directly.
  */
@@ -22,6 +24,9 @@ type ContactCard = {
   phones: Array<{ e164: string; display: string }>;
   whatsapp: string | null;
   phoneVerified: boolean;
+  /** Visitor answers only: false when the seller did not consent to show numbers to visitors. */
+  numbersShown?: boolean;
+  note?: string | null;
 };
 
 const whatsappHref = (phone: string) => `https://wa.me/${phone.replace(/[^\d]/g, "")}`;
@@ -45,18 +50,21 @@ export function ContactSellerAction({
   const [card, setCard] = useState<ContactCard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const contact = useContactListingSeller();
+  const signIn = `/login?next=${encodeURIComponent(`/listings/${listingId}`)}`;
 
   const reveal = () => {
     setError(null);
-    if (!signedIn) {
-      navigate(`/login?next=${encodeURIComponent(`/listings/${listingId}`)}`);
-      return;
-    }
     contact.mutate(
       { id: listingId },
       {
         onSuccess: (data) => setCard(data as unknown as ContactCard),
-        onError: () => setError("تعذّر عرض رقم البائع لهذا العرض الآن. لم يُعرض أي رقم."),
+        onError: (failure) => {
+          if (!signedIn && (failure as { status?: number }).status === 401) {
+            navigate(signIn);
+            return;
+          }
+          setError("تعذّر عرض رقم البائع لهذا العرض الآن. لم يُعرض أي رقم.");
+        },
       },
     );
   };
@@ -66,10 +74,18 @@ export function ContactSellerAction({
     <div className="space-y-2" data-testid="contact-seller">
       {!card && (
         <Button block size="lg" onClick={reveal} disabled={contact.isPending} data-testid="button-contact-seller">
-          {signedIn ? "تواصل مع البائع" : "سجّل الدخول للتواصل مع البائع"}
+          تواصل مع البائع
         </Button>
       )}
-      {card && (
+      {card && card.numbersShown === false && (
+        <div className="space-y-2 rounded-2xl border border-border/85 bg-card/95 p-4" data-testid="contact-seller-visitor-hidden">
+          <p className="text-sm">{card.note}</p>
+          <Button block variant="secondary" onClick={() => navigate(signIn)} data-testid="button-contact-seller-sign-up">
+            سجّل مجاناً لمراسلة البائع
+          </Button>
+        </div>
+      )}
+      {card && card.numbersShown !== false && (
         <div className="space-y-2 rounded-2xl border border-border/85 bg-card/95 p-4" data-testid="contact-seller-card" data-verified={card.phoneVerified ? "true" : "false"}>
           <p className="text-sm font-bold">أرقام {sellerName}</p>
           <div className="flex flex-wrap gap-2">
