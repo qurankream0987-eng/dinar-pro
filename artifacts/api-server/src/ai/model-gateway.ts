@@ -1032,7 +1032,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       // A pinned route must answer with the exact model requested; a substitution is not that model's result.
       if ((this.gemmaFreeOnly || this.openRouterRouting) && actualModel !== this.providerInfo.requestedModel)
         throw new AIProviderError(this.providerInfo.provider, "INVALID_RESPONSE", this.providerInfo.requestedModel, latencyMs, undefined, actualModel);
-      const cached = result.usage?.prompt_tokens_details?.cached_tokens;
+      const cached = providerCachedInputTokens(result.usage);
       const reasoning = result.usage?.completion_tokens_details?.reasoning_tokens;
       const usage =
         Number.isInteger(result.usage?.prompt_tokens) && Number.isInteger(result.usage?.completion_tokens)
@@ -1407,6 +1407,25 @@ export async function createConversationModelGateway(
 }
 
 const GROQ_TRANSCRIPTION_MODEL = "whisper-large-v3-turbo";
+
+/**
+ * Cache-read input tokens as the provider reports them. OpenAI-compatible APIs use
+ * `prompt_tokens_details.cached_tokens`; DeepSeek reports `prompt_cache_hit_tokens` (with
+ * `prompt_cache_miss_tokens`). Without this the DeepSeek cache reads were priced and counted as
+ * uncached input. Bounded by the reported prompt tokens; undefined when the provider says nothing.
+ */
+export function providerCachedInputTokens(usage: unknown): number | undefined {
+  const raw = usage as { prompt_tokens?: unknown; prompt_tokens_details?: { cached_tokens?: unknown } | null; prompt_cache_hit_tokens?: unknown } | null | undefined;
+  if (!raw) return undefined;
+  const value = Number.isInteger(raw.prompt_tokens_details?.cached_tokens)
+    ? (raw.prompt_tokens_details!.cached_tokens as number)
+    : Number.isInteger(raw.prompt_cache_hit_tokens)
+      ? (raw.prompt_cache_hit_tokens as number)
+      : undefined;
+  if (value === undefined) return undefined;
+  const ceiling = Number.isInteger(raw.prompt_tokens) ? (raw.prompt_tokens as number) : value;
+  return Math.max(0, Math.min(value, ceiling));
+}
 
 export const VOICE_TRANSCRIPTION_MODEL = { provider: "GROQ" as const, model: GROQ_TRANSCRIPTION_MODEL };
 

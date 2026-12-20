@@ -75,6 +75,7 @@
     "test:policy-cards": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs policy-consent-cards.test",
     "test:model-native": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs model-native-routing.test",
     "test:bounded-multistep": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs bounded-multistep.test",
+    "test:ai-cost-tracking": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_CLOSURE_ACCEPTANCE=development node test/run.mjs ai-cost-tracking.test",
     "test:model-tiers": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs model-tiers.test",
     "test:operation-contracts": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs operation-contracts.test",
     "test:hostile-input-performance": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs hostile-input-performance.test",

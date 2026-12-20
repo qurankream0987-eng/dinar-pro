@@ -12,6 +12,7 @@
  */
 import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
 import { compressConversationWindow } from "./context-compressor";
+import { hashStaticPrefix } from "./prompt-cache-layout";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
 import { buildModelFirstDialectPrompt } from "./model-first-router";
 import { z } from "zod";
@@ -865,6 +866,12 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
   ];
 }
 
+/** Hash of the first (static) system block: equal across turns means the cacheable prefix is stable. */
+export function staticPromptPrefixHash(messages: ModelMessage[]): string {
+  const first = messages[0];
+  return hashStaticPrefix(first && first.role === "system" ? String(first.content) : "");
+}
+
 export async function interpretWithModel(
   gateway: ConversationModelGateway,
   message: string,
@@ -872,6 +879,9 @@ export async function interpretWithModel(
   timeoutMs = Number(process.env.DINAR_MODEL_TIMEOUT_MS ?? 25000),
 ): Promise<ModelResult> {
   const messages: ModelMessage[] = modelMessagesFor(message, context);
+  // Cost PR-1: the static instructions come first so the provider's prefix cache can reuse them;
+  // their hash in every call log shows whether the prefix stays stable between turns.
+  const promptPrefixHash = staticPromptPrefixHash(messages);
   const startedAt = Date.now();
   const safeModel = (value: string | undefined) =>
     value && /^[A-Za-z0-9._:/-]{1,120}$/.test(value) ? value : undefined;
@@ -920,6 +930,10 @@ export async function interpretWithModel(
         ...(call?.firstTokenMs !== undefined ? { firstTokenMs: call.firstTokenMs } : {}),
         ...(metadata.usage ? { inputTokens: metadata.usage.inputTokens, outputTokens: metadata.usage.outputTokens } : {}),
         ...(call?.usage?.cachedInputTokens !== undefined ? { cachedInputTokens: call.usage.cachedInputTokens } : {}),
+        ...(call?.usage?.cachedInputTokens !== undefined && call.usage.inputTokens > 0
+          ? { cacheHitRatio: Math.round((call.usage.cachedInputTokens / call.usage.inputTokens) * 1000) / 1000 }
+          : {}),
+        promptPrefixHash,
         status: structuredOutputValid ? "success" : "failed",
         structuredOutputValid,
         ...(providerError?.httpStatus

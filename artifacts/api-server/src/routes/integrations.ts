@@ -14,6 +14,7 @@ import { marketFor } from "../lib/markets";
 import { INTEGRATION_READINESS_MATRIX, providerDeploymentEnvironment } from "../lib/market-capability-registry";
 import { describeAIModelReadiness } from "../ai/model-gateway";
 import { addModelPrice, aiSpendSummary, listModelPrices, spendRequired } from "../lib/ai-spend";
+import { aiCostDashboard, costDashboardWindow } from "../lib/ai-cost-dashboard";
 import { monitoringStatus } from "../lib/monitoring";
 import { aiUsagePolicyFor } from "../lib/ai-usage";
 import { accessPlanFor, aiPlanFor, assertPlanEligibility, businessPlans } from "../lib/business";
@@ -93,6 +94,12 @@ router.get("/admin/ai/embedding-usage", requireAuth, requireAdmin, async (_req, 
       estimatedCostUsd: row.estimatedCostMicros === null ? null : row.estimatedCostMicros / 1_000_000, limitedCalls: row.limitedCalls,
     })),
   });
+});
+
+// Cost PR-2: the owner's AI cost dashboard, aggregated from ai_cost_events; no conversation text.
+router.get("/admin/ai/cost-dashboard", requireAuth, requireAdmin, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  res.json(await aiCostDashboard(costDashboardWindow(req.query)));
 });
 
 router.post("/admin/ai/model-prices", requireAuth, requireAdmin, async (req, res) => {
