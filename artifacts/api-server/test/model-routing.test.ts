@@ -12,7 +12,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { aiModelPrices, aiCostEvents, aiResultSets, aiUsageReservations, businessSubscriptions, commercialPolicies, db, pool, users } from "@workspace/db";
 import app from "../src/app";
 import { AIProviderError, catalogEndpointConfigured, endpointSlotEnv, isApprovedFreeEndpointModel, useCatalogGatewayFactory, type ConversationModelGateway, type ModelMessage } from "../src/ai/model-gateway";
-import { classOrder, planModelRoute, NO_CAPACITY_MESSAGE, type ModelPreference } from "../src/ai/model-routing";
+import { classOrder, isSimpleSocialTurn, planModelRoute, NO_CAPACITY_MESSAGE, type ModelPreference } from "../src/ai/model-routing";
 import { parseResultReference } from "../src/ai/arabic-normalization";
 import { visionModel } from "../src/ai/visual-search";
 import { latestListingSet } from "../src/ai/buyer-turn";
@@ -144,6 +144,20 @@ test("T5 endpoint keys, free allowlists and NVIDIA's production exclusion", () =
   assert.equal(or.DINAR_AI_PROVIDER_ORDER, "deepinfra");
   assert.equal(or.DINAR_AI_DATA_COLLECTION, "deny");
   assert.equal(or.DINAR_AI_ZDR, "true");
+});
+test("T7 greetings, thanks and confirmations go to the cheapest permitted model first", () => {
+  for (const t of ["مرحباً", "السلام عليكم", "شكراً جزيلاً", "يعطيك العافية", "تمام", "أوكي شكرا", "صباح الخير يا جاسم", "Thanks!"])
+    assert.equal(isSimpleSocialTurn(t), true, t);
+  for (const t of ["مرحبا أريد هاتف", "شكرا، كم سعر التوصيل؟", "تمام اطلب لي ثلاث قطع", "", "حلل مبيعاتي"])
+    assert.equal(isSimpleSocialTurn(t), false, t);
+  const tiers = routing({ audiences: DEFAULT_MODEL_ROUTING_POLICY.audiences });
+  const pro = (cheapestFirst: boolean) => planModelRoute({
+    policy: tiers, tier: "BUSINESS_PRO", preference: "AUTO", difficulty: "LIGHT", needs: { tools: true, structuredOutput: true, contextTokens: 6_000 },
+    prices: PRICES, spendCurrency: "USD", available: () => true, freeAllowlisted: () => true, paidKilled: false, cheapestFirst,
+  });
+  const cheap = pro(true);
+  assert.equal(cheap.kind === "ROUTE" ? cheap.attempts[0]!.model : "", ECO.model);
+  assert.ok(cheap.kind === "ROUTE" && cheap.attempts.every((a, i, all) => i === 0 || all[i - 1]!.projectedMicros <= a.projectedMicros));
 });
 test("T6 vision through a gateway endpoint; unconfigured endpoint is honestly unavailable", () => {
   const base = { DINAR_DEPLOYMENT_ENV: "staging", DINAR_VERCEL_AI_GATEWAY_API_KEY: "k" };

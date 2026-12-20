@@ -916,6 +916,10 @@ export async function interpretWithModel(
         actualModel: metadata.actualModel,
         modelProfile: metadata.modelProfile,
         latencyMs: metadata.latencyMs,
+        // Speed and token cost per call, to compare before and after a routing change.
+        ...(call?.firstTokenMs !== undefined ? { firstTokenMs: call.firstTokenMs } : {}),
+        ...(metadata.usage ? { inputTokens: metadata.usage.inputTokens, outputTokens: metadata.usage.outputTokens } : {}),
+        ...(call?.usage?.cachedInputTokens !== undefined ? { cachedInputTokens: call.usage.cachedInputTokens } : {}),
         status: structuredOutputValid ? "success" : "failed",
         structuredOutputValid,
         ...(providerError?.httpStatus

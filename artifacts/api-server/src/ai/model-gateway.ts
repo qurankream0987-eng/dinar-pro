@@ -589,6 +589,8 @@ export type ProposedToolCall = {
   requestedModel?: string;
   actualModel?: string;
   latencyMs?: number;
+  /** Streamed turns: milliseconds until the first reply text reached the user. */
+  firstTokenMs?: number;
   /**
    * Provider-reported token usage, when the provider returns it (G1 metering). Input includes
    * cache reads and cache writes; output includes reasoning.
@@ -857,6 +859,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
     requestOptions: { timeout: number; maxRetries: number; signal?: AbortSignal },
     sink: ReplyDraftSink,
+    timing: { firstDraftAt?: number } = {},
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
     const stream = await this.client.chat.completions.create(
       { ...params, stream: true, stream_options: { include_usage: true } },
@@ -877,6 +880,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       if (!force && now - lastSentAt < 40 && text.length - lastDraft.length < 24) return;
       lastDraft = text;
       lastSentAt = now;
+      timing.firstDraftAt ??= now;
       try { sink(text); } catch { /* a closed client never breaks the model call */ }
     };
     for await (const chunk of stream) {
@@ -1009,15 +1013,17 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
           } : {}),
       };
       const requestOptions = { timeout: this.requestTimeoutMs, maxRetries: 0, signal: options.signal };
-      // Only the approved Gemma route (OpenRouter) streams; other providers keep their canonical request contract.
-      const draftSink = this.providerInfo.provider === "OPENROUTER" ? currentReplyDraftSink() : undefined;
+      // OpenRouter and the catalog gateways stream the reply draft; Groq and DeepSeek keep their canonical request contract.
+      const draftSink = STREAMING_PROVIDERS.has(this.providerInfo.provider) ? currentReplyDraftSink() : undefined;
+      const timing: { firstDraftAt?: number } = {};
       const result = draftSink
-        ? await this.streamedCompletion(params, requestOptions, draftSink)
+        ? await this.streamedCompletion(params, requestOptions, draftSink, timing)
         : await this.client.chat.completions.create(params, requestOptions);
       const latencyMs = Date.now() - startedAt;
+      const firstTokenMs = timing.firstDraftAt !== undefined ? Math.max(0, timing.firstDraftAt - startedAt) : undefined;
       const actualModel =
         typeof result.model === "string" &&
-        /^[A-Za-z0-9._:/-]{1,120}$/.test(result.model)
+        /^[A-Za-z0-9._:/@-]{1,120}$/.test(result.model)
           ? result.model
           : undefined;
       // A pinned route must answer with the exact model requested; a substitution is not that model's result.
@@ -1072,6 +1078,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
         requestedModel: this.providerInfo.requestedModel,
         actualModel,
         latencyMs,
+        ...(firstTokenMs !== undefined ? { firstTokenMs } : {}),
         ...(usage ? { usage } : {}),
         ...(providerRequestId ? { providerRequestId } : {}),
         ...(finishReason ? { finishReason } : {}),
@@ -1453,6 +1460,8 @@ export async function transcribeVoiceRecording(
     );
   }
 }
+
+const STREAMING_PROVIDERS: ReadonlySet<string> = new Set(["OPENROUTER", "VERCEL", "CLOUDFLARE", "GEMINI"]);
 
 /**
  * Gateways a catalog model or the vision slot can use, each with its own base URL and credential
