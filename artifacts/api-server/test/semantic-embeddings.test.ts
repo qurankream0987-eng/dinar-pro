@@ -10,7 +10,7 @@ import { db, listingEmbeddings, offers, pool } from "@workspace/db";
 import { marketFor } from "../src/lib/markets";
 import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
 import { semanticRerank, setSemanticSearchAdapter } from "../src/ai/hybrid-search";
-import { createEmbeddingBudget, createEndpointEmbedder, createListingVectorAdapter, embeddingsConfig, registerSemanticSearch, validEmbeddings, type Embedder } from "../src/ai/semantic-embeddings";
+import { createEmbeddingBudget, recentEmbeddingUsage, createEndpointEmbedder, createListingVectorAdapter, embeddingsConfig, registerSemanticSearch, validEmbeddings, type Embedder } from "../src/ai/semantic-embeddings";
 import { idOf, seedSearchFixture } from "./search-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -109,6 +109,15 @@ await test("SE-6 daily limits and usage: calls and tokens are counted, a spent d
   assert.deepEqual(budget.snapshot(), { day: "2026-12-20", endpoint: "OPENROUTER", model: "m", calls: 2, texts: 3, inputTokens: 1_000_000, estimatedCostUsd: 0.02, limitedCalls: 0 });
   await assert.rejects(embed(["d"]), /EMBEDDINGS_DAILY_LIMIT/);
   assert.equal(requests, 2, "the capped call never reached the provider");
+
+  // Durable: a restart (a new budget) reads today's row back, so the cap still holds.
+  const [row] = (await recentEmbeddingUsage(30, new Date(day))).filter((item) => item.endpoint === "OPENROUTER" && item.model === "m");
+  assert.deepEqual({ calls: row!.calls, texts: row!.texts, inputTokens: row!.inputTokens, cost: row!.estimatedCostMicros, limited: row!.limitedCalls },
+    { calls: 2, texts: 3, inputTokens: 1_000_000, cost: 20_000, limited: 1 });
+  const restarted = createEmbeddingBudget(env, () => new Date(day));
+  await assert.rejects(createEndpointEmbedder(env, client, restarted)(["f"]), /EMBEDDINGS_DAILY_LIMIT/);
+  assert.equal(requests, 2, "still capped after a restart");
+
   day = "2026-12-21T00:00:01Z";
   await embed(["e"]);
   assert.equal(budget.snapshot().calls, 1, "a new UTC day starts from zero");

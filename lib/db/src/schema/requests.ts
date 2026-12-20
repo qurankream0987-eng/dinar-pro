@@ -3,7 +3,7 @@
  * Additive only: four new tables, no change to an existing row.
  */
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint } from "drizzle-orm/pg-core";
 import { markets, offers, users } from "./index";
 
 /**
@@ -154,5 +154,28 @@ export const listingEmbeddings = pgTable(
     check("listing_embeddings_dimensions_valid", sql`${t.dimensions} BETWEEN 16 AND 4096`),
     check("listing_embeddings_vector_valid", sql`cardinality(${t.embedding}) = ${t.dimensions}`),
     check("listing_embeddings_source_hash_valid", sql`char_length(${t.sourceHash}) = 64`),
+  ],
+);
+
+/** Durable daily embeddings usage (migration 0116): counts only, one row per UTC day, endpoint and model. */
+export const embeddingUsageDaily = pgTable(
+  "embedding_usage_daily",
+  {
+    day: date("day").notNull(),
+    endpoint: text("endpoint").notNull(),
+    model: text("model").notNull(),
+    calls: integer("calls").default(0).notNull(),
+    texts: integer("texts").default(0).notNull(),
+    inputTokens: bigint("input_tokens", { mode: "number" }).default(0).notNull(),
+    estimatedCostMicros: bigint("estimated_cost_micros", { mode: "number" }),
+    limitedCalls: integer("limited_calls").default(0).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "embedding_usage_daily_pk", columns: [t.day, t.endpoint, t.model] }),
+    check(
+      "embedding_usage_daily_counts_valid",
+      sql`${t.calls} >= 0 AND ${t.texts} >= 0 AND ${t.inputTokens} >= 0 AND ${t.limitedCalls} >= 0 AND (${t.estimatedCostMicros} IS NULL OR ${t.estimatedCostMicros} >= 0)`,
+    ),
   ],
 );

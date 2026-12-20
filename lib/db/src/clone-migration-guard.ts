@@ -177,6 +177,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0114_views_rfq_service_requests", sha256: "004430555021a3c45a81090b405133e1a77888fec57d58382a2589404aea083c" },
   // 0115 (2026-12-20, step 3): listing_embeddings for the semantic search stage; one additive table.
   { tag: "0115_listing_embeddings", sha256: "7522ec7acbe92e873638c7f6a02f811c8c8bb67b4ba4d190d4610b5bd115a3eb" },
+  // 0116 (2026-12-20): embedding_usage_daily, the durable daily embeddings usage record; one additive table.
+  { tag: "0116_embedding_usage_daily", sha256: "98fff1319cfa324f9b646e339e993a57636da9dc9e3d1e32b23a473e15014209" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

@@ -813,6 +813,13 @@
       "when": 1797840000000,
       "tag": "0115_listing_embeddings",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1797840060000,
+      "tag": "0116_embedding_usage_daily",
+      "breakpoints": true
     }
   ]
 }
