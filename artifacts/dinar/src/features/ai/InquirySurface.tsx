@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/ui/Button";
 
 /**
@@ -25,6 +26,12 @@ function Chip({ children, tone = "muted" }: { children: string; tone?: "muted" |
 
 export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPayload; active: boolean; onSend?: (text: string) => void }) {
   const send = active ? onSend : undefined;
+  const [expanded, setExpanded] = useState(false);
+  // Deal thread: a compact card in the conversation — the latest messages, the rest on request.
+  const COMPACT = 3;
+  const allMessages = inquiry.messages ?? [];
+  const hidden = inquiry.deal && !expanded ? Math.max(0, allMessages.length - COMPACT) : 0;
+  const shownMessages = hidden ? allMessages.slice(-COMPACT) : allMessages;
   const title = inquiry.view === "DRAFT" ? "مراجعة الرسالة قبل الإرسال" : inquiry.view === "LIST" ? "رسائل البيع والشراء" : inquiry.view === "INCOMING" ? "رسالة وصلتك عبر جاسم" : inquiry.view === "STATUS" ? "محادثة الاستفسار" : "استفسار";
   return (
     <section dir="rtl" aria-label={title} data-testid="inquiry-surface" data-view={inquiry.view} className="ai-surface mt-3 min-w-0 max-w-xl space-y-3 rounded-xl border border-border bg-card p-4 text-sm [overflow-wrap:anywhere]">
@@ -54,7 +61,10 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
       )}
       {inquiry.messages && (
         <ol className="space-y-2" aria-label="الرسائل">
-          {inquiry.messages.map((message) => (
+          {hidden > 0 && (
+            <li><Button size="sm" variant="ghost" onClick={() => setExpanded(true)} data-testid="deal-show-all">عرض الرسائل السابقة ({hidden})</Button></li>
+          )}
+          {shownMessages.map((message) => (
             <li key={message.id} data-testid="inquiry-message" data-author={message.authorRole} data-provenance={message.provenance} className={`space-y-1 rounded-lg p-3 ${message.mine ? "bg-primary/5" : "border border-border bg-background"}`}>
               <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><b className="text-foreground">{message.authorLabel}</b><Chip>{message.provenanceLabel}</Chip><span>{clock(message.createdAt)}</span></p>
               <p className="leading-7" dir="auto">{message.body}</p>
@@ -62,6 +72,33 @@ export function InquirySurface({ inquiry, active, onSend }: { inquiry: InquiryPa
             </li>
           ))}
         </ol>
+      )}
+      {inquiry.deal && (
+        <div className="space-y-2 rounded-lg border border-border bg-background p-3" data-testid="deal-thread" data-open={inquiry.deal.open ? "true" : "false"}>
+          <p className="flex flex-wrap items-center gap-2 text-xs"><Chip tone="primary">محادثة الصفقة</Chip>{inquiry.deal.expiryLabel && <span className="text-muted-foreground" data-testid="deal-expiry">{inquiry.deal.expiryLabel}</span>}</p>
+          {inquiry.deal.closedLabel && <p role="status" className="text-xs" data-testid="deal-closed" data-reason={inquiry.deal.closedReason ?? ""}>{inquiry.deal.closedLabel}</p>}
+          {inquiry.deal.offer && <p className="text-xs" data-testid="deal-offer"><b>{inquiry.deal.offer.statusLabel}</b> <bdi>{inquiry.deal.offer.amountLabel}</bdi></p>}
+          {inquiry.deal.summary.length > 0 && (
+            <div className="text-xs text-muted-foreground" data-testid="deal-summary">
+              <p className="font-medium text-foreground">ملخص جاسم</p>
+              <ul className="list-inside list-disc">{inquiry.deal.summary.map((line, index) => <li key={index} dir="auto">{line}</li>)}</ul>
+            </div>
+          )}
+          {inquiry.deal.suggestions.length > 0 && send && (
+            <div className="flex flex-wrap gap-2" aria-label="اقتراحات جاسم" data-testid="deal-suggestions">
+              {inquiry.deal.suggestions.map((suggestion) => (
+                <Button key={suggestion.text} size="sm" variant="ghost" onClick={() => send(suggestion.text)} data-testid="deal-suggestion">{suggestion.text}</Button>
+              ))}
+            </div>
+          )}
+          {inquiry.deal.suggestions.length > 0 && send && <p className="text-[11px] text-muted-foreground">اقتراحات جاسم لا تُرسل إلا بعد أن تراجعها وتوافق عليها.</p>}
+          <p className="text-[11px] text-muted-foreground">{inquiry.deal.privacyNote}</p>
+        </div>
+      )}
+      {inquiry.view === "NOTICE" && inquiry.suggestions && inquiry.suggestions.length > 0 && send && (
+        <div className="flex flex-wrap gap-2" data-testid="inquiry-notice-suggestions">
+          {inquiry.suggestions.map((suggestion) => <Button key={suggestion.text} size="sm" onClick={() => send(suggestion.text)}>{suggestion.text}</Button>)}
+        </div>
       )}
       {inquiry.statusLabel && <p role="status" className="text-xs" data-testid="inquiry-status">{inquiry.statusLabel}</p>}
       {inquiry.view === "INCOMING" && inquiry.awaitingMe && send && <p className="text-xs text-muted-foreground">اكتب ردك في المحادثة، وسأعرضه عليك قبل إرساله كما هو.</p>}

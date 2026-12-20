@@ -635,6 +635,8 @@ export async function executeNegotiationTurn(input: {
   actorId?: string;
   /** The message is the clause a correction meant (conversation-runtime.ts): resolve it in context. */
   repair?: { back?: boolean; meant?: string };
+  /** Deal thread: the listing of the buyer–seller thread the command named (server-resolved, the actor's own thread). */
+  focusListingId?: string;
 }): Promise<Turn | null> {
   if (!input.actorId) return null;
   const actorId = input.actorId;
@@ -891,7 +893,7 @@ export async function executeNegotiationTurn(input: {
   }
 
   if (QUOTE_COST.test(text) && !BEST_PRICE_REQUEST.test(text)) {
-    const listingId = await focusedListing({ ...context, message: input.message });
+    const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
     if (listingId) return bestPriceReview(context, listingId, parseCommandNumbers(input.message).quantity ?? 1);
   }
 
@@ -900,7 +902,7 @@ export async function executeNegotiationTurn(input: {
     // The buyer's own offer, already sent: a sent offer is not edited in place.
     if (inView && roleOf(inView, actorId) === "BUYER" && effectiveStatus(inView) === "OPEN")
       return notice("عرضك أُرسل للبائع ولا يُعدَّل بعد إرساله. إن أردت مبلغًا آخر اسحبه أولًا («اسحب عرضي») ثم قدّم عرضًا جديدًا. لم يتغير شيء.");
-    const listingId = await focusedListing({ ...context, message: input.message });
+    const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
     const [listing] = listingId ? await db.select({ data: offers.data, sellerId: offers.sellerId }).from(offers).where(eq(offers.id, listingId)) : [];
     const title = String(listing?.data.title ?? "");
     if (listing && listing.sellerId === actorId && (namesPrice(input.message) || edit.amount !== undefined)) {
@@ -921,7 +923,7 @@ export async function executeNegotiationTurn(input: {
   }
 
   if (BEST_PRICE_REQUEST.test(text) || quoteRequest(input.message)) {
-    const listingId = await focusedListing({ ...context, message: input.message });
+    const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
     if (!listingId)
       return notice("على أي إعلان تريد السؤال عن أفضل سعر؟ افتح الإعلان أو اذكر رقمه من النتائج.");
     return bestPriceReview(
@@ -933,7 +935,7 @@ export async function executeNegotiationTurn(input: {
 
   // ── «أريد أتفاوض على …», «قدّم عرض سعر»: guidance, or a quotation request where the listing has no price.
   if (NEGOTIATE_INTENT.test(text) && amountIn(text, BUYER_OFFER) === undefined) {
-    const listingId = await focusedListing({ ...context, message: input.message });
+    const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
     if (!listingId)
       return notice("على أي إعلان تريد التفاوض؟ ابحث عن المنتج أو الخدمة ثم افتح الإعلان، واكتب «اعرض على البائع …» بالمبلغ أو «اطلب تسعيرة». لم يُرسل شيء.");
     const listing = await marketListing(listingId, input.market);
@@ -962,7 +964,7 @@ export async function executeNegotiationTurn(input: {
   }
   const offered = named ?? proposed;
   if (offered === undefined) return null;
-  const listingId = await focusedListing({ ...context, message: input.message });
+  const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
   if (!listingId)
     return notice(
       named === undefined
