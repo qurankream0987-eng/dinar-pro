@@ -34,8 +34,8 @@ import { parseTaskSession } from "../ai/task-session/task-session";
 import { parseCardActionEvent } from "@workspace/api-zod/card-action";
 import { CardEnvelopeSchema, CardPresentationSchema, ComposedSurfaceSchema, ResultCompositionSchema } from "@workspace/api-zod/surface-composition";
 import { acknowledgeClientAction, refreshControlPayload } from "../ai/product-control-turn";
-import { aiUsageSummary, guestIdUsageKey, guestUsageKey, reserveAiUsage, settleAiUsage, type AiUsageMeasurement, type AiUsageOwner, type AiUsageRefusal } from "../lib/ai-usage";
-import { guestAddressDayLimited, guestIdFor, guestPolicyV2 } from "../lib/guest-policy";
+import { aiUsageSummary, guestIdUsageKey, guestUsageKey, releaseAiUsage, reserveAiUsage, settleAiUsage, type AiUsageMeasurement, type AiUsageOwner, type AiUsageRefusal } from "../lib/ai-usage";
+import { countGuestAddressReply, guestAddressDayLimited, guestIdFor, guestPolicyV2 } from "../lib/guest-policy";
 import { usageLimitMessage } from "../ai/usage-turn";
 import {
   AIProviderError,
@@ -959,7 +959,7 @@ function guestKeyFor(req: Request, res: Response): string {
 }
 
 /** Guest policy v2: one address may start a bounded number of guest model replies per UTC day. */
-const guestAddressDayRefused = (req: Request) => guestAddressDayLimited(normalizeClientIp(req.ip || req.socket.remoteAddress || ""));
+const guestClientIp = (req: Request) => normalizeClientIp(req.ip || req.socket.remoteAddress || "");
 
 export const GUEST_DAY_EXHAUSTED_MESSAGE =
   "انتهت ردودك المجانية لهذا اليوم. البحث في السوق وتصفح العروض والتواصل مع البائعين متاحة بلا حد، وتتجدد الردود غدًا. سجّل مجانًا لتحصل على ردود أكثر.";
@@ -1323,7 +1323,8 @@ router.post("/ai/preview", async (req, res) => {
         body: "لم يُعتمد نموذج مجاني ثابت من OpenRouter لهذا الطلب؛ لم أرسل أي طلب إلى مزود آخر.",
         blocks: [],
       });
-    if (await guestAddressDayRefused(req)) return sendGuestPreview(res, { body: GUEST_DAY_EXHAUSTED_MESSAGE, blocks: [] });
+    // Own allowance first: a visitor whose allowance is spent is refused here and never touches the
+    // address counter, which counts successful replies only (see guestAddressDayLimited).
     const reserved = await reserveAiUsage({
       owner: guestOwner,
       resource: "TEXT_REQUEST",
@@ -1334,6 +1335,10 @@ router.post("/ai/preview", async (req, res) => {
     });
     if (!reserved.ok)
       return sendGuestPreview(res, { body: guestRefusalMessage(reserved), blocks: [] });
+    if (await guestAddressDayLimited(guestClientIp(req))) {
+      await releaseAiUsage(reserved.reservation.id).catch(() => undefined);
+      return sendGuestPreview(res, { body: GUEST_DAY_EXHAUSTED_MESSAGE, blocks: [] });
+    }
     let outcome: Awaited<ReturnType<typeof executeGuestModelTurn>>;
     try {
       outcome = await executeGuestModelTurn(
@@ -1345,6 +1350,7 @@ router.post("/ai/preview", async (req, res) => {
       throw error;
     }
     await settleAiUsage(reserved.reservation.id, guestUsageMeasurement(outcome));
+    if (outcome?.ok) await countGuestAddressReply(guestClientIp(req));
     if (!outcome)
       return sendGuestPreview(res, {
         body: modelFailureMessage("NOT_CONFIGURED"),

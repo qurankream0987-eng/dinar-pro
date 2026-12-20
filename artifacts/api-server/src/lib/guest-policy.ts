@@ -11,7 +11,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Request, Response } from "express";
 import { commercialSignature } from "./commercial-policy";
-import { consumeRateLimit } from "./auth-rate-limiter";
+import { consumeRateLimit, rateLimitReached } from "./auth-rate-limiter";
 
 export const GUEST_ID_COOKIE = "bdinar_guest";
 const GUEST_ID_MAX_AGE_MS = 30 * 86_400_000;
@@ -77,13 +77,22 @@ export function clearGuestId(res: Response): void {
   res.clearCookie(GUEST_ID_COOKIE, cookieOptions());
 }
 
+const ADDRESS_SCOPE = "guest-ai-daily-ip";
+
 /**
- * Counts one guest model reply for a client address and says whether the address is over its
- * daily ceiling (renews at UTC midnight). Off without guest policy v2; a counter failure never
- * blocks a guest.
+ * Whether a client address already used its daily ceiling of guest model replies (renews at UTC
+ * midnight). Read-only: checked only after the visitor's own allowance accepted the request, so a
+ * visitor whose own allowance is spent, or whose requests are refused or fail, never uses up the
+ * address's share for others on the same network. Off without guest policy v2; a counter failure
+ * never blocks a guest.
  */
 export async function guestAddressDayLimited(clientIp: string, env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
   if (!guestPolicyV2(env)) return false;
-  const limited = await consumeRateLimit([{ scope: "guest-ai-daily-ip", value: clientIp }], secondsToUtcMidnight(), guestIpDailyLimit(env)).catch(() => null);
-  return Boolean(limited);
+  return rateLimitReached({ scope: ADDRESS_SCOPE, value: clientIp }, guestIpDailyLimit(env)).catch(() => false);
+}
+
+/** Counts one successful guest model reply against the client address (only after SUCCESS). */
+export async function countGuestAddressReply(clientIp: string, env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  if (!guestPolicyV2(env)) return;
+  await consumeRateLimit([{ scope: ADDRESS_SCOPE, value: clientIp }], secondsToUtcMidnight(), guestIpDailyLimit(env)).catch(() => null);
 }

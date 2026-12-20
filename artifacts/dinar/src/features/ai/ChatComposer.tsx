@@ -293,8 +293,8 @@ export const ChatComposer = memo(function ChatComposer({
   const addFiles = (selected: File[]) => {
     if (!selected.length) return;
     if (!canUploadPhotos) {
-      // Owner copy (2026-12-20): PDF import is a member feature; a free account gets one try.
-      setHint(selected.some(isCatalogPdf) ? "استيراد PDF للمشتركين، سجّل مجاناً وجرّبه مرة" : "سجّل الدخول لإرفاق صور في المحادثة.");
+      // Owner copy (2026-12-20): PDF import needs an account. No one-time trial is promised until the server enforces one.
+      setHint(selected.some(isCatalogPdf) ? "استيراد PDF متاح بعد التسجيل. سجّل مجاناً لتستخدمه." : "سجّل الدخول لإرفاق صور في المحادثة.");
       return;
     }
     // PDF-to-Product-Catalog: one PDF per message, read into products the merchant reviews.
