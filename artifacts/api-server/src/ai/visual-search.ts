@@ -3,6 +3,8 @@ import { z } from "zod";
 type ListingText = { title: string; description: string; attributes?: Record<string, string | number> };
 import {
   AIProviderError,
+  endpointSlotEnv,
+  isCatalogEndpoint,
   resolveAIModelRuntimeConfiguration,
   type AIProviderConfiguration,
 } from "./model-gateway";
@@ -116,6 +118,22 @@ const TOOL = {
  * the primary slot (https only, pinned OpenRouter routing in staging/production, no free routes).
  */
 export function visionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  // A gateway endpoint (DINAR_AI_VISION_ENDPOINT=OPENROUTER|VERCEL|CLOUDFLARE|GEMINI|NVIDIA) routes
+  // photos through that gateway's key and URL with DINAR_AI_VISION_MODEL; the slot validation is the same.
+  const endpoint = env.DINAR_AI_VISION_ENDPOINT?.trim().toUpperCase();
+  if (endpoint) {
+    const model = env.DINAR_AI_VISION_MODEL?.trim() ?? "";
+    const order = env.DINAR_AI_VISION_PROVIDER_ORDER?.split(",").map((item) => item.trim()).filter(Boolean);
+    try {
+      if (!isCatalogEndpoint(endpoint) || !model) throw new Error("vision endpoint not configured");
+      return { ...endpointSlotEnv(endpoint, model, env, order), DINAR_AI_IMAGE_INPUT: "true" };
+    } catch {
+      // Unconfigured: resolution fails, so the caller answers honestly that photos are unavailable.
+      const blocked: NodeJS.ProcessEnv = {};
+      for (const [key, value] of Object.entries(env)) if (!key.startsWith("DINAR_AI_")) blocked[key] = value;
+      return { ...blocked, DINAR_AI_PROVIDER: "VISION_ENDPOINT_NOT_CONFIGURED" };
+    }
+  }
   if (!env.DINAR_AI_VISION_PROVIDER?.trim()) return env;
   const mapped: NodeJS.ProcessEnv = {};
   // Slot settings are replaced by their VISION_ twins; the deployment-wide model policy is not a

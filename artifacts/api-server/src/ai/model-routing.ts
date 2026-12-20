@@ -52,7 +52,8 @@ export function classOrder(preference: ModelPreference, difficulty: TaskDifficul
     case "ADVANCED":
       return ["ADVANCED", "CORE"];
     default:
-      return difficulty === "HEAVY" ? ["CORE", "ECONOMY", "FREE"] : ["FREE", "ECONOMY", "CORE"];
+      // A heavy task starts at the strongest class the audience has (PRO: ADVANCED, then CORE).
+      return difficulty === "HEAVY" ? ["ADVANCED", "CORE", "ECONOMY", "FREE"] : ["FREE", "ECONOMY", "CORE"];
   }
 }
 
@@ -106,12 +107,19 @@ export function planModelRoute(input: {
       attempts.push({ provider: entry.provider, model: entry.model, class: cls, contextWindow: entry.contextWindow, paid: !free, projectedMicros: projected });
     }
   }
-  // Bounded: one primary and one failover. The failover prefers the next class (FREE → ECONOMY), so a
-  // free-quota outage still has an authorized answer path; an unavailable (breaker-open) model is
-  // already excluded above, which is how a second free model takes over from an exhausted first.
-  const [primary] = attempts;
-  const failover = primary ? attempts.find((item) => item.class !== primary.class) ?? attempts[1] : undefined;
-  attempts.splice(0, attempts.length, ...[primary, failover].filter((item): item is RouteCandidate => Boolean(item)));
+  // Bounded: one primary and one failover (two with maxAttempts 3). Each failover prefers a class not
+  // yet used (FREE → ECONOMY), so a free-quota outage still has an authorized answer path; an
+  // unavailable (breaker-open) model is already excluded above, which is how a second free model
+  // takes over from an exhausted first.
+  const limit = input.policy.maxAttempts ?? 2;
+  const chain: RouteCandidate[] = [];
+  for (const _ of Array.from({ length: limit })) {
+    const used = new Set(chain.map((item) => item.class));
+    const next = attempts.find((item) => !chain.includes(item) && !used.has(item.class)) ?? attempts.find((item) => !chain.includes(item));
+    if (!next) break;
+    chain.push(next);
+  }
+  attempts.splice(0, attempts.length, ...chain);
   return attempts.length ? { kind: "ROUTE", attempts, order, excluded } : { kind: "NO_CAPACITY", order, excluded };
 }
 

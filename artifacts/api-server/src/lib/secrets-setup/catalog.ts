@@ -77,24 +77,30 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
   },
   {
     id: "vercel-ai-gateway", provider: "Vercel AI Gateway", purpose: "بوابة نماذج إضافية (اقتصادي/قياسي/متقدم) بحساب واحد", status: "CONFIGURABLE",
-    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], planned: true,
+    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], 
     fields: [s("DINAR_VERCEL_AI_GATEWAY_API_KEY", "مفتاح Vercel AI Gateway")],
-    notes: ["يُقرأ في خطوة البوابات المتعددة التالية؛ وجوده وحده لا يغيّر النموذج الحالي."],
+    notes: ["يستخدمه الموجّه لنماذج الكتالوج ذات البوابة VERCEL؛ وجوده وحده لا يغيّر النموذج الحالي."],
   },
   {
     id: "cloudflare-workers-ai", provider: "Cloudflare Workers AI", purpose: "نماذج مجانية إضافية من مزوّد ثانٍ", status: "CONFIGURABLE",
-    required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/ai/free-model-policy.ts"], planned: true,
+    required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/ai/free-model-policy.ts"], 
     fields: [
       c("DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "Account ID", { required: true }),
       s("DINAR_CLOUDFLARE_AI_API_TOKEN", "API token (صلاحية Workers AI فقط)"),
     ],
-    notes: ["منفصل عن مفاتيح Jassim Connect. يُقرأ في خطوة البوابات المتعددة التالية."],
+    notes: ["منفصل عن مفاتيح Jassim Connect. يستخدمه الموجّه لنماذج الكتالوج ذات البوابة CLOUDFLARE."],
   },
   {
     id: "gemini-paid", provider: "Google Gemini (مدفوع)", purpose: "Gemini Flash-Lite كفئة اقتصادية", status: "CONFIGURABLE",
-    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], planned: true,
+    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], 
     fields: [s("DINAR_GEMINI_API_KEY", "مفتاح Gemini API (حساب مدفوع)", { expectedPrefix: "AIza" })],
-    notes: ["يُقرأ في خطوة فئات النماذج التالية. مفتاح القياس DINAR_BENCH_GEMINI_API_KEY منفصل ولا يُكتب من هنا."],
+    notes: ["يستخدمه الموجّه لنماذج الكتالوج ذات البوابة GEMINI. مفتاح القياس DINAR_BENCH_GEMINI_API_KEY منفصل ولا يُكتب من هنا."],
+  },
+  {
+    id: "nvidia", provider: "NVIDIA (تقييم مجاني)", purpose: "نماذج مجانية للتجربة فقط", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"],
+    fields: [s("DINAR_NVIDIA_API_KEY", "مفتاح NVIDIA API", { expectedPrefix: "nvapi-" })],
+    notes: ["للتقييم فقط: لا يُستخدم أبداً في الإنتاج، حتى لو وُضع المفتاح."],
   },
   {
     id: "embeddings", provider: "Embeddings (عبر OpenRouter أو Vercel AI Gateway)", purpose: "البحث الدلالي (pgvector)", status: "CONFIGURABLE",
