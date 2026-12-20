@@ -4,6 +4,7 @@
  * as connected unless an adapter is actually registered, and nothing simulates a payment.
  */
 import { randomUUID } from "node:crypto";
+import { embeddingUsageReport, recentEmbeddingUsage } from "../ai/semantic-embeddings";
 import { Router, type RequestHandler } from "express";
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
@@ -78,6 +79,20 @@ const ModelPriceBody = z
 
 router.get("/admin/ai/model-prices", requireAuth, requireAdmin, async (_req, res) => {
   res.json({ prices: await listModelPrices() });
+});
+
+// Embeddings usage for operational reports: the last 30 days from embedding_usage_daily plus today's caps.
+router.get("/admin/ai/embedding-usage", requireAuth, requireAdmin, async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+  const current = embeddingUsageReport();
+  res.json({
+    enabled: Boolean(current),
+    limits: current ? { callLimit: current.callLimit, tokenLimit: current.tokenLimit } : null,
+    days: (await recentEmbeddingUsage(30)).map((row) => ({
+      day: row.day, endpoint: row.endpoint, model: row.model, calls: row.calls, texts: row.texts, inputTokens: row.inputTokens,
+      estimatedCostUsd: row.estimatedCostMicros === null ? null : row.estimatedCostMicros / 1_000_000, limitedCalls: row.limitedCalls,
+    })),
+  });
 });
 
 router.post("/admin/ai/model-prices", requireAuth, requireAdmin, async (req, res) => {
