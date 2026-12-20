@@ -72,7 +72,7 @@ router.get("/admin/secrets-setup", requireAuth, requireSecretsOwner, noStore, as
     const v = lastVerified.get(spec.id);
     return {
       id: spec.id, provider: spec.provider, purpose: spec.purpose, status: spec.status, need: spec.required10, cost: spec.paid,
-      codeRefs: spec.codeRefs, callbacks: spec.callbacks ?? [], notes: spec.notes ?? [], lockedNames: spec.lockedNames ?? [],
+      codeRefs: spec.codeRefs, callbacks: spec.callbacks ?? [], notes: spec.notes ?? [], lockedNames: spec.lockedNames ?? [], planned: spec.planned === true,
       canVerify: Boolean(spec.verify),
       fields,
       state: spec.status === "CONFIGURABLE" ? (installed ? stateOf(spec, fields) : null) : spec.status,

@@ -18,11 +18,26 @@ const okEnv = {
 
 test("catalog: only configurable integrations are writable; deferred ones expose no fields", () => {
   for (const i of INTEGRATIONS) if (i.status !== "CONFIGURABLE") assert.equal(i.fields.length, 0, i.id);
+  const whopCredentials = new Set(["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_COMPANY_ID"]);
   for (const name of WRITABLE_FIELDS.keys()) {
-    assert.doesNotMatch(name, /^(WHOP_|DINAR_WHOP_|RAILWAY_|DATABASE_URL$|SESSION_SECRET$|DINAR_SECRETS_SETUP_|DINAR_AI_PROVIDER$|DINAR_AI_MODEL$|DINAR_PHONE_VERIFICATION_PROVIDER$|DINAR_CONNECT_)/);
+    if (whopCredentials.has(name)) continue;
+    assert.doesNotMatch(name, /^(WHOP_|DINAR_WHOP_|BDINAR_|RAILWAY_|DATABASE_URL$|SESSION_SECRET$|DINAR_SECRETS_SETUP_|DINAR_AI_PROVIDER$|DINAR_AI_MODEL$|DINAR_PHONE_VERIFICATION_PROVIDER$|DINAR_CONNECT_)/);
     const f = WRITABLE_FIELDS.get(name)!.field;
     if (name.startsWith("VITE_")) assert.notEqual(f.kind, "secret", name);
   }
+});
+
+test("catalog: model gateways and Whop credentials are writable; payment switches never are", () => {
+  for (const name of ["OPENROUTER_API_KEY", "GROQ_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_VERCEL_AI_GATEWAY_API_KEY", "DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "DINAR_CLOUDFLARE_AI_API_TOKEN", "DINAR_GEMINI_API_KEY", "WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_COMPANY_ID"]) {
+    assert.ok(WRITABLE_FIELDS.has(name), name);
+  }
+  for (const name of ["WHOP_ENABLED", "WHOP_ENVIRONMENT", "DINAR_WHOP_BILLING_ENABLED", "WHOP_BILLING_WEBHOOK_SECRET", "BDINAR_BLOCK_MODEL_CALLS", "DINAR_LIVE_PROVIDERS_ENABLED"]) {
+    assert.equal(WRITABLE_FIELDS.has(name), false, name);
+  }
+  const whop = INTEGRATIONS.find((i) => i.id === "whop")!;
+  assert.equal(whop.status, "CONFIGURABLE");
+  for (const locked of ["WHOP_ENABLED", "WHOP_ENVIRONMENT", "DINAR_WHOP_BILLING_ENABLED"]) assert.ok(whop.lockedNames?.includes(locked), locked);
+  assert.equal(checkFieldValue(WRITABLE_FIELDS.get("WHOP_COMPANY_ID")!.field, "biz_abc123").ok, true);
 });
 
 test("field validation", () => {
@@ -108,8 +123,11 @@ test("HTTP: owner-only, installs exactly the submitted names, never echoes or lo
     assert.equal(foreign.status, 422);
     assert.doesNotMatch(await foreign.text(), /LEAKCANARY/);
 
-    const deferred = await post("/admin/secrets-setup/install", { integrationId: "whop", values: { WHOP_API_KEY: SECRET }, confirmTarget: ACCEPTANCE_TARGET.environmentId });
+    const deferred = await post("/admin/secrets-setup/install", { integrationId: "connect", values: { WHOP_API_KEY: SECRET }, confirmTarget: ACCEPTANCE_TARGET.environmentId });
     assert.equal(deferred.status, 400);
+
+    const lockedSwitch = await post("/admin/secrets-setup/install", { integrationId: "whop", values: { WHOP_ENABLED: "true" }, confirmTarget: ACCEPTANCE_TARGET.environmentId });
+    assert.equal(lockedSwitch.status, 422, "the Whop payment switch is never writable from this page");
 
     const ok = await post("/admin/secrets-setup/install", { integrationId: "groq", values: { GROQ_API_KEY: SECRET, DINAR_PUBLICATION_IMAGE_REVIEW: "" }, confirmTarget: ACCEPTANCE_TARGET.environmentId });
     const okText = await ok.text();

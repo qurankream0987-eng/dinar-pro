@@ -1,6 +1,7 @@
 /**
  * Owner secret-intake catalog. Every variable name here is read by the application code
- * (file references next to each integration); nothing is invented. The server accepts writes
+ * (file references next to each integration), except the few marked "PLANNED": keys the owner
+ * approved for the next steps (model gateways, paid Gemini), stored now and read once that code lands. The server accepts writes
  * ONLY for names listed as fields of a CONFIGURABLE integration — anything else is refused.
  *
  * kind:
@@ -39,6 +40,8 @@ export type IntegrationSpec = {
   /** Read-only names shown for context; this workspace never writes them. */
   lockedNames?: string[];
   verify?: "groq" | "openrouter" | "resend" | "brave";
+  /** Stored now; the code that reads it is the next approved step. */
+  planned?: boolean;
 };
 
 const s = (name: string, label: string, extra: Partial<FieldSpec> = {}): FieldSpec => ({ name, label, kind: "secret", required: true, ...extra });
@@ -54,13 +57,14 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     notes: ["النموذج المعتمد ومزوّده لا يُغيَّران من هنا.", "كل طلب إلى DeepSeek مدفوع؛ لا يوجد فحص مجاني."],
   },
   {
-    id: "groq", provider: "Groq", purpose: "تحويل الرسائل الصوتية إلى نص، ومراجعة صور الإعلانات، ونموذج احتياطي مجاني", status: "CONFIGURABLE",
+    id: "groq", provider: "Groq", purpose: "تحويل الصوت إلى نص، وفهم الصور، وصوت Orpheus العربي، ونموذج احتياطي مجاني", status: "CONFIGURABLE",
     required10: "REQUIRED", paid: "FREE_TIER",
     codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts", "artifacts/api-server/src/ai/groq-listing-image-policy-reviewer.ts"],
     fields: [
       s("GROQ_API_KEY", "مفتاح Groq API", { expectedPrefix: "gsk_" }),
       c("DINAR_PUBLICATION_IMAGE_REVIEW", "مراجعة صور الإعلانات قبل النشر", { options: ["enabled", "disabled"] }),
     ],
+    notes: ["مفتاح واحد يكفي للصوت إلى نص (Whisper) وفهم الصور وصوت Orpheus العربي."],
     verify: "groq",
   },
   {
@@ -70,6 +74,27 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     lockedNames: ["DINAR_GEMMA_FREE_ONLY", "DINAR_APPROVED_FREE_OPENROUTER_MODELS", "DINAR_AI_VISION_PROVIDER", "DINAR_AI_VISION_MODEL"],
     notes: ["اختيار نماذج Gemma المعتمدة لا يُغيَّر من هنا.", "اضبط حد الرصيد في OpenRouter على صفر لتبقى النماذج المجانية فقط."],
     verify: "openrouter",
+  },
+  {
+    id: "vercel-ai-gateway", provider: "Vercel AI Gateway", purpose: "بوابة نماذج إضافية (اقتصادي/قياسي/متقدم) بحساب واحد", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], planned: true,
+    fields: [s("DINAR_VERCEL_AI_GATEWAY_API_KEY", "مفتاح Vercel AI Gateway")],
+    notes: ["يُقرأ في خطوة البوابات المتعددة التالية؛ وجوده وحده لا يغيّر النموذج الحالي."],
+  },
+  {
+    id: "cloudflare-workers-ai", provider: "Cloudflare Workers AI", purpose: "نماذج مجانية إضافية من مزوّد ثانٍ", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/ai/free-model-policy.ts"], planned: true,
+    fields: [
+      c("DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "Account ID", { required: true }),
+      s("DINAR_CLOUDFLARE_AI_API_TOKEN", "API token (صلاحية Workers AI فقط)"),
+    ],
+    notes: ["منفصل عن مفاتيح Jassim Connect. يُقرأ في خطوة البوابات المتعددة التالية."],
+  },
+  {
+    id: "gemini-paid", provider: "Google Gemini (مدفوع)", purpose: "Gemini Flash-Lite كفئة اقتصادية", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], planned: true,
+    fields: [s("DINAR_GEMINI_API_KEY", "مفتاح Gemini API (حساب مدفوع)", { expectedPrefix: "AIza" })],
+    notes: ["يُقرأ في خطوة فئات النماذج التالية. مفتاح القياس DINAR_BENCH_GEMINI_API_KEY منفصل ولا يُكتب من هنا."],
   },
   {
     id: "web-search", provider: "Brave / Tavily / Google CSE / SearXNG", purpose: "البحث في الويب داخل المحادثة", status: "CONFIGURABLE",
@@ -164,7 +189,17 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     notes: ["المفاتيح فقط: Acceptance تبقى على مزوّد التحقق التجريبي، ولا تُرسل رسائل حقيقية حتى تغيّر المزوّد بقرار منفصل."],
   },
   // ── Deferred by owner: listed, never writable here ──
-  { id: "whop", provider: "Whop", purpose: "المدفوعات والاشتراكات", status: "DEFERRED", required10: "OPTIONAL", paid: "PAID", codeRefs: ["artifacts/api-server/src/lib/billing/whop.ts"], fields: [] },
+  {
+    id: "whop", provider: "Whop", purpose: "المدفوعات والاشتراكات (المفاتيح فقط)", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "PAID", codeRefs: ["artifacts/api-server/src/lib/whop/config.ts", "artifacts/api-server/src/lib/billing/whop.ts"],
+    fields: [
+      s("WHOP_API_KEY", "مفتاح Whop API (الإنتاج)"),
+      s("WHOP_WEBHOOK_SECRET", "سر توقيع Webhook"),
+      c("WHOP_COMPANY_ID", "معرّف الشركة (biz_…)", { required: true, expectedPrefix: "biz_" }),
+    ],
+    lockedNames: ["WHOP_ENABLED", "WHOP_ENVIRONMENT", "DINAR_WHOP_BILLING_ENABLED", "WHOP_BILLING_WEBHOOK_SECRET"],
+    notes: ["حفظ المفاتيح لا يشغّل الدفع: WHOP_ENABLED وWHOP_ENVIRONMENT لا يُكتبان من هنا، وتبقى Acceptance بلا مدفوعات حقيقية حتى قرار منفصل."],
+  },
   { id: "jassim-ads-billing", provider: "Jassim Ads (فوترة الحملات)", purpose: "دفع ميزانيات الإعلانات", status: "DEFERRED", required10: "OPTIONAL", paid: "PAID", codeRefs: ["artifacts/api-server/src/lib/jassim-ads.ts"], fields: [] },
   { id: "connect", provider: "Jassim Connect (Cloudflare, Spaceship)", purpose: "ربط الأنظمة والنطاقات", status: "DEFERRED", required10: "OPTIONAL", paid: "PAID", codeRefs: ["artifacts/api-server/src/connect/provider-registry.ts"], fields: [] },
   { id: "meta-ads", provider: "Meta Ads", purpose: "إعلانات فيسبوك وإنستغرام", status: "DEFERRED", required10: "OPTIONAL", paid: "PAID", codeRefs: ["artifacts/api-server/src/ai/external-ads-contract.ts"], fields: [] },
@@ -174,7 +209,6 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
   { id: "monitoring", provider: "مراقبة الأخطاء", purpose: "تتبع الأعطال", status: "NOT_IMPLEMENTED", required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/lib/monitoring.ts"], fields: [], notes: ["لا يوجد محوّل لمزوّد خارجي في الكود."] },
   // ── Implemented but intentionally not offered ──
   { id: "openai", provider: "OpenAI", purpose: "نموذج بديل مدفوع", status: "NOT_OFFERED", required10: "OPTIONAL", paid: "PAID", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], fields: [], notes: ["غير مطلوب: يكرر DeepSeek وGroq، وهو مدفوع."] },
-  { id: "gemini", provider: "Google Gemini", purpose: "قياس أداء فقط", status: "NOT_OFFERED", required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/ai/model-gateway.ts"], fields: [], notes: ["محجوب في البيئات المنشورة عمدًا."] },
 ];
 
 export const WRITABLE_FIELDS: ReadonlyMap<string, { integration: IntegrationSpec; field: FieldSpec }> = new Map(
@@ -184,9 +218,11 @@ export const WRITABLE_FIELDS: ReadonlyMap<string, { integration: IntegrationSpec
 );
 
 /** Railway-reserved and safety-critical names this workspace may never write. */
-const FORBIDDEN = /^(RAILWAY_|DATABASE_URL$|PORT$|NODE_ENV$|SESSION_SECRET$|DINAR_MIGRATION_|DINAR_DEPLOYMENT_ENV$|DINAR_ACCEPTANCE_SYNTHETIC_|DINAR_SECRETS_SETUP_|WHOP_|DINAR_WHOP_)/;
+const FORBIDDEN = /^(RAILWAY_|DATABASE_URL$|PORT$|NODE_ENV$|SESSION_SECRET$|DINAR_MIGRATION_|DINAR_DEPLOYMENT_ENV$|DINAR_ACCEPTANCE_SYNTHETIC_|DINAR_SECRETS_SETUP_|WHOP_|DINAR_WHOP_|BDINAR_)/;
+/** The only Whop names the owner may store: credentials, never the switches that turn payments on. */
+const WHOP_CREDENTIALS = new Set(["WHOP_API_KEY", "WHOP_WEBHOOK_SECRET", "WHOP_COMPANY_ID"]);
 for (const name of WRITABLE_FIELDS.keys()) {
-  if (FORBIDDEN.test(name)) throw new Error(`catalog lists a forbidden variable: ${name}`);
+  if (FORBIDDEN.test(name) && !WHOP_CREDENTIALS.has(name)) throw new Error(`catalog lists a forbidden variable: ${name}`);
 }
 for (const [name, { field }] of WRITABLE_FIELDS) {
   if (name.startsWith("VITE_") && field.kind === "secret") throw new Error(`a private credential may never be VITE_: ${name}`);

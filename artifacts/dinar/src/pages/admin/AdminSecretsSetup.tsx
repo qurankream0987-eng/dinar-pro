@@ -14,7 +14,7 @@ import { Card, PageHeader } from "@/ui/Layout";
 type Field = { name: string; label: string; kind: "secret" | "public" | "config"; required: boolean; options?: string[]; format?: string; buildTime?: boolean; expectedPrefix?: string; installed: boolean; running: boolean };
 type Integration = {
   id: string; provider: string; purpose: string; status: "CONFIGURABLE" | "DEFERRED" | "NOT_IMPLEMENTED" | "NOT_OFFERED";
-  need: string; cost: string; codeRefs: string[]; callbacks: string[]; notes: string[]; lockedNames: string[]; canVerify: boolean;
+  need: string; cost: string; codeRefs: string[]; callbacks: string[]; notes: string[]; lockedNames: string[]; planned?: boolean; canVerify: boolean;
   fields: Field[]; state: string | null; lastFailure: { code: string; at: string } | null;
   lastVerification: { ok: boolean; at: string; detail: string; current: boolean } | null;
 };
@@ -100,6 +100,7 @@ function IntegrationCard({ item, environmentId, onChanged }: { item: Integration
       </div>
       {item.notes.map((n) => <p key={n} className="text-xs text-muted-foreground">• {n}</p>)}
       {item.callbacks.map((n) => <p key={n} className="text-xs text-warning">• {n}</p>)}
+      {item.planned && <p className="text-xs text-amber-700" data-testid={`secrets-planned-${item.id}`}>يُحفظ المفتاح الآن، ويُقرأ في مرحلة لاحقة (لم يُربط بالكود بعد).</p>}
       {item.lockedNames.length > 0 && <p className="text-xs text-muted-foreground" dir="ltr">read-only: {item.lockedNames.join(", ")}</p>}
       {item.lastFailure && <InlineAlert tone="danger">آخر محاولة فشلت: {item.lastFailure.code}</InlineAlert>}
       {item.lastVerification && (
