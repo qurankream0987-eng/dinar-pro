@@ -309,6 +309,12 @@ export function createListingVectorAdapter(input: { model: string; embed: Embedd
 /** Registers the adapter at startup when DINAR_HYBRID_SEARCH=true and the gateway is configured. */
 export function registerSemanticSearch(env: NodeJS.ProcessEnv = process.env): boolean {
   if (env.DINAR_HYBRID_SEARCH !== "true") return false;
+  // With model calls blocked (Acceptance) no vector can ever be made: register nothing and start no
+  // sweep, so search stays lexical without a refused refresh every minute. Logged once at startup.
+  if (env.BDINAR_BLOCK_MODEL_CALLS === "1") {
+    logger.info({ event: "semantic_search_blocked" }, "semantic search off: model calls are blocked");
+    return false;
+  }
   const config = embeddingsConfig(env);
   if (!config) {
     logger.warn({ event: "semantic_search_not_configured" }, "DINAR_HYBRID_SEARCH is on but no embeddings gateway is configured");

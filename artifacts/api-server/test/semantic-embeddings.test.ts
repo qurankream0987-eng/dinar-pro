@@ -31,6 +31,11 @@ await test("SE-1 config: only the OpenRouter or Vercel gateway with its key and 
   assert.equal(embeddingsConfig({ ...key, DINAR_EMBEDDINGS_ENDPOINT: "OPENROUTER", DINAR_EMBEDDINGS_MODEL: "bad model" }), undefined);
   assert.equal(registerSemanticSearch({ ...key, DINAR_EMBEDDINGS_ENDPOINT: "OPENROUTER", DINAR_EMBEDDINGS_MODEL: "m" }), false, "off without DINAR_HYBRID_SEARCH");
   assert.equal(registerSemanticSearch({ DINAR_HYBRID_SEARCH: "true" }), false, "on but unconfigured: not registered");
+  assert.equal(
+    registerSemanticSearch({ ...key, DINAR_HYBRID_SEARCH: "true", DINAR_EMBEDDINGS_ENDPOINT: "OPENROUTER", DINAR_EMBEDDINGS_MODEL: "m", BDINAR_BLOCK_MODEL_CALLS: "1" }),
+    false,
+    "configured but model calls blocked: not registered and no sweep started",
+  );
 });
 
 await test("SE-2 provider responses: wrong count, mixed sizes or non-numbers are refused", () => {
