@@ -31,7 +31,6 @@ const safeNext = (value: string | null) => {
     return "/";
   }
 };
-const phoneVerificationEnabled = !import.meta.env.DEV;
 
 function PasswordInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   const [show, setShow] = useState(false);
@@ -142,6 +141,9 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
   const [error, setError] = useState("");
   // Deferred mode (no SMS): new accounts are created with Google only.
   const [phoneSignup, setPhoneSignup] = useState<boolean | undefined>(undefined);
+  // The server reports whether phone codes are asked (off in development, or in Acceptance when
+  // its explicit switch is on); until it answers, a production build assumes they are.
+  const [phoneVerificationEnabled, setPhoneVerificationEnabled] = useState(!import.meta.env.DEV);
   // G-10: email signup and password reset, when the server reports them on.
   const [emailAuth, setEmailAuth] = useState<{ signup: boolean; reset: boolean }>({ signup: false, reset: false });
   const [resetting, setResetting] = useState(false);
@@ -149,9 +151,10 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data: { phoneSignup?: boolean; emailSignup?: boolean; passwordReset?: boolean } | null) => {
+      .then((data: { phoneSignup?: boolean; phoneVerification?: boolean; emailSignup?: boolean; passwordReset?: boolean } | null) => {
         if (!alive) return;
         setPhoneSignup(data?.phoneSignup);
+        if (typeof data?.phoneVerification === "boolean") setPhoneVerificationEnabled(data.phoneVerification);
         setEmailAuth({ signup: data?.emailSignup === true, reset: data?.passwordReset === true });
       })
       .catch(() => undefined);
@@ -409,7 +412,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
             <p className="text-xs text-muted-foreground">
               {phoneVerificationEnabled
                 ? "نتحقق من ملكية رقم الهاتف قبل إنشاء الحساب."
-                : "رمز التحقق متوقف في بيئة التطوير فقط؛ ستبقى بعض الصلاحيات التي تتطلب رقمًا موثقًا محدودة."}
+                : "رمز التحقق متوقف في هذه البيئة التجريبية؛ ستبقى بعض الصلاحيات التي تتطلب رقمًا موثقًا محدودة."}
             </p>
           )}
 
