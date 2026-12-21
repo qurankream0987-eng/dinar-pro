@@ -50,6 +50,7 @@ import {
 import { normalizeSearch, resultPosition } from "./search-context";
 import { MAX_LISTING_PHOTOS } from "../lib/listing-photos";
 import { extractListingReference, extractNamedReference, matchListingReference, type ListingReference } from "./listing-reference";
+import { looksLikeListingEdit, planListingEdit, type ListingEditExtractor } from "./listing-edit-extraction";
 import { explicitListingOrdinal } from "./arabic-normalization";
 import { parseCommandNumbers } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
@@ -535,6 +536,22 @@ async function ownedListingRow(
   return row;
 }
 
+/**
+ * Replies that asked the seller to restate an edit the fixed parsers could not read (no listing,
+ * or no change). The runtime may try the model's proposal before showing them.
+ */
+const UNCLEAR_EDITS = new WeakSet<object>();
+function unclearEdit<T extends object>(turn: T): T {
+  UNCLEAR_EDITS.add(turn);
+  return turn;
+}
+export function isUnclearListingEdit(turn: object): boolean {
+  return UNCLEAR_EDITS.has(turn);
+}
+
+/** At most this many field changes share one review. */
+export const MAX_LISTING_EDIT_CHANGES = 4;
+
 const PHOTO_WORDS = ["", "الأولى", "الثانية", "الثالثة", "الرابعة"];
 const photoCountLabel = (count: number) => (count === 1 ? "صورة واحدة" : count === 2 ? "صورتان" : `${count} صور`);
 
@@ -621,23 +638,42 @@ async function createListingPreview(
       typeof row.data.category === "string" ? row.data.category : "",
     );
     const schema = categoryRow ? schemaFromRow(categoryRow) : undefined;
-    const requested =
-      explicit ?? getUpdateRequest(message) ?? temporaryOfferRequest(message) ?? bareContextPrice(message) ?? getAttributeUpdateRequest(message, schema);
-    if (!requested)
-      return makeSellerContextResult(
+    const parseChange = (text: string) =>
+      getUpdateRequest(text) ?? temporaryOfferRequest(text) ?? bareContextPrice(text) ?? getAttributeUpdateRequest(text, schema);
+    // Several changes, one per line («غير السعر إلى 10» / «غير الكمية إلى 3»): one review for all.
+    const lines = explicit ? [] : message.split("\n").map((line) => line.trim()).filter(Boolean);
+    const several = lines.length > 1 && lines.length <= MAX_LISTING_EDIT_CHANGES ? lines.map(parseChange) : [];
+    const allLines = several.length > 0 && several.every(Boolean);
+    const single = explicit ?? (allLines ? undefined : parseChange(message));
+    const requestedList = allLines
+      ? (several as NonNullable<typeof single>[])
+      : single ? [single] : [];
+    const keys = requestedList.map((item) => (item.field === "attribute" ? `attribute:${item.key}` : item.field));
+    const clash = new Set(keys).size !== keys.length
+      ? "ذكرت الحقل نفسه أكثر من مرة."
+      : keys.includes("unitPrice") && keys.includes("temporaryOffer")
+        ? "غيّر السعر أولًا، ثم اطلب الخصم المؤقت على السعر الجديد."
+        : undefined;
+    if (!requestedList.length || clash) {
+      const reply = await makeSellerContextResult(
         context,
         await resolveCurrentOwnedListings(context.market, context.actorId, [
           listingId,
         ]),
-        "اكتب التغيير بوضوح، مثل: «غير السعر إلى 12» أو «خلي الكمية 3» أو «غير رقم التواصل لهذا الإعلان إلى …». لم يتم حفظ أي تغيير.",
+        clash
+          ? `${clash} لم يتم حفظ أي تغيير.`
+          : "اكتب التغيير بوضوح، مثل: «غير السعر إلى 12» أو «خلي الكمية 3» أو «غير رقم التواصل لهذا الإعلان إلى …». لم يتم حفظ أي تغيير.",
         listingId,
       );
+      return clash ? reply : unclearEdit(reply);
+    }
     // G1: a provider-synchronized field is changed at its source, never by a local override.
-    if (requested.field !== "contactPhone" && requested.field !== "contactSharing" && requested.field !== "temporaryOffer" && (await listingSource(listingId)) === "PROVIDER")
+    const sourced = requestedList.filter((item) => item.field !== "contactPhone" && item.field !== "contactSharing" && item.field !== "temporaryOffer");
+    if (sourced.length && (await listingSource(listingId)) === "PROVIDER")
       return makeSellerContextResult(
         context,
         await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
-        sourceControlledMessage([requested.field]),
+        sourceControlledMessage(sourced.map((item) => item.field)),
         listingId,
       );
     const body = buildListingUpdateBody(row, context.market);
@@ -645,195 +681,210 @@ async function createListingPreview(
       body.inventoryMode = "UNLIMITED";
       body.availableQuantity = null;
     }
-    fieldLabel =
-      requested.field === "unitPrice"
-        ? "السعر"
-        : requested.field === "availableQuantity"
-          ? "الكمية"
-          : requested.field === "city"
-            ? "الموقع"
-            : requested.field === "title"
-              ? "العنوان"
-            : requested.field === "description"
-              ? "الوصف"
-              : requested.field === "attribute"
-                ? schema?.attributes[requested.key]?.label ?? requested.key
-                : requested.field === "contactSharing"
-                  ? (requested.value.visitors === undefined ? "إظهار التواصل للمشترين" : "إظهار التواصل للزوار")
-                  : requested.field === "temporaryOffer"
-                    ? "عرض مؤقت"
-                    : "رقم التواصل";
-    if (requested.field === "unitPrice") {
-      const pricing = schema?.rules.pricing;
-      const pricingMode: ListingPricingMode | undefined =
-        row.pricingMode === "OPEN_TO_OFFERS"
-          ? "OPEN_TO_OFFERS"
-          : row.pricingMode === "NEGOTIABLE"
-            ? "NEGOTIABLE"
-            : row.pricingMode === "FIXED"
-              ? "FIXED"
-              : undefined;
-      if (
-        !pricingMode ||
-        (pricing && !pricing.allowedModes.includes(pricingMode))
-      )
-        return makeSellerContextResult(
-          context,
-          await resolveCurrentOwnedListings(context.market, context.actorId, [
-            listingId,
-          ]),
-          "هذا التصنيف لا يسمح بتحديد سعر ثابت. لم يتم حفظ أي تغيير.",
-          listingId,
-        );
-      const nextMinor = parseListingPriceMinor(
-        requested.value,
-        context.market.currencyCode,
-      );
-      if (
-        pricing &&
-        (nextMinor < pricing.minAmountMinor ||
-          nextMinor > pricing.maxAmountMinor)
-      )
-        return makeSellerContextResult(
-          context,
-          await resolveCurrentOwnedListings(context.market, context.actorId, [
-            listingId,
-          ]),
-          "السعر خارج النطاق المعتمد لهذا التصنيف. لم يتم حفظ أي تغيير.",
-          listingId,
-        );
-      beforeValue =
-        row.unitPriceMinor === null
-          ? "بالإتفاق مع البائع"
-          : formatMinor(row.unitPriceMinor, context.market.minorUnitScale);
-      afterValue = formatMinor(nextMinor, context.market.minorUnitScale);
-      body.unitPrice = afterValue;
-      body.pricingMode = pricingMode;
-    } else if (requested.field === "availableQuantity") {
-      if (
-        !Number.isSafeInteger(requested.value) ||
-        requested.value < 1 ||
-        requested.value > 1_000_000
-      )
-        return makeSellerContextResult(
-          context,
-          await resolveCurrentOwnedListings(context.market, context.actorId, [
-            listingId,
-          ]),
-          "الكمية يجب أن تكون عددًا صحيحًا بين 1 و1,000,000. لم يتم حفظ أي تغيير.",
-          listingId,
-        );
-      if (
-        schema?.rules.inventory.semantics === "NON_STOCK" ||
-        (schema?.rules.inventory.semantics === "SINGLE" &&
-          requested.value !== 1)
-      )
-        return makeSellerContextResult(
-          context,
-          await resolveCurrentOwnedListings(context.market, context.actorId, [
-            listingId,
-          ]),
-          schema?.rules.inventory.semantics === "SINGLE"
-            ? "هذا التصنيف مخصص لوحدة واحدة. لم يتم حفظ أي تغيير."
-            : "هذا التصنيف لا يستخدم كمية مخزون. لم يتم حفظ أي تغيير.",
-          listingId,
-        );
-      beforeValue =
-        row.inventoryMode === "UNLIMITED"
-          ? "غير محدودة"
-          : String(row.availableQuantity ?? 0);
-      afterValue = String(requested.value);
-      body.inventoryMode = "LIMITED";
-      body.availableQuantity = requested.value;
-    } else if (requested.field === "city") {
-      beforeValue = String(row.data.city ?? "غير محدد");
-      afterValue = requested.value;
-      body.city = requested.value;
-    } else if (requested.field === "title") {
-      beforeValue = String(row.data.title ?? "");
-      afterValue = requested.value;
-      body.title = requested.value;
-    } else if (requested.field === "description") {
-      beforeValue = String(row.data.description ?? "");
-      afterValue = requested.value;
-      body.description = requested.value;
-    } else if (requested.field === "attribute") {
-      const attributes =
-        row.data.attributes &&
-        typeof row.data.attributes === "object" &&
-        !Array.isArray(row.data.attributes)
-          ? (row.data.attributes as Record<string, string | number>)
-          : {};
-      beforeValue = String(attributes[requested.key] ?? "غير محدد");
-      afterValue = String(requested.value);
-      body.attributes = { ...attributes, [requested.key]: requested.value };
-    } else if (requested.field === "temporaryOffer") {
-      const scale = context.market.minorUnitScale;
-      const running = activeTemporaryOffer(row.data, row.unitPriceMinor, row.pricingMode, new Date());
-      const until = (iso: string) =>
-        new Intl.DateTimeFormat("ar", { timeZone: "Asia/Amman", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
-      beforeValue = running ? `${formatMinor(running.priceMinor, scale)} حتى ${until(running.endsAt)}` : "لا يوجد";
-      const refuse = async (reason: string) =>
-        makeSellerContextResult(
-          context,
-          await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
-          `${reason} لم يتم حفظ أي تغيير.`,
-          listingId,
-        );
-      if ("clear" in requested) {
-        if (!running) return refuse("لا يوجد عرض مؤقت جارٍ على هذا الإعلان.");
-        afterValue = "ينتهي العرض الآن ويعود السعر المعروض إلى سعر الإعلان";
-        body.temporaryOffer = null;
-      } else {
-        const base = row.pricingMode === "FIXED" ? row.unitPriceMinor : null;
-        const offerMinor =
-          requested.percent !== undefined
-            ? base === null ? null : Math.round((base * (100 - requested.percent)) / 100)
-            : (() => {
-                try {
-                  return parseListingPriceMinor(requested.price!, context.market.currencyCode);
-                } catch {
-                  return null;
-                }
-              })();
-        const now = new Date();
-        const endsAt = new Date(now.getTime() + requested.durationMs);
-        const problem = temporaryOfferProblem({ priceMinor: offerMinor, endsAt, now, pricingMode: row.pricingMode, unitPriceMinor: row.unitPriceMinor });
-        if (problem) return refuse(problem);
-        const percent = Math.round(((base! - offerMinor!) / base!) * 100);
-        afterValue = `${formatMinor(offerMinor!, scale)} بدل ${formatMinor(base!, scale)} (خصم ${percent}%) حتى ${until(endsAt.toISOString())}؛ سعر الإعلان لا يتغير`;
-        body.temporaryOffer = { unitPrice: formatMinor(offerMinor!, scale), endsAt };
-      }
-    } else if (requested.field === "contactSharing") {
-      const current = contactSharingOf(row.data);
-      let value = requested.value;
-      if (value.keepChannels) {
-        if (!current?.visitors)
+    const labels: string[] = [];
+    const befores: string[] = [];
+    const afters: string[] = [];
+    for (const requested of requestedList) {
+      fieldLabel =
+        requested.field === "unitPrice"
+          ? "السعر"
+          : requested.field === "availableQuantity"
+            ? "الكمية"
+            : requested.field === "city"
+              ? "الموقع"
+              : requested.field === "title"
+                ? "العنوان"
+              : requested.field === "description"
+                ? "الوصف"
+                : requested.field === "attribute"
+                  ? schema?.attributes[requested.key]?.label ?? requested.key
+                  : requested.field === "contactSharing"
+                    ? (requested.value.visitors === undefined ? "إظهار التواصل للمشترين" : "إظهار التواصل للزوار")
+                    : requested.field === "temporaryOffer"
+                      ? "عرض مؤقت"
+                      : "رقم التواصل";
+      if (requested.field === "unitPrice") {
+        const pricing = schema?.rules.pricing;
+        const pricingMode: ListingPricingMode | undefined =
+          row.pricingMode === "OPEN_TO_OFFERS"
+            ? "OPEN_TO_OFFERS"
+            : row.pricingMode === "NEGOTIABLE"
+              ? "NEGOTIABLE"
+              : row.pricingMode === "FIXED"
+                ? "FIXED"
+                : undefined;
+        if (
+          !pricingMode ||
+          (pricing && !pricing.allowedModes.includes(pricingMode))
+        )
           return makeSellerContextResult(
             context,
-            await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
-            "رقمك غير ظاهر للزوار أصلًا؛ لا يوجد ما أخفيه. لم يتم حفظ أي تغيير.",
+            await resolveCurrentOwnedListings(context.market, context.actorId, [
+              listingId,
+            ]),
+            "هذا التصنيف لا يسمح بتحديد سعر ثابت. لم يتم حفظ أي تغيير.",
             listingId,
           );
-        value = { phone: current.phone, whatsapp: current.whatsapp, visitors: false };
+        const nextMinor = parseListingPriceMinor(
+          requested.value,
+          context.market.currencyCode,
+        );
+        if (
+          pricing &&
+          (nextMinor < pricing.minAmountMinor ||
+            nextMinor > pricing.maxAmountMinor)
+        )
+          return makeSellerContextResult(
+            context,
+            await resolveCurrentOwnedListings(context.market, context.actorId, [
+              listingId,
+            ]),
+            "السعر خارج النطاق المعتمد لهذا التصنيف. لم يتم حفظ أي تغيير.",
+            listingId,
+          );
+        beforeValue =
+          row.unitPriceMinor === null
+            ? "بالإتفاق مع البائع"
+            : formatMinor(row.unitPriceMinor, context.market.minorUnitScale);
+        afterValue = formatMinor(nextMinor, context.market.minorUnitScale);
+        body.unitPrice = afterValue;
+        body.pricingMode = pricingMode;
+      } else if (requested.field === "availableQuantity") {
+        if (
+          !Number.isSafeInteger(requested.value) ||
+          requested.value < 1 ||
+          requested.value > 1_000_000
+        )
+          return makeSellerContextResult(
+            context,
+            await resolveCurrentOwnedListings(context.market, context.actorId, [
+              listingId,
+            ]),
+            "الكمية يجب أن تكون عددًا صحيحًا بين 1 و1,000,000. لم يتم حفظ أي تغيير.",
+            listingId,
+          );
+        if (
+          schema?.rules.inventory.semantics === "NON_STOCK" ||
+          (schema?.rules.inventory.semantics === "SINGLE" &&
+            requested.value !== 1)
+        )
+          return makeSellerContextResult(
+            context,
+            await resolveCurrentOwnedListings(context.market, context.actorId, [
+              listingId,
+            ]),
+            schema?.rules.inventory.semantics === "SINGLE"
+              ? "هذا التصنيف مخصص لوحدة واحدة. لم يتم حفظ أي تغيير."
+              : "هذا التصنيف لا يستخدم كمية مخزون. لم يتم حفظ أي تغيير.",
+            listingId,
+          );
+        beforeValue =
+          row.inventoryMode === "UNLIMITED"
+            ? "غير محدودة"
+            : String(row.availableQuantity ?? 0);
+        afterValue = String(requested.value);
+        body.inventoryMode = "LIMITED";
+        body.availableQuantity = requested.value;
+      } else if (requested.field === "city") {
+        beforeValue = String(row.data.city ?? "غير محدد");
+        afterValue = requested.value;
+        body.city = requested.value;
+      } else if (requested.field === "title") {
+        beforeValue = String(row.data.title ?? "");
+        afterValue = requested.value;
+        body.title = requested.value;
+      } else if (requested.field === "description") {
+        beforeValue = String(row.data.description ?? "");
+        afterValue = requested.value;
+        body.description = requested.value;
+      } else if (requested.field === "attribute") {
+        const attributes =
+          row.data.attributes &&
+          typeof row.data.attributes === "object" &&
+          !Array.isArray(row.data.attributes)
+            ? (row.data.attributes as Record<string, string | number>)
+            : {};
+        beforeValue = String(attributes[requested.key] ?? "غير محدد");
+        afterValue = String(requested.value);
+        body.attributes = { ...attributes, [requested.key]: requested.value };
+      } else if (requested.field === "temporaryOffer") {
+        const scale = context.market.minorUnitScale;
+        const running = activeTemporaryOffer(row.data, row.unitPriceMinor, row.pricingMode, new Date());
+        const until = (iso: string) =>
+          new Intl.DateTimeFormat("ar", { timeZone: "Asia/Amman", dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+        beforeValue = running ? `${formatMinor(running.priceMinor, scale)} حتى ${until(running.endsAt)}` : "لا يوجد";
+        const refuse = async (reason: string) =>
+          makeSellerContextResult(
+            context,
+            await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
+            `${reason} لم يتم حفظ أي تغيير.`,
+            listingId,
+          );
+        if ("clear" in requested) {
+          if (!running) return refuse("لا يوجد عرض مؤقت جارٍ على هذا الإعلان.");
+          afterValue = "ينتهي العرض الآن ويعود السعر المعروض إلى سعر الإعلان";
+          body.temporaryOffer = null;
+        } else {
+          const base = row.pricingMode === "FIXED" ? row.unitPriceMinor : null;
+          const offerMinor =
+            requested.percent !== undefined
+              ? base === null ? null : Math.round((base * (100 - requested.percent)) / 100)
+              : (() => {
+                  try {
+                    return parseListingPriceMinor(requested.price!, context.market.currencyCode);
+                  } catch {
+                    return null;
+                  }
+                })();
+          const now = new Date();
+          const endsAt = new Date(now.getTime() + requested.durationMs);
+          const problem = temporaryOfferProblem({ priceMinor: offerMinor, endsAt, now, pricingMode: row.pricingMode, unitPriceMinor: row.unitPriceMinor });
+          if (problem) return refuse(problem);
+          const percent = Math.round(((base! - offerMinor!) / base!) * 100);
+          afterValue = `${formatMinor(offerMinor!, scale)} بدل ${formatMinor(base!, scale)} (خصم ${percent}%) حتى ${until(endsAt.toISOString())}؛ سعر الإعلان لا يتغير`;
+          body.temporaryOffer = { unitPrice: formatMinor(offerMinor!, scale), endsAt };
+        }
+      } else if (requested.field === "contactSharing") {
+        const current = contactSharingOf(row.data);
+        let value = requested.value;
+        if (value.keepChannels) {
+          if (!current?.visitors)
+            return makeSellerContextResult(
+              context,
+              await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]),
+              "رقمك غير ظاهر للزوار أصلًا؛ لا يوجد ما أخفيه. لم يتم حفظ أي تغيير.",
+              listingId,
+            );
+          value = { phone: current.phone, whatsapp: current.whatsapp, visitors: false };
+        }
+        beforeValue = contactSharingLabel(current);
+        afterValue = contactSharingLabel(value);
+        const number = typeof row.data.contactPhone === "string" && row.data.contactPhone.trim() ? "رقم الإعلان" : "رقم حسابك";
+        if (value.phone || value.whatsapp)
+          afterValue = `${afterValue} (${number}؛ موافقتك لا تعني أن الرقم متحقق منه)`;
+        body.contactSharing = { phone: value.phone, whatsapp: value.whatsapp, ...(value.visitors === undefined ? {} : { visitors: value.visitors }) };
+      } else {
+        const normalizedPhone =
+          requested.value === null
+            ? null
+            : normalizeListingContactPhone(requested.value);
+        beforeValue =
+          typeof row.data.contactPhone === "string"
+            ? row.data.contactPhone
+            : "محادثة جاسم فقط";
+        afterValue = normalizedPhone ?? "محادثة جاسم فقط";
+        body.contactPhone = normalizedPhone;
       }
-      beforeValue = contactSharingLabel(current);
-      afterValue = contactSharingLabel(value);
-      const number = typeof row.data.contactPhone === "string" && row.data.contactPhone.trim() ? "رقم الإعلان" : "رقم حسابك";
-      if (value.phone || value.whatsapp)
-        afterValue = `${afterValue} (${number}؛ موافقتك لا تعني أن الرقم متحقق منه)`;
-      body.contactSharing = { phone: value.phone, whatsapp: value.whatsapp, ...(value.visitors === undefined ? {} : { visitors: value.visitors }) };
-    } else {
-      const normalizedPhone =
-        requested.value === null
-          ? null
-          : normalizeListingContactPhone(requested.value);
-      beforeValue =
-        typeof row.data.contactPhone === "string"
-          ? row.data.contactPhone
-          : "محادثة جاسم فقط";
-      afterValue = normalizedPhone ?? "محادثة جاسم فقط";
-      body.contactPhone = normalizedPhone;
+      labels.push(fieldLabel);
+      befores.push(beforeValue);
+      afters.push(afterValue);
+    }
+    if (requestedList.length > 1) {
+      const clip = (value: string) => (value.length > 110 ? `${value.slice(0, 109)}…` : value);
+      const joined = labels.join("، ");
+      fieldLabel = joined.length <= 40 ? joined : `${requestedList.length} تغييرات`;
+      beforeValue = labels.map((label, index) => `${label}: ${clip(befores[index]!)}`).join(" · ").slice(0, 500);
+      afterValue = labels.map((label, index) => `${label}: ${clip(afters[index]!)}`).join(" · ").slice(0, 500);
     }
     updateBody = body;
   } else if (operation === "PAUSE") {
@@ -1132,7 +1183,7 @@ export async function executeSellerListingManagementTurn(input: {
         "هذا الرقم غير موجود في قائمة إعلاناتك الحالية. اختر رقمًا ظاهرًا فيها. لم يتغير شيء.",
       );
     const routed = await executeSellerListingManagementTurn({ ...input, message: positioned.command, focusListingId: id });
-    return routed ?? makeSellerContextResult(context, owned, "اكتب التغيير بوضوح، مثل «غيّر السعر إلى 12». لم يتغير شيء.", id);
+    return routed ?? unclearEdit(await makeSellerContextResult(context, owned, "اكتب التغيير بوضوح، مثل «غيّر السعر إلى 12». لم يتغير شيء.", id));
   }
 
   // «غير سعر الجاكيت اللي رفعته قبل أسبوع إلى 8», «وقف آخر واحد حطيته», «خصم 20% على الجاكيت
@@ -1353,11 +1404,11 @@ export async function executeSellerListingManagementTurn(input: {
       return makeSellerContextResult(context, matches, `لديك ${matches.length} إعلانات تطابق «${named.name}». أي واحد تقصد؟ اختر رقمه ثم أعد الطلب. لم يتغير شيء.`);
   }
   if (!listingId)
-    return makeSellerContextResult(
+    return unclearEdit(await makeSellerContextResult(
       context,
       refreshed,
       "حدّد إعلانًا بالاسم أو افتح إعلانًا من «إعلاناتي» أولًا. لا يمكن تطبيق التغيير على قائمة غير محددة.",
-    );
+    ));
   if (hasUpdateIntent)
     return createListingPreview(context, listingId, "UPDATE", input.message, undefined, input.imageObjectPaths);
   if (action)
@@ -1376,6 +1427,78 @@ function namedListingCommand(message: string): { name: string; canonical: string
   if (new RegExp(`^(?:هذه|هذا|هذي)?\\s*(?:الاعلان|العرض|المنتج|القطعة|القطعه)?\\s*${ORDINAL_WORD}?$`, "u").test(name)) return undefined;
   const field = /^(?:ال)?سعر$/u.test(match[2]!) ? "السعر" : "الكمية";
   return { name, canonical: `${match[1]} ${field} ${match[4]}` };
+}
+
+const LISTING_ORDINAL_WORD = /(?:^|\s)(?:ال)?(?:اول|ثاني|ثالث|رابع|خامس|سادس|سابع|ثامن|تاسع|عاشر|اخير)\S{0,2}(?:\s|$)|رقم\s*\d/u;
+
+/**
+ * An edit the fixed parsers did not read, proposed by the model as data (listing-edit-extraction).
+ * The listing is chosen by the server among the seller's own live listings; every value must be in
+ * the seller's message; the result is the ordinary review card, so nothing changes before the
+ * seller confirms. Null when the message is not a listing edit the proposal can support.
+ */
+export async function executeModelListingEditTurn(input: {
+  conversationId: string;
+  message: string;
+  market: Market;
+  actorId?: string;
+  extractor: ListingEditExtractor;
+}): Promise<SurfaceTurn | null> {
+  if (!input.actorId || !looksLikeListingEdit(input.message)) return null;
+  const actorId = input.actorId;
+  const context = { conversationId: input.conversationId, market: input.market, actorId };
+  const live = (await resolveCurrentOwnedListings(input.market, actorId)).filter((listing) => ["PUBLISHED", "PAUSED"].includes(String(listing.status)));
+  if (!live.length) return null;
+  const seller = await currentSellerContext(input.conversationId, input.market, actorId);
+  const numbered = seller && "resourceIds" in seller && seller.resourceIds
+    ? seller.resourceIds.flatMap((id) => live.filter((listing) => listing.id === id))
+    : [];
+  const shown = numbered.length ? numbered : live;
+  const raw = await input.extractor({
+    message: input.message,
+    listings: shown.map((listing, index) => ({ position: index + 1, title: String(listing.title ?? "").slice(0, 80) })),
+  });
+  const plan = planListingEdit(raw, input.message);
+  if (plan.kind === "NONE") return null;
+  let chosen: typeof live = [];
+  const { position, title } = plan.listing;
+  if (position !== undefined && numbered.length && LISTING_ORDINAL_WORD.test(normalizeSearch(input.message)))
+    chosen = numbered.slice(position - 1, position);
+  if (!chosen.length && title) {
+    const named = matchListingReference(
+      { command: "", name: title, phrase: title },
+      live.map((listing) => ({ listing, id: listing.id, title: String(listing.title ?? ""), createdAt: new Date(0) })),
+    ).map((item) => item.listing);
+    if (named.length > 1)
+      return makeSellerContextResult(
+        context,
+        named,
+        `لديك ${named.length} إعلانات تطابق «${title}». أي واحد تقصد؟ اذكر رقمه في القائمة. لم يتغير شيء.`,
+      );
+    chosen = named;
+  }
+  if (!chosen.length && !title && numbered.length === 1) chosen = numbered;
+  if (!chosen.length && !title && live.length === 1) chosen = live;
+  if (!chosen.length)
+    return makeSellerContextResult(
+      context,
+      title ? live : shown,
+      title
+        ? `لم أجد ضمن إعلاناتك إعلانًا باسم «${title}». أي إعلان تقصد؟ لم يتغير شيء.`
+        : "أي إعلان تقصد؟ اذكر اسمه أو رقمه في القائمة. لم يتغير شيء.",
+    );
+  const listing = chosen[0]!;
+  if (plan.kind === "ASK_DURATION")
+    return makeSellerContextResult(
+      context,
+      [listing],
+      `لكم مدة تريد الخصم على «${String(listing.title ?? "الإعلان")}»؟ قل مثلًا: «خصم 20% لمدة 3 أيام». لم يتغير شيء.`,
+      listing.id,
+    );
+  const preview = await createListingPreview(context, listing.id, "UPDATE", plan.commands.join("\n"));
+  if (preview.result.kind === "SURFACE" && "managementPreview" in preview.result && preview.result.managementPreview)
+    preview.result.prompt = "هذا ما فهمته من رسالتك. هذه معاينة فقط؛ لم يتغير الإعلان. راجع القيم ثم أكّد أو ألغِ.";
+  return preview;
 }
 
 /** A photo change for a listing, said directly or after «الإعلان رقم 3:». */
