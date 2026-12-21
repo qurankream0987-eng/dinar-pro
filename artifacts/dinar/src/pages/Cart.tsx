@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ArrowLeft, ShoppingBag, Store, Trash2 } from "lucide-react";
 import { api, useAccount } from "@/account/Account";
-import { cartDealsMode } from "@/lib/commerce-mode";
+import { cartDealsMode, commerceV2Ui } from "@/lib/commerce-mode";
 import { useCart } from "@/cart/CartContext";
 import {
   AGREEMENT_REQUIRED_MESSAGE,
@@ -300,7 +300,7 @@ export default function CartPage() {
             <section
               key={g.sellerId}
               data-testid={`section-seller-${g.sellerId}`}
-              className="rounded-2xl border border-border/80 bg-card/95 shadow-xs"
+              className={`rounded-2xl border border-border/80 shadow-xs ${commerceV2Ui ? "glass-card" : "bg-card/95"}`}
             >
               <header className="flex items-center gap-2 border-b border-border px-4 py-3">
                 <Store

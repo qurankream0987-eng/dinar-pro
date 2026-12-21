@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { commerceV2Ui } from "@/lib/commerce-mode";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { SmartImage } from "@/ui/Media";
@@ -41,12 +42,32 @@ function recordClick(slot: Slot, card: Card) {
   void fetch("/api/ads/placements/engagement", { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slot, promotionId: card.promotionId, kind: card.kind ?? "LISTING" }), keepalive: true }).catch(() => undefined);
 }
 
+/** Commerce v2: at most 3 slides; a touch pauses rotation, which resumes after 10 s without touch. */
+export const MAX_CAROUSEL_SLIDES = 3;
+export const TOUCH_RESUME_MS = 10_000;
+function useTouchPause(setPaused: (paused: boolean) => void) {
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  if (!commerceV2Ui) return {};
+  return {
+    onPointerDown: (event: { pointerType: string }) => {
+      if (event.pointerType === "mouse") return;
+      setPaused(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setPaused(false), TOUCH_RESUME_MS);
+    },
+  };
+}
+const slides = <T,>(cards: T[]) => (commerceV2Ui ? cards.slice(0, MAX_CAROUSEL_SLIDES) : cards);
+
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 export function HeroSponsored() {
-  const { cards } = usePlacement("HERO");
+  const placement = usePlacement("HERO");
+  const cards = slides(placement.cards);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const touch = useTouchPause(setPaused);
   useEffect(() => {
     if (cards.length < 2 || paused || reducedMotion()) return;
     const timer = window.setInterval(() => setIndex((value) => (value + 1) % cards.length), 6000);
@@ -57,7 +78,8 @@ export function HeroSponsored() {
   const go = (step: number) => setIndex((value) => (value + step + cards.length) % cards.length);
   return (
     <section
-      className="relative mx-auto mb-4 w-full max-w-3xl overflow-hidden rounded-2xl border border-amber-300/60 bg-card shadow-sm"
+      className={`relative mx-auto mb-4 w-full max-w-3xl overflow-hidden rounded-2xl border border-amber-300/60 shadow-sm ${commerceV2Ui ? "glass-card" : "bg-card"}`}
+      {...touch}
       aria-roledescription="carousel"
       aria-label="عروض ممولة"
       data-testid="hero-sponsored"
@@ -103,9 +125,12 @@ export function HeroSponsored() {
  * is always the most relevant one. With an open conversation the server shows only ads related to it.
  */
 export function SidebarSponsored({ conversationId, refreshKey }: { conversationId?: string; refreshKey?: string } = {}) {
-  const { cards, context } = usePlacement("SIDEBAR", conversationId, refreshKey);
+  const placement = usePlacement("SIDEBAR", conversationId, refreshKey);
+  const { context } = placement;
+  const cards = slides(placement.cards);
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const touch = useTouchPause(setPaused);
   useEffect(() => setIndex(0), [cards]);
   useEffect(() => {
     if (cards.length < 2 || paused || reducedMotion()) return;
@@ -115,7 +140,7 @@ export function SidebarSponsored({ conversationId, refreshKey }: { conversationI
   if (!cards.length) return null;
   const card = cards[index % cards.length]!;
   return (
-    <aside className="mx-3 mb-3 hidden rounded-xl border border-amber-300/60 bg-card p-3 xl:block" aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context}
+    <aside className={`mx-3 mb-3 hidden rounded-xl border border-amber-300/60 p-3 xl:block ${commerceV2Ui ? "glass-card" : "bg-card"}`} aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context} {...touch}
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
       <Link href={card.path} className="block space-y-2" data-testid="sidebar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} data-slot={card.slot} onClick={() => recordClick("SIDEBAR", card)}>
         <span className="flex items-start justify-between gap-2">

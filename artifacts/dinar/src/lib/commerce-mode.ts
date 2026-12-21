@@ -14,3 +14,6 @@ export const checkoutMode = import.meta.env.VITE_BDINAR_COMMERCE_MODE === "CHECK
  */
 export const cartDealsMode = !checkoutMode && import.meta.env.VITE_DINAR_COMMERCE_V2 === "true";
 export const cartMode = checkoutMode || cartDealsMode;
+
+/** Commerce v2 presentation (glass cards, touch-paused carousels); display only, same flag. */
+export const commerceV2Ui = import.meta.env.VITE_DINAR_COMMERCE_V2 === "true";
