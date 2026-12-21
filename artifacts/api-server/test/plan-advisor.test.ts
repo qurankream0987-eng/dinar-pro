@@ -1,0 +1,153 @@
+/**
+ * Contextual Plan Advisor PR-1 (flag DINAR_PLAN_ADVISOR): which plan is suggested for a spent
+ * allowance, approved limits only, nothing unbuilt or inactive offered as paid, once per trigger per
+ * day, 7 days of silence after «ليس الآن», and the card inside the refusal turn. Disposable loopback
+ * database; no model, no provider, no payment.
+ */
+process.env.DINAR_PLAN_ADVISOR = "true";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { commercialPolicies, db, planAdvisorState, promotionProducts } from "@workspace/db";
+import app from "../src/app";
+import { marketFor } from "../src/lib/markets";
+import { AI_RESOURCE_LABELS, DEFAULT_AI_USAGE_POLICY } from "../src/lib/ai-usage-policy";
+import { DEFAULT_SUBSCRIPTION_PLANS_POLICY } from "../src/lib/subscription-plans";
+import type { AiUsageOwner, AiUsageRefusal } from "../src/lib/ai-usage";
+import { claimPlanSuggestion, dismissPlanSuggestion, planCardForRefusal, recommendPlanForRefusal } from "../src/lib/plan-advisor";
+import { usageRefusalTurn } from "../src/ai/smart-turn";
+import { PLAN_HINT_MARKER } from "../src/ai/usage-turn";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+
+const server = app.listen(0);
+await new Promise<void>((resolve) => server.once("listening", resolve));
+const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+const market = await marketFor({ actor: { activeMarketId: "JO" } } as never);
+const renewsAt = new Date(Date.now() + 86_400_000);
+const refusal = (tier: AiUsageRefusal["tier"], reason: AiUsageRefusal["reason"] = "USER_ALLOWANCE_EXHAUSTED", resource: AiUsageRefusal["resource"] = "TEXT_REQUEST"): AiUsageRefusal =>
+  ({ ok: false, reason, resource, tier, renewsAt });
+const user = (): AiUsageOwner => ({ kind: "USER", userId: `pa-${randomUUID()}`, market });
+const guest = (): AiUsageOwner => ({ kind: "GUEST", guestKey: `guest:pa-${randomUUID()}`, market });
+const versions: number[] = [];
+
+async function setPolicy(options: { approved: boolean; goActive: boolean; proActive: boolean; proSameAsGo?: boolean }) {
+  const version = 70_000 + versions.length;
+  versions.push(version);
+  const tiers = structuredClone(DEFAULT_AI_USAGE_POLICY.tiers);
+  if (options.proSameAsGo) tiers.BUSINESS_PRO = structuredClone(tiers.BUSINESS_GO);
+  const plans = structuredClone(DEFAULT_SUBSCRIPTION_PLANS_POLICY.plans);
+  plans.DINAR_GO.status = options.goActive ? "ACTIVE" : "PROPOSED";
+  plans.DINAR_PRO.status = options.proActive ? "ACTIVE" : "PROPOSED";
+  const { routing: _routing, ...aiUsage } = { ...DEFAULT_AI_USAGE_POLICY, approved: options.approved, tiers };
+  await db.insert(commercialPolicies).values({
+    id: randomUUID(),
+    marketId: "JO",
+    version,
+    policy: { aiUsage, subscriptionPlans: { ...DEFAULT_SUBSCRIPTION_PLANS_POLICY, plans } },
+  });
+}
+
+await test("setup: Go and Pro products exist in JO (test configuration only)", async () => {
+  await db.update(promotionProducts).set({ enabled: false }).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.productType, "DINAR_BUSINESS")));
+  for (const [name, priceMinor, key] of [["Go", 5_000, "AI_USAGE_BUSINESS_GO"], ["Pro", 15_000, "AI_USAGE_BUSINESS_PRO"]] as const)
+    await db.insert(promotionProducts).values({
+      id: randomUUID(), marketId: "JO", name: `Plan advisor ${name}`, productType: "DINAR_BUSINESS", placement: "NONE", chargingMode: "SUBSCRIPTION",
+      priceMinor, currencyCode: "JOD", durationDays: 30, businessEntitlements: [key], enabled: true,
+    });
+});
+
+await test("PA-1 defaults (unapproved quotas, proposed plans): Guest→Free only; no paid plan, no numbers", async () => {
+  await setPolicy({ approved: false, goActive: false, proActive: false });
+  const free = await recommendPlanForRefusal(refusal("GUEST"), market);
+  assert.equal(free?.targetTier, "FREE");
+  assert.equal(free?.action.kind, "REGISTER");
+  assert.equal(free?.priceLabel, "مجانًا");
+  assert.deepEqual(free?.limits, [], "no unapproved numbers on the card");
+  assert.match(free?.limitsNote ?? "", /قيد الاعتماد/u);
+  assert.equal(free?.dismiss.label, "ليس الآن");
+  assert.equal(await recommendPlanForRefusal(refusal("FREE"), market), null, "a proposed Go is never offered as paid");
+  assert.equal(await recommendPlanForRefusal(refusal("FREE", "GLOBAL_BUDGET_EXHAUSTED"), market), null, "a platform pause is not sold as a plan");
+  assert.equal(await recommendPlanForRefusal(refusal("FREE", "ACCOUNT_SPEND_EXHAUSTED"), market), null);
+  assert.equal(await recommendPlanForRefusal(refusal("BUSINESS_PRO"), market), null, "nothing above Pro");
+});
+
+await test("PA-2 approved quotas and an active Go: Free→Go with the server price and approved limits; no pay button", async () => {
+  await setPolicy({ approved: true, goActive: true, proActive: false });
+  const go = await recommendPlanForRefusal(refusal("FREE"), market);
+  assert.equal(go?.targetTier, "BUSINESS_GO");
+  assert.equal(go?.priceLabel, "5.000 JOD لكل 30 يومًا");
+  assert.deepEqual(go?.action, { kind: "SEND", label: "قارن الباقات", message: "اعرض الباقات" }, "the only action is the plan comparison");
+  assert.equal(go?.limits[0]?.value, `${DEFAULT_AI_USAGE_POLICY.tiers.BUSINESS_GO.requests.TEXT_REQUEST} شهريًا`);
+  assert.equal(go?.limitsNote, undefined);
+  assert.match(go?.note ?? "", /لا دفع من هنا/u);
+  assert.equal(await recommendPlanForRefusal(refusal("BUSINESS_GO"), market), null, "Pro is proposed: not offered");
+  const image = await recommendPlanForRefusal(refusal("FREE", "USER_ALLOWANCE_EXHAUSTED", "IMAGE_UNDERSTANDING"), market);
+  assert.deepEqual(image?.limits.map((item) => item.label), [AI_RESOURCE_LABELS.TEXT_REQUEST, AI_RESOURCE_LABELS.IMAGE_UNDERSTANDING]);
+});
+
+await test("PA-3 Go→Pro only when Pro is active and actually gives more", async () => {
+  await setPolicy({ approved: true, goActive: true, proActive: true });
+  assert.equal((await recommendPlanForRefusal(refusal("BUSINESS_GO"), market))?.targetTier, "BUSINESS_PRO");
+  assert.equal((await recommendPlanForRefusal(refusal("BUSINESS_GO", "TOKEN_ALLOWANCE_EXHAUSTED"), market))?.limits.at(-1)?.label, "معالجة الذكاء (الرموز)");
+  await setPolicy({ approved: true, goActive: true, proActive: true, proSameAsGo: true });
+  assert.equal(await recommendPlanForRefusal(refusal("BUSINESS_GO"), market), null, "Pro with the same allowance is not a solution");
+});
+
+await test("PA-4 frequency: once per trigger per UTC day; «ليس الآن» silences it for 7 days", async () => {
+  const owner = user();
+  const day = new Date("2026-12-21T08:00:00Z");
+  const at = (days: number, hours = 0) => new Date(day.getTime() + days * 86_400_000 + hours * 3_600_000);
+  assert.equal(await claimPlanSuggestion(owner, "QUOTA_EXHAUSTED", day), true);
+  assert.equal(await claimPlanSuggestion(owner, "QUOTA_EXHAUSTED", at(0, 10)), false, "same UTC day");
+  assert.equal(await claimPlanSuggestion(owner, "QUOTA_NEAR", at(0, 10)), true, "each trigger has its own slot");
+  assert.equal(await claimPlanSuggestion(owner, "QUOTA_EXHAUSTED", at(1)), true, "next day");
+  await dismissPlanSuggestion(owner, "QUOTA_EXHAUSTED", at(1, 1));
+  assert.equal(await claimPlanSuggestion(owner, "QUOTA_EXHAUSTED", at(3)), false, "dismissed");
+  assert.equal(await claimPlanSuggestion(owner, "QUOTA_EXHAUSTED", at(8)), false, "still inside 7 days of the dismissal");
+  assert.equal(await claimPlanSuggestion(owner, "QUOTA_EXHAUSTED", at(8, 2)), true, "after 7 days");
+  const [row] = await db.select().from(planAdvisorState).where(eq(planAdvisorState.subjectKey, `user:${(owner as { userId: string }).userId}`)).limit(1);
+  assert.deepEqual(Object.keys(row!).sort(), ["dismissedUntil", "lastShownOn", "subjectKey", "trigger", "updatedAt"], "keys and dates only");
+  const parallel = user();
+  const claims = await Promise.all(Array.from({ length: 6 }, () => claimPlanSuggestion(parallel, "QUOTA_EXHAUSTED")));
+  assert.equal(claims.filter(Boolean).length, 1, "parallel turns show the card once");
+});
+
+await test("PA-5 the refusal turn: reason always, card once a day, no text plan hint while the advisor is on", async () => {
+  await setPolicy({ approved: true, goActive: true, proActive: false });
+  const owner = user();
+  const ownerId = (owner as { userId: string }).userId;
+  const first = (await usageRefusalTurn(refusal("FREE"), owner, randomUUID(), market as never, ownerId)).result as { prompt: string; advice: Record<string, unknown> };
+  assert.match(first.prompt, /وصلت إلى حد/u, "the reason is shown");
+  assert.ok(!first.prompt.includes(PLAN_HINT_MARKER), "the card replaces the text hint");
+  assert.equal((first.advice.planRecommendation as { targetTier: string }).targetTier, "BUSINESS_GO");
+  assert.equal(first.advice.modelStatus, "USAGE_LIMIT");
+  const second = (await usageRefusalTurn(refusal("FREE"), owner, randomUUID(), market as never, ownerId)).result as { prompt: string; advice: Record<string, unknown> };
+  assert.match(second.prompt, /وصلت إلى حد/u, "the reason stays");
+  assert.equal(second.advice.planRecommendation, undefined, "no second card the same day");
+  assert.equal((await planCardForRefusal(refusal("GUEST"), guest()))?.targetTier, "FREE", "a visitor is offered the free account");
+});
+
+await test("PA-6 «ليس الآن» endpoint: guest or account, known triggers only; 404 with the advisor off", async () => {
+  const ok = await fetch(`${base}/ai/plan-advisor/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trigger: "QUOTA_EXHAUSTED" }) });
+  assert.equal(ok.status, 200);
+  const until = Date.parse((await ok.json()).dismissedUntil);
+  assert.ok(Math.abs(until - (Date.now() + 7 * 86_400_000)) < 60_000);
+  const bad = await fetch(`${base}/ai/plan-advisor/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trigger: "PAY_NOW" }) });
+  assert.equal(bad.status, 400);
+  process.env.DINAR_PLAN_ADVISOR = "false";
+  try {
+    const off = await fetch(`${base}/ai/plan-advisor/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trigger: "QUOTA_EXHAUSTED" }) });
+    assert.equal(off.status, 404);
+    assert.equal(await planCardForRefusal(refusal("GUEST"), guest()), undefined, "no card with the advisor off");
+  } finally {
+    process.env.DINAR_PLAN_ADVISOR = "true";
+  }
+});
+
+await test("cleanup: test policies removed", async () => {
+  for (const version of versions) await db.delete(commercialPolicies).where(and(eq(commercialPolicies.marketId, "JO"), eq(commercialPolicies.version, version)));
+  server.close();
+});

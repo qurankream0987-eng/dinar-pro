@@ -4555,3 +4555,5 @@ export * from "./catalog";
 /** Jassim Bird (0103): a Jassim Ads campaign format with its own challenge, rewards and events. */
 export * from "./jassim-bird";
 export * from "./requests";
+/** Contextual Plan Advisor (0118): suggestion frequency and «ليس الآن» per owner and trigger. */
+export * from "./plan-advisor";

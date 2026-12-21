@@ -470,5 +470,9 @@
   {
     "tag": "0117_push_preferences_deals",
     "sha256": "4a886b5ba7ef984e8ff6cd8c441ba46432257384d80aa0a17c7c67fc5d8cf8a2"
+  },
+  {
+    "tag": "0118_plan_advisor_state",
+    "sha256": "8f9075d2e5d88809081071fd08a91c12a0d0dbdfdc9403650f2d5d40196eda4d"
   }
 ]

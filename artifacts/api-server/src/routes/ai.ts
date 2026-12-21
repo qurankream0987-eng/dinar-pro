@@ -130,6 +130,7 @@ import {
   TranscribeAiVoiceMessageResponse,
 } from "@workspace/api-zod";
 import { requireAuth } from "../lib/auth";
+import { dismissPlanSuggestion, planAdvisorEnabled, planCardForRefusal, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
@@ -1333,8 +1334,16 @@ router.post("/ai/preview", async (req, res) => {
         ? { expectedModels: prepared.expectedModels, requireApprovedModels: true }
         : {}),
     });
-    if (!reserved.ok)
-      return sendGuestPreview(res, { body: guestRefusalMessage(reserved), blocks: [] });
+    if (!reserved.ok) {
+      // Plan advisor: Guest→Free as one card at most once a day; the refusal text is unchanged.
+      const planRecommendation = await planCardForRefusal(reserved, guestOwner);
+      return sendGuestPreview(res, {
+        body: guestRefusalMessage(reserved),
+        blocks: planRecommendation
+          ? [{ type: "SURFACE", version: 1, payload: { surface: "ADVICE", resultSetId: randomUUID(), listings: [], advice: { kind: "CLARIFICATION_REQUIRED", scope: "CONVERSATION", planRecommendation } } }]
+          : [],
+      });
+    }
     if (await guestAddressDayLimited(guestClientIp(req))) {
       await releaseAiUsage(reserved.reservation.id).catch(() => undefined);
       return sendGuestPreview(res, { body: GUEST_DAY_EXHAUSTED_MESSAGE, blocks: [] });
@@ -1535,6 +1544,26 @@ router.post("/ai/preview", async (req, res) => {
 });
 
 // Voice output: the server says which engine reads replies; BROWSER means the device does it.
+/**
+ * Plan advisor «ليس الآن»: no suggestion for this trigger for 7 days. For the signed-in account or
+ * the visitor's own guest id; 404 while the advisor is off. Writes one keyed row, nothing else.
+ */
+router.post("/ai/plan-advisor/dismiss", async (req, res): Promise<void> => {
+  if (!planAdvisorEnabled()) {
+    res.status(404).json({ error: "غير متاح" });
+    return;
+  }
+  const body = z.object({ trigger: z.enum(PLAN_ADVISOR_TRIGGERS) }).strict().safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: "طلب غير صالح" });
+    return;
+  }
+  const market = await marketFor(req);
+  const owner: AiUsageOwner = req.actor ? { kind: "USER", userId: req.actor.id, market } : { kind: "GUEST", guestKey: guestKeyFor(req, res), market };
+  const until = await dismissPlanSuggestion(owner, body.data.trigger);
+  res.set("Cache-Control", "no-store").json({ dismissedUntil: until.toISOString() });
+});
+
 router.get("/ai/speech-config", requireAuth, (_req, res) => {
   const engine = speechEngine();
   res.setHeader("Cache-Control", "no-store");

@@ -51,6 +51,7 @@ import type { DealCard } from "./DealCardPanel";
 import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
+import { PlanRecommendationCard, isPlanRecommendation } from "./PlanRecommendationCard";
 import type { LocationSubmission } from "./delivery-types";
 
 function isPolicyReview(value: unknown): value is PolicyReview {
@@ -1191,6 +1192,9 @@ function ResultBlock({
     return (
       <>
         {isAdvice(block.payload.advice) && <AdvicePanel advice={block.payload.advice} active={Boolean(activeWorkflow)} onSend={onSend} />}
+        {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
+          <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
+        )}
         {block.payload.displaySurface !== undefined && (
           // An example the user asked for («مثال توضيحي»), validated again by ComposedSurfaceView.
           <ComposedSurfaceView surface={block.payload.displaySurface} active={false} />
