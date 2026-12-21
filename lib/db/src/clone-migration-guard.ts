@@ -181,6 +181,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0116_embedding_usage_daily", sha256: "98fff1319cfa324f9b646e339e993a57636da9dc9e3d1e32b23a473e15014209" },
   // 0117 (2026-12-20, deal thread batch): push_preferences accepts the DEALS category; check widened only.
   { tag: "0117_push_preferences_deals", sha256: "4a886b5ba7ef984e8ff6cd8c441ba46432257384d80aa0a17c7c67fc5d8cf8a2" },
+  // 0118 (2026-12-21, plan advisor PR-1): plan_advisor_state, suggestion frequency per owner and trigger; one additive table.
+  { tag: "0118_plan_advisor_state", sha256: "8f9075d2e5d88809081071fd08a91c12a0d0dbdfdc9403650f2d5d40196eda4d" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

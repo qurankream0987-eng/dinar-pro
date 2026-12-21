@@ -23,6 +23,7 @@ import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
 import { sweepDealThreads } from "./lib/deal-thread";
 import { sweepDealReminders } from "./lib/deal-reminders";
+import { sweepPlanAdvisorState } from "./lib/plan-advisor";
 
 // Alerting: a provider/model circuit opening is a warning; closing is info. No prompt, user or key.
 onProviderBreakerTransition((event) =>
@@ -82,6 +83,8 @@ const chatVideoSweep = setInterval(() => {
   void expireChatVideos()
     .then((count) => { if (count) logger.info({ count }, "Expired chat videos removed"); })
     .catch((err) => logger.error({ err }, "Failed to expire chat videos; the next sweep will retry"));
+  // Plan advisor: suggestion rows untouched for 30 days with no dismissal in force (keys only).
+  void sweepPlanAdvisorState().catch((err) => logger.error({ err }, "Plan advisor housekeeping failed; the next sweep will retry"));
 }, 60 * 60 * 1000);
 chatVideoSweep.unref();
 

@@ -89,6 +89,7 @@ import {
 } from "../lib/ai-spend";
 import { businessPlans, planAiTier } from "../lib/business";
 import { nearLimitNote, PLAN_HINT_MARKER, usageLimitMessage, usageResourceFor } from "./usage-turn";
+import { claimPlanSuggestion, planAdvisorEnabled, planCardForRefusal } from "../lib/plan-advisor";
 import { createHash } from "node:crypto";
 import { logger } from "../lib/logger";
 import { normalizeSearch } from "./search-context";
@@ -1525,9 +1526,19 @@ async function planHintState(conversationId: string, market: Market) {
 
 export async function usageRefusalTurn(refusal: AiUsageRefusal, owner: AiUsageOwner, conversationId: string, market: Market, ownerId: string): Promise<Turn> {
   const summary = await aiUsageSummary(owner).catch(() => undefined);
+  // Plan advisor: one server-built card at most once a day replaces the text hint; the reason stays.
+  const advisor = planAdvisorEnabled();
+  const planRecommendation = advisor ? await planCardForRefusal(refusal, owner) : undefined;
+  const hint = await planHintState(conversationId, market);
   return adviceTurn(
-    usageLimitMessage(refusal, summary, await planHintState(conversationId, market)),
-    { kind: "CLARIFICATION_REQUIRED", scope: "CONVERSATION", modelStatus: "USAGE_LIMIT", usageLimit: { reason: refusal.reason, resource: refusal.resource, renewsAt: refusal.renewsAt.toISOString() } },
+    usageLimitMessage(refusal, summary, advisor ? { ...hint, planHintAlreadyShown: true } : hint),
+    {
+      kind: "CLARIFICATION_REQUIRED",
+      scope: "CONVERSATION",
+      modelStatus: "USAGE_LIMIT",
+      usageLimit: { reason: refusal.reason, resource: refusal.resource, renewsAt: refusal.renewsAt.toISOString() },
+      ...(planRecommendation ? { planRecommendation } : {}),
+    },
     { ownerId },
   );
 }
@@ -3224,7 +3235,10 @@ async function nearLimitFor(owner: AiUsageOwner, resource: ReturnType<typeof usa
     if (!item || item.limit <= 0) return undefined;
     const line = Math.round(summary.nearLimitRatio * 100);
     const before = Math.round(((item.used - 1) / item.limit) * 100);
-    return item.percent !== null && before < line && item.percent >= line ? nearLimitNote(resource, item.percent, summary.period.renewsAt, summary.period.timeZone) : undefined;
+    if (item.percent === null || before >= line || item.percent < line) return undefined;
+    // Plan advisor: the light near-limit line at most once a day per owner.
+    if (planAdvisorEnabled() && !(await claimPlanSuggestion(owner, "QUOTA_NEAR"))) return undefined;
+    return nearLimitNote(resource, item.percent, summary.period.renewsAt, summary.period.timeZone);
   } catch {
     return undefined;
   }

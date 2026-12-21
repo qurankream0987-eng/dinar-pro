@@ -40,6 +40,7 @@ import { PLATFORM_FEE_BASIS_POINTS } from "../lib/market-pricing";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { deleteVisualSearchImagesForOwner } from "../lib/visual-search-images";
 import { deleteDealPhotosForOwner } from "../lib/deal-photos";
+import { deletePlanAdvisorStateForUser } from "../lib/plan-advisor";
 import { deleteChatVideosForOwner } from "../lib/chat-video";
 import { deleteCatalogImportFilesForOwner, deleteCatalogImportRecordsForOwner } from "../lib/catalog-import/retention";
 import { logger } from "../lib/logger";
@@ -347,6 +348,7 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     const outcome = await deactivateOwnAccount(tx, req.actor!.id);
     // PDF catalog imports are the merchant's working copies: records go with the account.
     await deleteCatalogImportRecordsForOwner(tx, req.actor!.id);
+    await deletePlanAdvisorStateForUser(tx, req.actor!.id);
     // Tracked like every privacy right; required records are kept per DATA_RETENTION_POLICY.
     await recordPrivacyRequest(
       {
