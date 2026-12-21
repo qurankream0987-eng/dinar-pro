@@ -1,0 +1,215 @@
+/*
+ * Dinar / Jassim v2-lab — Apple-quality 3D Glass Card Design Tokens
+ * Light & Dark modes, Arabic RTL first, WCAG AA contrast, GPU-friendly depth.
+ */
+
+:root {
+  /* Glass surface fills */
+  --v2-glass-bg: rgba(255, 255, 255, 0.78);
+  --v2-glass-bg-elevated: rgba(255, 255, 255, 0.88);
+  --v2-glass-bg-subtle: rgba(248, 250, 252, 0.68);
+  --v2-glass-bg-inset: rgba(241, 245, 249, 0.72);
+
+  /* Specular hairline borders */
+  --v2-glass-border: rgba(15, 23, 42, 0.10);
+  --v2-glass-border-strong: rgba(15, 23, 42, 0.16);
+  --v2-glass-highlight: rgba(255, 255, 255, 0.92);
+  --v2-glass-edge-glow: rgba(255, 255, 255, 0.55);
+
+  /* Blur & saturation */
+  --v2-glass-blur: 18px;
+  --v2-glass-blur-mobile: 12px;
+  --v2-glass-saturate: 165%;
+
+  /* Layered depth shadows */
+  --v2-glass-shadow:
+    0 1px 1px rgba(15, 23, 42, 0.04),
+    0 6px 18px -6px rgba(15, 23, 42, 0.10),
+    0 18px 36px -14px rgba(15, 23, 42, 0.08),
+    inset 0 1px 0 var(--v2-glass-highlight);
+  --v2-glass-shadow-hover:
+    0 2px 4px rgba(15, 23, 42, 0.06),
+    0 14px 32px -10px rgba(15, 23, 42, 0.16),
+    0 26px 54px -18px rgba(15, 23, 42, 0.12),
+    inset 0 1px 0 var(--v2-glass-highlight);
+
+  /* Dynamic 3D specular glare */
+  --v2-glare-color: rgba(255, 255, 255, 0.42);
+
+  /* Text colors (WCAG AA ≥ 4.5:1 against glass bg) */
+  --v2-text-primary: #0f172a;
+  --v2-text-secondary: #334155;
+  --v2-text-muted: #475569;
+
+  /* Semantic accents */
+  --v2-accent-primary: #0a2347;
+  --v2-accent-primary-fg: #f8fafc;
+  --v2-accent-gold: #b45309;
+  --v2-accent-gold-bg: rgba(245, 158, 11, 0.14);
+  --v2-accent-gold-border: rgba(217, 119, 6, 0.36);
+
+  --v2-tone-success-fg: #065f46;
+  --v2-tone-success-bg: rgba(16, 185, 129, 0.14);
+  --v2-tone-success-border: rgba(5, 150, 105, 0.32);
+
+  --v2-tone-info-fg: #075985;
+  --v2-tone-info-bg: rgba(14, 165, 233, 0.14);
+  --v2-tone-info-border: rgba(2, 132, 199, 0.32);
+
+  --v2-tone-warning-fg: #92400e;
+  --v2-tone-warning-bg: rgba(245, 158, 11, 0.14);
+  --v2-tone-warning-border: rgba(217, 119, 6, 0.32);
+
+  --v2-tone-danger-fg: #991b1b;
+  --v2-tone-danger-bg: rgba(239, 68, 68, 0.12);
+  --v2-tone-danger-border: rgba(220, 38, 38, 0.30);
+
+  /* Geometry & tap targets */
+  --v2-radius-card: 22px;
+  --v2-radius-inner: 14px;
+  --v2-radius-pill: 9999px;
+  --v2-tap-min: 44px;
+  --v2-perspective: 960px;
+
+  /* Ambient canvas behind glass (used by Preview) */
+  --v2-canvas-bg: linear-gradient(145deg, #eef2ff 0%, #f8fafc 45%, #fef3c7 100%);
+}
+
+.dark,
+[data-theme="dark"] {
+  --v2-glass-bg: rgba(15, 23, 42, 0.72);
+  --v2-glass-bg-elevated: rgba(15, 23, 42, 0.86);
+  --v2-glass-bg-subtle: rgba(30, 41, 59, 0.60);
+  --v2-glass-bg-inset: rgba(30, 41, 59, 0.72);
+
+  --v2-glass-border: rgba(255, 255, 255, 0.12);
+  --v2-glass-border-strong: rgba(255, 255, 255, 0.22);
+  --v2-glass-highlight: rgba(255, 255, 255, 0.14);
+  --v2-glass-edge-glow: rgba(255, 255, 255, 0.08);
+
+  --v2-glass-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.35),
+    0 8px 22px -6px rgba(0, 0, 0, 0.50),
+    0 22px 44px -16px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 var(--v2-glass-highlight);
+  --v2-glass-shadow-hover:
+    0 2px 6px rgba(0, 0, 0, 0.45),
+    0 16px 36px -10px rgba(0, 0, 0, 0.60),
+    0 30px 60px -18px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.20);
+
+  --v2-glare-color: rgba(255, 255, 255, 0.12);
+
+  --v2-text-primary: #f8fafc;
+  --v2-text-secondary: #e2e8f0;
+  --v2-text-muted: #cbd5e1;
+
+  --v2-accent-primary: #fbbf24;
+  --v2-accent-primary-fg: #0f172a;
+  --v2-accent-gold: #fcd34d;
+  --v2-accent-gold-bg: rgba(251, 191, 36, 0.16);
+  --v2-accent-gold-border: rgba(251, 191, 36, 0.40);
+
+  --v2-tone-success-fg: #6ee7b7;
+  --v2-tone-success-bg: rgba(16, 185, 129, 0.18);
+  --v2-tone-success-border: rgba(52, 211, 153, 0.36);
+
+  --v2-tone-info-fg: #7dd3fc;
+  --v2-tone-info-bg: rgba(14, 165, 233, 0.18);
+  --v2-tone-info-border: rgba(56, 189, 248, 0.36);
+
+  --v2-tone-warning-fg: #fcd34d;
+  --v2-tone-warning-bg: rgba(245, 158, 11, 0.18);
+  --v2-tone-warning-border: rgba(251, 191, 36, 0.36);
+
+  --v2-tone-danger-fg: #fca5a5;
+  --v2-tone-danger-bg: rgba(239, 68, 68, 0.18);
+  --v2-tone-danger-border: rgba(248, 113, 113, 0.36);
+
+  --v2-canvas-bg: radial-gradient(circle at 20% 10%, #1e293b 0%, #0b1220 55%, #070b14 100%);
+}
+
+/* Base glass card shell — GPU-friendly compositing only */
+.v2-glass-card {
+  position: relative;
+  border-radius: var(--v2-radius-card);
+  border: 1px solid var(--v2-glass-border);
+  background: var(--v2-glass-bg);
+  color: var(--v2-text-primary);
+  box-shadow: var(--v2-glass-shadow);
+  backdrop-filter: blur(var(--v2-glass-blur)) saturate(var(--v2-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--v2-glass-blur)) saturate(var(--v2-glass-saturate));
+  transform-style: preserve-3d;
+  will-change: transform;
+  overflow: hidden;
+  transition:
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.v2-glass-card:hover {
+  border-color: var(--v2-glass-border-strong);
+  box-shadow: var(--v2-glass-shadow-hover);
+}
+
+.v2-glass-card[data-tone="GOLD"] {
+  border-color: var(--v2-accent-gold-border);
+}
+.v2-glass-card[data-tone="SUCCESS"] {
+  border-color: var(--v2-tone-success-border);
+}
+.v2-glass-card[data-tone="WARNING"] {
+  border-color: var(--v2-tone-warning-border);
+}
+.v2-glass-card[data-tone="DANGER"] {
+  border-color: var(--v2-tone-danger-border);
+}
+.v2-glass-card[data-tone="INFO"] {
+  border-color: var(--v2-tone-info-border);
+}
+
+.v2-glass-inset {
+  border-radius: var(--v2-radius-inner);
+  border: 1px solid var(--v2-glass-border);
+  background: var(--v2-glass-bg-inset);
+}
+
+.v2-glass-tap {
+  min-height: var(--v2-tap-min);
+  min-width: var(--v2-tap-min);
+}
+
+.v2-glass-glare {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  z-index: 1;
+}
+
+/* Mobile 375px-first optimization: lighter blur keeps mid-range phones at 60fps */
+@media (max-width: 640px) {
+  .v2-glass-card {
+    backdrop-filter: blur(var(--v2-glass-blur-mobile)) saturate(145%);
+    -webkit-backdrop-filter: blur(var(--v2-glass-blur-mobile)) saturate(145%);
+  }
+}
+
+/* Fallback when backdrop-filter is unavailable */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .v2-glass-card {
+    background: var(--v2-glass-bg-elevated);
+  }
+}
+
+/* Respect user motion preferences strictly */
+@media (prefers-reduced-motion: reduce) {
+  .v2-glass-card {
+    will-change: auto;
+    transform: none !important;
+    transition: none !important;
+  }
+  .v2-glass-glare {
+    display: none;
+  }
+}
