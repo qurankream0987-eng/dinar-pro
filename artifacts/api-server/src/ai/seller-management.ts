@@ -48,6 +48,7 @@ import {
   resolveMarketplaceCategory,
 } from "../lib/marketplace-categories";
 import { normalizeSearch, resultPosition } from "./search-context";
+import { extractListingReference, extractNamedReference, matchListingReference, type ListingReference } from "./listing-reference";
 import { explicitListingOrdinal } from "./arabic-normalization";
 import { parseCommandNumbers } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
@@ -941,9 +942,12 @@ export async function executeSellerListingManagementTurn(input: {
   message: string;
   market: Market;
   actorId?: string;
+  /** Set when a time-or-name reference already resolved the seller's listing (one level only). */
+  focusListingId?: string;
 }): Promise<SurfaceTurn | null> {
   if (!input.actorId) return null;
   const actorId = input.actorId;
+  const focus = input.focusListingId;
   const context = {
     conversationId: input.conversationId,
     market: input.market,
@@ -1038,6 +1042,28 @@ export async function executeSellerListingManagementTurn(input: {
     };
   }
 
+  // «غير سعر الجاكيت اللي رفعته قبل أسبوع إلى 8», «وقف آخر واحد حطيته», «خصم 20% على الجاكيت
+  // لمدة يومين»: the seller names their own listing by when they posted it or what it is.
+  const reference = focus ? undefined : extractListingReference(input.message) ?? extractNamedReference(input.message);
+  const command = reference ? focusCommand(reference.command) : null;
+  // Only a listing command (or the bare reference) is the seller's; a question about «the phone
+  // you posted yesterday» is left to the rest of the conversation.
+  if (reference && command !== null) {
+    const referenced = await resolveListingReference(reference, input.market, actorId);
+    const commandLike = command !== "";
+    if (!referenced.length) {
+      return makeSellerContextResult(context, [], `لم أجد ضمن إعلاناتك في هذا السوق إعلانًا يطابق «${reference.phrase}». لم يتغير شيء. اكتب اسمه كما يظهر أو افتح «إعلاناتي».`);
+    }
+    if (referenced.length > 1)
+      return makeSellerContextResult(context, referenced, `لديك ${referenced.length} إعلانات تطابق «${reference.phrase}». أي واحد تقصد؟ اختر رقمه ثم أعد الطلب. لم يتغير شيء.`);
+    const selected = referenced[0]!;
+    if (commandLike) {
+      const routed = await executeSellerListingManagementTurn({ ...input, message: command, focusListingId: selected.id });
+      if (routed) return routed;
+    }
+    return makeSellerContextResult(context, [selected], `حددت «${selected.title}». يمكنك تعديل حقل عام أو إيقافه أو استئنافه أو أرشفته.`, selected.id);
+  }
+
   if (isListingManagementSurface(input.message)) {
     const listings = await resolveCurrentOwnedListings(input.market, actorId);
     return makeSellerContextResult(
@@ -1055,11 +1081,11 @@ export async function executeSellerListingManagementTurn(input: {
   // «خله 250» right after price advice or «إعلاناتي»: a bare number is a price only while
   // the seller's own listing context is the current one; elsewhere it is never claimed.
   const bareNumber = bareContextPrice(input.message);
-  if (!update && bareNumber && (await currentSellerContext(input.conversationId, input.market, actorId))) update = bareNumber;
+  if (!update && bareNumber && (focus || (await currentSellerContext(input.conversationId, input.market, actorId)))) update = bareNumber;
   // «وقفه» / «رجعه» likewise belong to the open listing only; elsewhere (a job post's «رجعها»)
   // they are never claimed.
   const pronounAction = pronounStatusOperation(input.message);
-  if (!action && pronounAction && (await currentSellerContext(input.conversationId, input.market, actorId))) action = pronounAction;
+  if (!action && pronounAction && (focus || (await currentSellerContext(input.conversationId, input.market, actorId)))) action = pronounAction;
   const isContactCommand =
     /^(?:غير|عدل|حدث|خلي|اجعل)\s+(?:رقم التواصل|رقم الهاتف|التواصل)/u.test(
       normalizeSearch(input.message).trim(),
@@ -1069,7 +1095,8 @@ export async function executeSellerListingManagementTurn(input: {
   const offerPhrase = temporaryOfferRequest(input.message);
   const offerIntent = Boolean(
     offerPhrase &&
-      (explicitListingOrdinal(input.message) !== undefined ||
+      (focus ||
+        explicitListingOrdinal(input.message) !== undefined ||
         (await currentSellerContext(input.conversationId, input.market, actorId))),
   );
   const hasUpdateIntent =
@@ -1207,9 +1234,9 @@ export async function executeSellerListingManagementTurn(input: {
   const refreshed = currentIds.length
     ? await resolveCurrentOwnedListings(input.market, actorId, currentIds)
     : [];
-  let listingId = currentIds.length === 1 && refreshed.length === 1
+  let listingId = focus ?? (currentIds.length === 1 && refreshed.length === 1
     ? refreshed[0].id
-    : undefined;
+    : undefined);
   if (!listingId) listingId = await implicitListing(input.message, input.market, actorId, Boolean(action));
   // G2 «غير سعر الجاكيت إلى 8»: a name resolves only against the seller's own active
   // listings; two plausible matches are a question, never a guess.
@@ -1249,6 +1276,32 @@ function namedListingCommand(message: string): { name: string; canonical: string
   if (new RegExp(`^(?:هذه|هذا|هذي)?\\s*(?:الاعلان|العرض|المنتج|القطعة|القطعه)?\\s*${ORDINAL_WORD}?$`, "u").test(name)) return undefined;
   const field = /^(?:ال)?سعر$/u.test(match[2]!) ? "السعر" : "الكمية";
   return { name, canonical: `${match[1]} ${field} ${match[4]}` };
+}
+
+/** The seller's own live listings that a time-or-name reference points at, newest first. */
+async function resolveListingReference(reference: ListingReference, market: Market, ownerId: string) {
+  const live = (await resolveCurrentOwnedListings(market, ownerId)).filter((listing) => ["PUBLISHED", "PAUSED"].includes(String(listing.status)));
+  if (!live.length) return [];
+  const created = new Map(
+    (await db.select({ id: offers.id, createdAt: offers.createdAt }).from(offers).where(and(eq(offers.sellerId, ownerId), eq(offers.marketId, market.id))))
+      .map((row) => [row.id, row.createdAt] as const),
+  );
+  const dated = live.flatMap((listing) => (created.has(listing.id) ? [{ listing, id: listing.id, title: String(listing.title), createdAt: created.get(listing.id)! }] : []));
+  return matchListingReference(reference, dated).map((item) => item.listing);
+}
+
+/**
+ * The command left once the reference is taken out, in the form the parsers read for a listing in
+ * focus: «وقف» stays, «رجع» → «رجعه», «احذف» → «احذفه». «افتح» or nothing: only select the listing.
+ * Null when what is left is not a listing command.
+ */
+function focusCommand(command: string): string | null {
+  const text = normalizeSearch(command).trim();
+  if (!text || /^(?:افتح|اعرض|وريني|ورجيني|شوف|ارني)(?:\s+لي)?$/u.test(text)) return "";
+  if (/^(?:رجع|شغل|فعل|استانف)$/u.test(text)) return "رجعه";
+  if (/^(?:احذف|ارشف|شيل)$/u.test(text)) return "احذفه";
+  if (new RegExp(`^(?:${UPDATE_VERBS.slice(3, -1)}|وقف|اوقف|عطل|خله|خليه|خليها|خلها|سوي|سو|اعمل|حط|عرض|خصم|الغ|الغي)(?:\\s|$)`, "u").test(text)) return command;
+  return null;
 }
 
 /**
