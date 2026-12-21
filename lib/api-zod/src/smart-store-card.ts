@@ -105,6 +105,10 @@ export const SmartSection = z.discriminatedUnion("kind", [
     .strict(),
 ]);
 
+/** The seven merchant store themes, chosen by the owner and saved on the store (colours live in the web app). */
+export const STORE_THEME_PRESET_IDS = ["WARM_CRAFT", "MINIMAL_EDITORIAL", "TECH_SLATE", "ORGANIC_HOME", "FRESH_MARKET", "TRUST_SERVICE", "NAVY_GOLD"] as const;
+export type StoreThemeId = (typeof STORE_THEME_PRESET_IDS)[number];
+
 export const SmartStoreCard = z
   .object({
     cardId: id,
@@ -112,7 +116,7 @@ export const SmartStoreCard = z
     vertical: z.enum(SMART_STORE_VERTICALS),
     store: z
       // An individual selling their own item (no business, no Connect) is a first-class seller.
-      .object({ name: text(120), kind: z.enum(["INDIVIDUAL", "BUSINESS"]), logoUrl: SmartMedia.shape.url.optional(), sponsored: z.boolean(), verified: z.boolean(), mode: z.enum(["SELL_INSIDE_JASSIM", "BUY_ON_MERCHANT_WEBSITE", "MERCHANT_SYSTEM"]) })
+      .object({ name: text(120), kind: z.enum(["INDIVIDUAL", "BUSINESS"]), logoUrl: SmartMedia.shape.url.optional(), sponsored: z.boolean(), verified: z.boolean(), mode: z.enum(["SELL_INSIDE_JASSIM", "BUY_ON_MERCHANT_WEBSITE", "MERCHANT_SYSTEM"]), themeId: z.enum(STORE_THEME_PRESET_IDS).optional() })
       .strict(),
     source: z.object({ kind: z.literal("MERCHANT_SYSTEM"), checkedAt: z.string().datetime() }).strict().optional(),
     sections: z.array(SmartSection).max(16),
