@@ -44,3 +44,32 @@ export async function assertPremiumAdProductAllowed(actorId: string, market: { i
   if (!PREMIUM_AD_PRODUCT_TYPES.has(productType)) return;
   if (!(await premiumAdsAllowed(actorId, market))) throw new PremiumAdsPlanRequired("GO_SELL_PAID");
 }
+
+/**
+ * Subscriber promotion price (owner decision 2026-12-21): a live Go/Pro subscription pays the
+ * market policy's `subscriberPromotionDiscountBps` less on fixed-price promotion; everyone else the
+ * base price. Server state only; the result is what gets snapshotted on the order, never recomputed.
+ * Rounded half up to the market's smallest unit, once per priced line. Prepaid budgets, metered
+ * charges and plan subscriptions are not discounted (a budget is the seller's own spend).
+ */
+export async function subscriberDiscountBps(actorId: string, market: { id: string }, policyBps: number): Promise<number> {
+  if (policyBps <= 0) return 0;
+  const { tier } = await aiPlanFor(actorId, market);
+  return tier === "BUSINESS_GO" || tier === "BUSINESS_PRO" ? policyBps : 0;
+}
+
+export function discountedMinor(priceMinor: number, bps: number): number {
+  return bps > 0 ? Math.floor((priceMinor * (10_000 - bps) + 5_000) / 10_000) : priceMinor;
+}
+
+export async function subscriberPromotionPrice<P extends { priceMinor: number; chargingMode: string; productType: string }>(
+  product: P,
+  actorId: string,
+  market: { id: string },
+  policyBps: number,
+): Promise<P & { basePriceMinor?: number; subscriberDiscountBps?: number }> {
+  if (policyBps <= 0 || product.chargingMode !== "FIXED" || product.productType === "DINAR_BUSINESS" || product.priceMinor <= 0) return product;
+  const bps = await subscriberDiscountBps(actorId, market, policyBps);
+  if (!bps) return product;
+  return { ...product, priceMinor: discountedMinor(product.priceMinor, bps), basePriceMinor: product.priceMinor, subscriberDiscountBps: bps };
+}
