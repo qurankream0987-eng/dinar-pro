@@ -65,6 +65,7 @@ import { displayInteraction } from "./display-preference";
 import {
   executeSellerAdviceTurn,
   executeSellerListingManagementTurn,
+  isListingPhotoCommand,
   explicitMarketingTruthRefusal,
   isMarketingRequest,
   isSellerBusinessQuestion,
@@ -1978,6 +1979,22 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   }
   // One brain: photos alone are not a sale. They continue an open draft or an explicit sale
   // request; otherwise Jassim asks what to do with them instead of opening a listing draft.
+  // «أضف الصورة», «بدّل الصورة الأولى» with photos attached: the seller's own published listing
+  // in focus takes them, before a draft or the «what should I do with the photos?» question.
+  if (isListingPhotoCommand(context.message)) {
+    const photoTurn = await executeSellerListingManagementTurn({
+      conversationId: context.conversationId,
+      currentMessageId: context.currentMessageId,
+      message: context.message,
+      market: context.market,
+      actorId: context.actorId,
+      imageObjectPaths: context.imageObjectPaths,
+    });
+    if (photoTurn) {
+      options.onToolSelected?.(photoTurn.tool);
+      return photoTurn;
+    }
+  }
   if (hasListingPhotos && surface !== "SELL" && !SALE_REQUEST.test(context.message) && !(await hasResumableListingDraft(context.conversationId))) {
     options.onToolSelected?.("openSurface");
     return clarify("وصلتني الصور. ماذا تريد أن أفعل بها؟ إن أردت شرحها أو البحث عن مشابه أرسل صورة واحدة مع سؤالك، وإن أردت بيع ما فيها قل «أريد أن أبيع هذا».");
@@ -1999,6 +2016,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     message: context.message,
     market: context.market,
     actorId: context.actorId,
+    imageObjectPaths: context.imageObjectPaths,
   });
   if (sellerManagement) {
     options.onToolSelected?.(sellerManagement.tool);
