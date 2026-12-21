@@ -5,7 +5,7 @@
  * draft's asking price is decided by the actor's role and context (negotiation-turn.ts,
  * listing-draft.ts), never here.
  */
-import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
+import { expandAmountMultipliers, foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 
 const NUMBER = "(\\d+(?:\\.\\d+)?)";
 const CURRENCY_WORD = "(?:دينار|دنانير|ريال|درهم|جنيه|دولار|ليره|jod|kwd|usd)";
@@ -15,7 +15,7 @@ const PRICE_PROPOSAL = new RegExp(
 );
 
 function normalizeProposal(message: string): string {
-  return foldArabicLetters(normalizeDigits(message))
+  return foldArabicLetters(expandAmountMultipliers(normalizeDigits(message)))
     .replace(/[ً-ْـ]/gu, "")
     .replace(/ة/gu, "ه")
     // A decimal point survives; other punctuation is a word break.

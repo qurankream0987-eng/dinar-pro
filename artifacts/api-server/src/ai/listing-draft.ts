@@ -1,5 +1,5 @@
 import { PROHIBITED_ITEM_REFUSAL, publishedProhibitedItem } from "../lib/publication-policy";
-import { cardinalWordValue, foldArabicLetters } from "./arabic-normalization";
+import { AMOUNT_MULTIPLIER_WORD, cardinalWordValue, expandAmountMultipliers, foldArabicLetters, multipliedAmount } from "./arabic-normalization";
 import {
   validateCategoryAttributesAgainstSchema,
   type MarketplaceCategorySchema,
@@ -167,6 +167,14 @@ export const INITIAL_PRICE_AMOUNT = new RegExp(
   `(?:بمبلغ\\s*|بسعر\\s*|سعر(?:ها|ه)?\\s*|بـ?\\s*)?(?<!\\d[\\d٬,]*)(\\d[\\d٬,]*(?:\\.\\d+)?)\\s*${PRICE_CURRENCY}`,
 );
 
+// «بـ450 ألف», «بسعر 1.5 مليون», «450 ألف دينار»: the multiplier is part of the amount. Without a
+// price word or a currency the number may be a count («عندي 3 آلاف قطعة») and is not a price.
+const MULTIPLIED_PRICE = new RegExp(
+  `(?:(?<=^|\\s)(?:بمبلغ|بسعر|سعر(?:ها|ه)?|بـ?)\\s*(\\d[\\d٬,]*(?:\\.\\d+)?)\\s*(${AMOUNT_MULTIPLIER_WORD})(?![\\p{L}\\d])(?:\\s*${PRICE_CURRENCY})?` +
+    `|(?<![\\d.,٬])(\\d[\\d٬,]*(?:\\.\\d+)?)\\s*(${AMOUNT_MULTIPLIER_WORD})\\s*${PRICE_CURRENCY})`,
+  "u",
+);
+
 function extractInitialUnitPrice(
   message: string,
 ): { value: number; start: number; end: number } | undefined {
@@ -180,7 +188,13 @@ function extractInitialUnitPrice(
       end: half.index + half[0].length,
     };
 
-  const amount = INITIAL_PRICE_AMOUNT.exec(normalized) ??
+  const multiplied = MULTIPLIED_PRICE.exec(normalized);
+  const plain = INITIAL_PRICE_AMOUNT.exec(normalized);
+  if (multiplied && (!plain || multiplied.index <= plain.index)) {
+    const value = multipliedAmount(multiplied[1] ?? multiplied[3]!, multiplied[2] ?? multiplied[4]!);
+    if (value !== undefined) return { value, start: multiplied.index, end: multiplied.index + multiplied[0].length };
+  }
+  const amount = plain ??
     // "بـ290" / "بسعر 290" without a currency word: the price phrase still owns the number.
     /(?:^|\s)(?:بمبلغ\s*|بسعر\s*|بـ\s*|ب\s?)(\d[\d٬,]*(?:\.\d+)?)(?=\s|$|[،,.])/u.exec(normalized);
   if (!amount) return undefined;
@@ -191,7 +205,8 @@ function extractInitialUnitPrice(
 }
 
 function extractInitialQuantity(message: string): number | undefined {
-  const normalized = normalizeSearchNumberText(message);
+  // «عندي 3 آلاف قطعة» is 3000 pieces, never 3.
+  const normalized = expandAmountMultipliers(normalizeSearchNumberText(message));
   // «عندي منها اربع حبات» (H-MT-004): the object pronoun may sit between the verb and the number.
   const match = /(?:عندي|لدي|كمية|الكمية)\s*(?:(?:منه|منها|منهم|منهن)\s+)?(\d{1,7})/u.exec(normalized);
   // A count written as a word before a unit noun («اربع حبات», «عشر قطع»).
@@ -850,7 +865,7 @@ function consumeDraftAnswer(
       return true;
     }
     const parsed = extractInitialUnitPrice(text);
-    const bare = normalized.match(/^(\d+(?:\.\d+)?)$/);
+    const bare = expandAmountMultipliers(normalized.trim()).match(/^(\d+(?:\.\d+)?)$/);
     const value = parsed?.value ?? (bare ? Number(bare[1]) : undefined);
     if (value && Number.isFinite(value) && value > 0) {
       const startingFrom = /ابتداء من|يبدا من|السعر يبدا من/.test(
@@ -2166,21 +2181,31 @@ export async function listingDraft(
       prompt,
     };
   }
-  if (
-    previous?.draft &&
-    /^(?:الغاء|الغي|الغ)(?:\s+(?:الاعلان|المسودة))?$/u.test(
-      normalizeSearch(message),
-    )
-  ) {
+  // «إلغاء المسودة» (the draft card's button) reaches the open draft even after a side question;
+  // a bare «إلغاء» only cancels the draft that is the latest reply.
+  const cancelWords = normalizeSearch(message);
+  const DRAFT_OBJECT = "(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان|الاعلان المسودة|الاعلان المسوده)";
+  const namesDraft = new RegExp(`^(?:(?:اريد|بدي|ابي|ابغي|ابغى)\\s+)?(?:الغاء|الغي|الغ|احذف|امسح|كنسل)\\s+${DRAFT_OBJECT}$|^تراجع\\s+عن\\s+${DRAFT_OBJECT}$`, "u").test(cancelWords);
+  const bareCancel = /^(?:الغاء|الغي|الغ)(?:\s+الاعلان)?$/u.test(cancelWords);
+  const cancelTarget = previous?.draft && (namesDraft || bareCancel)
+    ? previous
+    : namesDraft && !guest
+      ? await resumableDraftPayload(conversationId)
+      : undefined;
+  if (cancelTarget?.draft) {
+    const cancelledDraftId = (cancelTarget.draft as { draftId?: unknown }).draftId;
     return {
       kind: "SURFACE",
       surface: "SELL",
       query: {},
       listings: [],
       draftStep: "cancelled",
+      ...(typeof cancelledDraftId === "string" ? { cancelledDraftId } : {}),
       prompt: `أُلغيت مسودة الإعلان. ابدأ من جديد عندما تكون مستعدًا.${guest ? "" : await saleBatchRemainingNote(conversationId)}`,
     };
   }
+  if (namesDraft)
+    return { kind: "SURFACE", surface: "SELL", query: {}, listings: [], draftStep: "cancelled", prompt: "لا توجد مسودة إعلان مفتوحة لإلغائها. لم يتغيّر شيء." };
   // «أعرض 15» / «بعرض 15 بدل 20» name an amount and no item: in a draft, its asking price.
   const proposedPrice = priceProposal(message)?.amount;
   // «عدّل السعر», «خليه 15», «بدي أنزلها من 20 إلى 15», «خلّي البداية من 30»: the draft's price (R3E).

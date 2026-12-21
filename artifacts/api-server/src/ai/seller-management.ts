@@ -51,7 +51,8 @@ import { normalizeSearch, resultPosition } from "./search-context";
 import { MAX_LISTING_PHOTOS } from "../lib/listing-photos";
 import { extractListingReference, extractNamedReference, matchListingReference, type ListingReference } from "./listing-reference";
 import { looksLikeListingEdit, planListingEdit, type ListingEditExtractor } from "./listing-edit-extraction";
-import { explicitListingOrdinal } from "./arabic-normalization";
+import { expandAmountMultipliers, explicitListingOrdinal } from "./arabic-normalization";
+import { PUBLICATION_GAP_TEXT, type PublicationGap } from "../lib/publication-requirements";
 import { parseCommandNumbers } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
 import { isAiUsageQuestion } from "./usage-intent";
@@ -171,25 +172,27 @@ function getUpdateRequest(message: string):
   | { field: "attribute"; key: string; value: string | number }
   | undefined {
   const text = normalizeDigits(normalizeSearch(message)).trim();
+  // Amounts read with their multiplier («450 ألف» is 450000); titles and places keep the words.
+  const amounts = expandAmountMultipliers(text);
   const sharing = contactSharingRequest(text);
   if (sharing) return { field: "contactSharing", value: sharing };
   // "عندي 6 قطع بدل 2": a stock correction in the seller's own words.
-  const stock = text.match(/^(?:عندي|لدي|صار عندي|اصبح عندي)\s+(\d{1,7})\s*(?:قطع|قطعة|قطعه|حبات|حبة|حبه)?(?:\s+بدل\s+\d+)?$/u);
+  const stock = amounts.match(/^(?:عندي|لدي|صار عندي|اصبح عندي)\s+(\d{1,7})\s*(?:قطع|قطعة|قطعه|حبات|حبة|حبه)?(?:\s+بدل\s+\d+)?$/u);
   if (stock) return { field: "availableQuantity", value: Number(stock[1]) };
   // «خله بـ275», «خليه بـ5 بدل 10»: a bare price for the listing in focus; «ب» makes it a price.
-  const bare = text.replace(/ـ/g, "").match(/^(?:خله|خليه|خليها|خلها|اجعله|اجعلها|صيره|صيرها)\s+(?:ب|بسعر)\s*([0-9]+(?:[.,][0-9]+)?)(?:\s+بدل\s+[0-9.,]+)?$/u);
+  const bare = amounts.replace(/ـ/g, "").match(/^(?:خله|خليه|خليها|خلها|اجعله|اجعلها|صيره|صيرها)\s+(?:ب|بسعر)\s*([0-9]+(?:[.,][0-9]+)?)(?:\s+بدل\s+[0-9.,]+)?$/u);
   if (bare) return { field: "unitPrice", value: bare[1]!.replace(",", ".") };
   if (!new RegExp(`^${UPDATE_VERBS}\\s+`).test(text)) return undefined;
   const verbs = UPDATE_VERBS;
   const ordinal = LISTING_TARGET;
 
-  const price = text.match(
+  const price = amounts.match(
     new RegExp(`^${verbs}\\s+(?:السعر|سعره|سعرها|سعر)${ordinal}(?:\\s+(?:الي|الى|ل|ب))?\\s*([0-9]+(?:[.,][0-9]+)?)(?:\\s+بدل\\s+[0-9.,]+)?(?:\\s|$)`),
   );
   if (price)
     return { field: "unitPrice", value: price[1].replace(",", ".") };
 
-  const quantity = text.match(
+  const quantity = amounts.match(
     new RegExp(`^${verbs}\\s+(?:الكمية|كمية|عدد(?:ه|ها)?|العدد)${ordinal}\\s+(?:(?:الي|الى|ل|ب)\\s*)?([0-9]+)(?:\\s+بدل\\s+[0-9]+)?(?:\\s|$)`),
   );
   if (quantity)
@@ -287,7 +290,7 @@ export function temporaryOfferRequest(message: string): TemporaryOfferRequest | 
   if (!unit) return undefined;
   const count = duration[1] ? Number(duration[1]) : 1;
   const durationMs = /^(?:ساعتين|يومين|اسبوعين)$/u.test(duration[2]!) ? unit[1] : count * unit[1];
-  const head = text.slice(0, duration.index);
+  const head = expandAmountMultipliers(text.slice(0, duration.index));
   const percent = head.match(/(\d{1,2})\s*(?:%|٪|بالمي[ةه]|في\s+المي[ةه])/u);
   if (percent) return { field: "temporaryOffer", percent: Number(percent[1]), durationMs };
   const price = head.match(/(?:ب|بسعر|سعره|سعر)\s*(\d+(?:[.,]\d+)?)/u);
@@ -474,6 +477,22 @@ async function currentSellerContext(
   const context = SellerContextQuery.safeParse(latest.query);
   if (!context.success || context.data.ownerId !== ownerId) return null;
   return { resourceIds: latest.resourceIds, resultSetId: latest.id };
+}
+
+/**
+ * E2E blocker (2026-12-21): a listing can be «منشور» and still not reach buyers, because public
+ * search shows only listings that meet the publication rule (a photo uploaded to Jassim, a phone
+ * the seller agreed to show, a price). The seller is told which ones and what each still needs.
+ */
+export function hiddenPublishedNote(listings: ReadonlyArray<{ status?: string; title?: string; publicationGaps?: unknown }>): string {
+  const hidden = listings.filter((listing) => listing.status === "PUBLISHED" && Array.isArray(listing.publicationGaps) && listing.publicationGaps.length);
+  if (!hidden.length) return "";
+  const named = hidden.slice(0, 3).map((listing) => {
+    const gaps = (listing.publicationGaps as PublicationGap[]).map((gap) => PUBLICATION_GAP_TEXT[gap]).filter(Boolean).join("، ");
+    return `«${String(listing.title ?? "بدون عنوان").slice(0, 60)}» (ينقصه: ${gaps})`;
+  });
+  const more = hidden.length > 3 ? ` و${hidden.length - 3} غيرها` : "";
+  return ` تنبيه: ${hidden.length === 1 ? "إعلان منشور لا يظهر" : `${hidden.length} إعلانات منشورة لا تظهر`} للمشترين في البحث حتى تُكمله: ${named.join("؛ ")}${more}. افتح الإعلان وأضف ما ينقص.`;
 }
 
 export async function resolveCurrentOwnedListings(
@@ -1214,7 +1233,7 @@ export async function executeSellerListingManagementTurn(input: {
       context,
       listings,
       listings.length
-        ? `هذه إعلاناتك في السوق الحالي (${listings.length}). يمكنك فتح إعلان بالاسم أو اختيار رقم من القائمة.`
+        ? `هذه إعلاناتك في السوق الحالي (${listings.length}). يمكنك فتح إعلان بالاسم أو اختيار رقم من القائمة.${hiddenPublishedNote(listings)}`
         : "لا توجد إعلانات لك في هذا السوق حاليًا.",
     );
   }

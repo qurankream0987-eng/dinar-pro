@@ -110,6 +110,8 @@ export type ToolResult = {
   };
   draft?: Record<string, unknown>;
   draftStep?: string;
+  /** «إلغاء المسودة»: the draft this cancelled card closes for good. */
+  cancelledDraftId?: string;
   /** Multi-product sale (one message, several products): recorded on the batch's first block. */
   saleBatch?: import("./listing-draft").SaleBatch;
   /** Which product of a multi-product sale this draft is. */

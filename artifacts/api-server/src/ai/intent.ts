@@ -75,7 +75,7 @@ export function surfaceIntent(message: string): string | undefined {
   const text = message.replace(/[أإآ]/g, "ا");
   const folded = contextText(message);
   if (/^(?:وينه|اينه)\s+طلبي(?:\s|$)|(?:غير|اغير|عدل|اعدل)\s+عنوان\s+التوصيل|(?:اعرض|وريني)\s+موقع\s+طلب\s+(?:جاري|حالي)/u.test(folded)) return "ORDERS";
-  if (/^(?:سو|سوي|اعمل|جهز)\s+اعلان\s+ل\S+|^(?:عندي|لدي)\s+\d+\s+(?:قطعه|حبه|وحده)\s+.*(?:بسعر|بـ?)\s*\d/u.test(folded)) return "SELL";
+  if (/^(?:سو|سوي|سويلي|اعمل|اعملي|جهز|جهزلي)\s+اعلان\s+ل\S+|^(?:عندي|لدي)\s+\d+\s+(?:قطعه|قطع|حبه|حبات|وحده|وحدات)\s+.*(?:بسعر|بـ?)\s*\d/u.test(folded)) return "SELL";
   // A refused action is not a request for it («لا تدفع الحين», «ما ابي ادفع، بس …»).
   const refused = /(?:^|\s)(?:لا|ما|مو|مش|بلاش|بدون)\s+(?:\S+\s+){0,2}?(?:ت|ا|ن)?(?:دفع|ادفع|كمل|اكمل)/u.test(folded);
   if (/سجلني خروج|تسجيل الخروج/.test(text) || /(?:^|\s)(?:طلعني|اطلعني|خرجني|اخرجني)\s+(?:من\s+)?حسابي(?:\s|$)/u.test(folded)) return "LOGOUT";
@@ -144,8 +144,13 @@ export function surfaceIntent(message: string): string | undefined {
   const showsWhatIsOnScreen =
     /^(?:(?:طب|طيب|لا|بس|و|يا\s+جاسم|جاسم)\s+)*اعرض(?:ها|هم|هن)(?:\s|$)/u.test(text) &&
     !/[0-9٠-٩]|للبيع|(?:^|\s)(?:بسعر|سعرها|سعرهم)(?:\s|$)/u.test(text);
+  // «راويني شقق للبيع بالبصرة», «وريني سيارات للبيع»: a show-me verb at the start asks to browse
+  // what others sell; «للبيع» there describes the listings, never the user's own item.
+  const leadingDiscoveryVerb =
+    /^(?:(?:يا\s+)?(?:جاسم|دينار)\s+)?(?:راويني|وريني|ورني|ورجيني|فرجيني|شوفلي|شوف\s+لي|ابحث(?:\s+لي)?|دور(?:\s+لي)?|دورلي|هاتلي|جيبلي)\s+/u.test(folded);
   if (
     !showsWhatIsOnScreen &&
+    !leadingDiscoveryVerb &&
     // «اعرض المستعمل فقط», «اعرض الأرخص»: showing the current results, not offering something.
     /ابيع|للبيع|انشر.*عرض|اعرض(?!\s+(?:لي\s+)?(?:ال)?(?:مستعمل[ةه]?|مستخدم[ةه]?|جديد[ةه]?|ارخص|أرخص|اغلى|اغلي|أغلى|نتائج|الكل|كل\s+النتائج|موقع|طلب|طلبي|طلباتي|حال[ةه]|سل[ةه]|سلتي|تفاصيل|معلومات|فاتور[ةه]|مسار|تتبع|متابع[ةه])(?:\s|$))|(?:عندي|لدي|املك).*(?:للايجار|للاجار)|(?:^|\s)(?:اريد\s+)?(?:اقدم|اوفر)\s+(?:خدمة|خدمتي)(?=\s|$)/.test(
       offerText,

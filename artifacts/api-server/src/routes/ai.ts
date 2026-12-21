@@ -315,6 +315,8 @@ const SurfaceBlock = z.object({
         .optional(),
     draft: ConversationDraft.optional(),
     draftStep: z.string().optional(),
+    // «إلغاء المسودة»: the draft this cancelled card closed (draft-actions conversationDrafts).
+    cancelledDraftId: z.string().max(80).optional(),
     draftReview: z.record(z.string(), z.unknown()).optional(),
     // Multi-product sale (listing-draft.ts splitMultiProductSale): server state for «المنتج التالي».
     saleBatch: z
@@ -2779,6 +2781,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         managementPreview: toolResult.managementPreview,
         draft: toolResult.draft,
         draftStep: toolResult.draftStep,
+        cancelledDraftId: toolResult.cancelledDraftId,
         draftReview: toolResult.draftReview,
         saleBatch: toolResult.saleBatch,
         saleBatchItem: toolResult.saleBatchItem,
