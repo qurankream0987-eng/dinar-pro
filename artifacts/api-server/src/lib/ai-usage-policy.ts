@@ -58,6 +58,11 @@ export const AiUsagePolicySchema = z
     /** False until the owner approves the numbers; shown to users as "provisional". */
     approved: z.boolean(),
     period: Period,
+    /**
+     * Plan advisor PR-2: a tier may count on its own period (e.g. Free per day while Go and Pro
+     * count per month). A tier not listed uses `period`. Spend caps keep their own periods.
+     */
+    tierPeriods: z.object(Object.fromEntries(AI_PLAN_TIERS.map((tier) => [tier, Period.optional()])) as Record<AiPlanTier, z.ZodOptional<typeof Period>>).strict().optional(),
     tiers: z.object(Object.fromEntries(AI_PLAN_TIERS.map((tier) => [tier, TierAllowance])) as Record<AiPlanTier, typeof TierAllowance>).strict(),
     /** Tokens reserved before a call whose real usage is not known yet. */
     tokenEstimates: perResource(z.number().int().min(1).max(200_000), 2_000),

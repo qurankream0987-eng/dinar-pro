@@ -88,6 +88,8 @@ export function guestIdUsageKey(guestId: string): string {
 
 /** The usage period of a tier: with guest policy v2 the GUEST allowance renews every UTC day. */
 export function periodForTier(policy: AiUsagePolicy, tier: AiPlanTier): AiUsagePolicy["period"] {
+  const own = policy.tierPeriods?.[tier];
+  if (own) return own;
   return tier === "GUEST" && guestPolicyV2() ? { kind: "CALENDAR_DAY", timeZone: "UTC" } : policy.period;
 }
 
