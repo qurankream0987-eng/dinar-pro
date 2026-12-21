@@ -13,6 +13,7 @@
  *
  * Disabled plans: no new purchases; campaigns already bought keep their own window.
  */
+import { assertPremiumAdProductAllowed } from "./premium-ads-gate";
 import { paidAdsExclusion } from "./publication-requirements";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
@@ -571,6 +572,7 @@ export async function reviewPromotion(input: {
     (row) => row.id === input.productId,
   );
   if (!plan) throw fail(404, "خطة الترويج غير متاحة لهذا العرض والسوق");
+  await assertPremiumAdProductAllowed(input.actorId, input.market, plan.productType);
   const live = await liveCampaignFor(offer.id);
   if (live && effectivePromotionStatus(live, new Date()) !== "EXPIRED")
     throw fail(409, "لدى العرض ترويج قائم بالفعل");
@@ -629,6 +631,7 @@ export async function purchasePromotion(input: {
         (row) => row.id === input.productId,
       );
       if (!plan) throw fail(404, "خطة الترويج غير متاحة لهذا العرض والسوق");
+      await assertPremiumAdProductAllowed(input.actorId, input.market, plan.productType);
       await expireStalePromotions({ listingId: offer.id, tx });
       if (await liveCampaignFor(offer.id, tx)) throw fail(409, "لدى العرض ترويج قائم بالفعل");
       const now = new Date();
@@ -1124,6 +1127,7 @@ type PurchaseInput = {
 async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false) {
   const product = await effectiveProduct(input.market, input.productId, tx);
   if (product.productType === "DINAR_BUSINESS") throw fail(400, "اشتراك جاسم بزنس له مراجعة خاصة", "WRONG_FLOW");
+  await assertPremiumAdProductAllowed(input.actorId, input.market, product.productType);
   const isListingProduct = (LISTING_PRODUCT_TYPES as readonly string[]).includes(product.productType);
   let listing: { offer: OfferRowData; sellerStatus: string } | undefined;
   let listingCategoryId: string | undefined;

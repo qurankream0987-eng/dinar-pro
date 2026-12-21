@@ -24,6 +24,7 @@
  *     taken, amount mismatch) is recorded and logged for the owner's review: never served, never
  *     silently kept.
  */
+import { assertPremiumAdProductAllowed } from "./premium-ads-gate";
 import { randomUUID } from "node:crypto";
 import { and, eq, lte } from "drizzle-orm";
 import { billingWebhookEvents, db, listingPromotions, markets, offers, users } from "@workspace/db";
@@ -106,6 +107,7 @@ export async function startPromotionCheckout(input: { actorId: string; market: M
     const [actor] = await tx.select({ status: users.status }).from(users).where(eq(users.id, input.actorId)).for("share");
     if (actor?.status !== "ACTIVE") throw fail(403, "حسابك مقيّد حاليًا ولا يمكن شراء ترويج.", "ACTOR_RESTRICTED");
     const product = await effectiveProduct(input.market, input.productId, tx);
+    await assertPremiumAdProductAllowed(input.actorId, input.market, product.productType);
     if (!directProduct(product)) throw fail(409, "هذا المنتج لا يُدفع مباشرةً عبر مزود الدفع", "PROMOTION_PAYMENT_PRODUCT_UNSUPPORTED");
     const listing = await ownedOffer(input.actorId, input.market, input.listingId, tx, true);
     const [prior] = await tx

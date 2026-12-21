@@ -9,7 +9,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { commercialPolicies, db, planAdvisorState, promotionProducts, users } from "@workspace/db";
+import { businessSubscriptions, commercialPolicies, db, planAdvisorState, promotionProducts, users } from "@workspace/db";
 import app from "../src/app";
 import { marketFor } from "../src/lib/markets";
 import { AI_RESOURCE_LABELS, DEFAULT_AI_USAGE_POLICY } from "../src/lib/ai-usage-policy";
@@ -19,6 +19,10 @@ import { aiUsagePolicyFor, aiUsageSummary, periodForTier, reserveAiUsage, settle
 import { plansCardView } from "../src/ai/usage-turn";
 import { claimPlanSuggestion, dismissPlanSuggestion, planCardForRefusal, recommendPlanForFeature, recommendPlanForRefusal } from "../src/lib/plan-advisor";
 import { executeCommerceTurn } from "../src/ai/commerce-turn";
+import { assertPremiumAdProductAllowed, premiumAdsAllowed, PremiumAdsPlanRequired, PREMIUM_ADS_REFUSAL } from "../src/lib/premium-ads-gate";
+import { approveBirdCampaign, BirdError, createBirdDraft } from "../src/lib/ads/jassim-bird";
+import { premiumAdsRefusalTurn } from "../src/ai/premium-ads-turn";
+import { recommendPlanForPremiumAds } from "../src/lib/plan-advisor";
 import { usageRefusalTurn } from "../src/ai/smart-turn";
 import { PLAN_HINT_MARKER } from "../src/ai/usage-turn";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -222,6 +226,62 @@ await test("PA-8 context trigger: the advanced market pulse suggests the cheapes
   assert.equal(second.advice.planRecommendation, undefined, "no second card the same day");
   const ok = await fetch(`${base}/ai/plan-advisor/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trigger: "PULSE_ADVANCED" }) });
   assert.equal(ok.status, 200, "the new trigger can be dismissed");
+});
+
+async function insertUser(label: string) {
+  const id = `pa-${randomUUID()}`;
+  const digits = String(Date.now() + Math.floor(Math.random() * 1_000_000)).slice(-7);
+  await db.insert(users).values({
+    id, displayName: `حساب ${label}`, phoneCountryCode: "+962", phoneNumber: `78${digits}`, normalizedPhone: `+96278${digits}`,
+    accountCountry: "JO", activeMarketId: "JO", passwordHash: "x", phoneVerified: true,
+  });
+  return id;
+}
+
+await test("PA-10 premium ads gate: Bird campaigns and paid «روح بِع لي» are Go/Pro only; normal promotion stays open", async () => {
+  await setPolicy({ approved: true, goActive: true, proActive: true });
+  const free = await insertUser("مجاني");
+  const go = await insertUser("جو");
+  const [goProduct] = await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.name, "Plan advisor Go"))).limit(1);
+  await db.insert(businessSubscriptions).values({
+    id: randomUUID(), userId: go, marketId: "JO", planId: goProduct!.id, planNameSnapshot: "Go", priceMinorSnapshot: 5_000, currencyCodeSnapshot: "JOD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1,
+    entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "ACTIVE", idempotencyKey: `pa10-${randomUUID()}`, currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 86_400_000),
+  });
+  const previous = process.env.DINAR_PREMIUM_ADS_GATE;
+  try {
+    delete process.env.DINAR_PREMIUM_ADS_GATE;
+    assert.equal(await premiumAdsAllowed(free, market), true, "gate off by default: nothing changes");
+    await assertPremiumAdProductAllowed(free, market, "DEMAND_CAPTURE");
+    await assert.rejects(createBirdDraft({ actorId: free, market: market as never, listingId: randomUUID() }), (error: unknown) => error instanceof BirdError && error.status === 404);
+
+    process.env.DINAR_PREMIUM_ADS_GATE = "true";
+    assert.equal(await premiumAdsAllowed(free, market), false);
+    assert.equal(await premiumAdsAllowed(go, market), true, "a live Go subscription");
+    await assert.rejects(assertPremiumAdProductAllowed(free, market, "DEMAND_CAPTURE"), (error: unknown) => error instanceof PremiumAdsPlanRequired && error.status === 403);
+    await assertPremiumAdProductAllowed(go, market, "DEMAND_CAPTURE");
+    for (const type of ["FEATURED_LISTING", "SPONSORED_SEARCH", "HERO_BANNER", "SIDEBAR_AD", "VIP_LISTING"])
+      await assertPremiumAdProductAllowed(free, market, type); // every other paid promotion stays open to Free
+    await assert.rejects(
+      createBirdDraft({ actorId: free, market: market as never, listingId: randomUUID() }),
+      (error: unknown) => error instanceof BirdError && error.status === 403 && error.code === "PREMIUM_ADS_PLAN_REQUIRED",
+      "checked before anything is created",
+    );
+    await assert.rejects(createBirdDraft({ actorId: go, market: market as never, listingId: randomUUID() }), (error: unknown) => error instanceof BirdError && error.status === 404, "Go passes the gate (then ownership)");
+    const refused = await approveBirdCampaign({ actorId: free, market: market as never, id: randomUUID() });
+    assert.deepEqual(refused, { status: "REFUSED", code: "PREMIUM_ADS_PLAN_REQUIRED", message: PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN }, "no charge without Go/Pro");
+
+    assert.equal((await recommendPlanForPremiumAds("حملات جاسم الطائر", market))?.targetTier, "BUSINESS_GO", "the cheapest of Go/Pro");
+    const first = (await premiumAdsRefusalTurn("GO_SELL_PAID", "commerce", free, market as never)).result as { prompt: string; advice: Record<string, unknown> };
+    assert.equal(first.prompt, PREMIUM_ADS_REFUSAL.GO_SELL_PAID);
+    assert.equal((first.advice.planRecommendation as { trigger: string }).trigger, "PREMIUM_ADS");
+    const second = (await premiumAdsRefusalTurn("JASSIM_BIRD_CAMPAIGN", "sellerListingManagement", free, market as never)).result as { prompt: string; advice: Record<string, unknown> };
+    assert.equal(second.prompt, PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN, "the refusal stays");
+    assert.equal(second.advice.planRecommendation, undefined, "one PREMIUM_ADS card a day");
+    await setPolicy({ approved: true, goActive: false, proActive: false });
+    assert.equal(await recommendPlanForPremiumAds("حملات جاسم الطائر", market), null, "Go/Pro only proposed: no card");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_PREMIUM_ADS_GATE; else process.env.DINAR_PREMIUM_ADS_GATE = previous;
+  }
 });
 
 await test("cleanup: test policies removed", async () => {

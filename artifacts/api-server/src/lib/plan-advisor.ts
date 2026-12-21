@@ -17,7 +17,7 @@ import { aiUsagePolicyFor, allowanceForTier, ownerKeyOf, periodForTier, type AiU
 import { AI_RESOURCE_LABELS, AI_TIER_LABELS, type AiPlanTier, type AiUsageResource } from "./ai-usage-policy";
 import { BUSINESS_ENTITLEMENT_LABELS, businessPlans, planAiTier } from "./business";
 
-export const PLAN_ADVISOR_TRIGGERS = ["QUOTA_NEAR", "QUOTA_EXHAUSTED", "PULSE_ADVANCED"] as const;
+export const PLAN_ADVISOR_TRIGGERS = ["QUOTA_NEAR", "QUOTA_EXHAUSTED", "PULSE_ADVANCED", "PREMIUM_ADS"] as const;
 export type PlanAdvisorTrigger = (typeof PLAN_ADVISOR_TRIGGERS)[number];
 export const PLAN_ADVISOR_DISMISS_DAYS = 7;
 
@@ -116,26 +116,48 @@ function card(
  * any account; a plan that needs a verified business is never suggested from here. Null otherwise.
  */
 export async function recommendPlanForFeature(
-  trigger: Extract<PlanAdvisorTrigger, "PULSE_ADVANCED">,
+  trigger: FeatureTrigger,
   entitlement: string,
   market: MarketArg,
+): Promise<PlanRecommendation | null> {
+  return cheapestPlanCard(trigger, BUSINESS_ENTITLEMENT_LABELS[entitlement] ?? entitlement, market, (keys) => keys.includes(entitlement));
+}
+
+/**
+ * PR-3b: Jassim Bird campaigns and the paid «روح بِع لي» are Go/Pro only (DINAR_PREMIUM_ADS_GATE):
+ * the cheapest active, priced, any-account plan that carries the Go or Pro tier.
+ */
+export async function recommendPlanForPremiumAds(feature: string, market: MarketArg): Promise<PlanRecommendation | null> {
+  return cheapestPlanCard("PREMIUM_ADS", feature, market, (keys) => {
+    const tier = planAiTier(keys);
+    return tier === "BUSINESS_GO" || tier === "BUSINESS_PRO";
+  });
+}
+
+type FeatureTrigger = Extract<PlanAdvisorTrigger, "PULSE_ADVANCED" | "PREMIUM_ADS">;
+
+async function cheapestPlanCard(
+  trigger: FeatureTrigger,
+  feature: string,
+  market: MarketArg,
+  grants: (entitlements: readonly string[]) => boolean,
 ): Promise<PlanRecommendation | null> {
   const plans = await businessPlans(market).catch((): Awaited<ReturnType<typeof businessPlans>> => []);
   const plan = plans
     .filter((item) =>
-      item.businessEntitlements.includes(entitlement) &&
+      grants(item.businessEntitlements) &&
       (item.planStatus === undefined || item.planStatus === "ACTIVE") &&
       item.priceMinor > 0 &&
       (item.eligibility === undefined || item.eligibility === "AUTHENTICATED_ACCOUNT"))
     .sort((a, b) => a.priceMinor - b.priceMinor)[0];
   if (!plan) return null;
-  const feature = BUSINESS_ENTITLEMENT_LABELS[entitlement] ?? entitlement;
+  const name = plan.planName ?? plan.name;
   return {
     trigger,
     targetTier: ((tier) => (tier && tier !== "GUEST" ? tier : "PLAN"))(planAiTier(plan.businessEntitlements)),
-    title: plan.planName ?? plan.name,
+    title: name,
     reason: `طلبت «${feature}»، وهي غير مشمولة في حسابك الحالي.`,
-    feature: `${plan.planName ?? plan.name} تشمل ${feature}.`,
+    feature: `${name} تشمل ${feature}.`,
     limits: [],
     priceLabel: `${plan.priceLabel} لكل ${plan.durationDays} يومًا`,
     action: { kind: "SEND", label: "قارن الباقات", message: "اعرض الباقات" },
@@ -150,11 +172,20 @@ export async function planCardForFeature(
   entitlement: string,
   owner: AiUsageOwner,
 ): Promise<PlanRecommendation | undefined> {
+  return claimed(owner, () => recommendPlanForFeature(trigger, entitlement, owner.market as MarketArg));
+}
+
+/** The Go/Pro card for a premium ad refusal, or undefined (advisor off, no plan, shown today). */
+export async function planCardForPremiumAds(feature: string, owner: AiUsageOwner): Promise<PlanRecommendation | undefined> {
+  return claimed(owner, () => recommendPlanForPremiumAds(feature, owner.market as MarketArg));
+}
+
+async function claimed(owner: AiUsageOwner, recommend: () => Promise<PlanRecommendation | null>): Promise<PlanRecommendation | undefined> {
   if (!planAdvisorEnabled()) return undefined;
   try {
-    const recommendation = await recommendPlanForFeature(trigger, entitlement, owner.market as MarketArg);
+    const recommendation = await recommend();
     if (!recommendation) return undefined;
-    return (await claimPlanSuggestion(owner, trigger)) ? recommendation : undefined;
+    return (await claimPlanSuggestion(owner, recommendation.trigger)) ? recommendation : undefined;
   } catch {
     return undefined;
   }
