@@ -1,6 +1,6 @@
 /** Operator-owned declarations, not a claim of provider/live quality verification. No secrets. */
 import {z} from 'zod';
-const Name=z.string().regex(/^[A-Za-z0-9._:/-]{1,120}$/);
+const Name=z.string().regex(/^[A-Za-z0-9@._:/-]{1,120}$/);
 const Tag=z.string().regex(/^[A-Za-z0-9._:-]{1,40}$/);
 /** Spec §6 registry fields: all optional, all operator-declared and NOT live-verified (verification stays DECLARED_NOT_LIVE_VERIFIED). */
 const Benchmark=z.object({task:Tag,score:z.number().min(0).max(100),source:z.string().min(1).max(120),date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/)}).strict();

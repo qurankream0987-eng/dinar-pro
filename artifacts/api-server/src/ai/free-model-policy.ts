@@ -1,4 +1,4 @@
-const MODEL_ID = /^[A-Za-z0-9._:/-]{1,120}$/;
+const MODEL_ID = /^[A-Za-z0-9@._:/-]{1,120}$/;
 
 /**
  * Exact, owner-reviewed OpenRouter free-model allowlist. This deliberately does not accept
