@@ -1566,7 +1566,13 @@ function modelToolLoopLimits(agentLoop = false) {
     // G-08: the read-only agent loop may chain up to MAX_AGENT_HOPS reads; otherwise unchanged.
     maxToolCalls: agentLoop ? MAX_AGENT_HOPS : boundedPositiveInteger(process.env.DINAR_MODEL_TOOL_MAX_CALLS, 3, 3),
     toolTimeoutMs: boundedPositiveInteger(process.env.DINAR_MODEL_TOOL_TIMEOUT_MS, 3500, 10000),
-    totalTimeoutMs: boundedPositiveInteger(process.env.DINAR_MODEL_TOOL_LOOP_TIMEOUT_MS, 25000, 25000),
+    // Whole tool-loop deadline: its own variable, else the configured model timeout (default 25 s),
+    // capped at 60 s so a slower configured model (DINAR_MODEL_TIMEOUT_MS=45000) is not cut at 25 s.
+    totalTimeoutMs: boundedPositiveInteger(
+      process.env.DINAR_MODEL_TOOL_LOOP_TIMEOUT_MS,
+      boundedPositiveInteger(process.env.DINAR_MODEL_TIMEOUT_MS, 25000, 60000),
+      60000,
+    ),
   };
 }
 
