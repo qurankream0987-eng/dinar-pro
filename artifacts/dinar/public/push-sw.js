@@ -1,5 +1,5 @@
 /* G-15 push service worker: background notifications. Links are app paths only. */
-const SAFE = /^\/(?:account|offers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const SAFE = /^(?:\/account|\/offers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\/ai\?openSurface=deals(?:&inquiryId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)$/;
 const safeLink = (link) => (typeof link === "string" && SAFE.test(link) ? link : "/");
 self.addEventListener("push", (event) => {
   let payload = {};

@@ -21,8 +21,14 @@ export const PUSH_CATEGORIES = ["ACCOUNT", "TRUST", "SUPPORT", "BUYER_INTEREST",
 export type PushCategory = (typeof PUSH_CATEGORIES)[number];
 
 const TOKEN = /^[^\s]{20,4096}$/;
-/** The deal inbox inside the chat (deal thread PR-5). */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** The deal inbox inside the unified chat (deal thread PR-5). */
 export const DEAL_INBOX_LINK = "/ai?openSurface=deals";
+export function dealThreadLink(inquiryId?: string): string {
+  return inquiryId && UUID_RE.test(inquiryId)
+    ? `${DEAL_INBOX_LINK}&inquiryId=${inquiryId.toLowerCase()}`
+    : DEAL_INBOX_LINK;
+}
 
 /** Category, generic text and in-app link per template. The link uses at most one validated id. */
 const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; title: string; body: string; link: (data: Record<string, string>) => string }> = {
@@ -30,19 +36,20 @@ const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; 
   TRUST_APPEAL_UPDATED: { category: "TRUST", title: "جاسم", body: "تحديث على اعتراضك", link: () => "/account" },
   REPORT_RESOLVED: { category: "TRUST", title: "جاسم", body: "تمت مراجعة بلاغك", link: () => "/account" },
   SUPPORT_CASE_UPDATED: { category: "SUPPORT", title: "جاسم", body: "تحديث على طلب الدعم", link: () => "/account" },
-  BUYER_INTEREST: { category: "BUYER_INTEREST", title: "جاسم", body: "مشترٍ مهتم بعرضك", link: () => "/account" },
+  BUYER_INTEREST: { category: "BUYER_INTEREST", title: "جاسم", body: "مشترٍ مهتم بعرضك", link: (d) => dealThreadLink(d.inquiryId) },
   SUBSCRIPTION_RENEWAL_REMINDER: { category: "BILLING", title: "جاسم", body: "تذكير بتجديد الاشتراك", link: () => "/account" },
   OFFER_PUBLISHED: { category: "LISTINGS", title: "جاسم", body: "نُشر عرضك", link: (d) => `/offers/${d.listingId}` },
-  DEAL_MESSAGE: { category: "DEALS", title: "جاسم", body: "رسالة جديدة في محادثة صفقة", link: () => DEAL_INBOX_LINK },
-  DEAL_REMINDER: { category: "DEALS", title: "جاسم", body: "محادثة صفقة بانتظار ردك", link: () => DEAL_INBOX_LINK },
-  DEAL_AGREEMENT: { category: "DEALS", title: "جاسم", body: "اتفاق صفقة بانتظار تأكيدك", link: () => DEAL_INBOX_LINK },
-  DEAL_AGREED: { category: "DEALS", title: "جاسم", body: "تم تأكيد اتفاق الصفقة", link: () => DEAL_INBOX_LINK },
-  DEAL_EXPIRING: { category: "DEALS", title: "جاسم", body: "محادثة صفقة ستُغلق قريبًا لعدم وجود رسائل", link: () => DEAL_INBOX_LINK },
+  DEAL_MESSAGE: { category: "DEALS", title: "جاسم", body: "رسالة جديدة في محادثة صفقة", link: (d) => dealThreadLink(d.inquiryId) },
+  DEAL_REMINDER: { category: "DEALS", title: "جاسم", body: "محادثة صفقة بانتظار ردك", link: (d) => dealThreadLink(d.inquiryId) },
+  DEAL_AGREEMENT: { category: "DEALS", title: "جاسم", body: "اتفاق صفقة بانتظار تأكيدك", link: (d) => dealThreadLink(d.inquiryId) },
+  DEAL_AGREED: { category: "DEALS", title: "جاسم", body: "تم تأكيد اتفاق الصفقة", link: (d) => dealThreadLink(d.inquiryId) },
+  DEAL_EXPIRING: { category: "DEALS", title: "جاسم", body: "محادثة صفقة ستُغلق قريبًا لعدم وجود رسائل", link: (d) => dealThreadLink(d.inquiryId) },
 };
 
 /** Only allowlisted same-origin app paths; anything else falls back to the home screen. */
 export function safeDeepLink(path: string): string {
   if (path === DEAL_INBOX_LINK) return path;
+  if (/^\/ai\?openSurface=deals&inquiryId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path)) return path;
   return /^\/(?:account|offers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(path) ? path : "/";
 }
 
@@ -197,12 +204,44 @@ async function firebaseTransport(): Promise<PushTransport | null> {
   return cachedTransport;
 }
 
-export type PushOutcome = { status: "DISABLED" | "OPTED_OUT" | "NO_DEVICES" | "NOT_CONFIGURED" | "INVALID" } | { status: "SENT"; sent: number; pruned: number } | { status: "FAILED" };
+const PUSH_RATE_LIMIT_DEFAULT_MAX = 8;
+const PUSH_RATE_LIMIT_DEFAULT_WINDOW_MS = 10 * 60_000;
+const recentPushSends = new Map<string, number[]>();
+
+/** Tests only: clears the in-memory per-recipient push throttle window. */
+export function resetPushThrottleForTests(): void {
+  recentPushSends.clear();
+}
+
+export function shouldThrottlePush(
+  recipientId: string,
+  category: PushCategory,
+  nowMs = Date.now(),
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const max = Math.max(1, Number(env.PUSH_RATE_LIMIT_MAX || PUSH_RATE_LIMIT_DEFAULT_MAX) || PUSH_RATE_LIMIT_DEFAULT_MAX);
+  const windowMs = Math.max(1_000, Number(env.PUSH_RATE_LIMIT_WINDOW_MS || PUSH_RATE_LIMIT_DEFAULT_WINDOW_MS) || PUSH_RATE_LIMIT_DEFAULT_WINDOW_MS);
+  const key = `${recipientId}:${category}`;
+  const cutoff = nowMs - windowMs;
+  const kept = (recentPushSends.get(key) ?? []).filter((ts) => ts > cutoff);
+  if (kept.length >= max) {
+    recentPushSends.set(key, kept);
+    return true;
+  }
+  kept.push(nowMs);
+  recentPushSends.set(key, kept);
+  return false;
+}
+
+export type PushOutcome =
+  | { status: "DISABLED" | "OPTED_OUT" | "NO_DEVICES" | "NOT_CONFIGURED" | "INVALID" | "RATE_LIMITED" }
+  | { status: "SENT"; sent: number; pruned: number }
+  | { status: "FAILED" };
 
 /** Called from notifyUser after the template data is validated. Never throws. */
 export async function sendPushForNotification(
   input: { recipientId: string; templateKey: NotificationTemplateKey; data: Record<string, string> },
-  deps: { transport?: PushTransport; env?: NodeJS.ProcessEnv } = {},
+  deps: { transport?: PushTransport; env?: NodeJS.ProcessEnv; nowMs?: number } = {},
 ): Promise<PushOutcome> {
   if (!pushEnabled(deps.env)) return { status: "DISABLED" };
   try {
@@ -210,6 +249,10 @@ export async function sendPushForNotification(
     if (!template) return { status: "INVALID" };
     const prefs = await getPushPreferences(input.recipientId);
     if (!prefs[template.category]) return { status: "OPTED_OUT" };
+    if (shouldThrottlePush(input.recipientId, template.category, deps.nowMs, deps.env)) {
+      logger.info({ event: "dinar_push_rate_limited", template: input.templateKey, category: template.category }, "DINAR push rate limited");
+      return { status: "RATE_LIMITED" };
+    }
     const rows = await db.select({ token: pushTokens.token }).from(pushTokens).where(eq(pushTokens.userId, input.recipientId));
     if (!rows.length) return { status: "NO_DEVICES" };
     const transport = deps.transport ?? (await firebaseTransport());
