@@ -154,6 +154,12 @@ export const ModelTurnOutput = z
   .strict();
 export type ModelTurn = z.infer<typeof ModelTurnOutput>;
 
+/** Names of undeclared keys for the log only (bounded, sanitized): which extras a model adds, never their values. */
+export function undeclaredKeyNames(issue: { keys?: unknown }): string {
+  const keys = Array.isArray(issue.keys) ? issue.keys : [];
+  return keys.slice(0, 5).map((key) => String(key).replace(/[^A-Za-z0-9_]/g, "").slice(0, 32)).join(",");
+}
+
 export const MODEL_TOOL: ModelToolDefinition = {
   name: "dinarConversationTurn",
   description:
@@ -1119,7 +1125,7 @@ export async function interpretWithModel(
   }
   const parsed = ModelTurnOutput.safeParse(raw);
   if (!parsed.success) {
-    recordResult(false, "MALFORMED", call, undefined, parsed.error.issues.slice(0, 8).map((issue) => `${issue.path.join(".")}:${issue.code}`));
+    recordResult(false, "MALFORMED", call, undefined, parsed.error.issues.slice(0, 8).map((issue) => `${issue.path.join(".")}:${issue.code}${issue.code === "unrecognized_keys" ? `[${undeclaredKeyNames(issue)}]` : ""}`));
     return { ok: false, reason: "MALFORMED", modelCall: getCallMetadata(call) };
   }
   const turn = parsed.data;
