@@ -49,6 +49,7 @@ import {
 } from "../lib/business-profiles";
 import { buildListingUpdateBody, parseListingPriceMinor } from "../lib/listing-management";
 import type { ToolResult } from "./tool-registry";
+import { STORE_THEMES, storeThemeLabel, storeThemeOf, storeThemeRequest } from "../lib/store-theme";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -180,6 +181,7 @@ function setupPayload(business: BusinessProfile, access: BusinessAccess, extra: 
     canPublish: access.capabilities.has("business.catalog.publish"),
     missingField: step,
     prompt: SETUP_PROMPTS[step],
+    themeId: storeThemeOf(business.profile),
     ...extra,
   };
 }
@@ -441,8 +443,18 @@ async function resumeTurn(input: {
   if (business.status === "DRAFT") {
     return businessOutput("BUSINESS_SETUP", setupPayload(business, access), SETUP_PROMPTS[nextSetupStep(business)] ?? "");
   }
-  const listings = await businessListings(business, input.market.id);
-  const summary = await businessCatalogSummary(business, input.market.id);
+  return profileTurn(business, access, input.market, (summary) => `هذا نشاطك «${business.displayName}». ${summary.published} منتج منشور من ${summary.total}.`);
+}
+
+async function profileTurn(
+  business: BusinessProfile,
+  access: BusinessAccess,
+  market: Market,
+  prompt: string | ((summary: Awaited<ReturnType<typeof businessCatalogSummary>>) => string),
+  extra: Record<string, unknown> = {},
+): Promise<Turn> {
+  const listings = await businessListings(business, market.id);
+  const summary = await businessCatalogSummary(business, market.id);
   return businessOutput(
     "BUSINESS_PROFILE",
     {
@@ -457,12 +469,73 @@ async function resumeTurn(input: {
       identityStatus: business.identityStatus,
       ...accessPayload(access),
       summary,
-      listings: listings.slice(0, 12).map((row) => listingView(row, input.market)),
+      listings: listings.slice(0, 12).map((row) => listingView(row, market)),
       blockedReason: publicationNotice(access),
       publicPath: `/business/${business.id}`,
       allowedActions: access.capabilities.has("business.catalog.read") ? ["CATALOG", "ORDERS", "INSIGHTS"] : [],
+      themeId: storeThemeOf(business.profile),
+      ...extra,
     },
-    `هذا نشاطك «${business.displayName}». ${summary.published} منتج منشور من ${summary.total}.`,
+    typeof prompt === "string" ? prompt : prompt(summary),
+  );
+}
+
+// ─── Store theme (presentation only) ─────────────────────────────────────────
+
+const THEME_OPTIONS = STORE_THEMES.map((theme) => ({ id: theme.id, label: theme.label }));
+
+/**
+ * «غيّر ألوان متجري» shows the seven presets on the store's own card; naming one saves it on the
+ * store; «الألوان الافتراضية» clears it. Only someone who may manage the store's profile changes it.
+ */
+async function storeThemeTurn(input: {
+  actorId: string;
+  market: Market;
+  resolved: ResolvedBusiness;
+  request: NonNullable<ReturnType<typeof storeThemeRequest>>;
+}): Promise<Turn> {
+  const { business, access } = input.resolved;
+  if (!access.capabilities.has("business.profile.manage"))
+    return deniedTurn(access, "لا تملك صلاحية تغيير ألوان هذا النشاط.");
+  const show = (target: BusinessProfile, prompt: string, extra: Record<string, unknown>) =>
+    target.status === "DRAFT"
+      ? businessOutput("BUSINESS_SETUP", setupPayload(target, access, { ...extra, prompt }), prompt)
+      : profileTurn(target, access, input.market, prompt, extra);
+  if (input.request.kind === "PICK") {
+    const current = storeThemeOf(business.profile);
+    return show(
+      business,
+      `اختر ألوان متجرك «${business.displayName}»${current ? ` (الحالية: ${storeThemeLabel(current)})` : ""}. تتغير ألوان بطاقات متجرك فقط، ولا يتغير أي سعر أو منتج.`,
+      { themeOptions: THEME_OPTIONS },
+    );
+  }
+  const themeId = input.request.kind === "SET" ? input.request.id : undefined;
+  const [updated] = await db
+    .update(businessOperatingProfiles)
+    .set({
+      profile: themeId
+        ? sql`${businessOperatingProfiles.profile} || ${JSON.stringify({ themeId })}::jsonb`
+        : sql`${businessOperatingProfiles.profile} - 'themeId'`,
+      updatedAt: new Date(),
+    })
+    .where(and(eq(businessOperatingProfiles.id, business.id), eq(businessOperatingProfiles.marketId, input.market.id)))
+    .returning();
+  if (!updated) return deniedTurn(access, "تعذر حفظ ألوان المتجر؛ لم يتغير شيء.");
+  await recordBusinessAudit({
+    businessId: business.id,
+    actorId: input.actorId,
+    action: "STORE_THEME_SET",
+    resourceType: "BUSINESS_PROFILE",
+    resourceId: business.id,
+    detail: { themeId: themeId ?? null },
+  });
+  const saved = await businessWithD2Identity(updated);
+  return show(
+    saved,
+    themeId
+      ? `تم. صارت ألوان متجرك «${storeThemeLabel(themeId)}» على كل بطاقاته.`
+      : "تم. عادت ألوان متجرك إلى الألوان التلقائية لنوع نشاطك.",
+    {},
   );
 }
 
@@ -1755,6 +1828,9 @@ export async function executeBusinessTurn(input: {
     return selectionTurn(resolved.rows, "لديك أكثر من نشاط. اختر النشاط الذي تريد إدارته:");
   }
 
+  const theme = storeThemeRequest(text);
+  if (theme) return storeThemeTurn({ actorId, market: input.market, resolved, request: theme });
+
   const publishDraft = /^انشر\s+(?:المسوده|المسودة|مسوده|مسودة)\s*(\d+)?/u.test(text);
   if (publishDraft) {
     return publishDraftTurn({
@@ -1828,7 +1904,7 @@ export async function refreshBusinessPayload(
   if (!business) return undefined;
   const access = await resolveBusinessAccess({ business, actorId, marketId: market.id });
   if (access.actorClass === "NONE") return undefined;
-  const base = { ...accessPayload(access), businessId: business.id, name: business.displayName, status: business.status, identityStatus: business.identityStatus };
+  const base = { ...accessPayload(access), businessId: business.id, name: business.displayName, status: business.status, identityStatus: business.identityStatus, themeId: storeThemeOf(business.profile) };
   switch (payload.view) {
     case "SETUP":
       // A setup card for a business that is no longer a draft is a superseded step, not a state.

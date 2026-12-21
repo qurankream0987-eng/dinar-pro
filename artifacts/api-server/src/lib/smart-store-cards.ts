@@ -13,7 +13,8 @@ import { assertCheckoutAvailable } from "./commerce-mode";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { CardEvent, SmartStoreCard, type SmartMoney, type SmartSection } from "@workspace/api-zod/smart-store-card";
-import { businessProfiles, conversations, db, smartStoreCards } from "@workspace/db";
+import { businessOperatingProfiles, businessProfiles, conversations, db, smartStoreCards } from "@workspace/db";
+import { storeThemeOf } from "./store-theme";
 import { searchMarketplaceListings } from "./marketplace-listings";
 import { addMarketplaceCartItem } from "./marketplace-cart";
 import { formatMinorAmount, scaleOfCurrency } from "./commercial-policy";
@@ -212,11 +213,20 @@ export async function buildCardFromListings(market: Market, listingIds: readonly
     .from(businessProfiles)
     .where(and(eq(businessProfiles.ownerUserId, seller), eq(businessProfiles.marketId, market.id), eq(businessProfiles.verificationStatus, "VERIFIED")))
     .limit(1);
+  // The owner's chosen store colours (store-theme.ts) travel with every card of that store.
+  const [operating] = business
+    ? await db
+        .select({ profile: businessOperatingProfiles.profile })
+        .from(businessOperatingProfiles)
+        .where(and(eq(businessOperatingProfiles.d2BusinessId, business.id), eq(businessOperatingProfiles.marketId, market.id)))
+        .limit(1)
+    : [];
+  const themeId = storeThemeOf(operating?.profile);
   const card: SmartStoreCard = {
     cardId: randomUUID(),
     revision: 1,
     vertical: "GENERAL",
-    store: { name: own[0]!.sellerName.slice(0, 120) || "بائع", kind: business ? "BUSINESS" : "INDIVIDUAL", sponsored: own.some((listing) => listing.isSponsored), verified: Boolean(business), mode: "SELL_INSIDE_JASSIM" },
+    store: { name: own[0]!.sellerName.slice(0, 120) || "بائع", kind: business ? "BUSINESS" : "INDIVIDUAL", sponsored: own.some((listing) => listing.isSponsored), verified: Boolean(business), mode: "SELL_INSIDE_JASSIM", ...(themeId ? { themeId } : {}) },
     sections,
     primaryAction: { kind: "ADD_TO_CART", label: "إضافة إلى السلة" },
     status: "READY",
