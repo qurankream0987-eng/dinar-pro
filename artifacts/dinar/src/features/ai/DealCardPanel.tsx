@@ -7,6 +7,7 @@ import { useState } from "react";
 import { Timeline } from "./surface/primitives";
 import { deriveDealStages } from "./deal-card-stages";
 import type { AgreementDiffItem } from "../agreement-diff";
+import { commerceV2Ui } from "@/lib/commerce-mode";
 
 type DealMethod = { code: string; label: string; kind: "DIRECT" | "COD"; available?: boolean; reason?: string; standing?: string; standingLabel?: string; requiresMerchantCheckout?: boolean };
 export type DealPaymentRecommendation = {
@@ -85,7 +86,7 @@ export function DealTermsSection({ terms, viewerRole, reference, active, onSend 
   const party = (role: "BUYER" | "SELLER") => (role === viewerRole ? "أنت" : role === "SELLER" ? "البائع" : "المشتري");
   const agreed = current?.status === "AGREED" && !current.outdated;
   return (
-    <div data-testid="deal-terms" data-terms-status={current?.status ?? "NONE"} className={`mt-4 rounded-xl border p-3 text-sm ${agreed ? "border-emerald-500/40" : current?.outdated ? "border-amber-500/50" : "border-border"}`}>
+    <div data-testid="deal-terms" data-terms-status={current?.status ?? "NONE"} className={`mt-4 rounded-xl border p-3 text-sm ${commerceV2Ui ? "glass-card " : ""}${agreed ? "border-emerald-500/40" : current?.outdated ? "border-amber-500/50" : "border-border"}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="font-medium">الاتفاق النهائي{current ? <span className="text-muted-foreground"> · النسخة {current.version}</span> : null}</p>
         {current && <span role="status" data-testid="deal-terms-status" className={`rounded-full px-2 py-0.5 text-xs font-medium ${agreed ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-700 dark:text-amber-300"}`}>{current.statusLabel}</span>}
