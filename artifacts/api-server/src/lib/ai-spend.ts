@@ -92,7 +92,9 @@ function placeholderPricesAllowed(env: NodeJS.ProcessEnv = process.env) {
   return !spendRequired(env) && (env.NODE_ENV === "development" || env.NODE_ENV === "test");
 }
 
-const SAFE_NAME = /^[A-Za-z0-9._:/-]{1,120}$/;
+// "@" is allowed: Cloudflare Workers AI model IDs are "@cf/<vendor>/<model>".
+const SAFE_NAME = /^[A-Za-z0-9@._:/-]{1,120}$/;
+export const isSafeModelName = (value: string) => SAFE_NAME.test(value);
 const safeName = (value: string | undefined, fallback = "UNKNOWN") => (value && SAFE_NAME.test(value) ? value : fallback);
 const count = (value: number | undefined) => (Number.isInteger(value) && value! > 0 ? Math.min(value!, 2_000_000_000) : 0);
 
