@@ -64,6 +64,7 @@ import { normalizeSearch } from "./search-context";
 import { findOrdinalMention, foldArabicLetters, normalizeDigits, parseResultReference } from "./arabic-normalization";
 import { promotionIntent } from "./intent";
 import { aiUsageSummary } from "../lib/ai-usage";
+import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
 import { plansCardPrompt, plansCardView, usageCardPrompt, usageCardView, usageProjection } from "./usage-turn";
 import { AI_USAGE_QUESTION } from "./usage-intent";
 import { resumeConversationDraftById } from "./draft-actions";
@@ -1667,6 +1668,25 @@ async function pulse(text: string, message: string, actorId: string, market: Mar
   const allowed = business ? policy.businessPulseWindows : policy.freePulseWindows;
   if (!allowed.includes(window) || (compare && !business)) {
     // Server entitlement, not the client, decides; the free tier keeps its basic pulse.
+    const what = compare ? "مقارنة الفترات" : `نبض السوق لفترة ${window}`;
+    if (planAdvisorEnabled()) {
+      // Plan advisor: the plan that actually grants the advanced pulse (Go/Pro by default), named by
+      // the server, at most once a day; otherwise an honest notice that names no plan.
+      const planRecommendation = await planCardForFeature("PULSE_ADVANCED", "MARKET_PULSE_ADVANCED", { kind: "USER", userId: actorId, market });
+      return {
+        tool: "commerce",
+        version: 1,
+        result: {
+          kind: "SURFACE",
+          surface: "ADVICE",
+          resultSetId: randomUUID(),
+          query: { kind: "CONVERSATION", ownerId: actorId },
+          listings: [],
+          advice: { kind: "CLARIFICATION_REQUIRED", scope: "CONVERSATION", ...(planRecommendation ? { planRecommendation } : {}) },
+          prompt: `${what} غير مشمول في حسابك الحالي. يمكنك رؤية النبض الأساسي (${policy.freePulseWindows.join("، ")}) مجانًا.`,
+        },
+      };
+    }
     const plans = await businessPlans(market);
     return turnFor(
       { kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_PLAN_REVIEW", upsell: true, notice: "هذه الفترة أو المقارنة من مزايا جاسم بزنس." },
