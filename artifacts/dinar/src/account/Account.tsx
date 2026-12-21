@@ -89,9 +89,17 @@ export async function api(
   return result;
 }
 
+/** A 200 whose body is not a market list (cut-off or unparsed JSON) is an error, so it is retried. */
+export function requireMarketList(result: unknown): Market[] {
+  if (!Array.isArray(result)) throw new Error("تعذر تحميل الأسواق. حاول مرة أخرى.");
+  return result as Market[];
+}
+
 type AccountContext = {
   user: User | null;
   markets: Market[];
+  /** The market list could not be loaded (after retries). */
+  marketsFailed: boolean;
   market?: Market;
   /** A guest picked this market themselves (false: the default shown to new visitors). */
   marketChosen: boolean;
@@ -210,8 +218,9 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   }, [revalidateIdentity]);
   const markets = useQuery<Market[]>({
     queryKey: ["markets"],
-    queryFn: () => api("/markets"),
+    queryFn: () => api("/markets").then(requireMarketList),
     staleTime: 5 * 60000,
+    retry: 3,
   });
   const user = me.data?.user ?? null;
   const currentMarketId = user?.activeMarketId ?? me.data?.marketId ?? DEFAULT_MARKET;
@@ -250,6 +259,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
       value={{
         user,
         markets: markets.data ?? [],
+        marketsFailed: markets.isError,
         market: markets.data?.find((m) => m.id === currentMarketId),
         marketChosen: me.data?.marketChosen === true,
         checkoutEnabled: me.data?.commerceMode === "CHECKOUT",
