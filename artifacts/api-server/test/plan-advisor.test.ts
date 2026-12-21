@@ -9,7 +9,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { businessSubscriptions, commercialPolicies, db, planAdvisorState, promotionProducts, users } from "@workspace/db";
+import { businessSubscriptions, commercialPolicies, db, planAdvisorDailyStats, planAdvisorState, promotionProducts, users } from "@workspace/db";
+import { readFile } from "node:fs/promises";
 import app from "../src/app";
 import { marketFor } from "../src/lib/markets";
 import { AI_RESOURCE_LABELS, DEFAULT_AI_USAGE_POLICY } from "../src/lib/ai-usage-policy";
@@ -23,6 +24,7 @@ import { assertPremiumAdProductAllowed, premiumAdsAllowed, PremiumAdsPlanRequire
 import { approveBirdCampaign, BirdError, createBirdDraft } from "../src/lib/ads/jassim-bird";
 import { premiumAdsRefusalTurn } from "../src/ai/premium-ads-turn";
 import { recommendPlanForPremiumAds } from "../src/lib/plan-advisor";
+import { GUEST_BIRD_SIGNUP_MESSAGE } from "../src/ai/jassim-bird-turn";
 import { usageRefusalTurn } from "../src/ai/smart-turn";
 import { PLAN_HINT_MARKER } from "../src/ai/usage-turn";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -279,6 +281,67 @@ await test("PA-10 premium ads gate: Bird campaigns and paid «روح بِع لي
     assert.equal(second.advice.planRecommendation, undefined, "one PREMIUM_ADS card a day");
     await setPolicy({ approved: true, goActive: false, proActive: false });
     assert.equal(await recommendPlanForPremiumAds("حملات جاسم الطائر", market), null, "Go/Pro only proposed: no card");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_PREMIUM_ADS_GATE; else process.env.DINAR_PREMIUM_ADS_GATE = previous;
+  }
+});
+
+await test("PA-9 a visitor asking for Jassim Bird gets the free sign-up card and no Bird content", async () => {
+  const ask = (message: string) =>
+    fetch(`${base}/ai/preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Forwarded-For": "203.0.113.77", cookie: "bdinar_guest_market=JO" },
+      body: JSON.stringify({ message, marketId: "JO" }),
+    }).then(async (response) => ({ status: response.status, raw: await response.text() }));
+  const previous = process.env.DINAR_JASSIM_ADS;
+  process.env.DINAR_JASSIM_ADS = "true";
+  try {
+    for (const message of ["أريد حملة جاسم الطائر", "ابي العب جاسم الطائر", "أنشئ حملة الطائر لمنتجي"]) {
+      const reply = await ask(message);
+      assert.equal(reply.status, 200, message);
+      assert.ok(reply.raw.includes(GUEST_BIRD_SIGNUP_MESSAGE.slice(0, 30)), message);
+      assert.match(reply.raw, /"surface":"AUTH"/u);
+      assert.match(reply.raw, /"authMode":"REGISTER"/u);
+      assert.doesNotMatch(reply.raw, /JASSIM_BIRD/u, "no Bird card before sign-up");
+    }
+    process.env.DINAR_JASSIM_ADS = "false";
+    assert.ok(!(await ask("أريد حملة جاسم الطائر")).raw.includes(GUEST_BIRD_SIGNUP_MESSAGE.slice(0, 30)), "Bird off: no Bird sign-up text");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_JASSIM_ADS; else process.env.DINAR_JASSIM_ADS = previous;
+  }
+});
+
+await test("PA-11 analytics: text-free daily counts of SHOWN, DISMISSED and ACTION; admin only", async () => {
+  await setPolicy({ approved: false, goActive: false, proActive: false });
+  const day = new Date().toISOString().slice(0, 10);
+  const count = async (event: string) =>
+    (await db.select().from(planAdvisorDailyStats).where(and(eq(planAdvisorDailyStats.day, day), eq(planAdvisorDailyStats.trigger, "QUOTA_EXHAUSTED"), eq(planAdvisorDailyStats.target, "FREE"), eq(planAdvisorDailyStats.event, event))))[0]?.count ?? 0;
+  const before = { shown: await count("SHOWN"), dismissed: await count("DISMISSED"), action: await count("ACTION") };
+  assert.equal((await planCardForRefusal(refusal("GUEST"), guest()))?.targetTier, "FREE");
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(await count("SHOWN"), before.shown + 1, "the server counts what it showed");
+  const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  assert.equal((await post("/ai/plan-advisor/dismiss", { trigger: "QUOTA_EXHAUSTED", target: "FREE" })).status, 200);
+  assert.equal(await count("DISMISSED"), before.dismissed + 1);
+  assert.equal((await post("/ai/plan-advisor/event", { trigger: "QUOTA_EXHAUSTED", target: "FREE", event: "ACTION" })).status, 204);
+  assert.equal(await count("ACTION"), before.action + 1);
+  assert.equal((await post("/ai/plan-advisor/event", { trigger: "QUOTA_EXHAUSTED", target: "FREE", event: "SHOWN" })).status, 400, "the client cannot inflate SHOWN");
+  assert.equal((await post("/ai/plan-advisor/event", { trigger: "QUOTA_EXHAUSTED", target: "FREE", event: "ACTION", text: "hi" })).status, 400, "no extra fields, no text");
+  assert.deepEqual(Object.keys((await db.select().from(planAdvisorDailyStats).limit(1))[0]!).sort(), ["count", "day", "event", "target", "trigger"], "counts only: no user, guest or conversation");
+  assert.ok([401, 403].includes((await fetch(`${base}/admin/plan-advisor/stats`)).status), "admin only");
+});
+
+await test("PA-12 normal paid promotion never consumes or checks the AI allowance (open to Free past its quota)", async () => {
+  for (const file of ["../src/lib/promotions.ts", "../src/lib/promotion-payments.ts", "../src/lib/promotion-campaigns.ts"]) {
+    const source = await readFile(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(source, /reserveAiUsage|aiUsageSummary|from "\.\/ai-usage"/u, `${file} is independent of the AI allowance`);
+  }
+  const free = await insertUser("ترويج");
+  const previous = process.env.DINAR_PREMIUM_ADS_GATE;
+  process.env.DINAR_PREMIUM_ADS_GATE = "true";
+  try {
+    for (const type of ["FEATURED_LISTING", "VIP_LISTING", "REFRESH_LISTING", "SPONSORED_SEARCH", "SPONSORED_RECOMMENDATION", "HERO_BANNER", "SIDEBAR_AD", "PROMOTION_BUNDLE"])
+      await assertPremiumAdProductAllowed(free, market, type);
   } finally {
     if (previous === undefined) delete process.env.DINAR_PREMIUM_ADS_GATE; else process.env.DINAR_PREMIUM_ADS_GATE = previous;
   }

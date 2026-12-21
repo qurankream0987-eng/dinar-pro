@@ -464,6 +464,14 @@ async function playAnswer(actorId: string, exposureId: string, answer: string) {
   );
 }
 
+/** A visitor's message about Jassim Bird (flag on): answered with the sign-up card, never with content. */
+export function isGuestJassimBirdMessage(message: string): boolean {
+  return jassimBirdEnabled() && BIRD_NAME.test(normalizeBirdText(message));
+}
+
+export const GUEST_BIRD_SIGNUP_MESSAGE =
+  "جاسم الطائر متاح بعد التسجيل: أنشئ حسابًا مجانيًا من البطاقة أدناه لتلعب التحديات وتربح الجوائز، أو لتطلق حملة لمنتجك. لم أبدأ أي تحدٍّ ولم أعرض أي حملة.";
+
 // ─── The turn ────────────────────────────────────────────────────────────────
 
 export async function executeJassimBirdTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }) {

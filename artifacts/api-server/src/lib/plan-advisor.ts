@@ -12,7 +12,7 @@
  *   that explains why something stopped is always shown, with or without a card.
  */
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
-import { db, planAdvisorState } from "@workspace/db";
+import { db, planAdvisorDailyStats, planAdvisorState } from "@workspace/db";
 import { aiUsagePolicyFor, allowanceForTier, ownerKeyOf, periodForTier, type AiUsageOwner, type AiUsageRefusal } from "./ai-usage";
 import { AI_RESOURCE_LABELS, AI_TIER_LABELS, type AiPlanTier, type AiUsageResource } from "./ai-usage-policy";
 import { BUSINESS_ENTITLEMENT_LABELS, businessPlans, planAiTier } from "./business";
@@ -20,6 +20,9 @@ import { BUSINESS_ENTITLEMENT_LABELS, businessPlans, planAiTier } from "./busine
 export const PLAN_ADVISOR_TRIGGERS = ["QUOTA_NEAR", "QUOTA_EXHAUSTED", "PULSE_ADVANCED", "PREMIUM_ADS"] as const;
 export type PlanAdvisorTrigger = (typeof PLAN_ADVISOR_TRIGGERS)[number];
 export const PLAN_ADVISOR_DISMISS_DAYS = 7;
+export const PLAN_ADVISOR_TARGETS = ["FREE", "BUSINESS_GO", "BUSINESS_PRO", "PLAN"] as const;
+export const PLAN_ADVISOR_EVENTS = ["SHOWN", "DISMISSED", "ACTION"] as const;
+export type PlanAdvisorEvent = (typeof PLAN_ADVISOR_EVENTS)[number];
 
 export function planAdvisorEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.DINAR_PLAN_ADVISOR === "true";
@@ -185,10 +188,43 @@ async function claimed(owner: AiUsageOwner, recommend: () => Promise<PlanRecomme
   try {
     const recommendation = await recommend();
     if (!recommendation) return undefined;
-    return (await claimPlanSuggestion(owner, recommendation.trigger)) ? recommendation : undefined;
+    return (await claimPlanSuggestion(owner, recommendation.trigger)) ? shown(recommendation) : undefined;
   } catch {
     return undefined;
   }
+}
+
+function shown(recommendation: PlanRecommendation): PlanRecommendation {
+  void countPlanAdvisorEvent(recommendation.trigger, recommendation.targetTier, "SHOWN");
+  return recommendation;
+}
+
+/**
+ * PR-4 analytics: one daily counter per trigger, suggested plan and event. Counts only: no owner,
+ * guest, conversation or text is stored. Never throws; a lost count never fails a reply.
+ */
+export async function countPlanAdvisorEvent(trigger: PlanAdvisorTrigger, target: PlanRecommendation["targetTier"], event: PlanAdvisorEvent, now = new Date()): Promise<void> {
+  try {
+    await db
+      .insert(planAdvisorDailyStats)
+      .values({ day: now.toISOString().slice(0, 10), trigger, target, event, count: 1 })
+      .onConflictDoUpdate({
+        target: [planAdvisorDailyStats.day, planAdvisorDailyStats.trigger, planAdvisorDailyStats.target, planAdvisorDailyStats.event],
+        set: { count: sql`${planAdvisorDailyStats.count} + 1` },
+      });
+  } catch {
+    // analytics only
+  }
+}
+
+/** The last `days` days of counts, newest first (admin view). */
+export async function planAdvisorStats(days = 30, now = new Date()) {
+  const since = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  return db
+    .select()
+    .from(planAdvisorDailyStats)
+    .where(sql`${planAdvisorDailyStats.day} >= ${since}`)
+    .orderBy(sql`${planAdvisorDailyStats.day} DESC`, planAdvisorDailyStats.trigger, planAdvisorDailyStats.target, planAdvisorDailyStats.event);
 }
 
 const today = (now: Date) => now.toISOString().slice(0, 10);
@@ -230,7 +266,7 @@ export async function planCardForRefusal(refusal: AiUsageRefusal, owner: AiUsage
   try {
     const recommendation = await recommendPlanForRefusal(refusal, owner.market as MarketArg);
     if (!recommendation) return undefined;
-    return (await claimPlanSuggestion(owner, recommendation.trigger)) ? recommendation : undefined;
+    return (await claimPlanSuggestion(owner, recommendation.trigger)) ? shown(recommendation) : undefined;
   } catch {
     return undefined; // a suggestion is never worth failing the reply
   }

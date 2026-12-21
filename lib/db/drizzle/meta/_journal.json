@@ -834,6 +834,13 @@
       "when": 1797840180000,
       "tag": "0118_plan_advisor_state",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1797840240000,
+      "tag": "0119_plan_advisor_daily_stats",
+      "breakpoints": true
     }
   ]
 }

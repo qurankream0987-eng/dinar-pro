@@ -40,12 +40,22 @@ export function PlanRecommendationCard({ card, active = false, onSend }: { card:
         method: "POST",
         credentials: "include",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ trigger: card.dismiss.trigger }),
+        body: JSON.stringify({ trigger: card.dismiss.trigger, target: card.targetTier }),
       });
     } catch {
       // Hidden here either way; the server's once-a-day limit still holds.
     }
     setState("DISMISSED");
+  };
+  // Counts only (PR-4): which card's action was used; no text, nothing about the conversation.
+  const countAction = () => {
+    void fetch("/api/ai/plan-advisor/event", {
+      method: "POST",
+      credentials: "include",
+      keepalive: true,
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ trigger: card.dismiss.trigger, target: card.targetTier, event: "ACTION" }),
+    }).catch(() => undefined);
   };
   const href = card.action.kind === "REGISTER" && card.action.href.startsWith("/") && !card.action.href.startsWith("//") ? card.action.href : "/register";
   return (
@@ -68,12 +78,12 @@ export function PlanRecommendationCard({ card, active = false, onSend }: { card:
       <p className="mt-2 text-xs text-muted-foreground">{card.note}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {card.action.kind === "REGISTER" ? (
-          <a href={href} className="inline-flex items-center rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground" data-testid="plan-recommendation-action">
+          <a href={href} onClick={countAction} className="inline-flex items-center rounded-lg bg-primary px-3 py-1.5 text-sm font-semibold text-primary-foreground" data-testid="plan-recommendation-action">
             {card.action.label}
           </a>
         ) : (
           active && onSend && (
-            <Button size="sm" variant="secondary" onClick={() => onSend((card.action as { message: string }).message)} data-testid="plan-recommendation-action">
+            <Button size="sm" variant="secondary" onClick={() => { countAction(); onSend((card.action as { message: string }).message); }} data-testid="plan-recommendation-action">
               {card.action.label}
             </Button>
           )
