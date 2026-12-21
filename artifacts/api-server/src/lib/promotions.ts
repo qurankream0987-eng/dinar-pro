@@ -13,7 +13,7 @@
  *
  * Disabled plans: no new purchases; campaigns already bought keep their own window.
  */
-import { assertPremiumAdProductAllowed } from "./premium-ads-gate";
+import { assertPremiumAdProductAllowed, subscriberPromotionPrice } from "./premium-ads-gate";
 import { paidAdsExclusion } from "./publication-requirements";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
@@ -568,11 +568,10 @@ export async function reviewPromotion(input: {
   const { offer, sellerStatus } = await ownedOffer(input.actorId, input.market, input.listingId);
   const eligible = await listingPromotionEligibility(offer, sellerStatus, input.market);
   if (!eligible.ok) throw fail(409, eligible.reason);
-  const plan = (await enabledPlansFor(input.market, eligible.categoryId)).find(
-    (row) => row.id === input.productId,
-  );
-  if (!plan) throw fail(404, "خطة الترويج غير متاحة لهذا العرض والسوق");
-  await assertPremiumAdProductAllowed(input.actorId, input.market, plan.productType);
+  const listed = (await enabledPlansFor(input.market, eligible.categoryId)).find((row) => row.id === input.productId);
+  if (!listed) throw fail(404, "خطة الترويج غير متاحة لهذا العرض والسوق");
+  await assertPremiumAdProductAllowed(input.actorId, input.market, listed.productType);
+  const plan = await subscriberPromotionPrice(listed, input.actorId, input.market, (await getCommercialPolicy(input.market.id)).subscriberPromotionDiscountBps);
   const live = await liveCampaignFor(offer.id);
   if (live && effectivePromotionStatus(live, new Date()) !== "EXPIRED")
     throw fail(409, "لدى العرض ترويج قائم بالفعل");
@@ -627,11 +626,12 @@ export async function purchasePromotion(input: {
         throw fail(403, "حسابك مقيّد حاليًا ولا يمكن شراء ترويج جديد.");
       const eligible = await listingPromotionEligibility(offer, sellerStatus, input.market, tx);
       if (!eligible.ok) throw fail(409, eligible.reason);
-      const plan = (await enabledPlansFor(input.market, eligible.categoryId, tx)).find(
+      const listed = (await enabledPlansFor(input.market, eligible.categoryId, tx)).find(
         (row) => row.id === input.productId,
       );
-      if (!plan) throw fail(404, "خطة الترويج غير متاحة لهذا العرض والسوق");
-      await assertPremiumAdProductAllowed(input.actorId, input.market, plan.productType);
+      if (!listed) throw fail(404, "خطة الترويج غير متاحة لهذا العرض والسوق");
+      await assertPremiumAdProductAllowed(input.actorId, input.market, listed.productType);
+      const plan = await subscriberPromotionPrice(listed, input.actorId, input.market, (await getCommercialPolicy(input.market.id, tx)).subscriberPromotionDiscountBps);
       await expireStalePromotions({ listingId: offer.id, tx });
       if (await liveCampaignFor(offer.id, tx)) throw fail(409, "لدى العرض ترويج قائم بالفعل");
       const now = new Date();
@@ -1113,6 +1113,8 @@ export type CommercialPurchaseReview = {
   autoRenew: false;
   failure?: string;
   failureCode?: string;
+  /** Go/Pro subscriber price: «سعر المشترك: خصم 20% من 10.000 JOD». */
+  subscriberDiscountNote?: string;
 };
 
 type PurchaseInput = {
@@ -1125,9 +1127,11 @@ type PurchaseInput = {
 };
 
 async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false) {
-  const product = await effectiveProduct(input.market, input.productId, tx);
-  if (product.productType === "DINAR_BUSINESS") throw fail(400, "اشتراك جاسم بزنس له مراجعة خاصة", "WRONG_FLOW");
-  await assertPremiumAdProductAllowed(input.actorId, input.market, product.productType);
+  const base = await effectiveProduct(input.market, input.productId, tx);
+  if (base.productType === "DINAR_BUSINESS") throw fail(400, "اشتراك جاسم بزنس له مراجعة خاصة", "WRONG_FLOW");
+  await assertPremiumAdProductAllowed(input.actorId, input.market, base.productType);
+  // Go/Pro subscriber price (policy bps, 0 by default): every later use (amount, ledger, snapshot) reads this.
+  const product = await subscriberPromotionPrice(base, input.actorId, input.market, (await getCommercialPolicy(input.market.id, tx)).subscriberPromotionDiscountBps);
   const isListingProduct = (LISTING_PRODUCT_TYPES as readonly string[]).includes(product.productType);
   let listing: { offer: OfferRowData; sellerStatus: string } | undefined;
   let listingCategoryId: string | undefined;
@@ -1211,6 +1215,9 @@ export async function reviewCommercialPurchase(input: PurchaseInput): Promise<Co
         ? product.entitlementExpiryDays ? `تنتهي الوحدات غير المستخدمة بعد ${product.entitlementExpiryDays} يومًا` : "لا تاريخ انتهاء للوحدات"
         : `ينتهي بعد ${durationDays} ${durationDays === 1 ? "يوم" : "أيام"} دون تجديد تلقائي`,
     ...(product.productType === "DEMAND_CAPTURE" ? { privacyNote: DEMAND_PRIVACY_NOTE, pitch: DEMAND_CAPTURE_PITCH } : {}),
+    ...("basePriceMinor" in product && product.basePriceMinor !== undefined && product.subscriberDiscountBps
+      ? { subscriberDiscountNote: `سعر المشترك: خصم ${product.subscriberDiscountBps / 100}% من ${f(product.basePriceMinor)}` }
+      : {}),
     paymentMode: "TEST_NO_TRANSFER",
     autoRenew: false,
   };

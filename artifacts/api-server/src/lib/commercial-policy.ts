@@ -57,6 +57,11 @@ export const CommercialPolicySchema = z
     rawEventRetentionDays: z.number().int().min(1).max(365),
     demandSignalRetentionDays: z.number().int().min(1).max(365),
     /** Sponsored Conversation, WELCOME placement: cards on an empty new conversation (never more than 2). */
+    /**
+     * Owner decision 2026-12-21: Go/Pro subscribers pay this much less (basis points) for fixed-price
+     * paid promotion; everyone else pays the base price. 0 (default) changes no price; 2000 = 20%.
+     */
+    subscriberPromotionDiscountBps: z.number().int().min(0).max(5_000),
     welcomeSponsoredSlots: z.number().int().min(0).max(3),
     /** Newly created conversations per viewer per 24 h that may show welcome cards at all. */
     welcomeSponsoredDailyConversations: z.number().int().min(0).max(20),
@@ -142,6 +147,7 @@ export const DEFAULT_COMMERCIAL_POLICY: CommercialPolicy = {
   businessPulseInsightLimit: 10,
   rawEventRetentionDays: 90,
   demandSignalRetentionDays: 90,
+  subscriberPromotionDiscountBps: 0,
   welcomeSponsoredSlots: 2,
   welcomeSponsoredDailyConversations: 3,
   demandRequestRetentionDays: 30,
