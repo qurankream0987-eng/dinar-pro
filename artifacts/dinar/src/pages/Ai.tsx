@@ -60,6 +60,12 @@ const UsageSidebarCard = lazy(() =>
   })),
 );
 
+const ChatPushPromptCard = lazy(() =>
+  import("@/components/ChatPushPromptCard").then((m) => ({
+    default: m.ChatPushPromptCard,
+  })),
+);
+
 const MessageBubble = lazy(() =>
   import("@/features/ai/ConversationContent").then((m) => ({
     default: m.MessageBubble,
@@ -2497,6 +2503,11 @@ export default function AiPage() {
           phase="RECOVERABLE_ERROR"
           testId="conversation-verifying-banner"
         />
+      )}
+      {user && (
+        <Suspense fallback={null}>
+          <ChatPushPromptCard userId={user.id} />
+        </Suspense>
       )}
       {chatComposer}
           {/* Public legal notice for visitors: one discreet line under the composer instead of a block
