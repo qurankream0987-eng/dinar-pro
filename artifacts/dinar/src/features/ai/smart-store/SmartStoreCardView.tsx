@@ -557,7 +557,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
   const scopeDir = dir === "ltr" ? "ltr" : "rtl";
 
   return (
-    <StoreThemeScope sector={blueprint.sector} themeId={themeId} dir={scopeDir}>
+    <StoreThemeScope sector={blueprint.sector} themeId={themeId ?? card.store.themeId} dir={scopeDir}>
     <section
       dir={dir}
       aria-label={card.store.name}

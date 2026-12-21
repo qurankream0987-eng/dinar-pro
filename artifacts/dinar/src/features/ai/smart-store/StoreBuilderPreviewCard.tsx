@@ -6,9 +6,13 @@ import { StoreThemeScope } from "./StoreThemeScope";
 import { SmartStoreHeader } from "./SmartStoreHeader";
 import {
   resolveDomainBlueprint,
+  STORE_THEME_PRESETS,
   type StoreSector,
   type StoreThemePresetId,
 } from "./domain-blueprints";
+
+const presetOf = (value: unknown): StoreThemePresetId | undefined =>
+  typeof value === "string" && value in STORE_THEME_PRESETS ? (value as StoreThemePresetId) : undefined;
 
 export interface StoreBuilderPreviewCardProps {
   /** Authoritative server business payload (D3-A). */
@@ -76,7 +80,7 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
   const draftsCount = Array.isArray(business.drafts) ? business.drafts.length : undefined;
 
   return (
-    <StoreThemeScope sector={blueprint.sector} themeId={themeOverride} dir={dir}>
+    <StoreThemeScope sector={blueprint.sector} themeId={themeOverride ?? presetOf(business.themeId)} dir={dir}>
       <UnifiedCardShell
         label={storeName}
         size="WIDE"
@@ -176,6 +180,34 @@ export const StoreBuilderPreviewCard = memo(function StoreBuilderPreviewCard({
               </span>
             )}
           </div>
+
+          {/* Store theme by speech: the server lists the presets; a choice is sent as words. */}
+          {business.themeOptions && business.themeOptions.length > 0 && (
+            <div className="space-y-1.5" data-testid="store-theme-options" role="group" aria-label={isEn ? "Store colours" : "ألوان المتجر"}>
+              <div className="flex flex-wrap gap-1.5">
+                {business.themeOptions.map((option) => {
+                  const preset = presetOf(option.id);
+                  if (!preset) return null;
+                  const current = presetOf(business.themeId) === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      data-testid="store-theme-option"
+                      data-theme={preset}
+                      aria-pressed={current}
+                      disabled={!active || !onSend}
+                      onClick={() => onSend?.(`ألوان متجري: ${option.label}`)}
+                      className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border/70 bg-background px-3 py-1.5 text-xs font-medium text-foreground transition hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 disabled:opacity-60 aria-pressed:border-foreground"
+                    >
+                      <span aria-hidden="true" className="h-4 w-4 rounded-full border border-border" style={{ backgroundColor: STORE_THEME_PRESETS[preset].accentHex }} />
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Conversational Revision Shortcuts */}
           {active && onSend && (

@@ -110,6 +110,9 @@ export type BusinessPayload = {
   stale?: boolean;
   empty?: boolean;
   allowedActions?: string[];
+  /** The store's saved colours (one of the seven presets) and, when the owner asked, the choices. */
+  themeId?: string;
+  themeOptions?: Array<{ id: string; label: string }>;
 };
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -133,6 +136,7 @@ export function normalizeBusiness(value: unknown, surface: string): BusinessPayl
     return null;
   if (!itemsOf(value.listings, "listingId") || !itemsOf(value.drafts, "draftId")) return null;
   if (!itemsOf(value.orders, "orderId") || !itemsOf(value.businesses, "businessId")) return null;
+  if (!itemsOf(value.themeOptions, "id") || !itemsOf(value.themeOptions, "label")) return null;
   return value as unknown as BusinessPayload;
 }
 
