@@ -108,7 +108,8 @@
     "test:jassim-ads-phase1": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs jassim-ads-phase1.test",
     "test:jassim-ads-phase2": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs jassim-ads-phase2.test",
     "test:acceptance-phone-verification": "mkdir -p .test-build && esbuild test/acceptance-phone-verification.test.ts --bundle --packages=external --platform=node --format=esm --outfile=.test-build/acceptance-phone-verification.test.mjs && node --test .test-build/acceptance-phone-verification.test.mjs",
-    "test:subscriber-promotion-discount": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs subscriber-promotion-discount.test"
+    "test:subscriber-promotion-discount": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs subscriber-promotion-discount.test",
+    "test:acceptance-gate": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs acceptance-gate.test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1155.0",

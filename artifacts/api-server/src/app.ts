@@ -1,5 +1,6 @@
 import { additionalAppOrigins } from "./lib/deployment-configuration";
 import { catalogImportEnabled } from "./lib/catalog-import/flag";
+import { acceptanceGate } from "./lib/acceptance-gate";
 import express, { type Express, type Request } from "express";
 import { installWhopBillingFromEnv, whopWebhookHandler } from "./lib/billing/whop";
 import cookieParser from "cookie-parser";
@@ -116,6 +117,8 @@ app.use(
   }),
 );
 app.disable("x-powered-by");
+// Acceptance only, when ACCEPTANCE_GATE_PASSWORD is set: the app's own domain is gated too.
+app.use(acceptanceGate());
 
 /**
  * The built SPA loads only its own modules, styles and API. Google Fonts is the one
@@ -230,7 +233,7 @@ app.use((req, res, next) => {
       contentType === "application/x-www-form-urlencoded";
     // A provider webhook is authenticated by its signature, not by a browser origin or
     // cookie; its raw bytes must still reach the verifier unparsed.
-    const signedWebhook = req.path === "/api/whop/webhooks";
+    const signedWebhook = req.path === "/api/whop/webhooks" || req.path === "/api/billing/whop/webhook";
     if (
       (origin &&
         (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) &&
@@ -245,7 +248,7 @@ app.use((req, res, next) => {
   next();
 });
 // Whop signs the exact bytes it sends, so its webhook keeps a raw body (same 128 KB bound).
-app.post("/api/billing/whop/webhook", express.raw({ type: "application/json", limit: "128kb" }), whopWebhookHandler);
+app.post("/api/billing/whop/webhook", express.raw({ type: "*/*", limit: "128kb" }), whopWebhookHandler);
 installWhopBillingFromEnv();
 // Before the JSON parser: the signature covers the exact bytes and a re-serialized body fails.
 app.post(
