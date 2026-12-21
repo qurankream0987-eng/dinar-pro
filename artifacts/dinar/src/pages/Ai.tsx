@@ -1,4 +1,5 @@
 import { COMPOSE_EVENT, ActiveConversationContext } from "@/features/ai/active-conversation-context";
+import { commandTarget } from "@/features/ai/command-target";
 import { checkoutMode } from "@/lib/commerce-mode";
 import "./AiChat.css";
 import "./PremiumMaterials.css";
@@ -2025,7 +2026,8 @@ export default function AiPage() {
     setSidebarOpen(false);
     const unsent = draft || takeStashedDraft();
     const restore = () => { if (unsent.trim()) setDraft((current) => current || unsent); };
-    if (showWelcome && activeId) void sendMessage(activeId, value).finally(restore);
+    // Owner rule: stay in the open conversation; never open a new one for a called-up surface.
+    if (commandTarget({ activeId, loadFailed: detail.isError }) === "CURRENT") void sendMessage(activeId!, value).finally(restore);
     else void startConversation(value, []).finally(restore);
   };
   useEffect(() => {
