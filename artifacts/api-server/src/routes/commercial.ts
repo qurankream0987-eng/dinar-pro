@@ -22,7 +22,8 @@ import {
 import { requireAuth } from "../lib/auth";
 import { promotionPaymentAvailability, startPromotionCheckout } from "../lib/promotion-payments";
 import { campaignResults, placementCatalog, quoteCampaign, startCampaignCheckout } from "../lib/promotion-campaigns";
-import { marketFor, resolveMarket } from "../lib/markets";
+import { allMarkets, isMarketAvailable, marketFor, resolveMarket } from "../lib/markets";
+import { syncJodPromotionCatalog, syncJodPromotionCatalogAll } from "../lib/ads/jod-catalog-sync";
 import {
   commercialEconomics,
   commercialHistory,
@@ -445,6 +446,22 @@ router.post("/admin/markets/:marketId/commercial-products", requireAuth, require
       throw fail(400, "شروط المنتج غير متسقة (طريقة الاحتساب أو الميزانية أو الفئة)", "PRODUCT_INVALID");
     throw error;
   }
+});
+
+/**
+ * PR-6: promotion prices in JOD for every market. Preview with apply=false; apply=true converts the
+ * JO (JOD) catalog with the market policy's exchange rate and writes versioned, audited rows.
+ */
+const JodSyncBody = z.object({ apply: z.boolean().default(false) }).strict();
+router.post("/admin/markets/:marketId/commercial-products/jod-sync", requireAuth, requireCommercialAdmin, async (req, res) => {
+  const body = JodSyncBody.parse(req.body ?? {});
+  const market = await marketById(String(req.params.marketId));
+  res.json(await syncJodPromotionCatalog({ marketId: market.id, apply: body.apply, actorId: req.actor!.id }));
+});
+router.post("/admin/commercial-products/jod-sync", requireAuth, requireCommercialAdmin, async (req, res) => {
+  const body = JodSyncBody.parse(req.body ?? {});
+  const openMarketIds = (await allMarkets()).filter((market) => isMarketAvailable(market)).map((market) => market.id);
+  res.json({ results: await syncJodPromotionCatalogAll({ apply: body.apply, actorId: req.actor!.id, openMarketIds }) });
 });
 
 /** Disabling stops new sales only; purchased campaigns, units and plans keep their snapshotted terms. */
