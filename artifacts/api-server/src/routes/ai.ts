@@ -131,7 +131,7 @@ import {
 } from "@workspace/api-zod";
 import { requireAuth } from "../lib/auth";
 import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassim-bird-turn";
-import { dismissPlanSuggestion, planAdvisorEnabled, planCardForRefusal, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
+import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
@@ -1562,7 +1562,7 @@ router.post("/ai/plan-advisor/dismiss", async (req, res): Promise<void> => {
     res.status(404).json({ error: "غير متاح" });
     return;
   }
-  const body = z.object({ trigger: z.enum(PLAN_ADVISOR_TRIGGERS) }).strict().safeParse(req.body);
+  const body = z.object({ trigger: z.enum(PLAN_ADVISOR_TRIGGERS), target: z.enum(PLAN_ADVISOR_TARGETS).optional() }).strict().safeParse(req.body);
   if (!body.success) {
     res.status(400).json({ error: "طلب غير صالح" });
     return;
@@ -1570,7 +1570,32 @@ router.post("/ai/plan-advisor/dismiss", async (req, res): Promise<void> => {
   const market = await marketFor(req);
   const owner: AiUsageOwner = req.actor ? { kind: "USER", userId: req.actor.id, market } : { kind: "GUEST", guestKey: guestKeyFor(req, res), market };
   const until = await dismissPlanSuggestion(owner, body.data.trigger);
+  if (body.data.target) await countPlanAdvisorEvent(body.data.trigger, body.data.target, "DISMISSED");
   res.set("Cache-Control", "no-store").json({ dismissedUntil: until.toISOString() });
+});
+
+// PR-4 analytics: the card's own action was used (sign up / compare plans). Counts only; the
+// server itself counts SHOWN, and DISMISSED above.
+router.post("/ai/plan-advisor/event", async (req, res): Promise<void> => {
+  if (!planAdvisorEnabled()) {
+    res.status(404).json({ error: "غير متاح" });
+    return;
+  }
+  const body = z.object({ trigger: z.enum(PLAN_ADVISOR_TRIGGERS), target: z.enum(PLAN_ADVISOR_TARGETS), event: z.literal("ACTION") }).strict().safeParse(req.body);
+  if (!body.success) {
+    res.status(400).json({ error: "طلب غير صالح" });
+    return;
+  }
+  await countPlanAdvisorEvent(body.data.trigger, body.data.target, "ACTION");
+  res.set("Cache-Control", "no-store").status(204).end();
+});
+
+router.get("/admin/plan-advisor/stats", requireAuth, async (req, res): Promise<void> => {
+  if (req.actor?.role !== "ADMIN") {
+    res.status(403).json({ error: "هذه الصفحة متاحة لإدارة السوق فقط" });
+    return;
+  }
+  res.set("Cache-Control", "no-store").json({ days: 30, rows: await planAdvisorStats(30) });
 });
 
 router.get("/ai/speech-config", requireAuth, (_req, res) => {

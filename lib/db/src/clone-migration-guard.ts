@@ -183,6 +183,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0117_push_preferences_deals", sha256: "4a886b5ba7ef984e8ff6cd8c441ba46432257384d80aa0a17c7c67fc5d8cf8a2" },
   // 0118 (2026-12-21, plan advisor PR-1): plan_advisor_state, suggestion frequency per owner and trigger; one additive table.
   { tag: "0118_plan_advisor_state", sha256: "8f9075d2e5d88809081071fd08a91c12a0d0dbdfdc9403650f2d5d40196eda4d" },
+  // 0119 (2026-12-21, plan advisor PR-4): plan_advisor_daily_stats, text-free daily counts per trigger, plan and event; one additive table.
+  { tag: "0119_plan_advisor_daily_stats", sha256: "2b9ba5b0e630c6ebd73e71e14e6656ea56baf50458f3619d2adba24542d57cdb" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
