@@ -48,6 +48,7 @@ import {
   resolveMarketplaceCategory,
 } from "../lib/marketplace-categories";
 import { normalizeSearch, resultPosition } from "./search-context";
+import { MAX_LISTING_PHOTOS } from "../lib/listing-photos";
 import { extractListingReference, extractNamedReference, matchListingReference, type ListingReference } from "./listing-reference";
 import { explicitListingOrdinal } from "./arabic-normalization";
 import { parseCommandNumbers } from "./action-foundation";
@@ -293,6 +294,28 @@ export function temporaryOfferRequest(message: string): TemporaryOfferRequest | 
   return undefined;
 }
 
+const PHOTO_ORDINALS: Record<string, number> = { الاولي: 1, الاولى: 1, الاول: 1, اولي: 1, اول: 1, الثانيه: 2, الثانية: 2, الثاني: 2, ثاني: 2, الثالثه: 3, الثالثة: 3, الثالث: 3, ثالث: 3, الرابعه: 4, الرابعة: 4, الرابع: 4, رابع: 4, الاخيره: -1, الاخيرة: -1, الاخير: -1 };
+const PHOTO_INDEX = "(الاولي|الاولى|الاول|الثانيه|الثانية|الثاني|الثالثه|الثالثة|الثالث|الرابعه|الرابعة|الرابع|الاخيره|الاخيرة|الاخير|(?:رقم\\s*)?[1-4])";
+export type PhotoEditRequest = { kind: "ADD" } | { kind: "REMOVE" | "REPLACE" | "MAIN"; index: number };
+
+/**
+ * Photos of the seller's own published listing, by speech (owner request 2026-12-21):
+ * «أضف هذه الصورة», «احذف الصورة الثانية», «بدّل الصورة الأولى بهذه», «خلّ الصورة الثالثة هي
+ * الرئيسية». The new photos are the ones attached to the same message; index -1 is the last.
+ */
+export function photoEditRequest(message: string): PhotoEditRequest | undefined {
+  const text = normalizeDigits(normalizeSearch(message)).replace(/[؟?!.،,]+$/u, "").trim();
+  const index = (raw: string) => PHOTO_ORDINALS[raw] ?? Number(raw.replace(/\D/gu, ""));
+  const remove = text.match(new RegExp(`^(?:احذف|حذف|شيل|امسح|ازل|ازيل)\\s+(?:ال)?صور[ةه]\\s+${PHOTO_INDEX}$`, "u"));
+  if (remove) return { kind: "REMOVE", index: index(remove[1]!) };
+  const replace = text.match(new RegExp(`^(?:بدل|غير|استبدل|بدال)\\s+(?:ال)?صور[ةه]\\s+${PHOTO_INDEX}(?:\\s+(?:ب|بهذه|بهاي|بهاذي|بهذي|بالجديد[ةه]|بهالصور[ةه]|بهذه\\s+الصور[ةه]))?$`, "u"));
+  if (replace) return { kind: "REPLACE", index: index(replace[1]!) };
+  const main = text.match(new RegExp(`^(?:خل|خلي|اجعل|حط)\\s+(?:ال)?صور[ةه]\\s+${PHOTO_INDEX}\\s+(?:هي\\s+)?(?:ال)?(?:رئيسي[ةه]|اساسي[ةه]|اولي|الاولي|الاولى|الغلاف|غلاف)$`, "u"));
+  if (main) return { kind: "MAIN", index: index(main[1]!) };
+  if (/^(?:اضف|ضيف|زيد|زد|حط|ارفع|نزل)\s+(?:هذه\s+|هاي\s+|هالـ?|هذي\s+)?(?:ال)?(?:صور[ةه]|صور)(?:\s+(?:هذه|هاي|هذي|جديد[ةه]|الجديد[ةه]))?(?:\s+(?:للاعلان|على\s+الاعلان|للعرض|له|لها))?$/u.test(text)) return { kind: "ADD" };
+  return undefined;
+}
+
 function getAttributeUpdateRequest(
   message: string,
   schema?: MarketplaceCategorySchema,
@@ -512,6 +535,38 @@ async function ownedListingRow(
   return row;
 }
 
+const PHOTO_WORDS = ["", "الأولى", "الثانية", "الثالثة", "الرابعة"];
+const photoCountLabel = (count: number) => (count === 1 ? "صورة واحدة" : count === 2 ? "صورتان" : `${count} صور`);
+
+/** The listing's next photo list for one spoken photo change, or why it cannot be done. */
+export function photoChange(current: readonly string[], request: PhotoEditRequest, attached: readonly string[]): { images: string[]; label: string } | { refusal: string } {
+  const fresh = attached.filter((path) => !current.includes(path));
+  if (request.kind === "ADD") {
+    if (!attached.length) return { refusal: "أرفق الصورة مع رسالتك من زر الصور في المحادثة، ثم اكتب «أضف الصورة»." };
+    if (!fresh.length) return { refusal: "هذه الصورة موجودة في الإعلان أصلًا." };
+    if (current.length + fresh.length > MAX_LISTING_PHOTOS)
+      return { refusal: `للإعلان ${photoCountLabel(current.length)} والحد ${MAX_LISTING_PHOTOS}. احذف صورة أولًا أو بدّل واحدة.` };
+    return { images: [...current, ...fresh], label: fresh.length === 1 ? "تُضاف صورة جديدة في الآخر" : `تُضاف ${fresh.length} صور جديدة في الآخر` };
+  }
+  const position = request.index === -1 ? current.length : request.index;
+  if (!Number.isInteger(position) || position < 1 || position > current.length)
+    return { refusal: `للإعلان ${photoCountLabel(current.length)} فقط؛ اختر رقمًا من 1 إلى ${current.length}.` };
+  const word = PHOTO_WORDS[position] ?? `رقم ${position}`;
+  if (request.kind === "REPLACE") {
+    if (fresh.length !== 1) return { refusal: "أرفق صورة واحدة جديدة مع رسالتك لأبدّل بها." };
+    const images = [...current];
+    images[position - 1] = fresh[0]!;
+    return { images, label: `تُبدَّل الصورة ${word}` };
+  }
+  if (attached.length) return { refusal: "لا حاجة لإرفاق صورة مع هذا الطلب؛ أرسله بدون صورة." };
+  if (request.kind === "REMOVE") {
+    if (current.length === 1) return { refusal: "لا يبقى الإعلان بلا صورة؛ أرفق صورة جديدة واكتب «بدّل الصورة الأولى»." };
+    return { images: current.filter((_, i) => i !== position - 1), label: `تُحذف الصورة ${word}` };
+  }
+  if (position === 1) return { refusal: "هذه هي الصورة الرئيسية أصلًا." };
+  return { images: [current[position - 1]!, ...current.filter((_, i) => i !== position - 1)], label: `تصبح الصورة ${word} هي الرئيسية` };
+}
+
 async function createListingPreview(
   context: {
     conversationId: string;
@@ -523,6 +578,8 @@ async function createListingPreview(
   message: string,
   /** A change already read from the conversation (context-intent.ts), instead of parsing `message`. */
   explicit?: { field: "unitPrice"; value: string },
+  /** Listing photos attached to the same message (owner-checked by the turn route). */
+  photos: readonly string[] = [],
 ): Promise<SurfaceTurn> {
   const row = await ownedListingRow(
     listingId,
@@ -542,7 +599,23 @@ async function createListingPreview(
   let afterValue = "";
   let updateBody: Record<string, unknown> | undefined;
 
-  if (operation === "UPDATE") {
+  const photo = operation === "UPDATE" && !explicit ? photoEditRequest(message) : undefined;
+  if (photo) {
+    const current = [row.data.imageUrl, ...(Array.isArray(row.data.imageUrls) ? row.data.imageUrls : [])]
+      .filter((value): value is string => typeof value === "string" && value.trim() !== "");
+    const change = photoChange(current, photo, photos);
+    const refuse = async (text: string) =>
+      makeSellerContextResult(context, await resolveCurrentOwnedListings(context.market, context.actorId, [listingId]), `${text} لم يتغير شيء.`, listingId);
+    if ("refusal" in change) return refuse(change.refusal);
+    if ((await listingSource(listingId)) === "PROVIDER") return refuse(sourceControlledMessage(["imageUrl"]));
+    const body = buildListingUpdateBody(row, context.market);
+    body.imageUrl = change.images[0]!;
+    body.imageUrls = change.images.slice(1);
+    fieldLabel = "الصور";
+    beforeValue = photoCountLabel(current.length);
+    afterValue = `${photoCountLabel(change.images.length)} — ${change.label}`;
+    updateBody = body;
+  } else if (operation === "UPDATE") {
     const categoryRow = await resolveMarketplaceCategory(
       typeof row.data.categoryId === "string" ? row.data.categoryId : undefined,
       typeof row.data.category === "string" ? row.data.category : "",
@@ -944,6 +1017,8 @@ export async function executeSellerListingManagementTurn(input: {
   actorId?: string;
   /** Set when a time-or-name reference already resolved the seller's listing (one level only). */
   focusListingId?: string;
+  /** Listing photos attached to this message («أضف الصورة», «بدّل الصورة الأولى»). */
+  imageObjectPaths?: string[];
 }): Promise<SurfaceTurn | null> {
   if (!input.actorId) return null;
   const actorId = input.actorId;
@@ -1042,6 +1117,24 @@ export async function executeSellerListingManagementTurn(input: {
     };
   }
 
+  // «الإعلان رقم 3: غيّر السعر إلى 8» — what the in-chat edit card sends: a position in the
+  // seller's current «إعلاناتي» list, then the change in the seller's own words.
+  const positioned = focus ? undefined : positionedListingCommand(input.message);
+  if (positioned) {
+    const listContext = await currentSellerContext(input.conversationId, input.market, actorId);
+    const ids = listContext && "resourceIds" in listContext ? listContext.resourceIds ?? [] : [];
+    const id = ids[positioned.position - 1];
+    const owned = id ? await resolveCurrentOwnedListings(input.market, actorId, [id]) : [];
+    if (!id || !owned.length)
+      return makeSellerContextResult(
+        context,
+        ids.length ? await resolveCurrentOwnedListings(input.market, actorId, ids) : [],
+        "هذا الرقم غير موجود في قائمة إعلاناتك الحالية. اختر رقمًا ظاهرًا فيها. لم يتغير شيء.",
+      );
+    const routed = await executeSellerListingManagementTurn({ ...input, message: positioned.command, focusListingId: id });
+    return routed ?? makeSellerContextResult(context, owned, "اكتب التغيير بوضوح، مثل «غيّر السعر إلى 12». لم يتغير شيء.", id);
+  }
+
   // «غير سعر الجاكيت اللي رفعته قبل أسبوع إلى 8», «وقف آخر واحد حطيته», «خصم 20% على الجاكيت
   // لمدة يومين»: the seller names their own listing by when they posted it or what it is.
   const reference = focus ? undefined : extractListingReference(input.message) ?? extractNamedReference(input.message);
@@ -1099,8 +1192,12 @@ export async function executeSellerListingManagementTurn(input: {
         explicitListingOrdinal(input.message) !== undefined ||
         (await currentSellerContext(input.conversationId, input.market, actorId))),
   );
+  const photoIntent = Boolean(
+    photoEditRequest(input.message) &&
+      (focus || (await currentSellerContext(input.conversationId, input.market, actorId))),
+  );
   const hasUpdateIntent =
-    Boolean(update || isContactCommand || offerIntent) ||
+    Boolean(update || isContactCommand || offerIntent || photoIntent) ||
     new RegExp(`^${UPDATE_VERBS}\\s+.+\\s+(?:الي|الى|ل|ب)\\s+.+$`, "u").test(
       normalizeSearch(input.message).trim(),
     );
@@ -1108,9 +1205,12 @@ export async function executeSellerListingManagementTurn(input: {
   // number by the phrase that owns it, so "غير سعر الثاني إلى 7" is listing 2, price 7.
   const listingOrdinal = explicitListingOrdinal(input.message);
   const phraseOrdinal = parseCommandNumbers(input.message).ordinal;
-  const ordinal = hasUpdateIntent || action
-    ? listingOrdinal ?? (phraseOrdinal !== undefined ? phraseOrdinal - 1 : undefined)
-    : resultPosition(input.message);
+  // «احذف الصورة الثانية» numbers a photo, never a listing.
+  const ordinal = photoIntent
+    ? undefined
+    : hasUpdateIntent || action
+      ? listingOrdinal ?? (phraseOrdinal !== undefined ? phraseOrdinal - 1 : undefined)
+      : resultPosition(input.message);
   const hasManagementCommand =
     Boolean(openPhrase || action || hasUpdateIntent) ||
     ordinal !== undefined;
@@ -1200,7 +1300,7 @@ export async function executeSellerListingManagementTurn(input: {
       );
     const selected = refreshed.find((item) => item.id === listingId)!;
     if (hasUpdateIntent)
-      return createListingPreview(context, listingId, "UPDATE", input.message);
+      return createListingPreview(context, listingId, "UPDATE", input.message, undefined, input.imageObjectPaths);
     if (action)
       return createListingPreview(context, listingId, action, input.message);
     return makeSellerContextResult(
@@ -1259,7 +1359,7 @@ export async function executeSellerListingManagementTurn(input: {
       "حدّد إعلانًا بالاسم أو افتح إعلانًا من «إعلاناتي» أولًا. لا يمكن تطبيق التغيير على قائمة غير محددة.",
     );
   if (hasUpdateIntent)
-    return createListingPreview(context, listingId, "UPDATE", input.message);
+    return createListingPreview(context, listingId, "UPDATE", input.message, undefined, input.imageObjectPaths);
   if (action)
     return createListingPreview(context, listingId, action, input.message);
   return null;
@@ -1276,6 +1376,19 @@ function namedListingCommand(message: string): { name: string; canonical: string
   if (new RegExp(`^(?:هذه|هذا|هذي)?\\s*(?:الاعلان|العرض|المنتج|القطعة|القطعه)?\\s*${ORDINAL_WORD}?$`, "u").test(name)) return undefined;
   const field = /^(?:ال)?سعر$/u.test(match[2]!) ? "السعر" : "الكمية";
   return { name, canonical: `${match[1]} ${field} ${match[4]}` };
+}
+
+/** A photo change for a listing, said directly or after «الإعلان رقم 3:». */
+export function isListingPhotoCommand(message: string) {
+  return Boolean(photoEditRequest(message) || photoEditRequest(positionedListingCommand(message)?.command ?? ""));
+}
+
+/** «الإعلان رقم 3: غيّر السعر إلى 8» → position 3 and the command as written. */
+function positionedListingCommand(message: string): { position: number; command: string } | undefined {
+  const match = message.trim().match(/^(?:في|على|عدّل|عدل)?\s*(?:ال|إل|أل)?(?:إعلان|اعلان|عرض)\s+(?:رقم\s*)?([0-9٠-٩]{1,2})\s*[:：،,\-–]\s*([\s\S]{2,2000})$/u);
+  if (!match) return undefined;
+  const position = Number(normalizeDigits(match[1]!));
+  return position >= 1 ? { position, command: match[2]!.trim() } : undefined;
 }
 
 /** The seller's own live listings that a time-or-name reference points at, newest first. */
