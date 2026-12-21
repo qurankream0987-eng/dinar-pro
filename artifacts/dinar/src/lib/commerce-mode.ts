@@ -6,3 +6,11 @@
  * unless its own switch is on, so this flag only decides what the UI offers.
  */
 export const checkoutMode = import.meta.env.VITE_BDINAR_COMMERCE_MODE === "CHECKOUT";
+
+/**
+ * Commerce v2 cart (owner decision 21/12; build with VITE_DINAR_COMMERCE_V2=true, server
+ * DINAR_COMMERCE_V2=true): the cart opens in the contact-first release and its checkout opens one
+ * deal thread per seller, cash on handover outside Jassim. No order and no payment.
+ */
+export const cartDealsMode = !checkoutMode && import.meta.env.VITE_DINAR_COMMERCE_V2 === "true";
+export const cartMode = checkoutMode || cartDealsMode;

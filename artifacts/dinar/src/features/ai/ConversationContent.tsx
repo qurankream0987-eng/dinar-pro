@@ -37,7 +37,7 @@ import { DinarMark } from "@/ui/DinarMark";
 import { Flag, SmartImage } from "@/ui/Media";
 import type { AiMessage, AiUiBlock } from "./ai-api";
 import { animateListingToBasket } from "./cart-basket-animation";
-import { checkoutMode } from "@/lib/commerce-mode";
+import { cartMode, checkoutMode } from "@/lib/commerce-mode";
 import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftCardEditor } from "./DraftCardEditor";
@@ -1421,7 +1421,7 @@ function ResultBlock({
                   </Button>
                 )}
                 {/* Dormant checkout module (VITE_BDINAR_COMMERCE_MODE=CHECKOUT): the cart action. */}
-                {checkoutMode && activeResults && offerDirectPurchase(listing) && (
+                {cartMode && activeResults && offerDirectPurchase(listing) && (
                   <Button
                     className="ai-result-cart"
                     variant="gold"

@@ -6,7 +6,7 @@
  * the server-built review surface. The model never confirms, never mutates, and never supplies
  * the actor id, price snapshot or authorization: those are read again on the server.
  */
-import { CONTACT_FIRST_MESSAGE, commerceMode } from "../lib/commerce-mode";
+import { CONTACT_FIRST_MESSAGE, cartAvailable, commerceMode } from "../lib/commerce-mode";
 import { and, desc, eq, or } from "drizzle-orm";
 import { z } from "zod";
 import { db, offers, orders } from "@workspace/db";
@@ -472,7 +472,7 @@ async function reviewCheckout(context: ToolContext): Promise<ToolResult> {
 }
 
 async function prepareCartChange(input: { listingId: string; quantity?: number }, context: ToolContext): Promise<ToolResult> {
-  if (commerceMode() !== "CHECKOUT") throw new ModelCapabilityRejected(CONTACT_FIRST_MESSAGE, "ACTION_UNAVAILABLE");
+  if (!cartAvailable()) throw new ModelCapabilityRejected(CONTACT_FIRST_MESSAGE, "ACTION_UNAVAILABLE");
   if (!context.actorId) throw new ModelCapabilityRejected("لا يمكن إضافة عرض دون حساب.", "TOOL_NOT_ALLOWED");
   const quantity = input.quantity ?? 1;
   const snapshot = await readListingForBuyer(context.actorId, input.listingId);
