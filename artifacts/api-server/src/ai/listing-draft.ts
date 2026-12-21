@@ -2181,18 +2181,26 @@ export async function listingDraft(
       prompt,
     };
   }
-  if (
-    previous?.draft &&
-    /^(?:الغاء|الغي|الغ)(?:\s+(?:الاعلان|المسودة))?$/u.test(
-      normalizeSearch(message),
-    )
-  ) {
+  // «إلغاء المسودة» (the draft card's button) reaches the open draft even after a side question;
+  // a bare «إلغاء» only cancels the draft that is the latest reply.
+  const cancelWords = normalizeSearch(message);
+  const DRAFT_OBJECT = "(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان)";
+  const namesDraft = new RegExp(`^(?:الغاء|الغي|الغ|احذف|امسح)\\s+${DRAFT_OBJECT}$`, "u").test(cancelWords);
+  const bareCancel = /^(?:الغاء|الغي|الغ)(?:\s+الاعلان)?$/u.test(cancelWords);
+  const cancelTarget = previous?.draft && (namesDraft || bareCancel)
+    ? previous
+    : namesDraft && !guest
+      ? await resumableDraftPayload(conversationId)
+      : undefined;
+  if (cancelTarget?.draft) {
+    const cancelledDraftId = (cancelTarget.draft as { draftId?: unknown }).draftId;
     return {
       kind: "SURFACE",
       surface: "SELL",
       query: {},
       listings: [],
       draftStep: "cancelled",
+      ...(typeof cancelledDraftId === "string" ? { cancelledDraftId } : {}),
       prompt: `أُلغيت مسودة الإعلان. ابدأ من جديد عندما تكون مستعدًا.${guest ? "" : await saleBatchRemainingNote(conversationId)}`,
     };
   }

@@ -43,6 +43,8 @@ const REVIEW =
 export const isDraftResumeRequest = (message: string) => RESUME.test(text(message));
 const CONFIRM = /^(?:نعم|اكيد|اكد|تاكيد|موافق|تمام|اوكي|ok|yes|نفذ|انشره|نعم انشر|تاكيد النشر)$/u;
 const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا تنشر)$/u;
+/** «إلغاء المسودة» on the review: the publish is cancelled and the draft itself is discarded. */
+const DISCARD = /^(?:الغاء|الغي|الغ|احذف|امسح)\s+(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان)$/u;
 const REQUEST_CHANGES = /^(?:احتاج\s+تعديل(?:ات)?|تحتاج\s+تعديل(?:ات)?|خلني\s+اعدل(?:ها)?|دعني\s+اعدل(?:ها)?|عدل(?:ها)?\s+قبل\s+النشر|راجعها\s+بعد\s+التعديل)$/u;
 const CLOSED_STEPS = ["published", "cancelled", "choose_draft"];
 const ORDINAL_WORDS = ["الأول", "الثاني", "الثالث", "الرابع"];
@@ -70,11 +72,20 @@ async function conversationDrafts(conversationId: string) {
   const rows = await db
     .select({ id: aiUiBlocks.id, payload: aiUiBlocks.payload, createdAt: aiUiBlocks.createdAt })
     .from(aiUiBlocks)
-    .where(and(eq(aiUiBlocks.conversationId, conversationId), sql`${aiUiBlocks.payload}->'draft'->>'draftId' is not null`))
+    .where(and(
+      eq(aiUiBlocks.conversationId, conversationId),
+      sql`(${aiUiBlocks.payload}->'draft'->>'draftId' is not null or ${aiUiBlocks.payload}->>'cancelledDraftId' is not null)`,
+    ))
     .orderBy(desc(aiUiBlocks.createdAt))
     .limit(200);
   const latest = new Map<string, { blockId: string; draft: Draft; step: string }>();
   for (const row of rows) {
+    // «إلغاء المسودة» closes that draft for good: a later «كمل الإعلان» never brings it back.
+    const cancelled = row.payload.cancelledDraftId;
+    if (typeof cancelled === "string" && !row.payload.draft) {
+      if (!latest.has(cancelled)) latest.set(cancelled, { blockId: row.id, draft: { draftId: cancelled } as Draft, step: "cancelled" });
+      continue;
+    }
     const parsed = ConversationDraft.safeParse(row.payload.draft);
     if (!parsed.success || !parsed.data.draftId || latest.has(parsed.data.draftId)) continue;
     latest.set(parsed.data.draftId, { blockId: row.id, draft: parsed.data, step: String(row.payload.draftStep ?? "") });
@@ -315,6 +326,12 @@ export async function executeDraftActionTurn(input: {
     const draftId = String(pending!.targetResource);
     const read = await readDraftSnapshot(actorId, draftId);
     if (read?.draft) return reviewTurn(input, read.draft, pendingSet!.id);
+  }
+
+  if (reviewOpen && DISCARD.test(said)) {
+    const draftId = String(pending!.targetResource);
+    await confirmPendingAction({ actionId: pendingSet!.id, actorId, market: input.market, decision: "CANCEL" });
+    return { tool: "openSurface", version: 1, result: { kind: "SURFACE", surface: "SELL", query: {}, listings: [], draftStep: "cancelled", cancelledDraftId: draftId, prompt: `أُلغيت مسودة الإعلان ولم يُنشر شيء. ابدأ من جديد عندما تكون مستعدًا.${await saleBatchRemainingNote(input.conversationId)}` } satisfies ToolResult };
   }
 
   if (reviewOpen && (CONFIRM.test(said) || CANCEL.test(said) || REQUEST_CHANGES.test(said))) {
