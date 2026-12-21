@@ -11,7 +11,7 @@
  *
  * Pure functions only: no database, no network, no model. The builders call `composeCard` last.
  */
-import { commerceMode } from "./commerce-mode";
+import { cartAvailable, commerceMode } from "./commerce-mode";
 import {
   SMART_LAYER_CATEGORIES,
   SMART_OUTFIT_SLOTS,
@@ -216,9 +216,9 @@ export function composeCard(card: SmartStoreCard, input: { listings?: readonly L
     const kind = next.primaryAction.kind;
     // Contact-first release: a Jassim seller's card leads to contacting the seller, never a cart or
     // an order review. The dormant checkout mode keeps the original actions.
-    if (commerceMode() !== "CHECKOUT" && (kind === "ADD_TO_CART" || kind === "REVIEW_ORDER" || kind === "CONTACT_SELLER"))
+    if (!cartAvailable() && (kind === "ADD_TO_CART" || kind === "REVIEW_ORDER" || kind === "CONTACT_SELLER"))
       next.primaryAction = { kind: "CONTACT_SELLER", label: "تواصل مع البائع" };
-    else if (commerceMode() === "CHECKOUT" && (kind === "ADD_TO_CART" || kind === "CONTACT_SELLER"))
+    else if (cartAvailable() && (kind === "ADD_TO_CART" || kind === "CONTACT_SELLER" || (kind === "REVIEW_ORDER" && commerceMode() !== "CHECKOUT")))
       next.primaryAction = { kind: "ADD_TO_CART", label: ACTION_LABEL[next.vertical] ?? "إضافة إلى السلة" };
   }
   return SmartStoreCard.parse(next);

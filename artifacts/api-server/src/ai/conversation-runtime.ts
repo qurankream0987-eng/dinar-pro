@@ -1,4 +1,5 @@
 import { unavailableCapabilityTurn } from "./capability-honesty";
+import { cartDealsEnabled } from "../lib/commerce-mode";
 import { imageDocumentSurface } from "./image-document-card";
 import type { VisualAnalysis } from "./visual-search";
 import { parseStructuredSearch } from "./search-query";
@@ -184,7 +185,8 @@ async function executeCartConversationTurn(input: {
   const quantityChange = text.match(
     /^(?:غير|عدل|اجعل|خله|خليها|اضبط|ضبط)\s+(?:(?:ال)?كميه\s+)?(?:(?:العنصر|المنتج)\s+)?(.+?)\s+(?:الي|ل)\s*(.+)$/u,
   ) ?? (contextualQuantity ? [contextualQuantity[0], "", contextualQuantity[1]!] : null);
-  const ambiguousOrderContinuation=/^(?:كمل|اكمل)\s+(?:ال)?(?:طلب|طلبي)$/u.test(text);
+  // Commerce v2: «أكمل الطلب» opens the cart's deal threads (buyer purchase turn), not this edit path.
+  const ambiguousOrderContinuation=!cartDealsEnabled() && /^(?:كمل|اكمل)\s+(?:ال)?(?:طلب|طلبي)$/u.test(text);
   const continueCheckout=/^(?:كمل|اكمل)$/u.test(text) || ambiguousOrderContinuation;
   // «فضي السلة», «فرغ سلتي», «امسح كل شي بالسلة»: every line, and only cart lines.
   const clearCart = /^(?:فضي|فضيلي|فرغ|افرغ|امسح|نظف|صفر)\s+(?:لي\s+)?(?:كل\s+(?:شي|شيء)\s+(?:في|ب)\s*)?(?:ال)?(?:سله|سلتي|عربه)$/u.test(text);

@@ -1,4 +1,5 @@
 import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
+import { cartDealsTurnText, openCartDeals } from "../lib/cart-deals";
 import { recordListingView } from "../lib/listing-views";
 import { sellerDuesView } from "../lib/seller-dues";
 import {
@@ -106,7 +107,7 @@ import {
 } from "../lib/listing-photos";
 import { findListingContactText, listingContactTextRefusal, normalizeExtraContactPhones, normalizeListingContactPhone } from "../lib/listing-contact";
 import { assertListingPublicationRequirements, publicListingCompliant } from "../lib/publication-requirements";
-import { assertCheckoutAvailable } from "../lib/commerce-mode";
+import { assertCheckoutAvailable, cartDealsEnabled } from "../lib/commerce-mode";
 import { getAuthorizedSellerContacts } from "../lib/contact-release";
 import { assertCheckoutPolicies, contactBlock } from "../lib/merchant-policies/enforcement";
 import { assertPoliciesAccepted } from "../lib/policy-gate";
@@ -756,6 +757,17 @@ router.put("/cart", async (req, res) => {
     req.body.items,
   );
   res.json(result);
+});
+// Commerce v2 (DINAR_COMMERCE_V2): one deal thread per seller, cash on handover; never an order.
+router.post("/cart/deals", async (req, res) => {
+  if (!cartDealsEnabled()) {
+    res.status(404).json({ error: "غير متاح", code: "NOT_FOUND" });
+    return;
+  }
+  const market = await marketFor(req);
+  const conversationId = typeof req.body?.conversationId === "string" ? req.body.conversationId.slice(0, 80) : null;
+  const outcome = await openCartDeals({ actorId: req.actor!.id, market, conversationId });
+  res.json({ ...outcome, message: cartDealsTurnText(outcome), items: (await getMarketplaceCart(req.actor!.id, market)) });
 });
 async function checkout(
   req: any,

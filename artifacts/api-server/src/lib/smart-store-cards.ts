@@ -9,7 +9,7 @@
  * - The primary action never completes a purchase: «add to cart» adds the listings to Jassim's cart
  *   at server prices; payment and orders keep their own flow.
  */
-import { assertCheckoutAvailable } from "./commerce-mode";
+import { assertCartAvailable } from "./commerce-mode";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { CardEvent, SmartStoreCard, type SmartMoney, type SmartSection } from "@workspace/api-zod/smart-store-card";
@@ -391,8 +391,9 @@ export async function handleSmartStoreEvent(input: { actorId: string; market: Ma
     if (event.type === "FAVORITE" || event.type === "SHARE") return { card, applied: false as const };
     if (event.revision !== card.revision) return { card, applied: false as const, stale: true as const };
     if (event.type === "PRIMARY_ACTION") {
-      // Contact-first: the card's action is a link to the offer page; no cart write from a card.
-      assertCheckoutAvailable();
+      // Contact-first: the card's action is a link to the offer page; no cart write from a card
+      // unless the commerce v2 cart is on.
+      assertCartAvailable();
       if (card.store.mode !== "SELL_INSIDE_JASSIM" || card.primaryAction.kind !== "ADD_TO_CART") throw fail(409, "هذا الإجراء يتم عبر المتجر نفسه", "ACTION_NOT_AVAILABLE_HERE");
       const detail = card.sections.find((section) => section.kind === "PRODUCT_DETAIL") as Extract<SmartSection, { kind: "PRODUCT_DETAIL" }> | undefined;
       const grid = card.sections.find((section) => section.kind === "PRODUCT_GRID") as Extract<SmartSection, { kind: "PRODUCT_GRID" }> | undefined;

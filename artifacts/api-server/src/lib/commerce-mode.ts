@@ -25,3 +25,22 @@ export function assertCheckoutAvailable(env: NodeJS.ProcessEnv = process.env) {
   if (commerceMode(env) !== "CHECKOUT")
     throw Object.assign(new Error(CONTACT_FIRST_MESSAGE), { status: 409, code: "CONTACT_FIRST", expose: true });
 }
+
+/**
+ * Commerce v2 cart (owner decision 21/12, acceptance first): with DINAR_COMMERCE_V2=true and the deal
+ * thread on, the existing cart opens in the contact-first release. Its checkout never creates an
+ * order or a payment: it opens one deal thread per seller, cash on handover outside Jassim.
+ * The dormant order/payment checkout stays behind BDINAR_COMMERCE_MODE=CHECKOUT only.
+ */
+export function cartDealsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.DINAR_COMMERCE_V2 === "true" && env.DINAR_DEAL_THREAD === "true" && commerceMode(env) === "CONTACT_FIRST";
+}
+
+/** Cart writes: the dormant checkout module, or the commerce v2 cart. */
+export function cartAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
+  return commerceMode(env) === "CHECKOUT" || cartDealsEnabled(env);
+}
+
+export function assertCartAvailable(env: NodeJS.ProcessEnv = process.env) {
+  if (!cartAvailable(env)) assertCheckoutAvailable(env);
+}

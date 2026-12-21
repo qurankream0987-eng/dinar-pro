@@ -21,7 +21,8 @@ import { parseMinorUnits } from "../lib/market-pricing";
 import { boundedItemRelaxation, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
 import { storedSponsoredIds } from "../lib/recommendations";
 import { complementListings, complementNote, directResultIds } from "../lib/complements";
-import { CONTACT_FIRST_MESSAGE, commerceMode } from "../lib/commerce-mode";
+import { CONTACT_FIRST_MESSAGE, cartDealsEnabled, commerceMode } from "../lib/commerce-mode";
+import { CART_DEALS_HINT, openCartDeals, cartDealsTurnText, isCartDealsRequest } from "../lib/cart-deals";
 import { sellerContactTurn } from "./contact-first-turns";
 import { normalizeSearch } from "./search-context";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
@@ -660,7 +661,7 @@ async function purchaseReview(input: { conversationId: string; market: Market; a
       ? "أي عرض تقصد؟ اختر من النتائج الظاهرة، مثل «أبي الأول» أو «الثاني»."
       : "هذا الرقم غير موجود في النتائج الحالية. اختر عرضًا ظاهرًا في القائمة.");
   // Contact-first release: «أبي هذا» opens the seller's contact, never a cart or checkout review.
-  if (commerceMode() === "CONTACT_FIRST")
+  if (commerceMode() === "CONTACT_FIRST" && !cartDealsEnabled())
     return sellerContactTurn({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, listingId: reference.resourceId });
   const snapshot = await readListingForBuyer(input.actorId, reference.resourceId);
   if (snapshot?.unitPriceMinor === null && snapshot.agreedQuantity === undefined)
@@ -706,7 +707,9 @@ export async function purchaseReviewTurn(
   const options = listingFulfilmentOptions(snapshot?.fulfilmentType, market);
   const prompt =
     stage === "ADD_TO_CART"
-      ? `راجع اختيارك: «${listing?.title ?? ""}» × ${quantity}. لن يُضاف إلى السلة ولن يُدفع أي شيء قبل تأكيدك؛ اكتب «نعم» أو «إلغاء»، أو «اطلبه الآن» لمراجعة الطلب مباشرة.`
+      ? cartDealsEnabled()
+        ? `راجع اختيارك: «${listing?.title ?? ""}» × ${quantity}. لن يُضاف إلى السلة قبل تأكيدك؛ اكتب «نعم» أو «إلغاء». ${CART_DEALS_HINT}`
+        : `راجع اختيارك: «${listing?.title ?? ""}» × ${quantity}. لن يُضاف إلى السلة ولن يُدفع أي شيء قبل تأكيدك؛ اكتب «نعم» أو «إلغاء»، أو «اطلبه الآن» لمراجعة الطلب مباشرة.`
       : `مراجعة الطلب: «${listing?.title ?? ""}» × ${quantity}. ${
           fulfilment ? `التسليم: ${METHOD_LABELS[fulfilment]}.` : options.length ? `طرق التسليم المتاحة: ${options.map((option) => option.label).join("، ")}؛ تختارها الآن أو بعد إنشاء الطلب.` : "لا توجد طريقة تسليم داخل جاسم لهذا العرض."
         } لن يُنشأ الطلب ولن يُدفع أي شيء قبل تأكيدك؛ اكتب «نعم» أو «إلغاء».`;
@@ -787,7 +790,7 @@ export async function executeBuyerTurn(input: {
       return turn;
     }
     if (outcome.status === "CONFIRMED" && outcome.executed)
-      return { tool: "buyerSelect", version: 1, result: { kind: "SURFACE", surface: "CART", query: {}, listings: [], prompt: "أُضيف العرض إلى سلتك بعد التحقق من السعر والتوفر الحاليين. راجع السلة قبل إكمال الطلب؛ لم يُدفع أي شيء." } };
+      return { tool: "buyerSelect", version: 1, result: { kind: "SURFACE", surface: "CART", query: {}, listings: [], prompt: `أُضيف العرض إلى سلتك بعد التحقق من السعر والتوفر الحاليين. ${cartDealsEnabled() ? CART_DEALS_HINT : "راجع السلة قبل إكمال الطلب"}؛ لم يُدفع أي شيء.` } };
     return notice(outcome.message);
   }
 
@@ -1426,11 +1429,21 @@ export async function executePurchaseTurn(input: {
   // Contact-first release: no order, payment or checkout step runs from the conversation. A «ادفع»
   // or a reply to an older pending purchase review gets the honest notice instead.
   if (commerceMode() === "CONTACT_FIRST") {
-    if (PAY.test(normalizeBuyerText(input.message))) return notice(CONTACT_FIRST_MESSAGE);
+    const said = normalizeBuyerText(input.message);
+    // Commerce v2 cart: «أكمل الطلب» opens one deal thread per seller; nothing is ordered or paid.
+    if (cartDealsEnabled() && isCartDealsRequest(said)) {
+      const outcome = await openCartDeals({ actorId: input.actorId, market: input.market, conversationId: input.conversationId });
+      return notice(cartDealsTurnText(outcome));
+    }
+    if (PAY.test(said)) return notice(cartDealsEnabled() ? `${CONTACT_FIRST_MESSAGE} ${CART_DEALS_HINT}` : CONTACT_FIRST_MESSAGE);
     const [newest] = await db.select().from(aiResultSets)
       .where(and(eq(aiResultSets.conversationId, input.conversationId), eq(aiResultSets.marketId, input.market.id)))
       .orderBy(desc(aiResultSets.createdAt)).limit(1);
-    return parsePending(newest, input.actorId) ? notice(CONTACT_FIRST_MESSAGE) : null;
+    const open = parsePending(newest, input.actorId);
+    // The item review keeps its own «نعم»/«إلغاء» (executeBuyerTurn adds to the cart).
+    if (open && cartDealsEnabled() && open.action === "ADD_TO_CART")
+      return CONFIRM.test(said) || CANCEL.test(said) ? null : notice(CART_DEALS_HINT);
+    return open ? notice(CONTACT_FIRST_MESSAGE) : null;
   }
   const actorId = input.actorId;
   const context = { conversationId: input.conversationId, market: input.market, actorId };

@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { ArrowLeft, ShoppingBag, Store, Trash2 } from "lucide-react";
-import { useAccount } from "@/account/Account";
+import { api, useAccount } from "@/account/Account";
+import { cartDealsMode } from "@/lib/commerce-mode";
 import { useCart } from "@/cart/CartContext";
 import {
   AGREEMENT_REQUIRED_MESSAGE,
@@ -193,7 +194,24 @@ export default function CartPage() {
   const { market } = useAccount();
   const [, navigate] = useLocation();
   const [error, setError] = useState<string | null>(null);
+  const [dealNotice, setDealNotice] = useState<string | null>(null);
+  const [openingDeals, setOpeningDeals] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const { user } = useAccount();
+  // Commerce v2: one deal thread per seller, cash on handover; the server builds every message.
+  const openDeals = async () => {
+    setOpeningDeals(true);
+    setError(null);
+    try {
+      const result = await api("/cart/deals", "POST", {}, user?.id ? { "X-Dinar-Cart-Actor": user.id } : {});
+      setDealNotice(String(result?.message ?? ""));
+      await cart.refreshFromServer();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setOpeningDeals(false);
+    }
+  };
   const groups = groupBySeller(cart.items);
 
   if (cart.error)
@@ -214,6 +232,11 @@ export default function CartPage() {
     return (
       <div className="container-app max-w-3xl" data-testid="page-cart">
         <PageHeader title="السلة" back="/" />
+        {dealNotice && (
+          <InlineAlert tone="success" className="mt-4" testId="alert-cart-deals">
+            {dealNotice}
+          </InlineAlert>
+        )}
         <EmptyState
           icon={ShoppingBag}
           title="سلتك فارغة"
@@ -360,7 +383,7 @@ export default function CartPage() {
                 عدّل الكميات غير المتوفرة قبل المتابعة.
               </InlineAlert>
             )}
-            {agreementIssue && (
+            {agreementIssue && !cartDealsMode && (
               <InlineAlert
                 tone="danger"
                 className="mt-4"
@@ -372,6 +395,11 @@ export default function CartPage() {
             {optionIssue && (
               <InlineAlert tone="danger" className="mt-4" testId="alert-cart-options">
                 تغيّرت خيارات أحد المنتجات أو نفد اختيارك. احذف البند ثم اختره من جديد قبل المتابعة.
+              </InlineAlert>
+            )}
+            {dealNotice && (
+              <InlineAlert tone="success" className="mt-4" testId="alert-cart-deals">
+                {dealNotice}
               </InlineAlert>
             )}
             {error && (
@@ -391,16 +419,30 @@ export default function CartPage() {
                 <p className="text-2xs text-muted-foreground">الإجمالي</p>
                 <PriceDisplay amount={total} currency={currency} size="md" />
               </div>
-              <Button
-                block
-                size="lg"
-                disabled={stockIssue || agreementIssue || optionIssue}
-                onClick={() => navigate("/checkout")}
-                data-testid="button-cart-checkout"
-                className="flex-1"
-              >
-                متابعة لإتمام الطلب
-              </Button>
+              {cartDealsMode ? (
+                <Button
+                  block
+                  size="lg"
+                  loading={openingDeals}
+                  disabled={stockIssue || optionIssue || openingDeals}
+                  onClick={() => void openDeals()}
+                  data-testid="button-cart-open-deals"
+                  className="flex-1"
+                >
+                  {`إتمام الطلب • الدفع عند الاستلام (${groups.length === 1 ? "صفقة واحدة" : `${groups.length} صفقات`})`}
+                </Button>
+              ) : (
+                <Button
+                  block
+                  size="lg"
+                  disabled={stockIssue || agreementIssue || optionIssue}
+                  onClick={() => navigate("/checkout")}
+                  data-testid="button-cart-checkout"
+                  className="flex-1"
+                >
+                  متابعة لإتمام الطلب
+                </Button>
+              )}
             </div>
             <Link
               href="/"
