@@ -23,6 +23,11 @@ const TYPES: [string, string][] = [
   ["VIP_LISTING", "VIP"],
 ];
 const AD_TYPES = new Set(TYPES.map(([type]) => type));
+type JodSyncItem = { action: string; productId: string | null; name: string; jodPriceLabel: string | null; priceLabel: string | null; previousPriceLabel: string | null };
+type JodSyncResult = { marketId: string; currencyCode: string; status: "OK" | "NO_RATE"; rate: { perJod: string; policyVersion: number } | null; applied: boolean; items: JodSyncItem[]; counts: Record<string, number> };
+const SYNC_ACTION: Record<string, string> = {
+  CREATE: "سيُضاف", UNCHANGED: "بلا تغيير", REPRICE: "سعر جديد (إصدار جديد)", MARKET_OWN: "سعر السوق الخاص يبقى", RETIRE: "سيُوقف", TOO_SMALL: "أصغر من أصغر وحدة",
+};
 
 export default function AdminAdPlacementsPage() {
   const { markets, market } = useAccount();
@@ -74,6 +79,20 @@ export default function AdminAdPlacementsPage() {
       setError(friendlyError(e, "تعذر تغيير الحالة."));
     }
   };
+  const [sync, setSync] = useState<JodSyncResult[] | null>(null);
+  const runSync = async (scope: "market" | "all", apply: boolean) => {
+    setError(""); setNotice("");
+    try {
+      if (scope === "market" && !selected) throw new Error("اختر السوق.");
+      const path = scope === "market" ? `/admin/markets/${encodeURIComponent(selected!.id)}/commercial-products/jod-sync` : "/admin/commercial-products/jod-sync";
+      const result = (await api(path, "POST", { apply })) as JodSyncResult | { results: JodSyncResult[] };
+      const list = "results" in result ? result.results : [result];
+      setSync(list);
+      if (apply) { setNotice("طُبّق التحويل وسُجّل في سجل التدقيق."); await load(); }
+    } catch (e) {
+      setError(friendlyError(e, "تعذر تحويل الأسعار."));
+    }
+  };
   const input = "h-9 w-full rounded-md border border-border bg-background px-2 text-sm";
   return (
     <div className="mx-auto max-w-4xl space-y-6 p-4" dir="rtl" data-testid="admin-ad-placements">
@@ -106,6 +125,24 @@ export default function AdminAdPlacementsPage() {
           </tbody>
         </table>
       </div>
+      <section className="space-y-3 rounded-xl border border-border p-4" data-testid="admin-jod-sync">
+        <h2 className="font-semibold">الأسعار بالدينار الأردني مع التحويل التلقائي</h2>
+        <p className="text-sm text-muted-foreground">تُسعَّر المواضع مرة واحدة في سوق الأردن بالدينار، ثم تُحوَّل إلى عملة كل سوق بسعر الصرف المحدد في السياسة التجارية لذلك السوق. السوق الذي له سعره الخاص للموضع نفسه يبقى على سعره. لا يُكتب شيء قبل «تطبيق».</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="secondary" onClick={() => runSync("market", false)} disabled={!selected}>معاينة لهذا السوق</Button>
+          <Button size="sm" onClick={() => runSync("market", true)} disabled={!selected}>تطبيق لهذا السوق</Button>
+          <Button size="sm" variant="secondary" onClick={() => runSync("all", false)}>معاينة لكل الأسواق المفتوحة</Button>
+          <Button size="sm" onClick={() => runSync("all", true)}>تطبيق لكل الأسواق المفتوحة</Button>
+        </div>
+        {sync?.map((result) => (
+          <div key={result.marketId} className="space-y-1 text-sm" data-testid="admin-jod-sync-result">
+            <p className="font-medium">{result.marketId} ({result.currencyCode}) — {result.status === "NO_RATE" ? "لا يوجد سعر صرف لهذه العملة في السياسة؛ لم يُكتب شيء" : result.rate ? `1 د.أ = ${result.rate.perJod} ${result.currencyCode} (إصدار السياسة ${result.rate.policyVersion})` : "العملة دينار أردني"}</p>
+            {result.items.length > 0 && <ul className="list-disc pr-5">
+              {result.items.map((item, index) => <li key={index}>{item.name}: {SYNC_ACTION[item.action] ?? item.action}{item.jodPriceLabel ? <> — <bdi>{item.jodPriceLabel}</bdi></> : null}{item.priceLabel ? <> ← <bdi>{item.priceLabel}</bdi></> : null}{item.previousPriceLabel ? <> (كان <bdi>{item.previousPriceLabel}</bdi>)</> : null}</li>)}
+            </ul>}
+          </div>
+        ))}
+      </section>
       <form className="grid gap-3 rounded-xl border border-border p-4 sm:grid-cols-2" onSubmit={submit}>
         <h2 className="font-semibold sm:col-span-2">إضافة موضع أو إصدار سعر جديد</h2>
         <label className="text-sm">الموضع<select className={input} value={form.productType} onChange={(e) => setForm({ ...form, productType: e.target.value })}>{TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
