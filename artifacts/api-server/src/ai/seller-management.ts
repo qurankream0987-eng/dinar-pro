@@ -52,6 +52,7 @@ import { MAX_LISTING_PHOTOS } from "../lib/listing-photos";
 import { extractListingReference, extractNamedReference, matchListingReference, type ListingReference } from "./listing-reference";
 import { looksLikeListingEdit, planListingEdit, type ListingEditExtractor } from "./listing-edit-extraction";
 import { expandAmountMultipliers, explicitListingOrdinal } from "./arabic-normalization";
+import { PUBLICATION_GAP_TEXT, type PublicationGap } from "../lib/publication-requirements";
 import { parseCommandNumbers } from "./action-foundation";
 import type { ToolResult } from "./tool-registry";
 import { isAiUsageQuestion } from "./usage-intent";
@@ -476,6 +477,22 @@ async function currentSellerContext(
   const context = SellerContextQuery.safeParse(latest.query);
   if (!context.success || context.data.ownerId !== ownerId) return null;
   return { resourceIds: latest.resourceIds, resultSetId: latest.id };
+}
+
+/**
+ * E2E blocker (2026-12-21): a listing can be «منشور» and still not reach buyers, because public
+ * search shows only listings that meet the publication rule (a photo uploaded to Jassim, a phone
+ * the seller agreed to show, a price). The seller is told which ones and what each still needs.
+ */
+export function hiddenPublishedNote(listings: ReadonlyArray<{ status?: string; title?: string; publicationGaps?: unknown }>): string {
+  const hidden = listings.filter((listing) => listing.status === "PUBLISHED" && Array.isArray(listing.publicationGaps) && listing.publicationGaps.length);
+  if (!hidden.length) return "";
+  const named = hidden.slice(0, 3).map((listing) => {
+    const gaps = (listing.publicationGaps as PublicationGap[]).map((gap) => PUBLICATION_GAP_TEXT[gap]).filter(Boolean).join("، ");
+    return `«${String(listing.title ?? "بدون عنوان").slice(0, 60)}» (ينقصه: ${gaps})`;
+  });
+  const more = hidden.length > 3 ? ` و${hidden.length - 3} غيرها` : "";
+  return ` تنبيه: ${hidden.length === 1 ? "إعلان منشور لا يظهر" : `${hidden.length} إعلانات منشورة لا تظهر`} للمشترين في البحث حتى تُكمله: ${named.join("؛ ")}${more}. افتح الإعلان وأضف ما ينقص.`;
 }
 
 export async function resolveCurrentOwnedListings(
@@ -1216,7 +1233,7 @@ export async function executeSellerListingManagementTurn(input: {
       context,
       listings,
       listings.length
-        ? `هذه إعلاناتك في السوق الحالي (${listings.length}). يمكنك فتح إعلان بالاسم أو اختيار رقم من القائمة.`
+        ? `هذه إعلاناتك في السوق الحالي (${listings.length}). يمكنك فتح إعلان بالاسم أو اختيار رقم من القائمة.${hiddenPublishedNote(listings)}`
         : "لا توجد إعلانات لك في هذا السوق حاليًا.",
     );
   }
