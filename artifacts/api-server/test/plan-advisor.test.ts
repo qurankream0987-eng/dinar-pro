@@ -9,12 +9,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { commercialPolicies, db, planAdvisorState, promotionProducts } from "@workspace/db";
+import { commercialPolicies, db, planAdvisorState, promotionProducts, users } from "@workspace/db";
 import app from "../src/app";
 import { marketFor } from "../src/lib/markets";
 import { AI_RESOURCE_LABELS, DEFAULT_AI_USAGE_POLICY } from "../src/lib/ai-usage-policy";
 import { DEFAULT_SUBSCRIPTION_PLANS_POLICY } from "../src/lib/subscription-plans";
 import type { AiUsageOwner, AiUsageRefusal } from "../src/lib/ai-usage";
+import { aiUsagePolicyFor, aiUsageSummary, periodForTier, reserveAiUsage, settleAiUsage } from "../src/lib/ai-usage";
+import { plansCardView } from "../src/ai/usage-turn";
 import { claimPlanSuggestion, dismissPlanSuggestion, planCardForRefusal, recommendPlanForRefusal } from "../src/lib/plan-advisor";
 import { usageRefusalTurn } from "../src/ai/smart-turn";
 import { PLAN_HINT_MARKER } from "../src/ai/usage-turn";
@@ -33,19 +35,28 @@ const user = (): AiUsageOwner => ({ kind: "USER", userId: `pa-${randomUUID()}`, 
 const guest = (): AiUsageOwner => ({ kind: "GUEST", guestKey: `guest:pa-${randomUUID()}`, market });
 const versions: number[] = [];
 
-async function setPolicy(options: { approved: boolean; goActive: boolean; proActive: boolean; proSameAsGo?: boolean }) {
+async function setPolicy(options: { approved: boolean; goActive: boolean; proActive: boolean; proSameAsGo?: boolean; freeDaily?: number }) {
   const version = 70_000 + versions.length;
   versions.push(version);
   const tiers = structuredClone(DEFAULT_AI_USAGE_POLICY.tiers);
   if (options.proSameAsGo) tiers.BUSINESS_PRO = structuredClone(tiers.BUSINESS_GO);
+  if (options.freeDaily !== undefined) tiers.FREE.requests.TEXT_REQUEST = options.freeDaily;
   const plans = structuredClone(DEFAULT_SUBSCRIPTION_PLANS_POLICY.plans);
   plans.DINAR_GO.status = options.goActive ? "ACTIVE" : "PROPOSED";
   plans.DINAR_PRO.status = options.proActive ? "ACTIVE" : "PROPOSED";
-  const { routing: _routing, ...aiUsage } = { ...DEFAULT_AI_USAGE_POLICY, approved: options.approved, tiers };
+  const { routing: _routing, ...aiUsage } = {
+    ...DEFAULT_AI_USAGE_POLICY,
+    approved: options.approved,
+    tiers,
+    ...(options.freeDaily !== undefined ? { tierPeriods: { FREE: { kind: "CALENDAR_DAY" as const, timeZone: "UTC" } } } : {}),
+  };
   await db.insert(commercialPolicies).values({
     id: randomUUID(),
     marketId: "JO",
     version,
+    // Explicitly in the past: the column default is the database clock (microseconds), which can be
+    // a fraction of a millisecond after the app's own «now» in the very next read.
+    effectiveFrom: new Date(Date.now() - 1_000),
     policy: { aiUsage, subscriptionPlans: { ...DEFAULT_SUBSCRIPTION_PLANS_POLICY, plans } },
   });
 }
@@ -145,6 +156,40 @@ await test("PA-6 «ليس الآن» endpoint: guest or account, known triggers 
   } finally {
     process.env.DINAR_PLAN_ADVISOR = "true";
   }
+});
+
+await test("PA-7 per-tier period: Free counts per UTC day while Go and Pro count per month", async () => {
+  await setPolicy({ approved: true, goActive: true, proActive: false, freeDaily: 2 });
+  const policy = await aiUsagePolicyFor(market);
+  assert.equal(periodForTier(policy, "FREE").kind, "CALENDAR_DAY");
+  assert.equal(periodForTier(policy, "BUSINESS_GO").kind, "CALENDAR_MONTH", "unlisted tiers keep the policy period");
+  assert.equal(periodForTier(policy, "BUSINESS_PRO").kind, "CALENDAR_MONTH");
+  const userId = `pa-${randomUUID()}`;
+  const digits = String(Date.now()).slice(-7);
+  await db.insert(users).values({
+    id: userId, displayName: "حساب اختبار المستشار", phoneCountryCode: "+962", phoneNumber: `79${digits}`, normalizedPhone: `+96279${digits}`,
+    accountCountry: "JO", activeMarketId: "JO", passwordHash: "x", phoneVerified: true,
+  });
+  const owner: AiUsageOwner = { kind: "USER", userId, market };
+  const summary = await aiUsageSummary(owner);
+  assert.equal(summary.period.kind, "CALENDAR_DAY");
+  const midnight = new Date(); midnight.setUTCHours(24, 0, 0, 0);
+  assert.equal(Date.parse(summary.period.renewsAt), midnight.getTime(), "a Free allowance renews at the next UTC midnight");
+  for (let index = 0; index < 2; index += 1) {
+    const reserved = await reserveAiUsage({ owner, resource: "TEXT_REQUEST", idempotencyKey: `pa7-${randomUUID()}` });
+    assert.equal(reserved.ok, true, JSON.stringify(reserved));
+    if (reserved.ok) await settleAiUsage(reserved.reservation.id, { outcome: "SUCCESS", providerCalls: 1, inputTokens: 100, outputTokens: 20 });
+  }
+  const refused = await reserveAiUsage({ owner, resource: "TEXT_REQUEST", idempotencyKey: `pa7-${randomUUID()}` });
+  assert.equal(refused.ok, false);
+  if (!refused.ok) {
+    assert.equal(refused.reason, "USER_ALLOWANCE_EXHAUSTED");
+    assert.equal(refused.renewsAt.getTime(), midnight.getTime(), "the refusal names tomorrow, not next month");
+  }
+  const plans = await plansCardView(`pa-${randomUUID()}`, market as never);
+  assert.deepEqual(plans.tiers.map((tier) => [tier.tier, tier.periodLabel]), [["FREE", "يوميًا"], ["BUSINESS_GO", "شهريًا"], ["BUSINESS_PRO", "شهريًا"]]);
+  const card = await recommendPlanForRefusal(refused as AiUsageRefusal, market);
+  assert.equal(card?.limits[0]?.value, `${DEFAULT_AI_USAGE_POLICY.tiers.BUSINESS_GO.requests.TEXT_REQUEST} شهريًا`, "the card states the target plan's own period");
 });
 
 await test("cleanup: test policies removed", async () => {

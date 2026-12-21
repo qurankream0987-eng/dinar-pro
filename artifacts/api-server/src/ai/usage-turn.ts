@@ -6,7 +6,7 @@
 import { subscriptionBillingStatus } from "../lib/subscription-billing";
 import { SUBSCRIPTION_TAX_NOTE } from "../lib/subscription-checkout";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
-import { aiUsagePolicyFor, aiUsageSummary, globalGuardOpen, type AiUsageRefusal, type AiUsageSummary } from "../lib/ai-usage";
+import { aiUsagePolicyFor, aiUsageSummary, globalGuardOpen, periodForTier, type AiUsageRefusal, type AiUsageSummary } from "../lib/ai-usage";
 import { AI_RESOURCE_LABELS, AI_TIER_LABELS, AI_USAGE_RESOURCES, type AiUsageResource } from "../lib/ai-usage-policy";
 import { businessPlans, getBusinessStatus, planAiTier } from "../lib/business";
 import { isPromotionSimulationEnabled } from "../lib/promotion-policy";
@@ -178,6 +178,8 @@ export async function plansCardView(actorId: string, market: CardMarket) {
       planId: plan?.id,
       allowances: AI_USAGE_RESOURCES.map((resource) => ({ key: resource, label: AI_RESOURCE_LABELS[resource], value: policy.tiers[tier].requests[resource] })),
       tokens: policy.tiers[tier].tokens,
+      // Plan advisor PR-2: each tier states its own counting period (e.g. Free per day, Go per month).
+      periodLabel: periodForTier(policy, tier).kind === "CALENDAR_DAY" ? "يوميًا" : "شهريًا",
     };
   });
   return {
@@ -222,7 +224,7 @@ export function plansCardPrompt(view: PlansCardView, focus?: "BUSINESS_GO" | "BU
       : `لم يُعتمد سعر ${tier.label} بعد في سوقك، لذلك لا يمكن الاشتراك فيها الآن. ${view.sameCapabilities}`;
   }
   return [
-    ...view.tiers.map((tier) => `• ${tier.label}${tier.current ? " (باقتك الحالية)" : ""}: ${tier.priceConfigured ? tier.priceLabel : "السعر غير معتمد بعد"} — المحادثات الذكية ${tier.allowances.find((item) => item.key === "TEXT_REQUEST")!.value} لكل فترة.`),
+    ...view.tiers.map((tier) => `• ${tier.label}${tier.current ? " (باقتك الحالية)" : ""}: ${tier.priceConfigured ? tier.priceLabel : "السعر غير معتمد بعد"} — المحادثات الذكية ${tier.allowances.find((item) => item.key === "TEXT_REQUEST")!.value} ${tier.periodLabel}.`),
     view.sameCapabilities,
     ...(view.provisional ? ["الحدود المعروضة مؤقتة وغير معتمدة نهائيًا."] : []),
   ].join("\n");
