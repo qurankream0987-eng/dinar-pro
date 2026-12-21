@@ -1,3 +1,4 @@
+import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
 import { withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
@@ -2711,6 +2712,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       },
       {
         photoSuggestionProvider: req.app.locals.listingPhotoSuggestionProvider as ListingPhotoSuggestionProvider | undefined,
+        listingEditExtractor: req.app.locals.listingEditExtractor as ListingEditExtractor | undefined,
         modelGateway: req.app.locals.conversationModelGateway as ConversationModelGateway | undefined,
         domainSearchProviders: req.app.locals.connectDomainProviders as DomainSearchProvider[] | undefined,
         onToolSelected(name) {

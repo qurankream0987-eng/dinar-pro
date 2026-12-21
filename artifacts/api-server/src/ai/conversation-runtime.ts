@@ -65,6 +65,8 @@ import { displayInteraction } from "./display-preference";
 import {
   executeSellerAdviceTurn,
   executeSellerListingManagementTurn,
+  executeModelListingEditTurn,
+  isUnclearListingEdit,
   isListingPhotoCommand,
   explicitMarketingTruthRefusal,
   isMarketingRequest,
@@ -129,6 +131,7 @@ import { personalContext } from "./personal-context-service";
 import { executePersonalMemoryTurn, memoryAcknowledgement } from "./personal-memory-turn";
 import { draftFieldEdit } from "./draft-field-edit";
 import { modelGatewayFor } from "./model-turn";
+import { modelListingEditExtractor, type ListingEditExtractor } from "./listing-edit-extraction";
 import { resolveConversationRoute } from "./conversation-router";
 import { isDraftResumeRequest } from "./draft-actions";
 import {
@@ -763,6 +766,8 @@ export async function executeAiConversationTurn(
     onModelToolProgress?: (state: import("./smart-turn").ModelToolContinuation) => Promise<void>;
     onRouteDecision?: (decision: ConversationRouteDecision) => void;
     photoSuggestionProvider?: ListingPhotoSuggestionProvider;
+    /** Reads listing edits the fixed parsers miss; tests inject one, otherwise the metered model. */
+    listingEditExtractor?: ListingEditExtractor;
     personalContextService?: import("./personal-context-service").PersonalContextService;
     /** Set when a compound-request step re-enters the runtime; it is never re-split. */
     planStep?: boolean;
@@ -2018,6 +2023,26 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     actorId: context.actorId,
     imageObjectPaths: context.imageObjectPaths,
   });
+  if (sellerManagement && !isUnclearListingEdit(sellerManagement)) {
+    options.onToolSelected?.(sellerManagement.tool);
+    return sellerManagement;
+  }
+  // An edit in the seller's own phrasing that no fixed parser read: the model proposes the listing
+  // and fields as data; the server grounds every value and shows the ordinary review card.
+  // Otherwise the fixed parsers' own question («which listing?», «write the change clearly») stands.
+  if (!hasListingPhotos && context.actorId && !options.noModel && !options.planStep) {
+    const modelEdit = await executeModelListingEditTurn({
+      conversationId: context.conversationId,
+      message: context.message,
+      market: context.market,
+      actorId: context.actorId,
+      extractor: options.listingEditExtractor ?? meteredListingEditExtractor(context.market, context.actorId),
+    });
+    if (modelEdit) {
+      options.onToolSelected?.(modelEdit.tool);
+      return modelEdit;
+    }
+  }
   if (sellerManagement) {
     options.onToolSelected?.(sellerManagement.tool);
     return sellerManagement;
@@ -2409,4 +2434,24 @@ export function cartRequestItemWords(message: string): string[] {
   const words = normalizeSearch(message.replace(/ة/g, "ه").replace(/[؟?!،,.«»"0-9٠-٩-]+/g, " ")).split(/\s+/).filter(Boolean);
   const left = words.filter((word) => !CART_REQUEST_WORDS.has(word) && !CART_REQUEST_WORDS.has(word.replace(/^و/u, "")) && word.length >= 2);
   return left.length ? itemTokens(left) : [];
+}
+
+/**
+ * The production extractor: only when the seller's AI allowance and the global guard have room,
+ * through the configured model (never a new provider), held and recorded as platform spend.
+ */
+function meteredListingEditExtractor(market: ConversationMarket, userId: string): ListingEditExtractor {
+  return async (input) => {
+    const model = await modelGatewayFor(undefined, { marketId: market.id, countryCode: market.countryCode, currencyCode: market.currencyCode });
+    if (!model) return null;
+    const allowed = await hasAiAllowance({ kind: "USER", userId, market }, "TEXT_REQUEST").catch(() => false) && await globalGuardOpen(market).catch(() => false);
+    if (!allowed) return null;
+    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_LISTING_EDIT_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market) });
+    if (!metered.gateway) return null;
+    try {
+      return await modelListingEditExtractor(metered.gateway)(input);
+    } finally {
+      await metered.settle();
+    }
+  };
 }
