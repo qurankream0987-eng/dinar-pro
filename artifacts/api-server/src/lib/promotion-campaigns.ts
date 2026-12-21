@@ -15,7 +15,7 @@
  * each checked again at that moment. A placement that can no longer run is recorded as paid and
  * flagged for refund review; the others run. Nothing is marked refunded without a signed refund.
  */
-import { assertPremiumAdProductAllowed } from "./premium-ads-gate";
+import { assertPremiumAdProductAllowed, discountedMinor, subscriberDiscountBps } from "./premium-ads-gate";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import {
@@ -309,6 +309,8 @@ export async function quoteCampaign(input: { actorId: string; market: Market; su
   const subject = await resolveSubject(input.actorId, input.market, input.subject, tx);
   const lines: CampaignQuoteLine[] = [];
   const placements = new Set<string>();
+  // Go/Pro subscriber price (policy bps, 0 by default), once per line; the quote key carries it.
+  const discountBps = await subscriberDiscountBps(input.actorId, input.market, (await getCommercialPolicy(input.market.id, tx)).subscriberPromotionDiscountBps);
   for (const item of input.items) {
     const product = await effectiveProduct(input.market, item.productId, tx, { campaign: true }).catch(() => undefined);
     if (!product || product.placement === "NONE" || product.chargingMode !== "FIXED")
@@ -322,7 +324,7 @@ export async function quoteCampaign(input: { actorId: string; market: Market; su
     if (!day && days !== product.durationDays) throw fail(400, `مدة «${product.name}» ثابتة: ${daysLabel(product.durationDays)}`, "DAYS_FIXED");
     if (day && (days < product.minDays! || days > product.maxDays!)) throw fail(400, `مدة «${product.name}» بين ${product.minDays} و${product.maxDays} يومًا`, "DAYS_OUT_OF_RANGE");
     const reason = await placementAvailability(product, subject, tx);
-    const priceMinor = priceFor(product, days);
+    const priceMinor = discountedMinor(priceFor(product, days), discountBps);
     lines.push({
       productId: product.id,
       placement: product.placement,
