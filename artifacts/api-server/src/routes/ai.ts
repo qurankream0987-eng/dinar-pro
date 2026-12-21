@@ -130,6 +130,7 @@ import {
   TranscribeAiVoiceMessageResponse,
 } from "@workspace/api-zod";
 import { requireAuth } from "../lib/auth";
+import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassim-bird-turn";
 import { dismissPlanSuggestion, planAdvisorEnabled, planCardForRefusal, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
@@ -1161,6 +1162,14 @@ router.post("/ai/preview", async (req, res) => {
     explicitGuestSell && OPEN_GUEST_SELLER_QUESTION.test(message);
   const guestSurface =
     surface ?? (explicitGuestSell && !sellerAdviceQuestion ? "SELL" : undefined);
+  // Jassim Bird is for accounts only (owner decision 2026-12-21): a visitor gets the free sign-up
+  // card and no challenge, campaign or reward content before signing up.
+  if (!req.actor && isGuestJassimBirdMessage(message))
+    return sendGuestPreview(res, {
+      body: GUEST_BIRD_SIGNUP_MESSAGE,
+      requiresAuth: true,
+      blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
+    });
   // Signing up or in needs no market: «ابي افتح حساب عندكم» is never a search.
   const marketBoundIntent =
     surface !== "AUTH" && (
