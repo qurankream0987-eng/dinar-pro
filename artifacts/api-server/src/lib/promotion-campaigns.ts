@@ -15,6 +15,7 @@
  * each checked again at that moment. A placement that can no longer run is recorded as paid and
  * flagged for refund review; the others run. Nothing is marked refunded without a signed refund.
  */
+import { assertPremiumAdProductAllowed } from "./premium-ads-gate";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import {
@@ -312,6 +313,7 @@ export async function quoteCampaign(input: { actorId: string; market: Market; su
     const product = await effectiveProduct(input.market, item.productId, tx, { campaign: true }).catch(() => undefined);
     if (!product || product.placement === "NONE" || product.chargingMode !== "FIXED")
       throw fail(409, "أحد المواضع المختارة لم يعد متاحًا للشراء", "PLACEMENT_NOT_FOR_SALE");
+    await assertPremiumAdProductAllowed(input.actorId, input.market, product.productType);
     if (placements.has(product.placement)) throw fail(400, "اخترت الموضع نفسه بسعرين مختلفين؛ اختر واحدًا", "DUPLICATE_PLACEMENT");
     placements.add(product.placement);
     const day = product.pricingUnit === "DAY";

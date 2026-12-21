@@ -65,6 +65,8 @@ import { findOrdinalMention, foldArabicLetters, normalizeDigits, parseResultRefe
 import { promotionIntent } from "./intent";
 import { aiUsageSummary } from "../lib/ai-usage";
 import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
+import { PremiumAdsPlanRequired } from "../lib/premium-ads-gate";
+import { premiumAdsRefusalTurn } from "./premium-ads-turn";
 import { plansCardPrompt, plansCardView, usageCardPrompt, usageCardView, usageProjection } from "./usage-turn";
 import { AI_USAGE_QUESTION } from "./usage-intent";
 import { resumeConversationDraftById } from "./draft-actions";
@@ -1275,7 +1277,13 @@ async function productPicked(productId: string, listingId: string | undefined, a
 }
 
 async function purchaseReview(productId: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number): Promise<Turn> {
-  const review = await reviewCommercialPurchase({ actorId, market, productId, listingId, budgetMinor });
+  let review: Awaited<ReturnType<typeof reviewCommercialPurchase>>;
+  try {
+    review = await reviewCommercialPurchase({ actorId, market, productId, listingId, budgetMinor });
+  } catch (error) {
+    if (error instanceof PremiumAdsPlanRequired) return premiumAdsRefusalTurn(error.feature, "commerce", actorId, market);
+    throw error;
+  }
   const view = REVIEW_SURFACE[review.product.productType] ?? "COMMERCIAL_PRODUCT_REVIEW";
   if (review.failureCode && review.failureCode !== "INSUFFICIENT_BALANCE")
     return notice(actorId, `${review.failure}. لم يتغير شيء.`, market);
