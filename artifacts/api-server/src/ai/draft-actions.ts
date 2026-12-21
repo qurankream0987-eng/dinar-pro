@@ -44,7 +44,7 @@ export const isDraftResumeRequest = (message: string) => RESUME.test(text(messag
 const CONFIRM = /^(?:نعم|اكيد|اكد|تاكيد|موافق|تمام|اوكي|ok|yes|نفذ|انشره|نعم انشر|تاكيد النشر)$/u;
 const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا تنشر)$/u;
 /** «إلغاء المسودة» on the review: the publish is cancelled and the draft itself is discarded. */
-const DISCARD = /^(?:الغاء|الغي|الغ|احذف|امسح)\s+(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان)$/u;
+const DISCARD = /^(?:(?:اريد|بدي|ابي|ابغي|ابغى)\s+)?(?:الغاء|الغي|الغ|احذف|امسح|كنسل)\s+(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان|الاعلان المسودة|الاعلان المسوده)$|^تراجع\s+عن\s+(?:المسودة|المسوده)$/u;
 const REQUEST_CHANGES = /^(?:احتاج\s+تعديل(?:ات)?|تحتاج\s+تعديل(?:ات)?|خلني\s+اعدل(?:ها)?|دعني\s+اعدل(?:ها)?|عدل(?:ها)?\s+قبل\s+النشر|راجعها\s+بعد\s+التعديل)$/u;
 const CLOSED_STEPS = ["published", "cancelled", "choose_draft"];
 const ORDINAL_WORDS = ["الأول", "الثاني", "الثالث", "الرابع"];

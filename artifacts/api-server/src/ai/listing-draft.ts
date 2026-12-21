@@ -2184,8 +2184,8 @@ export async function listingDraft(
   // «إلغاء المسودة» (the draft card's button) reaches the open draft even after a side question;
   // a bare «إلغاء» only cancels the draft that is the latest reply.
   const cancelWords = normalizeSearch(message);
-  const DRAFT_OBJECT = "(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان)";
-  const namesDraft = new RegExp(`^(?:الغاء|الغي|الغ|احذف|امسح)\\s+${DRAFT_OBJECT}$`, "u").test(cancelWords);
+  const DRAFT_OBJECT = "(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان|الاعلان المسودة|الاعلان المسوده)";
+  const namesDraft = new RegExp(`^(?:(?:اريد|بدي|ابي|ابغي|ابغى)\\s+)?(?:الغاء|الغي|الغ|احذف|امسح|كنسل)\\s+${DRAFT_OBJECT}$|^تراجع\\s+عن\\s+${DRAFT_OBJECT}$`, "u").test(cancelWords);
   const bareCancel = /^(?:الغاء|الغي|الغ)(?:\s+الاعلان)?$/u.test(cancelWords);
   const cancelTarget = previous?.draft && (namesDraft || bareCancel)
     ? previous
@@ -2204,6 +2204,8 @@ export async function listingDraft(
       prompt: `أُلغيت مسودة الإعلان. ابدأ من جديد عندما تكون مستعدًا.${guest ? "" : await saleBatchRemainingNote(conversationId)}`,
     };
   }
+  if (namesDraft)
+    return { kind: "SURFACE", surface: "SELL", query: {}, listings: [], draftStep: "cancelled", prompt: "لا توجد مسودة إعلان مفتوحة لإلغائها. لم يتغيّر شيء." };
   // «أعرض 15» / «بعرض 15 بدل 20» name an amount and no item: in a draft, its asking price.
   const proposedPrice = priceProposal(message)?.amount;
   // «عدّل السعر», «خليه 15», «بدي أنزلها من 20 إلى 15», «خلّي البداية من 30»: the draft's price (R3E).

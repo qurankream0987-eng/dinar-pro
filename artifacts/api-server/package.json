@@ -113,6 +113,7 @@
     "test:amount-multiplier": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs amount-multiplier.test",
     "test:draft-cancel": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs draft-cancel.test",
     "test:hidden-published-listings": "NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs hidden-published-listings.test",
+    "test:intent-routing-fixes": "NODE_ENV=development BDINAR_TEST_DATABASE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs intent-routing-fixes.test",
     "test:jod-promotion-catalog-sync": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs jod-promotion-catalog-sync.test",
     "test:jod-promotion-catalog-sync": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development BDINAR_PROMOTIONS_ENABLED=true node test/run.mjs jod-promotion-catalog-sync.test",
     "test:listing-reference": "env -u AI_INTEGRATIONS_OPENAI_API_KEY -u AI_INTEGRATIONS_OPENAI_BASE_URL -u OPENAI_API_KEY -u OPENROUTER_API_KEY -u GROQ_API_KEY NODE_ENV=development BDINAR_TEST_DATABASE=development node test/run.mjs listing-reference.test",

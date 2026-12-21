@@ -7,6 +7,7 @@
  * allowance is exhausted. Replies are shown verbatim with their author; nothing is invented.
  */
 import { randomUUID } from "node:crypto";
+import { isAiUsageQuestion } from "./usage-intent";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { CONVERSATION_SURFACE_FAMILIES } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, aiUiBlocks, db, marketplaceInquiries, messages, offers } from "@workspace/db";
@@ -842,7 +843,8 @@ export async function executeInquiryTurn(input: Input & { employeeInquiryId?: st
   if (dealTurn) return dealTurn;
   // ── Read-only: status and list (no model, no allowance).
   if (STATUS.test(text)) return statusTurn(actor, sets, text);
-  if (LIST.test(text)) return stateTurn(input.actorId, input.market, "LIST", undefined, "رسائلك مع البائعين والمشترين في هذا السوق؛ الرسائل التي تنتظر ردك أولًا.");
+  // «كم متبقي من رسائلي اليوم؟» asks about the AI allowance, not the inbox (usage card).
+  if (LIST.test(text) && !isAiUsageQuestion(input.message)) return stateTurn(input.actorId, input.market, "LIST", undefined, "رسائلك مع البائعين والمشترين في هذا السوق؛ الرسائل التي تنتظر ردك أولًا.");
   if (CLOSE.test(text) || BLOCK.test(text)) {
     const inquiryId = threadInView(sets, input.actorId);
     const inquiry = inquiryId ? await inquiryForParty(input.actorId, inquiryId) : undefined;
