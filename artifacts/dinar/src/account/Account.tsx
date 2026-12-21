@@ -28,7 +28,9 @@ export type Market = {
   technicalStatus?: "READY" | "NOT_READY" | "NOT_VERIFIED";
   legalApprovalStatus?: "APPROVED" | "PENDING" | "SUSPENDED";
 };
+/** Follows the server's decision (marketOpen); the legacy unit price never opens or closes a market. */
 export function isMarketAvailable(market?: Market) {
+  if (typeof market?.marketOpen === "boolean") return market.marketOpen;
   if (market?.operationMode === "PRE_LEGAL") return true;
   return Boolean(
     market?.isActive &&

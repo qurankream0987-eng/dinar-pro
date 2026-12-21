@@ -20,7 +20,6 @@ import { Input } from "@/ui/Field";
 function marketAvailabilityLabel(market: Market) {
   if (market.status === "DISABLED") return "غير متاح";
   if (market.operationMode === "PRE_LEGAL") return "تشغيل تقني — الدفع نقدًا فقط";
-  if (!market.priceConfigured || market.unitPriceMinor < 1) return "السعر غير معتمد";
   if (!isMarketAvailable(market)) return "قريبًا";
   return market.status === "LIMITED" ? "متاح بنطاق محدود" : "متاح الآن";
 }
@@ -43,7 +42,7 @@ export default function MarketSheetDialog({
         Number(b.id === (market?.id ?? DEFAULT_MARKET)) -
           Number(a.id === (market?.id ?? DEFAULT_MARKET)) ||
         Number(isMarketAvailable(b)) - Number(isMarketAvailable(a)) ||
-        a.countryNameAr.localeCompare(b.countryNameAr, "ar"),
+        (a.countryNameAr ?? a.countryCode ?? "").localeCompare(b.countryNameAr ?? b.countryCode ?? "", "ar"),
     );
   const [selected, setSelected] = useState<Market>();
   const [busy, setBusy] = useState(false);

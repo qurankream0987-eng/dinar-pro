@@ -33,6 +33,11 @@ export function formatMoney(minor: number, currency: string, locale = UI_LOCALE)
   const scale = currencyScale(currency);
   return new Intl.NumberFormat(locale, { style: 'currency', currency, currencyDisplay: 'code', numberingSystem: 'latn', minimumFractionDigits: scale, maximumFractionDigits: scale }).format(Number(amount));
 }
+/** Never throws: a code Intl rejects (empty, not three letters) shows as itself. */
 export function currencyName(currency: string, locale = UI_LOCALE) {
-  return new Intl.DisplayNames([locale], { type: 'currency' }).of(currency) ?? currency;
+  try {
+    return new Intl.DisplayNames([locale], { type: 'currency' }).of(currency) ?? currency;
+  } catch {
+    return currency ?? '';
+  }
 }
