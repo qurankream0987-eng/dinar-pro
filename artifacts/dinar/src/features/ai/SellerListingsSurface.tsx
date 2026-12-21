@@ -26,6 +26,7 @@ import {
   Skeleton,
 } from "@/ui/Feedback";
 import { ConfirmDialog } from "@/ui/Sheet";
+import { ListingChatEditor } from "./ListingChatEditor";
 
 type ListingAction = "PAUSE" | "RESUME" | "ARCHIVE";
 type PendingAction = { offer: Offer; action: ListingAction } | null;
@@ -315,6 +316,9 @@ export default function SellerListingsSurface({
                   </Button>
                 )}
               </div>
+              {onSend && ["PUBLISHED", "PAUSED"].includes(offer.status) && (
+                <ListingChatEditor position={index + 1} title={offer.title} onSend={onSend} />
+              )}
             </article>
           ))}
         </div>
