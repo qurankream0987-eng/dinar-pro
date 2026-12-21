@@ -18,3 +18,17 @@ test("currencyName never throws on a code Intl rejects", () => {
   assert.equal(currencyName("JD"), "JD");
   assert.equal(currencyName(undefined as unknown as string), "");
 });
+
+test("a 200 without a market list is an error (retried), never an empty picker", async () => {
+  const { requireMarketList } = await import("../src/account/Account");
+  assert.deepEqual(requireMarketList([]), []);
+  assert.throws(() => requireMarketList(null));
+  assert.throws(() => requireMarketList({ markets: [] }));
+});
+
+test("market search accepts ه for ة and ي for ى", async () => {
+  const { searchCountries } = await import("@workspace/global");
+  assert.equal(searchCountries("السعوديه")[0]?.countryCode, "SA");
+  assert.equal(searchCountries("السعودية")[0]?.countryCode, "SA");
+  assert.ok(searchCountries("الاردن").some((c) => c.countryCode === "JO"));
+});

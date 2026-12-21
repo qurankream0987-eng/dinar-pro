@@ -6,7 +6,7 @@ export const countryByCode = new Map(countries.map(country => [country.countryCo
 export const DEFAULT_MARKET = 'KW'; // Product default for guests, not a country allowlist.
 export const UI_LOCALE = 'ar';
 export function searchCountries(query: string, list: Country[] = countries) {
-  const normalize = (s: string) => s.normalize('NFKD').replace(/[\u064b-\u065f]/g, '').replace(/[أإآ]/g, 'ا').toLocaleLowerCase().trim();
+  const normalize = (s: string) => s.normalize('NFKD').replace(/[\u064b-\u065f]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').toLocaleLowerCase().trim();
   const needle = normalize(query);
   return list.filter(c => normalize(`${c.countryCode} ${c.countryNameAr} ${c.countryNameEn} ${c.callingCode ?? ''}`).includes(needle));
 }

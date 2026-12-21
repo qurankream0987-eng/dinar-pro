@@ -31,7 +31,7 @@ export default function MarketSheetDialog({
   open: boolean;
   onOpenChange: (v: boolean) => void;
 }) {
-  const { markets, market, user, refresh } = useAccount();
+  const { markets, marketsFailed, market, user, refresh, refreshMarkets } = useAccount();
   const [, navigate] = useLocation();
   const [query, setQuery] = useState("");
   const matchingCodes = new Set(searchCountries(query).map((c) => c.countryCode));
@@ -179,7 +179,18 @@ export default function MarketSheetDialog({
               </button>
             );
           })}
-          {visibleMarkets.length === 0 && <p className="py-5 text-center">لا توجد أسواق مطابقة</p>}
+          {markets.length === 0 ? (
+            <div className="py-5 text-center">
+              <p>{marketsFailed ? "تعذر تحميل الأسواق." : "جارٍ تحميل الأسواق…"}</p>
+              {marketsFailed && (
+                <Button variant="secondary" className="mt-3" onClick={() => void refreshMarkets()} data-testid="button-markets-retry">
+                  إعادة المحاولة
+                </Button>
+              )}
+            </div>
+          ) : (
+            visibleMarkets.length === 0 && <p className="py-5 text-center">لا توجد أسواق مطابقة</p>
+          )}
           {!user && (
             <div className="mt-3 rounded-lg bg-muted p-4 text-center">
               <p className="text-base text-text-secondary">
