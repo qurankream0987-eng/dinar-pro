@@ -115,6 +115,33 @@ const UNIT_NOUN =
   /^(?:بالمئه|بالمئة|بالميه|بالمية|بالمائه|بالمائة|%|٪|الف|الاف|مليون|مية|ميه|مئة|مائة|غرف|غرفة|غرفه|حمام|حمامات|دينار|دنانير|ريال|ريالات|دولار|دولارات|درهم|كم|كيلو|متر|قطع|قطعة|حبات|سنين|سنوات)$/;
 const COMPARATOR_TAIL = /(?:^|\s)(?:اقل من|اكثر من|اعلى من|فوق|تحت|دون|اقصى|بحدود|حوالي|حدود|ب|من|الى|الي|بين)$/;
 
+/** A multiplier word written after digits, folded or not: «ألف», «آلاف», «مليون», «k». */
+export const AMOUNT_MULTIPLIER_WORD = "(?:ألف|الف|آلاف|ألاف|الاف|مليون|ملايين|k|K)";
+const AMOUNT_WITH_MULTIPLIER = new RegExp(
+  `(?<![\\d.,٬])(\\d{1,3}(?:[,٬]\\d{3})+|\\d+(?:\\.\\d+)?)\\s*(${AMOUNT_MULTIPLIER_WORD})(?![\\p{L}\\d])`,
+  "gu",
+);
+
+/** The value of digits with their multiplier word: («450», «ألف») → 450000. */
+export function multipliedAmount(digits: string, word: string): number | undefined {
+  const base = Number(digits.replace(/[,٬]/g, ""));
+  const factor = /^(?:مليون|ملايين)$/u.test(word) ? 1_000_000 : 1_000;
+  const value = Number((base * factor).toFixed(3));
+  return Number.isFinite(value) && value > 0 && value <= Number.MAX_SAFE_INTEGER ? value : undefined;
+}
+
+/**
+ * «450 ألف» → «450000», «1.5 مليون» → «1500000», «20k» → «20000»: an amount keeps its multiplier,
+ * so a price, an offer or a quantity is never read as the bare digits. Only digits followed by the
+ * word change; «ألف» alone and every other word stay as written.
+ */
+export function expandAmountMultipliers(text: string): string {
+  return text.replace(AMOUNT_WITH_MULTIPLIER, (whole, digits: string, word: string) => {
+    const value = multipliedAmount(digits, word);
+    return value === undefined ? whole : String(value);
+  });
+}
+
 export function cardinalWordValue(word: string): number | undefined {
   return UNIT_WORDS[word] ?? TENS_WORDS[word] ?? HUNDRED_WORDS[word];
 }

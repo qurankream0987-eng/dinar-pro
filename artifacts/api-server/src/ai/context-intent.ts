@@ -4,7 +4,7 @@
  * what they refer to (negotiation-turn.ts, listing-draft.ts, seller-management.ts) — and none
  * invents an amount, a target or a party the user did not state.
  */
-import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
+import { expandAmountMultipliers, foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 
 const NUMBER = "(\\d+(?:\\.\\d+)?)";
 
@@ -97,7 +97,7 @@ const PRICE_NOUN = "(?:السعر|سعر|سعرها|سعره|المبلغ|الع
  * direction and no amount: nothing is guessed. «البداية من N» keeps STARTING_FROM's meaning.
  */
 export function priceEdit(message: string): { amount?: number; from?: number; startingFrom?: boolean } | undefined {
-  const text = contextText(message).replace(/(?:^|\s)بـ?\s*(?=\d)/gu, " ب").replace(/\s+/gu, " ").trim();
+  const text = expandAmountMultipliers(contextText(message)).replace(/(?:^|\s)بـ?\s*(?=\d)/gu, " ب").replace(/\s+/gu, " ").trim();
   const lead = `^(?:(?:بدي|ابي|ابغي|اريد|حاب|ممكن|طيب|لا)\\s+)*(?:ان\\s+)?`;
   // «X من A الي B»
   const fromTo = text.match(new RegExp(`${lead}${EDIT_VERB}(?:\\s+${PRICE_NOUN})?\\s+من\\s+${NUMBER}\\s+(?:الي|الى|ل|لـ)\\s*${NUMBER}$`, "u"));
