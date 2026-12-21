@@ -1,5 +1,5 @@
 /**
- * Contextual Plan Advisor PR-1 (flag DINAR_PLAN_ADVISOR): which plan is suggested for a spent
+ * Contextual Plan Advisor PR-1..3 (flag DINAR_PLAN_ADVISOR): which plan is suggested for a spent
  * allowance, approved limits only, nothing unbuilt or inactive offered as paid, once per trigger per
  * day, 7 days of silence after «ليس الآن», and the card inside the refusal turn. Disposable loopback
  * database; no model, no provider, no payment.
@@ -17,7 +17,8 @@ import { DEFAULT_SUBSCRIPTION_PLANS_POLICY } from "../src/lib/subscription-plans
 import type { AiUsageOwner, AiUsageRefusal } from "../src/lib/ai-usage";
 import { aiUsagePolicyFor, aiUsageSummary, periodForTier, reserveAiUsage, settleAiUsage } from "../src/lib/ai-usage";
 import { plansCardView } from "../src/ai/usage-turn";
-import { claimPlanSuggestion, dismissPlanSuggestion, planCardForRefusal, recommendPlanForRefusal } from "../src/lib/plan-advisor";
+import { claimPlanSuggestion, dismissPlanSuggestion, planCardForRefusal, recommendPlanForFeature, recommendPlanForRefusal } from "../src/lib/plan-advisor";
+import { executeCommerceTurn } from "../src/ai/commerce-turn";
 import { usageRefusalTurn } from "../src/ai/smart-turn";
 import { PLAN_HINT_MARKER } from "../src/ai/usage-turn";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -190,6 +191,37 @@ await test("PA-7 per-tier period: Free counts per UTC day while Go and Pro count
   assert.deepEqual(plans.tiers.map((tier) => [tier.tier, tier.periodLabel]), [["FREE", "يوميًا"], ["BUSINESS_GO", "شهريًا"], ["BUSINESS_PRO", "شهريًا"]]);
   const card = await recommendPlanForRefusal(refused as AiUsageRefusal, market);
   assert.equal(card?.limits[0]?.value, `${DEFAULT_AI_USAGE_POLICY.tiers.BUSINESS_GO.requests.TEXT_REQUEST} شهريًا`, "the card states the target plan's own period");
+});
+
+await test("PA-8 context trigger: the advanced market pulse suggests the cheapest active plan that grants it, once a day", async () => {
+  const go = and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.name, "Plan advisor Go"));
+  const pro = and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.name, "Plan advisor Pro"));
+  await db.update(promotionProducts).set({ businessEntitlements: ["AI_USAGE_BUSINESS_GO", "MARKET_PULSE_ADVANCED"] }).where(go);
+  await db.update(promotionProducts).set({ businessEntitlements: ["AI_USAGE_BUSINESS_PRO", "MARKET_PULSE_ADVANCED"] }).where(pro);
+  await setPolicy({ approved: true, goActive: false, proActive: false });
+  assert.equal(await recommendPlanForFeature("PULSE_ADVANCED", "MARKET_PULSE_ADVANCED", market), null, "no active plan: nothing offered as paid");
+  await setPolicy({ approved: true, goActive: false, proActive: true });
+  assert.equal((await recommendPlanForFeature("PULSE_ADVANCED", "MARKET_PULSE_ADVANCED", market))?.targetTier, "BUSINESS_PRO", "only Pro is active");
+  await setPolicy({ approved: true, goActive: true, proActive: true });
+  const card = await recommendPlanForFeature("PULSE_ADVANCED", "MARKET_PULSE_ADVANCED", market);
+  assert.equal(card?.targetTier, "BUSINESS_GO", "the cheapest plan that grants it");
+  assert.equal(card?.priceLabel, "5.000 JOD لكل 30 يومًا");
+  assert.equal(card?.action.kind, "SEND");
+  assert.equal(card?.dismiss.trigger, "PULSE_ADVANCED");
+  assert.equal(await recommendPlanForFeature("PULSE_ADVANCED", "BUSINESS_REPORTING", market), null, "an unbuilt business tool is never offered");
+
+  const actorId = `pa-${randomUUID()}`;
+  const ask = () => executeCommerceTurn({ conversationId: randomUUID(), message: "نبض السوق قارن الطلب بالاسبوع الماضي", actorId, market } as never);
+  const first = (await ask())?.result as { surface: string; prompt: string; advice: Record<string, unknown> };
+  assert.equal(first.surface, "ADVICE");
+  assert.match(first.prompt, /غير مشمول في حسابك/u);
+  assert.ok(!first.prompt.includes("بزنس"), "no wrong plan named in the text");
+  assert.equal((first.advice.planRecommendation as { targetTier: string }).targetTier, "BUSINESS_GO");
+  const second = (await ask())?.result as { prompt: string; advice: Record<string, unknown> };
+  assert.match(second.prompt, /غير مشمول في حسابك/u, "the notice stays");
+  assert.equal(second.advice.planRecommendation, undefined, "no second card the same day");
+  const ok = await fetch(`${base}/ai/plan-advisor/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trigger: "PULSE_ADVANCED" }) });
+  assert.equal(ok.status, 200, "the new trigger can be dismissed");
 });
 
 await test("cleanup: test policies removed", async () => {

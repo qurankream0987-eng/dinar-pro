@@ -15,9 +15,9 @@ import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
 import { db, planAdvisorState } from "@workspace/db";
 import { aiUsagePolicyFor, allowanceForTier, ownerKeyOf, periodForTier, type AiUsageOwner, type AiUsageRefusal } from "./ai-usage";
 import { AI_RESOURCE_LABELS, AI_TIER_LABELS, type AiPlanTier, type AiUsageResource } from "./ai-usage-policy";
-import { businessPlans, planAiTier } from "./business";
+import { BUSINESS_ENTITLEMENT_LABELS, businessPlans, planAiTier } from "./business";
 
-export const PLAN_ADVISOR_TRIGGERS = ["QUOTA_NEAR", "QUOTA_EXHAUSTED"] as const;
+export const PLAN_ADVISOR_TRIGGERS = ["QUOTA_NEAR", "QUOTA_EXHAUSTED", "PULSE_ADVANCED"] as const;
 export type PlanAdvisorTrigger = (typeof PLAN_ADVISOR_TRIGGERS)[number];
 export const PLAN_ADVISOR_DISMISS_DAYS = 7;
 
@@ -27,7 +27,8 @@ export function planAdvisorEnabled(env: NodeJS.ProcessEnv = process.env): boolea
 
 export type PlanRecommendation = {
   trigger: PlanAdvisorTrigger;
-  targetTier: Exclude<AiPlanTier, "GUEST">;
+  /** The AI tier the plan carries, or PLAN for a feature card on a plan without one. */
+  targetTier: Exclude<AiPlanTier, "GUEST"> | "PLAN";
   title: string;
   reason: string;
   feature: string;
@@ -107,6 +108,56 @@ function card(
     dismiss: { label: "ليس الآن", trigger: "QUOTA_EXHAUSTED" },
     note: target === "FREE" ? "التسجيل مجاني، ولا يُطلب أي دفع." : "اقتراح فقط: لا دفع من هنا، ولا يتغير اشتراكك إلا بطلبك.",
   };
+}
+
+/**
+ * PR-3 context trigger: a built, plan-gated feature the user just asked for (today only the advanced
+ * market pulse). The cheapest plan that grants it, is active, is priced in this market and is open to
+ * any account; a plan that needs a verified business is never suggested from here. Null otherwise.
+ */
+export async function recommendPlanForFeature(
+  trigger: Extract<PlanAdvisorTrigger, "PULSE_ADVANCED">,
+  entitlement: string,
+  market: MarketArg,
+): Promise<PlanRecommendation | null> {
+  const plans = await businessPlans(market).catch((): Awaited<ReturnType<typeof businessPlans>> => []);
+  const plan = plans
+    .filter((item) =>
+      item.businessEntitlements.includes(entitlement) &&
+      (item.planStatus === undefined || item.planStatus === "ACTIVE") &&
+      item.priceMinor > 0 &&
+      (item.eligibility === undefined || item.eligibility === "AUTHENTICATED_ACCOUNT"))
+    .sort((a, b) => a.priceMinor - b.priceMinor)[0];
+  if (!plan) return null;
+  const feature = BUSINESS_ENTITLEMENT_LABELS[entitlement] ?? entitlement;
+  return {
+    trigger,
+    targetTier: ((tier) => (tier && tier !== "GUEST" ? tier : "PLAN"))(planAiTier(plan.businessEntitlements)),
+    title: plan.planName ?? plan.name,
+    reason: `طلبت «${feature}»، وهي غير مشمولة في حسابك الحالي.`,
+    feature: `${plan.planName ?? plan.name} تشمل ${feature}.`,
+    limits: [],
+    priceLabel: `${plan.priceLabel} لكل ${plan.durationDays} يومًا`,
+    action: { kind: "SEND", label: "قارن الباقات", message: "اعرض الباقات" },
+    dismiss: { label: "ليس الآن", trigger },
+    note: "اقتراح فقط: لا دفع من هنا، ولا يتغير اشتراكك إلا بطلبك.",
+  };
+}
+
+/** The feature card to show now, or undefined (flag off, no plan offers it, or already shown today). */
+export async function planCardForFeature(
+  trigger: Extract<PlanAdvisorTrigger, "PULSE_ADVANCED">,
+  entitlement: string,
+  owner: AiUsageOwner,
+): Promise<PlanRecommendation | undefined> {
+  if (!planAdvisorEnabled()) return undefined;
+  try {
+    const recommendation = await recommendPlanForFeature(trigger, entitlement, owner.market as MarketArg);
+    if (!recommendation) return undefined;
+    return (await claimPlanSuggestion(owner, trigger)) ? recommendation : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const today = (now: Date) => now.toISOString().slice(0, 10);
