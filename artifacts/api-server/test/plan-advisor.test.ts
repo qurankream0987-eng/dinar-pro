@@ -19,6 +19,7 @@ import { aiUsagePolicyFor, aiUsageSummary, periodForTier, reserveAiUsage, settle
 import { plansCardView } from "../src/ai/usage-turn";
 import { claimPlanSuggestion, dismissPlanSuggestion, planCardForRefusal, recommendPlanForFeature, recommendPlanForRefusal } from "../src/lib/plan-advisor";
 import { executeCommerceTurn } from "../src/ai/commerce-turn";
+import { GUEST_BIRD_SIGNUP_MESSAGE } from "../src/ai/jassim-bird-turn";
 import { usageRefusalTurn } from "../src/ai/smart-turn";
 import { PLAN_HINT_MARKER } from "../src/ai/usage-turn";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -222,6 +223,31 @@ await test("PA-8 context trigger: the advanced market pulse suggests the cheapes
   assert.equal(second.advice.planRecommendation, undefined, "no second card the same day");
   const ok = await fetch(`${base}/ai/plan-advisor/dismiss`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ trigger: "PULSE_ADVANCED" }) });
   assert.equal(ok.status, 200, "the new trigger can be dismissed");
+});
+
+await test("PA-9 a visitor asking for Jassim Bird gets the free sign-up card and no Bird content", async () => {
+  const ask = (message: string) =>
+    fetch(`${base}/ai/preview`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "X-Forwarded-For": "203.0.113.77", cookie: "bdinar_guest_market=JO" },
+      body: JSON.stringify({ message, marketId: "JO" }),
+    }).then(async (response) => ({ status: response.status, raw: await response.text() }));
+  const previous = process.env.DINAR_JASSIM_ADS;
+  process.env.DINAR_JASSIM_ADS = "true";
+  try {
+    for (const message of ["أريد حملة جاسم الطائر", "ابي العب جاسم الطائر", "أنشئ حملة الطائر لمنتجي"]) {
+      const reply = await ask(message);
+      assert.equal(reply.status, 200, message);
+      assert.ok(reply.raw.includes(GUEST_BIRD_SIGNUP_MESSAGE.slice(0, 30)), message);
+      assert.match(reply.raw, /"surface":"AUTH"/u);
+      assert.match(reply.raw, /"authMode":"REGISTER"/u);
+      assert.doesNotMatch(reply.raw, /JASSIM_BIRD/u, "no Bird card before sign-up");
+    }
+    process.env.DINAR_JASSIM_ADS = "false";
+    assert.ok(!(await ask("أريد حملة جاسم الطائر")).raw.includes(GUEST_BIRD_SIGNUP_MESSAGE.slice(0, 30)), "Bird off: no Bird sign-up text");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_JASSIM_ADS; else process.env.DINAR_JASSIM_ADS = previous;
+  }
 });
 
 await test("cleanup: test policies removed", async () => {
