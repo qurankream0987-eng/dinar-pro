@@ -17,6 +17,7 @@ import { createWebFrontend } from "./lib/web-frontend";
 import { googleClientId } from "./lib/google-identity";
 import { driverLocationSharingEnabled, firstPartyTrackingProvider } from "./lib/driver-location";
 import { receiveWhopWebhook } from "./lib/whop/webhooks";
+import { CONNECT_WEBHOOK_PATH, receiveConnectWebhook } from "./connect/webhook-receiver";
 import { registerSemanticSearch } from "./ai/semantic-embeddings";
 
 const app: Express = express();
@@ -233,7 +234,7 @@ app.use((req, res, next) => {
       contentType === "application/x-www-form-urlencoded";
     // A provider webhook is authenticated by its signature, not by a browser origin or
     // cookie; its raw bytes must still reach the verifier unparsed.
-    const signedWebhook = req.path === "/api/whop/webhooks" || req.path === "/api/billing/whop/webhook";
+    const signedWebhook = req.path === "/api/whop/webhooks" || req.path === "/api/billing/whop/webhook" || CONNECT_WEBHOOK_PATH.test(req.path);
     if (
       (origin &&
         (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) &&
@@ -264,6 +265,16 @@ app.post(
     }
   },
 );
+// Connect PR-3: any integration's signed webhook; the signature covers the exact bytes (64 KB).
+app.post("/api/connect/integrations/:id/webhooks", express.raw({ type: "*/*", limit: "64kb" }), async (req, res, next) => {
+  try {
+    const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
+    const result = await receiveConnectWebhook(String(req.params.id), raw, req.headers);
+    res.set("Cache-Control", "no-store").status(result.status).json(result.body);
+  } catch (error) {
+    next(error);
+  }
+});
 app.use(express.json({ limit: "128kb" }));
 app.use(express.urlencoded({ extended: true }));
 // Zod 3 records one issue per failing array element (GHSA-mrhx-c7xc-m3w5): 128 KB of JSON can
