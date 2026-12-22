@@ -1,5 +1,6 @@
 import { connectPlanGateEnabled } from "./access-gate";
 import { and, eq, gt, inArray, notInArray, or, sql } from "drizzle-orm";
+import { formatMinor } from "../lib/promotions";
 import {
   createHash,
   randomBytes,
@@ -42,6 +43,7 @@ import {
   connectSecrets,
   providerConnections,
   providerCredentials,
+  marketplaceCategories,
 } from "@workspace/db";
 import { WebsiteObservationSchema, type WebsiteObservation } from "./website-observation";
 import { retireConnectSecrets } from "./secret-lifecycle";
@@ -1399,6 +1401,7 @@ async function importBatch(
       availability: item.availability,
       targetPath: item.targetPath,
       attributes: item.attributes,
+      deal: dealOf(item),
       sourceVersion: item.sourceVersion,
       sourceCheckedAt: new Date(item.sourceCheckedAt),
       payloadDigest: hash,
@@ -1523,6 +1526,32 @@ export async function importConnectOwnerCatalog(
     return importBatch(tx, ready, raw, market, actorId);
   });
 }
+// ─── Search S3: deals ───────────────────────────────────────────────────────────────────────────────
+
+/** Pure: a deal is kept only when it is coherent with the price; anything else is no deal. */
+export function dealOf(item: { price: { amountMinor: number; currency: string; minorUnitScale: number } | null; deal?: { regularPrice: { amountMinor: number; currency: string; minorUnitScale: number }; endsAt: string | null; label: string | null } | null }) {
+  const deal = item.deal;
+  if (!deal || !item.price) return null;
+  if (deal.regularPrice.currency !== item.price.currency || deal.regularPrice.minorUnitScale !== item.price.minorUnitScale) return null;
+  if (deal.regularPrice.amountMinor <= item.price.amountMinor) return null;
+  return { regularPriceMinor: deal.regularPrice.amountMinor, endsAt: deal.endsAt, label: deal.label };
+}
+/** The card's deal lines, only while the price is fresh and the deal has not ended. */
+function dealFacts(offer: typeof connectOffers.$inferSelect, stale: boolean): { label: string; value: string | null }[] {
+  const deal = offer.deal;
+  if (!deal || stale || offer.priceMinor === null || offer.minorUnitScale === null) return [];
+  if (deal.endsAt && new Date(deal.endsAt).getTime() <= Date.now()) return [];
+  return [
+    { label: "عرض", value: deal.label ?? `خصم ${dealPercent(Number(offer.priceMinor), deal.regularPriceMinor)}%` },
+    { label: "السعر قبل العرض", value: `${formatMinor(deal.regularPriceMinor, offer.minorUnitScale)} ${offer.currencyCode}` },
+    ...(deal.endsAt ? [{ label: "ينتهي العرض", value: deal.endsAt.slice(0, 10) }] : []),
+  ];
+}
+/** Pure: whole-percent discount, rounded down (never overstated). */
+export function dealPercent(priceMinor: number, regularPriceMinor: number) {
+  return Math.floor(((regularPriceMinor - priceMinor) * 100) / regularPriceMinor);
+}
+
 // ─── Search S2: Arabic-folded partner search (behind DINAR_CONNECT_SEARCH_PLUS) ─────────────────────
 
 export function connectSearchPlusEnabled(env: NodeJS.ProcessEnv = process.env) {
@@ -1540,9 +1569,18 @@ export function foldSearchText(text: string) {
     .replace(/\s+/gu, " ")
     .trim();
 }
-/** Pure: the words of a query that must all appear (the article is dropped from longer words). */
+/**
+ * Pure: the words of a query that must all appear. Light stemming only: the article is dropped from
+ * longer words and a feminine or sound plural ending (ه / ات) is cut, so «الطاولات» finds «طاولة».
+ */
 export function searchTokens(query: string) {
-  return [...new Set(foldSearchText(query).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter((word) => word.length >= 2).map((word) => (word.length > 4 && word.startsWith("ال") ? word.slice(2) : word)))].slice(0, 6);
+  const stem = (word: string) => {
+    let out = word.length > 4 && word.startsWith("ال") ? word.slice(2) : word;
+    if (out.length > 4 && out.endsWith("ات")) out = out.slice(0, -2);
+    else if (out.length > 3 && out.endsWith("ه")) out = out.slice(0, -1);
+    return out;
+  };
+  return [...new Set(foldSearchText(query).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter((word) => word.length >= 2).map(stem))].slice(0, 6);
 }
 function foldedSql(column: ReturnType<typeof sql>) {
   return sql`translate(regexp_replace(lower(${column}), ${ARABIC_MARKS}, '', 'g'), 'أإآىة', 'ااايه')`;
@@ -1566,7 +1604,7 @@ export async function connectBusinessesNamed(marketId: string, name: string) {
 export async function discoverConnectCatalog(
   market: ConnectMarket,
   query: string,
-  options: { businessIds?: string[] } = {},
+  options: { businessIds?: string[]; dealsOnly?: boolean } = {},
 ) {
   await assertMarketLegalCapability(market.id, "BROWSING");
   if (!isMarketAvailable(market))
@@ -1586,6 +1624,7 @@ export async function discoverConnectCatalog(
       owner: users,
     })
     .from(connectOffers)
+    .leftJoin(marketplaceCategories, eq(marketplaceCategories.id, connectOffers.categoryId))
     .innerJoin(
       connectIntegrations,
       eq(connectIntegrations.id, connectOffers.integrationId),
@@ -1615,9 +1654,11 @@ export async function discoverConnectCatalog(
               // Search S2: Arabic spelling folded on both sides, every word must appear, and
               // optionally only the named businesses.
               ...searchTokens(needle).map(
-                (token) => sql`position(${token} in ${foldedSql(sql`${connectOffers.title} || ' ' || ${connectOffers.description} || ' ' || ${businessProfiles.displayName}`)})>0`,
+                (token) => sql`position(${token} in ${foldedSql(sql`${connectOffers.title} || ' ' || ${connectOffers.description} || ' ' || ${businessProfiles.displayName} || ' ' || coalesce(${marketplaceCategories.label}, '')`)})>0`,
               ),
               ...(options.businessIds ? [inArray(connectPartners.id, options.businessIds.length ? options.businessIds : ["-"])] : []),
+              // Search S3: only live deals (no end, or an end still ahead).
+              ...(options.dealsOnly ? [sql`${connectOffers.deal} IS NOT NULL AND (${connectOffers.deal} ->> 'endsAt' IS NULL OR (${connectOffers.deal} ->> 'endsAt')::timestamptz > now())`] : []),
             ]
           : [sql`position(lower(${needle}) in lower(${connectOffers.title} || ' ' || ${connectOffers.description}))>0`]),
       ),
@@ -1660,7 +1701,7 @@ export async function discoverConnectCatalog(
       description: row.offer.description,
       providerId: row.partner.id,
       sourceLabel: `${row.business.displayName} — ${row.integration.kind === "WEBSITE" ? "بيانات الصفحة" : "بيانات المزوّد"}`,
-      facts: row.offer.attributes.map((fact) => ({
+      facts: [...dealFacts(row.offer, stale), ...row.offer.attributes].slice(0, 12).map((fact) => ({
         ...fact,
         source:
           fact.value === null

@@ -192,6 +192,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   // 0122 (2026-12-22, Connect card ads): connect_offer_id on promotion_campaigns and store_promotions, subject CHECK widened to CONNECT_CARD; additive.
   { tag: "0122_connect_card_promotions", sha256: "33b6e73a115948ddf3495aec030798445512fc7a5c0ce3059bf081202a50556a" },
   { tag: "0123_notification_prefs_log", sha256: "8595eef7deec0cae1dca644401396227c05959ed46520579479fd544a8560254" },
+  // 0124 (2026-12-22, Search S3): nullable jsonb "deal" on connect_offers (regular price, end, label); additive.
+  { tag: "0124_connect_offer_deals", sha256: "386ae5dcdbfa3c016c893ae689c9735924d24f105a3718969b3df15dd74f2e12" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

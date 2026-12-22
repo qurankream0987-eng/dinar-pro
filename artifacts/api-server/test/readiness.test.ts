@@ -293,11 +293,11 @@ await test("migration ledger assessment distinguishes current, behind, and incon
 });
 
 await test("readiness derives its expected head from the current migration journal", () => {
-  assert.equal(expectedJournal.at(-33)?.tag, "0091_catalog_pdf_ocr");
-  assert.equal(expectedJournal.at(-32)?.tag, "0092_driver_public_card");
-  assert.equal(expectedJournal.at(-31)?.tag, "0093_ad_personalization");
-  assert.equal(expectedJournal.at(-30)?.tag, "0094_arab_markets_open_at_launch");
-  assert.equal(expectedJournal.at(-1)?.tag, "0123_notification_prefs_log");
+  assert.equal(expectedJournal.at(-34)?.tag, "0091_catalog_pdf_ocr");
+  assert.equal(expectedJournal.at(-33)?.tag, "0092_driver_public_card");
+  assert.equal(expectedJournal.at(-32)?.tag, "0093_ad_personalization");
+  assert.equal(expectedJournal.at(-31)?.tag, "0094_arab_markets_open_at_launch");
+  assert.equal(expectedJournal.at(-1)?.tag, "0124_connect_offer_deals");
   assert.equal(
     String(expectedJournal.at(-1)?.when),
     expectedApplied.at(-1)?.created_at,

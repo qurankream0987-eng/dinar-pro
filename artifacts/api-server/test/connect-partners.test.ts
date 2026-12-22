@@ -13,7 +13,8 @@ import { CONNECT_TRIAL_ENDED_MESSAGE, startConnectTrial } from "../src/connect/a
 import { findConnectTools, rankTools, useConnectTool } from "../src/connect/tool-router";
 import { resolveReferences } from "../src/connect/workflows";
 import { resolveMarket } from "../src/lib/markets";
-import { foldSearchText, searchTokens } from "../src/connect/partners";
+import { dealOf, dealPercent, foldSearchText, searchTokens } from "../src/connect/partners";
+import { dealTopicOf } from "../src/connect/conversation";
 import { businessSearchOf } from "../src/connect/conversation";
 import { AUTO_REFRESH_FAILURE_PAUSE, autoRefreshEnabled, refreshDue, refreshDueConnectCatalogs } from "../src/connect/catalog-refresh";
 import { ConnectNetwork, decryptConnectSecret, encryptConnectSecret } from "../src/connect/network";
@@ -1532,10 +1533,12 @@ await test("only an independently proposed, explicitly accepted agreement can en
 let externalTransaction: any, conversionEvent: any;
 await test("S2 a connected business's own offers by its name, spelling folded", async () => {
   assert.equal(foldSearchText("طاولةٌ إضافيّة"), "طاوله اضافيه");
-  assert.deepEqual(searchTokens("الطاولات الخشب"), ["طاولات", "خشب"]);
-  assert.deepEqual(businessSearchOf("جاسم ابحث في منتجات شركة النخيل"), { business: "شركة النخيل", query: "" });
-  assert.deepEqual(businessSearchOf("ابحث عند النخيل عن كراسي"), { business: "النخيل", query: "كراسي" });
-  assert.deepEqual(businessSearchOf("ورني منتجات النخيل عن كراسي؟"), { business: "النخيل", query: "كراسي" });
+  assert.deepEqual(searchTokens("الطاولات الخشب"), ["طاول", "خشب"]);
+  assert.deepEqual(searchTokens("طاولة"), ["طاول"]);
+  assert.deepEqual(businessSearchOf("جاسم ابحث في منتجات شركة النخيل"), { business: "شركة النخيل", query: "", deals: false });
+  assert.deepEqual(businessSearchOf("ابحث عند النخيل عن كراسي"), { business: "النخيل", query: "كراسي", deals: false });
+  assert.deepEqual(businessSearchOf("ورني منتجات النخيل عن كراسي؟"), { business: "النخيل", query: "كراسي", deals: false });
+  assert.deepEqual(businessSearchOf("ابي عروض النخيل"), { business: "النخيل", query: "", deals: true });
   assert.equal(businessSearchOf("ابحث في السوق عن كراسي"), null);
   assert.equal(businessSearchOf("ابحث عن كراسي"), null);
   const [row] = (await pool.query("select b.display_name from connect_offers o join connect_partners p on p.id=o.partner_id join business_profiles b on b.id=p.business_id where o.title='طاولة شريك موثّق'")).rows;
@@ -1565,6 +1568,50 @@ await test("S2 a connected business's own offers by its name, spelling folded", 
     const unknown = await ask("ابحث في منتجات شركة غير مربوطة إطلاقًا");
     assert.equal(unknown.cards.length, 0, "an unknown name is not a partner search");
   } finally {
+    if (previous === undefined) delete process.env.DINAR_CONNECT_SEARCH_PLUS;
+    else process.env.DINAR_CONNECT_SEARCH_PLUS = previous;
+  }
+});
+await test("S3 deals: the business's own regular price, live deals only, «من عنده عروض على …»", async () => {
+  const money = (amountMinor: number, currency = "JOD") => ({ amountMinor, currency, minorUnitScale: 3 });
+  assert.deepEqual(dealOf({ price: money(8000), deal: { regularPrice: money(10000), endsAt: null, label: null } }), { regularPriceMinor: 10000, endsAt: null, label: null });
+  assert.equal(dealOf({ price: money(8000), deal: { regularPrice: money(8000), endsAt: null, label: null } }), null, "not lower: no deal");
+  assert.equal(dealOf({ price: money(8000), deal: { regularPrice: money(10000, "USD"), endsAt: null, label: null } }), null, "another currency: no deal");
+  assert.equal(dealOf({ price: null, deal: { regularPrice: money(10000), endsAt: null, label: null } }), null, "no price: no deal");
+  assert.equal(dealPercent(8000, 10000), 20);
+  assert.equal(dealPercent(6667, 10000), 33, "rounded down, never overstated");
+  assert.equal(dealTopicOf("مين عنده عروض على المطاعم؟"), "المطاعم");
+  assert.equal(dealTopicOf("اي منصة فيها خصومات على الطاولات"), "الطاولات");
+  assert.equal(dealTopicOf("فيه عروض اليوم؟"), null);
+  assert.equal(dealTopicOf("ابي اعرف كل شي عن السوق والاسعار والعروض والمحلات الموجودة عندكم في المدينة كلها"), null, "long requests are not a deals question");
+  const [row] = (await pool.query("select o.id, b.display_name, c.label from connect_offers o join connect_partners p on p.id=o.partner_id join business_profiles b on b.id=p.business_id left join marketplace_categories c on c.id=o.category_id where o.title='طاولة شريك موثّق'")).rows;
+  await pool.query("update connect_offers set price_minor=8000, currency_code='JOD', minor_unit_scale=3, source_checked_at=now(), deal=$2 where id=$1", [row.id, { regularPriceMinor: 10000, endsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), label: null }]);
+  const ask = async (message: string) => {
+    const conversation = await call("/ai/conversations", owner, {});
+    const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, owner, { message, clientMessageId: randomUUID() });
+    const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+    return { body: String(done?.assistantMessage?.body ?? ""), cards: (done?.assistantMessage?.blocks ?? []).flatMap((b: any) => b.payload?.universalCards?.cards ?? []) as any[] };
+  };
+  const previous = process.env.DINAR_CONNECT_SEARCH_PLUS;
+  try {
+    process.env.DINAR_CONNECT_SEARCH_PLUS = "true";
+    const deals = await ask("مين عنده عروض على الطاولات؟");
+    assert.equal(deals.cards.length, 1, deals.body);
+    const facts = Object.fromEntries(deals.cards[0].facts.map((fact: any) => [fact.label, fact.value]));
+    assert.equal(facts["عرض"], "خصم 20%");
+    assert.equal(facts["السعر قبل العرض"], "10.000 JOD");
+    assert.match(deals.body, /عروض «الطاولات» لدى النشاطات المربوطة/u);
+    if (row.label) assert.equal((await ask(`من عنده عروض على ${row.label}`)).cards.length, 1, "the category's name finds it too");
+    const own = await ask(`ابي عروض ${row.display_name}`);
+    assert.equal(own.cards.length, 1, own.body);
+    await pool.query("update connect_offers set deal=$2 where id=$1", [row.id, { regularPriceMinor: 10000, endsAt: new Date(Date.now() - 60_000).toISOString(), label: "عرض الصيف" }]);
+    const ended = await ask("مين عنده عروض على الطاولات؟");
+    assert.equal(ended.cards.length, 0, "an ended deal is hidden, and the marketplace answers instead");
+    assert.ok(!/عروض «الطاولات» لدى النشاطات/u.test(ended.body));
+    const plain = await call("/connect/catalog?search=" + encodeURIComponent("طاولة"), owner);
+    assert.ok(!plain.data.cards[0].facts.some((fact: any) => fact.label === "عرض"), "an ended deal adds no deal line to the card");
+  } finally {
+    await pool.query("update connect_offers set deal=null, price_minor=null, currency_code=null, minor_unit_scale=null where id=$1", [row.id]);
     if (previous === undefined) delete process.env.DINAR_CONNECT_SEARCH_PLUS;
     else process.env.DINAR_CONNECT_SEARCH_PLUS = previous;
   }

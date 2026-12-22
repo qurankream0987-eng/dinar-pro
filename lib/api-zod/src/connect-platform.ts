@@ -135,6 +135,16 @@ export const ConnectCatalogItem = z
           .strict(),
       )
       .max(10),
+    /** Search S3: optional; the regular price (same currency, higher than price), an end and a label. */
+    deal: z
+      .object({
+        regularPrice: ConnectMoney,
+        endsAt: z.string().datetime().nullable(),
+        label: z.string().trim().min(1).max(60).nullable(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
   })
   .strict();
 export const ConnectCatalogBatch = z
