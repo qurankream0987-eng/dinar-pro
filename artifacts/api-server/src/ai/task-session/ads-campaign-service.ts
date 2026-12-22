@@ -23,6 +23,7 @@ import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { listingPromotedOffer, missingOfferMessage, promotedOfferIntent } from "../../lib/ads/promoted-offer.ts";
 import { aiResultSets, aiUiBlocks, businessProfiles, db, listingPromotions, messages, offers, promotionCampaigns, promotionProducts } from "@workspace/db";
 import { AD_PLACEMENT_LABELS } from "../../lib/ads/catalog-cells.ts";
 import { parseListingReference, resolveListingReference } from "../../lib/ads/listing-reference.ts";
@@ -1460,6 +1461,14 @@ export async function adsCampaignConversationTurn(input: {
     }
     draft = applyDraftChoice(draft, { kind: "SUBJECT", subjectId: owned.subject.id, subjectTitle: owned.subject.title }).draft;
     if (owned.subject.kind === "LISTING") {
+      // PR-A7: «روّج عرض الجملة على …» promotes an offer the listing already holds. One that does not
+      // exist (or a discount that ended) is refused here, before any price or payment.
+      const askedOffer = promotedOfferIntent(input.message);
+      if (askedOffer) {
+        const [row] = await db.select({ unitPriceMinor: offers.unitPriceMinor, pricingMode: offers.pricingMode, data: offers.data }).from(offers).where(eq(offers.id, owned.subject.id));
+        if (!row || !listingPromotedOffer(row, input.market, askedOffer))
+          return noticeOutcome(input.actorId, missingOfferMessage(askedOffer, owned.subject.title), "OFFER_MISSING", { code: "OFFER_MISSING" }, missingOfferMessage(askedOffer, owned.subject.title));
+      }
       // An existing campaign on this product is shown, never silently duplicated.
       const live = await liveCampaignOn(owned.subject.id);
       if (live.length)
@@ -1586,6 +1595,11 @@ export async function adsCampaignConversationTurn(input: {
     approve: resolved.kind === "APPROVE" || resolved.kind === "PAY_PROVIDER",
   });
   const card = adsSellerCard({ draft, quote, turn });
+  // PR-A7: the offer the sponsored card will carry, from the listing's own server terms (never stored).
+  if (draft.subjectId && draft.campaignType !== "STORE") {
+    const [row] = await db.select({ unitPriceMinor: offers.unitPriceMinor, pricingMode: offers.pricingMode, data: offers.data }).from(offers).where(eq(offers.id, draft.subjectId));
+    card.offer = row ? listingPromotedOffer(row, input.market, promotedOfferIntent(input.message)) ?? listingPromotedOffer(row, input.market) : null;
+  }
   const resultSetId = randomUUID();
   const resourceIds = draft.subjectId ? [draft.subjectId] : [];
 
@@ -1702,6 +1716,7 @@ export async function adsCampaignConversationTurn(input: {
   if (quote.status === "QUOTED") {
     lines.push(
       `حملة ${card.title}${draft.subjectTitle ? ` لـ«${draft.subjectTitle}»` : ""}: ${card.slot.label ?? "موضع غير محدد"} لمدة ${draft.days} يومًا.`,
+      ...(card.offer ? [`يظهر في الإعلان الممول العرض المحفوظ على منتجك: ${card.offer.label}.${card.offer.kind === "DISCOUNT" ? " يختفي العرض من الإعلان عند انتهاء الخصم." : ""}`] : []),
       ...(quote.lines[0]?.perClickMinor
         ? [
             `تُدفع لكل نقرة مؤهلة ${moneyOf(quote.lines[0].perClickMinor, input.market)} من كتالوج السوق، وأحجز من محفظتك ميزانية ${moneyOf(quote.lines[0].unitPriceMinor, input.market)} لكل يوم، أي ${moneyOf(quote.totalMinor, input.market)} لـ${draft.days} يومًا.`,

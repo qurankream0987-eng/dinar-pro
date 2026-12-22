@@ -31,6 +31,7 @@ import { interestMatch, interestProfile } from "./ad-interests";
 import { adAudienceFor, frequencyCappedPromotions, notFrequencyCapped } from "./ads/ad-audience";
 import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
+import { listingPromotedOffer, type PromotedOffer } from "./ads/promoted-offer";
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
 export const WELCOME_PLACEMENT = "WELCOME" as const;
@@ -85,6 +86,8 @@ export type WelcomeCard = {
   path: string;
   /** Truthful «لماذا أرى هذا الإعلان؟»: the viewer's own interest that matched, or the market default. */
   whyShown: string;
+  /** PR-A7: the listing's own wholesale price or running discount, read from the server now. */
+  offer?: PromotedOffer;
 };
 export type WelcomeAds = {
   cards: WelcomeCard[];
@@ -129,6 +132,10 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
       label: SPONSORED_LABEL,
       path: `/listings/${row.listingId}`,
       whyShown: why.get(row.listingId) ?? "إعلان عام في سوقك",
+      ...(() => {
+        const offer = listingPromotedOffer(found.offer, market);
+        return offer ? { offer } : {};
+      })(),
     }];
   });
 }

@@ -10,7 +10,12 @@ import { SmartImage } from "@/ui/Media";
  * nothing while DINAR_JASSIM_ADS is off — then this renders nothing at all. Every card shows the
  * sponsored label; it is never presented as Jassim's own answer. Visual polish: Google UI-15.
  */
-type Card = { slot: number; kind?: "LISTING" | "STORE"; promotionId?: string; businessId?: string; connectOfferId?: string; listingId: string; title: string; price: string | null; currency: string; city: string | null; imagePath: string | null; sellerName: string; label: string; path: string };
+type Card = { slot: number; kind?: "LISTING" | "STORE"; promotionId?: string; businessId?: string; connectOfferId?: string; listingId: string; title: string; price: string | null; currency: string; city: string | null; imagePath: string | null; sellerName: string; label: string; path: string; offer?: SponsoredOffer };
+/** PR-A7: the listing's own wholesale price or running discount, as the server read it now. */
+type SponsoredOffer = { kind: "WHOLESALE" | "DISCOUNT"; label: string };
+function OfferLine({ offer, className = "" }: { offer?: SponsoredOffer; className?: string }) {
+  return offer ? <span className={`block text-xs font-semibold text-emerald-700 ${className}`} data-testid="sponsored-offer">{offer.label}</span> : null;
+}
 
 type Slot = "HERO" | "SIDEBAR" | "TOP_BAR" | "STORE_BOOST" | "FEATURED_STORE" | "CATEGORY_SPONSORSHIP" | "SEASONAL";
 
@@ -103,6 +108,7 @@ export function HeroSponsored() {
             {card.kind === "STORE" ? "متجر على جاسم — تصفّح منتجاته" : card.price ? <span dir="ltr" className="num font-semibold text-foreground">{card.price} {card.currency}</span> : "السعر بالاتفاق"}
             {card.city ? ` · ${card.city}` : ""}
           </span>
+          {card.kind !== "STORE" ? <OfferLine offer={card.offer} /> : null}
           <span className="mt-1 inline-flex h-8 items-center rounded-full bg-amber-400 px-3 text-xs font-semibold text-amber-950">{card.kind === "STORE" ? "زيارة المتجر" : "عرض التفاصيل والشراء"}</span>
         </span>
       </Link>
@@ -151,6 +157,7 @@ export function SidebarSponsored({ conversationId, refreshKey }: { conversationI
           <span className="min-w-0 space-y-1">
             <strong className="block truncate text-sm">{card.title}</strong>
             {card.kind === "STORE" ? <span className="block text-xs text-muted-foreground">متجر على جاسم</span> : card.price && <span dir="ltr" className="num block text-sm font-semibold text-amber-700">{card.price} {card.currency}</span>}
+            {card.kind !== "STORE" ? <OfferLine offer={card.offer} /> : null}
             <span className="inline-flex h-7 items-center rounded-full bg-amber-400 px-2.5 text-[11px] font-semibold text-amber-950">{card.kind === "STORE" ? "زيارة المتجر" : "عرض التفاصيل"}</span>
           </span>
         </span>
@@ -226,6 +233,7 @@ function ShelfBlock({ placement, conversationId }: { placement: ShelfSlot; conve
               ) : card.price ? (
                 <span dir="ltr" className="num ai-shelf__meta">{card.price} {card.currency}</span>
               ) : null}
+              {card.kind !== "STORE" ? <OfferLine offer={card.offer} className="ai-shelf__meta" /> : null}
             </span>
           </Link>
         ))}
@@ -256,6 +264,7 @@ export function TopBarSponsored({ conversationId }: { conversationId?: string } 
         <span className="ai-top-bar-ad__label" data-testid="top-bar-sponsored-label">{card.label}</span>
         <strong className="ai-top-bar-ad__title">{card.title}</strong>
         {card.kind !== "STORE" && card.price ? <span dir="ltr" className="num ai-top-bar-ad__price">{card.price} {card.currency}</span> : null}
+        {card.kind !== "STORE" ? <OfferLine offer={card.offer} className="ai-top-bar-ad__offer" /> : null}
       </Link>
     </aside>
   );
