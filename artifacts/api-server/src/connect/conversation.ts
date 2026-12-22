@@ -68,7 +68,12 @@ export async function executeConnectReadTurn(input: {
     const named = businessSearchOf(input.message);
     if (named) {
       const businesses = await connectBusinessesNamed(input.market.id, named.business);
-      if (businesses.length) return connectBusinessSearchTurn(input.market, businesses, named.query, named.deals);
+      if (businesses.length) {
+        const turn = await connectBusinessSearchTurn(input.market, businesses, named.query, named.deals);
+        // A deals question that the connected business cannot answer goes on to the ordinary route
+        // (marketplace, and the web search where the owner enabled it), instead of stopping here.
+        if (!named.deals || (turn.result.universalCards?.cards.length ?? 0) > 0) return turn;
+      }
     }
     // Search S3: «من عنده عروض على المطاعم»; with no connected deal, the marketplace answers.
     const topic = dealTopicOf(input.message);
