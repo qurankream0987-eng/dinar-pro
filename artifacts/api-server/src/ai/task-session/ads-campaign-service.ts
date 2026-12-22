@@ -141,6 +141,22 @@ export async function adsCatalogRows(marketId: string, now = new Date()): Promis
   }));
 }
 
+/** «كم سعر الترويج؟», «أسعار الترويج», «بكم الإعلان»: a price question. */
+const ASKS_PRICE = /(?:سعر|اسعار|بكم|كم يكلف|كم تكلف|تكلفه|price)/u;
+
+/**
+ * The lowest price one paid period costs in this market's approved catalog for this kind of
+ * subject (per-click rows excluded: they have no fixed price), as a money label; null when none.
+ */
+async function lowestCatalogPrice(market: { id: string; minorUnitScale: number; currencyCode: string }, kind: string) {
+  const subjectKind = kind === "STORE" ? "STORE" : "LISTING";
+  const prices = (await adsCatalogRows(market.id))
+    .filter((row) => row.available && row.subjectKinds.includes(subjectKind) && !row.perClickMinor && row.currencyCode === market.currencyCode)
+    .map((row) => (row.pricingUnit === "DAY" ? row.priceMinor * Math.max(1, row.minDays ?? 1) : row.priceMinor))
+    .filter((minor) => minor > 0);
+  return prices.length ? moneyOf(Math.min(...prices), market) : null;
+}
+
 type OwnSubject = { kind: "LISTING" | "STORE"; id: string; title: string } | null;
 
 /** How many of the seller's own listings are offered as other choices (newest published first). */
@@ -238,7 +254,7 @@ async function previousCampaignListing(actorId: string, marketId: string): Promi
 const SUBJECT_PICK_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** The record stored beside the assistant message that asked «أي منتج تقصد؟». */
-function subjectPickRecord(input: { conversationId: string; actorId: string; ids: string[]; campaignType: "PRODUCT" | "STORE" }) {
+export function subjectPickRecord(input: { conversationId: string; actorId: string; ids: string[]; campaignType: "PRODUCT" | "STORE" }) {
   return { conversationId: input.conversationId, ownerId: input.actorId, subjectIds: input.ids, campaignType: input.campaignType, askedAt: new Date().toISOString() };
 }
 
@@ -1388,11 +1404,14 @@ export async function adsCampaignConversationTurn(input: {
         refusal: "NO_SUBJECT",
       };
     if (!owned.subject) {
+      // «كم سعر الترويج؟» before a subject: the price depends on the subject and placement, so the
+      // question is still asked, led by the lowest price in the market's approved catalog.
+      const startingAt = ASKS_PRICE.test(normalizeAdsSentence(input.message)) ? await lowestCatalogPrice(input.market, kind) : null;
       return {
         turn: surfaceTurn({
           resultSetId: randomUUID(),
           resourceIds: owned.others.map((item) => item.id),
-          prompt: `أي ${kind === "STORE" ? "متجر" : "إعلان"} تريد ترويجه؟\n${owned.others.map((item, index) => `${index + 1}. «${item.title}»`).join("\n")}\nقل مثلًا «الأول».`,
+          prompt: `${startingAt ? `أسعار الترويج تبدأ من ${startingAt} حسب الموضع والمدة. ` : ""}أي ${kind === "STORE" ? "متجر" : "إعلان"} تريد ترويجه؟\n${owned.others.map((item, index) => `${index + 1}. «${item.title}»`).join("\n")}\nقل مثلًا «الأول».`,
           query: {
             kind: "ADS_CAMPAIGN",
             ownerId: input.actorId,
