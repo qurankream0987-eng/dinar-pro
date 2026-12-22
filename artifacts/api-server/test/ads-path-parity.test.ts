@@ -431,15 +431,25 @@ test("AP-11 gap G4 (PR-A3): «ادفع بالبطاقة» opens the configured p
     const row = rows[0]!;
     assert.deepEqual([row.status, row.paymentStatus, row.paymentSource], ["PENDING_PAYMENT", "PROVIDER_PENDING", "PROVIDER_DIRECT"]);
     assert.equal(row.priceMinorSnapshot, price, "the provider is asked for the catalog price the card showed");
+    assert.ok(row.campaignId, "the page opens one promotion campaign, listed in «حملاتي»");
 
     const amount = (price / 1000).toFixed(3);
-    const wrong = await applyPromotionProviderEvent({ providerKey: "parity-gateway", eventId: `ap11w_${run}`, type: "PAID", eventType: "payment", digest: `ap11w_${run}`, promotionId: row.id, expectedAccountId: "acct", facts: { status: "paid", ownerUserId: owner.id, subtotal: { amount: "0.500", currency: "JOD" }, total: { amount: "0.500", currency: "JOD" } } });
+    const wrong = await applyPromotionProviderEvent({ providerKey: "parity-gateway", eventId: `ap11w_${run}`, type: "PAID", eventType: "payment", digest: `ap11w_${run}`, promotionId: row.campaignId!, expectedAccountId: "acct", facts: { status: "paid", ownerUserId: owner.id, subtotal: { amount: "0.500", currency: "JOD" }, total: { amount: "0.500", currency: "JOD" } } });
     assert.notEqual(wrong.outcome, "APPLIED", "a different amount never starts it");
     assert.equal((await livePromotions(listing))[0]!.status, "PENDING_PAYMENT");
-    const paid = await applyPromotionProviderEvent({ providerKey: "parity-gateway", eventId: `ap11_${run}`, type: "PAID", eventType: "payment", digest: `ap11_${run}`, promotionId: row.id, expectedAccountId: "acct", facts: { status: "paid", ownerUserId: owner.id, subtotal: { amount, currency: "JOD" }, total: { amount, currency: "JOD" } } });
+    const paid = await applyPromotionProviderEvent({ providerKey: "parity-gateway", eventId: `ap11_${run}`, type: "PAID", eventType: "payment", digest: `ap11_${run}`, promotionId: row.campaignId!, expectedAccountId: "acct", facts: { status: "paid", ownerUserId: owner.id, subtotal: { amount, currency: "JOD" }, total: { amount, currency: "JOD" } } });
     assert.equal(paid.outcome, "APPLIED", JSON.stringify(paid));
     const active = (await livePromotions(listing))[0]!;
     assert.deepEqual([active.status, active.paymentStatus], ["ACTIVE", "PROVIDER_PAID"]);
+    // The paid campaign is the seller's like any other: listed, paused and resumed by number.
+    const listed = await turn(owner, conv, "اعرض حملاتي");
+    const line = String(listed.body).split("\n").find((text) => /^\d+\. /.test(text) && text.includes(`مروحة ${run}`));
+    assert.ok(line, `the paid campaign is listed: ${listed.body}`);
+    const number = line!.match(/^(\d+)\./)![1];
+    assert.match((await turn(owner, conv, `أوقف الحملة رقم ${number} مؤقتًا`)).body, /أوقفت حملة/);
+    assert.equal((await livePromotions(listing))[0]!.status, "PAUSED");
+    assert.match((await turn(owner, conv, `استأنف الحملة رقم ${number}`)).body, /استأنفت حملة/);
+    assert.equal((await livePromotions(listing))[0]!.status, "ACTIVE");
   } finally {
     await appendCommercialPolicy({ marketId: "JO", policy: { advertisingBillingActivation: before.advertisingBillingActivation, advertisingBillingProvider: before.advertisingBillingProvider }, actorId: null });
     unregisterPromotionBillingProvider("parity-gateway");

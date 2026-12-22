@@ -114,7 +114,7 @@ const promotion = async (id: string) => (await db.select().from(listingPromotion
 const pay = (promotionId: string, sellerId: string, eventId: string, amount = "5.000") =>
   applyPromotionProviderEvent({ providerKey: "test-gateway", eventId, type: "PAID", eventType: "payment", digest: eventId, promotionId, expectedAccountId: "acct", facts: { status: "paid", ownerUserId: sellerId, subtotal: { amount, currency: "JOD" }, total: { amount, currency: "JOD" } } });
 
-test("ADP-01 «روّج لهذا المنتج»: the campaign card → boost → pay page → paid → active", async () => {
+test("ADP-01 «روّج لهذا المنتج»: the campaign card → boost → pay page → paid → active → «اعرض حملاتي»", async () => {
   await seedApprovedAdCatalog({ marketCode: "JO" });
   const seller = await account("seller1");
   const listing = await publish(seller, `سماعة ${run}`);
@@ -133,11 +133,12 @@ test("ADP-01 «روّج لهذا المنتج»: the campaign card → boost →
   assert.match(page.body, /لم يُخصم شيء بعد/);
   const [row] = await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, listing));
   assert.equal(row!.status, "PENDING_PAYMENT", "nothing starts before the provider's signed confirmation");
-  assert.equal((await pay(row!.id, seller.id, `e1_${run}`, (price / 1000).toFixed(3))).outcome, "APPLIED");
+  assert.ok(row!.campaignId, "one promotion campaign");
+  assert.equal((await pay(row!.campaignId!, seller.id, `e1_${run}`, (price / 1000).toFixed(3))).outcome, "APPLIED");
   const active = await promotion(row!.id);
   assert.deepEqual([active.status, active.paymentStatus], ["ACTIVE", "PROVIDER_PAID"]);
-  // Known gap (reported 2026-12-22, follow-up PR): a provider-paid boost has no promotion_campaigns
-  // row, so «كيف تسير حملاتي» on the SURFACE card does not list it yet.
+  const results = await turn("اعرض حملاتي");
+  assert.match(results.body, new RegExp(`سماعة ${run}`), `the paid campaign is listed: ${results.body}`);
 });
 
 test("ADP-02 «عندي 100 قطعة أريد بيعها»: the same card, honestly framed", async () => {
