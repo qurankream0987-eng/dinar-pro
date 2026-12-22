@@ -48,14 +48,14 @@ import {
   adsPendingStopFromMessages,
   type AdsPendingStop,
 } from "./ads-stop-confirmation.ts";
-import { campaignResults, stopStorePlacementsWithRefund, type CampaignResult } from "../../lib/promotion-campaigns.ts";
+import { campaignResults, quoteCampaign, startCampaignCheckout, stopStorePlacementsWithRefund, type CampaignResult } from "../../lib/promotion-campaigns.ts";
 import { gateCampaignCreative } from "./ads-creative-gate.ts";
 import { recordCreativeSubmission } from "../../lib/ads/ad-review-store.ts";
 import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
 import { clickSummaryLine } from "../../lib/ads/click-summary.ts";
 import { SHELF_PROFILES, shelfPlacementNamed } from "../../lib/ads/shelf.ts";
 import { changePromotion } from "../../lib/promotions.ts";
-import { promotionPaymentAvailability, startPromotionCheckout } from "../../lib/promotion-payments.ts";
+import { promotionPaymentAvailability } from "../../lib/promotion-payments.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
 import { adsCampaignAction, normalizeAdsSentence, type AdsConversationAction } from "./ads-conversation-intent.ts";
@@ -1655,7 +1655,7 @@ export async function adsCampaignConversationTurn(input: {
     });
   }
   // PR-A3: the provider page for a fixed-price listing campaign, through the existing promotion
-  // checkout (startPromotionCheckout): the provider is the one the market's policy names, so it can be
+  // checkout (startCampaignCheckout): the provider is the one the market's policy names, so it can be
   // swapped without touching this card. The campaign stays PENDING_PAYMENT until the provider's signed
   // confirmation; a payment for a listing that became ineligible meanwhile never starts it.
   let providerCheckout: { url: string; promotionId: string; providerKey: string; providerName: string; amountLabel: string; created: boolean } | null = null;
@@ -1669,18 +1669,27 @@ export async function adsCampaignConversationTurn(input: {
     else if (review === null) providerRefusal = "لم يُسجّل الإعلان للمراجعة بعد، فلم أفتح صفحة الدفع.";
     else {
       try {
-        const checkout = await startPromotionCheckout({
+        // The page opens one promotion campaign (the same record the wallet path keeps), so the
+        // paid campaign is listed in «حملاتي», paused, resumed and stopped by number like any other.
+        // Its single placement is priced by the campaign quote; a different server price than the
+        // card showed is refused, never charged.
+        const subject = { kind: "LISTING" as const, listingId: draft.subjectId };
+        const items = [{ productId: quote.lines[0]!.productId, days: quote.lines[0]!.days ?? draft.days ?? undefined }];
+        const campaignQuote = await quoteCampaign({ actorId: input.actorId, market: input.market, subject, items });
+        if (campaignQuote.totalMinor !== quote.totalMinor) throw new Error("تغيّر سعر الموضع منذ عرض البطاقة؛ راجع السعر الجديد قبل الدفع.");
+        const checkout = await startCampaignCheckout({
           actorId: input.actorId,
           market: input.market,
-          productId: quote.lines[0]!.productId,
-          listingId: draft.subjectId,
+          subject,
+          items,
+          quoteKey: campaignQuote.quoteKey,
           // One page per draft: a repeated «ادفع بالبطاقة» returns the same pending campaign and page.
           idempotencyKey: `ads-card:${draft.draftId}`,
         });
         providerCheckout = {
           url: checkout.checkoutUrl,
-          promotionId: checkout.promotion.id,
-          providerKey: checkout.providerKey,
+          promotionId: checkout.campaignId,
+          providerKey: providerAvailability?.available ? providerAvailability.providerKey : "",
           providerName: checkout.providerName,
           amountLabel: checkout.amountLabel,
           created: checkout.created,
