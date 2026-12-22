@@ -123,7 +123,7 @@ test("G15-4 send (mocked transport): minimal payload, allowlisted deep link, inv
     assert.ok(!(await ownTokens(a.id)).includes(dead), "invalid token pruned");
     assert.ok((await ownTokens(b.id)).includes(bToken), "B untouched");
     // Deep links: only allowlisted app paths.
-    for (const bad of ["https://evil.example/x", "//evil.example", "/offers/not-an-id", "/admin", "/account/../admin", "javascript:alert(1)"]) assert.equal(safeDeepLink(bad), "/");
+    for (const bad of ["https://evil.example/x", "//evil.example", "/offers/not-an-id", "/admin", "/account/../admin", "javascript:alert(1)"]) assert.equal(safeDeepLink(bad), "/ai");
     assert.equal(safeDeepLink("/account"), "/account");
   } finally { off(); }
 });

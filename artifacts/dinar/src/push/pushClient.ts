@@ -108,27 +108,84 @@ export async function removePushDevice(id: string): Promise<boolean> {
   }
 }
 
+import { safeDeepLink } from "@workspace/global";
+
+const FOREGROUND_DEDUPE_WINDOW_MS = 5_000;
+const recentForegroundKeys = new Map<string, number>();
+
+export type ForegroundPushPayload = {
+  title: string;
+  body: string;
+  link?: string;
+  tag?: string;
+};
+
+function isDuplicateForeground(payload: ForegroundPushPayload, nowMs = Date.now()): boolean {
+  for (const [key, ts] of recentForegroundKeys) {
+    if (nowMs - ts > FOREGROUND_DEDUPE_WINDOW_MS) recentForegroundKeys.delete(key);
+  }
+  const key = payload.tag
+    ? `tag:${payload.tag}`
+    : `${payload.title}\0${payload.body}\0${payload.link ?? ""}`;
+  const prev = recentForegroundKeys.get(key);
+  if (prev !== undefined && nowMs - prev <= FOREGROUND_DEDUPE_WINDOW_MS) return true;
+  recentForegroundKeys.set(key, nowMs);
+  return false;
+}
+
 export async function subscribeForegroundPush(
-  onNotification: (payload: { title: string; body: string; link?: string }) => void,
+  onNotification: (payload: ForegroundPushPayload) => void,
 ): Promise<() => void> {
   const config = await getPushConfig();
   if (!config?.enabled || !config.clientConfigured || !config.firebaseConfig) return () => {};
+
+  const emit = (raw: { title?: string; body?: string; link?: string; tag?: string }) => {
+    const payload: ForegroundPushPayload = {
+      title: raw.title || "جاسم",
+      body: raw.body || "",
+      link: raw.link ? safeDeepLink(raw.link) : undefined,
+      tag: raw.tag,
+    };
+    if (isDuplicateForeground(payload)) return;
+    onNotification(payload);
+  };
+
+  const onSwMessage = (event: MessageEvent) => {
+    const msg = event.data as { type?: string; payload?: ForegroundPushPayload } | undefined;
+    if (msg?.type === "DINAR_PUSH_FOREGROUND" && msg.payload) {
+      emit(msg.payload);
+    }
+  };
+  if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", onSwMessage);
+  }
+
+  let unsubFcm = () => {};
   try {
     const appMod = await import("firebase/app");
     const msgMod = await import("firebase/messaging");
-    if (!(await msgMod.isSupported())) return () => {};
-    const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(config.firebaseConfig);
-    const messaging = msgMod.getMessaging(app);
-    return msgMod.onMessage(messaging, (payload: { notification?: { title?: string; body?: string }; data?: { link?: string } }) => {
-      onNotification({
-        title: payload.notification?.title || "جاسم",
-        body: payload.notification?.body || "",
-        link: payload.data?.link,
+    if (await msgMod.isSupported()) {
+      const app = appMod.getApps().length ? appMod.getApp() : appMod.initializeApp(config.firebaseConfig);
+      const messaging = msgMod.getMessaging(app);
+      unsubFcm = msgMod.onMessage(messaging, (payload: { notification?: { title?: string; body?: string }; data?: { link?: string; tag?: string } }) => {
+        emit({
+          title: payload.notification?.title,
+          body: payload.notification?.body,
+          link: payload.data?.link,
+          tag: payload.data?.tag,
+        });
       });
-    });
+    }
   } catch {
-    return () => {};
+    /* FCM foreground listener unavailable; SW postMessage listener stays active */
   }
+
+  return () => {
+    unsubFcm();
+    if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+      navigator.serviceWorker.removeEventListener("message", onSwMessage);
+    }
+  };
 }
 
 /** Logout: delete this device's token from the account before the session ends. Never blocks logout. */
