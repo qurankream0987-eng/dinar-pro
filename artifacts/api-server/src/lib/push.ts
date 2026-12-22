@@ -46,7 +46,7 @@ const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; 
   DEAL_EXPIRING: { category: "DEALS", title: "جاسم", body: "محادثة صفقة ستُغلق قريبًا لعدم وجود رسائل", link: (d) => dealThreadLink(d.inquiryId) },
 };
 
-export type PushMessage = { title: string; body: string; link: string; category: PushCategory };
+export type PushMessage = { title: string; body: string; link: string; category: PushCategory; tag?: string };
 export type PushTransport = {
   /** Returns the tokens the push service reported as permanently invalid (to be pruned). */
   send(tokens: string[], message: PushMessage): Promise<{ sent: number; invalidTokens: string[] }>;
@@ -164,6 +164,10 @@ export async function setPushPreferences(userId: string, changes: Partial<Record
 
 let cachedTransport: PushTransport | null | undefined;
 /** Loads firebase-admin lazily. Absent package or credentials → no transport (nothing is sent). */
+export async function getDefaultPushTransport(): Promise<PushTransport | null> {
+  return firebaseTransport();
+}
+
 async function firebaseTransport(): Promise<PushTransport | null> {
   if (cachedTransport !== undefined) return cachedTransport;
   const credentials = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
@@ -180,8 +184,15 @@ async function firebaseTransport(): Promise<PushTransport | null> {
         const response = await messaging.sendEachForMulticast({
           tokens,
           notification: { title: message.title, body: message.body },
-          data: { link: message.link, category: message.category },
-          webpush: { fcmOptions: { link: message.link } },
+          data: {
+            link: message.link,
+            category: message.category,
+            ...(message.tag ? { tag: message.tag } : {}),
+          },
+          webpush: {
+            fcmOptions: { link: message.link },
+            ...(message.tag ? { notification: { tag: message.tag } } : {}),
+          },
         });
         const invalidTokens = tokens.filter((_, i) => {
           const code = response.responses[i]?.error?.code;
