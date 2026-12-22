@@ -8,6 +8,7 @@ import { connectEnabled } from "../connect/access-gate";
 import { routeConnectIntent, type ConnectIntentKind } from "../connect/intent-router";
 import { SLOT_LABELS, type ConnectSlot } from "../connect/capability-profile";
 import type { ToolResult } from "./tool-registry";
+import { planDelivery, saidLine } from "../connect/delivery-fallback";
 import { connectTracking, parseRequestFrom, quoteLine, startConnectRequest } from "../connect/request-flow";
 import type { ConnectMarket } from "../connect/partners";
 import { foldArabicLetters } from "./arabic-normalization";
@@ -47,7 +48,7 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
     if (g3) return g3;
   }
   const routing = await routeConnectIntent({ marketId: input.marketId, message: input.message });
-  if (!routing) return null;
+  if (!routing) return executeDeliveryFallbackTurn(input);
   const need = KIND_NEED[routing.intent.kind];
   if (routing.status === "NO_MATCH") {
     // «أبغى برجر» may be a product: the marketplace answers it.
@@ -121,4 +122,26 @@ export async function executeConnectRequestTurn(input: { actorId: string; market
       };
     }
   }
+}
+
+// ─── G3b: delivery requests the general router does not read ───────────────────────────────────────
+
+const ROUTE_LABEL = { TOOL: "عبر نظامه", MANUAL_LINK: "برابط الطلب اليدوي", JASSIM_DRIVERS: "سائقو جاسم" } as const;
+
+async function executeDeliveryFallbackTurn(input: { marketId: string; message: string }): Promise<Turn | null> {
+  const plan = await planDelivery({ marketId: input.marketId, message: input.message });
+  if (!plan) return null;
+  const said = saidLine(plan.request);
+  if (plan.status === "ASK")
+    return advice(`فهمت أنك تريد توصيلًا${said ? ` (${said})` : ""}. ${plan.ask}\nاكتب الطلب كاملًا، مثلًا: «${plan.example}». لم أرسل شيئًا.`);
+  if (plan.status === "NO_ROUTE")
+    return advice(`فهمت طلب التوصيل (${said}). لا يوجد في سوقك الآن نشاط مربوط أو سائق متاح يقدّمه. لم أرسل طلبك لأي جهة.`);
+  const lines = plan.routes.map((route, index) => `${index + 1}. ${route.businessName} (${ROUTE_LABEL[route.via]})${route.missing.length ? ` — ينقص: ${route.missing.map((item) => item.label).join("، ")}` : ""}`);
+  const options = plan.routes
+    .filter((route) => route.via !== "JASSIM_DRIVERS")
+    .slice(0, 4)
+    .map((route) => ({ label: `اطلب من ${route.businessName.slice(0, 24)}`, message: `اطلب من ${route.businessName}: ${plan.text}` }));
+  const drivers = plan.routes.find((route) => route.via === "JASSIM_DRIVERS");
+  if (drivers) options.push({ label: "اطلب سائق جاسم", message: `اطلب سائق جاسم: ${plan.text}` });
+  return advice(`فهمت طلب التوصيل: ${said}.\nمن يقدر ينفّذه في سوقك:\n${lines.join("\n")}\nالسعر والتنفيذ لدى المنفّذ نفسه، ولن أرسل شيئًا قبل تأكيدك.`, options);
 }

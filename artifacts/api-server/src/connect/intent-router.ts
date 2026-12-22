@@ -56,9 +56,16 @@ const fold = (message: string) =>
     .trim()
     .toLowerCase();
 
+/**
+ * The person's own marketplace order and its courier («أبي مندوب يوصل طلبي», «أبي مندوب غيره») belong
+ * to the marketplace delivery flow, never to a connected business.
+ */
+export const OWN_ORDER_DELIVERY = /(?:^|\s)(?:طلبي|طلباتي|طلبيتي|الطلب|الطلبيه|طلبيه)(?:\s|$)|(?:^|\s)(?:مندوب|سايق|سائق|كابتن)\s+(?:غيره|غير|ثاني|اخر|بديل|جديد)(?:\s|$)/u;
+
 /** Pure: the intent and the inputs said in the message; undefined when it is not a Connect request. */
 export function connectIntentOf(message: string): ConnectIntent | undefined {
   const text = fold(message);
+  if (OWN_ORDER_DELIVERY.test(text)) return undefined;
   const hit = PATTERNS.find((entry) => entry.pattern.test(text));
   if (!hit) return undefined;
   const slots: Partial<Record<ConnectSlot, string>> = {};
