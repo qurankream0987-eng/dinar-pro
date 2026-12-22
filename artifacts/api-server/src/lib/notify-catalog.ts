@@ -1,0 +1,782 @@
+/**
+ * Central notification event catalog for Jassim (PR N-2, including 2026-12-22 amendments).
+ *
+ * Rules:
+ * - Arabic only, short lock-screen-safe templates (title <= 40 chars, body <= 90 chars).
+ * - Never includes message text, phone numbers, emails, addresses, or money amounts.
+ * - Listing/ad name may appear truncated to 30 chars and sanitized.
+ * - Never mentions any billing provider name (e.g. Whop) in user-facing text.
+ * - promo.budget_low is intentionally omitted (deferred with CPC).
+ * - bird.prize_delivery reuses order/delivery templates later behind an off flag.
+ * - Every link is produced by @workspace/global helpers and validated by safeDeepLink.
+ */
+import {
+  adminSurfaceLink,
+  adsSurfaceLink,
+  connectSurfaceLink,
+  dealThreadLink,
+  orderSurfaceLink,
+  planSurfaceLink,
+  safeDeepLink,
+} from "@workspace/global";
+import type { PushCategory } from "./push";
+
+export type NotifyCategory = "deals" | "orders" | "ads" | "billing" | "admin";
+export type NotifyPriority = "urgent" | "normal" | "digest";
+export type NotifyChannel = "P" | "B" | "C";
+
+export type NotifyEventKey =
+  // deals
+  | "deal.message_new"
+  | "deal.buyer_interest"
+  | "deal.offer_new"
+  | "deal.offer_answered"
+  | "deal.agreement_pending"
+  | "deal.agreement_confirmed"
+  | "deal.cliq_marked_sent"
+  | "deal.cliq_confirmed"
+  | "deal.reminder_no_reply"
+  | "deal.closing_soon"
+  | "deal.dispute_opened"
+  | "deal.dispute_settled"
+  | "deal.dispute_closing_soon"
+  | "deal.dispute_closed"
+  // orders & delivery & Connect (behind DINAR_PUSH_ORDERS + DINAR_CONNECT_ENABLED)
+  | "order.created"
+  | "order.accepted"
+  | "order.rejected"
+  | "order.payment_failed"
+  | "order.paid"
+  | "delivery.assigned"
+  | "delivery.picked_up"
+  | "delivery.delayed"
+  | "delivery.arriving"
+  | "delivery.delivered"
+  | "delivery.failed"
+  | "delivery.returned"
+  | "order.cancelled"
+  | "order.refunded"
+  | "connect.tool_needs_approval"
+  | "connect.credential_expired"
+  | "connect.webhook_failing"
+  | "connect.trial_ended"
+  | "connect.manual_link_expiring"
+  // ads & bird (behind DINAR_PUSH_ADS)
+  | "ad.published"
+  | "ad.rejected"
+  | "ad.expiring_soon"
+  | "ad.expired"
+  | "ad.paused"
+  | "promo.started"
+  | "promo.ended"
+  | "ad.daily_stats"
+  | "bird.won"
+  // billing (behind DINAR_PUSH_BILLING)
+  | "billing.activated"
+  | "billing.renewal_soon"
+  | "billing.payment_failed"
+  | "billing.expired"
+  | "quota.near_limit"
+  // admin (behind DINAR_PUSH_ADMIN, OWNER_IDS only)
+  | "ai.spend_80"
+  | "ai.spend_100"
+  | "ai.provider_limit"
+  | "admin.webhook_errors"
+  | "admin.report_new";
+
+export type NotifyEventData = {
+  inquiryId?: string;
+  orderId?: string;
+  adId?: string;
+  integrationId?: string;
+  listingTitle?: string;
+  planName?: string;
+  /** Optional role override for dual-recipient copy (e.g. delivery.picked_up seller vs buyer). */
+  recipientRole?: "buyer" | "seller";
+  /** Optional count for collapsed deal messages. */
+  count?: number;
+};
+
+export type NotifyEventSpec = {
+  category: NotifyCategory;
+  legacyPushCategory: PushCategory;
+  channels: readonly NotifyChannel[];
+  priority: NotifyPriority;
+  /** Feature flags that must all equal "true" (in addition to DINAR_PUSH). */
+  requiredFlags: readonly string[];
+  entityField?: keyof Pick<NotifyEventData, "inquiryId" | "orderId" | "adId" | "integrationId">;
+  /** Collapse tag builder (e.g. per deal thread). */
+  tag?: (data: NotifyEventData) => string | undefined;
+  title: (data: NotifyEventData) => string;
+  body: (data: NotifyEventData) => string;
+  link: (data: NotifyEventData) => string;
+  /** Admin-only events are restricted to OWNER_IDS. */
+  ownerOnly?: boolean;
+  /** Optional event disabled by default until user opts in (e.g. ad.daily_stats). */
+  defaultOptIn?: boolean;
+};
+
+/** Maps existing PR #50 deal template keys to the central catalog without changing behavior. */
+export const LEGACY_DEAL_EVENT_MAP = {
+  DEAL_MESSAGE: "deal.message_new",
+  DEAL_REMINDER: "deal.reminder_no_reply",
+  DEAL_AGREEMENT: "deal.agreement_pending",
+  DEAL_AGREED: "deal.agreement_confirmed",
+  DEAL_EXPIRING: "deal.closing_soon",
+  BUYER_INTEREST: "deal.buyer_interest",
+} as const satisfies Record<string, NotifyEventKey>;
+
+const TITLE_MAX = 40;
+const BODY_MAX = 90;
+const LABEL_MAX = 30;
+
+/**
+ * Strips phone numbers, emails, URLs, and currency amounts from listing/ad labels so
+ * lock-screen notifications can never leak sensitive data even if a title contains them.
+ */
+export function sanitizeLabel(raw: string | undefined, fallback = "الإعلان"): string {
+  if (!raw || typeof raw !== "string") return fallback;
+  const cleaned = raw
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, "")
+    .replace(/\+?\d[\d\s\-()]{5,}\d/g, "")
+    .replace(/\d+(?:[.,]\d+)?\s*(?:د\.?أ|دينار|ريال|درهم|دولار|JOD|USD|SAR|AED|KWD|\$)/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return fallback;
+  return cleaned.length > LABEL_MAX ? `${cleaned.slice(0, LABEL_MAX - 1).trim()}…` : cleaned;
+}
+
+const ad = (d: NotifyEventData) => sanitizeLabel(d.listingTitle, "الإعلان");
+const plan = (d: NotifyEventData) => sanitizeLabel(d.planName, "خطتك");
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trim()}…` : text);
+
+const dealTag = (d: NotifyEventData) => (d.inquiryId ? `deal:${d.inquiryId.toLowerCase()}` : undefined);
+
+export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
+  // ─── Deals ────────────────────────────────────────────────────────────────
+  "deal.message_new": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: (d) => (d.count && d.count > 1 ? clip(`${d.count} رسائل جديدة`, TITLE_MAX) : "رسالة جديدة"),
+    body: (d) => clip(`لديك رسالة جديدة بخصوص ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.buyer_interest": {
+    category: "deals",
+    legacyPushCategory: "BUYER_INTEREST",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: [],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "مشترٍ مهتم",
+    body: (d) => clip(`شخص يسأل عن ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.offer_new": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "عرض سعر جديد",
+    body: (d) => clip(`وصلك عرض على ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.offer_answered": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "ردّ على عرضك",
+    body: (d) => clip(`البائع ردّ على عرضك لـ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.agreement_pending": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "بطاقة اتفاق بانتظارك",
+    body: (d) => clip(`راجع الاتفاق على ${ad(d)} وأكّده`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.agreement_confirmed": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "تم الاتفاق",
+    body: (d) => clip(`اكتمل الاتفاق على ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.cliq_marked_sent": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "المشتري حوّل المبلغ",
+    body: () => "تأكد من تطبيق بنكك ثم أكّد الاستلام",
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.cliq_confirmed": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "تأكد الدفع",
+    body: () => "البائع أكّد استلام المبلغ",
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.reminder_no_reply": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "مشترٍ ينتظر ردك",
+    body: (d) => clip(`لم ترد بعد على ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.closing_soon": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "المحادثة تُغلق قريبًا",
+    body: (d) => clip(`تُغلق محادثة ${ad(d)} بعد يومين`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.dispute_opened": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "بلاغ عن مشكلة",
+    body: (d) => clip(`فُتحت بطاقة مشكلة في صفقة ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.dispute_settled": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "تمت التسوية",
+    body: (d) => clip(`سُجّلت التسوية في صفقة ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.dispute_closing_soon": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "البلاغ يُغلق قريبًا",
+    body: (d) => clip(`يُغلق البلاغ في صفقة ${ad(d)} غدًا`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+  "deal.dispute_closed": {
+    category: "deals",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_DEAL_THREAD"],
+    entityField: "inquiryId",
+    tag: dealTag,
+    title: () => "أُغلق البلاغ",
+    body: (d) => clip(`انتهت مدة البلاغ في صفقة ${ad(d)}`, BODY_MAX),
+    link: (d) => dealThreadLink(d.inquiryId),
+  },
+
+  // ─── Orders, delivery & Connect ───────────────────────────────────────────
+  "order.created": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "طلب جديد",
+    body: () => "طلب جديد بانتظار قبولك",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.accepted": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "قُبل طلبك",
+    body: () => "افتح الطلب للتفاصيل",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.rejected": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "تعذّر تنفيذ طلبك",
+    body: () => "افتح الطلب للتفاصيل",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.payment_failed": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "لم يكتمل الدفع",
+    body: () => "اختر المحاولة مرة أخرى أو طريقة أخرى",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.paid": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "تم الدفع",
+    body: () => "وصل تأكيد الدفع لطلب جديد",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.assigned": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "تم تعيين سائق",
+    body: () => "سائق استلم طلبك",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.picked_up": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: (d) => (d.recipientRole === "seller" ? "استُلم الغرض منك" : "السائق في الطريق إليك"),
+    body: () => "افتح الطلب لمتابعة التوصيل",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.delayed": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "تأخّر الموعد",
+    body: () => "الموعد الجديد في بطاقة الطلب",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.arriving": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "السائق قريب",
+    body: () => "جهّز رمز التسليم",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.delivered": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "تم التسليم",
+    body: () => "اكتمل الطلب",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.failed": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "تعذّر التسليم",
+    body: () => "اختر موعدًا جديدًا أو الإلغاء",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.returned": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "رجع الطلب",
+    body: () => "السبب والأجرة في البطاقة",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.cancelled": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "أُلغي الطلب",
+    body: () => "افتح الطلب للتفاصيل",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.refunded": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "تم الاسترداد",
+    body: () => "أكّد النشاط إعادة المبلغ",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "connect.tool_needs_approval": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "integrationId",
+    title: () => "أدوات بانتظار موافقتك",
+    body: () => "راجع ما يستطيع جاسم فعله في نظامك",
+    link: (d) => connectSurfaceLink(d.integrationId),
+  },
+  "connect.credential_expired": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "integrationId",
+    title: () => "انقطع الربط",
+    body: () => "أعد ربط حسابك لتستمر الطلبات",
+    link: (d) => connectSurfaceLink(d.integrationId),
+  },
+  "connect.webhook_failing": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "integrationId",
+    title: () => "تحديثات لا تصل",
+    body: () => "نظامك لا يرسل حالات الطلبات",
+    link: (d) => connectSurfaceLink(d.integrationId),
+  },
+  "connect.trial_ended": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED"],
+    entityField: "integrationId",
+    title: () => "انتهت تجربة Connect",
+    body: () => "اشترك في Go أو Pro ليعود الربط",
+    link: (d) => connectSurfaceLink(d.integrationId),
+  },
+  "connect.manual_link_expiring": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED"],
+    entityField: "orderId",
+    title: () => "رابط طلب لم يُفتح بعد",
+    body: () => "ينتهي خلال ساعتين، أرسله لنشاطك",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+
+  // ─── Ads & Bird ───────────────────────────────────────────────────────────
+  "ad.published": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["B", "C"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "إعلانك منشور",
+    body: (d) => clip(`${ad(d)} ظاهر الآن`, BODY_MAX),
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+  "ad.rejected": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "إعلانك يحتاج تعديلًا",
+    body: () => "السبب في البطاقة",
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+  "ad.expiring_soon": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "ينتهي إعلانك قريبًا",
+    body: (d) => clip(`${ad(d)} ينتهي خلال يومين`, BODY_MAX),
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+  "ad.expired": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["C"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "توقف إعلانك",
+    body: () => "يمكنك تجديده من البطاقة",
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+  "ad.paused": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["C"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "توقف إعلانك",
+    body: () => "يمكنك تجديده من البطاقة",
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+  "promo.started": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "بدأ الترويج",
+    body: () => "النتائج في البطاقة",
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+  "promo.ended": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "انتهى الترويج",
+    body: () => "النتائج في البطاقة",
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+  "ad.daily_stats": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["C"],
+    priority: "digest",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    defaultOptIn: false,
+    title: () => "أداء إعلاناتك اليوم",
+    body: () => "المشاهدات والاستفسارات في البطاقة",
+    link: () => adsSurfaceLink(),
+  },
+  "bird.won": {
+    category: "ads",
+    legacyPushCategory: "LISTINGS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_PUSH_ADS"],
+    entityField: "adId",
+    title: () => "فزت بجائزة",
+    body: () => "افتح البطاقة لتأكيد عنوانك",
+    link: (d) => adsSurfaceLink(d.adId),
+  },
+
+  // ─── Billing (provider-agnostic copy) ─────────────────────────────────────
+  "billing.activated": {
+    category: "billing",
+    legacyPushCategory: "BILLING",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_BILLING"],
+    title: () => "اشتراكك مفعّل",
+    body: (d) => clip(`صارت مزايا ${plan(d)} متاحة`, BODY_MAX),
+    link: () => planSurfaceLink(),
+  },
+  "billing.renewal_soon": {
+    category: "billing",
+    legacyPushCategory: "BILLING",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_BILLING"],
+    title: () => "يتجدد اشتراكك قريبًا",
+    body: () => "التجديد خلال 3 أيام",
+    link: () => planSurfaceLink(),
+  },
+  "billing.payment_failed": {
+    category: "billing",
+    legacyPushCategory: "BILLING",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_PUSH_BILLING"],
+    title: () => "لم يتجدد اشتراكك",
+    body: () => "حدّث طريقة الدفع",
+    link: () => planSurfaceLink(),
+  },
+  "billing.expired": {
+    category: "billing",
+    legacyPushCategory: "BILLING",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_BILLING"],
+    title: () => "انتهى اشتراكك",
+    body: () => "عدت إلى الخطة المجانية",
+    link: () => planSurfaceLink(),
+  },
+  "quota.near_limit": {
+    category: "billing",
+    legacyPushCategory: "BILLING",
+    channels: ["B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_BILLING"],
+    title: () => "اقتربت من حدك اليومي",
+    body: () => "بقي لك 20% من رسائل اليوم",
+    link: () => planSurfaceLink(),
+  },
+
+  // ─── Admin (OWNER_IDS only) ───────────────────────────────────────────────
+  "ai.spend_80": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "سقف الإنفاق 80%",
+    body: () => "استهلاك الذكاء الاصطناعي بلغ 80% من السقف",
+    link: () => adminSurfaceLink(),
+  },
+  "ai.spend_100": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "توقف المساعد",
+    body: () => "بلغ الاستهلاك السقف الشهري",
+    link: () => adminSurfaceLink(),
+  },
+  "ai.provider_limit": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "مزود النموذج متوقف",
+    body: () => "وصل المزود إلى حد الاستخدام",
+    link: () => adminSurfaceLink(),
+  },
+  "admin.webhook_errors": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "أخطاء في Webhook",
+    body: () => "تواقيع مرفوضة أو أحداث فاشلة",
+    link: () => adminSurfaceLink(),
+  },
+  "admin.report_new": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["C"],
+    priority: "digest",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "بلاغات جديدة",
+    body: () => "إعلانات مبلّغ عنها بانتظار المراجعة",
+    link: () => adminSurfaceLink(),
+  },
+};
+
+export const NOTIFY_EVENT_KEYS = Object.keys(NOTIFY_CATALOG) as NotifyEventKey[];
+
+export type RenderedNotification = {
+  event: NotifyEventKey;
+  category: NotifyCategory;
+  legacyPushCategory: PushCategory;
+  channels: readonly NotifyChannel[];
+  priority: NotifyPriority;
+  title: string;
+  body: string;
+  link: string;
+  tag?: string;
+  entityId?: string;
+};
+
+export function renderNotification(event: NotifyEventKey, data: NotifyEventData = {}): RenderedNotification {
+  const spec = NOTIFY_CATALOG[event];
+  if (!spec) throw new Error(`Unknown notification event: ${String(event)}`);
+  const entityId = spec.entityField && typeof data[spec.entityField] === "string"
+    ? data[spec.entityField]!.toLowerCase()
+    : undefined;
+  return {
+    event,
+    category: spec.category,
+    legacyPushCategory: spec.legacyPushCategory,
+    channels: spec.channels,
+    priority: spec.priority,
+    title: clip(spec.title(data), TITLE_MAX),
+    body: clip(spec.body(data), BODY_MAX),
+    link: safeDeepLink(spec.link(data)),
+    tag: spec.tag?.(data),
+    entityId,
+  };
+}
