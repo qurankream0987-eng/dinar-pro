@@ -23,6 +23,8 @@ const child = spawn(process.execPath, [bundle], {
       ...process.env,
       DINAR_AI_MODEL_FALLBACK: "false",
       BDINAR_BLOCK_MODEL_CALLS: "1",
+      // Connect is off by default in every deployment; suites exercise it unless they set it themselves.
+      DINAR_CONNECT_ENABLED: process.env.DINAR_CONNECT_ENABLED ?? "true",
     };
     for (const key of [
       "OPENROUTER_API_KEY",
