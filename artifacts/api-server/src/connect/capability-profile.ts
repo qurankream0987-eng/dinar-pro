@@ -120,6 +120,8 @@ export type ConnectOffer = {
 };
 export type ConnectCapabilityProfile = {
   partnerId: string;
+  /** Internal (routing and pause checks); never shown to a customer. */
+  ownerUserId: string;
   businessId: string;
   businessName: string;
   marketId: string;
@@ -154,10 +156,17 @@ export function offersFromTools(tools: readonly { name: string; capability: stri
   return [...byCapability.values()].sort((a, b) => a.capability.localeCompare(b.capability));
 }
 
-async function profileRows(partnerIds: readonly string[]) {
+/**
+ * OWNER: every authorized tool (what the business can do). CUSTOMER: only tools the owner opened to
+ * customers, the same rule the tool router and the connector apply (READ via publicRead, WRITE via
+ * customerWrite), so a profile never promises a customer what the call would refuse.
+ */
+export type ProfileAudience = "OWNER" | "CUSTOMER";
+
+async function profileRows(partnerIds: readonly string[], audience: ProfileAudience = "OWNER") {
   if (!partnerIds.length) return [];
   const partners = await db
-    .select({ id: connectPartners.id, marketId: connectPartners.marketId, status: connectPartners.status, businessId: businessProfiles.id, name: businessProfiles.displayName, categoryKey: businessProfiles.categoryKey, prefs: businessProfiles.integrationPreferences })
+    .select({ id: connectPartners.id, marketId: connectPartners.marketId, status: connectPartners.status, businessId: businessProfiles.id, owner: businessProfiles.ownerUserId, name: businessProfiles.displayName, categoryKey: businessProfiles.categoryKey, prefs: businessProfiles.integrationPreferences })
     .from(connectPartners)
     .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
     .where(inArray(connectPartners.id, [...partnerIds]));
@@ -167,7 +176,7 @@ async function profileRows(partnerIds: readonly string[]) {
     .where(and(inArray(connectIntegrations.partnerId, [...partnerIds]), eq(connectIntegrations.status, "APPROVED"), eq(connectIntegrations.lifecycle, "VERIFIED")));
   const tools = integrations.length
     ? await db
-        .select({ integrationId: connectTools.integrationId, name: connectTools.name, capability: connectTools.capability, operation: connectTools.operation })
+        .select({ integrationId: connectTools.integrationId, name: connectTools.name, capability: connectTools.capability, operation: connectTools.operation, access: connectTools.access, publicRead: connectTools.publicRead, customerWrite: connectTools.customerWrite })
         .from(connectTools)
         .where(and(inArray(connectTools.integrationId, integrations.map((row) => row.id)), eq(connectTools.status, "AUTHORIZED")))
     : [];
@@ -179,7 +188,12 @@ async function profileRows(partnerIds: readonly string[]) {
   return partners.map((partner) => {
     const own = integrations.filter((row) => row.partnerId === partner.id);
     const granted = new Map(own.map((row) => [row.id, new Set((row.granted as string[] | null) ?? [])]));
-    const usable = tools.filter((tool) => granted.has(tool.integrationId) && granted.get(tool.integrationId)!.has(tool.capability));
+    const usable = tools.filter(
+      (tool) =>
+        granted.has(tool.integrationId) &&
+        granted.get(tool.integrationId)!.has(tool.capability) &&
+        (audience === "OWNER" || (tool.access === "READ" ? tool.publicRead : tool.customerWrite)),
+    );
     return { partner, usable, hasCatalog: withCatalog.has(partner.id) };
   });
 }
@@ -195,6 +209,7 @@ function buildProfile(row: Awaited<ReturnType<typeof profileRows>>[number]): Con
   const kind = isConnectKindHint(stored) ? stored : suggested;
   return {
     partnerId: partner.id,
+    ownerUserId: partner.owner,
     businessId: partner.businessId,
     businessName: partner.name,
     marketId: partner.marketId,
@@ -212,13 +227,13 @@ export async function connectCapabilityProfile(partnerId: string): Promise<Conne
 }
 
 /** Profiles of every APPROVED partner of a market, for the G2 intent router. */
-export async function marketCapabilityProfiles(marketId: string, limit = 200): Promise<ConnectCapabilityProfile[]> {
+export async function marketCapabilityProfiles(marketId: string, limit = 200, audience: ProfileAudience = "OWNER"): Promise<ConnectCapabilityProfile[]> {
   const ids = await db
     .select({ id: connectPartners.id })
     .from(connectPartners)
     .where(and(eq(connectPartners.marketId, marketId), eq(connectPartners.status, "APPROVED")))
     .limit(limit);
-  return (await profileRows(ids.map((row) => row.id))).map(buildProfile);
+  return (await profileRows(ids.map((row) => row.id), audience)).map(buildProfile);
 }
 
 /** The owner confirms or changes the hint. A hint is display only: it is audited, and grants nothing. */
