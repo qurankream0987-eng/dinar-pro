@@ -10,6 +10,7 @@ import { and, eq } from "drizzle-orm";
 import { billingWebhookEvents, businessProfiles, db, listingPromotions, markets, offers, promotionCampaigns, promotionProducts, storePromotionEvents, storePromotions, users } from "@workspace/db";
 import "./local-object-storage";
 import app from "../src/app";
+import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 import { uploadListingPhoto } from "./listing-photo-fixture";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
@@ -451,26 +452,26 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: real interest marked re
   assert.ok(!report.commerce.campaigns.some((row: any) => mine.placements.length && row.listingTitle === title), "campaign placements are not double-listed");
 });
 
-test("GSFM-02 a store owner: «روّج لمتجري» opens the store builder with display placements only", async () => {
-  // PR-A1z: the store builder of the older CampaignBuilder, now off by default; the SURFACE store card
-  // is covered by ads-path-parity AP-08.
-  process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = "true";
+test("GSFM-02 a store owner: «أريد ترويج متجري» opens the store campaign card with store placements only", async () => {
+  await seedApprovedAdCatalog({ marketCode: "JO" });
   const owner = await account("gstore");
   const storeId = randomUUID();
   await publish(owner, `منتج متجر النور ${run}`);
   await db.insert(businessProfiles).values({ id: storeId, ownerUserId: owner.id, marketId: "JO", displayName: `متجر النور ${run}`, normalizedName: `store-${storeId}`, categoryKey: "OTHER", legalName: "Synthetic Store 2", legalForm: "COMPANY", verificationStatus: "VERIFIED", verifiedAt: new Date(), verifiedBy: admin.id, publicationStatus: "PUBLISHED", idempotencyKey: randomUUID() });
   const created = await request("/ai/conversations", "POST", {}, owner.cookie);
   const conversationId = created.data.conversation?.id ?? created.data.id;
-  const r = await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: owner.cookie }, body: JSON.stringify({ message: "أريد ترويج متجري" }) });
-  const raw = await r.text();
-  const complete = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
-  const commerce = complete.assistantMessage.blocks[0]?.payload?.commerce ?? {};
-  assert.match(complete.assistantMessage.body, /خطة ترويج متجر/, raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(0, 220)).join("\n"));
-  assert.equal(commerce.promotionPlan.campaign.subject.kind, "STORE");
-  assert.ok(commerce.promotionPlan.campaign.options.length >= 1);
-  assert.ok(commerce.promotionPlan.campaign.options.every((o: any) => ["HERO", "SIDEBAR"].includes(o.placement)));
+  for (const message of ["أريد ترويج متجري", "روّج لمتجري"]) {
+    const r = await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: owner.cookie }, body: JSON.stringify({ message }) });
+    const raw = await r.text();
+    const complete = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
+    const card = (complete.assistantMessage.blocks ?? []).map((block: any) => block?.payload?.adsCampaign).find(Boolean);
+    assert.ok(card, `${message}: ${complete.assistantMessage.body}`);
+    assert.equal(card.subject?.id, storeId, `${message}: the owner's own store is the subject`);
+    assert.ok(!complete.assistantMessage.blocks.some((block: any) => block?.payload?.commerce), "no older CampaignBuilder card");
+  }
   void promotionProducts;
 });
+
 
 test("IMG-01 the product photo is required where the placement shows it: refused without a photo, never served without one", async () => {
   const seller = await account("nophoto");

@@ -44,7 +44,9 @@ import { getModelGatewayCallCount, type ConversationModelGateway, type ModelMess
 import { SUGGESTED_ACTIONS, UNSUPPORTED_CLAIMS } from "../src/ai/model-turn";
 import { attachTransactionLocation, selectDeliveryMethod } from "../src/lib/delivery";
 import { logger } from "../src/lib/logger";
-import { resolveMarket } from "../src/lib/markets";
+import { marketFor, resolveMarket } from "../src/lib/markets";
+import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
+import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { decideNegotiation } from "../src/lib/negotiations";
 import { providerListingId } from "../src/lib/provider-sync";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -56,10 +58,8 @@ process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the 
 
 requireSafeReplitDevelopmentDatabase("BDINAR_GFINAL_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
-// PR-A1z: J12/J13 walk the Block E promotion review of the older path, now off by default; this
-// suite keeps recording that path. The SURFACE card's equivalents are in ads-path-parity.
-process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = "true";
-process.env.DINAR_ADS_LEGACY_PROMOTION_TURN = "true";
+// J12/J13 promote on the SURFACE campaign card (the older PROMOTION review was removed 2026-12-22).
+process.env.DINAR_JASSIM_ADS = "true";
 process.env.DINAR_MODEL_TIMEOUT_MS = "400";
 const providerConfigured = Boolean(process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY || process.env.GROQ_API_KEY);
 const sentinelFile = process.env.BDINAR_LOG_SENTINELS_FILE;
@@ -173,7 +173,8 @@ async function turn(actor: Actor, message: string, conversationId = actor.conv, 
   const surface = payload.surface ?? (payload.listings ? "LISTING_RESULTS" : undefined);
   // The debug line is process output too: the privacy turn's deliberate key never reaches it.
   console.log("GF_TURN", JSON.stringify({ actor: actor.label, message: message.replace(/dnr_[A-Za-z0-9_-]+/g, "dnr_…"), surface, calls, body: body.slice(0, 160) }));
-  return { body, payload, surface, calls };
+  const card = (complete.assistantMessage.blocks ?? []).map((block: any) => block?.payload?.adsCampaign).find(Boolean) ?? null;
+  return { body, payload, surface, calls, card };
 }
 const say = (actor: Actor, message: string, conversationId = actor.conv) => turn(actor, message, conversationId, true);
 /** Supplies the controlled model's search proposal; phrase interpretation is outside this mock. */
@@ -760,7 +761,8 @@ await journey("J11", "provider-linked driver: LINK_ONLY consent → same availab
 
 // ─── 12. Promotion ───────────────────────────────────────────────────────────
 
-await journey("J12", "promotion: «تنصحني أروج الإعلان؟» advice only → «تمام روجه» → Block E review → confirm → canonical", async () => {
+await journey("J12", "promotion: «تنصحني أروج الإعلان؟» advice only → «تمام روجه» → campaign card → «موافق» → canonical", async () => {
+  await seedApprovedAdCatalog({ marketCode: "JO" });
   const promoter = await register("Promoter");
   L.promoted = await publish(promoter, `مجسم سفينة ${TOKEN}`, "35");
   const conv = await conversation(promoter);
@@ -771,15 +773,18 @@ await journey("J12", "promotion: «تنصحني أروج الإعلان؟» advi
   assert.equal(advice.surface, "ADVICE", advice.body);
   assert.equal(advice.payload.advice.promotionActivated, false);
   const next = await say(promoter, "تمام روجه", conv);
-  assert.match(String(next.surface), /^PROMOTION_/, `${next.surface}: ${next.body}`);
-  assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, L.promoted))).length, before, "nothing activated by advice or review");
-  let review = next;
-  if (next.surface === "PROMOTION_OPTIONS") review = await say(promoter, "أسبوع", conv);
-  assert.equal(review.surface, "PROMOTION_REVIEW", review.body);
-  const confirmed = await say(promoter, "تأكيد", conv);
-  assert.match(confirmed.body, /دون تحويل أموال حقيقية/, confirmed.body);
+  const card = next.card;
+  assert.ok(card, `${next.surface}: ${next.body}`);
+  assert.equal(card.subject?.id, L.promoted, "the listing in view is the subject");
+  assert.equal(card.price?.source, "SERVER_CATALOG");
+  assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, L.promoted))).length, before, "nothing activated by advice or the card");
+  const market = await marketFor({ actor: { activeMarketId: "JO" } });
+  const intent = await createTopupIntent({ userId: promoter.id, market, amountMinor: 100_000, idempotencyKey: `gf-j12-${randomUUID()}` });
+  assert.equal((await simulateTopupCapture({ userId: promoter.id, market, topupId: intent.id })).credited, true);
+  const approved = await say(promoter, "موافق", conv);
+  assert.equal(approved.card?.payment?.state, "WALLET_CHARGED", approved.body);
   const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, L.promoted));
-  assert.deepEqual([campaign!.status, campaign!.paymentStatus, campaign!.priceMinorSnapshot], ["ACTIVE", "SIMULATION_CAPTURED", 2000]);
+  assert.deepEqual([campaign!.status, campaign!.priceMinorSnapshot], ["ACTIVE", Number(card.price.totalMinor)]);
   // Sponsored state is derived from the canonical promotion only.
   const found = await searchTurn(buyerB, `مجسم سفينة ${TOKEN}`, await conversation(buyerB));
   const shown = (found.payload.listings as any[]).find((listing) => listing.id === L.promoted);
@@ -790,7 +795,7 @@ await journey("J12", "promotion: «تنصحني أروج الإعلان؟» advi
 
 // ─── 13. Same account, one chat ──────────────────────────────────────────────
 
-await journey("J13", "one account, one chat: draft → search → resume → manage → promote → driver → job → provider → purchase", async () => {
+await journey("J13", "one account, one chat: draft → search → resume → manage → promote card → driver → job → provider → purchase", async () => {
   const actor = await register("Multi role");
   const own = await publish(actor, `مزهرية ${TOKEN}`, "12");
   const surfaces: string[] = [];
@@ -810,7 +815,7 @@ await journey("J13", "one account, one chat: draft → search → resume → man
   assert.ok((mine.payload.resourceIds as string[]).includes(own));
   await step(positionOf(mine.payload.resourceIds, own));
   const promo = await step("روجه");
-  assert.match(String(promo.surface), /^PROMOTION_/, `${promo.surface}: ${promo.body}`);
+  assert.equal(promo.card?.subject?.id, own, `${promo.surface}: ${promo.body}`);
   await step("إلغاء");
   assert.match(String((await step("أبي أشتغل سائق داخل جاسم")).surface), /^DRIVER_/);
   await step("إلغاء");

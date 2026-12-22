@@ -134,12 +134,17 @@ const BUDGET_QUESTION = /(?:ال)?حد (?:ال)?ادني|(?:ال)?ميزانيه
 const STOP_QUESTION = /(?:اوقف|ايقاف|الغاء|الغى|اوقفها|ايقافها)|(?:هل|اقدر|استطيع) (?:اوقف|الغي)/u;
 const GUARANTEE_QUESTION = /(?:يضمن|تضمن|ضمان)/u;
 const MULTIPLE_QUESTION = /اكثر من (?:نوع|اعلان|حمله)|(?:اكثر|عدة) (?:من )?(?:ال)?انواع|(?:نوعين|نوعان)/u;
+/** A word that makes a question about advertising (the catalog, a placement, a campaign). */
+const ADS_WORD = /اعلان|ترويج|روج|حمل|ممول|موضع|بانر|بنر|شريط|جانبي|رئيسي|نقره|بوست|اسوق|تسويق|cpc|boost|banner/u;
 const OPTIONS_REQUEST = /(?:شو|ما|ايش|وش) (?:ال)?(?:خيارات|انواع|طرق) (?:ال)?ترويج|(?:ال)?خيارات (?:ال)?متاحه|(?:كيف|بشو) (?:اروج|اروّج|اسوق)|(?:شو|ما) (?:ال)?متاح/u;
 
 /** Whether this sentence asks about the catalog rather than starting a campaign. */
 export function adviceIntent(message: string): "OPTIONS" | "EXPLAIN" | "COMPARE" | null {
   const text = norm(message);
   if (OPTIONS_REQUEST.test(text)) return "OPTIONS";
+  // «قارن الأول والثاني», «كم يوم؟» or «أي أفضل؟» from a buyer are about listings, not the ads
+  // catalog: a catalog question names advertising.
+  if (!ADS_WORD.test(text)) return null;
   if (DIFFERENCE_QUESTION.test(text)) return "COMPARE";
   if (
     BENEFIT_QUESTION.test(text) ||

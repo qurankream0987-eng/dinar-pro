@@ -9,12 +9,11 @@
  */
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { makeSellerContextResult, resolveCurrentOwnedListings } from "./seller-management";
-import { adCopyDrafts, adsOpportunities, jassimAdsEnabled, legacyCampaignBuilderEnabled, sellerAdsListings, sellerAdsReport } from "../lib/jassim-ads";
+import { adCopyDrafts, adsOpportunities, jassimAdsEnabled, sellerAdsListings, sellerAdsReport } from "../lib/jassim-ads";
 import type { marketFor } from "../lib/markets";
 import { and, desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { campaignResults } from "../lib/promotion-campaigns";
-import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerce-turn";
 import { adsCampaignConversationTurn, adsCatalogRows, adsNoticeTurn, subjectPickRecord, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
 import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
 import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
@@ -177,13 +176,16 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     };
   }
   const context = { conversationId: input.conversationId, market: input.market, actorId: input.actorId };
-  // P1: with the legacy CampaignBuilder off, its sentences are answered by the SURFACE campaign card.
-  const surfaceOnly = !legacyCampaignBuilderEnabled();
-  if (intent === "STORE")
-    return surfaceOnly
-      ? adsNoticeTurn(input.actorId, "ترويج المتجر غير متاح في بطاقة الحملة بعد. أستطيع تجهيز حملة لأحد منتجاتك المنشورة: قل «أريد أن أروج بضاعتي». لم يتغير أي شيء.", "STORE_UNAVAILABLE")
-      : storePlanTurn(input.actorId, input.market);
-  if (surfaceOnly && intent === "REPORT") {
+  // The plan, store and results sentences are answered by the SURFACE campaign card (the older
+  // CampaignBuilder cards were removed 2026-12-22; cards already stored keep rendering).
+  if (intent === "STORE") {
+    // «روّج لمتجري»: the SURFACE store card (store placements, catalog price), the same card as
+    // «أريد أن أروج متجري»; without a published store it says so and changes nothing.
+    const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "STORE" } });
+    if (opened) return storedAdsTurn(opened);
+    return adsNoticeTurn(input.actorId, "تعذر فتح بطاقة حملة المتجر الآن. لم يتغير أي شيء.", "STORE_UNAVAILABLE");
+  }
+  if (intent === "REPORT") {
     const listed = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "LIST_CAMPAIGNS", scope: "ALL" } });
     if (listed) return storedAdsTurn(listed);
   }
@@ -212,8 +214,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     const report = await sellerAdsReport(input.actorId, input.market);
     if (!report.length && !(await campaignResults(input.actorId, input.market).catch(() => [])).length)
       return makeSellerContextResult(context, cards, "لا توجد لديك حملات ترويج بنتائج مسجلة في هذا السوق بعد. قل «شو أروّج؟» لأقترح عليك من بيانات إعلاناتك.");
-    // The results card (impressions, engagement, attributed orders) from server-recorded events.
-    return campaignResultsTurn(input.actorId, input.market);
+    return adsNoticeTurn(input.actorId, "تعذر عرض نتائج حملاتك الآن. قل «اعرض حملاتي» بعد قليل. لم يتغير أي شيء.", "UNAVAILABLE");
   }
 
   if (intent === "PLAN") {
@@ -254,12 +255,9 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     const lead = quantity
       ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
       : `خطة ترويج «${target.title}» داخل جاسم.`;
-    const stock = quantity || /مخزون|ابيع|بيع/.test(t);
-    if (surfaceOnly) {
-      const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
-      if (opened) return storedAdsTurn(opened);
-    }
-    return promotionPlanTurn(target.id, input.actorId, input.market, lead, stock ? "SELL_STOCK" : "VISIBILITY", quantity ? Number(quantity) : undefined);
+    const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
+    if (opened) return storedAdsTurn(opened);
+    return adsNoticeTurn(input.actorId, `${lead} تعذر فتح بطاقة الحملة الآن. لم يتغير أي شيء.`, "UNAVAILABLE");
   }
 
   const opportunities = adsOpportunities(listings);
