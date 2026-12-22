@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { businessProfiles, connectActionConfirmations, connectIntegrations, connectPartners, connectTools, db } from "@workspace/db";
 import { ConnectNetwork } from "./network";
+import { callMcpTool, type McpProposedTool } from "./mcp-catalog";
 import { connectError, validateExternalUrl } from "./provider-registry";
 import { parseBoundedConnectProviderJson } from "./catalog-document";
 import { connectAccess, connectAudit, lockOwnedConnectIntegration, type ConnectMarket } from "./partners";
@@ -29,7 +30,8 @@ type JsonSchema = { type?: string; properties?: Record<string, JsonSchema>; requ
 export type ApiOperation =
   | { protocol: "OPENAPI"; method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string; pathParams: string[]; queryParams: string[]; body: boolean; inputSchema: JsonSchema }
   | { protocol: "GRAPHQL"; operationType: "query" | "mutation"; document: string; inputSchema: JsonSchema }
-  | { protocol: "MANUAL"; inputSchema: JsonSchema };
+  | { protocol: "MANUAL"; inputSchema: JsonSchema }
+  | { protocol: "MCP"; name: string; readOnly: boolean; inputSchema: JsonSchema };
 export type ProposedTool = { name: string; capability: ConnectCapability; operation: ApiOperation };
 
 const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -133,6 +135,20 @@ export function proposeGraphqlTools(operations: unknown): ProposedTool[] {
     const capability = isConnectCapability(op.capability) && capabilityMutates(op.capability) === (operationType === "mutation") ? op.capability : fallback;
     const inputSchema = simplifySchema(op.variables ?? { type: "object", properties: {} }, {});
     return { name: op.name, capability, operation: { protocol: "GRAPHQL" as const, operationType, document: op.document, inputSchema: { ...inputSchema, type: "object" } } };
+  });
+}
+
+/**
+ * Tools an MCP server listed (mcp-catalog.ts discoverMcpTools). Only the identifier, the bounded
+ * input schema and the read-only hint survive; a tool is a read only when the server marked it so.
+ */
+export function proposeMcpTools(listed: readonly McpProposedTool[]): ProposedTool[] {
+  if (listed.length > 100) throw invalid("أكثر من 100 أداة");
+  return listed.map((tool) => {
+    if (!NAME.test(tool.name)) throw invalid("اسم أداة MCP غير صالح");
+    const inputSchema = { ...simplifySchema(tool.inputSchema, {}), type: "object" };
+    const capability: ConnectCapability = tool.readOnly ? "READ" : "UPDATE";
+    return { name: tool.name, capability, operation: { protocol: "MCP" as const, name: tool.name, readOnly: tool.readOnly, inputSchema } };
   });
 }
 
@@ -244,6 +260,11 @@ export async function executeConnectOperation(network: ConnectNetwork, integrati
   const operation = tool.operation as unknown as ApiOperation;
   if (!integration.endpointUrl) throw connectError(409, "ENDPOINT_MISSING", "عنوان الموصل غير محدد");
   const base = new URL(validateExternalUrl(integration.endpointUrl, [new URL(integration.endpointUrl).hostname]));
+  if (operation.protocol === "MCP") {
+    // The pinned tool name is called, never a name from the request; the answer is untrusted data.
+    const answer = await callMcpTool(network, base.href, base.hostname, { ...credential, ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}) }, operation.name, args);
+    return { providerStatus: 200, data: answer };
+  }
   const headers: Record<string, string> = { accept: "application/json", ...credential, ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}) };
   let url: URL;
   let method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
