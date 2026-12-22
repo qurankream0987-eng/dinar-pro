@@ -10,6 +10,10 @@ import { SLOT_LABELS, type ConnectSlot } from "../connect/capability-profile";
 import type { ToolResult } from "./tool-registry";
 import { planDelivery, saidLine } from "../connect/delivery-fallback";
 import { planOrderService, SERVICE_LABEL } from "../connect/order-services";
+import { openRelayRequest, sendToBusiness } from "../connect/hidden-contact";
+import { customerToolsOf, argumentsFor } from "../connect/request-flow";
+import { callConnectTool } from "../connect/api-connector";
+import { marketCapabilityProfiles } from "../connect/capability-profile";
 import { connectTracking, parseRequestFrom, quoteLine, startConnectRequest } from "../connect/request-flow";
 import type { ConnectMarket } from "../connect/partners";
 import { foldArabicLetters } from "./arabic-normalization";
@@ -48,6 +52,8 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
   if (input.actorId && input.market) {
     const g3 = await executeConnectRequestTurn({ actorId: input.actorId, market: input.market, message: input.message });
     if (g3) return g3;
+    const g6 = await executeHiddenContactTurn({ actorId: input.actorId, market: input.market, message: input.message });
+    if (g6) return g6;
     const g5 = await executeOrderServiceTurn({ actorId: input.actorId, marketId: input.marketId, message: input.message });
     if (g5) return g5;
   }
@@ -164,4 +170,45 @@ async function executeOrderServiceTurn(input: { actorId: string; marketId: strin
     `طلبك «${plan.title}» يحتاج ${service}. هذه نشاطات مربوطة في سوقك تقدّمه:\n${lines.join("\n")}\nلا أشارك شيئًا من بيانات طلبك (السعر أو العنوان أو البائع)؛ يصل النشاط اسم المنتج وما تكتبه أنت فقط، ولن أرسل شيئًا قبل تأكيدك.`,
     options,
   );
+}
+
+// ─── G6: hidden contact ─────────────────────────────────────────────────────────────────────────────
+
+const GENERIC_PARTY = /^(?:ال)?(?:نشاط|محل|سائق|سايق|مندوب|كابتن|مطعم|فني)$/u;
+const RELAY = /^\s*(?:جاسم\s+)?(?:رسال[ةه]|ارسل|أرسل|قل|بلغ|بلّغ)\s+(?:إلى\s+|الى\s+|ل)(.{1,60}?)\s*[:：]\s*([\s\S]{1,600})$/u;
+const CALL = /^\s*(?:جاسم\s+)?(?:اتصل|كلم|كلّم|اتصال|ابي\s+اتصل|ابغى\s+اتصل)\s+(?:ب|مع\s+)?(?:ال)?(?:نشاط|محل|سائق|سايق|مندوب|كابتن|مطعم|فني)\s*[؟?.!]*$/u;
+
+export async function executeHiddenContactTurn(input: { actorId: string; market: ConnectMarket; message: string }): Promise<Turn | null> {
+  if (CALL.test(input.message))
+    return advice("الاتصال الصوتي داخل التطبيق غير مفعّل بعد. راسل النشاط من هنا دون أن يرى أحدكما رقم الآخر: اكتب «رسالة للنشاط: نصّ رسالتك».");
+  const match = RELAY.exec(input.message);
+  if (!match) return null;
+  // «ارسل لي …» / «أرسل له: …» (a deal's other party) are not a message to a connected business.
+  if (/^(?:ي|نا|ك|كم|ه|ها|هم|هن)(?:\s|$)/u.test(match[1]!.trim())) return null;
+  const target = match[1]!.trim().replace(/^ل/u, "");
+  const text = match[2]!.trim();
+  const businessName = GENERIC_PARTY.test(target) ? undefined : target;
+  // The business's own channel first, when it opened one to customers.
+  const partnerId = businessName
+    ? (await marketCapabilityProfiles(input.market.id, 200, "CUSTOMER")).find((profile) => profile.businessName === businessName)?.partnerId
+    : (await openRelayRequest(input.actorId))?.row.partnerId;
+  if (partnerId) {
+    const channel = (await customerToolsOf(partnerId)).find((tool) => tool.capability === "MESSAGE");
+    if (channel) {
+      const filled = argumentsFor(channel.schema, {}, text);
+      if (!filled.missing.length) {
+        const call = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: channel.integrationId, toolName: channel.name, arguments: filled.args });
+        if (call.status === "CONFIRMATION_REQUIRED")
+          return {
+            tool: "connectIntent",
+            version: 1,
+            result: { kind: "SURFACE", surface: "CONNECT_RESULTS", resultSetId: randomUUID(), query: {}, listings: [], prompt: "جهّزت رسالتك عبر قناة النشاط نفسه. راجعها في البطاقة؛ لن تُرسل قبل أن تؤكد، ولن يُرسل رقمك.", connectToolResult: { ...call, connector: businessName ?? "النشاط" } } as ToolResult,
+          };
+      }
+    }
+  }
+  const sent = await sendToBusiness({ actorId: input.actorId, text, businessName });
+  if (sent.status === "NO_OPEN_REQUEST") return advice(businessName ? `لا يوجد لديك طلب مفتوح لدى «${businessName.slice(0, 60)}» أراسله عنه. لم أرسل شيئًا.` : "لا يوجد لديك طلب مفتوح لدى نشاط مربوط أراسله عنه. لم أرسل شيئًا.");
+  if (sent.status === "RATE_LIMITED") return advice(`أرسلت رسائل كثيرة إلى «${sent.store}» خلال الساعة الأخيرة. انتظر ردّه أو حاول لاحقًا.`);
+  return advice(`أرسلت رسالتك إلى «${sent.store}» دون رقمك${sent.masked ? "، وأخفيت ما يشبه رقمًا أو بريدًا فيها" : ""}. سيصلك ردّه في هذه المحادثة.`);
 }
