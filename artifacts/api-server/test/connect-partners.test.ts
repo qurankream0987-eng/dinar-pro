@@ -1616,6 +1616,45 @@ await test("S3 deals: the business's own regular price, live deals only, «من 
     else process.env.DINAR_CONNECT_SEARCH_PLUS = previous;
   }
 });
+await test("S4 ordinary search shows connected businesses as separate external cards, only when enabled", async () => {
+  const turnBlocks = async (message: string) => {
+    const conversation = await call("/ai/conversations", owner, {});
+    const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, owner, { message, clientMessageId: randomUUID() });
+    const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+    assert.ok(done, turn.text);
+    return { conversationId: conversation.data.id as string, blocks: done.assistantMessage.blocks as any[] };
+  };
+  const previous = process.env.DINAR_CONNECT_UNIFIED_SEARCH;
+  try {
+    delete process.env.DINAR_CONNECT_UNIFIED_SEARCH;
+    const off = await turnBlocks("ابحث عن طاولة");
+    assert.ok(off.blocks.some((b) => b.type === "LISTING_RESULTS"), "the ordinary search ran");
+    assert.ok(!off.blocks.some((b) => b.payload?.universalCards), "off: no connected cards");
+    process.env.DINAR_CONNECT_UNIFIED_SEARCH = "true";
+    const on = await turnBlocks("ابحث عن طاولات");
+    const listingBlock = on.blocks.find((b) => b.type === "LISTING_RESULTS");
+    const external = on.blocks.find((b) => b.payload?.universalCards);
+    assert.ok(listingBlock && external, JSON.stringify(on.blocks.map((b) => b.type)));
+    assert.equal(external.payload.surface, "CONNECT_RESULTS");
+    assert.notEqual(external.payload.resultSetId, listingBlock.payload.resultSetId, "its own result set");
+    assert.ok(external.payload.universalCards.cards.length >= 1 && external.payload.universalCards.cards.length <= 4);
+    assert.ok(external.payload.universalCards.cards.every((card: any) => card.commerceMode === "EXTERNAL_REFERRAL"));
+    assert.match(external.payload.universalCards.note, /خارج دينار/u);
+    assert.ok(!listingBlock.payload.listings.some((listing: any) => external.payload.universalCards.cards.some((card: any) => card.id === listing.id)), "never mixed into DINAR listings");
+    const card = external.payload.universalCards.cards[0];
+    const navigation = await call("/connect/outbound", owner, { resultSetId: external.payload.resultSetId, cardId: card.id, trackingConsent: false });
+    assert.equal(navigation.response.status, 201, navigation.text);
+    const stranger = await call("/connect/outbound", other, { resultSetId: external.payload.resultSetId, cardId: card.id, trackingConsent: false });
+    assert.equal(stranger.response.status, 404, "another person cannot use this result set");
+    const reread = await call(`/ai/conversations/${on.conversationId}`, owner);
+    assert.ok(JSON.stringify(reread.data).includes(card.id), "the external block survives a reload");
+    const nothing = await turnBlocks("ابحث عن مكيف سبليت");
+    assert.ok(!nothing.blocks.some((b) => b.payload?.universalCards), "no match: no external block");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_CONNECT_UNIFIED_SEARCH;
+    else process.env.DINAR_CONNECT_UNIFIED_SEARCH = previous;
+  }
+});
 await test("CONNECT-01 participation modes: compatibility, owner-only changes, server-side gating, nothing deleted", async () => {
   // Existing partner compatibility: registered without a mode, it keeps the external-referral mode.
   const before = (await call(`/connect/partners/${partner.id}`, owner)).data;

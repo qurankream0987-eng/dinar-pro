@@ -13,7 +13,7 @@ import {
 } from "./domains";
 import { connectError } from "./provider-registry";
 import { assertMarketLegalCapability } from "../lib/d16-readiness";
-import { connectBusinessesNamed, connectSearchPlusEnabled, discoverConnectCatalog, type ConnectMarket } from "./partners";
+import { connectBusinessesNamed, connectSearchPlusEnabled, discoverConnectCatalog, searchTokens, type ConnectMarket } from "./partners";
 
 export function isDomainSearchIntent(message: string): boolean {
   const text = message.normalize("NFKC");
@@ -231,6 +231,29 @@ export function businessSearchOf(message: string): { business: string; query: st
   const scoped = BUSINESS_QUERY.exec(text);
   if (scoped && !/^(?:السوق|دينار|جاسم|الشركاء|الانترنت|النت)$/u.test(scoped[1]!.trim())) return { business: scoped[1]!.trim(), query: scoped[2]!.trim(), deals: false };
   return null;
+}
+
+// ─── Search S4: connected businesses beside ordinary marketplace results ─────────────────────────────
+
+export function connectUnifiedSearchEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_UNIFIED_SEARCH?.trim().toLowerCase() === "true";
+}
+/**
+ * The connected businesses' published offers for an ordinary search, at most four, or null.
+ * They are separate external cards with their own result set: never mixed into DINAR listings,
+ * never in the cart, and the purchase happens at the business.
+ */
+export async function unifiedConnectCards(market: ConnectMarket, search: unknown) {
+  if (!connectUnifiedSearchEnabled() || typeof search !== "string") return null;
+  const query = search.trim().slice(0, 120);
+  if (searchTokens(query).length === 0) return null;
+  const payload = await discoverConnectCatalog(market, query, { folded: true });
+  if (!payload.cards.length) return null;
+  return {
+    ...payload,
+    cards: payload.cards.slice(0, 4),
+    note: "من نشاطات مربوطة خارج دينار: البيانات من مصدر النشاط مع وقت الفحص، والشراء والدفع لديه، ولا تدخل سلة دينار.",
+  };
 }
 
 // ─── Search S3: who has deals on … ──────────────────────────────────────────────────────────────────
