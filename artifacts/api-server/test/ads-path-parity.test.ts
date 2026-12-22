@@ -26,8 +26,9 @@
  *           for both (jassim-ads-plan ADP-01/02). Closed by PR-A1c.
  *        G2 purchase and management in the conversation: eligible listings, «الإعلان الثاني 7 أيام», review,
  *           confirm and activate, pause/resume/cancel by ordinal (block-e E04–E07, E-MANAGE, E30/E33/E93). PR-A1c.
- *        G3 deterministic answers: sentences the legacy paths answer with zero model calls fall through to the
- *           model (block-e E35, experience-upgrade XP-10/11, next-g3 G3-01..03). Closed by PR-A1b.
+ *        G3 (withdrawn by PR-A1b): run each on its own database with both legacy paths off, experience-upgrade
+ *           and next-g3 pass (their 2026-12-22 failures came from a usage policy left by an earlier suite in a
+ *           shared chain). block-e E35 fails only because E-MANAGE (G2) stops before its phrases run.
  *        G4 real provider payment in the conversation («نعم» returns the provider page) lives in the legacy
  *           PROMOTION path (jassim-ads-phase2 AP-07). Closed by PR-A3.
  *        G5 store builder with display placements (jassim-ads-campaigns GSFM-02). Narrowed by AP-08 here.
