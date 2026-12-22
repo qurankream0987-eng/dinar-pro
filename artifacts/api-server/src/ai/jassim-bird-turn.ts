@@ -359,8 +359,16 @@ function merchantPrompt(card: BirdMerchantCard, lead: string) {
       lines.push(`يُخصم من محفظتك ما يعادله: ${card.charge.chargeLabel} (${card.charge.rateLabel})${card.charge.lockedUntil ? "، وهذا المبلغ ثابت لمدة 30 دقيقة" : ""}.`);
     if (card.charge.kind === "NO_RATE" && card.charge.note) lines.push(card.charge.note);
     if (card.price.cheaperHint) lines.push(card.price.cheaperHint);
-    if (card.wallet.shortfallLabel) lines.push(`رصيد محفظة الإعلانات لا يكفي: ينقص ${card.wallet.shortfallLabel}.`);
-    lines.push(
+    if (card.payment.mode === "WALLET" && card.wallet.shortfallLabel) lines.push(`رصيد محفظة الإعلانات لا يكفي: ينقص ${card.wallet.shortfallLabel}.`);
+    if (card.payment.mode === "PROVIDER" && card.payment.pending)
+      lines.push(`صفحة الدفع في ${card.payment.providerName} مفتوحة لهذه الحملة. يبدأ الطائر بعد أن يؤكد المزود الدفع، ولم يُخصم شيء بعد.`);
+    else if (card.payment.mode === "PROVIDER")
+      lines.push(
+        card.canApprove
+          ? `قل «موافق» لفتح صفحة الدفع في ${card.payment.providerName} بالسعر أعلاه. لا يبدأ الطائر إلا بعد تأكيد الدفع.`
+          : "أكمل الناقص، مثلًا «السؤال: ما لون الشعار؟ الجواب: أزرق» أو «الجائزة: كوبون خصم 20%» أو «عدد الفائزين 10».",
+      );
+    else lines.push(
       card.canApprove
         ? "قل «موافق» لاعتمادها، ويُخصم السعر مرة واحدة من محفظة الإعلانات التجريبية (بلا أموال حقيقية)."
         : "أكمل الناقص، مثلًا «السؤال: ما لون الشعار؟ الجواب: أزرق» أو «الجائزة: كوبون خصم 20%» أو «عدد الفائزين 10».",
@@ -371,12 +379,12 @@ function merchantPrompt(card: BirdMerchantCard, lead: string) {
   return lines.join("\n");
 }
 
-async function merchantTurn(actorId: string, market: Market, campaignId: string, lead: string, withStats = false) {
+async function merchantTurn(actorId: string, market: Market, campaignId: string, lead: string, withStats = false, checkoutUrl: string | null = null) {
   let campaign = await loadOwnBirdCampaign(actorId, campaignId);
   if (!campaign) return notice(actorId, "لم أجد هذه الحملة.");
   // A priced draft in a non-JOD market: the converted amount shown here is the amount «موافق» charges.
   if (campaign.status === "DRAFT" && (await lockBirdDraftPrice({ actorId, market, id: campaign.id }))) campaign = (await loadOwnBirdCampaign(actorId, campaignId)) ?? campaign;
-  const card = await birdMerchantCard(campaign, market);
+  const card = await birdMerchantCard(campaign, market, new Date(), checkoutUrl);
   const stats = withStats && campaign.status !== "DRAFT" ? await birdCampaignStats(actorId, campaign.id) : null;
   return birdTurn(
     { kind: "JASSIM_BIRD", ownerId: actorId, view: "MERCHANT", birdCampaignId: campaign.id },
@@ -573,6 +581,15 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     if (inView && APPROVE.test(t)) {
       const outcome = await approveBirdCampaign({ actorId, market: input.market, id: inView });
       if (outcome.status === "REFUSED") return merchantTurn(actorId, input.market, inView, `لم أعتمد الحملة: ${outcome.message}`);
+      if (outcome.status === "AWAITING_PAYMENT")
+        return merchantTurn(
+          actorId,
+          input.market,
+          inView,
+          `فتحت صفحة الدفع في ${outcome.providerName} بمبلغ ${outcome.amountLabel}${outcome.charge.kind === "CONVERTED" ? ` (ما يعادل ${formatJod(outcome.quote.totalMinor)})` : ""}. لم يُخصم شيء بعد؛ يبدأ الطائر بالظهور فقط بعد أن يؤكد ${outcome.providerName} الدفع.`,
+          false,
+          outcome.checkoutUrl,
+        );
       if (!outcome.created) return merchantTurn(actorId, input.market, inView, "هذه الحملة معتمدة من قبل، ولم يُخصم أي مبلغ جديد.");
       return merchantTurn(
         actorId,

@@ -25,6 +25,7 @@ import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   billingWebhookEvents,
   businessProfiles,
+  birdCampaigns,
   connectOffers,
   connectPartners,
   db,
@@ -675,6 +676,23 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
       if (campaign.paymentStatus === "PROVIDER_PAID") return done("IGNORED", "ALREADY_PAID_SECOND_PAYMENT_REVIEW");
       if (campaign.paymentStatus === "PROVIDER_DISPUTED" || campaign.paymentStatus === "PROVIDER_REFUNDED") return done("IGNORED", "ALREADY_SETTLED_PAYMENT_REVIEW");
       if (campaign.status !== "PENDING_PAYMENT") return done("REJECTED", "PAID_AFTER_CANCEL_REFUND_REVIEW");
+      // PR-A4: a Jassim Bird campaign has no placement rows; the Bird itself starts (or, if it can no
+      // longer run, the payment becomes a refund review and the Bird never starts).
+      const bird = await import("./ads/jassim-bird");
+      const [birdRow] = await tx.select({ id: birdCampaigns.id }).from(birdCampaigns).where(eq(birdCampaigns.campaignId, campaign.id));
+      if (birdRow) {
+        let birdFailure: string | null = null;
+        const result = await done("APPLIED", null, async () => {
+          const outcome = await bird.birdPaymentEvent(tx, campaign, "PAID", now);
+          birdFailure = outcome?.failure ?? null;
+          await tx
+            .update(promotionCampaigns)
+            .set({ paymentStatus: "PROVIDER_PAID", status: birdFailure ? "CANCELLED" : "ACTIVE", refundReviewMinor: birdFailure ? campaign.totalMinor : 0, failureCode: birdFailure, updatedAt: now })
+            .where(eq(promotionCampaigns.id, campaign.id));
+          if (birdFailure) logger.warn({ event: "bird_paid_not_started", provider: event.providerKey, failureCode: birdFailure }, "paid Jassim Bird campaign not started; refund review");
+        });
+        return birdFailure ? { ...result, failureCode: `${birdFailure}_REFUND_REVIEW` } : result;
+      }
       // Each placement is checked again now; one that cannot run never claims to.
       const outcomes: { kind: "LISTING" | "STORE"; row: ListingItem | StoreItem; failure?: string }[] = [];
       for (const row of listing) outcomes.push({ kind: "LISTING", row, failure: await itemCanStart(row, campaign, tx) });
@@ -726,6 +744,7 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
             await tx.update(table).set({ paymentStatus: "PROVIDER_REFUNDED", ...(live ? { status: "CANCELLED", endedAt: now } : {}), updatedAt: now } as any).where(eq(table.id, row.id));
           }
         await tx.update(promotionCampaigns).set({ paymentStatus: "PROVIDER_REFUNDED", status: campaign.status === "PENDING_PAYMENT" ? "CANCELLED" : "ENDED", refundReviewMinor: 0, updatedAt: now }).where(eq(promotionCampaigns.id, campaign.id));
+        await (await import("./ads/jassim-bird")).birdPaymentEvent(tx, campaign, "REFUNDED", now);
       });
     }
 
@@ -736,6 +755,7 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
           for (const row of rows as (ListingItem | StoreItem)[])
             await tx.update(table).set({ paymentStatus: "PROVIDER_DISPUTED", status: "CANCELLED", endedAt: now, updatedAt: now } as any).where(eq(table.id, row.id));
         await tx.update(promotionCampaigns).set({ paymentStatus: "PROVIDER_DISPUTED", status: "CANCELLED", updatedAt: now }).where(eq(promotionCampaigns.id, campaign.id));
+        await (await import("./ads/jassim-bird")).birdPaymentEvent(tx, campaign, "DISPUTED", now);
       });
     if (campaign.paymentStatus !== "PROVIDER_PAID") return done("IGNORED", "DISPUTE_RECORDED_FOR_REVIEW");
     return done("APPLIED", null, async () => {
@@ -744,6 +764,7 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
       for (const row of store)
         await tx.update(storePromotions).set({ paymentStatus: "PROVIDER_DISPUTED", ...(row.status === "ACTIVE" ? { status: "PAUSED" } : {}), updatedAt: now }).where(eq(storePromotions.id, row.id));
       await tx.update(promotionCampaigns).set({ paymentStatus: "PROVIDER_DISPUTED", updatedAt: now }).where(eq(promotionCampaigns.id, campaign.id));
+      await (await import("./ads/jassim-bird")).birdPaymentEvent(tx, campaign, "DISPUTED", now);
     });
   });
   if (demandItems.length) {

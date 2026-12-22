@@ -54,6 +54,7 @@ type MerchantCard = {
   canPause: boolean;
   canResume: boolean;
   sandboxNote: string;
+  payment?: { mode: "PROVIDER" | "WALLET"; providerName: string | null; pending: boolean; checkoutUrl: string | null };
 };
 type StaffCampaign = { id: string; productTitle: string; advertiser: string; statusLabel: string; stats: Stats };
 type WinnerContact = { rewardRef: string; rewardLabel: string; phone: string; sharedAt: string; expiresAt: string };
@@ -705,7 +706,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
         {card.charge?.note && <p className="jb-note">{card.charge.note}</p>}
         {card.price.roundedUp && <p className="jb-note">جزء الساعة يُحسب ساعة كاملة.</p>}
         {card.price.cheaperHint && <p className="jb-note">{card.price.cheaperHint}</p>}
-        {card.status === "DRAFT" && card.wallet.availableLabel && <p className="jb-note">رصيد محفظة الإعلانات: <span className="num">{card.wallet.availableLabel}</span>{card.wallet.shortfallLabel ? ` — ينقص ${card.wallet.shortfallLabel}` : ""}</p>}
+        {card.status === "DRAFT" && card.payment?.mode !== "PROVIDER" && card.wallet.availableLabel && <p className="jb-note">رصيد محفظة الإعلانات: <span className="num">{card.wallet.availableLabel}</span>{card.wallet.shortfallLabel ? ` — ينقص ${card.wallet.shortfallLabel}` : ""}</p>}
       </div>
       {card.missing.length > 0 && <p className="jb-note" data-testid="jassim-bird-missing">الناقص: {card.missing.map((item) => item.label).join("، ")}</p>}
       {stats && (
@@ -733,9 +734,15 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
         </div>
       )}
       <p className="jb-note">{card.sandboxNote}</p>
+      {card.status === "DRAFT" && card.payment?.checkoutUrl && (
+        <a className="mt-2 inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={card.payment.checkoutUrl} rel="noopener noreferrer" data-testid="jassim-bird-checkout-link">
+          الدفع عبر {card.payment.providerName}
+        </a>
+      )}
+      {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام عند {card.payment.providerName}؛ يبدأ الطائر بعد تأكيده.</p>}
       {send && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {card.canApprove && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">موافق واعتماد</Button>}
+          {card.canApprove && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : "موافق والدفع") : "موافق واعتماد"}</Button>}
           {card.canPause && <Button size="sm" variant="secondary" icon={<Pause size={16} aria-hidden />} onClick={() => send("أوقف حملة جاسم الطائر")}>إيقاف مؤقت</Button>}
           {card.canResume && <Button size="sm" variant="secondary" icon={<Play size={16} aria-hidden />} onClick={() => send("استأنف حملة جاسم الطائر")}>استئناف</Button>}
           {card.status !== "DRAFT" && <Button size="sm" variant="ghost" onClick={() => send("إحصائيات حملة جاسم الطائر")}>الإحصائيات</Button>}
