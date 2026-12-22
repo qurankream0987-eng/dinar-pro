@@ -24,6 +24,7 @@ export const AUTH_RATE_LIMIT_SCOPE = {
   inquiryActor: "inquiry-actor",
   privacyUser: "privacy-user",
   pushTokenUser: "push-token-user",
+  birdGuest: "bird-guest",
 } as const;
 
 export type AuthRateLimitIdentity = {

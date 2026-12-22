@@ -42,6 +42,8 @@ import {
   exposureViewFor,
   jassimBirdEnabled,
   listManualBirdCampaigns,
+  birdOnRequestEnabled,
+  serveAutomaticBird,
   loadOwnBirdCampaign,
   merchantBirdCampaigns,
   myBirdRewards,
@@ -478,6 +480,9 @@ export function isGuestJassimBirdMessage(message: string): boolean {
   return jassimBirdEnabled() && BIRD_NAME.test(normalizeBirdText(message));
 }
 
+/** «حملات الطائر» / «قائمة» / «كل»: the player asked for the list, not for a bird now. */
+const BIRD_LIST_WORDS = /حملات|قائم[ةه]|كل\s|اعرض\s+(?:ال)?حملات|ايش\s+الحملات/u;
+
 export const GUEST_BIRD_SIGNUP_MESSAGE =
   "جاسم الطائر متاح بعد التسجيل: أنشئ حسابًا مجانيًا من البطاقة أدناه لتلعب التحديات وتربح الجوائز، أو لتطلق حملة لمنتجك. لم أبدأ أي تحدٍّ ولم أعرض أي حملة.";
 
@@ -670,6 +675,13 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
           const bird = await startManualBird({ userId: actorId, market: input.market, birdCampaignId: id });
           return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: bird.exposureId }, { kind: "PLAY", exposureId: bird.exposureId, bird }, playPrompt(bird));
         }
+      }
+      // PR-A9: «أبي الطائر» gets a bird now, inside the cooldown too, and the cooldown starts again
+      // when it ends. Asking for the list («حملات الطائر») still shows the cards.
+      if (birdOnRequestEnabled() && !BIRD_LIST_WORDS.test(t)) {
+        const served = await serveAutomaticBird({ userId: actorId, market: input.market, onRequest: true });
+        if (served.status === "SHOW")
+          return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: served.bird.exposureId }, { kind: "PLAY", exposureId: served.bird.exposureId, bird: served.bird }, playPrompt(served.bird));
       }
       const campaigns = await listManualBirdCampaigns({ userId: actorId, market: input.market });
       if (!campaigns.length) return notice(actorId, "لا توجد حملات جاسم الطائر متاحة لك الآن. سأخبرك حين يظهر الطائر.");
