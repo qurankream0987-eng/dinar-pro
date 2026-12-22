@@ -794,11 +794,21 @@ await test("MAN-01 manual link: a business with no system verifies by answering 
     const placed = await place();
     assert.equal(placed.status, "SENT");
     assert.ok(!("link" in placed), "the requester never holds the business's link");
-    const listed = (await call(`/connect/integrations/${id}/manual/requests`, owner)).data.requests;
-    const mine = listed.find((item: any) => item.requestId === placed.requestId);
-    assert.ok(mine?.open && mine.link, "the owner sees the link to forward");
-    assert.equal((await call(`/connect/integrations/${id}/manual/requests`, other)).response.status, 404, "only the owner lists links");
-    const token = open(mine.link);
+    // No dashboard: the link reaches the owner as a card in their own conversation with Jassim.
+    const ownerLink = async (requestId: string) => {
+      const rows = (await pool.query("select m.metadata, c.owner_user_id from messages m join conversations c on c.id = m.conversation_id where m.metadata->>'kind'='CONNECT_MANUAL_REQUEST_LINK' and m.metadata->>'requestId'=$1", [requestId])).rows;
+      assert.equal(rows.length, 1, "one card per request");
+      assert.equal(rows[0].owner_user_id, owner.id, "in the owner's conversation only");
+      return rows[0].metadata.link as string;
+    };
+    const mineLink = await ownerLink(placed.requestId);
+    assert.equal((await call(`/connect/integrations/${id}/manual/requests`, owner)).response.status, 404, "there is no dashboard route");
+    const ownerChat = (await call("/ai/conversations", owner, {})).data.id as string;
+    const openTurn = await call(`/ai/conversations/${ownerChat}/turns`, owner, { message: "اعرض الطلبات المفتوحة", clientMessageId: randomUUID() });
+    assert.ok(openTurn.text.includes(mineLink), "«اعرض الطلبات المفتوحة» lists the open link in the chat");
+    const strangerChat = (await call("/ai/conversations", other, {})).data.id as string;
+    assert.ok(!(await call(`/ai/conversations/${strangerChat}/turns`, other, { message: "اعرض الطلبات المفتوحة", clientMessageId: randomUUID() })).text.includes("/connect/manual/"), "nobody else sees the links");
+    const token = open(mineLink);
     const view = await viaLink(token);
     assert.deepEqual(Object.keys(view.data).sort(), ["createdAt", "details", "expiresAt", "next", "purpose", "status", "store"]);
     assert.deepEqual(view.data.details, { details: "صينية كنافة كبيرة", quantity: 2 });
@@ -821,7 +831,7 @@ await test("MAN-01 manual link: a business with no system verifies by answering 
     const said = (await pool.query("select metadata->>'status' as status from messages where conversation_id=$1 and metadata->>'kind'='CONNECT_MANUAL_REQUEST_STATUS' and metadata->>'requestId'=$2 order by created_at", [conversationId, placed.requestId])).rows.map((row: any) => row.status);
     assert.deepEqual(said, ["SENT", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"], "every change is said in the requester's conversation");
     // Expiry: 410; the requester may cancel before preparation.
-    const secondLink = (await call(`/connect/integrations/${id}/manual/requests`, owner)).data.requests.find((item: any) => item.requestId === second.requestId).link;
+    const secondLink = await ownerLink(second.requestId);
     await pool.query("update connect_manual_requests set link_expires_at = now() - interval '1 second' where id=$1", [second.requestId]);
     assert.equal((await viaLink(open(secondLink))).response.status, 410);
     assert.equal((await call(`/connect/manual-requests/${second.requestId}/cancel`, owner, {})).response.status, 404);

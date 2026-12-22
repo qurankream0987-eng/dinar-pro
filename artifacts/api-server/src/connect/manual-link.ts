@@ -8,8 +8,9 @@
  *   VERIFY: the business opens the verification link and accepts it: that answer is the only thing
  *          that moves the binding AUTHORIZED → AUTHENTICATED → VERIFIED.
  *   REQUEST: a person's confirmed call of `placeRequest` (the existing confirmation card) creates one
- *          REQUEST row and its link instead of a network call. The owner's dashboard lists the open
- *          links to forward to the business; no paid messaging provider is used.
+ *          REQUEST row and its link instead of a network call. The link reaches the owner as a card
+ *          in their own conversation with Jassim (no dashboard; owner decision 2026-12-22), and
+ *          «اعرض الطلبات المفتوحة» lists the open ones again; no paid messaging provider is used.
  *   ANSWER: whoever holds the link, without an account, sees only that request (details, status,
  *          store name; never the requester's identity) and moves it along the fixed transitions, and
  *          may share a live location while it is OUT_FOR_DELIVERY. Each change is said in the
@@ -52,7 +53,7 @@ const NEXT: Record<ManualStatus, readonly ManualStatus[]> = {
   DELIVERED: [],
   CANCELLED: [],
 };
-const STATUS_TEXT: Record<ManualStatus, string> = {
+export const MANUAL_STATUS_TEXT: Record<ManualStatus, string> = {
   SENT: "أُرسل طلبك إلى النشاط",
   ACCEPTED: "قبل النشاط طلبك",
   DECLINED: "اعتذر النشاط عن طلبك",
@@ -131,13 +132,44 @@ export async function createManualRequest(integration: { id: string; partnerId: 
     const link = await insertRequest(tx, { integrationId: integration.id, partnerId: integration.partnerId, purpose: "REQUEST", requesterId: context.actorId!, conversationId, details });
     await connectAudit(tx, integration.partnerId, context.actorId!, "CUSTOMER", "CONNECT_MANUAL_REQUEST_SENT", { integrationId: integration.id, requestId: link.id });
     if (conversationId) await say(tx, conversationId, link.id, "SENT");
+    await tellOwner(tx, integration.partnerId, link, details);
     // The requester gets the request id and status only; the link belongs to the business.
     return { requestId: link.id, status: "SENT" as const };
   });
 }
 
+/** The owner's card: in their latest conversation with Jassim in the business's market (one is opened if none). */
+async function tellOwner(tx: any, partnerId: string, link: { id: string; link: string; expiresAt: string }, details: Record<string, unknown>) {
+  const [owner] = await tx
+    .select({ ownerUserId: businessProfiles.ownerUserId, marketId: connectPartners.marketId })
+    .from(connectPartners)
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(eq(connectPartners.id, partnerId));
+  if (!owner) return;
+  const [latest] = await tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(eq(conversations.ownerUserId, owner.ownerUserId), eq(conversations.marketId, owner.marketId), eq(conversations.kind, "AI")))
+    .orderBy(desc(conversations.updatedAt))
+    .limit(1);
+  let conversationId = latest?.id as string | undefined;
+  if (!conversationId) {
+    conversationId = randomUUID();
+    await tx.insert(conversations).values({ id: conversationId, orderId: null, ownerUserId: owner.ownerUserId, marketId: owner.marketId, kind: "AI", title: "طلبات جاسم كونكت" });
+  }
+  const quantity = typeof details.quantity === "number" ? ` × ${details.quantity}` : "";
+  await tx.insert(messages).values({
+    id: randomUUID(),
+    conversationId,
+    senderId: null,
+    body: `طلب جديد عبر الربط اليدوي: «${String(details.details ?? "").slice(0, 200)}»${quantity}. أرسل هذا الرابط لنشاطك ليقبله ويحدّث حالته (صالح 24 ساعة): ${link.link}`,
+    actor: "ASSISTANT",
+    metadata: { kind: "CONNECT_MANUAL_REQUEST_LINK", requestId: link.id, link: link.link, expiresAt: link.expiresAt },
+  });
+}
+
 async function say(tx: any, conversationId: string, requestId: string, status: ManualStatus) {
-  await tx.insert(messages).values({ id: randomUUID(), conversationId, senderId: null, body: `${STATUS_TEXT[status]}.`, actor: "ASSISTANT", metadata: { kind: "CONNECT_MANUAL_REQUEST_STATUS", requestId, status } });
+  await tx.insert(messages).values({ id: randomUUID(), conversationId, senderId: null, body: `${MANUAL_STATUS_TEXT[status]}.`, actor: "ASSISTANT", metadata: { kind: "CONNECT_MANUAL_REQUEST_STATUS", requestId, status } });
 }
 
 async function byToken(tx: any, token: string, lock = false) {
@@ -221,7 +253,7 @@ export async function requesterManualRequest(actorId: string, requestId: string)
     store: await storeOf(row.partnerId),
     details: row.details,
     status: row.status,
-    statusText: STATUS_TEXT[row.status as ManualStatus],
+    statusText: MANUAL_STATUS_TEXT[row.status as ManualStatus],
     location: row.latitude === null || row.closedAt ? null : { latitude: row.latitude, longitude: row.longitude, at: row.locationAt!.toISOString() },
   };
 }
@@ -240,12 +272,12 @@ export async function cancelManualRequest(actorId: string, requestId: string) {
   });
 }
 
-/** Owner: open requests of their manual connector, with the links to forward to the business. */
-export async function ownerManualRequests(partnerId: string, integrationId: string) {
+/** Owner (chat card «اعرض الطلبات المفتوحة»): their open requests, with the links to forward to the business. */
+export async function ownerManualRequests(partnerId: string) {
   const rows = await db
     .select()
     .from(connectManualRequests)
-    .where(and(eq(connectManualRequests.partnerId, partnerId), eq(connectManualRequests.integrationId, integrationId)))
+    .where(and(eq(connectManualRequests.partnerId, partnerId), eq(connectManualRequests.purpose, "REQUEST")))
     .orderBy(desc(connectManualRequests.createdAt))
     .limit(50);
   const now = Date.now();

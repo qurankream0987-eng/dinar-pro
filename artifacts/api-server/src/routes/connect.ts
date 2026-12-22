@@ -645,14 +645,6 @@ router.post("/connect/integrations/:id/manual/setup", requireAuth, async (req, r
   const id = idParam(req.params.id);
   res.set("Cache-Control", "no-store").status(201).json(await manual.setupManualConnector(req.actor!.id, market, id, (proposed) => apiConnector.importApiTools(req.actor!.id, market, id, proposed)));
 });
-router.get("/connect/integrations/:id/manual/requests", requireAuth, async (req, res) => {
-  const market = await marketFor(req);
-  const id = idParam(req.params.id);
-  const [row] = await db.select().from(connectIntegrationsTable).where(eq(connectIntegrationsTable.id, id));
-  if (!row) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
-  await partners.connectAccess(req.actor!.id, market.id, row.partnerId, "OWNER");
-  res.set("Cache-Control", "no-store").json({ requests: await manual.ownerManualRequests(row.partnerId, id) });
-});
 router.get("/connect/manual-requests/:id", requireAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json(await manual.requesterManualRequest(req.actor!.id, idParam(req.params.id)));
 });
