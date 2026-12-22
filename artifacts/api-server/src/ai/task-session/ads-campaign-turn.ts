@@ -14,6 +14,7 @@
  *  - a rejected event leaves the state unchanged, and the card says what the server did not do.
  */
 
+import type { PromotedOffer } from "../../lib/ads/promoted-offer.ts";
 import {
   applyTaskEvent,
   emptyTaskSession,
@@ -225,6 +226,8 @@ export type AdsSellerCard = {
   payment: PaymentCard;
   allowedActions: string[];
   disclosure: "SELLER_BUILDER";
+  /** PR-A7: the listing's own offer (wholesale or a running discount) the sponsored card carries. */
+  offer?: PromotedOffer | null;
 };
 
 /** Reads the quote and the stage into one card the conversation can render. */

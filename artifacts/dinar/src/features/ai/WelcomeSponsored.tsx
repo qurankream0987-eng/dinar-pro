@@ -21,6 +21,8 @@ type Card = {
   label: string;
   path: string;
   whyShown?: string;
+  /** PR-A7: the listing's own wholesale price or running discount, from the server. */
+  offer?: { kind: "WHOLESALE" | "DISCOUNT"; label: string };
 };
 
 const NONCE_KEY = "jassim-welcome-key";
@@ -136,6 +138,9 @@ export const WelcomeSponsored = memo(function WelcomeSponsored({ conversationId 
                   <ShoppingCart size={13} />
                 </span>
               </span>
+              {card.offer ? (
+                <span className="welcome-sponsored-why" data-testid="sponsored-offer">{card.offer.label}</span>
+              ) : null}
               {card.whyShown ? (
                 <span className="welcome-sponsored-why" data-testid="welcome-sponsored-why" title="لماذا أرى هذا الإعلان؟">
                   {card.whyShown}
