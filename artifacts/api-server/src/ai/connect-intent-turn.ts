@@ -8,6 +8,9 @@ import { connectEnabled } from "../connect/access-gate";
 import { routeConnectIntent, type ConnectIntentKind } from "../connect/intent-router";
 import { SLOT_LABELS, type ConnectSlot } from "../connect/capability-profile";
 import type { ToolResult } from "./tool-registry";
+import { connectTracking, parseRequestFrom, quoteLine, startConnectRequest } from "../connect/request-flow";
+import type { ConnectMarket } from "../connect/partners";
+import { foldArabicLetters } from "./arabic-normalization";
 
 type Turn = { tool: string; version: 1; result: ToolResult };
 
@@ -36,8 +39,13 @@ const advice = (prompt: string, options?: { label: string; message: string }[]):
   result: { kind: "SURFACE", surface: "ADVICE", resultSetId: randomUUID(), query: {}, listings: [], prompt, advice: { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "CONNECT", ...(options?.length ? { options } : {}) } } as ToolResult,
 });
 
-export async function executeConnectIntentTurn(input: { marketId: string; message: string }): Promise<Turn | null> {
+export async function executeConnectIntentTurn(input: { marketId: string; message: string; actorId?: string; market?: ConnectMarket }): Promise<Turn | null> {
   if (!connectEnabled()) return null;
+  // G3: «اطلب من <النشاط>: <الطلب>» and «وين طلبي من النشاطات».
+  if (input.actorId && input.market) {
+    const g3 = await executeConnectRequestTurn({ actorId: input.actorId, market: input.market, message: input.message });
+    if (g3) return g3;
+  }
   const routing = await routeConnectIntent({ marketId: input.marketId, message: input.message });
   if (!routing) return null;
   const need = KIND_NEED[routing.intent.kind];
@@ -53,7 +61,64 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
   });
   const missingAll = [...new Set(routing.matches[0]!.missing.map((item) => item.slot))];
   const question = missingAll.length ? `\n${missingAll.map((slot) => ASK[slot]).join(" ")}` : "";
+  const options = routing.matches.slice(0, 4).map((match) => ({ label: `اطلب من ${match.businessName.slice(0, 24)}`, message: `اطلب من ${match.businessName}: ${input.message.trim().slice(0, 300)}` }));
   return advice(
     `هذه نشاطات مربوطة في سوقك تقدّم ${need}:\n${lines.join("\n")}${said.length ? `\nفهمت من طلبك: ${said.join("، ")}.` : ""}${question}\nالسعر والتنفيذ لدى النشاط نفسه، ولن أرسل شيئًا لأي نشاط قبل تأكيدك.`,
+    options,
   );
+}
+
+// ─── G3: one request path ─────────────────────────────────────────────────────────────────────────
+
+const TRACK = /^(?:جاسم\s+)?(?:وين|اين|تتبع|حاله)\s+(?:طلبي|طلباتي|مشواري|حجزي)\s+(?:من|عند|في)\s+(?:النشاطات|المحلات|كونكت|جاسم كونكت)$/u;
+
+const REFUSALS: Record<string, string> = {
+  LIVE_MODE_REQUIRED: "هذا النشاط لم يفعّل الطلبات الحقيقية بعد، فلم أرسل شيئًا.",
+  RATE_LIMITED: "أرسلت طلبات كثيرة خلال الساعة الأخيرة. حاول بعد قليل.",
+  TOOL_NOT_AVAILABLE: "هذا النشاط لم يعد يقبل هذا الطلب عبر جاسم.",
+};
+
+export async function executeConnectRequestTurn(input: { actorId: string; market: ConnectMarket; message: string }): Promise<Turn | null> {
+  const text = foldArabicLetters(input.message).replace(/ة/g, "ه").replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  if (TRACK.test(text)) {
+    const entries = await connectTracking({ actorId: input.actorId, market: input.market });
+    if (!entries.length) return advice("لا توجد لديك طلبات عبر النشاطات المربوطة بجاسم كونكت.");
+    const lines = entries.map((entry, index) =>
+      entry.kind === "MANUAL"
+        ? `${index + 1}. ${entry.store}: ${entry.statusText}${entry.location ? ` — الموقع الذي شاركه النشاط: ${entry.location.latitude.toFixed(4)}، ${entry.location.longitude.toFixed(4)}` : ""}`
+        : `${index + 1}. ${entry.store}: ${entry.state} (حسب نظام النشاط)`,
+    );
+    return advice(`حالة طلباتك عبر النشاطات المربوطة، كما يقولها كل نشاط الآن:\n${lines.join("\n")}\nلا أحفظ موقعًا؛ أقرأ الحالة من النشاط عند سؤالك.`);
+  }
+  const parsed = parseRequestFrom(input.message);
+  if (!parsed) return null;
+  const outcome = await startConnectRequest({ actorId: input.actorId, market: input.market, businessName: parsed.businessName, request: parsed.request });
+  switch (outcome.status) {
+    case "NOT_A_REQUEST":
+      return advice("لم أفهم الطلب. اكتب مثلًا: «اطلب من <اسم النشاط>: وصلني من … إلى …».");
+    case "UNKNOWN_BUSINESS":
+      return advice(`لا يوجد نشاط مربوط في سوقك باسم «${outcome.businessName.slice(0, 60)}». لم أرسل شيئًا.`);
+    case "NOT_OFFERED":
+      return advice(`«${outcome.businessName}» لا يقبل هذا النوع من الطلبات عبر جاسم الآن. لم أرسل شيئًا.`);
+    case "MISSING":
+      return advice(`لأرسل طلبك إلى «${outcome.businessName}» أحتاج: ${outcome.missing.map((item) => item.label).join("، ")}. أعد كتابة الطلب كاملًا مع هذه المعلومات. لم أرسل شيئًا.`);
+    case "REFUSED":
+      return advice(`${REFUSALS[outcome.refusal] ?? "رفض النظام هذا الطلب."} (${outcome.businessName})`);
+    case "AWAITING_CONFIRMATION": {
+      const quote = quoteLine(outcome.quote);
+      return {
+        tool: "connectIntent",
+        version: 1,
+        result: {
+          kind: "SURFACE",
+          surface: "CONNECT_RESULTS",
+          resultSetId: randomUUID(),
+          query: {},
+          listings: [],
+          prompt: `جهّزت طلبك إلى «${outcome.businessName}».${quote ? ` عرض النشاط نفسه: ${quote}.` : ""} راجع ما سيُرسل في البطاقة، ولن يُرسل شيء قبل أن تؤكد. السعر والدفع والتنفيذ لدى النشاط.`,
+          connectToolResult: { ...outcome.call, connector: outcome.businessName },
+        } as ToolResult,
+      };
+    }
+  }
 }
