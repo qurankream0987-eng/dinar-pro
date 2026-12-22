@@ -73,3 +73,29 @@ export async function subscriberPromotionPrice<P extends { priceMinor: number; c
   if (!bps) return product;
   return { ...product, priceMinor: discountedMinor(product.priceMinor, bps), basePriceMinor: product.priceMinor, subscriberDiscountBps: bps };
 }
+
+export type PremiumAdsReadiness = "off" | "ready" | "no_plan_available";
+
+/**
+ * PR-A8 (2026-12-22): with the gate on, every open market must sell Jassim Go or Jassim Pro (an
+ * owner-approved ACTIVE plan with an enabled catalog product); otherwise every seller there would be
+ * refused. Reported in /readyz as a warning (informational, never blocks traffic) and logged with
+ * the market codes only. Off when the gate is off.
+ */
+export async function premiumAdsReadiness(env: NodeJS.ProcessEnv = process.env): Promise<{ status: PremiumAdsReadiness; marketsWithoutPlan: string[] }> {
+  if (!premiumAdsGateEnabled(env)) return { status: "off", marketsWithoutPlan: [] };
+  const [{ and, eq }, { db, markets }, { resolveMarket }, { businessPlans }] = await Promise.all([
+    import("drizzle-orm"),
+    import("@workspace/db"),
+    import("./markets"),
+    import("./business"),
+  ]);
+  const open = await db.select().from(markets).where(and(eq(markets.isActive, true), eq(markets.status, "ACTIVE")));
+  const missing: string[] = [];
+  for (const row of open) {
+    const plans = await businessPlans(await resolveMarket(row));
+    const sells = plans.some((plan) => (plan.planCode === "DINAR_GO" || plan.planCode === "DINAR_PRO") && plan.planStatus === "ACTIVE");
+    if (!sells) missing.push(row.id);
+  }
+  return { status: missing.length ? "no_plan_available" : "ready", marketsWithoutPlan: missing.sort() };
+}

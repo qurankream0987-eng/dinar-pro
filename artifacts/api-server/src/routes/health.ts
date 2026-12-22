@@ -7,6 +7,8 @@ import { pool } from "@workspace/db";
 import { deploymentConfigurationProblems } from "../lib/deployment-configuration";
 import { phoneVerificationStatus } from "../lib/phone-verification";
 import { pushStatus } from "../lib/push";
+import { premiumAdsGateEnabled, premiumAdsReadiness, type PremiumAdsReadiness } from "../lib/premium-ads-gate";
+import { logger } from "../lib/logger";
 import { emailAuthEnabled } from "../lib/email-auth-tickets";
 import { resendEmailConfiguration } from "../lib/resend-email";
 import {
@@ -31,6 +33,7 @@ router.get("/readyz", async (_req, res): Promise<void> => {
   const emailMissing = emailAuthEnabled() && !resendEmailConfiguration();
   const configuration = deploymentConfigurationProblems().length || emailMissing ? "invalid" : "ready";
   const phoneVerification = phoneVerificationStatus();
+  let premiumAds: PremiumAdsReadiness | "unchecked" = "unchecked";
   const respond = (checks: { database: "ready" | "unavailable"; migrations: "current" | "pending" | "unavailable" | "unchecked" }) => {
     const ready =
       checks.database === "ready" &&
@@ -40,7 +43,8 @@ router.get("/readyz", async (_req, res): Promise<void> => {
     res.status(ready ? 200 : 503).json(
       ReadinessCheckResponse.parse({
         status: ready ? "ready" : "not_ready",
-        checks: { ...checks, configuration, phoneVerification, push: pushStatus() },
+        // Shown only while the gate is on, so a probe without it reads exactly as before.
+        checks: { ...checks, configuration, phoneVerification, push: pushStatus(), ...(premiumAdsGateEnabled() ? { premiumAds } : {}) },
       }),
     );
   };
@@ -50,6 +54,17 @@ router.get("/readyz", async (_req, res): Promise<void> => {
   } catch {
     respond({ database: "unavailable", migrations: "unchecked" });
     return;
+  }
+
+  // PR-A8: informational only. With DINAR_PREMIUM_ADS_GATE on and no Go/Pro plan for sale in an open
+  // market, every seller there would be refused the Bird and paid «روح بِع لي»: say so here and in the log.
+  try {
+    const premium = await premiumAdsReadiness();
+    premiumAds = premium.status;
+    if (premium.status === "no_plan_available")
+      logger.warn({ event: "dinar_premium_ads_gate_without_plan", markets: premium.marketsWithoutPlan }, "Premium ads gate is on but no Go/Pro plan is for sale");
+  } catch {
+    premiumAds = "unchecked";
   }
 
   try {
