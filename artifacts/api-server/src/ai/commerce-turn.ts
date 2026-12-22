@@ -1134,31 +1134,6 @@ async function storePromotionPlan(businessId: string, actorId: string, market: M
   };
 }
 
-/** «روّج لمتجري»: opens the store plan, or says honestly why it cannot. */
-export async function storePlanTurn(actorId: string, market: Market): Promise<Turn> {
-  const store = await sellerStore(actorId, market);
-  if (!store) return notice(actorId, "لا يوجد لديك متجر في هذا السوق بعد. أنشئ متجرك ووثّقه أولًا، أو قل «روّج لهذا المنتج» لترويج منتج بعينه.", market);
-  return turnFor(
-    { kind: "COMMERCE", ownerId: actorId, view: "PROMOTION_TYPE_OPTIONS", step: "STORE_PLAN", businessId: store.id, goal: "STORE" },
-    [],
-    `خطة ترويج متجر «${store.displayName}» داخل جاسم: اختر أين يظهر وكم يومًا، وراجع الإجمالي قبل التأكيد.`,
-    actorId,
-    market,
-  );
-}
-
-/** «روّج لهذا المنتج» / «عندي 100 قطعة أريد بيعها»: the plan for one listing, opened from Jassim Ads. */
-export async function promotionPlanTurn(listingId: string, actorId: string, market: Market, lead = "", goal: "SELL_STOCK" | "VISIBILITY" = "VISIBILITY", quantity?: number): Promise<Turn> {
-  const turn = await promotionOptionsForListing(listingId, actorId, market, goal, quantity);
-  if (lead && (turn.result as { prompt?: string }).prompt) (turn.result as { prompt: string }).prompt = `${lead} ${(turn.result as { prompt: string }).prompt}`;
-  return turn;
-}
-
-/** The seller's campaign results as a card (impressions, engagement, attributed orders). */
-export async function campaignResultsTurn(actorId: string, market: Market): Promise<Turn> {
-  return analytics(actorId, market, undefined, undefined);
-}
-
 async function promotionOptionsForListing(listingId: string | undefined, actorId: string, market: Market, goal?: "SELL_STOCK" | "VISIBILITY", quantity?: number): Promise<Turn> {
   const listing = listingId && (await promotableListings(actorId, market)).find((item) => item.id === listingId);
   if (!listing) return notice(actorId, "هذا الإعلان غير مؤهل أو ليس لك. لم يتغير شيء.", market);

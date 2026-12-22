@@ -17,20 +17,16 @@ import { CONVERSATION_SURFACE_FAMILIES } from "@workspace/api-zod/conversation-r
 import { aiResultSets, aiUiBlocks, conversations, db } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
 import {
-  changePromotion,
   getSellerPromotion,
   listSellerPromotions,
   planView,
   promotableListings,
   promotionPlansForListing,
-  purchasePromotion,
   reviewPromotion,
   SPONSORED_LABEL,
-  type PromotionChange,
 } from "../lib/promotions";
 import { isPromotionFeatureEnabled } from "../lib/promotion-policy";
-import { formatMinorAmount } from "../lib/commercial-policy";
-import { jassimAdsEnabled, legacyPromotionTurnEnabled } from "../lib/jassim-ads";
+import { jassimAdsEnabled } from "../lib/jassim-ads";
 import { adsCampaignConversationTurn, adsNoticeTurn } from "./task-session/ads-campaign-service";
 import type { AdsConversationAction } from "./task-session/ads-conversation-intent";
 import { storedSponsoredIds } from "../lib/recommendations";
@@ -39,10 +35,8 @@ import { normalizeSearch } from "./search-context";
 import { listMarketplaceCategories } from "../lib/marketplace-categories";
 import { promotionProducts } from "@workspace/db";
 import {
-  findOrdinalMention,
   foldArabicLetters,
   normalizeDigits,
-  parseResultReference,
 } from "./arabic-normalization";
 import type { ToolResult } from "./tool-registry";
 
@@ -111,8 +105,6 @@ const PAUSE = new RegExp(String.raw`^(?:اوقف|وقف|ايقاف|اوقفي|ع
 const RESUME = new RegExp(String.raw`^(?:استانف|استئناف|كمل|شغل|اعد تشغيل|رجع)\s+${CAMPAIGN}(?:\s+(.*))?$`, "u");
 const CANCEL_CAMPAIGN = new RegExp(String.raw`^(?:الغ|الغي|الغاء|احذف)\s+${CAMPAIGN}(?:\s+(.*))?$`, "u");
 const DETAILS = new RegExp(String.raw`^(?:تفاصيل|افتح|اعرض)\s+${CAMPAIGN}(?:\s+(.*))?$`, "u");
-const CONFIRM = /^(?:نعم|اكيد|اكد|تاكيد|موافق|تمام|اوكي|ok|yes|نفذ|نعم اكد|اكد الترويج|تاكيد الترويج|ادفع|اكد الدفع|نعم ادفع)$/u;
-const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا شكرا|الغاء الترويج)$/u;
 
 const DAY_WORDS: Record<string, number> = {
   واحد: 1, ثلاث: 3, ثلاثه: 3, اربع: 4, اربعه: 4, خمس: 5, خمسه: 5, ست: 6, سته: 6,
@@ -146,19 +138,6 @@ export function parsePromotionDuration(text: string): { days: number; rest: stri
   return undefined;
 }
 
-/** Zero-based ordinal ("الثاني", "رقم 2", "الإعلان 2"); bare numbers need a noun. */
-function ordinalIn(text: string): number | undefined {
-  const whole = parseResultReference(text);
-  if (whole?.kind === "INDEX") return whole.index;
-  const numbered = text.match(/(?:^|\s)(?:رقم|الحمله|حمله|الترويج|الاعلان|العرض|المنتج|الخيار|الخطه)\s*(?:رقم\s*)?(\d{1,2})(?=\s|$)/u);
-  if (numbered) {
-    const value = Number(numbered[1]);
-    return value >= 1 && value <= 24 ? value - 1 : undefined;
-  }
-  const mention = findOrdinalMention(text);
-  return mention?.kind === "INDEX" ? mention.index : undefined;
-}
-
 // ─── State ───────────────────────────────────────────────────────────────────
 
 function parseState(set: StoredSet | undefined, actorId: string): PromotionQuery | undefined {
@@ -166,17 +145,6 @@ function parseState(set: StoredSet | undefined, actorId: string): PromotionQuery
   const parsed = PromotionQuery.safeParse(set.query);
   return parsed.success && parsed.data.ownerId === actorId ? parsed.data : undefined;
 }
-
-async function conversationSets(conversationId: string, marketId: string) {
-  return db
-    .select()
-    .from(aiResultSets)
-    .where(and(eq(aiResultSets.conversationId, conversationId), eq(aiResultSets.marketId, marketId)))
-    .orderBy(desc(aiResultSets.createdAt))
-    .limit(10);
-}
-
-const SellerContext = z.object({ kind: z.literal("SELLER_CONTEXT"), ownerId: z.string() }).strict();
 
 // ─── Rendering ───────────────────────────────────────────────────────────────
 
@@ -275,31 +243,6 @@ async function planGroups(market: Market) {
   }));
 }
 
-async function turnFor(
-  state: PromotionQuery,
-  resourceIds: string[],
-  prompt: string,
-  actorId: string,
-  market: Market,
-): Promise<Turn> {
-  const resultSetId = randomUUID();
-  return {
-    tool: "promotion",
-    version: 1,
-    result: {
-      kind: "SURFACE",
-      surface: state.view,
-      resultSetId,
-      resourceIds,
-      ...(state.listingId ? { resourceId: state.listingId } : {}),
-      prompt,
-      query: state,
-      listings: [],
-      promotion: await composePayload(state, resourceIds, resultSetId, actorId, market),
-    },
-  };
-}
-
 /** History reload: rebuild from the stored row and live server state. */
 export async function refreshPromotionPayload(
   payload: Record<string, unknown>,
@@ -338,8 +281,9 @@ export async function applyPromotionAction(input: {
   market: Market;
   decision: "CONFIRM" | "CANCEL";
 }): Promise<PromotionActionOutcome> {
-  // P1: with the legacy PROMOTION path off, an older review can still be cancelled but never bought.
-  if (input.decision === "CONFIRM" && !legacyPromotionTurnEnabled())
+  // The older PROMOTION conversation was removed (2026-12-22): a review card it stored can still be
+  // cancelled, never bought. Campaigns are prepared and paid on the SURFACE campaign card.
+  if (input.decision === "CONFIRM")
     throw Object.assign(new Error("هذا المسار متوقف؛ جهّز الحملة من بطاقة الحملة بقول «أريد أن أروج بضاعتي»"), { status: 409, expose: true });
   const checked = await db.transaction(async (tx) => {
     const [set] = await tx
@@ -392,60 +336,8 @@ export async function applyPromotionAction(input: {
     return { state, setId: set.id };
   });
   if ("done" in checked) return checked.done!;
-  const { state } = checked;
-  const action = state.action!;
-  let outcome: PromotionActionOutcome;
-  try {
-    if (action.type === "PURCHASE") {
-      const purchase = await purchasePromotion({
-        actorId: input.actorId,
-        market: input.market,
-        listingId: action.listingId,
-        productId: action.productId,
-        idempotencyKey: `promotion-action:${input.actionId}`,
-      });
-      const promotion = purchase.promotion;
-      outcome =
-        promotion.status === "ACTIVE"
-          ? {
-              status: "CONFIRMED",
-              promotionId: promotion.id,
-              message: `تم الدفع التجريبي (دون تحويل أموال حقيقية) وتفعيل ترويج «${promotion.listingTitle}» حتى ${new Date(promotion.expiresAt).toISOString().slice(0, 10)}. يظهر مع شارة «${SPONSORED_LABEL}» فقط عندما يطابق بحث المشتري.`,
-            }
-          : promotion.status === "PAYMENT_FAILED"
-            ? { status: "REJECTED", promotionId: promotion.id, message: "فشل الدفع التجريبي، ولم يُفعّل الترويج." }
-            : { status: "REJECTED", promotionId: promotion.id, message: "لم يُفعّل الترويج لأن العرض لم يعد مؤهلًا. لم تُحوّل أي أموال حقيقية." };
-    } else {
-      const result = await changePromotion({ actorId: input.actorId, market: input.market, promotionId: action.promotionId, action: "CANCEL" });
-      outcome = {
-        status: "CONFIRMED",
-        promotionId: result.promotion.id,
-        message: result.changed
-          ? `أُلغيت الحملة. توقف ظهورها الممول فورًا، وبقي سجلها. ${
-              result.returnedMinor > 0
-                ? `عاد إلى رصيدك التجريبي ${formatMinorAmount(result.returnedMinor, input.market.minorUnitScale, input.market.currencyCode)}، ولا تنتقل أموال حقيقية.`
-                : "لا استرداد حقيقي لأن الدفع تجريبي."
-            }`
-          : "الحملة ملغاة بالفعل؛ لم يتغير شيء.",
-      };
-    }
-  } catch (error) {
-    const status = (error as { status?: unknown }).status;
-    if (!(typeof status === "number" && status >= 400 && status < 500 && error instanceof Error)) throw error;
-    outcome = { status: "REJECTED", message: `${error.message}. لم يتغير شيء.` };
-  }
-  await db
-    .update(aiResultSets)
-    .set({
-      query: {
-        ...state,
-        status: outcome.status,
-        notice: outcome.message,
-        ...(outcome.promotionId ? { promotionId: outcome.promotionId } : {}),
-      },
-    })
-    .where(and(eq(aiResultSets.id, input.actionId), sql`${aiResultSets.query} ->> 'status' is distinct from 'CONFIRMED'`));
-  return outcome;
+  // Unreachable: only CONFIRM leaves the transaction without a settled outcome, and it is refused above.
+  throw Object.assign(new Error("هذا المسار متوقف"), { status: 409, expose: true });
 }
 
 // ─── Turn ────────────────────────────────────────────────────────────────────
@@ -460,26 +352,12 @@ export type PromotionTurnInput = {
 /** Authority rejections answer as a notice; nothing changes. */
 export async function executePromotionTurn(input: PromotionTurnInput): Promise<Turn | null> {
   if (!input.actorId) return null;
-  if (!legacyPromotionTurnEnabled()) return promotionSentenceOnSurface(input as PromotionTurnInput & { actorId: string });
-  if (!isPromotionFeatureEnabled()) {
-    const text = normalizePromotionText(input.message);
-    return [PROMOTE, MY, PRICE, PAUSE, RESUME, CANCEL_CAMPAIGN, DETAILS].some((pattern) => pattern.test(text))
-      ? notice(input.actorId, "الترويج المدفوع غير مفعّل في هذه البيئة. لم يتغير شيء.", input.market)
-      : null;
-  }
-  try {
-    return await promotionTurn(input as PromotionTurnInput & { actorId: string });
-  } catch (error) {
-    const status = (error as { status?: unknown }).status;
-    if (typeof status === "number" && status >= 400 && status < 500 && error instanceof Error)
-      return notice(input.actorId, `${error.message}. لم يتغير شيء.`, input.market);
-    throw error;
-  }
+  return promotionSentenceOnSurface(input as PromotionTurnInput & { actorId: string });
 }
 
 /**
- * P1: with DINAR_ADS_LEGACY_PROMOTION_TURN=false this block opens nothing new. Its sentences are read
- * into the one SURFACE campaign card's own choices; a sentence it does not claim is left to the rest
+ * The older PROMOTION conversation was removed (2026-12-22). Its sentences are read into the one
+ * SURFACE campaign card's own choices; a sentence it does not claim is left to the rest
  * of the conversation. Nothing is bought here: the SURFACE path never activates or charges.
  */
 async function promotionSentenceOnSurface(input: PromotionTurnInput & { actorId: string }): Promise<Turn | null> {
@@ -499,223 +377,6 @@ async function promotionSentenceOnSurface(input: PromotionTurnInput & { actorId:
   return outcome.pendingStop
     ? { ...outcome.turn, result: { ...outcome.turn.result, query: { ...outcome.turn.result.query, adsPendingStop: outcome.pendingStop } } }
     : outcome.turn;
-}
-
-function notice(actorId: string, prompt: string, market: Market) {
-  return turnFor({ kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_STATUS", notice: prompt }, [], prompt, actorId, market);
-}
-
-async function promotionTurn(input: PromotionTurnInput & { actorId: string }): Promise<Turn | null> {
-  const { actorId, market } = input;
-  const text = normalizePromotionText(input.message);
-  const sets = await conversationSets(input.conversationId, market.id);
-  const latestSet = sets[0];
-  const latest = parseState(latestSet, actorId);
-
-  // Decisions apply only to this adapter's own latest pending review.
-  if (latest?.action && (latest.status ?? "PENDING") === "PENDING" && (CONFIRM.test(text) || CANCEL.test(text))) {
-    const outcome = await applyPromotionAction({
-      actionId: latestSet!.id,
-      actorId,
-      market,
-      decision: CONFIRM.test(text) ? "CONFIRM" : "CANCEL",
-    });
-    if (outcome.promotionId)
-      return turnFor({ kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_STATUS", promotionId: outcome.promotionId, notice: outcome.message }, [outcome.promotionId], outcome.message, actorId, market);
-    return notice(actorId, outcome.message, market);
-  }
-
-  if (MY.test(text)) return myPromotions(actorId, market);
-  if (PRICE.test(text)) {
-    const state: PromotionQuery = { kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_OPTIONS", step: "INFO" };
-    return turnFor(state, [], "هذه خطط الترويج المتاحة في سوقك. السعر ثابت من إدارة السوق ويظهر قبل أي تأكيد، والدفع تجريبي دون تحويل أموال.", actorId, market);
-  }
-  for (const [pattern, change] of [[PAUSE, "PAUSE"], [RESUME, "RESUME"], [CANCEL_CAMPAIGN, "CANCEL"], [DETAILS, "DETAILS"]] as const) {
-    const match = text.match(pattern);
-    if (match) return manage(change, match[1] ?? "", latest, latestSet, actorId, market);
-  }
-
-  // Follow-ups inside this adapter's own latest step.
-  if (latest?.view === "PROMOTION_OPTIONS" && latest.step === "LISTING" && latestSet) {
-    const index = ordinalIn(text);
-    if (index !== undefined && (PROMOTE.test(text) || parseResultReference(text)))
-      return choosePlan(latestSet.resourceIds[index], actorId, market, latest.durationDays);
-  }
-  if (latest?.view === "PROMOTION_OPTIONS" && latest.step === "PLAN" && latest.listingId && latestSet) {
-    const duration = parsePromotionDuration(text);
-    const index = duration ? undefined : parseResultReference(text)?.kind === "INDEX" ? ordinalIn(text) : undefined;
-    if (duration || index !== undefined)
-      return selectPlan(latest.listingId, latestSet.resourceIds, { durationDays: duration?.days, index }, actorId, market);
-  }
-  if (latest?.view === "MY_PROMOTIONS" && latestSet) {
-    const reference = parseResultReference(text);
-    if (reference?.kind === "INDEX") return manage("DETAILS", text, latest, latestSet, actorId, market);
-  }
-
-  if (!PROMOTE.test(text)) return null;
-  const duration = parsePromotionDuration(text);
-  const rest = duration?.rest ?? text;
-  const index = ordinalIn(rest);
-  if (index !== undefined) {
-    // Ordinals refer to the seller's latest listing list (promotion picker or «إعلاناتي»).
-    const context = sets.find((set) => {
-      const state = parseState(set, actorId);
-      return (state?.view === "PROMOTION_OPTIONS" && state.step === "LISTING") || SellerContext.safeParse(set.query).data?.ownerId === actorId;
-    });
-    const listingId = context?.resourceIds[index];
-    if (!listingId)
-      return listingPicker(actorId, market, duration?.days, "هذا الرقم غير موجود في قائمة إعلاناتك الحالية. اختر إعلانًا من القائمة.");
-    return choosePlan(listingId, actorId, market, duration?.days);
-  }
-  return listingPicker(actorId, market, duration?.days);
-}
-
-async function listingPicker(actorId: string, market: Market, durationDays?: number, prompt?: string): Promise<Turn> {
-  const listings = await promotableListings(actorId, market);
-  const available = listings.filter((item) => !item.hasLivePromotion);
-  if (available.length === 1 && !prompt) return choosePlan(available[0]!.id, actorId, market, durationDays);
-  const state: PromotionQuery = {
-    kind: "PROMOTION",
-    ownerId: actorId,
-    view: "PROMOTION_OPTIONS",
-    step: "LISTING",
-    ...(durationDays ? { durationDays } : {}),
-  };
-  return turnFor(
-    state,
-    listings.map((item) => item.id),
-    prompt ??
-      (listings.length
-        ? "اختر الإعلان الذي تريد ترويجه (مثل «الثاني»). تظهر هنا إعلاناتك المنشورة والمؤهلة في سوقك الحالي فقط."
-        : "لا توجد لديك إعلانات منشورة مؤهلة للترويج في سوقك الحالي."),
-    actorId,
-    market,
-  );
-}
-
-async function choosePlan(listingId: string | undefined, actorId: string, market: Market, durationDays?: number): Promise<Turn> {
-  if (!listingId) return listingPicker(actorId, market, durationDays, "اختر رقمًا ظاهرًا في قائمة إعلاناتك.");
-  const { listing, plans } = await promotionPlansForListing(actorId, market, listingId);
-  if (durationDays !== undefined) {
-    const matching = plans.filter((plan) => plan.durationDays === durationDays);
-    if (matching.length === 1) return review(listing.id, matching[0]!.id, actorId, market);
-  }
-  const state: PromotionQuery = { kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_OPTIONS", step: "PLAN", listingId: listing.id };
-  const prompt = !plans.length
-    ? `لا توجد خطة ترويج مفعّلة لفئة «${listing.title}» في سوقك حاليًا.`
-    : durationDays !== undefined
-      ? `لا توجد خطة واحدة بمدة ${durationDays} ${durationDays === 1 ? "يوم" : "أيام"} لهذا الإعلان. اختر من الخطط المتاحة.`
-      : `اختر مدة ترويج «${listing.title}» (مثل «أسبوع» أو «الأول»). السعر يحدده السوق ويظهر قبل التأكيد.`;
-  return turnFor(state, plans.map((plan) => plan.id), prompt, actorId, market);
-}
-
-async function selectPlan(
-  listingId: string,
-  planIds: string[],
-  choice: { durationDays?: number; index?: number },
-  actorId: string,
-  market: Market,
-): Promise<Turn> {
-  const { plans } = await promotionPlansForListing(actorId, market, listingId);
-  const offered = planIds.flatMap((id) => plans.filter((plan) => plan.id === id));
-  const picked =
-    choice.index !== undefined
-      ? offered[choice.index]
-      : offered.filter((plan) => plan.durationDays === choice.durationDays).length === 1
-        ? offered.find((plan) => plan.durationDays === choice.durationDays)
-        : undefined;
-  if (!picked) return choosePlan(listingId, actorId, market, choice.durationDays);
-  return review(listingId, picked.id, actorId, market);
-}
-
-async function review(listingId: string, productId: string, actorId: string, market: Market): Promise<Turn> {
-  const summary = await reviewPromotion({ actorId, market, listingId, productId });
-  const state: PromotionQuery = {
-    kind: "PROMOTION",
-    ownerId: actorId,
-    view: "PROMOTION_REVIEW",
-    listingId,
-    action: { type: "PURCHASE", listingId, productId },
-    status: "PENDING",
-  };
-  return turnFor(
-    state,
-    [listingId],
-    `راجع الترويج قبل التأكيد: «${summary.listingTitle}» — ${summary.plan.durationDays} ${summary.plan.durationDays === 1 ? "يوم" : "أيام"} بسعر ${summary.plan.priceLabel}. لم يُفعّل شيء بعد؛ اكتب «تأكيد» أو «إلغاء».`,
-    actorId,
-    market,
-  );
-}
-
-async function myPromotions(actorId: string, market: Market, prompt?: string): Promise<Turn> {
-  const promotions = await listSellerPromotions(actorId, market);
-  const live = promotions.filter((item) => item.serving).length;
-  return turnFor(
-    { kind: "PROMOTION", ownerId: actorId, view: "MY_PROMOTIONS" },
-    promotions.map((item) => item.id),
-    prompt ??
-      (promotions.length
-        ? `حملاتك في السوق الحالي (${promotions.length})، منها ${live} تظهر الآن. يمكنك قول «أوقف الترويج الأول» أو «تفاصيل الحملة الثانية».`
-        : "لا توجد لديك حملات ترويج في هذا السوق. قل «روّج إعلاني» للبدء."),
-    actorId,
-    market,
-  );
-}
-
-async function manage(
-  change: PromotionChange | "DETAILS",
-  tail: string,
-  latest: PromotionQuery | undefined,
-  latestSet: StoredSet | undefined,
-  actorId: string,
-  market: Market,
-): Promise<Turn> {
-  const index = tail ? ordinalIn(tail) : undefined;
-  let promotionId: string | undefined;
-  if (index !== undefined) {
-    // Ordinals resolve only against the seller's latest persisted campaign list.
-    if (latest?.view !== "MY_PROMOTIONS" || !latestSet)
-      return myPromotions(actorId, market, "اعرض حملاتك أولًا ثم اختر رقمًا ظاهرًا فيها. لم يتغير شيء.");
-    promotionId = latestSet.resourceIds[index];
-    if (!promotionId)
-      return myPromotions(actorId, market, "هذا الرقم غير موجود في قائمة حملاتك. اختر رقمًا ظاهرًا فيها.");
-  } else if (latest?.promotionId && (latest.view === "PROMOTION_DETAILS" || latest.view === "PROMOTION_STATUS")) {
-    promotionId = latest.promotionId;
-  } else {
-    const all = await listSellerPromotions(actorId, market);
-    const candidates = all.filter((item) =>
-      change === "RESUME" ? item.canResume : change === "PAUSE" ? item.canPause : change === "CANCEL" ? item.canCancel : true,
-    );
-    if (candidates.length !== 1)
-      return myPromotions(actorId, market, candidates.length ? "لديك أكثر من حملة. حدّد رقم الحملة من القائمة." : undefined);
-    promotionId = candidates[0]!.id;
-  }
-  if (change === "DETAILS") {
-    const promotion = await getSellerPromotion(actorId, market, promotionId);
-    return turnFor({ kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_DETAILS", promotionId }, [promotionId], `تفاصيل حملة «${promotion.listingTitle}».`, actorId, market);
-  }
-  if (change === "CANCEL") {
-    const promotion = await getSellerPromotion(actorId, market, promotionId);
-    if (!promotion.canCancel)
-      return turnFor({ kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_STATUS", promotionId }, [promotionId], "لا يمكن إلغاء هذه الحملة لأنها منتهية بالفعل. لم يتغير شيء.", actorId, market);
-    return turnFor(
-      { kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_STATUS", promotionId, action: { type: "CANCEL", promotionId }, status: "PENDING" },
-      [promotionId],
-      `هل تريد إلغاء حملة «${promotion.listingTitle}»؟ يتوقف الظهور الممول فورًا ولا تُجدّد. الدفع تجريبي فلا يوجد استرداد حقيقي. اكتب «تأكيد» أو «لا».`,
-      actorId,
-      market,
-    );
-  }
-  const result = await changePromotion({ actorId, market, promotionId, action: change });
-  const prompt =
-    change === "PAUSE"
-      ? result.changed
-        ? "أوقفت الحملة مؤقتًا. توقف ظهورها الممول فورًا، ولا تُمدد مدتها عند الاستئناف."
-        : "الحملة موقوفة بالفعل؛ لم يتغير شيء."
-      : result.changed
-        ? "استؤنفت الحملة ضمن مدتها الأصلية دون تمديد."
-        : "الحملة نشطة بالفعل؛ لم يتغير شيء.";
-  return turnFor({ kind: "PROMOTION", ownerId: actorId, view: "PROMOTION_STATUS", promotionId, notice: prompt }, [promotionId], prompt, actorId, market);
 }
 
 export type { PromotionSurface };

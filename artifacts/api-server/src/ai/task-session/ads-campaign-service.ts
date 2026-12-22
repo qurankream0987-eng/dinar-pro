@@ -18,7 +18,6 @@
  *    confirmation before it changes any row.
  */
 
-import { legacyCampaignBuilderEnabled } from "../../lib/jassim-ads.ts";
 import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
 import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "../../lib/ads/unused-days-refund.ts";
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
@@ -239,6 +238,32 @@ async function ownListingInView(conversationId: string, ownedIds: ReadonlySet<st
   return null;
 }
 
+/**
+ * The seller's own listing list this conversation showed last («اعرض إعلاناتي»), in its shown
+ * order, so «روّج الثاني» names the second of it. Only the newest list counts: when it holds
+ * anything not the seller's (a search), there is no own list in front of the seller.
+ */
+async function ownListingListInView(conversationId: string, actorId: string, marketId: string): Promise<string[] | null> {
+  const blocks = await db
+    .select({ payload: aiUiBlocks.payload })
+    .from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId))
+    .orderBy(desc(aiUiBlocks.createdAt))
+    .limit(10);
+  for (const block of blocks) {
+    const ids = (block.payload as { resourceIds?: unknown } | null)?.resourceIds;
+    if (!Array.isArray(ids) || !ids.length) continue;
+    const shown = ids.filter((id): id is string => typeof id === "string");
+    if (shown.length !== ids.length) return null;
+    const mine = await db
+      .select({ id: offers.id })
+      .from(offers)
+      .where(and(eq(offers.sellerId, actorId), eq(offers.marketId, marketId), inArray(offers.id, shown)));
+    return mine.length === new Set(shown).size ? shown : null;
+  }
+  return null;
+}
+
 /** The listing of the seller's previous campaign in this market, if any. */
 async function previousCampaignListing(actorId: string, marketId: string): Promise<string | null> {
   const [row] = await db
@@ -317,7 +342,11 @@ export async function resolveListingForCampaign(input: {
   const byId = new Map(candidates.map((candidate) => [candidate.id, candidate]));
   const needsView = reference?.kind === "IN_VIEW";
   const needsPrevious = reference?.kind === "PREVIOUS_CAMPAIGN";
-  const pick = reference?.kind === "ORDINAL" ? await pendingSubjectPick(input.conversationId, input.actorId) : null;
+  const pick =
+    reference?.kind === "ORDINAL"
+      ? ((await pendingSubjectPick(input.conversationId, input.actorId)) ??
+        (await ownListingListInView(input.conversationId, input.actorId, input.marketId).then((ids) => (ids ? { ids } : null))))
+      : null;
   const resolution = resolveListingReference({
     message: input.message,
     reference,
@@ -1306,7 +1335,6 @@ export async function adsCampaignConversationTurn(input: {
   // While the older CampaignBuilder is on, a store sentence keeps its store plan there (HERO/SIDEBAR
   // options and commerce analytics) unless the seller named a shelf shape. With it off (PR-A1a),
   // this card serves the store too: store placements, catalog price, wallet payment.
-  if (resolved.kind === "OPEN" && resolved.campaignType === "STORE" && !shelfNamed && legacyCampaignBuilderEnabled()) return null;
 
   const catalog = await adsCatalogRows(input.market.id);
   if (!catalog.length) {
@@ -1329,6 +1357,9 @@ export async function adsCampaignConversationTurn(input: {
   if (shelfNamed) draft = applyDraftChoice(draft, { kind: "SHELF_TYPE", placement: shelfNamed }).draft;
 
   if (resolved.kind === "RESUME_DRAFT") {
+    // «كمل الإعلان» with no campaign in progress is the seller's listing draft, not an ad: it is
+    // left to the rest of the conversation. Only a sentence that names a campaign is answered here.
+    if (!restored && !/حمل[ةه]|الترويج/u.test(input.message)) return null;
     if (!restored) {
       return {
         turn: surfaceTurn({

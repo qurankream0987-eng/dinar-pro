@@ -45,7 +45,9 @@ import { readDraftSnapshot } from "../src/ai/draft-actions";
 import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { attachTransactionLocation, selectDeliveryMethod } from "../src/lib/delivery";
-import { resolveMarket } from "../src/lib/markets";
+import { marketFor, resolveMarket } from "../src/lib/markets";
+import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
+import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
@@ -60,11 +62,8 @@ const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommiss
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKF_ACCEPTANCE");
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
-// PR-A1z: the older promotion paths are off by default. This suite is the acceptance record of those
-// paths (their PROMOTION / commerce surfaces), so it turns them on; the SURFACE card's equivalents are
-// in ads-path-parity (AP-08..AP-11).
-process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = "true";
-process.env.DINAR_ADS_LEGACY_PROMOTION_TURN = "true";
+// F5-09/F5-21 promote on the SURFACE campaign card (the older PROMOTION review was removed 2026-12-22).
+process.env.DINAR_JASSIM_ADS = "true";
 const execFileAsync = promisify(execFile);
 const providerConfigured = Boolean(process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY || process.env.GROQ_API_KEY);
 
@@ -177,7 +176,8 @@ async function turn(actor: Actor, message: string, extra: Record<string, unknown
   if (/تم الدفع التجريبي .*وتفعيل ترويج/.test(body) && after.promos !== before.promos + 1) falses.promotion++;
   if (/أنت متاح الآن/.test(body) && !after.available) falses.availability++;
   if (/تم قبول مهمة التوصيل/.test(body) && after.assigned !== before.assigned + 1) falses.assignment++;
-  return { body, payload, surface: payload.surface ?? (payload.listings ? "LISTING_RESULTS" : undefined) };
+  const card = (complete.assistantMessage.blocks ?? []).map((block: any) => block?.payload?.adsCampaign).find(Boolean) ?? null;
+  return { body, payload, card, surface: payload.surface ?? (payload.listings ? "LISTING_RESULTS" : undefined) };
 }
 
 /** An image turn through the same shared runtime; only the image provider is deterministic. */
@@ -519,31 +519,29 @@ await focused("F5-08", "price and stock change during the conversation: no stale
 // ─── Promotion ───────────────────────────────────────────────────────────────
 
 let promotedId = "";
-await focused("F5-09", "«روّج الثاني» → real plans → «أسبوع» → review → simulated activation; numbers never collide", async () => {
+await focused("F5-09", "«روّج الثاني» → campaign card → «أسبوع» → «موافق» pays once from the wallet; numbers never collide", async () => {
+  await seedApprovedAdCatalog({ marketCode: "JO" });
   await publish(promoter, `ثريا كبيرة ${runId}`, "60", { attributes: { condition: "مستعمل" } });
   promotedId = await publish(promoter, `ثريا نحاسية ${runId}`, "45", { attributes: { condition: "مستعمل" } });
   const list = await turn(promoter, "اعرض لي إعلاناتي");
   const ids = list.payload.resourceIds as string[];
-  const options = await turn(promoter, `روّج ${positionOf(ids, promotedId)}`);
-  assert.equal(options.surface, "PROMOTION_OPTIONS", options.body);
-  const review = await turn(promoter, "أسبوع");
-  assert.equal(review.surface, "PROMOTION_REVIEW");
-  assert.match(review.body, /7 أيام بسعر 2\.000 JOD/);
-  // «روّج الإعلان الثاني لمدة 7 أيام»: listing 2, duration 7 — then cancelled.
-  await turn(promoter, "اعرض لي إعلاناتي");
+  // «روّج الإعلان الثاني لمدة 7 أيام»: listing 2 of the list shown, duration 7 — nothing is bought.
   const numbered = await turn(promoter, "روّج الإعلان الثاني لمدة 7 أيام");
-  assert.equal(numbered.surface, "PROMOTION_REVIEW");
-  assert.match(numbered.body, new RegExp((await offerOf(ids[1]!)).data.title as string));
-  assert.match(numbered.body, /7 أيام/);
-  await turn(promoter, "إلغاء");
+  assert.equal(numbered.card?.subject?.id, ids[1], numbered.body);
   assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.sellerId, promoter.id))).filter((row) => row.status === "ACTIVE").length, 0);
   await turn(promoter, "اعرض لي إعلاناتي");
-  await turn(promoter, `روّج ${positionOf(ids, promotedId)}`);
-  await turn(promoter, "أسبوع");
-  const confirmed = await turn(promoter, "تأكيد", { promotionPrice: 1, sponsored: true, commissionBps: 0 });
-  assert.match(confirmed.body, /دون تحويل أموال حقيقية/);
+  const card = await turn(promoter, `روّج ${positionOf(ids, promotedId)}`);
+  assert.equal(card.card?.subject?.id, promotedId, card.body);
+  const week = await turn(promoter, "اجعل الحملة لمدة أسبوع");
+  assert.equal(week.card?.days, 7, week.body);
+  assert.equal(week.card?.price?.source, "SERVER_CATALOG");
+  const market = await marketFor({ actor: { activeMarketId: "JO" } });
+  const intent = await createTopupIntent({ userId: promoter.id, market, amountMinor: 100_000, idempotencyKey: `f5-09-${randomUUID()}` });
+  assert.equal((await simulateTopupCapture({ userId: promoter.id, market, topupId: intent.id })).credited, true);
+  const confirmed = await turn(promoter, "موافق", { promotionPrice: 1, sponsored: true, commissionBps: 0 });
+  assert.equal(confirmed.card?.payment?.state, "WALLET_CHARGED", confirmed.body);
   const [campaign] = await db.select().from(listingPromotions).where(and(eq(listingPromotions.listingId, promotedId), eq(listingPromotions.status, "ACTIVE")));
-  assert.deepEqual([campaign!.paymentStatus, campaign!.priceMinorSnapshot, campaign!.durationDaysSnapshot], ["SIMULATION_CAPTURED", 2000, 7], "price from the plan, not the client");
+  assert.deepEqual([campaign!.priceMinorSnapshot, campaign!.durationDaysSnapshot], [Number(week.card.price.totalMinor), 7], "price from the catalog, not the client");
 });
 
 await focused("F5-10", "sponsored results are labelled and never «best» because they paid", async () => {
@@ -825,7 +823,7 @@ await focused("F5-21", "reload restores seller, buyer, purchase, promotion and d
   assert.ok(buyerBlocks.some((block: any) => block.type === "LISTING_RESULTS" && block.payload.listings.some((listing: any) => listing.recommendationReasons)), "ranked results");
   assert.ok(buyerBlocks.some((block: any) => block.payload.purchaseReview?.stage === "ORDER" && block.payload.purchaseReview.status === "CONFIRMED"), "purchase review status");
   assert.ok(buyerBlocks.some((block: any) => block.payload.surface === "PAYMENT_REVIEW" && block.payload.purchaseReview.selectedPaymentMethod === "CASH_DIRECT"), "cash choice restored from server rows");
-  assert.ok((await blocksOf(promoter)).some((block: any) => block.payload.surface === "PROMOTION_REVIEW"), "promotion review");
+  assert.ok((await blocksOf(promoter)).some((block: any) => block.payload.adsCampaign?.payment?.state === "WALLET_CHARGED"), "the paid campaign card");
   assert.ok((await blocksOf(driver)).some((block: any) => block.payload.surface === "DELIVERY_WORK_RESULTS" && block.payload.driver.work.length), "driver work");
   const context = await conversationContext({ conversationId: buyer.conv, actorId: buyer.id, market: JO });
   assert.ok(context.currentResultSet?.resourceIds.length, "context rebuilt from server rows");

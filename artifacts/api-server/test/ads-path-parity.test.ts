@@ -5,9 +5,8 @@
  *   SURFACE          ai/task-session/ads-campaign-service.ts  (card in the conversation, task snapshot)
  *   CampaignBuilder  ai/commerce-turn.ts via ads-assistant-turn (plan / store plan / results)
  *   PROMOTION        ai/promotion-turn.ts                       (older simulated-purchase block)
- * The legacy two stay ON by default (DINAR_ADS_LEGACY_CAMPAIGN_BUILDER / DINAR_ADS_LEGACY_PROMOTION_TURN):
- * the parity cases below record what SURFACE does not cover yet (payment/activation, store subjects),
- * so switching them off is an owner decision, not this batch's.
+ * The legacy two were turned off by default in PR-A1z and removed on 2026-12-22 with their
+ * DINAR_ADS_LEGACY_* flags; the cases below keep proving that their sentences reach the SURFACE card.
  *
  *  AP-01 default routing is unchanged: each sentence reaches the path it reached before.
  *  AP-02 parity gaps, as facts: SURFACE never activates or charges; it does not take store subjects.
@@ -162,15 +161,9 @@ const other = await account("other");
 const empty = await account("empty");
 const phone = await publish(seller, `سماعة سوني ${run}`, "90.000");
 after(async () => {
-  delete process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER;
-  delete process.env.DINAR_ADS_LEGACY_PROMOTION_TURN;
   server.close();
   await pool.end();
 });
-const legacy = (builder: boolean, promotion: boolean) => {
-  process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = builder ? "true" : "false";
-  process.env.DINAR_ADS_LEGACY_PROMOTION_TURN = promotion ? "true" : "false";
-};
 const blocksOf = (reply: Awaited<ReturnType<typeof turn>>) => (reply.data?.assistantMessage?.blocks ?? []) as any[];
 /** Which path answered, from the stored blocks: CampaignBuilder carries `commerce`, the PROMOTION block
  * carries `promotion`, and the SURFACE card is the PROMOTION surface carrying neither (its card is `adsCampaign`). */
@@ -186,9 +179,7 @@ async function livePromotions(listingId: string) {
   return db.select().from(listingPromotions).where(eq(listingPromotions.listingId, listingId));
 }
 
-test("AP-01 PR-A1z default routing: both legacy paths are off; their sentences reach the SURFACE card", async () => {
-  delete process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER;
-  delete process.env.DINAR_ADS_LEGACY_PROMOTION_TURN;
+test("AP-01 the legacy paths are gone: their sentences reach the SURFACE card", async () => {
   const conv = await conversation(seller);
   const open = await turn(seller, conv, "أريد أن أروج بضاعتي");
   assert.equal(open.status, 200, open.raw);
@@ -198,18 +189,9 @@ test("AP-01 PR-A1z default routing: both legacy paths are off; their sentences r
   assert.ok(plan.card, `the SURFACE card answers the plan sentence: ${plan.raw}`);
   const prices = await turn(seller, await conversation(seller), "أسعار الترويج");
   assert.ok(!queryKinds(prices).includes("PROMOTION"), `no PROMOTION block by default: ${queryKinds(prices)}`);
-  // Either path comes back with its flag set to "true".
-  legacy(true, true);
-  const back = await turn(seller, await conversation(seller), "روّج لهذا المنتج");
-  assert.ok(queryKinds(back).includes("COMMERCE"), `CampaignBuilder answers when turned on: ${queryKinds(back)}`);
-  const pricesBack = await turn(seller, await conversation(seller), "أسعار الترويج");
-  assert.ok(queryKinds(pricesBack).includes("PROMOTION"), `the PROMOTION block answers when turned on: ${queryKinds(pricesBack)}`);
-  delete process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER;
-  delete process.env.DINAR_ADS_LEGACY_PROMOTION_TURN;
 });
 
 test("AP-02 parity gaps are facts: SURFACE never activates or charges, and takes no store subject", async () => {
-  delete process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER;
   const conv = await conversation(seller);
   await turn(seller, conv, "أريد أن أروج بضاعتي");
   await turn(seller, conv, "اجعل الحملة لمدة أسبوع");
@@ -225,7 +207,6 @@ test("AP-02 parity gaps are facts: SURFACE never activates or charges, and takes
 });
 
 test("AP-03 legacy CampaignBuilder off: plan and results reach the SURFACE card; store gets an honest answer", async () => {
-  legacy(false, true);
   const plan = await turn(seller, await conversation(seller), "روّج لهذا المنتج");
   assert.equal(plan.status, 200, plan.raw);
   assert.ok(plan.card, plan.raw);
@@ -243,7 +224,6 @@ test("AP-03 legacy CampaignBuilder off: plan and results reach the SURFACE card;
 });
 
 test("AP-04 legacy PROMOTION off: its sentences open no PROMOTION block and buy nothing", async () => {
-  legacy(true, false);
   for (const sentence of ["أسعار الترويج", "اعرض حملاتي"]) {
     const reply = await turn(seller, await conversation(seller), sentence);
     assert.equal(reply.status, 200, reply.raw);
@@ -258,7 +238,6 @@ test("AP-04 legacy PROMOTION off: its sentences open no PROMOTION block and buy 
 });
 
 test("AP-05 create, edit, reload and continue on the SURFACE card from stored server state", async () => {
-  legacy(false, false);
   const conv = await conversation(seller);
   const created = await turn(seller, conv, "روّج لهذا المنتج");
   assert.ok(created.card, created.raw);
@@ -278,7 +257,6 @@ test("AP-05 create, edit, reload and continue on the SURFACE card from stored se
 });
 
 test("AP-06 permissions, errors and no mock state", async () => {
-  legacy(false, false);
   const conv = await conversation(seller);
   await turn(seller, conv, "روّج لهذا المنتج");
   const foreignRead = await request(`/ai/conversations/${conv}`, "GET", undefined, other.cookie);
@@ -294,7 +272,6 @@ test("AP-06 permissions, errors and no mock state", async () => {
 });
 
 test("AP-07 legacy PROMOTION off: an older review card can be cancelled but never confirmed (409, nothing bought)", async () => {
-  legacy(true, false);
   const before = (await db.select().from(promotionCampaigns)).length;
   const confirm = await request(`/ai/promotion-actions/${randomUUID()}/action`, "POST", { action: "CONFIRM" }, seller.cookie);
   assert.equal(confirm.status, 409, confirm.raw);
@@ -307,7 +284,6 @@ test("AP-07 legacy PROMOTION off: an older review card can be cancelled but neve
 });
 
 test("AP-08 legacy CampaignBuilder off: a store sentence opens a SURFACE store card and «وافقت» pays it from the ads wallet once", async () => {
-  legacy(false, true);
   const owner = await account("store");
   const reviewer = await account("store-reviewer");
   await publish(owner, `منتج متجر ${run}`, "40.000");
@@ -352,7 +328,6 @@ test("AP-08 legacy CampaignBuilder off: a store sentence opens a SURFACE store c
 });
 
 test("AP-09 gap G1 closed (PR-A1c): with both legacy paths off, «روّج لهذا المنتج» presets a slot and a duration", async () => {
-  legacy(false, false);
   const plan = await turn(seller, await conversation(seller), "روّج لهذا المنتج");
   assert.equal(plan.status, 200, plan.raw);
   assert.ok(plan.card, plan.raw);
@@ -363,7 +338,6 @@ test("AP-09 gap G1 closed (PR-A1c): with both legacy paths off, «روّج له�
 });
 
 test("AP-10 gap G2 (PR-A1c): pause, resume and stop a paid campaign by its number in «اعرض حملاتي», legacy off", async () => {
-  legacy(false, false);
   const owner = await account("manage");
   const listing = await publish(owner, `مصباح ${run}`, "30.000");
   // A boost is sold only for a listing with a real uploaded photo (the fixed-refund suite does the same).
@@ -408,7 +382,6 @@ test("AP-10 gap G2 (PR-A1c): pause, resume and stop a paid campaign by its numbe
 });
 
 test("AP-11 gap G4 (PR-A3): «ادفع بالبطاقة» opens the configured provider's page; only its signed PAID starts the campaign", async () => {
-  legacy(false, false);
   const checkouts = new Map<string, string>();
   // Any provider the market's policy names: this suite registers a test gateway, never a real one.
   registerPromotionBillingProvider({
