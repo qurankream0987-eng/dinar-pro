@@ -369,6 +369,20 @@ await test("WH-11 plan map without an annual Whop plan refuses the annual checko
   assert.equal(whopConfigFromEnv({ ...env, DINAR_WHOP_ENVIRONMENT: "production", DINAR_WHOP_PLAN_MAP: "{}" }), undefined, "production needs DINAR_LIVE_PROVIDERS_ENABLED");
 });
 
+await test("WH-11b an enabled but rejected configuration names each failed check, never a value", async () => {
+  const { whopConfigProblems } = await import("../src/lib/billing/whop");
+  const good = { DINAR_WHOP_BILLING_ENABLED: "true", WHOP_API_KEY: "k", WHOP_BILLING_WEBHOOK_SECRET: SECRET, WHOP_COMPANY_ID: ACCOUNT, DINAR_WHOP_PLAN_MAP: '{"DINAR_GO":"plan_A","DINAR_PRO":"plan_B"}' };
+  assert.deepEqual(whopConfigProblems({}), [], "disabled billing is not a problem");
+  assert.deepEqual(whopConfigProblems(good), []);
+  assert.deepEqual(whopConfigProblems({ ...good, WHOP_BILLING_WEBHOOK_SECRET: "whsec_x" }), ["WHOP_BILLING_WEBHOOK_SECRET_NOT_WS_PREFIXED"]);
+  assert.deepEqual(whopConfigProblems({ ...good, WHOP_BILLING_WEBHOOK_SECRET: undefined }), ["WHOP_BILLING_WEBHOOK_SECRET_MISSING"]);
+  assert.deepEqual(whopConfigProblems({ ...good, WHOP_COMPANY_ID: "comp_1" }), ["WHOP_COMPANY_ID_NOT_BIZ_ID"]);
+  assert.deepEqual(whopConfigProblems({ ...good, DINAR_WHOP_PLAN_MAP: "{bad" }), ["DINAR_WHOP_PLAN_MAP_NOT_JSON"]);
+  assert.deepEqual(whopConfigProblems({ ...good, DINAR_WHOP_PLAN_MAP: '{"GO":"plan_A","DINAR_PRO":"prod_B"}' }), ["DINAR_WHOP_PLAN_MAP_BAD_KEY", "DINAR_WHOP_PLAN_MAP_BAD_PLAN_ID"]);
+  assert.deepEqual(whopConfigProblems({ ...good, DINAR_WHOP_ENVIRONMENT: "production" }), ["DINAR_LIVE_PROVIDERS_ENABLED_NOT_TRUE"]);
+  assert.ok(whopConfigProblems({ ...good, WHOP_API_KEY: "secret-value-123" }).every((name) => !name.includes("secret-value")));
+});
+
 await test("WH-12 owner-approved USD prices in a KWD market: Pro annual $200 via Whop; never payable from the wallet", async () => {
   const admin = await account("admin12");
   await db.update(users).set({ role: "ADMIN" }).where(eq(users.id, admin.id));
