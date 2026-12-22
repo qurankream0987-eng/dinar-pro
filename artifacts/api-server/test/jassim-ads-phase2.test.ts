@@ -79,7 +79,10 @@ async function publish(seller: Actor, title: string, price: string) {
   assert.equal(created.status, 201, created.raw);
   // Hero and sidebar show the product photo (owner decision 2026-11-28): these listings have one.
   const [photoRow] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, created.data.id));
-  await db.update(offers).set({ data: { ...(photoRow!.data as Record<string, unknown>), imageUrl: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmYTAiLz48L3N2Zz4=", imageUrls: ["data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmYTAiLz48L3N2Zz4="] } }).where(eq(offers.id, created.data.id));
+  // Keep the Jassim-stored photo in imageUrls: paid ads need one (publication rules, 2026-12-19).
+  const stored = photoRow!.data as Record<string, unknown>;
+  const kept = [stored.imageUrl, ...((stored.imageUrls as unknown[]) ?? [])].filter((url): url is string => typeof url === "string" && url.startsWith("/"));
+  await db.update(offers).set({ data: { ...stored, imageUrl: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmYTAiLz48L3N2Zz4=", imageUrls: ["data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI4IiBoZWlnaHQ9IjgiPjxyZWN0IHdpZHRoPSI4IiBoZWlnaHQ9IjgiIGZpbGw9IiNmYTAiLz48L3N2Zz4=", ...kept] } }).where(eq(offers.id, created.data.id));
   return created.data.id as string;
 }
 let seq = 0;
