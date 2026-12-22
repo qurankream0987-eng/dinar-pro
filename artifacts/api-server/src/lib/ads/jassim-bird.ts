@@ -118,6 +118,16 @@ export function jassimBirdEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_JASSIM_ADS?.trim().toLowerCase() === "true";
 }
 
+/**
+ * PR-A9 (DINAR_BIRD_ON_REQUEST, off by default): a signed-in user who asks Jassim for the Bird gets one
+ * now, inside the 3-hour cooldown too; that round is an automatic one, so the cooldown starts again
+ * when it ends. A visitor sees the automatic bird as well; tapping it opens the sign-up card, counts
+ * no attempt, and after sign-up the same campaign opens.
+ */
+export function birdOnRequestEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return jassimBirdEnabled(env) && env.DINAR_BIRD_ON_REQUEST?.trim().toLowerCase() === "true";
+}
+
 // ─── Text rules ──────────────────────────────────────────────────────────────
 
 /** Deterministic answer normalization: Arabic letter folding, digits, case, spacing, punctuation. */
@@ -1265,7 +1275,7 @@ export type BirdServe =
  * The automatic bird for a signed-in user. Atomic per user: two tabs or two devices asking at the
  * same moment get the same open bird or one NONE; never two birds and never a skipped cooldown.
  */
-export async function serveAutomaticBird(input: { userId: string; market: Market; now?: Date }): Promise<BirdServe> {
+export async function serveAutomaticBird(input: { userId: string; market: Market; now?: Date; onRequest?: boolean }): Promise<BirdServe> {
   if (!jassimBirdEnabled()) return { status: "NONE", reason: "DISABLED" };
   const now = input.now ?? new Date();
   if (!(await placementAllowedForViewer(input.userId, BIRD_PLACEMENT))) return { status: "NONE", reason: "HIDDEN" };
@@ -1292,7 +1302,8 @@ export async function serveAutomaticBird(input: { userId: string; market: Market
       }
       await endExposure(tx, open.id, now, "CAMPAIGN_ENDED");
     }
-    const until = await cooldownUntil(tx, input.userId);
+    const requested = input.onRequest === true && birdOnRequestEnabled();
+    const until = requested ? null : await cooldownUntil(tx, input.userId);
     // The time left is given as the server counts it, so a page on a clock that differs waits it out.
     if (until && until > now) return { status: "NONE", reason: "COOLDOWN", cooldownUntil: until.toISOString(), cooldownMsLeft: until.getTime() - now.getTime() } as const;
     const candidates = await playableCampaigns(tx, input.userId, input.market, now);
@@ -1320,13 +1331,49 @@ export async function serveAutomaticBird(input: { userId: string; market: Market
       rulesVersion: campaign.rulesVersion,
     };
     await tx.insert(birdExposures).values(exposure);
-    await recordEvent(tx, { type: "IMPRESSION", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: exposure.id, metadata: { mode: "AUTO" } });
+    await recordEvent(tx, { type: "IMPRESSION", birdCampaignId: campaign.id, viewerId: input.userId, dedupKey: exposure.id, metadata: { mode: "AUTO", ...(requested ? { requested: true } : {}) } });
     const [participation] = await tx
       .select()
       .from(birdParticipations)
       .where(and(eq(birdParticipations.birdCampaignId, campaign.id), eq(birdParticipations.userId, input.userId)));
     return { status: "SHOW", bird: await viewOf(tx, exposure as typeof birdExposures.$inferSelect, campaign, participation ?? null, now) } as const;
   });
+}
+
+export type BirdGuestServe =
+  | { status: "SHOW"; teaser: { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; message: string; signupMessage: string } }
+  | { status: "NONE"; reason: "DISABLED" | "COOLDOWN" | "NO_CAMPAIGN"; cooldownMsLeft?: number };
+
+export const GUEST_BIRD_TAP_MESSAGE = "سجّل مجانًا لتلعب هذا التحدي وتربح جائزته. لن تُحسب عليك أي محاولة، وبعد التسجيل يفتح لك التحدي نفسه.";
+
+/**
+ * PR-A9: the automatic bird for a visitor. Read-only: no exposure, no participation, no attempt and no
+ * question are given to a visitor; only the campaign's public face, at most once per 3-hour window per
+ * visitor (the shared rate-limit table, keyed by the server-issued guest id).
+ */
+export async function serveGuestBird(input: { guestKey: string; market: Market; now?: Date }): Promise<BirdGuestServe> {
+  if (!birdOnRequestEnabled()) return { status: "NONE", reason: "DISABLED" };
+  const now = input.now ?? new Date();
+  await settleEnded(db, now);
+  const candidates = await playableCampaigns(db, "guest:none", input.market, now);
+  if (!candidates.length) return { status: "NONE", reason: "NO_CAMPAIGN" };
+  const { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } = await import("../auth-rate-limiter");
+  const blocked = await consumeRateLimit([{ scope: AUTH_RATE_LIMIT_SCOPE.birdGuest, value: input.guestKey }], BIRD_COOLDOWN_MS / 1000, 1);
+  if (blocked) return { status: "NONE", reason: "COOLDOWN", cooldownMsLeft: blocked.retryAfterSeconds * 1000 };
+  const campaign = candidates[Math.floor(Math.random() * candidates.length)]!;
+  const facts = await subjectFacts(db, campaign);
+  return {
+    status: "SHOW",
+    teaser: {
+      campaignId: campaign.id,
+      advertiser: facts.advertiser,
+      productTitle: facts.productTitle,
+      rewardLabel: rewardLine(campaign),
+      sponsoredLabel: BIRD_SPONSORED_LABEL,
+      message: birdMessage(campaign, facts),
+      signupMessage: GUEST_BIRD_TAP_MESSAGE,
+    },
+  };
 }
 
 export type BirdManualCard = {

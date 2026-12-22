@@ -528,7 +528,21 @@ export function JassimBirdStrip() {
   }, [schedule]);
 
   useEffect(() => {
+    // PR-A9: a visitor who tapped a bird and then signed up opens that same campaign now.
+    const resume = takeBirdResume();
+    if (resume) {
+      void (api(`/jassim-bird/campaigns/${resume}/play`, "POST", {}) as Promise<{ bird: BirdView }>)
+        .then((started) => {
+          setOutcome(null);
+          setBird(started.bird);
+        })
+        .catch(() => void check());
+      return;
+    }
     void check();
+  }, [check]);
+
+  useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible" && !disabled.current && Date.now() >= nextCheck.current) void check();
     };
@@ -597,6 +611,81 @@ export function JassimBirdStrip() {
       )}
       <RewardPassSheet rewardId={rewardId} onClose={() => { setRewardId(null); if (outcome?.outcome === "WON") { setBird(null); setOutcome(null); void check(); } }} />
     </>
+  );
+}
+
+// ─── PR-A9: the visitor's bird ───────────────────────────────────────────────
+
+const BIRD_RESUME_KEY = "jassim-bird-resume";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function takeBirdResume(): string | null {
+  try {
+    const value = window.sessionStorage.getItem(BIRD_RESUME_KEY);
+    window.sessionStorage.removeItem(BIRD_RESUME_KEY);
+    return value && UUID_RE.test(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+type GuestTeaser = { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; message: string; signupMessage: string };
+
+/**
+ * Mounted only for a visitor, and only answered when the owner turned DINAR_BIRD_ON_REQUEST on. The
+ * server gives the campaign's public face, never a question; tapping opens the sign-up card and no
+ * attempt is counted. After sign-up the same campaign opens (JassimBirdStrip reads the stored id).
+ */
+export function JassimBirdGuestStrip() {
+  const [teaser, setTeaser] = useState<GuestTeaser | null>(null);
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void (api("/jassim-bird/guest") as Promise<{ status: string; teaser?: GuestTeaser }>)
+      .then((serve) => {
+        if (live && serve.status === "SHOW" && serve.teaser) setTeaser(serve.teaser);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!teaser || asked) return;
+    const timer = window.setTimeout(() => setTeaser(null), 60_000);
+    return () => window.clearTimeout(timer);
+  }, [teaser, asked]);
+  if (!teaser) return null;
+  const tap = () => {
+    try {
+      window.sessionStorage.setItem(BIRD_RESUME_KEY, teaser.campaignId);
+    } catch {
+      // Without storage the visitor still signs up; the bird simply does not reopen by itself.
+    }
+    setAsked(true);
+  };
+  return (
+    <aside className="jb-strip" aria-label={`جاسم الطائر — إعلان ${teaser.sponsoredLabel} من ${teaser.advertiser}`} data-testid="jassim-bird-guest" data-mode="GUEST">
+      <div className="jb-flight" aria-hidden>
+        <JassimFalcon size={64} still={reducedMotion()} />
+      </div>
+      <div className="jb-body">
+        {asked ? (
+          <p className="text-sm" data-testid="jassim-bird-guest-signup">
+            {teaser.signupMessage}{" "}
+            <a href="/register" className="font-semibold underline" data-testid="jassim-bird-guest-register">إنشاء حساب مجاني</a>
+          </p>
+        ) : (
+          <button type="button" className="text-start text-sm" onClick={tap} data-testid="jassim-bird-guest-play">
+            <span className="block font-semibold">{teaser.advertiser} — «{teaser.productTitle}»</span>
+            <span className="block">{teaser.rewardLabel}</span>
+            <span className="block text-xs opacity-80">{teaser.sponsoredLabel} · اضغط لتلعب</span>
+          </button>
+        )}
+      </div>
+      <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={() => setTeaser(null)} data-testid="jassim-bird-guest-dismiss">
+        <X size={16} aria-hidden />
+      </button>
+    </aside>
   );
 }
 

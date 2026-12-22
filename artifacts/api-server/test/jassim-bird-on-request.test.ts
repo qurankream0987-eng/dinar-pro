@@ -1,0 +1,220 @@
+/**
+ * PR-A9 (DINAR_BIRD_ON_REQUEST): the Bird on request inside the cooldown, and the visitor's bird.
+ * Disposable local PostgreSQL only; no provider, no network.
+ */
+import "./listing-photo-shim";
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { and, eq, ne, sql } from "drizzle-orm";
+import { birdCampaigns, birdEvents, birdRewardContacts, birdRewards, businessDelegations, commercialLedger, db, offers, pool, promotionCampaigns, users } from "@workspace/db";
+import "./local-object-storage";
+import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-ledger";
+import { marketFor } from "../src/lib/markets";
+import { birdExposures, birdParticipations } from "@workspace/db";
+import { approveBirdCampaign, createBirdDraft, updateBirdCampaign } from "../src/lib/ads/jassim-bird";
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+process.env.BDINAR_PROMOTIONS_ENABLED = "true";
+process.env.DINAR_JASSIM_ADS = "true";
+process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
+delete process.env.DINAR_ADS_WALLET_PROVIDER;
+
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((r) => server.once("listening", r));
+const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+let ipn = Math.floor(Math.random() * 30_000);
+async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  const r = await fetch(base + p, {
+    method,
+    headers: { "content-type": "application/json", origin: new URL(base).origin, "X-Forwarded-For": `198.18.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const raw = await r.text();
+  let data: any;
+  try {
+    data = JSON.parse(raw);
+  } catch {}
+  return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
+}
+type Actor = { id: string; cookie: string; phone: string };
+const phoneBase = 55_640_000 + ((Date.now() + process.pid) % 9_000);
+let offset = 0;
+async function account(label: string): Promise<Actor> {
+  const phoneNumber = String(phoneBase + 3 * offset++);
+  const s = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const v = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: s.data.challengeId, code: s.data.developmentCode });
+  const password = `Jb-${randomUUID().slice(0, 12)}!`;
+  const c = await request("/auth/register", "POST", {
+    displayName: `BirdR ${label}`,
+    accountCountry: "KW",
+    phoneCountryCode: "+965",
+    phoneNumber,
+    password,
+    confirmPassword: password,
+    acceptTerms: true,
+    verificationToken: v.data.verificationToken,
+  });
+  assert.equal(c.status, 201, c.raw);
+  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
+  return { id: c.data.user.id, cookie: c.cookie, phone: `+965${phoneNumber}` };
+}
+async function publish(seller: Actor, title: string) {
+  const photo = await uploadListingPhoto(base, seller.cookie);
+  const created = await request(
+    "/listings",
+    "POST",
+    {
+      title,
+      description: `${title} بحالة ممتازة مع العلبة`,
+      category: "إلكترونيات",
+      categoryId: "electronics",
+      area: "خلدا",
+      city: "عمان",
+      attributes: { condition: "جديد" },
+      unitPrice: "25",
+      inventoryMode: "LIMITED",
+      availableQuantity: 5,
+      fulfilmentType: "PICKUP",
+      imageUrl: photo,
+      imageUrls: [],
+      contactSharing: { phone: true, whatsapp: false },
+      paymentMethods: ["CASH_DIRECT"],
+    },
+    seller.cookie,
+  );
+  assert.equal(created.status, 201, created.raw);
+  await db.update(offers).set({ data: { ...(created.data as Record<string, unknown>), imageUrl: photo, imageUrls: [photo] } }).where(eq(offers.id, created.data.id));
+  return created.data.id as string;
+}
+async function topUp(actor: Actor, amountMinor: number, inMarket = market) {
+  const intent = await createTopupIntent({ userId: actor.id, market: inMarket, amountMinor, idempotencyKey: `jb-${randomUUID()}` });
+  const captured = await simulateTopupCapture({ userId: actor.id, market: inMarket, topupId: intent.id });
+  assert.equal(captured.credited, true);
+}
+const market = await marketFor({ actor: { activeMarketId: "JO" } });
+
+/** A paid, active Bird campaign of `seller`, and every other Bird campaign paused, so serving is deterministic. */
+async function liveCampaign(seller: Actor, patch: Parameters<typeof updateBirdCampaign>[0]["patch"], title = `منتج الطائر ${randomUUID().slice(0, 4)}`) {
+  const listingId = await publish(seller, title);
+  const draft = await createBirdDraft({ actorId: seller.id, market, listingId });
+  await updateBirdCampaign({ actorId: seller.id, id: draft.id, patch });
+  await topUp(seller, 20_000);
+  const approved = await approveBirdCampaign({ actorId: seller.id, market, id: draft.id });
+  assert.equal(approved.status, "ACTIVE", JSON.stringify(approved));
+  await db.update(birdCampaigns).set({ status: "PAUSED" }).where(and(ne(birdCampaigns.id, draft.id), eq(birdCampaigns.status, "ACTIVE")));
+  return draft.id;
+}
+const question = (prompt: string, answer: string) => ({ stages: [{ prompt, answers: [answer] }] });
+/** Moves a user's cooldown clock back, as if the last bird ended long ago. */
+async function clearCooldown(userId: string) {
+  await db.execute(sql`update bird_exposures set shown_at = shown_at - interval '4 hours', expires_at = expires_at - interval '4 hours', ended_at = ended_at - interval '4 hours' where user_id = ${userId}`);
+}
+
+
+async function turn(actor: Actor, conversationId: string, message: string) {
+  const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
+    method: "POST",
+    headers: { "content-type": "application/json", cookie: actor.cookie, origin: new URL(base).origin },
+    body: JSON.stringify({ message, clientMessageId: randomUUID() }),
+  });
+  const raw = await response.text();
+  const data = raw
+    .split(/\r?\n/)
+    .filter((line) => line.startsWith("data:"))
+    .map((line) => {
+      try {
+        return JSON.parse(line.slice(5));
+      } catch {
+        return null;
+      }
+    })
+    .find((event) => event?.type === "complete");
+  const blocks = data?.assistantMessage?.blocks ?? data?.blocks ?? [];
+  const payload = blocks.find((block: any) => block?.payload?.promotion || block?.payload?.business)?.payload ?? {};
+  return { status: response.status, raw, payload, bird: payload.promotion?.view === "JASSIM_BIRD" ? payload.promotion.jassimBird : null, body: String(data?.assistantMessage?.body ?? "") };
+}
+async function chat(actor: Actor) {
+  const created = await request("/ai/conversations", "POST", {}, actor.cookie);
+  assert.equal(created.status, 201, created.raw);
+  return created.data.id as string;
+}
+after(async () => {
+  server.close();
+  await pool.end();
+});
+const on = (value: boolean) => {
+  if (value) process.env.DINAR_BIRD_ON_REQUEST = "true";
+  else delete process.env.DINAR_BIRD_ON_REQUEST;
+};
+
+const seller = await account("seller");
+const campaignId = await liveCampaign(seller, { rules: question("ما لون السماء؟", "أزرق"), rewardKind: "PHYSICAL", rewardLabel: "قلم", inventoryTotal: 20 });
+const player = await account("player");
+
+test("BR-01 flag off: nothing changes (no visitor bird; asking in the cooldown gives no bird)", async () => {
+  on(false);
+  const guest = await request("/jassim-bird/guest");
+  assert.equal(guest.data.status, "NONE");
+  assert.equal(guest.data.reason, "DISABLED");
+  const first = await request("/jassim-bird/current", "GET", undefined, player.cookie);
+  assert.equal(first.data.status, "SHOW", first.raw);
+  await request(`/jassim-bird/exposures/${first.data.bird.exposureId}/dismiss`, "POST", {}, player.cookie);
+  assert.equal((await request("/jassim-bird/current", "GET", undefined, player.cookie)).data.reason, "COOLDOWN");
+  const asked = await turn(player, await chat(player), "أبي جاسم الطائر");
+  assert.notEqual(asked.bird?.kind, "PLAY", asked.raw.slice(0, 400));
+});
+
+test("BR-02 flag on: asking gets a bird now inside the cooldown, and the cooldown starts again when it ends", async () => {
+  on(true);
+  try {
+    assert.equal((await request("/jassim-bird/current", "GET", undefined, player.cookie)).data.reason, "COOLDOWN");
+    const before = Date.now();
+    const asked = await turn(player, await chat(player), "أبي جاسم الطائر");
+    assert.equal(asked.bird?.kind, "PLAY", asked.raw.slice(0, 600));
+    assert.equal(asked.bird.bird.campaign.id, campaignId);
+    const [exposure] = await db.select().from(birdExposures).where(eq(birdExposures.id, asked.bird.exposureId));
+    assert.equal(exposure!.mode, "AUTO", "a requested bird is an automatic round");
+    await request(`/jassim-bird/exposures/${asked.bird.exposureId}/dismiss`, "POST", {}, player.cookie);
+    const after = await request("/jassim-bird/cooldown", "GET", undefined, player.cookie);
+    assert.ok(Date.parse(after.data.cooldownUntil) >= before + 3 * 60 * 60 * 1000 - 5_000, after.raw);
+    // «حملات جاسم الطائر» still lists the cards.
+    const listed = await turn(player, await chat(player), "اعرض حملات جاسم الطائر");
+    assert.equal(listed.bird?.kind, "MANUAL_LIST", listed.raw.slice(0, 400));
+  } finally {
+    on(false);
+  }
+});
+
+test("BR-03 a visitor sees the bird's public face only; nothing is recorded; once per window", async () => {
+  on(true);
+  try {
+    const exposuresBefore = (await db.select().from(birdExposures)).length;
+    const participationsBefore = (await db.select().from(birdParticipations)).length;
+    const jo = "bdinar_guest_market=JO";
+    const shown = await request("/jassim-bird/guest", "GET", undefined, jo);
+    assert.equal(shown.data.status, "SHOW", shown.raw);
+    assert.ok(shown.cookie, "the visitor gets a server-issued guest id");
+    assert.equal(shown.data.teaser.campaignId, campaignId);
+    assert.match(shown.data.teaser.signupMessage, /لن تُحسب عليك أي محاولة/);
+    assert.doesNotMatch(shown.raw, /ما لون السماء|أزرق|exposureId|answers/u, "no question, answer or round reaches a visitor");
+    assert.equal((await db.select().from(birdExposures)).length, exposuresBefore);
+    assert.equal((await db.select().from(birdParticipations)).length, participationsBefore);
+    const again = await request("/jassim-bird/guest", "GET", undefined, `${shown.cookie}; ${jo}`);
+    assert.equal(again.data.status, "NONE", again.raw);
+    assert.equal(again.data.reason, "COOLDOWN");
+    // A signed-in caller is never served the visitor's face.
+    assert.equal((await request("/jassim-bird/guest", "GET", undefined, player.cookie)).data.status, "NONE");
+  } finally {
+    on(false);
+  }
+});
+
+test("BR-04 after sign-up the same campaign opens", async () => {
+  const fresh = await account("after-signup");
+  const opened = await request(`/jassim-bird/campaigns/${campaignId}/play`, "POST", {}, fresh.cookie);
+  assert.equal(opened.status, 200, opened.raw);
+  assert.equal(opened.data.bird.campaign.id, campaignId);
+});

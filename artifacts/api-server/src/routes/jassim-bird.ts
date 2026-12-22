@@ -1,6 +1,7 @@
 /**
- * Jassim Bird («جاسم الطائر») endpoints. Every route is signed-in only (visitors never see the bird)
- * and reads or changes the caller's own data; another user's ids answer 404.
+ * Jassim Bird («جاسم الطائر») endpoints. Every route but /guest is signed-in only and reads or changes
+ * the caller's own data; another user's ids answer 404. /guest (PR-A9, flag DINAR_BIRD_ON_REQUEST)
+ * shows a visitor a campaign's public face only.
  * Merchant creation and edits run through the Jassim conversation (ai/jassim-bird-turn.ts); these
  * routes are the bird itself, the Reward Pass and the merchant's verification and redemption.
  */
@@ -8,6 +9,8 @@ import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
 import { marketFor } from "../lib/markets";
+import { guestIdFor } from "../lib/guest-policy";
+import { guestIdUsageKey } from "../lib/ai-usage";
 import {
   answerBird,
   birdCampaignContacts,
@@ -26,6 +29,7 @@ import {
   myBirdRewards,
   redeemBirdReward,
   serveAutomaticBird,
+  serveGuestBird,
   shareRewardContact,
   startManualBird,
   verifyBirdReward,
@@ -47,6 +51,18 @@ router.use("/jassim-bird", (req, res, next) => {
 /** The automatic bird, if one may fly now for this user; otherwise why not and until when. */
 router.get("/jassim-bird/current", requireAuth, async (req, res) => {
   res.json(await serveAutomaticBird({ userId: req.actor!.id, market: await marketFor(req) }));
+});
+
+/**
+ * PR-A9 (DINAR_BIRD_ON_REQUEST): a visitor's automatic bird, the campaign's public face only. A signed-in
+ * caller is answered NONE here and uses /current. Tapping it opens sign-up; nothing is recorded as a play.
+ */
+router.get("/jassim-bird/guest", async (req, res) => {
+  if (req.actor) {
+    res.json({ status: "NONE", reason: "DISABLED" });
+    return;
+  }
+  res.json(await serveGuestBird({ guestKey: guestIdUsageKey(guestIdFor(req, res)), market: await marketFor(req) }));
 });
 
 router.get("/jassim-bird/cooldown", requireAuth, async (req, res) => {
