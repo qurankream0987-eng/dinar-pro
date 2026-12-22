@@ -1011,6 +1011,7 @@ export async function modelContext(input: Input): Promise<ModelContext> {
     ? await operationStateFor({ conversationId: input.conversationId, actorId: input.actorId, market: input.market }).catch(() => undefined)
     : undefined;
   return {
+    conversationId: input.conversationId,
     marketAvailable,
     serverContext: contextualServerFacts,
     goal: null,
