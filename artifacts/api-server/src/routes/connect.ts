@@ -14,7 +14,9 @@ import { normalizeDomain } from "../connect/domains";
 import {
   connectError,
   externalDestination,
+  validateExternalUrl,
 } from "../connect/provider-registry";
+import { discoverMcpTools } from "../connect/mcp-catalog";
 import * as oauth from "../connect/oauth";
 import { syncConnectCatalog } from "../connect/catalog-pull";
 import { ConnectNetwork } from "../connect/network";
@@ -25,6 +27,7 @@ import * as agreements from "../connect/agreements";
 import * as apiConnector from "../connect/api-connector";
 import * as binding from "../connect/binding";
 import * as vault from "../connect/credential-vault";
+import { latestWebhookEvents } from "../connect/webhook-receiver";
 import * as toolCards from "../connect/tool-cards";
 import * as paymentLink from "../connect/payment-link";
 import * as workflows from "../connect/workflows";
@@ -603,6 +606,8 @@ router.post("/connect/integrations/:id/api-tools", requireAuth, async (req, res)
     z.object({ source: z.literal("OPENAPI"), document: z.record(z.string(), z.unknown()) }).strict(),
     z.object({ source: z.literal("DISCOVER") }).strict(),
     z.object({ source: z.literal("GRAPHQL"), operations: z.array(z.unknown()).max(100) }).strict(),
+    // The connector's endpoint is an MCP server: its listed tools are proposed for review.
+    z.object({ source: z.literal("MCP") }).strict(),
   ]).parse(req.body);
   const market = await marketFor(req);
   await assertConnectPlan(req.actor!.id, market);
@@ -610,7 +615,14 @@ router.post("/connect/integrations/:id/api-tools", requireAuth, async (req, res)
   let proposed;
   if (body.source === "GRAPHQL") proposed = apiConnector.proposeGraphqlTools(body.operations);
   else if (body.source === "OPENAPI") proposed = apiConnector.proposeOpenApiTools(body.document);
-  else {
+  else if (body.source === "MCP") {
+    const [row] = await db.select().from(connectIntegrationsTable).where(eq(connectIntegrationsTable.id, id));
+    if (!row?.endpointUrl) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
+    await partners.connectAccess(req.actor!.id, market.id, row.partnerId, "OWNER");
+    const endpoint = new URL(validateExternalUrl(row.endpointUrl, [new URL(row.endpointUrl).hostname]));
+    const listed = await discoverMcpTools(connectNetworkFor(req) ?? new ConnectNetwork(), endpoint.href, endpoint.hostname, await vault.credentialHeaders(id));
+    proposed = apiConnector.proposeMcpTools(listed);
+  } else {
     const [row] = await db.select().from(connectIntegrationsTable).where(eq(connectIntegrationsTable.id, id));
     if (!row?.endpointUrl) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
     await partners.connectAccess(req.actor!.id, market.id, row.partnerId, "OWNER");
@@ -635,6 +647,21 @@ router.get("/connect/integrations/:id/api-tools", requireAuth, async (req, res) 
     grantedCapabilities: row.grantedCapabilities,
     tools: tools.map((tool) => ({ id: tool.id, name: tool.name, capability: tool.capability, access: tool.access, status: tool.status, digest: tool.inputSchemaSha256, operation: tool.operation, openToCustomers: tool.access === "READ" ? tool.publicRead : tool.customerWrite })),
   });
+});
+// Connect PR-3: the owner issues the secret their system signs webhooks with (shown once).
+router.post("/connect/integrations/:id/webhook-secret", requireAuth, async (req, res) => {
+  z.object({}).strict().parse(req.body ?? {});
+  const market = await marketFor(req);
+  await assertConnectPlan(req.actor!.id, market);
+  res.set("Cache-Control", "no-store").status(201).json({ ...(await vault.issueWebhookSecret(req.actor!.id, market, idParam(req.params.id))), signing: "HMAC-SHA256 over `${x-dinar-timestamp}.${rawBody}`, hex in x-dinar-signature, ±5 minutes" });
+});
+router.get("/connect/integrations/:id/webhook-events", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  const id = idParam(req.params.id);
+  const [row] = await db.select().from(connectIntegrationsTable).where(eq(connectIntegrationsTable.id, id));
+  if (!row) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
+  await partners.connectAccess(req.actor!.id, market.id, row.partnerId, "OWNER");
+  res.set("Cache-Control", "no-store").json({ events: await latestWebhookEvents(row.partnerId, id) });
 });
 router.post("/connect/integrations/:id/capabilities", requireAuth, async (req, res) => {
   const body = z.object({ capabilities: z.array(z.string().max(16)).max(14) }).strict().parse(req.body);

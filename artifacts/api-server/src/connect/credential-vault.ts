@@ -14,7 +14,7 @@
  * success moves AUTHORIZED → AUTHENTICATED → VERIFIED; a refusal by the provider is recorded and
  * the binding stays unusable. Nothing else ever marks a binding VERIFIED.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { connectIntegrations, connectSecrets, connectTools, db } from "@workspace/db";
@@ -128,4 +128,38 @@ export async function verifyConnectBinding(actorId: string, market: ConnectMarke
     await connectAudit(tx, current!.partnerId, actorId, "OWNER", "CONNECT_VERIFIED", { integrationId, toolId: prepared.tool.id, providerStatus: outcome.status });
     return { verified: true as const, lifecycle: "VERIFIED" as const, providerStatus: outcome.status };
   });
+}
+
+// ─── Webhook signing secret (Connect PR-3) ───────────────────────────────────────────────────────
+const WEBHOOK_KIND = "WEBHOOK_SIGNING";
+
+/**
+ * The owner issues (or rotates) the secret their system signs webhooks with. DINAR generates it; it
+ * is shown once in this answer, sealed like the API key, and never returned again. Rotation retires
+ * the previous secret at once.
+ */
+export async function issueWebhookSecret(actorId: string, market: ConnectMarket, integrationId: string) {
+  return db.transaction(async (tx) => {
+    const { partnerId } = await lockOwnedConnectIntegration(tx, actorId, market, integrationId);
+    const [row] = await tx.select().from(connectIntegrations).where(eq(connectIntegrations.id, integrationId)).for("update");
+    if (row!.status !== "APPROVED" || row!.lifecycle === "REVOKED") throw connectError(409, "INTEGRATION_NOT_APPROVED", "الموصل غير معتمد حاليًا");
+    const secret = `whsec_${randomBytes(32).toString("base64url")}`;
+    const now = new Date();
+    await tx.update(connectSecrets).set({ revokedAt: now }).where(and(eq(connectSecrets.integrationId, integrationId), eq(connectSecrets.kind, WEBHOOK_KIND), isNull(connectSecrets.revokedAt)));
+    await tx.insert(connectSecrets).values({ id: randomUUID(), integrationId, kind: WEBHOOK_KIND, ciphertext: encryptConnectSecret(secret, integrationId), revision: row!.revision });
+    const fingerprint = createHash("sha256").update(secret).digest("hex").slice(0, 8);
+    await connectAudit(tx, partnerId, actorId, "OWNER", "CONNECT_WEBHOOK_SECRET_ISSUED", { integrationId, fingerprint });
+    return { integrationId, secret, fingerprint };
+  });
+}
+
+/** Server-side only: the webhook receiver's verifier. No route, model tool or view may call this. */
+export async function webhookSigningSecret(integrationId: string): Promise<string | null> {
+  const [row] = await db
+    .select()
+    .from(connectSecrets)
+    .where(and(eq(connectSecrets.integrationId, integrationId), eq(connectSecrets.kind, WEBHOOK_KIND), isNull(connectSecrets.revokedAt)))
+    .orderBy(desc(connectSecrets.createdAt))
+    .limit(1);
+  return row ? decryptConnectSecret(row.ciphertext, integrationId) : null;
 }

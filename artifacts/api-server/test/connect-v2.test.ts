@@ -65,3 +65,11 @@ test("Connect-05: Workflow recovery plan preserves committed steps and suggests 
   assert.ok(plan.options.some((o) => o.kind === "SWAP_ALTERNATIVE_PARTNER" && o.partnerId === "install-c"));
   assert.ok(!plan.options.some((o) => o.kind === "SWAP_ALTERNATIVE_PARTNER" && o.partnerId === "install-kw"));
 });
+
+await test("WH-gate: the acceptance password gate lets only signed webhook paths through", async () => {
+  const { acceptanceGate } = await import("../src/lib/acceptance-gate");
+  const gate = acceptanceGate({ ACCEPTANCE_GATE_PASSWORD: "synthetic-gate" } as NodeJS.ProcessEnv);
+  const run = (path: string) => { let passed = false; const res: any = { setHeader() {}, status() { return res; }, send() {}, end() {}, json() {}, type() { return res; } }; gate({ path, headers: {} } as any, res, () => { passed = true; }); return passed; };
+  assert.equal(run("/api/connect/integrations/abc-123/webhooks"), true);
+  for (const path of ["/api/connect/integrations/abc-123/webhook-secret", "/api/connect/integrations/abc/webhooks/x", "/api/connect/integrations/a%2Fb/webhooks", "/api/me"]) assert.equal(run(path), false, path);
+});
