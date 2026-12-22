@@ -183,13 +183,19 @@ router.post("/commercial/promotion-payments/checkouts", requireAuth, async (req,
 const Subject = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("LISTING"), listingId: z.string().min(1).max(80) }).strict(),
   z.object({ kind: z.literal("STORE"), businessId: z.string().min(1).max(80) }).strict(),
+  // 0122: one of the business's external Jassim Connect cards (owner decision 2026-12-22, option A).
+  z.object({ kind: z.literal("CONNECT_CARD"), offerId: z.string().uuid() }).strict(),
 ]);
 const Items = z.array(z.object({ productId: z.string().min(1).max(80), days: z.number().int().min(1).max(365).optional() }).strict()).min(1).max(10);
 router.get("/commercial/promotion-campaigns/placements", requireAuth, async (req, res) => {
   assertPromotionsAvailable();
-  const query = z.object({ listingId: z.string().min(1).max(80).optional(), businessId: z.string().min(1).max(80).optional() }).strict().parse(req.query);
-  if (!query.listingId === !query.businessId) throw fail(400, "حدّد الإعلان أو المتجر", "SUBJECT_REQUIRED");
-  const subject = query.listingId ? { kind: "LISTING" as const, listingId: query.listingId } : { kind: "STORE" as const, businessId: query.businessId! };
+  const query = z.object({ listingId: z.string().min(1).max(80).optional(), businessId: z.string().min(1).max(80).optional(), connectOfferId: z.string().uuid().optional() }).strict().parse(req.query);
+  if ([query.listingId, query.businessId, query.connectOfferId].filter(Boolean).length !== 1) throw fail(400, "حدّد الإعلان أو المتجر أو بطاقة جاسم كونكت", "SUBJECT_REQUIRED");
+  const subject = query.listingId
+    ? { kind: "LISTING" as const, listingId: query.listingId }
+    : query.businessId
+      ? { kind: "STORE" as const, businessId: query.businessId }
+      : { kind: "CONNECT_CARD" as const, offerId: query.connectOfferId! };
   res.json(await placementCatalog(req.actor!.id, await marketFor(req), subject));
 });
 /** Server price of a selection (read-only); the seller reviews this before confirming. */

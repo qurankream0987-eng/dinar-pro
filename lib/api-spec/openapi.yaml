@@ -4374,10 +4374,11 @@ paths:
     get:
       operationId: getPromotionCampaignPlacements
       tags: [jassim-ads]
-      summary: "Jassim Ads: the placements this seller can buy now for one listing or store (own only; 404 for strangers), each with its server price and days"
+      summary: "Jassim Ads: the placements this seller can buy now for one listing, store or Jassim Connect card (own only; 404 for strangers), each with its server price and days"
       parameters:
         - { name: listingId, in: query, required: false, schema: { type: string } }
         - { name: businessId, in: query, required: false, schema: { type: string } }
+        - { name: connectOfferId, in: query, required: false, schema: { type: string, format: uuid } }
       responses:
         "200":
           description: OK

@@ -12211,11 +12211,12 @@ export const CreatePromotionPaymentCheckoutResponse = zod.record(zod.string(), z
 
 
 /**
- * @summary Jassim Ads: the placements this seller can buy now for one listing or store (own only; 404 for strangers), each with its server price and days
+ * @summary Jassim Ads: the placements this seller can buy now for one listing, store or Jassim Connect card (own only; 404 for strangers), each with its server price and days
  */
 export const GetPromotionCampaignPlacementsQueryParams = zod.object({
   "listingId": zod.coerce.string().optional(),
-  "businessId": zod.coerce.string().optional()
+  "businessId": zod.coerce.string().optional(),
+  "connectOfferId": zod.uuid().optional()
 })
 
 export const GetPromotionCampaignPlacementsResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')

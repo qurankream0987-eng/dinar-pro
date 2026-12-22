@@ -71,6 +71,8 @@ export type WelcomeCard = {
   /** 0084: a display card promotes a listing (default) or a store. */
   kind?: "LISTING" | "STORE";
   businessId?: string;
+  /** 0122: a store card that shows one of the business's external Connect cards. */
+  connectOfferId?: string;
   listingId: string;
   promotionId: string;
   title: string;
@@ -384,6 +386,9 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
         await recordAttributionEvent({ promotionId: item.promotionId, listingId: item.listingId, placement: campaigns.find((c) => c.id === item.promotionId)!.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "IMPRESSION", resultSetId: `display:${input.placement}` }).catch(() => undefined);
     } else {
       const store = stores.find((s) => s.row.id === item.promotionId)!;
+      // A Connect card: the business's external product, its verified price from the business's own
+      // source; no external image. The click opens the business on Jassim, where it is bought.
+      const connect = store.connectCard;
       cards.push({
         slot: index + 1,
         kind: "STORE",
@@ -391,9 +396,10 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
         listingId: store.profile.id,
         promotionId: store.row.id,
         whyShown: "إعلان عام في سوقك",
-        title: store.profile.displayName.slice(0, 120),
-        price: null,
-        currency: input.market.currencyCode,
+        title: (connect?.title ?? store.profile.displayName).slice(0, 120),
+        price: connect ? formatMinor(connect.priceMinor, input.market.minorUnitScale) : null,
+        currency: connect?.currencyCode ?? input.market.currencyCode,
+        ...(connect ? { connectOfferId: connect.offerId } : {}),
         city: null,
         imagePath: store.imagePath,
         sellerName: store.profile.displayName.slice(0, 60),

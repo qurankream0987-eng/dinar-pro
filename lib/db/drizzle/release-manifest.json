@@ -486,5 +486,9 @@
   {
     "tag": "0121_connect_manual_requests",
     "sha256": "0d07ae612b7ab3008a0a1758d2d5bc14d28a79df2f4eff27a7eadb5318e92a76"
+  },
+  {
+    "tag": "0122_connect_card_promotions",
+    "sha256": "33b6e73a115948ddf3495aec030798445512fc7a5c0ce3059bf081202a50556a"
   }
 ]

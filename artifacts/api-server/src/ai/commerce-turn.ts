@@ -127,7 +127,9 @@ const CommerceQuery = z
       "DEMAND_CAPTURE_EXPLAINER",
     ]).optional(),
     tutorialDraftId: z.string().uuid().optional(),
-    step: z.enum(["LISTING", "PRODUCT", "BUDGET", "STORE_PLAN"]).optional(),
+    step: z.enum(["LISTING", "PRODUCT", "BUDGET", "STORE_PLAN", "CONNECT_CARD_PLAN"]).optional(),
+    /** 0122: the business's own external Jassim Connect card a CONNECT_CARD_PLAN promotes. */
+    connectOfferId: z.string().uuid().optional(),
     /** Jassim Go Sell for Me: what the seller asked for (shapes the suggested placement sets). */
     goal: z.enum(["SELL_STOCK", "VISIBILITY", "STORE"]).optional(),
     quantity: z.number().int().positive().max(1_000_000).optional(),
@@ -495,6 +497,8 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
           }
         } else if (state.step === "STORE_PLAN" && state.businessId) {
           payload.promotionPlan = await storePromotionPlan(state.businessId, actorId, market);
+        } else if (state.step === "CONNECT_CARD_PLAN" && state.connectOfferId) {
+          payload.promotionPlan = await connectCardPromotionPlan(state.connectOfferId, actorId, market);
         } else if (state.step === "BUDGET" && state.productId) {
           const [product] = (await commercialProducts(market, {})).filter((item) => item.id === state.productId);
           if (product) payload.product = commercialProductView(product, market);
@@ -1132,6 +1136,37 @@ async function storePromotionPlan(businessId: string, actorId: string, market: M
     insights: store.publicationStatus === "PUBLISHED" ? [] : [{ kind: "TIP" as const, text: "متجرك غير منشور بعد؛ يجب توثيقه ونشره قبل ترويجه." }],
     campaign: await campaignPlan(actorId, market, { kind: "STORE", businessId }, "STORE"),
   };
+}
+
+/**
+ * Connect card ads (owner decision 2026-12-22, option A): the placement plan for one of the business's
+ * external Connect cards. The card keeps its verified price from the business's source; the ad price
+ * is the server catalog's, and nothing is paid before the seller reviews, confirms and the provider
+ * signs the payment. Only placements that need no photo are offered (Jassim shows no external image).
+ */
+async function connectCardPromotionPlan(offerId: string, actorId: string, market: Market) {
+  const campaign = await campaignPlan(actorId, market, { kind: "CONNECT_CARD", offerId }, "VISIBILITY");
+  if (!("subject" in campaign)) return { copy: [], interestedBuyers: null, suggestedProductId: null, note: campaign.reason ?? "البطاقة غير متاحة للترويج", insights: [], campaign };
+  const title = campaign.subject.title;
+  return {
+    copy: [`${title} — متوفر لدى نشاطنا، اطلبه عبر جاسم.`, `${title}: السعر من موقعنا الموثّق.`],
+    interestedBuyers: null,
+    suggestedProductId: null,
+    note: "الإعلان يعرض بطاقة منتجك الخارجية بسعرها الموثّق من موقعك، والشراء والدفع لدى نشاطك. اختر الموضع والمدة، راجع الإجمالي ثم أكّد؛ لا يُدفع شيء ولا يبدأ الظهور قبل تأكيد الدفع.",
+    insights: [],
+    campaign,
+  };
+}
+
+/** «روّج بطاقة موقعي 1»: the plan card for one Connect card, in the conversation. */
+export async function connectCardPromotionTurn(actorId: string, market: Market, offerId: string, title: string): Promise<Turn> {
+  return turnFor(
+    { kind: "COMMERCE", ownerId: actorId, view: "PROMOTION_TYPE_OPTIONS", step: "CONNECT_CARD_PLAN", connectOfferId: offerId },
+    [offerId],
+    `اختر أين تظهر بطاقة «${title.slice(0, 80)}» ومدة كل موضع، وراجع الإجمالي قبل التأكيد.`,
+    actorId,
+    market,
+  );
 }
 
 async function promotionOptionsForListing(listingId: string | undefined, actorId: string, market: Market, goal?: "SELL_STOCK" | "VISIBILITY", quantity?: number): Promise<Turn> {

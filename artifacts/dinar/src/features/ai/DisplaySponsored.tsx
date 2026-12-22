@@ -10,7 +10,7 @@ import { SmartImage } from "@/ui/Media";
  * nothing while DINAR_JASSIM_ADS is off — then this renders nothing at all. Every card shows the
  * sponsored label; it is never presented as Jassim's own answer. Visual polish: Google UI-15.
  */
-type Card = { slot: number; kind?: "LISTING" | "STORE"; promotionId?: string; businessId?: string; listingId: string; title: string; price: string | null; currency: string; city: string | null; imagePath: string | null; sellerName: string; label: string; path: string };
+type Card = { slot: number; kind?: "LISTING" | "STORE"; promotionId?: string; businessId?: string; connectOfferId?: string; listingId: string; title: string; price: string | null; currency: string; city: string | null; imagePath: string | null; sellerName: string; label: string; path: string };
 
 type Slot = "HERO" | "SIDEBAR" | "TOP_BAR" | "STORE_BOOST" | "FEATURED_STORE" | "CATEGORY_SPONSORSHIP" | "SEASONAL";
 
@@ -205,7 +205,7 @@ function ShelfBlock({ placement, conversationId }: { placement: ShelfSlot; conve
       <div className={hero || banner ? "ai-shelf__row ai-shelf__row--wide" : "ai-shelf__row"}>
         {cards.map((card) => (
           <Link
-            key={`${card.kind ?? "LISTING"}-${card.listingId}`}
+            key={`${card.kind ?? "LISTING"}-${card.promotionId ?? card.listingId}`}
             href={card.path}
             className={hero ? "ai-shelf__card ai-shelf__card--hero" : banner ? "ai-shelf__card ai-shelf__card--banner" : "ai-shelf__card"}
             data-testid="conversation-ad-shelf-card"
@@ -217,7 +217,11 @@ function ShelfBlock({ placement, conversationId }: { placement: ShelfSlot; conve
             <span className="ai-shelf__body">
               <span className="ai-top-bar-ad__label">{card.label}</span>
               <strong className="ai-shelf__title">{card.title}</strong>
-              {card.kind === "STORE" ? (
+              {card.connectOfferId ? (
+                <span className="ai-shelf__meta" data-testid="conversation-ad-shelf-connect">
+                  {card.price ? <span dir="ltr" className="num">{card.price} {card.currency}</span> : null} · {card.sellerName}
+                </span>
+              ) : card.kind === "STORE" ? (
                 <span className="ai-shelf__meta">متجر على جاسم</span>
               ) : card.price ? (
                 <span dir="ltr" className="num ai-shelf__meta">{card.price} {card.currency}</span>

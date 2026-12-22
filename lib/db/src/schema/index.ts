@@ -15,6 +15,7 @@ import {
   bigint,
 } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
+import { connectOffers } from "./connect";
 const dates = () => ({
   createdAt: timestamp("created_at", { withTimezone: true })
     .defaultNow()
@@ -4435,6 +4436,8 @@ export const promotionCampaigns = pgTable(
     idempotencyKey: text("idempotency_key").notNull(),
     /** Jassim Ads (0102): the conversation the seller authorised this campaign in, when there was one. */
     conversationId: text("conversation_id"),
+    /** Connect card ads (0122): the external Connect card a CONNECT_CARD campaign promotes. */
+    connectOfferId: text("connect_offer_id").references((): AnyPgColumn => connectOffers.id),
     ...dates(),
   },
   (t) => [
@@ -4442,7 +4445,7 @@ export const promotionCampaigns = pgTable(
     uniqueIndex("promotion_campaigns_payment_reference_unique").on(t.paymentProviderKey, t.paymentReference).where(sql`${t.paymentReference} IS NOT NULL`),
     index("promotion_campaigns_seller_idx").on(t.sellerId, t.createdAt),
     index("promotion_campaigns_conversation_idx").on(t.conversationId, t.createdAt).where(sql`${t.conversationId} IS NOT NULL`),
-    check("promotion_campaigns_subject_valid", sql`(${t.subjectKind} = 'LISTING' AND ${t.listingId} IS NOT NULL AND ${t.businessId} IS NULL) OR (${t.subjectKind} = 'STORE' AND ${t.businessId} IS NOT NULL AND ${t.listingId} IS NULL)`),
+    check("promotion_campaigns_subject_valid", sql`(${t.subjectKind} = 'LISTING' AND ${t.listingId} IS NOT NULL AND ${t.businessId} IS NULL AND ${t.connectOfferId} IS NULL) OR (${t.subjectKind} = 'STORE' AND ${t.businessId} IS NOT NULL AND ${t.listingId} IS NULL AND ${t.connectOfferId} IS NULL) OR (${t.subjectKind} = 'CONNECT_CARD' AND ${t.businessId} IS NOT NULL AND ${t.listingId} IS NULL AND ${t.connectOfferId} IS NOT NULL)`),
     check("promotion_campaigns_status_valid", sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PARTIAL', 'ENDED', 'CANCELLED', 'PAYMENT_FAILED')`),
     check("promotion_campaigns_payment_status_valid", sql`${t.paymentStatus} IN ('PROVIDER_PENDING', 'PROVIDER_PAID', 'PROVIDER_FAILED', 'PROVIDER_REFUNDED', 'PROVIDER_DISPUTED')`),
     check("promotion_campaigns_live_requires_payment", sql`${t.status} NOT IN ('ACTIVE', 'PARTIAL', 'ENDED') OR ${t.paymentStatus} IN ('PROVIDER_PAID', 'PROVIDER_DISPUTED', 'PROVIDER_REFUNDED')`),
@@ -4481,12 +4484,15 @@ export const storePromotions = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     endedAt: timestamp("ended_at", { withTimezone: true }),
     failureCode: text("failure_code"),
+    /** Connect card ads (0122): the external Connect card this store placement shows, when it is one. */
+    connectOfferId: text("connect_offer_id").references((): AnyPgColumn => connectOffers.id),
     ...dates(),
   },
   (t) => [
     uniqueIndex("store_promotions_one_live_per_placement").on(t.businessId, t.placementSnapshot).where(sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PAUSED')`),
     index("store_promotions_campaign_idx").on(t.campaignId),
     index("store_promotions_serving_idx").on(t.marketId, t.placementSnapshot, t.status, t.expiresAt),
+    index("store_promotions_connect_offer_idx").on(t.connectOfferId).where(sql`${t.connectOfferId} IS NOT NULL`),
     check("store_promotions_placement_valid", sql`${t.placementSnapshot} IN ('HERO', 'SIDEBAR', 'TOP_BAR', 'STORE_BOOST', 'FEATURED_STORE')`),
     check("store_promotions_status_valid", sql`${t.status} IN ('PENDING_PAYMENT', 'ACTIVE', 'PAUSED', 'EXPIRED', 'CANCELLED', 'PAYMENT_FAILED')`),
     check("store_promotions_payment_status_valid", sql`${t.paymentStatus} IN ('PROVIDER_PENDING', 'PROVIDER_PAID', 'PROVIDER_FAILED', 'PROVIDER_REFUNDED', 'PROVIDER_DISPUTED')`),
