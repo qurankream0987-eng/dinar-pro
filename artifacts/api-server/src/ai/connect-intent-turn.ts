@@ -11,6 +11,7 @@ import type { ToolResult } from "./tool-registry";
 import { planDelivery, saidLine } from "../connect/delivery-fallback";
 import { planOrderService, SERVICE_LABEL } from "../connect/order-services";
 import { openRelayRequest, sendToBusiness } from "../connect/hidden-contact";
+import { jassimDriversBusinessName, prizeToDeliver } from "../connect/jassim-drivers";
 import { customerToolsOf, argumentsFor } from "../connect/request-flow";
 import { callConnectTool } from "../connect/api-connector";
 import { marketCapabilityProfiles } from "../connect/capability-profile";
@@ -50,6 +51,15 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
   if (!connectEnabled()) return null;
   // G3: «اطلب من <النشاط>: <الطلب>» and «وين طلبي من النشاطات».
   if (input.actorId && input.market) {
+    // G7: «اطلب سائق جاسم: …» is a request to the market's Jassim-drivers business, through G3.
+    const driverAsk = JASSIM_DRIVER_REQUEST.exec(input.message);
+    if (driverAsk) {
+      const name = await jassimDriversBusinessName(input.marketId);
+      if (!name) return advice("لا يوجد سائق من سائقي جاسم متاح في سوقك الآن. لم أرسل شيئًا.");
+      return executeConnectRequestTurn({ actorId: input.actorId, market: input.market, message: `اطلب من ${name}: ${driverAsk[1]!.trim()}` });
+    }
+    const prize = await executePrizeDeliveryTurn({ actorId: input.actorId, marketId: input.marketId, message: input.message });
+    if (prize) return prize;
     const g3 = await executeConnectRequestTurn({ actorId: input.actorId, market: input.market, message: input.message });
     if (g3) return g3;
     const g6 = await executeHiddenContactTurn({ actorId: input.actorId, market: input.market, message: input.message });
@@ -60,7 +70,11 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
   const routing = await routeConnectIntent({ marketId: input.marketId, message: input.message });
   if (!routing) return executeDeliveryFallbackTurn(input);
   const need = KIND_NEED[routing.intent.kind];
+  // G7: for a delivery, Jassim's own drivers come last, after every connected business.
+  const drivers = routing.intent.kind === "DELIVERY" && input.actorId ? await jassimDriversBusinessName(input.marketId) : null;
+  const driverOption = { label: "اطلب سائق جاسم", message: `اطلب سائق جاسم: ${input.message.trim().slice(0, 300)}` };
   if (routing.status === "NO_MATCH") {
+    if (drivers) return advice(`لا يوجد في سوقك الآن نشاط مربوط يقدّم ${need}، لكن «${drivers}» متاحون. لن أرسل شيئًا قبل تأكيدك.`, [driverOption]);
     // «أبغى برجر» may be a product: the marketplace answers it.
     if (!routing.intent.serviceOnly) return null;
     return advice(`لا يوجد في سوقك الآن نشاط مربوط بجاسم كونكت يقدّم ${need}. لم أرسل طلبك لأي جهة، ولا أملك سعرًا له.`);
@@ -73,6 +87,10 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
   const missingAll = [...new Set(routing.matches[0]!.missing.map((item) => item.slot))];
   const question = missingAll.length ? `\n${missingAll.map((slot) => ASK[slot]).join(" ")}` : "";
   const options = routing.matches.slice(0, 4).map((match) => ({ label: `اطلب من ${match.businessName.slice(0, 24)}`, message: `اطلب من ${match.businessName}: ${input.message.trim().slice(0, 300)}` }));
+  if (drivers) {
+    lines.push(`${lines.length + 1}. ${drivers} (سائقو جاسم)`);
+    options.push(driverOption);
+  }
   return advice(
     `هذه نشاطات مربوطة في سوقك تقدّم ${need}:\n${lines.join("\n")}${said.length ? `\nفهمت من طلبك: ${said.join("، ")}.` : ""}${question}\nالسعر والتنفيذ لدى النشاط نفسه، ولن أرسل شيئًا لأي نشاط قبل تأكيدك.`,
     options,
@@ -211,4 +229,28 @@ export async function executeHiddenContactTurn(input: { actorId: string; market:
   if (sent.status === "NO_OPEN_REQUEST") return advice(businessName ? `لا يوجد لديك طلب مفتوح لدى «${businessName.slice(0, 60)}» أراسله عنه. لم أرسل شيئًا.` : "لا يوجد لديك طلب مفتوح لدى نشاط مربوط أراسله عنه. لم أرسل شيئًا.");
   if (sent.status === "RATE_LIMITED") return advice(`أرسلت رسائل كثيرة إلى «${sent.store}» خلال الساعة الأخيرة. انتظر ردّه أو حاول لاحقًا.`);
   return advice(`أرسلت رسالتك إلى «${sent.store}» دون رقمك${sent.masked ? "، وأخفيت ما يشبه رقمًا أو بريدًا فيها" : ""}. سيصلك ردّه في هذه المحادثة.`);
+}
+
+// ─── G7: Jassim's own drivers, and Bird prizes on the same path ─────────────────────────────────────
+
+const JASSIM_DRIVER_REQUEST = /^\s*(?:جاسم\s+)?اطلب\s+(?:سائق|سايق)\s+جاسم\s*[:：]\s*([\s\S]{3,600})$/u;
+const PRIZE_DELIVERY = /(?:وصل|وصّل|توصيل|يوصل|يجيب|جيب|جيبو|اجيب)\S*\s+(?:لي\s+)?(?:ال)?جائز(?:ت|ه|ة)(?:ي|ي)?/u;
+const PRIZE_DESTINATION = /\s(?:الى|إلى|لـ?)\s*([^\s،,.!؟?][^،,.!؟?]{1,60})$/u;
+
+async function executePrizeDeliveryTurn(input: { actorId: string; marketId: string; message: string }): Promise<Turn | null> {
+  const text = input.message.replace(/[أإآ]/gu, "ا").trim();
+  if (!PRIZE_DELIVERY.test(text)) return null;
+  const prize = await prizeToDeliver(input.actorId, input.marketId);
+  if (!prize) return advice("لا توجد لديك جائزة مادية صالحة للاستلام في هذا السوق. لم أرسل شيئًا.");
+  const origin = prize.store;
+  const destination = PRIZE_DESTINATION.exec(text)?.[1]?.trim();
+  const label = prize.label;
+  if (!destination) return advice(`جائزتك «${label}» لدى «${origin}». إلى أين أوصلها؟ اكتب مثلًا: «وصّل جائزتي الى البيت». لم أرسل شيئًا.`);
+  const request = `ابي توصيل جائزة ${label} من ${origin} الى ${destination}`;
+  const name = await jassimDriversBusinessName(input.marketId);
+  if (!name) return advice(`فهمت: توصيل جائزتك «${label}» من «${origin}» إلى ${destination}. لا يوجد سائق من سائقي جاسم متاح في سوقك الآن. لم أرسل شيئًا.`);
+  return advice(
+    `فهمت: توصيل جائزتك «${label}» من «${origin}» إلى ${destination}. يستلمها السائق بعد أن يتحقق المعلن من رمز جائزتك كالمعتاد، ويغلق التوصيل برمز التسليم الذي يصلك. لن أرسل شيئًا قبل تأكيدك.`,
+    [{ label: "اطلب سائق جاسم", message: `اطلب سائق جاسم: ${request}` }],
+  );
 }

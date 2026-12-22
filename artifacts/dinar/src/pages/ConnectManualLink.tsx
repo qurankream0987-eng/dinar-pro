@@ -13,6 +13,8 @@ type ManualView = {
   details: { details?: string; quantity?: number; pickup?: string; dropoff?: string; time?: string; partySize?: number; type?: "BOOKING" };
   status: string;
   next: string[];
+  /** G7: a Jassim driver closes the request only with the requester's handover code. */
+  handoverRequired?: boolean;
   createdAt: string;
   expiresAt: string;
 };
@@ -33,6 +35,7 @@ export default function ConnectManualLinkPage() {
   const path = `/connect/manual/${encodeURIComponent(token ?? "")}`;
   const [error, setError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
+  const [handoverCode, setHandoverCode] = useState("");
   const view = useQuery({ queryKey: ["connect-manual", token], queryFn: async () => (await api(path)) as ManualView, retry: false });
   // G6: the customer's messages and the business's answers, with no number on either side.
   const thread = useQuery({
@@ -59,7 +62,9 @@ export default function ConnectManualLinkPage() {
   const move = async (status: string) => {
     setError(null);
     try {
-      await api(`${path}/status`, "POST", { status });
+      const needsCode = status === "DELIVERED" && view.data?.handoverRequired;
+      if (needsCode && !/^\d{6}$/u.test(handoverCode)) return setError("اكتب رمز التسليم المكوّن من 6 أرقام كما يعطيك إياه صاحب الطلب");
+      await api(`${path}/status`, "POST", needsCode ? { status, handoverCode } : { status });
       await view.refetch();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذّر تحديث الحالة");
@@ -102,6 +107,12 @@ export default function ConnectManualLinkPage() {
         {data.details.partySize ? <p>العدد: {data.details.partySize}</p> : null}
         <p className="text-sm opacity-70">الحالة: {LABEL[data.status] ?? data.status}</p>
       </Card>
+      {data.handoverRequired && data.next.includes("DELIVERED") ? (
+        <div className="flex items-center gap-2">
+          <label htmlFor="handover-code">رمز التسليم</label>
+          <input id="handover-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="w-28 rounded-md border px-2 py-1" value={handoverCode} onChange={(event) => setHandoverCode(event.target.value.replace(/\D/g, ""))} />
+        </div>
+      ) : null}
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
       <div className="flex flex-wrap gap-2">
         {data.next.map((status) => (

@@ -29,6 +29,7 @@ import { connectAudit, lockOwnedConnectIntegration, type ConnectMarket } from ".
 import { advanceBindingLifecycle, type BindingLifecycle } from "./binding";
 import { isConnectKindHint, suggestKindHint, type ConnectKindHint } from "./capability-profile";
 import type { ProposedTool } from "./api-connector";
+import { HANDOVER_MAX_TRIES, handoverDigest, isJassimDriversPartner, jassimFieldsOf, marketOfPartner, nearestDriver, newHandoverCode, publicDetails, tellDriver, type JassimFields } from "./jassim-drivers";
 
 export const MANUAL_LINK_TTL_MS = 24 * 60 * 60_000;
 export const MANUAL_TOOL_NAME = "placeRequest";
@@ -176,6 +177,19 @@ export async function createManualRequest(integration: { id: string; partnerId: 
     const link = await insertRequest(tx, { integrationId: integration.id, partnerId: integration.partnerId, purpose: "REQUEST", requesterId: context.actorId!, conversationId, details });
     await connectAudit(tx, integration.partnerId, context.actorId!, "CUSTOMER", "CONNECT_MANUAL_REQUEST_SENT", { integrationId: integration.id, requestId: link.id });
     if (conversationId) await say(tx, conversationId, link.id, "SENT");
+    // G7: Jassim's own drivers: the link goes to the nearest available driver, closed by a handover code.
+    if (isJassimDriversPartner(integration.partnerId)) {
+      const marketId = await marketOfPartner(tx, integration.partnerId);
+      const driver = marketId ? await nearestDriver(tx, { marketId, pickup: String((details as Record<string, unknown>).pickup ?? details.details), exclude: [context.actorId!] }) : null;
+      if (!driver) throw connectError(409, "NO_DRIVER_AVAILABLE", "لا يوجد سائق متاح الآن");
+      const code = newHandoverCode();
+      const jassim: JassimFields = { driverId: driver.userId, handoverSha256: handoverDigest(code), tries: 0, declined: [] };
+      await tx.update(connectManualRequests).set({ details: { ...details, _jassim: jassim } }).where(eq(connectManualRequests.id, link.id));
+      await tellDriver(tx, { driverId: driver.userId, marketId: marketId!, requestId: link.id, link: link.link, expiresAt: link.expiresAt, details });
+      if (conversationId)
+        await tx.insert(messages).values({ id: randomUUID(), conversationId, senderId: null, actor: "ASSISTANT", body: `رمز التسليم: ${code}. أعطه للسائق عند الاستلام فقط؛ لا يُغلق الطلب بدونه.`, metadata: { kind: "CONNECT_HANDOVER_CODE", requestId: link.id } });
+      return { requestId: link.id, status: "SENT" as const };
+    }
     await tellOwner(tx, integration.partnerId, link, details);
     // The requester gets the request id and status only; the link belongs to the business.
     return { requestId: link.id, status: "SENT" as const };
@@ -243,26 +257,62 @@ export async function viewManualRequest(token: string) {
   return {
     purpose: row.purpose,
     store: await storeOf(row.partnerId),
-    details: row.details,
+    details: publicDetails(row.details),
     status: row.status,
     next: NEXT[row.status as ManualStatus],
+    // G7 only: the link of a Jassim driver asks for the handover code.
+    ...(jassimFieldsOf(row.details) ? { handoverRequired: true as const } : {}),
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.linkExpiresAt.toISOString(),
   };
 }
 
-export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES) }).strict();
+export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES), handoverCode: z.string().regex(/^\d{6}$/u).optional() }).strict();
 export const ManualLocationInput = z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) }).strict();
 
 /** The business answers through the link. A verification link only accepts or declines. */
 export async function answerManualRequest(token: string, raw: unknown) {
-  const { status } = ManualStatusInput.parse(raw);
+  const { status, handoverCode } = ManualStatusInput.parse(raw);
+  // G7: a Jassim driver closes only with the requester's handover code (a wrong try is kept).
+  const tried = await db.transaction(async (tx) => {
+    const row = await byToken(tx, token, true);
+    const jassim = jassimFieldsOf(row.details);
+    if (!jassim || status !== "DELIVERED" || !NEXT[row.status as ManualStatus].includes("DELIVERED")) return "SKIP" as const;
+    if (jassim.tries >= HANDOVER_MAX_TRIES) return "LOCKED" as const;
+    if (handoverCode && handoverDigest(handoverCode) === jassim.handoverSha256) return "OK" as const;
+    if (!handoverCode) return "MISSING" as const;
+    await tx.update(connectManualRequests).set({ details: { ...(row.details as object), _jassim: { ...jassim, tries: jassim.tries + 1 } }, updatedAt: new Date() }).where(eq(connectManualRequests.id, row.id));
+    return "WRONG" as const;
+  });
+  if (tried === "MISSING") throw connectError(409, "HANDOVER_CODE_REQUIRED", "اطلب رمز التسليم من صاحب الطلب واكتبه");
+  if (tried === "WRONG") throw connectError(409, "HANDOVER_CODE_WRONG", "رمز التسليم غير صحيح");
+  if (tried === "LOCKED") throw connectError(409, "HANDOVER_LOCKED", "تجاوزت محاولات رمز التسليم؛ لم يُغلق الطلب");
   return db.transaction(async (tx) => {
     const row = await byToken(tx, token, true);
     const from = row.status as ManualStatus;
     const allowed = row.purpose === "VERIFICATION" ? (from === "SENT" ? ["ACCEPTED", "DECLINED"] : []) : NEXT[from];
     if (!allowed.includes(status)) throw connectError(409, "STATUS_NOT_ALLOWED", "لا يمكن الانتقال إلى هذه الحالة الآن");
     const now = new Date();
+    const jassim = jassimFieldsOf(row.details);
+    if (jassim && status === "DECLINED") {
+      // G7: a declining driver passes the request to the next one; the requester keeps their code.
+      const marketId = await marketOfPartner(tx, row.partnerId);
+      const declined = [...jassim.declined, jassim.driverId];
+      const facts = publicDetails(row.details);
+      const next = marketId ? await nearestDriver(tx, { marketId, pickup: String(facts.pickup ?? facts.details), exclude: [...declined, row.requesterId ?? ""] }) : null;
+      await tx.update(connectManualRequests).set({ status, updatedAt: now, closedAt: now }).where(eq(connectManualRequests.id, row.id));
+      await connectAudit(tx, row.partnerId, null, "PROVIDER", "CONNECT_MANUAL_STATUS", { integrationId: row.integrationId, requestId: row.id, from, to: status });
+      if (!next) {
+        if (row.conversationId) await say(tx, row.conversationId, row.id, status);
+        return { status, closed: true };
+      }
+      const link = await insertRequest(tx, { integrationId: row.integrationId, partnerId: row.partnerId, purpose: "REQUEST", requesterId: row.requesterId, conversationId: row.conversationId, details: { ...facts, _jassim: { ...jassim, driverId: next.userId, declined } } });
+      await connectAudit(tx, row.partnerId, null, "PROVIDER", "CONNECT_MANUAL_REQUEST_SENT", { integrationId: row.integrationId, requestId: link.id, passedFrom: row.id });
+      await tellDriver(tx, { driverId: next.userId, marketId: marketId!, requestId: link.id, link: link.link, expiresAt: link.expiresAt, details: facts });
+      if (row.conversationId)
+        await tx.insert(messages).values({ id: randomUUID(), conversationId: row.conversationId, senderId: null, actor: "ASSISTANT", body: "اعتذر السائق، فأرسلت طلبك إلى أقرب سائق متاح بعده. رمز التسليم نفسه.", metadata: { kind: "CONNECT_MANUAL_REQUEST_STATUS", requestId: link.id, status: "SENT" } });
+      return { status, closed: true };
+    }
     // A verification link is done once answered; a request closes on decline, delivery or cancel.
     const closes = row.purpose === "VERIFICATION" || CLOSED.includes(status);
     await tx
@@ -301,7 +351,7 @@ export async function requesterManualRequest(actorId: string, requestId: string)
   return {
     requestId: row.id,
     store: await storeOf(row.partnerId),
-    details: row.details,
+    details: publicDetails(row.details),
     status: row.status,
     statusText: MANUAL_STATUS_TEXT[row.status as ManualStatus],
     location: row.latitude === null || row.closedAt ? null : { latitude: row.latitude, longitude: row.longitude, at: row.locationAt!.toISOString() },
@@ -333,6 +383,6 @@ export async function ownerManualRequests(partnerId: string) {
   const now = Date.now();
   return rows.map((row) => {
     const open = !row.closedAt && row.linkExpiresAt.getTime() > now;
-    return { requestId: row.id, purpose: row.purpose, details: row.details, status: row.status, open, link: open ? linkPath(decryptConnectSecret(row.linkCiphertext, row.id)) : null, expiresAt: row.linkExpiresAt.toISOString() };
+    return { requestId: row.id, purpose: row.purpose, details: publicDetails(row.details), status: row.status, open, link: open ? linkPath(decryptConnectSecret(row.linkCiphertext, row.id)) : null, expiresAt: row.linkExpiresAt.toISOString() };
   });
 }
