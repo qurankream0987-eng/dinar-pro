@@ -9,6 +9,7 @@ import { routeConnectIntent, type ConnectIntentKind } from "../connect/intent-ro
 import { SLOT_LABELS, type ConnectSlot } from "../connect/capability-profile";
 import type { ToolResult } from "./tool-registry";
 import { planDelivery, saidLine } from "../connect/delivery-fallback";
+import { planOrderService, SERVICE_LABEL } from "../connect/order-services";
 import { connectTracking, parseRequestFrom, quoteLine, startConnectRequest } from "../connect/request-flow";
 import type { ConnectMarket } from "../connect/partners";
 import { foldArabicLetters } from "./arabic-normalization";
@@ -20,6 +21,7 @@ const KIND_NEED: Record<ConnectIntentKind, string> = {
   DELIVERY: "توصيل",
   FOOD: "طلب طعام",
   BOOKING: "حجز موعد",
+  SERVICE: "خدمة",
 };
 const VIA: Record<string, string> = { TOOL: "مربوط بنظامه", MANUAL_LINK: "عبر الربط اليدوي", WEBSITE: "من موقعه" };
 const ASK: Record<string, string> = {
@@ -46,6 +48,8 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
   if (input.actorId && input.market) {
     const g3 = await executeConnectRequestTurn({ actorId: input.actorId, market: input.market, message: input.message });
     if (g3) return g3;
+    const g5 = await executeOrderServiceTurn({ actorId: input.actorId, marketId: input.marketId, message: input.message });
+    if (g5) return g5;
   }
   const routing = await routeConnectIntent({ marketId: input.marketId, message: input.message });
   if (!routing) return executeDeliveryFallbackTurn(input);
@@ -144,4 +148,20 @@ async function executeDeliveryFallbackTurn(input: { marketId: string; message: s
   const drivers = plan.routes.find((route) => route.via === "JASSIM_DRIVERS");
   if (drivers) options.push({ label: "اطلب سائق جاسم", message: `اطلب سائق جاسم: ${plan.text}` });
   return advice(`فهمت طلب التوصيل: ${said}.\nمن يقدر ينفّذه في سوقك:\n${lines.join("\n")}\nالسعر والتنفيذ لدى المنفّذ نفسه، ولن أرسل شيئًا قبل تأكيدك.`, options);
+}
+
+// ─── G5: Jassim's own orders use connected businesses ──────────────────────────────────────────────
+
+async function executeOrderServiceTurn(input: { actorId: string; marketId: string; message: string }): Promise<Turn | null> {
+  const plan = await planOrderService(input);
+  if (!plan) return null;
+  const service = SERVICE_LABEL[plan.service];
+  if (plan.status === "NO_ORDER") return advice(`لا يوجد لديك طلب مفتوح في هذا السوق أطلب له ${service}. لم أرسل شيئًا.`);
+  if (plan.status === "NO_MATCH") return advice(`لا يوجد في سوقك الآن نشاط مربوط بجاسم كونكت يقدّم ${service} لـ«${plan.title}». لم أرسل طلبك لأي جهة.`);
+  const lines = plan.matches.map((match, index) => `${index + 1}. ${match.businessName} (${match.kindLabel}، ${VIA[match.via] ?? ""})${match.missing.length ? ` — ينقص: ${match.missing.map((item) => item.label).join("، ")}` : ""}`);
+  const options = plan.matches.slice(0, 4).map((match) => ({ label: `اطلب من ${match.businessName.slice(0, 24)}`, message: `اطلب من ${match.businessName}: ${plan.text}` }));
+  return advice(
+    `طلبك «${plan.title}» يحتاج ${service}. هذه نشاطات مربوطة في سوقك تقدّمه:\n${lines.join("\n")}\nلا أشارك شيئًا من بيانات طلبك (السعر أو العنوان أو البائع)؛ يصل النشاط اسم المنتج وما تكتبه أنت فقط، ولن أرسل شيئًا قبل تأكيدك.`,
+    options,
+  );
 }

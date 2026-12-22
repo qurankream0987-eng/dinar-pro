@@ -17,7 +17,7 @@ import { marketCapabilityProfiles, SLOT_LABELS, type ConnectCapabilityProfile, t
 import type { ConnectCapability } from "./binding";
 import { foldArabicLetters, normalizeDigits } from "../ai/arabic-normalization";
 
-export type ConnectIntentKind = Extract<ConnectKindHint, "RIDE" | "DELIVERY" | "FOOD" | "BOOKING">;
+export type ConnectIntentKind = Extract<ConnectKindHint, "RIDE" | "DELIVERY" | "FOOD" | "BOOKING" | "SERVICE">;
 export type ConnectIntent = {
   kind: ConnectIntentKind;
   /** Any one of these, in order of preference. */
@@ -34,6 +34,7 @@ const ORDER: Record<ConnectIntentKind, ConnectCapability[]> = {
   DELIVERY: ["CREATE", "BOOK", "SCHEDULE"],
   FOOD: ["CREATE", "BOOK"],
   BOOKING: ["BOOK", "SCHEDULE", "CREATE"],
+  SERVICE: ["BOOK", "SCHEDULE", "CREATE"],
 };
 const PATTERNS: { kind: ConnectIntentKind; pattern: RegExp; serviceOnly: boolean }[] = [
   // «وصلني» is also «it reached me» («خلص وصلني الغرض؟»): a ride only with a place («من …»، «إلى …»),
@@ -130,4 +131,18 @@ export async function routeConnectIntent(input: { marketId: string; message: str
   }
   const matches = matchProfiles(intent, open);
   return matches.length ? { status: "MATCHED", intent, matches } : { status: "NO_MATCH", intent };
+}
+
+/**
+ * G5: a service a person names explicitly («اطلب من <النشاط>: ابي تركيب الغسالة»): installation, repair,
+ * cleaning, moving. Not part of the general router: a free «ابي فني» stays with the services board.
+ */
+const SERVICE = /(?:^|\s)(?:تركيب|ركب|يركب|تركيبه|صيانه|تصليح|صلح|يصلح|فك|تنظيف|نقل\s+عفش|فني|سباك|كهربائي|نجار|دهان)(?:\s|$)/u;
+export function serviceIntentOf(message: string): ConnectIntent | undefined {
+  const text = fold(message);
+  if (!SERVICE.test(text)) return undefined;
+  const slots: Partial<Record<ConnectSlot, string>> = {};
+  const time = /(?:^|\s)(الحين|الان|اليوم|بكره|بكرا|الليله|الساعه\s+\d{1,2}(?::\d{2})?)(?=\s|$)/u.exec(text)?.[1];
+  if (time) slots.TIME = time.trim();
+  return { kind: "SERVICE", capabilities: ORDER.SERVICE, slots, serviceOnly: true, quoteOnly: QUOTE.test(text) };
 }

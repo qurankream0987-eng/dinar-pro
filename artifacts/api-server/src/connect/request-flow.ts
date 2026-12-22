@@ -20,7 +20,7 @@ import { connectActionConfirmations, connectIntegrations, connectManualRequests,
 import { callConnectTool, type ToolCallResult } from "./api-connector";
 import { capabilityMutates, type ConnectCapability } from "./binding";
 import { marketCapabilityProfiles, slotOf, SLOT_LABELS, type ConnectSlot } from "./capability-profile";
-import { connectIntentOf, type ConnectIntent } from "./intent-router";
+import { connectIntentOf, serviceIntentOf, type ConnectIntent } from "./intent-router";
 import { MANUAL_STATUS_TEXT, type ManualStatus } from "./manual-link";
 import type { ConnectNetwork } from "./network";
 import type { ConnectMarket } from "./partners";
@@ -78,6 +78,7 @@ const ORDER_PREFERENCE: Record<ConnectIntent["kind"], ConnectCapability[]> = {
   DELIVERY: ["CREATE", "BOOK", "SCHEDULE"],
   FOOD: ["CREATE", "BOOK"],
   BOOKING: ["BOOK", "SCHEDULE", "CREATE"],
+  SERVICE: ["BOOK", "SCHEDULE", "CREATE"],
 };
 
 export type ConnectRequestOutcome =
@@ -95,7 +96,8 @@ export function parseRequestFrom(message: string): { businessName: string; reque
 }
 
 export async function startConnectRequest(input: { actorId: string; market: ConnectMarket; businessName: string; request: string; network?: ConnectNetwork; live?: boolean }): Promise<ConnectRequestOutcome> {
-  const intent = connectIntentOf(input.request);
+  // A service is read only here, where the person named the business (G5).
+  const intent = connectIntentOf(input.request) ?? serviceIntentOf(input.request);
   if (!intent) return { status: "NOT_A_REQUEST" };
   const profile = (await marketCapabilityProfiles(input.market.id, 200, "CUSTOMER")).find((item) => item.businessName === input.businessName);
   if (!profile) return { status: "UNKNOWN_BUSINESS", businessName: input.businessName };
