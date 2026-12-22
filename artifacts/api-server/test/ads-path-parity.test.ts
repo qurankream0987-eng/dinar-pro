@@ -186,7 +186,7 @@ async function livePromotions(listingId: string) {
   return db.select().from(listingPromotions).where(eq(listingPromotions.listingId, listingId));
 }
 
-test("AP-01 default routing is unchanged (legacy paths on)", async () => {
+test("AP-01 PR-A1z default routing: both legacy paths are off; their sentences reach the SURFACE card", async () => {
   delete process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER;
   delete process.env.DINAR_ADS_LEGACY_PROMOTION_TURN;
   const conv = await conversation(seller);
@@ -194,9 +194,18 @@ test("AP-01 default routing is unchanged (legacy paths on)", async () => {
   assert.equal(open.status, 200, open.raw);
   assert.ok(open.card, "the SURFACE card answers the opening sentence");
   const plan = await turn(seller, await conversation(seller), "روّج لهذا المنتج");
-  assert.ok(queryKinds(plan).includes("COMMERCE"), `CampaignBuilder still answers the plan sentence: ${queryKinds(plan)}`);
+  assert.ok(!queryKinds(plan).includes("COMMERCE"), `CampaignBuilder no longer answers by default: ${queryKinds(plan)}`);
+  assert.ok(plan.card, `the SURFACE card answers the plan sentence: ${plan.raw}`);
   const prices = await turn(seller, await conversation(seller), "أسعار الترويج");
-  assert.ok(queryKinds(prices).includes("PROMOTION"), `the PROMOTION block still answers its sentence: ${queryKinds(prices)}`);
+  assert.ok(!queryKinds(prices).includes("PROMOTION"), `no PROMOTION block by default: ${queryKinds(prices)}`);
+  // Either path comes back with its flag set to "true".
+  legacy(true, true);
+  const back = await turn(seller, await conversation(seller), "روّج لهذا المنتج");
+  assert.ok(queryKinds(back).includes("COMMERCE"), `CampaignBuilder answers when turned on: ${queryKinds(back)}`);
+  const pricesBack = await turn(seller, await conversation(seller), "أسعار الترويج");
+  assert.ok(queryKinds(pricesBack).includes("PROMOTION"), `the PROMOTION block answers when turned on: ${queryKinds(pricesBack)}`);
+  delete process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER;
+  delete process.env.DINAR_ADS_LEGACY_PROMOTION_TURN;
 });
 
 test("AP-02 parity gaps are facts: SURFACE never activates or charges, and takes no store subject", async () => {

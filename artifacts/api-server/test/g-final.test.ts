@@ -56,6 +56,10 @@ process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the 
 
 requireSafeReplitDevelopmentDatabase("BDINAR_GFINAL_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
+// PR-A1z: J12/J13 walk the Block E promotion review of the older path, now off by default; this
+// suite keeps recording that path. The SURFACE card's equivalents are in ads-path-parity.
+process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = "true";
+process.env.DINAR_ADS_LEGACY_PROMOTION_TURN = "true";
 process.env.DINAR_MODEL_TIMEOUT_MS = "400";
 const providerConfigured = Boolean(process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY || process.env.OPENROUTER_API_KEY || process.env.GROQ_API_KEY);
 const sentinelFile = process.env.BDINAR_LOG_SENTINELS_FILE;

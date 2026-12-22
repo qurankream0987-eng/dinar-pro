@@ -452,6 +452,9 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: real interest marked re
 });
 
 test("GSFM-02 a store owner: «روّج لمتجري» opens the store builder with display placements only", async () => {
+  // PR-A1z: the store builder of the older CampaignBuilder, now off by default; the SURFACE store card
+  // is covered by ads-path-parity AP-08.
+  process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = "true";
   const owner = await account("gstore");
   const storeId = randomUUID();
   await publish(owner, `منتج متجر النور ${run}`);
