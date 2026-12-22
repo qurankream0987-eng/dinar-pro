@@ -18,6 +18,7 @@
  *    confirmation before it changes any row.
  */
 
+import { legacyCampaignBuilderEnabled } from "../../lib/jassim-ads.ts";
 import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
 import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "../../lib/ads/unused-days-refund.ts";
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
@@ -1222,10 +1223,10 @@ export async function adsCampaignConversationTurn(input: {
     return null;
   }
   const resolved: AdsConversationAction = action ?? { kind: "OPEN", campaignType: "PRODUCT" };
-  // A store is promoted through its own plan (HERO/SIDEBAR options and commerce analytics), so the
-  // store sentence keeps the routing it already had. This builder serves listing subjects only —
-  // unless the seller named a shelf shape, which is served by the shared shelf.
-  if (resolved.kind === "OPEN" && resolved.campaignType === "STORE" && !shelfNamed) return null;
+  // While the older CampaignBuilder is on, a store sentence keeps its store plan there (HERO/SIDEBAR
+  // options and commerce analytics) unless the seller named a shelf shape. With it off (PR-A1a),
+  // this card serves the store too: store placements, catalog price, wallet payment.
+  if (resolved.kind === "OPEN" && resolved.campaignType === "STORE" && !shelfNamed && legacyCampaignBuilderEnabled()) return null;
 
   const catalog = await adsCatalogRows(input.market.id);
   if (!catalog.length) {
