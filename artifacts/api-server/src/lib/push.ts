@@ -10,9 +10,17 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, asc, eq, inArray, notInArray, sql } from "drizzle-orm";
+import {
+  DEAL_INBOX_LINK,
+  dealThreadLink,
+  safeDeepLink,
+} from "@workspace/global";
 import { db, pushPreferences, pushTokens } from "@workspace/db";
+import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "./auth-rate-limiter";
 import { logger, serializeSafeError } from "./logger";
 import type { NotificationTemplateKey } from "./notifications";
+
+export { DEAL_INBOX_LINK, dealThreadLink, safeDeepLink };
 
 export const PUSH_DEVICE_CAP = 10;
 export const PUSH_PLATFORMS = ["WEB", "ANDROID", "IOS"] as const;
@@ -21,14 +29,6 @@ export const PUSH_CATEGORIES = ["ACCOUNT", "TRUST", "SUPPORT", "BUYER_INTEREST",
 export type PushCategory = (typeof PUSH_CATEGORIES)[number];
 
 const TOKEN = /^[^\s]{20,4096}$/;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** The deal inbox inside the unified chat (deal thread PR-5). */
-export const DEAL_INBOX_LINK = "/ai?openSurface=deals";
-export function dealThreadLink(inquiryId?: string): string {
-  return inquiryId && UUID_RE.test(inquiryId)
-    ? `${DEAL_INBOX_LINK}&inquiryId=${inquiryId.toLowerCase()}`
-    : DEAL_INBOX_LINK;
-}
 
 /** Category, generic text and in-app link per template. The link uses at most one validated id. */
 const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; title: string; body: string; link: (data: Record<string, string>) => string }> = {
@@ -46,14 +46,7 @@ const PUSH_TEMPLATES: Record<NotificationTemplateKey, { category: PushCategory; 
   DEAL_EXPIRING: { category: "DEALS", title: "جاسم", body: "محادثة صفقة ستُغلق قريبًا لعدم وجود رسائل", link: (d) => dealThreadLink(d.inquiryId) },
 };
 
-/** Only allowlisted same-origin app paths; anything else falls back to the home screen. */
-export function safeDeepLink(path: string): string {
-  if (path === DEAL_INBOX_LINK) return path;
-  if (/^\/ai\?openSurface=deals&inquiryId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path)) return path;
-  return /^\/(?:account|offers\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(path) ? path : "/";
-}
-
-export type PushMessage = { title: string; body: string; link: string; category: PushCategory };
+export type PushMessage = { title: string; body: string; link: string; category: PushCategory; tag?: string };
 export type PushTransport = {
   /** Returns the tokens the push service reported as permanently invalid (to be pruned). */
   send(tokens: string[], message: PushMessage): Promise<{ sent: number; invalidTokens: string[] }>;
@@ -171,6 +164,10 @@ export async function setPushPreferences(userId: string, changes: Partial<Record
 
 let cachedTransport: PushTransport | null | undefined;
 /** Loads firebase-admin lazily. Absent package or credentials → no transport (nothing is sent). */
+export async function getDefaultPushTransport(): Promise<PushTransport | null> {
+  return firebaseTransport();
+}
+
 async function firebaseTransport(): Promise<PushTransport | null> {
   if (cachedTransport !== undefined) return cachedTransport;
   const credentials = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
@@ -187,8 +184,15 @@ async function firebaseTransport(): Promise<PushTransport | null> {
         const response = await messaging.sendEachForMulticast({
           tokens,
           notification: { title: message.title, body: message.body },
-          data: { link: message.link, category: message.category },
-          webpush: { fcmOptions: { link: message.link } },
+          data: {
+            link: message.link,
+            category: message.category,
+            ...(message.tag ? { tag: message.tag } : {}),
+          },
+          webpush: {
+            fcmOptions: { link: message.link },
+            ...(message.tag ? { notification: { tag: message.tag } } : {}),
+          },
         });
         const invalidTokens = tokens.filter((_, i) => {
           const code = response.responses[i]?.error?.code;
@@ -206,6 +210,8 @@ async function firebaseTransport(): Promise<PushTransport | null> {
 
 const PUSH_RATE_LIMIT_DEFAULT_MAX = 8;
 const PUSH_RATE_LIMIT_DEFAULT_WINDOW_MS = 10 * 60_000;
+const PUSH_RATE_LIMIT_GLOBAL_HOUR_DEFAULT_MAX = 20;
+const PUSH_RATE_LIMIT_GLOBAL_HOUR_SECONDS = 60 * 60;
 const recentPushSends = new Map<string, number[]>();
 
 /** Tests only: clears the in-memory per-recipient push throttle window. */
@@ -233,6 +239,42 @@ export function shouldThrottlePush(
   return false;
 }
 
+/**
+ * Shared Postgres-backed push throttle (survives restarts and works across replicas).
+ * Uses the existing auth_rate_limit_buckets table:
+ * - per (recipientId, category) cap: PUSH_RATE_LIMIT_MAX (default 8) per window (default 10m)
+ * - global per-recipient hourly cap: PUSH_RATE_LIMIT_GLOBAL_HOUR_MAX (default 20) per hour
+ */
+export async function shouldThrottlePushPersistent(
+  recipientId: string,
+  category: PushCategory,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  const max = Math.max(1, Number(env.PUSH_RATE_LIMIT_MAX || PUSH_RATE_LIMIT_DEFAULT_MAX) || PUSH_RATE_LIMIT_DEFAULT_MAX);
+  const windowMs = Math.max(1_000, Number(env.PUSH_RATE_LIMIT_WINDOW_MS || PUSH_RATE_LIMIT_DEFAULT_WINDOW_MS) || PUSH_RATE_LIMIT_DEFAULT_WINDOW_MS);
+  const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+  const globalMax = Math.max(1, Number(env.PUSH_RATE_LIMIT_GLOBAL_HOUR_MAX || PUSH_RATE_LIMIT_GLOBAL_HOUR_DEFAULT_MAX) || PUSH_RATE_LIMIT_GLOBAL_HOUR_DEFAULT_MAX);
+
+  try {
+    const categoryBlocked = await consumeRateLimit(
+      [{ scope: AUTH_RATE_LIMIT_SCOPE.pushSendCategory, value: `${recipientId}:${category}` }],
+      windowSeconds,
+      max,
+    );
+    if (categoryBlocked) return true;
+    const globalBlocked = await consumeRateLimit(
+      [{ scope: AUTH_RATE_LIMIT_SCOPE.pushSendGlobalHour, value: recipientId }],
+      PUSH_RATE_LIMIT_GLOBAL_HOUR_SECONDS,
+      globalMax,
+    );
+    return globalBlocked !== null;
+  } catch (error) {
+    // Only fall back to in-memory throttle if signing key/DB is unavailable in an isolated context.
+    logger.warn({ event: "dinar_push_throttle_fallback", ...serializeSafeError(error) }, "Push persistent throttle unavailable; using memory fallback");
+    return shouldThrottlePush(recipientId, category, Date.now(), env);
+  }
+}
+
 export type PushOutcome =
   | { status: "DISABLED" | "OPTED_OUT" | "NO_DEVICES" | "NOT_CONFIGURED" | "INVALID" | "RATE_LIMITED" }
   | { status: "SENT"; sent: number; pruned: number }
@@ -249,7 +291,10 @@ export async function sendPushForNotification(
     if (!template) return { status: "INVALID" };
     const prefs = await getPushPreferences(input.recipientId);
     if (!prefs[template.category]) return { status: "OPTED_OUT" };
-    if (shouldThrottlePush(input.recipientId, template.category, deps.nowMs, deps.env)) {
+    const throttled = deps.nowMs !== undefined
+      ? shouldThrottlePush(input.recipientId, template.category, deps.nowMs, deps.env)
+      : await shouldThrottlePushPersistent(input.recipientId, template.category, deps.env);
+    if (throttled) {
       logger.info({ event: "dinar_push_rate_limited", template: input.templateKey, category: template.category }, "DINAR push rate limited");
       return { status: "RATE_LIMITED" };
     }
