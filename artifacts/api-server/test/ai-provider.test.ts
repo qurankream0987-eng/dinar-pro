@@ -130,7 +130,7 @@ await test("Gemma protocol version 1 is accepted, while unsupported versions and
 });
 
 await test("Cloudflare Gemma keeps conversation affinity and measures first streamed token and cached input", async () => {
-  const keys = ["NODE_ENV", "DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "DINAR_CLOUDFLARE_AI_API_TOKEN", "DINAR_DEPLOYMENT_ENV", "REPLIT_DEPLOYMENT", "RAILWAY_ENVIRONMENT"];
+  const keys = ["NODE_ENV", "DINAR_AI_STREAMING", "DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "DINAR_CLOUDFLARE_AI_API_TOKEN", "DINAR_DEPLOYMENT_ENV", "REPLIT_DEPLOYMENT", "RAILWAY_ENVIRONMENT"];
   const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
   const originalFetch = globalThis.fetch;
   let capturedAffinity: string | null = null;
@@ -147,6 +147,7 @@ await test("Cloudflare Gemma keeps conversation affinity and measures first stre
   };
   try {
     process.env.NODE_ENV = "development";
+    process.env.DINAR_AI_STREAMING = "true";
     process.env.DINAR_CLOUDFLARE_AI_ACCOUNT_ID = "a".repeat(32);
     process.env.DINAR_CLOUDFLARE_AI_API_TOKEN = "test-only-cloudflare-token";
     for (const key of ["DINAR_DEPLOYMENT_ENV", "REPLIT_DEPLOYMENT", "RAILWAY_ENVIRONMENT"]) delete process.env[key];
