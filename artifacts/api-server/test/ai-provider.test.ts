@@ -259,6 +259,11 @@ await test("the dinarConversationTurn tool schema states every bound DINAR's Zod
   const properties = MODEL_TOOL.parameters.properties as Record<string, any>;
   const base = { responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.5, conversationalReply: "رد" };
   const accepts = (patch: Record<string, unknown>) => ModelTurnOutput.safeParse({ ...base, ...patch }).success;
+  // Gemma may include the protocol revision at the root; this one metadata field is safe.
+  assert.deepEqual(properties.version.enum, [1]);
+  assert.ok(accepts({ version: 1 }));
+  assert.ok(!accepts({ version: 2 }));
+  assert.ok(!ModelTurnOutput.safeParse({ ...base, unexpected: true }).success);
   const text = (length: number) => "س".repeat(length);
   assert.equal(properties.intent.maxLength, 60);
   assert.ok(accepts({ intent: text(60) }) && !accepts({ intent: text(61) }));
@@ -279,7 +284,10 @@ await test("the dinarConversationTurn tool schema states every bound DINAR's Zod
   // DeepSeek receives the bounded schema verbatim.
   return withDeepSeek([deepseekBody({ tool_calls: [turnCall(JSON.stringify(base))] }, "tool_calls")], async (gateway, requests) => {
     await interpretWithModel(gateway, "س", {}, 5_000);
-    assert.equal(JSON.parse(String(requests[0]!.init?.body)).tools[0].function.parameters.properties.intent.maxLength, 60);
+    const toolSchema = JSON.parse(String(requests[0]!.init?.body)).tools[0].function.parameters;
+    assert.equal(toolSchema.properties.intent.maxLength, 60);
+    assert.deepEqual(toolSchema.properties.version.enum, [1]);
+    assert.equal(toolSchema.additionalProperties, false);
   });
 });
 
