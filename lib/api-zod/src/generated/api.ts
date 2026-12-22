@@ -10491,11 +10491,26 @@ export const GetConnectOAuthStatusParams = zod.object({
   "id": zod.uuid()
 })
 
+export const getConnectOAuthStatusResponseDeclaredScopesItemScopeRegExp = new RegExp('^[A-Za-z0-9._:/-]{1,100}$');
+export const getConnectOAuthStatusResponseDeclaredScopesItemCapabilitiesMax = 14;
+
+export const getConnectOAuthStatusResponseDeclaredScopesMax = 10;
+
+export const getConnectOAuthStatusResponseGrantedScopesItemRegExp = new RegExp('^[A-Za-z0-9._:/-]{1,100}$');
+export const getConnectOAuthStatusResponseGrantedScopesMax = 10;
+
+
+
 export const GetConnectOAuthStatusResponse = zod.object({
   "connected": zod.boolean(),
   "canRefresh": zod.boolean(),
   "expiresAt": zod.union([zod.null(),zod.coerce.date()]),
-  "scope": zod.union([zod.literal("catalog.read"),zod.null()])
+  "scope": zod.union([zod.literal("catalog.read"),zod.null()]),
+  "declaredScopes": zod.array(zod.object({
+  "scope": zod.string().regex(getConnectOAuthStatusResponseDeclaredScopesItemScopeRegExp),
+  "capabilities": zod.array(zod.string()).max(getConnectOAuthStatusResponseDeclaredScopesItemCapabilitiesMax)
+})).max(getConnectOAuthStatusResponseDeclaredScopesMax).optional(),
+  "grantedScopes": zod.array(zod.string().regex(getConnectOAuthStatusResponseGrantedScopesItemRegExp)).max(getConnectOAuthStatusResponseGrantedScopesMax).optional()
 })
 
 
@@ -10704,7 +10719,11 @@ export const createConnectIntegrationBodyOauthAuthorizationEndpointMax = 500;
 export const createConnectIntegrationBodyOauthTokenEndpointMax = 500;
 
 export const createConnectIntegrationBodyOauthClientIdRegExp = new RegExp('^[A-Za-z0-9._~-]{1,200}$');
-export const createConnectIntegrationBodyOauthScopesMax = 1;
+export const createConnectIntegrationBodyOauthScopesItemRegExp = new RegExp('^[A-Za-z0-9._:/-]{1,100}$');
+export const createConnectIntegrationBodyOauthScopesMax = 10;
+
+export const createConnectIntegrationBodyOauthScopeCapabilitiesItemRegExp = new RegExp('^[A-Z]{2,16}$');
+export const createConnectIntegrationBodyOauthScopeCapabilitiesMaxOne = 14;
 
 export const createConnectIntegrationBodyWebsiteCategoryIdMax = 80;
 
@@ -10727,7 +10746,8 @@ export const CreateConnectIntegrationBody = zod.object({
   "authorizationEndpoint": zod.url().max(createConnectIntegrationBodyOauthAuthorizationEndpointMax),
   "tokenEndpoint": zod.url().max(createConnectIntegrationBodyOauthTokenEndpointMax),
   "clientId": zod.string().regex(createConnectIntegrationBodyOauthClientIdRegExp),
-  "scopes": zod.array(zod.literal("catalog.read")).min(1).max(createConnectIntegrationBodyOauthScopesMax)
+  "scopes": zod.array(zod.string().regex(createConnectIntegrationBodyOauthScopesItemRegExp)).min(1).max(createConnectIntegrationBodyOauthScopesMax),
+  "scopeCapabilities": zod.record(zod.string(), zod.array(zod.string().regex(createConnectIntegrationBodyOauthScopeCapabilitiesItemRegExp)).min(1).max(createConnectIntegrationBodyOauthScopeCapabilitiesMaxOne)).optional()
 }).optional(),
   "websiteCategoryId": zod.string().min(1).max(createConnectIntegrationBodyWebsiteCategoryIdMax).optional(),
   "reviewedTools": zod.array(zod.object({

@@ -42,9 +42,18 @@ export const CONNECT_CAPABILITIES = [
 export const CONNECT_MCP_CATALOG_TOOL = "catalog.read_snapshot" as const;
 export const CONNECT_MCP_CATALOG_INPUT_SCHEMA = Object.freeze({ additionalProperties: false, properties: Object.freeze({}), type: "object" });
 export const CONNECT_MCP_CATALOG_INPUT_SHA256 = "99334726611ccf58a148b0814696bfa6fe08c1b2d027e946beccf5a74331c9aa" as const;
+export const CONNECT_OAUTH_SCOPE = /^[A-Za-z0-9._:/-]{1,100}$/;
+/**
+ * OAuth for a connector. The catalog kinds (OAUTH, MCP) keep the single read scope catalog.read.
+ * An API connector declares its own scopes, each with the DINAR capabilities it covers
+ * (Connect PR-5): the owner sees them before starting, a write capability is covered only by a
+ * scope declared with it, and an undeclared scope is never requested or accepted.
+ */
 export const ConnectOAuthConfiguration = z.object({
   authorizationEndpoint: z.string().url().max(500), tokenEndpoint: z.string().url().max(500),
-  clientId: z.string().regex(/^[A-Za-z0-9._~-]{1,200}$/), scopes: z.array(z.literal("catalog.read")).length(1),
+  clientId: z.string().regex(/^[A-Za-z0-9._~-]{1,200}$/),
+  scopes: z.array(z.string().regex(CONNECT_OAUTH_SCOPE)).min(1).max(10),
+  scopeCapabilities: z.record(z.string().regex(CONNECT_OAUTH_SCOPE), z.array(z.string().regex(/^[A-Z]{2,16}$/)).min(1).max(14)).optional(),
 }).strict();
 export const ConnectIntegrationInput = z
   .object({
@@ -85,8 +94,16 @@ export const ConnectIntegrationInput = z
     if (input.kind === "MCP" && (input.mode !== "SIMULATION_ONLY" || input.reviewedTools?.length !== 1 ||
         input.reviewedTools[0]?.name !== CONNECT_MCP_CATALOG_TOOL || input.reviewedTools[0]?.inputSchemaSha256 !== CONNECT_MCP_CATALOG_INPUT_SHA256))
       ctx.addIssue({ code: "custom", message: "MCP requires the fixed reviewed read-only catalog contract" });
-    if (!["OAUTH", "MCP"].includes(input.kind) && input.oauth)
-      ctx.addIssue({ code: "custom", message: "OAuth configuration belongs only to OAuth integrations" });
+    if (!["OAUTH", "MCP", "API"].includes(input.kind) && input.oauth)
+      ctx.addIssue({ code: "custom", message: "OAuth configuration belongs only to OAuth, MCP or API integrations" });
+    if (input.oauth && ["OAUTH", "MCP"].includes(input.kind) && (input.oauth.scopes.length !== 1 || input.oauth.scopes[0] !== "catalog.read" || input.oauth.scopeCapabilities))
+      ctx.addIssue({ code: "custom", message: "Catalog OAuth requests exactly the catalog.read scope" });
+    if (input.oauth && input.kind === "API") {
+      const declared = input.oauth.scopeCapabilities ?? {};
+      if (!input.endpointUrl || new Set(input.oauth.scopes).size !== input.oauth.scopes.length ||
+          Object.keys(declared).length !== input.oauth.scopes.length || !input.oauth.scopes.every((scope) => Object.hasOwn(declared, scope)))
+        ctx.addIssue({ code: "custom", message: "API OAuth declares every scope once, each with the capabilities it covers" });
+    }
   });
 export const ConnectReviewInput = z
   .object({
@@ -304,7 +321,12 @@ export const ConnectFinanceCommand = z
     resolution: z.enum(["RESTORE_SUPPORTED_STATE", "REVERSE"]).optional(),
   })
   .strict();
-export const ConnectOAuthStatusSchema = z.object({ connected: z.boolean(), canRefresh: z.boolean(), expiresAt: z.string().datetime().nullable(), scope: z.literal("catalog.read").nullable() }).strict();
+export const ConnectOAuthStatusSchema = z.object({
+  connected: z.boolean(), canRefresh: z.boolean(), expiresAt: z.string().datetime().nullable(), scope: z.literal("catalog.read").nullable(),
+  // API connectors (PR-5): what the connector declares, shown before starting, and what the provider granted.
+  declaredScopes: z.array(z.object({ scope: z.string().regex(CONNECT_OAUTH_SCOPE), capabilities: z.array(z.string()).max(14) }).strict()).max(10).optional(),
+  grantedScopes: z.array(z.string().regex(CONNECT_OAUTH_SCOPE)).max(10).optional(),
+}).strict();
 export type ConnectOAuthStatus = z.infer<typeof ConnectOAuthStatusSchema>;
 export const ConnectCatalogSyncInput = z.object({ confirm: z.literal(true), expectedRevision: z.number().int().positive() }).strict();
 export const ConnectSiteCommandInput = z.object({ confirm: z.literal(true) }).strict();

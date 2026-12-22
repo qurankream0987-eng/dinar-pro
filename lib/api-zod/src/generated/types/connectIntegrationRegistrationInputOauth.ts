@@ -5,6 +5,7 @@
  * DINAR general marketplace API with seller-defined listing prices
  * OpenAPI spec version: 0.1.0
  */
+import type { ConnectIntegrationRegistrationInputOauthScopeCapabilities } from './connectIntegrationRegistrationInputOauthScopeCapabilities';
 
 export type ConnectIntegrationRegistrationInputOauth = {
   /** @maxLength 500 */
@@ -15,7 +16,9 @@ export type ConnectIntegrationRegistrationInputOauth = {
   clientId: string;
   /**
      * @minItems 1
-     * @maxItems 1
+     * @maxItems 10
+     * @items.pattern ^[A-Za-z0-9._:/-]{1,100}$
      */
-  scopes: 'catalog.read'[];
+  scopes: string[];
+  scopeCapabilities?: ConnectIntegrationRegistrationInputOauthScopeCapabilities;
 };

@@ -6196,6 +6196,8 @@ export const ConnectIntegrationRegistrationInputMode = {
   LIVE: 'LIVE',
 } as const;
 
+export type ConnectIntegrationRegistrationInputOauthScopeCapabilities = {[key: string]: string[]};
+
 export type ConnectIntegrationRegistrationInputOauth = {
   /** @maxLength 500 */
   authorizationEndpoint: string;
@@ -6205,9 +6207,11 @@ export type ConnectIntegrationRegistrationInputOauth = {
   clientId: string;
   /**
      * @minItems 1
-     * @maxItems 1
+     * @maxItems 10
+     * @items.pattern ^[A-Za-z0-9._:/-]{1,100}$
      */
-  scopes: 'catalog.read'[];
+  scopes: string[];
+  scopeCapabilities?: ConnectIntegrationRegistrationInputOauthScopeCapabilities;
 };
 
 export type ConnectIntegrationRegistrationInputReviewedToolsItem = {
@@ -7005,11 +7009,25 @@ export interface ConnectCatalogSyncRequest {
   expectedRevision: number;
 }
 
+export type ConnectOAuthStatusDeclaredScopesItem = {
+  /** @pattern ^[A-Za-z0-9._:/-]{1,100}$ */
+  scope: string;
+  /** @maxItems 14 */
+  capabilities: string[];
+};
+
 export interface ConnectOAuthStatus {
   connected: boolean;
   canRefresh: boolean;
   expiresAt: null | string;
   scope: 'catalog.read' | null;
+  /** @maxItems 10 */
+  declaredScopes?: ConnectOAuthStatusDeclaredScopesItem[];
+  /**
+     * @maxItems 10
+     * @items.pattern ^[A-Za-z0-9._:/-]{1,100}$
+     */
+  grantedScopes?: string[];
 }
 
 export type ConnectCatalogReceiptWebsiteStatus = typeof ConnectCatalogReceiptWebsiteStatus[keyof typeof ConnectCatalogReceiptWebsiteStatus];
