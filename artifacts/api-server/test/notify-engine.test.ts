@@ -30,13 +30,14 @@ test("every catalog event renders Arabic lock-screen-safe copy and allowlisted l
       orderId: ID_1,
       adId: ID_1,
       integrationId: ID_1,
-      listingTitle: "غسالة LG نظيفة جدًا بحالة ممتازة للاستعمال المنزلي",
+      listingTitle: "غسالة LG سرية",
       planName: "Go",
     });
     assert.ok(r.title.length > 0 && r.title.length <= 40, `Title bounds violated for ${key}: ${r.title}`);
     assert.ok(r.body.length > 0 && r.body.length <= 90, `Body bounds violated for ${key}: ${r.body}`);
     assert.equal(safeDeepLink(r.link), r.link, `Unsafe link for ${key}: ${r.link}`);
     assert.doesNotMatch(`${r.title} ${r.body}`, /whop/i, `Must never mention Whop in ${key}`);
+    assert.doesNotMatch(`${r.title} ${r.body}`, /غسالة|LG|سرية/, `Must never include listing name in ${key}`);
   }
 });
 
@@ -148,10 +149,35 @@ test("notify() enforces flags, owner guard, mute, dedupe, throttle, quiet hours,
   assert.deepEqual(prunedTokens, ["tok-dead-123456789012345"]);
   assert.equal(sentMessages[0]!.tag, `deal:${ID_1}`);
 
-  // 5. Duplicate within 10 min -> deduped
-  const [rDeduped] = await notify("deal.message_new", ["u1"], { inquiryId: ID_1 }, {
+  // 5a. Second deal message is NOT dropped: updates same tag with count=2
+  const updatedTitles: string[] = [];
+  const [rSecondMsg] = await notify("deal.message_new", ["u1"], { inquiryId: ID_1 }, {
     env: baseEnv,
     nowMs: nightAmman + 60_000,
+    isMuted: async () => false,
+    isThrottled: async () => false,
+    getTokens: async () => ["tok-valid-123456789012345"],
+    transport: { async send(_t, msg) { updatedTitles.push(msg.title); return { sent: 1, invalidTokens: [] }; } },
+    recordLog: (e) => { logs.push(e); },
+  });
+  assert.equal(rSecondMsg!.outcome, "sent");
+  assert.equal(updatedTitles[0], "رسالتان جديدتان");
+  assert.equal(renderNotification("deal.message_new", { count: 3 }).title, "3 رسائل جديدة");
+  assert.equal(renderNotification("deal.message_new", { count: 11 }).title, "11 رسالة جديدة");
+
+  // 5b. Non-collapsible duplicate within 10 min -> deduped
+  await notify("deal.agreement_pending", ["u1"], { inquiryId: ID_1 }, {
+    env: baseEnv,
+    nowMs: nightAmman + 60_000,
+    isMuted: async () => false,
+    isThrottled: async () => false,
+    getTokens: async () => ["tok-valid-123456789012345"],
+    transport: { async send() { return { sent: 1, invalidTokens: [] }; } },
+    recordLog: (e) => { logs.push(e); },
+  });
+  const [rDeduped] = await notify("deal.agreement_pending", ["u1"], { inquiryId: ID_1 }, {
+    env: baseEnv,
+    nowMs: nightAmman + 90_000,
     isMuted: async () => false,
     isThrottled: async () => false,
     recordLog: (e) => { logs.push(e); },

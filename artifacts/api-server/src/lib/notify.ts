@@ -18,6 +18,7 @@
  */
 import { and, eq, inArray } from "drizzle-orm";
 import { db, pushTokens } from "@workspace/db";
+import { AUTH_RATE_LIMIT_SCOPE, consumeRateLimit } from "./auth-rate-limiter";
 import { logger, serializeSafeError } from "./logger";
 import {
   NOTIFY_CATALOG,
@@ -111,11 +112,13 @@ export type NotifyDeps = {
 };
 
 const inMemoryDedupe = new Map<string, number>();
+const inMemoryCollapse = new Map<string, { count: number; expiresAt: number }>();
 const inMemoryLog: NotifyLogEntry[] = [];
 
-/** Tests only: clears in-memory dedupe and log buffers. */
+/** Tests only: clears in-memory dedupe, collapse counts, and log buffers. */
 export function resetNotifyStateForTests(): void {
   inMemoryDedupe.clear();
+  inMemoryCollapse.clear();
   inMemoryLog.length = 0;
 }
 
@@ -180,6 +183,38 @@ function checkAndMarkDedupe(
   if (prev !== undefined && nowMs - prev < windowMs) return true;
   store.set(key, nowMs);
   return false;
+}
+
+/**
+ * Persistent 10-minute deduplication backed by Postgres auth_rate_limit_buckets,
+ * so it works across replicas and survives restarts (matches shouldThrottlePushPersistent).
+ */
+export async function isDuplicatePersistent(
+  key: string,
+  nowMs = Date.now(),
+  windowMs = DEDUPE_WINDOW_MS,
+  fallbackStore: Map<string, number> = inMemoryDedupe,
+): Promise<boolean> {
+  const windowSeconds = Math.max(1, Math.ceil(windowMs / 1000));
+  try {
+    const blocked = await consumeRateLimit(
+      [{ scope: AUTH_RATE_LIMIT_SCOPE.pushDedupe, value: key }],
+      windowSeconds,
+      1,
+    );
+    return blocked !== null;
+  } catch (error) {
+    logger.warn({ event: "dinar_notify_dedupe_fallback", ...serializeSafeError(error) }, "Persistent dedupe unavailable; using memory fallback");
+    return checkAndMarkDedupe(fallbackStore, key, nowMs, windowMs);
+  }
+}
+
+function nextCollapseCount(key: string, nowMs: number, explicitCount?: number): number {
+  if (typeof explicitCount === "number" && explicitCount > 0) return explicitCount;
+  const existing = inMemoryCollapse.get(key);
+  const next = existing && existing.expiresAt > nowMs ? existing.count + 1 : 1;
+  inMemoryCollapse.set(key, { count: next, expiresAt: nowMs + DEDUPE_WINDOW_MS });
+  return next;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -299,16 +334,27 @@ export async function notify(
         continue;
       }
 
-      // 4. Deduplication (10 min window per event + entityId + recipientId)
-      const dedupeKey = `${event}:${rendered.entityId ?? ""}:${recipientId}`;
-      if (checkAndMarkDedupe(dedupeStore, dedupeKey, nowMs)) {
-        await log("deduped");
-        results.push({ recipientId, outcome: "deduped", sent: 0, pruned: 0 });
-        continue;
+      // 4. Deduplication (Postgres-backed 10 min window).
+      //    Collapsible deal messages are NOT dropped: they update the existing notification via `tag`
+      //    with the message count up to the existing per-category cap (default 8 / 10 min).
+      let messageToRender = rendered;
+      if (spec.collapseMessages) {
+        const count = nextCollapseCount(`${event}:${rendered.entityId ?? ""}:${recipientId}`, nowMs, data.count);
+        messageToRender = renderNotification(event, { ...data, count });
+      } else {
+        const dedupeKey = `${event}:${rendered.entityId ?? ""}:${recipientId}`;
+        const dup = deps.dedupeStore
+          ? checkAndMarkDedupe(deps.dedupeStore, dedupeKey, nowMs)
+          : await isDuplicatePersistent(dedupeKey, nowMs, DEDUPE_WINDOW_MS, dedupeStore);
+        if (dup) {
+          await log("deduped");
+          results.push({ recipientId, outcome: "deduped", sent: 0, pruned: 0 });
+          continue;
+        }
       }
 
       // 5. Digest events never push immediately (collected for C updates card)
-      if (rendered.priority === "digest" || !rendered.channels.includes("P")) {
+      if (messageToRender.priority === "digest" || !messageToRender.channels.includes("P")) {
         await log("deferred");
         results.push({ recipientId, outcome: "deferred", sent: 0, pruned: 0 });
         continue;
@@ -316,8 +362,8 @@ export async function notify(
 
       // 6. Rate limit (shared Postgres bucket by default)
       const throttled = deps.isThrottled
-        ? await deps.isThrottled(recipientId, rendered)
-        : await shouldThrottlePushPersistent(recipientId, rendered.legacyPushCategory, env);
+        ? await deps.isThrottled(recipientId, messageToRender)
+        : await shouldThrottlePushPersistent(recipientId, messageToRender.legacyPushCategory, env);
       if (throttled) {
         await log("throttled");
         results.push({ recipientId, outcome: "throttled", sent: 0, pruned: 0 });
@@ -325,7 +371,7 @@ export async function notify(
       }
 
       // 7. Quiet hours (OPTIONAL, OFF by default; urgent bypasses)
-      if (rendered.priority !== "urgent") {
+      if (messageToRender.priority !== "urgent") {
         let quiet = DEFAULT_QUIET_HOURS;
         if (deps.getQuietHours) {
           quiet = await deps.getQuietHours(recipientId);
@@ -362,11 +408,11 @@ export async function notify(
       }
 
       const message: PushMessage = {
-        title: rendered.title,
-        body: rendered.body,
-        link: rendered.link,
-        category: rendered.legacyPushCategory,
-        ...(rendered.tag ? { tag: rendered.tag } : {}),
+        title: messageToRender.title,
+        body: messageToRender.body,
+        link: messageToRender.link,
+        category: messageToRender.legacyPushCategory,
+        ...(messageToRender.tag ? { tag: messageToRender.tag } : {}),
       };
 
       let sendResult: { sent: number; invalidTokens: string[] };
