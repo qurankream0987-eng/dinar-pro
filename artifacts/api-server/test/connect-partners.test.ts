@@ -749,6 +749,99 @@ await test("STAGE3 API connector: OpenAPI proposes, owner authorizes, reads run,
     delete process.env.DINAR_CONNECT_LIVE_CALLS;
   }
 });
+await test("MAN-01 manual link: a business with no system verifies by answering a link; a confirmed request becomes one link that shows only that request, closes, expires (410) and reports in the chat", async () => {
+  const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "API", name: "ربط يدوي", capabilities: ["CATALOG_IMPORT"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
+  assert.equal(created.response.status, 201, created.text);
+  const id = created.data.id as string;
+  const previousVaultKey = process.env.DINAR_CONNECT_VAULT_KEY;
+  process.env.DINAR_CONNECT_VAULT_KEY = randomBytes(32).toString("base64");
+  const open = (link: string) => link.replace(/^\/connect\/manual\//, "");
+  const viaLink = (token: string, suffix = "", body?: unknown) => call(`/connect/manual/${token}${suffix}`, undefined, body);
+  try {
+    assert.equal((await call(`/connect/integrations/${id}/manual/setup`, owner, {})).response.status, 409, "only an approved connector");
+    assert.equal((await call(`/admin/connect/integrations/${id}/review`, admin, { decision: "APPROVE", expectedRevision: created.data.revision, reason: "Manual link acceptance" })).response.status, 200);
+    assert.equal((await call(`/connect/integrations/${id}/manual/setup`, other, {})).response.status, 404, "a stranger cannot set it up");
+    const firstSetup = await call(`/connect/integrations/${id}/manual/setup`, owner, {});
+    assert.equal(firstSetup.response.status, 201, firstSetup.text);
+    const setup = await call(`/connect/integrations/${id}/manual/setup`, owner, {});
+    assert.equal(setup.data.lifecycle, "AUTHORIZED");
+    assert.equal((await viaLink(open(firstSetup.data.verificationLink))).response.status, 410, "a newer verification link retires the old one");
+    const tools = (await call(`/connect/integrations/${id}/api-tools`, owner)).data.tools;
+    assert.deepEqual(tools.map((tool: any) => [tool.name, tool.access, tool.status]), [["placeRequest", "WRITE", "DISCOVERED"]], "one reviewed write tool, nothing runs yet");
+    const verifyToken = open(setup.data.verificationLink);
+    const shown = await viaLink(verifyToken);
+    assert.equal(shown.response.status, 200, shown.text);
+    assert.equal(shown.data.purpose, "VERIFICATION");
+    assert.equal((await viaLink(verifyToken, "/status", { status: "PREPARING" })).response.status, 409, "a verification link only accepts or declines");
+    assert.equal((await viaLink(verifyToken, "/status", { status: "ACCEPTED" })).response.status, 200);
+    assert.equal((await db.select().from(connectIntegrations).where(eq(connectIntegrations.id, id)))[0]!.lifecycle, "VERIFIED", "the business's answer verifies the binding");
+    assert.equal((await viaLink(verifyToken)).response.status, 410, "answered once, then gone");
+    const placeRequest = tools[0];
+    assert.equal((await call(`/connect/integrations/${id}/api-tools/${placeRequest.id}/authorize`, owner, { reviewedDigest: placeRequest.digest })).response.status, 200);
+    assert.equal((await call(`/connect/integrations/${id}/capabilities`, owner, { capabilities: ["CREATE"] })).response.status, 200);
+    assert.equal((await call(`/connect/integrations/${id}/api-tools/${placeRequest.id}/customer-access`, owner, { open: true })).data.open, true);
+    await db.update(connectIntegrations).set({ mode: "LIVE" }).where(eq(connectIntegrations.id, id));
+    process.env.DINAR_CONNECT_LIVE_CALLS = "true";
+    const conversation = await call("/ai/conversations", other, {});
+    const conversationId = conversation.data.id as string;
+    const place = async () => {
+      const card = await call(`/connect/integrations/${id}/api-tools/call`, other, { toolName: "placeRequest", arguments: { details: "صينية كنافة كبيرة", quantity: 2 } });
+      assert.equal(card.data.status, "CONFIRMATION_REQUIRED", card.text);
+      const done = await call(`/connect/action-confirmations/${card.data.confirmationId}/confirm`, other, { conversationId });
+      assert.equal(done.data.status, "EXECUTED", done.text);
+      return done.data.result.data as { requestId: string; status: string };
+    };
+    const placed = await place();
+    assert.equal(placed.status, "SENT");
+    assert.ok(!("link" in placed), "the requester never holds the business's link");
+    // No dashboard: the link reaches the owner as a card in their own conversation with Jassim.
+    const ownerLink = async (requestId: string) => {
+      const rows = (await pool.query("select m.metadata, c.owner_user_id from messages m join conversations c on c.id = m.conversation_id where m.metadata->>'kind'='CONNECT_MANUAL_REQUEST_LINK' and m.metadata->>'requestId'=$1", [requestId])).rows;
+      assert.equal(rows.length, 1, "one card per request");
+      assert.equal(rows[0].owner_user_id, owner.id, "in the owner's conversation only");
+      return rows[0].metadata.link as string;
+    };
+    const mineLink = await ownerLink(placed.requestId);
+    assert.equal((await call(`/connect/integrations/${id}/manual/requests`, owner)).response.status, 404, "there is no dashboard route");
+    const ownerChat = (await call("/ai/conversations", owner, {})).data.id as string;
+    const openTurn = await call(`/ai/conversations/${ownerChat}/turns`, owner, { message: "اعرض الطلبات المفتوحة", clientMessageId: randomUUID() });
+    assert.ok(openTurn.text.includes(mineLink), "«اعرض الطلبات المفتوحة» lists the open link in the chat");
+    const strangerChat = (await call("/ai/conversations", other, {})).data.id as string;
+    assert.ok(!(await call(`/ai/conversations/${strangerChat}/turns`, other, { message: "اعرض الطلبات المفتوحة", clientMessageId: randomUUID() })).text.includes("/connect/manual/"), "nobody else sees the links");
+    const token = open(mineLink);
+    const view = await viaLink(token);
+    assert.deepEqual(Object.keys(view.data).sort(), ["createdAt", "details", "expiresAt", "next", "purpose", "status", "store"]);
+    assert.deepEqual(view.data.details, { details: "صينية كنافة كبيرة", quantity: 2 });
+    assert.ok(!view.text.includes(other.id) && !view.text.includes(conversationId), "nothing about who asked");
+    assert.equal((await viaLink(token, "/location", { latitude: 31.95, longitude: 35.91 })).response.status, 409, "location only while out for delivery");
+    assert.equal((await viaLink(token, "/status", { status: "DELIVERED" })).response.status, 409, "fixed transitions");
+    for (const status of ["ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY"]) assert.equal((await viaLink(token, "/status", { status })).response.status, 200, status);
+    assert.equal((await viaLink(token, "/location", { latitude: 31.95, longitude: 35.91 })).response.status, 200);
+    const tracked = await call(`/connect/manual-requests/${placed.requestId}`, other);
+    assert.deepEqual([tracked.data.status, tracked.data.location?.latitude], ["OUT_FOR_DELIVERY", 31.95]);
+    assert.equal((await call(`/connect/manual-requests/${placed.requestId}`, owner)).response.status, 404, "only the requester follows the request");
+    // Another request of the same store: this link cannot reach it.
+    const second = await place();
+    assert.equal((await call(`/connect/manual-requests/${second.requestId}`, other)).data.status, "SENT", "one link moves one request only");
+    assert.equal((await viaLink(token, "/status", { status: "DELIVERED" })).response.status, 200);
+    assert.equal((await viaLink(token)).response.status, 410, "closed with the request");
+    assert.equal((await viaLink(token, "/location", { latitude: 31.9, longitude: 35.9 })).response.status, 410);
+    const closed = await call(`/connect/manual-requests/${placed.requestId}`, other);
+    assert.deepEqual([closed.data.status, closed.data.location], ["DELIVERED", null], "the location is cleared on close");
+    const said = (await pool.query("select metadata->>'status' as status from messages where conversation_id=$1 and metadata->>'kind'='CONNECT_MANUAL_REQUEST_STATUS' and metadata->>'requestId'=$2 order by created_at", [conversationId, placed.requestId])).rows.map((row: any) => row.status);
+    assert.deepEqual(said, ["SENT", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"], "every change is said in the requester's conversation");
+    // Expiry: 410; the requester may cancel before preparation.
+    const secondLink = await ownerLink(second.requestId);
+    await pool.query("update connect_manual_requests set link_expires_at = now() - interval '1 second' where id=$1", [second.requestId]);
+    assert.equal((await viaLink(open(secondLink))).response.status, 410);
+    assert.equal((await call(`/connect/manual-requests/${second.requestId}/cancel`, owner, {})).response.status, 404);
+    assert.equal((await call(`/connect/manual-requests/${second.requestId}/cancel`, other, {})).data.status, "CANCELLED");
+    assert.equal((await viaLink("x".repeat(43))).response.status, 404, "an unknown link");
+  } finally {
+    delete process.env.DINAR_CONNECT_LIVE_CALLS;
+    if (previousVaultKey === undefined) delete process.env.DINAR_CONNECT_VAULT_KEY; else process.env.DINAR_CONNECT_VAULT_KEY = previousVaultKey;
+  }
+});
 await test("WH-01 signed webhook: the owner's secret is shown once; wrong signature 401, stale 401, replay once, reused id 409, no money fields, paused 403", async () => {
   const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "API", name: "موصل أحداث", endpointUrl: "https://catalog.partner.example/api", capabilities: ["CATALOG_READ"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
   assert.equal(created.response.status, 201, created.text);

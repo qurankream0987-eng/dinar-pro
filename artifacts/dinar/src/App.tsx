@@ -29,6 +29,7 @@ const OfferDetails = lazy(() => import("./pages/OfferDetails"));
 const CartPage = lazy(() => import("./pages/Cart"));
 const SmartStorePreview = import.meta.env.DEV ? lazy(() => import("./pages/dev/SmartStorePreview")) : undefined;
 const CheckoutPage = lazy(() => import("./pages/Checkout"));
+const ConnectManualLinkPage = lazy(() => import("./pages/ConnectManualLink"));
 const OrderDetailsPage = lazy(() => import("./pages/OrderDetails"));
 const SellerDashboard = lazy(() => import("./pages/seller/SellerDashboard"));
 const SellerOffers = lazy(() => import("./pages/seller/SellerOffers"));
@@ -118,7 +119,7 @@ const CHAT_ONLY_ACCOUNT_ROUTES = new Set([
 const isPolicyRoute = (location: string) =>
   location === "/privacy" || location === "/terms" || location === "/policies" || location.startsWith("/policies/");
 // D3-A: a business's public storefront is a DINAR-hosted page, reachable from the conversation.
-const isBusinessRoute = (location: string) => /^\/business\/[A-Za-z0-9_-]{1,64}$/u.test(location);
+const isBusinessRoute = (location: string) => /^\/business\/[A-Za-z0-9_-]{1,64}$/u.test(location) || /^\/connect\/manual\/[A-Za-z0-9_-]{43}$/u.test(location);
 function PageFallback() {
   return (
     <div
@@ -193,6 +194,7 @@ function Routes() {
       <Route path="/policies" component={PoliciesIndexPage} />
       <Route path="/policies/:key" component={PolicyPage} />
       <Route path="/business/:id" component={PublicBusinessPage} />
+      <Route path="/connect/manual/:token" component={ConnectManualLinkPage} />
       <Route component={AiPage} />
     </Switch>
   ) : (
@@ -215,6 +217,7 @@ function Routes() {
         <OfferDetails />
       </Route>
       <Route path="/business/:id" component={PublicBusinessPage} />
+      <Route path="/connect/manual/:token" component={ConnectManualLinkPage} />
       <Route path="/cart">{guard(<CartPage />)}</Route>
       <Route path="/checkout">{guard(<CheckoutPage />)}</Route>
       <Route path="/orders">

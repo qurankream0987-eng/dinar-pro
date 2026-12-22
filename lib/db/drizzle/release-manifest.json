@@ -482,5 +482,9 @@
   {
     "tag": "0120_connect_trials",
     "sha256": "7b7a8f323df99b731c44953634a29bd115c495f38f3599808660810e33ff1515"
+  },
+  {
+    "tag": "0121_connect_manual_requests",
+    "sha256": "0d07ae612b7ab3008a0a1758d2d5bc14d28a79df2f4eff27a7eadb5318e92a76"
   }
 ]

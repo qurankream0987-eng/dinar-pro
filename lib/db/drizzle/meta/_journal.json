@@ -848,6 +848,13 @@
       "when": 1797926640000,
       "tag": "0120_connect_trials",
       "breakpoints": true
+    },
+    {
+      "idx": 121,
+      "version": "7",
+      "when": 1797927840000,
+      "tag": "0121_connect_manual_requests",
+      "breakpoints": true
     }
   ]
 }
