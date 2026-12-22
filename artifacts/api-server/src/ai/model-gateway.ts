@@ -887,7 +887,10 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       if (!force && now - lastSentAt < 40 && text.length - lastDraft.length < 24) return;
       lastDraft = text;
       lastSentAt = now;
-      timing.firstDraftAt ??= now;
+      if (timing.firstDraftAt === undefined) {
+        timing.firstDraftAt = now;
+        timing.onFirstToken?.(Math.max(0, now - (timing.startedAt ?? now)));
+      }
       try { sink(text); } catch { /* a closed client never breaks the model call */ }
     };
     for await (const chunk of stream) {
@@ -898,12 +901,6 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       if (!choice) continue;
       if (choice.finish_reason) finishReason = choice.finish_reason;
       const delta = choice.delta;
-      const hasReplyDelta = Boolean(delta?.content) ||
-        (delta?.tool_calls ?? []).some((part) => typeof part.function?.arguments === "string" && part.function.arguments.length > 0);
-      if (hasReplyDelta && timing.firstDraftAt === undefined) {
-        timing.firstDraftAt = Date.now();
-        timing.onFirstToken?.(Math.max(0, timing.firstDraftAt - (timing.startedAt ?? timing.firstDraftAt)));
-      }
       if (delta?.content) content += delta.content;
       if (delta?.refusal) refusal = (refusal ?? "") + delta.refusal;
       for (const part of delta?.tool_calls ?? []) {
