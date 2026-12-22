@@ -7621,6 +7621,7 @@ cursor?: string;
 export type GetPromotionCampaignPlacementsParams = {
 listingId?: string;
 businessId?: string;
+connectOfferId?: string;
 };
 
 export type GetAdPlacementCardsParams = {

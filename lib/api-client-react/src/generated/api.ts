@@ -28215,7 +28215,7 @@ export const getGetPromotionCampaignPlacementsUrl = (params?: GetPromotionCampai
 }
 
 /**
- * @summary Jassim Ads: the placements this seller can buy now for one listing or store (own only; 404 for strangers), each with its server price and days
+ * @summary Jassim Ads: the placements this seller can buy now for one listing, store or Jassim Connect card (own only; 404 for strangers), each with its server price and days
  */
 export const getPromotionCampaignPlacements = async (params?: GetPromotionCampaignPlacementsParams, options?: Parameters<typeof customFetch>[1]): Promise<CommercialJsonObject> => {
 
@@ -28286,7 +28286,7 @@ export function useGetPromotionCampaignPlacements<TData = Awaited<ReturnType<typ
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary Jassim Ads: the placements this seller can buy now for one listing or store (own only; 404 for strangers), each with its server price and days
+ * @summary Jassim Ads: the placements this seller can buy now for one listing, store or Jassim Connect card (own only; 404 for strangers), each with its server price and days
  */
 
 export function useGetPromotionCampaignPlacements<TData = Awaited<ReturnType<typeof getPromotionCampaignPlacements>>, TError = ErrorType<unknown>>(

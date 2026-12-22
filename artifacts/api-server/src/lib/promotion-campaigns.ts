@@ -8,7 +8,11 @@
  * Not a second ad engine: the catalog is `promotion_products` (per market, currency, versioned and
  * audited); a listing campaign's placements are ordinary `listing_promotions` rows (same serving,
  * attribution, expiry and analytics); a store campaign's placements are `store_promotions` rows
- * served only in HERO/SIDEBAR. Prices are computed here and nowhere else: the client and the model
+ * served only in HERO/SIDEBAR. A Connect card campaign (0122, owner decision 2026-12-22) is a store
+ * campaign of the business that names one of its external Connect cards: the card stays external
+ * (title and verified price from the business's own source, payment with the business), its
+ * placements are store_promotions rows carrying `connect_offer_id`, and it is shown without an
+ * external image, so it runs only where a card needs no photo. Prices are computed here and nowhere else: the client and the model
  * never price anything, and a total that changed since the seller's review is refused (PRICE_CHANGED).
  *
  * Paying is not serving: placements start only on a provider-signed, amount-matched payment event,
@@ -21,6 +25,8 @@ import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import {
   billingWebhookEvents,
   businessProfiles,
+  connectOffers,
+  connectPartners,
   db,
   listingPromotions,
   markets,
@@ -66,7 +72,11 @@ const MAX_ITEMS = 10;
 const fail = (status: number, message: string, code: string, extra: Record<string, unknown> = {}) =>
   Object.assign(new Error(message), { status, code, expose: true, ...extra });
 
-export type CampaignSubject = { kind: "LISTING"; listingId: string } | { kind: "STORE"; businessId: string };
+export type CampaignSubject = { kind: "LISTING"; listingId: string } | { kind: "STORE"; businessId: string } | { kind: "CONNECT_CARD"; offerId: string };
+export type CampaignSubjectKind = CampaignSubject["kind"];
+/** Placements that show a photo; a Connect card has none (Jassim never shows an external image). */
+const IMAGE_PLACEMENTS = new Set(["HERO", "SIDEBAR", "TOP_BAR"]);
+const CONNECT_CARD_STALE_MS = 24 * 60 * 60 * 1000;
 export type CampaignItemRequest = { productId: string; days?: number };
 
 /** Where each placement appears, in the seller's words (shown in the card). */
@@ -90,8 +100,10 @@ const daysLabel = (days: number) => (days === 1 ? "يوم واحد" : days === 2
 // ─── Subject (the listing or the store being promoted; owner-checked, 404 for strangers) ─────────
 
 type ResolvedSubject = {
-  kind: "LISTING" | "STORE";
+  kind: CampaignSubjectKind;
   id: string;
+  /** The business whose store slot carries the placement (STORE and CONNECT_CARD). */
+  businessId?: string;
   title: string;
   imagePath: string | null;
   categoryId: string | null;
@@ -99,7 +111,42 @@ type ResolvedSubject = {
   reason?: string;
 };
 
+/**
+ * Why this Connect card cannot be promoted now, or undefined. The same rules at sale, at payment and
+ * when serving: the card is published by its business's own source, still fresh, has a verified price
+ * in this market's currency, the business is approved, and its owner's Connect access is not paused.
+ */
+async function connectCardRefusal(row: { offer: typeof connectOffers.$inferSelect; partner: typeof connectPartners.$inferSelect; ownerUserId: string; ownerStatus: string }, market: Pick<Market, "id" | "currencyCode">, now = new Date()): Promise<string | undefined> {
+  const { connectAccess, connectEnabled } = await import("../connect/access-gate");
+  if (!connectEnabled()) return "جاسم كونكت غير متاح حاليًا";
+  if (row.ownerStatus !== "ACTIVE") return "حساب صاحب النشاط غير نشط حاليًا";
+  if (row.partner.status !== "APPROVED") return "نشاطك في جاسم كونكت غير معتمد حاليًا";
+  if (row.offer.status !== "PUBLISHED") return "هذه البطاقة لم تعد منشورة";
+  if (row.offer.availability === "UNAVAILABLE") return "المنتج غير متوفر حاليًا في مصدره";
+  if (row.offer.priceMinor == null || row.offer.currencyCode !== market.currencyCode) return "للترويج يجب أن تحمل البطاقة سعرًا موثّقًا من مصدرك بعملة سوقك";
+  if (row.offer.sourceCheckedAt.getTime() < now.getTime() - CONNECT_CARD_STALE_MS) return "حدّث مصدر الكتالوج أولًا؛ آخر قراءة للبطاقة أقدم من 24 ساعة";
+  if (!(await connectAccess(row.ownerUserId, market)).allowed) return "الربط متوقف مؤقتًا؛ اشترك في جاسم جو أو جاسم برو لتعيده";
+  return undefined;
+}
+
+async function connectCardRow(offerId: string, tx: any = db) {
+  const [row] = await tx
+    .select({ offer: connectOffers, partner: connectPartners, profile: businessProfiles, ownerUserId: businessProfiles.ownerUserId, ownerStatus: users.status })
+    .from(connectOffers)
+    .innerJoin(connectPartners, eq(connectPartners.id, connectOffers.partnerId))
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .innerJoin(users, eq(users.id, businessProfiles.ownerUserId))
+    .where(eq(connectOffers.id, offerId));
+  return row as { offer: typeof connectOffers.$inferSelect; partner: typeof connectPartners.$inferSelect; profile: typeof businessProfiles.$inferSelect; ownerUserId: string; ownerStatus: string } | undefined;
+}
+
 async function resolveSubject(actorId: string, market: Market, subject: CampaignSubject, tx: any = db): Promise<ResolvedSubject> {
+  if (subject.kind === "CONNECT_CARD") {
+    const row = await connectCardRow(subject.offerId, tx);
+    if (!row || row.ownerUserId !== actorId || row.partner.marketId !== market.id) throw fail(404, "البطاقة غير موجودة", "SUBJECT_NOT_FOUND");
+    const reason = await connectCardRefusal(row, market);
+    return { kind: "CONNECT_CARD", id: row.offer.id, businessId: row.profile.id, title: row.offer.title, imagePath: null, categoryId: null, available: !reason, ...(reason ? { reason } : {}) };
+  }
   if (subject.kind === "LISTING") {
     const [row] = await tx
       .select({ offer: offers, sellerStatus: users.status })
@@ -124,6 +171,7 @@ async function resolveSubject(actorId: string, market: Market, subject: Campaign
   return {
     kind: "STORE",
     id: store.profile.id,
+    businessId: store.profile.id,
     title: store.profile.displayName,
     imagePath: await storeImage(store.profile.ownerUserId, market.id),
     categoryId: null,
@@ -209,20 +257,25 @@ async function subjectHolds(subject: ResolvedSubject, placement: string, tx: any
       .where(and(eq(listingPromotions.listingId, subject.id), eq(listingPromotions.placementSnapshot, placement), inArray(listingPromotions.status, ["PENDING_PAYMENT", "ACTIVE", "PAUSED"])));
     return rows.some((row: any) => (row.status === "PENDING_PAYMENT" ? row.source !== "PROVIDER_DIRECT" || row.createdAt > cutoff : row.expiresAt > new Date()));
   }
+  // A Connect card runs in its business's store slot: one live placement per business and slot.
   const rows = await tx
     .select({ status: storePromotions.status, createdAt: storePromotions.createdAt, expiresAt: storePromotions.expiresAt })
     .from(storePromotions)
-    .where(and(eq(storePromotions.businessId, subject.id), eq(storePromotions.placementSnapshot, placement), inArray(storePromotions.status, ["PENDING_PAYMENT", "ACTIVE", "PAUSED"])));
+    .where(and(eq(storePromotions.businessId, subject.businessId ?? subject.id), eq(storePromotions.placementSnapshot, placement), inArray(storePromotions.status, ["PENDING_PAYMENT", "ACTIVE", "PAUSED"])));
   return rows.some((row: any) => (row.status === "PENDING_PAYMENT" ? row.createdAt > cutoff : row.expiresAt > new Date()));
 }
+
+/** The slot a subject's placement uses: a Connect card runs in its business's store slot. */
+const slotKind = (kind: CampaignSubjectKind): "LISTING" | "STORE" => (kind === "LISTING" ? "LISTING" : "STORE");
 
 async function placementAvailability(product: ProductRow, subject: ResolvedSubject, tx: any): Promise<string | undefined> {
   // A priced placement with no serving surface is not on sale: the seller reads the reason.
   if (!placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
   if (!subject.available) return subject.reason ?? "غير متاح للترويج";
   // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
-  if (!subjectMayUsePlacement(product.placement, subject.kind, product.subjectKinds ?? ["LISTING"]))
-    return subject.kind === "STORE" ? "هذا الموضع يعرض منتجات فقط، لا المتاجر" : "هذا الموضع للمتاجر فقط";
+  if (!subjectMayUsePlacement(product.placement, slotKind(subject.kind), product.subjectKinds ?? ["LISTING"]))
+    return subject.kind === "LISTING" ? "هذا الموضع للمتاجر فقط" : "هذا الموضع يعرض منتجات فقط، لا المتاجر";
+  if (subject.kind === "CONNECT_CARD" && IMAGE_PLACEMENTS.has(product.placement)) return "بطاقة جاسم كونكت تُعرض دون صورة خارجية، وهذا الموضع يعرض صورة";
   if (subject.kind === "LISTING" && product.categoryId && product.categoryId !== subject.categoryId) return "هذا الموضع لا يخص فئة إعلانك";
   if ((product.placement === "HERO" || product.placement === "SIDEBAR" || product.placement === "TOP_BAR") && !subject.imagePath)
     return subject.kind === "STORE" ? "أضف صورة لمنتج واحد على الأقل في متجرك؛ هذا الموضع يعرض صورة" : "أضف صورة للمنتج أولًا؛ هذا الموضع يعرض صورة المنتج";
@@ -258,7 +311,7 @@ export async function placementCatalog(actorId: string, market: Market, subject:
       row.productType !== "REFRESH_LISTING" &&
       // A Product Boost row stored on FEATURED before 0101 is not sold (it would reach the sidebar).
       !(row.productType === "PRODUCT_BOOST" && row.placement !== "PRODUCT_BOOST") &&
-      subjectMayUsePlacement(row.placement, resolved.kind, row.subjectKinds ?? ["LISTING"]),
+      subjectMayUsePlacement(row.placement, slotKind(resolved.kind), row.subjectKinds ?? ["LISTING"]),
   );
   const options: PlacementOption[] = [];
   for (const product of products) {
@@ -283,7 +336,7 @@ export type CampaignQuoteLine = {
   reason?: string;
 };
 export type CampaignQuote = {
-  subject: { kind: "LISTING" | "STORE"; id: string; title: string };
+  subject: { kind: CampaignSubjectKind; id: string; title: string; businessId?: string };
   lines: CampaignQuoteLine[];
   totalMinor: number;
   totalLabel: string;
@@ -345,7 +398,7 @@ export async function quoteCampaign(input: { actorId: string; market: Market; su
     .digest("hex")
     .slice(0, 24);
   return {
-    subject: { kind: subject.kind, id: subject.id, title: subject.title },
+    subject: { kind: subject.kind, id: subject.id, title: subject.title, ...(subject.businessId ? { businessId: subject.businessId } : {}) },
     lines,
     totalMinor,
     totalLabel: money(totalMinor, input.market),
@@ -395,8 +448,8 @@ export async function startCampaignCheckout(input: {
     if (actor?.status !== "ACTIVE") throw fail(403, "حسابك مقيّد حاليًا ولا يمكن شراء ترويج.", "ACTOR_RESTRICTED");
     const [prior] = await tx.select().from(promotionCampaigns).where(and(eq(promotionCampaigns.sellerId, input.actorId), eq(promotionCampaigns.idempotencyKey, input.idempotencyKey)));
     if (prior) {
-      const subjectId = input.subject.kind === "LISTING" ? input.subject.listingId : input.subject.businessId;
-      if ((prior.listingId ?? prior.businessId) !== subjectId) throw fail(409, "مفتاح عدم التكرار مستخدم لطلب مختلف", "IDEMPOTENCY_KEY_REUSED");
+      const subjectId = input.subject.kind === "LISTING" ? input.subject.listingId : input.subject.kind === "STORE" ? input.subject.businessId : input.subject.offerId;
+      if (prior.subjectKind !== input.subject.kind || (prior.connectOfferId ?? prior.listingId ?? prior.businessId) !== subjectId) throw fail(409, "مفتاح عدم التكرار مستخدم لطلب مختلف", "IDEMPOTENCY_KEY_REUSED");
       return { campaign: prior as CampaignRow, created: false, quote: undefined as CampaignQuote | undefined };
     }
     await releaseAbandoned(input.actorId, tx);
@@ -415,7 +468,8 @@ export async function startCampaignCheckout(input: {
         marketId: input.market.id,
         subjectKind: quote.subject.kind,
         listingId: quote.subject.kind === "LISTING" ? quote.subject.id : null,
-        businessId: quote.subject.kind === "STORE" ? quote.subject.id : null,
+        businessId: quote.subject.kind === "LISTING" ? null : quote.subject.businessId!,
+        connectOfferId: quote.subject.kind === "CONNECT_CARD" ? quote.subject.id : null,
         adCopy,
         currencyCode: quote.currencyCode,
         totalMinor: quote.totalMinor,
@@ -457,7 +511,8 @@ export async function startCampaignCheckout(input: {
         await tx.insert(storePromotions).values({
           id: randomUUID(),
           campaignId: id,
-          businessId: quote.subject.id,
+          businessId: quote.subject.businessId!,
+          connectOfferId: quote.subject.kind === "CONNECT_CARD" ? quote.subject.id : null,
           sellerId: input.actorId,
           marketId: input.market.id,
           productId: product.id,
@@ -545,10 +600,14 @@ async function campaignQuoteFromRows(campaign: CampaignRow, market: Market): Pro
     pricingVersion: row.pricingVersionSnapshot,
     available: true,
   }));
-  return { subject: { kind: campaign.subjectKind as "LISTING" | "STORE", id: (campaign.listingId ?? campaign.businessId)!, title: await subjectTitle(campaign) }, lines, totalMinor: campaign.totalMinor, totalLabel: money(campaign.totalMinor, market), currencyCode: campaign.currencyCode, ok: true, quoteKey: "" };
+  return { subject: { kind: campaign.subjectKind as CampaignSubjectKind, id: (campaign.connectOfferId ?? campaign.listingId ?? campaign.businessId)!, title: await subjectTitle(campaign), ...(campaign.businessId ? { businessId: campaign.businessId } : {}) }, lines, totalMinor: campaign.totalMinor, totalLabel: money(campaign.totalMinor, market), currencyCode: campaign.currencyCode, ok: true, quoteKey: "" };
 }
 
-async function subjectTitle(campaign: Pick<CampaignRow, "listingId" | "businessId">) {
+async function subjectTitle(campaign: Pick<CampaignRow, "listingId" | "businessId" | "connectOfferId">) {
+  if (campaign.connectOfferId) {
+    const [row] = await db.select({ title: connectOffers.title }).from(connectOffers).where(eq(connectOffers.id, campaign.connectOfferId));
+    return row?.title ?? "بطاقة جاسم كونكت";
+  }
   if (campaign.listingId) {
     const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, campaign.listingId));
     return typeof row?.data?.title === "string" ? row.data.title : "إعلان";
@@ -571,6 +630,12 @@ async function itemCanStart(item: { productId: string; marketId: string }, campa
   if (campaign.subjectKind === "LISTING") {
     const [row] = await tx.select({ offer: offers, sellerStatus: users.status }).from(offers).innerJoin(users, eq(users.id, offers.sellerId)).where(eq(offers.id, campaign.listingId!));
     if (row?.offer.status !== "PUBLISHED" || row.sellerStatus !== "ACTIVE") return "LISTING_UNAVAILABLE";
+    return undefined;
+  }
+  if (campaign.subjectKind === "CONNECT_CARD") {
+    const row = await connectCardRow(campaign.connectOfferId!, tx);
+    const [market] = await tx.select({ id: markets.id, currencyCode: markets.currencyCode }).from(markets).where(eq(markets.id, campaign.marketId));
+    if (!row || !market || row.ownerUserId !== campaign.sellerId || (await connectCardRefusal(row, market))) return "CONNECT_CARD_UNAVAILABLE";
     return undefined;
   }
   const [store] = await tx.select({ profile: businessProfiles, ownerStatus: users.status }).from(businessProfiles).innerJoin(users, eq(users.id, businessProfiles.ownerUserId)).where(eq(businessProfiles.id, campaign.businessId!));
@@ -774,8 +839,18 @@ export async function servingStoreItems(marketId: string, placement: string, now
     .innerJoin(users, eq(users.id, businessProfiles.ownerUserId))
     .where(inArray(businessProfiles.id, [...new Set(live.map((row) => row.businessId))]));
   const ok = new Map(stores.filter((s) => s.profile.publicationStatus === "PUBLISHED" && s.ownerStatus === "ACTIVE").map((s) => [s.profile.id, s.profile]));
-  const out: { row: StoreItem; profile: typeof businessProfiles.$inferSelect; imagePath: string }[] = [];
+  const out: { row: StoreItem; profile: typeof businessProfiles.$inferSelect; imagePath: string | null; connectCard?: { offerId: string; title: string; priceMinor: number; currencyCode: string } }[] = [];
+  const [marketRow] = await db.select({ id: markets.id, currencyCode: markets.currencyCode }).from(markets).where(eq(markets.id, marketId));
   for (const row of live) {
+    if (row.connectOfferId) {
+      // A Connect card is shown only while the same rules as its sale still hold, never with an
+      // external image, never on a slot that shows a photo.
+      if (IMAGE_PLACEMENTS.has(row.placementSnapshot) || !marketRow) continue;
+      const card = await connectCardRow(row.connectOfferId);
+      if (!card || card.profile.id !== row.businessId || card.ownerUserId !== row.sellerId || (await connectCardRefusal(card, marketRow, now))) continue;
+      out.push({ row, profile: card.profile, imagePath: null, connectCard: { offerId: card.offer.id, title: card.offer.title, priceMinor: card.offer.priceMinor!, currencyCode: card.offer.currencyCode! } });
+      continue;
+    }
     const profile = ok.get(row.businessId);
     if (!profile) continue;
     // A store card shows a product photo from the store; a store with no photo is not shown.
@@ -884,7 +959,7 @@ export type CampaignPlacementResult = {
 };
 export type CampaignResult = {
   campaignId: string;
-  subjectKind: "LISTING" | "STORE";
+  subjectKind: CampaignSubjectKind;
   subjectTitle: string;
   subjectImage: string | null;
   status: string;
@@ -1104,7 +1179,11 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       .where(and(
         eq(promotionCampaigns.sellerId, actorId),
         notBirdCampaign(),
-        campaign.listingId ? eq(promotionCampaigns.listingId, campaign.listingId) : eq(promotionCampaigns.businessId, campaign.businessId!),
+        campaign.connectOfferId
+          ? eq(promotionCampaigns.connectOfferId, campaign.connectOfferId)
+          : campaign.listingId
+            ? eq(promotionCampaigns.listingId, campaign.listingId)
+            : and(eq(promotionCampaigns.businessId, campaign.businessId!), eq(promotionCampaigns.subjectKind, "STORE")),
         inArray(promotionCampaigns.paymentStatus, ["PROVIDER_PAID", "PROVIDER_REFUNDED", "PROVIDER_DISPUTED"]),
         sql`${promotionCampaigns.createdAt} < ${campaign.createdAt}`,
       ))
@@ -1130,7 +1209,7 @@ export async function campaignResults(actorId: string, market: Market, campaignI
             : campaign.paymentStatus === "PROVIDER_DISPUTED"
               ? "يوجد نزاع على الدفع؛ المواضع متوقفة حتى يُحسم."
               : "لم يكتمل الدفع.";
-    const base = { status, totals, placements, subjectKind: campaign.subjectKind as "LISTING" | "STORE" };
+    const base = { status, totals, placements, subjectKind: campaign.subjectKind as CampaignSubjectKind };
     const items = [...listing, ...store];
     const start = items.length ? new Date(Math.min(...items.map((row) => row.startsAt.getTime()))) : campaign.createdAt;
     const report = await campaignReport(
@@ -1148,7 +1227,9 @@ export async function campaignResults(actorId: string, market: Market, campaignI
       subjectTitle: await subjectTitle(campaign),
       subjectImage: campaign.listingId
         ? await db.select({ data: offers.data }).from(offers).where(eq(offers.id, campaign.listingId)).then(([row]) => (row ? listingImageOf(row.data as { imageUrl?: unknown; imageUrls?: unknown }) : null))
-        : await storeImage(campaign.sellerId, campaign.marketId),
+        : campaign.connectOfferId
+          ? null
+          : await storeImage(campaign.sellerId, campaign.marketId),
       status,
       statusLabel: STATUS_LABELS[status] ?? status,
       paymentNote,

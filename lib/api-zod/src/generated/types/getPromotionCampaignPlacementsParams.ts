@@ -9,4 +9,5 @@
 export type GetPromotionCampaignPlacementsParams = {
 listingId?: string;
 businessId?: string;
+connectOfferId?: string;
 };

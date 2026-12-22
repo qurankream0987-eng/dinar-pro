@@ -10,13 +10,15 @@
  *   «خل الشراء من موقعي» → the current mode and what external purchase still needs. The mode is
  *       changed only on the Connect page (an explicit owner action), never from model text.
  *
+ *   «روّج منتجات موقعي» / «روّج بطاقة موقعي 2» → the business's Connect cards that may be promoted
+ *       (PR-4b, option A: they stay external), then the existing placement plan card for one of them.
  *   «اعرض الطلبات المفتوحة» → the open manual-link requests of the owner's business, each with the
  *       link to forward to it (Connect PR-4: a card in the conversation, never a dashboard).
  *
  * Read-only, deterministic, owner-scoped; never asks for a password or a store login.
  */
 import { randomUUID } from "node:crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { businessProfiles, connectOffers, connectPartners, db } from "@workspace/db";
 import { CONNECT_EXTERNAL_PURCHASE_MODES, CONNECT_INTERNAL_SALE_MODES, type ConnectParticipationMode } from "@workspace/api-zod/connect-platform";
 import { partnerView } from "../connect/partners";
@@ -35,6 +37,7 @@ const IMPORT = new RegExp(String.raw`^(?:جاسم\s+)?(?:(?:ابي|ابغى|ار
 const EXTERNAL = new RegExp(String.raw`^(?:جاسم\s+)?(?:خل|خلي|اجعل|خله|ابي|ابغى|اريد)\s+(?:ال)?شراء\s+(?:يكون\s+)?(?:من|في|عبر|على)\s+${OWN_STORE}`, "u");
 
 const MANUAL_REQUESTS = /^(?:جاسم\s+)?(?:اعرض|عرض|ورني|وريني|شوف|اظهر|ما هي|وش|ايش|شو)?\s*(?:لي\s+)?(?:ال)?(?:طلبات|روابط)\s+(?:ال)?(?:مفتوح[هة]|الربط اليدوي|اليدوي[هة]|النشاط|كونكت)/u;
+const PROMOTE = new RegExp(String.raw`^(?:جاسم\s+)?(?:(?:ابي|ابغى|اريد|بدي)\s+)?(?:روج|اروج|ترويج|اعلن|اعلان)\s+(?:لي\s+)?(?:ل)?(?:منتجات|بطاقات|بطاق[هة]|منتج)\s*${OWN_STORE}(?:\s+(\d{1,2}))?$|^(?:جاسم\s+)?(?:روج|ترويج)\s+(?:بطاقات|بطاق[هة])\s+(?:كونكت|connect)(?:\s+(\d{1,2}))?$`, "iu");
 const CONNECT_NAME = /(?:كونكت|كونيكت|connect)/iu;
 const JOIN_VERB = /(?:^|\s)(?:اريد|ابي|ابغي|ابغى|بدي|ودي|فعل|فعلي|شغل|شغلي|اطلب|اربط|اربطني|جرب|جربني|ابدا|ابدأ|اشترك|اشتراك|افتح لي|اعطني|عطني)(?:\s|$)/u;
 
@@ -44,9 +47,10 @@ export function connectJoinIntent(message: string): boolean {
   return CONNECT_NAME.test(text) && JOIN_VERB.test(text) && !/(?:ما هو|شو هو|ايش هو|وش هو|ماذا|كيف يعمل|ما الفرق)/u.test(text);
 }
 
-export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | "JOIN" | "MANUAL_REQUESTS" | undefined {
+export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | "JOIN" | "MANUAL_REQUESTS" | "PROMOTE" | undefined {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
   if (MANUAL_REQUESTS.test(text)) return "MANUAL_REQUESTS";
+  if (PROMOTE.test(text)) return "PROMOTE";
   if (IMPORT.test(text)) return "IMPORT";
   if (EXTERNAL.test(text)) return "EXTERNAL";
   if (connectJoinIntent(message)) return "JOIN";
@@ -98,13 +102,36 @@ export async function executeConnectMerchantTurn(input: { actorId?: string; mark
     .where(and(eq(connectPartners.marketId, input.market.id), eq(businessProfiles.ownerUserId, input.actorId)))
     .orderBy(desc(connectPartners.createdAt))
     .limit(1);
-  if (!own) return intent === "MANUAL_REQUESTS" ? null : advice(NO_PARTNER);
+  if (!own) return intent === "MANUAL_REQUESTS" || intent === "PROMOTE" ? null : advice(NO_PARTNER);
   if (intent === "MANUAL_REQUESTS") {
     if (!connectEnabled()) return null;
     const open = (await ownerManualRequests(own.id)).filter((row) => row.open);
     if (!open.length) return advice("لا توجد طلبات مفتوحة عبر الربط اليدوي الآن.");
     const lines = open.slice(0, 10).map((row, index) => `${index + 1}. «${String((row.details as { details?: unknown }).details ?? "").slice(0, 80)}» — ${MANUAL_STATUS_TEXT[row.status as keyof typeof MANUAL_STATUS_TEXT] ?? row.status} — ${row.link}`);
     return advice(`الطلبات المفتوحة عبر الربط اليدوي:\n${lines.join("\n")}\nأرسل لكل طلب رابطه إلى نشاطك؛ الرابط يعرض الطلب وحده دون هوية صاحبه، وينتهي عند إغلاق الطلب أو بعد 24 ساعة.`);
+  }
+  if (intent === "PROMOTE") {
+    if (!connectEnabled()) return null;
+    const text = normalizeSearch(input.message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+    const match = PROMOTE.exec(text);
+    const pick = Number(match?.[1] ?? match?.[2] ?? 0);
+    const cards = await db
+      .select({ id: connectOffers.id, title: connectOffers.title, priceMinor: connectOffers.priceMinor, currencyCode: connectOffers.currencyCode, minorUnitScale: connectOffers.minorUnitScale })
+      .from(connectOffers)
+      .where(and(eq(connectOffers.partnerId, own.id), eq(connectOffers.status, "PUBLISHED")))
+      .orderBy(desc(connectOffers.sourceCheckedAt), asc(connectOffers.id))
+      .limit(5);
+    if (!cards.length) return advice("لا توجد بطاقات منشورة من موقعك بعد. اربط مصدر الكتالوج وحدّثه أولًا، ثم اطلب ترويج بطاقة.");
+    const chosen = pick >= 1 ? cards[pick - 1] : cards.length === 1 ? cards[0] : undefined;
+    if (chosen) {
+      const { connectCardPromotionTurn } = await import("./commerce-turn");
+      return (await connectCardPromotionTurn(input.actorId, input.market, chosen.id, chosen.title)) as unknown as Turn;
+    }
+    const lines = cards.map((card, index) => `${index + 1}. «${card.title.slice(0, 60)}» — ${card.priceMinor != null ? `${(card.priceMinor / 10 ** (card.minorUnitScale ?? 0)).toFixed(card.minorUnitScale ?? 0)} ${card.currencyCode}` : "بلا سعر موثّق"}`);
+    return advice(
+      `بطاقات موقعك المنشورة في جاسم كونكت:\n${lines.join("\n")}\nاختر بطاقة لأعرض مواضع ترويجها وأسعارها. تبقى البطاقة خارجية: السعر من موقعك والشراء والدفع لدى نشاطك.`,
+      cards.map((card, index) => ({ label: `روّج «${card.title.slice(0, 24)}»`, message: `روّج بطاقة موقعي ${index + 1}` })),
+    );
   }
   const view = await partnerView(input.actorId, input.market.id, own.id);
   const mode = view.participationMode as ConnectParticipationMode;

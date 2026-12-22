@@ -32,7 +32,13 @@ export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; co
   const [confirming, setConfirming] = useState(false);
   const idempotency = useRef(`camp-${crypto.randomUUID()}`);
   const items = useMemo(() => Object.entries(selected).map(([productId, days]) => ({ productId, days })), [selected]);
-  const subject = plan.subject!.kind === "STORE" ? { kind: "STORE", businessId: plan.subject!.id } : { kind: "LISTING", listingId: plan.subject!.id };
+  const subject =
+    plan.subject!.kind === "STORE"
+      ? { kind: "STORE", businessId: plan.subject!.id }
+      : plan.subject!.kind === "CONNECT_CARD"
+        ? { kind: "CONNECT_CARD", offerId: plan.subject!.id }
+        : { kind: "LISTING", listingId: plan.subject!.id };
+  const connectCard = plan.subject?.kind === "CONNECT_CARD";
 
   // The server prices every change (adding, removing a placement or changing its days).
   useEffect(() => {
@@ -98,8 +104,10 @@ export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; co
         </span>
         <span className="min-w-0">
           <span className="block truncate font-medium">{plan.subject?.title}</span>
-          <span className="block text-xs text-muted-foreground">{plan.subject?.kind === "STORE" ? "ترويج المتجر" : "ترويج المنتج"}</span>
-          {!plan.subject?.imagePath && <span className="block text-xs text-destructive">أضف صورة: الشريط الرئيسي والجانبي يعرضان صورة المنتج.</span>}
+          <span className="block text-xs text-muted-foreground">{plan.subject?.kind === "STORE" ? "ترويج المتجر" : connectCard ? "ترويج بطاقة جاسم كونكت" : "ترويج المنتج"}</span>
+          {connectCard ? (
+            <span className="block text-xs text-muted-foreground" data-testid="campaign-connect-note">تبقى البطاقة خارجية: السعر من موقعك والشراء والدفع لدى نشاطك. تُعرض دون صورة.</span>
+          ) : !plan.subject?.imagePath && <span className="block text-xs text-destructive">أضف صورة: الشريط الرئيسي والجانبي يعرضان صورة المنتج.</span>}
         </span>
       </div>
       <h4 className="font-semibold">أين تريد ظهور إعلانك؟</h4>
