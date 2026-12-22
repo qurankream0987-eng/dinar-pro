@@ -1604,7 +1604,7 @@ export async function connectBusinessesNamed(marketId: string, name: string) {
 export async function discoverConnectCatalog(
   market: ConnectMarket,
   query: string,
-  options: { businessIds?: string[]; dealsOnly?: boolean } = {},
+  options: { businessIds?: string[]; dealsOnly?: boolean; folded?: boolean } = {},
 ) {
   await assertMarketLegalCapability(market.id, "BROWSING");
   if (!isMarketAvailable(market))
@@ -1649,7 +1649,7 @@ export async function discoverConnectCatalog(
         gt(connectSites.validUntil, new Date()),
         eq(connectOffers.status, "PUBLISHED"),
         sql`${connectIntegrations.revision}=${connectIntegrations.approvedRevision}`,
-        ...(connectSearchPlusEnabled()
+        ...(connectSearchPlusEnabled() || options.folded
           ? [
               // Search S2: Arabic spelling folded on both sides, every word must appear, and
               // optionally only the named businesses.

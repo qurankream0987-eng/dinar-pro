@@ -1,3 +1,4 @@
+import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
 import { withReplyDraftSink } from "../ai/reply-draft-stream";
@@ -3181,6 +3182,24 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       presentation,
       ...(composition ? { composition } : {}),
     });
+    // Search S4 (DINAR_CONNECT_UNIFIED_SEARCH, off by default): connected businesses' published
+    // offers as a separate external block with its own CONNECT result set (never mixed into DINAR
+    // listings or the cart). A failure here never fails the search.
+    const connectCards = toolResult.kind === "SEARCH"
+      ? await unifiedConnectCards(market, (toolResult.query as { search?: unknown }).search).catch((error) => {
+          req.log.warn({ err: error, conversationId: conversation.id }, "unified connect cards skipped");
+          return null;
+        })
+      : null;
+    const connectResultSetId = connectCards ? randomUUID() : null;
+    const connectBlock = connectCards
+      ? SurfaceBlock.parse({
+          type: "SURFACE",
+          version: 1,
+          payload: { resultSetId: connectResultSetId, listings: [], surface: "CONNECT_RESULTS", universalCards: connectCards },
+        })
+      : null;
+    if (connectBlock) blocks.push(connectBlock as never);
 
     await db.transaction(async (tx) => {
       const [assistant] = await tx
@@ -3218,6 +3237,26 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           version: 1,
           payload: storedBlockPayload,
           ordinal: 0,
+        });
+      }
+      if (connectBlock && connectResultSetId) {
+        await tx.insert(aiResultSets).values({
+          id: connectResultSetId,
+          conversationId: conversation.id,
+          marketId: market.id,
+          messageId: assistant.id,
+          query: { kind: "CONNECT", universalCards: connectCards },
+          resourceIds: [],
+          expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        });
+        await tx.insert(aiUiBlocks).values({
+          id: randomUUID(),
+          conversationId: conversation.id,
+          messageId: assistant.id,
+          blockType: "SURFACE",
+          version: 1,
+          payload: connectBlock.payload as Record<string, unknown>,
+          ordinal: 1,
         });
       }
       await tx
