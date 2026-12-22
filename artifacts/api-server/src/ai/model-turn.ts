@@ -154,6 +154,19 @@ export const ModelTurnOutput = z
   .strict();
 export type ModelTurn = z.infer<typeof ModelTurnOutput>;
 
+/**
+ * Undeclared top-level keys a model is known to add that carry no decision: dropped by exact name
+ * before validation (Gemma 4 on Workers AI adds a «version» string). Every other undeclared key
+ * still fails the strict schema, as the adversarial tool-proposal contract requires.
+ */
+export const TOLERATED_UNDECLARED_KEYS = new Set(["version"]);
+export function withoutTolerated(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (!entries.some(([key, value]) => TOLERATED_UNDECLARED_KEYS.has(key) && (typeof value === "string" || typeof value === "number"))) return raw;
+  return Object.fromEntries(entries.filter(([key, value]) => !(TOLERATED_UNDECLARED_KEYS.has(key) && (typeof value === "string" || typeof value === "number"))));
+}
+
 /** Names of undeclared keys for the log only (bounded, sanitized): which extras a model adds, never their values. */
 export function undeclaredKeyNames(issue: { keys?: unknown }): string {
   const keys = Array.isArray(issue.keys) ? issue.keys : [];
@@ -1112,7 +1125,7 @@ export async function interpretWithModel(
     recordResult(false, "MALFORMED", call);
     return { ok: false, reason: "MALFORMED", modelCall: getCallMetadata(call) };
   }
-  const clamped = clampAdvisoryFields(withoutNullFields(raw));
+  const clamped = clampAdvisoryFields(withoutTolerated(withoutNullFields(raw)));
   raw = clamped.value;
   const action = (raw as { suggestedAction?: unknown } | null)?.suggestedAction;
   if (action !== undefined && !(SUGGESTED_ACTIONS as readonly unknown[]).includes(action)) {
