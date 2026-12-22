@@ -328,8 +328,36 @@ async function moveSpend(
         ...(limit ? [sql`${aiSpendCounters.reservedMicros} + ${aiSpendCounters.spentMicros} + ${reserved} <= ${limit.micros}`] : []),
       ),
     )
-    .returning({ scopeKey: aiSpendCounters.scopeKey });
+    .returning({ scopeKey: aiSpendCounters.scopeKey, spentMicros: aiSpendCounters.spentMicros });
   if (!updated.length) throw new SpendRefused(limit?.refusal ?? "GLOBAL_SPEND_EXHAUSTED");
+  return updated[0]!;
+}
+
+/** Owner alert thresholds (percent of a cap's spent money). */
+export const SPEND_ALERT_THRESHOLDS = [80, 100] as const;
+
+/**
+ * The thresholds a settlement crossed: those the spent amount reached in this move and had not
+ * reached before it. A counter row is locked while it moves, so each crossing is seen by exactly
+ * one settlement per period: no separate dedupe store is needed.
+ */
+export function spendThresholdsCrossed(beforeMicros: number, afterMicros: number, limitMicros: number | null | undefined): number[] {
+  if (!limitMicros || limitMicros <= 0 || afterMicros <= beforeMicros) return [];
+  return SPEND_ALERT_THRESHOLDS.filter((percent) => beforeMicros * 100 < percent * limitMicros && afterMicros * 100 >= percent * limitMicros);
+}
+
+/** Alert level for a cap: OK below 80%, WARN_80 from 80%, EXHAUSTED at 100%. */
+export function spendAlertLevel(spentMicros: number, limitMicros: number | null): "UNCAPPED" | "OK" | "WARN_80" | "EXHAUSTED" {
+  if (limitMicros === null || limitMicros <= 0) return "UNCAPPED";
+  if (spentMicros * 100 >= 100 * limitMicros) return "EXHAUSTED";
+  return spentMicros * 100 >= 80 * limitMicros ? "WARN_80" : "OK";
+}
+
+/** Platform and plan caps only: an account's own cap is that user's business, not an owner alert. */
+function alertScope(scopeKey: string): { scope: "GLOBAL" } | { scope: "PLAN"; tier: string } | undefined {
+  if (scopeKey === GLOBAL_SPEND_SCOPE) return { scope: "GLOBAL" };
+  if (scopeKey.startsWith("spend:plan:")) return { scope: "PLAN", tier: scopeKey.slice("spend:plan:".length) };
+  return undefined;
 }
 
 /**
@@ -408,7 +436,7 @@ export async function holdAiSpend(
       purpose: input.purpose,
       currencyCode: spend.currencyCode,
       reservedMicros: amount,
-      scopes: scopes.map((scope) => ({ scopeKey: scope.scopeKey, periodStart: scope.periodStart.toISOString() })),
+      scopes: scopes.map((scope) => ({ scopeKey: scope.scopeKey, periodStart: scope.periodStart.toISOString(), limitMicros: scope.limitMicros })),
       status: "HELD",
       enforced: scopes.some((scope) => scope.limitMicros !== null),
       expiresAt: new Date(input.now.getTime() + input.policy.reservationTtlSeconds * 1000),
@@ -474,8 +502,16 @@ export async function settleAiSpend(tx: Tx, holdId: string, calls: readonly AiCa
     });
   }
   const events = rows.length ? await tx.insert(aiCostEvents).values(rows).onConflictDoNothing().returning() : [];
-  for (const scope of hold.scopes)
-    await moveSpend(tx, { scopeKey: scope.scopeKey, periodStart: new Date(scope.periodStart), currencyCode: hold.currencyCode }, { reserved: -hold.reservedMicros, spent: charged, unpriced });
+  for (const scope of hold.scopes) {
+    const moved = await moveSpend(tx, { scopeKey: scope.scopeKey, periodStart: new Date(scope.periodStart), currencyCode: hold.currencyCode }, { reserved: -hold.reservedMicros, spent: charged, unpriced });
+    const owner = alertScope(scope.scopeKey);
+    if (!owner) continue;
+    for (const percent of spendThresholdsCrossed(Math.max(0, moved.spentMicros - charged), moved.spentMicros, scope.limitMicros))
+      logger.warn(
+        { event: "dinar_ai_spend_threshold", ...owner, thresholdPercent: percent, periodStart: scope.periodStart, spentMicros: moved.spentMicros, limitMicros: scope.limitMicros, currencyCode: hold.currencyCode },
+        percent >= 100 ? "AI spending cap reached" : `AI spending reached ${percent}% of its cap`,
+      );
+  }
   const abandoned = calls.some((call) => call.outcome === "ABANDONED");
   const [settled] = await tx
     .update(aiSpendHolds)
@@ -577,10 +613,15 @@ export async function aiSpendSummary(policy: AiUsagePolicy, now = new Date()) {
       spentMicros: global?.spentMicros ?? 0,
       reservedMicros: global?.reservedMicros ?? 0,
       unpricedCalls: global?.unpricedCalls ?? 0,
+      alertLevel: spendAlertLevel(global?.spentMicros ?? 0, policy.spend.global.limitMicros),
     },
     plans: rows
       .filter((row) => row.scopeKey.startsWith("spend:plan:"))
-      .map((row) => ({ tier: row.scopeKey.slice("spend:plan:".length), spentMicros: row.spentMicros, reservedMicros: row.reservedMicros, unpricedCalls: row.unpricedCalls })),
+      .map((row) => {
+        const tier = row.scopeKey.slice("spend:plan:".length);
+        const limitMicros = (policy.spend.perPlan as Record<string, number | null | undefined>)[tier] ?? null;
+        return { tier, spentMicros: row.spentMicros, reservedMicros: row.reservedMicros, unpricedCalls: row.unpricedCalls, limitMicros, alertLevel: spendAlertLevel(row.spentMicros, limitMicros) };
+      }),
     costStatuses: statuses.map((row) => ({ status: row.status, events: Number(row.events), budgetChargedMicros: Number(row.micros) })),
   };
 }
