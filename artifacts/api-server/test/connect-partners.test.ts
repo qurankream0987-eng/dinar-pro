@@ -13,7 +13,7 @@ import { CONNECT_TRIAL_ENDED_MESSAGE, startConnectTrial } from "../src/connect/a
 import { findConnectTools, rankTools, useConnectTool } from "../src/connect/tool-router";
 import { resolveReferences } from "../src/connect/workflows";
 import { resolveMarket } from "../src/lib/markets";
-import { ConnectNetwork } from "../src/connect/network";
+import { ConnectNetwork, decryptConnectSecret, encryptConnectSecret } from "../src/connect/network";
 import { registerBusinessDocumentScanner } from "../src/lib/business-profiles";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
@@ -2447,6 +2447,77 @@ await test("MCP uses only its own owner-authorized read-only OAuth grant and dis
   const sync=await call(`${path}/sync`,owner,command);assert.equal(sync.response.status,200,sync.text);assert.equal(rpcCalls,4);assert.equal((await pool.query("select count(*)::int n from connect_offers where integration_id=$1 and external_id='mcp-oauth-only'",[created.data.id])).rows[0].n,1);
   assert.equal((await call(`${path}/oauth/disconnect`,owner,command)).response.status,200);assert.equal((await call(`${path}/sync`,owner,command)).response.status,409);assert.equal(rpcCalls,4,"no MCP call occurs after local grant revocation");
  } finally {delete app.locals.connectNetwork;if(vault===undefined)delete process.env.DINAR_CONNECT_VAULT_KEY;else process.env.DINAR_CONNECT_VAULT_KEY=vault;if(origin===undefined)delete process.env.APP_ORIGIN;else process.env.APP_ORIGIN=origin;}
+});
+await test("OA-API-01 OAuth scopes: an API connector declares its scopes; undeclared scopes are refused, a read grant never opens a write, an expired token refreshes once, revoking stops the tools", async () => {
+  const vault = process.env.DINAR_CONNECT_VAULT_KEY, origin = process.env.APP_ORIGIN;
+  process.env.DINAR_CONNECT_VAULT_KEY = randomBytes(32).toString("base64");
+  process.env.APP_ORIGIN = "https://dinar.acceptance.example";
+  const oauthBase = { authorizationEndpoint: "https://catalog.partner.example/oauth/authorize", tokenEndpoint: "https://catalog.partner.example/oauth/token", clientId: "api-public-client" };
+  const register = (body: Record<string, unknown>) => call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, name: "طلبات عبر OAuth", endpointUrl: "https://catalog.partner.example/api", capabilities: ["CATALOG_READ"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"], ...body });
+  try {
+    assert.equal((await register({ kind: "API", oauth: { ...oauthBase, scopes: ["orders.read"] } })).response.status, 400, "every scope declares what it covers");
+    assert.equal((await register({ kind: "API", oauth: { ...oauthBase, scopes: ["orders.read"], scopeCapabilities: { "orders.read": ["READ"], "orders.write": ["CREATE"] } } })).response.status, 400, "no capability for an undeclared scope");
+    assert.equal((await register({ kind: "OAUTH", endpointUrl: "https://catalog.partner.example/catalog.json", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], oauth: { ...oauthBase, scopes: ["orders.read"] } })).response.status, 400, "catalog OAuth stays catalog.read");
+    const created = await register({ kind: "API", oauth: { ...oauthBase, scopes: ["orders.read", "orders.write"], scopeCapabilities: { "orders.read": ["READ"], "orders.write": ["CREATE"] } } });
+    assert.equal(created.response.status, 201, created.text);
+    const id = created.data.id as string;
+    const approved = await call(`/admin/connect/integrations/${id}/review`, admin, { decision: "APPROVE", expectedRevision: created.data.revision, reason: "Reviewed declared OAuth scopes" });
+    assert.equal(approved.response.status, 200, approved.text);
+    const command = { confirm: true, expectedRevision: approved.data.revision };
+    const doc = { openapi: "3.0.3", paths: { "/orders/{orderId}": { get: { operationId: "getOrder", parameters: [{ name: "orderId", in: "path", required: true, schema: { type: "string", maxLength: 40 } }] } }, "/orders": { post: { operationId: "createOrder", requestBody: { required: true, content: { "application/json": { schema: { type: "object", properties: { item: { type: "string" } }, required: ["item"] } } } } } } } };
+    assert.equal((await call(`/connect/integrations/${id}/api-tools`, owner, { source: "OPENAPI", document: doc })).response.status, 201);
+    const tools = (await call(`/connect/integrations/${id}/api-tools`, owner)).data.tools;
+    for (const tool of tools) assert.equal((await call(`/connect/integrations/${id}/api-tools/${tool.id}/authorize`, owner, { reviewedDigest: tool.digest })).response.status, 200);
+    const before = await call(`/connect/integrations/${id}/oauth/status`, owner);
+    assert.deepEqual(before.data.declaredScopes, [{ scope: "orders.read", capabilities: ["READ"] }, { scope: "orders.write", capabilities: ["CREATE"] }], "the owner sees the scopes before starting");
+    assert.equal(before.data.connected, false);
+    const start = await call(`/connect/integrations/${id}/oauth/start`, owner, command);
+    assert.equal(start.response.status, 200, start.text);
+    const authorize = new URL(start.data.authorizationUrl);
+    assert.equal(authorize.searchParams.get("scope"), "orders.read orders.write");
+    let tokenCalls = 0, grantScope = "orders.read", access = "api-access-1";
+    const reads: (string | null)[] = [];
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+      if (request.url.endsWith("/oauth/token")) { tokenCalls++; const form = new URLSearchParams(await request.text()); return Response.json({ access_token: form.get("grant_type") === "refresh_token" ? (access = `api-access-${tokenCalls}`) : access, refresh_token: "api-refresh", token_type: "Bearer", scope: grantScope, expires_in: 3600 }); }
+      reads.push(request.headers.get("authorization"));
+      return request.headers.get("authorization") ? Response.json({ id: "o-1", state: "OPEN" }) : new Response("unauthorized", { status: 401 });
+    } });
+    const callback = await call(`/connect/oauth/callback?state=${authorize.searchParams.get("state")}&code=api-code`, owner, undefined, "GET", undefined, "manual");
+    assert.equal(callback.response.status, 303, callback.text);
+    assert.equal((await db.select().from(connectIntegrations).where(eq(connectIntegrations.id, id)))[0]!.lifecycle, "AUTHORIZED");
+    assert.deepEqual((await call(`/connect/integrations/${id}/oauth/status`, owner)).data.grantedScopes, ["orders.read"], "the provider granted read only");
+    const write = await call(`/connect/integrations/${id}/capabilities`, owner, { capabilities: ["READ", "CREATE"] });
+    assert.equal(write.response.status, 409, write.text);
+    assert.match(write.text, /نطاق كتابة/);
+    assert.equal((await call(`/connect/integrations/${id}/capabilities`, owner, { capabilities: ["READ"] })).response.status, 200);
+    const getOrder = tools.find((tool: any) => tool.name === "getOrder").id;
+    const verified = await call(`/connect/integrations/${id}/verify`, owner, { toolId: getOrder, arguments: { orderId: "o-1" } });
+    assert.equal(verified.data.verified, true, verified.text);
+    assert.equal(reads.at(-1), "Bearer api-access-1", "the grant's token, only to the connector's host");
+    // Expiry: the next call refreshes once, then uses the new token.
+    const [secret] = (await pool.query("select id, ciphertext from connect_secrets where integration_id=$1 and kind='OAUTH_GRANT' and revoked_at is null", [id])).rows;
+    const grant = JSON.parse(decryptConnectSecret(secret.ciphertext, id));
+    await pool.query("update connect_secrets set ciphertext=$2 where id=$1", [secret.id, encryptConnectSecret(JSON.stringify({ ...grant, expiresAt: new Date(Date.now() - 1000).toISOString() }), id)]);
+    const tokensBefore = tokenCalls;
+    assert.equal((await call(`/connect/integrations/${id}/api-tools/call`, owner, { toolName: "getOrder", arguments: { orderId: "o-1" } })).response.status, 200);
+    assert.equal(tokenCalls, tokensBefore + 1, "refreshed once");
+    assert.equal(reads.at(-1), `Bearer api-access-${tokenCalls}`);
+    assert.equal((await call(`/connect/integrations/${id}/api-tools/call`, owner, { toolName: "getOrder", arguments: { orderId: "o-1" } })).response.status, 200);
+    assert.equal(tokenCalls, tokensBefore + 1, "no second refresh while the new token is valid");
+    // Revoking the grant stops the tools at once.
+    assert.equal((await call(`/connect/integrations/${id}/oauth/disconnect`, owner, command)).response.status, 200);
+    assert.equal((await call(`/connect/integrations/${id}/api-tools/call`, owner, { toolName: "getOrder", arguments: { orderId: "o-1" } })).data.refusal, "BINDING_NOT_VERIFIED");
+    // A provider answer with a scope that was not requested is refused.
+    const again = await call(`/connect/integrations/${id}/oauth/start`, owner, command);
+    grantScope = "orders.read admin.everything";
+    const widened = await call(`/connect/oauth/callback?state=${new URL(again.data.authorizationUrl).searchParams.get("state")}&code=api-code`, owner, undefined, "GET", undefined, "manual");
+    assert.equal(widened.response.status, 502, widened.text);
+    assert.equal((await pool.query("select count(*)::int n from connect_secrets where integration_id=$1 and kind='OAUTH_GRANT' and revoked_at is null", [id])).rows[0].n, 0, "nothing stored");
+  } finally {
+    delete app.locals.connectNetwork;
+    if (vault === undefined) delete process.env.DINAR_CONNECT_VAULT_KEY; else process.env.DINAR_CONNECT_VAULT_KEY = vault;
+    if (origin === undefined) delete process.env.APP_ORIGIN; else process.env.APP_ORIGIN = origin;
+  }
 });
 await test("catalog admission cannot multiply provider requests by alternating approved connectors", async () => {
  const integrations=[];

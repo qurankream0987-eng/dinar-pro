@@ -159,6 +159,9 @@ export async function grantConnectCapabilities(actorId: string, market: ConnectM
     if (!wanted.every(isConnectCapability)) throw connectError(400, "CAPABILITY_INVALID", "صلاحية غير معروفة");
     const supported = new Set((row!.config as { supportedCapabilities?: unknown }).supportedCapabilities as string[] | undefined ?? []);
     if (!wanted.every((capability) => supported.has(capability))) throw connectError(409, "CAPABILITY_NOT_SUPPORTED", "الموصل لا يدعم هذه الصلاحية");
+    // An OAuth API connector (PR-5): only what the provider's granted scopes cover.
+    const { assertApiScopesCover } = await import("./oauth");
+    await assertApiScopesCover(tx, row!, wanted);
     await tx.update(connectIntegrations).set({ grantedCapabilities: wanted, updatedAt: new Date() }).where(eq(connectIntegrations.id, integrationId));
     await connectAudit(tx, partnerId, actorId, "OWNER", "CONNECT_CAPABILITIES_GRANTED", { integrationId, capabilities: wanted });
     return { integrationId, grantedCapabilities: wanted };
