@@ -1583,6 +1583,10 @@ await test("S3 deals: the business's own regular price, live deals only, «من 
   assert.equal(dealTopicOf("مين عنده عروض على المطاعم؟"), "المطاعم");
   assert.equal(dealTopicOf("اي منصة فيها خصومات على الطاولات"), "الطاولات");
   assert.equal(dealTopicOf("فيه عروض اليوم؟"), null);
+  assert.equal(dealTopicOf("أي شركة توصيل تقدّم خصماً على التوصيل؟"), "التوصيل", "any kind of deal, delivery fees included");
+  assert.deepEqual(businessSearchOf("هل مطعم النخيل عنده عروض؟"), { business: "مطعم النخيل", query: "", deals: true });
+  assert.deepEqual(businessSearchOf("النخيل فيه خصم على التوصيل"), { business: "النخيل", query: "التوصيل", deals: true });
+  assert.equal(businessSearchOf("مين عنده عروض على المطاعم؟"), null, "«who» is a deals question, not a business");
   assert.equal(dealTopicOf("ابي اعرف كل شي عن السوق والاسعار والعروض والمحلات الموجودة عندكم في المدينة كلها"), null, "long requests are not a deals question");
   const [row] = (await pool.query("select o.id, b.display_name, c.label from connect_offers o join connect_partners p on p.id=o.partner_id join business_profiles b on b.id=p.business_id left join marketplace_categories c on c.id=o.category_id where o.title='طاولة شريك موثّق'")).rows;
   await pool.query("update connect_offers set price_minor=8000, currency_code='JOD', minor_unit_scale=3, source_checked_at=now(), deal=$2 where id=$1", [row.id, { regularPriceMinor: 10000, endsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(), label: null }]);
@@ -1604,6 +1608,8 @@ await test("S3 deals: the business's own regular price, live deals only, «من 
     if (row.label) assert.equal((await ask(`من عنده عروض على ${row.label}`)).cards.length, 1, "the category's name finds it too");
     const own = await ask(`ابي عروض ${row.display_name}`);
     assert.equal(own.cards.length, 1, own.body);
+    const asked = await ask(`هل ${row.display_name} عنده عروض؟`);
+    assert.equal(asked.cards.length, 1, asked.body);
     await pool.query("update connect_offers set deal=$2 where id=$1", [row.id, { regularPriceMinor: 10000, endsAt: new Date(Date.now() - 60_000).toISOString(), label: "عرض الصيف" }]);
     const ended = await ask("مين عنده عروض على الطاولات؟");
     assert.equal(ended.cards.length, 0, "an ended deal is hidden, and the marketplace answers instead");
