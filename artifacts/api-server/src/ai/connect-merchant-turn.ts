@@ -10,6 +10,9 @@
  *   «خل الشراء من موقعي» → the current mode and what external purchase still needs. The mode is
  *       changed only on the Connect page (an explicit owner action), never from model text.
  *
+ *   «اعرض الطلبات المفتوحة» → the open manual-link requests of the owner's business, each with the
+ *       link to forward to it (Connect PR-4: a card in the conversation, never a dashboard).
+ *
  * Read-only, deterministic, owner-scoped; never asks for a password or a store login.
  */
 import { randomUUID } from "node:crypto";
@@ -19,6 +22,7 @@ import { CONNECT_EXTERNAL_PURCHASE_MODES, CONNECT_INTERNAL_SALE_MODES, type Conn
 import { partnerView } from "../connect/partners";
 import { connectAccess, connectEnabled, CONNECT_TRIAL_ENDED_MESSAGE, markConnectTrialEndedNotice, startConnectTrial } from "../connect/access-gate";
 import { previewConnectImport } from "../connect/catalog-import";
+import { MANUAL_STATUS_TEXT, ownerManualRequests } from "../connect/manual-link";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
 import type { marketFor } from "../lib/markets";
@@ -30,6 +34,7 @@ const OWN_STORE = String.raw`(?:موقعي|متجري|متجري\s+الالكت�
 const IMPORT = new RegExp(String.raw`^(?:جاسم\s+)?(?:(?:ابي|ابغى|اريد|بدي)\s+)?(?:استورد|استيراد|انقل|اسحب|جيب|ضيف|اضف)\s+(?:لي\s+)?(?:كل\s+)?(?:منتجات|بضاعه|كتالوج)\s*${OWN_STORE}|^(?:جاسم\s+)?(?:ابي|ابغى|اريد|بدي)\s+(?:ان\s+)?ابيع\s+(?:كل\s+)?(?:منتجات|بضاعه)\s+${OWN_STORE}\s+(?:عندك|عندكم|في\s+جاسم|داخل\s+جاسم|هنا)`, "u");
 const EXTERNAL = new RegExp(String.raw`^(?:جاسم\s+)?(?:خل|خلي|اجعل|خله|ابي|ابغى|اريد)\s+(?:ال)?شراء\s+(?:يكون\s+)?(?:من|في|عبر|على)\s+${OWN_STORE}`, "u");
 
+const MANUAL_REQUESTS = /^(?:جاسم\s+)?(?:اعرض|عرض|ورني|وريني|شوف|اظهر|ما هي|وش|ايش|شو)?\s*(?:لي\s+)?(?:ال)?(?:طلبات|روابط)\s+(?:ال)?(?:مفتوح[هة]|الربط اليدوي|اليدوي[هة]|النشاط|كونكت)/u;
 const CONNECT_NAME = /(?:كونكت|كونيكت|connect)/iu;
 const JOIN_VERB = /(?:^|\s)(?:اريد|ابي|ابغي|ابغى|بدي|ودي|فعل|فعلي|شغل|شغلي|اطلب|اربط|اربطني|جرب|جربني|ابدا|ابدأ|اشترك|اشتراك|افتح لي|اعطني|عطني)(?:\s|$)/u;
 
@@ -39,8 +44,9 @@ export function connectJoinIntent(message: string): boolean {
   return CONNECT_NAME.test(text) && JOIN_VERB.test(text) && !/(?:ما هو|شو هو|ايش هو|وش هو|ماذا|كيف يعمل|ما الفرق)/u.test(text);
 }
 
-export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | "JOIN" | undefined {
+export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | "JOIN" | "MANUAL_REQUESTS" | undefined {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  if (MANUAL_REQUESTS.test(text)) return "MANUAL_REQUESTS";
   if (IMPORT.test(text)) return "IMPORT";
   if (EXTERNAL.test(text)) return "EXTERNAL";
   if (connectJoinIntent(message)) return "JOIN";
@@ -92,7 +98,14 @@ export async function executeConnectMerchantTurn(input: { actorId?: string; mark
     .where(and(eq(connectPartners.marketId, input.market.id), eq(businessProfiles.ownerUserId, input.actorId)))
     .orderBy(desc(connectPartners.createdAt))
     .limit(1);
-  if (!own) return advice(NO_PARTNER);
+  if (!own) return intent === "MANUAL_REQUESTS" ? null : advice(NO_PARTNER);
+  if (intent === "MANUAL_REQUESTS") {
+    if (!connectEnabled()) return null;
+    const open = (await ownerManualRequests(own.id)).filter((row) => row.open);
+    if (!open.length) return advice("لا توجد طلبات مفتوحة عبر الربط اليدوي الآن.");
+    const lines = open.slice(0, 10).map((row, index) => `${index + 1}. «${String((row.details as { details?: unknown }).details ?? "").slice(0, 80)}» — ${MANUAL_STATUS_TEXT[row.status as keyof typeof MANUAL_STATUS_TEXT] ?? row.status} — ${row.link}`);
+    return advice(`الطلبات المفتوحة عبر الربط اليدوي:\n${lines.join("\n")}\nأرسل لكل طلب رابطه إلى نشاطك؛ الرابط يعرض الطلب وحده دون هوية صاحبه، وينتهي عند إغلاق الطلب أو بعد 24 ساعة.`);
+  }
   const view = await partnerView(input.actorId, input.market.id, own.id);
   const mode = view.participationMode as ConnectParticipationMode;
 

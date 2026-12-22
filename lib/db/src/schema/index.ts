@@ -4558,3 +4558,4 @@ export * from "./requests";
 /** Contextual Plan Advisor (0118): suggestion frequency and «ليس الآن» per owner and trigger. */
 export * from "./plan-advisor";
 export * from "./connect-trials";
+export * from "./connect-manual-requests";

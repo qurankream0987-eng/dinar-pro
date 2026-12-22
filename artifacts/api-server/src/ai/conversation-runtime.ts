@@ -1370,6 +1370,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     const { connectEnabled } = await import("../connect/access-gate");
     if (connectEnabled() && connectJoinIntent(context.message)) return (await connectJoinTurn({ market: context.market })) as never;
   }
+  // «اعرض الطلبات المفتوحة» from a Connect business owner: the open manual-link requests, before
+  // the generic order reading (which would answer with the account's own marketplace orders).
+  if (!options.planStep && context.actorId && !context.imageObjectPaths?.length) {
+    const { connectMerchantIntent, executeConnectMerchantTurn } = await import("./connect-merchant-turn");
+    if (connectMerchantIntent(context.message) === "MANUAL_REQUESTS") {
+      const manual = await executeConnectMerchantTurn({ actorId: context.actorId, market: context.market, message: context.message });
+      if (manual) return manual as never;
+    }
+  }
   if (!options.planStep && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
     // «نبّهني إذا توفر»: save the latest search as a buyer-authorised request (two explicit steps).
     {

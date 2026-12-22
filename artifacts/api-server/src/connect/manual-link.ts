@@ -1,0 +1,288 @@
+/**
+ * Jassim Connect PR-4 — the manual link, for a business with no system of its own.
+ *
+ *   SETUP: the owner of an approved API connector with no endpoint calls setupManualConnector. It
+ *          records one write tool, `placeRequest` (operation protocol MANUAL), through the same
+ *          importApiTools review as every other tool, and a VERIFICATION link. The owner authorizes
+ *          the tool by its digest and grants CREATE as for any tool.
+ *   VERIFY: the business opens the verification link and accepts it: that answer is the only thing
+ *          that moves the binding AUTHORIZED → AUTHENTICATED → VERIFIED.
+ *   REQUEST: a person's confirmed call of `placeRequest` (the existing confirmation card) creates one
+ *          REQUEST row and its link instead of a network call. The link reaches the owner as a card
+ *          in their own conversation with Jassim (no dashboard; owner decision 2026-12-22), and
+ *          «اعرض الطلبات المفتوحة» lists the open ones again; no paid messaging provider is used.
+ *   ANSWER: whoever holds the link, without an account, sees only that request (details, status,
+ *          store name; never the requester's identity) and moves it along the fixed transitions, and
+ *          may share a live location while it is OUT_FOR_DELIVERY. Each change is said in the
+ *          requester's conversation. A closed or expired link answers 410; a link never reaches any
+ *          other request.
+ *
+ * Nothing here creates an order, a payment or an approval, and nothing carries an amount.
+ */
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { z } from "zod";
+import { businessProfiles, connectIntegrations, connectManualRequests, connectPartners, conversations, db, messages } from "@workspace/db";
+import { decryptConnectSecret, encryptConnectSecret } from "./network";
+import { connectError } from "./provider-registry";
+import { connectAudit, lockOwnedConnectIntegration, type ConnectMarket } from "./partners";
+import { advanceBindingLifecycle, type BindingLifecycle } from "./binding";
+import type { ProposedTool } from "./api-connector";
+
+export const MANUAL_LINK_TTL_MS = 24 * 60 * 60_000;
+export const MANUAL_TOOL_NAME = "placeRequest";
+export const MANUAL_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    details: { type: "string", minLength: 1, maxLength: 500 },
+    quantity: { type: "integer", minimum: 1, maximum: 99 },
+  },
+  required: ["details"],
+} as const;
+
+export const MANUAL_STATUSES = ["SENT", "ACCEPTED", "DECLINED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"] as const;
+export type ManualStatus = (typeof MANUAL_STATUSES)[number];
+const CLOSED: readonly ManualStatus[] = ["DECLINED", "DELIVERED", "CANCELLED"];
+const NEXT: Record<ManualStatus, readonly ManualStatus[]> = {
+  SENT: ["ACCEPTED", "DECLINED"],
+  ACCEPTED: ["PREPARING", "READY", "OUT_FOR_DELIVERY", "CANCELLED"],
+  PREPARING: ["READY", "OUT_FOR_DELIVERY", "CANCELLED"],
+  READY: ["OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"],
+  OUT_FOR_DELIVERY: ["DELIVERED", "CANCELLED"],
+  DECLINED: [],
+  DELIVERED: [],
+  CANCELLED: [],
+};
+export const MANUAL_STATUS_TEXT: Record<ManualStatus, string> = {
+  SENT: "أُرسل طلبك إلى النشاط",
+  ACCEPTED: "قبل النشاط طلبك",
+  DECLINED: "اعتذر النشاط عن طلبك",
+  PREPARING: "النشاط يجهّز طلبك",
+  READY: "طلبك جاهز",
+  OUT_FOR_DELIVERY: "طلبك في الطريق إليك",
+  DELIVERED: "سُلّم طلبك",
+  CANCELLED: "أُلغي الطلب",
+};
+
+const digest = (token: string) => createHash("sha256").update(token, "utf8").digest("hex");
+const linkPath = (token: string) => `/connect/manual/${token}`;
+const gone = () => connectError(410, "LINK_GONE", "انتهى هذا الرابط");
+const notFound = () => connectError(404, "NOT_FOUND", "الرابط غير موجود");
+const TOKEN = /^[A-Za-z0-9_-]{43}$/u;
+
+/** The single tool a manual connector offers; reviewed and authorized like any other tool. */
+export function manualProposedTools(): ProposedTool[] {
+  return [{ name: MANUAL_TOOL_NAME, capability: "CREATE", operation: { protocol: "MANUAL", inputSchema: { ...MANUAL_INPUT_SCHEMA } } as unknown as ProposedTool["operation"] }];
+}
+
+async function insertRequest(tx: any, input: { integrationId: string; partnerId: string; purpose: "REQUEST" | "VERIFICATION"; requesterId: string | null; conversationId: string | null; details: Record<string, unknown> }) {
+  const id = randomUUID();
+  const token = randomBytes(32).toString("base64url");
+  const now = new Date();
+  await tx.insert(connectManualRequests).values({
+    id,
+    integrationId: input.integrationId,
+    partnerId: input.partnerId,
+    requesterId: input.requesterId,
+    conversationId: input.conversationId,
+    purpose: input.purpose,
+    details: input.details,
+    linkSha256: digest(token),
+    linkCiphertext: encryptConnectSecret(token, id),
+    linkExpiresAt: new Date(now.getTime() + MANUAL_LINK_TTL_MS),
+  });
+  return { id, link: linkPath(token), expiresAt: new Date(now.getTime() + MANUAL_LINK_TTL_MS).toISOString() };
+}
+
+/** Owner: turns an approved API connector with no endpoint into a manual one (or issues a new verification link). */
+export async function setupManualConnector(actorId: string, market: ConnectMarket, integrationId: string, importTools: (proposed: ProposedTool[]) => Promise<unknown>) {
+  const [before] = await db.select().from(connectIntegrations).where(eq(connectIntegrations.id, integrationId));
+  if (!before) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
+  if (before.endpointUrl) throw connectError(409, "MANUAL_REQUIRES_NO_ENDPOINT", "الربط اليدوي لنشاط بلا نظام؛ هذا الموصل له عنوان API");
+  await importTools(manualProposedTools());
+  return db.transaction(async (tx) => {
+    const { partnerId } = await lockOwnedConnectIntegration(tx, actorId, market, integrationId);
+    const [row] = await tx.select().from(connectIntegrations).where(eq(connectIntegrations.id, integrationId)).for("update");
+    if (row!.status !== "APPROVED" || row!.lifecycle === "REVOKED") throw connectError(409, "INTEGRATION_NOT_APPROVED", "الموصل غير معتمد حاليًا");
+    // Earlier verification links stop working: only the newest one proves the business answers.
+    await tx
+      .update(connectManualRequests)
+      .set({ status: "CANCELLED", closedAt: new Date(), updatedAt: new Date() })
+      .where(and(eq(connectManualRequests.integrationId, integrationId), eq(connectManualRequests.purpose, "VERIFICATION"), isNull(connectManualRequests.closedAt)));
+    const lifecycle = await advanceBindingLifecycle(tx, integrationId, (row!.lifecycle as BindingLifecycle) === "SETUP_PENDING" ? "CREDENTIAL_SEALED" : "CREDENTIAL_ROTATED");
+    const link = await insertRequest(tx, { integrationId, partnerId, purpose: "VERIFICATION", requesterId: null, conversationId: null, details: { details: "رابط تجربة: اقبله ليتفعّل الربط اليدوي" } });
+    await connectAudit(tx, partnerId, actorId, "OWNER", "CONNECT_MANUAL_SETUP", { integrationId, requestId: link.id });
+    return { integrationId, lifecycle, verificationLink: link.link, expiresAt: link.expiresAt };
+  });
+}
+
+/**
+ * The MANUAL branch of executeConnectOperation: a confirmed `placeRequest` creates one request and
+ * its link. The conversation is kept only when it is the requester's own.
+ */
+export async function createManualRequest(integration: { id: string; partnerId: string }, args: Record<string, unknown>, context: { actorId?: string; conversationId?: string }) {
+  if (!context.actorId) throw connectError(409, "MANUAL_REQUIRES_PERSON", "الطلب اليدوي يحتاج صاحب طلب");
+  const details = { details: String(args.details ?? "").slice(0, 500), ...(typeof args.quantity === "number" ? { quantity: args.quantity } : {}) };
+  let conversationId: string | null = null;
+  if (context.conversationId) {
+    const [own] = await db.select({ id: conversations.id }).from(conversations).where(and(eq(conversations.id, context.conversationId), eq(conversations.ownerUserId, context.actorId)));
+    conversationId = own?.id ?? null;
+  }
+  return db.transaction(async (tx) => {
+    const link = await insertRequest(tx, { integrationId: integration.id, partnerId: integration.partnerId, purpose: "REQUEST", requesterId: context.actorId!, conversationId, details });
+    await connectAudit(tx, integration.partnerId, context.actorId!, "CUSTOMER", "CONNECT_MANUAL_REQUEST_SENT", { integrationId: integration.id, requestId: link.id });
+    if (conversationId) await say(tx, conversationId, link.id, "SENT");
+    await tellOwner(tx, integration.partnerId, link, details);
+    // The requester gets the request id and status only; the link belongs to the business.
+    return { requestId: link.id, status: "SENT" as const };
+  });
+}
+
+/** The owner's card: in their latest conversation with Jassim in the business's market (one is opened if none). */
+async function tellOwner(tx: any, partnerId: string, link: { id: string; link: string; expiresAt: string }, details: Record<string, unknown>) {
+  const [owner] = await tx
+    .select({ ownerUserId: businessProfiles.ownerUserId, marketId: connectPartners.marketId })
+    .from(connectPartners)
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(eq(connectPartners.id, partnerId));
+  if (!owner) return;
+  const [latest] = await tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(eq(conversations.ownerUserId, owner.ownerUserId), eq(conversations.marketId, owner.marketId), eq(conversations.kind, "AI")))
+    .orderBy(desc(conversations.updatedAt))
+    .limit(1);
+  let conversationId = latest?.id as string | undefined;
+  if (!conversationId) {
+    conversationId = randomUUID();
+    await tx.insert(conversations).values({ id: conversationId, orderId: null, ownerUserId: owner.ownerUserId, marketId: owner.marketId, kind: "AI", title: "طلبات جاسم كونكت" });
+  }
+  const quantity = typeof details.quantity === "number" ? ` × ${details.quantity}` : "";
+  await tx.insert(messages).values({
+    id: randomUUID(),
+    conversationId,
+    senderId: null,
+    body: `طلب جديد عبر الربط اليدوي: «${String(details.details ?? "").slice(0, 200)}»${quantity}. أرسل هذا الرابط لنشاطك ليقبله ويحدّث حالته (صالح 24 ساعة): ${link.link}`,
+    actor: "ASSISTANT",
+    metadata: { kind: "CONNECT_MANUAL_REQUEST_LINK", requestId: link.id, link: link.link, expiresAt: link.expiresAt },
+  });
+}
+
+async function say(tx: any, conversationId: string, requestId: string, status: ManualStatus) {
+  await tx.insert(messages).values({ id: randomUUID(), conversationId, senderId: null, body: `${MANUAL_STATUS_TEXT[status]}.`, actor: "ASSISTANT", metadata: { kind: "CONNECT_MANUAL_REQUEST_STATUS", requestId, status } });
+}
+
+async function byToken(tx: any, token: string, lock = false) {
+  if (!TOKEN.test(token)) throw notFound();
+  let query = tx.select().from(connectManualRequests).where(eq(connectManualRequests.linkSha256, digest(token)));
+  if (lock) query = query.for("update");
+  const [row] = await query;
+  if (!row) throw notFound();
+  if (row.closedAt || row.linkExpiresAt.getTime() <= Date.now()) throw gone();
+  return row as typeof connectManualRequests.$inferSelect;
+}
+
+async function storeOf(partnerId: string) {
+  const [row] = await db.select({ name: businessProfiles.displayName }).from(connectPartners).innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId)).where(eq(connectPartners.id, partnerId));
+  return (row?.name ?? "").slice(0, 120);
+}
+
+/** What the link shows: this request only, never who asked. */
+export async function viewManualRequest(token: string) {
+  const row = await byToken(db, token);
+  return {
+    purpose: row.purpose,
+    store: await storeOf(row.partnerId),
+    details: row.details,
+    status: row.status,
+    next: NEXT[row.status as ManualStatus],
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.linkExpiresAt.toISOString(),
+  };
+}
+
+export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES) }).strict();
+export const ManualLocationInput = z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) }).strict();
+
+/** The business answers through the link. A verification link only accepts or declines. */
+export async function answerManualRequest(token: string, raw: unknown) {
+  const { status } = ManualStatusInput.parse(raw);
+  return db.transaction(async (tx) => {
+    const row = await byToken(tx, token, true);
+    const from = row.status as ManualStatus;
+    const allowed = row.purpose === "VERIFICATION" ? (from === "SENT" ? ["ACCEPTED", "DECLINED"] : []) : NEXT[from];
+    if (!allowed.includes(status)) throw connectError(409, "STATUS_NOT_ALLOWED", "لا يمكن الانتقال إلى هذه الحالة الآن");
+    const now = new Date();
+    // A verification link is done once answered; a request closes on decline, delivery or cancel.
+    const closes = row.purpose === "VERIFICATION" || CLOSED.includes(status);
+    await tx
+      .update(connectManualRequests)
+      .set({ status, updatedAt: now, ...(closes ? { closedAt: now } : {}), ...(status !== "OUT_FOR_DELIVERY" ? { latitude: null, longitude: null, locationAt: null } : {}) })
+      .where(eq(connectManualRequests.id, row.id));
+    if (row.purpose === "VERIFICATION" && status === "ACCEPTED") {
+      const [binding] = await tx.select().from(connectIntegrations).where(eq(connectIntegrations.id, row.integrationId)).for("update");
+      if (binding?.lifecycle !== "AUTHORIZED") throw connectError(409, "BINDING_CHANGED", "تغيّر الموصل؛ اطلب رابط تجربة جديدًا");
+      await advanceBindingLifecycle(tx, row.integrationId, "PROVIDER_ANSWERED");
+      await advanceBindingLifecycle(tx, row.integrationId, "VERIFIED");
+    }
+    await connectAudit(tx, row.partnerId, null, "PROVIDER", "CONNECT_MANUAL_STATUS", { integrationId: row.integrationId, requestId: row.id, from, to: status });
+    if (row.conversationId) await say(tx, row.conversationId, row.id, status);
+    return { status, closed: closes };
+  });
+}
+
+/** Latest position only, while the request is out for delivery; cleared when it closes. */
+export async function shareManualLocation(token: string, raw: unknown) {
+  const { latitude, longitude } = ManualLocationInput.parse(raw);
+  return db.transaction(async (tx) => {
+    const row = await byToken(tx, token, true);
+    if (row.status !== "OUT_FOR_DELIVERY") throw connectError(409, "LOCATION_NOT_ALLOWED", "مشاركة الموقع متاحة أثناء التوصيل فقط");
+    if (row.locationAt && Date.now() - row.locationAt.getTime() < 4_000) throw connectError(429, "RATE_LIMITED", "حدّث الموقع بعد ثوانٍ");
+    const now = new Date();
+    await tx.update(connectManualRequests).set({ latitude, longitude, locationAt: now, updatedAt: now }).where(eq(connectManualRequests.id, row.id));
+    return { shared: true };
+  });
+}
+
+/** The requester's view of their own request (404 for anyone else). */
+export async function requesterManualRequest(actorId: string, requestId: string) {
+  const [row] = await db.select().from(connectManualRequests).where(and(eq(connectManualRequests.id, requestId), eq(connectManualRequests.requesterId, actorId)));
+  if (!row) throw connectError(404, "NOT_FOUND", "الطلب غير موجود");
+  return {
+    requestId: row.id,
+    store: await storeOf(row.partnerId),
+    details: row.details,
+    status: row.status,
+    statusText: MANUAL_STATUS_TEXT[row.status as ManualStatus],
+    location: row.latitude === null || row.closedAt ? null : { latitude: row.latitude, longitude: row.longitude, at: row.locationAt!.toISOString() },
+  };
+}
+
+/** The requester may cancel before the business has prepared anything. */
+export async function cancelManualRequest(actorId: string, requestId: string) {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(connectManualRequests).where(and(eq(connectManualRequests.id, requestId), eq(connectManualRequests.requesterId, actorId))).for("update");
+    if (!row) throw connectError(404, "NOT_FOUND", "الطلب غير موجود");
+    if (!["SENT", "ACCEPTED"].includes(row.status) || row.closedAt) throw connectError(409, "STATUS_NOT_ALLOWED", "لا يمكن إلغاء الطلب الآن");
+    const now = new Date();
+    await tx.update(connectManualRequests).set({ status: "CANCELLED", closedAt: now, updatedAt: now, latitude: null, longitude: null, locationAt: null }).where(eq(connectManualRequests.id, row.id));
+    await connectAudit(tx, row.partnerId, actorId, "CUSTOMER", "CONNECT_MANUAL_STATUS", { integrationId: row.integrationId, requestId: row.id, from: row.status, to: "CANCELLED" });
+    if (row.conversationId) await say(tx, row.conversationId, row.id, "CANCELLED");
+    return { status: "CANCELLED" as const };
+  });
+}
+
+/** Owner (chat card «اعرض الطلبات المفتوحة»): their open requests, with the links to forward to the business. */
+export async function ownerManualRequests(partnerId: string) {
+  const rows = await db
+    .select()
+    .from(connectManualRequests)
+    .where(and(eq(connectManualRequests.partnerId, partnerId), eq(connectManualRequests.purpose, "REQUEST")))
+    .orderBy(desc(connectManualRequests.createdAt))
+    .limit(50);
+  const now = Date.now();
+  return rows.map((row) => {
+    const open = !row.closedAt && row.linkExpiresAt.getTime() > now;
+    return { requestId: row.id, purpose: row.purpose, details: row.details, status: row.status, open, link: open ? linkPath(decryptConnectSecret(row.linkCiphertext, row.id)) : null, expiresAt: row.linkExpiresAt.toISOString() };
+  });
+}
