@@ -943,6 +943,11 @@ await acceptance("E04", "«روّج لهذا المنتج» offers only the sell
   sellerPickOrder = [...options.body.matchAll(/^\d+\. «([^»]+)»/gmu)].map((match) => L[match[1]!]!);
   assert.equal(sellerPickOrder.length, 3, options.body);
   const before = await Promise.all(sellerPickOrder.map(async (id) => (await campaignsFor(id)).length));
+  // Before a listing is chosen, the price question is answered with the catalog's lowest price
+  // and the same choice; nothing is bought.
+  const startingPrice = await turn(sellerE, sellerConv, "كم سعر الترويج؟");
+  assert.match(startingPrice.body, /تبدأ من [\d.,]+ JOD/, startingPrice.body);
+  assert.match(startingPrice.body, /أي إعلان تريد ترويجه/, startingPrice.body);
   const chosen = await turn(sellerE, sellerConv, "روّج للأول");
   assert.ok(chosen.card, `a SURFACE card after the choice: ${chosen.body}`);
   assert.equal(chosen.card.subject?.id, sellerPickOrder[0], "«روّج للأول» is the first listing offered");
@@ -953,7 +958,7 @@ await acceptance("E04", "«روّج لهذا المنتج» offers only the sell
   const after = await Promise.all(sellerPickOrder.map(async (id) => (await campaignsFor(id)).length));
   assert.deepEqual(after, before, "nothing is bought before an approval");
 });
-await acceptance("E05", "«روّج للثاني لمدة 7 أيام» reads ordinal 2 of the list shown, and 7 days", async () => {
+await acceptance("E05", "«روّج الإعلان الثاني لمدة 7 أيام» reads ordinal 2 of the list shown, and 7 days", async () => {
   assert.deepEqual(parsePromotionDuration(normalizePromotionText("روّج الإعلان الثاني لمدة 7 أيام")), { days: 7, rest: "روج الاعلان الثاني" });
   assert.equal(parsePromotionDuration(normalizePromotionText("روّج المنتج الأول لمدة أسبوع"))?.days, 7);
   assert.equal(parsePromotionDuration(normalizePromotionText("روّج الإعلان الثالث لمدة ٣ أيام"))?.days, 3);
@@ -961,7 +966,7 @@ await acceptance("E05", "«روّج للثاني لمدة 7 أيام» reads ord
   const asked = await turn(sellerE, sellerConv, "روّج لهذا المنتج");
   assert.match(asked.body, /أي منتج/, asked.body);
   const order = [...asked.body.matchAll(/^\d+\. «([^»]+)»/gmu)].map((match) => L[match[1]!]!);
-  const reviewed = await turn(sellerE, sellerConv, "روّج للثاني لمدة 7 أيام");
+  const reviewed = await turn(sellerE, sellerConv, "روّج الإعلان الثاني لمدة 7 أيام");
   assert.ok(reviewed.card, reviewed.body);
   assert.equal(reviewed.card.subject?.id, order[1], "ordinal 2 of the list the seller was shown");
   if (reviewed.card.days !== 7) {
