@@ -238,7 +238,7 @@ async function previousCampaignListing(actorId: string, marketId: string): Promi
 const SUBJECT_PICK_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** The record stored beside the assistant message that asked «أي منتج تقصد؟». */
-function subjectPickRecord(input: { conversationId: string; actorId: string; ids: string[]; campaignType: "PRODUCT" | "STORE" }) {
+export function subjectPickRecord(input: { conversationId: string; actorId: string; ids: string[]; campaignType: "PRODUCT" | "STORE" }) {
   return { conversationId: input.conversationId, ownerId: input.actorId, subjectIds: input.ids, campaignType: input.campaignType, askedAt: new Date().toISOString() };
 }
 

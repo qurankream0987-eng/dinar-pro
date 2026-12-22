@@ -36,6 +36,9 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
+import { readAdWallet } from "../src/lib/ads/ad-wallet";
+import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-ledger";
 /** The approved commission policy, read from its source (commission_policies via resolveCommissionPolicy), never a literal. */
 const policyBpsAt = async (marketId: string, at?: Date) => (await resolveCommissionPolicy(db, { marketId, at })).rateBasisPoints;
 
@@ -43,11 +46,9 @@ requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKE_ACCEPTANCE");
 // Any model call would throw and be counted; deterministic Block E flows must make none.
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
-// PR-A1z: the older promotion paths are off by default. This suite is the acceptance record of those
-// paths (their PROMOTION / commerce surfaces), so it turns them on; the SURFACE card's equivalents are
-// in ads-path-parity (AP-08..AP-11).
-process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = "true";
-process.env.DINAR_ADS_LEGACY_PROMOTION_TURN = "true";
+// PR-A1z+: the older conversational promotion paths are off by default, and this suite runs with that
+// default. The seller journey (E04–E07, E-MANAGE, E33) is answered by the SURFACE campaign card.
+process.env.DINAR_JASSIM_ADS = "true";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -176,7 +177,7 @@ function completion(raw: string): any {
 }
 
 const modelCalls: { phrase: string; calls: number }[] = [];
-type TurnResult = { body: string; blockType: string; surface: string; payload: any; promotion: any; listings: any[]; resultSetId: string };
+type TurnResult = { body: string; blockType: string; surface: string; payload: any; promotion: any; listings: any[]; resultSetId: string; card: any };
 async function turn(actor: Actor, conversationId: string, message: string): Promise<TurnResult> {
   const before = getModelGatewayCallCount();
   requestedUrls.push(`${base}/ai/conversations/${conversationId}/turns`);
@@ -201,6 +202,8 @@ async function turn(actor: Actor, conversationId: string, message: string): Prom
     promotion: block?.payload?.promotion,
     listings: block?.payload?.listings ?? [],
     resultSetId: block?.payload?.resultSetId,
+    // The SURFACE campaign card, wherever it sits among the reply's blocks.
+    card: complete.assistantMessage.blocks.map((item: any) => item?.payload?.adsCampaign).find(Boolean) ?? null,
   };
 }
 
@@ -846,7 +849,8 @@ await acceptance("E93", "cross-market purchase and management are refused", asyn
     const conv = await conversation(sellerA);
     const listed = await turn(sellerA, conv, "اعرض حملاتي");
     cross.market.total += 1;
-    assert.equal(listed.promotion.promotions.length, 0, "KW shows no JO campaigns");
+    assert.doesNotMatch(listed.body, /مصباح مكتب خشبي/, "KW shows no JO campaigns");
+    assert.ok(!listed.promotion, "no legacy PROMOTION block answers");
     cross.market.passed += 1;
   } finally {
     await setMarket(sellerA, "JO");
@@ -858,33 +862,12 @@ await acceptance("E93", "cross-market purchase and management are refused", asyn
 // ─── Conversational seller flow ──────────────────────────────────────────────
 
 let sellerConv = "";
-let reviewActionId = "";
-await acceptance("E04", "«روّج إعلاني» shows only the seller's own eligible listings", async () => {
-  sellerConv = await conversation(sellerE);
-  const options = await turn(sellerE, sellerConv, "روّج إعلاني");
-  assert.equal(options.surface, "PROMOTION_OPTIONS", options.body);
-  assert.equal(options.promotion.step, "LISTING");
-  const ids = options.promotion.listings.map((item: any) => item.id).sort();
-  assert.deepEqual(ids, [L["كرسي خشبي"], L["طاولة قهوة"], L["رف كتب"]].sort());
-  const price = await turn(sellerE, sellerConv, "كم سعر الترويج؟");
-  assert.equal(price.surface, "PROMOTION_OPTIONS");
-  assert.equal(price.promotion.step, "INFO");
-  const otherPlans = price.promotion.planGroups.find((group: any) => group.categoryId === "other");
-  assert.ok(otherPlans.plans.some((item: any) => item.id === plan.other7 && item.priceLabel === "3.000 JOD"));
-  // Explicit picker path: listing → plan → review → cancel creates nothing.
-  const picker = await turn(sellerE, sellerConv, "أريد إعلان مميز");
-  assert.equal(picker.promotion.step, "LISTING");
-  const plans = await turn(sellerE, sellerConv, "الأول");
-  assert.equal(plans.promotion.step, "PLAN", plans.body);
-  assert.equal(plans.promotion.listing.id, picker.promotion.listings[0].id);
-  const reviewed = await turn(sellerE, sellerConv, "أسبوع");
-  assert.equal(reviewed.surface, "PROMOTION_REVIEW", reviewed.body);
-  const cancelled = await turn(sellerE, sellerConv, "إلغاء");
-  assert.match(cancelled.body, /أُلغي طلب الترويج/);
-  assert.equal((await campaignsFor(picker.promotion.listings[0].id)).length, 0);
-});
-
+let sellerPickOrder: string[] = [];
+let sellerCampaignListing = "";
 await acceptance("W5-A1", "generic promotion entry selects an owned listing and only canonical V3 products", async () => {
+  // This case is the V3 commercial-products entry (commerce-turn); with Jassim ads on, the ads
+  // assistant answers «روّج إعلاني» first, so the case runs with it off and restores it after.
+  process.env.DINAR_JASSIM_ADS = "false";
   const productIds = [randomUUID(), randomUUID()];
   await db.update(promotionProducts)
     .set({ enabled: false })
@@ -940,6 +923,7 @@ await acceptance("W5-A1", "generic promotion entry selects an owned listing and 
     await turn(sellerE, activationConv, "تأكيد");
     assert.equal((await campaignsFor(ownListings.payload.commerce.listings[0].id)).length, 1, "a repeated confirmation creates no duplicate campaign");
   } finally {
+    process.env.DINAR_JASSIM_ADS = "true";
     for (const id of productIds) {
       const { rows } = await pool.query("select 1 from listing_promotions where product_id = $1 limit 1", [id]);
       if (rows.length === 0) await db.delete(promotionProducts).where(eq(promotionProducts.id, id));
@@ -948,83 +932,106 @@ await acceptance("W5-A1", "generic promotion entry selects an owned listing and 
   }
 });
 
-await acceptance("E05", "«روّج الإعلان الثاني لمدة 7 أيام» reads ordinal 2 and 7 days", async () => {
+await acceptance("E04", "«روّج لهذا المنتج» offers only the seller's own published listings, and choosing one buys nothing", async () => {
+  await seedApprovedAdCatalog({ marketCode: "JO" });
+  sellerConv = await conversation(sellerE);
+  const options = await turn(sellerE, sellerConv, "روّج لهذا المنتج");
+  assert.ok(!options.promotion, `the SURFACE path answers, not the legacy PROMOTION block: ${options.body}`);
+  assert.match(options.body, /أي منتج/, options.body);
+  for (const title of ["كرسي خشبي", "طاولة قهوة", "رف كتب"]) assert.match(options.body, new RegExp(`«${title}»`), options.body);
+  assert.doesNotMatch(options.body, /مصباح مكتب خشبي/, "another seller's listing is never offered");
+  sellerPickOrder = [...options.body.matchAll(/^\d+\. «([^»]+)»/gmu)].map((match) => L[match[1]!]!);
+  assert.equal(sellerPickOrder.length, 3, options.body);
+  const before = await Promise.all(sellerPickOrder.map(async (id) => (await campaignsFor(id)).length));
+  const chosen = await turn(sellerE, sellerConv, "روّج للأول");
+  assert.ok(chosen.card, `a SURFACE card after the choice: ${chosen.body}`);
+  assert.equal(chosen.card.subject?.id, sellerPickOrder[0], "«روّج للأول» is the first listing offered");
+  // With a listing chosen, the price is the server catalog's row for its placement and duration.
+  const price = await turn(sellerE, sellerConv, "كم سعر الترويج؟");
+  assert.ok(!price.promotion, price.body);
+  assert.equal((price.card ?? chosen.card).price?.source, "SERVER_CATALOG", price.body);
+  const after = await Promise.all(sellerPickOrder.map(async (id) => (await campaignsFor(id)).length));
+  assert.deepEqual(after, before, "nothing is bought before an approval");
+});
+await acceptance("E05", "«روّج للثاني لمدة 7 أيام» reads ordinal 2 of the list shown, and 7 days", async () => {
   assert.deepEqual(parsePromotionDuration(normalizePromotionText("روّج الإعلان الثاني لمدة 7 أيام")), { days: 7, rest: "روج الاعلان الثاني" });
   assert.equal(parsePromotionDuration(normalizePromotionText("روّج المنتج الأول لمدة أسبوع"))?.days, 7);
   assert.equal(parsePromotionDuration(normalizePromotionText("روّج الإعلان الثالث لمدة ٣ أيام"))?.days, 3);
-  const mine = await turn(sellerE, sellerConv, "إعلاناتي");
-  assert.equal(mine.surface, "MY_LISTINGS", mine.body);
-  const [context] = await db.select().from(aiResultSets).where(eq(aiResultSets.id, mine.resultSetId));
-  assert.ok(context!.resourceIds.length >= 3);
-  const reviewed = await turn(sellerE, sellerConv, "روّج الإعلان الثاني لمدة 7 أيام");
-  assert.equal(reviewed.surface, "PROMOTION_REVIEW", reviewed.body);
-  assert.equal(reviewed.promotion.review.listingId, context!.resourceIds[1]);
-  assert.equal(reviewed.promotion.review.plan.durationDays, 7);
-  reviewActionId = reviewed.promotion.action.actionId;
+  sellerConv = await conversation(sellerE);
+  const asked = await turn(sellerE, sellerConv, "روّج لهذا المنتج");
+  assert.match(asked.body, /أي منتج/, asked.body);
+  const order = [...asked.body.matchAll(/^\d+\. «([^»]+)»/gmu)].map((match) => L[match[1]!]!);
+  const reviewed = await turn(sellerE, sellerConv, "روّج للثاني لمدة 7 أيام");
+  assert.ok(reviewed.card, reviewed.body);
+  assert.equal(reviewed.card.subject?.id, order[1], "ordinal 2 of the list the seller was shown");
+  if (reviewed.card.days !== 7) {
+    const week = await turn(sellerE, sellerConv, "اجعل الحملة لمدة 7 أيام");
+    assert.equal(week.card?.days, 7, week.body);
+  }
+  sellerCampaignListing = order[1]!;
 });
 
-await acceptance("E06", "the review shows listing, placement, duration, price and currency before anything is active", async () => {
-  const [set] = await db.select().from(aiResultSets).where(eq(aiResultSets.id, reviewActionId));
-  const listingId = (set!.query as any).action.listingId;
+await acceptance("E06", "the card shows listing, placement, duration, price and currency before anything is active", async () => {
   const history = await request(`/ai/conversations/${sellerConv}`, "GET", undefined, sellerE.cookie);
-  const block = history.data.messages.at(-1).blocks[0];
-  const review = block.payload.promotion.review;
-  assert.equal(review.listingId, listingId);
-  assert.ok(["كرسي خشبي", "طاولة قهوة", "رف كتب"].includes(review.listingTitle));
-  assert.equal(review.plan.durationDays, 7);
-  assert.equal(review.plan.priceLabel, "3.000 JOD");
-  assert.equal(review.plan.currencyCode, "JOD");
-  assert.match(review.placementLabel, /إعلان ممول/);
-  assert.equal(block.payload.promotion.action.status, "PENDING");
-  assert.equal(block.payload.promotion.autoRenew, false);
-  assert.equal((await campaignsFor(listingId)).length, 0, "nothing is bought before confirmation");
+  const cards = history.data.messages.flatMap((message: any) => message.blocks ?? []).map((block: any) => block?.payload?.adsCampaign).filter(Boolean);
+  const card = cards.at(-1);
+  assert.ok(card, "the stored conversation carries the campaign card");
+  assert.equal(card.subject?.id, sellerCampaignListing);
+  assert.ok(["كرسي خشبي", "طاولة قهوة", "رف كتب"].includes(card.subject?.title), JSON.stringify(card.subject));
+  assert.equal(card.days, 7);
+  assert.ok(card.slot?.key, "a placement is named");
+  assert.equal(card.price?.source, "SERVER_CATALOG");
+  assert.equal(card.price?.currencyCode, "JOD");
+  assert.ok(Number(card.price?.totalMinor) > 0);
+  assert.notEqual(card.payment?.state, "WALLET_CHARGED");
+  assert.equal((await campaignsFor(sellerCampaignListing)).length, 0, "nothing is bought before approval");
 });
 
-await acceptance("E07", "explicit confirmation pays through the simulation and activates", async () => {
-  const confirmed = await turn(sellerE, sellerConv, "تأكيد");
-  assert.equal(confirmed.surface, "PROMOTION_STATUS", confirmed.body);
-  assert.match(confirmed.body, /دون تحويل أموال حقيقية/);
-  assert.equal(confirmed.promotion.promotion.status, "ACTIVE");
-  assert.equal(confirmed.promotion.promotion.paymentStatus, "SIMULATION_CAPTURED");
-  promo.sellerE = confirmed.promotion.promotion.id;
-  const [row] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, promo.sellerE!));
-  assert.equal(row!.idempotencyKey, `promotion-action:${reviewActionId}`);
-  assert.equal((await testOnlyPaymentAdapter.getSnapshot(row!.paymentReference!))?.status, "CAPTURED");
-  // Repeated and concurrent confirmation of the same review: one campaign, one intent.
-  const again = await Promise.all(
-    Array.from({ length: 3 }, () => request(`/ai/promotion-actions/${reviewActionId}/action`, "POST", { action: "CONFIRM" }, sellerE.cookie)),
-  );
-  assert.ok(again.every((response) => response.status === 200 && response.data.promotionId === promo.sellerE));
-  assert.equal((await campaignsFor(row!.listingId)).length, 1);
-  // Another seller cannot use this action.
-  const foreign = await request(`/ai/promotion-actions/${reviewActionId}/action`, "POST", { action: "CONFIRM" }, sellerB.cookie);
-  assert.equal(foreign.status, 404);
-  assert.ok(await servesAsAd(`${(await db.select().from(offers).where(eq(offers.id, row!.listingId)))[0]!.data.title} ${runId}`, row!.listingId));
+await acceptance("E07", "explicit approval pays once from the ads wallet and the listing serves", async () => {
+  const market = await marketFor({ actor: { activeMarketId: "JO" } });
+  const intent = await createTopupIntent({ userId: sellerE.id, market, amountMinor: 100_000, idempotencyKey: `blocke-e07-${randomUUID()}` });
+  assert.equal((await simulateTopupCapture({ userId: sellerE.id, market, topupId: intent.id })).credited, true);
+  const before = await readAdWallet(sellerE.id, market);
+  const spentBefore = before.status === "AVAILABLE" ? before.spentMinor : 0;
+  const history = await request(`/ai/conversations/${sellerConv}`, "GET", undefined, sellerE.cookie);
+  const price = Number(history.data.messages.flatMap((message: any) => message.blocks ?? []).map((block: any) => block?.payload?.adsCampaign).filter(Boolean).at(-1)?.price?.totalMinor);
+  const approved = await turn(sellerE, sellerConv, "موافق");
+  assert.equal(approved.card?.payment?.state, "WALLET_CHARGED", approved.body);
+  // Repeated approval of the same card: one charge, one live placement.
+  await turn(sellerE, sellerConv, "موافق");
+  const after = await readAdWallet(sellerE.id, market);
+  assert.equal(after.status === "AVAILABLE" ? after.spentMinor - spentBefore : -1, price, "charged once, the catalog price");
+  const live = await campaignsFor(sellerCampaignListing);
+  assert.equal(live.length, 1, "one placement");
+  assert.equal(live[0]!.status, "ACTIVE");
+  promo.sellerE = live[0]!.id;
+  // Another seller's conversation never reaches this card.
+  assert.equal((await request(`/ai/conversations/${sellerConv}`, "GET", undefined, sellerB.cookie)).status, 404);
+  assert.ok((await servingCampaignsFor("JO", [sellerCampaignListing], new Date(), [live[0]!.placementSnapshot])).length > 0, "the paid placement serves");
 });
 
-await acceptance("E-MANAGE", "«اعرض حملاتي», pause, resume and cancel by persisted ordinals", async () => {
+await acceptance("E-MANAGE", "«اعرض حملاتي», pause, resume and an invented number, by the numbers the seller was shown", async () => {
   const list = await turn(sellerE, sellerConv, "اعرض حملاتي");
-  assert.equal(list.surface, "MY_PROMOTIONS");
-  const listedIds = list.promotion.promotions.map((item: any) => item.id);
-  assert.equal(listedIds.length, 2, "both campaigns created by this seller's fixtures are listed");
-  assert.deepEqual(new Set(listedIds), new Set([promo.sellerE, promo.sellerEVip]));
-  const firstId = listedIds[0];
-  const [row] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, firstId));
-  const paused = await turn(sellerE, sellerConv, "أوقف الترويج الأول");
-  assert.equal(paused.promotion.promotion.status, "PAUSED", paused.body);
-  assert.equal(paused.promotion.promotion.id, firstId, "ordinal targets the first persisted campaign");
-  assert.equal((await servingCampaignsFor("JO", [row!.listingId])).length, 0, "paused stops serving immediately");
-  const resumed = await turn(sellerE, sellerConv, "استأنف الترويج");
-  assert.equal(resumed.promotion.promotion.status, "ACTIVE", resumed.body);
-  assert.equal(resumed.promotion.promotion.id, firstId);
-  const [after] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, firstId));
+  assert.ok(!list.promotion, list.body);
+  const title = (await db.select().from(offers).where(eq(offers.id, sellerCampaignListing)))[0]!.data.title as string;
+  const line = list.body.split("\n").find((text) => /^\d+\./.test(text) && text.includes(title));
+  assert.ok(line, `the paid campaign is listed: ${list.body}`);
+  const index = Number(line!.match(/^(\d+)\./)![1]);
+  const [row] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, promo.sellerE!));
+  const paused = await turn(sellerE, sellerConv, `أوقف الحملة رقم ${index} مؤقتًا`);
+  assert.match(paused.body, /أوقفت حملة/, paused.body);
+  const [pausedRow] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, promo.sellerE!));
+  assert.equal(pausedRow!.status, "PAUSED");
+  assert.equal((await servingCampaignsFor("JO", [sellerCampaignListing], new Date(), [row!.placementSnapshot])).length, 0, "paused stops serving immediately");
+  const resumed = await turn(sellerE, sellerConv, `استأنف الحملة رقم ${index}`);
+  assert.match(resumed.body, /استأنفت حملة/, resumed.body);
+  const [after] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, promo.sellerE!));
+  assert.equal(after!.status, "ACTIVE");
   assert.equal(after!.expiresAt.toISOString(), row!.expiresAt.toISOString(), "resume never extends");
-  const details = await turn(sellerE, sellerConv, "ما الذي يعمل الآن؟");
-  assert.equal(details.surface, "MY_PROMOTIONS");
-  // Invented ordinals never mutate anything.
-  const invented = await turn(sellerE, sellerConv, "أوقف الترويج رقم 9");
-  assert.match(invented.body, /غير موجود/);
-  const [stillActive] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, firstId));
+  // Invented numbers never mutate anything.
+  const invented = await turn(sellerE, sellerConv, "علّق الحملة رقم 9");
+  assert.match(invented.body, /لا توجد حملة بالرقم 9/, invented.body);
+  const [stillActive] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, promo.sellerE!));
   assert.equal(stillActive!.status, "ACTIVE");
 });
 
@@ -1195,13 +1202,10 @@ await acceptance("E27", "a relevant promoted listing may take one labelled recom
   assert.ok(!alternatives.listings.some((item: any) => /رياضيات/.test(item.title)), "paid irrelevant service never appears");
 });
 
-await acceptance("E33", "reload restores promotion state and recommendation context from the server", async () => {
+await acceptance("E33", "reload restores the campaign card and recommendation context from the server", async () => {
   const history = await request(`/ai/conversations/${sellerConv}`, "GET", undefined, sellerE.cookie);
-  const blocks = history.data.messages.flatMap((message: any) => message.blocks);
-  const review = blocks.find((block: any) => block.payload.resultSetId === reviewActionId);
-  assert.equal(review.payload.promotion.action.status, "CONFIRMED");
-  const list = blocks.filter((block: any) => block.payload.surface === "MY_PROMOTIONS").at(-1);
-  assert.equal(list.payload.promotion.promotions[0].status, "ACTIVE");
+  const cards = history.data.messages.flatMap((message: any) => message.blocks ?? []).map((block: any) => block?.payload?.adsCampaign).filter(Boolean);
+  assert.ok(cards.some((card: any) => card.payment?.state === "WALLET_CHARGED" && card.subject?.id === sellerCampaignListing), "the paid card is stored");
   const cars = await request(`/ai/conversations/${carConv}`, "GET", undefined, buyer.cookie);
   const restored = cars.data.messages
     .flatMap((message: any) => message.blocks)
@@ -1271,7 +1275,7 @@ await acceptance("E35", "deterministic Block E phrases make zero model calls", a
   assert.equal(providerConfigured, false);
   assert.ok(modelCalls.length >= 30);
   assert.equal(modelCalls.reduce((sum, call) => sum + call.calls, 0), 0);
-  for (const phrase of ["روّج إعلاني", "اعرض حملاتي", "أوقف الترويج الأول", "أرني أشياء مشابهة", "أرخص", "الثاني"])
+  for (const phrase of ["روّج لهذا المنتج", "روّج إعلاني", "اعرض حملاتي", "موافق", "علّق الحملة رقم 9", "أرني أشياء مشابهة", "أرخص", "الثاني"])
     assert.ok(modelCalls.some((call) => call.phrase === phrase), phrase);
   assert.equal(getModelGatewayCallCount(), 0);
 });

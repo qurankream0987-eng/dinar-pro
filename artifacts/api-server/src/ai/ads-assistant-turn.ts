@@ -15,7 +15,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { campaignResults } from "../lib/promotion-campaigns";
 import { campaignResultsTurn, promotionPlanTurn, storePlanTurn } from "./commerce-turn";
-import { adsCampaignConversationTurn, adsCatalogRows, adsNoticeTurn, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
+import { adsCampaignConversationTurn, adsCatalogRows, adsNoticeTurn, subjectPickRecord, type AdsTurnOutcome } from "./task-session/ads-campaign-service.ts";
 import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
 import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
 import { answerShelfQuestion } from "../lib/ads/shelf";
@@ -243,8 +243,13 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
       : index !== undefined
         ? listings[index]
         : await listingInView(input.conversationId, listings.map((item) => item.id)).then((id) => listings.find((item) => item.id === id));
-    if (!target)
-      return makeSellerContextResult(context, cards, `أي منتج تريد ترويجه؟ افتح الإعلان أو قل «روّج للأول».\n${listings.map((item, i) => `${i + 1}. «${item.title}»`).join("\n")}`);
+    if (!target) {
+      const asked = await makeSellerContextResult(context, cards, `أي منتج تريد ترويجه؟ افتح الإعلان أو قل «روّج للأول».\n${listings.map((item, i) => `${i + 1}. «${item.title}»`).join("\n")}`);
+      // The list shown is this conversation's pending product choice, so «روّج للثاني» or «الإعلان
+      // الثاني» in the next turn is read against it by the campaign card (whichever handler takes it).
+      const adsSubjectPick = subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids: listings.map((item) => item.id), campaignType: "PRODUCT" });
+      return { ...asked, result: { ...asked.result, query: { ...asked.result.query, adsSubjectPick } } };
+    }
     const quantity = t.match(SELL_STOCK)?.[1];
     const lead = quantity
       ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
