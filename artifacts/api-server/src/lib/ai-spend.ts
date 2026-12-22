@@ -27,6 +27,7 @@ import {
 } from "@workspace/db";
 import { usagePeriod, type AiPlanTier, type AiUsagePolicy, type AiUsageResource } from "./ai-usage-policy";
 import { logger } from "./logger";
+import { notifyAiSpendThreshold } from "./notify-n5";
 import type { ConversationModelGateway } from "../ai/model-gateway";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -506,11 +507,13 @@ export async function settleAiSpend(tx: Tx, holdId: string, calls: readonly AiCa
     const moved = await moveSpend(tx, { scopeKey: scope.scopeKey, periodStart: new Date(scope.periodStart), currencyCode: hold.currencyCode }, { reserved: -hold.reservedMicros, spent: charged, unpriced });
     const owner = alertScope(scope.scopeKey);
     if (!owner) continue;
-    for (const percent of spendThresholdsCrossed(Math.max(0, moved.spentMicros - charged), moved.spentMicros, scope.limitMicros))
+    for (const percent of spendThresholdsCrossed(Math.max(0, moved.spentMicros - charged), moved.spentMicros, scope.limitMicros)) {
       logger.warn(
         { event: "dinar_ai_spend_threshold", ...owner, thresholdPercent: percent, periodStart: scope.periodStart, spentMicros: moved.spentMicros, limitMicros: scope.limitMicros, currencyCode: hold.currencyCode },
         percent >= 100 ? "AI spending cap reached" : `AI spending reached ${percent}% of its cap`,
       );
+      void notifyAiSpendThreshold(percent);
+    }
   }
   const abandoned = calls.some((call) => call.outcome === "ABANDONED");
   const [settled] = await tx
