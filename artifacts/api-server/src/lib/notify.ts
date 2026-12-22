@@ -35,6 +35,11 @@ import {
   type PushMessage,
   type PushTransport,
 } from "./push";
+import {
+  getQuietHoursDb,
+  isCategoryMutedDb,
+  recordNotificationLogDb,
+} from "./notify-store";
 
 export const DEDUPE_WINDOW_MS = 10 * 60_000;
 export const DEFAULT_QUIET_HOURS_START = 23 * 60; // 23:00
@@ -198,7 +203,11 @@ async function emitLog(entry: NotifyLogEntry, deps: NotifyDeps): Promise<void> {
   inMemoryLog.push(entry);
   if (inMemoryLog.length > LOG_BUFFER_MAX) inMemoryLog.shift();
   try {
-    await deps.recordLog?.(entry);
+    if (deps.recordLog) {
+      await deps.recordLog(entry);
+    } else if (process.env.DATABASE_URL && !process.env.DATABASE_URL.includes("unused")) {
+      await recordNotificationLogDb(entry);
+    }
   } catch (error) {
     logger.warn({ event: "dinar_notify_log_failed", ...serializeSafeError(error) }, "Notify log hook failed");
   }
@@ -277,8 +286,12 @@ export async function notify(
       if (deps.isMuted) {
         muted = await deps.isMuted(recipientId, rendered.category, event);
       } else {
-        const prefs = await getPushPreferences(recipientId);
-        muted = !prefs[rendered.legacyPushCategory];
+        try {
+          muted = await isCategoryMutedDb(recipientId, rendered.category, event);
+        } catch {
+          const prefs = await getPushPreferences(recipientId);
+          muted = !prefs[rendered.legacyPushCategory];
+        }
       }
       if (muted) {
         await log("muted");
@@ -313,7 +326,16 @@ export async function notify(
 
       // 7. Quiet hours (OPTIONAL, OFF by default; urgent bypasses)
       if (rendered.priority !== "urgent") {
-        const quiet = deps.getQuietHours ? await deps.getQuietHours(recipientId) : DEFAULT_QUIET_HOURS;
+        let quiet = DEFAULT_QUIET_HOURS;
+        if (deps.getQuietHours) {
+          quiet = await deps.getQuietHours(recipientId);
+        } else {
+          try {
+            quiet = await getQuietHoursDb(recipientId);
+          } catch {
+            quiet = DEFAULT_QUIET_HOURS;
+          }
+        }
         if (isInQuietHours(nowMs, quiet)) {
           await log("deferred");
           results.push({ recipientId, outcome: "deferred", sent: 0, pruned: 0 });

@@ -862,6 +862,13 @@
       "when": 1797928200000,
       "tag": "0122_connect_card_promotions",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1797928300000,
+      "tag": "0123_notification_prefs_log",
+      "breakpoints": true
     }
   ]
 }

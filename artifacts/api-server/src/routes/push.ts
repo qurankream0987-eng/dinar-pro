@@ -55,9 +55,57 @@ router.delete("/push/tokens/:id", requireAuth, async (req, res) => {
   res.json(await deletePushTokenById({ userId: req.actor!.id, id }));
 });
 
+import {
+  getNotificationSettings,
+  getUnreadUpdates,
+  markUpdatesRead,
+  updateNotificationSettings,
+} from "../lib/notify-store";
+
+const SettingsPatchBody = z
+  .object({
+    dealsEnabled: z.boolean().optional(),
+    ordersEnabled: z.boolean().optional(),
+    adsEnabled: z.boolean().optional(),
+    billingEnabled: z.boolean().optional(),
+    adminEnabled: z.boolean().optional(),
+    adDailyStatsEnabled: z.boolean().optional(),
+    quietHoursEnabled: z.boolean().optional(),
+    quietHoursStart: z.number().int().min(0).max(1439).optional(),
+    quietHoursEnd: z.number().int().min(0).max(1439).optional(),
+    timezone: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+const MarkReadBody = z
+  .object({
+    ids: z.array(z.string().uuid()).max(50).optional(),
+  })
+  .strict();
+
 router.put("/push/preferences", requireAuth, async (req, res) => {
   const body = PrefsBody.parse(req.body);
   res.json({ enabled: pushEnabled(), categories: await setPushPreferences(req.actor!.id, body) });
+});
+
+router.get("/push/settings", requireAuth, async (req, res) => {
+  res.json({ enabled: pushEnabled(), settings: await getNotificationSettings(req.actor!.id) });
+});
+
+router.put("/push/settings", requireAuth, async (req, res) => {
+  const body = SettingsPatchBody.parse(req.body);
+  res.json({ enabled: pushEnabled(), settings: await updateNotificationSettings(req.actor!.id, body) });
+});
+
+router.get("/push/updates", requireAuth, async (req, res) => {
+  const limitRaw = Number(req.query.limit ?? 10);
+  const limit = Number.isFinite(limitRaw) ? limitRaw : 10;
+  res.json(await getUnreadUpdates(req.actor!.id, limit));
+});
+
+router.post("/push/updates/read", requireAuth, async (req, res) => {
+  const body = MarkReadBody.parse(req.body ?? {});
+  res.json(await markUpdatesRead(req.actor!.id, body.ids));
 });
 
 export default router;

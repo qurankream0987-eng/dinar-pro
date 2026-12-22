@@ -490,5 +490,9 @@
   {
     "tag": "0122_connect_card_promotions",
     "sha256": "33b6e73a115948ddf3495aec030798445512fc7a5c0ce3059bf081202a50556a"
+  },
+  {
+    "tag": "0123_notification_prefs_log",
+    "sha256": "8595eef7deec0cae1dca644401396227c05959ed46520579479fd544a8560254"
   }
 ]
