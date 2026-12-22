@@ -43,6 +43,11 @@ requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKE_ACCEPTANCE");
 // Any model call would throw and be counted; deterministic Block E flows must make none.
 process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
+// PR-A1z: the older promotion paths are off by default. This suite is the acceptance record of those
+// paths (their PROMOTION / commerce surfaces), so it turns them on; the SURFACE card's equivalents are
+// in ads-path-parity (AP-08..AP-11).
+process.env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER = "true";
+process.env.DINAR_ADS_LEGACY_PROMOTION_TURN = "true";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too

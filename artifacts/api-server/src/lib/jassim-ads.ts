@@ -30,18 +30,19 @@ export function jassimAdsEnabled(env: Environment = process.env) {
 
 /**
  * P1 (Batch 1, 2026-12-12): the conversation's authoritative Ads card is the SURFACE campaign card
- * (ai/task-session/ads-campaign-service.ts). The two older paths stay ON by default because the
- * parity test (test/ads-path-parity.test.ts) shows what SURFACE does not cover yet — payment and
- * activation, and store subjects. Setting a flag to "false" routes its sentences to the SURFACE card
- * instead; nothing is deleted, and cards already stored in conversations keep rendering.
+ * (ai/task-session/ads-campaign-service.ts). PR-A1z (2026-12-22): the two older paths are OFF by
+ * default, now that the parity test (test/ads-path-parity.test.ts) shows SURFACE covering the store,
+ * the ready plan, management by number, wallet and provider payment (AP-08..11). Setting a flag to
+ * "true" brings its path back; nothing is deleted, and cards already stored in conversations keep
+ * rendering.
  *  - DINAR_ADS_LEGACY_CAMPAIGN_BUILDER: the commerce plan / store plan / results cards (commerce-turn).
  *  - DINAR_ADS_LEGACY_PROMOTION_TURN:   the older PROMOTION block (promotion-turn).
  */
 export function legacyCampaignBuilderEnabled(env: Environment = process.env) {
-  return env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER?.trim().toLowerCase() !== "false";
+  return env.DINAR_ADS_LEGACY_CAMPAIGN_BUILDER?.trim().toLowerCase() === "true";
 }
 export function legacyPromotionTurnEnabled(env: Environment = process.env) {
-  return env.DINAR_ADS_LEGACY_PROMOTION_TURN?.trim().toLowerCase() !== "false";
+  return env.DINAR_ADS_LEGACY_PROMOTION_TURN?.trim().toLowerCase() === "true";
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
