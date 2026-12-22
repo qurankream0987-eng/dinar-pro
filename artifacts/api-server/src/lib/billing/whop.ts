@@ -26,6 +26,8 @@ import { billingWebhookEvents, businessSubscriptions, db, markets } from "@works
 import { applyBillingEvent, registerSubscriptionBillingProvider, unregisterSubscriptionBillingProvider, type BillingWebhookEvent, type SubscriptionBillingProvider } from "../subscription-billing";
 import { logger } from "../logger";
 import { scaleOfCurrency } from "../commercial-policy";
+import { isCountryBlocked } from "../whop/countries";
+import { whopConfig } from "../whop/config";
 
 export const WHOP_PROVIDER_KEY = "whop";
 /** Arab-market currencies Whop accepts for plans (docs.whop.com, read 2026-11-27). */
@@ -237,6 +239,9 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
 
   const provider: SubscriptionBillingProvider = {
     providerKey: WHOP_PROVIDER_KEY,
+    displayName: "Whop",
+    taxNote: "السعر المعروض قبل الضريبة. Whop هو البائع المسجّل وقد يضيف ضريبة المبيعات أو القيمة المضافة حسب بلدك، وتظهر قيمتها في صفحة الدفع قبل التأكيد.",
+    supportsBuyerCountry: (country) => !isCountryBlocked(country, whopConfig().blockedCountries),
     async createCheckout({ subscriptionId, planId, idempotencyKey, returnUrl }) {
       const [subscription] = await db
         .select({ userId: businessSubscriptions.userId, planCode: businessSubscriptions.planCodeSnapshot, periodDays: businessSubscriptions.periodDaysSnapshot })

@@ -4,7 +4,7 @@
  * explain usage, and ordinary marketplace actions never depend on an AI allowance.
  */
 import { subscriptionBillingStatus } from "../lib/subscription-billing";
-import { SUBSCRIPTION_TAX_NOTE } from "../lib/subscription-checkout";
+import { subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
 import { aiUsagePolicyFor, aiUsageSummary, globalGuardOpen, periodForTier, type AiUsageRefusal, type AiUsageSummary } from "../lib/ai-usage";
 import { AI_RESOURCE_LABELS, AI_TIER_LABELS, AI_USAGE_RESOURCES, type AiUsageResource } from "../lib/ai-usage-policy";
@@ -188,7 +188,7 @@ export async function plansCardView(actorId: string, market: CardMarket) {
     tiers,
     sameCapabilities: "كل الباقات تعطي قدرات جاسم الذكية نفسها؛ الفرق في سعة الاستخدام فقط، ولا تمنح أي باقة وصولًا لبيانات بائعين أو مشترين آخرين.",
     billing: subscriptionBillingStatus().connected
-      ? { status: "CONNECTED" as const, simulationAvailable: false, note: `الدفع عبر Whop بعد تأكيدك، ولا تُفعّل الباقة قبل تأكيد Whop الموقّع. ${SUBSCRIPTION_TAX_NOTE}` }
+      ? { status: "CONNECTED" as const, simulationAvailable: false, note: `الدفع عبر ${subscriptionProviderName()} بعد تأكيدك، ولا تُفعّل الباقة قبل تأكيد ${subscriptionProviderName()} الموقّع. ${subscriptionTaxNote()}` }
       : {
           status: "NOT_CONNECTED" as const,
           simulationAvailable: simulation,

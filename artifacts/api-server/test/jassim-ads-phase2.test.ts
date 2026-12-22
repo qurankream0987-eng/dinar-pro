@@ -14,7 +14,7 @@ import app from "../src/app";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { resolveMarket } from "../src/lib/markets";
 import { installWhopBilling, signWhopPayload, type WhopTransport } from "../src/lib/billing/whop";
-import { whopPromotionAvailability } from "../src/lib/promotion-whop";
+import { promotionPaymentAvailability as whopPromotionAvailability } from "../src/lib/promotion-payments";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";

@@ -8,7 +8,7 @@
  * business). Payloads are rebuilt from live server state; the client only renders them.
  * No model output can credit, charge, grant, activate or change any number here.
  */
-import { cancelSubscriptionEverywhere, configuredAppOrigin, startSubscriptionCheckout, SUBSCRIPTION_TAX_NOTE } from "../lib/subscription-checkout";
+import { cancelSubscriptionEverywhere, configuredAppOrigin, startSubscriptionCheckout, subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { sellingInsights, adCopyDrafts, sellerAdsListings } from "../lib/jassim-ads";
 import { promotionPaymentAvailability, promotionReviewNote, providerDirectApplies, startPromotionCheckout } from "../lib/promotion-payments";
 import { campaignResults, placementCatalog, sellerStore, suggestPlacementSets, type CampaignSubject } from "../lib/promotion-campaigns";
@@ -611,7 +611,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
       }
       case "BUSINESS_STATUS":
         payload.status = await getBusinessStatus(actorId, market);
-        if (state.checkout) payload.checkout = { ...state.checkout, taxNote: SUBSCRIPTION_TAX_NOTE };
+        if (state.checkout) payload.checkout = { ...state.checkout, taxNote: subscriptionTaxNote() };
         break;
       case "AI_USAGE":
         payload.usage = await usageCardView(actorId, market);
@@ -795,7 +795,7 @@ export async function applyCommerceAction(input: { actionId: string; actorId: st
         status: "CONFIRMED",
         view: "BUSINESS_STATUS",
         checkout: { subscriptionId: started.subscriptionId, url: started.checkout.checkoutUrl, expiresAt: started.checkout.expiresAt },
-        message: `صفحة الدفع الآمنة لـ«${started.plan.name}» جاهزة عبر Whop. لم يُخصم شيء بعد، ولا تُفعَّل الخطة قبل تأكيد Whop الموقّع؛ ستعود بعد الدفع إلى هذه المحادثة. ${SUBSCRIPTION_TAX_NOTE}`,
+        message: `صفحة الدفع الآمنة لـ«${started.plan.name}» جاهزة عبر ${subscriptionProviderName()}. لم يُخصم شيء بعد، ولا تُفعَّل الخطة قبل تأكيد ${subscriptionProviderName()} الموقّع؛ ستعود بعد الدفع إلى هذه المحادثة. ${subscriptionTaxNote()}`,
       };
     } else if (action.type === "SUBSCRIBE") {
       const subscription = await subscribeBusiness({ actorId: input.actorId, market: input.market, planId: action.planId, idempotencyKey: key, businessId: action.businessId });
@@ -1322,7 +1322,7 @@ async function businessReview(actorId: string, market: Market, planId?: string, 
     return turnFor(
       { kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_PLAN_REVIEW", action: { type: "SUBSCRIBE", planId: plan.id }, status: "PENDING" },
       [plan.id],
-      `راجع «${plan.name}»: ${plan.priceLabel} لكل ${plan.durationDays} يومًا، يُدفع عبر Whop ويتجدد في نهاية كل فترة حتى تلغيه من هنا. ${SUBSCRIPTION_TAX_NOTE} يضيف أدوات أو سعة استخدام فقط ولا يغيّر ترتيب نتائج البحث. اكتب «تأكيد» لفتح صفحة الدفع أو «إلغاء».`,
+      `راجع «${plan.name}»: ${plan.priceLabel} لكل ${plan.durationDays} يومًا، يُدفع عبر ${subscriptionProviderName()} ويتجدد في نهاية كل فترة حتى تلغيه من هنا. ${subscriptionTaxNote()} يضيف أدوات أو سعة استخدام فقط ولا يغيّر ترتيب نتائج البحث. اكتب «تأكيد» لفتح صفحة الدفع أو «إلغاء».`,
       actorId,
       market,
     );

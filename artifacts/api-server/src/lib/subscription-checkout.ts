@@ -8,8 +8,6 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { businessSubscriptions, conversations, db, promotionProducts, users } from "@workspace/db";
-import { isCountryBlocked } from "./whop/countries";
-import { whopConfig } from "./whop/config";
 import { assertPlanEligibility, businessPlans, cancelBusinessSubscription } from "./business";
 import { planCodeOfProduct } from "./subscription-plans";
 import { getSubscriptionBillingProvider, subscriptionBillingStatus } from "./subscription-billing";
@@ -18,9 +16,19 @@ type Market = Parameters<typeof businessPlans>[0];
 
 const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
 
-/** Shown on every paid checkout card and review: the provider is the merchant of record. */
-export const SUBSCRIPTION_TAX_NOTE =
-  "السعر المعروض قبل الضريبة. Whop هو البائع المسجّل وقد يضيف ضريبة المبيعات أو القيمة المضافة حسب بلدك، وتظهر قيمتها في صفحة الدفع قبل التأكيد.";
+/**
+ * Shown on every paid checkout card and review. Provider-neutral: the registered provider names
+ * itself and its merchant-of-record line, so replacing the provider changes no text here.
+ */
+export function subscriptionProviderName(): string {
+  return getSubscriptionBillingProvider()?.displayName ?? "مزود الدفع";
+}
+export function subscriptionTaxNote(): string {
+  return (
+    getSubscriptionBillingProvider()?.taxNote ??
+    "السعر المعروض قبل الضريبة. مزود الدفع هو البائع المسجّل وقد يضيف ضريبة المبيعات أو القيمة المضافة حسب بلدك، وتظهر قيمتها في صفحة الدفع قبل التأكيد."
+  );
+}
 
 /**
  * The redirect origin comes only from the deployment's APP_ORIGIN (never the Host header), so a
@@ -50,10 +58,10 @@ export async function startSubscriptionCheckout(input: {
 }) {
   if (!subscriptionBillingStatus().connected) throw fail(503, "الدفع الحقيقي للاشتراكات غير موصول بعد؛ لم يُنشأ اشتراك ولم يُخصم شيء.", "BILLING_PROVIDER_NOT_CONNECTED");
   const provider = getSubscriptionBillingProvider()!;
-  // Whop payments only, per the provider's support and legal requirements; Jassim itself stays open.
+  // The provider's own country rule (support and legal requirements); Jassim itself stays open.
   const [buyer] = await db.select({ country: users.accountCountry }).from(users).where(eq(users.id, input.actorId));
-  if (provider.providerKey === "whop" && buyer?.country && isCountryBlocked(buyer.country, whopConfig().blockedCountries))
-    throw fail(403, "الدفع عبر Whop غير متاح في بلدك حاليًا؛ يبقى استخدام جاسم والسوق والبيع النقدي متاحًا.", "PAYMENT_PROVIDER_COUNTRY_UNSUPPORTED");
+  if (buyer?.country && !provider.supportsBuyerCountry(buyer.country))
+    throw fail(403, `الدفع عبر ${provider.displayName} غير متاح في بلدك حاليًا؛ يبقى استخدام جاسم والسوق والبيع النقدي متاحًا.`, "PAYMENT_PROVIDER_COUNTRY_UNSUPPORTED");
   const [plan] = await db.select().from(promotionProducts).where(and(eq(promotionProducts.id, input.planId), eq(promotionProducts.marketId, input.market.id)));
   if (!plan || plan.productType !== "DINAR_BUSINESS" || !(await businessPlans(input.market)).some((item) => item.id === plan.id))
     throw fail(404, "خطة جاسم بزنس غير متاحة في سوقك", "PRODUCT_DISABLED");
@@ -125,7 +133,7 @@ export async function startSubscriptionCheckout(input: {
     plan: { id: plan.id, name: plan.name, priceMinor: plan.priceMinor, currencyCode: plan.currencyCode, durationDays: plan.durationDays },
     conversationId,
     returnPath,
-    taxNote: SUBSCRIPTION_TAX_NOTE,
+    taxNote: subscriptionTaxNote(),
     autoRenew: false as const,
   };
 }

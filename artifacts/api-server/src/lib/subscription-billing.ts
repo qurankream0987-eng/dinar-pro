@@ -87,6 +87,12 @@ export function planChangePreview(current: { tier: AiPlanTier; periodEnd: Date |
 /** A billing provider adapter. None is registered: every caller gets a truthful "not connected". */
 export interface SubscriptionBillingProvider {
   readonly providerKey: string;
+  /** The name a buyer sees («الدفع عبر …»); never a code decision. */
+  readonly displayName: string;
+  /** The provider's own merchant-of-record / tax line, shown on every paid checkout card. */
+  readonly taxNote: string;
+  /** The provider's own country rule for buyers (legal/support limits); Jassim itself stays open. */
+  supportsBuyerCountry(country: string): boolean;
   createCheckout(input: { subscriptionId: string; planId: string; amountMinor: number; currencyCode: string; periodDays: number; idempotencyKey: string; returnUrl?: string }): Promise<{ checkoutUrl: string; providerCheckoutId: string; expiresAt: string }>;
   scheduleCancellation(input: { providerSubscriptionId: string; idempotencyKey: string }): Promise<{ effectiveAt: string }>;
   /** Verifies the provider's signature over the canonical event; never trusts an unsigned body. */
