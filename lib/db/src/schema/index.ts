@@ -2719,7 +2719,7 @@ export const aiSpendHolds = pgTable(
     currencyCode: text("currency_code").notNull(),
     reservedMicros: bigint("reserved_micros", { mode: "number" }).notNull(),
     chargedMicros: bigint("charged_micros", { mode: "number" }).default(0).notNull(),
-    scopes: jsonb("scopes").$type<Array<{ scopeKey: string; periodStart: string }>>().notNull(),
+    scopes: jsonb("scopes").$type<Array<{ scopeKey: string; periodStart: string; limitMicros?: number | null }>>().notNull(),
     status: text("status").default("HELD").notNull(),
     /** False when the hold was only recorded (no budget configured in a development environment). */
     enforced: boolean("enforced").notNull(),

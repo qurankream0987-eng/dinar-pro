@@ -48,6 +48,7 @@ const approvalMessages: Record<string, string> = {
   BDINAR_XP_ACCEPTANCE: "BDINAR_XP_ACCEPTANCE=development",
   BDINAR_UCC_ACCEPTANCE: "BDINAR_UCC_ACCEPTANCE=development",
   BDINAR_CLOSURE_ACCEPTANCE: "BDINAR_CLOSURE_ACCEPTANCE=development",
+  BDINAR_SPEND_ALERTS_ACCEPTANCE: "BDINAR_SPEND_ALERTS_ACCEPTANCE=development",
   BDINAR_ACCEPTANCE_FIXTURES: "BDINAR_ACCEPTANCE_FIXTURES=development",
   BDINAR_DEEPSEEK_CHAT_ACCEPTANCE: "BDINAR_DEEPSEEK_CHAT_ACCEPTANCE=development",
   BDINAR_AI_FOUNDATION: "BDINAR_AI_FOUNDATION=development",
@@ -150,6 +151,7 @@ const operationMessages: Record<keyof typeof approvalMessages, string> = {
   BDINAR_XP_ACCEPTANCE: "Experience upgrade acceptance run",
   BDINAR_UCC_ACCEPTANCE: "Universal conversational control acceptance run",
   BDINAR_CLOSURE_ACCEPTANCE: "Pre-integration engineering closure acceptance run",
+  BDINAR_SPEND_ALERTS_ACCEPTANCE: "Owner AI spend alert acceptance run",
   BDINAR_ACCEPTANCE_FIXTURES: "Disposable acceptance fixture setup",
   BDINAR_DEEPSEEK_CHAT_ACCEPTANCE: "DeepSeek canonical chat compatibility run",
   BDINAR_AI_FOUNDATION:
