@@ -1611,6 +1611,9 @@ await test("S3 deals: the business's own regular price, live deals only, «من 
     const asked = await ask(`هل ${row.display_name} عنده عروض؟`);
     assert.equal(asked.cards.length, 1, asked.body);
     await pool.query("update connect_offers set deal=$2 where id=$1", [row.id, { regularPriceMinor: 10000, endsAt: new Date(Date.now() - 60_000).toISOString(), label: "عرض الصيف" }]);
+    const offeredNothing = await ask(`هل ${row.display_name} عنده عروض على الثلاجات؟`);
+    assert.equal(offeredNothing.cards.length, 0, "nothing connected: no connected card");
+    assert.ok(!/لا توجد لدى/u.test(offeredNothing.body), "a deals question goes on to the ordinary route instead of stopping");
     const ended = await ask("مين عنده عروض على الطاولات؟");
     assert.equal(ended.cards.length, 0, "an ended deal is hidden, and the marketplace answers instead");
     assert.ok(!/عروض «الطاولات» لدى النشاطات/u.test(ended.body));
