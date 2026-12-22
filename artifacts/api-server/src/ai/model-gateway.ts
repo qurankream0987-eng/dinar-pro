@@ -636,6 +636,10 @@ export type ReasoningEffort = "low" | "medium" | "high";
 export type ModelCallOptions = {
   signal?: AbortSignal;
   reasoningEffort?: ReasoningEffort;
+  /** Optional opaque per-conversation key; used only for Workers AI session affinity. */
+  sessionAffinity?: string;
+  /** First streamed model content, measured from provider dispatch (no text is passed). */
+  onFirstToken?: (elapsedMs: number) => void;
 };
 
 let modelGatewayCallCount = 0;
@@ -862,7 +866,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
     requestOptions: { timeout: number; maxRetries: number; signal?: AbortSignal },
     sink: ReplyDraftSink,
-    timing: { firstDraftAt?: number } = {},
+    timing: { firstDraftAt?: number; startedAt?: number; onFirstToken?: (elapsedMs: number) => void } = {},
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
     const stream = await this.client.chat.completions.create(
       { ...params, stream: true, stream_options: { include_usage: true } },
@@ -894,6 +898,12 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       if (!choice) continue;
       if (choice.finish_reason) finishReason = choice.finish_reason;
       const delta = choice.delta;
+      const hasReplyDelta = Boolean(delta?.content) ||
+        (delta?.tool_calls ?? []).some((part) => typeof part.function?.arguments === "string" && part.function.arguments.length > 0);
+      if (hasReplyDelta && timing.firstDraftAt === undefined) {
+        timing.firstDraftAt = Date.now();
+        timing.onFirstToken?.(Math.max(0, timing.firstDraftAt - (timing.startedAt ?? timing.firstDraftAt)));
+      }
       if (delta?.content) content += delta.content;
       if (delta?.refusal) refusal = (refusal ?? "") + delta.refusal;
       for (const part of delta?.tool_calls ?? []) {
@@ -1015,10 +1025,20 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
             },
           } : {}),
       };
-      const requestOptions = { timeout: this.requestTimeoutMs, maxRetries: 0, signal: options.signal };
+      const requestOptions = {
+        timeout: this.requestTimeoutMs,
+        maxRetries: 0,
+        signal: options.signal,
+        ...(this.providerInfo.provider === "CLOUDFLARE" && options.sessionAffinity
+          ? { headers: { "x-session-affinity": options.sessionAffinity } }
+          : {}),
+      };
       // OpenRouter and the catalog gateways stream the reply draft; Groq and DeepSeek keep their canonical request contract.
       const draftSink = STREAMING_PROVIDERS.has(this.providerInfo.provider) ? currentReplyDraftSink() : undefined;
-      const timing: { firstDraftAt?: number } = {};
+      const timing: { firstDraftAt?: number; startedAt?: number; onFirstToken?: (elapsedMs: number) => void } = {
+        startedAt,
+        ...(options.onFirstToken ? { onFirstToken: options.onFirstToken } : {}),
+      };
       const result = draftSink
         ? await this.streamedCompletion(params, requestOptions, draftSink, timing)
         : await this.client.chat.completions.create(params, requestOptions);
