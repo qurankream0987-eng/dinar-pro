@@ -38,6 +38,7 @@ import {
   type CampaignQuote,
   type CatalogRow,
   type WalletSnapshot,
+  SLOT_LABELS,
 } from "../../lib/ads/conversational-campaign.ts";
 import { subjectMayUsePlacement } from "../../lib/ads/placement-policy.ts";
 import {
@@ -563,7 +564,9 @@ async function lifecycleTurn(input: {
       ).map((row) => row.id),
     );
     const running = campaigns.filter((candidate) => lifecycleOfCampaign(candidate) === "ACTIVE");
-    const campaign = running.find((candidate) => here.has(candidate.campaignId)) ?? running[0];
+    // PR-A1c: «أوقف الحملة الثانية» names the position in «اعرض حملاتي» (every campaign, newest first).
+    const named = action.index ? campaigns[action.index - 1] : undefined;
+    const campaign = action.index ? (named && lifecycleOfCampaign(named) === "ACTIVE" ? named : undefined) : running.find((candidate) => here.has(candidate.campaignId)) ?? running[0];
     if (!campaign)
       return {
         turn: surfaceTurn({ resultSetId, resourceIds: [], prompt: "لا توجد حملة نشطة لك لأوقفها. لم يتغير شيء.", query: query({ view: "CAMPAIGN_LIST" }) }),
@@ -593,6 +596,66 @@ async function lifecycleTurn(input: {
       card: null,
       refusal: null,
     };
+  }
+
+  if (action.kind === "PAUSE_CAMPAIGN" || action.kind === "RESUME_CAMPAIGN") {
+    const pause = action.kind === "PAUSE_CAMPAIGN";
+    const answer = (prompt: string, campaignId?: string) => ({
+      turn: surfaceTurn({ resultSetId, resourceIds: [], prompt, query: query({ view: "CAMPAIGN_LIST", ...(campaignId ? { campaignId } : {}) }) }),
+      taskSession: null,
+      pendingStop: null,
+      card: null,
+      refusal: null,
+    });
+    let campaigns: CampaignResult[] = [];
+    try {
+      campaigns = await campaignResults(actorId, market);
+    } catch {
+      campaigns = [];
+    }
+    const wanted = pause ? "ACTIVE" : "PAUSED";
+    const hasWanted = (candidate: CampaignResult) => candidate.placements.some((item) => item.status === wanted);
+    const campaign = action.index ? campaigns[action.index - 1] : campaigns.find(hasWanted);
+    if (!campaign)
+      return answer(
+        action.index
+          ? `لا توجد حملة بالرقم ${action.index} في قائمة حملاتك. قل «اعرض حملاتي» لترى الأرقام. لم يتغير شيء.`
+          : pause
+            ? "لا توجد حملة نشطة لك لأوقفها مؤقتًا. لم يتغير شيء."
+            : "لا توجد حملة موقوفة مؤقتًا لأستأنفها. لم يتغير شيء.",
+      );
+    if (campaign.subjectKind !== "LISTING")
+      return answer(`إيقاف حملة المتجر مؤقتًا غير متاح بعد. تستطيع إيقافها نهائيًا بقول «أوقف الحملة». لم يتغير شيء.`, campaign.campaignId);
+    // Through the existing promotion service only: it checks ownership, market, term and eligibility.
+    const placements = await db
+      .select({ id: listingPromotions.id })
+      .from(listingPromotions)
+      .where(and(eq(listingPromotions.campaignId, campaign.campaignId), eq(listingPromotions.sellerId, actorId), eq(listingPromotions.marketId, market.id)));
+    let changed = 0;
+    let refusal: string | null = null;
+    for (const placement of placements) {
+      try {
+        const result = await changePromotion({ actorId, market, promotionId: placement.id, action: pause ? "PAUSE" : "RESUME" });
+        if (result.changed) changed += 1;
+      } catch (error) {
+        refusal ??= error instanceof Error ? error.message : null;
+      }
+    }
+    if (!changed)
+      return answer(
+        refusal && !hasWanted(campaign)
+          ? `حملة «${campaign.subjectTitle}» ${pause ? "ليست نشطة الآن" : "ليست موقوفة مؤقتًا"}. لم يتغير شيء.`
+          : refusal
+            ? `${refusal} لم يتغير شيء.`
+            : `حملة «${campaign.subjectTitle}» ${pause ? "موقوفة مؤقتًا بالفعل" : "نشطة بالفعل"}. لم يتغير شيء.`,
+        campaign.campaignId,
+      );
+    return answer(
+      pause
+        ? `أوقفت حملة «${campaign.subjectTitle}» مؤقتًا. توقف ظهورها فورًا، ومدتها الأصلية مستمرة ولا تُمدد عند الاستئناف. قل «استأنف الحملة» لإعادتها.`
+        : `استأنفت حملة «${campaign.subjectTitle}» ضمن مدتها الأصلية دون تمديد.`,
+      campaign.campaignId,
+    );
   }
 
   if (action.kind === "CANCEL_STOP") {
@@ -1197,7 +1260,7 @@ export async function adsCampaignConversationTurn(input: {
     adsPendingStopFromMessages(rows, { conversationId: input.conversationId }).status === "NONE"
   )
     return null;
-  const lifecycle = ["LIST_CAMPAIGNS", "CAMPAIGN_DETAILS", "STOP_CAMPAIGN", "CONFIRM_STOP", "CANCEL_STOP"].includes(action?.kind ?? "");
+  const lifecycle = ["LIST_CAMPAIGNS", "CAMPAIGN_DETAILS", "STOP_CAMPAIGN", "PAUSE_CAMPAIGN", "RESUME_CAMPAIGN", "CONFIRM_STOP", "CANCEL_STOP"].includes(action?.kind ?? "");
   if (lifecycle && action) {
     // «نعم» (and the other confirm/cancel words) are shared with the promotion review flow.
     // Defer to the promotion turn only when a commerce promotion review is pending in this
@@ -1402,6 +1465,24 @@ export async function adsCampaignConversationTurn(input: {
       return catalog.some((row) => row.placement === placement && row.available);
     });
     if (configured) draft = applyDraftChoice(draft, { kind: "SLOT", slot: configured }).draft;
+  }
+  // PR-A1c (gap G1): a ready plan on the first turn. With a slot and no duration yet, the shortest
+  // duration the approved catalog sells for that slot is preset, said as a suggestion the seller can
+  // change. The price still comes from the catalog row for that duration; nothing is bought here.
+  if (draft.slot && draft.days === null && draft.subjectId) {
+    const placement = SLOT_CATALOG_PLACEMENT[draft.slot];
+    const rows = catalog.filter((row) => row.placement === placement && row.available);
+    const periods = rows.filter((row) => row.pricingUnit === "PERIOD" && !row.perClickMinor).map((row) => row.durationDays);
+    const byDay = rows.find((row) => row.pricingUnit === "DAY" || Boolean(row.perClickMinor));
+    const suggested = periods.length
+      ? Math.min(...periods)
+      : byDay
+        ? Math.min(Math.max(7, byDay.minDays ?? 1), byDay.maxDays ?? 7)
+        : null;
+    if (suggested) {
+      draft = applyDraftChoice(draft, { kind: "DAYS", days: suggested }).draft;
+      note.push(`اقترحت مدة ${suggested} أيام في «${SLOT_LABELS[draft.slot!]}». قل مثلًا «اجعلها 14 يومًا» أو «الشريط الجانبي» لتغييرها.`);
+    }
   }
 
   const quote: CampaignQuote = quoteCampaignDraft({ draft, catalog, wallet: await adsWalletSnapshot(input.actorId, input.market) });

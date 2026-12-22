@@ -22,10 +22,9 @@
  *        catalog price) and «وافقت» pays it from the sandbox ads wallet once.
  *  AP-09 (PR-A1a) the gaps that still keep the legacy paths ON, as facts. Switching both off on 2026-12-22
  *        failed these acceptance cases, each closed by a later PR before the default changes (PR-A1z):
- *        G1 ready plan: «روّج لهذا المنتج» gets a preset slot and duration from CampaignBuilder; SURFACE asks
- *           for both (jassim-ads-plan ADP-01/02). Closed by PR-A1c.
- *        G2 purchase and management in the conversation: eligible listings, «الإعلان الثاني 7 أيام», review,
- *           confirm and activate, pause/resume/cancel by ordinal (block-e E04–E07, E-MANAGE, E30/E33/E93). PR-A1c.
+ *        G1 (closed by PR-A1c, AP-09): SURFACE now presets the slot and the shortest catalog duration.
+ *        G2 pause/resume/stop by ordinal: closed in SURFACE by PR-A1c (AP-10). The legacy picker cases in
+ *           block-e (E04–E07, E-MANAGE) assert legacy surfaces and are rewritten when PR-A1z retires it.
  *        G3 (withdrawn by PR-A1b): run each on its own database with both legacy paths off, experience-upgrade
  *           and next-g3 pass (their 2026-12-22 failures came from a usage policy left by an earlier suite in a
  *           shared chain). block-e E35 fails only because E-MANAGE (G2) stops before its phrases run.
@@ -41,6 +40,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { businessProfiles, db, listingPromotions, offers, pool, promotionCampaigns } from "@workspace/db";
+import "./local-object-storage";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
@@ -48,7 +48,7 @@ import { readAdWallet } from "../src/lib/ads/ad-wallet";
 import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { marketFor } from "../src/lib/markets";
 
-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { UPLOADED_PHOTO, resolveUploadedPhotos, uploadListingPhoto } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
@@ -338,11 +338,58 @@ test("AP-08 legacy CampaignBuilder off: a store sentence opens a SURFACE store c
   assert.equal(wallet.status === "AVAILABLE" ? wallet.spentMinor : -1, price, `charged once, the catalog price: ${approved.body} / ${again.body}`);
 });
 
-test("AP-09 gap G1 recorded: with CampaignBuilder off, «روّج لهذا المنتج» does not preset slot and duration yet", async () => {
+test("AP-09 gap G1 closed (PR-A1c): with both legacy paths off, «روّج لهذا المنتج» presets a slot and a duration", async () => {
   legacy(false, false);
   const plan = await turn(seller, await conversation(seller), "روّج لهذا المنتج");
   assert.equal(plan.status, 200, plan.raw);
   assert.ok(plan.card, plan.raw);
-  // When PR-A1c closes G1 this assertion flips: the card then carries a slot and days on the first turn.
-  assert.ok(!plan.card.slot?.key || !plan.card.days, `G1 still open: ${JSON.stringify({ slot: plan.card.slot?.key, days: plan.card.days })}`);
+  assert.ok(plan.card.slot?.key, `a slot on the first turn: ${plan.raw}`);
+  assert.ok(Number(plan.card.days) > 0, `a duration on the first turn: ${plan.raw}`);
+  assert.equal(plan.card.price?.source, "SERVER_CATALOG", "the price is the catalog row for that duration");
+  assert.match(plan.body, /اقترحت مدة/, "said as a suggestion the seller can change");
+});
+
+test("AP-10 gap G2 (PR-A1c): pause, resume and stop a paid campaign by its number in «اعرض حملاتي», legacy off", async () => {
+  legacy(false, false);
+  const owner = await account("manage");
+  const listing = await publish(owner, `مصباح ${run}`, "30.000");
+  // A boost is sold only for a listing with a real uploaded photo (the fixed-refund suite does the same).
+  const real = await uploadListingPhoto(base, owner.cookie);
+  const [row] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listing));
+  await db.update(offers).set({ data: { ...(row!.data as Record<string, unknown>), imageUrl: real, imageUrls: [real] } }).where(eq(offers.id, listing));
+  const market = await marketFor({ actor: { activeMarketId: "JO" } });
+  const intent = await createTopupIntent({ userId: owner.id, market, amountMinor: 100_000, idempotencyKey: `ap10-${randomUUID()}` });
+  assert.equal((await simulateTopupCapture({ userId: owner.id, market, topupId: intent.id })).credited, true);
+  const conv = await conversation(owner);
+  const opened = await turn(owner, conv, "أريد أن أروج بضاعتي");
+  assert.equal(opened.status, 200, opened.raw);
+  assert.equal((await turn(owner, conv, "بدي بوست")).status, 200);
+  const quoted = await turn(owner, conv, "اجعل الحملة لمدة أسبوع");
+  assert.equal(quoted.card?.price?.source, "SERVER_CATALOG", quoted.raw);
+  const approved = await turn(owner, conv, "موافق");
+  assert.equal(approved.card?.payment?.state, "WALLET_CHARGED", approved.body);
+  const status = async () => (await db.select({ status: listingPromotions.status }).from(listingPromotions).where(eq(listingPromotions.listingId, listing)))[0]?.status;
+  assert.equal(await status(), "ACTIVE", "the wallet-paid boost serves");
+
+  const list = await turn(owner, conv, "اعرض حملاتي");
+  assert.match(list.body, /1\. «مصباح/, list.body);
+  const paused = await turn(owner, conv, "أوقف الحملة الأولى مؤقتًا");
+  assert.equal(paused.status, 200, paused.raw);
+  assert.ok(!queryKinds(paused).includes("PROMOTION"), `answered by SURFACE: ${queryKinds(paused)}`);
+  assert.match(paused.body, /أوقفت حملة «مصباح/, paused.body);
+  assert.equal(await status(), "PAUSED");
+  assert.match((await turn(owner, conv, "أوقف الحملة الأولى مؤقتًا")).body, /موقوفة مؤقتًا بالفعل|ليست نشطة/, "a second pause changes nothing");
+  const resumed = await turn(owner, conv, "استأنف الحملة الأولى");
+  assert.match(resumed.body, /استأنفت حملة «مصباح/, resumed.body);
+  assert.equal(await status(), "ACTIVE");
+  assert.match((await turn(owner, conv, "علّق الحملة رقم 9")).body, /لا توجد حملة بالرقم 9/);
+  assert.equal(await status(), "ACTIVE", "an unknown number changes nothing");
+  // A stranger's number never reaches this campaign.
+  assert.doesNotMatch((await turn(other, await conversation(other), "أوقف الحملة الأولى مؤقتًا")).body, /مصباح/);
+  assert.equal(await status(), "ACTIVE");
+  const ask = await turn(owner, conv, "أوقف الحملة الأولى");
+  assert.match(ask.body, /سأوقف حملة «مصباح/, ask.body);
+  assert.equal(await status(), "ACTIVE", "a stop waits for confirmation");
+  assert.equal((await turn(owner, conv, "نعم أوقفها")).status, 200);
+  assert.notEqual(await status(), "ACTIVE");
 });

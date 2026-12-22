@@ -75,7 +75,11 @@ test("CE-01 the sentences for hiding, restoring, extending and stopping", () => 
   assert.deepEqual(adsCampaignAction("مدد الحملة 14 يوم"), { kind: "EXTEND", days: 14 });
   assert.deepEqual(adsCampaignAction("أضف أسبوعًا للحملة"), { kind: "EXTEND", days: 7 });
   assert.deepEqual(adsCampaignAction("extend my campaign by 14 days"), { kind: "EXTEND", days: 14 });
-  for (const message of ["أوقف هذا الإعلان", "وقف هالاعلان", "stop this ad", "pause my campaign"]) assert.deepEqual(adsCampaignAction(message), { kind: "STOP_CAMPAIGN" }, message);
+  for (const message of ["أوقف هذا الإعلان", "وقف هالاعلان", "stop this ad"]) assert.deepEqual(adsCampaignAction(message), { kind: "STOP_CAMPAIGN" }, message);
+  // PR-A1c: a pause says so and pauses; it is no longer read as the confirmed stop.
+  for (const message of ["pause my campaign", "أوقف الحملة مؤقتًا"]) assert.deepEqual(adsCampaignAction(message), { kind: "PAUSE_CAMPAIGN" }, message);
+  assert.deepEqual(adsCampaignAction("أوقف الحملة الثانية"), { kind: "STOP_CAMPAIGN", index: 2 });
+  assert.deepEqual(adsCampaignAction("استأنف الحملة الأولى"), { kind: "RESUME_CAMPAIGN", index: 1 });
   // «اعتمد الحملة» is an approval, never an extension («مد» inside «اعتمد»).
   assert.deepEqual(adsCampaignAction("اعتمد الحملة"), { kind: "APPROVE" });
   assert.equal(adsCampaignAction("كم مدة الحملة"), null);

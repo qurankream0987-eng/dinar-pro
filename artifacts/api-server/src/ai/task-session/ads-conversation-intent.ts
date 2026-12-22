@@ -27,7 +27,11 @@ export type AdsConversationAction =
   | { kind: "APPROVE" }
   | { kind: "LIST_CAMPAIGNS"; scope: "ACTIVE" | "PAST" | "ALL" }
   | { kind: "CAMPAIGN_DETAILS"; index?: number; campaignId?: string }
-  | { kind: "STOP_CAMPAIGN" }
+  | { kind: "STOP_CAMPAIGN"; index?: number }
+  /** PR-A1c: «أوقف الحملة الأولى مؤقتًا»: the running placements pause; the term keeps running, nothing is returned. */
+  | { kind: "PAUSE_CAMPAIGN"; index?: number }
+  /** PR-A1c: «استأنف الحملة الأولى»: paused placements serve again inside their original term. */
+  | { kind: "RESUME_CAMPAIGN"; index?: number }
   | { kind: "CONFIRM_STOP" }
   | { kind: "CANCEL_STOP" }
   /** «أخفِ بطاقة الحملة»: the card leaves the conversation; the campaign and its money do not move. */
@@ -93,7 +97,28 @@ export function adsDaysIn(message: string): number | null {
   return null;
 }
 
-const STOP = /(?:اوقف|ايقاف|وقف|اوقفها|الغاء|الغي|الغها)\s*(?:هذا\s*|هذه\s*|هاد\s*|هاذا\s*|هاي\s*)?(?:ال|هال)?(?:حمله|الحمله|اعلان|الاعلان)|\b(?:stop|pause|cancel)\s+(?:this\s+|that\s+|my\s+|the\s+)?(?:ad|campaign)\b/iu;
+const STOP = /(?:اوقف|ايقاف|وقف|اوقفها|الغاء|الغي|الغها)\s*(?:هذا\s*|هذه\s*|هاد\s*|هاذا\s*|هاي\s*)?(?:ال|هال)?(?:حمله|الحمله|اعلان|الاعلان|ترويج)|\b(?:stop|cancel)\s+(?:this\s+|that\s+|my\s+|the\s+)?(?:ad|campaign)\b/iu;
+const CAMPAIGN_WORD = "(?:هذه\\s*|هاي\\s*)?(?:ال|هال)?(?:حمله|حملتي|ترويج|اعلان)";
+/** PR-A1c: a pause names itself («مؤقتًا», «علّق», «pause»); a bare «أوقف» stays the confirmed stop. */
+const PAUSE = new RegExp(
+  `(?:(?:اوقف|وقف|ايقاف)\\s*${CAMPAIGN_WORD}(?:\\s+\\S+){0,3}\\s+(?:مؤقتا|موقتا|مؤقت|موقت)|(?:علق|جمد|تعليق)\\s*${CAMPAIGN_WORD}|\\bpause\\s+(?:this\\s+|my\\s+|the\\s+)?(?:ad|campaign)\\b)`,
+  "iu",
+);
+const RESUME = new RegExp(`(?:استانف|استئناف|اعد\\s+تشغيل|شغل)\\s*${CAMPAIGN_WORD}|\\bresume\\s+(?:this\\s+|my\\s+|the\\s+)?(?:ad|campaign)\\b`, "iu");
+const ORDINALS: [RegExp, number][] = [
+  [/(?:الاول|الاولى|الاولي|الاوله|اول|اولي)(?:\s|$)/u, 1],
+  [/(?:الثاني|الثانيه|ثاني)(?:\s|$)/u, 2],
+  [/(?:الثالث|الثالثه|ثالث)(?:\s|$)/u, 3],
+  [/(?:الرابع|الرابعه|رابع)(?:\s|$)/u, 4],
+  [/(?:الخامس|الخامسه|خامس)(?:\s|$)/u, 5],
+];
+/** «الحملة الأولى» / «الحملة رقم 2» / «الحملة 3»: the position in the list the seller was shown, or null. */
+export function campaignOrdinalIn(text: string): number | null {
+  const number = text.match(/(?:حمله|الحمله|حملتي|ترويج|الترويج|اعلان|الاعلان)\s*(?:رقم\s*)?(\d{1,2})(?:\s|$)/u)?.[1];
+  if (number) return Number(number);
+  for (const [pattern, index] of ORDINALS) if (pattern.test(text)) return index;
+  return null;
+}
 const CONFIRM_STOP = /^(?:نعم|اجل|اكيد|تمام|موافق|اوقفها|اوقفيه|الغيها|الغيه|نعم\s+اوقفها|نعم\s+الغها)$/u;
 const CANCEL_STOP = /^(?:لا|لا\s+توقف|الغ\s+الطلب|تراجع|خلاص\s+لا|مش\s+الان)$/u;
 
@@ -120,7 +145,18 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
   if (CANCEL_STOP.test(text)) return { kind: "CANCEL_STOP" };
   if (CONFIRM_STOP.test(text)) return { kind: "CONFIRM_STOP" };
 
-  if (STOP.test(text)) return { kind: "STOP_CAMPAIGN" };
+  if (PAUSE.test(text)) {
+    const index = campaignOrdinalIn(text);
+    return { kind: "PAUSE_CAMPAIGN", ...(index ? { index } : {}) };
+  }
+  if (RESUME.test(text)) {
+    const index = campaignOrdinalIn(text);
+    return { kind: "RESUME_CAMPAIGN", ...(index ? { index } : {}) };
+  }
+  if (STOP.test(text)) {
+    const index = campaignOrdinalIn(text);
+    return { kind: "STOP_CAMPAIGN", ...(index ? { index } : {}) };
+  }
 
   // The campaign card: hiding it is presentation only; asking for it back rebuilds it from the server.
   if (HIDE_CARD.test(text)) return { kind: "HIDE_CARD" };
