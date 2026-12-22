@@ -114,6 +114,8 @@ export type NotifyEventSpec = {
   ownerOnly?: boolean;
   /** Optional event disabled by default until user opts in (e.g. ad.daily_stats). */
   defaultOptIn?: boolean;
+  /** Deal messages collapse via tag with an incrementing count instead of being deduped/dropped. */
+  collapseMessages?: boolean;
 };
 
 /** Maps existing PR #50 deal template keys to the central catalog without changing behavior. */
@@ -154,7 +156,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 const dealTag = (d: NotifyEventData) => (d.inquiryId ? `deal:${d.inquiryId.toLowerCase()}` : undefined);
 
 export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
-  // ─── Deals ────────────────────────────────────────────────────────────────
+  // ─── Deals (exact PR #50 copy for existing events; zero listing names anywhere) ──
   "deal.message_new": {
     category: "deals",
     legacyPushCategory: "DEALS",
@@ -163,8 +165,9 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_DEAL_THREAD"],
     entityField: "inquiryId",
     tag: dealTag,
-    title: (d) => (d.count && d.count > 1 ? clip(`${d.count} رسائل جديدة`, TITLE_MAX) : "رسالة جديدة"),
-    body: (d) => clip(`لديك رسالة جديدة بخصوص ${ad(d)}`, BODY_MAX),
+    collapseMessages: true,
+    title: (d) => (d.count && d.count > 1 ? clip(`${d.count} رسائل جديدة`, TITLE_MAX) : "جاسم"),
+    body: () => "رسالة جديدة في محادثة صفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.buyer_interest": {
@@ -175,8 +178,8 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: [],
     entityField: "inquiryId",
     tag: dealTag,
-    title: () => "مشترٍ مهتم",
-    body: (d) => clip(`شخص يسأل عن ${ad(d)}`, BODY_MAX),
+    title: () => "جاسم",
+    body: () => "مشترٍ مهتم بعرضك",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.offer_new": {
@@ -188,7 +191,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "عرض سعر جديد",
-    body: (d) => clip(`وصلك عرض على ${ad(d)}`, BODY_MAX),
+    body: () => "وصلك عرض سعر في محادثة صفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.offer_answered": {
@@ -200,7 +203,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "ردّ على عرضك",
-    body: (d) => clip(`البائع ردّ على عرضك لـ${ad(d)}`, BODY_MAX),
+    body: () => "البائع ردّ على عرضك في محادثة صفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.agreement_pending": {
@@ -211,8 +214,8 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_DEAL_THREAD"],
     entityField: "inquiryId",
     tag: dealTag,
-    title: () => "بطاقة اتفاق بانتظارك",
-    body: (d) => clip(`راجع الاتفاق على ${ad(d)} وأكّده`, BODY_MAX),
+    title: () => "جاسم",
+    body: () => "اتفاق صفقة بانتظار تأكيدك",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.agreement_confirmed": {
@@ -223,8 +226,8 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_DEAL_THREAD"],
     entityField: "inquiryId",
     tag: dealTag,
-    title: () => "تم الاتفاق",
-    body: (d) => clip(`اكتمل الاتفاق على ${ad(d)}`, BODY_MAX),
+    title: () => "جاسم",
+    body: () => "تم تأكيد اتفاق الصفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.cliq_marked_sent": {
@@ -259,8 +262,8 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_DEAL_THREAD"],
     entityField: "inquiryId",
     tag: dealTag,
-    title: () => "مشترٍ ينتظر ردك",
-    body: (d) => clip(`لم ترد بعد على ${ad(d)}`, BODY_MAX),
+    title: () => "جاسم",
+    body: () => "محادثة صفقة بانتظار ردك",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.closing_soon": {
@@ -271,8 +274,8 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_DEAL_THREAD"],
     entityField: "inquiryId",
     tag: dealTag,
-    title: () => "المحادثة تُغلق قريبًا",
-    body: (d) => clip(`تُغلق محادثة ${ad(d)} بعد يومين`, BODY_MAX),
+    title: () => "جاسم",
+    body: () => "محادثة صفقة ستُغلق قريبًا لعدم وجود رسائل",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.dispute_opened": {
@@ -284,7 +287,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "بلاغ عن مشكلة",
-    body: (d) => clip(`فُتحت بطاقة مشكلة في صفقة ${ad(d)}`, BODY_MAX),
+    body: () => "فُتحت بطاقة مشكلة في محادثة صفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.dispute_settled": {
@@ -296,7 +299,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "تمت التسوية",
-    body: (d) => clip(`سُجّلت التسوية في صفقة ${ad(d)}`, BODY_MAX),
+    body: () => "سُجّلت التسوية في محادثة صفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.dispute_closing_soon": {
@@ -308,7 +311,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "البلاغ يُغلق قريبًا",
-    body: (d) => clip(`يُغلق البلاغ في صفقة ${ad(d)} غدًا`, BODY_MAX),
+    body: () => "يُغلق البلاغ في محادثة الصفقة غدًا",
     link: (d) => dealThreadLink(d.inquiryId),
   },
   "deal.dispute_closed": {
@@ -320,7 +323,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "inquiryId",
     tag: dealTag,
     title: () => "أُغلق البلاغ",
-    body: (d) => clip(`انتهت مدة البلاغ في صفقة ${ad(d)}`, BODY_MAX),
+    body: () => "انتهت مدة البلاغ في محادثة الصفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },
 
@@ -544,7 +547,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_PUSH_ADS"],
     entityField: "adId",
     title: () => "إعلانك منشور",
-    body: (d) => clip(`${ad(d)} ظاهر الآن`, BODY_MAX),
+    body: () => "أصبح إعلانك ظاهرًا الآن",
     link: (d) => adsSurfaceLink(d.adId),
   },
   "ad.rejected": {
@@ -566,7 +569,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_PUSH_ADS"],
     entityField: "adId",
     title: () => "ينتهي إعلانك قريبًا",
-    body: (d) => clip(`${ad(d)} ينتهي خلال يومين`, BODY_MAX),
+    body: () => "ينتهي إعلانك خلال يومين",
     link: (d) => adsSurfaceLink(d.adId),
   },
   "ad.expired": {
@@ -644,7 +647,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     priority: "normal",
     requiredFlags: ["DINAR_PUSH_BILLING"],
     title: () => "اشتراكك مفعّل",
-    body: (d) => clip(`صارت مزايا ${plan(d)} متاحة`, BODY_MAX),
+    body: () => "صارت مزايا خطتك الجديدة متاحة",
     link: () => planSurfaceLink(),
   },
   "billing.renewal_soon": {

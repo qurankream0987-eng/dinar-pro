@@ -194,7 +194,7 @@ await test("DB-5a push: the seller's device gets a generic deal push with the in
   const deal = pushes.filter((push) => push.message.category === "DEALS");
   assert.ok(deal.length >= 1, JSON.stringify(pushes));
   assert.equal(deal[0]!.message.body, "رسالة جديدة في محادثة صفقة");
-  assert.equal(deal[0]!.message.link, "/ai?openSurface=deals");
+  assert.match(deal[0]!.message.link, /^\/ai\?openSurface=deals&inquiryId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   assert.ok(!JSON.stringify(deal).includes("متوفر"), "the message text never travels in a push");
   // DEALS is a stored opt-out category (migration 0117 widens the check); switch it off and back on.
   await setPushPreferences(seller.id, { DEALS: false });
