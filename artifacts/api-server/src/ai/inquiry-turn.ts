@@ -393,6 +393,16 @@ async function dealCommand(input: Input & { actorId: string }, sets: Awaited<Ret
   const text = normalized.replace(DEAL_LEAD, "");
   const show = DEAL_SHOW.test(text);
   const summary = DEAL_SUMMARY.test(text);
+  const openById = text.match(/^(?:افتح|اعرض)\s+(?:ال)?صفقه\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/iu);
+  if (openById) {
+    const inquiry = await inquiryForParty(input.actorId, openById[1]!.toLowerCase());
+    if (!inquiry || inquiry.marketId !== input.market.id) {
+      return notice("تعذّر فتح هذه الصفقة. تأكد أنك طرف فيها ثم أعد المحاولة.");
+    }
+    const role = inquiry.sellerId === input.actorId ? "SELLER" : "BUYER";
+    const counterpart = ROLE_LABELS[role === "SELLER" ? "BUYER" : "SELLER"];
+    return stateTurn(input.actorId, input.market, "STATUS", inquiry.id, `محادثتك مع ${counterpart}. اكتب ردك هنا، أو قل «أرسل له 100» لعرض سعر. لن يُرسل شيء قبل موافقتك.`);
+  }
   if (DEAL_INBOX.test(text)) return dealInbox(input);
   const photo = text.match(DEAL_PHOTO);
   const confirmAgreement = DEAL_AGREE_CONFIRM.test(text);

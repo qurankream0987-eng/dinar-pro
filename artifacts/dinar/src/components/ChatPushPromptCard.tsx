@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Bell, X } from "lucide-react";
 import { useLocation } from "wouter";
+import { safeDeepLink } from "@workspace/global";
 import {
   enablePushFromUserAction,
   getPushConfig,
@@ -95,8 +96,8 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
   function handleOpenNotice() {
     const link = notice?.link;
     setNotice(null);
-    if (link && link.startsWith("/")) {
-      setLocation(link);
+    if (link) {
+      setLocation(safeDeepLink(link));
     }
   }
 

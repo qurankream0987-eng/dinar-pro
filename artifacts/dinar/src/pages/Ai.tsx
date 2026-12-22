@@ -2049,9 +2049,13 @@ export default function AiPage() {
       ["dues", "اعرض مستحقاتي"],
       ["deals", "اعرض صندوق الصفقات"],
     ]);
+    const surface = params.get("openSurface") ?? "";
+    const inquiryId = params.get("inquiryId")?.trim() ?? "";
     const command = params.get("openOrders") === "1"
       ? "طلباتي"
-      : readCommands.get(params.get("openSurface") ?? "");
+      : surface === "deals" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inquiryId)
+        ? `افتح الصفقة ${inquiryId.toLowerCase()}`
+        : readCommands.get(surface);
     if (!command) return;
     ordersEntryHandled.current = true;
     if (params.has("openSurface")) window.history.replaceState(null, "", window.location.pathname);
