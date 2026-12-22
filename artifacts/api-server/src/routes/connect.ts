@@ -45,7 +45,13 @@ import { authenticateProviderKey } from "../lib/provider-connections";
 import { markets } from "@workspace/db";
 import { resolveMarket } from "../lib/markets";
 import { assertMarketLegalCapability } from "../lib/d16-readiness";
+import { assertConnectPlan, connectEnabled, isConnectPath } from "../connect/access-gate";
 const router = Router();
+// Connect stays hidden until the owner switches DINAR_CONNECT_ENABLED on: same JSON 404 as an unknown path.
+router.use((req, res, next) => {
+  if (!connectEnabled() && isConnectPath(req.path)) return void res.status(404).json({ error: "Not found" });
+  next();
+});
 router.get("/connect/partners/:id/diagnostics",requireAuth,async(req,res)=>res.set("Cache-Control","no-store").json(await connectDiagnostics(req.actor!,await marketFor(req),idParam(req.params.id),req.query)));
 router.get("/admin/connect/partners/:id/diagnostics",requireAuth,async(req,res)=>res.set("Cache-Control","no-store").json(await connectDiagnostics(req.actor!,await marketFor(req),idParam(req.params.id),req.query,true)));
 
@@ -161,6 +167,7 @@ router.get("/connect/partners", requireAuth, async (req, res) =>
 );
 router.post("/connect/partners", requireAuth, async (req, res) => {
   const market = await marketFor(req);
+  await assertConnectPlan(req.actor!.id, market);
   const registered = await partners.registerConnectPartner(
     req.actor!.id,
     market,
@@ -179,18 +186,11 @@ router.get("/connect/partners/:id", requireAuth, async (req, res) =>
     ),
   ),
 );
-router.post("/connect/partners/:id/sites", requireAuth, async (req, res) =>
-  res
-    .status(201)
-    .json(
-      await partners.createConnectSite(
-        req.actor!.id,
-        await marketFor(req),
-        idParam(req.params.id),
-        req.body,
-      ),
-    ),
-);
+router.post("/connect/partners/:id/sites", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  await assertConnectPlan(req.actor!.id, market);
+  res.status(201).json(await partners.createConnectSite(req.actor!.id, market, idParam(req.params.id), req.body));
+});
 function connectNetworkFor(req: import("express").Request) {
   const injected = req.app.locals.connectNetwork;
   if (injected) assertConnectTestDependencyInjection();
@@ -198,8 +198,11 @@ function connectNetworkFor(req: import("express").Request) {
 }
 router.get("/connect/integrations/:id/oauth/status", requireAuth, async (req, res) =>
   res.set("Cache-Control", "no-store").json(await oauth.connectOAuthStatus(req.actor!.id, await marketFor(req), idParam(req.params.id))));
-router.post("/connect/integrations/:id/oauth/start", requireAuth, async (req, res) =>
-  res.set("Cache-Control", "no-store").json(await oauth.startConnectOAuth(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body)));
+router.post("/connect/integrations/:id/oauth/start", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  await assertConnectPlan(req.actor!.id, market);
+  res.set("Cache-Control", "no-store").json(await oauth.startConnectOAuth(req.actor!.id, market, idParam(req.params.id), req.body));
+});
 router.post("/connect/integrations/:id/oauth/refresh", requireAuth, async (req, res) =>
   res.set("Cache-Control", "no-store").json(await oauth.refreshConnectOAuth(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body, connectNetworkFor(req))));
 router.post("/connect/integrations/:id/oauth/disconnect", requireAuth, async (req, res) =>
@@ -602,6 +605,7 @@ router.post("/connect/integrations/:id/api-tools", requireAuth, async (req, res)
     z.object({ source: z.literal("GRAPHQL"), operations: z.array(z.unknown()).max(100) }).strict(),
   ]).parse(req.body);
   const market = await marketFor(req);
+  await assertConnectPlan(req.actor!.id, market);
   const id = idParam(req.params.id);
   let proposed;
   if (body.source === "GRAPHQL") proposed = apiConnector.proposeGraphqlTools(body.operations);
@@ -651,7 +655,9 @@ router.post("/connect/integrations/:id/api-tools/call", requireAuth, async (req,
 });
 // Stage 5a: the owner seals their system's key (never returned) and verifies with one read tool.
 router.post("/connect/integrations/:id/credential", requireAuth, async (req, res) => {
-  res.set("Cache-Control", "no-store").status(201).json(await vault.sealConnectCredential(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body));
+  const market = await marketFor(req);
+  await assertConnectPlan(req.actor!.id, market);
+  res.set("Cache-Control", "no-store").status(201).json(await vault.sealConnectCredential(req.actor!.id, market, idParam(req.params.id), req.body));
 });
 router.post("/connect/integrations/:id/verify", requireAuth, async (req, res) => {
   const body = z.object({ toolId: z.string().uuid(), arguments: toolArguments.optional() }).strict().parse(req.body);
