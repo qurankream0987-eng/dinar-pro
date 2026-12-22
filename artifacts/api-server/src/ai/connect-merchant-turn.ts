@@ -12,6 +12,9 @@
  *
  *   «روّج منتجات موقعي» / «روّج بطاقة موقعي 2» → the business's Connect cards that may be promoted
  *       (PR-4b, option A: they stay external), then the existing placement plan card for one of them.
+ *   «ملف قدرات نشاطي» / «وش يقدم نشاطي في كونكت» → the G1 capability profile: what the business
+ *       offers from its authorized tools and with which inputs, and the kind hint the owner confirms
+ *       or changes («نوع نشاطي توصيل»). The hint is display only and grants nothing.
  *   «اعرض الطلبات المفتوحة» → the open manual-link requests of the owner's business, each with the
  *       link to forward to it (Connect PR-4: a card in the conversation, never a dashboard).
  *
@@ -26,6 +29,7 @@ import { connectAccess, connectEnabled, CONNECT_TRIAL_ENDED_MESSAGE, markConnect
 import { previewConnectImport } from "../connect/catalog-import";
 import { MANUAL_STATUS_TEXT, ownerManualRequests } from "../connect/manual-link";
 import { normalizeSearch } from "./search-context";
+import { connectCapabilityProfile, CONNECT_KIND_HINTS, KIND_LABELS, setConnectKindHint, SLOT_LABELS, type ConnectKindHint } from "../connect/capability-profile";
 import type { ToolResult } from "./tool-registry";
 import type { marketFor } from "../lib/markets";
 
@@ -47,8 +51,30 @@ export function connectJoinIntent(message: string): boolean {
   return CONNECT_NAME.test(text) && JOIN_VERB.test(text) && !/(?:ما هو|شو هو|ايش هو|وش هو|ماذا|كيف يعمل|ما الفرق)/u.test(text);
 }
 
-export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | "JOIN" | "MANUAL_REQUESTS" | "PROMOTE" | undefined {
+const PROFILE = /(?:ملف\s+(?:ال)?قدرات|قدرات\s+نشاطي|(?:وش|ايش|ماذا|شو)\s+يقدم\s+نشاطي)/u;
+const KIND_SET = /^(?:جاسم\s+)?(?:نوع|تصنيف)\s+نشاطي\s+(?:هو\s+)?(.+)$/u;
+const KIND_WORDS: [RegExp, ConnectKindHint][] = [
+  [/توصيل|شحن/u, "DELIVERY"],
+  [/نقل\s+(?:ال)?اشخاص|تاكسي|ركاب/u, "RIDE"],
+  [/مطعم|طعام|اكل|مقه[ىي]/u, "FOOD"],
+  [/حجوزات|حجز|مواعيد|موعد/u, "BOOKING"],
+  [/متجر|بيع/u, "RETAIL"],
+  [/خدمات|خدم[هة]/u, "SERVICE"],
+  [/اخر[ىي]|غير ذلك/u, "OTHER"],
+];
+/** «نوع نشاطي توصيل» → DELIVERY; null when the words name no known kind. */
+export function kindFromWords(message: string): ConnectKindHint | null | undefined {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  const match = KIND_SET.exec(text);
+  if (!match) return undefined;
+  for (const [pattern, kind] of KIND_WORDS) if (pattern.test(match[1]!)) return kind;
+  return null;
+}
+
+export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | "JOIN" | "MANUAL_REQUESTS" | "PROMOTE" | "PROFILE" | "KIND" | undefined {
+  const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  if (KIND_SET.test(text)) return "KIND";
+  if (PROFILE.test(text)) return "PROFILE";
   if (MANUAL_REQUESTS.test(text)) return "MANUAL_REQUESTS";
   if (PROMOTE.test(text)) return "PROMOTE";
   if (IMPORT.test(text)) return "IMPORT";
@@ -88,6 +114,29 @@ const advice = (prompt: string, options?: { label: string; message: string }[]):
   result: { kind: "SURFACE", surface: "ADVICE", resultSetId: randomUUID(), query: {}, listings: [], prompt, advice: { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "CONNECT", ...(options ? { options } : {}) } } as ToolResult,
 });
 
+/** The G1 card: what the business offers through Connect, and the kind hint to confirm or change. */
+async function profileTurn(partnerId: string, lead?: string): Promise<Turn> {
+  const profile = await connectCapabilityProfile(partnerId);
+  if (!profile) return advice(NO_PARTNER);
+  const lines = profile.offers.length
+    ? profile.offers.map((offer, index) => {
+        const via = offer.via === "MANUAL_LINK" ? " (عبر الربط اليدوي)" : offer.via === "WEBSITE" ? " (من موقعك)" : "";
+        const inputs = offer.inputs.length ? ` — يحتاج: ${offer.inputs.map((slot) => `${SLOT_LABELS[slot]}${offer.requiredInputs.includes(slot) ? "" : " (اختياري)"}`).join("، ")}` : "";
+        return `${index + 1}. ${offer.label}${via}${inputs}`;
+      })
+    : ["لا يقدّم نشاطك شيئًا عبر جاسم كونكت بعد: اعتمد أدوات موصلك وامنحها الصلاحيات من صفحة جاسم كونكت."];
+  const hint = profile.kindHint;
+  const hintLine = hint.source === "OWNER" ? `نوع نشاطك: «${hint.label}» (ثبّتّه أنت).` : `أقترح أن نوع نشاطك «${hint.label}». أكّده أو غيّره.`;
+  const options = [
+    ...(hint.source === "SUGGESTED" ? [{ label: `أكّد «${hint.label}»`, message: `نوع نشاطي ${hint.label}` }] : []),
+    ...CONNECT_KIND_HINTS.filter((kind) => kind !== hint.kind).slice(0, 5).map((kind) => ({ label: KIND_LABELS[kind], message: `نوع نشاطي ${KIND_LABELS[kind]}` })),
+  ];
+  return advice(
+    `${lead ? `${lead}\n` : ""}ما يقدّمه «${profile.businessName}» عبر جاسم كونكت:\n${lines.join("\n")}\n${hintLine} هذا الملف وصف فقط: لا يمنح أي صلاحية، وكل طلب يمر بتأكيد صاحبه.`,
+    options,
+  );
+}
+
 const NO_PARTNER = "متجرك غير مربوط بجاسم كونكت بعد. الربط مجاني: افتح صفحة «جاسم كونكت»، أضف نشاطك وموقعك، وأثبت ملكية النطاق بسجل DNS — رابط الموقع وحده ليس إثباتًا للملكية، ولن أطلب منك كلمة مرور متجرك أبدًا.";
 
 export async function executeConnectMerchantTurn(input: { actorId?: string; market: Market; message: string }): Promise<Turn | null> {
@@ -102,7 +151,17 @@ export async function executeConnectMerchantTurn(input: { actorId?: string; mark
     .where(and(eq(connectPartners.marketId, input.market.id), eq(businessProfiles.ownerUserId, input.actorId)))
     .orderBy(desc(connectPartners.createdAt))
     .limit(1);
-  if (!own) return intent === "MANUAL_REQUESTS" || intent === "PROMOTE" ? null : advice(NO_PARTNER);
+  if (!own) return intent === "MANUAL_REQUESTS" || intent === "PROMOTE" || intent === "KIND" ? null : advice(NO_PARTNER);
+  if (intent === "PROFILE" || intent === "KIND") {
+    if (!connectEnabled()) return null;
+    if (intent === "KIND") {
+      const kind = kindFromWords(input.message);
+      if (!kind) return profileTurn(own.id, `لم أعرف هذا النوع. اختر واحدًا: ${CONNECT_KIND_HINTS.map((item) => KIND_LABELS[item]).join("، ")}.`);
+      await setConnectKindHint(input.actorId, own.id, kind);
+      return profileTurn(own.id, `ثبّتُ نوع نشاطك: «${KIND_LABELS[kind]}». النوع للعرض والترتيب فقط، ولا يغيّر صلاحياتك.`);
+    }
+    return profileTurn(own.id);
+  }
   if (intent === "MANUAL_REQUESTS") {
     if (!connectEnabled()) return null;
     const open = (await ownerManualRequests(own.id)).filter((row) => row.open);
