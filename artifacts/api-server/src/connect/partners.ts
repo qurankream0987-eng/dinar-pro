@@ -1523,9 +1523,50 @@ export async function importConnectOwnerCatalog(
     return importBatch(tx, ready, raw, market, actorId);
   });
 }
+// ─── Search S2: Arabic-folded partner search (behind DINAR_CONNECT_SEARCH_PLUS) ─────────────────────
+
+export function connectSearchPlusEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_SEARCH_PLUS?.trim().toLowerCase() === "true";
+}
+const ARABIC_MARKS = "[\u064B-\u0652\u0640]";
+/** Pure: the spelling-insensitive form used on both sides of a partner search. */
+export function foldSearchText(text: string) {
+  return text
+    .toLowerCase()
+    .replace(new RegExp(ARABIC_MARKS, "gu"), "")
+    .replace(/[أإآ]/gu, "ا")
+    .replace(/ى/gu, "ي")
+    .replace(/ة/gu, "ه")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+/** Pure: the words of a query that must all appear (the article is dropped from longer words). */
+export function searchTokens(query: string) {
+  return [...new Set(foldSearchText(query).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter((word) => word.length >= 2).map((word) => (word.length > 4 && word.startsWith("ال") ? word.slice(2) : word)))].slice(0, 6);
+}
+function foldedSql(column: ReturnType<typeof sql>) {
+  return sql`translate(regexp_replace(lower(${column}), ${ARABIC_MARKS}, '', 'g'), 'أإآىة', 'ااايه')`;
+}
+/** The market's approved connected businesses whose name matches (folded), for «ابحث في منتجات X». */
+export async function connectBusinessesNamed(marketId: string, name: string) {
+  const folded = foldSearchText(name).replace(/^(?:شركه|شركة|محل|متجر|مطعم)\s+/u, "");
+  if (folded.length < 2) return [];
+  const rows = await db
+    .select({ id: connectPartners.id, name: businessProfiles.displayName })
+    .from(connectPartners)
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(and(eq(connectPartners.marketId, marketId), eq(connectPartners.status, "APPROVED")))
+    .limit(500);
+  return rows.filter((row) => {
+    const own = foldSearchText(row.name);
+    return own.includes(folded) || (own.length >= 3 && folded.includes(own));
+  });
+}
+
 export async function discoverConnectCatalog(
   market: ConnectMarket,
   query: string,
+  options: { businessIds?: string[] } = {},
 ) {
   await assertMarketLegalCapability(market.id, "BROWSING");
   if (!isMarketAvailable(market))
@@ -1569,7 +1610,16 @@ export async function discoverConnectCatalog(
         gt(connectSites.validUntil, new Date()),
         eq(connectOffers.status, "PUBLISHED"),
         sql`${connectIntegrations.revision}=${connectIntegrations.approvedRevision}`,
-        sql`position(lower(${needle}) in lower(${connectOffers.title} || ' ' || ${connectOffers.description}))>0`,
+        ...(connectSearchPlusEnabled()
+          ? [
+              // Search S2: Arabic spelling folded on both sides, every word must appear, and
+              // optionally only the named businesses.
+              ...searchTokens(needle).map(
+                (token) => sql`position(${token} in ${foldedSql(sql`${connectOffers.title} || ' ' || ${connectOffers.description} || ' ' || ${businessProfiles.displayName}`)})>0`,
+              ),
+              ...(options.businessIds ? [inArray(connectPartners.id, options.businessIds.length ? options.businessIds : ["-"])] : []),
+            ]
+          : [sql`position(lower(${needle}) in lower(${connectOffers.title} || ' ' || ${connectOffers.description}))>0`]),
       ),
     )
     .orderBy(connectOffers.id)
