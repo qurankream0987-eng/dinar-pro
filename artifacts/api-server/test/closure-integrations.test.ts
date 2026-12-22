@@ -154,6 +154,9 @@ await test("C4-03 MOCKED provider: signed, idempotent webhooks drive the lifecyc
   const sign = (event: BillingWebhookEvent) => createHmac("sha256", secret).update(JSON.stringify(Object.fromEntries(Object.entries(event).sort(([a], [b]) => a.localeCompare(b))))).digest("hex");
   const mock: SubscriptionBillingProvider = {
     providerKey: "mock-billing",
+    displayName: "مزود تجريبي",
+    taxNote: "ملاحظة ضريبة تجريبية.",
+    supportsBuyerCountry: () => true,
     async createCheckout(input) {
       return { checkoutUrl: `https://checkout.invalid/${input.subscriptionId}`, providerCheckoutId: `co_${input.subscriptionId}`, expiresAt: new Date(Date.now() + 900_000).toISOString() };
     },

@@ -142,6 +142,9 @@ const billingSecret = randomUUID();
 const sign = (event: BillingWebhookEvent) => createHmac("sha256", billingSecret).update(JSON.stringify(Object.fromEntries(Object.entries(event).sort(([a], [b]) => a.localeCompare(b))))).digest("hex");
 const mockBilling: SubscriptionBillingProvider = {
   providerKey: "mock-d12",
+  displayName: "مزود تجريبي",
+  taxNote: "ملاحظة ضريبة تجريبية.",
+  supportsBuyerCountry: () => true,
   async createCheckout(input) {
     return { checkoutUrl: `https://checkout.invalid/${input.subscriptionId}`, providerCheckoutId: `co_${input.subscriptionId}`, expiresAt: new Date(Date.now() + 900_000).toISOString() };
   },
@@ -332,6 +335,20 @@ await test("D1-05 no unauthorized price change; an owner change needs a new pric
   assert.equal((await request("/admin/commercial-policies", "POST", { marketId: "KW", policy: { subscriptionPlans: versioned } }, catalogAdmin.cookie)).status, 201);
 });
 
+await test("D1-05b provider-neutral checkout: the registered provider's own name, tax line and country rule; no Whop code involved", async () => {
+  const blocked: SubscriptionBillingProvider = { ...mockBilling, providerKey: "mock-blocked", displayName: "مزود بديل", supportsBuyerCountry: () => false };
+  registerSubscriptionBillingProvider(blocked);
+  try {
+    const refused = await request("/business/subscription-checkout", "POST", { planId: plan.GO, idempotencyKey: `chk-${randomUUID()}` }, owner.cookie);
+    assert.equal(refused.status, 403, refused.raw);
+    assert.equal(refused.data.code, "PAYMENT_PROVIDER_COUNTRY_UNSUPPORTED");
+    assert.match(refused.data.error, /مزود بديل/, "the refusal names the registered provider");
+    assert.doesNotMatch(refused.data.error, /Whop/);
+  } finally {
+    unregisterSubscriptionBillingProvider("mock-blocked");
+  }
+});
+
 let goSubscriptionId = "";
 await test("D1-06..09 pending grants nothing, forged and duplicate webhooks change nothing, a plan change keeps the snapshot", async () => {
   registerSubscriptionBillingProvider(mockBilling);
@@ -340,6 +357,7 @@ await test("D1-06..09 pending grants nothing, forged and duplicate webhooks chan
     const checkout = await request("/business/subscription-checkout", "POST", { planId: plan.GO, idempotencyKey: key }, owner.cookie);
     assert.equal(checkout.status, 201, checkout.raw);
     goSubscriptionId = checkout.data.subscriptionId;
+    assert.equal(checkout.data.taxNote, "ملاحظة ضريبة تجريبية.", "the provider's own merchant-of-record line, not Whop's");
     // D1-07: PENDING grants nothing.
     assert.equal((await aiPlanFor(owner.id, kw)).tier, "FREE");
     assert.equal((await request("/subscriptions/plans", "GET", undefined, owner.cookie)).data.currentPlan, "FREE");
