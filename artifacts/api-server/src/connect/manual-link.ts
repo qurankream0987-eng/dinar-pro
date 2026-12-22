@@ -27,18 +27,31 @@ import { decryptConnectSecret, encryptConnectSecret } from "./network";
 import { connectError } from "./provider-registry";
 import { connectAudit, lockOwnedConnectIntegration, type ConnectMarket } from "./partners";
 import { advanceBindingLifecycle, type BindingLifecycle } from "./binding";
+import { isConnectKindHint, suggestKindHint, type ConnectKindHint } from "./capability-profile";
 import type { ProposedTool } from "./api-connector";
 
 export const MANUAL_LINK_TTL_MS = 24 * 60 * 60_000;
 export const MANUAL_TOOL_NAME = "placeRequest";
+/**
+ * G4 (2026-12-22): the inputs a business with no system may receive. «details» is what the person asked,
+ * in their words; the rest are the request's own facts (where from, where to, when, how many). Nothing
+ * about who asked is ever part of a request.
+ */
+const PLACE = { type: "string", minLength: 1, maxLength: 120 } as const;
 export const MANUAL_INPUT_SCHEMA = {
   type: "object",
   properties: {
     details: { type: "string", minLength: 1, maxLength: 500 },
     quantity: { type: "integer", minimum: 1, maximum: 99 },
+    pickup: PLACE,
+    dropoff: PLACE,
+    time: { type: "string", minLength: 1, maxLength: 60 },
+    partySize: { type: "integer", minimum: 1, maximum: 99 },
   },
   required: ["details"],
 } as const;
+export const MANUAL_BOOKING_TOOL_NAME = "bookRequest";
+const MANUAL_FACTS = ["pickup", "dropoff", "time"] as const;
 
 export const MANUAL_STATUSES = ["SENT", "ACCEPTED", "DECLINED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED"] as const;
 export type ManualStatus = (typeof MANUAL_STATUSES)[number];
@@ -70,9 +83,31 @@ const gone = () => connectError(410, "LINK_GONE", "انتهى هذا الراب�
 const notFound = () => connectError(404, "NOT_FOUND", "الرابط غير موجود");
 const TOKEN = /^[A-Za-z0-9_-]{43}$/u;
 
-/** The single tool a manual connector offers; reviewed and authorized like any other tool. */
-export function manualProposedTools(): ProposedTool[] {
-  return [{ name: MANUAL_TOOL_NAME, capability: "CREATE", operation: { protocol: "MANUAL", inputSchema: { ...MANUAL_INPUT_SCHEMA } } as unknown as ProposedTool["operation"] }];
+/** Kinds whose customers book (a ride, a table, an appointment) as well as, or instead of, order. */
+const BOOKS: readonly ConnectKindHint[] = ["RIDE", "FOOD", "BOOKING", "SERVICE"];
+
+/**
+ * The tools a manual connector offers, by what the business does (G1 kind): every business takes a
+ * request (CREATE); a ride, a restaurant, a booking or a service also takes a booking (BOOK). Each is
+ * reviewed and authorized like any other tool; nothing runs before the owner authorizes and opens it.
+ */
+export function manualProposedTools(kind: ConnectKindHint = "OTHER"): ProposedTool[] {
+  const operation = { protocol: "MANUAL", inputSchema: JSON.parse(JSON.stringify(MANUAL_INPUT_SCHEMA)) } as unknown as ProposedTool["operation"];
+  return [
+    { name: MANUAL_TOOL_NAME, capability: "CREATE", operation },
+    ...(BOOKS.includes(kind) ? [{ name: MANUAL_BOOKING_TOOL_NAME, capability: "BOOK" as const, operation }] : []),
+  ];
+}
+
+async function businessKindOf(integrationId: string): Promise<ConnectKindHint> {
+  const [row] = await db
+    .select({ prefs: businessProfiles.integrationPreferences, categoryKey: businessProfiles.categoryKey })
+    .from(connectIntegrations)
+    .innerJoin(connectPartners, eq(connectPartners.id, connectIntegrations.partnerId))
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(eq(connectIntegrations.id, integrationId));
+  const stored = ((row?.prefs ?? {}) as { connectKindHint?: { kind?: unknown } }).connectKindHint?.kind;
+  return isConnectKindHint(stored) ? stored : suggestKindHint([], row?.categoryKey);
 }
 
 async function insertRequest(tx: any, input: { integrationId: string; partnerId: string; purpose: "REQUEST" | "VERIFICATION"; requesterId: string | null; conversationId: string | null; details: Record<string, unknown> }) {
@@ -99,7 +134,7 @@ export async function setupManualConnector(actorId: string, market: ConnectMarke
   const [before] = await db.select().from(connectIntegrations).where(eq(connectIntegrations.id, integrationId));
   if (!before) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
   if (before.endpointUrl) throw connectError(409, "MANUAL_REQUIRES_NO_ENDPOINT", "الربط اليدوي لنشاط بلا نظام؛ هذا الموصل له عنوان API");
-  await importTools(manualProposedTools());
+  await importTools(manualProposedTools(await businessKindOf(integrationId)));
   return db.transaction(async (tx) => {
     const { partnerId } = await lockOwnedConnectIntegration(tx, actorId, market, integrationId);
     const [row] = await tx.select().from(connectIntegrations).where(eq(connectIntegrations.id, integrationId)).for("update");
@@ -120,9 +155,18 @@ export async function setupManualConnector(actorId: string, market: ConnectMarke
  * The MANUAL branch of executeConnectOperation: a confirmed `placeRequest` creates one request and
  * its link. The conversation is kept only when it is the requester's own.
  */
-export async function createManualRequest(integration: { id: string; partnerId: string }, args: Record<string, unknown>, context: { actorId?: string; conversationId?: string }) {
+export async function createManualRequest(integration: { id: string; partnerId: string }, args: Record<string, unknown>, context: { actorId?: string; conversationId?: string; capability?: string }) {
   if (!context.actorId) throw connectError(409, "MANUAL_REQUIRES_PERSON", "الطلب اليدوي يحتاج صاحب طلب");
-  const details = { details: String(args.details ?? "").slice(0, 500), ...(typeof args.quantity === "number" ? { quantity: args.quantity } : {}) };
+  // Only the request's own facts, bounded; the schema was already checked against the reviewed tool.
+  const facts: Record<string, unknown> = {};
+  for (const key of MANUAL_FACTS) if (typeof args[key] === "string" && String(args[key]).trim()) facts[key] = String(args[key]).trim().slice(0, 120);
+  if (typeof args.partySize === "number") facts.partySize = args.partySize;
+  const details = {
+    details: String(args.details ?? "").slice(0, 500),
+    ...(typeof args.quantity === "number" ? { quantity: args.quantity } : {}),
+    ...facts,
+    ...(context.capability === "BOOK" ? { type: "BOOKING" } : {}),
+  };
   let conversationId: string | null = null;
   if (context.conversationId) {
     const [own] = await db.select({ id: conversations.id }).from(conversations).where(and(eq(conversations.id, context.conversationId), eq(conversations.ownerUserId, context.actorId)));
@@ -158,11 +202,17 @@ async function tellOwner(tx: any, partnerId: string, link: { id: string; link: s
     await tx.insert(conversations).values({ id: conversationId, orderId: null, ownerUserId: owner.ownerUserId, marketId: owner.marketId, kind: "AI", title: "طلبات جاسم كونكت" });
   }
   const quantity = typeof details.quantity === "number" ? ` × ${details.quantity}` : "";
+  const facts = [
+    details.pickup ? `من: ${details.pickup}` : "",
+    details.dropoff ? `إلى: ${details.dropoff}` : "",
+    details.time ? `الوقت: ${details.time}` : "",
+    typeof details.partySize === "number" ? `العدد: ${details.partySize}` : "",
+  ].filter(Boolean);
   await tx.insert(messages).values({
     id: randomUUID(),
     conversationId,
     senderId: null,
-    body: `طلب جديد عبر الربط اليدوي: «${String(details.details ?? "").slice(0, 200)}»${quantity}. أرسل هذا الرابط لنشاطك ليقبله ويحدّث حالته (صالح 24 ساعة): ${link.link}`,
+    body: `${details.type === "BOOKING" ? "حجز جديد" : "طلب جديد"} عبر الربط اليدوي: «${String(details.details ?? "").slice(0, 200)}»${quantity}${facts.length ? ` (${facts.join("، ")})` : ""}. أرسل هذا الرابط لنشاطك ليقبله ويحدّث حالته (صالح 24 ساعة): ${link.link}`,
     actor: "ASSISTANT",
     metadata: { kind: "CONNECT_MANUAL_REQUEST_LINK", requestId: link.id, link: link.link, expiresAt: link.expiresAt },
   });

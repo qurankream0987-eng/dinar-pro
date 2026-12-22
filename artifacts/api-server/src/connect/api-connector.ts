@@ -15,7 +15,7 @@ import { paymentLinkAfterWrite, type StorePaymentLink } from "./payment-link";
 import { assertConnectPlan, connectAccess as connectPlanAccess } from "./access-gate";
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
-import { businessProfiles, connectActionConfirmations, connectIntegrations, connectPartners, connectTools, db } from "@workspace/db";
+import { aiUiBlocks, businessProfiles, connectActionConfirmations, connectIntegrations, connectPartners, connectTools, conversations, db } from "@workspace/db";
 import { ConnectNetwork } from "./network";
 import { callMcpTool, type McpProposedTool } from "./mcp-catalog";
 import { connectError, validateExternalUrl } from "./provider-registry";
@@ -254,7 +254,7 @@ export async function executeConnectOperation(network: ConnectNetwork, integrati
   if ((tool.operation as { protocol?: string } | null)?.protocol === "MANUAL") {
     // A business with no system: the confirmed request becomes a signed link, not a network call.
     const { createManualRequest } = await import("./manual-link");
-    return { providerStatus: 201, data: await createManualRequest(integration, args, context) };
+    return { providerStatus: 201, data: await createManualRequest(integration, args, { ...context, capability: tool.capability }) };
   }
   const credential = await credentialHeaders(integration.id, network);
   const operation = tool.operation as unknown as ApiOperation;
@@ -369,6 +369,17 @@ export async function callConnectTool(input: { actorId: string; market: ConnectM
   return { status: "EXECUTED", access: decision.access, providerStatus: executed.providerStatus, result: { source: "PROVIDER", trusted: false, data: executed.data } };
 }
 
+/** The person's own conversation whose card carries this confirmation, if any (owner-checked again later). */
+async function conversationOfConfirmation(confirmationId: string, actorId: string): Promise<string | undefined> {
+  const [row] = await db
+    .select({ id: conversations.id })
+    .from(aiUiBlocks)
+    .innerJoin(conversations, eq(conversations.id, aiUiBlocks.conversationId))
+    .where(and(eq(conversations.ownerUserId, actorId), sql`${aiUiBlocks.payload} -> 'connectToolResult' ->> 'confirmationId' = ${confirmationId}`))
+    .limit(1);
+  return row?.id;
+}
+
 /** The person's confirmation: consumed once, re-decided against the binding as it is now. */
 export async function confirmToolCall(input: { actorId: string; market: ConnectMarket; confirmationId: string; network?: ConnectNetwork; live?: boolean; conversationId?: string }): Promise<ToolCallResult> {
   const now = new Date();
@@ -404,7 +415,9 @@ export async function confirmToolCall(input: { actorId: string; market: ConnectM
     return { status: "REFUSED", refusal: decision.refusal };
   }
   try {
-    const executed = await executeConnectOperation(input.network ?? new ConnectNetwork(), integration!, tool!, claimed.arguments, claimed.id, { actorId: input.actorId, conversationId: input.conversationId });
+    // G4: a card confirmed in the conversation says its status changes there, when the person did not name one.
+    const conversationId = input.conversationId ?? (await conversationOfConfirmation(claimed.id, input.actorId));
+    const executed = await executeConnectOperation(input.network ?? new ConnectNetwork(), integration!, tool!, claimed.arguments, claimed.id, { actorId: input.actorId, conversationId });
     await finish("SUCCEEDED", executed.providerStatus);
     await connectAudit(db, integration!.partnerId, input.actorId, role, "CONNECT_TOOL_WRITE_EXECUTED", { integrationId: integration!.id, toolId: tool!.id, capability: tool!.capability, providerStatus: executed.providerStatus, argumentsDigest: claimed.argumentsDigest });
     // The store's own checkout link, when the owner mapped one; a failure to extract it never undoes the order.
