@@ -18,6 +18,19 @@
  *  AP-06 permissions and errors: another seller cannot read the conversation; a seller without
  *        listings gets NO_SUBJECT; prices come from the catalog only (no client or mock price).
  *  AP-07 with the legacy PROMOTION path off, an older review card cannot be confirmed (409); cancel still works.
+ *  AP-08 (PR-A1a) legacy CampaignBuilder off: a store sentence opens a SURFACE store card (store placement,
+ *        catalog price) and «وافقت» pays it from the sandbox ads wallet once.
+ *  AP-09 (PR-A1a) the gaps that still keep the legacy paths ON, as facts. Switching both off on 2026-12-22
+ *        failed these acceptance cases, each closed by a later PR before the default changes (PR-A1z):
+ *        G1 ready plan: «روّج لهذا المنتج» gets a preset slot and duration from CampaignBuilder; SURFACE asks
+ *           for both (jassim-ads-plan ADP-01/02). Closed by PR-A1c.
+ *        G2 purchase and management in the conversation: eligible listings, «الإعلان الثاني 7 أيام», review,
+ *           confirm and activate, pause/resume/cancel by ordinal (block-e E04–E07, E-MANAGE, E30/E33/E93). PR-A1c.
+ *        G3 deterministic answers: sentences the legacy paths answer with zero model calls fall through to the
+ *           model (block-e E35, experience-upgrade XP-10/11, next-g3 G3-01..03). Closed by PR-A1b.
+ *        G4 real provider payment in the conversation («نعم» returns the provider page) lives in the legacy
+ *           PROMOTION path (jassim-ads-phase2 AP-07). Closed by PR-A3.
+ *        G5 store builder with display placements (jassim-ads-campaigns GSFM-02). Narrowed by AP-08 here.
  *
  * Disposable local PostgreSQL only; no model key; no payment provider.
  */
@@ -26,10 +39,13 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { db, listingPromotions, offers, pool, promotionCampaigns } from "@workspace/db";
+import { businessProfiles, db, listingPromotions, offers, pool, promotionCampaigns } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
+import { readAdWallet } from "../src/lib/ads/ad-wallet";
+import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-ledger";
+import { marketFor } from "../src/lib/markets";
 
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -274,4 +290,58 @@ test("AP-07 legacy PROMOTION off: an older review card can be cancelled but neve
   assert.notEqual(cancel.status, 409, cancel.raw);
   assert.equal((await db.select().from(promotionCampaigns)).length, before, "nothing created");
   assert.deepEqual(await livePromotions(phone), [], "no listing promotion");
+});
+
+test("AP-08 legacy CampaignBuilder off: a store sentence opens a SURFACE store card and «وافقت» pays it from the ads wallet once", async () => {
+  legacy(false, true);
+  const owner = await account("store");
+  const reviewer = await account("store-reviewer");
+  await publish(owner, `منتج متجر ${run}`, "40.000");
+  const businessId = randomUUID();
+  await db.insert(businessProfiles).values({
+    id: businessId,
+    ownerUserId: owner.id,
+    marketId: "JO",
+    displayName: `متجر التكافؤ ${run}`,
+    normalizedName: `parity-${businessId}`,
+    categoryKey: "OTHER",
+    legalName: "Synthetic Store",
+    legalForm: "COMPANY",
+    verificationStatus: "VERIFIED",
+    verifiedAt: new Date(),
+    verifiedBy: reviewer.id,
+    publicationStatus: "PUBLISHED",
+    idempotencyKey: randomUUID(),
+  });
+  const market = await marketFor({ actor: { activeMarketId: "JO" } });
+  const intent = await createTopupIntent({ userId: owner.id, market, amountMinor: 100_000, idempotencyKey: `ap08-${randomUUID()}` });
+  assert.equal((await simulateTopupCapture({ userId: owner.id, market, topupId: intent.id })).credited, true);
+
+  const conv = await conversation(owner);
+  const opened = await turn(owner, conv, "أريد أن أروج متجري");
+  assert.equal(opened.status, 200, opened.raw);
+  assert.ok(!queryKinds(opened).includes("COMMERCE"), `no legacy store plan: ${queryKinds(opened)}`);
+  assert.ok(opened.card, `a SURFACE card for the store: ${opened.raw}`);
+  assert.equal(opened.card.subject?.id, businessId, "the owner's own store is the subject");
+  const week = await turn(owner, conv, "اجعل الحملة لمدة أسبوع");
+  assert.equal(week.card?.days, 7, week.raw);
+  assert.equal(week.card?.price?.source, "SERVER_CATALOG", week.raw);
+  const approved = await turn(owner, conv, "وافقت");
+  assert.equal(approved.status, 200, approved.raw);
+  const again = await turn(owner, conv, "وافقت");
+  assert.equal(again.status, 200, again.raw);
+  const wallet = await readAdWallet(owner.id, market);
+  assert.equal(wallet.status, "AVAILABLE");
+  const price = Number(week.card?.price?.totalMinor);
+  assert.ok(price > 0, week.raw);
+  assert.equal(wallet.status === "AVAILABLE" ? wallet.spentMinor : -1, price, `charged once, the catalog price: ${approved.body} / ${again.body}`);
+});
+
+test("AP-09 gap G1 recorded: with CampaignBuilder off, «روّج لهذا المنتج» does not preset slot and duration yet", async () => {
+  legacy(false, false);
+  const plan = await turn(seller, await conversation(seller), "روّج لهذا المنتج");
+  assert.equal(plan.status, 200, plan.raw);
+  assert.ok(plan.card, plan.raw);
+  // When PR-A1c closes G1 this assertion flips: the card then carries a slot and days on the first turn.
+  assert.ok(!plan.card.slot?.key || !plan.card.days, `G1 still open: ${JSON.stringify({ slot: plan.card.slot?.key, days: plan.card.days })}`);
 });
