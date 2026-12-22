@@ -23,6 +23,7 @@ import {
 } from "@workspace/api-zod/conversation-runtime";
 import {
   AIProviderError,
+  estimateModelRequestInputTokens,
   LOCAL_REFUSAL_DETAILS,
   type AIProvider,
   type ConversationModelGateway,
@@ -82,6 +83,8 @@ export type SellerEmployeeAction = typeof SELLER_EMPLOYEE_ACTIONS[number];
 export const MAX_REPLY = 6000;
 export const ModelTurnOutput = z
   .object({
+    // Compatibility metadata from models; only the declared protocol revision is accepted.
+    version: z.literal(1).optional(),
     responseKind: z.enum(RESPONSE_KINDS),
     intent: z.string().trim().max(60).optional(),
     goal: z.enum(["BUY", "SELL", "NEGOTIATE", "DRIVE", "JOB", "PROVIDER", "GENERAL"]).optional(),
@@ -169,6 +172,7 @@ export const MODEL_TOOL: ModelToolDefinition = {
   parameters: {
     type: "object",
     properties: {
+      version: { type: "integer", enum: [1], description: "Optional structured-turn protocol revision; omit or use 1." },
       responseKind: { type: "string", enum: [...RESPONSE_KINDS] },
       intent: { type: "string", maxLength: 60, description: "A short label, at most 60 characters." },
       goal: { type: "string", enum: ["BUY", "SELL", "NEGOTIATE", "DRIVE", "JOB", "PROVIDER", "GENERAL"] },
@@ -395,15 +399,15 @@ const SYSTEM_PROMPT = [
 // Matches the API's own turn limit, so a pasted error or code excerpt reaches the model whole.
 const MAX_MESSAGE = 4000;
 const MAX_CONTEXT = 6000;
-const MAX_HISTORY_CHARS = 9000;
+const MAX_HISTORY_CHARS = 7000;
 /** One bounded memory block per turn (conversation-memory.ts renders and truncates it). */
 export const MAX_CONVERSATION_MEMORY_CHARS = 1200;
 export const MAX_TOOL_FEEDBACK_CHARS = 12000;
 const TOOL_FEEDBACK_FRAMING = "\n<dinar_tool_results></dinar_tool_results>".length;
-const HISTORY_TURNS = 10;
-const HISTORY_ENTRY_CHARS = 1200;
+const HISTORY_TURNS = 8;
+const HISTORY_ENTRY_CHARS = 1000;
 /** The most recent assistant answer, kept (structure first) for follow-up transformations. */
-const LATEST_ANSWER_CHARS = 6000;
+const LATEST_ANSWER_CHARS = 5000;
 /** Older user messages kept as topic hints beyond the recent window (smart-turn reads this many rows). */
 export const HISTORY_SCAN_ROWS = 120;
 const EARLIER_TOPICS = 6;
@@ -459,6 +463,7 @@ export type ModelFailure =
   | "CONTEXT_TOO_LARGE";
 export type ModelCallMetadata = {
   provider?: AIProvider;
+  firstTokenMs?: number;
   requestedModel?: string;
   actualModel?: string;
   modelProfile?: {id: string; revision: number; releaseId: string};
@@ -492,6 +497,8 @@ export type ModelResult =
 
 export type ModelContext = {
   reasoningEffort?: ReasoningEffort;
+  /** Server conversation identifier, used only to derive an opaque provider cache-affinity key. */
+  conversationId?: string;
   /**
    * B3: the conversation's state that must outlive the recent window, read from server rows
    * (operation-state.ts): an open listing draft and its step, a review awaiting the user's
@@ -554,23 +561,23 @@ const MAX_ACTION_RECEIPTS = 6;
 const ACTION_RECEIPTS_FRAMING = "\nSERVER_ACTION_RECEIPTS: ".length;
 const MAX_ACTION_RECEIPTS_CHARS = 512;
 function contextMessage(message: string, context: ModelContext, earlierUserTopics: string[] = [], digest?: ConversationDigestView): string {
-  const safe = {
-    goal: context.goal ?? null,
-    // B3 first, so the bounded data never cuts them: server state, then what earlier turns settled.
-    // Bounded at its source (operation-state.ts); dropped whole, never cut, if it ever exceeds the budget.
-    ...(context.operationState && JSON.stringify(context.operationState).length <= MAX_OPERATION_STATE_CHARS ? { operationState: context.operationState } : {}),
-    ...(digest ? { conversationDigest: digest } : {}),
-    preferences: (context.preferences ?? []).slice(0, 8).map((item) => redactForModel(item).slice(0, 80)),
-    results: (context.results ?? []).slice(0, 5).map((item) => ({ ...item, title: redactForModel(item.title).slice(0, 120) })),
-    pendingAction: context.pendingAction
-      ? { action: context.pendingAction.action, review: context.pendingAction.review.slice(0, 6).map((line) => redactForModel(line).slice(0, 120)) }
-      : null,
-    ...(context.sellerListing ? { SELLER_LISTING: redactSellerListing(context.sellerListing) } : {}),
-    ...(earlierUserTopics.length ? { earlierUserTopics } : {}),
-  };
-  const data = JSON.stringify(safe).slice(0, MAX_CONTEXT);
-  const marketAvailability =
-    context.marketAvailable === false ? "UNAVAILABLE" : "AVAILABLE";
+  const safe: Record<string, unknown> = {};
+  if (context.goal) safe.goal = context.goal;
+  // B3 first, so the bounded data never cuts them: server state, then what earlier turns settled.
+  // Bounded at its source (operation-state.ts); dropped whole, never cut, if it ever exceeds the budget.
+  if (context.operationState && JSON.stringify(context.operationState).length <= MAX_OPERATION_STATE_CHARS)
+    safe.operationState = context.operationState;
+  if (digest) safe.conversationDigest = digest;
+  const preferences = (context.preferences ?? []).slice(0, 8).map((item) => redactForModel(item).slice(0, 80));
+  if (preferences.length) safe.preferences = preferences;
+  const results = (context.results ?? []).slice(0, 5).map((item) => ({ ...item, title: redactForModel(item.title).slice(0, 120) }));
+  if (results.length) safe.results = results;
+  if (context.pendingAction)
+    safe.pendingAction = { action: context.pendingAction.action, review: context.pendingAction.review.slice(0, 6).map((line) => redactForModel(line).slice(0, 120)) };
+  if (context.sellerListing) safe.SELLER_LISTING = redactSellerListing(context.sellerListing);
+  if (earlierUserTopics.length) safe.earlierUserTopics = earlierUserTopics;
+  const data = Object.keys(safe).length ? JSON.stringify(safe).slice(0, MAX_CONTEXT) : "";
+  const marketAvailability = context.marketAvailable === false ? "UNAVAILABLE" : "AVAILABLE";
   const serverContext = JSON.stringify(context.serverContext ?? null).slice(0, MAX_SERVER_CONTEXT);
   const receipts = JSON.stringify((context.actionReceipts ?? []).slice(-MAX_ACTION_RECEIPTS).map(({ action, lifecycle }) => ({ action, lifecycle }))).slice(0, MAX_ACTION_RECEIPTS_CHARS);
   const toolFeedback = [...(context.toolFeedback ?? [])].slice(-6);
@@ -579,7 +586,14 @@ function contextMessage(message: string, context: ModelContext, earlierUserTopic
     toolFeedback.shift();
     serializedToolFeedback = JSON.stringify(toolFeedback);
   }
-  return `<dinar_data>${data}</dinar_data>\nSERVER_MARKET_AVAILABILITY: ${marketAvailability}\nSERVER_CONVERSATION_CONTEXT: ${serverContext}\nSERVER_ACTION_RECEIPTS: ${receipts}\n<dinar_tool_results>${serializedToolFeedback}</dinar_tool_results>\nUSER: ${redactForModel(message).slice(0, MAX_MESSAGE)}`;
+  return [
+    data ? `<dinar_data>${data}</dinar_data>` : "",
+    `SERVER_MARKET_AVAILABILITY: ${marketAvailability}`,
+    serverContext !== "null" && serverContext !== "{}" ? `SERVER_CONVERSATION_CONTEXT: ${serverContext}` : "",
+    `SERVER_ACTION_RECEIPTS: ${receipts}`,
+    toolFeedback.length ? `<dinar_tool_results>${serializedToolFeedback}</dinar_tool_results>` : "",
+    `USER: ${redactForModel(message).slice(0, MAX_MESSAGE)}`,
+  ].filter(Boolean).join("\n");
 }
 
 /**
@@ -885,10 +899,20 @@ export async function interpretWithModel(
   timeoutMs = Number(process.env.DINAR_MODEL_TIMEOUT_MS ?? 25000),
 ): Promise<ModelResult> {
   const messages: ModelMessage[] = modelMessagesFor(message, context);
-  // Cost PR-1: the static instructions come first so the provider's prefix cache can reuse them;
-  // their hash in every call log shows whether the prefix stays stable between turns.
+  const toolsForTurn = [...(context.modelTools ?? []), MODEL_TOOL];
+  // Cost PR-1: static instructions are the stable prefix; measure the exact prompt shape without logging content.
   const promptPrefixHash = staticPromptPrefixHash(messages);
+  const inputEstimate = estimateModelRequestInputTokens(messages, toolsForTurn);
+  const modelInputMetrics = {
+    estimatedInputTokens: inputEstimate.estimatedInputTokens,
+    inputEstimateMethod: inputEstimate.method,
+    promptChars: messages.reduce((sum, item) => sum + String(item.content).length, 0),
+    systemInstructionChars: messages[0]?.role === "system" ? String(messages[0].content).length : 0,
+    toolSchemaChars: JSON.stringify(toolsForTurn).length,
+    messageCount: messages.length,
+  };
   const startedAt = Date.now();
+  let firstTokenMs: number | undefined;
   const safeModel = (value: string | undefined) =>
     value && /^[A-Za-z0-9._:/-]{1,120}$/.test(value) ? value : undefined;
   const getCallMetadata = (
@@ -909,6 +933,7 @@ export async function interpretWithModel(
       call?.latencyMs ??
       providerError?.latencyMs ??
       Math.max(0, Date.now() - startedAt),
+    ...((call?.firstTokenMs ?? firstTokenMs) !== undefined ? { firstTokenMs: call?.firstTokenMs ?? firstTokenMs } : {}),
     ...(active.providerInfo?.profile ? {modelProfile: {id: active.providerInfo.profile.id, revision: active.providerInfo.profile.revision, releaseId: active.providerInfo.profile.releaseId}} : {}),
     providerCalls: issuedCalls,
     // A billed but unusable response still reports usage; it is charged as reported, not estimated.
@@ -933,7 +958,8 @@ export async function interpretWithModel(
         modelProfile: metadata.modelProfile,
         latencyMs: metadata.latencyMs,
         // Speed and token cost per call, to compare before and after a routing change.
-        ...(call?.firstTokenMs !== undefined ? { firstTokenMs: call.firstTokenMs } : {}),
+        ...(metadata.firstTokenMs !== undefined ? { firstTokenMs: metadata.firstTokenMs } : {}),
+        ...modelInputMetrics,
         ...(metadata.usage ? { inputTokens: metadata.usage.inputTokens, outputTokens: metadata.usage.outputTokens } : {}),
         ...(call?.usage?.cachedInputTokens !== undefined ? { cachedInputTokens: call.usage.cachedInputTokens } : {}),
         ...(call?.usage?.cachedInputTokens !== undefined && call.usage.inputTokens > 0
@@ -977,9 +1003,13 @@ export async function interpretWithModel(
     try {
       issuedCalls += 1;
       call = await Promise.race([
-        proposeThroughGateway(active, messages, [...(context.modelTools ?? []), MODEL_TOOL], {
+        proposeThroughGateway(active, messages, toolsForTurn, {
           signal: controller.signal,
           reasoningEffort: context.reasoningEffort,
+          ...(active.providerInfo?.provider === "CLOUDFLARE" && context.conversationId
+            ? { sessionAffinity: hashStaticPrefix(`jassim-cloudflare-session-v1:${context.conversationId}`) }
+            : {}),
+          onFirstToken: (elapsedMs) => { firstTokenMs ??= elapsedMs; },
         }),
         new Promise<"TIMEOUT">((resolve) => {
           timer = setTimeout(() => resolve("TIMEOUT"), Math.max(1, deadline - Date.now()));
