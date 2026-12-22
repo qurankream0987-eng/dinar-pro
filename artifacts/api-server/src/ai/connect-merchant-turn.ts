@@ -17,6 +17,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { businessProfiles, connectOffers, connectPartners, db } from "@workspace/db";
 import { CONNECT_EXTERNAL_PURCHASE_MODES, CONNECT_INTERNAL_SALE_MODES, type ConnectParticipationMode } from "@workspace/api-zod/connect-platform";
 import { partnerView } from "../connect/partners";
+import { connectAccess, connectEnabled, CONNECT_TRIAL_ENDED_MESSAGE, markConnectTrialEndedNotice, startConnectTrial } from "../connect/access-gate";
 import { previewConnectImport } from "../connect/catalog-import";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
@@ -29,11 +30,46 @@ const OWN_STORE = String.raw`(?:موقعي|متجري|متجري\s+الالكت�
 const IMPORT = new RegExp(String.raw`^(?:جاسم\s+)?(?:(?:ابي|ابغى|اريد|بدي)\s+)?(?:استورد|استيراد|انقل|اسحب|جيب|ضيف|اضف)\s+(?:لي\s+)?(?:كل\s+)?(?:منتجات|بضاعه|كتالوج)\s*${OWN_STORE}|^(?:جاسم\s+)?(?:ابي|ابغى|اريد|بدي)\s+(?:ان\s+)?ابيع\s+(?:كل\s+)?(?:منتجات|بضاعه)\s+${OWN_STORE}\s+(?:عندك|عندكم|في\s+جاسم|داخل\s+جاسم|هنا)`, "u");
 const EXTERNAL = new RegExp(String.raw`^(?:جاسم\s+)?(?:خل|خلي|اجعل|خله|ابي|ابغى|اريد)\s+(?:ال)?شراء\s+(?:يكون\s+)?(?:من|في|عبر|على)\s+${OWN_STORE}`, "u");
 
-export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | undefined {
+const CONNECT_NAME = /(?:كونكت|كونيكت|connect)/iu;
+const JOIN_VERB = /(?:^|\s)(?:اريد|ابي|ابغي|ابغى|بدي|ودي|فعل|فعلي|شغل|شغلي|اطلب|اربط|اربطني|جرب|جربني|ابدا|ابدأ|اشترك|اشتراك|افتح لي|اعطني|عطني)(?:\s|$)/u;
+
+/** «أريد جاسم كونكت», «فعّل لي كونكت», «اربط نشاطي بكونكت»: the account asks Jassim for Connect. */
+export function connectJoinIntent(message: string): boolean {
+  const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  return CONNECT_NAME.test(text) && JOIN_VERB.test(text) && !/(?:ما هو|شو هو|ايش هو|وش هو|ماذا|كيف يعمل|ما الفرق)/u.test(text);
+}
+
+export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | "JOIN" | undefined {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
   if (IMPORT.test(text)) return "IMPORT";
   if (EXTERNAL.test(text)) return "EXTERNAL";
+  if (connectJoinIntent(message)) return "JOIN";
   return undefined;
+}
+
+const dayLabel = (date: Date) => date.toLocaleDateString("ar-u-nu-latn", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
+/**
+ * The account asks Jassim for Connect (owner decision 2026-12-22): a signed-in account without
+ * Go/Pro gets its one three-day trial now; a guest is asked to register; a finished trial is told
+ * to subscribe. The trial is written once per account; nothing else is created or charged.
+ */
+export async function connectJoinTurn(input: { actorId?: string; market: Market }): Promise<Turn> {
+  if (!input.actorId) return advice("سجّل حسابًا في جاسم أولًا، ثم اطلب مني جاسم كونكت لتحصل على تجربة مجانية ثلاثة أيام. لم يُنشأ شيء.");
+  const before = await connectAccess(input.actorId, input.market);
+  const open = "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
+  if (before.via === "GATE_OFF") return advice(`جاسم كونكت مفتوح لحسابك الآن. ${open}`);
+  if (before.via === "PLAN") return advice(`اشتراكك في جاسم جو أو جاسم برو يشمل جاسم كونكت. ${open}`);
+  if (before.via === "TRIAL") return advice(`تجربتك المجانية لجاسم كونكت مستمرة حتى ${dayLabel(before.endsAt)}. ${open}`);
+  if (before.via === "TRIAL_ENDED") {
+    await markConnectTrialEndedNotice(input.actorId);
+    return advice(CONNECT_TRIAL_ENDED_MESSAGE);
+  }
+  const trial = await startConnectTrial(input.actorId);
+  if (!trial.created) return connectJoinTurn(input);
+  return advice(
+    `بدأت تجربتك المجانية لجاسم كونكت: ثلاثة أيام حتى ${dayLabel(trial.endsAt)}. ${open} بعد انتهائها يتوقف الربط مؤقتًا وتبقى بياناتك، ويعود فورًا حين تشترك في جاسم جو أو جاسم برو. التجربة مرة واحدة لكل حساب، ولم يُخصم أي مبلغ.`,
+  );
 }
 
 const advice = (prompt: string, options?: { label: string; message: string }[]): Turn => ({
@@ -47,6 +83,7 @@ const NO_PARTNER = "متجرك غير مربوط بجاسم كونكت بعد. �
 export async function executeConnectMerchantTurn(input: { actorId?: string; market: Market; message: string }): Promise<Turn | null> {
   const intent = connectMerchantIntent(input.message);
   if (!intent) return null;
+  if (intent === "JOIN") return connectEnabled() ? connectJoinTurn(input) : null;
   if (!input.actorId) return advice("سجّل الدخول أولًا لأعرض لك ربط متجرك.");
   const [own] = await db
     .select({ id: connectPartners.id })

@@ -841,6 +841,13 @@
       "when": 1797840240000,
       "tag": "0119_plan_advisor_daily_stats",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1797926640000,
+      "tag": "0120_connect_trials",
+      "breakpoints": true
     }
   ]
 }

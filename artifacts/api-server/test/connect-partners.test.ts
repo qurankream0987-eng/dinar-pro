@@ -8,7 +8,8 @@ import app from "../src/app";
 import { readWebsiteCatalog } from "../src/connect/website-catalog";
 import { importConnectOwnerCatalog } from "../src/connect/partners";
 import { advanceBindingLifecycle, authorizeConnectTool, decideToolUse, grantConnectCapabilities, modelToolView, nextLifecycle, recordDiscoveredTools, revokeConnectTool, toolSchemaDigest, toolUseFacts } from "../src/connect/binding";
-import { connectIntegrations, connectTools } from "@workspace/db";
+import { connectIntegrations, connectTools, connectTrials } from "@workspace/db";
+import { CONNECT_TRIAL_ENDED_MESSAGE, startConnectTrial } from "../src/connect/access-gate";
 import { findConnectTools, rankTools, useConnectTool } from "../src/connect/tool-router";
 import { resolveReferences } from "../src/connect/workflows";
 import { resolveMarket } from "../src/lib/markets";
@@ -706,6 +707,36 @@ await test("STAGE3 API connector: OpenAPI proposes, owner authorizes, reads run,
   assert.equal(used.status, "EXECUTED");
   assert.deepEqual((used as any).result, { source: "PROVIDER", trusted: false, data: { id: "a1", price: "3.500" } });
   assert.equal((await useConnectTool({ actorId: other.id, market: joMarket, toolId: found.tools[0]!.toolId, arguments: { itemId: "a1" }, network })).status, "REFUSED", "a stranger cannot use the owner's tool id");
+  // Connect trial (owner decision 2026-12-22): with the plan gate on, a business with neither Go/Pro
+  // nor a running trial offers no tool; the trial brings them back, its end pauses them again, and
+  // the tools themselves are never touched.
+  process.env.DINAR_CONNECT_PLAN_GATE = "true";
+  try {
+    const priceNeed = "كم سعر المنتج a1 وتفاصيله";
+    assert.equal((await findConnectTools({ actorId: owner.id, market: joMarket, need: priceNeed })).tools.length, 0, "no plan, no trial: paused");
+    assert.equal((await useConnectTool({ actorId: owner.id, market: joMarket, toolId: found.tools[0]!.toolId, arguments: { itemId: "a1" }, network })).status, "REFUSED");
+    const pausedCall = await call(`/connect/integrations/${id}/api-tools/call`, owner, { toolName: "getItem", arguments: { itemId: "a1" } });
+    assert.equal(pausedCall.response.status, 403, pausedCall.text);
+    assert.equal(pausedCall.data.code, "CONNECT_PLAN_REQUIRED");
+    assert.equal((await startConnectTrial(owner.id)).created, true);
+    assert.equal((await startConnectTrial(owner.id)).created, false, "one trial per account");
+    const during = await findConnectTools({ actorId: owner.id, market: joMarket, need: priceNeed });
+    assert.equal(during.tools[0]?.name, "getItem", "the trial opens the business's tools");
+    assert.equal((await useConnectTool({ actorId: owner.id, market: joMarket, toolId: during.tools[0]!.toolId, arguments: { itemId: "a1" }, network })).status, "EXECUTED");
+    const began = Date.now() - 4 * 86_400_000;
+    await db.update(connectTrials).set({ startedAt: new Date(began), endsAt: new Date(began + 3 * 86_400_000) }).where(eq(connectTrials.userId, owner.id));
+    assert.equal((await findConnectTools({ actorId: owner.id, market: joMarket, need: priceNeed })).tools.length, 0, "after the trial: paused");
+    assert.equal((await findConnectTools({ actorId: other.id, market: joMarket, need: priceNeed })).tools.length, 0, "and paused for its customers too");
+    const ended = await call(`/connect/integrations/${id}/api-tools/call`, owner, { toolName: "getItem", arguments: { itemId: "a1" } });
+    assert.equal(ended.response.status, 403, ended.text);
+    assert.equal(ended.data.error ?? ended.data.message, CONNECT_TRIAL_ENDED_MESSAGE);
+    const kept = await db.select().from(connectTools).where(eq(connectTools.integrationId, id));
+    assert.ok(kept.some((tool) => tool.name === "getItem" && tool.status === "AUTHORIZED"), "the paused binding keeps its tools");
+    assert.equal((await db.select().from(connectIntegrations).where(eq(connectIntegrations.id, id)))[0]!.lifecycle, "VERIFIED", "no state is written on the binding");
+  } finally {
+    delete process.env.DINAR_CONNECT_PLAN_GATE;
+  }
+  assert.equal((await findConnectTools({ actorId: owner.id, market: joMarket, need: "كم سعر المنتج a1 وتفاصيله" })).tools.length >= 1, true, "gate off: open as before");
   // A write via the router is only a confirmation card, never executed.
   await call(`/connect/integrations/${id}/capabilities`, owner, { capabilities: ["READ", "CREATE"] });
   process.env.DINAR_CONNECT_LIVE_CALLS = "true";

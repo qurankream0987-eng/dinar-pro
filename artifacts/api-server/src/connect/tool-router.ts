@@ -11,7 +11,7 @@
  *   PROVIDER_DESCRIPTIONS_NEVER_RANK (provider text is untrusted; only the tool name and the
  *   owner-granted capability are used)
  */
-import { connectEnabled } from "./access-gate";
+import { connectAccess, connectEnabled } from "./access-gate";
 import { and, eq, inArray } from "drizzle-orm";
 import { businessProfiles, connectIntegrations, connectPartners, connectTools, db } from "@workspace/db";
 import { modelToolView, type ConnectCapability } from "./binding";
@@ -89,8 +89,15 @@ async function ownAuthorizedTools(actorId: string, marketId: string) {
     .where(and(eq(connectPartners.marketId, marketId), eq(connectIntegrations.kind, "API"), eq(connectIntegrations.status, "APPROVED"), eq(connectIntegrations.lifecycle, "VERIFIED")))
     .limit(200);
   if (!integrations.length) return [];
-  const byId = new Map(integrations.map((row) => [row.id, row]));
-  const tools = await db.select().from(connectTools).where(and(inArray(connectTools.integrationId, integrations.map((row) => row.id)), eq(connectTools.status, "AUTHORIZED")));
+  // A business whose Connect paused (trial over, no Go/Pro) offers no tool, to its owner or its
+  // customers; its bindings and tools stay as they are and come back the moment it subscribes.
+  const owners = [...new Set(integrations.map((row) => row.owner))];
+  const paused = new Set<string>();
+  for (const owner of owners) if (!(await connectAccess(owner, { id: marketId })).allowed) paused.add(owner);
+  const live = integrations.filter((row) => !paused.has(row.owner));
+  if (!live.length) return [];
+  const byId = new Map(live.map((row) => [row.id, row]));
+  const tools = await db.select().from(connectTools).where(and(inArray(connectTools.integrationId, live.map((row) => row.id)), eq(connectTools.status, "AUTHORIZED")));
   return tools
     .filter((tool) => {
       const integration = byId.get(tool.integrationId)!;

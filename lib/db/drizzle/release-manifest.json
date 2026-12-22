@@ -478,5 +478,9 @@
   {
     "tag": "0119_plan_advisor_daily_stats",
     "sha256": "2b9ba5b0e630c6ebd73e71e14e6656ea56baf50458f3619d2adba24542d57cdb"
+  },
+  {
+    "tag": "0120_connect_trials",
+    "sha256": "7b7a8f323df99b731c44953634a29bd115c495f38f3599808660810e33ff1515"
   }
 ]

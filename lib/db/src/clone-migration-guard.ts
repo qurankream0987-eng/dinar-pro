@@ -185,6 +185,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0118_plan_advisor_state", sha256: "8f9075d2e5d88809081071fd08a91c12a0d0dbdfdc9403650f2d5d40196eda4d" },
   // 0119 (2026-12-21, plan advisor PR-4): plan_advisor_daily_stats, text-free daily counts per trigger, plan and event; one additive table.
   { tag: "0119_plan_advisor_daily_stats", sha256: "2b9ba5b0e630c6ebd73e71e14e6656ea56baf50458f3619d2adba24542d57cdb" },
+  // 0120 (2026-12-22, Connect trial): connect_trials, one three-day trial row per account; one additive table.
+  { tag: "0120_connect_trials", sha256: "7b7a8f323df99b731c44953634a29bd115c495f38f3599808660810e33ff1515" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

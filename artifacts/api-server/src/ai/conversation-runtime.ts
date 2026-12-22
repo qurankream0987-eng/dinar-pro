@@ -1364,6 +1364,12 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // «خلني أشوف المتوفر بس», «أي شهر الأعلى؟», «خلها أعمدة») is neither a sale nor a purchase. It is
   // applied to the conversation's latest display, re-read under the actor's authority, without a
   // model call. Comparisons keep the existing compare handlers; other phrasings reach the model.
+  // A guest asking for Jassim Connect is asked to register first (the trial is per account).
+  if (!options.planStep && !context.actorId && !context.imageObjectPaths?.length) {
+    const { connectJoinIntent, connectJoinTurn } = await import("./connect-merchant-turn");
+    const { connectEnabled } = await import("../connect/access-gate");
+    if (connectEnabled() && connectJoinIntent(context.message)) return (await connectJoinTurn({ market: context.market })) as never;
+  }
   if (!options.planStep && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
     // «نبّهني إذا توفر»: save the latest search as a buyer-authorised request (two explicit steps).
     {
