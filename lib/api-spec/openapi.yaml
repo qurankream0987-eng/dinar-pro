@@ -5150,6 +5150,10 @@ components:
               type: string
               enum: [disabled, not_configured, configured]
               description: Informational only (G-15, flag DINAR_PUSH); never affects readiness.
+            premiumAds:
+              type: string
+              enum: [off, ready, no_plan_available, unchecked]
+              description: Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness.
     PushTokenInput:
       type: object
       additionalProperties: false

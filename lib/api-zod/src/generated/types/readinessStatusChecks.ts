@@ -9,6 +9,7 @@ import type { ReadinessStatusChecksConfiguration } from './readinessStatusChecks
 import type { ReadinessStatusChecksDatabase } from './readinessStatusChecksDatabase';
 import type { ReadinessStatusChecksMigrations } from './readinessStatusChecksMigrations';
 import type { ReadinessStatusChecksPhoneVerification } from './readinessStatusChecksPhoneVerification';
+import type { ReadinessStatusChecksPremiumAds } from './readinessStatusChecksPremiumAds';
 import type { ReadinessStatusChecksPush } from './readinessStatusChecksPush';
 
 export type ReadinessStatusChecks = {
@@ -19,4 +20,6 @@ export type ReadinessStatusChecks = {
   phoneVerification: ReadinessStatusChecksPhoneVerification;
   /** Informational only (G-15, flag DINAR_PUSH); never affects readiness. */
   push?: ReadinessStatusChecksPush;
+  /** Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness. */
+  premiumAds?: ReadinessStatusChecksPremiumAds;
 };

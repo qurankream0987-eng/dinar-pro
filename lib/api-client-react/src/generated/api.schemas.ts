@@ -1245,6 +1245,19 @@ export const ReadinessStatusChecksPush = {
   configured: 'configured',
 } as const;
 
+/**
+ * Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness.
+ */
+export type ReadinessStatusChecksPremiumAds = typeof ReadinessStatusChecksPremiumAds[keyof typeof ReadinessStatusChecksPremiumAds];
+
+
+export const ReadinessStatusChecksPremiumAds = {
+  off: 'off',
+  ready: 'ready',
+  no_plan_available: 'no_plan_available',
+  unchecked: 'unchecked',
+} as const;
+
 export type ReadinessStatusChecks = {
   database: ReadinessStatusChecksDatabase;
   migrations: ReadinessStatusChecksMigrations;
@@ -1253,6 +1266,8 @@ export type ReadinessStatusChecks = {
   phoneVerification: ReadinessStatusChecksPhoneVerification;
   /** Informational only (G-15, flag DINAR_PUSH); never affects readiness. */
   push?: ReadinessStatusChecksPush;
+  /** Informational only, present only while DINAR_PREMIUM_ADS_GATE is on; no_plan_available = the gate is on and an open market sells no active Jassim Go or Jassim Pro plan. Never affects readiness. */
+  premiumAds?: ReadinessStatusChecksPremiumAds;
 };
 
 export interface ReadinessStatus {

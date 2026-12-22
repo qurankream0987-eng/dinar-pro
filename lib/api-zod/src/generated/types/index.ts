@@ -590,6 +590,7 @@ export * from './readinessStatusChecksConfiguration';
 export * from './readinessStatusChecksDatabase';
 export * from './readinessStatusChecksMigrations';
 export * from './readinessStatusChecksPhoneVerification';
+export * from './readinessStatusChecksPremiumAds';
 export * from './readinessStatusChecksPush';
 export * from './readinessStatusStatus';
 export * from './removeConnectReadOnlyTeamBody';
