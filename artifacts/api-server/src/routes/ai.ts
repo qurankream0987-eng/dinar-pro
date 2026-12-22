@@ -132,6 +132,7 @@ import {
 } from "@workspace/api-zod";
 import { requireAuth } from "../lib/auth";
 import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassim-bird-turn";
+import { connectTrialEndedNotice } from "../connect/access-gate";
 import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
@@ -2761,10 +2762,13 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       turnStatus: "completed",
       ...(execution.taskPlan ? { taskPlan: execution.taskPlan } : {}),
     };
+    // Connect trial over without Go/Pro: told once, in the account's first reply after it ended.
+    const connectNotice = await connectTrialEndedNotice(req.actor!.id, market).catch(() => null);
     const withPlanNotice = (text: string) => {
       const notice = execution.taskPlan ? taskPlanNotice(execution.taskPlan) : "";
       const withVisual = visualNotice ? `${visualNotice}\n\n${text}` : text;
-      return notice ? `${withVisual}\n\n${notice}` : withVisual;
+      const withConnect = connectNotice ? `${withVisual}\n\n${connectNotice}` : withVisual;
+      return notice ? `${withConnect}\n\n${notice}` : withConnect;
     };
 
     const toolResult = execution.result;

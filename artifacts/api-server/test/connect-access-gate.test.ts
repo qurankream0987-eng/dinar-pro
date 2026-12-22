@@ -8,9 +8,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { businessSubscriptions, db, pool, promotionProducts } from "@workspace/db";
+import { eq } from "drizzle-orm";
+import { businessSubscriptions, connectTrials, db, pool, promotionProducts } from "@workspace/db";
 import app from "../src/app";
-import { assertConnectPlan, connectEnabled, connectPlanAllowed, connectPlanGateEnabled, CONNECT_PLAN_REQUIRED_MESSAGE, isConnectPath } from "../src/connect/access-gate";
+import { assertConnectPlan, connectEnabled, connectPlanAllowed, connectPlanGateEnabled, CONNECT_PLAN_REQUIRED_MESSAGE, CONNECT_TRIAL_ENDED_MESSAGE, isConnectPath } from "../src/connect/access-gate";
+import { connectJoinIntent, connectJoinTurn } from "../src/ai/connect-merchant-turn";
 import { findConnectTools, useConnectTool } from "../src/connect/tool-router";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -133,6 +135,71 @@ await test("CG-04 plan gate on: a Free account is refused before anything is cre
     const listing = await call("/connect/partners", free);
     assert.equal(listing.status, 200, "reading stays open: the gate is on joining only");
     assert.deepEqual(await findConnectTools({ actorId: free.id, market: market as never, need: "احجز موعد" }).then((r) => r.tools), [], "a customer may still look for connected tools");
+  });
+});
+
+async function say(actor: Actor, conversationId: string, message: string) {
+  const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: actor.cookie }, body: JSON.stringify({ message }) });
+  const raw = await response.text();
+  const complete = raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5))).find((event) => event.type === "complete");
+  assert.ok(complete, `${message}: ${raw.slice(0, 300)}`);
+  return String(complete.assistantMessage.body);
+}
+async function newConversation(actor: Actor) {
+  const created = await call("/ai/conversations", actor, {});
+  return (created.data.conversation?.id ?? created.data.id) as string;
+}
+const trialRows = async (userId: string) => db.select().from(connectTrials).where(eq(connectTrials.userId, userId));
+
+await test("CG-05 «أريد جاسم كونكت»: the account's one three-day trial starts in the chat and opens joining", async () => {
+  assert.ok(["أريد جاسم كونكت", "فعّل لي كونكت", "ابي اربط نشاطي بكونكت"].every(connectJoinIntent));
+  assert.ok(!connectJoinIntent("ما هو جاسم كونكت؟"), "a question about Connect starts nothing");
+  const guest = await connectJoinTurn({ market: market as never });
+  assert.match(String(guest.result.prompt), /سجّل حسابًا في جاسم أولًا/, "a guest is asked to register");
+  const seller = await register("تجربة كونكت");
+  await withEnv({ DINAR_CONNECT_ENABLED: "true", DINAR_CONNECT_PLAN_GATE: "true" }, async () => {
+    await assert.rejects(assertConnectPlan(seller.id, market), (error: any) => error.code === "CONNECT_PLAN_REQUIRED", "no trial before asking");
+    const conv = await newConversation(seller);
+    const started = await say(seller, conv, "أريد جاسم كونكت");
+    assert.match(started, /بدأت تجربتك المجانية لجاسم كونكت: ثلاثة أيام/, started);
+    const [row] = await trialRows(seller.id);
+    assert.equal(row!.endsAt.getTime() - row!.startedAt.getTime(), 3 * 86_400_000);
+    await assertConnectPlan(seller.id, market);
+    const joined = await call("/connect/partners", seller, { businessId: randomUUID() });
+    assert.notEqual(joined.data?.code, "CONNECT_PLAN_REQUIRED", joined.text);
+    assert.match(await say(seller, conv, "فعّل لي كونكت"), /مستمرة حتى/, "asking again never restarts it");
+    assert.equal((await trialRows(seller.id)).length, 1);
+  });
+});
+
+await test("CG-06 after three days without Go/Pro: paused, told once in the next reply, back at once with Go", async () => {
+  const seller = await register("انتهت التجربة");
+  await withEnv({ DINAR_CONNECT_ENABLED: "true", DINAR_CONNECT_PLAN_GATE: "true" }, async () => {
+    const conv = await newConversation(seller);
+    await say(seller, conv, "أريد جاسم كونكت");
+    const began = Date.now() - 4 * 86_400_000;
+    await db.update(connectTrials).set({ startedAt: new Date(began), endsAt: new Date(began + 3 * 86_400_000) }).where(eq(connectTrials.userId, seller.id));
+    const refused = await call("/connect/partners", seller, { businessId: randomUUID() });
+    assert.equal(refused.status, 403, refused.text);
+    assert.equal(refused.data.error ?? refused.data.message, CONNECT_TRIAL_ENDED_MESSAGE);
+    const later = await newConversation(seller);
+    const first = await say(seller, later, "اعرض إعلاناتي");
+    assert.match(first, /انتهت تجربتك المجانية لجاسم كونكت/, `told in the first reply after it ended: ${first}`);
+    assert.doesNotMatch(await say(seller, later, "اعرض إعلاناتي"), /انتهت تجربتك المجانية/, "told once");
+    assert.match(await say(seller, later, "أريد جاسم كونكت"), /اشترك في جاسم جو أو جاسم برو/, "asking again: subscribe, no new trial");
+    assert.equal((await trialRows(seller.id)).length, 1);
+    await grantGo(seller.id);
+    await assertConnectPlan(seller.id, market);
+    assert.match(await say(seller, later, "أريد جاسم كونكت"), /يشمل جاسم كونكت/);
+  });
+});
+
+await test("CG-07 Connect off: the sentence starts no trial and says nothing about Connect", async () => {
+  const seller = await register("كونكت مطفأ");
+  await withEnv({ DINAR_CONNECT_ENABLED: undefined, DINAR_CONNECT_PLAN_GATE: "true" }, async () => {
+    const body = await say(seller, await newConversation(seller), "أريد جاسم كونكت");
+    assert.doesNotMatch(body, /تجربتك المجانية/, body);
+    assert.equal((await trialRows(seller.id)).length, 0);
   });
 });
 

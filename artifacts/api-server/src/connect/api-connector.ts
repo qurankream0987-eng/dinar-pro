@@ -12,6 +12,7 @@
  *   NO_HEADER_OR_COOKIE_PARAMETERS: credentials never travel as tool arguments.
  */
 import { paymentLinkAfterWrite, type StorePaymentLink } from "./payment-link";
+import { assertConnectPlan, connectAccess as connectPlanAccess } from "./access-gate";
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, sql } from "drizzle-orm";
 import { businessProfiles, connectActionConfirmations, connectIntegrations, connectPartners, connectTools, db } from "@workspace/db";
@@ -276,6 +277,9 @@ export async function toolRoleFor(actorId: string, market: ConnectMarket, integr
     .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
     .where(eq(connectPartners.id, integration.partnerId));
   if (!partner || partner.marketId !== market.id) return undefined;
+  // Connect paused for this business (trial over, no Go/Pro): no one may call its tools, owner or
+  // customer. Nothing on the binding changes; a subscription brings every tool back at once.
+  if (!(await connectPlanAccess(partner.ownerUserId, market)).allowed) return undefined;
   if (partner.ownerUserId === actorId) {
     await connectAccess(actorId, market.id, partner.id, "OWNER");
     return "OWNER";
@@ -285,6 +289,15 @@ export async function toolRoleFor(actorId: string, market: ConnectMarket, integr
   return undefined;
 }
 
+async function assertOwnerConnectPlan(actorId: string, market: ConnectMarket, partnerId: string) {
+  const [partner] = await db
+    .select({ ownerUserId: businessProfiles.ownerUserId, marketId: connectPartners.marketId })
+    .from(connectPartners)
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(eq(connectPartners.id, partnerId));
+  if (partner?.ownerUserId === actorId && partner.marketId === market.id) await assertConnectPlan(actorId, market);
+}
+
 async function loadCallable(actorId: string, market: ConnectMarket, integrationId: string, toolName: string) {
   const [integration] = await db.select().from(connectIntegrations).where(eq(connectIntegrations.id, integrationId));
   if (!integration) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
@@ -292,6 +305,8 @@ async function loadCallable(actorId: string, market: ConnectMarket, integrationI
   // The latest authorized version is the callable one; a newer, unreviewed description is not.
   const tool = tools.find((item) => item.status === "AUTHORIZED") ?? tools[0];
   const role = await toolRoleFor(actorId, market, integration, tool);
+  // The owner of a paused business is told why (subscribe to bring it back); anyone else sees 404.
+  if (!role) await assertOwnerConnectPlan(actorId, market, integration.partnerId);
   if (!role) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
   return { integration, tool, role };
 }
