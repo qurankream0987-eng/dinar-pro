@@ -683,6 +683,19 @@ router.post("/connect/manual/:token/location", async (req, res) => {
   if (await manualLinkLimited(token)) throw connectError(429, "RATE_LIMITED", "طلبات كثيرة؛ حاول لاحقًا.");
   res.set("Cache-Control", "no-store").json(await manual.shareManualLocation(token, req.body));
 });
+// Connect G6: hidden contact on the request link (no number either way).
+router.get("/connect/manual/:token/messages", async (req, res) => {
+  const token = String(req.params.token);
+  if (await manualLinkLimited(token)) throw connectError(429, "RATE_LIMITED", "طلبات كثيرة؛ حاول لاحقًا.");
+  const { relayThreadByToken } = await import("../connect/hidden-contact");
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").json(await relayThreadByToken(token));
+});
+router.post("/connect/manual/:token/messages", async (req, res) => {
+  const token = String(req.params.token);
+  if (await manualLinkLimited(token)) throw connectError(429, "RATE_LIMITED", "طلبات كثيرة؛ حاول لاحقًا.");
+  const { replyFromBusiness } = await import("../connect/hidden-contact");
+  res.set("Cache-Control", "no-store").status(201).json(await replyFromBusiness(token, req.body));
+});
 // Connect PR-3: the owner issues the secret their system signs webhooks with (shown once).
 router.post("/connect/integrations/:id/webhook-secret", requireAuth, async (req, res) => {
   z.object({}).strict().parse(req.body ?? {});

@@ -10,7 +10,7 @@ import { Card, PageHeader } from "@/ui/Layout";
 type ManualView = {
   purpose: "REQUEST" | "VERIFICATION";
   store: string;
-  details: { details?: string; quantity?: number };
+  details: { details?: string; quantity?: number; pickup?: string; dropoff?: string; time?: string; partySize?: number; type?: "BOOKING" };
   status: string;
   next: string[];
   createdAt: string;
@@ -34,6 +34,27 @@ export default function ConnectManualLinkPage() {
   const [error, setError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const view = useQuery({ queryKey: ["connect-manual", token], queryFn: async () => (await api(path)) as ManualView, retry: false });
+  // G6: the customer's messages and the business's answers, with no number on either side.
+  const thread = useQuery({
+    queryKey: ["connect-manual-messages", token],
+    queryFn: async () => (await api(`${path}/messages`)) as { messages: { from: "CUSTOMER" | "BUSINESS"; text: string; at: string }[] },
+    retry: false,
+    refetchInterval: 20_000,
+    enabled: view.data?.purpose === "REQUEST",
+  });
+  const [draft, setDraft] = useState("");
+  const send = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    setError(null);
+    try {
+      await api(`${path}/messages`, "POST", { text });
+      setDraft("");
+      await thread.refetch();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "تعذّر إرسال الرسالة");
+    }
+  };
 
   const move = async (status: string) => {
     setError(null);
@@ -71,10 +92,14 @@ export default function ConnectManualLinkPage() {
   const data = view.data;
   return (
     <div className="container-app space-y-4 pt-6" dir="rtl">
-      <PageHeader title={data.purpose === "VERIFICATION" ? "تفعيل الربط اليدوي" : `طلب جديد لدى ${data.store}`} />
+      <PageHeader title={data.purpose === "VERIFICATION" ? "تفعيل الربط اليدوي" : `${data.details.type === "BOOKING" ? "حجز جديد" : "طلب جديد"} لدى ${data.store}`} />
       <Card className="space-y-2 p-4">
         <p className="whitespace-pre-wrap">{data.details.details}</p>
         {data.details.quantity ? <p>الكمية: {data.details.quantity}</p> : null}
+        {data.details.pickup ? <p>من: {data.details.pickup}</p> : null}
+        {data.details.dropoff ? <p>إلى: {data.details.dropoff}</p> : null}
+        {data.details.time ? <p>الوقت: {data.details.time}</p> : null}
+        {data.details.partySize ? <p>العدد: {data.details.partySize}</p> : null}
         <p className="text-sm opacity-70">الحالة: {LABEL[data.status] ?? data.status}</p>
       </Card>
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}
@@ -88,6 +113,25 @@ export default function ConnectManualLinkPage() {
           <Button variant="secondary" disabled={sharing} onClick={shareLocation}>مشاركة موقعي الآن</Button>
         ) : null}
       </div>
+      {data.purpose === "REQUEST" ? (
+        <Card className="space-y-2 p-4">
+          <h2 className="font-semibold">مراسلة صاحب الطلب</h2>
+          <p className="text-xs opacity-70">لا يرى أحدكما رقم الآخر؛ تُخفى الأرقام والبريد من الرسائل.</p>
+          <ul className="space-y-1" aria-live="polite">
+            {(thread.data?.messages ?? []).map((item, index) => (
+              <li key={`${item.at}-${index}`} className={item.from === "BUSINESS" ? "text-start" : "text-end opacity-80"}>
+                <span className="text-xs opacity-60">{item.from === "BUSINESS" ? "أنت" : "صاحب الطلب"}: </span>
+                <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.text}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="flex gap-2">
+            <label className="sr-only" htmlFor="relay-text">رسالة إلى صاحب الطلب</label>
+            <input id="relay-text" className="min-w-0 flex-1 rounded-md border px-2 py-1" maxLength={500} value={draft} onChange={(event) => setDraft(event.target.value)} />
+            <Button onClick={() => void send()} disabled={!draft.trim()}>إرسال</Button>
+          </div>
+        </Card>
+      ) : null}
     </div>
   );
 }

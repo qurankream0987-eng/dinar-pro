@@ -222,7 +222,7 @@ async function say(tx: any, conversationId: string, requestId: string, status: M
   await tx.insert(messages).values({ id: randomUUID(), conversationId, senderId: null, body: `${MANUAL_STATUS_TEXT[status]}.`, actor: "ASSISTANT", metadata: { kind: "CONNECT_MANUAL_REQUEST_STATUS", requestId, status } });
 }
 
-async function byToken(tx: any, token: string, lock = false) {
+export async function byToken(tx: any, token: string, lock = false) {
   if (!TOKEN.test(token)) throw notFound();
   let query = tx.select().from(connectManualRequests).where(eq(connectManualRequests.linkSha256, digest(token)));
   if (lock) query = query.for("update");
@@ -232,7 +232,7 @@ async function byToken(tx: any, token: string, lock = false) {
   return row as typeof connectManualRequests.$inferSelect;
 }
 
-async function storeOf(partnerId: string) {
+export async function storeOf(partnerId: string) {
   const [row] = await db.select({ name: businessProfiles.displayName }).from(connectPartners).innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId)).where(eq(connectPartners.id, partnerId));
   return (row?.name ?? "").slice(0, 120);
 }
