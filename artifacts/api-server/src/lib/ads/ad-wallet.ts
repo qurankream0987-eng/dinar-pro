@@ -12,6 +12,11 @@
  *    fixed price is charged from available credit and the delivery row is written in ONE transaction,
  *    idempotent per conversation draft. A second authorisation never charges twice.
  *
+ * PR-A6 (2026-12-22): outside development the wallet can run as PROMO_CREDIT
+ * (DINAR_AD_WALLET_MODE=promo_credit, off by default): it spends only non-cash promotional credit an
+ * admin granted (a CREDIT_GRANTED ledger entry with a reason), never paid credit, and nothing in it
+ * is ever withdrawn or turned into money. Top-ups stay development-only (commercial-ledger).
+ *
  * Money rule for this release: the wallet is SANDBOX only. Top-ups come from the test adapter
  * (no money moves), and no live payment provider is configured. `adWalletStatus` says so in the
  * three states the owner asked for. A campaign paid here still waits for creative review before
@@ -20,7 +25,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, gt, inArray, lt, sql } from "drizzle-orm";
 import { businessProfiles, commercialAccounts, commercialLedger, db, listingPromotions, offers, promotionCampaigns, promotionProducts, storePromotions, users } from "@workspace/db";
-import { chargeAvailable, creditSplit, insufficient, lockedAccount, post } from "../commercial-ledger";
+import { chargeAvailable, creditSplit, insufficient, lockedAccount as ledgerLockedAccount, post } from "../commercial-ledger";
 import { getCommercialPolicy } from "../commercial-policy";
 import { isPromotionSimulationEnabled } from "../promotion-policy";
 import { listingPromotionEligibility } from "../promotions";
@@ -38,9 +43,48 @@ export type AdWalletStatus = {
   /** No provider registry exists in this release, so no setting can report one as configured. */
   provider: "PROVIDER_NOT_CONFIGURED";
   gateway: "GATEWAY_INTEGRATION_READY";
-  /** SANDBOX: test credit only, no money moves. */
-  mode: "SANDBOX" | "DISABLED";
+  /** SANDBOX: test credit only, no money moves. PROMO_CREDIT: admin-granted promotional credit only. */
+  mode: "SANDBOX" | "PROMO_CREDIT" | "DISABLED";
 };
+
+/** PR-A6: promotional credit only, outside development, when the owner turns it on. */
+export function adWalletPromoCreditOnly(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !isPromotionSimulationEnabled() && env.DINAR_AD_WALLET_MODE === "promo_credit";
+}
+
+/** The wallet pays campaigns (test credit in development, promotional credit where turned on). */
+export function adWalletUsable(): boolean {
+  return adWalletStatus().mode !== "DISABLED";
+}
+
+/**
+ * In PROMO_CREDIT mode the wallet sees only the promotional bucket: paid credit is never spent by an
+ * ad and nothing is withdrawn. The view only narrows what a charge may take; every posting is still a
+ * relative, non-negative ledger update on the real row.
+ */
+export function walletSpendable<T extends { paidAvailableMinor: number }>(account: T): T {
+  return adWalletStatus().mode === "PROMO_CREDIT" ? { ...account, paidAvailableMinor: 0 } : account;
+}
+
+export async function lockedAccount(userId: string, market: Market, tx: any) {
+  return walletSpendable(await ledgerLockedAccount(userId, market as any, tx));
+}
+
+const PROMO_CREDIT_COPY: Array<[string, string]> = [
+  ["دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية.", "يُدفع من رصيدك الترويجي في جاسم، ولا يُسحب نقدًا."],
+  [" لا تنتقل أموال حقيقية في هذه النسخة.", " الرصيد الترويجي لا يُسحب نقدًا."],
+  ["(لا تنتقل أموال حقيقية)", "(رصيد ترويجي من جاسم، لا يُسحب نقدًا)"],
+  ["(بلا أموال حقيقية)", "(رصيد ترويجي لا يُسحب نقدًا)"],
+  ["رصيد المحفظة التجريبي", "رصيدك الترويجي"],
+  ["رصيدك التجريبي", "رصيدك الترويجي"],
+  ["محفظة الإعلانات التجريبية", "رصيدك الترويجي في جاسم"],
+];
+
+/** Seller-facing wallet wording: unchanged in development, «رصيد ترويجي» in PROMO_CREDIT mode. */
+export function walletCopy(text: string): string {
+  if (adWalletStatus().mode !== "PROMO_CREDIT") return text;
+  return PROMO_CREDIT_COPY.reduce((out, [from, to]) => out.split(from).join(to), text);
+}
 
 /**
  * The wallet works (ledger, reservations, charges, refunds, reconciliation); no live provider is
@@ -53,7 +97,7 @@ export function adWalletStatus(): AdWalletStatus {
     // release registers none: an environment variable alone never reports one as configured.
     provider: "PROVIDER_NOT_CONFIGURED",
     gateway: "GATEWAY_INTEGRATION_READY",
-    mode: isPromotionSimulationEnabled() ? "SANDBOX" : "DISABLED",
+    mode: isPromotionSimulationEnabled() ? "SANDBOX" : adWalletPromoCreditOnly() ? "PROMO_CREDIT" : "DISABLED",
   };
 }
 
@@ -63,11 +107,12 @@ export type AdWalletRead =
 
 /** Read-only: the seller's available and held credit in this market. Creates nothing. */
 export async function readAdWallet(actorId: string, market: Market): Promise<AdWalletRead> {
-  if (adWalletStatus().mode !== "SANDBOX") return { status: "UNAVAILABLE", reason: "WALLET_SANDBOX_DISABLED" };
-  const [account] = await db
+  if (!adWalletUsable()) return { status: "UNAVAILABLE", reason: "WALLET_SANDBOX_DISABLED" };
+  const [row] = await db
     .select()
     .from(commercialAccounts)
     .where(and(eq(commercialAccounts.userId, actorId), eq(commercialAccounts.marketId, market.id)));
+  const account = row ? walletSpendable(row) : undefined;
   return {
     status: "AVAILABLE",
     availableMinor: (account?.paidAvailableMinor ?? 0) + (account?.promoAvailableMinor ?? 0),
@@ -158,7 +203,7 @@ export async function payCampaignFromWallet(input: {
   expectedAmountMinor?: number;
   now?: Date;
 }): Promise<WalletPayment> {
-  if (adWalletStatus().mode !== "SANDBOX")
+  if (!adWalletUsable())
     return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
   const now = input.now ?? new Date();
   const ledgerKey = `ads-wallet:${input.idempotencyKey}`;
@@ -379,7 +424,7 @@ export async function payStoreCampaignFromWallet(input: {
   expectedAmountMinor?: number;
   now?: Date;
 }): Promise<WalletPayment> {
-  if (adWalletStatus().mode !== "SANDBOX")
+  if (!adWalletUsable())
     return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
   const now = input.now ?? new Date();
   const ledgerKey = `ads-wallet:${input.idempotencyKey}`;
@@ -558,7 +603,7 @@ export async function raiseCampaignBudgetFromWallet(input: {
   expectedBudgetMinor?: number;
   now?: Date;
 }): Promise<BudgetRaise> {
-  if (adWalletStatus().mode !== "SANDBOX")
+  if (!adWalletUsable())
     return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
   const now = input.now ?? new Date();
   const ledgerKey = `ads-raise:${input.promotionId}:${input.idempotencyKey}`;

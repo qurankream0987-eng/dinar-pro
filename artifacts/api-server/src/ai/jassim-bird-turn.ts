@@ -60,6 +60,7 @@ import {
   type BirdStats,
   type BirdView,
 } from "../lib/ads/jassim-bird";
+import { walletCopy } from "../lib/ads/ad-wallet";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -370,7 +371,7 @@ function merchantPrompt(card: BirdMerchantCard, lead: string) {
       );
     else lines.push(
       card.canApprove
-        ? "قل «موافق» لاعتمادها، ويُخصم السعر مرة واحدة من محفظة الإعلانات التجريبية (بلا أموال حقيقية)."
+        ? walletCopy("قل «موافق» لاعتمادها، ويُخصم السعر مرة واحدة من محفظة الإعلانات التجريبية (بلا أموال حقيقية).")
         : "أكمل الناقص، مثلًا «السؤال: ما لون الشعار؟ الجواب: أزرق» أو «الجائزة: كوبون خصم 20%» أو «عدد الفائزين 10».",
     );
   } else {
@@ -595,11 +596,11 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
         actorId,
         input.market,
         inView,
-        `اعتمدت حملة جاسم الطائر، وخُصم ${
+        walletCopy(`اعتمدت حملة جاسم الطائر، وخُصم ${
           outcome.charge.kind === "CONVERTED"
             ? `${formatMoneyLabel(outcome.charge.chargeMinor, outcome.charge.currencyCode)} (ما يعادل ${formatJod(outcome.quote.totalMinor)})`
             : formatJod(outcome.quote.totalMinor)
-        } مرة واحدة من محفظة الإعلانات التجريبية. الطائر يبدأ بالظهور للمستخدمين المسجلين الآن.`,
+        } مرة واحدة من محفظة الإعلانات التجريبية. الطائر يبدأ بالظهور للمستخدمين المسجلين الآن.`),
       );
     }
 

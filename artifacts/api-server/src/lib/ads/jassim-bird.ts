@@ -36,7 +36,7 @@ import {
   promotionCampaigns,
   users,
 } from "@workspace/db";
-import { chargeAvailable, creditSplit, lockedAccount } from "../commercial-ledger";
+import { chargeAvailable, creditSplit } from "../commercial-ledger";
 import { actorKey, getCommercialPolicy, trafficClass } from "../commercial-policy";
 import { placementAllowedForViewer } from "../ad-preferences-store";
 import { listingPromotionEligibility } from "../promotions";
@@ -49,7 +49,7 @@ import {
   revokeBusinessDelegation,
 } from "../business-delegations";
 import { foldArabicLetters, normalizeDigits } from "../../ai/arabic-normalization";
-import { AD_WALLET_PAYMENT_KEY, adWalletStatus, readAdWallet } from "./ad-wallet";
+import { AD_WALLET_PAYMENT_KEY, adWalletUsable, lockedAccount, readAdWallet, walletCopy } from "./ad-wallet";
 import { listingsStoppedByReview } from "./ad-review-store";
 import { BIRD_PRICING_POLICY, BirdPricingError, durationLabel, formatJod, quoteBirdPrice, type BirdPriceQuote } from "./bird-pricing";
 import { birdChargeFor, birdFxRateFor, BIRD_FX_LOCK_MS, formatMoneyLabel, freshLock, rateLabel, type BirdCharge, type BirdPriceLock } from "./bird-fx";
@@ -599,7 +599,7 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
   const { promotionPaymentAvailability } = await import("../promotion-payments");
   const availability = await promotionPaymentAvailability(input.market as any);
   if (availability.available) return startBirdProviderCheckout(input, availability.providerKey);
-  if (adWalletStatus().mode !== "SANDBOX")
+  if (!adWalletUsable())
     return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
   const now = input.now ?? new Date();
   return db.transaction(async (tx: Tx) => {
@@ -1064,7 +1064,7 @@ export async function birdMerchantCard(campaign: CampaignRow, market: Market, no
     canResume: campaign.status === "PAUSED",
     sandboxNote: provider
       ? `الدفع في صفحة ${provider.displayName} الآمنة بسعر الخادم. لا يبدأ الطائر إلا بعد التأكيد الموقّع للدفع، دون تجديد تلقائي. الجوائز يسلّمها المتجر عند الاسترداد ولا تمر بجاسم.`
-      : "دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية. الجوائز يسلّمها المتجر عند الاسترداد ولا تُموَّل من أي محفظة.",
+      : walletCopy("دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية. الجوائز يسلّمها المتجر عند الاسترداد ولا تُموَّل من أي محفظة."),
     payment: { mode: provider ? "PROVIDER" : "WALLET", providerName: provider?.displayName ?? null, pending: draftState && Boolean(campaign.campaignId), checkoutUrl: draftState ? checkoutUrl : null },
     updatedAt: campaign.updatedAt.toISOString(),
   };

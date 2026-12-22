@@ -495,6 +495,8 @@ export async function simulateTopupCapture(input: { userId: string; market: Mark
 /** Free marketing credit, kept in its own bucket so it is never mistaken for paid cash. */
 export async function grantPromotionalCredit(input: { adminId: string; userId: string; market: Market; amountMinor: number; reason: string; idempotencyKey: string }) {
   if (!Number.isSafeInteger(input.amountMinor) || input.amountMinor <= 0) throw fail(400, "مبلغ غير صالح");
+  // PR-A6: every grant carries its reason (launch gift, compensation...) in the ledger.
+  if (typeof input.reason !== "string" || input.reason.trim().length < 2) throw fail(400, "سبب المنحة مطلوب");
   return db.transaction(async (tx) => {
     const account = await lockedAccount(input.userId, input.market, tx);
     const result = await post(tx, account, {
