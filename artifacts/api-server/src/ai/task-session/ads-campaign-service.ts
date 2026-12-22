@@ -18,7 +18,7 @@
  *    confirmation before it changes any row.
  */
 
-import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet } from "../../lib/ads/ad-wallet.ts";
+import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet, walletCopy } from "../../lib/ads/ad-wallet.ts";
 import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "../../lib/ads/unused-days-refund.ts";
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
 import { randomUUID } from "node:crypto";
@@ -1013,7 +1013,7 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
     `تجديد حملة «${campaign.title}» على ${where(campaign.placement)} لمدة ${period.durationDays} يومًا، تبدأ عند موافقتك.`,
     `السعر من كتالوج السوق: ${money(period.priceMinor)}. المنتج والموضع كما في الحملة السابقة، دون إعادة أي اختيار.`,
     ...[await walletRefundTerm(period.productId)].filter((line): line is string => !!line),
-    enough ? `رصيد المحفظة التجريبي يكفي (المتاح ${money(available)}). قل «موافق» لأخصم المبلغ وأبدأ الحملة.` : `الرصيد لا يكفي: ينقص ${money(period.priceMinor - available)}. لم يُخصم شيء.`,
+    enough ? walletCopy(`رصيد المحفظة التجريبي يكفي (المتاح ${money(available)}). قل «موافق» لأخصم المبلغ وأبدأ الحملة.`) : `الرصيد لا يكفي: ينقص ${money(period.priceMinor - available)}. لم يُخصم شيء.`,
   ].join("\n");
   return noticeOutcome(
     input.actorId,
@@ -1090,7 +1090,7 @@ async function raiseQuoteTurn(input: {
     `إضافة ${money(amountMinor)} إلى ميزانية حملة «${campaign.title}» على ${where}: تصبح الميزانية ${money(campaign.budgetMinor + amountMinor)}.`,
     `تُوزَّع الإضافة على ما بقي من الحملة (${daysLeft} أيام)، أي ${money(dailyAdd)} أكثر لكل يوم، وما لا يُصرف منها يعود إلى رصيدك عند انتهاء الحملة أو إيقافها. سعر النقرة يبقى ${money(campaign.unitChargeMinor)}.`,
     enough
-      ? `رصيد المحفظة التجريبي يكفي (المتاح ${money(wallet.availableMinor)}). قل «موافق» لأحجز المبلغ.`
+      ? walletCopy(`رصيد المحفظة التجريبي يكفي (المتاح ${money(wallet.availableMinor)}). قل «موافق» لأحجز المبلغ.`)
       : `الرصيد لا يكفي: ينقص ${money(amountMinor - wallet.availableMinor)}. لم يُخصم شيء.`,
   ].join("\n");
   return noticeOutcome(
@@ -1128,7 +1128,7 @@ async function raiseApprovalTurn(input: { conversationId: string; actorId: strin
       result.code,
     );
   const prompt = result.created
-    ? `بموافقتك حجزتُ ${money(result.amountMinor)} إضافية من رصيدك التجريبي (لا تنتقل أموال حقيقية). ميزانية الحملة الآن ${money(result.budgetMinor)}، والمتاح في محفظتك ${money(result.availableMinor)}.`
+    ? walletCopy(`بموافقتك حجزتُ ${money(result.amountMinor)} إضافية من رصيدك التجريبي (لا تنتقل أموال حقيقية). ميزانية الحملة الآن ${money(result.budgetMinor)}، والمتاح في محفظتك ${money(result.availableMinor)}.`)
     : ["هذه الزيادة حُجزت من قبل بالموافقة نفسها؛ لم أحجز مرة ثانية.", replayStateNote(result.campaignStatus)].filter(Boolean).join(" ");
   return noticeOutcome(input.actorId, prompt, "RAISED", { promotionId: result.promotionId });
 }
@@ -1154,7 +1154,7 @@ async function extensionApprovalTurn(input: { conversationId: string; actorId: s
       result.code,
     );
   const prompt = result.created
-    ? `بموافقتك خصمتُ ${money(result.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية) وجدّدتُ الحملة ${input.pending.days} يومًا. المتاح الآن ${money(result.availableMinor)}.`
+    ? walletCopy(`بموافقتك خصمتُ ${money(result.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية) وجدّدتُ الحملة ${input.pending.days} يومًا. المتاح الآن ${money(result.availableMinor)}.`)
     : ["هذا التجديد تم من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.", replayStateNote(result.campaignStatus)].filter(Boolean).join(" ");
   return noticeOutcome(input.actorId, prompt, "EXTENDED", { promotionId: result.promotionId, campaignId: result.campaignId });
 }
@@ -1754,13 +1754,13 @@ export async function adsCampaignConversationTurn(input: {
         state: "WALLET_CHARGED",
         availableMinor: walletPayment.availableMinor,
         shortfallMinor: 0,
-        message: "دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة.",
+        message: walletCopy("دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة."),
       };
       lines.push(
         walletPayment.created
           ? walletPayment.perClickMinor
-            ? `بموافقتك حجزتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي ميزانيةً للنقرات (لا تنتقل أموال حقيقية). يُخصم منها ${amount(walletPayment.perClickMinor)} لكل نقرة مؤهلة فقط. المتاح الآن ${amount(walletPayment.availableMinor)}.`
-            : `بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`
+            ? walletCopy(`بموافقتك حجزتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي ميزانيةً للنقرات (لا تنتقل أموال حقيقية). يُخصم منها ${amount(walletPayment.perClickMinor)} لكل نقرة مؤهلة فقط. المتاح الآن ${amount(walletPayment.availableMinor)}.`)
+            : walletCopy(`بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`)
           : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
         `حملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
         (!walletPayment.created && replayStateNote(walletPayment.campaignStatus)) ||
@@ -1803,7 +1803,7 @@ export async function adsCampaignConversationTurn(input: {
     const paid = await paidCampaignForDraft(input.actorId, draft.draftId).catch(() => null);
     if (paid) {
       const live = paid.status === "ACTIVE" && paid.expiresAt.getTime() > Date.now();
-      card.payment = { ...card.payment, state: "WALLET_CHARGED", shortfallMinor: 0, message: "دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة." };
+      card.payment = { ...card.payment, state: "WALLET_CHARGED", shortfallMinor: 0, message: walletCopy("دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة.") };
       lines.length = note.length;
       lines.push(
         `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} مدفوعة ومسجّلة على الخادم.`,
