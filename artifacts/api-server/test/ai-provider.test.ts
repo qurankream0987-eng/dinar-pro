@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   AIProviderError,
   APPROVED_PRODUCTION_MODEL_FAMILY,
+  catalogModelGateway,
   createConversationModelGateway,
   normalizeAIProviderError,
   resolveAIModelRuntimeConfiguration,
@@ -17,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { interpretWithModel, MAX_REPLY, MODEL_TOOL, ModelTurnOutput, outputTokensForReply, replyCapacityChars, type ModelTurn } from "../src/ai/model-turn";
 import { isGroundedSellerDraftRequest } from "../src/ai/smart-turn";
 import { claimsCompletedAction } from "../src/ai/action-receipts";
+import { withReplyDraftSink } from "../src/ai/reply-draft-stream";
 
 await test("development defaults to Groq's preferred model", () => {
   assert.deepEqual(resolveAIProviderConfiguration({}), {
@@ -108,6 +110,71 @@ function deepseekBody(message: Record<string, unknown>, finish_reason: string, u
   return { id: "deepseek-synthetic", object: "chat.completion", model: "deepseek-flash", choices: [{ index: 0, finish_reason, message: { role: "assistant", content: null, ...message } }], usage };
 }
 const turnCall = (args: string, id = "call-synthetic") => ({ id, type: "function", function: { name: "dinarConversationTurn", arguments: args } });
+
+await test("Gemma protocol version 1 is accepted, while unsupported versions and other root extras stay rejected", async () => {
+  const base = { responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "مرحبا" };
+  for (const [patch, expected] of [
+    [{ version: 1 }, true],
+    [{ version: 2 }, false],
+    [{ unexpected: true }, false],
+  ] as const) {
+    await withDeepSeek(
+      [deepseekBody({ tool_calls: [turnCall(JSON.stringify({ ...base, ...patch }))] }, "tool_calls", { prompt_tokens: 80, completion_tokens: 24 })],
+      async (gateway) => {
+        const result = await interpretWithModel(gateway, "مرحبا", {}, 5_000);
+        assert.equal(result.ok, expected);
+        if (expected && result.ok && result.turn) assert.equal(result.turn.version, 1);
+      },
+    );
+  }
+});
+
+await test("Cloudflare Gemma keeps conversation affinity and measures first streamed token and cached input", async () => {
+  const keys = ["NODE_ENV", "DINAR_CLOUDFLARE_AI_ACCOUNT_ID", "DINAR_CLOUDFLARE_AI_API_TOKEN", "DINAR_DEPLOYMENT_ENV", "REPLIT_DEPLOYMENT", "RAILWAY_ENVIRONMENT"];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const originalFetch = globalThis.fetch;
+  let capturedAffinity: string | null = null;
+  const base = { responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "أهلاً بك" };
+  const events = [
+    { id: "chatcmpl-gemma", object: "chat.completion.chunk", created: 1, model: "@cf/google/gemma-4-26b-a4b-it", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call-gemma", type: "function", function: { name: "dinarConversationTurn", arguments: JSON.stringify(base) } }] }, finish_reason: null }] },
+    { id: "chatcmpl-gemma", object: "chat.completion.chunk", created: 1, model: "@cf/google/gemma-4-26b-a4b-it", choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+    { id: "chatcmpl-gemma", object: "chat.completion.chunk", created: 1, model: "@cf/google/gemma-4-26b-a4b-it", choices: [], usage: { prompt_tokens: 8000, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 4000 } } },
+  ];
+  globalThis.fetch = async (input, init) => {
+    capturedAffinity = new Headers(init?.headers).get("x-session-affinity");
+    const body = events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("") + "data: [DONE]\n\n";
+    return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+  try {
+    process.env.NODE_ENV = "development";
+    process.env.DINAR_CLOUDFLARE_AI_ACCOUNT_ID = "a".repeat(32);
+    process.env.DINAR_CLOUDFLARE_AI_API_TOKEN = "test-only-cloudflare-token";
+    for (const key of ["DINAR_DEPLOYMENT_ENV", "REPLIT_DEPLOYMENT", "RAILWAY_ENVIRONMENT"]) delete process.env[key];
+    const gateway = catalogModelGateway({ provider: "OPENAI_COMPATIBLE", model: "@cf/google/gemma-4-26b-a4b-it", endpoint: "CLOUDFLARE" });
+    const firstToken: number[] = [];
+    const drafts: string[] = [];
+    const result = await withReplyDraftSink((value) => drafts.push(value), () =>
+      gateway.proposeToolCall(
+        [{ role: "system", content: "stable system prefix" }, { role: "user", content: "مرحبا" }],
+        [MODEL_TOOL],
+        { sessionAffinity: "opaque-test-session", onFirstToken: (elapsedMs) => firstToken.push(elapsedMs) },
+      ),
+    );
+    assert.equal(capturedAffinity, "opaque-test-session");
+    assert.equal(result.provider, "CLOUDFLARE");
+    assert.equal(result.usage?.cachedInputTokens, 4000);
+    assert.equal(typeof result.firstTokenMs, "number");
+    assert.equal(firstToken.length, 1);
+    assert.equal(typeof firstToken[0], "number");
+    assert.ok(drafts.some((value) => value.includes("أهلاً بك")));
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key]!;
+    }
+  }
+});
 
 async function withDeepSeek<T>(bodies: unknown[], run: (gateway: ConversationModelGateway, requests: { url: string; init?: RequestInit }[]) => Promise<T>, extra: Record<string, string> = {}): Promise<T> {
   const originalFetch = globalThis.fetch;
