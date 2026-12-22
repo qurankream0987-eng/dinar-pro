@@ -16,6 +16,7 @@ import { connectAccess } from "./access-gate";
 import { marketCapabilityProfiles, SLOT_LABELS, type ConnectCapabilityProfile, type ConnectKindHint, type ConnectSlot } from "./capability-profile";
 import type { ConnectCapability } from "./binding";
 import { foldArabicLetters, normalizeDigits } from "../ai/arabic-normalization";
+import { isJassimDriversPartner } from "./jassim-drivers-config";
 
 export type ConnectIntentKind = Extract<ConnectKindHint, "RIDE" | "DELIVERY" | "FOOD" | "BOOKING" | "SERVICE">;
 export type ConnectIntent = {
@@ -126,6 +127,8 @@ export async function routeConnectIntent(input: { marketId: string; message: str
   const open: ConnectCapabilityProfile[] = [];
   const pausedByOwner = new Map<string, boolean>();
   for (const profile of profiles) {
+    // G7: Jassim's own drivers are the last route, offered after the connected businesses.
+    if (isJassimDriversPartner(profile.partnerId)) continue;
     if (!pausedByOwner.has(profile.ownerUserId)) pausedByOwner.set(profile.ownerUserId, !(await connectAccess(profile.ownerUserId, { id: input.marketId })).allowed);
     if (!pausedByOwner.get(profile.ownerUserId)) open.push(profile);
   }
