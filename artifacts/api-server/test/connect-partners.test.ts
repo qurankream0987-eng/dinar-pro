@@ -13,6 +13,8 @@ import { CONNECT_TRIAL_ENDED_MESSAGE, startConnectTrial } from "../src/connect/a
 import { findConnectTools, rankTools, useConnectTool } from "../src/connect/tool-router";
 import { resolveReferences } from "../src/connect/workflows";
 import { resolveMarket } from "../src/lib/markets";
+import { foldSearchText, searchTokens } from "../src/connect/partners";
+import { businessSearchOf } from "../src/connect/conversation";
 import { AUTO_REFRESH_FAILURE_PAUSE, autoRefreshEnabled, refreshDue, refreshDueConnectCatalogs } from "../src/connect/catalog-refresh";
 import { ConnectNetwork, decryptConnectSecret, encryptConnectSecret } from "../src/connect/network";
 import { registerBusinessDocumentScanner } from "../src/lib/business-profiles";
@@ -1528,6 +1530,45 @@ await test("only an independently proposed, explicitly accepted agreement can en
   );
 });
 let externalTransaction: any, conversionEvent: any;
+await test("S2 a connected business's own offers by its name, spelling folded", async () => {
+  assert.equal(foldSearchText("طاولةٌ إضافيّة"), "طاوله اضافيه");
+  assert.deepEqual(searchTokens("الطاولات الخشب"), ["طاولات", "خشب"]);
+  assert.deepEqual(businessSearchOf("جاسم ابحث في منتجات شركة النخيل"), { business: "شركة النخيل", query: "" });
+  assert.deepEqual(businessSearchOf("ابحث عند النخيل عن كراسي"), { business: "النخيل", query: "كراسي" });
+  assert.deepEqual(businessSearchOf("ورني منتجات النخيل عن كراسي؟"), { business: "النخيل", query: "كراسي" });
+  assert.equal(businessSearchOf("ابحث في السوق عن كراسي"), null);
+  assert.equal(businessSearchOf("ابحث عن كراسي"), null);
+  const [row] = (await pool.query("select b.display_name from connect_offers o join connect_partners p on p.id=o.partner_id join business_profiles b on b.id=p.business_id where o.title='طاولة شريك موثّق'")).rows;
+  const name = row.display_name as string;
+  const ask = async (message: string) => {
+    const conversation = await call("/ai/conversations", owner, {});
+    const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, owner, { message, clientMessageId: randomUUID() });
+    const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+    return { body: String(done?.assistantMessage?.body ?? ""), cards: (done?.assistantMessage?.blocks ?? []).flatMap((b: any) => b.payload?.universalCards?.cards ?? []) as any[] };
+  };
+  const previous = process.env.DINAR_CONNECT_SEARCH_PLUS;
+  try {
+    delete process.env.DINAR_CONNECT_SEARCH_PLUS;
+    assert.equal((await call("/connect/catalog?search=" + encodeURIComponent("طاوله"), owner)).data.cards.length, 0, "off: the old exact spelling only");
+    process.env.DINAR_CONNECT_SEARCH_PLUS = "true";
+    assert.equal((await call("/connect/catalog?search=" + encodeURIComponent("طاوله"), owner)).data.cards.length, 1, "on: ة and ه are one letter");
+    assert.equal((await call("/connect/catalog?search=" + encodeURIComponent("شريك طاولة"), owner)).data.cards.length, 1, "on: every word, in any order");
+    assert.equal((await call("/connect/catalog?search=" + encodeURIComponent("طاولة كنب"), owner)).data.cards.length, 0, "on: every word must appear");
+    const all = await ask(`ابحث في منتجات ${name}`);
+    assert.ok(all.cards.some((card) => card.title === "طاولة شريك موثّق"), all.body);
+    assert.match(all.body, /منتجات وخدمات/u);
+    const scoped = await ask(`ابحث عند ${name} عن طاوله`);
+    assert.equal(scoped.cards.length, 1, scoped.body);
+    const none = await ask(`ابحث عند ${name} عن ثلاجة`);
+    assert.equal(none.cards.length, 0);
+    assert.match(none.body, /لا توجد لدى .* عروض معتمدة تطابق «ثلاجة»/u, none.body);
+    const unknown = await ask("ابحث في منتجات شركة غير مربوطة إطلاقًا");
+    assert.equal(unknown.cards.length, 0, "an unknown name is not a partner search");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_CONNECT_SEARCH_PLUS;
+    else process.env.DINAR_CONNECT_SEARCH_PLUS = previous;
+  }
+});
 await test("CONNECT-01 participation modes: compatibility, owner-only changes, server-side gating, nothing deleted", async () => {
   // Existing partner compatibility: registered without a mode, it keeps the external-referral mode.
   const before = (await call(`/connect/partners/${partner.id}`, owner)).data;

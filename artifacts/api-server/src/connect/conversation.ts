@@ -13,7 +13,7 @@ import {
 } from "./domains";
 import { connectError } from "./provider-registry";
 import { assertMarketLegalCapability } from "../lib/d16-readiness";
-import { discoverConnectCatalog, type ConnectMarket } from "./partners";
+import { connectBusinessesNamed, connectSearchPlusEnabled, discoverConnectCatalog, type ConnectMarket } from "./partners";
 
 export function isDomainSearchIntent(message: string): boolean {
   const text = message.normalize("NFKC");
@@ -63,6 +63,14 @@ export async function executeConnectReadTurn(input: {
     );
   if (partnerSearch && input.market)
     return connectPartnerSearchTurn(input.market, partnerSearch[1]!);
+  // Search S2: «ابحث في منتجات X» / «ابحث عند X عن Y», only when X is a connected business here.
+  if (input.market && connectSearchPlusEnabled()) {
+    const named = businessSearchOf(input.message);
+    if (named) {
+      const businesses = await connectBusinessesNamed(input.market.id, named.business);
+      if (businesses.length) return connectBusinessSearchTurn(input.market, businesses, named.query);
+    }
+  }
   if (!isDomainSearchIntent(input.message)) return null;
   // A domain token has a label, a dot and a label («myshop.com»), not a word ending a sentence
   // («قهوة.»). Without one, a long multi-goal request («افتح مشروع… اسم… دومين… مصمم») belongs to
@@ -197,6 +205,42 @@ export async function connectDomainSearchTurn(input: {
       resultSetId: randomUUID(),
       universalCards: payload,
       prompt: `هذه خيارات البحث عن ${domain}. لن أشتري أو أسجّل النطاق تلقائيًا؛ الروابط تفتح البحث لدى المزوّد خارج جاسم.`,
+      query: { kind: "CONNECT", universalCards: payload },
+      listings: [],
+    },
+  };
+}
+
+// ─── Search S2: one business's offers ───────────────────────────────────────────────────────────────
+
+const LEAD = String.raw`^(?:(?:جاسم|دينار)[،,\s]+)?`;
+const BUSINESS_PRODUCTS = new RegExp(`${LEAD}(?:ابحث|أبحث|دور|دوّر|اعرض|ورني|وريني|ابي|أبي)\\s+(?:لي\\s+)?(?:في\\s+|عن\\s+)?(?:منتجات|خدمات|عروض|بضاعه|بضاعة)\\s+(.{2,60}?)(?:\\s+(?:عن|على)\\s+(.{2,80}?))?\\s*[؟?.!]*$`, "u");
+const BUSINESS_QUERY = new RegExp(`${LEAD}(?:ابحث|أبحث|دور|دوّر)\\s+(?:في|عند|لدى)\\s+(.{2,60}?)\\s+عن\\s+(.{2,80}?)\\s*[؟?.!]*$`, "u");
+
+/** Pure: the business named and what is searched for in it, if the message asks that. */
+export function businessSearchOf(message: string): { business: string; query: string } | null {
+  const text = message.trim();
+  const products = BUSINESS_PRODUCTS.exec(text);
+  if (products) return { business: products[1]!.trim(), query: (products[2] ?? "").trim() };
+  const scoped = BUSINESS_QUERY.exec(text);
+  if (scoped && !/^(?:السوق|دينار|جاسم|الشركاء|الانترنت|النت)$/u.test(scoped[1]!.trim())) return { business: scoped[1]!.trim(), query: scoped[2]!.trim() };
+  return null;
+}
+
+export async function connectBusinessSearchTurn(market: ConnectMarket, businesses: { id: string; name: string }[], query: string): Promise<{ tool: string; version: number; result: ToolResult }> {
+  const payload = await discoverConnectCatalog(market, query.slice(0, 120), { businessIds: businesses.map((item) => item.id) });
+  const names = businesses.slice(0, 3).map((item) => `«${item.name.slice(0, 60)}»`).join("، ");
+  return {
+    tool: "searchConnectCatalog",
+    version: 1,
+    result: {
+      kind: "SURFACE",
+      surface: "CONNECT_RESULTS",
+      resultSetId: randomUUID(),
+      universalCards: payload,
+      prompt: payload.cards.length
+        ? `هذه ${query ? `نتائج «${query.slice(0, 60)}» لدى` : "منتجات وخدمات"} ${names} كما قرأها جاسم من مصدرها. الشراء والدفع لدى النشاط نفسه.`
+        : `لا توجد لدى ${names} عروض معتمدة${query ? ` تطابق «${query.slice(0, 60)}»` : ""} حاليًا؛ لم أختلق عروضًا أو أسعارًا.`,
       query: { kind: "CONNECT", universalCards: payload },
       listings: [],
     },
