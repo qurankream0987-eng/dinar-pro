@@ -79,9 +79,19 @@ export async function promotionPaymentAvailability(market: Market, tx: any = db)
   return { available: true, providerKey: provider.key, displayName: provider.displayName };
 }
 
+/**
+ * PR-A3: the approved Jassim Ads listing placements sold for a fixed period. Category sponsorship
+ * (one holder per category, under a lock) and seasonal runs (a season window) keep their own wallet
+ * checks and are not sold on a provider page yet.
+ */
+const APPROVED_DIRECT_LISTING_TYPES = ["PRODUCT_BOOST", "SIDEBAR_AD", "TOP_BAR_AD", "HERO_BANNER"] as const;
+
 /** Only one-off, fixed-price listing products are sold this way (no budgets, bundles or wallets). */
 function directProduct(product: Awaited<ReturnType<typeof effectiveProduct>>) {
-  return (LISTING_PRODUCT_TYPES as readonly string[]).includes(product.productType) && product.chargingMode === "FIXED" && product.priceMinor > 0;
+  const listingType =
+    (LISTING_PRODUCT_TYPES as readonly string[]).includes(product.productType) ||
+    (APPROVED_DIRECT_LISTING_TYPES as readonly string[]).includes(product.productType);
+  return listingType && product.chargingMode === "FIXED" && product.priceMinor > 0;
 }
 
 export type PromotionCheckout = {
@@ -123,7 +133,11 @@ export async function startPromotionCheckout(input: { actorId: string; market: M
     }
     const eligible = await listingPromotionEligibility(listing.offer, listing.sellerStatus, input.market, tx);
     if (!eligible.ok) throw fail(409, eligible.reason, "LISTING_INELIGIBLE");
-    if (product.categoryId !== eligible.categoryId) throw fail(409, "هذا المنتج لا يخص فئة هذا الإعلان", "LISTING_INELIGIBLE");
+    // An approved Ads catalog cell is sold for every category (categoryId null); a category product
+    // only for its own category. The listing's category is what the campaign records.
+    if (product.categoryId !== null && product.categoryId !== eligible.categoryId) throw fail(409, "هذا المنتج لا يخص فئة هذا الإعلان", "LISTING_INELIGIBLE");
+    const categoryIdSnapshot = product.categoryId ?? eligible.categoryId;
+    if (!categoryIdSnapshot) throw fail(409, "لا يمكن تحديد فئة هذا الإعلان", "LISTING_INELIGIBLE");
     await expireStalePromotions({ listingId: listing.offer.id, tx });
     const now = new Date();
     // An abandoned checkout of this seller frees its slot after the pending window.
@@ -157,7 +171,7 @@ export async function startPromotionCheckout(input: { actorId: string; market: M
         marketId: input.market.id,
         productId: product.id,
         productNameSnapshot: product.name,
-        categoryIdSnapshot: product.categoryId!,
+        categoryIdSnapshot,
         priceMinorSnapshot: product.priceMinor,
         currencyCodeSnapshot: product.currencyCode,
         placementSnapshot: product.placement,

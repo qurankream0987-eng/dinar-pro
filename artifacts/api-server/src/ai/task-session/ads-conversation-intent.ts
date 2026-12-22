@@ -25,6 +25,12 @@ export type AdsConversationAction =
   | { kind: "RESUME_DRAFT" }
   | { kind: "PREPARE" }
   | { kind: "APPROVE" }
+  /**
+   * PR-A3: «ادفع بالبطاقة» / «ادفع عبر بوابة الدفع»: the seller asks to pay this draft's catalog
+   * price on the configured provider's page instead of the ads wallet. Nothing starts until the
+   * provider's signed confirmation; the provider is whichever one the market's policy names.
+   */
+  | { kind: "PAY_PROVIDER" }
   | { kind: "LIST_CAMPAIGNS"; scope: "ACTIVE" | "PAST" | "ALL" }
   | { kind: "CAMPAIGN_DETAILS"; index?: number; campaignId?: string }
   | { kind: "STOP_CAMPAIGN"; index?: number }
@@ -130,6 +136,9 @@ const SHOW_CARD = new RegExp(
 );
 const EXTEND = /(?:^|\s)(?:مدد|مددها|تمديد|مد|جدد|جددها|تجديد)\s*(?:لي\s*)?(?:ال)?(?:حمله|حملتي|اعلان|اعلاني)|(?:^|\s)(?:زد|زيد|زود|ارفع|زياده)\s*(?:لي\s*)?(?:في\s*)?(?:ال)?(?:ميزانيه|ميزانيتي|مده)(?:\s|$)|(?:^|\s)(?:اضف|زد|زيد|زود)\s+(?:\S+\s+){0,4}(?:ل|الى\s+|على\s+)(?:ال)?(?:ميزانيه|ميزانيتي)(?:\s|$)|(?:^|\s)(?:اضف|زيد|زد)\s+(?:\S+\s+){0,2}(?:لل|الى\s+ال|على\s+ال)(?:حمله|حملتي)|\b(?:extend|renew|top\s*up\s+(?:the\s+)?budget|increase\s+(?:the\s+)?budget)\b/iu;
 
+const PAY_PROVIDER =
+  /(?:^|\s)(?:ادفع|ابي\s+ادفع|بدي\s+ادفع|اريد\s+ان\s+ادفع|اريد\s+الدفع|الدفع)\s+(?:لها\s+|لهذه\s+الحمله\s+)?(?:بالبطاقه|ببطاقه|بالفيزا|بالكارت|عبر\s+(?:ال)?(?:بطاقه|مزود|بوابه)|من\s+(?:ال)?(?:بطاقه|بوابه)|اونلاين|اون\s+لاين|الكترونيا|الكتروني|بالبوابه|عن\s+طريق\s+(?:ال)?(?:بطاقه|بوابه|مزود))|\bpay\s+(?:by|with|via)\s+(?:card|provider|checkout)\b/iu;
+
 /** «3 دنانير» / «2.5 دينار» / «4 JOD»: the sum a budget sentence names, in major units, or null. */
 export function budgetAmountIn(message: string): number | null {
   const match = normalizeDigits(message).match(/(\d+(?:[.,٫]\d+)?)\s*(?:دينار|دنانير|jod\b|د\s*\.?\s*ا(?:\s|$))/iu);
@@ -203,6 +212,8 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
 
   if (/(?:جهز|جهزلي|حضر|راجع)\s*(?:لي\s*)?(?:ال)?(?:اعلان|الاعلان|حمله|الحمله)/u.test(text))
     return { kind: "PREPARE" };
+
+  if (PAY_PROVIDER.test(text)) return { kind: "PAY_PROVIDER" };
 
   if (/(?:موافق|وافق|اعتمد|اطلق|شغلها|انشرها)/u.test(text)) return { kind: "APPROVE" };
 

@@ -120,6 +120,8 @@ export type PaymentCard = {
   state: PaymentCardState;
   /** One sentence the person can act on; it never claims a charge happened. */
   message: string;
+  /** PR-A3: the provider's own payment page, set only while a provider checkout is open. */
+  checkoutUrl?: string;
 };
 
 /** Builds the payment card from a quote and a verification. A test adapter is named as such. */

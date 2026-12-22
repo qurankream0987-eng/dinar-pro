@@ -28,8 +28,8 @@
  *        G3 (withdrawn by PR-A1b): run each on its own database with both legacy paths off, experience-upgrade
  *           and next-g3 pass (their 2026-12-22 failures came from a usage policy left by an earlier suite in a
  *           shared chain). block-e E35 fails only because E-MANAGE (G2) stops before its phrases run.
- *        G4 real provider payment in the conversation («نعم» returns the provider page) lives in the legacy
- *           PROMOTION path (jassim-ads-phase2 AP-07). Closed by PR-A3.
+ *        G4 (closed by PR-A3, AP-11): «ادفع بالبطاقة» on the SURFACE card opens the configured provider's
+ *           page through startPromotionCheckout; only the signed confirmation starts the campaign.
  *        G5 store builder with display placements (jassim-ads-campaigns GSFM-02). Narrowed by AP-08 here.
  *
  * Disposable local PostgreSQL only; no model key; no payment provider.
@@ -47,6 +47,10 @@ import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 import { readAdWallet } from "../src/lib/ads/ad-wallet";
 import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-ledger";
 import { marketFor } from "../src/lib/markets";
+import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
+import { getCommercialPolicy } from "../src/lib/commercial-policy";
+import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
+import { applyPromotionProviderEvent } from "../src/lib/promotion-payments";
 
 import { UPLOADED_PHOTO, resolveUploadedPhotos, uploadListingPhoto } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -392,4 +396,71 @@ test("AP-10 gap G2 (PR-A1c): pause, resume and stop a paid campaign by its numbe
   assert.equal(await status(), "ACTIVE", "a stop waits for confirmation");
   assert.equal((await turn(owner, conv, "نعم أوقفها")).status, 200);
   assert.notEqual(await status(), "ACTIVE");
+});
+
+test("AP-11 gap G4 (PR-A3): «ادفع بالبطاقة» opens the configured provider's page; only its signed PAID starts the campaign", async () => {
+  legacy(false, false);
+  const checkouts = new Map<string, string>();
+  // Any provider the market's policy names: this suite registers a test gateway, never a real one.
+  registerPromotionBillingProvider({
+    key: "parity-gateway",
+    displayName: "بوابة اختبار التطابق",
+    currencies: new Set(["JOD"]),
+    async createCheckout(input) {
+      const id = `pg_${checkouts.size + 1}_${run}`;
+      checkouts.set(id, input.promotionId);
+      return { checkoutId: id, checkoutUrl: `https://pay.parity-gateway.example/${id}` };
+    },
+    async checkoutUrl(id) {
+      return `https://pay.parity-gateway.example/${id}`;
+    },
+  });
+  const before = await getCommercialPolicy("JO");
+  process.env.DINAR_JASSIM_ADS_PAYMENTS = "true";
+  try {
+    const owner = await account("provider");
+    const listing = await publish(owner, `مروحة ${run}`, "25.000");
+    const real = await uploadListingPhoto(base, owner.cookie);
+    const [offer] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listing));
+    await db.update(offers).set({ data: { ...(offer!.data as Record<string, unknown>), imageUrl: real, imageUrls: [real] } }).where(eq(offers.id, listing));
+    const conv = await conversation(owner);
+    assert.equal((await turn(owner, conv, "أريد أن أروج بضاعتي")).status, 200);
+    assert.equal((await turn(owner, conv, "بدي بوست")).status, 200);
+    const quoted = await turn(owner, conv, "اجعل الحملة لمدة أسبوع");
+    const price = Number(quoted.card?.price?.totalMinor);
+    assert.ok(price > 0, quoted.raw);
+
+    // Provider payments off for this market: an honest refusal, nothing reserved.
+    const off = await turn(owner, conv, "ادفع بالبطاقة");
+    assert.match(off.body, /لم يُخصم أي مبلغ/, off.body);
+    assert.equal((await livePromotions(listing)).length, 0, "no campaign without a provider");
+
+    await appendCommercialPolicy({ marketId: "JO", policy: { advertisingBillingActivation: "PROVIDER_DIRECT", advertisingBillingProvider: "parity-gateway" }, actorId: null });
+    const page = await turn(owner, conv, "ادفع بالبطاقة");
+    assert.equal(page.status, 200, page.raw);
+    assert.equal(page.card?.payment?.state, "AWAITING_PROVIDER", page.raw);
+    assert.match(String(page.card?.payment?.checkoutUrl), /^https:\/\/pay\.parity-gateway\.example\//);
+    assert.match(page.body, /بوابة اختبار التطابق/);
+    assert.match(page.body, /لم يُخصم شيء بعد/);
+    const again = await turn(owner, conv, "ادفع بالبطاقة");
+    assert.equal(again.card?.payment?.checkoutUrl, page.card?.payment?.checkoutUrl, "one page per draft");
+    const rows = await livePromotions(listing);
+    assert.equal(rows.length, 1, "one pending campaign, not two");
+    const row = rows[0]!;
+    assert.deepEqual([row.status, row.paymentStatus, row.paymentSource], ["PENDING_PAYMENT", "PROVIDER_PENDING", "PROVIDER_DIRECT"]);
+    assert.equal(row.priceMinorSnapshot, price, "the provider is asked for the catalog price the card showed");
+
+    const amount = (price / 1000).toFixed(3);
+    const wrong = await applyPromotionProviderEvent({ providerKey: "parity-gateway", eventId: `ap11w_${run}`, type: "PAID", eventType: "payment", digest: `ap11w_${run}`, promotionId: row.id, expectedAccountId: "acct", facts: { status: "paid", ownerUserId: owner.id, subtotal: { amount: "0.500", currency: "JOD" }, total: { amount: "0.500", currency: "JOD" } } });
+    assert.notEqual(wrong.outcome, "APPLIED", "a different amount never starts it");
+    assert.equal((await livePromotions(listing))[0]!.status, "PENDING_PAYMENT");
+    const paid = await applyPromotionProviderEvent({ providerKey: "parity-gateway", eventId: `ap11_${run}`, type: "PAID", eventType: "payment", digest: `ap11_${run}`, promotionId: row.id, expectedAccountId: "acct", facts: { status: "paid", ownerUserId: owner.id, subtotal: { amount, currency: "JOD" }, total: { amount, currency: "JOD" } } });
+    assert.equal(paid.outcome, "APPLIED", JSON.stringify(paid));
+    const active = (await livePromotions(listing))[0]!;
+    assert.deepEqual([active.status, active.paymentStatus], ["ACTIVE", "PROVIDER_PAID"]);
+  } finally {
+    await appendCommercialPolicy({ marketId: "JO", policy: { advertisingBillingActivation: before.advertisingBillingActivation, advertisingBillingProvider: before.advertisingBillingProvider }, actorId: null });
+    unregisterPromotionBillingProvider("parity-gateway");
+    delete process.env.DINAR_JASSIM_ADS_PAYMENTS;
+  }
 });

@@ -56,6 +56,7 @@ import { clickTotalsForCampaign } from "../../lib/ads/ad-click-store.ts";
 import { clickSummaryLine } from "../../lib/ads/click-summary.ts";
 import { SHELF_PROFILES, shelfPlacementNamed } from "../../lib/ads/shelf.ts";
 import { changePromotion } from "../../lib/promotions.ts";
+import { promotionPaymentAvailability, startPromotionCheckout } from "../../lib/promotion-payments.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
 import { adsCampaignAction, normalizeAdsSentence, type AdsConversationAction } from "./ads-conversation-intent.ts";
@@ -1243,7 +1244,7 @@ export async function adsCampaignConversationTurn(input: {
   // conversation already holds: outside it, the rest of the conversation keeps its routing.
   // An approval word is an Ads approval only inside a campaign this conversation already holds;
   // elsewhere it belongs to a negotiation, a deal or another review.
-  if (!restored && action && ["SLOT", "DAYS", "BUDGET", "APPROVE"].includes(action.kind)) return null;
+  if (!restored && action && ["SLOT", "DAYS", "BUDGET", "APPROVE", "PAY_PROVIDER"].includes(action.kind)) return null;
   // «موافق» alone is both a stop confirmation and an approval word. With no stop pending and a
   // campaign draft open in this conversation, it is the seller authorising that draft.
   if (
@@ -1493,7 +1494,7 @@ export async function adsCampaignConversationTurn(input: {
   };
   // Creative rules and moderation (lib/ads): a campaign is prepared only for a creative that passes
   // the content rules, and a prepared campaign waits for a reviewer before it may serve.
-  const preparing = resolved.kind === "PREPARE" || resolved.kind === "APPROVE";
+  const preparing = resolved.kind === "PREPARE" || resolved.kind === "APPROVE" || resolved.kind === "PAY_PROVIDER";
   let review: { state: string; servable: boolean } | null = null;
   if (preparing && quote.status === "QUOTED" && draft.subjectId && draft.campaignType !== "STORE") {
     const gate = await gateCampaignCreative({
@@ -1530,8 +1531,9 @@ export async function adsCampaignConversationTurn(input: {
     actor,
     draft,
     quote,
-    prepare: resolved.kind === "PREPARE" || resolved.kind === "APPROVE",
-    approve: resolved.kind === "APPROVE",
+    prepare: preparing,
+    // «ادفع بالبطاقة» is the seller's authorisation too, for the provider page instead of the wallet.
+    approve: resolved.kind === "APPROVE" || resolved.kind === "PAY_PROVIDER",
   });
   const card = adsSellerCard({ draft, quote, turn });
   const resultSetId = randomUUID();
@@ -1601,6 +1603,42 @@ export async function adsCampaignConversationTurn(input: {
       // The total the seller was shown before this «موافق»; a different total today is asked again.
       ...(restored?.shownTotalMinor != null ? { expectedAmountMinor: restored.shownTotalMinor } : {}),
     });
+  }
+  // PR-A3: the provider page for a fixed-price listing campaign, through the existing promotion
+  // checkout (startPromotionCheckout): the provider is the one the market's policy names, so it can be
+  // swapped without touching this card. The campaign stays PENDING_PAYMENT until the provider's signed
+  // confirmation; a payment for a listing that became ineligible meanwhile never starts it.
+  let providerCheckout: { url: string; promotionId: string; providerKey: string; providerName: string; amountLabel: string; created: boolean } | null = null;
+  let providerRefusal: string | null = null;
+  const providerAvailability = quote.status === "QUOTED" && !storeDraft ? await promotionPaymentAvailability(input.market).catch(() => null) : null;
+  if (resolved.kind === "PAY_PROVIDER") {
+    if (quote.status !== "QUOTED" || !draft.subjectId || quote.lines.length !== 1) providerRefusal = null;
+    else if (storeDraft) providerRefusal = "الدفع عبر بوابة الدفع متاح لحملات المنتجات فقط الآن. ادفع حملة المتجر من محفظة الإعلانات بقول «وافقت».";
+    else if (quote.lines[0]!.perClickMinor) providerRefusal = "حملة الدفع لكل نقرة تُحجز ميزانيتها من محفظة الإعلانات فقط. قل «وافقت» للدفع من المحفظة.";
+    else if (!providerAvailability?.available) providerRefusal = `${providerAvailability?.reason ?? "الدفع عبر بوابة الدفع غير متاح الآن"}. تستطيع الدفع من محفظة الإعلانات بقول «وافقت».`;
+    else if (review === null) providerRefusal = "لم يُسجّل الإعلان للمراجعة بعد، فلم أفتح صفحة الدفع.";
+    else {
+      try {
+        const checkout = await startPromotionCheckout({
+          actorId: input.actorId,
+          market: input.market,
+          productId: quote.lines[0]!.productId,
+          listingId: draft.subjectId,
+          // One page per draft: a repeated «ادفع بالبطاقة» returns the same pending campaign and page.
+          idempotencyKey: `ads-card:${draft.draftId}`,
+        });
+        providerCheckout = {
+          url: checkout.checkoutUrl,
+          promotionId: checkout.promotion.id,
+          providerKey: checkout.providerKey,
+          providerName: checkout.providerName,
+          amountLabel: checkout.amountLabel,
+          created: checkout.created,
+        };
+      } catch (error) {
+        providerRefusal = error instanceof Error ? error.message : "تعذر فتح صفحة الدفع";
+      }
+    }
   }
   if (quote.status === "QUOTED") {
     lines.push(
@@ -1672,6 +1710,34 @@ export async function adsCampaignConversationTurn(input: {
     } else lines.push(walletPayment.code === "PRICE_CHANGED" ? `${walletPayment.message} قل «موافق» إن أردت الحملة بالسعر الجديد.` : walletPayment.message);
   }
 
+  if (providerCheckout) {
+    lines.length = note.length;
+    card.payment = {
+      ...card.payment,
+      provider: { key: providerCheckout.providerKey, displayName: providerCheckout.providerName, mode: card.payment.provider?.mode ?? "LIVE" },
+      state: "AWAITING_PROVIDER",
+      message: "بانتظار تأكيد مزود الدفع. لم تُفعّل الحملة بعد.",
+      checkoutUrl: providerCheckout.url,
+    };
+    lines.push(
+      `فتحتُ صفحة الدفع في ${providerCheckout.providerName} لحملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا. المبلغ في الصفحة: ${providerCheckout.amountLabel}.`,
+      `صفحة الدفع: ${providerCheckout.url}`,
+      "لم يُخصم شيء بعد. تبدأ الحملة فقط بعد أن يؤكد مزود الدفع الدفع، ولا تُجدّد تلقائيًا.",
+      review && !review.servable ? "وتظهر بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
+    );
+  } else if (resolved.kind === "PAY_PROVIDER" && providerRefusal) {
+    lines.push(`${providerRefusal} لم يُخصم أي مبلغ.`);
+  } else if (
+    resolved.kind === "APPROVE" &&
+    !walletPayment &&
+    quote.status === "QUOTED" &&
+    quote.budget.status !== "SUFFICIENT" &&
+    providerAvailability?.available &&
+    !quote.lines[0]?.perClickMinor
+  ) {
+    lines.push(`رصيد المحفظة لا يكفي. تستطيع الدفع في صفحة ${providerAvailability.displayName} بقول «ادفع بالبطاقة».`);
+  }
+
   // A draft this conversation already paid for is shown as what the server holds: paid, with its
   // live status and end date. A rebuilt card never asks again for an authorisation already given.
   if (!walletPayment && draft.draftId) {
@@ -1704,6 +1770,7 @@ export async function adsCampaignConversationTurn(input: {
         card,
         ...(review ? { creativeReview: review } : {}),
         ...(walletPayment ? { walletPayment } : {}),
+        ...(providerCheckout ? { providerCheckout } : {}),
         // The route stores this beside the assistant message; the next turn restores from it.
         taskSession: serializeTaskSession(turn.state),
       },
