@@ -5,10 +5,18 @@
  * DINAR general marketplace API with seller-defined listing prices
  * OpenAPI spec version: 0.1.0
  */
+import type { ConnectOAuthStatusDeclaredScopesItem } from './connectOAuthStatusDeclaredScopesItem';
 
 export interface ConnectOAuthStatus {
   connected: boolean;
   canRefresh: boolean;
   expiresAt: null | Date;
   scope: 'catalog.read' | null;
+  /** @maxItems 10 */
+  declaredScopes?: ConnectOAuthStatusDeclaredScopesItem[];
+  /**
+     * @maxItems 10
+     * @items.pattern ^[A-Za-z0-9._:/-]{1,100}$
+     */
+  grantedScopes?: string[];
 }

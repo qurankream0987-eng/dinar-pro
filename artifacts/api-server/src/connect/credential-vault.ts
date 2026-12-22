@@ -63,14 +63,18 @@ export async function sealConnectCredential(actorId: string, market: ConnectMark
 }
 
 /** Server-side only. No route, model tool or view may call this. */
-export async function credentialHeaders(integrationId: string): Promise<Record<string, string>> {
+export async function credentialHeaders(integrationId: string, network?: ConnectNetwork): Promise<Record<string, string>> {
   const [row] = await db
     .select()
     .from(connectSecrets)
     .where(and(eq(connectSecrets.integrationId, integrationId), eq(connectSecrets.kind, KIND), isNull(connectSecrets.revokedAt)))
     .orderBy(desc(connectSecrets.createdAt))
     .limit(1);
-  if (!row) return {};
+  if (!row) {
+    // No sealed key: an API connector may hold an OAuth grant instead (PR-5), refreshed once if expired.
+    const { apiOAuthHeaders } = await import("./oauth");
+    return apiOAuthHeaders(integrationId, network);
+  }
   return toHeaders(CredentialInput.parse(JSON.parse(decryptConnectSecret(row.ciphertext, integrationId))));
 }
 

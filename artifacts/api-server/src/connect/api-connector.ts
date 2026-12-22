@@ -256,7 +256,7 @@ export async function executeConnectOperation(network: ConnectNetwork, integrati
     const { createManualRequest } = await import("./manual-link");
     return { providerStatus: 201, data: await createManualRequest(integration, args, context) };
   }
-  const credential = await credentialHeaders(integration.id);
+  const credential = await credentialHeaders(integration.id, network);
   const operation = tool.operation as unknown as ApiOperation;
   if (!integration.endpointUrl) throw connectError(409, "ENDPOINT_MISSING", "عنوان الموصل غير محدد");
   const base = new URL(validateExternalUrl(integration.endpointUrl, [new URL(integration.endpointUrl).hostname]));
