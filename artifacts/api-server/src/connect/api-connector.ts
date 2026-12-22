@@ -28,7 +28,8 @@ import { capabilityMutates, decideToolUse, isConnectCapability, recordDiscovered
 type JsonSchema = { type?: string; properties?: Record<string, JsonSchema>; required?: string[]; enum?: unknown[]; maxLength?: number; minimum?: number; maximum?: number; items?: JsonSchema; maxItems?: number };
 export type ApiOperation =
   | { protocol: "OPENAPI"; method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; path: string; pathParams: string[]; queryParams: string[]; body: boolean; inputSchema: JsonSchema }
-  | { protocol: "GRAPHQL"; operationType: "query" | "mutation"; document: string; inputSchema: JsonSchema };
+  | { protocol: "GRAPHQL"; operationType: "query" | "mutation"; document: string; inputSchema: JsonSchema }
+  | { protocol: "MANUAL"; inputSchema: JsonSchema };
 export type ProposedTool = { name: string; capability: ConnectCapability; operation: ApiOperation };
 
 const NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
@@ -233,7 +234,12 @@ type ToolRow = typeof connectTools.$inferSelect;
 type IntegrationRow = typeof connectIntegrations.$inferSelect;
 
 /** Server-side only: the sealed credential becomes headers here and nowhere else. */
-export async function executeConnectOperation(network: ConnectNetwork, integration: IntegrationRow, tool: ToolRow, args: Record<string, unknown>, idempotencyKey?: string) {
+export async function executeConnectOperation(network: ConnectNetwork, integration: IntegrationRow, tool: ToolRow, args: Record<string, unknown>, idempotencyKey?: string, context: { actorId?: string; conversationId?: string } = {}) {
+  if ((tool.operation as { protocol?: string } | null)?.protocol === "MANUAL") {
+    // A business with no system: the confirmed request becomes a signed link, not a network call.
+    const { createManualRequest } = await import("./manual-link");
+    return { providerStatus: 201, data: await createManualRequest(integration, args, context) };
+  }
   const credential = await credentialHeaders(integration.id);
   const operation = tool.operation as unknown as ApiOperation;
   if (!integration.endpointUrl) throw connectError(409, "ENDPOINT_MISSING", "عنوان الموصل غير محدد");
@@ -252,6 +258,7 @@ export async function executeConnectOperation(network: ConnectNetwork, integrati
       headers["content-type"] = "application/json";
     }
   } else {
+    if (operation.protocol !== "GRAPHQL") throw connectError(409, "OPERATION_UNSUPPORTED", "عملية غير مدعومة");
     url = base;
     method = "POST";
     body = JSON.stringify({ query: operation.document, variables: args });
@@ -342,7 +349,7 @@ export async function callConnectTool(input: { actorId: string; market: ConnectM
 }
 
 /** The person's confirmation: consumed once, re-decided against the binding as it is now. */
-export async function confirmToolCall(input: { actorId: string; market: ConnectMarket; confirmationId: string; network?: ConnectNetwork; live?: boolean }): Promise<ToolCallResult> {
+export async function confirmToolCall(input: { actorId: string; market: ConnectMarket; confirmationId: string; network?: ConnectNetwork; live?: boolean; conversationId?: string }): Promise<ToolCallResult> {
   const now = new Date();
   const [claimed] = await db
     .update(connectActionConfirmations)
@@ -376,7 +383,7 @@ export async function confirmToolCall(input: { actorId: string; market: ConnectM
     return { status: "REFUSED", refusal: decision.refusal };
   }
   try {
-    const executed = await executeConnectOperation(input.network ?? new ConnectNetwork(), integration!, tool!, claimed.arguments, claimed.id);
+    const executed = await executeConnectOperation(input.network ?? new ConnectNetwork(), integration!, tool!, claimed.arguments, claimed.id, { actorId: input.actorId, conversationId: input.conversationId });
     await finish("SUCCEEDED", executed.providerStatus);
     await connectAudit(db, integration!.partnerId, input.actorId, role, "CONNECT_TOOL_WRITE_EXECUTED", { integrationId: integration!.id, toolId: tool!.id, capability: tool!.capability, providerStatus: executed.providerStatus, argumentsDigest: claimed.argumentsDigest });
     // The store's own checkout link, when the owner mapped one; a failure to extract it never undoes the order.

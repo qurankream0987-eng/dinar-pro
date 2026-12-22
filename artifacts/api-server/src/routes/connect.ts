@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { aiResultSets, conversations, db } from "@workspace/db";
 import {
   UniversalCardsPayloadSchema,
@@ -25,6 +25,7 @@ import * as agreements from "../connect/agreements";
 import * as apiConnector from "../connect/api-connector";
 import * as binding from "../connect/binding";
 import * as vault from "../connect/credential-vault";
+import * as manual from "../connect/manual-link";
 import * as toolCards from "../connect/tool-cards";
 import * as paymentLink from "../connect/payment-link";
 import * as workflows from "../connect/workflows";
@@ -636,6 +637,48 @@ router.get("/connect/integrations/:id/api-tools", requireAuth, async (req, res) 
     tools: tools.map((tool) => ({ id: tool.id, name: tool.name, capability: tool.capability, access: tool.access, status: tool.status, digest: tool.inputSchemaSha256, operation: tool.operation, openToCustomers: tool.access === "READ" ? tool.publicRead : tool.customerWrite })),
   });
 });
+// Connect PR-4: the manual link, for a business with no system.
+router.post("/connect/integrations/:id/manual/setup", requireAuth, async (req, res) => {
+  z.object({}).strict().parse(req.body ?? {});
+  const market = await marketFor(req);
+  await assertConnectPlan(req.actor!.id, market);
+  const id = idParam(req.params.id);
+  res.set("Cache-Control", "no-store").status(201).json(await manual.setupManualConnector(req.actor!.id, market, id, (proposed) => apiConnector.importApiTools(req.actor!.id, market, id, proposed)));
+});
+router.get("/connect/integrations/:id/manual/requests", requireAuth, async (req, res) => {
+  const market = await marketFor(req);
+  const id = idParam(req.params.id);
+  const [row] = await db.select().from(connectIntegrationsTable).where(eq(connectIntegrationsTable.id, id));
+  if (!row) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
+  await partners.connectAccess(req.actor!.id, market.id, row.partnerId, "OWNER");
+  res.set("Cache-Control", "no-store").json({ requests: await manual.ownerManualRequests(row.partnerId, id) });
+});
+router.get("/connect/manual-requests/:id", requireAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json(await manual.requesterManualRequest(req.actor!.id, idParam(req.params.id)));
+});
+router.post("/connect/manual-requests/:id/cancel", requireAuth, async (req, res) => {
+  z.object({}).strict().parse(req.body ?? {});
+  res.json(await manual.cancelManualRequest(req.actor!.id, idParam(req.params.id)));
+});
+// The business's side: no account; the link itself is the only credential and reaches one request.
+async function manualLinkLimited(token: string) {
+  return consumeRateLimit([{ scope: "connect-manual-link", value: createHash("sha256").update(token).digest("hex") }], 60, 30);
+}
+router.get("/connect/manual/:token", async (req, res) => {
+  const token = String(req.params.token);
+  if (await manualLinkLimited(token)) throw connectError(429, "RATE_LIMITED", "طلبات كثيرة؛ حاول لاحقًا.");
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").json(await manual.viewManualRequest(token));
+});
+router.post("/connect/manual/:token/status", async (req, res) => {
+  const token = String(req.params.token);
+  if (await manualLinkLimited(token)) throw connectError(429, "RATE_LIMITED", "طلبات كثيرة؛ حاول لاحقًا.");
+  res.set("Cache-Control", "no-store").json(await manual.answerManualRequest(token, req.body));
+});
+router.post("/connect/manual/:token/location", async (req, res) => {
+  const token = String(req.params.token);
+  if (await manualLinkLimited(token)) throw connectError(429, "RATE_LIMITED", "طلبات كثيرة؛ حاول لاحقًا.");
+  res.set("Cache-Control", "no-store").json(await manual.shareManualLocation(token, req.body));
+});
 router.post("/connect/integrations/:id/capabilities", requireAuth, async (req, res) => {
   const body = z.object({ capabilities: z.array(z.string().max(16)).max(14) }).strict().parse(req.body);
   res.json(await binding.grantConnectCapabilities(req.actor!.id, await marketFor(req), idParam(req.params.id), body.capabilities));
@@ -694,8 +737,9 @@ router.post("/connect/workflows/:id/cancel", requireAuth, async (req, res) => {
   res.json(await workflows.cancelConnectWorkflow({ actorId: req.actor!.id, workflowId: idParam(req.params.id) }));
 });
 router.post("/connect/action-confirmations/:id/confirm", requireAuth, async (req, res) => {
-  z.object({}).strict().parse(req.body ?? {});
-  const result = await apiConnector.confirmToolCall({ actorId: req.actor!.id, market: await marketFor(req), confirmationId: idParam(req.params.id), network: connectNetworkFor(req) });
+  // conversationId (optional): where a manual request's status changes are said; kept only if it is the person's own.
+  const body = z.object({ conversationId: z.string().uuid().optional() }).strict().parse(req.body ?? {});
+  const result = await apiConnector.confirmToolCall({ actorId: req.actor!.id, market: await marketFor(req), confirmationId: idParam(req.params.id), network: connectNetworkFor(req), conversationId: body.conversationId });
   res.set("Cache-Control", "no-store").status(result.status === "REFUSED" ? 409 : 200).json(result);
 });
 router.post("/connect/action-confirmations/:id/cancel", requireAuth, async (req, res) => {
