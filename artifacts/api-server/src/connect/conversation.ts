@@ -223,11 +223,16 @@ const LEAD = String.raw`^(?:(?:جاسم|دينار)[،,\s]+)?`;
 const BUSINESS_PRODUCTS = new RegExp(`${LEAD}(?:ابحث|أبحث|دور|دوّر|اعرض|ورني|وريني|ابي|أبي)\\s+(?:لي\\s+)?(?:في\\s+|عن\\s+)?(?:منتجات|خدمات|عروض|بضاعه|بضاعة)\\s+(.{2,60}?)(?:\\s+(?:عن|على)\\s+(.{2,80}?))?\\s*[؟?.!]*$`, "u");
 const BUSINESS_QUERY = new RegExp(`${LEAD}(?:ابحث|أبحث|دور|دوّر)\\s+(?:في|عند|لدى)\\s+(.{2,60}?)\\s+عن\\s+(.{2,80}?)\\s*[؟?.!]*$`, "u");
 
+// «هل مطعم X عنده عروض؟» / «X فيه خصم على التوصيل؟»: a question about one named business's deals.
+const BUSINESS_HAS_DEALS = new RegExp(`${LEAD}(?:هل\\s+)?(.{2,60}?)\\s+(?:عنده|عندها|عندهم|فيه|فيها|يقدم|تقدم|يقدّم|تقدّم)\\s+(?:عروض|خصومات|خصم|خصما|خصماً|تخفيضات|تخفيض)(?:\\s+(?:على|علي|في)\\s+(.{2,80}?))?\\s*[؟?.!]*$`, "u");
+const ASKS_WHO = /^(?:مين|من|منو|اي|أي|ايش|وش|شو|ماهي|ما\s+هي|وين)(?:\s|$)/u;
 /** Pure: the business named and what is searched for in it, if the message asks that. */
 export function businessSearchOf(message: string): { business: string; query: string; deals: boolean } | null {
   const text = message.trim();
   const products = BUSINESS_PRODUCTS.exec(text);
   if (products) return { business: products[1]!.trim(), query: (products[2] ?? "").trim(), deals: /(?:عروض|خصومات)/u.test(text.slice(0, products.index + products[0].indexOf(products[1]!))) };
+  const hasDeals = BUSINESS_HAS_DEALS.exec(text);
+  if (hasDeals && !ASKS_WHO.test(hasDeals[1]!.trim())) return { business: hasDeals[1]!.trim(), query: (hasDeals[2] ?? "").trim(), deals: true };
   const scoped = BUSINESS_QUERY.exec(text);
   if (scoped && !/^(?:السوق|دينار|جاسم|الشركاء|الانترنت|النت)$/u.test(scoped[1]!.trim())) return { business: scoped[1]!.trim(), query: scoped[2]!.trim(), deals: false };
   return null;
@@ -258,7 +263,7 @@ export async function unifiedConnectCards(market: ConnectMarket, search: unknown
 
 // ─── Search S3: who has deals on … ──────────────────────────────────────────────────────────────────
 
-const DEAL_TOPIC = /(?:عروض|خصومات|تخفيضات|تنزيلات)\s+(?:على|علي|عل|في|ب)?\s*(.{2,60}?)\s*[؟?.!]*$/u;
+const DEAL_TOPIC = /(?:عروض|خصومات|خصماً|خصما|خصم|تخفيضات|تخفيض|تنزيلات)\s+(?:على|علي|عل|في|ب)?\s*(.{2,60}?)\s*[؟?.!]*$/u;
 /** Pure: what the person wants deals on, for a short question about deals. */
 export function dealTopicOf(message: string): string | null {
   const text = message.trim();
