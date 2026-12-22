@@ -514,10 +514,49 @@ export function installWhopBilling(config: WhopConfig, transport?: WhopTransport
 export function activeWhopAdapter() {
   return active;
 }
+/**
+ * Why an enabled Whop billing configuration is not connected: the names of the failed checks only,
+ * never a value. Empty when billing is disabled or the configuration is complete.
+ */
+export function whopConfigProblems(env: NodeJS.ProcessEnv = process.env): string[] {
+  if (env.DINAR_WHOP_BILLING_ENABLED !== "true") return [];
+  const problems: string[] = [];
+  if (env.DINAR_WHOP_ENVIRONMENT === "production" && env.DINAR_LIVE_PROVIDERS_ENABLED !== "true") problems.push("DINAR_LIVE_PROVIDERS_ENABLED_NOT_TRUE");
+  if (!env.WHOP_API_KEY) problems.push("WHOP_API_KEY_MISSING");
+  if (!env.WHOP_BILLING_WEBHOOK_SECRET) problems.push("WHOP_BILLING_WEBHOOK_SECRET_MISSING");
+  else if (!env.WHOP_BILLING_WEBHOOK_SECRET.startsWith("ws_")) problems.push("WHOP_BILLING_WEBHOOK_SECRET_NOT_WS_PREFIXED");
+  if (!/^biz_[A-Za-z0-9]+$/.test(env.WHOP_COMPANY_ID ?? env.WHOP_ACCOUNT_ID ?? "")) problems.push("WHOP_COMPANY_ID_NOT_BIZ_ID");
+  let plans: unknown;
+  try {
+    plans = JSON.parse(env.DINAR_WHOP_PLAN_MAP ?? "{}");
+  } catch {
+    problems.push("DINAR_WHOP_PLAN_MAP_NOT_JSON");
+  }
+  if (plans !== undefined) {
+    const entries = plans && typeof plans === "object" && !Array.isArray(plans) ? Object.entries(plans as Record<string, unknown>) : null;
+    if (!entries) problems.push("DINAR_WHOP_PLAN_MAP_NOT_OBJECT");
+    else {
+      for (const [key, plan] of entries) {
+        if (!/^DINAR_(GO|PRO|BUSINESS)(:\d{1,3})?$/.test(key)) problems.push("DINAR_WHOP_PLAN_MAP_BAD_KEY");
+        if (typeof plan !== "string" || !/^plan_[A-Za-z0-9]+$/.test(plan)) problems.push("DINAR_WHOP_PLAN_MAP_BAD_PLAN_ID");
+      }
+      if (!entries.length) problems.push("DINAR_WHOP_PLAN_MAP_EMPTY");
+    }
+  }
+  return [...new Set(problems)];
+}
+
 /** Installs from the environment when the owner has enabled it; otherwise nothing is connected. */
 export function installWhopBillingFromEnv() {
   const config = whopConfigFromEnv();
-  if (config) installWhopBilling(config);
+  if (config) {
+    installWhopBilling(config);
+    logger.info({ event: "whop_billing_connected", environment: config.environment, plans: Object.keys(config.plans).sort() }, "Whop billing connected");
+    return;
+  }
+  const problems = whopConfigProblems();
+  // Enabled but rejected: say which check failed, so a 503 on the webhook is never a mystery.
+  if (problems.length) logger.warn({ event: "whop_billing_not_connected", problems }, "Whop billing is enabled but its configuration is incomplete");
 }
 
 /** Express handler for `POST /api/billing/whop/webhook`, mounted with a raw JSON body parser. */
