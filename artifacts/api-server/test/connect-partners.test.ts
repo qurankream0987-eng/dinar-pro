@@ -13,6 +13,7 @@ import { CONNECT_TRIAL_ENDED_MESSAGE, startConnectTrial } from "../src/connect/a
 import { findConnectTools, rankTools, useConnectTool } from "../src/connect/tool-router";
 import { resolveReferences } from "../src/connect/workflows";
 import { resolveMarket } from "../src/lib/markets";
+import { AUTO_REFRESH_FAILURE_PAUSE, autoRefreshEnabled, refreshDue, refreshDueConnectCatalogs } from "../src/connect/catalog-refresh";
 import { ConnectNetwork, decryptConnectSecret, encryptConnectSecret } from "../src/connect/network";
 import { registerBusinessDocumentScanner } from "../src/lib/business-profiles";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -2591,6 +2592,64 @@ await test("approved feed pulls reuse authoritative catalog ingestion and rechec
     finally {release();}
     assert.equal((await pool.query("select count(*)::int n from connect_offers where external_id='never-import-after-revoke'")).rows[0].n,0);
   } finally {delete app.locals.connectNetwork;}
+});
+await test("S1 approved catalogs refresh by themselves through the owner's own sync path", async () => {
+  const hour = 3_600_000, now = new Date();
+  assert.equal(autoRefreshEnabled({ DINAR_CONNECT_ENABLED: "true" } as any), false, "off unless asked for");
+  assert.equal(autoRefreshEnabled({ DINAR_CONNECT_ENABLED: "true", DINAR_CONNECT_AUTO_REFRESH: "true" } as any), true);
+  assert.equal(refreshDue([], now, 6 * hour), true, "never tried");
+  assert.equal(refreshDue([{ outcome: "COMPLETED", at: new Date(now.getTime() - hour) }], now, 6 * hour), false);
+  assert.equal(refreshDue([{ outcome: "FAILED", at: new Date(now.getTime() - 7 * hour) }], now, 6 * hour), true);
+  const failures = Array.from({ length: AUTO_REFRESH_FAILURE_PAUSE }, (_, i) => ({ outcome: "FAILED" as const, at: new Date(now.getTime() - (7 + i) * hour) }));
+  assert.equal(refreshDue(failures, now, 6 * hour), false, "paused after repeated failures");
+  const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "FEED", name: "تغذية تتحدث وحدها", endpointUrl: "https://catalog.partner.example/catalog.json", capabilities: ["CATALOG_READ", "CATALOG_IMPORT"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
+  assert.equal(created.response.status, 201, created.text);
+  const approved = await call(`/admin/connect/integrations/${created.data.id}/review`, admin, { decision: "APPROVE", expectedRevision: created.data.revision, reason: "Reviewed read-only structured JSON feed for auto refresh" });
+  assert.equal(approved.response.status, 200, approved.text);
+  const category = (await pool.query("select category_id from connect_offers limit 1")).rows[0].category_id;
+  let version = 1, fail = false;
+  const network = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+    if (fail) return new Response("down", { status: 500 });
+    return Response.json({ batchId: `auto-${version}`, items: [{ externalId: "auto-1", kind: "SERVICE", title: `خدمة تتحدث ${version}`, description: "", categoryId: category, price: null, availability: "UNKNOWN", targetPath: "/products/auto-1", sourceVersion: version, sourceCheckedAt: new Date().toISOString(), attributes: [] }] });
+  } });
+  // Other tests' integrations may be due too: count this integration's own sync attempts.
+  const attempts = async () => (await pool.query("select count(*)::int n from connect_audit_events where action like 'CATALOG_SYNC_%' and details->>'integrationId'=$1", [created.data.id])).rows[0].n as number;
+  // Real time is compressed here: the per-minute buckets this test fills are emptied between runs.
+  const started = new Date();
+  const mine = async (at: Date) => {
+    await pool.query("delete from auth_rate_limit_buckets where updated_at >= $1", [started]);
+    const before = await attempts();
+    await refreshDueConnectCatalogs({ now: at, network, limit: 50 });
+    return (await attempts()) - before;
+  };
+  assert.equal(await mine(new Date()), 1, "due at once: read through the owner's own sync");
+  const title = async () => (await pool.query("select title from connect_offers where integration_id=$1 and external_id='auto-1'", [created.data.id])).rows[0]?.title;
+  assert.equal(await title(), "خدمة تتحدث 1");
+  assert.equal(await mine(new Date()), 0, "not due again before the interval");
+  version = 2;
+  assert.equal(await mine(new Date(Date.now() + 7 * hour)), 1, "due after the interval");
+  assert.equal(await title(), "خدمة تتحدث 2", "the stored offer follows the source");
+  fail = true;
+  for (let i = 1; i <= AUTO_REFRESH_FAILURE_PAUSE; i++) assert.equal(await mine(new Date(Date.now() + (7 + 7 * i) * hour)), 1, `failure ${i} is retried later`);
+  assert.equal(await mine(new Date(Date.now() + 100 * hour)), 0, "paused after five failures in a row");
+  assert.equal(await title(), "خدمة تتحدث 2", "a failure keeps the last good offer");
+  const failed = (await pool.query("select count(*)::int n from connect_audit_events where action='CATALOG_SYNC_FAILED' and details->>'integrationId'=$1", [created.data.id])).rows[0].n;
+  assert.equal(failed, AUTO_REFRESH_FAILURE_PAUSE, "each failure is on the owner's diagnostics");
+  fail = false;
+  version = 3;
+  app.locals.connectNetwork = network;
+  try {
+    const manual = await call(`/connect/integrations/${created.data.id}/sync`, owner, { confirm: true, expectedRevision: approved.data.revision });
+    assert.equal(manual.response.status, 200, manual.text);
+  } finally {
+    delete app.locals.connectNetwork;
+  }
+  version = 4;
+  assert.equal(await mine(new Date(Date.now() + 7 * hour)), 1, "a successful sync by hand resumes it");
+  assert.equal(await title(), "خدمة تتحدث 4");
+  assert.equal((await call(`/connect/integrations/${created.data.id}/revoke`, owner, {})).response.status, 200);
+  assert.equal(await mine(new Date(Date.now() + 200 * hour)), 0, "a revoked integration is never read again");
+  await pool.query("delete from auth_rate_limit_buckets where updated_at >= $1", [started]);
 });
 await test("read-only OAuth PKCE grants are one-use, encrypted, revision-bound and locally disconnectable", async () => {
  const previousVault=process.env.DINAR_CONNECT_VAULT_KEY,previousOrigin=process.env.APP_ORIGIN;
