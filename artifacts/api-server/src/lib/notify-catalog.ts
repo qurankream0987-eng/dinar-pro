@@ -155,6 +155,14 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 
 const dealTag = (d: NotifyEventData) => (d.inquiryId ? `deal:${d.inquiryId.toLowerCase()}` : undefined);
 
+export function formatNewMessagesCount(count: number): string {
+  const n = Math.max(1, Math.floor(count));
+  if (n === 1) return "رسالة جديدة";
+  if (n === 2) return "رسالتان جديدتان";
+  if (n <= 10) return `${n} رسائل جديدة`;
+  return `${n} رسالة جديدة`;
+}
+
 export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
   // ─── Deals (exact PR #50 copy for existing events; zero listing names anywhere) ──
   "deal.message_new": {
@@ -166,7 +174,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "inquiryId",
     tag: dealTag,
     collapseMessages: true,
-    title: (d) => (d.count && d.count > 1 ? clip(`${d.count} رسائل جديدة`, TITLE_MAX) : "جاسم"),
+    title: (d) => (d.count && d.count > 1 ? clip(formatNewMessagesCount(d.count), TITLE_MAX) : "جاسم"),
     body: () => "رسالة جديدة في محادثة صفقة",
     link: (d) => dealThreadLink(d.inquiryId),
   },

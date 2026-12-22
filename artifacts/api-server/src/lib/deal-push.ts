@@ -45,3 +45,31 @@ export async function sendDealPush(
       return { status: "FAILED" as const };
   }
 }
+
+export type DealEventKey =
+  | "deal.message_new"
+  | "deal.buyer_interest"
+  | "deal.offer_new"
+  | "deal.offer_answered"
+  | "deal.agreement_pending"
+  | "deal.agreement_confirmed"
+  | "deal.cliq_marked_sent"
+  | "deal.cliq_confirmed"
+  | "deal.reminder_no_reply"
+  | "deal.closing_soon"
+  | "deal.dispute_opened"
+  | "deal.dispute_settled"
+  | "deal.dispute_closing_soon"
+  | "deal.dispute_closed";
+
+/** Triggers any deal notification event through the central notify() engine. Never throws. */
+export async function notifyDealEvent(
+  event: DealEventKey,
+  recipientIds: readonly string[],
+  inquiryId: string,
+  listingTitle?: string,
+) {
+  if (process.env.DINAR_DEAL_THREAD !== "true") return [];
+  const transport = testTransport ?? (await getDefaultPushTransport());
+  return notify(event, recipientIds, { inquiryId, listingTitle }, { transport });
+}

@@ -25,6 +25,7 @@ import { and, eq } from "drizzle-orm";
 import { billingWebhookEvents, businessSubscriptions, db, markets } from "@workspace/db";
 import { applyBillingEvent, registerSubscriptionBillingProvider, unregisterSubscriptionBillingProvider, type BillingWebhookEvent, type SubscriptionBillingProvider } from "../subscription-billing";
 import { logger } from "../logger";
+import { notifyBillingEvent } from "../notify-n5";
 import { scaleOfCurrency } from "../commercial-policy";
 import { isCountryBlocked } from "../whop/countries";
 import { whopConfig } from "../whop/config";
@@ -396,7 +397,9 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
         // the buyer may retry with another card on the same page, so the subscription stays PENDING
         // and activates from that later success. Only a failed renewal moves a live plan to PAST_DUE.
         if (payment.billing_reason !== "subscription_cycle") return recordOnly(verified.id, type, digest, "IGNORED", "INITIAL_ATTEMPT_FAILED_RETRY_ALLOWED", subscriptionId);
-        return apply({ id: verified.id, type: "PAYMENT_FAILED", subscriptionId, providerSubscriptionId: membershipId }, userId);
+        const failed = await apply({ id: verified.id, type: "PAYMENT_FAILED", subscriptionId, providerSubscriptionId: membershipId }, userId);
+        if (failed.outcome === "APPLIED" && userId) void notifyBillingEvent("billing.payment_failed", userId);
+        return failed;
       }
       // `payment.succeeded` is believed only when Whop itself reports the payment as paid now.
       if (payment.status !== "paid") return recordOnly(verified.id, type, digest, "IGNORED", "PROVIDER_STATE_NOT_PAID", subscriptionId);
@@ -420,6 +423,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
         currencyCode: payment.subtotal.currency.toUpperCase(),
       };
       const result = await apply(event, userId);
+      if (result.outcome === "APPLIED" && !renewal && userId) void notifyBillingEvent("billing.activated", userId);
       // Out of order: a cancellation that reached us before the activation is reconciled from
       // Whop's current membership, under its own derived id (idempotent like any other event).
       if (result.outcome === "APPLIED" && (membership.cancel_at_period_end || membership.status === "canceling"))

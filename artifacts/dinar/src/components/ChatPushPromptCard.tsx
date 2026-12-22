@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
-import { Bell, X } from "lucide-react";
+import { Bell, Settings2, X } from "lucide-react";
 import { useLocation } from "wouter";
 import { safeDeepLink } from "@workspace/global";
+import { api } from "../account/Account";
 import {
   enablePushFromUserAction,
   getPushConfig,
   subscribeForegroundPush,
 } from "@/push/pushClient";
+import { ChatNotificationSettingsCard } from "./ChatNotificationSettingsCard";
+import { ChatUpdatesSummaryCard, type UnreadUpdateItem } from "./ChatUpdatesSummaryCard";
 
 const DISMISS_KEY = "dinar.push.prompt.dismissed";
 
@@ -38,6 +41,29 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ title: string; body: string; link?: string } | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
+  const [updates, setUpdates] = useState<{ count: number; items: UnreadUpdateItem[] }>({ count: 0, items: [] });
+
+  useEffect(() => {
+    const onOpenSettings = () => setShowSettings(true);
+    window.addEventListener("dinar:open-notification-settings", onOpenSettings);
+    return () => window.removeEventListener("dinar:open-notification-settings", onOpenSettings);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void (api("/push/updates?limit=5", "GET") as Promise<{ count?: number; items?: UnreadUpdateItem[] }>)
+      .then((res) => {
+        if (!active || !res?.count || !Array.isArray(res.items)) return;
+        setUpdates({ count: res.count, items: res.items });
+      })
+      .catch(() => {
+        /* ignore when disabled or offline */
+      });
+    return () => {
+      active = false;
+    };
+  }, [userId]);
 
   useEffect(() => {
     let active = true;
@@ -101,10 +127,37 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
     }
   }
 
-  if (!visible && !notice) return null;
+  async function handleOpenUpdate(item: UnreadUpdateItem, safeLink: string) {
+    setUpdates((prev) => {
+      const nextItems = prev.items.filter((x) => x.id !== item.id);
+      return { count: Math.max(0, prev.count - 1), items: nextItems };
+    });
+    void api("/push/updates/read", "POST", { ids: [item.id] }).catch(() => {});
+    setLocation(safeLink);
+  }
+
+  async function handleDismissAllUpdates() {
+    setUpdates({ count: 0, items: [] });
+    void api("/push/updates/read", "POST", {}).catch(() => {});
+  }
+
+  if (!visible && !notice && !showSettings && updates.count === 0) return null;
 
   return (
     <div dir="rtl" className="px-3 pb-2 space-y-2" data-testid="chat-push-container">
+      {showSettings && (
+        <ChatNotificationSettingsCard onClose={() => setShowSettings(false)} />
+      )}
+
+      {!showSettings && updates.count > 0 && (
+        <ChatUpdatesSummaryCard
+          count={updates.count}
+          items={updates.items}
+          onOpen={(item, link) => void handleOpenUpdate(item, link)}
+          onDismissAll={() => void handleDismissAllUpdates()}
+        />
+      )}
+
       {notice && (
         <div
           role="status"
@@ -119,6 +172,14 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
           >
             <p className="font-semibold text-foreground">{notice.title}</p>
             <p className="text-muted-foreground">{notice.body}</p>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSettings(true)}
+            aria-label="إعدادات الإشعارات"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-muted-foreground hover:bg-muted"
+          >
+            <Settings2 className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"

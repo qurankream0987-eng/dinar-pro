@@ -161,7 +161,9 @@ test("notify() enforces flags, owner guard, mute, dedupe, throttle, quiet hours,
     recordLog: (e) => { logs.push(e); },
   });
   assert.equal(rSecondMsg!.outcome, "sent");
-  assert.equal(updatedTitles[0], "2 رسائل جديدة");
+  assert.equal(updatedTitles[0], "رسالتان جديدتان");
+  assert.equal(renderNotification("deal.message_new", { count: 3 }).title, "3 رسائل جديدة");
+  assert.equal(renderNotification("deal.message_new", { count: 11 }).title, "11 رسالة جديدة");
 
   // 5b. Non-collapsible duplicate within 10 min -> deduped
   await notify("deal.agreement_pending", ["u1"], { inquiryId: ID_1 }, {
