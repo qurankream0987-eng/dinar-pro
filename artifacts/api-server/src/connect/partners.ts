@@ -1,3 +1,4 @@
+import { connectPlanGateEnabled } from "./access-gate";
 import { and, eq, gt, inArray, notInArray, or, sql } from "drizzle-orm";
 import {
   createHash,
@@ -322,7 +323,7 @@ export async function partnerView(
       ),
     }),
     registrationFeeMinor: 0,
-    subscriptionRequired: false,
+    subscriptionRequired: connectPlanGateEnabled(),
     organicDisplayFeeMinor: 0,
     basicReferralFeeMinor: 0,
     role: access.role,

@@ -11,6 +11,7 @@
  *   PROVIDER_DESCRIPTIONS_NEVER_RANK (provider text is untrusted; only the tool name and the
  *   owner-granted capability are used)
  */
+import { connectEnabled } from "./access-gate";
 import { and, eq, inArray } from "drizzle-orm";
 import { businessProfiles, connectIntegrations, connectPartners, connectTools, db } from "@workspace/db";
 import { modelToolView, type ConnectCapability } from "./binding";
@@ -101,6 +102,8 @@ async function ownAuthorizedTools(actorId: string, marketId: string) {
 
 /** Model tool: up to five authorized tools for this need, as names and capabilities only. */
 export async function findConnectTools(input: { actorId: string; market: ConnectMarket; need: string }) {
+  // Connect hidden (DINAR_CONNECT_ENABLED off): the chat offers no Connect tool at all.
+  if (!connectEnabled()) return { connectedSystems: 0, tools: [] as never[] };
   const tools = await ownAuthorizedTools(input.actorId, input.market.id);
   const ranked = rankTools(input.need, tools);
   const views = new Map(modelToolView(ranked.map((entry) => entry.tool)).map((view) => [view.toolId, view]));
@@ -128,6 +131,7 @@ export async function findConnectTools(input: { actorId: string; market: Connect
  * the Stage 3 entry; a write returns a confirmation card for the person, never a success.
  */
 export async function useConnectTool(input: { actorId: string; market: ConnectMarket; toolId: string; arguments: Record<string, unknown>; network?: import("./network").ConnectNetwork }): Promise<ToolCallResult & { connector?: string }> {
+  if (!connectEnabled()) return { status: "REFUSED", refusal: "TOOL_NOT_AVAILABLE" };
   const tools = await ownAuthorizedTools(input.actorId, input.market.id);
   const tool = tools.find((item) => item.id === input.toolId);
   // A tool id the router did not offer this person (another business, revoked, unverified) is refused.
