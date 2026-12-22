@@ -51,6 +51,7 @@ export async function syncConnectCatalog(
   integrationId: string,
   raw: unknown,
   network = new ConnectNetwork(),
+  options: { automatic?: boolean } = {},
 ) {
   const input = ConnectCatalogSyncInput.parse(raw);
   const source = await db.transaction(async (tx) => {
@@ -127,15 +128,26 @@ export async function syncConnectCatalog(
         : {}),
     };
   });
-  const limited = await consumeRateLimit(
-    [
-      { scope: "connect-catalog-pull", value: integrationId },
-      { scope: "connect-catalog-pull-owner", value: actorId },
-      { scope: "connect-catalog-pull-host", value: source.hostname },
-    ],
-    60,
-    10,
-  );
+  // Search S1: the automatic refresh has its own buckets, so it never spends the owner's manual
+  // quota, and still at most a few reads per business host.
+  const limited = options.automatic
+    ? await consumeRateLimit(
+        [
+          { scope: "connect-catalog-auto", value: integrationId },
+          { scope: "connect-catalog-auto-host", value: source.hostname },
+        ],
+        60,
+        5,
+      )
+    : await consumeRateLimit(
+        [
+          { scope: "connect-catalog-pull", value: integrationId },
+          { scope: "connect-catalog-pull-owner", value: actorId },
+          { scope: "connect-catalog-pull-host", value: source.hostname },
+        ],
+        60,
+        10,
+      );
   if (limited)
     throw connectError(429, "RATE_LIMITED", "طلبات مزامنة كثيرة؛ حاول لاحقًا");
   // Never hold database locks while a provider is responding. The shared import

@@ -21,6 +21,7 @@ import { ACCEPTANCE_SYNTHETIC_PROVIDER_KEY, acceptanceSyntheticRegistration } fr
 import { startNotificationEmailWorker } from "./lib/notification-email-outbox";
 import { startRenewalReminderSweep } from "./lib/subscription-reminders";
 import { sweepBirdRewardContacts } from "./lib/ads/jassim-bird";
+import { startConnectCatalogRefresh } from "./connect/catalog-refresh";
 import { sweepDealThreads } from "./lib/deal-thread";
 import { sweepDealReminders } from "./lib/deal-reminders";
 import { sweepPlanAdvisorState } from "./lib/plan-advisor";
@@ -153,6 +154,8 @@ const sweepBirdContacts = () =>
 sweepBirdContacts();
 const birdContactSweep = setInterval(sweepBirdContacts, 10 * 60_000);
 birdContactSweep.unref();
+// Search S1: connected businesses' offers refresh by themselves (off unless DINAR_CONNECT_AUTO_REFRESH=true).
+startConnectCatalogRefresh();
 // Whop phase 2: one reminder per paid period, three days before it ends (hourly, claim-before-send).
 startRenewalReminderSweep();
 
