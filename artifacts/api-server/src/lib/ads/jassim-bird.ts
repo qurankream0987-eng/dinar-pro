@@ -382,6 +382,11 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
     if (current.status === "CANCELLED" || current.status === "ENDED") throw new BirdError(409, "CLOSED", "هذه الحملة منتهية أو ملغاة ولا تُعدّل.");
     const live = current.status !== "DRAFT";
     const patch = input.patch;
+    // Changing a draft whose payment page is open lets that payment go: the new terms need a new page.
+    if (!live && current.campaignId) {
+      await releasePendingBirdPayment(current.id, current.campaignId, "DRAFT_CHANGED", tx);
+      current.campaignId = null;
+    }
     if (live && patch.durationMinutes !== undefined && patch.durationMinutes !== current.durationMinutes)
       throw new BirdError(409, "WINDOW_FIXED", "مدة الحملة ثابتة بعد الدفع والتفعيل؛ لا يمكن تمديدها أو تقصيرها. يمكنك إنشاء حملة جديدة بعد انتهائها.");
     if (live && patch.mechanic && patch.mechanic !== current.mechanic)
@@ -478,7 +483,9 @@ export async function updateBirdCampaign(input: { actorId: string; id: string; p
 export type BirdApproval =
   // status is the campaign's real state: ACTIVE after a new approval; a repeat reports what it is now.
   | { status: "ACTIVE" | "PAUSED" | "EXHAUSTED" | "ENDED"; created: boolean; campaign: CampaignRow; quote: BirdPriceQuote; charge: BirdCharge; availableMinor: number }
-  | { status: "REFUSED"; code: string; message: string; shortfallMinor?: number; missing?: string[] };
+  | { status: "REFUSED"; code: string; message: string; shortfallMinor?: number; missing?: string[] }
+  /** PR-A4: real payment. The campaign stays a draft until the provider's signed payment starts it. */
+  | { status: "AWAITING_PAYMENT"; created: boolean; campaign: CampaignRow; quote: BirdPriceQuote; charge: Exclude<BirdCharge, { kind: "NO_RATE" }>; checkoutUrl: string; providerName: string; amountLabel: string };
 
 /** The JOD quote and what it costs in the wallet's currency, from the market's current policy. */
 async function chargeNow(tx: Tx, campaign: Pick<CampaignRow, "durationMinutes">, market: Market) {
@@ -529,33 +536,23 @@ function chargeFromLock(lock: BirdPriceLock): Extract<BirdCharge, { kind: "CONVE
  * A non-JOD wallet is charged the converted amount the merchant was shown (the lock). Without a
  * fresh lock nothing is charged: the current amount is locked and shown again for a new «موافق».
  */
-export async function approveBirdCampaign(input: { actorId: string; market: Market; id: string; now?: Date }): Promise<BirdApproval> {
-  if (!(await premiumAdsAllowed(input.actorId, input.market)))
-    return { status: "REFUSED", code: "PREMIUM_ADS_PLAN_REQUIRED", message: PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN };
-  if (adWalletStatus().mode !== "SANDBOX")
-    return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
-  const now = input.now ?? new Date();
-  return db.transaction(async (tx: Tx) => {
-    const draft = await lockedOwnCampaign(tx, input.actorId, input.id);
-    const current = await chargeNow(tx, draft, input.market);
-    const quote = current.quote;
-    if (draft.campaignId) {
-      const wallet = await readAdWallet(input.actorId, input.market);
-      const paid = (draft.priceBreakdown as { charge?: BirdCharge } | null)?.charge ?? current.charge;
-      // A repeat charges nothing and reports the campaign as it is: paused stays paused, and a passed
-      // paid window reads as ended even before a read settles it.
-      const ended = draft.endsAt !== null && draft.endsAt.getTime() <= now.getTime();
-      const state = ended || draft.status === "ENDED" ? "ENDED" : draft.status === "PAUSED" ? "PAUSED" : draft.status === "EXHAUSTED" ? "EXHAUSTED" : "ACTIVE";
-      return { status: state, created: false, campaign: draft, quote, charge: paid, availableMinor: wallet.status === "AVAILABLE" ? wallet.availableMinor : 0 } as const;
-    }
-    if (draft.status !== "DRAFT") return { status: "REFUSED", code: "CLOSED", message: "هذه المسودة لم تعد قابلة للتفعيل. لم يُخصم أي مبلغ." } as const;
-    if (draft.marketId !== input.market.id) return { status: "REFUSED", code: "MARKET_CHANGED", message: "أُنشئت هذه الحملة في سوق آخر؛ بدّل إلى سوقها لاعتمادها. لم يُخصم أي مبلغ." } as const;
+/** Every check before money is taken, shared by the sandbox wallet and the provider page (PR-A4). */
+async function approvalReady(
+  tx: Tx,
+  draft: CampaignRow,
+  current: Awaited<ReturnType<typeof chargeNow>>,
+  input: { actorId: string; market: Market },
+  now: Date,
+): Promise<{ refusal: Extract<BirdApproval, { status: "REFUSED" }> } | { quote: BirdPriceQuote; charge: Exclude<BirdCharge, { kind: "NO_RATE" }> }> {
+  const quote = current.quote;
+    if (draft.status !== "DRAFT") return { refusal: { status: "REFUSED", code: "CLOSED", message: "هذه المسودة لم تعد قابلة للتفعيل. لم يُخصم أي مبلغ." } as const };
+    if (draft.marketId !== input.market.id) return { refusal: { status: "REFUSED", code: "MARKET_CHANGED", message: "أُنشئت هذه الحملة في سوق آخر؛ بدّل إلى سوقها لاعتمادها. لم يُخصم أي مبلغ." } as const };
     if (current.charge.kind === "NO_RATE")
-      return {
+      return { refusal: {
         status: "REFUSED",
         code: "CURRENCY_NO_RATE",
         message: `تُسعّر حملات جاسم الطائر بالدينار الأردني ويُحوَّل السعر إلى عملة محفظتك، لكن لا يوجد بعد سعر صرف معتمد لعملة ${input.market.currencyCode}. لم يُخصم أي مبلغ.`,
-      } as const;
+      } as const };
     let charge: Exclude<BirdCharge, { kind: "NO_RATE" }> = current.charge;
     if (charge.kind === "CONVERTED") {
       const lock = freshLock(draft.priceBreakdown, { currencyCode: charge.currencyCode, durationMinutes: draft.durationMinutes, jodMinor: quote.totalMinor, now });
@@ -571,27 +568,59 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
           lockedAt: now.toISOString(),
         };
         await tx.update(birdCampaigns).set({ priceBreakdown: renewed }).where(eq(birdCampaigns.id, draft.id));
-        return {
+        return { refusal: {
           status: "REFUSED",
           code: "PRICE_REFRESHED",
           message: `حدّثت المبلغ بعملة محفظتك: ${formatJod(quote.totalMinor)} = ${formatMoneyLabel(charge.chargeMinor, charge.currencyCode)} (${rateLabel(charge.perJod, charge.currencyCode)})، ثابت لمدة ${BIRD_FX_LOCK_MS / 60_000} دقيقة. قل «موافق» لاعتماده. لم يُخصم أي مبلغ.`,
-        } as const;
+        } as const };
       }
       charge = chargeFromLock(lock);
     }
-    const money = (minor: number) => formatMoneyLabel(minor, charge.currencyCode);
     const missing = draftMissing(draft);
     if (missing.length)
-      return { status: "REFUSED", code: "INCOMPLETE", missing, message: `ينقص قبل التفعيل: ${missing.map((key) => MISSING_LABELS[key]).join("، ")}. لم يُخصم أي مبلغ.` } as const;
+      return { refusal: { status: "REFUSED", code: "INCOMPLETE", missing, message: `ينقص قبل التفعيل: ${missing.map((key) => MISSING_LABELS[key]).join("، ")}. لم يُخصم أي مبلغ.` } as const };
     const listing = await tx
       .select({ offer: offers, sellerStatus: users.status })
       .from(offers)
       .innerJoin(users, eq(users.id, offers.sellerId))
       .where(and(eq(offers.id, draft.listingId), eq(offers.sellerId, input.actorId), eq(offers.marketId, input.market.id)))
       .for("update", { of: offers });
-    if (!listing[0]) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: "هذا المنتج ليس من منتجاتك. لم يُخصم أي مبلغ." } as const;
+    if (!listing[0]) return { refusal: { status: "REFUSED", code: "NOT_ELIGIBLE", message: "هذا المنتج ليس من منتجاتك. لم يُخصم أي مبلغ." } as const };
     const eligible = await listingPromotionEligibility(listing[0].offer, listing[0].sellerStatus, input.market as any, tx);
-    if (!eligible.ok) return { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${eligible.reason}. لم يُخصم أي مبلغ.` } as const;
+    if (!eligible.ok) return { refusal: { status: "REFUSED", code: "NOT_ELIGIBLE", message: `${eligible.reason}. لم يُخصم أي مبلغ.` } as const };
+  return { quote, charge };
+}
+
+export async function approveBirdCampaign(input: { actorId: string; market: Market; id: string; now?: Date }): Promise<BirdApproval> {
+  if (!(await premiumAdsAllowed(input.actorId, input.market)))
+    return { status: "REFUSED", code: "PREMIUM_ADS_PLAN_REQUIRED", message: PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN };
+  // PR-A4: where the market takes real promotion payments, the Bird is paid on the provider's page,
+  // never from the wallet (the same gates as every other fixed-price campaign).
+  const { promotionPaymentAvailability } = await import("../promotion-payments");
+  const availability = await promotionPaymentAvailability(input.market as any);
+  if (availability.available) return startBirdProviderCheckout(input, availability.providerKey);
+  if (adWalletStatus().mode !== "SANDBOX")
+    return { status: "REFUSED", code: "WALLET_SANDBOX_DISABLED", message: "محفظة الإعلانات التجريبية غير مفعلة في هذه البيئة، ولم يُخصم أي مبلغ." };
+  const now = input.now ?? new Date();
+  return db.transaction(async (tx: Tx) => {
+    const draft = await lockedOwnCampaign(tx, input.actorId, input.id);
+    const current = await chargeNow(tx, draft, input.market);
+    const quote = current.quote;
+    if (draft.campaignId && draft.status === "DRAFT")
+      return { status: "REFUSED", code: "PAYMENT_PENDING", message: "لهذه الحملة دفع قيد الإتمام عند مزود الدفع. لم يُخصم أي مبلغ من المحفظة." } as const;
+    if (draft.campaignId) {
+      const wallet = await readAdWallet(input.actorId, input.market);
+      const paid = (draft.priceBreakdown as { charge?: BirdCharge } | null)?.charge ?? current.charge;
+      // A repeat charges nothing and reports the campaign as it is: paused stays paused, and a passed
+      // paid window reads as ended even before a read settles it.
+      const ended = draft.endsAt !== null && draft.endsAt.getTime() <= now.getTime();
+      const state = ended || draft.status === "ENDED" ? "ENDED" : draft.status === "PAUSED" ? "PAUSED" : draft.status === "EXHAUSTED" ? "EXHAUSTED" : "ACTIVE";
+      return { status: state, created: false, campaign: draft, quote, charge: paid, availableMinor: wallet.status === "AVAILABLE" ? wallet.availableMinor : 0 } as const;
+    }
+    const ready = await approvalReady(tx, draft, current, input, now);
+    if ("refusal" in ready) return ready.refusal;
+    const charge = ready.charge;
+    const money = (minor: number) => formatMoneyLabel(minor, charge.currencyCode);
     const account = await lockedAccount(input.actorId, input.market, tx);
     const available = account.paidAvailableMinor + account.promoAvailableMinor;
     if (available < charge.chargeMinor)
@@ -663,6 +692,176 @@ export async function approveBirdCampaign(input: { actorId: string; market: Mark
   });
 }
 
+/** The provider key of the pending campaign of a draft, as `bird-provider:<draft>:<n>`. */
+const BIRD_PROVIDER_PREFIX = "bird-provider:";
+
+/**
+ * PR-A4: «موافق» on a Bird draft in a market with real promotion payments. The server price (the
+ * JOD quote, converted with the 30-minute lock where the market is not JOD) becomes one
+ * `promotion_campaigns` row waiting for payment, and the provider's page is opened for exactly that
+ * amount. The Bird stays a DRAFT: only the provider's signed PAID event for the same amount starts
+ * it (`activateBirdFromPayment`). Repeating «موافق» returns the same page. Prizes never pass through
+ * Jassim: the merchant hands them over, as before.
+ */
+async function startBirdProviderCheckout(input: { actorId: string; market: Market; id: string; now?: Date }, providerKey: string): Promise<BirdApproval> {
+  const { promotionBillingProvider } = await import("../promotion-billing");
+  const provider = promotionBillingProvider(providerKey)!;
+  const now = input.now ?? new Date();
+  const reserved = await db.transaction(async (tx: Tx) => {
+    const draft = await lockedOwnCampaign(tx, input.actorId, input.id);
+    const current = await chargeNow(tx, draft, input.market);
+    if (draft.campaignId) {
+      const [pending] = await tx.select().from(promotionCampaigns).where(eq(promotionCampaigns.id, draft.campaignId)).for("update");
+      if (draft.status === "DRAFT" && pending?.status === "PENDING_PAYMENT") {
+        const paid = (draft.priceBreakdown as { charge?: Exclude<BirdCharge, { kind: "NO_RATE" }> } | null)?.charge;
+        return { kind: "PENDING" as const, draft, campaign: pending, quote: current.quote, charge: paid ?? (current.charge as Exclude<BirdCharge, { kind: "NO_RATE" }>), created: false };
+      }
+      if (draft.status !== "DRAFT") return { kind: "DONE" as const, draft };
+    }
+    const ready = await approvalReady(tx, draft, current, input, now);
+    if ("refusal" in ready) return { kind: "REFUSED" as const, refusal: ready.refusal };
+    const campaignId = randomUUID();
+    const [campaign] = await tx
+      .insert(promotionCampaigns)
+      .values({
+        id: campaignId,
+        sellerId: input.actorId,
+        marketId: input.market.id,
+        subjectKind: "LISTING",
+        listingId: draft.listingId,
+        currencyCode: ready.charge.currencyCode,
+        totalMinor: ready.charge.chargeMinor,
+        itemsCount: 1,
+        status: "PENDING_PAYMENT",
+        paymentStatus: "PROVIDER_PENDING",
+        idempotencyKey: `${BIRD_PROVIDER_PREFIX}${draft.id}:${campaignId.slice(0, 8)}`,
+        conversationId: draft.conversationId ?? null,
+      } as typeof promotionCampaigns.$inferInsert)
+      .returning();
+    // The price the provider must confirm is snapshotted on the draft with its campaign.
+    await tx
+      .update(birdCampaigns)
+      .set({ campaignId, priceMinor: ready.charge.chargeMinor, priceCurrency: ready.charge.currencyCode, pricingVersion: ready.quote.policyVersion, priceBreakdown: { ...ready.quote, charge: ready.charge, awaitingProvider: provider.key }, updatedAt: now })
+      .where(eq(birdCampaigns.id, draft.id));
+    return { kind: "PENDING" as const, draft, campaign: campaign as typeof promotionCampaigns.$inferSelect, quote: ready.quote, charge: ready.charge, created: true };
+  });
+  if (reserved.kind === "REFUSED") return reserved.refusal;
+  if (reserved.kind === "DONE") {
+    const ended = reserved.draft.endsAt !== null && reserved.draft.endsAt.getTime() <= now.getTime();
+    const state = ended || reserved.draft.status === "ENDED" ? "ENDED" : reserved.draft.status === "PAUSED" ? "PAUSED" : reserved.draft.status === "EXHAUSTED" ? "EXHAUSTED" : "ACTIVE";
+    const stored = reserved.draft.priceBreakdown as (BirdPriceQuote & { charge?: BirdCharge }) | null;
+    const quote = stored && Array.isArray(stored.lines) ? stored : quoteBirdPrice(reserved.draft.durationMinutes);
+    return { status: state as "ACTIVE", created: false, campaign: reserved.draft, quote, charge: stored?.charge ?? { kind: "SAME", currencyCode: reserved.draft.priceCurrency ?? quote.currencyCode, chargeMinor: reserved.draft.priceMinor ?? quote.totalMinor, jodMinor: quote.totalMinor }, availableMinor: 0 };
+  }
+  let campaign = reserved.campaign;
+  let checkoutUrl: string;
+  if (campaign.paymentReference) checkoutUrl = await provider.checkoutUrl(campaign.paymentReference);
+  else {
+    let checkout;
+    try {
+      checkout = await provider.createCheckout({
+        promotionId: campaign.id,
+        userId: input.actorId,
+        currencyCode: campaign.currencyCode,
+        priceMinor: campaign.totalMinor,
+        scale: input.market.minorUnitScale,
+        productRef: BIRD_PLACEMENT,
+        title: `حملة جاسم الطائر (${durationLabel(reserved.draft.durationMinutes)})`,
+      });
+    } catch (error) {
+      // No page, no money: release the draft so «موافق» can try again.
+      if (reserved.created) await releasePendingBirdPayment(reserved.draft.id, campaign.id, "CHECKOUT_NOT_OPENED");
+      throw error;
+    }
+    const [updated] = await db
+      .update(promotionCampaigns)
+      .set({ paymentProviderKey: provider.key, paymentReference: checkout.checkoutId, updatedAt: new Date() })
+      .where(eq(promotionCampaigns.id, campaign.id))
+      .returning();
+    campaign = updated as typeof promotionCampaigns.$inferSelect;
+    checkoutUrl = checkout.checkoutUrl;
+  }
+  const [row] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, reserved.draft.id));
+  return {
+    status: "AWAITING_PAYMENT",
+    created: reserved.created,
+    campaign: row as CampaignRow,
+    quote: reserved.quote,
+    charge: reserved.charge,
+    checkoutUrl,
+    providerName: provider.displayName,
+    amountLabel: formatMoneyLabel(campaign.totalMinor, campaign.currencyCode),
+  };
+}
+
+/**
+ * A pending Bird payment is let go (the draft changed, was cancelled, or no page could open): its
+ * campaign is cancelled and the draft forgets it. A payment that still arrives for it is never a
+ * start: the campaign is no longer pending, so the provider event becomes a refund review.
+ */
+async function releasePendingBirdPayment(birdId: string, campaignId: string, code: string, tx?: Tx) {
+  const run = async (t: Tx) => {
+    await t
+      .update(promotionCampaigns)
+      .set({ status: "CANCELLED", failureCode: code, updatedAt: new Date() })
+      .where(and(eq(promotionCampaigns.id, campaignId), eq(promotionCampaigns.status, "PENDING_PAYMENT")));
+    await t
+      .update(birdCampaigns)
+      .set({ campaignId: null, updatedAt: new Date() })
+      .where(and(eq(birdCampaigns.id, birdId), eq(birdCampaigns.campaignId, campaignId), eq(birdCampaigns.status, "DRAFT")));
+  };
+  return tx ? run(tx) : db.transaction(run);
+}
+
+/**
+ * Called by the campaign payment handler, inside its transaction, for a verified event of a
+ * campaign that belongs to a Bird. Returns null when the campaign is not a Bird's.
+ *   PAID     → the draft starts now for its paid duration; if it can no longer run (not a draft,
+ *              listing gone, seller restricted) it never starts and the payment is a refund review.
+ *   REFUNDED → a full refund ends the Bird.
+ *   DISPUTED → a running Bird pauses; a pending one is let go.
+ */
+export async function birdPaymentEvent(tx: Tx, campaign: { id: string; status: string; sellerId: string; marketId: string; totalMinor: number; currencyCode: string }, type: "PAID" | "REFUNDED" | "DISPUTED", now: Date) {
+  const [bird] = (await tx.select().from(birdCampaigns).where(eq(birdCampaigns.campaignId, campaign.id)).for("update")) as CampaignRow[];
+  if (!bird) return null;
+  if (type === "PAID") {
+    const unavailable = async () => {
+      if (bird.status !== "DRAFT") return "BIRD_NOT_DRAFT";
+      if (bird.priceMinor !== campaign.totalMinor || bird.priceCurrency !== campaign.currencyCode) return "BIRD_PRICE_CHANGED";
+      const [listing] = await tx
+        .select({ status: offers.status, sellerStatus: users.status })
+        .from(offers)
+        .innerJoin(users, eq(users.id, offers.sellerId))
+        .where(and(eq(offers.id, bird.listingId), eq(offers.sellerId, bird.sellerId), eq(offers.marketId, bird.marketId)));
+      if (listing?.status !== "PUBLISHED" || listing.sellerStatus !== "ACTIVE") return "BIRD_LISTING_UNAVAILABLE";
+      return null;
+    };
+    const failure = await unavailable();
+    if (failure) return { started: false as const, failure };
+    await tx
+      .update(birdCampaigns)
+      .set({ status: "ACTIVE", startsAt: now, endsAt: new Date(now.getTime() + bird.durationMinutes * 60_000), updatedAt: now })
+      .where(eq(birdCampaigns.id, bird.id));
+    await recordEvent(tx, { type: "CAMPAIGN_APPROVED", birdCampaignId: bird.id, actorId: bird.sellerId, dedupKey: bird.id, metadata: { totalMinor: campaign.totalMinor, currencyCode: campaign.currencyCode, campaignId: campaign.id, source: "PROVIDER" } });
+    return { started: true as const, failure: null };
+  }
+  const endExposures = () => tx.update(birdExposures).set({ endedAt: now, endReason: "CAMPAIGN_ENDED" }).where(and(eq(birdExposures.birdCampaignId, bird.id), isNull(birdExposures.endedAt)));
+  if (type === "REFUNDED") {
+    if (bird.status === "DRAFT") await tx.update(birdCampaigns).set({ campaignId: null, updatedAt: now }).where(eq(birdCampaigns.id, bird.id));
+    else if (["ACTIVE", "PAUSED", "EXHAUSTED"].includes(bird.status)) {
+      await tx.update(birdCampaigns).set({ status: "ENDED", endsAt: bird.startsAt && bird.startsAt > now ? bird.endsAt : now, updatedAt: now }).where(eq(birdCampaigns.id, bird.id));
+      await endExposures();
+    }
+    return { started: false as const, failure: null };
+  }
+  if (bird.status === "DRAFT") await tx.update(birdCampaigns).set({ campaignId: null, updatedAt: now }).where(eq(birdCampaigns.id, bird.id));
+  else if (bird.status === "ACTIVE") {
+    await tx.update(birdCampaigns).set({ status: "PAUSED", pausedAt: now, updatedAt: now }).where(eq(birdCampaigns.id, bird.id));
+    await endExposures();
+  }
+  return { started: false as const, failure: null };
+}
+
 export async function setBirdCampaignPaused(input: { actorId: string; id: string; paused: boolean; now?: Date }) {
   const now = input.now ?? new Date();
   return db.transaction(async (tx: Tx) => {
@@ -731,6 +930,8 @@ export async function cancelBirdDraft(actorId: string, id: string) {
   return db.transaction(async (tx: Tx) => {
     const current = await lockedOwnCampaign(tx, actorId, id);
     if (current.status !== "DRAFT") throw new BirdError(409, "NOT_DRAFT", "الحملة مدفوعة؛ يمكنك إيقافها مؤقتًا فقط.");
+    // A payment still pending is let go first: if it arrives later it is a refund review, never a start.
+    if (current.campaignId) await releasePendingBirdPayment(current.id, current.campaignId, "DRAFT_CANCELLED", tx);
     await tx.update(birdCampaigns).set({ status: "CANCELLED", updatedAt: new Date() }).where(eq(birdCampaigns.id, id));
     return true;
   });
@@ -773,10 +974,19 @@ export type BirdMerchantCard = {
   canPause: boolean;
   canResume: boolean;
   sandboxNote: string;
+  /**
+   * PR-A4: how «موافق» pays. PROVIDER: the provider's page for the server price, and the Bird starts
+   * only on its signed payment; `pending` while a page is open for this draft. WALLET: the sandbox
+   * wallet, as before.
+   */
+  payment: { mode: "PROVIDER" | "WALLET"; providerName: string | null; pending: boolean; checkoutUrl: string | null };
   updatedAt: string;
 };
 
-export async function birdMerchantCard(campaign: CampaignRow, market: Market, now = new Date()): Promise<BirdMerchantCard> {
+export async function birdMerchantCard(campaign: CampaignRow, market: Market, now = new Date(), checkoutUrl: string | null = null): Promise<BirdMerchantCard> {
+  const { promotionPaymentAvailability } = await import("../promotion-payments");
+  const availability = await promotionPaymentAvailability(market as any);
+  const provider = availability.available ? availability : null;
   const facts = await subjectFacts(db, campaign);
   const draftState = campaign.status === "DRAFT";
   const stored = draftState ? null : (campaign.priceBreakdown as (BirdPriceQuote & { charge?: BirdCharge }) | null);
@@ -849,10 +1059,13 @@ export async function birdMerchantCard(campaign: CampaignRow, market: Market, no
     missing: missing.map((key) => ({ key, label: MISSING_LABELS[key]! })),
     window: { startsAt: campaign.startsAt?.toISOString() ?? null, endsAt: campaign.endsAt?.toISOString() ?? null },
     rulesVersion: campaign.rulesVersion,
-    canApprove: draftState && !missing.length && shortfall === 0 && charge.kind !== "NO_RATE" && campaign.marketId === market.id,
+    canApprove: draftState && !missing.length && (provider ? true : shortfall === 0) && charge.kind !== "NO_RATE" && campaign.marketId === market.id,
     canPause: campaign.status === "ACTIVE",
     canResume: campaign.status === "PAUSED",
-    sandboxNote: "دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية. الجوائز يسلّمها المتجر عند الاسترداد ولا تُموَّل من أي محفظة.",
+    sandboxNote: provider
+      ? `الدفع في صفحة ${provider.displayName} الآمنة بسعر الخادم. لا يبدأ الطائر إلا بعد التأكيد الموقّع للدفع، دون تجديد تلقائي. الجوائز يسلّمها المتجر عند الاسترداد ولا تمر بجاسم.`
+      : "دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية. الجوائز يسلّمها المتجر عند الاسترداد ولا تُموَّل من أي محفظة.",
+    payment: { mode: provider ? "PROVIDER" : "WALLET", providerName: provider?.displayName ?? null, pending: draftState && Boolean(campaign.campaignId), checkoutUrl: draftState ? checkoutUrl : null },
     updatedAt: campaign.updatedAt.toISOString(),
   };
 }
