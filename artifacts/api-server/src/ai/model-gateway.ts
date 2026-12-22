@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
@@ -1324,6 +1325,21 @@ class GeminiGenerateContentGateway implements ConversationModelGateway {
   }
 }
 
+/**
+ * Workers AI reuses a cached prompt prefix (billed at the cached-input price) only when requests
+ * carry the same x-session-affinity key and so reach the same instance. The key is derived from
+ * the model alone: every turn shares the static instructions, and the key carries no user data.
+ */
+export function cloudflarePrefixCacheHeaders(baseURL: string | undefined, model: string): Record<string, string> | undefined {
+  if (!baseURL) return undefined;
+  try {
+    if (new URL(baseURL).hostname.toLowerCase() !== "api.cloudflare.com") return undefined;
+  } catch {
+    return undefined;
+  }
+  return { "x-session-affinity": `dinar-${createHash("sha256").update(model).digest("hex").slice(0, 16)}` };
+}
+
 function chatGateway(configuration: AIProviderConfiguration, env: NodeJS.ProcessEnv, fallback?: ConversationModelGateway) {
   // The Replit proxy and an OPENAI_COMPATIBLE endpoint have no public default: without a URL
   // (and a model) they are not configured.
@@ -1333,9 +1349,11 @@ function chatGateway(configuration: AIProviderConfiguration, env: NodeJS.Process
       "NOT_CONFIGURED",
       configuration.requestedModel,
     );
+  const affinity = cloudflarePrefixCacheHeaders(configuration.baseURL, configuration.requestedModel);
   const client = new OpenAI({
     apiKey: env[configuration.credentialName]!,
     ...(configuration.baseURL ? { baseURL: configuration.baseURL } : {}),
+    ...(affinity ? { defaultHeaders: affinity } : {}),
   });
   // The SDK deadline follows DINAR_MODEL_TIMEOUT_MS (default 25 s, as before), so a longer
   // configured turn is not cut short by a fixed client timeout.
