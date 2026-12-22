@@ -14,7 +14,9 @@ import { normalizeDomain } from "../connect/domains";
 import {
   connectError,
   externalDestination,
+  validateExternalUrl,
 } from "../connect/provider-registry";
+import { discoverMcpTools } from "../connect/mcp-catalog";
 import * as oauth from "../connect/oauth";
 import { syncConnectCatalog } from "../connect/catalog-pull";
 import { ConnectNetwork } from "../connect/network";
@@ -603,6 +605,8 @@ router.post("/connect/integrations/:id/api-tools", requireAuth, async (req, res)
     z.object({ source: z.literal("OPENAPI"), document: z.record(z.string(), z.unknown()) }).strict(),
     z.object({ source: z.literal("DISCOVER") }).strict(),
     z.object({ source: z.literal("GRAPHQL"), operations: z.array(z.unknown()).max(100) }).strict(),
+    // The connector's endpoint is an MCP server: its listed tools are proposed for review.
+    z.object({ source: z.literal("MCP") }).strict(),
   ]).parse(req.body);
   const market = await marketFor(req);
   await assertConnectPlan(req.actor!.id, market);
@@ -610,7 +614,14 @@ router.post("/connect/integrations/:id/api-tools", requireAuth, async (req, res)
   let proposed;
   if (body.source === "GRAPHQL") proposed = apiConnector.proposeGraphqlTools(body.operations);
   else if (body.source === "OPENAPI") proposed = apiConnector.proposeOpenApiTools(body.document);
-  else {
+  else if (body.source === "MCP") {
+    const [row] = await db.select().from(connectIntegrationsTable).where(eq(connectIntegrationsTable.id, id));
+    if (!row?.endpointUrl) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
+    await partners.connectAccess(req.actor!.id, market.id, row.partnerId, "OWNER");
+    const endpoint = new URL(validateExternalUrl(row.endpointUrl, [new URL(row.endpointUrl).hostname]));
+    const listed = await discoverMcpTools(connectNetworkFor(req) ?? new ConnectNetwork(), endpoint.href, endpoint.hostname, await vault.credentialHeaders(id));
+    proposed = apiConnector.proposeMcpTools(listed);
+  } else {
     const [row] = await db.select().from(connectIntegrationsTable).where(eq(connectIntegrationsTable.id, id));
     if (!row?.endpointUrl) throw connectError(404, "NOT_FOUND", "الموصل غير موجود");
     await partners.connectAccess(req.actor!.id, market.id, row.partnerId, "OWNER");

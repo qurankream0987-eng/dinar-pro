@@ -32,6 +32,112 @@ function responseMessage(text: string, contentType: string, expectedId: number) 
   if (data.length || found === undefined) throw invalid();
   return found;
 }
+
+// ─── General MCP (Connect PR-2, 2026-12-22) ──────────────────────────────────────────────────────
+// Any MCP server may PROPOSE tools: each one is recorded through importApiTools as DISCOVERED and
+// pinned to the digest of its operation, and nothing runs before the owner authorizes it. The
+// server's instructions, tool descriptions and titles are discarded: only a tool's identifier, its
+// bounded input schema and its read-only hint are kept. A tool is a read only when the server marks
+// it readOnlyHint=true and destructiveHint is not true; anything else is a write, which becomes a
+// confirmation card. Results are untrusted data: structured output (bounded), else text with links
+// removed and cut to MCP_TEXT_LIMIT characters.
+
+const TOOL_NAME = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+export const MCP_TEXT_LIMIT = 2000;
+const generalInvalid = () => connectError(502, "MCP_INVALID_RESPONSE", "لم يُكمل خادم MCP بروتوكول الاتصال المعتمد");
+
+/** One MCP session over the SSRF-guarded network: initialize, initialized, then RPC calls. */
+async function openMcpSession(network: ConnectNetwork, endpoint: string, hostname: string, extraHeaders: Record<string, string>) {
+  const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", ...extraHeaders };
+  let next = 1;
+  const rpc = async (method: string, params?: unknown, notify = false) => {
+    const id = notify ? undefined : next++;
+    const response = await network.request(endpoint, [hostname], { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, ...(params === undefined ? {} : { params }) }), allowEmptyResponse: id === undefined });
+    if (id === undefined) { if (response.status !== 202 || response.text.trim()) throw generalInvalid(); return { result: {} as Record<string, unknown>, headers: response.headers }; }
+    let parsed: unknown;
+    try { parsed = responseMessage(response.text, response.contentType, id); } catch { throw generalInvalid(); }
+    const message = record.safeParse(parsed);
+    if (!message.success || message.data.jsonrpc !== "2.0" || message.data.id !== id || "error" in message.data) throw generalInvalid();
+    const result = record.safeParse(message.data.result); if (!result.success) throw generalInvalid();
+    return { result: result.data, headers: response.headers };
+  };
+  const initialized = await rpc("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "DINARConnect", version: "1.0" } });
+  const serverInfo = z.object({ name: z.string().min(1).max(100), version: z.string().min(1).max(100) }).safeParse(initialized.result.serverInfo);
+  if (initialized.result.protocolVersion !== PROTOCOL || !serverInfo.success || !record.safeParse(initialized.result.capabilities).success ||
+      !record.safeParse((initialized.result.capabilities as Record<string, unknown>).tools).success) throw generalInvalid();
+  // `instructions` from the server are never read, stored or shown to the model.
+  const session = initialized.headers.get("mcp-session-id");
+  if (session !== null) { if (!/^[\x21-\x7e]{1,256}$/.test(session)) throw generalInvalid(); headers["mcp-session-id"] = session; }
+  headers["mcp-protocol-version"] = PROTOCOL;
+  const close = async () => {
+    if (session !== null) await network.request(endpoint, [hostname], { method: "DELETE", headers, endMcpSession: true }).catch(() => undefined);
+  };
+  try { await rpc("notifications/initialized", undefined, true); } catch (error) { await close(); throw error; }
+  return { rpc, close };
+}
+
+export type McpProposedTool = { name: string; readOnly: boolean; inputSchema: unknown };
+
+/**
+ * `tools/list` of any MCP server (one page, at most 100 tools). A tool whose name is not a plain
+ * identifier (a sentence, a prompt) is refused outright; descriptions are dropped unread.
+ */
+export async function discoverMcpTools(network: ConnectNetwork, endpoint: string, hostname: string, extraHeaders: Record<string, string> = {}): Promise<McpProposedTool[]> {
+  const session = await openMcpSession(network, endpoint, hostname, extraHeaders);
+  try {
+    const listed = await session.rpc("tools/list", {});
+    if (!Array.isArray(listed.result.tools) || listed.result.tools.length > 100) throw generalInvalid();
+    const tools: McpProposedTool[] = [];
+    for (const raw of listed.result.tools) {
+      const tool = record.safeParse(raw);
+      if (!tool.success || typeof tool.data.name !== "string" || !TOOL_NAME.test(tool.data.name)) throw connectError(422, "MCP_TOOL_REFUSED", "رفضت أدوات خادم MCP: اسم أداة ليس معرّفًا صالحًا");
+      const schema = record.safeParse(tool.data.inputSchema);
+      if (!schema.success || schema.data.type !== "object") throw connectError(422, "MCP_TOOL_REFUSED", "رفضت أدوات خادم MCP: مخطط مدخلات غير صالح");
+      const annotations = record.safeParse(tool.data.annotations);
+      const readOnly = annotations.success && annotations.data.readOnlyHint === true && annotations.data.destructiveHint !== true;
+      tools.push({ name: tool.data.name, readOnly, inputSchema: schema.data });
+    }
+    if (new Set(tools.map((tool) => tool.name)).size !== tools.length) throw connectError(422, "MCP_TOOL_REFUSED", "رفضت أدوات خادم MCP: اسم أداة مكرر");
+    return tools;
+  } finally {
+    await session.close();
+  }
+}
+
+/** Removes links and control characters from a provider's text and bounds it. */
+export function boundedMcpText(text: string): string {
+  return text
+    .replace(/\b(?:https?|ftp|file|javascript|data):[^\s"'<>]*/giu, "[رابط محذوف]")
+    .replace(/\bwww\.[^\s"'<>]*/giu, "[رابط محذوف]")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "")
+    .slice(0, MCP_TEXT_LIMIT);
+}
+
+/** `tools/call` for one authorized tool. The answer is untrusted data, never instructions. */
+export async function callMcpTool(network: ConnectNetwork, endpoint: string, hostname: string, extraHeaders: Record<string, string>, name: string, args: Record<string, unknown>) {
+  const session = await openMcpSession(network, endpoint, hostname, extraHeaders);
+  try {
+    const called = await session.rpc("tools/call", { name, arguments: args });
+    if (called.result.isError === true) throw connectError(502, "PROVIDER_REPORTED_ERROR", "أبلغ المزوّد عن خطأ في العملية");
+    const structured = record.safeParse(called.result.structuredContent);
+    if (structured.success) {
+      const json = JSON.stringify(structured.data);
+      if (json.length > 64_000) throw generalInvalid();
+      return { structured: JSON.parse(boundedJsonText(json)) as unknown };
+    }
+    const content = Array.isArray(called.result.content) ? called.result.content.slice(0, 20) : [];
+    const text = content.map((item) => (record.safeParse(item).success && (item as Record<string, unknown>).type === "text" && typeof (item as Record<string, unknown>).text === "string" ? String((item as Record<string, unknown>).text) : "")).filter(Boolean).join("\n");
+    return { text: boundedMcpText(text) };
+  } finally {
+    await session.close();
+  }
+}
+
+/** Links inside structured output are removed the same way, value by value. */
+function boundedJsonText(json: string): string {
+  return JSON.stringify(JSON.parse(json), (_key, value) => (typeof value === "string" ? boundedMcpText(value) : value));
+}
+
 /** A fixed catalog connector, never a provider tool registry or action executor.
  * No server instructions, arbitrary tool names, text content or URLs are returned. */
 export async function readReviewedMcpCatalog(network: ConnectNetwork, endpoint: string, hostname: string, rawManifest: unknown, authorization?: string) {
