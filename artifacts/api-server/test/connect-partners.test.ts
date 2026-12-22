@@ -1,7 +1,7 @@
 import { localObjectStorage } from "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID, randomBytes, createHash } from "node:crypto";
+import { randomUUID, randomBytes, createHash, createHmac } from "node:crypto";
 import { db, pool, users,businessOperatingProfiles,connectTeamPermissions,businessProfiles,businessMemberships,markets } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import app from "../src/app";
@@ -747,6 +747,87 @@ await test("STAGE3 API connector: OpenAPI proposes, owner authorizes, reads run,
     assert.equal(card.status, "CONFIRMATION_REQUIRED");
   } finally {
     delete process.env.DINAR_CONNECT_LIVE_CALLS;
+  }
+});
+await test("WH-01 signed webhook: the owner's secret is shown once; wrong signature 401, stale 401, replay once, reused id 409, no money fields, paused 403", async () => {
+  const created = await call(`/connect/partners/${partner.id}/integrations`, owner, { siteId: site.id, kind: "API", name: "موصل أحداث", endpointUrl: "https://catalog.partner.example/api", capabilities: ["CATALOG_READ"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/products/"] });
+  assert.equal(created.response.status, 201, created.text);
+  const id = created.data.id as string;
+  const previousVaultKey = process.env.DINAR_CONNECT_VAULT_KEY;
+  process.env.DINAR_CONNECT_VAULT_KEY = randomBytes(32).toString("base64");
+  const deliver = async (target: string, raw: string, headers: Record<string, string>) => {
+    const response = await fetch(`${base}/connect/integrations/${target}/webhooks`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: raw });
+    return { status: response.status, data: await response.json() as any };
+  };
+  const signed = (secret: string, body: unknown, at = Date.now()) => {
+    const raw = JSON.stringify(body);
+    return { raw, headers: { "x-dinar-timestamp": String(at), "x-dinar-signature": createHmac("sha256", secret).update(`${at}.${raw}`, "utf8").digest("hex") } };
+  };
+  const event = { eventId: "evt-1", type: "ORDER_STATUS_CHANGED", orderRef: "ord-77", status: "OUT_FOR_DELIVERY", occurredAt: new Date().toISOString() };
+  try {
+    // No secret (and not approved yet): the same 404 as an unknown id.
+    assert.equal((await deliver(id, JSON.stringify(event), {})).status, 404);
+    assert.equal((await deliver("no-such-integration", JSON.stringify(event), {})).status, 404);
+    assert.equal((await call(`/connect/integrations/${id}/webhook-secret`, owner, {})).response.status, 409, "only an approved connector gets a secret");
+    assert.equal((await call(`/admin/connect/integrations/${id}/review`, admin, { decision: "APPROVE", expectedRevision: created.data.revision, reason: "Webhook acceptance" })).response.status, 200);
+    assert.equal((await call(`/connect/integrations/${id}/webhook-secret`, other, {})).response.status, 404, "a stranger cannot issue a secret");
+    const issued = await call(`/connect/integrations/${id}/webhook-secret`, owner, {});
+    assert.equal(issued.response.status, 201, issued.text);
+    const secret = issued.data.secret as string;
+    assert.match(secret, /^whsec_[A-Za-z0-9_-]{43}$/);
+    const stored = (await pool.query("select ciphertext from connect_secrets where integration_id=$1 and kind='WEBHOOK_SIGNING' and revoked_at is null", [id])).rows;
+    assert.equal(stored.length, 1);
+    assert.ok(!stored[0].ciphertext.includes(secret), "sealed at rest");
+    assert.ok(!(await call(`/connect/integrations/${id}/api-tools`, owner)).text.includes(secret), "never shown again");
+    // Wrong secret, tampered body, stale timestamp: 401, nothing recorded.
+    const good = signed(secret, event);
+    assert.equal((await deliver(id, good.raw, signed("whsec_wrong", event).headers)).status, 401);
+    assert.equal((await deliver(id, good.raw.replace("OUT_FOR_DELIVERY", "DELIVERED"), good.headers)).status, 401, "the signature covers the exact bytes");
+    const stale = signed(secret, event, Date.now() - 6 * 60_000);
+    assert.equal((await deliver(id, stale.raw, stale.headers)).data.code, "EXPIRED_TIMESTAMP");
+    // A money field is not part of any event: refused even when correctly signed.
+    const priced = signed(secret, { ...event, eventId: "evt-price", unitPriceMinor: 1 });
+    assert.equal((await deliver(id, priced.raw, priced.headers)).status, 422);
+    // Accepted once; the provider's retry is acknowledged and changes nothing.
+    const first = await deliver(id, good.raw, good.headers);
+    assert.deepEqual([first.status, first.data], [200, { received: true, duplicate: false }]);
+    const again = signed(secret, event);
+    assert.deepEqual((await deliver(id, again.raw, again.headers)).data, { received: true, duplicate: true });
+    const reused = signed(secret, { ...event, status: "CANCELLED" });
+    assert.equal((await deliver(id, reused.raw, reused.headers)).status, 409, "an event id cannot be reused for other content");
+    const location = signed(secret, { eventId: "evt-2", type: "LOCATION_UPDATED", orderRef: "ord-77", latitude: 31.95, longitude: 35.91, occurredAt: new Date().toISOString() });
+    assert.equal((await deliver(id, location.raw, location.headers)).status, 200);
+    const seen = await call(`/connect/integrations/${id}/webhook-events`, owner);
+    assert.equal(seen.response.status, 200, seen.text);
+    assert.deepEqual(seen.data.events.map((item: any) => item.event.eventId), ["evt-2", "evt-1"]);
+    assert.ok(seen.data.events.every((item: any) => item.trusted === false));
+    assert.equal((await call(`/connect/integrations/${id}/webhook-events`, other)).response.status, 404, "a stranger cannot read another business's events");
+    // Rotation retires the old secret at once.
+    const rotated = (await call(`/connect/integrations/${id}/webhook-secret`, owner, {})).data.secret as string;
+    const old = signed(secret, { ...event, eventId: "evt-3" });
+    assert.equal((await deliver(id, old.raw, old.headers)).status, 401);
+    const fresh = signed(rotated, { ...event, eventId: "evt-3" });
+    assert.equal((await deliver(id, fresh.raw, fresh.headers)).status, 200);
+    // Paused (plan gate on, the owner's trial is over): nothing is recorded.
+    process.env.DINAR_CONNECT_PLAN_GATE = "true";
+    try {
+      const paused = signed(rotated, { ...event, eventId: "evt-4" });
+      assert.equal((await deliver(id, paused.raw, paused.headers)).data.code, "CONNECT_PAUSED");
+    } finally {
+      delete process.env.DINAR_CONNECT_PLAN_GATE;
+    }
+    assert.equal((await pool.query("select count(*)::int as n from connect_audit_events where action='CONNECT_WEBHOOK_EVENT' and details->>'integrationId'=$1", [id])).rows[0].n, 3);
+    // Connect hidden: the webhook path answers 404 like every other Connect path.
+    const wasEnabled = process.env.DINAR_CONNECT_ENABLED;
+    process.env.DINAR_CONNECT_ENABLED = "false";
+    try {
+      const hidden = signed(rotated, { ...event, eventId: "evt-5" });
+      assert.equal((await deliver(id, hidden.raw, hidden.headers)).status, 404);
+    } finally {
+      if (wasEnabled === undefined) delete process.env.DINAR_CONNECT_ENABLED; else process.env.DINAR_CONNECT_ENABLED = wasEnabled;
+    }
+  } finally {
+    if (previousVaultKey === undefined) delete process.env.DINAR_CONNECT_VAULT_KEY; else process.env.DINAR_CONNECT_VAULT_KEY = previousVaultKey;
   }
 });
 await test("MCP-01 any MCP server proposes tools: reads run after authorization, writes need a confirmation, a changed schema is a new unreviewed tool", async () => {

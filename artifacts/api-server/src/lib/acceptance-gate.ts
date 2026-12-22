@@ -8,6 +8,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
 
+const CONNECT_WEBHOOK_PATH = /^\/api\/connect\/integrations\/[A-Za-z0-9-]{1,80}\/webhooks$/u;
 const EXEMPT = new Set(["/api/healthz", "/api/readyz", "/api/whop/webhooks", "/api/billing/whop/webhook"]);
 const digest = (value: string) => createHash("sha256").update(value, "utf8").digest();
 
@@ -15,7 +16,8 @@ export function acceptanceGate(env: NodeJS.ProcessEnv = process.env) {
   return (req: Request, res: Response, next: NextFunction) => {
     const password = env.ACCEPTANCE_GATE_PASSWORD;
     if (!password || env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase() === "production") return next();
-    if (EXEMPT.has(req.path)) return next();
+    // Signed provider webhooks authenticate by signature; a provider cannot send the gate password.
+    if (EXEMPT.has(req.path) || CONNECT_WEBHOOK_PATH.test(req.path)) return next();
     const match = /^Basic\s+([A-Za-z0-9+/=]{1,1024})$/u.exec(req.headers.authorization ?? "");
     if (match) {
       const decoded = Buffer.from(match[1]!, "base64").toString("utf8");
