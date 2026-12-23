@@ -179,7 +179,11 @@ function contentSecurityPolicy() {
       ) ? "frame-ancestors 'self'" : directive,
     ),
     `connect-src ${browserConnectOrigins()}${googleClientId() ? ` ${GOOGLE_IDENTITY_ORIGIN}/gsi/` : ""}`,
-    ...(googleClientId() ? [`frame-src ${GOOGLE_IDENTITY_ORIGIN}/gsi/`] : []),
+    // In-chat checkout (DINAR_CONNECT_INLINE_CHECKOUT): a store's own https page may be framed in a
+    // card; which store is decided per tap from that store's own headers. Off: as before.
+    ...(process.env.DINAR_CONNECT_INLINE_CHECKOUT?.trim().toLowerCase() === "true"
+      ? ["frame-src 'self' https:"]
+      : googleClientId() ? [`frame-src ${GOOGLE_IDENTITY_ORIGIN}/gsi/`] : []),
   ].join("; ");
 }
 const PERMISSIONS_POLICY = [

@@ -525,10 +525,19 @@ router.post("/connect/outbound", requireAuth, async (req, res) => {
     resourceIds: [],
     expiresAt: new Date(Date.now() + 5 * 60_000),
   });
+  // In-chat checkout (DINAR_CONNECT_INLINE_CHECKOUT): only when the store's own page allows framing.
+  const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
+  let inlineCheckout = false;
+  if (connectInlineCheckoutEnabled()) {
+    const origin = `https://${req.get("host") ?? ""}`;
+    const target = await outboundTarget(req, market, { query: { kind: "CONNECT_OUTBOUND", ...destinationRecord, sourceResultSetId: source.id } }).catch(() => null);
+    inlineCheckout = target ? await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), target, origin) : false;
+  }
   res
     .status(201)
     .set("Cache-Control", "no-store")
     .json({
+      ...(inlineCheckout ? { inlineCheckout: true } : {}),
       openPath: `/api/connect/outbound/${id}`,
       tracking: attribution ? "CONSENTED" : "NOT_TRACKED",
       ...(attribution ?? {}),
@@ -574,33 +583,8 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
         },
   );
 });
-router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
-  if (Object.keys(req.query).length)
-    throw connectError(
-      400,
-      "UNSAFE_EXTERNAL_URL",
-      "لا تُقبل معاملات إعادة توجيه في رابط الإحالة.",
-    );
-  const market = await marketFor(req);
-  await assertMarketLegalCapability(market.id, "BROWSING");
-  const id = z.string().uuid().parse(req.params.id);
-  if (req.actor!.status !== "ACTIVE" || !isMarketAvailable(market))
-    throw connectError(
-      403,
-      "CONNECTION_UNAVAILABLE",
-      "الإحالة غير متاحة حاليًا.",
-    );
-  const link = await ownedResult(id, req.actor!.id, market.id);
-  if (
-    link.query.kind !== "CONNECT_OUTBOUND" ||
-    typeof link.query.providerId !== "string"
-  )
-    throw connectError(404, "CARD_UNAVAILABLE", "الرابط غير موجود.");
-  await ownedResult(
-    String(link.query.sourceResultSetId),
-    req.actor!.id,
-    market.id,
-  );
+/** The store page a Connect navigation record opens, re-checked now (shared by the redirect and the in-chat checkout). */
+async function outboundTarget(req: import("express").Request, market: Awaited<ReturnType<typeof marketFor>>, link: { query: Record<string, unknown> }): Promise<string> {
   let target: string;
   if (Array.isArray(link.query.publicCart)) {
     const { connectBuyWindowEnabled, publicCartPlan } = await import("../connect/public-catalog");
@@ -619,7 +603,7 @@ router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
     target = destination.url;
   } else if (typeof link.query.domain === "string")
     target = externalDestination(
-      link.query.providerId,
+      String(link.query.providerId),
       normalizeDomain(link.query.domain),
     );
   else {
@@ -653,6 +637,36 @@ router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
     await publicConnectAddresses(destination.host, dnsFor(req));
     target = destination.url;
   }
+  return target;
+}
+router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
+  if (Object.keys(req.query).length)
+    throw connectError(
+      400,
+      "UNSAFE_EXTERNAL_URL",
+      "لا تُقبل معاملات إعادة توجيه في رابط الإحالة.",
+    );
+  const market = await marketFor(req);
+  await assertMarketLegalCapability(market.id, "BROWSING");
+  const id = z.string().uuid().parse(req.params.id);
+  if (req.actor!.status !== "ACTIVE" || !isMarketAvailable(market))
+    throw connectError(
+      403,
+      "CONNECTION_UNAVAILABLE",
+      "الإحالة غير متاحة حاليًا.",
+    );
+  const link = await ownedResult(id, req.actor!.id, market.id);
+  if (
+    link.query.kind !== "CONNECT_OUTBOUND" ||
+    typeof link.query.providerId !== "string"
+  )
+    throw connectError(404, "CARD_UNAVAILABLE", "الرابط غير موجود.");
+  await ownedResult(
+    String(link.query.sourceResultSetId),
+    req.actor!.id,
+    market.id,
+  );
+  const target = await outboundTarget(req, market, link);
   res
     .set({
       "Cache-Control": "no-store",
