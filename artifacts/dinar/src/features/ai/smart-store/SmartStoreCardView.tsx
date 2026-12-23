@@ -8,6 +8,7 @@
  * - The interactive stage (SmartStage) draws the option groups it covers; they are not repeated.
  * - Notched Royal Blue & Gold header, 44px touch controls, reserved In-Chat Payment slot.
  */
+import { resolveAssetUrl } from "@/asset-url";
 import { memo, useState } from "react";
 import { Link } from "wouter";
 import {
@@ -51,7 +52,7 @@ function HeroGallery({ section }: { section: Extract<SmartSection, { kind: "HERO
       <div className="relative overflow-hidden rounded-2xl border border-amber-400/30 bg-gradient-to-b from-slate-900/90 to-[#061325] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_12px_28px_-10px_rgba(0,0,0,0.45)]">
         <figure className="relative m-0">
           <img
-            src={current.url}
+            src={resolveAssetUrl(current.url)}
             alt={current.alt}
             loading="lazy"
             className="aspect-[4/3] w-full object-cover transition-transform duration-300"
@@ -101,7 +102,7 @@ function HeroGallery({ section }: { section: Extract<SmartSection, { kind: "HERO
                     : "border-border/70 opacity-70 hover:opacity-100"
                 }`}
               >
-                <img src={item.url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                <img src={resolveAssetUrl(item.url)} alt="" loading="lazy" className="h-full w-full object-cover" />
               </button>
             );
           })}
@@ -195,7 +196,7 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
               )}
               <div className="mb-2 aspect-square w-full overflow-hidden rounded-xl bg-muted/50">
                 <img
-                  src={product.media.url}
+                  src={resolveAssetUrl(product.media.url)}
                   alt={product.media.alt}
                   loading="lazy"
                   className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
@@ -218,7 +219,7 @@ function Section({ section, card, send }: { section: SmartSection; card: SmartSt
           <div className="flex items-start gap-3">
             {/* The product's own photo when the card has no gallery (the picture always leads). */}
             {section.media[0] && !card.sections.some((item) => item.kind === "HERO_GALLERY") && card.presentation?.stage !== "PRODUCT_STUDIO" && (
-              <img src={section.media[0].url} alt={section.media[0].alt} loading="lazy" className="size-20 shrink-0 rounded-xl border border-amber-400/25 object-cover" />
+              <img src={resolveAssetUrl(section.media[0].url)} alt={section.media[0].alt} loading="lazy" className="size-20 shrink-0 rounded-xl border border-amber-400/25 object-cover" />
             )}
             <h4 className="min-w-0 text-base font-bold leading-snug text-foreground">{section.title}</h4>
           </div>

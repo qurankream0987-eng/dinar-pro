@@ -3,6 +3,7 @@
  * every read; the client only renders it. Buttons send the party's own words back to Jassim, so
  * every change goes through the same server-side consent checks as typed messages.
  */
+import { resolveAssetUrl } from "@/asset-url";
 import { useState } from "react";
 import { Timeline } from "./surface/primitives";
 import { deriveDealStages } from "./deal-card-stages";
@@ -281,7 +282,7 @@ export function DealCardPanel({
 
       {/* Product & Total Summary */}
       <div className="mt-3 flex gap-3">
-        {card.imageUrl ? <img src={card.imageUrl} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" /> : null}
+        {card.imageUrl ? <img src={resolveAssetUrl(card.imageUrl)} alt="" className="h-16 w-16 shrink-0 rounded-xl object-cover" loading="lazy" /> : null}
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium">{card.title || card.items[0]?.title}</p>
           <p className="mt-1 text-lg font-semibold tabular-nums">

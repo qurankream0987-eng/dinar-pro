@@ -1,3 +1,4 @@
+import { resolveAssetUrl } from "@/asset-url";
 import React, { memo } from "react";
 import { CheckCircle2, Globe, Store, User } from "lucide-react";
 import { resolveDomainBlueprint, type StoreSector } from "./domain-blueprints";
@@ -55,7 +56,7 @@ export const SmartStoreHeader = memo(function SmartStoreHeader({
       <div className="flex min-w-0 items-center gap-2.5">
         {logoUrl ? (
           <img
-            src={logoUrl}
+            src={resolveAssetUrl(logoUrl)}
             alt={storeName}
             loading="lazy"
             className="h-9 w-9 shrink-0 rounded-lg object-cover border border-border/60"

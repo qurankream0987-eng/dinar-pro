@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { and, eq } from "drizzle-orm";
 import app from "../src/app";
-import { db, negotiations, pool, saleReports, users } from "@workspace/db";
+import { db, negotiations, offers, pool, saleReports, users } from "@workspace/db";
 import { getModelGatewayCallCount } from "../src/ai/model-gateway";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -79,6 +79,9 @@ test("CFB-01 a buyer finds an offer, sees its photos, contacts the seller by tel
   }, seller.cookie);
   assert.equal(created.status, 201, created.raw);
   const listingId = created.data.id as string;
+  const [stored] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
+  const photos = [stored!.data.imageUrl, ...(stored!.data.imageUrls ?? [])] as string[];
+  assert.equal(new Set(photos).size, 3, "three different uploaded photos");
   const [account] = await db.select({ normalizedPhone: users.normalizedPhone }).from(users).where(eq(users.id, seller.id));
 
   const calls = getModelGatewayCallCount();
@@ -93,7 +96,7 @@ test("CFB-01 a buyer finds an offer, sees its photos, contacts the seller by tel
       cwd: `${process.cwd()}/../dinar`,
       env: {
         ...process.env, CF_WEB_BASE: web.baseUrl, CF_API_ORIGIN: origin, CF_BUYER_COOKIE: buyer.cookie, CF_UI_RESULT_PATH: resultPath, CF_SCREENSHOT_DIR: shots,
-        CF_TITLE: title, CF_LISTING_ID: listingId, CF_SELLER_PHONE: account!.normalizedPhone!, CF_EXTRA_PHONE: "+962791234567",
+        CF_TITLE: title, CF_LISTING_ID: listingId, CF_PHOTOS: JSON.stringify(photos), CF_SELLER_PHONE: account!.normalizedPhone!, CF_EXTRA_PHONE: "+962791234567",
       },
       timeout: 600_000,
       maxBuffer: 20 * 1024 * 1024,

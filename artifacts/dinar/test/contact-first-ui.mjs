@@ -12,7 +12,7 @@ import { createRecorder, openUser } from "./sc-ui-session.mjs";
  *   4. «تأكيدات البيع» lists the buyer's own question; «نعم» records the buyer's answer only;
  *   5. an English request («contact the seller») keeps the same card and links.
  * Measured at 320, 390, 768 and 1440 px (RTL, no horizontal scroll, named touch targets).
- * The fixture photo host is served locally (1×1 PNG); nothing leaves the machine.
+ * The seller's photos are real uploads in the loopback storage; nothing leaves the machine.
  */
 const env = (name) => {
   const value = process.env[name];
@@ -40,10 +40,10 @@ try {
   const buyer = await openUser(browser, { webBase, apiOrigin, cookie: env("CF_BUYER_COOKIE"), label: "buyer", recorder });
   const page = buyer.page;
   currentPage = page;
-  recorder.allowedHosts.add("images.example.test");
-  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
-  await buyer.context.route("https://images.example.test/**", (route) => route.fulfill({ status: 200, contentType: "image/png", body: PNG }));
   await buyer.newConversation();
+
+  // The seller's uploaded photos in the stored order; the card must ask the storage route for them.
+  const photos = JSON.parse(env("CF_PHOTOS"));
 
   // 1. Search: the result's action is contacting the seller; no cart button.
   const results = await buyer.say(`أبي ${title}`);
@@ -64,15 +64,15 @@ try {
   assert.ok(await card.locator(`a[href="tel:${extraPhone}"]`).count() > 0, "the extra consented number is a tel: link too");
   const main = card.locator('[data-testid="surface-gallery-main"]');
   await main.waitFor();
-  assert.match(await main.getAttribute("src"), /vacuum-main/, "the seller's main photo first");
+  assert.match(await main.getAttribute("src"), new RegExp(`^/api/storage${photos[0]}$`), "the seller's main photo first");
   assert.ok(await main.evaluate((img) => img.complete && img.naturalWidth > 0), "the photo is loaded");
   const position = card.locator('[data-testid="surface-gallery-position"]');
   assert.equal((await position.innerText()).replace(/\s+/g, ""), "1/3");
   await card.locator('[data-testid="surface-gallery-next"]').click();
-  assert.match(await main.getAttribute("src"), /vacuum-side/, "next keeps the seller's order");
+  assert.match(await main.getAttribute("src"), new RegExp(`^/api/storage${photos[1]}$`), "next keeps the seller's order");
   assert.equal((await position.innerText()).replace(/\s+/g, ""), "2/3");
   await card.locator('[data-testid="surface-gallery-thumb-3"]').click();
-  assert.match(await main.getAttribute("src"), /vacuum-box/);
+  assert.match(await main.getAttribute("src"), new RegExp(`^/api/storage${photos[2]}$`));
   assert.match(await card.innerText(), /65\.000 JOD|65 JOD/u, "the declared price");
   outcome.steps.push("contact card: carousel (1/3 → 2/3 → 3), two tel: links, declared price");
 

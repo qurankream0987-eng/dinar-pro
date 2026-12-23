@@ -41,6 +41,11 @@ const id = z.string().uuid();
 
 router.use("/jassim-bird", (req, res, next) => {
   if (!jassimBirdEnabled()) {
+    // The app asks these two on every load: a switched-off Bird is an ordinary answer, not an error.
+    if (req.method === "GET" && (req.path === "/current" || req.path === "/guest")) {
+      res.json({ status: "NONE", reason: "DISABLED" });
+      return;
+    }
     res.status(404).json({ error: "Not found" });
     return;
   }
