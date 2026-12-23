@@ -17,7 +17,7 @@ import type { UniversalCard } from "@workspace/api-zod/connect";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
 import { ConnectNetwork } from "./network";
 import { connectError } from "./provider-registry";
-import { readWebsiteCatalog, shopifyCartRefs } from "./website-catalog";
+import { connectWooCartEnabled, readWebsiteCatalog, shopifyCartRefs, wooCartRefs } from "./website-catalog";
 import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
 import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
 
@@ -71,10 +71,12 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
   if (limited) return { status: "UNREADABLE", reason: "قرأت هذا المتجر مرات كثيرة خلال ساعة؛ حاول لاحقًا." };
   let observation;
   let cartRefs: Record<string, string> = {};
+  let wooRefs: Record<string, string> = {};
   let signals: { platform?: string; platformLabel?: string; mcpAdvertised: boolean } = { mcpAdvertised: false };
   try {
     observation = await readWebsiteCatalog(input.network ?? new ConnectNetwork(), input.pageUrl, { hostname: input.hostname, allowedPathPrefixes: ["/"], categoryId: "other" }, (html) => {
       if (connectBuyWindowEnabled()) cartRefs = shopifyCartRefs(html, input.hostname);
+      if (connectBuyWindowEnabled() && connectWooCartEnabled() && !Object.keys(cartRefs).length) wooRefs = wooCartRefs(html, input.hostname);
       const detected = detectStoreFromUrlAndSignals({ rawUrl: input.pageUrl, partnerSeed: "", htmlSnippet: html });
       signals = {
         ...(detected.ok && detected.discovery.platform !== "GENERIC_STORE" ? { platform: detected.discovery.platform, platformLabel: detected.discovery.platformLabelAr } : {}),
@@ -87,7 +89,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
     return { status: "UNREADABLE", reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
   }
   const items: PublicCatalogItem[] = observation.items
-    .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : {}) }))
+    .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : wooRefs[item.targetPath] ? { cartRef: wooRefs[item.targetPath], cartKind: "WOO" as const } : {}) }))
     .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
     .slice(0, 100);
   if (!items.length) return { status: "UNREADABLE", reason: "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف." };
@@ -282,10 +284,15 @@ export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLin
     const item = row.items[line.index];
     const url = item ? publicItemUrl(row.hostname, item.targetPath) : null;
     if (!item || !url) throw connectError(404, "CARD_UNAVAILABLE", "أحد المنتجات لم يعد متاحًا");
-    return { ...line, title: item.title, url, cartRef: item.cartRef && /^\d{1,20}$/.test(item.cartRef) ? item.cartRef : null };
+    return { ...line, title: item.title, url, cartRef: item.cartRef && /^\d{1,20}$/.test(item.cartRef) ? item.cartRef : null, cartKind: item.cartKind === "WOO" ? "WOO" as const : "SHOPIFY" as const };
   });
-  const cartUrl = items.every((item) => item.cartRef)
-    ? `https://${row.hostname}/cart/${items.map((item) => `${item.cartRef}:${item.quantity}`).join(",")}`
-    : null;
+  const allRefs = items.every((item) => item.cartRef);
+  const kinds = new Set(items.map((item) => item.cartKind));
+  // WooCommerce core adds one product per link; a basket of several opens product by product.
+  const cartUrl = !allRefs || kinds.size !== 1
+    ? null
+    : kinds.has("WOO")
+      ? (connectWooCartEnabled() && items.length === 1 ? `https://${row.hostname}/?add-to-cart=${items[0]!.cartRef}&quantity=${items[0]!.quantity}` : null)
+      : `https://${row.hostname}/cart/${items.map((item) => `${item.cartRef}:${item.quantity}`).join(",")}`;
   return { catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, cartUrl, items };
 }

@@ -3509,6 +3509,60 @@ await test("buy window: one tap opens an unverified store's own cart pre-filled 
   }
 });
 
+await test("WooCommerce one tap (DINAR_CONNECT_WOO_CART): a simple product opens the store's own «?add-to-cart=» link; several products open one by one", async () => {
+  const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  const { wooCartRefs } = await import("../src/connect/website-catalog");
+  const loop = (host: string, path: string, id: string, type = "simple") => `<li class="product"><a href="https://${host}${path}" class="woocommerce-LoopProduct-link">x</a><a href="?add-to-cart=${id}" data-quantity="1" class="button product_type_${type} add_to_cart_button ajax_add_to_cart" data-product_id="${id}">أضف</a></li>`;
+  // Pure: WooCommerce pages only, simple products only, same host only, one id per product.
+  assert.deepEqual(wooCartRefs(loop("w.example", "/product/a/", "7").replace("woocommerce-LoopProduct-link", "card"), "w.example"), {}, "not a WooCommerce page");
+  assert.deepEqual(
+    wooCartRefs(`<body class="woocommerce">${loop("w.example", "/product/a/", "7")}${loop("w.example", "/product/v/", "8", "variable")}${loop("evil.example", "/product/e/", "9")}</body>`, "w.example"),
+    { "/product/a/": "7" },
+  );
+  assert.deepEqual(
+    wooCartRefs(`<html class="woocommerce"><link rel="canonical" href="https://w.example/product/s/"><form class="cart"><button type="submit" name="add-to-cart" value="42" class="single_add_to_cart_button">شراء</button></form>`, "w.example"),
+    { "/product/s/": "42" }, "a single simple product page",
+  );
+  const chat = async (actor: Actor) => {
+    const conversation = await call("/ai/conversations", actor, {});
+    return async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, actor, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      return { payload: ((done?.assistantMessage?.blocks ?? []) as any[]).find((b) => b.payload?.universalCards)?.payload, text: turn.text };
+    };
+  };
+  const word = `كوب${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const host = `woo-${randomUUID().slice(0, 8)}.shop.example`;
+  const node = (name: string, path: string) => ({ "@type": "Product", name, url: `https://${host}${path}`, offers: { "@type": "Offer", price: "3.000", priceCurrency: "JOD", availability: "https://schema.org/InStock" } });
+  const page = `<!doctype html><body class="woocommerce"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [node(`${word} خزف`, "/product/clay/"), node(`${word} زجاج`, "/product/glass/")] })}</script><ul>${loop(host, "/product/clay/", "101")}${loop(host, "/product/glass/", "102")}</ul></body>`;
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW", "DINAR_CONNECT_WOO_CART"] as const;
+  const previous = keys.map((key) => process.env[key]);
+  try {
+    for (const key of keys) process.env[key] = "true";
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(page, { headers: { "content-type": "text/html" } }) }) });
+    await (await chat(other))(`اربط متجري https://${host}/shop`);
+    const row = (await pool.query("select items from connect_public_catalogs where hostname = $1", [host])).rows[0];
+    assert.deepEqual(row.items.map((i: any) => [i.cartRef, i.cartKind]).sort(), [["101", "WOO"], ["102", "WOO"]]);
+    const review = (await call("/admin/connect/public-catalogs", admin)).data.queue.find((q: any) => q.hostname === host);
+    assert.equal((await call(`/admin/connect/public-catalogs/${review.catalogId}/review`, admin, { decision: "LIST", expectedDigest: review.snapshotDigest })).response.status, 200);
+    const found = await (await chat(owner))(`ابحث لدى الشركاء عن ${word}`);
+    const cards = found.payload.universalCards.cards.filter((c: any) => c.title.includes(word));
+    assert.equal(cards.length, 2, found.text.slice(0, 300));
+    const cart = (lines: unknown) => call("/connect/public-cart", owner, { resultSetId: found.payload.resultSetId, lines });
+    const clay = cards.find((c: any) => c.title.includes("خزف"));
+    const one = await cart([{ cardId: clay.id, quantity: 2 }]);
+    assert.equal(one.data.mode, "STORE_CART", one.text);
+    const opened = await fetch(base.replace(/\/api$/, "") + one.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+    assert.equal(opened.headers.get("location"), `https://${host}/?add-to-cart=101&quantity=2`);
+    assert.equal((await cart(cards.map((c: any) => ({ cardId: c.id, quantity: 1 })))).data.mode, "ONE_BY_ONE", "WooCommerce core adds one product per link");
+    delete process.env.DINAR_CONNECT_WOO_CART;
+    assert.equal((await cart([{ cardId: clay.id, quantity: 1 }])).data.mode, "ONE_BY_ONE", "off: the product page, as before");
+  } finally {
+    keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
+    setStoreLinkNetworkForTests({});
+  }
+});
+
 await test("site-ownership review: with DINAR_CONNECT_SITE_REVIEW a verified site plus the admin's partner review is enough, without business documents", async () => {
   const { connectBusinessEligible } = await import("../src/connect/partners");
   // Pure: document-verified always; with the flag any business the admin has not rejected or suspended.
