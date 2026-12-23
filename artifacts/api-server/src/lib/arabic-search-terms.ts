@@ -56,7 +56,7 @@ const LEXICON: readonly (readonly string[])[] = [
   // Everyday and dialect names of the same thing (held-out H-DIA misses): exact equivalents only.
   ["سيكل", "دراجه", "دراجة", "بسكليت", "بايسكل"], ["فراخ", "دجاج", "فروج"], ["لوقو", "لوجو", "لوغو", "شعار", "logo"],
   ["ترجمه", "ترجمة", "يترجم", "مترجم", "ترجمات"], ["تلفزيون", "تلفاز", "شاشه", "شاشة", "tv"], ["عربيه", "عربية", "سياره", "سيارة"],
-  ["تويوتا", "toyota"],
+  ["تويوتا", "toyota"], ["كنب", "كنبه", "كنبة", "صوفا", "sofa"],
   ["كيبل", "كيبلات", "كابل", "كابلات", "سلك", "اسلاك", "cable"], ["اكله", "اكلة", "وجبه", "وجبة"],
   ["محمول", "لابتوب", "laptop"], ["ثينك", "think", "thinkpad"], ["سمارت", "ذكي", "smart"],
   ["تبريد", "مكيف", "تكييف", "مكيفات"], ["كونسول", "console", "بلايستيشن", "playstation", "اكسبوكس", "xbox"],
@@ -146,8 +146,15 @@ export function isRequestOnly(tokens: readonly string[]): boolean {
 /** Drops words that describe the request rather than the item, unless nothing would remain. */
 export function itemTokens(tokens: readonly string[]): string[] {
   const kept = tokens.filter((token) => !REQUEST_WORDS.has(token));
-  return kept.length ? kept : [...tokens];
+  const items = kept.length ? kept : [...tokens];
+  // «غسالة ملابس», «مكيف هواء»: the second word only repeats what the first already means, and most
+  // sellers leave it out. «غسالة صحون» is a different thing and keeps both words.
+  return items.filter((token, index) => !REDUNDANT_PAIRS.some(([head, rest]) => rest.test(token) && index > 0 && head.test(items[index - 1]!)));
 }
+const REDUNDANT_PAIRS: readonly (readonly [RegExp, RegExp])[] = [
+  [/^(?:ال)?غسال(?:ة|ه|ات)$/u, /^(?:ال)?ملابس$/u],
+  [/^(?:ال)?مكيف(?:ات)?$/u, /^(?:ال)?هواء?$/u],
+];
 
 /**
  * «لمقهى», «لتغليف»: a word carrying the purpose particle لـ says what the buyer needs the item

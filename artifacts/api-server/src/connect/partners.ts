@@ -63,6 +63,7 @@ import {
   categoryById,
   categoryIsRestricted,
 } from "../lib/marketplace-categories";
+import { tokenVariants } from "../lib/arabic-search-terms";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import {
   normalizeWebsiteHost,
@@ -1650,6 +1651,30 @@ export function searchTokens(query: string) {
   };
   return [...new Set(foldSearchText(query).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter((word) => word.length >= 2).map(stem))].slice(0, 6);
 }
+/** DINAR_CONNECT_SEARCH_SYNONYMS (off by default): connected stores also match everyday Arabic synonyms. */
+export function connectSearchSynonymsEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_SEARCH_SYNONYMS?.trim().toLowerCase() === "true";
+}
+/**
+ * Pure: per query word, what may appear in the text. Off: the stem anywhere, as before. With
+ * synonyms on, a pattern: a word starting with the stem, or a whole word from the marketplace's own
+ * word list, so «موبايل» also finds «هاتف» and «ساعة» no longer finds «مساعد». A word with digits
+ * (a model number) keeps the plain match. The pattern reads the same in JavaScript and PostgreSQL.
+ */
+export function searchTokenForms(query: string, synonyms = connectSearchSynonymsEnabled()): { stem: string; pattern: string | null }[] {
+  if (!synonyms) return searchTokens(query).map((stem) => ({ stem, pattern: null }));
+  const words = foldSearchText(query).replace(/[^\p{L}\p{N}\s]/gu, " ").split(" ").filter((word) => word.length >= 2);
+  return [...new Set(words)].slice(0, 6).flatMap((word): { stem: string; pattern: string | null }[] => {
+    const stem = searchTokens(word)[0];
+    if (!stem) return [];
+    if (!/^[ء-يa-z]+$/u.test(stem)) return [{ stem, pattern: null }];
+    const forms = [...new Set(tokenVariants(word).map(foldSearchText))].filter((form) => /^[ء-يa-z]{3,}$/u.test(form)).slice(0, 40);
+    return [{ stem, pattern: `(^|[^ء-يa-z0-9])[وفبلك]?(ال)?(${stem}${forms.length ? `|(${forms.join("|")})(ه|ات|ي|يه)?($|[^ء-يa-z0-9])` : ""})` }];
+  });
+}
+export function matchesTokenForms(foldedText: string, tokens: ReturnType<typeof searchTokenForms>): boolean {
+  return tokens.every(({ stem, pattern }) => (pattern === null ? foldedText.includes(stem) : new RegExp(pattern, "u").test(foldedText)));
+}
 function foldedSql(column: ReturnType<typeof sql>) {
   return sql`translate(regexp_replace(lower(${column}), ${ARABIC_MARKS}, '', 'g'), 'أإآىة', 'ااايه')`;
 }
@@ -1721,9 +1746,10 @@ export async function discoverConnectCatalog(
           ? [
               // Search S2: Arabic spelling folded on both sides, every word must appear, and
               // optionally only the named businesses.
-              ...searchTokens(needle).map(
-                (token) => sql`position(${token} in ${foldedSql(sql`${connectOffers.title} || ' ' || ${connectOffers.description} || ' ' || ${businessProfiles.displayName} || ' ' || coalesce(${marketplaceCategories.label}, '')`)})>0`,
-              ),
+              ...searchTokenForms(needle).map(({ stem, pattern }) => {
+                const text = foldedSql(sql`${connectOffers.title} || ' ' || ${connectOffers.description} || ' ' || ${businessProfiles.displayName} || ' ' || coalesce(${marketplaceCategories.label}, '')`);
+                return pattern === null ? sql`position(${stem} in ${text})>0` : sql`${text} ~ ${pattern}`;
+              }),
               ...(options.businessIds ? [inArray(connectPartners.id, options.businessIds.length ? options.businessIds : ["-"])] : []),
               // Search S3: only live deals (no end, or an end still ahead).
               ...(options.dealsOnly ? [sql`${connectOffers.deal} IS NOT NULL AND (${connectOffers.deal} ->> 'endsAt' IS NULL OR (${connectOffers.deal} ->> 'endsAt')::timestamptz > now())`] : []),

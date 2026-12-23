@@ -5,6 +5,7 @@
  * this adapter only keeps the buyer's stated constraints in the persisted result set,
  * re-ranks with transparent signals, and hands a chosen listing to the F0 action layer.
  */
+import { nearestByMeaning } from "./semantic-recall";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -13,6 +14,7 @@ import type { SearchFilter, SearchSort } from "@workspace/api-zod/marketplace-sc
 import type { marketFor } from "../lib/markets";
 import type { ListingRecord } from "../lib/dinar-data";
 import { categorySchema, listMarketplaceCategories } from "../lib/marketplace-categories";
+import { searchFilterDefinition } from "@workspace/api-zod/marketplace-schemas";
 import { composeSearchPage, publishedListingCities, searchMarketplaceListings, searchMarketplaceListingsSplit } from "../lib/marketplace-listings";
 
 /** How many organic results a conversational search shows; the labelled ad unit is extra. */
@@ -377,6 +379,15 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
       }
     }
   }
+  // Phase 2: still nothing by words — the nearest listings by meaning, under the same conditions.
+  let nearMeaning = false;
+  if (!matching.length && state.search) {
+    const ids = await nearestByMeaning(market.id, state.search);
+    if (ids.length)
+      matching = matchesPreferences(await searchMarketplaceListings(market, { search: "", allowedIds: ids, conversational: true, filters, sponsoredPlacement: false, limit: ORGANIC_PAGE,
+        ...(filters.some((filter) => searchFilterDefinition(undefined, filter.field) === undefined) && state.categoryId ? { categoryId: state.categoryId } : {}) }));
+    nearMeaning = matching.length > 0;
+  }
   let listings: ListingRecord[];
   let reasons: Record<string, string[]> = {};
   if (sponsoredView) {
@@ -401,7 +412,7 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
   const adUnit = listings.filter((listing) => listing.isSponsored);
   listings = listings.filter((listing) => !listing.isSponsored);
   const directCount = listings.length;
-  const complements = directCount ? await complementListings(market, state.search, new Set([...listings, ...adUnit].map((listing) => listing.id))) : [];
+  const complements = directCount && !nearMeaning ? await complementListings(market, state.search, new Set([...listings, ...adUnit].map((listing) => listing.id))) : [];
   listings = [...listings, ...complements.map((entry) => entry.listing), ...adUnit];
   const kept = Object.fromEntries(listings.filter((listing) => reasons[listing.id]).map((listing) => [listing.id, reasons[listing.id]!]));
   const notes = [
@@ -413,7 +424,7 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
   ].filter(Boolean);
   const message = [
     widenedCategory ? `لم أجد اسم «${state.search}» في النص؛ هذه عروض فئة «${widenedCategory}» التي تطابق الشروط، وقد تتضمن أنواعًا أخرى. ` : broadenedFrom?.length ? `خففت كلمات الوصف «${broadenedFrom.join("، ")}» فقط؛ بقيت شروط السعر والحالة واللون والمقاس كما طلبتها.` : "",
-    directCount
+    nearMeaning ? "لم أجد عروضًا تطابق كلماتك، وهذه أقرب النتائج في المعنى ضمن شروطك؛ قد لا تكون ما تريده تمامًا." : directCount
       ? `وجدت ${directCount} ${directCount === 1 ? "عرضًا" : "عروض"} داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}.`
       : `لم أجد عروضًا مطابقة داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}. جرّب إزالة أحد الشروط.`,
     RANKING_TEXT[state.ranking],
@@ -427,6 +438,7 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
     kind: "SEARCH",
     query: {
       ...(broadenedFrom ? { broadenedFrom } : {}),
+      ...(nearMeaning ? { nearMeaning: true } : {}),
       search: state.search,
       category: null,
       categoryId: state.categoryId ?? null,

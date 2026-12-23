@@ -3118,6 +3118,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             ? recommendationText(toolResult.query, toolResult.listings.length)
           : typeof (toolResult.query.buyer as { message?: unknown } | undefined)?.message === "string"
             ? String((toolResult.query.buyer as { message: string }).message)
+          : toolResult.listings.length && toolResult.query.nearMeaning === true
+            ? `لم أجد عروضًا تطابق كلماتك، وهذه ${toolResult.listings.length === 1 ? "أقرب نتيجة" : `أقرب ${toolResult.listings.length} نتائج`} في المعنى داخل جاسم. قد لا تكون ما تريده تمامًا؛ راجع التفاصيل من البطاقات.`
           : toolResult.listings.length && typeof toolResult.query.widenedFromCategory === "string"
             ? `لم أجد عروضًا مطابقة في تصنيف «${toolResult.query.widenedFromCategory}»، فعرضت ${toolResult.listings.length} عروض من تصنيفات أخرى تطابق كلماتك.`
           : toolResult.listings.length && Array.isArray(toolResult.query.broadenedFrom)

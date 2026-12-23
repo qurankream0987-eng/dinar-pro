@@ -53,8 +53,8 @@ const RULES: Array<{ id: UnavailableCapability; pattern: RegExp; answer: string 
   },
 ];
 
-/** «أبي أحد يصمم لي شعارًا», «أريد مصمم …»: hiring a person for image work is a service search, not a request to Jassim. */
-const HIRES_SOMEONE = /(?:^|\s)(?:[أا]بي|[أا]بغ[ىي]|[أا]ريد|بدي|[أا]حتاج|محتاج|[أا]بحث\s+عن|[أا]دور(?:\s+على)?)\s+(?:لي\s+)?(?:[أا]حد[اًا]*|حدا|شخص[اًا]*|مصمم[ةه]?|رسام[ةه]?|مصور[ةه]?)(?=\s|$)/u;
+/** «أبي أحد يصمم لي شعارًا», «أريد مصمم …», «مين يصمم شعارات»: hiring a person for image work is a service search, not a request to Jassim. */
+const HIRES_SOMEONE = /(?:^|\s)(?:[أا]بي|[أا]بغ[ىي]|[أا]ريد|بدي|[أا]حتاج|محتاج|[أا]بحث\s+عن|[أا]دور(?:\s+على)?)\s+(?:لي\s+)?(?:[أا]حد[اًا]*|حدا|شخص[اًا]*|مصمم[ةه]?|رسام[ةه]?|مصور[ةه]?)(?=\s|$)|(?:^|\s)(?:مين|منو|من)\s+(?:اللي\s+)?(?:يصمم|يرسم|يسوي|يعمل|يصور|يعدل|بيصمم|بيرسم|بيعمل)/u;
 
 export function unavailableCapability(message: string): { id: UnavailableCapability; answer: string } | undefined {
   const text = message.replace(/\s+/gu, " ").trim();
