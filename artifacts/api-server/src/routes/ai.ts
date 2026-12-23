@@ -334,6 +334,8 @@ const SurfaceBlock = z.object({
     cardPresentation: CardPresentationSchema.optional(),
     sellerInsight: z.record(z.string(), z.unknown()).optional(),
     universalCards: UniversalCardsPayloadSchema.optional(),
+    // Buy window (DINAR_CONNECT_BUY_WINDOW): the chat may offer a one-tap basket for unverified stores.
+    publicBasket: z.literal(true).optional(),
     // Business AI: one connected-store tool use (read data is untrusted; a write is a confirmation card).
     connectToolResult: z.record(z.string(), z.unknown()).optional(),
     connectWorkflow: z.record(z.string(), z.unknown()).optional(),
@@ -2793,6 +2795,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         cardPresentation: toolResult.cardPresentation,
         sellerInsight: toolResult.sellerInsight,
         universalCards: toolResult.universalCards,
+        ...((toolResult as { publicBasket?: unknown }).publicBasket === true ? { publicBasket: true as const } : {}),
         connectToolResult: toolResult.connectToolResult,
         // Connect is hidden before launch (owner decision): no workflow card reaches the chat.
         ...(connectWorkflowCardEnabled() ? { connectWorkflow: toolResult.connectWorkflow } : {}),

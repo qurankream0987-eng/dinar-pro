@@ -1128,7 +1128,7 @@ function ResultBlock({
   if (block.type === "SURFACE" && block.payload.universalCards)
     return (
       <Suspense fallback={<SurfaceLoading />}>
-        <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} />
+        <UniversalCards payload={block.payload.universalCards} resultSetId={block.payload.resultSetId} publicBasket={(block.payload as { publicBasket?: unknown }).publicBasket === true} />
       </Suspense>
     );
   if (block.type === "SURFACE" && block.payload.delivery)

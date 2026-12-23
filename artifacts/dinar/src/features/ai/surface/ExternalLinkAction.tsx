@@ -6,6 +6,7 @@ import {
 import type { SurfaceAction } from "@workspace/api-zod/surface-composition";
 import { api } from "@/account/Account";
 import { Button, buttonClass } from "@/ui/Button";
+import { ReturnPrompt, useReturnPrompt } from "./ReturnPrompt";
 
 /** A user gesture prepares an owner-scoped server destination. No model URL is ever opened. */
 export function ExternalLinkAction({
@@ -20,6 +21,7 @@ export function ExternalLinkAction({
   const [tracking, setTracking] = useState(false);
   const [termsBusy, setTermsBusy] = useState(false);
   const [termsNotice, setTermsNotice] = useState("");
+  const returning = useReturnPrompt();
   const loadTerms = async () => {
     if (termsBusy) return;
     setTermsBusy(true);
@@ -75,6 +77,7 @@ export function ExternalLinkAction({
         throw new Error("تعذر التحقق من وجهة الرابط.");
       if (popup) popup.location.replace(path);
       else setFallback(path);
+      if ((result as { returnPrompt?: unknown }).returnPrompt === true) returning.arm();
     } catch (caught) {
       popup?.close();
       setTracking(false);
@@ -154,6 +157,9 @@ export function ExternalLinkAction({
         >
           متابعة إلى المزوّد في نافذة جديدة
         </a>
+      )}
+      {returning.shown && (
+        <ReturnPrompt store="المتجر" onReopen={() => { returning.dismiss(); void open(); }} onDone={() => undefined} />
       )}
       {error && (
         <p role="alert" className="mt-2 text-sm text-destructive">

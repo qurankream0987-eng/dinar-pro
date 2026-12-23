@@ -113,6 +113,7 @@ export async function connectPartnerSearchTurn(
         surface: "CONNECT_RESULTS",
         resultSetId: randomUUID(),
         universalCards: payload,
+        ...(await publicBasketFlag(payload)),
         prompt: payload.cards.length
           ? "هذه عروض الشركاء المتاحة. الشراء والدفع خارج جاسم."
           : "لا توجد عروض شركاء معتمدة مطابقة حاليًا؛ لم أختلق عروضًا أو أسعارًا.",
@@ -326,4 +327,10 @@ export async function connectBusinessSearchTurn(market: ConnectMarket, businesse
       listings: [],
     },
   };
+}
+
+/** Buy window (DINAR_CONNECT_BUY_WINDOW): tells the chat it may offer a one-tap basket for unverified stores. */
+async function publicBasketFlag(payload: { cards: { providerId?: string }[] }) {
+  const { connectBuyWindowEnabled, isPublicCatalogCard } = await import("./public-catalog");
+  return connectBuyWindowEnabled() && payload.cards.some((card) => isPublicCatalogCard(card.providerId)) ? { publicBasket: true } : {};
 }

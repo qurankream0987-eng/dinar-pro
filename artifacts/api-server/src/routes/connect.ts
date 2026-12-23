@@ -534,7 +534,45 @@ router.post("/connect/outbound", requireAuth, async (req, res) => {
       ...(attribution ?? {}),
       checkoutLocation: "EXTERNAL",
       internalOrderCreated: false,
+      ...((await import("../connect/public-catalog")).connectBuyWindowEnabled() ? { returnPrompt: true } : {}),
     });
+});
+// Connect buy window: one tap to pay for an unverified store's basket on the store's own site.
+router.post("/connect/public-cart", requireAuth, async (req, res) => {
+  const { connectBuyWindowEnabled, publicCartPlan } = await import("../connect/public-catalog");
+  if (!connectBuyWindowEnabled()) throw connectError(404, "NOT_FOUND", "غير متاح");
+  const body = z.object({
+    resultSetId: z.string().uuid(),
+    lines: z.array(z.object({ cardId: z.string().min(1).max(80), quantity: z.number().int().min(1).max(20) }).strict()).min(1).max(20),
+  }).strict().parse(req.body);
+  const market = await marketFor(req);
+  await assertMarketLegalCapability(market.id, "BROWSING");
+  if (req.actor!.status !== "ACTIVE" || !isMarketAvailable(market))
+    throw connectError(403, "CONNECTION_UNAVAILABLE", "السلة غير متاحة في سياق الحساب الحالي.");
+  if (await consumeRateLimit([{ scope: "connect-outbound-actor", value: req.actor!.id }], 60, 20))
+    throw connectError(429, "RATE_LIMITED", "طلبات كثيرة؛ حاول لاحقًا.");
+  const source = await ownedResult(body.resultSetId, req.actor!.id, market.id);
+  if (source.query.kind !== "CONNECT") throw connectError(404, "CARD_UNAVAILABLE", "السلة غير موجودة.");
+  const shown = new Set(UniversalCardsPayloadSchema.parse(source.query.universalCards).cards.map((card) => card.id));
+  if (body.lines.some((line) => !shown.has(line.cardId))) throw connectError(404, "CARD_UNAVAILABLE", "منتج ليس من هذه النتائج.");
+  const plan = await publicCartPlan(market, body.lines);
+  const record = async (extra: Record<string, unknown>) => {
+    const id = randomUUID();
+    await db.insert(aiResultSets).values({
+      id, conversationId: source.conversationId, marketId: source.marketId, messageId: source.messageId,
+      query: { kind: "CONNECT_OUTBOUND", providerId: plan.providerId, sourceResultSetId: source.id, ...extra },
+      resourceIds: [], expiresAt: new Date(Date.now() + 15 * 60_000),
+    });
+    return `/api/connect/outbound/${id}`;
+  };
+  res.status(201).set("Cache-Control", "no-store").json(
+    plan.cartUrl
+      ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId }), checkoutLocation: "EXTERNAL", internalOrderCreated: false }
+      : {
+          mode: "ONE_BY_ONE", hostname: plan.hostname, checkoutLocation: "EXTERNAL", internalOrderCreated: false,
+          items: await Promise.all(plan.items.map(async (item) => ({ title: item.title, quantity: item.quantity, openPath: await record({ publicCardId: item.cardId, sourceCardId: item.cardId }) }))),
+        },
+  );
 });
 router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
   if (Object.keys(req.query).length)
@@ -564,7 +602,15 @@ router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
     market.id,
   );
   let target: string;
-  if (typeof link.query.publicCardId === "string") {
+  if (Array.isArray(link.query.publicCart)) {
+    const { connectBuyWindowEnabled, publicCartPlan } = await import("../connect/public-catalog");
+    if (!connectBuyWindowEnabled()) throw connectError(404, "CARD_UNAVAILABLE", "الرابط غير موجود.");
+    const plan = await publicCartPlan(market, link.query.publicCart as { cardId: string; quantity: number }[]);
+    if (plan.providerId !== link.query.providerId || !plan.cartUrl)
+      throw connectError(404, "CARD_UNAVAILABLE", "سلة المتجر لم تعد متاحة؛ أعد البحث.");
+    await publicConnectAddresses(plan.hostname, dnsFor(req));
+    target = plan.cartUrl;
+  } else if (typeof link.query.publicCardId === "string") {
     const { publicCatalogDestination } = await import("../connect/public-catalog");
     const destination = await publicCatalogDestination(market, link.query.publicCardId);
     if (destination.providerId !== link.query.providerId)
