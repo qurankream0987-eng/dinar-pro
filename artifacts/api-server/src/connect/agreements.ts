@@ -25,6 +25,7 @@ import {
   assertConnectAdmin,
   connectAccess,
   connectAudit,
+  connectBusinessEligible,
   connectDigest,
   connectOfferDestination,
   type ConnectActor,
@@ -99,7 +100,7 @@ export async function proposeConnectAgreement(
       throw connectError(404, "NOT_FOUND", "الشريك غير متاح لمقترح مستقل");
     if (
       row.partner.status !== "APPROVED" ||
-      row.business.verificationStatus !== "VERIFIED"
+      !connectBusinessEligible(row.business.verificationStatus)
     )
       throw connectError(
         409,
@@ -188,7 +189,7 @@ export async function acceptConnectAgreement(
     simulationOnly(terms);
     if (
       access.partner.status !== "APPROVED" ||
-      access.business.verificationStatus !== "VERIFIED"
+      !connectBusinessEligible(access.business.verificationStatus)
     )
       throw connectError(
         409,
