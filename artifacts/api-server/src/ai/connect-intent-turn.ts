@@ -18,6 +18,14 @@ import { marketCapabilityProfiles } from "../connect/capability-profile";
 import { connectTracking, parseRequestFrom, quoteLine, startConnectRequest } from "../connect/request-flow";
 import type { ConnectMarket } from "../connect/partners";
 import { foldArabicLetters } from "./arabic-normalization";
+import { assertConnectTestDependencyInjection, type ConnectNetwork } from "../connect/network";
+
+let injectedNetwork: ConnectNetwork | undefined;
+/** Tests only (disposable DB): the network the chat's Connect requests and tracking use. */
+export function setConnectRequestNetworkForTests(network: ConnectNetwork | undefined) {
+  assertConnectTestDependencyInjection();
+  injectedNetwork = network;
+}
 
 type Turn = { tool: string; version: 1; result: ToolResult };
 
@@ -110,7 +118,7 @@ const REFUSALS: Record<string, string> = {
 export async function executeConnectRequestTurn(input: { actorId: string; market: ConnectMarket; message: string }): Promise<Turn | null> {
   const text = foldArabicLetters(input.message).replace(/ة/g, "ه").replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
   if (TRACK.test(text)) {
-    const entries = await connectTracking({ actorId: input.actorId, market: input.market });
+    const entries = await connectTracking({ actorId: input.actorId, market: input.market, network: injectedNetwork });
     if (!entries.length) return advice("لا توجد لديك طلبات عبر النشاطات المربوطة بجاسم كونكت.");
     const lines = entries.map((entry, index) =>
       entry.kind === "MANUAL"
@@ -121,7 +129,7 @@ export async function executeConnectRequestTurn(input: { actorId: string; market
   }
   const parsed = parseRequestFrom(input.message);
   if (!parsed) return null;
-  const outcome = await startConnectRequest({ actorId: input.actorId, market: input.market, businessName: parsed.businessName, request: parsed.request });
+  const outcome = await startConnectRequest({ actorId: input.actorId, market: input.market, businessName: parsed.businessName, request: parsed.request, network: injectedNetwork });
   switch (outcome.status) {
     case "NOT_A_REQUEST":
       return advice("لم أفهم الطلب. اكتب مثلًا: «اطلب من <اسم النشاط>: وصلني من … إلى …».");

@@ -125,6 +125,13 @@ export function campaignOrdinalIn(text: string): number | null {
   for (const [pattern, index] of ORDINALS) if (pattern.test(text)) return index;
   return null;
 }
+// «كم بقي / كم يوم / كم مرة» also asks about stock, delivery or the AI allowance: it is a campaign
+// question only when the sentence names the campaign or ad, or is the bare «كم بقي؟» itself.
+const REMAINING_OR_COUNT = /(?:^|\s)كم\s*(?:بقي|متبقي|يوم|مره|مرات)/u;
+const NAMES_CAMPAIGN = /حمله|حملتي|حملاتي|حملات|اعلان|ترويج|ممول/u;
+const BARE_REMAINING = /^كم\s+(?:يوم\s+)?(?:بقي|متبقي)$/u;
+/** «ألغي الإعلان المسودة» discards an unpublished listing draft; it is not a paid campaign. */
+const LISTING_DRAFT = /(?:^|\s)(?:ال)?اعلان\s+(?:ال)?مسوده(?:\s|$)|(?:^|\s)(?:ال)?مسوده\s+(?:ال)?اعلان(?:\s|$)/u;
 const CONFIRM_STOP = /^(?:نعم|اجل|اكيد|تمام|موافق|اوقفها|اوقفيه|الغيها|الغيه|نعم\s+اوقفها|نعم\s+الغها)$/u;
 const CANCEL_STOP = /^(?:لا|لا\s+توقف|الغ\s+الطلب|تراجع|خلاص\s+لا|مش\s+الان)$/u;
 
@@ -162,6 +169,7 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
     const index = campaignOrdinalIn(text);
     return { kind: "RESUME_CAMPAIGN", ...(index ? { index } : {}) };
   }
+  if (STOP.test(text) && LISTING_DRAFT.test(text)) return null;
   if (STOP.test(text)) {
     const index = campaignOrdinalIn(text);
     return { kind: "STOP_CAMPAIGN", ...(index ? { index } : {}) };
@@ -187,7 +195,8 @@ export function adsCampaignAction(message: string): AdsConversationAction | null
   // A question about this campaign's own numbers is a details request: the answer comes from the
   // recorded events, never from an estimate.
   if (
-    /(?:كم)\s*(?:بقي|متبقي|يوم|مره|مرات|نقره|نقرات|ظهور|ظهورات|تفاعل)|(?:ظهر|ظهور|نقرات|نقر|تفاعل)\s*(?:حملتي|الحمله)|(?:نتائج|اداء)\s*(?:حملتي|الحمله)/u.test(
+    (REMAINING_OR_COUNT.test(text) && (NAMES_CAMPAIGN.test(text) || BARE_REMAINING.test(text))) ||
+    /(?:كم)\s*(?:نقره|نقرات|ظهور|ظهورات|تفاعل)|(?:ظهر|ظهور|نقرات|نقر|تفاعل)\s*(?:حملتي|الحمله)|(?:نتائج|اداء)\s*(?:حملتي|الحمله)/u.test(
       text,
     )
   )

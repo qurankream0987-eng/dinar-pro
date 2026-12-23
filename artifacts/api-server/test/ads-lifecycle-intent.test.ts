@@ -15,6 +15,12 @@ test("ACC-01: «كم بقي على انتهاء حملتي» asks for the campai
 test("ACC-02: the recorded numbers are a details question, not a new campaign", () => {
   assert.deepEqual(adsCampaignAction("كم مرة ظهر إعلاني؟"), { kind: "CAMPAIGN_DETAILS" });
   assert.deepEqual(adsCampaignAction("كم نقرة سجلت حملتي؟"), { kind: "CAMPAIGN_DETAILS" });
+  assert.deepEqual(adsCampaignAction("كم يوم متبقي للحملة؟"), { kind: "CAMPAIGN_DETAILS" });
+  assert.deepEqual(adsCampaignAction("كم بقي؟"), { kind: "CAMPAIGN_DETAILS" });
+  // The same words about anything else are not a campaign question.
+  for (const other of ["كم متبقي من رسائلي اليوم؟", "كم يوم يستغرق التوصيل؟", "كم بقي من المخزون؟", "كم مرة أقدر أستخدم جاسم؟"]) assert.equal(adsCampaignAction(other), null, other);
+  assert.equal(adsCampaignAction("ألغي الإعلان المسودة"), null, "a listing draft, not a paid campaign");
+  assert.deepEqual(adsCampaignAction("ألغي الإعلان"), { kind: "STOP_CAMPAIGN" });
   assert.deepEqual(adsCampaignAction("شو نتائج حملتي؟"), { kind: "CAMPAIGN_DETAILS" });
 });
 
