@@ -46,7 +46,7 @@ import { defaultMarketplaceCategoryRules } from "@workspace/api-zod/marketplace-
 import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
 import { uploadListingPhoto } from "./listing-photo-fixture";
-import { storedPublicListingPhoto } from "./listing-photo-fixture";
+import { restoreSeededPhotos, storedPublicListingPhoto } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -334,15 +334,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
 
     const fixtureIdByKey = new Map<string, string>();
     const fixturePhoto = await storedPublicListingPhoto(buyerId);
-    // The seed ran in its own process with its own test object store: put its rows' photos in this
-    // one, so a card that shows a seeded listing can load its image.
-    const restored = new Set<string>(); // one seller's rows share a photo
-    for (const row of await db.select({ sellerId: offers.sellerId, data: offers.data }).from(offers)) {
-      const name = /^\/objects\/listing-photos\/[^/]+\/([^/]+)\.png$/u.exec(String((row.data as { imageUrl?: unknown }).imageUrl ?? ""))?.[1];
-      if (!name || restored.has(name)) continue;
-      restored.add(name);
-      await storedPublicListingPhoto(row.sellerId, name);
-    }
+    await restoreSeededPhotos();
     for (const { marketId, listing } of phase1DevelopmentListings) {
       const market = marketById.get(marketId);
       assert.ok(market, `missing configured market ${marketId}`);
