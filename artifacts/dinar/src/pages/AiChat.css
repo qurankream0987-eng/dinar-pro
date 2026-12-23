@@ -1302,12 +1302,13 @@ body:has(.dinar-chatgpt) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: var(--chat-ink-2);
+  color: rgb(226 236 250 / .92);
   font-size: 12px;
   font-weight: 650;
   letter-spacing: 0;
 }
-.ai-context-hero h2 { margin: 3px 0 0; color: var(--chat-ink); font-size: 20px; font-weight: 750; line-height: 1.35; overflow-wrap: anywhere; }
+/* The hero is always darkened from below, in both themes, so its text is always light. */
+.ai-context-hero h2 { margin: 3px 0 0; color: #f5f9ff; font-size: 20px; font-weight: 750; line-height: 1.35; overflow-wrap: anywhere; }
 .ai-context-criteria { display: grid; gap: 8px; }
 .ai-context-criteria li {
   display: flex;
@@ -2606,6 +2607,8 @@ body:has(.dinar-chatgpt) {
   border: 1px solid var(--ds-border-strong); border-radius: var(--ds-r-lg);
   background: var(--ds-raised); color: var(--ds-text);
 }
+/* A surface that holds one panel is that panel: no frame inside a frame. */
+.dinar-chatgpt .ai-surface > .ds-panel:only-child { padding: 0; border: 0; background: none; box-shadow: none; }
 .dinar-chatgpt .ds-panel .ds-facts { margin-top: var(--ds-2); }
 .dinar-chatgpt .ds-panel .ds-actions { margin-top: var(--ds-3); }
 
@@ -3153,12 +3156,14 @@ body:has(.dinar-chatgpt) {
   max-width: 100%;
 }
 
+/* At the edge the cards start from, so on a wide screen it stays with its card. */
 .ds-continuity-toolbar {
   display: flex;
-  justify-content: flex-end;
+  justify-content: flex-start;
   min-width: 0;
 }
 
+.ds-card-hide-inline-btn.ds-card-hide-inline-btn { border-color: transparent; }
 .ds-card-hide-btn,
 .ds-card-hide-inline-btn {
   display: inline-flex;
