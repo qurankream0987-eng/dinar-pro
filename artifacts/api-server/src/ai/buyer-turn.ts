@@ -20,7 +20,7 @@ import { composeSearchPage, publishedListingCities, searchMarketplaceListings, s
 /** How many organic results a conversational search shows; the labelled ad unit is extra. */
 const ORGANIC_PAGE = 24;
 import { parseMinorUnits } from "../lib/market-pricing";
-import { boundedItemRelaxation, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
+import { boundedItemRelaxation, isDescriptiveOnly, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
 import { storedSponsoredIds } from "../lib/recommendations";
 import { complementListings, complementNote, directResultIds } from "../lib/complements";
 import { CONTACT_FIRST_MESSAGE, cartDealsEnabled, commerceMode } from "../lib/commerce-mode";
@@ -130,6 +130,25 @@ const CORRECTION_LEAD = /^(?:(?:لا|لأ)\s+){0,2}(?:(?:غلطت|عفوا|سو�
  * bound), «خلها لين 400», «لحد 400», «ما يزيد عن 300». The whole message must be the ceiling.
  */
 const CEILING = /^(?:(?:طيب|طب|خلاص|بس|خلها|خليها|خله|خليه|خلي|يعني)\s+)*(?:(?:ما|مو|مش|لا)\s+(?:ابي|ابغي|بدي|اريد|اقدر|بقدر|ودي)\s+(?:ادفع\s+)?(?:اكثر|اكتر|ازيد|فوق)\s+(?:من\s+|عن\s+)?|(?:لين|الين|لغايه|لحد|الي|حتي|بحد\s+اقصي|ميزانيتي)\s+|(?:ما|لا)\s+(?:يزيد|يتعدي)\s+(?:عن\s+)?)(\d+(?:\.\d+)?)(?:\s*(الف|الاف))?(?:\s+(?:دينار|ريال|درهم|جنيه|بس|فقط))?$/u;
+/** «شيل المدينة», «أي لون», «بدون سقف سعر»: one condition is taken off the current list, the rest stay. */
+const DROP_CONDITION = /^(?:(?:طيب|طب|خلاص|بس)\s+)*(?:شيل|الغ|الغي|احذف|امسح|بدون|بلا|من\s+غير|باي|اي|كل)\s+(?:(?:شرط|فلتر|تحديد|سقف)\s+)?(?:ال)?(مدينه|مدن|منطقه|مناطق|سعر|اسعار|سقف|ميزانيه|لون|الوان|مقاس|مقاسات|حاله)$/u;
+const CONDITION_FIELDS: { word: RegExp; filters: string[]; state: ("maxPrice" | "targetPrice" | "color" | "size" | "condition")[] }[] = [
+  { word: /^(?:مد|من)/u, filters: ["city", "area"], state: [] },
+  { word: /^(?:سعر|اسعار|سقف|ميزانيه)$/u, filters: ["price"], state: ["maxPrice", "targetPrice"] },
+  { word: /^(?:لون|الوان)$/u, filters: ["color"], state: ["color"] },
+  { word: /^مقاس/u, filters: ["size"], state: ["size"] },
+  { word: /^حاله$/u, filters: ["condition"], state: ["condition"] },
+];
+/** The search without the named condition, or undefined when it had none of that kind. */
+function withoutCondition(state: BuyerState, text: string): BuyerState | undefined {
+  const word = text.match(DROP_CONDITION)?.[1];
+  const rule = word ? CONDITION_FIELDS.find((candidate) => candidate.word.test(word)) : undefined;
+  if (!rule) return undefined;
+  const next: BuyerState = { ...state, filters: state.filters.filter((filter) => !rule.filters.includes(filter.field)) };
+  for (const key of rule.state) delete next[key];
+  const changed = next.filters.length < state.filters.length || rule.state.some((key) => state[key] !== undefined);
+  return changed ? next : undefined;
+}
 /** «نفس الشي بس ارخص من الثاني»: the current search, priced below a listing in view. */
 const CHEAPER_THAN = /^(?:(?:نفس|زي|مثل)\s+(?:ال)?(?:شي|شيء|مواصفات|نوع|اشي)\s+)?(?:(?:بس|لكن|بس يكون|بشرط)\s+)?(?:ابي\s+)?(?:ال)?ارخص\s+(?:من\s+)?(منه|منها|\S+)$/u;
 /** «جهز الطلب», «حضر لي الطلب»: a purchase review for the listing in view, never an order. */
@@ -866,6 +885,17 @@ export async function executeBuyerTurn(input: {
     return executeRegisteredTool("searchListings", JSON.stringify({ query: additive[1] }), { conversationId: input.conversationId, market: input.market, actorId });
   }
 
+  // «وطاولة طعام» after a search: one more product. Taken only when every word is in a published
+  // listing, so a sentence that merely starts with و goes on to the ordinary paths.
+  const oneMore = set && latest?.id === set.id ? text.match(/^و(\S{3,}(?:\s+\S+){0,2})$/u)?.[1] : undefined;
+  if (oneMore && !positionsIn(oneMore).length && !/\d/u.test(oneMore)) {
+    const found = await searchMarketplaceListings(input.market, { search: oneMore, conversational: true, viewerId: actorId });
+    if (found.some((listing) => !listing.isSponsored) && itemTokens(normalizeSearch(oneMore).split(/\s+/u)).length > 0 && !isDescriptiveOnly(itemTokens(normalizeSearch(oneMore).split(/\s+/u)))) {
+      const { executeRegisteredTool } = await import("./tool-registry");
+      return executeRegisteredTool("searchListings", JSON.stringify({ query: oneMore }), { conversationId: input.conversationId, market: input.market, actorId });
+    }
+  }
+
   if (CHEAPEST.test(text) && set && /^(?:اي واحد|ايهم|ايهن|مين|منو|اياهم)\s/u.test(text)) {
     const current = await searchMarketplaceListings(input.market, { search: "", allowedIds: set.resourceIds, conversational: true, sponsoredPlacement: false });
     const priced = current.filter((listing) => listing.unitPrice !== null).sort((a, b) => Number(a.unitPrice) - Number(b.unitPrice));
@@ -1059,6 +1089,8 @@ export async function executeBuyerTurn(input: {
     }
     const raisedCeiling = asked.match(/^(?:طيب\s+)?(?:ارفعها|ارفعه|زيدها|خلها)\s+(?:لـ?\s*|الي\s+)?(\d+(?:\.\d+)?)$/u);
     if (raisedCeiling) return {tool:"buyerRefine",version:1,result:await runBuyerSearch(input.market,{...state,filters:state.filters.filter(f=>!(f.field==="price"&&["eq","lt","lte"].includes(f.operator))),targetPrice:undefined,maxPrice:Number(raisedCeiling[1])})};
+    const without = latest?.id === set?.id ? withoutCondition(state, asked) : undefined;
+    if (without) return { tool: "buyerRefine", version: 1, result: await runBuyerSearch(input.market, without) };
     const ceiling = asked.match(CEILING) ?? asked.match(/^(?:خلها|خليها|خليه|خله)\s+(\d+(?:\.\d+)?)(?:\s*(الف|الاف))?$/u);
     if (ceiling) {
       const value = Number(ceiling[1]) * (ceiling[2] ? 1000 : 1);

@@ -12,7 +12,9 @@ import { executeContactFirstTurn } from "./contact-first-turns";
 import { executeRequestTurn } from "./request-turns";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
+  draftIsCurrentTask,
   hasResumableListingDraft,
+  statedPrice,
   hasActiveListingDraft,
   isDraftContactChoice,
   hasPendingListingPhotoSuggestions,
@@ -493,14 +495,17 @@ async function resolveConversationReference(
     if (recent.some((set) => StoredSearchQuery.safeParse(set.query ?? {}).data?.categoryId))
       for (const category of await listMarketplaceCategories())
         categoryNames.set(category.id, [category.label, ...(category.aliases ?? [])].join(" "));
-    const earlier = recent.find((set) => {
+    // The buyer's own words name the search; category names («ايفون» is also an electronics alias)
+    // decide only when no search used those words.
+    const matches = (byCategory: boolean) => recent.find((set) => {
       // The topic may be the current one («خلينا نرجع للجوالات» after a side question): re-running it is still right.
       if (set.expiresAt && set.expiresAt.getTime() <= Date.now()) return false;
       const stored = StoredSearchQuery.safeParse(set.query ?? {});
-      const topic = stored.success ? `${stored.data.search ?? ""} ${stored.data.categoryId ? categoryNames.get(stored.data.categoryId) ?? "" : ""}` : "";
+      const topic = stored.success ? `${stored.data.search ?? ""} ${byCategory && stored.data.categoryId ? categoryNames.get(stored.data.categoryId) ?? "" : ""}` : "";
       const words = contextText(topic).replace(/ى/g, "ي").split(/\s+/u).map(topicStem).filter((word) => word.length >= 3);
       return wanted.some((want) => words.some((word) => word.startsWith(want) || want.startsWith(word)));
     });
+    const earlier = matches(false) ?? matches(true);
     if (earlier) {
       const stored = StoredSearchQuery.safeParse(earlier.query ?? {});
       if (stored.success)
@@ -611,6 +616,8 @@ async function resultReferenceCorrection(conversationId: string, message: string
   const words = foldArabicLetters(stripped).replace(/[؟?!.،,؛;:()«»"']+/gu, " ").split(/\s+/u).filter(Boolean);
   const wants = words.filter((word) => REFERENCE_WANT.test(word)).length;
   const others = words.filter((word) => !REFERENCE_WANT.test(word)).length - 1;
+  // «الأرخص أول», «الأحدث أول»: an order for the list, not the first item of it.
+  if (words.some((word) => /^(?:ال)?(?:ارخص|اغلي|اغلى|احدث|اقدم|اقل|اعلي|اعلى|جديد|قديم)$/u.test(word))) return undefined;
   // Exactly the ordinal, optionally one noun («الطاولة») and a want verb; anything more is a new request.
   if (others > 1 || (!corrected && others === 0 && !wants)) return undefined;
   const [latest] = await db
@@ -1609,8 +1616,9 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     context.actorId &&
     !context.imageObjectPaths?.length &&
     context.location === undefined &&
-    draftFieldEdit(context.message) &&
-    (await hasResumableListingDraft(context.conversationId))
+    (draftFieldEdit(context.message)
+      ? await hasResumableListingDraft(context.conversationId)
+      : statedPrice(context.message) !== undefined && (await draftIsCurrentTask(context.conversationId)))
   ) {
     const openReview = await openPublishReview({ conversationId: context.conversationId, market: context.market, actorId: context.actorId });
     const result = await listingDraft(context.conversationId, context.message, "SELL", [], options.photoSuggestionProvider, context.actorId);

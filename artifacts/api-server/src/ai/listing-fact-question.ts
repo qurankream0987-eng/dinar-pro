@@ -24,6 +24,7 @@ import {
   listMarketplaceCategories,
 } from "../lib/marketplace-categories";
 import type { ToolResult } from "./tool-registry";
+import { resolveReference } from "./action-foundation";
 import { latestListingSet, normalizeBuyerText, notice } from "./buyer-turn";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { draftListingQuestion } from "./inquiry-turn";
@@ -433,7 +434,13 @@ export async function executeListingFactQuestion(input: FactInput): Promise<Turn
 async function listingPriceAnswer(input: FactInput, text: string): Promise<Turn | null> {
   const set = await listingSetFor(input);
   if (!set?.resourceIds.length) return null;
-  const position = positionIn(text.split(/\s+/u), set.resourceIds.length);
+  let position = positionIn(text.split(/\s+/u), set.resourceIds.length);
+  // «افتح الأول» then «كم سعره؟»: the listing the buyer just opened, when it is in this list.
+  if (position === undefined && PRICE_PRONOUN.test(text) && input.actorId) {
+    const focused = await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message: "هذا" });
+    const index = focused ? set.resourceIds.indexOf(focused.resourceId) : -1;
+    if (index >= 0) position = index + 1;
+  }
   if (position === undefined)
     return PRICE_PRONOUN.test(text)
       ? notice(`عن أي عرض تسأل؟ لديك ${set.resourceIds.length} نتائج؛ اكتب مثلًا «الأول كم سعره؟».`)
