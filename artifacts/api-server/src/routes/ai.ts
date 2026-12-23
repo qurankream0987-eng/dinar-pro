@@ -336,6 +336,8 @@ const SurfaceBlock = z.object({
     universalCards: UniversalCardsPayloadSchema.optional(),
     // Buy window (DINAR_CONNECT_BUY_WINDOW): the chat may offer a one-tap basket for unverified stores.
     publicBasket: z.literal(true).optional(),
+    // Connect pick (DINAR_CONNECT_PICK): each card offers «اختر هذا», sent as «اختر رقم N».
+    connectPick: z.literal(true).optional(),
     // Business AI: one connected-store tool use (read data is untrusted; a write is a confirmation card).
     connectToolResult: z.record(z.string(), z.unknown()).optional(),
     connectWorkflow: z.record(z.string(), z.unknown()).optional(),
@@ -2796,6 +2798,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         sellerInsight: toolResult.sellerInsight,
         universalCards: toolResult.universalCards,
         ...((toolResult as { publicBasket?: unknown }).publicBasket === true ? { publicBasket: true as const } : {}),
+        ...((toolResult as { connectPick?: unknown }).connectPick === true ? { connectPick: true as const } : {}),
         connectToolResult: toolResult.connectToolResult,
         // Connect is hidden before launch (owner decision): no workflow card reaches the chat.
         ...(connectWorkflowCardEnabled() ? { connectWorkflow: toolResult.connectWorkflow } : {}),
@@ -2951,6 +2954,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             toolResult.query?.kind === "DRIVER" ||
             toolResult.query?.kind === "ORDERS" ||
             toolResult.query?.kind === "CONNECT" ||
+            toolResult.query?.kind === "CONNECT_PICK" ||
             toolResult.query?.kind === "INQUIRY" ||
             toolResult.query?.kind === "DEAL_RECALL" ||
             toolResult.query?.kind === "CONTROL" ||
@@ -2972,6 +2976,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
               promotionStateExpiry(toolResult.query) ??
               commerceStateExpiry(toolResult.query) ??
               driverStateExpiry(toolResult.query) ??
+              // A pending Connect pick («اختر هذا») is kept 30 minutes.
+              (toolResult.query?.kind === "CONNECT_PICK" ? new Date(Date.now() + 30 * 60_000) : undefined) ??
               (SMART_STATE_KINDS.includes(String(toolResult.query?.kind)) ? new Date(Date.now() + 24 * 60 * 60 * 1000) : undefined) ??
               new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           });

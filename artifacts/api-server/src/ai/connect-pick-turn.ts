@@ -1,0 +1,97 @@
+/**
+ * Connect shopping P1 (DINAR_CONNECT_PICK): the conversation turn for «اختر هذا» / «أريد الثاني» on
+ * Connect results, and for the answers to what the store's order tool still needs.
+ */
+import { randomUUID } from "node:crypto";
+import { connectEnabled } from "../connect/access-gate";
+import { publicBasketFlag } from "../connect/conversation";
+import { answerPick, connectPickEnabled, isPickCancel, latestResultSet, parsePick, pickSource, startPick, type PickOutcome, type PickState } from "../connect/pick";
+import type { ConnectMarket } from "../connect/partners";
+import type { ToolResult } from "./tool-registry";
+
+type Turn = { tool: string; version: number; result: ToolResult };
+
+const REFUSALS: Record<string, string> = {
+  LIVE_MODE_REQUIRED: "هذا المتجر لم يفعّل الطلبات الحقيقية بعد، فلم أرسل شيئًا.",
+  RATE_LIMITED: "أرسلت طلبات كثيرة خلال الساعة الأخيرة. حاول بعد قليل. لم أرسل شيئًا.",
+  TOOL_NOT_AVAILABLE: "هذا المتجر لم يعد يقبل هذا الطلب عبر جاسم.",
+};
+
+const state = (pick: PickState) => ({ ...pick }) as unknown as Record<string, unknown>;
+
+function advice(prompt: string, query: Record<string, unknown>, options?: { label: string; message: string }[]): Turn {
+  return {
+    tool: "connectPick",
+    version: 1,
+    result: { kind: "SURFACE", surface: "ADVICE", resultSetId: randomUUID(), query, listings: [], prompt, advice: { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "CONNECT", ...(options?.length ? { options } : {}) } } as ToolResult,
+  };
+}
+
+export async function renderPick(outcome: PickOutcome, note: string): Promise<Turn> {
+  switch (outcome.status) {
+    case "UNAVAILABLE":
+      return advice("هذا المنتج لم يعد متاحًا من المتجر. أعد البحث لترى العروض الحالية. لم أرسل شيئًا.", {});
+    case "REFUSED":
+      return advice(`${REFUSALS[outcome.refusal] ?? "رفض النظام هذا الطلب؛ لم أرسل شيئًا."} (${outcome.businessName})`, {});
+    case "STORE_CHECKOUT": {
+      const universalCards = { version: 1 as const, cards: [outcome.card], note };
+      const basket = await publicBasketFlag(universalCards);
+      const where = outcome.businessName ? `«${outcome.businessName}» يستقبل الطلبات في موقعه.` : "هذا المتجر يبيع في موقعه.";
+      return {
+        tool: "connectPick",
+        version: 1,
+        result: {
+          kind: "SURFACE",
+          surface: "CONNECT_RESULTS",
+          resultSetId: randomUUID(),
+          universalCards,
+          ...basket,
+          prompt: `اخترت «${outcome.card.title.slice(0, 80)}». ${where} ${basket.publicBasket ? "اختر الكمية واضغط «ادفع في موقع المتجر»." : "افتحه من البطاقة لتكمل الشراء هناك."} الدفع لدى المتجر، لا لدى جاسم.`,
+          query: { kind: "CONNECT", universalCards },
+          listings: [],
+        } as ToolResult,
+      };
+    }
+    case "ASK":
+      return advice(
+        `لأرسل طلب «${outcome.title.slice(0, 80)}» إلى «${outcome.businessName}» أحتاج: ${outcome.label}. اكتبه في رسالتك التالية. لم أرسل شيئًا بعد.`,
+        state(outcome.state),
+        [{ label: "إلغاء", message: "إلغاء الطلب" }],
+      );
+    case "CONFIRM":
+      return {
+        tool: "connectPick",
+        version: 1,
+        result: {
+          kind: "SURFACE",
+          surface: "CONNECT_RESULTS",
+          resultSetId: randomUUID(),
+          query: state(outcome.state),
+          listings: [],
+          prompt: `جهّزت طلب «${outcome.title.slice(0, 80)}» × ${outcome.quantity} إلى «${outcome.businessName}». راجع ما سيُرسل في البطاقة، ولن يُرسل شيء قبل أن تؤكد. السعر والدفع والتنفيذ لدى المتجر.`,
+          connectToolResult: { ...outcome.call, connector: outcome.businessName },
+        } as ToolResult,
+      };
+  }
+}
+
+export async function executeConnectPickTurn(input: { actorId: string; market: ConnectMarket; conversationId: string; message: string }): Promise<Turn | null> {
+  if (!connectEnabled() || !connectPickEnabled()) return null;
+  const latest = await latestResultSet(input.conversationId, input.market.id);
+  if (!latest || (latest.query.kind !== "CONNECT" && latest.query.kind !== "CONNECT_PICK")) return null;
+  const pending = latest.query.kind === "CONNECT_PICK" && latest.query.step === "ASKING" ? (latest.query as unknown as PickState) : undefined;
+  const pick = parsePick(input.message);
+  if (pending && !pick) {
+    if (isPickCancel(input.message)) return advice("ألغيت الطلب. لم أرسل شيئًا إلى المتجر.", { ...state(pending), step: "DONE", asking: undefined });
+    const answered = await answerPick({ actorId: input.actorId, market: input.market, state: pending, message: input.message });
+    if (answered === "NOT_AN_ANSWER") return null;
+    return renderPick(answered, "");
+  }
+  if (!pick) return null;
+  const source = await pickSource(input.conversationId, input.market.id, latest);
+  if (!source) return null;
+  const card = source.cards[pick.ordinal - 1];
+  if (!card) return advice(`لا يوجد عرض رقم ${pick.ordinal} في آخر نتائج المتاجر (عددها ${source.cards.length}).`, {});
+  const outcome = await startPick({ actorId: input.actorId, market: input.market, card, quantity: pick.quantity, sourceResultSetId: source.resultSetId });
+  return renderPick(outcome, "عرض اخترته من نتائج المتاجر. الشراء والدفع لدى المتجر.");
+}

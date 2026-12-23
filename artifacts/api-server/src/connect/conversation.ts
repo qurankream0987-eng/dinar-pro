@@ -114,6 +114,7 @@ export async function connectPartnerSearchTurn(
         resultSetId: randomUUID(),
         universalCards: payload,
         ...(await publicBasketFlag(payload)),
+        ...(await connectPickFlag(payload)),
         prompt: payload.cards.length
           ? "هذه عروض الشركاء المتاحة. الشراء والدفع خارج جاسم."
           : "لا توجد عروض شركاء معتمدة مطابقة حاليًا؛ لم أختلق عروضًا أو أسعارًا.",
@@ -302,6 +303,7 @@ export async function connectDealsTurn(market: ConnectMarket, topic: string): Pr
       surface: "CONNECT_RESULTS",
       resultSetId: randomUUID(),
       universalCards: payload,
+      ...(await connectPickFlag(payload)),
       prompt: `هذه عروض «${topic.slice(0, 60)}» لدى النشاطات المربوطة (${sources.map((name) => `«${name.slice(0, 40)}»`).join("، ")}) كما أعلنتها هي في مصدرها، مع آخر وقت فحص. الشراء والدفع لدى النشاط نفسه.`,
       query: { kind: "CONNECT", universalCards: payload },
       listings: [],
@@ -320,6 +322,7 @@ export async function connectBusinessSearchTurn(market: ConnectMarket, businesse
       surface: "CONNECT_RESULTS",
       resultSetId: randomUUID(),
       universalCards: payload,
+      ...(await connectPickFlag(payload)),
       prompt: payload.cards.length
         ? `هذه ${deals ? "عروض" : query ? `نتائج «${query.slice(0, 60)}» لدى` : "منتجات وخدمات"}${deals ? " لدى" : ""} ${names} كما قرأها جاسم من مصدرها. الشراء والدفع لدى النشاط نفسه.`
         : `لا توجد لدى ${names} ${deals ? "عروض سارية" : "عروض معتمدة"}${query ? ` تطابق «${query.slice(0, 60)}»` : ""} حاليًا؛ لم أختلق عروضًا أو أسعارًا.`,
@@ -330,7 +333,13 @@ export async function connectBusinessSearchTurn(market: ConnectMarket, businesse
 }
 
 /** Buy window (DINAR_CONNECT_BUY_WINDOW): tells the chat it may offer a one-tap basket for unverified stores. */
-async function publicBasketFlag(payload: { cards: { providerId?: string }[] }) {
+/** «اختر هذا» buttons on Connect cards (DINAR_CONNECT_PICK). */
+export async function connectPickFlag(payload: { cards: unknown[] }) {
+  const { connectPickEnabled } = await import("./pick");
+  return connectPickEnabled() && payload.cards.length ? { connectPick: true as const } : {};
+}
+
+export async function publicBasketFlag(payload: { cards: { providerId?: string }[] }) {
   const { connectBuyWindowEnabled, isPublicCatalogCard } = await import("./public-catalog");
   return connectBuyWindowEnabled() && payload.cards.some((card) => isPublicCatalogCard(card.providerId)) ? { publicBasket: true } : {};
 }
