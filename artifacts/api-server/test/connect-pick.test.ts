@@ -25,6 +25,7 @@ import { and, eq } from "drizzle-orm";
 import { aiResultSets, businessProfiles, connectActionConfirmations, connectIntegrations, connectManualRequests, connectOffers, connectPartners, connectSites, connectTools, db, markets, pool } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { framingAllowed, storeAllowsFraming } from "../src/connect/inline-checkout";
 import { isSiteLinkWithoutAddress } from "../src/ai/connect-store-link-turn";
 import { lineItemsArgument, offerArguments, parsePick } from "../src/connect/pick";
 import { chosenValue, optionArgument, productGroupOptions } from "../src/connect/variants";
@@ -342,6 +343,33 @@ await test("C1 «أريد ربط موقعي» gets the «جاسم كونيكت»
   assert.match(reply.body, /جاسم كونيكت/u, reply.body);
   assert.match(reply.raw, /connect-intro/u, "the dedicated card");
   assert.doesNotMatch(reply.raw, /"surface":"SETTINGS"/u);
+});
+
+await test("K1 in-chat checkout: framed only when the store's own headers allow it", async () => {
+  const h = (values: Record<string, string>) => new Headers(values);
+  const origin = "https://jassim.example";
+  assert.equal(framingAllowed(h({}), origin), true, "no framing rule: allowed");
+  assert.equal(framingAllowed(h({ "x-frame-options": "SAMEORIGIN" }), origin), false);
+  assert.equal(framingAllowed(h({ "x-frame-options": "DENY" }), origin), false);
+  assert.equal(framingAllowed(h({ "content-security-policy": "default-src 'self'; frame-ancestors 'none'" }), origin), false);
+  assert.equal(framingAllowed(h({ "content-security-policy": "frame-ancestors 'self'" }), origin), false);
+  assert.equal(framingAllowed(h({ "content-security-policy": "frame-ancestors https://jassim.example" }), origin), true);
+  assert.equal(framingAllowed(h({ "content-security-policy": "frame-ancestors *.jassim.example" }), "https://app.jassim.example"), true);
+  assert.equal(framingAllowed(h({ "content-security-policy": "frame-ancestors https://other.example" }), origin), false);
+  assert.equal(framingAllowed(h({ "content-security-policy": "frame-ancestors *" }), origin), true);
+  const dns = { async lookup() { return [{ address: "1.1.1.1", family: 4 }]; }, async resolveTxt() { return []; } } as any;
+  const seen: string[] = [];
+  const stub = (response: Response) => new ConnectNetwork({ dns, transport: async (request) => { seen.push(request.url); return response; } });
+  assert.equal(await storeAllowsFraming(stub(new Response("<html>", { status: 200, headers: { "content-type": "text/html" } })), "https://shop.example/products/a?variant=1", origin), true);
+  assert.deepEqual(seen, ["https://shop.example/products/a"], "the page itself, without its query");
+  assert.equal(await storeAllowsFraming(stub(new Response("<html>", { status: 200, headers: { "x-frame-options": "DENY" } })), "https://shop.example/cart/1:1", origin), false);
+  assert.equal(await storeAllowsFraming(stub(new Response(null, { status: 302, headers: { location: "https://shop.example/x" } })), "https://shop.example/checkout", origin), false, "a redirect: the window");
+  assert.equal(await storeAllowsFraming(stub(new Response("no", { status: 500 })), "https://shop.example/", origin), false);
+  // Jassim's own page may frame https store pages only when the flag is on.
+  process.env.DINAR_CONNECT_INLINE_CHECKOUT = "true";
+  assert.match((await fetch(`${base}/healthz`)).headers.get("content-security-policy") ?? "", /frame-src 'self' https:/u);
+  process.env.DINAR_CONNECT_INLINE_CHECKOUT = "false";
+  assert.doesNotMatch((await fetch(`${base}/healthz`)).headers.get("content-security-policy") ?? "", /frame-src 'self' https:/u);
 });
 
 server.close();
