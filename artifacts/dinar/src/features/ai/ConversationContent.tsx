@@ -1122,6 +1122,8 @@ function ResultBlock({
   if (block.type === "SURFACE" && block.payload.connectToolResult)
     return (
       <Suspense fallback={<SurfaceLoading />}>
+        {/* Connect shopping P3: the order summary (store prices, choices, delivery) above the confirmation. */}
+        {block.payload.displaySurface !== undefined && <ComposedSurfaceView surface={block.payload.displaySurface} active={false} />}
         <ConnectActionCard result={block.payload.connectToolResult as never} active={activeResults !== false} />
       </Suspense>
     );
