@@ -160,6 +160,7 @@ import { taskPlanNotice } from "../ai/task-plan";
 import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
+import { withTurnReadMemo } from "../lib/turn-read-memo";
 import {
   LISTING_PHOTO_UNCERTAINTIES,
   type ListingPhotoSuggestionProvider,
@@ -2702,7 +2703,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     // The card the user has in view, as its opaque reference; only a claim until resolveReference
     // checks it against this conversation, owner, market and the stored result set.
     const surfaceReference = parseCardReferenceToken(input.surfaceRef);
-    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnText(turnMessage, () => executeAiConversationTurn(
+    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => executeAiConversationTurn(
       {
         conversationId: conversation.id,
         currentMessageId: userMessageId,
@@ -2748,7 +2749,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           ));
         },
       },
-    )), surfaceReference ? { surface: surfaceReference } : undefined);
+    ))), surfaceReference ? { surface: surfaceReference } : undefined);
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
     let draftSeq = 0;
     const draftTurn = (message: string) =>
