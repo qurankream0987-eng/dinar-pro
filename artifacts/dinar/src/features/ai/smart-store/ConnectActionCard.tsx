@@ -5,6 +5,7 @@
  */
 import { useEffect, useState } from "react";
 import { formatMoney } from "@workspace/global";
+import { ConnectDealPaymentPanel } from "./ConnectDealPaymentPanel";
 
 /** The store's own checkout link, extracted by the server (https, store-owned host). Jassim never takes the money. */
 export type StorePaymentLink =
@@ -114,6 +115,7 @@ export function ConnectActionCard({ result, active }: { result: Result; active: 
       {result.summary.sharedWithStore && <p className="text-xs text-muted-foreground">{result.summary.sharedWithStore}</p>}
       {message && <p role="status" className="text-xs">{message}</p>}
       {state === "DONE" && paymentLink && <StorePaymentLinkPanel link={paymentLink} store={result.summary.store} />}
+      {state === "DONE" && <ConnectDealPaymentPanel confirmationId={result.confirmationId} active={active} />}
       {state === "IDLE" || state === "BUSY" ? (
         <div className="flex gap-2">
           <button type="button" disabled={!active || state === "BUSY"} className="rounded-full bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-50" onClick={() => act("confirm")}>تأكيد وإرسال للمتجر</button>

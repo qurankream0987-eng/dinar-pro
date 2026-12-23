@@ -1210,6 +1210,80 @@ await test("BUSINESS-AI customers use only tools a store opened; every write is 
       if (attempt.data.status === "REFUSED") refused = attempt.data.refusal;
     }
     assert.equal(refused, "RATE_LIMITED");
+
+    // Connect deal payments (0125, DINAR_CONNECT_DEAL_PAYMENTS): after the store's system accepted the
+    // booking, buyer and business agree on the business's own CliQ or cash on delivery. Jassim holds no money.
+    const confirmed = (card as any).confirmationId as string;
+    const payPath = (cid: string) => `/connect/action-confirmations/${cid}/deal-payment`;
+    const act = (cid: string, who: Actor, action: Record<string, unknown>) => call(payPath(cid), who, { action });
+    assert.equal((await call(payPath(confirmed), other)).response.status, 404, "flag off: nothing");
+    const previousDeal = process.env.DINAR_CONNECT_DEAL_PAYMENTS;
+    process.env.DINAR_CONNECT_DEAL_PAYMENTS = "true";
+    try {
+      const stranger = await register("غريب عن طلب المتجر");
+      assert.equal((await call(payPath(confirmed), stranger)).response.status, 404, "a stranger learns nothing");
+      assert.equal((await call(payPath((pending as any).confirmationId), other)).response.status, 409, "no payment before the store's system accepted the order");
+      let view = await call(payPath(confirmed), other);
+      assert.equal(view.response.status, 200, view.text);
+      assert.equal(view.data.viewerRole, "BUYER");
+      assert.equal(view.data.status, "WAITING_FOR_SELLER");
+      assert.deepEqual(view.data.storeAmount, { amount: "3.500", source: "STORE" }, "the store's own figure, never a Jassim total");
+      const methods = await call("/deal-payments/seller-methods", owner, { methods: [
+        { code: "CLIQ", instructions: { beneficiaryName: "متجر الاختبار", alias: "TESTSTORE" } },
+        { code: "COD" },
+        { code: "BANK_TRANSFER", instructions: { beneficiaryName: "متجر الاختبار", iban: "JO71CBJO0000000000001234567890" } },
+      ] }, "PUT");
+      assert.equal(methods.response.status, 200, methods.text);
+      view = await call(payPath(confirmed), other);
+      assert.deepEqual(view.data.acceptedMethods.map((m: any) => m.code).sort(), ["CLIQ", "COD"], "Connect orders: COD and the business's CliQ only");
+      const bank = await act(confirmed, other, { type: "CHOOSE", method: "BANK_TRANSFER" });
+      assert.equal(bank.response.status, 409, bank.text);
+      assert.match(bank.text, /عند الاستلام أو عبر CliQ/u);
+      const chose = await act(confirmed, other, { type: "CHOOSE", method: "CLIQ" });
+      assert.equal(chose.response.status, 200, chose.text);
+      assert.equal(chose.data.card.status, "AWAITING_PAYMENT");
+      assert.equal(chose.data.card.instructionsAvailable, false, "the CliQ details wait for the business");
+      assert.equal((await call(`${payPath(confirmed)}/instructions`, other)).response.status, 404);
+      assert.equal((await act(confirmed, other, { type: "CONFIRM_RECEIPT" })).response.status, 403, "the buyer never confirms receipt");
+      const seen = await call(payPath(confirmed), owner);
+      assert.equal(seen.data.viewerRole, "SELLER");
+      assert.ok(seen.data.actions.includes("SHARE_INSTRUCTIONS"), JSON.stringify(seen.data.actions));
+      assert.equal((await act(confirmed, owner, { type: "SHARE_INSTRUCTIONS" })).response.status, 200);
+      const details = await call(`${payPath(confirmed)}/instructions`, other);
+      assert.equal(details.data.instructions.alias, "TESTSTORE");
+      assert.equal((await call(`${payPath(confirmed)}/instructions`, stranger)).response.status, 404);
+      const paid = await act(confirmed, other, { type: "REPORT_PAID" });
+      assert.equal(paid.data.card.status, "BUYER_REPORTED_PAID");
+      assert.equal(paid.data.card.payment.verification, "UNVERIFIED_BUYER_CLAIM", "«دفعت» is a claim only");
+      const inbox = await call("/connect/deal-payments", owner);
+      assert.ok(inbox.data.cards.some((c: any) => c.confirmationId === confirmed && c.actions.includes("CONFIRM_RECEIPT")), inbox.text);
+      assert.equal((await call("/connect/deal-payments", other)).data.cards.length, 0, "the buyer has no business inbox");
+      const { connectDealPaymentsIntent } = await import("../src/ai/connect-deal-payments-turn");
+      assert.equal(connectDealPaymentsIntent("مدفوعات طلبات متجري"), true);
+      assert.equal(connectDealPaymentsIntent("اعرض مدفوعات نشاطي؟"), true);
+      assert.equal(connectDealPaymentsIntent("متجري"), false);
+      const received = await act(confirmed, owner, { type: "CONFIRM_RECEIPT" });
+      assert.equal(received.data.card.status, "SELLER_CONFIRMED_RECEIPT");
+      assert.deepEqual(received.data.card.payment, { verification: "SELLER_ATTESTED", platformVerified: false });
+      const rows = (await pool.query("select order_id, connect_confirmation_id from deal_payment_agreements where connect_confirmation_id=$1", [confirmed])).rows;
+      assert.deepEqual(rows, [{ order_id: null, connect_confirmation_id: confirmed }], "one agreement, on the Connect order only");
+      const events = (await pool.query("select event, actor_role from deal_payment_events where connect_confirmation_id=$1 order by created_at, id", [confirmed])).rows.map((r: any) => `${r.actor_role}:${r.event}`);
+      assert.ok(events.includes("BUYER:BUYER_REPORTED_PAID") && events.includes("SELLER:SELLER_CONFIRMED_RECEIPT"), events.join());
+      await assert.rejects(pool.query("insert into deal_payment_events (id, agreement_id, actor_role, event, to_status) select $1, id, 'SYSTEM', 'X', 'DRAFT' from deal_payment_agreements where connect_confirmation_id=$2", [randomUUID(), confirmed]), /one_subject/, "an event names its subject");
+
+      // Cash on delivery for a second buyer's booking: only the business confirms the cash.
+      const buyer2 = await register("مشتري دفع عند الاستلام");
+      const card2 = await useConnectTool({ actorId: buyer2.id, market, toolId: booking.toolId, arguments: { body: { date: "2026-12-04", people: 2 } }, network: app.locals.connectNetwork });
+      assert.equal((await call(`/connect/action-confirmations/${(card2 as any).confirmationId}/confirm`, buyer2, {})).data.status, "EXECUTED");
+      const cid2 = (card2 as any).confirmationId as string;
+      const cod = await act(cid2, buyer2, { type: "CHOOSE", method: "COD" });
+      assert.equal(cod.data.card.status, "COD_PENDING_DELIVERY", cod.text);
+      assert.equal((await act(cid2, buyer2, { type: "REPORT_PAID" })).response.status, 409, "nothing to pay in advance");
+      assert.equal((await act(cid2, buyer2, { type: "COD_COLLECTED" })).response.status, 403, "the buyer never marks cash collected");
+      assert.equal((await act(cid2, owner, { type: "COD_COLLECTED" })).data.card.status, "COD_COLLECTED");
+    } finally {
+      if (previousDeal === undefined) delete process.env.DINAR_CONNECT_DEAL_PAYMENTS; else process.env.DINAR_CONNECT_DEAL_PAYMENTS = previousDeal;
+    }
   } finally {
     delete process.env.DINAR_CONNECT_LIVE_CALLS;
     delete app.locals.connectNetwork;

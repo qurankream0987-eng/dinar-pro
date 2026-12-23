@@ -21,3 +21,12 @@ export function dealTermsEnabled() {
   if (value === "false") return false;
   return process.env.NODE_ENV !== "production";
 }
+
+/**
+ * Cash on delivery and the business's own CliQ for orders confirmed in a Jassim Connect business's
+ * own system. Off unless DINAR_CONNECT_DEAL_PAYMENTS=true, in every environment, and only with deal
+ * payments themselves on.
+ */
+export function connectDealPaymentsEnabled() {
+  return process.env.DINAR_CONNECT_DEAL_PAYMENTS?.trim().toLowerCase() === "true" && dealPaymentsEnabled();
+}

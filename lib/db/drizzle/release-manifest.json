@@ -498,5 +498,9 @@
   {
     "tag": "0124_connect_offer_deals",
     "sha256": "386ae5dcdbfa3c016c893ae689c9735924d24f105a3718969b3df15dd74f2e12"
+  },
+  {
+    "tag": "0125_connect_deal_payments",
+    "sha256": "cdb71353c75f917749617ddb292ae23816f1247238110c4dafe1b43856af4fc3"
   }
 ]
