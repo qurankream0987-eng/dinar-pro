@@ -1,3 +1,4 @@
+import { resolveAssetUrl } from "@/asset-url";
 import { useEffect, useState } from "react";
 import { Link } from "wouter";
 import { money } from "@/lib/format";
@@ -70,7 +71,7 @@ export function ListingGlimpses() {
         tabIndex={turn.visible ? 0 : -1}
         aria-label={`${item.title}، ${price}${item.isSponsored ? "، ممول" : ""}`}
       >
-        <img src={item.imageUrl} alt="" loading="lazy" decoding="async" />
+        <img src={resolveAssetUrl(item.imageUrl)} alt="" loading="lazy" decoding="async" />
         <span className="listing-glimpse-text">
           <strong>{item.title}</strong>
           <span>{price}{item.isSponsored ? <em> · ممول</em> : null}</span>

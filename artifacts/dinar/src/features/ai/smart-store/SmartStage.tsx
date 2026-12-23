@@ -11,6 +11,7 @@
  *  - PRODUCT_STUDIO: the product's REAL photo on a studio backdrop, with the store's colours as
  *    swatches. The photo is never recoloured: the chosen colour is named and shown as a swatch.
  */
+import { resolveAssetUrl } from "@/asset-url";
 import { memo, useMemo, useState } from "react";
 import { Check, Palette, Plus } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
@@ -208,7 +209,7 @@ function Studio({ stage, card, send }: { stage: Stage; card: SmartStoreCard; sen
         />
         <div className="relative flex aspect-[4/3] items-center justify-center p-5">
           {photo ? (
-            <img src={photo.url} alt={photo.alt} loading="lazy" className="max-h-full max-w-full rounded-xl object-contain drop-shadow-[0_18px_22px_rgba(0,0,0,0.5)]" />
+            <img src={resolveAssetUrl(photo.url)} alt={photo.alt} loading="lazy" className="max-h-full max-w-full rounded-xl object-contain drop-shadow-[0_18px_22px_rgba(0,0,0,0.5)]" />
           ) : (
             <span className="grid size-24 place-items-center rounded-full border border-white/20" style={{ background: tint }}>
               <Palette size={28} className="text-white/85" aria-hidden="true" />
@@ -237,7 +238,7 @@ function Studio({ stage, card, send }: { stage: Stage; card: SmartStoreCard; sen
               onClick={() => setIndex(idx)}
               className={`pressable size-11 shrink-0 overflow-hidden rounded-xl border transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${item === photo ? "border-amber-400 ring-2 ring-amber-400/40" : "border-border/70 opacity-70 hover:opacity-100"}`}
             >
-              <img src={item.url} alt="" loading="lazy" className="h-full w-full object-cover" />
+              <img src={resolveAssetUrl(item.url)} alt="" loading="lazy" className="h-full w-full object-cover" />
             </button>
           ))}
         </div>

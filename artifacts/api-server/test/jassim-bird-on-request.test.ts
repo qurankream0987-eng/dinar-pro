@@ -154,6 +154,22 @@ const seller = await account("seller");
 const campaignId = await liveCampaign(seller, { rules: question("ما لون السماء؟", "أزرق"), rewardKind: "PHYSICAL", rewardLabel: "قلم", inventoryTotal: 20 });
 const player = await account("player");
 
+test("BR-00 Bird switched off: the two calls every page makes get an ordinary answer; the rest stays 404", async () => {
+  const before = process.env.DINAR_JASSIM_ADS;
+  delete process.env.DINAR_JASSIM_ADS;
+  try {
+    for (const path of ["/jassim-bird/current", "/jassim-bird/guest"]) {
+      const off = await request(path);
+      assert.equal(off.status, 200, off.raw);
+      assert.deepEqual(off.data, { status: "NONE", reason: "DISABLED" });
+    }
+    assert.equal((await request("/jassim-bird/cooldown")).status, 404);
+  } finally {
+    if (before === undefined) delete process.env.DINAR_JASSIM_ADS;
+    else process.env.DINAR_JASSIM_ADS = before;
+  }
+});
+
 test("BR-01 flag off: nothing changes (no visitor bird; asking in the cooldown gives no bird)", async () => {
   on(false);
   const guest = await request("/jassim-bird/guest");

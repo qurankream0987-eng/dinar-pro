@@ -6,6 +6,7 @@ import {
   Info, MapPin, Megaphone, Minus, PencilLine, Phone, Receipt, Send, ShoppingBag, Sparkles, Stethoscope, Store, Tag, Truck, User,
   UtensilsCrossed, X, type LucideIcon,
 } from "lucide-react";
+import { resolveAssetUrl } from "@/asset-url";
 import { Button, buttonClass, type ButtonVariant } from "@/ui/Button";
 import { CopyPhoneButton } from "@/ui/CopyPhoneButton";
 import { cn } from "@/lib/utils";
@@ -361,7 +362,7 @@ export function Gallery({ label, items }: { label: string; items: Array<{ src: s
       }}
     >
       <figure className="ds-gallery-main" aria-live="polite">
-        <img src={current.src} alt={current.alt} decoding="async" onError={() => drop(current.src)} data-testid="surface-gallery-main" />
+        <img src={resolveAssetUrl(current.src)} alt={current.alt} decoding="async" onError={() => drop(current.src)} data-testid="surface-gallery-main" />
         {shown.length > 1 && (
           <figcaption className="ds-gallery-count" data-testid="surface-gallery-position">{index + 1} / {shown.length}</figcaption>
         )}
@@ -382,7 +383,7 @@ export function Gallery({ label, items }: { label: string; items: Array<{ src: s
                   onClick={() => setSelected(position)}
                   data-testid={`surface-gallery-thumb-${position + 1}`}
                 >
-                  <img src={item.src} alt="" loading="lazy" decoding="async" onError={() => drop(item.src)} />
+                  <img src={resolveAssetUrl(item.src)} alt="" loading="lazy" decoding="async" onError={() => drop(item.src)} />
                 </button>
               </li>
             ))}
@@ -397,7 +398,7 @@ export function Gallery({ label, items }: { label: string; items: Array<{ src: s
 function OptionImage({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
   if (failed) return null;
-  return <img className="ds-option-image" src={src} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img className="ds-option-image" src={resolveAssetUrl(src)} alt={alt} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 export function ActionRow({ items, onSend }: { items: SurfaceAction[]; onSend?: (text: string) => void }) {
