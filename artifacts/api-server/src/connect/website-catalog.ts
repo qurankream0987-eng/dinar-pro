@@ -176,10 +176,23 @@ export function wooCartRefs(html: string, hostname: string): Record<string, stri
 export function connectWooCartEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_WOO_CART?.trim().toLowerCase() === "true";
 }
-export async function readWebsiteCatalog(network: ConnectNetwork, endpoint: string, policy: { hostname: string; allowedPathPrefixes: string[]; categoryId: string }, onHtml?: (html: string) => void): Promise<WebsiteObservation> {
-  const response = await network.request(endpoint, [policy.hostname], { headers: { accept: "text/html" } });
+export async function readWebsiteCatalog(network: ConnectNetwork, endpoint: string, policy: { hostname: string; allowedPathPrefixes: string[]; categoryId: string }, onHtml?: (html: string) => void, maxBytes?: number): Promise<WebsiteObservation> {
+  const response = await network.request(endpoint, [policy.hostname], { headers: { accept: "text/html" }, ...(maxBytes ? { maxBytes } : {}) });
   const observedAt = new Date().toISOString();
   if (!/^text\/html(?:\s*;|\s*$)/i.test(response.contentType)) throw connectError(502, "WEBSITE_INVALID_CONTENT_TYPE", "يلزم رد HTML من صفحة المصدر المعتمدة");
   onHtml?.(response.text);
-  return WebsiteObservationSchema.parse({ id: randomUUID(), observedAt, pageDigest: createHash("sha256").update(response.text).digest("hex"), categoryId: policy.categoryId, ...inspectWebsiteCatalog(response.text, policy) });
+  // A large public page (maxBytes, DINAR_CONNECT_CATALOG_READERS): only its schema.org JSON-LD blocks are
+  // inspected, within the same 128 KiB and node limits as a small page.
+  const inspected = maxBytes && Buffer.byteLength(response.text, "utf8") > 131072 ? jsonLdOnly(response.text) : response.text;
+  return WebsiteObservationSchema.parse({ id: randomUUID(), observedAt, pageDigest: createHash("sha256").update(response.text).digest("hex"), categoryId: policy.categoryId, ...inspectWebsiteCatalog(inspected, policy) });
+}
+
+/** The page's JSON-LD script blocks alone, cut to whole blocks within 128 KiB. */
+export function jsonLdOnly(html: string): string {
+  let out = "<!doctype html>";
+  for (const match of html.matchAll(/<script\b[^>]*type\s*=\s*["']?application\/ld\+json["']?[^>]*>[\s\S]*?<\/script\s*>/giu)) {
+    if (Buffer.byteLength(out + match[0], "utf8") > 131072) break;
+    out += match[0];
+  }
+  return out;
 }
