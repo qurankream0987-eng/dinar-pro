@@ -387,10 +387,10 @@ export async function receiptViews(scope: { actorId: string; conversationId: str
 // ─── Model-authored text ─────────────────────────────────────────────────────
 
 /** Commercial outcomes, as nouns after «تم» and as first-person or passive verbs. */
-const OUTCOME_NOUNS = "(?:ال)?(?:شراء|تنفيذ|قبول|نشر|دفع|إنشاء|انشاء|فتح|تعديل|إلغاء|الغاء|حذف|رفض|إرسال|ارسال|حجز|تأكيد|تاكيد|استلام|توصيل|تحويل|سداد|اتفاق|شحن|تسليم|تثبيت|إضافة|اضافة|اضافه|إضافه|إزالة|ازالة|ازاله|تفريغ)";
+const OUTCOME_NOUNS = "(?:ال)?(?:شراء|تنفيذ|قبول|نشر|دفع|إنشاء|انشاء|فتح|تعديل|إلغاء|الغاء|حذف|رفض|إرسال|ارسال|حجز|تأكيد|تاكيد|استلام|توصيل|تحويل|سداد|اتفاق|شحن|تسليم|تثبيت|إضافة|اضافة|اضافه|إضافه|إزالة|ازالة|ازاله|تفريغ|تسجيل|حفظ|ربط|توثيق|اعتماد)";
 const CLAIM_FORMS = [
   `تمّ?ت?\\s+${OUTCOME_NOUNS}`,
-  "(?:اشتريت|أضفت|اضفت|ضفت|حطيت|قبلت|نشرت|دفعت|نفذت|نفّذت|ألغيت|حذفت|رفضت|عدّلت|عدلت|أكدت|أكّدت|استلمت|حوّلت|حولت)(?=\\s|$|[،.!؟]|ه|ها|لك)",
+  "(?:اشتريت|أضفت|اضفت|ضفت|حطيت|قبلت|نشرت|دفعت|نفذت|نفّذت|ألغيت|حذفت|رفضت|عدّلت|عدلت|أكدت|أكّدت|استلمت|حوّلت|حولت|سجّلت|سجلت|حفظت|ربطت|وثّقت|وثقت)(?=\\s|$|[،.!؟]|ه|ها|لك)",
   "(?:أُرسل|أُنشئ|نُشر|دُفع|قُبل|انعمل|انقبل|اندفع|انشحن|وصلت?\\s+(?:الدفعة|الدفعه|الفلوس|المبلغ))",
 ];
 /** A clause that only describes, asks, conditions or negates an outcome does not claim it. */
@@ -423,7 +423,7 @@ export function claimsCompletedAction(text: string): boolean {
   return claimSentences(text).length > 0;
 }
 /** The user's own commercial things: «طلبك», «إعلانك», «دفعتك», «لك», "your". */
-const ADDRESSES_USER = /(?:طلب|طلبيت|إعلان|اعلان|عرض|دفعت|شحنت|سلت|حجز|مبلغ|فاتورت)(?:ك|كم|كي)(?![\p{L}\p{M}])|(?<![\p{L}\p{M}])(?:لك|لكم|إليك|اليك)(?![\p{L}\p{M}])|\byour\b/iu;
+const ADDRESSES_USER = /(?:طلب|طلبيت|إعلان|اعلان|عرض|دفعت|شحنت|سلت|حجز|مبلغ|فاتورت|متجر|نشاط|موقع|محل|شركت)(?:ك|كم|كي)(?![\p{L}\p{M}])|(?<![\p{L}\p{M}])(?:لك|لكم|إليك|اليك)(?![\p{L}\p{M}])|\byour\b/iu;
 /** A completion claim about the user's own order, listing, offer or payment. */
 export function claimsUsersCompletedAction(text: string): boolean {
   return claimSentences(text).some((sentence) => ADDRESSES_USER.test(sentence));

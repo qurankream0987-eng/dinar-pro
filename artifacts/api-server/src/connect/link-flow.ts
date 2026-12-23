@@ -52,6 +52,8 @@ export type ScanInput = {
   oauthLabel?: string;
   preview?: PublicPreview;
   hasBusiness: boolean;
+  /** DINAR_CONNECT_LINK_INLINE_BUSINESS: register the business in the chat instead of sending the owner to /connect. */
+  inlineBusiness?: boolean;
 };
 
 /** The real scan: what this one read found, step by step, then permissions and the owner's look. */
@@ -102,7 +104,9 @@ export function linkScanSurface(input: ScanInput): ComposedSurface {
     { type: "actions", items: [
       input.hasBusiness
         ? { kind: "SEND", label: "موافق على الكل، تابع الربط", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-scan-continue" }
-        : { kind: "NAVIGATE", label: "أضف نشاطك في جاسم كونكت", path: "/connect", emphasis: "PRIMARY" },
+        : input.inlineBusiness
+          ? { kind: "SEND", label: "سجّل نشاطي التجاري هنا", message: "سجّل نشاطي التجاري", emphasis: "PRIMARY", testId: "connect-scan-register-business" }
+          : { kind: "NAVIGATE", label: "أضف نشاطك في جاسم كونكت", path: "/connect", emphasis: "PRIMARY" },
       ...(read ? [{ kind: "SEND", label: "هناك بيانات تحتاج مراجعة", message: `بيانات ${input.hostname} تحتاج مراجعة`, emphasis: "QUIET" }] : []),
     ] },
   );

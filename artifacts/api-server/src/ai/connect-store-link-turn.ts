@@ -154,12 +154,19 @@ export function connectIntroCard(): Turn {
 const withSurface = (turn: Turn, surface: unknown): Turn => ({ ...turn, result: { ...turn.result, displaySurface: surface } as ToolResult });
 
 /** Link flow (DINAR_CONNECT_LINK_FLOW): «ابدأ الربط», «تابع ربط <host>», «بيانات <host> تحتاج مراجعة», «حالة متجري في جاسم». Pure. */
+/** DINAR_CONNECT_LINK_INLINE_BUSINESS: a link flow without a business registers it in the chat, not on another page. */
+export function connectInlineBusinessEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_LINK_INLINE_BUSINESS?.trim().toLowerCase() === "true";
+}
+
 export function linkFlowIntent(message: string): { kind: "START" } | { kind: "STATUS" } | { kind: "CONTINUE" | "FIX"; address: string } | undefined {
   const said = words(message);
   const match = DOMAIN.exec(message);
   if (!match) {
     if (/^(?:جاسم\s+)?ابدا\s+(?:ال)?ربط$/u.test(said)) return { kind: "START" };
     if (/^(?:جاسم\s+)?(?:ما\s+|شو\s+)?حال[ةه]\s+(?:متجري|موقعي|نشاطي)(?:\s+في\s+جاسم)?$/u.test(said)) return { kind: "STATUS" };
+    // E2E finding: other ways owners ask the same thing went to the general model, which then cited records it never read.
+    if (connectInlineBusinessEnabled() && /^(?:جاسم\s+)?(?:ما\s+|شو\s+|وش\s+|كيف\s+)?(?:هي\s+)?(?:حال[ةه]|وضع)\s+(?:ربط\s+)?(?:متجري|موقعي|نشاطي(?:\s+التجاري)?)(?:\s+(?:في|على|مع)\s+جاسم(?:\s+كونكت)?)?(?:\s+الان)?$/u.test(said)) return { kind: "STATUS" };
     return undefined;
   }
   if (/^(?:جاسم\s+)?تابع\s+(?:ال)?ربط$/u.test(said)) return { kind: "CONTINUE", address: match[0] };
@@ -237,13 +244,17 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   if (flow && intent.kind === "LINK" && !intent.proceed && !alreadyVerified)
     return withSurface(
       card(`اكتمل فحص ${hostname}. راجع ما وجدته، ثم تابع الربط لأعطيك رمز توثيق الملكية.`, undefined),
-      linkScanSurface({ hostname, platform: store.platform, platformLabel: store.platformLabel, ...(store.oauth ? { oauthLabel: store.oauth.label } : {}), ...(preview ? { preview } : {}), hasBusiness: partners.length > 0 }),
+      linkScanSurface({ hostname, platform: store.platform, platformLabel: store.platformLabel, ...(store.oauth ? { oauthLabel: store.oauth.label } : {}), ...(preview ? { preview } : {}), hasBusiness: partners.length > 0, inlineBusiness: connectInlineBusinessEnabled() }),
     );
   if (!partners.length && preview)
     return card(
-      `${previewPrompt(preview)}لتوثيق الموقع وفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ، أضف نشاطك في «جاسم كونكت» (مجانًا) ثم أعد إرسال الرابط. لن أطلب منك كلمة مرور متجرك أبدًا.`,
+      connectInlineBusinessEnabled()
+        ? `${previewPrompt(preview)}لتوثيق الموقع وفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ، سجّل نشاطك التجاري هنا في المحادثة (مجانًا): اكتب «متجري اسمه …»، ثم أعد إرسال الرابط. لن أطلب منك كلمة مرور متجرك أبدًا.`
+        : `${previewPrompt(preview)}لتوثيق الموقع وفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ، أضف نشاطك في «جاسم كونكت» (مجانًا) ثم أعد إرسال الرابط. لن أطلب منك كلمة مرور متجرك أبدًا.`,
       { view: "PREVIEW_ONLY", hostname, ...platform, preview },
     );
+  if (!partners.length && connectInlineBusinessEnabled())
+    return card(`لتوثيق ${hostname} أحتاج نشاطك التجاري في جاسم أولًا، وتسجيله هنا في المحادثة مجاني. اكتب: «متجري اسمه …»، ثم أعد إرسال الرابط. لن أطلب منك كلمة مرور متجرك أبدًا. لم يُنشأ شيء بعد.`, undefined, [{ label: "سجّل نشاطي التجاري", message: "سجّل نشاطي التجاري" }]);
   if (!partners.length)
     return card("أضف نشاطك في صفحة «جاسم كونكت» أولًا (الإضافة مجانية)، ثم أعد إرسال رابط متجرك هنا. لن أطلب منك كلمة مرور متجرك أبدًا. لم يُنشأ شيء.", undefined);
   const site = ownedSite;
