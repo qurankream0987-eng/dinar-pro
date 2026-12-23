@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { InlineCheckoutFrame } from "./surface/InlineCheckoutFrame";
 import { ShoppingBag } from "lucide-react";
 import type { UniversalCard } from "@workspace/api-zod/connect";
 import { api } from "@/account/Account";
@@ -12,7 +13,7 @@ import { ReturnPrompt, useReturnPrompt } from "./surface/ReturnPrompt";
  * there. The server re-checks every item and builds the destination; Jassim never sees the payment.
  */
 type Plan =
-  | { mode: "STORE_CART"; hostname: string; openPath: string }
+  | { mode: "STORE_CART"; hostname: string; openPath: string; inlineCheckout?: boolean }
   | { mode: "ONE_BY_ONE"; hostname: string; items: { title: string; quantity: number; openPath: string }[] };
 
 const OPEN_PATH = /^\/api\/connect\/outbound\/[0-9a-f-]{36}$/u;
@@ -23,6 +24,7 @@ function OneStore({ cards, resultSetId }: { cards: UniversalCard[]; resultSetId:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [list, setList] = useState<Extract<Plan, { mode: "ONE_BY_ONE" }>["items"] | null>(null);
+  const [inline, setInline] = useState<string | null>(null);
   const returning = useReturnPrompt();
   const host = hostOf(cards[0]!);
   const chosen = Object.entries(quantities).filter(([, quantity]) => quantity > 0);
@@ -31,11 +33,15 @@ function OneStore({ cards, resultSetId }: { cards: UniversalCard[]; resultSetId:
     setBusy(true);
     setError("");
     setList(null);
+    setInline(null);
     const popup = window.open("about:blank", "_blank");
     if (popup) popup.opener = null;
     try {
       const plan = (await api("/connect/public-cart", "POST", { resultSetId, lines: chosen.map(([cardId, quantity]) => ({ cardId, quantity })) })) as Plan;
-      if (plan.mode === "STORE_CART" && OPEN_PATH.test(plan.openPath)) {
+      if (plan.mode === "STORE_CART" && OPEN_PATH.test(plan.openPath) && plan.inlineCheckout === true) {
+        popup?.close();
+        setInline(plan.openPath);
+      } else if (plan.mode === "STORE_CART" && OPEN_PATH.test(plan.openPath)) {
         if (popup) popup.location.replace(plan.openPath);
         else setList([{ title: `سلة ${host}`, quantity: chosen.length, openPath: plan.openPath }]);
       } else if (plan.mode === "ONE_BY_ONE" && plan.items.every((item) => OPEN_PATH.test(item.openPath))) {
@@ -86,6 +92,7 @@ function OneStore({ cards, resultSetId }: { cards: UniversalCard[]; resultSetId:
           </ul>
         </div>
       )}
+      {inline && <InlineCheckoutFrame path={inline} label={`سلة ${host}`} onClose={() => setInline(null)} />}
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
       {returning.shown && <ReturnPrompt store={host} onReopen={() => { returning.dismiss(); void pay(); }} onDone={() => undefined} />}
     </div>

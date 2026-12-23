@@ -564,7 +564,7 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
   if (source.query.kind !== "CONNECT") throw connectError(404, "CARD_UNAVAILABLE", "السلة غير موجودة.");
   const shown = new Set(UniversalCardsPayloadSchema.parse(source.query.universalCards).cards.map((card) => card.id));
   if (body.lines.some((line) => !shown.has(line.cardId))) throw connectError(404, "CARD_UNAVAILABLE", "منتج ليس من هذه النتائج.");
-  const plan = await publicCartPlan(market, body.lines);
+  const plan = await publicCartPlan(market, body.lines, connectNetworkFor(req) ?? new ConnectNetwork());
   const record = async (extra: Record<string, unknown>) => {
     const id = randomUUID();
     await db.insert(aiResultSets).values({
@@ -574,9 +574,15 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
     });
     return `/api/connect/outbound/${id}`;
   };
+  // In-chat checkout (DINAR_CONNECT_INLINE_CHECKOUT) for a basket: only a WooCommerce add-to-cart link,
+  // whose store page is checked without its query (so the check adds nothing to any cart). A Shopify cart
+  // or a UCP permalink redirects to the store's checkout, which is not checked here: it opens in the window.
+  const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
+  const inlineCheckout = Boolean(plan.cartUrl && plan.via !== "UCP" && plan.items.every((item) => item.cartKind === "WOO") && connectInlineCheckoutEnabled() &&
+    await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, `https://${req.get("host") ?? ""}`));
   res.status(201).set("Cache-Control", "no-store").json(
     plan.cartUrl
-      ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId }), checkoutLocation: "EXTERNAL", internalOrderCreated: false }
+      ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId }), checkoutLocation: "EXTERNAL", internalOrderCreated: false, ...(plan.via === "UCP" ? { via: "UCP" } : {}), ...(inlineCheckout ? { inlineCheckout: true } : {}) }
       : {
           mode: "ONE_BY_ONE", hostname: plan.hostname, checkoutLocation: "EXTERNAL", internalOrderCreated: false,
           items: await Promise.all(plan.items.map(async (item) => ({ title: item.title, quantity: item.quantity, openPath: await record({ publicCardId: item.cardId, sourceCardId: item.cardId }) }))),
@@ -589,7 +595,7 @@ async function outboundTarget(req: import("express").Request, market: Awaited<Re
   if (Array.isArray(link.query.publicCart)) {
     const { connectBuyWindowEnabled, publicCartPlan } = await import("../connect/public-catalog");
     if (!connectBuyWindowEnabled()) throw connectError(404, "CARD_UNAVAILABLE", "الرابط غير موجود.");
-    const plan = await publicCartPlan(market, link.query.publicCart as { cardId: string; quantity: number }[]);
+    const plan = await publicCartPlan(market, link.query.publicCart as { cardId: string; quantity: number }[], connectNetworkFor(req) ?? new ConnectNetwork());
     if (plan.providerId !== link.query.providerId || !plan.cartUrl)
       throw connectError(404, "CARD_UNAVAILABLE", "سلة المتجر لم تعد متاحة؛ أعد البحث.");
     await publicConnectAddresses(plan.hostname, dnsFor(req));
