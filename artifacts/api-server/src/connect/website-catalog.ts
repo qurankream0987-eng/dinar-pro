@@ -135,6 +135,47 @@ export function shopifyCartRefs(html: string, hostname: string): Record<string, 
   }
   return Object.fromEntries([...seen].filter(([, ids]) => ids.size === 1).map(([path, ids]) => [path, [...ids][0]!]));
 }
+/**
+ * WooCommerce simple products on a public page: product path → product id, for the store's own
+ * «?add-to-cart=<id>&quantity=<n>» link (DINAR_CONNECT_WOO_CART). Only a simple product is taken
+ * (a variable one needs its options chosen on the store), only a link on the same host, and only a
+ * path with exactly one id. Read-only: nothing is sent to the store.
+ */
+export function wooCartRefs(html: string, hostname: string): Record<string, string> {
+  const page = html.slice(0, 131072);
+  if (!/woocommerce/i.test(page)) return {};
+  const host = hostname.replace(/[.]/g, "\\.");
+  const productHref = new RegExp(`href=["'](?:https://${host})?(/[^"'?#\\s]{1,200})["']`, "gi");
+  const seen = new Map<string, Set<string>>();
+  const add = (path: string, id: string) => {
+    if (/add-to-cart|\/cart\/?$|\/checkout\/?$/i.test(path) || !path.startsWith("/") || path.startsWith("//")) return;
+    const set = seen.get(path) ?? new Set<string>();
+    set.add(id);
+    seen.set(path, set);
+  };
+  // Shop and category loops: the add-to-cart button of a simple product, after its product link.
+  for (const button of page.matchAll(/<a\b[^>]*>/gi)) {
+    const tag = button[0];
+    if (!/product_type_simple/.test(tag) || !/add_to_cart_button/.test(tag)) continue;
+    const id = /data-product_id=["'](\d{1,20})["']/.exec(tag)?.[1];
+    if (!id) continue;
+    const before = page.slice(Math.max(0, button.index! - 2500), button.index!);
+    // The nearest link before the button is its product; one on another host is never taken.
+    const nearest = [...before.matchAll(/href=["']([^"']{1,300})["']/gi)].map((m) => m[1]!).filter((href) => !/add-to-cart/i.test(href)).pop();
+    const own = nearest ? new RegExp(productHref.source, "i").exec(`href="${nearest}"`)?.[1] : undefined;
+    if (own) add(own, id);
+    if (seen.size > 200) break;
+  }
+  // A single simple product page: its own form, keyed by its canonical address.
+  const single = /<button\b[^>]*name=["']add-to-cart["'][^>]*value=["'](\d{1,20})["'][^>]*>/i.exec(page) ?? /<button\b[^>]*value=["'](\d{1,20})["'][^>]*name=["']add-to-cart["'][^>]*>/i.exec(page);
+  const canonical = new RegExp(`<link[^>]+rel=["']canonical["'][^>]+href=["'](?:https://${host})(/[^"'?#\\s]{1,200})["']`, "i").exec(page)?.[1];
+  if (single && canonical && !/variations_form/.test(page)) add(canonical, single[1]!);
+  return Object.fromEntries([...seen].filter(([, ids]) => ids.size === 1).map(([path, ids]) => [path, [...ids][0]!]));
+}
+
+export function connectWooCartEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_WOO_CART?.trim().toLowerCase() === "true";
+}
 export async function readWebsiteCatalog(network: ConnectNetwork, endpoint: string, policy: { hostname: string; allowedPathPrefixes: string[]; categoryId: string }, onHtml?: (html: string) => void): Promise<WebsiteObservation> {
   const response = await network.request(endpoint, [policy.hostname], { headers: { accept: "text/html" } });
   const observedAt = new Date().toISOString();

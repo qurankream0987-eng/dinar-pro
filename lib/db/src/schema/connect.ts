@@ -660,4 +660,6 @@ export type PublicCatalogItem = {
   availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
   /** Shopify only (buy window): the single variant number, for a cart permalink on the store's domain. */
   cartRef?: string;
+  /** WooCommerce (DINAR_CONNECT_WOO_CART): cartRef is the simple product's id for «?add-to-cart=». Absent: Shopify. */
+  cartKind?: "WOO";
 };
