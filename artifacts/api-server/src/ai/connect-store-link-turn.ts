@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { businessProfiles, connectPartners, connectSites, db } from "@workspace/db";
+import { businessProfiles, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
 import { connectAccess, connectEnabled } from "../connect/access-gate";
 import { connectStoreLinkEnabled, createConnectSite, verifyConnectSite } from "../connect/partners";
 import { assertConnectTestDependencyInjection, type ConnectDns, type ConnectNetwork } from "../connect/network";
@@ -18,6 +18,8 @@ import { renewConnectSiteChallenge } from "../connect/sites";
 import { connectPublicPreviewEnabled, previewPublicCatalog, type PublicPreview } from "../connect/public-catalog";
 import { detectStoreFromUrlAndSignals } from "../connect/url-auto-connect";
 import { normalizeSearch } from "./search-context";
+import { connectLinkFlowEnabled, linkActivationSurface, linkIntroSurface, linkScanSurface } from "../connect/link-flow";
+import { connectDealPaymentsEnabled } from "../lib/deal-payments/flag";
 import type { ToolResult } from "./tool-registry";
 import { ComposedSurfaceSchema } from "@workspace/api-zod/surface-composition";
 import type { marketFor } from "../lib/markets";
@@ -67,7 +69,7 @@ function card(prompt: string, storeLink: Record<string, unknown> | undefined, op
 
 /** The account's own Connect businesses in this market, newest first (never a team member's). */
 async function ownPartners(actorId: string, marketId: string) {
-  return db.select({ id: connectPartners.id, name: businessProfiles.displayName }).from(connectPartners)
+  return db.select({ id: connectPartners.id, name: businessProfiles.displayName, status: connectPartners.status }).from(connectPartners)
     .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
     .where(and(eq(businessProfiles.ownerUserId, actorId), eq(connectPartners.marketId, marketId), ne(connectPartners.status, "REVOKED")))
     .orderBy(desc(connectPartners.createdAt)).limit(10);
@@ -118,7 +120,7 @@ const verified = (hostname: string, validUntil: Date | string | null, platform?:
   card(`تم توثيق ملكية ${hostname}. ${NOT_APPROVAL} الخطوة التالية: أعرض لك ما يقدّمه نشاطك لتؤكده.`, {
     view: "VERIFIED", hostname, ...(platform ?? {}),
     validUntil: validUntil ? new Date(validUntil).toISOString() : null,
-  }, [{ label: "ملف قدرات نشاطي", message: "ملف قدرات نشاطي" }]);
+  }, [{ label: "ملف قدرات نشاطي", message: "ملف قدرات نشاطي" }, ...(connectLinkFlowEnabled() ? [{ label: "حالة متجري في جاسم", message: "حالة متجري في جاسم" }] : [])]);
 
 /**
  * «أريد ربط موقعي» with no address: the «جاسم كونيكت» card that asks for the site's link. Without it
@@ -149,10 +151,57 @@ export function connectIntroCard(): Turn {
   return { ...turn, result: { ...turn.result, displaySurface: surface } as ToolResult };
 }
 
+const withSurface = (turn: Turn, surface: unknown): Turn => ({ ...turn, result: { ...turn.result, displaySurface: surface } as ToolResult });
+
+/** Link flow (DINAR_CONNECT_LINK_FLOW): «ابدأ الربط», «تابع ربط <host>», «بيانات <host> تحتاج مراجعة», «حالة متجري في جاسم». Pure. */
+export function linkFlowIntent(message: string): { kind: "START" } | { kind: "STATUS" } | { kind: "CONTINUE" | "FIX"; address: string } | undefined {
+  const said = words(message);
+  const match = DOMAIN.exec(message);
+  if (!match) {
+    if (/^(?:جاسم\s+)?ابدا\s+(?:ال)?ربط$/u.test(said)) return { kind: "START" };
+    if (/^(?:جاسم\s+)?(?:ما\s+|شو\s+)?حال[ةه]\s+(?:متجري|موقعي|نشاطي)(?:\s+في\s+جاسم)?$/u.test(said)) return { kind: "STATUS" };
+    return undefined;
+  }
+  if (/^(?:جاسم\s+)?تابع\s+(?:ال)?ربط$/u.test(said)) return { kind: "CONTINUE", address: match[0] };
+  if (/^بيانات\s+تحتاج\s+مراجع[ةه]$/u.test(said)) return { kind: "FIX", address: match[0] };
+  return undefined;
+}
+
+async function activationTurn(actorId: string, market: Market): Promise<Turn> {
+  const partners = await ownPartners(actorId, market.id);
+  const [site] = partners.length
+    ? await db.select().from(connectSites).where(and(inArray(connectSites.partnerId, partners.map((partner) => partner.id)), ne(connectSites.status, "REVOKED"))).orderBy(desc(connectSites.createdAt)).limit(1)
+    : [];
+  const [catalog] = await db.select({ hostname: connectPublicCatalogs.hostname, status: connectPublicCatalogs.status, itemCount: connectPublicCatalogs.itemCount })
+    .from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.ownerUserId, actorId), eq(connectPublicCatalogs.marketId, market.id)))
+    .orderBy(desc(connectPublicCatalogs.observedAt)).limit(1);
+  const hostname = site?.hostname ?? catalog?.hostname;
+  const surface = linkActivationSurface({
+    hostname,
+    siteVerified: Boolean(site?.status === "VERIFIED" && site.validUntil && site.validUntil.getTime() > Date.now()),
+    ...(catalog && (!site || catalog.hostname === site.hostname) ? { catalogStatus: catalog.status, catalogItems: catalog.itemCount } : {}),
+    ...(partners[0] ? { partnerStatus: partners[0].status } : {}),
+    inJassimOrders: connectDealPaymentsEnabled(),
+  });
+  return withSurface(card(hostname ? `هذه حالة ${hostname} في جاسم الآن.` : "لا يوجد موقع مربوط بعد. اكتب «اربط متجري» مع رابط متجرك.", undefined), surface);
+}
+
 export async function executeStoreLinkTurn(input: { actorId?: string; market: Market; message: string }): Promise<Turn | null> {
   if (!connectStoreLinkEnabled() || !connectEnabled()) return null;
-  if (isSiteLinkWithoutAddress(input.message)) return connectIntroCard();
-  const intent = storeLinkIntent(input.message);
+  const flow = connectLinkFlowEnabled();
+  if (isSiteLinkWithoutAddress(input.message))
+    return flow ? withSurface(card("اربط نشاطك بجاسم: أرسل رابط موقعك أو متجرك أو تطبيقك. لم يُنشأ شيء بعد.", undefined), linkIntroSurface()) : connectIntroCard();
+  const step = flow ? linkFlowIntent(input.message) : undefined;
+  if (step?.kind === "START")
+    return card("أرسل رابط موقعك أو متجرك الآن، مثل «اربط متجري https://متجرك.com». أفحصه وأعرض لك ما وجدت قبل أي خطوة.", undefined);
+  if (step?.kind === "STATUS") {
+    if (!input.actorId) return card("سجّل حسابًا في جاسم أولًا. لم يُنشأ شيء.", undefined);
+    return activationTurn(input.actorId, input.market);
+  }
+  if (step?.kind === "FIX")
+    return card("عدّل المنتجات أو الأسعار في متجرك نفسه (جاسم لا يغيّرها)، وتأكد أن صفحة المنتجات عامة وفيها بيانات المنتج (schema.org Product)، ثم أرسل الرابط مرة أخرى لأقرأه من جديد.", undefined, [{ label: "أعد الفحص", message: `اربط متجري ${DOMAIN.exec(step.address)?.[1] ?? step.address}` }]);
+  const intent: { kind: "LINK" | "VERIFY"; address: string; proceed?: boolean } | undefined =
+    step?.kind === "CONTINUE" ? { kind: "LINK", address: step.address, proceed: true } : storeLinkIntent(input.message);
   if (!intent) return null;
   if (!input.actorId) return card("سجّل حسابًا في جاسم أولًا، ثم اكتب «اربط متجري» مع رابط متجرك. لم يُنشأ شيء.", undefined);
   const actorId = input.actorId;
@@ -170,9 +219,15 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   // Public preview (DINAR_CONNECT_PUBLIC_PREVIEW): the same message reads the store's public page,
   // with or without a Jassim business, and never sends anything to the store. A site whose ownership
   // is already verified uses the partner catalog instead, so it is never read or queued here.
-  const preview = intent.kind === "LINK" && !alreadyVerified && connectPublicPreviewEnabled()
+  const preview = intent.kind === "LINK" && !intent.proceed && !alreadyVerified && connectPublicPreviewEnabled()
     ? await previewPublicCatalog({ actorId, market: input.market, hostname, pageUrl: pageUrlOf(intent.address, hostname), ...(injected.network ? { network: injected.network } : {}) })
     : undefined;
+  // Link flow: the first message is the scan; the ownership code waits for «موافق على الكل، تابع الربط».
+  if (flow && intent.kind === "LINK" && !intent.proceed && !alreadyVerified)
+    return withSurface(
+      card(`اكتمل فحص ${hostname}. راجع ما وجدته، ثم تابع الربط لأعطيك رمز توثيق الملكية.`, undefined),
+      linkScanSurface({ hostname, platform: store.platform, platformLabel: store.platformLabel, ...(store.oauth ? { oauthLabel: store.oauth.label } : {}), ...(preview ? { preview } : {}), hasBusiness: partners.length > 0 }),
+    );
   if (!partners.length && preview)
     return card(
       `${previewPrompt(preview)}لتوثيق الموقع وفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ، أضف نشاطك في «جاسم كونكت» (مجانًا) ثم أعد إرسال الرابط. لن أطلب منك كلمة مرور متجرك أبدًا.`,

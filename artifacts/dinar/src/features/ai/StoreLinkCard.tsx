@@ -105,7 +105,8 @@ export function StoreLinkCard({ card }: { card: StoreLink }) {
       )}
       {card.view === "CODE" && card.metaTag && (
         <>
-          <p className="mt-2">١. انسخ رمز التحقق الخاص بموقعك:</p>
+          <p className="mt-2 font-medium">تأكيد ملكية موقعك: رمز Meta Tag (الأسهل)</p>
+          <p className="mt-1">١. انسخ رمز التحقق الخاص بموقعك:</p>
           <CopyValue value={card.metaTag} label="رمز التحقق" testId="store-link-meta" />
           <p className="mt-2">٢. أضفه في إعدادات موقعك: Header Code أو Custom HTML أو إعدادات SEO.</p>
           <p className="mt-1">٣. اضغط «تحقق».</p>
