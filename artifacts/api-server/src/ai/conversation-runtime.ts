@@ -849,11 +849,15 @@ export async function executeAiConversationTurn(
     const connected = await executeConnectReadTurn({ message: context.message, actorId: context.actorId, market: context.market, providers: options.domainSearchProviders, ...(options.planStep ? { deferWithoutDomain: true } : {}) });
     if (connected) { options.onToolSelected?.(connected.tool); return connected; }
     // Owner decision (2026-12-23): a deals question that no connected business answers shows the
-    // marketplace results for its topic directly, without a model call.
+    // marketplace results for its topic first, without a model call. The model is still used when
+    // that search finds nothing, or when the topic is more than a short search (over 4 words).
     const dealsTopic = connectSearchPlusEnabled() ? dealsQuestionTopic(context.message) : null;
-    if (dealsTopic) {
-      options.onToolSelected?.("searchListings");
-      return executeRegisteredTool("searchListings", JSON.stringify({ query: dealsTopic }), { conversationId: context.conversationId, market: context.market, ...(context.actorId ? { actorId: context.actorId } : {}), userMessage: context.message });
+    if (dealsTopic && dealsTopic.split(/\s+/u).filter(Boolean).length <= 4) {
+      const market = await executeRegisteredTool("searchListings", JSON.stringify({ query: dealsTopic }), { conversationId: context.conversationId, market: context.market, ...(context.actorId ? { actorId: context.actorId } : {}), userMessage: context.message });
+      if (market.result.kind === "SEARCH" && market.result.listings.length > 0) {
+        options.onToolSelected?.("searchListings");
+        return market;
+      }
     }
   }
   // The owner's own photo, or the owner's own choice of the number buyers see, for the owner's open
