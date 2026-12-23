@@ -34,12 +34,17 @@ negotiate in chat, orders reserve stock, payment is SIMULATION_ONLY. pnpm monore
 
 ## Environment rules
 
-- Never connect to Railway, Replit, production or any non-loopback database. DB tests require
+- Never connect to Replit, production or any non-loopback database. Railway: read-only, acceptance
+  only (status, logs, deploys; never variable values). Any change on acceptance needs the owner's word;
+  production is never touched. DB tests require
   `BDINAR_DISPOSABLE_ACCEPTANCE_DB=1`, a loopback URL and a name matching `dinar_(test|acceptance|wave<n>|migration)_*`.
 - No live AI calls (`test/run.mjs` strips provider keys and sets `BDINAR_BLOCK_MODEL_CALLS=1`), no real payments.
-- Do not push or merge without the owner's explicit approval; use the owner-assigned isolated
-  branch (current owner assignment: `codex/dinar-next-unified-development`; see
-  `docs/dinar-next/OWNER_GITHUB_PUBLICATION_AUTHORIZATION.md`).
+- Owner assignment (2026-12-23): work goes on `claude/<topic>` branches with PRs into
+  `claude/jassim-ads-phase1-integration`, which acceptance builds from. New behaviour sits behind a
+  flag. Never merge without the owner's word, and only after a branch backup and an acceptance DB
+  backup. The older `codex/dinar-next-unified-development` assignment no longer applies.
+- Work order: `docs/roadmap/JASSIMAI-MASTER-EXECUTION-PLAN.md`.
+- Keep runs targeted: test what a change touches; the full suite is for a release.
 
 ## Running tests
 
