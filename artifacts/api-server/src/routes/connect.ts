@@ -229,6 +229,7 @@ router.post("/connect/sites/:id/verify", requireAuth, async (req, res) =>
       await marketFor(req),
       idParam(req.params.id),
       dnsFor(req),
+      connectNetworkFor(req),
     ),
   ),
 );

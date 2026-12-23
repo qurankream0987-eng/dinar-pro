@@ -1,0 +1,96 @@
+import { useState } from "react";
+import { Check, Copy, Link2, ShieldCheck } from "lucide-react";
+
+/**
+ * «اربط متجري» card (Jassim Connect, DINAR_CONNECT_STORE_LINK): the server-issued Meta Tag code with
+ * a copy button, and the DNS TXT record behind «أضف سجل DNS بدلًا منه». The «تحقق» button is the
+ * card's options row (the same words a user could type); nothing here proves ownership by itself.
+ */
+export type StoreLink = {
+  view: "CODE" | "NOT_YET" | "VERIFIED";
+  hostname: string;
+  platformLabel?: string;
+  oauth?: { label: string; available: boolean } | null;
+  metaTag?: string;
+  dns?: { recordName: string; value: string };
+  challengeExpiresAt?: string;
+  validUntil?: string | null;
+};
+
+export function isStoreLink(value: unknown): value is StoreLink {
+  const card = value as StoreLink | undefined;
+  return Boolean(card && typeof card === "object" && typeof card.hostname === "string" && ["CODE", "NOT_YET", "VERIFIED"].includes(card.view));
+}
+
+const dayLabel = (iso?: string | null) =>
+  iso ? new Date(iso).toLocaleString("ar-u-nu-latn", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
+
+function CopyValue({ value, label, testId }: { value: string; label: string; testId: string }) {
+  const [state, setState] = useState<"IDLE" | "DONE" | "FAILED">("IDLE");
+  return (
+    <div className="mt-2">
+      <code dir="ltr" className="block select-all break-all rounded-lg bg-muted px-2 py-1.5 text-xs" data-testid={testId}>{value}</code>
+      <button
+        type="button"
+        className="mt-1 inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-xs"
+        aria-label={`نسخ ${label}`}
+        onClick={async () => {
+          try {
+            if (!navigator.clipboard?.writeText) throw new Error("clipboard unavailable");
+            await navigator.clipboard.writeText(value);
+            setState("DONE");
+          } catch {
+            setState("FAILED");
+          }
+        }}
+      >
+        {state === "DONE" ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
+        {state === "DONE" ? "تم النسخ" : "نسخ الرمز"}
+      </button>
+      {state === "FAILED" && <p role="status" className="mt-1 text-xs text-muted-foreground">تعذر النسخ. حدّد الرمز وانسخه يدويًا.</p>}
+    </div>
+  );
+}
+
+export function StoreLinkCard({ card }: { card: StoreLink }) {
+  const [showDns, setShowDns] = useState(false);
+  return (
+    <section className="ai-surface mt-3 max-w-xl rounded-xl border border-border bg-card p-3 text-sm" aria-label="ربط المتجر بجاسم" data-testid="store-link" data-view={card.view}>
+      <p className="inline-flex items-center gap-1.5 font-semibold">
+        {card.view === "VERIFIED" ? <ShieldCheck size={14} aria-hidden /> : <Link2 size={14} aria-hidden />}
+        <span dir="ltr">{card.hostname}</span>
+        {card.platformLabel && <span className="text-xs font-normal text-muted-foreground">— {card.platformLabel}</span>}
+      </p>
+      {card.view === "VERIFIED" && (
+        <p className="mt-1 text-xs text-muted-foreground" data-testid="store-link-verified">
+          الملكية موثّقة{card.validUntil ? ` حتى ${dayLabel(card.validUntil)}` : ""}.
+        </p>
+      )}
+      {card.view === "CODE" && card.metaTag && (
+        <>
+          <p className="mt-2">١. انسخ رمز التحقق الخاص بموقعك:</p>
+          <CopyValue value={card.metaTag} label="رمز التحقق" testId="store-link-meta" />
+          <p className="mt-2">٢. أضفه في إعدادات موقعك: Header Code أو Custom HTML أو إعدادات SEO.</p>
+          <p className="mt-1">٣. اضغط «تحقق».</p>
+        </>
+      )}
+      {card.view === "NOT_YET" && <p className="mt-1 text-xs text-muted-foreground">لم يكتمل التحقق بعد؛ يمكنك المحاولة مرة أخرى.</p>}
+      {card.view === "CODE" && card.dns && (
+        <div className="mt-2">
+          <button type="button" className="text-xs underline" aria-expanded={showDns} onClick={() => setShowDns((open) => !open)} data-testid="store-link-dns-toggle">
+            أضف سجل DNS بدلًا منه
+          </button>
+          {showDns && (
+            <div className="mt-1 text-xs" data-testid="store-link-dns">
+              <p>النوع: TXT — الاسم: <span dir="ltr">{card.dns.recordName}</span></p>
+              <CopyValue value={card.dns.value} label="قيمة سجل DNS" testId="store-link-dns-value" />
+            </div>
+          )}
+        </div>
+      )}
+      {card.view !== "VERIFIED" && card.challengeExpiresAt && (
+        <p className="mt-2 text-xs text-muted-foreground">الرمز صالح حتى {dayLabel(card.challengeExpiresAt)}.</p>
+      )}
+    </section>
+  );
+}
