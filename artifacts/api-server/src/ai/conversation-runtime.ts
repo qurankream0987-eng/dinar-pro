@@ -1382,6 +1382,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     const { connectEnabled } = await import("../connect/access-gate");
     if (connectEnabled() && connectJoinIntent(context.message)) return (await connectJoinTurn({ market: context.market })) as never;
   }
+  // «متاجر بانتظار المراجعة»: an admin's quick look at stores linked without verification (DINAR_CONNECT_PUBLIC_PREVIEW).
+  if (!options.planStep && !context.imageObjectPaths?.length) {
+    const { executePublicReviewTurn } = await import("./connect-public-review-turn");
+    const review = await executePublicReviewTurn({ actorId: context.actorId, market: context.market, message: context.message });
+    if (review) {
+      options.onToolSelected?.(review.tool);
+      return review as never;
+    }
+  }
   // «مدفوعات طلبات متجري»: the business's Connect orders awaiting its word on COD or CliQ (DINAR_CONNECT_DEAL_PAYMENTS).
   if (!options.planStep && !context.imageObjectPaths?.length) {
     const { executeConnectDealPaymentsTurn } = await import("./connect-deal-payments-turn");

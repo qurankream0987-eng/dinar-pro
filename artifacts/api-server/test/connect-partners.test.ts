@@ -3224,6 +3224,115 @@ await test("«اربط متجري» in the chat: one card with a Meta Tag code, 
   }
 });
 
+await test("public preview: «اربط متجري» reads the public page at once for the owner; buyers see it only after an admin lists it, unverified, opening the store's own domain", async () => {
+  const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  const { publicItemUrl } = await import("../src/connect/public-catalog");
+  // Pure: only a same-host https path is ever a destination.
+  assert.equal(publicItemUrl("shop.example", "/p/1"), "https://shop.example/p/1");
+  for (const bad of ["//evil.example/p", "https://evil.example/p", "/p\\x", "p/1", "/a b"]) assert.equal(publicItemUrl("shop.example", bad), null, bad);
+
+  const chat = async (actor: Actor) => {
+    const conversation = await call("/ai/conversations", actor, {});
+    return async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, actor, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+      const advice = blocks.map((b) => b.payload?.advice).find((a) => a?.storeLink || a?.publicCatalogReview);
+      return { body: String(done?.assistantMessage?.body ?? ""), advice, cards: blocks.find((b) => b.payload?.universalCards)?.payload, text: turn.text };
+    };
+  };
+  const word = `قبعه${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const hostname = `public-${randomUUID().slice(0, 8)}.shop.example`;
+  const product = (name: string, path: string, price = "4.250") => ({ "@type": "Product", name, url: `https://${hostname}${path}`, offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } });
+  let nodes: unknown[] = [product(`${word} صوف`, "/p/hat"), product("وشاح", "/p/scarf"), product("خارجي", "https://evil.example/p")];
+  const fetched: { url: string; method: string }[] = [];
+  const previous = { link: process.env.DINAR_CONNECT_STORE_LINK, preview: process.env.DINAR_CONNECT_PUBLIC_PREVIEW };
+  const ordersBefore = (await pool.query("select count(*)::int n from connect_action_confirmations")).rows[0].n;
+  try {
+    process.env.DINAR_CONNECT_STORE_LINK = "true";
+    setStoreLinkNetworkForTests({
+      dns: app.locals.connectDns,
+      network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+        fetched.push({ url: request.url, method: request.method });
+        return new Response(`<!doctype html><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": nodes })}</script>`, { headers: { "content-type": "text/html" } });
+      } }),
+    });
+    const ownerSay = await chat(other);
+    delete process.env.DINAR_CONNECT_PUBLIC_PREVIEW;
+    const off = await ownerSay(`اربط متجري https://${hostname}/collections/all`);
+    assert.equal(off.advice?.storeLink?.preview, undefined, "off: no public read");
+    assert.equal(fetched.length, 0);
+    process.env.DINAR_CONNECT_PUBLIC_PREVIEW = "true";
+
+    // One tap: the owner sees the products right away, before any review or verification.
+    const linked = await ownerSay(`اربط متجري https://${hostname}/collections/all`);
+    const preview = linked.advice?.storeLink?.preview;
+    assert.equal(preview?.status, "PENDING_REVIEW", linked.body);
+    assert.equal(preview.itemCount, 2, "the off-site product is dropped");
+    assert.deepEqual(preview.items.map((i: any) => i.title).sort(), [`${word} صوف`, "وشاح"].sort());
+    assert.equal(preview.items.find((i: any) => i.title === "وشاح").price.amountMinor, 4250);
+    assert.match(linked.body, /بعد نظرة سريعة من جاسم/u);
+    assert.doesNotMatch(linked.body, /سجل تجاري|ارفع مستند|أرسل مستند/u, "no business documents are asked for");
+    assert.deepEqual(fetched, [{ url: `https://${hostname}/collections/all`, method: "GET" }], "one public GET of the page the owner gave");
+    const row = (await pool.query("select * from connect_public_catalogs where hostname=$1", [hostname])).rows[0];
+    assert.equal(row.status, "PENDING_REVIEW");
+    assert.equal(row.owner_user_id, other.id);
+
+    // Buyers see nothing yet.
+    const buyerSay = await chat(owner);
+    const before = await buyerSay(`ابحث لدى الشركاء عن ${word}`);
+    assert.ok(!(before.cards?.universalCards?.cards ?? []).some((c: any) => c.title.includes(word)), "not shown before review");
+
+    // The admin's quick look in the chat; the owner cannot review their own store; strangers get nothing.
+    assert.equal((await (await chat(other))("متاجر بانتظار المراجعة")).advice?.publicCatalogReview, undefined, "not an admin");
+    const queue = (await (await chat(admin))("متاجر بانتظار المراجعة")).advice?.publicCatalogReview ?? [];
+    const item = queue.find((q: any) => q.hostname === hostname);
+    assert.ok(item, JSON.stringify(queue).slice(0, 300));
+    assert.ok(item.items.every((i: any) => i.url.startsWith(`https://${hostname}/`)));
+    const forged = await call(`/admin/connect/public-catalogs/${item.catalogId}/review`, other, { decision: "LIST", expectedDigest: item.snapshotDigest });
+    assert.ok([403, 404].includes(forged.response.status), forged.text);
+    const stale = await call(`/admin/connect/public-catalogs/${item.catalogId}/review`, admin, { decision: "LIST", expectedDigest: "0".repeat(64) });
+    assert.equal(stale.response.status, 409, stale.text);
+    const listed = await call(`/admin/connect/public-catalogs/${item.catalogId}/review`, admin, { decision: "LIST", expectedDigest: item.snapshotDigest });
+    assert.equal(listed.response.status, 200, listed.text);
+
+    // Now buyers see it, marked unverified, and the button opens the store's own page.
+    const after = await buyerSay(`ابحث لدى الشركاء عن ${word}`);
+    const card = (after.cards?.universalCards?.cards ?? []).find((c: any) => c.title.includes(word));
+    assert.ok(card, after.text.slice(0, 600));
+    assert.match(card.sourceLabel, /غير موثّق/u);
+    assert.equal(card.externalActions[0].label, "اشترِ من موقع المتجر");
+    assert.match(card.disclosure, /لا يستلم المال/u);
+    assert.equal(card.price.amountMinor, 4250);
+    assert.equal((await call("/connect/outbound", owner, { resultSetId: after.cards.resultSetId, cardId: card.id, trackingConsent: true })).response.status, 409, "no tracking without an agreement");
+    const navigation = await call("/connect/outbound", owner, { resultSetId: after.cards.resultSetId, cardId: card.id, trackingConsent: false });
+    assert.equal(navigation.response.status, 201, navigation.text);
+    assert.equal(navigation.data.internalOrderCreated, false);
+    const open = await fetch(base.replace(/\/api$/, "") + navigation.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+    assert.equal(open.status, 303);
+    assert.equal(open.headers.get("location"), `https://${hostname}/p/hat`);
+    assert.equal((await call("/connect/outbound", other, { resultSetId: after.cards.resultSetId, cardId: card.id, trackingConsent: false })).response.status, 404, "another account cannot use the buyer's result set");
+
+    // A changed page goes back to review and disappears for buyers until looked at again.
+    nodes = [product(`${word} صوف`, "/p/hat", "9.000")];
+    assert.equal((await ownerSay(`اربط متجري https://${hostname}/collections/all`)).advice?.storeLink?.preview?.status, "PENDING_REVIEW");
+    assert.ok(!((await buyerSay(`ابحث لدى الشركاء عن ${word}`)).cards?.universalCards?.cards ?? []).some((c: any) => c.title.includes(word)));
+    const reopen = await fetch(base.replace(/\/api$/, "") + navigation.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+    assert.equal(reopen.status, 404, "an old link is re-checked at open time");
+    const fresh = (await call("/admin/connect/public-catalogs", admin)).data.queue.find((q: any) => q.hostname === hostname);
+    assert.equal((await call(`/admin/connect/public-catalogs/${fresh.catalogId}/review`, admin, { decision: "REJECT", expectedDigest: fresh.snapshotDigest })).response.status, 200);
+    assert.equal((await ownerSay(`اربط متجري https://${hostname}/collections/all`)).advice?.storeLink?.preview?.status, "REJECTED", "the same page keeps the decision");
+
+    // No order, confirmation or payment came from any of this.
+    assert.equal((await pool.query("select count(*)::int n from connect_action_confirmations")).rows[0].n, ordersBefore);
+    await assert.rejects(pool.query("update connect_public_catalogs set status='LISTED', reviewed_by=owner_user_id, reviewed_at=now() where hostname=$1", [hostname]), /reviewed_independently/u);
+  } finally {
+    for (const [key, value] of [["DINAR_CONNECT_STORE_LINK", previous.link], ["DINAR_CONNECT_PUBLIC_PREVIEW", previous.preview]] as const)
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    setStoreLinkNetworkForTests({});
+  }
+});
+
 await test("site-ownership review: with DINAR_CONNECT_SITE_REVIEW a verified site plus the admin's partner review is enough, without business documents", async () => {
   const { connectBusinessEligible } = await import("../src/connect/partners");
   // Pure: document-verified always; with the flag any business the admin has not rejected or suspended.

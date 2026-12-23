@@ -1,0 +1,235 @@
+/**
+ * Connect public preview (owner decision 2026-12-23, «الأول الآن"), behind DINAR_CONNECT_PUBLIC_PREVIEW.
+ *
+ * «اربط متجري <رابط>» reads the store's public product page once (the existing guarded website reader:
+ * public addresses only, no scripts, bounded) and keeps a small snapshot. The owner sees it in the chat
+ * at once. Buyers see it only after an independent admin took a quick look at the site and listed it,
+ * and only as cards marked unverified whose purchase button opens the product page on the store's own
+ * domain. A changed snapshot goes back to review, so what buyers see is what was reviewed.
+ *
+ * This level never creates orders inside Jassim, never calls a store API and never carries a payment
+ * link, CliQ or cash on delivery: those stay behind site verification and partner approval.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { connectPublicCatalogs, db, users, type PublicCatalogItem } from "@workspace/db";
+import type { UniversalCard } from "@workspace/api-zod/connect";
+import { consumeRateLimit } from "../lib/auth-rate-limiter";
+import { ConnectNetwork } from "./network";
+import { connectError } from "./provider-registry";
+import { readWebsiteCatalog } from "./website-catalog";
+import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
+
+export function connectPublicPreviewEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_PUBLIC_PREVIEW?.trim().toLowerCase() === "true";
+}
+
+const PREVIEW_ITEMS = 6;
+export const UNVERIFIED_NOTICE =
+  "متجر غير موثّق في جاسم: البيانات من صفحة الموقع العامة كما هي. الشراء والدفع على موقع المتجر نفسه، وجاسم لا يستلم المال ولا يضمن الطلب.";
+
+const digestOf = (items: PublicCatalogItem[]) => createHash("sha256").update(JSON.stringify(items)).digest("hex");
+
+/** Only a same-host https path: anything else is never a destination. */
+export function publicItemUrl(hostname: string, targetPath: string) {
+  if (!targetPath.startsWith("/") || targetPath.startsWith("//") || /[\s\\]/.test(targetPath)) return null;
+  try {
+    const url = new URL(targetPath, `https://${hostname}`);
+    return url.protocol === "https:" && url.hostname === hostname && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export type PublicPreview =
+  | { status: "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN"; catalogId: string; itemCount: number; items: { title: string; price: PublicCatalogItem["price"] }[]; observedAt: string }
+  | { status: "UNREADABLE"; reason: string };
+
+/**
+ * The one tap: read the public page, keep the snapshot, and say what the owner and buyers see.
+ * A LISTED or REJECTED snapshot that did not change keeps its decision; a HIDDEN one stays hidden.
+ */
+export async function previewPublicCatalog(input: { actorId: string; market: ConnectMarket; hostname: string; pageUrl: string; network?: ConnectNetwork }): Promise<PublicPreview> {
+  const limited = await consumeRateLimit(
+    [
+      { scope: "connect-public-preview-owner", value: input.actorId },
+      { scope: "connect-public-preview-host", value: input.hostname },
+    ],
+    3600,
+    10,
+  );
+  if (limited) return { status: "UNREADABLE", reason: "قرأت هذا المتجر مرات كثيرة خلال ساعة؛ حاول لاحقًا." };
+  let observation;
+  try {
+    observation = await readWebsiteCatalog(input.network ?? new ConnectNetwork(), input.pageUrl, { hostname: input.hostname, allowedPathPrefixes: ["/"], categoryId: "other" });
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status && status < 500 && status !== 429) throw error;
+    return { status: "UNREADABLE", reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
+  }
+  const items: PublicCatalogItem[] = observation.items
+    .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability }))
+    .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
+    .slice(0, 100);
+  if (!items.length) return { status: "UNREADABLE", reason: "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف." };
+  const digest = digestOf(items);
+  const now = new Date();
+  const row = await db.transaction(async (tx) => {
+    const [existing] = await tx
+      .select()
+      .from(connectPublicCatalogs)
+      .where(and(eq(connectPublicCatalogs.ownerUserId, input.actorId), eq(connectPublicCatalogs.marketId, input.market.id), eq(connectPublicCatalogs.hostname, input.hostname)))
+      .for("update");
+    if (!existing) {
+      const [created] = await tx
+        .insert(connectPublicCatalogs)
+        .values({ id: randomUUID(), ownerUserId: input.actorId, marketId: input.market.id, hostname: input.hostname, pageUrl: input.pageUrl, status: "PENDING_REVIEW", items, itemCount: items.length, snapshotDigest: digest, observedAt: now })
+        .returning();
+      return created!;
+    }
+    const unchanged = existing.snapshotDigest === digest;
+    const status = existing.status === "HIDDEN" ? "HIDDEN" : unchanged ? existing.status : "PENDING_REVIEW";
+    const [updated] = await tx
+      .update(connectPublicCatalogs)
+      .set({
+        pageUrl: input.pageUrl,
+        items,
+        itemCount: items.length,
+        snapshotDigest: digest,
+        observedAt: now,
+        status,
+        updatedAt: now,
+        ...(status === "PENDING_REVIEW" ? { reviewedBy: null, reviewedAt: null, reviewReason: null } : {}),
+      })
+      .where(eq(connectPublicCatalogs.id, existing.id))
+      .returning();
+    return updated!;
+  });
+  return {
+    status: row.status as "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN",
+    catalogId: row.id,
+    itemCount: row.itemCount,
+    items: row.items.slice(0, PREVIEW_ITEMS).map((item) => ({ title: item.title, price: item.price })),
+    observedAt: row.observedAt.toISOString(),
+  };
+}
+
+export type PublicCatalogReview = {
+  catalogId: string;
+  hostname: string;
+  pageUrl: string;
+  ownerName: string;
+  itemCount: number;
+  snapshotDigest: string;
+  observedAt: string;
+  items: { title: string; price: PublicCatalogItem["price"]; url: string }[];
+};
+
+/** The admin's queue: sites waiting for a quick look, oldest first, never the admin's own. */
+export async function publicCatalogQueue(actor: ConnectActor, market: ConnectMarket, limit = 5): Promise<PublicCatalogReview[]> {
+  await assertConnectAdmin(actor);
+  const rows = await db
+    .select({ catalog: connectPublicCatalogs, ownerName: users.displayName })
+    .from(connectPublicCatalogs)
+    .innerJoin(users, eq(users.id, connectPublicCatalogs.ownerUserId))
+    .where(and(eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.status, "PENDING_REVIEW")))
+    .orderBy(connectPublicCatalogs.updatedAt)
+    .limit(Math.min(Math.max(limit, 1), 10) + 1);
+  return rows
+    .filter((row) => row.catalog.ownerUserId !== actor.id)
+    .slice(0, limit)
+    .map(({ catalog, ownerName }) => ({
+      catalogId: catalog.id,
+      hostname: catalog.hostname,
+      pageUrl: catalog.pageUrl,
+      ownerName,
+      itemCount: catalog.itemCount,
+      snapshotDigest: catalog.snapshotDigest,
+      observedAt: catalog.observedAt.toISOString(),
+      items: catalog.items.slice(0, 8).map((item) => ({ title: item.title, price: item.price, url: publicItemUrl(catalog.hostname, item.targetPath)! })),
+    }));
+}
+
+/**
+ * LIST shows the reviewed snapshot to buyers; REJECT and HIDE keep it from them. The decision is on
+ * the snapshot the admin saw (expectedDigest): a newer read must be looked at again.
+ */
+export async function reviewPublicCatalog(actor: ConnectActor, market: ConnectMarket, catalogId: string, input: { decision: "LIST" | "REJECT" | "HIDE"; expectedDigest: string; reason?: string }) {
+  return db.transaction(async (tx) => {
+    await assertConnectAdmin(actor, tx);
+    const [row] = await tx.select().from(connectPublicCatalogs).where(eq(connectPublicCatalogs.id, catalogId)).for("update");
+    if (!row || row.marketId !== market.id || row.ownerUserId === actor.id) throw connectError(404, "NOT_FOUND", "المتجر غير موجود للمراجعة المستقلة");
+    if (row.snapshotDigest !== input.expectedDigest) throw connectError(409, "STALE_REVIEW", "تغيّرت منتجات المتجر منذ عرضها؛ راجع النسخة الجديدة");
+    if (input.decision === "LIST" && row.status === "HIDDEN") throw connectError(409, "HIDDEN", "أخفيت هذا المتجر سابقًا؛ لا يُعرض إلا بقرار جديد بعد مراجعة");
+    const status = input.decision === "LIST" ? "LISTED" : input.decision === "REJECT" ? "REJECTED" : "HIDDEN";
+    const now = new Date();
+    const [updated] = await tx
+      .update(connectPublicCatalogs)
+      .set({ status, reviewedBy: actor.id, reviewedAt: now, reviewReason: input.reason?.trim().slice(0, 300) || null, updatedAt: now })
+      .where(eq(connectPublicCatalogs.id, catalogId))
+      .returning();
+    return { catalogId, hostname: updated!.hostname, status };
+  });
+}
+
+const PUBLIC_PREFIX = "public:";
+
+/** Listed unverified items matching every query word, as unverified external cards (never internal). */
+export async function publicCatalogCards(market: ConnectMarket, query: string, options: { excludeHosts?: Set<string>; limit: number }): Promise<UniversalCard[]> {
+  if (!connectPublicPreviewEnabled() || options.limit <= 0) return [];
+  const tokens = searchTokens(query);
+  if (!tokens.length) return [];
+  const rows = await db
+    .select()
+    .from(connectPublicCatalogs)
+    .where(and(eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.status, "LISTED")))
+    .orderBy(desc(connectPublicCatalogs.reviewedAt))
+    .limit(50);
+  const cards: UniversalCard[] = [];
+  const hosts = new Set<string>();
+  for (const row of rows) {
+    if (options.excludeHosts?.has(row.hostname) || hosts.has(row.hostname)) continue;
+    row.items.forEach((item, index) => {
+      if (cards.length >= options.limit) return;
+      const text = foldSearchText(`${item.title} ${item.description}`);
+      if (!tokens.every((token) => text.includes(token)) || !publicItemUrl(row.hostname, item.targetPath)) return;
+      const id = `${PUBLIC_PREFIX}${row.id}:${index}`;
+      const price = item.price && item.price.currency === market.currencyCode ? item.price : null;
+      cards.push({
+        version: 1,
+        id,
+        kind: item.kind === "SERVICE" ? "EXTERNAL_SERVICE" : "EXTERNAL_PRODUCT",
+        commerceMode: "EXTERNAL_REFERRAL",
+        title: item.title.slice(0, 180),
+        ...(item.description ? { description: item.description.slice(0, 700) } : {}),
+        providerId: `${PUBLIC_PREFIX}${row.id}`,
+        facts: [{ label: "التوثيق", value: "متجر غير موثّق", source: "PROVIDER_RECORD" }],
+        price: price ? { amountMinor: price.amountMinor, currency: price.currency, minorUnitScale: price.minorUnitScale } : null,
+        availability: item.availability,
+        checkedAt: row.observedAt.toISOString(),
+        sourceLabel: `${row.hostname} — غير موثّق، من صفحة الموقع العامة`,
+        externalActions: [{ kind: "EXTERNAL_LINK", providerId: `${PUBLIC_PREFIX}${row.id}`, targetId: id, intent: "VIEW_ON_PROVIDER", label: "اشترِ من موقع المتجر" }],
+        disclosure: UNVERIFIED_NOTICE,
+      });
+      hosts.add(row.hostname);
+    });
+    if (cards.length >= options.limit) break;
+  }
+  return cards;
+}
+
+export const isPublicCatalogCard = (providerId: string | undefined) => typeof providerId === "string" && providerId.startsWith(PUBLIC_PREFIX);
+
+/** Re-checked at click time: still LISTED in this market, same item, same-host https path. */
+export async function publicCatalogDestination(market: ConnectMarket, cardId: string) {
+  const match = /^public:([0-9a-f-]{36}):(\d{1,3})$/.exec(cardId);
+  if (!match) throw connectError(404, "CARD_UNAVAILABLE", "البطاقة غير متاحة");
+  const [row] = await db
+    .select()
+    .from(connectPublicCatalogs)
+    .where(and(eq(connectPublicCatalogs.id, match[1]!), inArray(connectPublicCatalogs.status, ["LISTED"])));
+  const item = row?.items[Number(match[2])];
+  const url = row && item && row.marketId === market.id ? publicItemUrl(row.hostname, item.targetPath) : null;
+  if (!row || !url) throw connectError(404, "CARD_UNAVAILABLE", "المتجر غير متاح حاليًا");
+  return { url, host: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}` };
+}

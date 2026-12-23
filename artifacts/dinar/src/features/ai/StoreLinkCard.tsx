@@ -6,8 +6,14 @@ import { Check, Copy, Link2, ShieldCheck } from "lucide-react";
  * a copy button, and the DNS TXT record behind «أضف سجل DNS بدلًا منه». The «تحقق» button is the
  * card's options row (the same words a user could type); nothing here proves ownership by itself.
  */
+type PreviewPrice = { amountMinor: number; currency: string; minorUnitScale: number } | null;
+/** The public-page snapshot read at «اربط متجري» (DINAR_CONNECT_PUBLIC_PREVIEW). */
+export type StorePreview =
+  | { status: "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN"; itemCount: number; items: { title: string; price: PreviewPrice }[]; observedAt: string }
+  | { status: "UNREADABLE"; reason: string };
 export type StoreLink = {
-  view: "CODE" | "NOT_YET" | "VERIFIED";
+  view: "CODE" | "NOT_YET" | "VERIFIED" | "PREVIEW_ONLY";
+  preview?: StorePreview;
   hostname: string;
   platformLabel?: string;
   oauth?: { label: string; available: boolean } | null;
@@ -19,11 +25,38 @@ export type StoreLink = {
 
 export function isStoreLink(value: unknown): value is StoreLink {
   const card = value as StoreLink | undefined;
-  return Boolean(card && typeof card === "object" && typeof card.hostname === "string" && ["CODE", "NOT_YET", "VERIFIED"].includes(card.view));
+  return Boolean(card && typeof card === "object" && typeof card.hostname === "string" && ["CODE", "NOT_YET", "VERIFIED", "PREVIEW_ONLY"].includes(card.view));
 }
 
 const dayLabel = (iso?: string | null) =>
   iso ? new Date(iso).toLocaleString("ar-u-nu-latn", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" }) : "";
+
+export const previewPrice = (price: PreviewPrice) =>
+  price ? `${(price.amountMinor / 10 ** price.minorUnitScale).toLocaleString("ar-u-nu-latn", { maximumFractionDigits: price.minorUnitScale })} ${price.currency}` : "السعر على الموقع";
+
+const PREVIEW_STATUS: Record<string, string> = {
+  PENDING_REVIEW: "تراها أنت الآن فقط؛ تظهر للمشترين بعد نظرة سريعة من جاسم، بلا مستندات.",
+  LISTED: "ظاهرة للمشترين كمتجر غير موثّق؛ زر الشراء يفتح موقعك.",
+  REJECTED: "لم تُقبل للعرض على المشترين.",
+  HIDDEN: "مخفية عن المشترين بقرار من جاسم.",
+};
+
+function PreviewBlock({ preview }: { preview: StorePreview }) {
+  if (preview.status === "UNREADABLE") return <p className="mt-2 text-xs text-muted-foreground" data-testid="store-preview-unreadable">{preview.reason}</p>;
+  return (
+    <div className="mt-2 rounded-lg border border-border p-2" data-testid="store-preview" data-status={preview.status}>
+      <p className="text-xs font-semibold">
+        منتجاتك من صفحة متجرك ({preview.itemCount.toLocaleString("ar-u-nu-latn")}) <span className="font-normal text-muted-foreground">— غير موثّق</span>
+      </p>
+      <ul className="mt-1 space-y-0.5 text-xs">
+        {preview.items.map((item, index) => (
+          <li key={index} className="flex justify-between gap-2"><span className="truncate">{item.title}</span><span className="shrink-0 text-muted-foreground">{previewPrice(item.price)}</span></li>
+        ))}
+      </ul>
+      <p className="mt-1 text-xs text-muted-foreground">{PREVIEW_STATUS[preview.status]}</p>
+    </div>
+  );
+}
 
 function CopyValue({ value, label, testId }: { value: string; label: string; testId: string }) {
   const [state, setState] = useState<"IDLE" | "DONE" | "FAILED">("IDLE");
@@ -61,6 +94,10 @@ export function StoreLinkCard({ card }: { card: StoreLink }) {
         <span dir="ltr">{card.hostname}</span>
         {card.platformLabel && <span className="text-xs font-normal text-muted-foreground">— {card.platformLabel}</span>}
       </p>
+      {card.preview && <PreviewBlock preview={card.preview} />}
+      {card.view === "PREVIEW_ONLY" && (
+        <p className="mt-2 text-xs text-muted-foreground">الطلب داخل جاسم والدفع عند الاستلام وCliQ يُفتح بعد توثيق ملكية موقعك.</p>
+      )}
       {card.view === "VERIFIED" && (
         <p className="mt-1 text-xs text-muted-foreground" data-testid="store-link-verified">
           الملكية موثّقة{card.validUntil ? ` حتى ${dayLabel(card.validUntil)}` : ""}.
@@ -88,7 +125,7 @@ export function StoreLinkCard({ card }: { card: StoreLink }) {
           )}
         </div>
       )}
-      {card.view !== "VERIFIED" && card.challengeExpiresAt && (
+      {(card.view === "CODE" || card.view === "NOT_YET") && card.challengeExpiresAt && (
         <p className="mt-2 text-xs text-muted-foreground">الرمز صالح حتى {dayLabel(card.challengeExpiresAt)}.</p>
       )}
     </section>

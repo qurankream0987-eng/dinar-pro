@@ -615,3 +615,45 @@ export const connectOauthStates = pgTable(
   },
   (t) => [uniqueIndex("connect_oauth_state_unique").on(t.stateDigest)],
 );
+
+/**
+ * Connect public preview (0126): a bounded snapshot of a store's public product page, read once at
+ * «اربط متجري». Buyers see it only while LISTED by an independent admin; a changed snapshot returns
+ * to review. Nothing here can order, pay or carry CliQ / COD.
+ */
+export const connectPublicCatalogs = pgTable(
+  "connect_public_catalogs",
+  {
+    id: text("id").primaryKey(),
+    ownerUserId: text("owner_user_id").notNull().references(() => users.id),
+    marketId: text("market_id").notNull().references(() => markets.id),
+    hostname: text("hostname").notNull(),
+    pageUrl: text("page_url").notNull(),
+    status: text("status").notNull(),
+    items: jsonb("items").$type<PublicCatalogItem[]>().notNull(),
+    itemCount: integer("item_count").notNull(),
+    snapshotDigest: text("snapshot_digest").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    reviewedBy: text("reviewed_by").references(() => users.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewReason: text("review_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("connect_public_catalogs_owner_host_unique").on(t.ownerUserId, t.marketId, t.hostname),
+    index("connect_public_catalogs_market_status_idx").on(t.marketId, t.status),
+    check("connect_public_catalogs_status_valid", sql`${t.status} IN ('PENDING_REVIEW','LISTED','REJECTED','HIDDEN')`),
+    check("connect_public_catalogs_items_array", sql`jsonb_typeof(${t.items}) = 'array' AND ${t.itemCount} = jsonb_array_length(${t.items}) AND ${t.itemCount} BETWEEN 0 AND 100`),
+    check("connect_public_catalogs_digest_valid", sql`${t.snapshotDigest} ~ '^[0-9a-f]{64}$'`),
+    check("connect_public_catalogs_reviewed_independently", sql`${t.status} = 'PENDING_REVIEW' OR (${t.reviewedBy} IS NOT NULL AND ${t.reviewedAt} IS NOT NULL AND ${t.reviewedBy} <> ${t.ownerUserId})`),
+  ],
+);
+export type PublicCatalogItem = {
+  title: string;
+  description: string;
+  kind: "PRODUCT" | "SERVICE";
+  targetPath: string;
+  price: { amountMinor: number; currency: string; minorUnitScale: number } | null;
+  availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
+};

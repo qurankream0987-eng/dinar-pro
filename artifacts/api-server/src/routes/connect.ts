@@ -460,7 +460,14 @@ router.post("/connect/outbound", requireAuth, async (req, res) => {
   let destinationRecord: Record<string, string>;
   let attribution:
     { referralId: string; agreementId: string; expiresAt: string } | undefined;
-  if (card.domain) {
+  const { isPublicCatalogCard, publicCatalogDestination } = await import("../connect/public-catalog");
+  if (isPublicCatalogCard(card.providerId)) {
+    // Unverified public preview: no referral agreement, no tracking; re-checked at open time.
+    if (body.trackingConsent)
+      throw connectError(409, "ATTRIBUTION_NOT_SUPPORTED", "لا يوجد اتفاق إحالة مع متجر غير موثّق؛ تابع دون تتبع");
+    const destination = await publicCatalogDestination(market, card.id);
+    destinationRecord = { providerId: destination.providerId, publicCardId: card.id };
+  } else if (card.domain) {
     if (body.trackingConsent)
       throw connectError(
         409,
@@ -557,7 +564,14 @@ router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
     market.id,
   );
   let target: string;
-  if (typeof link.query.domain === "string")
+  if (typeof link.query.publicCardId === "string") {
+    const { publicCatalogDestination } = await import("../connect/public-catalog");
+    const destination = await publicCatalogDestination(market, link.query.publicCardId);
+    if (destination.providerId !== link.query.providerId)
+      throw connectError(404, "CARD_UNAVAILABLE", "مصدر البطاقة غير متاح");
+    await publicConnectAddresses(destination.host, dnsFor(req));
+    target = destination.url;
+  } else if (typeof link.query.domain === "string")
     target = externalDestination(
       link.query.providerId,
       normalizeDomain(link.query.domain),
@@ -600,6 +614,18 @@ router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
       "X-Content-Type-Options": "nosniff",
     })
     .redirect(303, target);
+});
+// Connect public preview: an admin's quick look before an unverified store reaches buyers.
+router.get("/admin/connect/public-catalogs", requireAuth, async (req, res) => {
+  const { connectPublicPreviewEnabled, publicCatalogQueue } = await import("../connect/public-catalog");
+  if (!connectPublicPreviewEnabled()) throw connectError(404, "NOT_FOUND", "غير متاح");
+  res.set("Cache-Control", "no-store").json({ queue: await publicCatalogQueue(req.actor!, await marketFor(req), 10) });
+});
+router.post("/admin/connect/public-catalogs/:id/review", requireAuth, async (req, res) => {
+  const { connectPublicPreviewEnabled, reviewPublicCatalog } = await import("../connect/public-catalog");
+  if (!connectPublicPreviewEnabled()) throw connectError(404, "NOT_FOUND", "غير متاح");
+  const body = z.object({ decision: z.enum(["LIST", "REJECT", "HIDE"]), expectedDigest: z.string().regex(/^[0-9a-f]{64}$/), reason: z.string().max(300).optional() }).strict().parse(req.body);
+  res.json(await reviewPublicCatalog(req.actor!, await marketFor(req), idParam(req.params.id), body));
 });
 // ─── Stage 3: API connectors (owner only). Discovery proposes; the owner authorizes; writes need confirmation.
 const toolArguments = z.record(z.string().max(64), z.unknown());

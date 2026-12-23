@@ -196,6 +196,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0124_connect_offer_deals", sha256: "386ae5dcdbfa3c016c893ae689c9735924d24f105a3718969b3df15dd74f2e12" },
   // 0125 (2026-12-23, Connect deal payments): deal payment agreement/event subject may be a Connect confirmation; additive.
   { tag: "0125_connect_deal_payments", sha256: "cdb71353c75f917749617ddb292ae23816f1247238110c4dafe1b43856af4fc3" },
+  // 0126 (2026-12-23, Connect public preview): connect_public_catalogs snapshot, listed only after an independent admin review; additive.
+  { tag: "0126_connect_public_catalogs", sha256: "bc3e37638770288e574a124379533bac0083dd14d875c07cf82d1de8c5a16f4a" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
