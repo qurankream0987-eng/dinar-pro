@@ -19,6 +19,7 @@ import { connectPublicPreviewEnabled, previewPublicCatalog, type PublicPreview }
 import { detectStoreFromUrlAndSignals } from "../connect/url-auto-connect";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
+import { ComposedSurfaceSchema } from "@workspace/api-zod/surface-composition";
 import type { marketFor } from "../lib/markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -26,6 +27,8 @@ type Turn = { tool: string; version: 1; result: ToolResult };
 
 const DOMAIN = /(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?::\d+)?(?:[/?#][^\s]*)?/iu;
 const LINK_WORDS = /(?:^|\s)(?:اربط|اربطلي|ربط|وصل|اوصل)\s+(?:لي\s+)?(?:متجري|موقعي|نشاطي|متجر|موقع)(?:\s|$)/u;
+/** «أريد ربط موقعي»، «اربط موقعي الإلكتروني»: a site link with no address yet («متجري» alone stays G1's). */
+const SITE_LINK_WORDS = /\s(?:اربط|اربطلي|ربط|وصل|اوصل|اضيف|اضافه|اضافة)\s+(?:لي\s+)?(?:موقعي|موقع|الموقع|تطبيقي|متجري\s+الالكتروني|موقعي\s+الالكتروني)(?:\s|$)/u;
 const VERIFY_WORDS = /^(?:جاسم\s+)?(?:تحقق|تاكد|افحص)(?:\s+من)?(?:\s+(?:ملكي[هة]\s+)?(?:موقعي|متجري|الموقع|المتجر))?$/u;
 
 const words = (message: string) =>
@@ -117,8 +120,38 @@ const verified = (hostname: string, validUntil: Date | string | null, platform?:
     validUntil: validUntil ? new Date(validUntil).toISOString() : null,
   }, [{ label: "ملف قدرات نشاطي", message: "ملف قدرات نشاطي" }]);
 
+/**
+ * «أريد ربط موقعي» with no address: the «جاسم كونيكت» card that asks for the site's link. Without it
+ * the word «موقعي» ("my location") reached the settings card. Pure.
+ */
+export function isSiteLinkWithoutAddress(message: string) {
+  return !DOMAIN.exec(message) && SITE_LINK_WORDS.test(` ${words(message)} `);
+}
+
+export function connectIntroCard(): Turn {
+  const turn = card(
+    "جاسم كونيكت: اربط موقعك أو متجرك الإلكتروني ليظهر في بحث جاسم. أرسل رابطه هكذا: «اربط متجري https://متجرك.com». أقرأ المنصة من الرابط وأعطيك رمز توثيق (Meta Tag) تضعه في صفحتك الرئيسية، ثم «تحقق من متجرك.com». لم يُنشأ شيء بعد.",
+    undefined,
+    [{ label: "الربط بمفتاح API", message: "أريد مفتاح API" }],
+  );
+  const surface = ComposedSurfaceSchema.parse({
+    version: 1, label: "جاسم كونيكت", size: "MEDIUM", state: "READY", testId: "connect-intro",
+    sections: [
+      { type: "header", title: "جاسم كونيكت", subtitle: "اربط موقعك أو متجرك الإلكتروني بجاسم", badge: { label: "ربط موقع", tone: "INFO" } },
+      { type: "facts", rows: [
+        { label: "1. أرسل الرابط", value: "اربط متجري https://متجرك.com" },
+        { label: "2. وثّق الملكية", value: "رمز Meta Tag في صفحتك الرئيسية" },
+        { label: "3. مراجعة جاسم", value: "يظهر للمشترين بعد المراجعة" },
+      ] },
+      { type: "notice", tone: "INFO", text: "الدفع يبقى في متجرك؛ جاسم لا يمسك المال. لا يُنشأ شيء قبل أن ترسل الرابط." },
+    ],
+  });
+  return { ...turn, result: { ...turn.result, displaySurface: surface } as ToolResult };
+}
+
 export async function executeStoreLinkTurn(input: { actorId?: string; market: Market; message: string }): Promise<Turn | null> {
   if (!connectStoreLinkEnabled() || !connectEnabled()) return null;
+  if (isSiteLinkWithoutAddress(input.message)) return connectIntroCard();
   const intent = storeLinkIntent(input.message);
   if (!intent) return null;
   if (!input.actorId) return card("سجّل حسابًا في جاسم أولًا، ثم اكتب «اربط متجري» مع رابط متجرك. لم يُنشأ شيء.", undefined);

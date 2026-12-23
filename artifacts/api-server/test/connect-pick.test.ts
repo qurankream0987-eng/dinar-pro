@@ -25,6 +25,7 @@ import { and, eq } from "drizzle-orm";
 import { aiResultSets, businessProfiles, connectActionConfirmations, connectIntegrations, connectManualRequests, connectOffers, connectPartners, connectSites, connectTools, db, markets, pool } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { isSiteLinkWithoutAddress } from "../src/ai/connect-store-link-turn";
 import { lineItemsArgument, offerArguments, parsePick } from "../src/connect/pick";
 import { chosenValue, optionArgument, productGroupOptions } from "../src/connect/variants";
 import { inspectWebsiteCatalog } from "../src/connect/website-catalog";
@@ -327,6 +328,20 @@ await test("P4-01 one order with several products of one store; never across sto
   assert.match((await say(buyer, single, "أريد الأول والثاني")).body, /يستقبل منتجًا واحدًا في كل طلب/u);
   process.env.DINAR_CONNECT_MULTI_ITEM = "false";
   process.env.DINAR_CONNECT_ORDER_SUMMARY = "false";
+});
+
+await test("C1 «أريد ربط موقعي» gets the «جاسم كونيكت» card, not the settings card", async () => {
+  assert.equal(isSiteLinkWithoutAddress("اريد ربط موقعي"), true);
+  assert.equal(isSiteLinkWithoutAddress("جاسم أريد أن أربط موقعي الإلكتروني"), true);
+  assert.equal(isSiteLinkWithoutAddress("اربط موقعي https://shop.example"), false, "with an address: the store-link card");
+  assert.equal(isSiteLinkWithoutAddress("أريد أربط متجري"), false, "«متجري» alone stays the API-key connection");
+  assert.equal(isSiteLinkWithoutAddress("غير موقعي"), false);
+  process.env.DINAR_CONNECT_STORE_LINK = "true";
+  const chat = await conversation(buyer);
+  const reply = await say(buyer, chat, "اريد ربط موقعي");
+  assert.match(reply.body, /جاسم كونيكت/u, reply.body);
+  assert.match(reply.raw, /connect-intro/u, "the dedicated card");
+  assert.doesNotMatch(reply.raw, /"surface":"SETTINGS"/u);
 });
 
 server.close();
