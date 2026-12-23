@@ -14,6 +14,9 @@
  *  P3-01 pure (DINAR_CONNECT_ORDER_SUMMARY): the summary shows the store's published prices × quantity,
  *        a sum only in one known currency, delivery/total only as the store's quote states them.
  *  P3-02 the confirmation carries the summary card; flag off, none.
+ *  P4-01 (DINAR_CONNECT_MULTI_ITEM) «أريد الأول والثاني» from one verified store: one confirmation
+ *        through the store's own list argument, with every product's id and quantity, and one summary;
+ *        two stores, or a store whose tool takes one product, are told so and nothing is prepared.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -22,7 +25,7 @@ import { and, eq } from "drizzle-orm";
 import { aiResultSets, businessProfiles, connectActionConfirmations, connectIntegrations, connectManualRequests, connectOffers, connectPartners, connectSites, connectTools, db, markets, pool } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
-import { offerArguments, parsePick } from "../src/connect/pick";
+import { lineItemsArgument, offerArguments, parsePick } from "../src/connect/pick";
 import { chosenValue, optionArgument, productGroupOptions } from "../src/connect/variants";
 import { inspectWebsiteCatalog } from "../src/connect/website-catalog";
 import { orderSummarySurface, storeQuoteFigures } from "../src/connect/order-summary";
@@ -132,9 +135,10 @@ const bags = await store(other, "حقائب الدار", { externalId: "bag-1", 
 const cards = [card(shoes.offerId, shoes.partnerId, "حذاء جري"), card(bags.offerId, bags.partnerId, "حقيبة ظهر")];
 
 await test("P1-01 pure: the words that pick a card, and what the offer fills", () => {
-  assert.deepEqual(parsePick("اختر رقم 2"), { ordinal: 2, quantity: 1 });
-  assert.deepEqual(parsePick("أريد الثاني"), { ordinal: 2, quantity: 1 });
-  assert.deepEqual(parsePick("ابي قطعتين من الأول"), { ordinal: 1, quantity: 2 });
+  assert.deepEqual(parsePick("اختر رقم 2"), { ordinal: 2, ordinals: [2], quantity: 1 });
+  assert.deepEqual(parsePick("أريد الثاني"), { ordinal: 2, ordinals: [2], quantity: 1 });
+  assert.deepEqual(parsePick("ابي قطعتين من الأول"), { ordinal: 1, ordinals: [1], quantity: 2 });
+  assert.deepEqual(parsePick("أريد الأول والثالث")?.ordinals, [1, 3], "P4: several positions");
   assert.equal(parsePick("أضف الثاني للسلة"), undefined, "the marketplace cart keeps its words");
   assert.equal(parsePick("أريد سيارة"), undefined, "no position, no pick");
   assert.equal(parsePick("غير سعر الإعلان الثاني إلى 5"), undefined);
@@ -282,6 +286,47 @@ await test("P3-02 the confirmation carries the summary card; flag off, none", as
   const off = await say(buyer, plain, "إربد");
   assert.match(off.raw, /CONFIRMATION_REQUIRED/u);
   assert.doesNotMatch(off.raw, /connect-order-summary/u, "flag off: no summary");
+});
+
+await test("P4-01 one order with several products of one store; never across stores", async () => {
+  assert.deepEqual(lineItemsArgument({ address: { type: "string" }, items: { type: "array", items: { type: "object", properties: { product_id: {}, quantity: {} }, required: ["product_id"] } } }), { name: "items", properties: { product_id: {}, quantity: {} }, required: ["product_id"] });
+  assert.equal(lineItemsArgument({ items: { type: "array", items: { type: "string" } } }), undefined, "a list of objects only");
+  process.env.DINAR_CONNECT_MULTI_ITEM = "true";
+  process.env.DINAR_CONNECT_ORDER_SUMMARY = "true";
+  const market = await store(seller, "سوق الدار", { externalId: "tea-1", title: "شاي أخضر", priceMinor: 2_000 });
+  const coffeeId = randomUUID();
+  await db.insert(connectOffers).values({
+    id: coffeeId, partnerId: market.partnerId, integrationId: market.integrationId, externalId: "coffee-2", kind: "PRODUCT", title: "قهوة عربية", description: "", categoryId: "other", priceMinor: 5_500, currencyCode: "JOD", minorUnitScale: 3,
+    availability: "AVAILABLE", targetPath: "/products/coffee-2", attributes: [], sourceVersion: 1, sourceCheckedAt: new Date(), payloadDigest: "b".repeat(64), status: "PUBLISHED",
+  } as any);
+  await db.insert(connectTools).values({
+    id: randomUUID(), integrationId: market.integrationId, name: "placeOrder", capability: "CREATE", access: "WRITE", status: "AUTHORIZED", inputSchemaSha256: randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, ""), authorizedBy: seller.id, authorizedAt: new Date(), customerWrite: true,
+    operation: { protocol: "MANUAL", inputSchema: { type: "object", properties: { items: { type: "array", maxItems: 20, items: { type: "object", properties: { product_id: { type: "string" }, quantity: { type: "integer" } }, required: ["product_id", "quantity"] } }, address: { type: "string" } }, required: ["items", "address"] } },
+  } as any);
+  const chat = await conversation(buyer);
+  await shown(chat, [card(market.offerId, market.partnerId, "شاي أخضر"), card(coffeeId, market.partnerId, "قهوة عربية"), card(bags.offerId, bags.partnerId, "حقيبة ظهر")]);
+  const across = await say(buyer, chat, "أريد الأول والثالث");
+  assert.match(across.body, /أكثر من متجر/u, across.body);
+  const ask = await say(buyer, chat, "أريد الأول والثاني");
+  assert.match(ask.body, /أحتاج: الموقع/u, ask.body);
+  const confirm = await say(buyer, chat, "السلط");
+  assert.match(confirm.raw, /CONFIRMATION_REQUIRED/u, confirm.body);
+  assert.match(confirm.body, /«شاي أخضر» × 1 و«قهوة عربية» × 1/u, confirm.body);
+  assert.match(confirm.raw, /7\.500 JOD/u, "one summary: 2.000 + 5.500");
+  const rows = await db.select().from(connectActionConfirmations).where(and(eq(connectActionConfirmations.actorId, buyer.id), eq(connectActionConfirmations.status, "PENDING")));
+  const row = rows.find((item: any) => Array.isArray(item.arguments.items)) as any;
+  assert.deepEqual(row?.arguments, { items: [{ product_id: "tea-1", quantity: 1 }, { product_id: "coffee-2", quantity: 1 }], address: "السلط" }, "one confirmation, every product of the store's list");
+  // A store whose order tool takes one product: told so, nothing prepared.
+  const single = await conversation(buyer);
+  const shoes2 = randomUUID();
+  await db.insert(connectOffers).values({
+    id: shoes2, partnerId: shoes.partnerId, integrationId: shoes.integrationId, externalId: "sku-8", kind: "PRODUCT", title: "حذاء مشي", description: "", categoryId: "other", priceMinor: 9_000, currencyCode: "JOD", minorUnitScale: 3,
+    availability: "AVAILABLE", targetPath: "/products/sku-8", attributes: [], sourceVersion: 1, sourceCheckedAt: new Date(), payloadDigest: "c".repeat(64), status: "PUBLISHED",
+  } as any);
+  await shown(single, [card(shoes.offerId, shoes.partnerId, "حذاء جري"), card(shoes2, shoes.partnerId, "حذاء مشي")]);
+  assert.match((await say(buyer, single, "أريد الأول والثاني")).body, /يستقبل منتجًا واحدًا في كل طلب/u);
+  process.env.DINAR_CONNECT_MULTI_ITEM = "false";
+  process.env.DINAR_CONNECT_ORDER_SUMMARY = "false";
 });
 
 server.close();
