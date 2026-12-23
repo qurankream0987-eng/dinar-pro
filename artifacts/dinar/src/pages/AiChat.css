@@ -712,6 +712,8 @@ body:has(.dinar-chatgpt) {
   transition: opacity .15s, transform .15s;
 }
 .dinar-chatgpt .ai-jump-to-bottom .ai-jump-button { height: 32px !important; min-height: 32px !important; min-width: 32px; padding: 0; }
+/* Looks 32px, taps 44px. */
+.ai-jump-button::before { content: ""; position: absolute; inset: -6px; border-radius: inherit; }
 .ai-jump-button:hover { opacity: 1; transform: translateY(-1px); }
 .ai-jump-button[data-streaming="true"]::after {
   content: "";

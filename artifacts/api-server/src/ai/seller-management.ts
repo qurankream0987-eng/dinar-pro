@@ -1,3 +1,4 @@
+import { pendingActionLapsed } from "./action-foundation";
 import { contactSharingLabel, contactSharingOf } from "../lib/listing-contact-consent";
 import { activeTemporaryOffer, temporaryOfferProblem } from "../lib/offer-metadata";
 import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
@@ -1118,9 +1119,9 @@ export async function executeSellerListingManagementTurn(input: {
           .update(aiResultSets)
           .set({ query: { ...preview, status: "EXPIRED" } })
           .where(eq(aiResultSets.id, latestPreview.set.id));
-      // A confirmation applies only to the review the seller is looking at: once the
-      // conversation produced a newer result, an old preview is never executed.
-      if (latestSets[0]?.id !== latestPreview.set.id && preview) {
+      // A confirmation applies only to the review the seller is looking at: once the conversation
+      // moved on, an old preview is never executed. Same rule as every other pending action.
+      if (preview && (latestSets[0]?.id !== latestPreview.set.id || (await pendingActionLapsed({ ...latestPreview.set, expiresAt: null })))) {
         await expire();
         return makeSellerContextResult(
           context,

@@ -1467,7 +1467,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     // Jassim Connect G2: a request a connected business can serve («وصّلني من … إلى …»، «احجز موعد»).
     {
       const { executeConnectIntentTurn } = await import("./connect-intent-turn");
-      const routed = await executeConnectIntentTurn({ marketId: context.market.id, message: context.message, actorId: context.actorId, market: context.market as never });
+      const routed = await executeConnectIntentTurn({ conversationId: context.conversationId, marketId: context.market.id, message: context.message, actorId: context.actorId, market: context.market as never });
       if (routed) return routed as never;
     }
     const interaction = displayInteraction(context.message);
