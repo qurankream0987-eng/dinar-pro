@@ -67,6 +67,7 @@ export function linkScanSurface(input: ScanInput): ComposedSurface {
     ...(input.oauthLabel ? [`تفويض ${input.oauthLabel} الرسمي: غير مفعّل بعد`] : []),
     ...(scan?.mcpAdvertised ? ["الموقع يعلن واجهة MCP: تُربط بعد التوثيق"] : []),
     ...(scan?.ucp ? [`UCP ${scan.ucp.version}${scan.ucp.permalink ? ": رابط دفع المتجر جاهز" : ""}${scan.ucp.transports.length ? ` (${scan.ucp.transports.join("/")})` : ""}`] : []),
+    ...(scan?.ucp?.catalogRead ? ["المنتجات قُرئت من كتالوج UCP الخاص بالمتجر (أسعار ومعرّفات دقيقة)"] : []),
   ];
   const sections: unknown[] = [
     { type: "header", title: "اكتمل الفحص", subtitle: input.hostname, badge: scan?.ucp ? { label: "يدعم UCP", tone: "SUCCESS" } : known ? { label: "مدعومة", tone: "SUCCESS" } : { label: "موقع ويب", tone: "INFO" } },

@@ -660,6 +660,7 @@ export type PublicCatalogItem = {
   availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
   /** Shopify only (buy window): the single variant number, for a cart permalink on the store's domain. */
   cartRef?: string;
-  /** WooCommerce (DINAR_CONNECT_WOO_CART): cartRef is the simple product's id for «?add-to-cart=». Absent: Shopify. */
-  cartKind?: "WOO";
+  /** WOO (DINAR_CONNECT_WOO_CART): the simple product's id for «?add-to-cart=». UCP (DINAR_CONNECT_UCP_AGENT): the
+   *  variant id the store's UCP catalog gave, for its permalink or create_cart. Absent: Shopify. */
+  cartKind?: "WOO" | "UCP";
 };

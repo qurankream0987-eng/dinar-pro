@@ -564,7 +564,7 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
   if (source.query.kind !== "CONNECT") throw connectError(404, "CARD_UNAVAILABLE", "السلة غير موجودة.");
   const shown = new Set(UniversalCardsPayloadSchema.parse(source.query.universalCards).cards.map((card) => card.id));
   if (body.lines.some((line) => !shown.has(line.cardId))) throw connectError(404, "CARD_UNAVAILABLE", "منتج ليس من هذه النتائج.");
-  const plan = await publicCartPlan(market, body.lines, connectNetworkFor(req) ?? new ConnectNetwork());
+  const plan = await publicCartPlan(market, body.lines, connectNetworkFor(req) ?? new ConnectNetwork(), { createCart: true });
   const record = async (extra: Record<string, unknown>) => {
     const id = randomUUID();
     await db.insert(aiResultSets).values({
@@ -582,7 +582,7 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
     await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, `https://${req.get("host") ?? ""}`));
   res.status(201).set("Cache-Control", "no-store").json(
     plan.cartUrl
-      ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId }), checkoutLocation: "EXTERNAL", internalOrderCreated: false, ...(plan.via === "UCP" ? { via: "UCP" } : {}), ...(inlineCheckout ? { inlineCheckout: true } : {}) }
+      ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId, ...("ucpCart" in plan && plan.ucpCart ? { ucpCartUrl: plan.cartUrl } : {}) }), checkoutLocation: "EXTERNAL", internalOrderCreated: false, ...(plan.via === "UCP" ? { via: "UCP" } : {}), ...(inlineCheckout ? { inlineCheckout: true } : {}) }
       : {
           mode: "ONE_BY_ONE", hostname: plan.hostname, checkoutLocation: "EXTERNAL", internalOrderCreated: false,
           items: await Promise.all(plan.items.map(async (item) => ({ title: item.title, quantity: item.quantity, openPath: await record({ publicCardId: item.cardId, sourceCardId: item.cardId }) }))),
@@ -596,10 +596,13 @@ async function outboundTarget(req: import("express").Request, market: Awaited<Re
     const { connectBuyWindowEnabled, publicCartPlan } = await import("../connect/public-catalog");
     if (!connectBuyWindowEnabled()) throw connectError(404, "CARD_UNAVAILABLE", "الرابط غير موجود.");
     const plan = await publicCartPlan(market, link.query.publicCart as { cardId: string; quantity: number }[], connectNetworkFor(req) ?? new ConnectNetwork());
-    if (plan.providerId !== link.query.providerId || !plan.cartUrl)
+    // A UCP cart session made on the buyer's tap is reopened as is (on the store's host), never created again.
+    const stored = typeof link.query.ucpCartUrl === "string" ? link.query.ucpCartUrl : null;
+    const storedOk = stored !== null && (() => { try { const url = new URL(stored); return url.protocol === "https:" && url.hostname === plan.hostname && !url.username && !url.password; } catch { return false; } })();
+    if (plan.providerId !== link.query.providerId || (!plan.cartUrl && !storedOk))
       throw connectError(404, "CARD_UNAVAILABLE", "سلة المتجر لم تعد متاحة؛ أعد البحث.");
     await publicConnectAddresses(plan.hostname, dnsFor(req));
-    target = plan.cartUrl;
+    target = storedOk ? stored! : plan.cartUrl!;
   } else if (typeof link.query.publicCardId === "string") {
     const { publicCatalogDestination } = await import("../connect/public-catalog");
     const destination = await publicCatalogDestination(market, link.query.publicCardId);
@@ -645,6 +648,12 @@ async function outboundTarget(req: import("express").Request, market: Awaited<Re
   }
   return target;
 }
+// Jassim's UCP platform profile (DINAR_CONNECT_UCP_AGENT): public, static, what stores fetch from meta["ucp-agent"].profile.
+router.get("/connect/ucp/agent.json", async (_req, res) => {
+  const { connectUcpAgentEnabled, ucpAgentProfile } = await import("../connect/ucp");
+  if (!connectUcpAgentEnabled()) throw connectError(404, "NOT_FOUND", "غير متاح");
+  res.set({ "Cache-Control": "public, max-age=3600", "X-Content-Type-Options": "nosniff" }).type("application/json").send(JSON.stringify(ucpAgentProfile()));
+});
 router.get("/connect/outbound/:id", requireAuth, async (req, res) => {
   if (Object.keys(req.query).length)
     throw connectError(
