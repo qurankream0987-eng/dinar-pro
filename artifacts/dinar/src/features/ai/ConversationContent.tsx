@@ -1218,8 +1218,14 @@ function ResultBlock({
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
         )}
         {block.payload.displaySurface !== undefined && (
-          // An example the user asked for («مثال توضيحي»), validated again by ComposedSurfaceView.
-          <ComposedSurfaceView surface={block.payload.displaySurface} active={false} />
+          // An example the user asked for («مثال توضيحي»), validated again by ComposedSurfaceView. A Connect
+          // link-flow card (server-built, advice topic CONNECT) keeps its buttons on the latest message:
+          // they only send the next step's words, like typing them.
+          <ComposedSurfaceView
+            surface={block.payload.displaySurface}
+            active={Boolean(activeWorkflow) && (block.payload.advice as { topic?: unknown } | undefined)?.topic === "CONNECT"}
+            onSend={onSend}
+          />
         )}
       </>
     );

@@ -1404,7 +1404,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   // before the G1 provider phrases that share the words «اربط متجري» but carry no address.
   if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
     const { executeStoreLinkTurn } = await import("./connect-store-link-turn");
-    const linked = await executeStoreLinkTurn({ actorId: context.actorId, market: context.market, message: context.message });
+    const linked = await executeStoreLinkTurn({ actorId: context.actorId, market: context.market, message: context.message, conversationId: context.conversationId });
     if (linked) {
       options.onToolSelected?.(linked.tool);
       return linked as never;
