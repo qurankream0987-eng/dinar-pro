@@ -1410,6 +1410,16 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       return linked as never;
     }
   }
+  // «اختر هذا» / «أريد الثاني» on Connect results, and the answers the store's order tool still needs
+  // (DINAR_CONNECT_PICK). Only after a Connect result set, so marketplace ordinals keep their meaning.
+  if (!options.planStep && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    const { executeConnectPickTurn } = await import("./connect-pick-turn");
+    const picked = await executeConnectPickTurn({ actorId: context.actorId, market: context.market as never, conversationId: context.conversationId, message: context.message });
+    if (picked) {
+      options.onToolSelected?.(picked.tool);
+      return picked as never;
+    }
+  }
   // «اعرض الطلبات المفتوحة» from a Connect business owner: the open manual-link requests, before
   // the generic order reading (which would answer with the account's own marketplace orders).
   if (!options.planStep && context.actorId && !context.imageObjectPaths?.length) {

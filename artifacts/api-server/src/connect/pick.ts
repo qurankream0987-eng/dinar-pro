@@ -1,0 +1,171 @@
+/**
+ * Connect shopping P1 (DINAR_CONNECT_PICK): «اختر هذا» on a Connect card, or «أريد الثاني» in words,
+ * starts the order with that product.
+ *
+ *   - The product is the card the person was shown (the conversation's own CONNECT result set), read
+ *     again from the store's published offer; nothing comes from model text.
+ *   - A verified store that opened an order tool gets the existing G3 path: arguments are filled by
+ *     fixed code from the offer and the person's answers; a missing one is asked for, one at a time,
+ *     and kept for 30 minutes; then the Stage 3 confirmation card. Nothing reaches the store before
+ *     the person confirms, and a receipt is only what the store answers.
+ *   - A store without an order tool, or an unverified one, keeps its own checkout: the card's link
+ *     (and the buy-window basket when DINAR_CONNECT_BUY_WINDOW is on).
+ */
+import { and, desc, eq, gt, isNull, or } from "drizzle-orm";
+import { aiResultSets, businessProfiles, connectIntegrations, connectOffers, connectPartners, db } from "@workspace/db";
+import { UniversalCardsPayloadSchema, type UniversalCard } from "@workspace/api-zod/connect";
+import { foldArabicLetters, normalizeDigits } from "../ai/arabic-normalization";
+import { parseCommandNumbers } from "../ai/action-foundation";
+import { callConnectTool, type ToolCallResult } from "./api-connector";
+import { SLOT_LABELS, slotOf } from "./capability-profile";
+import { argumentsFor, customerToolsOf } from "./request-flow";
+import { isPublicCatalogCard } from "./public-catalog";
+import type { ConnectMarket } from "./partners";
+
+export function connectPickEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_PICK?.trim().toLowerCase() === "true";
+}
+
+export const PICK_TTL_MS = 30 * 60_000;
+
+export type PickState = {
+  kind: "CONNECT_PICK";
+  step: "ASKING" | "DONE";
+  sourceResultSetId: string;
+  offerId: string;
+  quantity: number;
+  /** Values the person gave, by tool argument name. */
+  answers: Record<string, string | number>;
+  asking?: { argument: string; label: string };
+};
+
+const VERB = /^(?:جاسم\s+)?(?:اختر|اختار|اريد|اريده|ابي|ابغي|ابغا|ابغي|بدي|خذ|اخذ|اطلب|اطلبلي|ودي|حاب|عطني|اعطني)(?:\s|$)/u;
+
+/** «اختر رقم 2»، «أريد الثاني»، «ابي قطعتين من الأول». Undefined when the words name no position. */
+export function parsePick(message: string): { ordinal: number; quantity: number } | undefined {
+  const text = foldArabicLetters(normalizeDigits(message)).replace(/[؟?!.،,؛;:()«»"']+/g, " ").replace(/\s+/g, " ").trim();
+  if (!VERB.test(text) || text.length > 120) return undefined;
+  if (/(?:سله|سلة|السله|السلة|للسله|للسلة)/u.test(text)) return undefined;
+  const parsed = parseCommandNumbers(text);
+  if (!parsed.ordinal || parsed.price !== undefined) return undefined;
+  const quantity = parsed.quantity ?? 1;
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 20) return undefined;
+  return { ordinal: parsed.ordinal, quantity };
+}
+
+export function isPickCancel(message: string) {
+  return /^(?:الغاء|الغ|الغي|الغيه|الغاء الطلب|لا اريد|ما ابي|ما بدي|خلاص|توقف)(?:\s|$)/u.test(foldArabicLetters(message.trim()));
+}
+
+/** A message that is clearly another request, never an answer to the question asked. */
+const OTHER_REQUEST = /^(?:جاسم\s+)?(?:ابحث|دور|فتش|اعرض|ورني|اربط|تحقق|اطلب من|وين|متاجر|مدفوعات|نبهني|بيع|انشر|اضف)(?:\s|$)/u;
+
+export type PickRow = { id: string; query: Record<string, unknown> };
+
+/** The conversation's latest live result set (any kind); a pick only follows a Connect one. */
+export async function latestResultSet(conversationId: string, marketId: string): Promise<PickRow | undefined> {
+  const [row] = await db
+    .select({ id: aiResultSets.id, query: aiResultSets.query })
+    .from(aiResultSets)
+    .where(and(eq(aiResultSets.conversationId, conversationId), eq(aiResultSets.marketId, marketId), or(isNull(aiResultSets.expiresAt), gt(aiResultSets.expiresAt, new Date()))))
+    .orderBy(desc(aiResultSets.createdAt))
+    .limit(1);
+  return row;
+}
+
+async function resultSetIn(conversationId: string, marketId: string, id: string) {
+  const [row] = await db
+    .select({ id: aiResultSets.id, query: aiResultSets.query })
+    .from(aiResultSets)
+    .where(and(eq(aiResultSets.id, id), eq(aiResultSets.conversationId, conversationId), eq(aiResultSets.marketId, marketId), or(isNull(aiResultSets.expiresAt), gt(aiResultSets.expiresAt, new Date()))));
+  return row;
+}
+
+/** The Connect cards a pick refers to: the latest search, or the one a pending pick came from. */
+export async function pickSource(conversationId: string, marketId: string, latest: PickRow) {
+  const row = latest.query.kind === "CONNECT" ? latest : latest.query.kind === "CONNECT_PICK" ? await resultSetIn(conversationId, marketId, String(latest.query.sourceResultSetId)) : undefined;
+  if (!row || row.query.kind !== "CONNECT") return undefined;
+  const parsed = UniversalCardsPayloadSchema.safeParse(row.query.universalCards);
+  return parsed.success ? { resultSetId: row.id, cards: parsed.data.cards } : undefined;
+}
+
+export type PickOutcome =
+  | { status: "UNAVAILABLE" }
+  | { status: "STORE_CHECKOUT"; card: UniversalCard; businessName: string | null }
+  | { status: "ASK"; state: PickState; businessName: string; title: string; label: string }
+  | { status: "CONFIRM"; state: PickState; businessName: string; title: string; quantity: number; call: Extract<ToolCallResult, { status: "CONFIRMATION_REQUIRED" }> }
+  | { status: "REFUSED"; businessName: string; refusal: string };
+
+/** The published offer behind an approved card, in the person's market, as the store states it now. */
+export async function liveOffer(marketId: string, offerId: string) {
+  const [row] = await db
+    .select({ offer: connectOffers, partnerId: connectPartners.id, businessName: businessProfiles.displayName })
+    .from(connectOffers)
+    .innerJoin(connectPartners, eq(connectPartners.id, connectOffers.partnerId))
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .innerJoin(connectIntegrations, eq(connectIntegrations.id, connectOffers.integrationId))
+    .where(and(eq(connectOffers.id, offerId), eq(connectOffers.status, "PUBLISHED"), eq(connectPartners.marketId, marketId), eq(connectPartners.status, "APPROVED"), eq(connectIntegrations.status, "APPROVED")));
+  return row;
+}
+
+const ID_LIKE = /(?:^|_)(?:id|sku|code|ref)$|(?:Id|ID|Sku|SKU|Code|Ref)$/;
+
+/** Pure: what the offer itself says for each argument of the store's order tool. */
+export function offerArguments(properties: Record<string, unknown>, offer: { externalId: string; title: string }, quantity: number) {
+  const known: Record<string, string | number> = {};
+  for (const name of Object.keys(properties)) {
+    const slot = slotOf(name);
+    if (slot === "ITEM") known[name] = ID_LIKE.test(name) ? offer.externalId : offer.title;
+    else if (slot === "QUANTITY") known[name] = quantity;
+  }
+  return known;
+}
+
+async function proceed(actorId: string, market: ConnectMarket, state: PickState): Promise<PickOutcome> {
+  const live = await liveOffer(market.id, state.offerId);
+  if (!live) return { status: "UNAVAILABLE" };
+  const tools = await customerToolsOf(live.partnerId);
+  const preference = live.offer.kind === "SERVICE" ? (["BOOK", "SCHEDULE", "CREATE"] as const) : (["CREATE", "BOOK"] as const);
+  const write = preference.map((capability) => tools.find((tool) => tool.capability === capability)).find(Boolean);
+  if (!write) return { status: "UNAVAILABLE" };
+  const known = { ...offerArguments(write.schema.properties ?? {}, live.offer, state.quantity), ...state.answers };
+  const filled = argumentsFor(write.schema, {}, `${live.offer.title} × ${state.quantity}`, known);
+  const next = filled.missing[0];
+  if (next) {
+    const label = next.slot ? SLOT_LABELS[next.slot] : next.argument.slice(0, 40);
+    return { status: "ASK", state: { ...state, step: "ASKING", asking: { argument: next.argument, label } }, businessName: live.businessName, title: live.offer.title, label };
+  }
+  const call = await callConnectTool({ actorId, market, integrationId: write.integrationId, toolName: write.name, arguments: filled.args });
+  const done: PickState = { ...state, step: "DONE", asking: undefined };
+  if (call.status === "CONFIRMATION_REQUIRED") return { status: "CONFIRM", state: done, businessName: live.businessName, title: live.offer.title, quantity: state.quantity, call };
+  return { status: "REFUSED", businessName: live.businessName, refusal: call.status === "REFUSED" ? call.refusal : "UNEXPECTED" };
+}
+
+/** A card the person chose: the store's own order tool when it has one, else the store's checkout. */
+export async function startPick(input: { actorId: string; market: ConnectMarket; card: UniversalCard; quantity: number; sourceResultSetId: string }): Promise<PickOutcome> {
+  if (isPublicCatalogCard(input.card.providerId)) return { status: "STORE_CHECKOUT", card: input.card, businessName: null };
+  const live = await liveOffer(input.market.id, input.card.id);
+  if (!live) return { status: "UNAVAILABLE" };
+  const tools = await customerToolsOf(live.partnerId);
+  if (!tools.some((tool) => ["CREATE", "BOOK", "SCHEDULE"].includes(tool.capability))) return { status: "STORE_CHECKOUT", card: input.card, businessName: live.businessName };
+  return proceed(input.actorId, input.market, { kind: "CONNECT_PICK", step: "ASKING", sourceResultSetId: input.sourceResultSetId, offerId: live.offer.id, quantity: input.quantity, answers: {} });
+}
+
+/** The person's answer to the one argument asked for; a number argument must be a number. */
+export async function answerPick(input: { actorId: string; market: ConnectMarket; state: PickState; message: string }): Promise<PickOutcome | "NOT_AN_ANSWER"> {
+  const asking = input.state.asking;
+  if (!asking) return "NOT_AN_ANSWER";
+  const text = input.message.trim();
+  if (!text || text.length > 300 || OTHER_REQUEST.test(foldArabicLetters(text))) return "NOT_AN_ANSWER";
+  const live = await liveOffer(input.market.id, input.state.offerId);
+  if (!live) return { status: "UNAVAILABLE" };
+  const tool = (await customerToolsOf(live.partnerId)).find((item) => item.schema.properties?.[asking.argument]);
+  const spec = tool?.schema.properties?.[asking.argument];
+  let value: string | number = text;
+  if (spec?.type === "integer" || spec?.type === "number") {
+    const number = Number(normalizeDigits(text));
+    if (!Number.isFinite(number) || (spec.type === "integer" && !Number.isInteger(number))) return "NOT_AN_ANSWER";
+    value = number;
+  } else if (spec?.enum && !spec.enum.includes(text)) return "NOT_AN_ANSWER";
+  return proceed(input.actorId, input.market, { ...input.state, answers: { ...input.state.answers, [asking.argument]: value } });
+}
