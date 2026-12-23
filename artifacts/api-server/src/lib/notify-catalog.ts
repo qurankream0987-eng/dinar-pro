@@ -56,6 +56,8 @@ export type NotifyEventKey =
   | "delivery.returned"
   | "order.cancelled"
   | "order.refunded"
+  | "order.awaiting_receipt"
+  | "order.disputed"
   | "connect.tool_needs_approval"
   | "connect.credential_expired"
   | "connect.webhook_failing"
@@ -488,6 +490,28 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "orderId",
     title: () => "تم الاسترداد",
     body: () => "أكّد النشاط إعادة المبلغ",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.awaiting_receipt": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "هل استلمت طلبك؟",
+    body: () => "سُجّل التسليم، أكّد الاستلام أو أبلغ عن مشكلة",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.disputed": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "بلاغ على طلب",
+    body: () => "الطرف الآخر أبلغ عن مشكلة، افتح الطلب للرد",
     link: (d) => orderSurfaceLink(d.orderId),
   },
   "connect.tool_needs_approval": {

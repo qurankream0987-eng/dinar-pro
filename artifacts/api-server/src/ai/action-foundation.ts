@@ -9,6 +9,7 @@
  * action is scoped to actor, action, resource, expected server state and expiry; any
  * newer conversation step or changed state invalidates it.
  */
+import { announceOrder } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import {
@@ -724,6 +725,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     reviewLines: () => ["تُسند المهمة إليك وحدك بعد التحقق من أنها ما زالت متاحة"],
     execute: async ({ actorId, market, resourceId }) => {
       const assignment = await assignDelivery({ actorId, orderId: resourceId, market });
+      announceOrder(resourceId, "assigned", actorId);
       return { orderId: assignment.orderId, assignmentId: assignment.assignmentId };
     },
   },

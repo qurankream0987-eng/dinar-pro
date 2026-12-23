@@ -64,6 +64,7 @@ import {
   reportNotCompleted,
   sellWithoutCode,
 } from "../lib/order-closure";
+import { announceOrder, announceOrderChange } from "../lib/order-events";
 import { marketAllowsCashDirect } from "../lib/market-capability-registry";
 import { enqueuePublishedOfferEmailsBestEffort } from "../lib/notification-email-outbox";
 import {
@@ -257,7 +258,7 @@ async function orderViews(rows: (typeof orders.$inferSelect)[], tx: any = db) {
   }));
 }
 export async function releaseExpiredReservations(now = new Date()) {
-  return db.transaction(async (tx) => {
+  const released = await db.transaction(async (tx) => {
     const expired = await tx
       .select()
       .from(orders)
@@ -271,8 +272,10 @@ export async function releaseExpiredReservations(now = new Date()) {
       .limit(100)
       .for("update", { skipLocked: true });
     for (const row of expired) await expireOrderReservation(tx, row, now);
-    return expired.length;
+    return expired.map((row) => row.id);
   });
+  for (const id of released) announceOrder(id, "cancelled");
+  return released.length;
 }
 router.get("/listings", async (req, res) => {
   const market = await marketFor(req);
@@ -1192,6 +1195,8 @@ async function checkout(
   // its price and its commission snapshot never depend on a campaign.
   const buyerId = req.actor?.id;
   const orderIds = ((result as { orders?: { id?: unknown }[] }).orders ?? []).map((order) => order.id).filter((id): id is string => typeof id === "string");
+  // A repeated checkout returns the same orders; the notification log drops the second notice.
+  for (const id of orderIds) announceOrder(id, "created", buyerId);
   if (buyerId && orderIds.length) {
     const [order] = await db.select({ marketId: orders.marketId }).from(orders).where(eq(orders.id, orderIds[0]!));
     if (order)
@@ -1396,9 +1401,12 @@ router.get("/orders/:id/closure", async (req, res) => {
 router.post("/orders/:id/handover-code", async (req, res) => {
   const { code } = EnterOrderHandoverCodeBody.parse(req.body);
   // A wrong entry is committed (never rolled back), so the five-attempt limit holds across retries.
-  const result = await db.transaction(async (tx) =>
-    enterHandoverCode(tx, await authorizedOrder(req, tx, true), req.actor!.id, code, new Date()),
-  );
+  let before = "";
+  const result = await db.transaction(async (tx) => {
+    const order = await authorizedOrder(req, tx, true);
+    before = order.status;
+    return enterHandoverCode(tx, order, req.actor!.id, code, new Date());
+  });
   if (result.outcome === "REJECTED") {
     res.status(422).json({ error: "رمز التسليم غير صحيح", attemptsRemaining: result.attemptsRemaining });
     return;
@@ -1407,25 +1415,35 @@ router.post("/orders/:id/handover-code", async (req, res) => {
     res.status(423).json({ error: "قُفل رمز التسليم بعد خمس محاولات خاطئة. استخدم «تم البيع بدون رمز»." });
     return;
   }
+  announceOrderChange(before, result.order, req.actor!.id);
   const [view] = await orderViews([result.order]);
   res.json(view);
 });
 router.post("/orders/:id/sold-without-code", async (req, res) => {
-  const updated = await db.transaction(async (tx) =>
-    sellWithoutCode(tx, await authorizedOrder(req, tx, true), req.actor!.id, new Date()),
-  );
+  let before = "";
+  const updated = await db.transaction(async (tx) => {
+    const order = await authorizedOrder(req, tx, true);
+    before = order.status;
+    return sellWithoutCode(tx, order, req.actor!.id, new Date());
+  });
+  announceOrderChange(before, updated, req.actor!.id);
   const [view] = await orderViews([updated]);
   res.json(view);
 });
 router.post("/orders/:id/not-completed", async (req, res) => {
   const { outcome } = ReportOrderNotCompletedBody.parse(req.body);
-  const updated = await db.transaction(async (tx) =>
-    reportNotCompleted(tx, await authorizedOrder(req, tx, true), req.actor!.id, outcome, new Date()),
-  );
+  let before = "";
+  const updated = await db.transaction(async (tx) => {
+    const order = await authorizedOrder(req, tx, true);
+    before = order.status;
+    return reportNotCompleted(tx, order, req.actor!.id, outcome, new Date());
+  });
+  announceOrderChange(before, updated, req.actor!.id);
   const [view] = await orderViews([updated]);
   res.json(view);
 });
 router.post("/orders/:id/:action", async (req, res) => {
+  let before = "";
   const result = await db.transaction(async (tx) => {
     const row = await authorizedOrder(req, tx, true);
     const action = req.params.action;
@@ -1437,8 +1455,9 @@ router.post("/orders/:id/:action", async (req, res) => {
       row.reservationExpiresAt <= now
     ) {
       await expireOrderReservation(tx, row, now);
-      return { expired: true as const };
+      return { expired: true as const, id: row.id };
     }
+    before = row.status;
     let status = row.status;
     const data = { ...row.data };
     let system = "";
@@ -1578,9 +1597,11 @@ router.post("/orders/:id/:action", async (req, res) => {
     return { expired: false as const, order: view };
   });
   if (result.expired) {
+    announceOrder(result.id, "cancelled");
     res.status(409).json({ error: "انتهت مهلة قبول الطلب وأُعيد المخزون." });
     return;
   }
+  announceOrderChange(before, result.order as { id: string; status: string }, req.actor!.id);
   res.json(result.order);
 });
 router.get("/seller-dues", async (req, res) => {
