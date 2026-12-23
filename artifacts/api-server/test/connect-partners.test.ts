@@ -2,7 +2,7 @@ import { localObjectStorage } from "./local-object-storage";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes, createHash, createHmac } from "node:crypto";
-import { db, pool, users,businessOperatingProfiles,connectTeamPermissions,businessProfiles,businessMemberships,markets } from "@workspace/db";
+import { db, pool, users,businessOperatingProfiles,connectTeamPermissions,businessProfiles,businessMemberships,markets,connectPartners } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import app from "../src/app";
 import { readWebsiteCatalog } from "../src/connect/website-catalog";
@@ -3819,6 +3819,26 @@ await test("E2E fixes: a store-registration claim without a receipt is withheld;
     assert.doesNotMatch(named2, /تم تسجيل اسم متجرك/u);
     const [draft] = await db.select().from(businessOperatingProfiles).where(eq(businessOperatingProfiles.ownerUserId, fresh.id));
     assert.equal(draft?.displayName, "الربط المباشر", "the name reached the server-side draft, not only the reply");
+
+    // The same chat then links the store: the scan offers «تابع الربط», which registers the business as a partner.
+    const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+    const host = `inline-${randomUUID().slice(0, 8)}.shop.example`;
+    const flags = { link: process.env.DINAR_CONNECT_STORE_LINK, flow: process.env.DINAR_CONNECT_LINK_FLOW };
+    process.env.DINAR_CONNECT_STORE_LINK = "true";
+    process.env.DINAR_CONNECT_LINK_FLOW = "true";
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response("<!doctype html><p>shop</p>", { headers: { "content-type": "text/html" } }) }) });
+    try {
+      const scanned = await say(`اربط متجري https://${host}`);
+      assert.doesNotMatch(scanned, /سجّل نشاطي التجاري هنا/u, scanned);
+      const code = await say(`تابع ربط ${host}`);
+      assert.match(code, /dinar-connect|رمز/u, code);
+      const [partner] = await db.select().from(connectPartners).innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId)).where(eq(businessProfiles.ownerUserId, fresh.id));
+      assert.ok(partner, "«تابع الربط» registered the chat business as a Connect partner");
+    } finally {
+      setStoreLinkNetworkForTests({});
+      if (flags.link === undefined) delete process.env.DINAR_CONNECT_STORE_LINK; else process.env.DINAR_CONNECT_STORE_LINK = flags.link;
+      if (flags.flow === undefined) delete process.env.DINAR_CONNECT_LINK_FLOW; else process.env.DINAR_CONNECT_LINK_FLOW = flags.flow;
+    }
   } finally {
     if (previous === undefined) delete process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS; else process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS = previous;
   }

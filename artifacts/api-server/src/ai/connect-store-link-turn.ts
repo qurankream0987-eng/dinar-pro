@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { aiUiBlocks, businessProfiles, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
 import { connectAccess, connectEnabled } from "../connect/access-gate";
-import { connectStoreLinkEnabled, createConnectSite, verifyConnectSite } from "../connect/partners";
+import { connectStoreLinkEnabled, createConnectSite, registerConnectPartner, verifyConnectSite } from "../connect/partners";
 import { assertConnectTestDependencyInjection, type ConnectDns, type ConnectNetwork } from "../connect/network";
 import { renewConnectSiteChallenge } from "../connect/sites";
 import { connectPublicPreviewEnabled, previewPublicCatalog, type PublicPreview } from "../connect/public-catalog";
@@ -231,7 +231,18 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   const access = await connectAccess(actorId, input.market);
   if (!access.allowed)
     return card("ربط المتجر جزء من جاسم كونكت. اطلبه أولًا لتبدأ تجربتك المجانية، ثم أعد إرسال الرابط. لم يُنشأ شيء.", undefined, [{ label: "أريد جاسم كونكت", message: "أريد جاسم كونكت" }]);
-  const partners = await ownPartners(actorId, input.market.id);
+  let partners = await ownPartners(actorId, input.market.id);
+  // DINAR_CONNECT_LINK_INLINE_BUSINESS: a business registered in this chat is not yet a Connect partner.
+  // The owner's own «تابع الربط» registers it (free, idempotent, owner-only) instead of sending them to /connect.
+  const [ownBusiness] = !partners.length && connectInlineBusinessEnabled()
+    ? await db.select({ id: businessProfiles.id }).from(businessProfiles)
+      .where(and(eq(businessProfiles.ownerUserId, actorId), eq(businessProfiles.marketId, input.market.id)))
+      .orderBy(desc(businessProfiles.createdAt)).limit(1)
+    : [];
+  if (ownBusiness && intent.kind === "LINK" && intent.proceed) {
+    await registerConnectPartner(actorId, input.market, { businessId: ownBusiness.id });
+    partners = await ownPartners(actorId, input.market.id);
+  }
   const ownedSite = await ownSite(partners.map((partner) => partner.id), hostname);
   const alreadyVerified = ownedSite?.status === "VERIFIED" && Boolean(ownedSite.validUntil && ownedSite.validUntil.getTime() > Date.now());
   // Public preview (DINAR_CONNECT_PUBLIC_PREVIEW): the same message reads the store's public page,
@@ -244,7 +255,7 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   if (flow && intent.kind === "LINK" && !intent.proceed && !alreadyVerified)
     return withSurface(
       card(`اكتمل فحص ${hostname}. راجع ما وجدته، ثم تابع الربط لأعطيك رمز توثيق الملكية.`, undefined),
-      linkScanSurface({ hostname, platform: store.platform, platformLabel: store.platformLabel, ...(store.oauth ? { oauthLabel: store.oauth.label } : {}), ...(preview ? { preview } : {}), hasBusiness: partners.length > 0, inlineBusiness: connectInlineBusinessEnabled() }),
+      linkScanSurface({ hostname, platform: store.platform, platformLabel: store.platformLabel, ...(store.oauth ? { oauthLabel: store.oauth.label } : {}), ...(preview ? { preview } : {}), hasBusiness: partners.length > 0 || Boolean(ownBusiness), inlineBusiness: connectInlineBusinessEnabled() }),
     );
   if (!partners.length && preview)
     return card(
