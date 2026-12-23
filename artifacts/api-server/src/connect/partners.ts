@@ -1732,7 +1732,9 @@ export async function discoverConnectCatalog(
     .orderBy(connectOffers.id)
     .limit(12);
   const cards: UniversalCard[] = [];
+  const verifiedHosts = new Set<string>();
   for (const row of rows) {
+    verifiedHosts.add(row.site.hostname);
     if (!row.integration.capabilities.includes("EXTERNAL_REFERRAL")) continue;
     const category = await categoryById(row.offer.categoryId);
     if (
@@ -1798,10 +1800,21 @@ export async function discoverConnectCatalog(
       disclosure: `الشراء والدفع خارج جاسم. ${row.integration.mode === "SIMULATION_ONLY" ? "هذا تكامل اختبار وليس عملية شراء أو عمولة حقيقية. " : ""}لا تُستحق عمولة من مجرد فتح الرابط؛ يلزم اتفاق مقبول وتحويل موثّق.`,
     });
   }
+  // Connect public preview (DINAR_CONNECT_PUBLIC_PREVIEW): stores an admin listed after a quick look,
+  // always after the approved partners, never for deals or a named business, marked unverified.
+  let unverified = 0;
+  if (!options.dealsOnly && !options.businessIds) {
+    const { publicCatalogCards } = await import("./public-catalog");
+    const extra = await publicCatalogCards(market, needle, { excludeHosts: verifiedHosts, limit: 12 - cards.length });
+    unverified = extra.length;
+    cards.push(...extra);
+  }
   return UniversalCardsPayloadSchema.parse({
     version: 1,
     cards,
-    note: "هذه بيانات شركاء معتمدين بمصدر ووقت فحص؛ القيم المجهولة ليست أسعارًا أو توفرًا مؤكدًا. لا تدخل هذه العروض سلة جاسم الداخلية.",
+    note: unverified
+      ? "عروض الشركاء المعتمدين أولًا، ثم متاجر غير موثّقة من صفحاتها العامة بعد مراجعة جاسم؛ الشراء والدفع على موقع المتجر نفسه، ولا تدخل سلة جاسم الداخلية."
+      : "هذه بيانات شركاء معتمدين بمصدر ووقت فحص؛ القيم المجهولة ليست أسعارًا أو توفرًا مؤكدًا. لا تدخل هذه العروض سلة جاسم الداخلية.",
   });
 }
 export async function approvedConnectOffer(

@@ -502,5 +502,9 @@
   {
     "tag": "0125_connect_deal_payments",
     "sha256": "cdb71353c75f917749617ddb292ae23816f1247238110c4dafe1b43856af4fc3"
+  },
+  {
+    "tag": "0126_connect_public_catalogs",
+    "sha256": "bc3e37638770288e574a124379533bac0083dd14d875c07cf82d1de8c5a16f4a"
   }
 ]

@@ -15,6 +15,7 @@ import { connectAccess, connectEnabled } from "../connect/access-gate";
 import { connectStoreLinkEnabled, createConnectSite, verifyConnectSite } from "../connect/partners";
 import { assertConnectTestDependencyInjection, type ConnectDns, type ConnectNetwork } from "../connect/network";
 import { renewConnectSiteChallenge } from "../connect/sites";
+import { connectPublicPreviewEnabled, previewPublicCatalog, type PublicPreview } from "../connect/public-catalog";
 import { detectStoreFromUrlAndSignals } from "../connect/url-auto-connect";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
@@ -89,6 +90,27 @@ function platformOf(address: string) {
   };
 }
 
+/** The page the owner pasted, on the same host, https only (its path kept: a category page is fine). */
+function pageUrlOf(address: string, hostname: string) {
+  try {
+    const url = new URL(/^https?:\/\//i.test(address) ? address.replace(/^http:/i, "https:") : `https://${address}`);
+    url.hash = "";
+    return url.hostname.toLowerCase() === hostname ? url.toString() : `https://${hostname}/`;
+  } catch {
+    return `https://${hostname}/`;
+  }
+}
+
+const PREVIEW_TEXT: Record<string, string> = {
+  PENDING_REVIEW: "قرأت منتجاتك من صفحة متجرك العامة وتراها هنا الآن. تظهر للمشترين بعد نظرة سريعة من جاسم على الموقع، بلا مستندات.",
+  LISTED: "منتجاتك ظاهرة للمشترين كمتجر غير موثّق، والشراء على موقعك أنت.",
+  REJECTED: "لم تُقبل هذه الصفحة للعرض على المشترين. إن عدّلت متجرك أرسل الرابط مرة أخرى لنراجعه.",
+  HIDDEN: "هذا المتجر مخفي عن المشترين بقرار من جاسم.",
+};
+const previewPrompt = (preview: PublicPreview | undefined) =>
+  !preview ? "" : preview.status === "UNREADABLE" ? `${preview.reason} ` : `${PREVIEW_TEXT[preview.status]} `;
+const UNLOCK = "وثّق ملكية موقعك بضغطة لتفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ.";
+
 const verified = (hostname: string, validUntil: Date | string | null, platform?: Record<string, unknown>) =>
   card(`تم توثيق ملكية ${hostname}. ${NOT_APPROVAL} الخطوة التالية: أعرض لك ما يقدّمه نشاطك لتؤكده.`, {
     view: "VERIFIED", hostname, ...(platform ?? {}),
@@ -110,6 +132,16 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   if (!access.allowed)
     return card("ربط المتجر جزء من جاسم كونكت. اطلبه أولًا لتبدأ تجربتك المجانية، ثم أعد إرسال الرابط. لم يُنشأ شيء.", undefined, [{ label: "أريد جاسم كونكت", message: "أريد جاسم كونكت" }]);
   const partners = await ownPartners(actorId, input.market.id);
+  // Public preview (DINAR_CONNECT_PUBLIC_PREVIEW): the same message reads the store's public page,
+  // with or without a Jassim business, and never sends anything to the store.
+  const preview = intent.kind === "LINK" && connectPublicPreviewEnabled()
+    ? await previewPublicCatalog({ actorId, market: input.market, hostname, pageUrl: pageUrlOf(intent.address, hostname), ...(injected.network ? { network: injected.network } : {}) })
+    : undefined;
+  if (!partners.length && preview)
+    return card(
+      `${previewPrompt(preview)}لتوثيق الموقع وفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ، أضف نشاطك في «جاسم كونكت» (مجانًا) ثم أعد إرسال الرابط. لن أطلب منك كلمة مرور متجرك أبدًا.`,
+      { view: "PREVIEW_ONLY", hostname, ...platform, preview },
+    );
   if (!partners.length)
     return card("أضف نشاطك في صفحة «جاسم كونكت» أولًا (الإضافة مجانية)، ثم أعد إرسال رابط متجرك هنا. لن أطلب منك كلمة مرور متجرك أبدًا. لم يُنشأ شيء.", undefined);
   const site = await ownSite(partners.map((partner) => partner.id), hostname);
@@ -137,9 +169,11 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   const challenge = issued.challenge as { recordName: string; value: string; metaTag?: string };
   const official = store.oauth ? ` متجرك على ${store.oauth.label}؛ الربط الرسمي معها غير مفعّل بعد، فالرمز هو الطريق الآن.` : "";
   return card(
-    `لربط ${hostname}: انسخ رمز التحقق وضعه في إعدادات موقعك (Header Code أو Custom HTML أو إعدادات SEO)، ثم اضغط «تحقق».${official}${site ? " هذا رمز جديد يحلّ محل السابق." : ""} ${NOT_APPROVAL}`,
+    preview
+      ? `${previewPrompt(preview)}${UNLOCK} انسخ رمز التحقق وضعه في إعدادات موقعك (Header Code أو Custom HTML أو إعدادات SEO)، ثم اضغط «تحقق».${official}${site ? " هذا رمز جديد يحلّ محل السابق." : ""} ${NOT_APPROVAL}`
+      : `لربط ${hostname}: انسخ رمز التحقق وضعه في إعدادات موقعك (Header Code أو Custom HTML أو إعدادات SEO)، ثم اضغط «تحقق».${official}${site ? " هذا رمز جديد يحلّ محل السابق." : ""} ${NOT_APPROVAL}`,
     {
-      view: "CODE", hostname, siteId: issued.id, ...platform,
+      view: "CODE", hostname, siteId: issued.id, ...platform, ...(preview ? { preview } : {}),
       metaTag: challenge.metaTag, dns: { recordName: challenge.recordName, value: challenge.value },
       challengeExpiresAt: issued.challengeExpiresAt,
       business: partners[0]!.name,
