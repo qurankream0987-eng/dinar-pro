@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { businessProfiles, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
+import { aiUiBlocks, businessProfiles, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
 import { connectAccess, connectEnabled } from "../connect/access-gate";
 import { connectStoreLinkEnabled, createConnectSite, verifyConnectSite } from "../connect/partners";
 import { assertConnectTestDependencyInjection, type ConnectDns, type ConnectNetwork } from "../connect/network";
@@ -34,7 +34,7 @@ const SITE_LINK_WORDS = /\s(?:اربط|اربطلي|ربط|وصل|اوصل|اض�
 const VERIFY_WORDS = /^(?:جاسم\s+)?(?:تحقق|تاكد|افحص)(?:\s+من)?(?:\s+(?:ملكي[هة]\s+)?(?:موقعي|متجري|الموقع|المتجر))?$/u;
 
 const words = (message: string) =>
-  normalizeSearch(message.replace(DOMAIN, " ")).replace(/[؟?!.،,«»"]+/gu, " ").replace(/\s+/g, " ").trim();
+  normalizeSearch(message.replace(DOMAIN, " ")).replace(/[؟?!.،,«»"()]+/gu, " ").replace(/\s+/g, " ").trim();
 
 /** «اربط متجري <url>» → LINK; «تحقق من <domain>» → VERIFY; both need the address in the message. */
 export function storeLinkIntent(message: string): { kind: "LINK" | "VERIFY"; address: string } | undefined {
@@ -56,13 +56,13 @@ export function setStoreLinkNetworkForTests(next: { dns?: ConnectDns; network?: 
 const OAUTH_PLATFORMS: Record<string, string> = { SALLA: "سلة", ZID: "زد", SHOPIFY: "شوبيفاي" };
 const NOT_APPROVAL = "توثيق ملكية الموقع لا يعني اعتماد نشاطك شريكًا؛ اعتماد الشريك مراجعة منفصلة من جاسم.";
 
-function card(prompt: string, storeLink: Record<string, unknown> | undefined, options: { label: string; message: string }[] = []): Turn {
+function card(prompt: string, storeLink: Record<string, unknown> | undefined, options: { label: string; message: string }[] = [], awaitingUrl = false): Turn {
   return {
     tool: "connectStoreLink",
     version: 1,
     result: {
       kind: "SURFACE", surface: "ADVICE", resultSetId: randomUUID(), query: {}, listings: [], prompt,
-      advice: { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "CONNECT", ...(storeLink ? { storeLink } : {}), ...(options.length ? { options } : {}) },
+      advice: { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "CONNECT", ...(storeLink ? { storeLink } : {}), ...(options.length ? { options } : {}), ...(awaitingUrl ? { linkAwaitingUrl: true } : {}) },
     } as ToolResult,
   };
 }
@@ -186,14 +186,23 @@ async function activationTurn(actorId: string, market: Market): Promise<Turn> {
   return withSurface(card(hostname ? `هذه حالة ${hostname} في جاسم الآن.` : "لا يوجد موقع مربوط بعد. اكتب «اربط متجري» مع رابط متجرك.", undefined), surface);
 }
 
-export async function executeStoreLinkTurn(input: { actorId?: string; market: Market; message: string }): Promise<Turn | null> {
+/** Link flow: right after Jassim asked for the address (intro or «ابدأ الربط»), a bare link is that address. */
+async function awaitingUrl(conversationId: string | undefined): Promise<boolean> {
+  if (!conversationId) return false;
+  const [latest] = await db.select({ payload: aiUiBlocks.payload }).from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(desc(aiUiBlocks.createdAt)).limit(1);
+  const advice = (latest?.payload as { advice?: { topic?: unknown; linkAwaitingUrl?: unknown } } | undefined)?.advice;
+  return advice?.topic === "CONNECT" && advice.linkAwaitingUrl === true;
+}
+
+export async function executeStoreLinkTurn(input: { actorId?: string; market: Market; message: string; conversationId?: string }): Promise<Turn | null> {
   if (!connectStoreLinkEnabled() || !connectEnabled()) return null;
   const flow = connectLinkFlowEnabled();
   if (isSiteLinkWithoutAddress(input.message))
-    return flow ? withSurface(card("اربط نشاطك بجاسم: أرسل رابط موقعك أو متجرك أو تطبيقك. لم يُنشأ شيء بعد.", undefined), linkIntroSurface()) : connectIntroCard();
+    return flow ? withSurface(card("اربط نشاطك بجاسم: أرسل رابط موقعك أو متجرك أو تطبيقك. لم يُنشأ شيء بعد.", undefined, [], true), linkIntroSurface()) : connectIntroCard();
   const step = flow ? linkFlowIntent(input.message) : undefined;
   if (step?.kind === "START")
-    return card("أرسل رابط موقعك أو متجرك الآن، مثل «اربط متجري https://متجرك.com». أفحصه وأعرض لك ما وجدت قبل أي خطوة.", undefined);
+    return card("أرسل رابط موقعك أو متجرك الآن، مثل https://متجرك.com. أفحصه وأعرض لك ما وجدت قبل أي خطوة.", undefined, [], true);
   if (step?.kind === "STATUS") {
     if (!input.actorId) return card("سجّل حسابًا في جاسم أولًا. لم يُنشأ شيء.", undefined);
     return activationTurn(input.actorId, input.market);
@@ -201,7 +210,9 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   if (step?.kind === "FIX")
     return card("عدّل المنتجات أو الأسعار في متجرك نفسه (جاسم لا يغيّرها)، وتأكد أن صفحة المنتجات عامة وفيها بيانات المنتج (schema.org Product)، ثم أرسل الرابط مرة أخرى لأقرأه من جديد.", undefined, [{ label: "أعد الفحص", message: `اربط متجري ${DOMAIN.exec(step.address)?.[1] ?? step.address}` }]);
   const intent: { kind: "LINK" | "VERIFY"; address: string; proceed?: boolean } | undefined =
-    step?.kind === "CONTINUE" ? { kind: "LINK", address: step.address, proceed: true } : storeLinkIntent(input.message);
+    step?.kind === "CONTINUE" ? { kind: "LINK", address: step.address, proceed: true }
+      : storeLinkIntent(input.message)
+        ?? (flow && !words(input.message) && DOMAIN.test(input.message) && await awaitingUrl(input.conversationId) ? { kind: "LINK", address: DOMAIN.exec(input.message)![0] } : undefined);
   if (!intent) return null;
   if (!input.actorId) return card("سجّل حسابًا في جاسم أولًا، ثم اكتب «اربط متجري» مع رابط متجرك. لم يُنشأ شيء.", undefined);
   const actorId = input.actorId;

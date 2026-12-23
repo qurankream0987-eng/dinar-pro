@@ -3230,6 +3230,7 @@ await test("link flow: a real scan card first, the ownership code only after «�
   assert.deepEqual(linkFlowIntent("تابع ربط shop.example"), { kind: "CONTINUE", address: "shop.example" });
   assert.deepEqual(linkFlowIntent("بيانات shop.example تحتاج مراجعة"), { kind: "FIX", address: "shop.example" });
   assert.deepEqual(linkFlowIntent("حالة متجري في جاسم"), { kind: "STATUS" });
+  assert.deepEqual(linkFlowIntent("حالة متجري (في جاسم)"), { kind: "STATUS" });
   assert.equal(linkFlowIntent("تابع ربط"), undefined);
   const conversation = await call("/ai/conversations", owner, {});
   const say = async (message: string) => {
@@ -3253,7 +3254,8 @@ await test("link flow: a real scan card first, the ownership code only after «�
     assert.match(JSON.stringify(intro.surface), /اربط نشاطك بجاسم.*ابدأ الربط/su);
     assert.match((await say("ابدأ الربط")).body, /أرسل رابط موقعك/u);
 
-    const scanned = await say(`اربط متجري https://${hostname}/collections/all`);
+    // E2E finding: after Jassim asks for the address, the bare link is that address (not the page reader).
+    const scanned = await say(`https://${hostname}/collections/all`);
     assert.equal(scanned.surface?.testId, "connect-scan", scanned.body);
     assert.equal(scanned.link, undefined, "no ownership code before the owner continues");
     const sections = scanned.surface.sections as any[];
