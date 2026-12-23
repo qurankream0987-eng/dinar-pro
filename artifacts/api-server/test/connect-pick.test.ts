@@ -7,6 +7,10 @@
  *        confirmation card with the offer's own id; nothing reaches the store before confirm.
  *  P1-03 a store without an order tool keeps its own checkout; «إلغاء» drops a pending pick; only a
  *        Connect result set is picked from; the flag off changes nothing.
+ *  P2-01 pure (DINAR_CONNECT_VARIANTS): a store page's ProductGroup is one item with its own choices;
+ *        a choice is only one of the store's values.
+ *  P2-02 the pick asks each of the store's options (tap or words) before the order tool, and the
+ *        order carries the chosen size and colour; a value the store does not offer is asked again.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -16,6 +20,8 @@ import { aiResultSets, businessProfiles, connectActionConfirmations, connectInte
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { offerArguments, parsePick } from "../src/connect/pick";
+import { chosenValue, optionArgument, productGroupOptions } from "../src/connect/variants";
+import { inspectWebsiteCatalog } from "../src/connect/website-catalog";
 import { confirmToolCall } from "../src/connect/api-connector";
 import { ConnectNetwork } from "../src/connect/network";
 import { resolveMarket } from "../src/lib/markets";
@@ -184,6 +190,60 @@ await test("P1-03 store checkout, cancel, Connect-only, flag off", async () => {
   await shown(off, cards);
   assert.doesNotMatch((await say(buyer, off, "اختر رقم 1")).body, /أحتاج: الموقع/u, "flag off: nothing picks");
   process.env.DINAR_CONNECT_PICK = "true";
+});
+
+await test("P2-01 pure: ProductGroup choices from the store page; a choice is one of the store's values", () => {
+  const group = { "@type": "ProductGroup", name: "قميص قطن", url: "https://shop.example/products/shirt", variesBy: ["https://schema.org/size", "https://schema.org/color"],
+    hasVariant: [
+      { "@type": "Product", size: "M", color: "أسود", offers: { "@type": "Offer", price: "15.000", priceCurrency: "JOD", availability: "https://schema.org/InStock" } },
+      { "@type": "Product", size: "L", color: "أسود", offers: { "@type": "Offer", price: "15.000", priceCurrency: "JOD", availability: "https://schema.org/OutOfStock" } },
+      { "@type": "Product", size: "L", color: "أبيض", offers: { "@type": "Offer", price: "15.000", priceCurrency: "JOD", availability: "https://schema.org/OutOfStock" } },
+    ] };
+  assert.deepEqual(productGroupOptions(group), [{ name: "المقاس", values: ["M", "L"] }, { name: "اللون", values: ["أسود", "أبيض"] }]);
+  const html = `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", ...group })}</script>`;
+  const policy = { hostname: "shop.example", allowedPathPrefixes: ["/"], categoryId: "other" };
+  process.env.DINAR_CONNECT_VARIANTS = "true";
+  const read = inspectWebsiteCatalog(html, policy);
+  assert.equal(read.items.length, 1, "one item, not one per variant");
+  assert.equal(read.items[0]!.title, "قميص قطن");
+  assert.deepEqual(read.items[0]!.options, [{ name: "المقاس", values: ["M", "L"] }, { name: "اللون", values: ["أسود", "أبيض"] }]);
+  assert.equal(read.items[0]!.price?.amountMinor, 15_000, "one shared price");
+  assert.equal(read.items[0]!.availability, "AVAILABLE");
+  process.env.DINAR_CONNECT_VARIANTS = "false";
+  assert.equal(inspectWebsiteCatalog(html, policy).items.some((item) => item.options), false, "flag off: no choices read");
+  const size = { name: "المقاس", values: ["M", "L", "XL"] };
+  assert.equal(chosenValue(size, "المقاس: L"), "L");
+  assert.equal(chosenValue(size, "xl"), "XL");
+  assert.equal(chosenValue(size, "مقاس M"), "M");
+  assert.equal(chosenValue(size, "XXL"), undefined, "never a value the store does not offer");
+  assert.equal(chosenValue({ name: "اللون", values: ["أسود", "أبيض"] }, "الأسود"), "أسود");
+  assert.equal(optionArgument({ product_id: {}, size: {}, color: {} }, size), "size");
+  assert.equal(optionArgument({ product_id: {}, colour: {} }, { name: "اللون", values: ["أسود"] }), "colour");
+});
+
+await test("P2-02 the pick asks the store's options first; the order carries them", async () => {
+  process.env.DINAR_CONNECT_VARIANTS = "true";
+  const shirts = await store(seller, "قمصان الشمال", { externalId: "shirt-1", title: "قميص قطن", priceMinor: 15_000 });
+  await db.update(connectOffers).set({ options: [{ name: "المقاس", values: ["M", "L"] }, { name: "اللون", values: ["أسود", "أبيض"] }] } as any).where(eq(connectOffers.id, shirts.offerId));
+  await db.insert(connectTools).values({
+    id: randomUUID(), integrationId: shirts.integrationId, name: "placeOrder", capability: "CREATE", access: "WRITE", status: "AUTHORIZED", inputSchemaSha256: randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, ""), authorizedBy: seller.id, authorizedAt: new Date(), customerWrite: true,
+    operation: { protocol: "MANUAL", inputSchema: { type: "object", properties: { product_id: { type: "string" }, size: { type: "string" }, quantity: { type: "integer" }, details: { type: "string" } }, required: ["product_id", "size", "quantity"] } },
+  } as any);
+  const chat = await conversation(buyer);
+  await shown(chat, [card(shirts.offerId, shirts.partnerId, "قميص قطن")]);
+  const size = await say(buyer, chat, "اختر رقم 1");
+  assert.match(size.body, /اختر المقاس لـ«قميص قطن»/u, size.body);
+  assert.match(size.raw, /"message":"المقاس: M"/u, "a tap per value");
+  const again = await say(buyer, chat, "XXL");
+  assert.match(again.body, /اختر المقاس/u, "a value the store does not offer is asked again");
+  const colour = await say(buyer, chat, "المقاس: L");
+  assert.match(colour.body, /اختر اللون/u, colour.body);
+  const confirm = await say(buyer, chat, "الأبيض");
+  assert.match(confirm.raw, /CONFIRMATION_REQUIRED/u, confirm.body);
+  const rows = await db.select().from(connectActionConfirmations).where(and(eq(connectActionConfirmations.actorId, buyer.id), eq(connectActionConfirmations.status, "PENDING")));
+  const row = rows.find((item: any) => item.arguments.product_id === "shirt-1") as any;
+  assert.deepEqual(row?.arguments, { product_id: "shirt-1", size: "L", quantity: 1, details: "قميص قطن × 1 (المقاس L، اللون أبيض)" }, "size in its own argument; both choices in the details");
+  process.env.DINAR_CONNECT_VARIANTS = "false";
 });
 
 server.close();

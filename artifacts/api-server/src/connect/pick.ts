@@ -21,6 +21,7 @@ import { SLOT_LABELS, slotOf } from "./capability-profile";
 import { argumentsFor, customerToolsOf } from "./request-flow";
 import { isPublicCatalogCard } from "./public-catalog";
 import type { ConnectMarket } from "./partners";
+import { choicesLine, chosenValue, connectVariantsEnabled, optionArgument } from "./variants";
 
 export function connectPickEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_PICK?.trim().toLowerCase() === "true";
@@ -36,7 +37,10 @@ export type PickState = {
   quantity: number;
   /** Values the person gave, by tool argument name. */
   answers: Record<string, string | number>;
-  asking?: { argument: string; label: string };
+  /** P2: the store's own choices the person made, by option name («المقاس» → «M»). */
+  choices?: Record<string, string>;
+  /** One question at a time: a tool argument, or (P2) one of the store's options. */
+  asking?: { argument?: string; option?: string; label: string };
 };
 
 const VERB = /^(?:جاسم\s+)?(?:اختر|اختار|اريد|اريده|ابي|ابغي|ابغا|ابغي|بدي|خذ|اخذ|اطلب|اطلبلي|ودي|حاب|عطني|اعطني)(?:\s|$)/u;
@@ -92,7 +96,7 @@ export async function pickSource(conversationId: string, marketId: string, lates
 export type PickOutcome =
   | { status: "UNAVAILABLE" }
   | { status: "STORE_CHECKOUT"; card: UniversalCard; businessName: string | null }
-  | { status: "ASK"; state: PickState; businessName: string; title: string; label: string }
+  | { status: "ASK"; state: PickState; businessName: string; title: string; label: string; values?: string[] }
   | { status: "CONFIRM"; state: PickState; businessName: string; title: string; quantity: number; call: Extract<ToolCallResult, { status: "CONFIRMATION_REQUIRED" }> }
   | { status: "REFUSED"; businessName: string; refusal: string };
 
@@ -128,8 +132,20 @@ async function proceed(actorId: string, market: ConnectMarket, state: PickState)
   const preference = live.offer.kind === "SERVICE" ? (["BOOK", "SCHEDULE", "CREATE"] as const) : (["CREATE", "BOOK"] as const);
   const write = preference.map((capability) => tools.find((tool) => tool.capability === capability)).find(Boolean);
   if (!write) return { status: "UNAVAILABLE" };
-  const known = { ...offerArguments(write.schema.properties ?? {}, live.offer, state.quantity), ...state.answers };
-  const filled = argumentsFor(write.schema, {}, `${live.offer.title} × ${state.quantity}`, known);
+  // P2: each of the store's own options is chosen first, one at a time.
+  const choices = state.choices ?? {};
+  const options = connectVariantsEnabled() ? (live.offer.options ?? []) : [];
+  const open = options.find((option) => !choices[option.name]);
+  if (open)
+    return { status: "ASK", state: { ...state, choices, step: "ASKING", asking: { option: open.name, label: open.name } }, businessName: live.businessName, title: live.offer.title, label: open.name, values: open.values };
+  const known: Record<string, string | number> = { ...offerArguments(write.schema.properties ?? {}, live.offer, state.quantity) };
+  for (const option of options) {
+    const argument = optionArgument(write.schema.properties ?? {}, option);
+    if (argument) known[argument] = choices[option.name]!;
+  }
+  Object.assign(known, state.answers);
+  const chosen = choicesLine(choices);
+  const filled = argumentsFor(write.schema, {}, `${live.offer.title} × ${state.quantity}${chosen ? ` (${chosen})` : ""}`, known);
   const next = filled.missing[0];
   if (next) {
     const label = next.slot ? SLOT_LABELS[next.slot] : next.argument.slice(0, 40);
@@ -159,13 +175,21 @@ export async function answerPick(input: { actorId: string; market: ConnectMarket
   if (!text || text.length > 300 || OTHER_REQUEST.test(foldArabicLetters(text))) return "NOT_AN_ANSWER";
   const live = await liveOffer(input.market.id, input.state.offerId);
   if (!live) return { status: "UNAVAILABLE" };
-  const tool = (await customerToolsOf(live.partnerId)).find((item) => item.schema.properties?.[asking.argument]);
-  const spec = tool?.schema.properties?.[asking.argument];
+  if (asking.option) {
+    const option = (live.offer.options ?? []).find((item) => item.name === asking.option);
+    const value = option ? chosenValue(option, text) : undefined;
+    // Not one of the store's values: the same question again, never a guess.
+    return proceed(input.actorId, input.market, value ? { ...input.state, choices: { ...input.state.choices, [asking.option]: value } } : input.state);
+  }
+  if (!asking.argument) return "NOT_AN_ANSWER";
+  const argument = asking.argument;
+  const tool = (await customerToolsOf(live.partnerId)).find((item) => item.schema.properties?.[argument]);
+  const spec = tool?.schema.properties?.[argument];
   let value: string | number = text;
   if (spec?.type === "integer" || spec?.type === "number") {
     const number = Number(normalizeDigits(text));
     if (!Number.isFinite(number) || (spec.type === "integer" && !Number.isInteger(number))) return "NOT_AN_ANSWER";
     value = number;
   } else if (spec?.enum && !spec.enum.includes(text)) return "NOT_AN_ANSWER";
-  return proceed(input.actorId, input.market, { ...input.state, answers: { ...input.state.answers, [asking.argument]: value } });
+  return proceed(input.actorId, input.market, { ...input.state, answers: { ...input.state.answers, [argument]: value } });
 }

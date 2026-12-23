@@ -198,6 +198,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0125_connect_deal_payments", sha256: "cdb71353c75f917749617ddb292ae23816f1247238110c4dafe1b43856af4fc3" },
   // 0126 (2026-12-23, Connect public preview): connect_public_catalogs snapshot, listed only after an independent admin review; additive.
   { tag: "0126_connect_public_catalogs", sha256: "bc3e37638770288e574a124379533bac0083dd14d875c07cf82d1de8c5a16f4a" },
+  // 0127 (2026-12-23, Connect shopping P2): connect_offers.options, the store's own item choices; additive.
+  { tag: "0127_connect_offer_options", sha256: "babdaf02b31a78521aeca81058e151409ae406fc1ae26da233042dfe07b4687b" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

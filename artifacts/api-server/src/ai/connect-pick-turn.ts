@@ -53,6 +53,12 @@ export async function renderPick(outcome: PickOutcome, note: string): Promise<Tu
       };
     }
     case "ASK":
+      if (outcome.values)
+        return advice(
+          `اختر ${outcome.label} لـ«${outcome.title.slice(0, 80)}» من «${outcome.businessName}»: ${outcome.values.join("، ").slice(0, 300)}. اضغط أو اكتب ${outcome.label}. لم أرسل شيئًا بعد.`,
+          state(outcome.state),
+          [...outcome.values.slice(0, 5).map((value) => ({ label: value.slice(0, 60), message: `${outcome.label}: ${value}`.slice(0, 120) })), { label: "إلغاء", message: "إلغاء الطلب" }],
+        );
       return advice(
         `لأرسل طلب «${outcome.title.slice(0, 80)}» إلى «${outcome.businessName}» أحتاج: ${outcome.label}. اكتبه في رسالتك التالية. لم أرسل شيئًا بعد.`,
         state(outcome.state),

@@ -506,5 +506,9 @@
   {
     "tag": "0126_connect_public_catalogs",
     "sha256": "bc3e37638770288e574a124379533bac0083dd14d875c07cf82d1de8c5a16f4a"
+  },
+  {
+    "tag": "0127_connect_offer_options",
+    "sha256": "babdaf02b31a78521aeca81058e151409ae406fc1ae26da233042dfe07b4687b"
   }
 ]

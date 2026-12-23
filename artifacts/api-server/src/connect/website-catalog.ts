@@ -1,3 +1,4 @@
+import { connectVariantsEnabled, productGroupOptions } from "./variants";
 import { parse, type DefaultTreeAdapterMap } from "parse5";
 import { createHash, randomUUID } from "node:crypto";
 import { currencyScale, decimalToMinor } from "@workspace/global";
@@ -72,12 +73,21 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
       const node = object(entry.value); if (!node) continue;
       const knownContext = Object.hasOwn(node, "@context") ? context(node["@context"]) : entry.knownContext;
       const types = Array.isArray(node["@type"]) ? node["@type"] : [node["@type"]];
-      const product = types.some(type => term(type, "Product")), service = types.some(type => term(type, "Service"));
+      // Connect shopping P2 (DINAR_CONNECT_VARIANTS): a ProductGroup is one item with the store's own
+      // choices; its variants are not separate items. One shared price only, else the price is unknown.
+      const group = connectVariantsEnabled() && types.some(type => term(type, "ProductGroup")) ? node : null;
+      const groupOptions = group ? productGroupOptions(group) : undefined;
+      const variants = group && Array.isArray(group.hasVariant) ? group.hasVariant.map(object).filter((item): item is Record<string, unknown> => !!item) : [];
+      const variantOffers = variants.map(variant => (Array.isArray(variant.offers) ? (variant.offers.length === 1 ? object(variant.offers[0]) : null) : object(variant.offers)));
+      const groupOffer = group && variantOffers.length && variantOffers.every(offer => offer && offer.price !== undefined && String(offer.price) === String(variantOffers[0]!.price) && offer.priceCurrency === variantOffers[0]!.priceCurrency)
+        ? ({ ...variantOffers[0]!, availability: variantOffers.some(offer => availability(offer!.availability) === "AVAILABLE") ? "https://schema.org/InStock" : variantOffers[0]!.availability } as NonNullable<(typeof variantOffers)[number]>)
+        : null;
+      const product = !!group || types.some(type => term(type, "Product")), service = !group && types.some(type => term(type, "Service"));
       if (product || service) {
         const title = text(node.name, 180);
-        const rawOffer = Array.isArray(node.offers) ? (node.offers.length === 1 ? object(node.offers[0]) : null) : object(node.offers);
+        const rawOffer = group ? groupOffer : Array.isArray(node.offers) ? (node.offers.length === 1 ? object(node.offers[0]) : null) : object(node.offers);
         const offer = rawOffer && (rawOffer["@type"] === undefined || term(rawOffer["@type"], "Offer")) ? rawOffer : null;
-        const targetPath = safePath(node.url) ?? safePath(offer?.url);
+        const targetPath = safePath(node.url) ?? safePath(offer?.url) ?? (group ? safePath(variants[0]?.url)?.split("?")[0] : undefined);
         if (!knownContext || product === service || !title || title.length < 2 || !targetPath) { skipped++; }
         else {
           const externalId = "web." + createHash("sha256").update(`https://${policy.hostname}${targetPath}`).digest("hex");
@@ -89,7 +99,8 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
             description: text(node.description, 700) ?? "", categoryId: policy.categoryId, targetPath,
             price: sourceOffer ? exactMoney(sourceOffer.price, sourceOffer.priceCurrency) : null,
             availability: sourceOffer ? availability(sourceOffer.availability) : "UNKNOWN",
-            attributes: [{ label: "رمز المزوّد", value: text(node.sku, 300) }, { label: "العلامة", value: brand }],
+            attributes: [{ label: "رمز المزوّد", value: text(node.sku ?? node.productGroupID, 300) }, { label: "العلامة", value: brand }],
+            ...(groupOptions ? { options: groupOptions } : {}),
           });
           if (!candidate.success) skipped++;
           else {
@@ -101,7 +112,7 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
           }
         }
       }
-      for (const [key, value] of Object.entries(node)) if (key !== "@context") pending.push({ value, knownContext });
+      for (const [key, value] of Object.entries(node)) if (key !== "@context" && !(group && key === "hasVariant")) pending.push({ value, knownContext });
     }
   }
   return { items: [...byId.values()], skipped };
