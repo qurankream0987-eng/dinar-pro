@@ -8,6 +8,7 @@ import { publicBasketFlag } from "../connect/conversation";
 import { answerPick, connectPickEnabled, isPickCancel, latestResultSet, parsePick, pickSource, startPick, type PickOutcome, type PickState } from "../connect/pick";
 import type { ConnectMarket } from "../connect/partners";
 import type { ToolResult } from "./tool-registry";
+import { orderSummarySurface } from "../connect/order-summary";
 
 type Turn = { tool: string; version: number; result: ToolResult };
 
@@ -64,7 +65,9 @@ export async function renderPick(outcome: PickOutcome, note: string): Promise<Tu
         state(outcome.state),
         [{ label: "إلغاء", message: "إلغاء الطلب" }],
       );
-    case "CONFIRM":
+    case "CONFIRM": {
+      // P3 (DINAR_CONNECT_ORDER_SUMMARY): the summary card above the confirmation.
+      const summary = outcome.summary ? orderSummarySurface({ businessName: outcome.businessName, ...outcome.summary }) : undefined;
       return {
         tool: "connectPick",
         version: 1,
@@ -76,8 +79,10 @@ export async function renderPick(outcome: PickOutcome, note: string): Promise<Tu
           listings: [],
           prompt: `جهّزت طلب «${outcome.title.slice(0, 80)}» × ${outcome.quantity} إلى «${outcome.businessName}». راجع ما سيُرسل في البطاقة، ولن يُرسل شيء قبل أن تؤكد. السعر والدفع والتنفيذ لدى المتجر.`,
           connectToolResult: { ...outcome.call, connector: outcome.businessName },
+          ...(summary ? { displaySurface: summary } : {}),
         } as ToolResult,
       };
+    }
   }
 }
 

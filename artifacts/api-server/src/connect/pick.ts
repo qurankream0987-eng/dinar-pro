@@ -22,6 +22,7 @@ import { argumentsFor, customerToolsOf } from "./request-flow";
 import { isPublicCatalogCard } from "./public-catalog";
 import type { ConnectMarket } from "./partners";
 import { choicesLine, chosenValue, connectVariantsEnabled, optionArgument } from "./variants";
+import { connectOrderSummaryEnabled, type SummaryLine } from "./order-summary";
 
 export function connectPickEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_PICK?.trim().toLowerCase() === "true";
@@ -97,7 +98,7 @@ export type PickOutcome =
   | { status: "UNAVAILABLE" }
   | { status: "STORE_CHECKOUT"; card: UniversalCard; businessName: string | null }
   | { status: "ASK"; state: PickState; businessName: string; title: string; label: string; values?: string[] }
-  | { status: "CONFIRM"; state: PickState; businessName: string; title: string; quantity: number; call: Extract<ToolCallResult, { status: "CONFIRMATION_REQUIRED" }> }
+  | { status: "CONFIRM"; state: PickState; businessName: string; title: string; quantity: number; call: Extract<ToolCallResult, { status: "CONFIRMATION_REQUIRED" }>; summary?: { lines: SummaryLine[]; quote: unknown | null } }
   | { status: "REFUSED"; businessName: string; refusal: string };
 
 /** The published offer behind an approved card, in the person's market, as the store states it now. */
@@ -151,9 +152,25 @@ async function proceed(actorId: string, market: ConnectMarket, state: PickState)
     const label = next.slot ? SLOT_LABELS[next.slot] : next.argument.slice(0, 40);
     return { status: "ASK", state: { ...state, step: "ASKING", asking: { argument: next.argument, label } }, businessName: live.businessName, title: live.offer.title, label };
   }
+  // P3: the store's own quote, when it opened a read whose arguments are all known now.
+  let quote: unknown | null = null;
+  const summarize = connectOrderSummaryEnabled();
+  const reader = summarize ? tools.find((tool) => tool.capability === "READ" && tool.integrationId === write.integrationId) : undefined;
+  if (reader) {
+    const read = argumentsFor(reader.schema, {}, `${live.offer.title} × ${state.quantity}`, filled.args as Record<string, unknown>);
+    if (!read.missing.length) {
+      const result = await callConnectTool({ actorId, market, integrationId: reader.integrationId, toolName: reader.name, arguments: read.args }).catch(() => null);
+      if (result?.status === "EXECUTED" && result.access === "READ") quote = result.result.data;
+    }
+  }
   const call = await callConnectTool({ actorId, market, integrationId: write.integrationId, toolName: write.name, arguments: filled.args });
   const done: PickState = { ...state, step: "DONE", asking: undefined };
-  if (call.status === "CONFIRMATION_REQUIRED") return { status: "CONFIRM", state: done, businessName: live.businessName, title: live.offer.title, quantity: state.quantity, call };
+  const unit = live.offer.priceMinor !== null && live.offer.currencyCode && live.offer.minorUnitScale !== null ? { amountMinor: live.offer.priceMinor, currency: live.offer.currencyCode, scale: live.offer.minorUnitScale } : null;
+  if (call.status === "CONFIRMATION_REQUIRED")
+    return {
+      status: "CONFIRM", state: done, businessName: live.businessName, title: live.offer.title, quantity: state.quantity, call,
+      ...(summarize ? { summary: { lines: [{ title: live.offer.title, ...(chosen ? { choices: chosen } : {}), quantity: state.quantity, unit }], quote } } : {}),
+    };
   return { status: "REFUSED", businessName: live.businessName, refusal: call.status === "REFUSED" ? call.refusal : "UNEXPECTED" };
 }
 
