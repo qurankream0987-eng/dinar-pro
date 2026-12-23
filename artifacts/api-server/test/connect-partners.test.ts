@@ -147,6 +147,13 @@ await test("free partner registration reuses canonical D2 identity and grants no
     0,
   );
 });
+await test("a site name that does not resolve is a clear 409, never a 500", async () => {
+  const { publicConnectAddresses } = await import("../src/connect/network");
+  const missing = { lookup: async () => { throw Object.assign(new Error("getaddrinfo ENOTFOUND"), { code: "ENOTFOUND" }); }, resolveTxt: async () => [] };
+  await assert.rejects(publicConnectAddresses("no-such-site.example", missing as never), (error: any) => error.status === 409 && error.code === "SITE_NOT_RESOLVED");
+  const broken = { lookup: async () => { throw Object.assign(new Error("boom"), { code: "EOTHER" }); }, resolveTxt: async () => [] };
+  await assert.rejects(publicConnectAddresses("x.example", broken as never), (error: any) => error.code === "EOTHER", "other failures are not hidden");
+});
 await test("site ownership requires fresh DNS evidence and review cannot bypass D2 verification", async () => {
   for (const hostname of [
     "localhost",
