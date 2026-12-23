@@ -47,7 +47,7 @@ export const MCP_TEXT_LIMIT = 2000;
 const generalInvalid = () => connectError(502, "MCP_INVALID_RESPONSE", "لم يُكمل خادم MCP بروتوكول الاتصال المعتمد");
 
 /** One MCP session over the SSRF-guarded network: initialize, initialized, then RPC calls. */
-async function openMcpSession(network: ConnectNetwork, endpoint: string, hostname: string, extraHeaders: Record<string, string>) {
+async function openMcpSession(network: ConnectNetwork, endpoint: string, hostname: string, extraHeaders: Record<string, string>, protocols: readonly string[] = [PROTOCOL]) {
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json, text/event-stream", ...extraHeaders };
   let next = 1;
   const rpc = async (method: string, params?: unknown, notify = false) => {
@@ -61,14 +61,15 @@ async function openMcpSession(network: ConnectNetwork, endpoint: string, hostnam
     const result = record.safeParse(message.data.result); if (!result.success) throw generalInvalid();
     return { result: result.data, headers: response.headers };
   };
-  const initialized = await rpc("initialize", { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "DINARConnect", version: "1.0" } });
+  const initialized = await rpc("initialize", { protocolVersion: protocols[0], capabilities: {}, clientInfo: { name: "DINARConnect", version: "1.0" } });
+  const negotiated = typeof initialized.result.protocolVersion === "string" && protocols.includes(initialized.result.protocolVersion) ? initialized.result.protocolVersion : null;
   const serverInfo = z.object({ name: z.string().min(1).max(100), version: z.string().min(1).max(100) }).safeParse(initialized.result.serverInfo);
-  if (initialized.result.protocolVersion !== PROTOCOL || !serverInfo.success || !record.safeParse(initialized.result.capabilities).success ||
+  if (negotiated === null || !serverInfo.success || !record.safeParse(initialized.result.capabilities).success ||
       !record.safeParse((initialized.result.capabilities as Record<string, unknown>).tools).success) throw generalInvalid();
   // `instructions` from the server are never read, stored or shown to the model.
   const session = initialized.headers.get("mcp-session-id");
   if (session !== null) { if (!/^[\x21-\x7e]{1,256}$/.test(session)) throw generalInvalid(); headers["mcp-session-id"] = session; }
-  headers["mcp-protocol-version"] = PROTOCOL;
+  headers["mcp-protocol-version"] = negotiated;
   const close = async () => {
     if (session !== null) await network.request(endpoint, [hostname], { method: "DELETE", headers, endMcpSession: true }).catch(() => undefined);
   };
@@ -128,6 +129,27 @@ export async function callMcpTool(network: ConnectNetwork, endpoint: string, hos
     const content = Array.isArray(called.result.content) ? called.result.content.slice(0, 20) : [];
     const text = content.map((item) => (record.safeParse(item).success && (item as Record<string, unknown>).type === "text" && typeof (item as Record<string, unknown>).text === "string" ? String((item as Record<string, unknown>).text) : "")).filter(Boolean).join("\n");
     return { text: boundedMcpText(text) };
+  } finally {
+    await session.close();
+  }
+}
+
+/** MCP versions a UCP business may answer with (UCP MCP binding; newest first). */
+export const UCP_MCP_PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26"] as const;
+
+/**
+ * `tools/call` on a store's own UCP MCP endpoint (DINAR_CONNECT_UCP_AGENT). The structured result
+ * is returned bounded but with its links kept: the caller reads only typed fields from it and
+ * accepts a link only on the store's own host. Text content is never read.
+ */
+export async function callUcpMcpTool(network: ConnectNetwork, endpoint: string, hostname: string, name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const session = await openMcpSession(network, endpoint, hostname, {}, UCP_MCP_PROTOCOLS);
+  try {
+    const called = await session.rpc("tools/call", { name, arguments: args });
+    if (called.result.isError === true) throw connectError(502, "PROVIDER_REPORTED_ERROR", "أبلغ المتجر عن خطأ في العملية");
+    const structured = record.safeParse(called.result.structuredContent);
+    if (!structured.success || JSON.stringify(structured.data).length > 64_000) throw generalInvalid();
+    return structured.data;
   } finally {
     await session.close();
   }

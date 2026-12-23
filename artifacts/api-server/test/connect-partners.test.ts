@@ -3581,7 +3581,7 @@ await test("UCP (DINAR_CONNECT_UCP): the store's /.well-known/ucp is read, the s
   const profile = (endpoint: string) => ({ ucp: { version: "2026-04-08",
     services: { "dev.ucp.shopping": [{ version: "2026-04-08", transport: "mcp", endpoint: "https://m.example/ucp/mcp" }, { version: "2026-04-08", transport: "rest", endpoint: "https://m.example/ucp/v1" }] },
     capabilities: { "dev.ucp.shopping.checkout": [{ version: "2026-04-08" }], "dev.ucp.shopping.permalink": [{ version: "2026-04-08", config: { endpoint } }], "ignore me": [] } } });
-  assert.deepEqual(parseUcpProfile(profile("https://m.example/buy"), "m.example"), { version: "2026-04-08", capabilities: ["dev.ucp.shopping.checkout", "dev.ucp.shopping.permalink"], transports: ["mcp", "rest"], permalink: "https://m.example/buy" });
+  assert.deepEqual(parseUcpProfile(profile("https://m.example/buy"), "m.example"), { version: "2026-04-08", capabilities: ["dev.ucp.shopping.checkout", "dev.ucp.shopping.permalink"], transports: ["mcp", "rest"], permalink: "https://m.example/buy", mcpEndpoint: "https://m.example/ucp/mcp" });
   for (const bad of ["https://evil.example/buy", "http://m.example/buy", "https://m.example/buy/", "https://m.example/buy?x=1", "https://u:p@m.example/buy"])
     assert.equal(parseUcpProfile(profile(bad), "m.example")?.permalink, undefined, bad);
   assert.equal(parseUcpProfile({ ucp: { version: "latest" } }, "m.example"), undefined);
@@ -3632,6 +3632,83 @@ await test("UCP (DINAR_CONNECT_UCP): the store's /.well-known/ucp is read, the s
     delete process.env.DINAR_CONNECT_UCP;
     const plain = await call("/connect/public-cart", owner, { resultSetId: found.payload.resultSetId, lines: [{ cardId: cards[0].id, quantity: 1 }] });
     assert.equal(plain.data.via, undefined);
+  } finally {
+    keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
+    setStoreLinkNetworkForTests({});
+    app.locals.connectNetwork = undefined;
+    clearUcpCache();
+  }
+});
+
+await test("UCP agent (DINAR_CONNECT_UCP_AGENT): Jassim's profile is served, the catalog comes from search_catalog, and the buyer's tap makes one create_cart whose continue_url opens", async () => {
+  const { clearUcpCache, ucpAgentProfile } = await import("../src/connect/ucp");
+  const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  const chat = async (actor: Actor) => {
+    const conversation = await call("/ai/conversations", actor, {});
+    return async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, actor, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+      return { payload: blocks.find((b) => b.payload?.universalCards)?.payload, surface: blocks.map((b) => b.payload?.displaySurface).find(Boolean), text: turn.text };
+    };
+  };
+  const word = `كوب${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const host = `ucpa-${randomUUID().slice(0, 8)}.shop.example`;
+  const page = `<!doctype html><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Product", name: "منتج الصفحة", url: `https://${host}/p/page`, offers: { "@type": "Offer", price: "1.000", priceCurrency: "JOD" } })}</script>`;
+  const wellKnown = JSON.stringify({ ucp: { version: "2026-08-25", services: { "dev.ucp.shopping": [{ version: "2026-08-25", transport: "mcp", endpoint: `https://${host}/api/ucp/mcp` }] },
+    capabilities: { "dev.ucp.shopping.catalog.search": [{ version: "2026-08-25" }], "dev.ucp.shopping.cart": [{ version: "2026-08-25" }] } } });
+  const calls: any[] = [];
+  const product = (title: string, path: string, id: string) => ({ id: `prod_${id}`, title, url: `https://${host}${path}`, description: { plain: "وصف" },
+    variants: [{ id: `gid://shop/V/${id}`, price: { amount: 2500, currency: "JOD" }, availability: { available: true } }] });
+  const transport = async (request: Request) => {
+    const url = new URL(request.url);
+    if (url.pathname === "/.well-known/ucp") return new Response(wellKnown, { headers: { "content-type": "application/json" } });
+    if (url.pathname !== "/api/ucp/mcp") return new Response(page, { headers: { "content-type": "text/html" } });
+    const body = JSON.parse(await request.text());
+    calls.push(body);
+    if (body.method === "initialize") return Response.json({ jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "store", version: "1" } } });
+    if (body.method === "notifications/initialized") return new Response(null, { status: 202 });
+    const result = body.params.name === "search_catalog"
+      ? { ucp: { version: "2026-08-25" }, products: [product(`${word} أزرق`, "/products/blue", "1"), product(`${word} أحمر`, "/products/red", "2"), { ...product("خارجي", "/x", "3"), url: "https://evil.example/x" }] }
+      : { ucp: { version: "2026-08-25" }, id: "cart_1", continue_url: `https://${host}/checkout?cart=cart_1` };
+    return Response.json({ jsonrpc: "2.0", id: body.id, result: { structuredContent: result, content: [] } });
+  };
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW", "DINAR_CONNECT_LINK_FLOW", "DINAR_CONNECT_UCP", "DINAR_CONNECT_UCP_AGENT", "APP_ORIGIN"] as const;
+  const previous = keys.map((key) => process.env[key]);
+  try {
+    assert.equal((await fetch(`${base}/connect/ucp/agent.json`)).status, 404, "flag off: no profile");
+    for (const key of keys) process.env[key] = "true";
+    process.env.APP_ORIGIN = "https://jassim.example";
+    const served = await fetch(`${base}/connect/ucp/agent.json`);
+    assert.equal(served.status, 200);
+    const profile = await served.json();
+    assert.deepEqual(profile, ucpAgentProfile());
+    assert.deepEqual(Object.keys(profile.ucp.capabilities).sort(), ["dev.ucp.shopping.cart", "dev.ucp.shopping.catalog.lookup", "dev.ucp.shopping.catalog.search"]);
+    assert.deepEqual(profile.ucp.payment_handlers, {});
+    clearUcpCache();
+    const network = new ConnectNetwork({ dns: app.locals.connectDns, transport });
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network });
+    app.locals.connectNetwork = network;
+    const scanned = await (await chat(other))(`اربط متجري https://${host}/`);
+    assert.match(JSON.stringify(scanned.surface), /كتالوج UCP/u, scanned.text.slice(0, 300));
+    const search = calls.find((c) => c.params?.name === "search_catalog");
+    assert.equal(search.params.arguments.meta["ucp-agent"].profile, "https://jassim.example/api/connect/ucp/agent.json");
+    assert.equal(calls.some((c) => c.params?.name === "create_cart"), false, "nothing is created before the buyer's tap");
+    const review = (await call("/admin/connect/public-catalogs", admin)).data.queue.find((q: any) => q.hostname === host);
+    assert.equal(review.itemCount, 2, "the off-host product is dropped; the page's own product is replaced");
+    assert.equal((await call(`/admin/connect/public-catalogs/${review.catalogId}/review`, admin, { decision: "LIST", expectedDigest: review.snapshotDigest })).response.status, 200);
+    const found = await (await chat(owner))(`ابحث لدى الشركاء عن ${word}`);
+    const cards = found.payload.universalCards.cards.filter((c: any) => c.title.includes(word));
+    assert.equal(cards.length, 2);
+    const cart = await call("/connect/public-cart", owner, { resultSetId: found.payload.resultSetId, lines: cards.map((c: any) => ({ cardId: c.id, quantity: 2 })) });
+    assert.equal(cart.data.mode, "STORE_CART", cart.text);
+    const created = calls.filter((c) => c.params?.name === "create_cart");
+    assert.equal(created.length, 1);
+    assert.deepEqual(created[0].params.arguments.cart.line_items.map((l: any) => l.item.id).sort(), ["gid://shop/V/1", "gid://shop/V/2"]);
+    assert.equal(cart.data.internalOrderCreated, false);
+    const opened = await fetch(base.replace(/\/api$/, "") + cart.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+    assert.equal(opened.headers.get("location"), `https://${host}/checkout?cart=cart_1`);
+    assert.equal(calls.filter((c) => c.params?.name === "create_cart").length, 1, "opening again does not make another cart");
   } finally {
     keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
     setStoreLinkNetworkForTests({});

@@ -10,10 +10,13 @@
  *     cart or checkout. The spec forbids treating it as an order or a payment, so building it creates
  *     nothing; the buyer's own tap opens it, and the store's page takes the payment.
  *
- * Not used yet: catalog search and cart over UCP MCP/REST (they need a published Jassim agent
- * profile, `meta["ucp-agent"].profile`, on every call), order and payment handlers.
+ * With DINAR_CONNECT_UCP_AGENT (below): Jassim's platform profile, catalog search and create_cart over
+ * the store's UCP MCP endpoint. Not used: checkout, order and payment handlers.
  */
+import { currencyScale } from "@workspace/global";
+import type { PublicCatalogItem } from "@workspace/db";
 import { ConnectNetwork } from "./network";
+import { callUcpMcpTool } from "./mcp-catalog";
 
 export function connectUcpEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_UCP?.trim().toLowerCase() === "true";
@@ -24,6 +27,10 @@ export type UcpProfile = {
   capabilities: string[];
   transports: string[];
   permalink?: string;
+  /** The dev.ucp.shopping MCP endpoint, on the store's own host only. */
+  mcpEndpoint?: string;
+  /** The preview read the catalog over UCP (DINAR_CONNECT_UCP_AGENT). */
+  catalogRead?: boolean;
 };
 
 const CAPABILITY = /^[a-z0-9]+(?:\.[a-z0-9_]+){2,6}$/;
@@ -54,7 +61,8 @@ export function parseUcpProfile(json: unknown, hostname: string): UcpProfile | u
   const permalink = Array.isArray(declared)
     ? declared.filter(record).map((entry) => (record(entry.config) ? ownEndpoint(entry.config.endpoint, hostname) : undefined)).find(Boolean)
     : undefined;
-  return { version: ucp.version, capabilities, transports, ...(permalink ? { permalink } : {}) };
+  const mcpEndpoint = shopping.filter(record).filter((service) => service.transport === "mcp").map((service) => ownEndpoint(service.endpoint, hostname)).find(Boolean);
+  return { version: ucp.version, capabilities, transports, ...(permalink ? { permalink } : {}), ...(mcpEndpoint ? { mcpEndpoint } : {}) };
 }
 
 const cache = new Map<string, { at: number; profile: UcpProfile | null }>();
@@ -88,4 +96,114 @@ export function ucpItemToken(id: string): string {
 /** <endpoint>/<token>:<qty>,… — a browser navigation only; it places no order. */
 export function ucpPermalink(endpoint: string, lines: { id: string; quantity: number }[]): string {
   return `${endpoint}/${lines.map((line) => `${ucpItemToken(line.id)}:${line.quantity}`).join(",")}`;
+}
+
+// ─── Jassim as a UCP platform (DINAR_CONNECT_UCP_AGENT) ───────────────────────────────────────────
+// Every UCP MCP call carries meta["ucp-agent"].profile: the URL of Jassim's platform profile, which
+// the store fetches to compute the capabilities both sides support. Jassim declares only catalog
+// search/lookup and cart: no checkout, order, identity linking or payment handler, and no signing
+// keys (it signs nothing). Released UCP versions with these capabilities: 2026-04-08 and 2026-08-25
+// (github.com/universal-commerce-protocol/ucp, tags v2026-04-08 and v2026-08-25).
+
+export function connectUcpAgentEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return connectUcpEnabled(env) && env.DINAR_CONNECT_UCP_AGENT?.trim().toLowerCase() === "true";
+}
+
+export const UCP_AGENT_PROFILE_PATH = "/api/connect/ucp/agent.json";
+const UCP_VERSIONS = ["2026-08-25", "2026-04-08"] as const;
+
+/** Where the profile is served: the deployment's own https APP_ORIGIN, never a request's Host. */
+export function ucpAgentProfileUrl(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  try {
+    const origin = new URL(env.APP_ORIGIN?.trim() ?? "");
+    return origin.protocol === "https:" && !origin.username && !origin.password ? `${origin.origin}${UCP_AGENT_PROFILE_PATH}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The platform profile document (profile.json#/$defs/platform_schema). */
+export function ucpAgentProfile() {
+  const entries = (name: string, path: Record<(typeof UCP_VERSIONS)[number], string>, schema: string) =>
+    UCP_VERSIONS.map((version) => ({ version, spec: `https://ucp.dev/${version}/specification/${path[version]}`, schema: `https://ucp.dev/${version}/schemas/shopping/${schema}.json` }));
+  return {
+    ucp: {
+      version: UCP_VERSIONS[0],
+      services: {},
+      capabilities: {
+        "dev.ucp.shopping.catalog.search": entries("search", { "2026-08-25": "shopping/catalog/search", "2026-04-08": "catalog/search" }, "catalog_search"),
+        "dev.ucp.shopping.catalog.lookup": entries("lookup", { "2026-08-25": "shopping/catalog/lookup", "2026-04-08": "catalog/lookup" }, "catalog_lookup"),
+        "dev.ucp.shopping.cart": entries("cart", { "2026-08-25": "shopping/cart", "2026-04-08": "cart" }, "cart"),
+      },
+      payment_handlers: {},
+    },
+  };
+}
+
+const meta = (profile: string) => ({ "ucp-agent": { profile } });
+const has = (profile: UcpProfile, capability: string) => profile.capabilities.includes(capability);
+const ITEM_ID = /^[\x21-\x7e]{1,200}$/;
+
+/** A same-host https link from a store's UCP answer (product page or continue_url), or nothing. */
+function ownLink(raw: unknown, hostname: string): URL | undefined {
+  if (typeof raw !== "string" || raw.length > 2000 || /[\s\\]/.test(raw)) return undefined;
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && url.hostname.toLowerCase() === hostname && !url.username && !url.password && !url.port ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Pure: a search_catalog answer as snapshot items (one per product: its first available variant). */
+export function ucpCatalogItems(structured: unknown, hostname: string): PublicCatalogItem[] {
+  if (!record(structured) || !Array.isArray(structured.products)) return [];
+  const items: PublicCatalogItem[] = [];
+  for (const product of structured.products.slice(0, 100)) {
+    if (!record(product) || typeof product.title !== "string" || !product.title.trim() || product.title.length > 200) continue;
+    const page = ownLink(product.url, hostname);
+    if (!page) continue;
+    const variants = Array.isArray(product.variants) ? product.variants.filter(record).slice(0, 50) : [];
+    const variant = variants.find((v) => record(v.availability) && v.availability.available === true) ?? variants[0];
+    if (!variant || typeof variant.id !== "string" || !ITEM_ID.test(variant.id)) continue;
+    const money = record(variant.price) ? variant.price : undefined;
+    let price: PublicCatalogItem["price"] = null;
+    if (money && Number.isSafeInteger(money.amount) && (money.amount as number) >= 0 && typeof money.currency === "string" && /^[A-Z]{3}$/.test(money.currency)) {
+      try { price = { amountMinor: money.amount as number, currency: money.currency, minorUnitScale: currencyScale(money.currency) }; } catch { price = null; }
+    }
+    const available = record(variant.availability) && typeof variant.availability.available === "boolean" ? variant.availability.available : undefined;
+    const description = record(product.description) && typeof product.description.plain === "string" ? product.description.plain.slice(0, 300) : "";
+    items.push({
+      title: product.title.trim().slice(0, 200), description, kind: "PRODUCT", targetPath: `${page.pathname}${page.search}`.slice(0, 500), price,
+      availability: available === undefined ? "UNKNOWN" : available ? "AVAILABLE" : "UNAVAILABLE", cartRef: variant.id, cartKind: "UCP",
+    });
+  }
+  return items;
+}
+
+/** The store's own catalog over UCP MCP (browse: no query), when it declares catalog search. */
+export async function readUcpCatalog(network: ConnectNetwork, hostname: string, profile: UcpProfile): Promise<PublicCatalogItem[]> {
+  const agent = ucpAgentProfileUrl();
+  if (!connectUcpAgentEnabled() || !agent || !profile.mcpEndpoint || !has(profile, "dev.ucp.shopping.catalog.search")) return [];
+  try {
+    return ucpCatalogItems(await callUcpMcpTool(network, profile.mcpEndpoint, hostname, "search_catalog", { meta: meta(agent), catalog: { pagination: { limit: 50 } } }), hostname);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * create_cart on the buyer's tap: a cart session at the store (not an order, not a payment) whose
+ * continue_url, on the store's own host only, is where the buyer finishes on the store's page.
+ */
+export async function createUcpCart(network: ConnectNetwork, hostname: string, profile: UcpProfile, lines: { id: string; quantity: number }[]): Promise<string | undefined> {
+  const agent = ucpAgentProfileUrl();
+  if (!connectUcpAgentEnabled() || !agent || !profile.mcpEndpoint || !has(profile, "dev.ucp.shopping.cart") || !lines.every((line) => ITEM_ID.test(line.id))) return undefined;
+  try {
+    const cart = await callUcpMcpTool(network, profile.mcpEndpoint, hostname, "create_cart", { meta: meta(agent), cart: { line_items: lines.map((line) => ({ item: { id: line.id }, quantity: line.quantity })) } });
+    if (record(cart.ucp) && cart.ucp.status === "error") return undefined;
+    return ownLink(cart.continue_url, hostname)?.toString();
+  } catch {
+    return undefined;
+  }
 }

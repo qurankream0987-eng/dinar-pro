@@ -19,7 +19,7 @@ import { ConnectNetwork } from "./network";
 import { connectError } from "./provider-registry";
 import { connectWooCartEnabled, readWebsiteCatalog, shopifyCartRefs, wooCartRefs } from "./website-catalog";
 import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
-import { connectUcpEnabled, discoverUcp, ucpPermalink, type UcpProfile } from "./ucp";
+import { connectUcpEnabled, createUcpCart, discoverUcp, readUcpCatalog, ucpPermalink, type UcpProfile } from "./ucp";
 import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
 
 /** One tap to pay on the store's own site, and «أكملت الشراء؟» on return (DINAR_CONNECT_BUY_WINDOW). */
@@ -89,11 +89,14 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
     if (status && status < 500 && status !== 429) throw error;
     return { status: "UNREADABLE", reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
   }
-  const items: PublicCatalogItem[] = observation.items
+  const pageItems: PublicCatalogItem[] = observation.items
     .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : wooRefs[item.targetPath] ? { cartRef: wooRefs[item.targetPath], cartKind: "WOO" as const } : {}) }))
     .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
     .slice(0, 100);
   const ucp = connectUcpEnabled() ? await discoverUcp(input.network ?? new ConnectNetwork(), input.hostname) : undefined;
+  // DINAR_CONNECT_UCP_AGENT: the store's own UCP catalog (exact variant ids and prices) replaces what the page showed.
+  const ucpItems = ucp ? (await readUcpCatalog(input.network ?? new ConnectNetwork(), input.hostname, ucp)).filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null) : [];
+  const items = ucpItems.length ? ucpItems : pageItems;
   if (!items.length) return { status: "UNREADABLE", reason: "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف." };
   const digest = digestOf(items);
   const now = new Date();
@@ -140,7 +143,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
       availabilityKnown: row.items.filter((item) => item.availability !== "UNKNOWN").length,
       services: row.items.filter((item) => item.kind === "SERVICE").length,
       ...signals,
-      ...(ucp ? { ucp } : {}),
+      ...(ucp ? { ucp: { ...ucp, ...(ucpItems.length ? { catalogRead: true } : {}) } } : {}),
     },
   };
 }
@@ -271,7 +274,7 @@ export type PublicCartLine = { cardId: string; quantity: number };
  * same market. All items with a Shopify variant → one cart permalink on the store's own domain
  * (https://<host>/cart/<variant>:<qty>,…); otherwise each product page, to open one by one.
  */
-export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLine[], network?: ConnectNetwork) {
+export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLine[], network?: ConnectNetwork, options: { createCart?: boolean } = {}) {
   if (!lines.length || lines.length > 20) throw connectError(400, "CART_INVALID", "السلة فارغة أو أكبر من الحد");
   const parsed = lines.map((line) => {
     const match = /^public:([0-9a-f-]{36}):(\d{1,3})$/.exec(line.cardId);
@@ -287,23 +290,28 @@ export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLin
     const item = row.items[line.index];
     const url = item ? publicItemUrl(row.hostname, item.targetPath) : null;
     if (!item || !url) throw connectError(404, "CARD_UNAVAILABLE", "أحد المنتجات لم يعد متاحًا");
-    return { ...line, title: item.title, url, cartRef: item.cartRef && /^\d{1,20}$/.test(item.cartRef) ? item.cartRef : null, cartKind: item.cartKind === "WOO" ? "WOO" as const : "SHOPIFY" as const };
+    const cartKind = item.cartKind === "WOO" ? "WOO" as const : item.cartKind === "UCP" ? "UCP" as const : "SHOPIFY" as const;
+    const cartRef = item.cartRef && (cartKind === "UCP" ? /^[\x21-\x7e]{1,200}$/ : /^\d{1,20}$/).test(item.cartRef) ? item.cartRef : null;
+    return { ...line, title: item.title, url, cartRef, cartKind };
   });
   const allRefs = items.every((item) => item.cartRef);
   const kinds = new Set(items.map((item) => item.cartKind));
   // WooCommerce core adds one product per link; a basket of several opens product by product.
   const cartUrl = !allRefs || kinds.size !== 1
     ? null
-    : kinds.has("WOO")
+    : kinds.has("UCP")
+      ? null
+      : kinds.has("WOO")
       ? (connectWooCartEnabled() && items.length === 1 ? `https://${row.hostname}/?add-to-cart=${items[0]!.cartRef}&quantity=${items[0]!.quantity}` : null)
       : `https://${row.hostname}/cart/${items.map((item) => `${item.cartRef}:${item.quantity}`).join(",")}`;
   // UCP (DINAR_CONNECT_UCP): a store that declares dev.ucp.shopping.permalink gets its own permalink,
   // re-discovered now; it is a browser navigation the store resolves, never an order.
   const ucp = allRefs && kinds.size === 1 && connectUcpEnabled() && network ? await discoverUcp(network, row.hostname) : undefined;
+  const ucpLines = items.map((item) => ({ id: item.cartKind === "SHOPIFY" ? `gid://shopify/ProductVariant/${item.cartRef}` : item.cartRef!, quantity: item.quantity }));
+  // DINAR_CONNECT_UCP_AGENT: on the buyer's tap only (createCart), a cart session at the store over UCP MCP.
+  const ucpCart = ucp && options.createCart ? await createUcpCart(network!, row.hostname, ucp, ucpLines) : undefined;
+  if (ucpCart) return { catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, items, via: "UCP" as const, cartUrl: ucpCart, ucpCart: true };
   if (ucp?.permalink)
-    return {
-      catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, items, via: "UCP" as const,
-      cartUrl: ucpPermalink(ucp.permalink, items.map((item) => ({ id: item.cartKind === "WOO" ? item.cartRef! : `gid://shopify/ProductVariant/${item.cartRef}`, quantity: item.quantity }))),
-    };
+    return { catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, items, via: "UCP" as const, cartUrl: ucpPermalink(ucp.permalink, ucpLines) };
   return { catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, cartUrl, items };
 }
