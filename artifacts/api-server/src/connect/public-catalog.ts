@@ -18,6 +18,7 @@ import { consumeRateLimit } from "../lib/auth-rate-limiter";
 import { ConnectNetwork } from "./network";
 import { connectError } from "./provider-registry";
 import { readWebsiteCatalog, shopifyCartRefs } from "./website-catalog";
+import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
 import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
 
 /** One tap to pay on the store's own site, and «أكملت الشراء؟» on return (DINAR_CONNECT_BUY_WINDOW). */
@@ -47,7 +48,11 @@ export function publicItemUrl(hostname: string, targetPath: string) {
 }
 
 export type PublicPreview =
-  | { status: "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN"; catalogId: string; itemCount: number; items: { title: string; price: PublicCatalogItem["price"] }[]; observedAt: string }
+  | {
+      status: "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN"; catalogId: string; itemCount: number; items: { title: string; price: PublicCatalogItem["price"]; availability?: PublicCatalogItem["availability"] }[]; observedAt: string;
+      /** What this read itself found (the link-flow scan card): counts over the kept items and the page's own platform signals. */
+      scan?: { priced: number; available: number; availabilityKnown: number; services: number; platform?: string; platformLabel?: string; mcpAdvertised: boolean };
+    }
   | { status: "UNREADABLE"; reason: string };
 
 /**
@@ -66,9 +71,15 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
   if (limited) return { status: "UNREADABLE", reason: "قرأت هذا المتجر مرات كثيرة خلال ساعة؛ حاول لاحقًا." };
   let observation;
   let cartRefs: Record<string, string> = {};
+  let signals: { platform?: string; platformLabel?: string; mcpAdvertised: boolean } = { mcpAdvertised: false };
   try {
     observation = await readWebsiteCatalog(input.network ?? new ConnectNetwork(), input.pageUrl, { hostname: input.hostname, allowedPathPrefixes: ["/"], categoryId: "other" }, (html) => {
       if (connectBuyWindowEnabled()) cartRefs = shopifyCartRefs(html, input.hostname);
+      const detected = detectStoreFromUrlAndSignals({ rawUrl: input.pageUrl, partnerSeed: "", htmlSnippet: html });
+      signals = {
+        ...(detected.ok && detected.discovery.platform !== "GENERIC_STORE" ? { platform: detected.discovery.platform, platformLabel: detected.discovery.platformLabelAr } : {}),
+        mcpAdvertised: /\.well-known\/mcp/i.test(html.slice(0, 32_000)),
+      };
     });
   } catch (error) {
     const status = (error as { status?: number }).status;
@@ -117,8 +128,15 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
     status: row.status as "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN",
     catalogId: row.id,
     itemCount: row.itemCount,
-    items: row.items.slice(0, PREVIEW_ITEMS).map((item) => ({ title: item.title, price: item.price })),
+    items: row.items.slice(0, PREVIEW_ITEMS).map((item) => ({ title: item.title, price: item.price, availability: item.availability })),
     observedAt: row.observedAt.toISOString(),
+    scan: {
+      priced: row.items.filter((item) => item.price).length,
+      available: row.items.filter((item) => item.availability === "AVAILABLE").length,
+      availabilityKnown: row.items.filter((item) => item.availability !== "UNKNOWN").length,
+      services: row.items.filter((item) => item.kind === "SERVICE").length,
+      ...signals,
+    },
   };
 }
 

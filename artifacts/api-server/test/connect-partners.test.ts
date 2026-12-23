@@ -3224,6 +3224,70 @@ await test("«اربط متجري» in the chat: one card with a Meta Tag code, 
   }
 });
 
+await test("link flow: a real scan card first, the ownership code only after «تابع الربط», then the store's real status", async () => {
+  const { setStoreLinkNetworkForTests, linkFlowIntent } = await import("../src/ai/connect-store-link-turn");
+  assert.deepEqual(linkFlowIntent("ابدأ الربط"), { kind: "START" });
+  assert.deepEqual(linkFlowIntent("تابع ربط shop.example"), { kind: "CONTINUE", address: "shop.example" });
+  assert.deepEqual(linkFlowIntent("بيانات shop.example تحتاج مراجعة"), { kind: "FIX", address: "shop.example" });
+  assert.deepEqual(linkFlowIntent("حالة متجري في جاسم"), { kind: "STATUS" });
+  assert.equal(linkFlowIntent("تابع ربط"), undefined);
+  const conversation = await call("/ai/conversations", owner, {});
+  const say = async (message: string) => {
+    const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, owner, { message, clientMessageId: randomUUID() });
+    const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+    const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+    return { body: String(done?.assistantMessage?.body ?? turn.text.slice(0, 400)), surface: blocks.map((b) => b.payload?.displaySurface).find(Boolean), link: blocks.map((b) => b.payload?.advice?.storeLink).find(Boolean) };
+  };
+  const hostname = `flow-${randomUUID().slice(0, 8)}.shop.example`;
+  const node = (name: string, path: string, price?: string) => ({ "@type": "Product", name, url: `https://${hostname}${path}`, ...(price ? { offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } } : {}) });
+  const page = `<!doctype html><link rel="preconnect" href="https://cdn.shopify.com"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [node("قميص قطني", "/p/a", "10.000"), node("هودي", "/p/b")] })}</script>`;
+  const previous = { link: process.env.DINAR_CONNECT_STORE_LINK, preview: process.env.DINAR_CONNECT_PUBLIC_PREVIEW, flow: process.env.DINAR_CONNECT_LINK_FLOW };
+  try {
+    process.env.DINAR_CONNECT_STORE_LINK = "true";
+    process.env.DINAR_CONNECT_PUBLIC_PREVIEW = "true";
+    process.env.DINAR_CONNECT_LINK_FLOW = "true";
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(page, { headers: { "content-type": "text/html" } }) }) });
+
+    const intro = await say("جاسم، أريد أن أربط موقعي أو تطبيقي");
+    assert.equal(intro.surface?.testId, "connect-intro", intro.body);
+    assert.match(JSON.stringify(intro.surface), /اربط نشاطك بجاسم.*ابدأ الربط/su);
+    assert.match((await say("ابدأ الربط")).body, /أرسل رابط موقعك/u);
+
+    const scanned = await say(`اربط متجري https://${hostname}/collections/all`);
+    assert.equal(scanned.surface?.testId, "connect-scan", scanned.body);
+    assert.equal(scanned.link, undefined, "no ownership code before the owner continues");
+    const sections = scanned.surface.sections as any[];
+    assert.equal(sections[0].badge.label, "مدعومة", "Shopify read from the page itself, not the address");
+    const steps = sections.find((x) => x.type === "timeline").steps;
+    assert.deepEqual(steps.map((x: any) => x.state), ["DONE", "DONE", "DONE", "DONE"]);
+    assert.match(steps[1].detail, /Shopify/u);
+    assert.match(steps[3].detail, /قرأت 2/u);
+    const metrics = sections.find((x) => x.type === "metrics").items;
+    assert.deepEqual(metrics.map((x: any) => x.value), ["2", "1", "1"], "real counts: two items, one priced, one with stock shown");
+    assert.ok(sections.find((x) => x.type === "options").items.some((x: any) => x.title === "قميص قطني" && /10\.000 JOD/u.test(x.subtitle)));
+    const actions = sections.find((x) => x.type === "actions").items;
+    assert.equal(actions[0].message, `تابع ربط ${hostname}`);
+    assert.equal((await pool.query("select count(*)::int n from connect_sites where hostname = $1", [hostname])).rows[0].n, 0, "the scan creates no site");
+
+    const coded = await say(actions[0].message);
+    assert.equal(coded.link?.view, "CODE", coded.body);
+    assert.equal(coded.link.hostname, hostname);
+
+    const status = await say("حالة متجري في جاسم");
+    assert.equal(status.surface?.testId, "connect-activation", status.body);
+    const table = (status.surface.sections as any[]).find((x) => x.type === "table");
+    assert.match(table.rows.find((r: any) => r.key === "link").cells[1].display, /لم تُوثَّق/u);
+    assert.match(table.rows.find((r: any) => r.key === "orders").cells[1].display, /بعد التوثيق/u);
+
+    delete process.env.DINAR_CONNECT_LINK_FLOW;
+    assert.equal((await say(`اربط متجري https://${hostname}/collections/all`)).link?.view, "CODE", "off: as before");
+  } finally {
+    for (const [key, value] of [["DINAR_CONNECT_STORE_LINK", previous.link], ["DINAR_CONNECT_PUBLIC_PREVIEW", previous.preview], ["DINAR_CONNECT_LINK_FLOW", previous.flow]] as const)
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    setStoreLinkNetworkForTests({});
+  }
+});
+
 await test("public preview: «اربط متجري» reads the public page at once for the owner; buyers see it only after an admin lists it, unverified, opening the store's own domain", async () => {
   const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
   const { publicItemUrl } = await import("../src/connect/public-catalog");
