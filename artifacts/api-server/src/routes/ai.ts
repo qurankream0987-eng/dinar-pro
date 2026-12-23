@@ -160,6 +160,7 @@ import { taskPlanNotice } from "../ai/task-plan";
 import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
+import { noteOpsSignal } from "../lib/ops-watch";
 import { withTurnReadMemo } from "../lib/turn-read-memo";
 import {
   LISTING_PHOTO_UNCERTAINTIES,
@@ -3335,6 +3336,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           metadata: {
             ...current.metadata,
             turnStatus: addToCartIntent(message) || toolName === "addToCart" ? "uncertain" : "failed",
+            // The user pressing Stop is not a fault; reports leave it out.
+            ...(error instanceof TurnCancelledError ? { stoppedByUser: true } : {}),
           },
         }).where(eq(messages.id, userMessageId));
     });
@@ -3349,6 +3352,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         : error instanceof AIProviderError
           ? "AI_PROVIDER_ERROR"
           : "AI_RUNTIME_ERROR";
+    if (code === "AI_RUNTIME_ERROR") noteOpsSignal("SERVER_ERROR");
 
     req.log.warn(
       {

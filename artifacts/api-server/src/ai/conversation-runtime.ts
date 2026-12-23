@@ -1,3 +1,4 @@
+import { lastDayReport } from "../lib/ops-watch";
 import { unavailableCapabilityTurn } from "./capability-honesty";
 import { cartDealsEnabled } from "../lib/commerce-mode";
 import { imageDocumentSurface } from "./image-document-card";
@@ -45,7 +46,7 @@ import {
 import { SearchFilterInput, SearchSortInput } from "./search-state";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { aiResultSets, aiUiBlocks, db, messages, offers } from "@workspace/db";
+import { aiResultSets, aiUiBlocks, db, messages, offers , users } from "@workspace/db";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import { publishedListingCities, searchMarketplaceListings } from "../lib/marketplace-listings";
 import {
@@ -750,6 +751,8 @@ async function executeTaskPlanTurn(
   return runStep(plan, first);
 }
 
+const HEALTH_REPORT = /^(?:(?:اعرض|أعرض|هات|اعطني|أعطني|وريني)\s+)?(?:لي\s+)?(?:صحة النظام|تقرير الصحة|تقرير صحة النظام|التقرير اليومي|تقرير اليوم)[؟?.!]*$/u;
+
 export async function executeAiConversationTurn(
   context: {
     conversationId: string;
@@ -812,6 +815,18 @@ export async function executeAiConversationTurn(
     if (photoTurn) {
       options.onToolSelected?.(photoTurn.tool);
       return photoTurn;
+    }
+  }
+  // The owner's health report, for market administrators only; anyone else's words go on as usual.
+  if (HEALTH_REPORT.test(context.message.trim()) && context.actorId && !options.planStep) {
+    const [reader] = await db.select({ role: users.role }).from(users).where(eq(users.id, context.actorId));
+    if (reader?.role === "ADMIN") {
+      options.onToolSelected?.("healthReport");
+      return { tool: "healthReport", version: 1, result: {
+        kind: "SURFACE", surface: "ADVICE", listings: [],
+        query: { kind: "CONVERSATION", ownerId: context.actorId },
+        advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "SERVER" }, prompt: await lastDayReport(),
+      } };
     }
   }
   // Batch 2 (A6): capabilities that do not exist yet answer honestly, before any model or search.

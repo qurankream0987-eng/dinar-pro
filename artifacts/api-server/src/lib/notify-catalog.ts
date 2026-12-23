@@ -84,6 +84,8 @@ export type NotifyEventKey =
   | "ai.spend_100"
   | "ai.provider_limit"
   | "admin.webhook_errors"
+  | "admin.server_errors"
+  | "admin.daily_health"
   | "admin.report_new";
 
 export type NotifyEventData = {
@@ -766,6 +768,28 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     ownerOnly: true,
     title: () => "أخطاء في Webhook",
     body: () => "تواقيع مرفوضة أو أحداث فاشلة",
+    link: () => adminSurfaceLink(),
+  },
+  "admin.server_errors": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "أعطال متكررة في جاسم",
+    body: () => "اكتب لجاسم «صحة النظام» لترى التفاصيل",
+    link: () => adminSurfaceLink(),
+  },
+  "admin.daily_health": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "تقرير اليوم جاهز",
+    body: () => "اكتب لجاسم «صحة النظام» لتقرأه",
     link: () => adminSurfaceLink(),
   },
   "admin.report_new": {
