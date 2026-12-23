@@ -1603,7 +1603,7 @@ await test("S3 deals: the business's own regular price, live deals only, «من 
     const conversation = await call("/ai/conversations", owner, {});
     const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, owner, { message, clientMessageId: randomUUID() });
     const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
-    return { body: String(done?.assistantMessage?.body ?? ""), cards: (done?.assistantMessage?.blocks ?? []).flatMap((b: any) => b.payload?.universalCards?.cards ?? []) as any[] };
+    return { body: String(done?.assistantMessage?.body ?? ""), types: (done?.assistantMessage?.blocks ?? []).map((b: any) => b.type) as string[], cards: (done?.assistantMessage?.blocks ?? []).flatMap((b: any) => b.payload?.universalCards?.cards ?? []) as any[] };
   };
   const previous = process.env.DINAR_CONNECT_SEARCH_PLUS;
   try {
@@ -1623,9 +1623,12 @@ await test("S3 deals: the business's own regular price, live deals only, «من 
     const offeredNothing = await ask(`هل ${row.display_name} عنده عروض على الثلاجات؟`);
     assert.equal(offeredNothing.cards.length, 0, "nothing connected: no connected card");
     assert.ok(!/لا توجد لدى/u.test(offeredNothing.body), "a deals question goes on to the ordinary route instead of stopping");
+    assert.ok(offeredNothing.types.includes("LISTING_RESULTS"), "the marketplace results are shown directly, without the model");
     const ended = await ask("مين عنده عروض على الطاولات؟");
     assert.equal(ended.cards.length, 0, "an ended deal is hidden, and the marketplace answers instead");
     assert.ok(!/عروض «الطاولات» لدى النشاطات/u.test(ended.body));
+    assert.ok(ended.types.includes("LISTING_RESULTS"), "no connected deal: marketplace results for «الطاولات»");
+    assert.ok((await ask("أي شركة توصيل تقدّم خصماً على التوصيل؟")).types.includes("LISTING_RESULTS"));
     const plain = await call("/connect/catalog?search=" + encodeURIComponent("طاولة"), owner);
     assert.ok(!plain.data.cards[0].facts.some((fact: any) => fact.label === "عرض"), "an ended deal adds no deal line to the card");
   } finally {

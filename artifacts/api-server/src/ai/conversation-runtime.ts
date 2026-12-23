@@ -4,7 +4,8 @@ import { imageDocumentSurface } from "./image-document-card";
 import type { VisualAnalysis } from "./visual-search";
 import { parseStructuredSearch } from "./search-query";
 import { claimsCompletedAction } from "./action-receipts";
-import { executeConnectReadTurn } from "../connect/conversation";
+import { dealsQuestionTopic, executeConnectReadTurn } from "../connect/conversation";
+import { connectSearchPlusEnabled } from "../connect/partners";
 import { businessDirectoryRequest } from "../lib/business-directory";
 import { businessDirectoryTurn } from "./business-directory-turn";
 import { executeContactFirstTurn } from "./contact-first-turns";
@@ -847,6 +848,13 @@ export async function executeAiConversationTurn(
   if (!context.imageObjectPaths?.length && context.location === undefined) {
     const connected = await executeConnectReadTurn({ message: context.message, actorId: context.actorId, market: context.market, providers: options.domainSearchProviders, ...(options.planStep ? { deferWithoutDomain: true } : {}) });
     if (connected) { options.onToolSelected?.(connected.tool); return connected; }
+    // Owner decision (2026-12-23): a deals question that no connected business answers shows the
+    // marketplace results for its topic directly, without a model call.
+    const dealsTopic = connectSearchPlusEnabled() ? dealsQuestionTopic(context.message) : null;
+    if (dealsTopic) {
+      options.onToolSelected?.("searchListings");
+      return executeRegisteredTool("searchListings", JSON.stringify({ query: dealsTopic }), { conversationId: context.conversationId, market: context.market, ...(context.actorId ? { actorId: context.actorId } : {}), userMessage: context.message });
+    }
   }
   // The owner's own photo, or the owner's own choice of the number buyers see, for the owner's open
   // listing draft (publication requires both): the draft path applies it deterministically. The
