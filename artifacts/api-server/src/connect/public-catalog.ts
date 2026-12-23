@@ -17,8 +17,13 @@ import type { UniversalCard } from "@workspace/api-zod/connect";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
 import { ConnectNetwork } from "./network";
 import { connectError } from "./provider-registry";
-import { readWebsiteCatalog } from "./website-catalog";
+import { readWebsiteCatalog, shopifyCartRefs } from "./website-catalog";
 import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
+
+/** One tap to pay on the store's own site, and «أكملت الشراء؟» on return (DINAR_CONNECT_BUY_WINDOW). */
+export function connectBuyWindowEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_BUY_WINDOW?.trim().toLowerCase() === "true";
+}
 
 export function connectPublicPreviewEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_PUBLIC_PREVIEW?.trim().toLowerCase() === "true";
@@ -60,15 +65,18 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
   );
   if (limited) return { status: "UNREADABLE", reason: "قرأت هذا المتجر مرات كثيرة خلال ساعة؛ حاول لاحقًا." };
   let observation;
+  let cartRefs: Record<string, string> = {};
   try {
-    observation = await readWebsiteCatalog(input.network ?? new ConnectNetwork(), input.pageUrl, { hostname: input.hostname, allowedPathPrefixes: ["/"], categoryId: "other" });
+    observation = await readWebsiteCatalog(input.network ?? new ConnectNetwork(), input.pageUrl, { hostname: input.hostname, allowedPathPrefixes: ["/"], categoryId: "other" }, (html) => {
+      if (connectBuyWindowEnabled()) cartRefs = shopifyCartRefs(html, input.hostname);
+    });
   } catch (error) {
     const status = (error as { status?: number }).status;
     if (status && status < 500 && status !== 429) throw error;
     return { status: "UNREADABLE", reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
   }
   const items: PublicCatalogItem[] = observation.items
-    .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability }))
+    .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : {}) }))
     .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
     .slice(0, 100);
   if (!items.length) return { status: "UNREADABLE", reason: "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف." };
@@ -232,4 +240,34 @@ export async function publicCatalogDestination(market: ConnectMarket, cardId: st
   const url = row && item && row.marketId === market.id ? publicItemUrl(row.hostname, item.targetPath) : null;
   if (!row || !url) throw connectError(404, "CARD_UNAVAILABLE", "المتجر غير متاح حاليًا");
   return { url, host: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}` };
+}
+
+export type PublicCartLine = { cardId: string; quantity: number };
+/**
+ * The buyer's basket for one unverified store, re-checked now: every item still LISTED, same store,
+ * same market. All items with a Shopify variant → one cart permalink on the store's own domain
+ * (https://<host>/cart/<variant>:<qty>,…); otherwise each product page, to open one by one.
+ */
+export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLine[]) {
+  if (!lines.length || lines.length > 20) throw connectError(400, "CART_INVALID", "السلة فارغة أو أكبر من الحد");
+  const parsed = lines.map((line) => {
+    const match = /^public:([0-9a-f-]{36}):(\d{1,3})$/.exec(line.cardId);
+    if (!match || !Number.isInteger(line.quantity) || line.quantity < 1 || line.quantity > 20) throw connectError(400, "CART_INVALID", "عنصر سلة غير صالح");
+    return { catalogId: match[1]!, index: Number(match[2]), quantity: line.quantity, cardId: line.cardId };
+  });
+  const catalogId = parsed[0]!.catalogId;
+  if (parsed.some((line) => line.catalogId !== catalogId)) throw connectError(400, "CART_MIXED_STORES", "السلة الواحدة لمتجر واحد");
+  if (new Set(parsed.map((line) => line.index)).size !== parsed.length) throw connectError(400, "CART_INVALID", "عنصر مكرر في السلة");
+  const [row] = await db.select().from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.id, catalogId), eq(connectPublicCatalogs.status, "LISTED")));
+  if (!row || row.marketId !== market.id) throw connectError(404, "CARD_UNAVAILABLE", "المتجر غير متاح حاليًا");
+  const items = parsed.map((line) => {
+    const item = row.items[line.index];
+    const url = item ? publicItemUrl(row.hostname, item.targetPath) : null;
+    if (!item || !url) throw connectError(404, "CARD_UNAVAILABLE", "أحد المنتجات لم يعد متاحًا");
+    return { ...line, title: item.title, url, cartRef: item.cartRef && /^\d{1,20}$/.test(item.cartRef) ? item.cartRef : null };
+  });
+  const cartUrl = items.every((item) => item.cartRef)
+    ? `https://${row.hostname}/cart/${items.map((item) => `${item.cartRef}:${item.quantity}`).join(",")}`
+    : null;
+  return { catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, cartUrl, items };
 }

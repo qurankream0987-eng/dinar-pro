@@ -656,4 +656,6 @@ export type PublicCatalogItem = {
   targetPath: string;
   price: { amountMinor: number; currency: string; minorUnitScale: number } | null;
   availability: "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN";
+  /** Shopify only (buy window): the single variant number, for a cart permalink on the store's domain. */
+  cartRef?: string;
 };

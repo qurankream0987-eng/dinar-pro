@@ -106,9 +106,28 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
   }
   return { items: [...byId.values()], skipped };
 }
-export async function readWebsiteCatalog(network: ConnectNetwork, endpoint: string, policy: { hostname: string; allowedPathPrefixes: string[]; categoryId: string }): Promise<WebsiteObservation> {
+/**
+ * Pure, Connect buy window (DINAR_CONNECT_BUY_WINDOW): on a Shopify page, the variant number of each
+ * product path that has exactly one («/products/x?variant=123»), for a cart permalink on the store's
+ * own domain. Anything else (another platform, several variants, another host) gives nothing.
+ */
+export function shopifyCartRefs(html: string, hostname: string): Record<string, string> {
+  if (!/cdn\.shopify\.com|Shopify\.shop\s*=/u.test(html)) return {};
+  const host = hostname.replace(/[.]/g, "\\.");
+  const pattern = new RegExp(`(?:https://${host}|(?<![\\w.:/%-]))(/products/[A-Za-z0-9%_-]{1,200})\\?variant=(\\d{1,20})`, "g");
+  const seen = new Map<string, Set<string>>();
+  for (const match of html.slice(0, 131072).matchAll(pattern)) {
+    const set = seen.get(match[1]!) ?? new Set<string>();
+    set.add(match[2]!);
+    seen.set(match[1]!, set);
+    if (seen.size > 200) break;
+  }
+  return Object.fromEntries([...seen].filter(([, ids]) => ids.size === 1).map(([path, ids]) => [path, [...ids][0]!]));
+}
+export async function readWebsiteCatalog(network: ConnectNetwork, endpoint: string, policy: { hostname: string; allowedPathPrefixes: string[]; categoryId: string }, onHtml?: (html: string) => void): Promise<WebsiteObservation> {
   const response = await network.request(endpoint, [policy.hostname], { headers: { accept: "text/html" } });
   const observedAt = new Date().toISOString();
   if (!/^text\/html(?:\s*;|\s*$)/i.test(response.contentType)) throw connectError(502, "WEBSITE_INVALID_CONTENT_TYPE", "يلزم رد HTML من صفحة المصدر المعتمدة");
+  onHtml?.(response.text);
   return WebsiteObservationSchema.parse({ id: randomUUID(), observedAt, pageDigest: createHash("sha256").update(response.text).digest("hex"), categoryId: policy.categoryId, ...inspectWebsiteCatalog(response.text, policy) });
 }

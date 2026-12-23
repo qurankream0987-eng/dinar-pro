@@ -3333,6 +3333,107 @@ await test("public preview: «اربط متجري» reads the public page at onc
   }
 });
 
+await test("buy window: one tap opens an unverified store's own cart pre-filled (Shopify) or its products one by one, re-checked at open time; «أكملت الشراء؟» flag on referrals", async () => {
+  const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  const { shopifyCartRefs } = await import("../src/connect/website-catalog");
+  // Pure: Shopify pages only, one variant per product, never another host.
+  assert.deepEqual(shopifyCartRefs(`<a href="/products/a?variant=1">`, "s.example"), {}, "not a Shopify page");
+  assert.deepEqual(
+    shopifyCartRefs(`<script src="//cdn.shopify.com/x.js"></script> "https://s.example/products/a?variant=11" /products/b?variant=1 /products/b?variant=2 https://evil.example/products/c?variant=9`, "s.example"),
+    { "/products/a": "11" },
+  );
+  const chat = async (actor: Actor) => {
+    const conversation = await call("/ai/conversations", actor, {});
+    return async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, actor, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+      return { payload: blocks.find((b) => b.payload?.universalCards)?.payload, text: turn.text };
+    };
+  };
+  const word = `حقيبه${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const pages = new Map<string, string>();
+  const store = (hostname: string, shopify: boolean) => {
+    const node = (name: string, path: string, variant: string) => ({ "@type": "Product", name, url: `https://${hostname}${path}`, offers: { "@type": "Offer", url: `https://${hostname}${path}?variant=${variant}`, price: "5.000", priceCurrency: "JOD", availability: "https://schema.org/InStock" } });
+    pages.set(hostname, `<!doctype html>${shopify ? `<script src="https://cdn.shopify.com/s/files/theme.js"></script>` : ""}<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [node(`${word} جلد`, "/products/leather", "111"), node(`${word} قماش`, "/products/cloth", "222")] })}</script>`);
+  };
+  const shopHost = `shop-${randomUUID().slice(0, 8)}.shop.example`, wooHost = `woo-${randomUUID().slice(0, 8)}.shop.example`;
+  store(shopHost, true);
+  store(wooHost, false);
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW"] as const;
+  const previous = keys.map((key) => process.env[key]);
+  try {
+    for (const key of keys) process.env[key] = "true";
+    setStoreLinkNetworkForTests({
+      dns: app.locals.connectDns,
+      network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => new Response(pages.get(new URL(request.url).hostname) ?? "", { headers: { "content-type": "text/html" } }) }),
+    });
+    const ownerSay = await chat(other);
+    for (const host of [shopHost, wooHost]) await ownerSay(`اربط متجري https://${host}/collections/all`);
+    const rows = (await pool.query("select hostname, items from connect_public_catalogs where hostname = any($1)", [[shopHost, wooHost]])).rows;
+    assert.equal(rows.find((r) => r.hostname === shopHost).items.every((i: any) => /^\d+$/.test(i.cartRef)), true, "Shopify variants kept");
+    assert.equal(rows.find((r) => r.hostname === wooHost).items.some((i: any) => i.cartRef), false, "no variant without Shopify");
+    for (const review of (await call("/admin/connect/public-catalogs", admin)).data.queue.filter((q: any) => [shopHost, wooHost].includes(q.hostname)))
+      assert.equal((await call(`/admin/connect/public-catalogs/${review.catalogId}/review`, admin, { decision: "LIST", expectedDigest: review.snapshotDigest })).response.status, 200);
+
+    const found = await (await chat(owner))(`ابحث لدى الشركاء عن ${word}`);
+    assert.equal(found.payload?.publicBasket, true, found.text.slice(0, 400));
+    const cards = found.payload.universalCards.cards.filter((c: any) => c.title.includes(word));
+    const of = (host: string) => cards.filter((c: any) => c.sourceLabel.startsWith(host));
+    assert.equal(of(shopHost).length, 2);
+    assert.equal(of(wooHost).length, 2);
+    const resultSetId = found.payload.resultSetId;
+    const cart = (lines: unknown, actor = owner) => call("/connect/public-cart", actor, { resultSetId, lines });
+
+    // Shopify: one pre-filled cart on the store's own domain, rebuilt and re-checked at open time.
+    const [leather, cloth] = of(shopHost).sort((a: any, b: any) => a.title.localeCompare(b.title));
+    const shopify = await cart([{ cardId: cloth.id, quantity: 2 }, { cardId: leather.id, quantity: 1 }]);
+    assert.equal(shopify.response.status, 201, shopify.text);
+    assert.equal(shopify.data.mode, "STORE_CART");
+    assert.equal(shopify.data.internalOrderCreated, false);
+    const opened = await fetch(base.replace(/\/api$/, "") + shopify.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+    assert.equal(opened.status, 303);
+    const cartTarget = opened.headers.get("location")!;
+    assert.match(cartTarget, new RegExp(`^https://${shopHost.replace(/\./g, "\\.")}/cart/\\d+:2,\\d+:1$`, "u"), cartTarget);
+
+    // Another platform: each product page to open, still only on the store's domain.
+    const woo = await cart(of(wooHost).map((c: any) => ({ cardId: c.id, quantity: 3 })));
+    assert.equal(woo.response.status, 201, woo.text);
+    assert.equal(woo.data.mode, "ONE_BY_ONE");
+    assert.equal(woo.data.items.length, 2);
+    for (const item of woo.data.items) {
+      assert.equal(item.quantity, 3);
+      const page = await fetch(base.replace(/\/api$/, "") + item.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+      assert.equal(page.status, 303);
+      assert.match(page.headers.get("location")!, new RegExp(`^https://${wooHost.replace(/\./g, "\\.")}/products/(?:leather|cloth)$`, "u"));
+    }
+
+    // Refusals: two stores in one cart, a card not shown here, bad quantity, a stranger's result set.
+    assert.equal((await cart([{ cardId: leather.id, quantity: 1 }, { cardId: of(wooHost)[0].id, quantity: 1 }])).response.status, 400);
+    assert.equal((await cart([{ cardId: `public:${randomUUID()}:0`, quantity: 1 }])).response.status, 404);
+    assert.equal((await cart([{ cardId: leather.id, quantity: 21 }])).response.status, 400);
+    assert.equal((await cart([{ cardId: leather.id, quantity: 1 }], other)).response.status, 404);
+
+    // The return card is offered on referrals while the flag is on.
+    const outbound = await call("/connect/outbound", owner, { resultSetId, cardId: leather.id, trackingConsent: false });
+    assert.equal(outbound.data.returnPrompt, true);
+
+    // Hidden by the admin: the old cart link no longer opens.
+    const shopRow = (await pool.query("select id, snapshot_digest from connect_public_catalogs where hostname=$1", [shopHost])).rows[0];
+    assert.equal((await call(`/admin/connect/public-catalogs/${shopRow.id}/review`, admin, { decision: "HIDE", expectedDigest: shopRow.snapshot_digest })).response.status, 200);
+    const stale = await fetch(base.replace(/\/api$/, "") + shopify.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+    assert.equal(stale.status, 404);
+
+    // Flag off: no basket route, no return card.
+    delete process.env.DINAR_CONNECT_BUY_WINDOW;
+    assert.equal((await cart([{ cardId: of(wooHost)[0].id, quantity: 1 }])).response.status, 404);
+    assert.equal((await call("/connect/outbound", owner, { resultSetId, cardId: of(wooHost)[0].id, trackingConsent: false })).data.returnPrompt, undefined);
+  } finally {
+    keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
+    setStoreLinkNetworkForTests({});
+  }
+});
+
 await test("site-ownership review: with DINAR_CONNECT_SITE_REVIEW a verified site plus the admin's partner review is enough, without business documents", async () => {
   const { connectBusinessEligible } = await import("../src/connect/partners");
   // Pure: document-verified always; with the flag any business the admin has not rejected or suspended.
