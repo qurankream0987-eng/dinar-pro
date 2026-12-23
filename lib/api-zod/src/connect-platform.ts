@@ -135,6 +135,23 @@ export const ConnectCatalogItem = z
           .strict(),
       )
       .max(10),
+    /**
+     * Connect shopping P2 (0127): optional choices the store offers for this item, as it names them
+     * (e.g. «المقاس»: S, M, L). Read from the store's own source; the person picks one value of each.
+     */
+    options: z
+      .array(
+        z
+          .object({
+            name: z.string().trim().min(1).max(40),
+            values: z.array(z.string().trim().min(1).max(60)).min(1).max(20),
+          })
+          .strict()
+          .refine((option) => new Set(option.values).size === option.values.length, "duplicate option value"),
+      )
+      .max(4)
+      .refine((options) => new Set(options.map((option) => option.name)).size === options.length, "duplicate option name")
+      .optional(),
     /** Search S3: optional; the regular price (same currency, higher than price), an end and a label. */
     deal: z
       .object({

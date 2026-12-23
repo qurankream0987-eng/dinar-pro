@@ -176,6 +176,8 @@ export const connectOffers = pgTable(
       .notNull(),
     /** Search S3 (0124): the business's own word that this is a deal; null when it is not. */
     deal: jsonb("deal").$type<{ regularPriceMinor: number; endsAt: string | null; label: string | null } | null>(),
+    /** Connect shopping P2 (0127): the store's own choices for the item (size, colour…); null when none. */
+    options: jsonb("options").$type<{ name: string; values: string[] }[] | null>(),
     sourceVersion: integer("source_version").notNull(),
     sourceCheckedAt: timestamp("source_checked_at", {
       withTimezone: true,

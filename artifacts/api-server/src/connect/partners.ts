@@ -1,3 +1,4 @@
+import { connectVariantsEnabled } from "./variants";
 import { connectPlanGateEnabled } from "./access-gate";
 import { and, eq, gt, inArray, notInArray, or, sql } from "drizzle-orm";
 import { formatMinor } from "../lib/promotions";
@@ -1460,6 +1461,7 @@ async function importBatch(
       targetPath: item.targetPath,
       attributes: item.attributes,
       deal: dealOf(item),
+      options: item.options?.length ? item.options : null,
       sourceVersion: item.sourceVersion,
       sourceCheckedAt: new Date(item.sourceCheckedAt),
       payloadDigest: hash,
@@ -1769,7 +1771,7 @@ export async function discoverConnectCatalog(
       description: row.offer.description,
       providerId: row.partner.id,
       sourceLabel: `${row.business.displayName} — ${row.integration.kind === "WEBSITE" ? "بيانات الصفحة" : "بيانات المزوّد"}`,
-      facts: [...dealFacts(row.offer, stale), ...row.offer.attributes].slice(0, 12).map((fact) => ({
+      facts: [...dealFacts(row.offer, stale), ...(connectVariantsEnabled() ? (row.offer.options ?? []).map((option) => ({ label: option.name, value: option.values.join("، ").slice(0, 300) })) : []), ...row.offer.attributes].slice(0, 12).map((fact) => ({
         ...fact,
         source:
           fact.value === null
