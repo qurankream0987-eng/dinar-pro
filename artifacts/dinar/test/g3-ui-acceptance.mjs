@@ -944,14 +944,14 @@ try {
     page = await openSession(cookies.seller);
     await newConversation();
   });
-  await record("UI-N36", "a sponsored unpriced listing keeps both its paid-placement label and truthful offer price", async () => {
+  await record("UI-N36", "an older unpriced listing with a paid promotion shows its truthful offer price and is not placed as an ad", async () => {
     page = await openSession(cookies.buyer);
     await newConversation();
     const search = await sendTurn(`ابحث عن تيشرت بلا سعر ${TOKEN}`);
     const card = page.getByTestId(`card-ai-result-${ids.sponsoredUnpriced}`);
     await card.waitFor();
-    await card.getByTestId(`label-sponsored-${ids.sponsoredUnpriced}`).waitFor();
     await card.getByText("قدّم عرضك", { exact: true }).waitFor();
+    assert.equal(await card.getByTestId(`label-sponsored-${ids.sponsoredUnpriced}`).count(), 0, "paid ads need a set price");
     assert.doesNotMatch(await textOf(card), /مجاني|0\.000|0 دينار/);
     await mobile("sponsored unpriced card", card);
     page = await openSession(cookies.seller);

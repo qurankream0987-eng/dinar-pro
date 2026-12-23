@@ -1,5 +1,4 @@
 import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
-import { storedFixturePhoto } from "./listing-photo-fixture";
 import { after, test } from "node:test";
 import { deleteDisposableUsers } from "./disposable-user-cleanup";
 import assert from "node:assert/strict";
@@ -335,6 +334,15 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
 
     const fixtureIdByKey = new Map<string, string>();
     const fixturePhoto = await storedPublicListingPhoto(buyerId);
+    // The seed ran in its own process with its own test object store: put its rows' photos in this
+    // one, so a card that shows a seeded listing can load its image.
+    const restored = new Set<string>(); // one seller's rows share a photo
+    for (const row of await db.select({ sellerId: offers.sellerId, data: offers.data }).from(offers)) {
+      const name = /^\/objects\/listing-photos\/[^/]+\/([^/]+)\.png$/u.exec(String((row.data as { imageUrl?: unknown }).imageUrl ?? ""))?.[1];
+      if (!name || restored.has(name)) continue;
+      restored.add(name);
+      await storedPublicListingPhoto(row.sellerId, name);
+    }
     for (const { marketId, listing } of phase1DevelopmentListings) {
       const market = marketById.get(marketId);
       assert.ok(market, `missing configured market ${marketId}`);
@@ -358,7 +366,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
           id,
           sellerId: buyerId,
           // Stage 0 (publication rules): a Jassim-stored photo path beside the placeholder image.
-          imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), storedFixturePhoto(buyerId)],
+          imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), fixturePhoto],
           sellerName: buyer.displayName,
           testFixture: "phase1-acceptance",
           testOwned: true,

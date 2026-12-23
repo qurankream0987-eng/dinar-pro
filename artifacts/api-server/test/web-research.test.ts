@@ -88,8 +88,9 @@ test("S1 disabled by default: searchWeb is not offered and no provider is called
   reset();
   plan = () => answer("لا أستطيع البحث في الإنترنت الآن.");
   const user = await account();
-  await say(user.cookie, "ابحث في الإنترنت عن أحدث دراسات الطاقة الشمسية");
-  assert.ok(calls.length > 0);
+  // The server says so itself, without paying for a model call; if a model is asked, it gets no web tool.
+  const reply = await say(user.cookie, "ابحث في الإنترنت عن أحدث دراسات الطاقة الشمسية");
+  assert.match(JSON.stringify(reply), /الإنترنت غير متاح|لا أستطيع البحث في الإنترنت/u);
   assert.ok(calls.every((c) => !c.tools.includes("searchWeb")));
   assert.deepEqual(providerCalls, []);
 });
