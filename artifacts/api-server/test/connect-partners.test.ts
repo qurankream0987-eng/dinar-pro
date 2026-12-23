@@ -3323,6 +3323,17 @@ await test("public preview: «اربط متجري» reads the public page at onc
     assert.equal((await call(`/admin/connect/public-catalogs/${fresh.catalogId}/review`, admin, { decision: "REJECT", expectedDigest: fresh.snapshotDigest })).response.status, 200);
     assert.equal((await ownerSay(`اربط متجري https://${hostname}/collections/all`)).advice?.storeLink?.preview?.status, "REJECTED", "the same page keeps the decision");
 
+    // A site whose ownership is already verified is never read or queued as an unverified preview.
+    const verifiedHost = (await pool.query("select s.hostname from connect_sites s join connect_partners p on p.id=s.partner_id join business_profiles b on b.id=p.business_id where b.owner_user_id=$1 and s.status='VERIFIED' and s.valid_until>now() limit 1", [owner.id])).rows[0]?.hostname;
+    assert.ok(verifiedHost, "the store-link test verified a site for this account");
+    {
+      const reads = fetched.length;
+      const again = await buyerSay(`اربط متجري https://${verifiedHost}`);
+      assert.equal(again.advice?.storeLink?.view, "VERIFIED", again.body);
+      assert.equal(again.advice?.storeLink?.preview, undefined);
+      assert.equal(fetched.length, reads, "no public read for a verified site");
+      assert.equal((await pool.query("select count(*)::int n from connect_public_catalogs where hostname=$1", [verifiedHost])).rows[0].n, 0);
+    }
     // No order, confirmation or payment came from any of this.
     assert.equal((await pool.query("select count(*)::int n from connect_action_confirmations")).rows[0].n, ordersBefore);
     await assert.rejects(pool.query("update connect_public_catalogs set status='LISTED', reviewed_by=owner_user_id, reviewed_at=now() where hostname=$1", [hostname]), /reviewed_independently/u);
