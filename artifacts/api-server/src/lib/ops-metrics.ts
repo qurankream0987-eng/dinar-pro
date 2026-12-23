@@ -14,19 +14,26 @@ export type OpsMetrics = {
   connect: { toolsDone: number; toolsFailed: number; syncsDone: number; syncsFailed: number };
   notifications: { sent: number; failed: number };
   emailsFailed: number;
-  ai: { calls: number; failedCalls: number; costMicros: number; currency: string | null; unpricedCalls: number };
+  /** What the server took: until the first words reached the screen, and until the reply was complete. */
+  replies: { timed: number; firstP50Ms: number; firstP95Ms: number; totalP50Ms: number; totalP95Ms: number; slowest: { tool: string; count: number; p95Ms: number }[] };
+  search: { runs: number; empty: number };
+  /** Chats at or past LONG_CHAT_TURNS messages, and how many of their messages failed. */
+  longChats: { chats: number; turns: number; failed: number };
+  ai: { byPurpose: { purpose: string; calls: number; costMicros: number }[]; calls: number; failedCalls: number; costMicros: number; currency: string | null; unpricedCalls: number };
 };
 
 /** A turn still pending after this long was cut off (restart, crash) and nobody answered it. */
 const STUCK_MINUTES = 10;
+const LONG_CHAT_TURNS = 20;
 
 export async function collectOpsMetrics(from: Date, to: Date): Promise<OpsMetrics> {
   const start = from.toISOString();
   const end = to.toISOString();
-  const { rows } = await db.execute<Record<string, string | null>>(sql`
+  const { rows } = await db.execute<Record<string, unknown>>(sql`
     with w as (select ${start}::timestamptz as a, ${end}::timestamptz as b),
     t as (
-      select m.conversation_id, m.metadata->>'turnStatus' as status, m.metadata ? 'stoppedByUser' as stopped, m.created_at
+      select m.conversation_id, m.metadata->>'turnStatus' as status, m.metadata->'timing'->>'tool' as tool,
+        (m.metadata->'timing'->>'firstMs')::float8 as first_ms, (m.metadata->'timing'->>'totalMs')::float8 as total_ms, m.metadata ? 'stoppedByUser' as stopped, m.created_at
       from messages m, w where m.actor = 'USER' and m.created_at >= w.a and m.created_at < w.b and m.metadata ? 'turnStatus'
     ),
     o as (select o.status, o.created_at, o.updated_at from orders o, w where o.updated_at >= w.a and o.created_at < w.b),
@@ -34,9 +41,32 @@ export async function collectOpsMetrics(from: Date, to: Date): Promise<OpsMetric
       select e.action from connect_audit_events e, w where e.created_at >= w.a and e.created_at < w.b
         and e.action in ('CONNECT_TOOL_WRITE_EXECUTED','CONNECT_TOOL_WRITE_FAILED','CATALOG_SYNC_COMPLETED','CATALOG_SYNC_FAILED')
     ),
+    -- One search is one reply; stores found through Connect count as results.
+    s as (
+      select r.message_id, max(jsonb_array_length(r.resource_ids)) + count(*) filter (where r.query->>'kind' = 'CONNECT') as found
+      from ai_result_sets r, w where r.created_at >= w.a and r.created_at < w.b and r.message_id is not null
+      group by r.message_id having bool_or(r.query ? 'search')
+    ),
+    long as (
+      select t.conversation_id, count(*) as turns, count(*) filter (where t.status = 'failed' and not t.stopped) as failed
+      from t where (select count(*) from messages m where m.conversation_id = t.conversation_id and m.actor = 'USER') >= ${LONG_CHAT_TURNS}
+      group by t.conversation_id
+    ),
     n as (select l.outcome from notification_log l, w where l.created_at >= w.a and l.created_at < w.b),
-    k as (select x.call_outcome, x.cost_status, x.budget_charged_micros, x.currency_code from ai_cost_events x, w where x.created_at >= w.a and x.created_at < w.b)
+    k as (select x.purpose, x.call_outcome, x.cost_status, x.budget_charged_micros, x.currency_code from ai_cost_events x, w where x.created_at >= w.a and x.created_at < w.b)
     select
+      (select count(total_ms) from t) as timed,
+      (select percentile_cont(0.5) within group (order by first_ms) from t) as first_p50,
+      (select percentile_cont(0.95) within group (order by first_ms) from t) as first_p95,
+      (select percentile_cont(0.5) within group (order by total_ms) from t) as total_p50,
+      (select percentile_cont(0.95) within group (order by total_ms) from t) as total_p95,
+      (select json_agg(z) from (select tool, count(*)::int as count, round(percentile_cont(0.95) within group (order by total_ms))::int as "p95Ms" from t where tool is not null group by tool order by 3 desc, 1 limit 5) z) as slowest,
+      (select json_agg(z) from (select purpose, count(*)::int as calls, sum(budget_charged_micros)::float8 as "costMicros" from k group by purpose order by 3 desc, 1) z) as by_purpose,
+      (select count(*) from s) as searches,
+      (select count(*) from s where found = 0) as searches_empty,
+      (select count(*) from long) as long_chats,
+      (select coalesce(sum(turns), 0) from long) as long_turns,
+      (select coalesce(sum(failed), 0) from long) as long_failed,
       (select count(distinct conversation_id) from t) as chats,
       (select count(*) from t) as turns,
       (select count(*) from t where status = 'failed' and not stopped) as failed,
@@ -69,6 +99,16 @@ export async function collectOpsMetrics(from: Date, to: Date): Promise<OpsMetric
     connect: { toolsDone: n("tools_done"), toolsFailed: n("tools_failed"), syncsDone: n("syncs_done"), syncsFailed: n("syncs_failed") },
     notifications: { sent: n("notes_sent"), failed: n("notes_failed") },
     emailsFailed: n("emails_failed"),
-    ai: { calls: n("ai_calls"), failedCalls: n("ai_failed"), costMicros: n("ai_micros"), currency: row.ai_currency ?? null, unpricedCalls: n("ai_unpriced") },
+    replies: {
+      timed: n("timed"),
+      firstP50Ms: Math.round(n("first_p50")),
+      firstP95Ms: Math.round(n("first_p95")),
+      totalP50Ms: Math.round(n("total_p50")),
+      totalP95Ms: Math.round(n("total_p95")),
+      slowest: (row.slowest as OpsMetrics["replies"]["slowest"] | null) ?? [],
+    },
+    search: { runs: n("searches"), empty: n("searches_empty") },
+    longChats: { chats: n("long_chats"), turns: n("long_turns"), failed: n("long_failed") },
+    ai: { byPurpose: (row.by_purpose as OpsMetrics["ai"]["byPurpose"] | null) ?? [], calls: n("ai_calls"), failedCalls: n("ai_failed"), costMicros: n("ai_micros"), currency: (row.ai_currency as string | null) ?? null, unpricedCalls: n("ai_unpriced") },
   };
 }

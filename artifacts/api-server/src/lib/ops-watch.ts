@@ -50,6 +50,7 @@ export function noteOpsSignal(signal: OpsSignal, nowMs = Date.now(), send: Send 
   return true;
 }
 
+const seconds = (ms: number) => (ms / 1_000).toFixed(1);
 const money = (micros: number) => (micros / 1_000_000).toFixed(2);
 
 /** The report as the owner reads it: what needs attention first, then the day's numbers. */
@@ -70,6 +71,8 @@ export function healthReportText(m: OpsMetrics): string {
   return [
     problems.length ? `يحتاج انتباهك في آخر 24 ساعة:\n${problems.map((line) => `- ${line}`).join("\n")}` : "لا أعطال مسجلة في آخر 24 ساعة.",
     `المحادثات: ${m.chats}، والرسائل: ${m.turns.total}.`,
+    ...(m.replies.timed ? [`سرعة الرد: ${seconds(m.replies.totalP50Ms)} ثانية عادة، و${seconds(m.replies.totalP95Ms)} في أبطأ الحالات.`] : []),
+    ...(m.search.runs ? [`البحث: ${m.search.runs} مرة، ${m.search.empty} منها بلا نتائج.`] : []),
     `الطلبات: ${m.orders.created} جديد، ${m.orders.completed} مكتمل، ${m.orders.cancelled} ملغى.`,
     `الذكاء: ${m.ai.calls} استدعاء بتكلفة ${cost}${m.chats && m.ai.costMicros ? `، أي ${money(m.ai.costMicros / m.chats)} لكل محادثة` : ""}.`,
   ].join("\n\n");

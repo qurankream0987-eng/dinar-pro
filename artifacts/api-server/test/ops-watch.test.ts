@@ -126,6 +126,27 @@ await test("OW-5 a backup restores into an empty database with every table, row 
   }
 });
 
+await test("OW-7 a real chat records its wait, its searches and the ones that found nothing", async () => {
+  const user = await register("باحث");
+  const conversation = await chat(user.cookie);
+  const from = new Date(Date.now() - 60 * 60_000);
+  const before = await collectOpsMetrics(from, new Date(Date.now() + 1_000));
+  await say(conversation, "ابحث عن زعنفة غواص بنفسجية نادرة", user.cookie);
+  await say(conversation, "شكرا", user.cookie);
+  const after = await collectOpsMetrics(from, new Date(Date.now() + 1_000));
+  assert.equal(after.replies.timed - before.replies.timed, 2);
+  assert.ok(after.replies.totalP50Ms > 0 && after.replies.firstP50Ms <= after.replies.totalP50Ms);
+  assert.ok(after.replies.slowest.length && after.replies.slowest.every(({ tool }) => tool && tool !== "unknown"), JSON.stringify(after.replies.slowest));
+  assert.equal(after.search.runs - before.search.runs, 1);
+  assert.equal(after.search.empty - before.search.empty, 1);
+  assert.equal(after.longChats.chats, before.longChats.chats);
+  // The timing stays on the server: the reader of the chat never receives it.
+  const history = await (await fetch(`${origin}/api/ai/conversations/${conversation}`, { headers: { cookie: user.cookie } })).text();
+  assert.match(history, /زعنفة/u);
+  assert.doesNotMatch(history, /firstMs|totalMs/u);
+  console.log("KINDS", JSON.stringify((await pool.query("select query->>'kind' k, query->>'type' t, jsonb_array_length(resource_ids) n from ai_result_sets where conversation_id=$1", [conversation])).rows));
+});
+
 await test("OW-6 when the database drops every connection, the next requests work without a restart", async () => {
   const user = await register("بعد الانقطاع");
   const conversation = await chat(user.cookie);
