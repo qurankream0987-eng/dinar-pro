@@ -488,6 +488,23 @@ export async function createConnectSite(
     };
   });
 }
+// ─── Site-ownership review (behind DINAR_CONNECT_SITE_REVIEW, owner decision 2026-12-23) ───────────
+/** Business documents are not required for Connect: a verified site plus the admin's partner review is. */
+export function connectSiteReviewEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_SITE_REVIEW?.trim().toLowerCase() === "true";
+}
+const BUSINESS_BLOCKED = ["REJECTED", "SUSPENDED"];
+/** Whether the business may take part in Connect: document-verified, or (flag) not rejected or suspended. */
+export function connectBusinessEligible(verificationStatus: string, env: NodeJS.ProcessEnv = process.env) {
+  if (verificationStatus === "VERIFIED") return true;
+  return connectSiteReviewEnabled(env) && !BUSINESS_BLOCKED.includes(verificationStatus);
+}
+function connectBusinessEligibleSql() {
+  return connectSiteReviewEnabled()
+    ? notInArray(businessProfiles.verificationStatus, BUSINESS_BLOCKED)
+    : eq(businessProfiles.verificationStatus, "VERIFIED");
+}
+
 // ─── Store link: Meta Tag ownership proof (behind DINAR_CONNECT_STORE_LINK) ─────────────────────────
 export function connectStoreLinkEnabled(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_CONNECT_STORE_LINK?.trim().toLowerCase() === "true";
@@ -674,7 +691,7 @@ async function readyPartner(tx: any, partnerId: string, exclusive = false) {
   if (
     !row ||
     row.partner.status !== "APPROVED" ||
-    row.business.verificationStatus !== "VERIFIED" ||
+    !connectBusinessEligible(row.business.verificationStatus) ||
     row.owner.status !== "ACTIVE" ||
     row.owner.activeMarketId !== row.partner.marketId
   )
@@ -699,11 +716,11 @@ export async function submitConnectPartner(
       tx,
       true,
     );
-    if (access.business.verificationStatus !== "VERIFIED")
+    if (!connectBusinessEligible(access.business.verificationStatus))
       throw connectError(
         409,
         "BUSINESS_NOT_VERIFIED",
-        "أكمل توثيق النشاط في جاسم أولًا",
+        connectSiteReviewEnabled() ? "هذا النشاط موقوف أو مرفوض في جاسم؛ لا يمكن إرساله للمراجعة" : "أكمل توثيق النشاط في جاسم أولًا",
       );
     const sites = await tx
       .select()
@@ -779,7 +796,7 @@ export async function reviewConnectPartner(
     if (input.decision === "APPROVE") {
       if (
         !["PENDING_REVIEW", "SUSPENDED"].includes(row.partner.status) ||
-        row.business.verificationStatus !== "VERIFIED"
+        !connectBusinessEligible(row.business.verificationStatus)
       )
         throw connectError(
           409,
@@ -1691,7 +1708,7 @@ export async function discoverConnectCatalog(
         eq(connectPartners.status, "APPROVED"),
         // Only merchants whose mode includes buying on their own website are offered externally.
         inArray(connectPartners.participationMode, [...CONNECT_EXTERNAL_PURCHASE_MODES]),
-        eq(businessProfiles.verificationStatus, "VERIFIED"),
+        connectBusinessEligibleSql(),
         eq(users.status, "ACTIVE"),
         eq(connectIntegrations.status, "APPROVED"),
         eq(connectSites.status, "VERIFIED"),

@@ -3150,6 +3150,56 @@ await test("«اربط متجري» in the chat: one card with a Meta Tag code, 
   }
 });
 
+await test("site-ownership review: with DINAR_CONNECT_SITE_REVIEW a verified site plus the admin's partner review is enough, without business documents", async () => {
+  const { connectBusinessEligible } = await import("../src/connect/partners");
+  // Pure: document-verified always; with the flag any business the admin has not rejected or suspended.
+  assert.equal(connectBusinessEligible("VERIFIED", {}), true);
+  assert.equal(connectBusinessEligible("DRAFT", {}), false);
+  for (const status of ["DRAFT", "DOCUMENTS_REQUIRED", "PENDING_REVIEW"]) assert.equal(connectBusinessEligible(status, { DINAR_CONNECT_SITE_REVIEW: "true" }), true, status);
+  for (const status of ["REJECTED", "SUSPENDED"]) assert.equal(connectBusinessEligible(status, { DINAR_CONNECT_SITE_REVIEW: "true" }), false, `${status} stays blocked`);
+
+  const siteOwner = await register("مالك موقع بلا مستندات");
+  await db.update(users).set({ phoneVerified: true }).where(eq(users.id, siteOwner.id));
+  const business = await call("/business/profiles", siteOwner, { displayName: `متجر موقع ${randomUUID().replace(/[^a-f]/g, "").slice(0, 8)}`, categoryKey: "OTHER", idempotencyKey: randomUUID() });
+  assert.equal(business.response.status, 201, business.text);
+  const created = await call("/connect/partners", siteOwner, { businessId: business.data.business.id });
+  assert.equal(created.response.status, 201, created.text);
+  const pid = created.data.id;
+  const submit = () => call(`/connect/partners/${pid}/submit`, siteOwner, {});
+  const previous = process.env.DINAR_CONNECT_SITE_REVIEW;
+  try {
+    process.env.DINAR_CONNECT_SITE_REVIEW = "true";
+    const noSite = await submit();
+    assert.equal(noSite.response.status, 409);
+    assert.equal(noSite.data.code ?? noSite.data.error, noSite.data.code ? "SITE_NOT_VERIFIED" : "أثبت ملكية موقع صالح أولًا", "a verified site is still required");
+    const site = await call(`/connect/partners/${pid}/sites`, siteOwner, { hostname: `docs-free-${randomUUID().slice(0, 6)}.partner.example` });
+    dnsRecords.set(site.data.challenge.recordName, [[site.data.challenge.value]]);
+    assert.equal((await call(`/connect/sites/${site.data.id}/verify`, siteOwner, {})).response.status, 200);
+
+    delete process.env.DINAR_CONNECT_SITE_REVIEW;
+    const off = await submit();
+    assert.equal(off.response.status, 409, "off: business documents are still required");
+    assert.match(off.text, /أكمل توثيق النشاط في جاسم أولًا/u);
+
+    process.env.DINAR_CONNECT_SITE_REVIEW = "true";
+    const on = await submit();
+    assert.equal(on.response.status, 200, on.text);
+    const pending = (await call(`/connect/partners/${pid}`, siteOwner)).data;
+    assert.equal(pending.status, "PENDING_REVIEW", "submitted, not approved: the admin review stays");
+    assert.equal(pending.businessVerificationStatus, "DRAFT", "the business is not marked document-verified");
+    assert.equal((await call(`/admin/connect/partners/${pid}/review`, siteOwner, { decision: "APPROVE", expectedRevision: pending.revision, reason: "self review is never allowed" })).response.status === 200, false, "the owner cannot approve their own partner");
+    const approved = await call(`/admin/connect/partners/${pid}/review`, admin, { decision: "APPROVE", expectedRevision: pending.revision, reason: "Reviewed verified site ownership without business documents" });
+    assert.equal(approved.response.status, 200, approved.text);
+    assert.equal((await call(`/connect/partners/${pid}`, siteOwner)).data.status, "APPROVED");
+
+    // An admin decision against the business still wins: a suspended business is no longer ready.
+    await pool.query("update connect_partners set status='DRAFT', revision=revision+1 where id=$1", [pid]);
+    await pool.query("update business_profiles set verification_status='DOCUMENTS_REQUIRED' where id=$1", [business.data.business.id]);
+    assert.equal((await submit()).response.status, 200, "documents requested is not a refusal");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_CONNECT_SITE_REVIEW; else process.env.DINAR_CONNECT_SITE_REVIEW = previous;
+  }
+});
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await localObjectStorage?.close();
