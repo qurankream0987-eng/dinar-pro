@@ -266,6 +266,16 @@ export async function unifiedConnectCards(market: ConnectMarket, search: unknown
   };
 }
 
+/**
+ * Pure: what a deals question is about («مين عنده عروض على المطاعم» → «المطاعم», «هل مطعم X عنده
+ * عروض؟» → «مطعم X»), or null when the message is not a deals question.
+ */
+export function dealsQuestionTopic(message: string): string | null {
+  const named = businessSearchOf(message);
+  if (named?.deals) return (named.query || named.business).slice(0, 80);
+  return dealTopicOf(message);
+}
+
 // ─── Search S3: who has deals on … ──────────────────────────────────────────────────────────────────
 
 const DEAL_TOPIC = /(?:عروض|خصومات|خصماً|خصما|خصم|تخفيضات|تخفيض|تنزيلات)\s+(?:على|علي|عل|في|ب)?\s*(.{2,60}?)\s*[؟?.!]*$/u;
