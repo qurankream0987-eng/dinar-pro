@@ -3533,7 +3533,7 @@ await test("WooCommerce one tap (DINAR_CONNECT_WOO_CART): a simple product opens
       return { payload: ((done?.assistantMessage?.blocks ?? []) as any[]).find((b) => b.payload?.universalCards)?.payload, text: turn.text };
     };
   };
-  const word = `كوب${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const word = `كوب${randomUUID().slice(0, 6).replace(/[0-9]/g, (d) => "abcdefghij"[Number(d)]!)}`;
   const host = `woo-${randomUUID().slice(0, 8)}.shop.example`;
   const node = (name: string, path: string) => ({ "@type": "Product", name, url: `https://${host}${path}`, offers: { "@type": "Offer", price: "3.000", priceCurrency: "JOD", availability: "https://schema.org/InStock" } });
   const page = `<!doctype html><body class="woocommerce"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [node(`${word} خزف`, "/product/clay/"), node(`${word} زجاج`, "/product/glass/")] })}</script><ul>${loop(host, "/product/clay/", "101")}${loop(host, "/product/glass/", "102")}</ul></body>`;
@@ -3654,7 +3654,7 @@ await test("UCP agent (DINAR_CONNECT_UCP_AGENT): Jassim's profile is served, the
       return { payload: blocks.find((b) => b.payload?.universalCards)?.payload, surface: blocks.map((b) => b.payload?.displaySurface).find(Boolean), text: turn.text };
     };
   };
-  const word = `كوب${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const word = `كوب${randomUUID().slice(0, 6).replace(/[0-9]/g, (d) => "abcdefghij"[Number(d)]!)}`;
   const host = `ucpa-${randomUUID().slice(0, 8)}.shop.example`;
   const page = `<!doctype html><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Product", name: "منتج الصفحة", url: `https://${host}/p/page`, offers: { "@type": "Offer", price: "1.000", priceCurrency: "JOD" } })}</script>`;
   const wellKnown = JSON.stringify({ ucp: { version: "2026-08-25", services: { "dev.ucp.shopping": [{ version: "2026-08-25", transport: "mcp", endpoint: `https://${host}/api/ucp/mcp` }] },
@@ -3716,6 +3716,62 @@ await test("UCP agent (DINAR_CONNECT_UCP_AGENT): Jassim's profile is served, the
     setStoreLinkNetworkForTests({});
     app.locals.connectNetwork = undefined;
     clearUcpCache();
+  }
+});
+
+await test("catalog readers (DINAR_CONNECT_CATALOG_READERS): a large page, Shopify products.json, the sitemap, and the real reason when nothing reads", async () => {
+  const { previewPublicCatalog } = await import("../src/connect/public-catalog");
+  const { readFailureReason, sitemapLocations, shopifyProductsJsonItems } = await import("../src/connect/public-readers");
+  assert.match(readFailureReason(Object.assign(new Error(), { code: "PROVIDER_UNAVAILABLE", upstreamStatus: 403 })), /HTTP 403/u);
+  assert.match(readFailureReason(Object.assign(new Error(), { code: "REDIRECT_REFUSED", location: "www.shop.example/ar" })), /www\.shop\.example\/ar/u);
+  assert.deepEqual(sitemapLocations("<urlset><url><loc>https://s.example/products/a</loc></url><url><loc>https://evil.example/products/b</loc></url><url><loc>https://s.example/about</loc></url></urlset>", "s.example").products, ["/products/a"]);
+  assert.deepEqual(shopifyProductsJsonItems({ products: [{ title: "قميص", handle: "shirt", variants: [{ id: 11, price: "3.500", available: false }, { id: 12, price: "4.250", available: true }] }] }, "KWD"),
+    [{ title: "قميص", description: "", kind: "PRODUCT", targetPath: "/products/shirt", price: { amountMinor: 4250, currency: "KWD", minorUnitScale: 3 }, availability: "AVAILABLE", cartRef: "12" }]);
+
+  const [jo] = await db.select().from(markets).where(eq(markets.id, "JO"));
+  const reader = await register("catalog-reader");
+  const product = (name: string, url: string) => `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Product", name, url, offers: { "@type": "Offer", price: "2.000", priceCurrency: "JOD" } })}</script>`;
+  const run = async (make: (host: string) => Record<string, () => Response>) => {
+    const host = `rd-${randomUUID().slice(0, 8)}.shop.example`;
+    const routes = make(host);
+    const transport = async (request: Request) => (routes[new URL(request.url).pathname] ?? (() => new Response("no", { status: 404 })))();
+    return previewPublicCatalog({ actorId: reader.id, market: jo as never, hostname: host, pageUrl: `https://${host}/`, network: new ConnectNetwork({ dns: app.locals.connectDns, transport }) });
+  };
+  const html = (body: string) => () => new Response(body, { headers: { "content-type": "text/html" } });
+  const previous = process.env.DINAR_CONNECT_CATALOG_READERS;
+  try {
+    const big = (host: string) => `<!doctype html>${"<!-- pad -->".repeat(20000)}${product("كوب كبير", `https://${host}/p/cup`)}`;
+    delete process.env.DINAR_CONNECT_CATALOG_READERS;
+    assert.equal((await run((host) => ({ "/": html(big(host)) }))).status, "UNREADABLE", "flag off: a page over 128 KiB is refused as before");
+    process.env.DINAR_CONNECT_CATALOG_READERS = "true";
+    const large = await run((host) => ({ "/": html(big(host)) }));
+    assert.equal(large.status, "PENDING_REVIEW", JSON.stringify(large));
+
+    const json = await run(() => ({
+      "/": html(`<script>Shopify.currency = {"active":"KWD","rate":"1.0"};</script><p>no products here</p>`),
+      "/products.json": () => Response.json({ products: [{ title: "عطر", handle: "perfume", variants: [{ id: 77, price: "12.500", available: true }] }] }),
+    }));
+    assert.equal(json.status, "PENDING_REVIEW", JSON.stringify(json));
+    assert.equal((json as any).items[0].price.currency, "KWD");
+    assert.equal((json as any).scan?.platform ?? "SHOPIFY", "SHOPIFY");
+
+    const blocked = await run((host) => ({
+      "/": () => new Response("blocked", { status: 403 }),
+      "/sitemap.xml": () => new Response(`<sitemapindex><sitemap><loc>https://${host}/sitemap_products_1.xml</loc></sitemap></sitemapindex>`, { headers: { "content-type": "application/xml" } }),
+    }));
+    assert.equal(blocked.status, "UNREADABLE");
+    assert.match((blocked as any).reason, /HTTP 403/u);
+    assert.match((blocked as any).reason, /products\.json وsitemap\.xml/u);
+    const map = await run((host) => ({
+      "/": () => new Response("blocked", { status: 403 }),
+      "/sitemap.xml": () => new Response(`<sitemapindex><sitemap><loc>https://${host}/sitemap_products_1.xml</loc></sitemap></sitemapindex>`, { headers: { "content-type": "application/xml" } }),
+      "/sitemap_products_1.xml": () => new Response(`<urlset><url><loc>https://${host}/products/tea</loc></url></urlset>`, { headers: { "content-type": "application/xml" } }),
+      "/products/tea": html(product("شاي", `https://${host}/products/tea`)),
+    }));
+    assert.equal(map.status, "PENDING_REVIEW", JSON.stringify(map));
+    assert.equal((map as any).items[0].title, "شاي");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_CONNECT_CATALOG_READERS; else process.env.DINAR_CONNECT_CATALOG_READERS = previous;
   }
 });
 

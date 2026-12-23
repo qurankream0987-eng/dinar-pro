@@ -19,6 +19,7 @@ import { ConnectNetwork } from "./network";
 import { connectError } from "./provider-registry";
 import { connectWooCartEnabled, readWebsiteCatalog, shopifyCartRefs, wooCartRefs } from "./website-catalog";
 import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
+import { PAGE_MAX_BYTES, connectCatalogReadersEnabled, readFailureReason, readShopifyProductsJson, readSitemapProducts, shopifyCurrency } from "./public-readers";
 import { connectUcpEnabled, createUcpCart, discoverUcp, readUcpCatalog, ucpPermalink, type UcpProfile } from "./ucp";
 import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
 
@@ -70,12 +71,16 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
     10,
   );
   if (limited) return { status: "UNREADABLE", reason: "قرأت هذا المتجر مرات كثيرة خلال ساعة؛ حاول لاحقًا." };
-  let observation;
+  let observation: Awaited<ReturnType<typeof readWebsiteCatalog>> | undefined;
+  let readError: unknown;
+  let pageHtml = "";
+  const readers = connectCatalogReadersEnabled();
   let cartRefs: Record<string, string> = {};
   let wooRefs: Record<string, string> = {};
   let signals: { platform?: string; platformLabel?: string; mcpAdvertised: boolean } = { mcpAdvertised: false };
   try {
     observation = await readWebsiteCatalog(input.network ?? new ConnectNetwork(), input.pageUrl, { hostname: input.hostname, allowedPathPrefixes: ["/"], categoryId: "other" }, (html) => {
+      if (readers) pageHtml = html.slice(0, 400_000);
       if (connectBuyWindowEnabled()) cartRefs = shopifyCartRefs(html, input.hostname);
       if (connectBuyWindowEnabled() && connectWooCartEnabled() && !Object.keys(cartRefs).length) wooRefs = wooCartRefs(html, input.hostname);
       const detected = detectStoreFromUrlAndSignals({ rawUrl: input.pageUrl, partnerSeed: "", htmlSnippet: html });
@@ -83,21 +88,43 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
         ...(detected.ok && detected.discovery.platform !== "GENERIC_STORE" ? { platform: detected.discovery.platform, platformLabel: detected.discovery.platformLabelAr } : {}),
         mcpAdvertised: /\.well-known\/mcp/i.test(html.slice(0, 32_000)),
       };
-    });
+    }, readers ? PAGE_MAX_BYTES : undefined);
   } catch (error) {
     const status = (error as { status?: number }).status;
-    if (status && status < 500 && status !== 429) throw error;
-    return { status: "UNREADABLE", reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
+    // DINAR_CONNECT_CATALOG_READERS: a failed page is not the end; other public readers are tried and the reason is kept.
+    if (!readers) {
+      if (status && status < 500 && status !== 429) throw error;
+      return { status: "UNREADABLE", reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
+    }
+    readError = error;
   }
-  const pageItems: PublicCatalogItem[] = observation.items
+  let pageItems: PublicCatalogItem[] = (observation?.items ?? [])
     .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : wooRefs[item.targetPath] ? { cartRef: wooRefs[item.targetPath], cartKind: "WOO" as const } : {}) }))
     .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
     .slice(0, 100);
+  const tried: string[] = [];
+  if (readers && !pageItems.length) {
+    const network = input.network ?? new ConnectNetwork();
+    const shopify = await readShopifyProductsJson(network, input.hostname, shopifyCurrency(pageHtml));
+    tried.push("products.json");
+    pageItems = shopify.filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null).map((item) => (connectBuyWindowEnabled() ? item : { ...item, cartRef: undefined }));
+    if (shopify.length && !signals.platform) signals = { ...signals, platform: "SHOPIFY", platformLabel: "شوبيفاي (Shopify)" };
+    if (!pageItems.length) {
+      tried.push("sitemap.xml");
+      pageItems = (await readSitemapProducts(network, input.hostname)).filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null).slice(0, 100);
+    }
+  }
   const ucp = connectUcpEnabled() ? await discoverUcp(input.network ?? new ConnectNetwork(), input.hostname) : undefined;
   // DINAR_CONNECT_UCP_AGENT: the store's own UCP catalog (exact variant ids and prices) replaces what the page showed.
   const ucpItems = ucp ? (await readUcpCatalog(input.network ?? new ConnectNetwork(), input.hostname, ucp)).filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null) : [];
   const items = ucpItems.length ? ucpItems : pageItems;
-  if (!items.length) return { status: "UNREADABLE", reason: "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف." };
+  if (!items.length)
+    return {
+      status: "UNREADABLE",
+      reason: readers
+        ? `${readError ? readFailureReason(readError) : "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product)."}${tried.length ? ` وجرّبت أيضًا ${tried.join(" و")} دون منتجات.` : ""} جرّب رابط صفحة منتج أو تصنيف.`
+        : "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف.",
+    };
   const digest = digestOf(items);
   const now = new Date();
   const row = await db.transaction(async (tx) => {

@@ -211,6 +211,8 @@ export class ConnectNetwork {
       allowedQueryKeys?: readonly string[];
       /** Read at most this many bytes and stop (a page head), instead of refusing a larger body. */
       truncateAt?: number;
+      /** A larger refusal limit than the default 128 KiB (at most 2 MiB): public store pages and catalogs. */
+      maxBytes?: number;
     } = {},
   ) {
     const url = new URL(validateExternalUrl(raw, hosts, options.allowedQueryKeys ?? ["cursor", "limit"]));
@@ -244,12 +246,16 @@ export class ConnectNetwork {
         Math.max(20, Math.min(this.options.timeoutMs ?? 4000, 10000)),
         () => controller.abort(),
       );
-      if (response.status >= 300 && response.status < 400)
-        throw connectError(
+      if (response.status >= 300 && response.status < 400) {
+        // Where it pointed (host and path only), so the owner can send that address instead.
+        let location: string | undefined;
+        try { const to = new URL(response.headers.get("location") ?? "", url); location = `${to.hostname}${to.pathname}`.slice(0, 200); } catch { location = undefined; }
+        throw Object.assign(connectError(
           400,
           "REDIRECT_REFUSED",
           "الموصل لا يتبع إعادة توجيه من طرف خارجي",
-        );
+        ), location ? { location } : {});
+      }
       if (response.status === 429)
         throw connectError(
           429,
@@ -261,11 +267,11 @@ export class ConnectNetwork {
         return { status: response.status, text: "", contentType: response.headers.get("content-type") ?? "", headers: response.headers };
       }
       if (!response.ok)
-        throw connectError(
+        throw Object.assign(connectError(
           502,
           "PROVIDER_UNAVAILABLE",
           "لم يؤكد المزوّد نتيجة صالحة",
-        );
+        ), { upstreamStatus: response.status });
       const reader = response.body?.getReader();
       if (!reader && options.allowEmptyResponse && (response.status === 202 || response.status === 204))
         return { status: response.status, text: "", contentType: response.headers.get("content-type") ?? "", headers: response.headers };
@@ -284,7 +290,7 @@ export class ConnectNetwork {
                 chunks.push(value.subarray(0, value.length - (bytes - options.truncateAt)));
                 break;
               }
-              if (bytes > 131072)
+              if (bytes > Math.min(Math.max(options.maxBytes ?? 131072, 131072), 2_097_152))
                 throw connectError(
                   502,
                   "PROVIDER_RESPONSE_TOO_LARGE",
