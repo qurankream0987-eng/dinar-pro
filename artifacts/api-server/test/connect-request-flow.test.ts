@@ -19,6 +19,7 @@ import { argumentsFor, connectTracking, parseRequestFrom, quoteLine, startConnec
 import { confirmToolCall } from "../src/connect/api-connector";
 import { setConnectKindHint } from "../src/connect/capability-profile";
 import { ConnectNetwork } from "../src/connect/network";
+import { setConnectRequestNetworkForTests } from "../src/ai/connect-intent-turn";
 import { resolveMarket } from "../src/lib/markets";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -97,6 +98,7 @@ async function tool(integrationId: string, name: string, capability: string, pro
 app.locals.connectDns = { async lookup() { return [{ address: "1.1.1.1", family: 4 }]; }, async resolveTxt() { return []; } };
 const sent: string[] = [];
 const network = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => { sent.push(`${request.method} ${new URL(request.url).pathname}`); return Response.json({ price: "2.750", currency: "JOD", eta: "12 دقيقة" }); } });
+setConnectRequestNetworkForTests(network); // the chat turns read the same stubbed business
 const [jo] = await db.select().from(markets).where(eq(markets.id, "JO"));
 const joMarket = (await resolveMarket(jo!)) as any;
 

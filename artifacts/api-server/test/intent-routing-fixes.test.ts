@@ -12,6 +12,8 @@ import { eq, sql } from "drizzle-orm";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+process.env.DINAR_JASSIM_ADS = "true"; // «حملاتي» is answered by the campaign list, not the "switched off" notice
+process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
@@ -71,8 +73,10 @@ const CASES: Array<[message: string, expected: RegExp, why: string]> = [
   ["وريني سيارات للبيع", /^(?!SELL)/u, "the same with «وريني»"],
   ["أبيع شقة للبيع في عمان", /^SELL\//u, "the user's own sale stays a sale"],
   ["اعرض لابتوبي للبيع بـ300 دينار", /^SELL\//u, "«اعرض» with a price stays a sale"],
-  ["اعرض لي حملاتي النشطة", /^MY_PROMOTIONS/u, "the user's campaigns, not a search"],
+  ["اعرض لي حملاتي النشطة", /^PROMOTION/u, "the user's campaigns, not a search"],
   ["أريد ألغي الإعلان المسودة", /^SELL\/cancelled/u, "a cancel of the draft, not a search"],
+  ["ألغي الإعلان المسودة", /^SELL\/cancelled/u, "the short form, with paid ads switched on"],
+  ["أوقف الإعلان", /^PROMOTION/u, "stopping a running ad stays with the campaigns"],
   ["كم متبقي من رسائلي اليوم؟", /^AI_USAGE/u, "the AI allowance, not the inbox"],
   ["رسائلي", /^INQUIRY_LIST/u, "the inbox stays the inbox"],
   ["عندي 5 قطع ملابس رياضية بسعر 25 دولار", /^SELL\//u, "pieces with a price are a sale, not a search"],
@@ -85,5 +89,6 @@ test("IR-01 each case reaches its surface through the real conversation runtime"
     const conv = (await req("/ai/conversations", "POST", {}, cookie)).data.id;
     const reply = await turn(cookie, conv, message);
     assert.match(route(reply), expected, `${message} — ${why}: ${route(reply)} ${reply.body.slice(0, 120)}`);
+    if (message.includes("حملاتي")) assert.match(reply.body, /لا توجد لديك حملات نشطة/u, "the user's own (empty) campaign list");
   }
 });
