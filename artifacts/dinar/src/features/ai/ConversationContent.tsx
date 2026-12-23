@@ -52,6 +52,7 @@ import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
 import { PlanRecommendationCard, isPlanRecommendation } from "./PlanRecommendationCard";
+import { StoreLinkCard, isStoreLink } from "./StoreLinkCard";
 import type { LocationSubmission } from "./delivery-types";
 
 function isPolicyReview(value: unknown): value is PolicyReview {
@@ -1191,6 +1192,9 @@ function ResultBlock({
   if (block.type === "SURFACE" && block.payload.surface === "ADVICE")
     return (
       <>
+        {isStoreLink((block.payload.advice as { storeLink?: unknown } | undefined)?.storeLink) && (
+          <StoreLinkCard card={(block.payload.advice as { storeLink: Parameters<typeof StoreLinkCard>[0]["card"] }).storeLink} />
+        )}
         {isAdvice(block.payload.advice) && <AdvicePanel advice={block.payload.advice} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />

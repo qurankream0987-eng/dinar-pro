@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { db, connectSites, connectIntegrations, providerConnections, providerCredentials } from "@workspace/db";
 import { ConnectSiteCommandInput } from "@workspace/api-zod/connect-platform";
-import { CONNECT_SITE_CHALLENGE_TTL_MS, connectAccess, connectAudit, type ConnectTx, type ConnectMarket } from "./partners";
+import { CONNECT_SITE_CHALLENGE_TTL_MS, connectAccess, connectMetaTag, connectStoreLinkEnabled, connectAudit, type ConnectTx, type ConnectMarket } from "./partners";
 import { retireConnectSecrets } from "./secret-lifecycle";
 import { connectError } from "./provider-registry";
 async function ownedSite(tx: ConnectTx, actorId: string, market: ConnectMarket, siteId: string) {
@@ -26,7 +26,7 @@ export async function renewConnectSiteChallenge(actorId: string, market: Connect
     // Existing ownership evidence keeps its original expiry; renewal alone never
     // extends verification and never stores/logs the plaintext challenge.
     return { id: site.id, hostname: site.hostname, status: site.status, validUntil: site.validUntil?.toISOString() ?? null,
-      challengeExpiresAt: expiresAt.toISOString(), challenge: { recordName: `_dinar-connect.${site.hostname}`, value } };
+      challengeExpiresAt: expiresAt.toISOString(), challenge: { recordName: `_dinar-connect.${site.hostname}`, value, ...(connectStoreLinkEnabled() ? { metaTag: connectMetaTag(value) } : {}) } };
   });
 }
 export async function revokeConnectSite(actorId: string, market: ConnectMarket, siteId: string, raw: unknown) {

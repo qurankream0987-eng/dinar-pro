@@ -1,0 +1,149 @@
+/**
+ * Jassim Connect «اربط متجري» in the one conversation (behind DINAR_CONNECT_STORE_LINK).
+ *
+ *   «اربط متجري https://mystore.com» → one card: the platform read from the address, a Meta Tag
+ *       code with a copy button, one «تحقق» button, and the DNS TXT record as the fallback.
+ *   «تحقق من mystore.com» → one ownership check (DNS record first, then the store's Meta Tag).
+ *
+ * Deterministic, no model. The owner's own business only. Proving the site is not partner approval:
+ * the admin review stays a separate step, and no business document is asked for here.
+ */
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
+import { businessProfiles, connectPartners, connectSites, db } from "@workspace/db";
+import { connectAccess, connectEnabled } from "../connect/access-gate";
+import { connectStoreLinkEnabled, createConnectSite, verifyConnectSite } from "../connect/partners";
+import { assertConnectTestDependencyInjection, type ConnectDns, type ConnectNetwork } from "../connect/network";
+import { renewConnectSiteChallenge } from "../connect/sites";
+import { detectStoreFromUrlAndSignals } from "../connect/url-auto-connect";
+import { normalizeSearch } from "./search-context";
+import type { ToolResult } from "./tool-registry";
+import type { marketFor } from "../lib/markets";
+
+type Market = Awaited<ReturnType<typeof marketFor>>;
+type Turn = { tool: string; version: 1; result: ToolResult };
+
+const DOMAIN = /(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?::\d+)?(?:[/?#][^\s]*)?/iu;
+const LINK_WORDS = /(?:^|\s)(?:اربط|اربطلي|ربط|وصل|اوصل)\s+(?:لي\s+)?(?:متجري|موقعي|نشاطي|متجر|موقع)(?:\s|$)/u;
+const VERIFY_WORDS = /^(?:جاسم\s+)?(?:تحقق|تاكد|افحص)(?:\s+من)?(?:\s+(?:ملكي[هة]\s+)?(?:موقعي|متجري|الموقع|المتجر))?$/u;
+
+const words = (message: string) =>
+  normalizeSearch(message.replace(DOMAIN, " ")).replace(/[؟?!.،,«»"]+/gu, " ").replace(/\s+/g, " ").trim();
+
+/** «اربط متجري <url>» → LINK; «تحقق من <domain>» → VERIFY; both need the address in the message. */
+export function storeLinkIntent(message: string): { kind: "LINK" | "VERIFY"; address: string } | undefined {
+  const match = DOMAIN.exec(message);
+  if (!match) return undefined;
+  const said = words(message);
+  if (VERIFY_WORDS.test(said)) return { kind: "VERIFY", address: match[0] };
+  if (LINK_WORDS.test(` ${said} `)) return { kind: "LINK", address: match[0] };
+  return undefined;
+}
+
+let injected: { dns?: ConnectDns; network?: ConnectNetwork } = {};
+/** Tests only (disposable DB): the DNS and network the chat «تحقق» uses. */
+export function setStoreLinkNetworkForTests(next: { dns?: ConnectDns; network?: ConnectNetwork }) {
+  assertConnectTestDependencyInjection();
+  injected = next;
+}
+
+const OAUTH_PLATFORMS: Record<string, string> = { SALLA: "سلة", ZID: "زد", SHOPIFY: "شوبيفاي" };
+const NOT_APPROVAL = "توثيق ملكية الموقع لا يعني اعتماد نشاطك شريكًا؛ اعتماد الشريك مراجعة منفصلة من جاسم.";
+
+function card(prompt: string, storeLink: Record<string, unknown> | undefined, options: { label: string; message: string }[] = []): Turn {
+  return {
+    tool: "connectStoreLink",
+    version: 1,
+    result: {
+      kind: "SURFACE", surface: "ADVICE", resultSetId: randomUUID(), query: {}, listings: [], prompt,
+      advice: { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "CONNECT", ...(storeLink ? { storeLink } : {}), ...(options.length ? { options } : {}) },
+    } as ToolResult,
+  };
+}
+
+/** The account's own Connect businesses in this market, newest first (never a team member's). */
+async function ownPartners(actorId: string, marketId: string) {
+  return db.select({ id: connectPartners.id, name: businessProfiles.displayName }).from(connectPartners)
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(and(eq(businessProfiles.ownerUserId, actorId), eq(connectPartners.marketId, marketId), ne(connectPartners.status, "REVOKED")))
+    .orderBy(desc(connectPartners.createdAt)).limit(10);
+}
+
+async function ownSite(partnerIds: string[], hostname: string) {
+  if (!partnerIds.length) return undefined;
+  const [site] = await db.select().from(connectSites)
+    .where(and(inArray(connectSites.partnerId, partnerIds), eq(connectSites.hostname, hostname), ne(connectSites.status, "REVOKED")))
+    .orderBy(desc(connectSites.createdAt)).limit(1);
+  return site;
+}
+
+function platformOf(address: string) {
+  const detected = detectStoreFromUrlAndSignals({ rawUrl: address, partnerSeed: "" });
+  if (!detected.ok) return detected;
+  const { hostname, platform, platformLabelAr, normalizedUrl } = detected.discovery;
+  const official = OAUTH_PLATFORMS[platform];
+  return {
+    ok: true as const, hostname, normalizedUrl, platform, platformLabel: platform === "GENERIC_STORE" ? "موقع ويب" : platformLabelAr,
+    // No official platform link is enabled yet: the card says so instead of offering a button.
+    oauth: official ? { platform, label: official, available: false } : null,
+  };
+}
+
+const verified = (hostname: string, validUntil: Date | string | null, platform?: Record<string, unknown>) =>
+  card(`تم توثيق ملكية ${hostname}. ${NOT_APPROVAL} الخطوة التالية: أعرض لك ما يقدّمه نشاطك لتؤكده.`, {
+    view: "VERIFIED", hostname, ...(platform ?? {}),
+    validUntil: validUntil ? new Date(validUntil).toISOString() : null,
+  }, [{ label: "ملف قدرات نشاطي", message: "ملف قدرات نشاطي" }]);
+
+export async function executeStoreLinkTurn(input: { actorId?: string; market: Market; message: string }): Promise<Turn | null> {
+  if (!connectStoreLinkEnabled() || !connectEnabled()) return null;
+  const intent = storeLinkIntent(input.message);
+  if (!intent) return null;
+  if (!input.actorId) return card("سجّل حسابًا في جاسم أولًا، ثم اكتب «اربط متجري» مع رابط متجرك. لم يُنشأ شيء.", undefined);
+  const actorId = input.actorId;
+  const store = platformOf(intent.address);
+  if (!store.ok) return card(`${store.reason} لم يُنشأ شيء.`, undefined);
+  const { hostname } = store;
+  const platform = { platform: store.platform, platformLabel: store.platformLabel, oauth: store.oauth };
+
+  const access = await connectAccess(actorId, input.market);
+  if (!access.allowed)
+    return card("ربط المتجر جزء من جاسم كونكت. اطلبه أولًا لتبدأ تجربتك المجانية، ثم أعد إرسال الرابط. لم يُنشأ شيء.", undefined, [{ label: "أريد جاسم كونكت", message: "أريد جاسم كونكت" }]);
+  const partners = await ownPartners(actorId, input.market.id);
+  if (!partners.length)
+    return card("أضف نشاطك في صفحة «جاسم كونكت» أولًا (الإضافة مجانية)، ثم أعد إرسال رابط متجرك هنا. لن أطلب منك كلمة مرور متجرك أبدًا. لم يُنشأ شيء.", undefined);
+  const site = await ownSite(partners.map((partner) => partner.id), hostname);
+
+  if (intent.kind === "VERIFY") {
+    if (!site) return card(`لا يوجد طلب ربط لـ ${hostname}. اكتب «اربط متجري ${hostname}» لأعطيك رمز التحقق.`, undefined, [{ label: "اربط متجري", message: `اربط متجري ${hostname}` }]);
+    if (site.status === "VERIFIED" && site.validUntil && site.validUntil.getTime() > Date.now()) return verified(hostname, site.validUntil, platform);
+    try {
+      const result = await verifyConnectSite(actorId, input.market, site.id, injected.dns, injected.network);
+      return verified(hostname, result.validUntil ?? null, platform);
+    } catch (error) {
+      const failure = error as { status?: number; message?: string };
+      if (failure.status !== 409 && failure.status !== 400) throw error;
+      return card(`${failure.message ?? "لم يكتمل التحقق"}. تأكد أن الرمز في رأس الصفحة الرئيسية (head) ومنشور، ثم اضغط «تحقق» مرة أخرى.`, {
+        view: "NOT_YET", hostname, siteId: site.id, ...platform, challengeExpiresAt: site.challengeExpiresAt.toISOString(),
+      }, [{ label: "تحقق مرة أخرى", message: `تحقق من ${hostname}` }, { label: "رمز جديد", message: `اربط متجري ${hostname}` }]);
+    }
+  }
+
+  if (site?.status === "VERIFIED" && site.validUntil && site.validUntil.getTime() > Date.now()) return verified(hostname, site.validUntil, platform);
+  // A new link, or a fresh code for an unverified one (the code is never stored readable, so it is reissued).
+  const issued = site
+    ? await renewConnectSiteChallenge(actorId, input.market, site.id, { confirm: true })
+    : await createConnectSite(actorId, input.market, partners[0]!.id, { hostname });
+  const challenge = issued.challenge as { recordName: string; value: string; metaTag?: string };
+  const official = store.oauth ? ` متجرك على ${store.oauth.label}؛ الربط الرسمي معها غير مفعّل بعد، فالرمز هو الطريق الآن.` : "";
+  return card(
+    `لربط ${hostname}: انسخ رمز التحقق وضعه في إعدادات موقعك (Header Code أو Custom HTML أو إعدادات SEO)، ثم اضغط «تحقق».${official}${site ? " هذا رمز جديد يحلّ محل السابق." : ""} ${NOT_APPROVAL}`,
+    {
+      view: "CODE", hostname, siteId: issued.id, ...platform,
+      metaTag: challenge.metaTag, dns: { recordName: challenge.recordName, value: challenge.value },
+      challengeExpiresAt: issued.challengeExpiresAt,
+      business: partners[0]!.name,
+    },
+    [{ label: "تحقق", message: `تحقق من ${hostname}` }],
+  );
+}

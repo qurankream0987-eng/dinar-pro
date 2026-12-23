@@ -3066,6 +3066,90 @@ await test("approved website observations index exact structured facts, preserve
   assert.equal((await pool.query("select count(*)::int n from orders where buyer_id=$1",[websiteOwner.id])).rows[0].n,0);
  } finally {delete app.locals.connectNetwork;}
 });
+await test("«اربط متجري» in the chat: one card with a Meta Tag code, one «تحقق» that checks the tag then DNS, never partner approval", async () => {
+  const { metaChallengeValues, connectMetaTag } = await import("../src/connect/partners");
+  const { storeLinkIntent, setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  // Pure: the tag is read in either attribute order and quote style; other metas are ignored.
+  assert.deepEqual(metaChallengeValues(`<head><meta content='abc' name="Dinar-Connect-Verification"><meta name="description" content="x"></head>`), ["dinar-connect-verification=abc"]);
+  assert.deepEqual(metaChallengeValues(`<meta name=dinar-connect-verification content=dinar-connect-verification=xyz>`), ["dinar-connect-verification=xyz"]);
+  assert.equal(connectMetaTag("dinar-connect-verification=abc"), `<meta name="dinar-connect-verification" content="abc">`);
+  assert.deepEqual(storeLinkIntent("اربط متجري https://shop.example.com/ar"), { kind: "LINK", address: "https://shop.example.com/ar" });
+  assert.equal(storeLinkIntent("تحقق من shop.example.com")?.kind, "VERIFY");
+  assert.equal(storeLinkIntent("أريد أربط متجري"), undefined, "without an address the G1 provider phrase keeps its route");
+  assert.equal(storeLinkIntent("ابحث عن shop.example.com"), undefined);
+
+  const conversation = await call("/ai/conversations", owner, {});
+  const say = async (message: string) => {
+    const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, owner, { message, clientMessageId: randomUUID() });
+    const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+    const advice = (done?.assistantMessage?.blocks ?? []).map((b: any) => b.payload?.advice).find((a: any) => a?.storeLink);
+    return { body: String(done?.assistantMessage?.body ?? ""), link: advice?.storeLink, options: (advice?.options ?? []) as any[] };
+  };
+  const hostname = `store-${randomUUID().slice(0, 8)}.partner.example`;
+  let page = "<html><head><title>متجر</title></head></html>";
+  const fetched: string[] = [];
+  const previous = process.env.DINAR_CONNECT_STORE_LINK;
+  const partnerBefore = (await pool.query("select status, revision from connect_partners where id=$1", [partner.id])).rows[0];
+  try {
+    delete process.env.DINAR_CONNECT_STORE_LINK;
+    assert.equal((await say(`اربط متجري https://${hostname}`)).link, undefined, "off: no store-link card");
+    process.env.DINAR_CONNECT_STORE_LINK = "true";
+    setStoreLinkNetworkForTests({
+      dns: app.locals.connectDns,
+      network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+        assert.equal(request.method, "GET", "the check only reads the home page");
+        assert.equal(request.redirect, "error", "no redirect is followed");
+        fetched.push(request.url);
+        return new Response(page, { headers: { "content-type": "text/html" } });
+      } }),
+    });
+    const linked = await say(`اربط متجري https://${hostname}/products`);
+    assert.equal(linked.link?.view, "CODE", linked.body);
+    assert.equal(linked.link.hostname, hostname);
+    assert.match(linked.link.metaTag, /^<meta name="dinar-connect-verification" content="[A-Za-z0-9_-]{20,}">$/u);
+    assert.equal(linked.link.dns.recordName, `_dinar-connect.${hostname}`, "DNS stays as the fallback in the same card");
+    assert.deepEqual(linked.options.map((o) => o.message), [`تحقق من ${hostname}`], "one «تحقق» button");
+    assert.match(linked.body, /لا يعني اعتماد نشاطك شريكًا/u);
+    assert.doesNotMatch(linked.body, /كلمة مرور|مستند|سجل تجاري/u, "no password or business documents are asked for");
+    const lifetime = new Date(linked.link.challengeExpiresAt).getTime() - Date.now();
+    assert.ok(lifetime > 71 * 3_600_000 && lifetime <= 72 * 3_600_000);
+
+    const early = await say(`تحقق من ${hostname}`);
+    assert.equal(early.link?.view, "NOT_YET", early.body);
+    assert.match(early.body, /لم نجد رمز التحقق/u);
+    assert.deepEqual(early.options.map((o) => o.label), ["تحقق مرة أخرى", "رمز جديد"]);
+    assert.deepEqual(fetched, [`https://${hostname}/`], "only the home page, once per check");
+
+    page = `<html><head>${linked.link.metaTag}</head><body>${"x".repeat(200_000)}</body></html>`;
+    const proven = await say(`تحقق من ${hostname}`);
+    assert.equal(proven.link?.view, "VERIFIED", proven.body);
+    assert.match(proven.body, /لا يعني اعتماد نشاطك شريكًا/u);
+    const sites = await pool.query("select status from connect_sites where hostname=$1", [hostname]);
+    assert.equal(sites.rows[0].status, "VERIFIED");
+    const partnerAfter = (await pool.query("select status, revision from connect_partners where id=$1", [partner.id])).rows[0];
+    assert.deepEqual(partnerAfter, partnerBefore, "site ownership never changes the partner's review or approval");
+
+    // A stranger cannot use the owner's site, and a second link reuses the verified one.
+    assert.equal((await say(`اربط متجري ${hostname}`)).link?.view, "VERIFIED");
+    const strangerConversation = await call("/ai/conversations", other, {});
+    const stranger = await call(`/ai/conversations/${strangerConversation.data.id}/turns`, other, { message: `تحقق من ${hostname}`, clientMessageId: randomUUID() });
+    assert.doesNotMatch(stranger.text, /VERIFIED|تم توثيق/u, "another account learns nothing about this site");
+
+    // The HTTP verify route takes the Meta Tag too (same check, same challenge).
+    const viaApi = await call(`/connect/partners/${partner.id}/sites`, owner, { hostname: `api-${hostname}` });
+    assert.equal(viaApi.response.status, 201, viaApi.text);
+    assert.ok(viaApi.data.challenge.metaTag);
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(`<meta name="dinar-connect-verification" content="${viaApi.data.challenge.value.split("=")[1]}">`) });
+    const routed = await call(`/connect/sites/${viaApi.data.id}/verify`, owner, {});
+    assert.equal(routed.response.status, 200, routed.text);
+    assert.equal(routed.data.status, "VERIFIED");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_CONNECT_STORE_LINK; else process.env.DINAR_CONNECT_STORE_LINK = previous;
+    setStoreLinkNetworkForTests({});
+    app.locals.connectNetwork = undefined;
+  }
+});
+
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await localObjectStorage?.close();

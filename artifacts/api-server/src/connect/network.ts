@@ -209,6 +209,8 @@ export class ConnectNetwork {
       endMcpSession?: boolean;
       /** Stage 3: query keys a reviewed API operation declares (default: catalog paging only). */
       allowedQueryKeys?: readonly string[];
+      /** Read at most this many bytes and stop (a page head), instead of refusing a larger body. */
+      truncateAt?: number;
     } = {},
   ) {
     const url = new URL(validateExternalUrl(raw, hosts, options.allowedQueryKeys ?? ["cursor", "limit"]));
@@ -278,6 +280,10 @@ export class ConnectNetwork {
               const { value, done } = await reader.read();
               if (done) break;
               bytes += value.length;
+              if (options.truncateAt && bytes >= options.truncateAt) {
+                chunks.push(value.subarray(0, value.length - (bytes - options.truncateAt)));
+                break;
+              }
               if (bytes > 131072)
                 throw connectError(
                   502,

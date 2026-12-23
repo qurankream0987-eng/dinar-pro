@@ -68,6 +68,7 @@ import {
   publicConnectAddresses,
   defaultConnectDns,
   connectOwnershipTxt,
+  ConnectNetwork,
   type ConnectDns,
 } from "./network";
 import { connectError, validateExternalUrl } from "./provider-registry";
@@ -483,15 +484,45 @@ export async function createConnectSite(
     );
     return {
       ...siteView(site!),
-      challenge: { recordName: `_dinar-connect.${host}`, value },
+      challenge: { recordName: `_dinar-connect.${host}`, value, ...(connectStoreLinkEnabled() ? { metaTag: connectMetaTag(value) } : {}) },
     };
   });
 }
+// ─── Store link: Meta Tag ownership proof (behind DINAR_CONNECT_STORE_LINK) ─────────────────────────
+export function connectStoreLinkEnabled(env: NodeJS.ProcessEnv = process.env) {
+  return env.DINAR_CONNECT_STORE_LINK?.trim().toLowerCase() === "true";
+}
+const META_NAME = "dinar-connect-verification";
+/** The same challenge as the DNS record, as a tag the owner pastes into the store's head. */
+export function connectMetaTag(challengeValue: string) {
+  return `<meta name="${META_NAME}" content="${challengeValue.slice(META_NAME.length + 1)}">`;
+}
+/** Pure: every `dinar-connect-verification` meta content in a page, in either attribute order. */
+export function metaChallengeValues(html: string): string[] {
+  const values: string[] = [];
+  for (const tag of html.match(/<meta\b[^>]*>/giu) ?? []) {
+    const attr = (name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "iu").exec(tag);
+    const name = attr("name");
+    if ((name?.[1] ?? name?.[2] ?? name?.[3])?.trim().toLowerCase() !== META_NAME) continue;
+    const content = attr("content");
+    const value = (content?.[1] ?? content?.[2] ?? content?.[3])?.trim();
+    if (value) values.push(value.startsWith(`${META_NAME}=`) ? value : `${META_NAME}=${value}`);
+  }
+  return values.slice(0, 8);
+}
+/** Reads the site's home page head through the guarded Connect network; never follows redirects. */
+async function connectOwnershipMeta(host: string, dns: ConnectDns, network?: ConnectNetwork): Promise<string[]> {
+  const client = network ?? new ConnectNetwork(dns === defaultConnectDns ? {} : { dns });
+  const page = await client.request(`https://${host}/`, [host], { headers: { accept: "text/html" }, truncateAt: 65536 });
+  return metaChallengeValues(page.text);
+}
+
 export async function verifyConnectSite(
   actorId: string,
   market: ConnectMarket,
   siteId: string,
   dns: ConnectDns = defaultConnectDns,
+  network?: ConnectNetwork,
 ) {
   const [site] = await db
     .select()
@@ -516,17 +547,27 @@ export async function verifyConnectSite(
     if ((error as { code?: string }).code === "PROVIDER_TIMEOUT") throw error;
     return [];
   });
-  const found = records.some((record) =>
+  const matches = (value: string) =>
     timingSafeEqual(
-      createHash("sha256").update(record.join("")).digest(),
+      createHash("sha256").update(value).digest(),
       Buffer.from(site.challengeDigest, "hex"),
-    ),
-  );
+    );
+  let found = records.some((record) => matches(record.join("")));
+  // One «تحقق» checks both proofs: the DNS record first, then the store's Meta Tag.
+  if (!found && connectStoreLinkEnabled()) {
+    const metas = await connectOwnershipMeta(site.hostname, dns, network).catch((error: unknown): string[] => {
+      if ((error as { code?: string }).code === "PROVIDER_TIMEOUT") throw error;
+      return [];
+    });
+    found = metas.some(matches);
+  }
   if (!found)
     throw connectError(
       409,
       "OWNERSHIP_NOT_PROVEN",
-      "لم نجد سجل TXT المطابق؛ لم يُوثّق الموقع",
+      connectStoreLinkEnabled()
+        ? "لم نجد رمز التحقق في الصفحة الرئيسية للمتجر ولا سجل TXT المطابق؛ لم يُوثّق الموقع"
+        : "لم نجد سجل TXT المطابق؛ لم يُوثّق الموقع",
     );
   return db
     .transaction(async (tx) => {
