@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { createHash, randomBytes } from "node:crypto";
 import { db, connectSites, connectIntegrations, providerConnections, providerCredentials } from "@workspace/db";
 import { ConnectSiteCommandInput } from "@workspace/api-zod/connect-platform";
-import { connectAccess, connectAudit, type ConnectTx, type ConnectMarket } from "./partners";
+import { CONNECT_SITE_CHALLENGE_TTL_MS, connectAccess, connectAudit, type ConnectTx, type ConnectMarket } from "./partners";
 import { retireConnectSecrets } from "./secret-lifecycle";
 import { connectError } from "./provider-registry";
 async function ownedSite(tx: ConnectTx, actorId: string, market: ConnectMarket, siteId: string) {
@@ -20,7 +20,7 @@ export async function renewConnectSiteChallenge(actorId: string, market: Connect
     const site = await ownedSite(tx, actorId, market, siteId);
     if (site.status === "REVOKED") throw connectError(409, "SITE_REVOKED", "الموقع ملغى؛ يلزم ربط جديد ومراجعة مستقلة");
     const value = `dinar-connect-verification=${randomBytes(24).toString("base64url")}`;
-    const expiresAt = new Date(Date.now() + 15 * 60_000);
+    const expiresAt = new Date(Date.now() + CONNECT_SITE_CHALLENGE_TTL_MS);
     await tx.update(connectSites).set({ challengeDigest: createHash("sha256").update(value).digest("hex"), challengeExpiresAt: expiresAt, updatedAt: new Date() }).where(eq(connectSites.id, site.id));
     await connectAudit(tx, site.partnerId, actorId, "OWNER", "SITE_CHALLENGE_RENEWED", { siteId, expiresAt: expiresAt.toISOString() });
     // Existing ownership evidence keeps its original expiry; renewal alone never

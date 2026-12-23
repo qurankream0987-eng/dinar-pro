@@ -470,7 +470,7 @@ export async function createConnectSite(
         partnerId,
         hostname: host,
         challengeDigest: digest,
-        challengeExpiresAt: new Date(Date.now() + 15 * 60_000),
+        challengeExpiresAt: new Date(Date.now() + CONNECT_SITE_CHALLENGE_TTL_MS),
       })
       .returning();
     await connectAudit(
@@ -1526,6 +1526,14 @@ export async function importConnectOwnerCatalog(
     return importBatch(tx, ready, raw, market, actorId);
   });
 }
+/**
+ * How long a site's DNS TXT challenge stays valid. A business adds the record at its DNS provider,
+ * often through support or a slow dashboard, and DNS takes time to propagate: 15 minutes (the old
+ * value) expired before most real records were visible. 72 hours, as common ownership checks allow.
+ * Only the digest is stored, so a renewal still issues a new value.
+ */
+export const CONNECT_SITE_CHALLENGE_TTL_MS = 72 * 60 * 60_000;
+
 // ─── Search S3: deals ───────────────────────────────────────────────────────────────────────────────
 
 /** Pure: a deal is kept only when it is coherent with the price; anything else is no deal. */
