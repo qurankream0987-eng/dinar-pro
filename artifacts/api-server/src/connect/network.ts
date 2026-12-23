@@ -159,7 +159,13 @@ export async function publicConnectAddresses(
   host: string,
   dns: ConnectDns = defaultConnectDns,
 ) {
-  const addresses = await bounded(dns.lookup(normalizeWebsiteHost(host)), 3000);
+  const addresses = await bounded(dns.lookup(normalizeWebsiteHost(host)), 3000).catch((error: unknown) => {
+    // A name that does not resolve is the business's answer to fix, not a server failure (was a 500).
+    const code = (error as { code?: string }).code;
+    if (code === "ENOTFOUND" || code === "ENODATA" || code === "ESERVFAIL" || code === "EAI_AGAIN")
+      throw connectError(409, "SITE_NOT_RESOLVED", "تعذر العثور على هذا النطاق في DNS؛ تحقّق من اسم الموقع ثم أعد المحاولة");
+    throw error;
+  });
   if (
     !addresses.length ||
     addresses.some((row) => !isPublicConnectAddress(row.address))
