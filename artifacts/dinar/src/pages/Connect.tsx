@@ -357,7 +357,7 @@ export default function ConnectPage() {
             </form>
             {challenge && (
               <div role="status" className="space-y-2 break-all">
-                <p>أضف سجل DNS من نوع TXT خلال 15 دقيقة:</p>
+                <p>أضف سجل DNS من نوع TXT خلال 72 ساعة:</p>
                 <code dir="ltr" className="block">
                   {challenge.recordName}
                 </code>

@@ -171,6 +171,8 @@ await test("site ownership requires fresh DNS evidence and review cannot bypass 
   });
   assert.equal(r.response.status, 201, r.text);
   site = r.data;
+  const lifetime = new Date(site.challengeExpiresAt).getTime() - Date.now();
+  assert.ok(lifetime > 71 * 3_600_000 && lifetime <= 72 * 3_600_000, "a business has 72 hours to add the DNS record");
   assert.equal(
     (await call(`/connect/sites/${site.id}/verify`, owner, {})).response.status,
     409,
