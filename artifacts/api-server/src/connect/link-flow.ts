@@ -66,9 +66,10 @@ export function linkScanSurface(input: ScanInput): ComposedSurface {
     "سجل DNS في إعدادات نطاقك",
     ...(input.oauthLabel ? [`تفويض ${input.oauthLabel} الرسمي: غير مفعّل بعد`] : []),
     ...(scan?.mcpAdvertised ? ["الموقع يعلن واجهة MCP: تُربط بعد التوثيق"] : []),
+    ...(scan?.ucp ? [`UCP ${scan.ucp.version}${scan.ucp.permalink ? ": رابط دفع المتجر جاهز" : ""}${scan.ucp.transports.length ? ` (${scan.ucp.transports.join("/")})` : ""}`] : []),
   ];
   const sections: unknown[] = [
-    { type: "header", title: "اكتمل الفحص", subtitle: input.hostname, badge: known ? { label: "مدعومة", tone: "SUCCESS" } : { label: "موقع ويب", tone: "INFO" } },
+    { type: "header", title: "اكتمل الفحص", subtitle: input.hostname, badge: scan?.ucp ? { label: "يدعم UCP", tone: "SUCCESS" } : known ? { label: "مدعومة", tone: "SUCCESS" } : { label: "موقع ويب", tone: "INFO" } },
     { type: "timeline", label: "خطوات الفحص", steps: [
       { label: "فحص رابط الموقع", state: "DONE", detail: `${input.hostname} عنوان عام بـ https` },
       { label: "التعرّف على منصة المتجر", state: "DONE", detail: known ? platformLabel : "لم تُعرف منصة محددة؛ يُقرأ كموقع ويب عام" },

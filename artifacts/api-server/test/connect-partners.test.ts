@@ -3552,6 +3552,14 @@ await test("WooCommerce one tap (DINAR_CONNECT_WOO_CART): a simple product opens
     const clay = cards.find((c: any) => c.title.includes("خزف"));
     const one = await cart([{ cardId: clay.id, quantity: 2 }]);
     assert.equal(one.data.mode, "STORE_CART", one.text);
+    // In-chat checkout: the WooCommerce cart page in the card when the store allows framing (checked without the query).
+    process.env.DINAR_CONNECT_INLINE_CHECKOUT = "true";
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => { assert.equal(new URL(request.url).search, "", "the check adds nothing to a cart"); return new Response(page, { headers: { "content-type": "text/html" } }); } });
+    assert.equal((await cart([{ cardId: clay.id, quantity: 1 }])).data.inlineCheckout, true);
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(page, { headers: { "content-type": "text/html", "x-frame-options": "DENY" } }) });
+    assert.equal((await cart([{ cardId: clay.id, quantity: 1 }])).data.inlineCheckout, undefined, "a store that forbids framing: the window");
+    delete process.env.DINAR_CONNECT_INLINE_CHECKOUT;
+    app.locals.connectNetwork = undefined;
     const opened = await fetch(base.replace(/\/api$/, "") + one.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
     assert.equal(opened.headers.get("location"), `https://${host}/?add-to-cart=101&quantity=2`);
     assert.equal((await cart(cards.map((c: any) => ({ cardId: c.id, quantity: 1 })))).data.mode, "ONE_BY_ONE", "WooCommerce core adds one product per link");
@@ -3560,6 +3568,75 @@ await test("WooCommerce one tap (DINAR_CONNECT_WOO_CART): a simple product opens
   } finally {
     keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
     setStoreLinkNetworkForTests({});
+  }
+});
+
+await test("UCP (DINAR_CONNECT_UCP): the store's /.well-known/ucp is read, the scan says «يدعم UCP», and its permalink becomes the one-tap cart", async () => {
+  const { parseUcpProfile, ucpItemToken, ucpPermalink, clearUcpCache } = await import("../src/connect/ucp");
+  const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  // Pure, from the spec (docs/specification/permalink.md and overview/index.md).
+  assert.equal(ucpItemToken("sku_123"), "sku_123");
+  assert.equal(ucpItemToken("gid://shopify/ProductVariant/70881412"), "~Z2lkOi8vc2hvcGlmeS9Qcm9kdWN0VmFyaWFudC83MDg4MTQxMg");
+  assert.equal(ucpPermalink("https://m.example/buy", [{ id: "sku_123", quantity: 2 }, { id: "sku_456", quantity: 1 }]), "https://m.example/buy/sku_123:2,sku_456:1");
+  const profile = (endpoint: string) => ({ ucp: { version: "2026-04-08",
+    services: { "dev.ucp.shopping": [{ version: "2026-04-08", transport: "mcp", endpoint: "https://m.example/ucp/mcp" }, { version: "2026-04-08", transport: "rest", endpoint: "https://m.example/ucp/v1" }] },
+    capabilities: { "dev.ucp.shopping.checkout": [{ version: "2026-04-08" }], "dev.ucp.shopping.permalink": [{ version: "2026-04-08", config: { endpoint } }], "ignore me": [] } } });
+  assert.deepEqual(parseUcpProfile(profile("https://m.example/buy"), "m.example"), { version: "2026-04-08", capabilities: ["dev.ucp.shopping.checkout", "dev.ucp.shopping.permalink"], transports: ["mcp", "rest"], permalink: "https://m.example/buy" });
+  for (const bad of ["https://evil.example/buy", "http://m.example/buy", "https://m.example/buy/", "https://m.example/buy?x=1", "https://u:p@m.example/buy"])
+    assert.equal(parseUcpProfile(profile(bad), "m.example")?.permalink, undefined, bad);
+  assert.equal(parseUcpProfile({ ucp: { version: "latest" } }, "m.example"), undefined);
+
+  const chat = async (actor: Actor) => {
+    const conversation = await call("/ai/conversations", actor, {});
+    return async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, actor, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+      return { payload: blocks.find((b) => b.payload?.universalCards)?.payload, surface: blocks.map((b) => b.payload?.displaySurface).find(Boolean), text: turn.text };
+    };
+  };
+  const word = `صحن${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const host = `ucp-${randomUUID().slice(0, 8)}.shop.example`;
+  const node = (name: string, path: string, variant: string) => ({ "@type": "Product", name, url: `https://${host}${path}`, offers: { "@type": "Offer", url: `https://${host}${path}?variant=${variant}`, price: "2.000", priceCurrency: "JOD", availability: "https://schema.org/InStock" } });
+  const page = `<!doctype html><script src="https://cdn.shopify.com/s/t.js"></script><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [node(`${word} أبيض`, "/products/white", "501"), node(`${word} أسود`, "/products/black", "502")] })}</script>`;
+  const wellKnown = JSON.stringify({ ucp: { version: "2026-04-08", services: { "dev.ucp.shopping": [{ version: "2026-04-08", transport: "mcp", endpoint: `https://${host}/api/ucp/mcp` }] },
+    capabilities: { "dev.ucp.shopping.catalog.search": [{ version: "2026-04-08" }], "dev.ucp.shopping.permalink": [{ version: "2026-04-08", config: { endpoint: `https://${host}/buy` } }] } } });
+  const transport = async (request: Request) => new URL(request.url).pathname === "/.well-known/ucp"
+    ? new Response(wellKnown, { headers: { "content-type": "application/json" } })
+    : new Response(page, { headers: { "content-type": "text/html" } });
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW", "DINAR_CONNECT_LINK_FLOW", "DINAR_CONNECT_UCP"] as const;
+  const previous = keys.map((key) => process.env[key]);
+  try {
+    for (const key of keys) process.env[key] = "true";
+    clearUcpCache();
+    const network = new ConnectNetwork({ dns: app.locals.connectDns, transport });
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network });
+    app.locals.connectNetwork = network;
+    const scanned = await (await chat(other))(`اربط متجري https://${host}/collections/all`);
+    assert.equal(scanned.surface?.sections?.[0]?.badge?.label, "يدعم UCP", scanned.text.slice(0, 300));
+    assert.match(JSON.stringify(scanned.surface), /UCP 2026-04-08: رابط دفع المتجر جاهز \(mcp\)/u);
+    const review = (await call("/admin/connect/public-catalogs", admin)).data.queue.find((q: any) => q.hostname === host);
+    assert.equal((await call(`/admin/connect/public-catalogs/${review.catalogId}/review`, admin, { decision: "LIST", expectedDigest: review.snapshotDigest })).response.status, 200);
+    const found = await (await chat(owner))(`ابحث لدى الشركاء عن ${word}`);
+    const cards = found.payload.universalCards.cards.filter((c: any) => c.title.includes(word)).sort((a: any, b: any) => a.title.localeCompare(b.title));
+    const cart = await call("/connect/public-cart", owner, { resultSetId: found.payload.resultSetId, lines: cards.map((c: any, i: number) => ({ cardId: c.id, quantity: i + 1 })) });
+    assert.equal(cart.data.mode, "STORE_CART", cart.text);
+    assert.equal(cart.data.via, "UCP");
+    assert.equal(cart.data.internalOrderCreated, false);
+    const opened = await fetch(base.replace(/\/api$/, "") + cart.data.openPath, { headers: { cookie: owner.cookie }, redirect: "manual" });
+    const target = opened.headers.get("location")!;
+    assert.match(target, new RegExp(`^https://${host.replace(/\./g, "\\.")}/buy/~[A-Za-z0-9_-]+:[12],~[A-Za-z0-9_-]+:[12]$`, "u"), target);
+    const ids = target.split("/buy/")[1]!.split(",").map((pair) => Buffer.from(pair.split(":")[0]!.slice(1), "base64url").toString("utf8")).sort();
+    assert.deepEqual(ids, ["gid://shopify/ProductVariant/501", "gid://shopify/ProductVariant/502"]);
+    // Flag off: the Shopify cart permalink, as before.
+    delete process.env.DINAR_CONNECT_UCP;
+    const plain = await call("/connect/public-cart", owner, { resultSetId: found.payload.resultSetId, lines: [{ cardId: cards[0].id, quantity: 1 }] });
+    assert.equal(plain.data.via, undefined);
+  } finally {
+    keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
+    setStoreLinkNetworkForTests({});
+    app.locals.connectNetwork = undefined;
+    clearUcpCache();
   }
 });
 

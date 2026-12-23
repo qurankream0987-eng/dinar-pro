@@ -19,6 +19,7 @@ import { ConnectNetwork } from "./network";
 import { connectError } from "./provider-registry";
 import { connectWooCartEnabled, readWebsiteCatalog, shopifyCartRefs, wooCartRefs } from "./website-catalog";
 import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
+import { connectUcpEnabled, discoverUcp, ucpPermalink, type UcpProfile } from "./ucp";
 import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
 
 /** One tap to pay on the store's own site, and «أكملت الشراء؟» on return (DINAR_CONNECT_BUY_WINDOW). */
@@ -51,7 +52,7 @@ export type PublicPreview =
   | {
       status: "PENDING_REVIEW" | "LISTED" | "REJECTED" | "HIDDEN"; catalogId: string; itemCount: number; items: { title: string; price: PublicCatalogItem["price"]; availability?: PublicCatalogItem["availability"] }[]; observedAt: string;
       /** What this read itself found (the link-flow scan card): counts over the kept items and the page's own platform signals. */
-      scan?: { priced: number; available: number; availabilityKnown: number; services: number; platform?: string; platformLabel?: string; mcpAdvertised: boolean };
+      scan?: { priced: number; available: number; availabilityKnown: number; services: number; platform?: string; platformLabel?: string; mcpAdvertised: boolean; ucp?: UcpProfile };
     }
   | { status: "UNREADABLE"; reason: string };
 
@@ -92,6 +93,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
     .map((item) => ({ title: item.title, description: item.description.slice(0, 300), kind: item.kind, targetPath: item.targetPath, price: item.price ? { amountMinor: item.price.amountMinor, currency: item.price.currency, minorUnitScale: item.price.minorUnitScale } : null, availability: item.availability, ...(cartRefs[item.targetPath] ? { cartRef: cartRefs[item.targetPath] } : wooRefs[item.targetPath] ? { cartRef: wooRefs[item.targetPath], cartKind: "WOO" as const } : {}) }))
     .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
     .slice(0, 100);
+  const ucp = connectUcpEnabled() ? await discoverUcp(input.network ?? new ConnectNetwork(), input.hostname) : undefined;
   if (!items.length) return { status: "UNREADABLE", reason: "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف." };
   const digest = digestOf(items);
   const now = new Date();
@@ -138,6 +140,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
       availabilityKnown: row.items.filter((item) => item.availability !== "UNKNOWN").length,
       services: row.items.filter((item) => item.kind === "SERVICE").length,
       ...signals,
+      ...(ucp ? { ucp } : {}),
     },
   };
 }
@@ -268,7 +271,7 @@ export type PublicCartLine = { cardId: string; quantity: number };
  * same market. All items with a Shopify variant → one cart permalink on the store's own domain
  * (https://<host>/cart/<variant>:<qty>,…); otherwise each product page, to open one by one.
  */
-export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLine[]) {
+export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLine[], network?: ConnectNetwork) {
   if (!lines.length || lines.length > 20) throw connectError(400, "CART_INVALID", "السلة فارغة أو أكبر من الحد");
   const parsed = lines.map((line) => {
     const match = /^public:([0-9a-f-]{36}):(\d{1,3})$/.exec(line.cardId);
@@ -294,5 +297,13 @@ export async function publicCartPlan(market: ConnectMarket, lines: PublicCartLin
     : kinds.has("WOO")
       ? (connectWooCartEnabled() && items.length === 1 ? `https://${row.hostname}/?add-to-cart=${items[0]!.cartRef}&quantity=${items[0]!.quantity}` : null)
       : `https://${row.hostname}/cart/${items.map((item) => `${item.cartRef}:${item.quantity}`).join(",")}`;
+  // UCP (DINAR_CONNECT_UCP): a store that declares dev.ucp.shopping.permalink gets its own permalink,
+  // re-discovered now; it is a browser navigation the store resolves, never an order.
+  const ucp = allRefs && kinds.size === 1 && connectUcpEnabled() && network ? await discoverUcp(network, row.hostname) : undefined;
+  if (ucp?.permalink)
+    return {
+      catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, items, via: "UCP" as const,
+      cartUrl: ucpPermalink(ucp.permalink, items.map((item) => ({ id: item.cartKind === "WOO" ? item.cartRef! : `gid://shopify/ProductVariant/${item.cartRef}`, quantity: item.quantity }))),
+    };
   return { catalogId, hostname: row.hostname, providerId: `${PUBLIC_PREFIX}${row.id}`, cartUrl, items };
 }

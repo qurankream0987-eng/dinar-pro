@@ -7,6 +7,7 @@ import type { SurfaceAction } from "@workspace/api-zod/surface-composition";
 import { api } from "@/account/Account";
 import { Button, buttonClass } from "@/ui/Button";
 import { ReturnPrompt, useReturnPrompt } from "./ReturnPrompt";
+import { InlineCheckoutFrame } from "./InlineCheckoutFrame";
 
 /** A user gesture prepares an owner-scoped server destination. No model URL is ever opened. */
 export function ExternalLinkAction({
@@ -165,35 +166,7 @@ export function ExternalLinkAction({
           متابعة إلى المزوّد في نافذة جديدة
         </a>
       )}
-      {inline && (
-        <div className="mt-2 min-w-0 max-w-full space-y-2" data-testid="connect-inline-checkout">
-          <iframe
-            src={inline}
-            title={`${action.label} — صفحة المتجر`}
-            className="h-[70vh] max-h-[640px] w-full rounded-lg border bg-white"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation"
-            referrerPolicy="no-referrer"
-          />
-          <p className="text-xs text-muted-foreground">
-            هذه صفحة المتجر نفسه، والدفع فيها يذهب إلى المتجر مباشرة. جاسم لا يرى بيانات بطاقتك.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <a
-              href={inline}
-              target="_blank"
-              rel="noopener noreferrer"
-              referrerPolicy="no-referrer"
-              className={buttonClass("secondary", "sm")}
-              data-testid="connect-inline-window"
-            >
-              لا تظهر الصفحة؟ افتحها في نافذة
-            </a>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setInline(null)}>
-              أغلق صفحة المتجر
-            </Button>
-          </div>
-        </div>
-      )}
+      {inline && <InlineCheckoutFrame path={inline} label={action.label} onClose={() => setInline(null)} />}
       {returning.shown && (
         <ReturnPrompt store="المتجر" onReopen={() => { returning.dismiss(); void open(); }} onDone={() => undefined} />
       )}
