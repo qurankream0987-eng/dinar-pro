@@ -5,9 +5,9 @@
  * `DINAR_PUSH_ORDERS=true`.
  */
 import { eq } from "drizzle-orm";
-import { db, orders } from "@workspace/db";
+import { businessProfiles, connectIntegrations, connectPartners, db, orders } from "@workspace/db";
 import { logger, serializeSafeError } from "./logger";
-import { notifyOrderStatus, type UnifiedOrderStatus } from "./order-notify";
+import { notifyConnectEvent, notifyOrderStatus, type UnifiedOrderStatus } from "./order-notify";
 import type { NotifyDeps } from "./notify";
 import { pushEnabled } from "./push";
 
@@ -68,4 +68,18 @@ export function announceConnectRequest(request: { id: string; requesterId: strin
   const event = REQUEST_EVENT[status];
   if (!event || !request.requesterId || !orderNotificationsOn(deps?.env)) return;
   background(() => notifyOrderStatus({ id: request.id, customerId: request.requesterId, isManualNoAccount: true }, null, event, deps));
+}
+
+/** The store's authorization could not be renewed: its owner has to connect the account again. */
+export function announceConnectLinkLost(integrationId: string, deps?: NotifyDeps): void {
+  if (!orderNotificationsOn(deps?.env)) return;
+  background(async () => {
+    const [owner] = await db
+      .select({ id: businessProfiles.ownerUserId })
+      .from(connectIntegrations)
+      .innerJoin(connectPartners, eq(connectPartners.id, connectIntegrations.partnerId))
+      .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+      .where(eq(connectIntegrations.id, integrationId));
+    if (owner?.id) await notifyConnectEvent("connect.credential_expired", owner.id, { integrationId }, deps);
+  });
 }
