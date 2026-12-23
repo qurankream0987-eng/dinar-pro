@@ -132,9 +132,12 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   if (!access.allowed)
     return card("ربط المتجر جزء من جاسم كونكت. اطلبه أولًا لتبدأ تجربتك المجانية، ثم أعد إرسال الرابط. لم يُنشأ شيء.", undefined, [{ label: "أريد جاسم كونكت", message: "أريد جاسم كونكت" }]);
   const partners = await ownPartners(actorId, input.market.id);
+  const ownedSite = await ownSite(partners.map((partner) => partner.id), hostname);
+  const alreadyVerified = ownedSite?.status === "VERIFIED" && Boolean(ownedSite.validUntil && ownedSite.validUntil.getTime() > Date.now());
   // Public preview (DINAR_CONNECT_PUBLIC_PREVIEW): the same message reads the store's public page,
-  // with or without a Jassim business, and never sends anything to the store.
-  const preview = intent.kind === "LINK" && connectPublicPreviewEnabled()
+  // with or without a Jassim business, and never sends anything to the store. A site whose ownership
+  // is already verified uses the partner catalog instead, so it is never read or queued here.
+  const preview = intent.kind === "LINK" && !alreadyVerified && connectPublicPreviewEnabled()
     ? await previewPublicCatalog({ actorId, market: input.market, hostname, pageUrl: pageUrlOf(intent.address, hostname), ...(injected.network ? { network: injected.network } : {}) })
     : undefined;
   if (!partners.length && preview)
@@ -144,7 +147,7 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
     );
   if (!partners.length)
     return card("أضف نشاطك في صفحة «جاسم كونكت» أولًا (الإضافة مجانية)، ثم أعد إرسال رابط متجرك هنا. لن أطلب منك كلمة مرور متجرك أبدًا. لم يُنشأ شيء.", undefined);
-  const site = await ownSite(partners.map((partner) => partner.id), hostname);
+  const site = ownedSite;
 
   if (intent.kind === "VERIFY") {
     if (!site) return card(`لا يوجد طلب ربط لـ ${hostname}. اكتب «اربط متجري ${hostname}» لأعطيك رمز التحقق.`, undefined, [{ label: "اربط متجري", message: `اربط متجري ${hostname}` }]);
