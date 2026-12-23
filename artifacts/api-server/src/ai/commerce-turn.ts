@@ -1555,7 +1555,7 @@ export async function executeBusinessOnboardingTurn(input: CommerceTurnInput): P
     if (intent.kind === "INTRODUCE") {
       if (intent.marketId && intent.marketId !== market.id)
         return blank(`سوقك الحالي هو ${MARKET_LABELS[market.id] ?? market.id}، والنشاط يُسجَّل في سوق البلد الذي يعمل فيه (${MARKET_LABELS[intent.marketId] ?? intent.marketId}). بدّل سوقك ثم أعد الطلب. لم يُنشأ شيء.`);
-      if (!intent.displayName) return blank(`ما اسم ${BUSINESS_CATEGORIES[intent.categoryKey] ?? "نشاطك"} كما تريده أن يظهر للناس؟ اكتب مثلًا: «مطعمي اسمه سمراء للمشاوي». لم يُنشأ شيء بعد.`);
+      if (!intent.displayName) return blank(`ما اسم ${intent.categoryKey !== "OTHER" && BUSINESS_CATEGORIES[intent.categoryKey] ? BUSINESS_CATEGORIES[intent.categoryKey] : "نشاطك"} كما تريده أن يظهر للناس؟ اكتب مثلًا: «مطعمي اسمه سمراء للمشاوي». لم يُنشأ شيء بعد.`);
       const idempotencyKey = `conv:${createHash("sha256").update(`${input.conversationId}:${normalizeBusinessText(intent.displayName)}`).digest("hex").slice(0, 40)}`;
       const { created, business } = await createBusinessDraft(actorId, market, { displayName: intent.displayName, categoryKey: intent.categoryKey, idempotencyKey });
       const next = business.missingInfo.length ? `للتحقق أحتاج: ${business.missingInfo.join(" و")}، ثم صورة ${documentRequirementLabel(business)}.` : `للتحقق أحتاج صورة ${documentRequirementLabel(business)}.`;

@@ -118,6 +118,15 @@ export function businessIntent(message: string, inContext: boolean): BusinessInt
   }
   if (STATUS_EXPLICIT.test(text) || (inContext && STATUS_IN_CONTEXT.test(text))) return { kind: "STATUS" };
   if (UPLOAD.test(text) && (inContext || /(?:سجل|رخصه)/u.test(text))) return { kind: "UPLOAD_DOCUMENT", documentKind: documentKindOf(text) };
+  // E2E finding: answering Jassim's «ما اسم نشاطك؟» with «متجري اسمه …» is the introduction itself.
+  const possessive = inContext ? /^\s*\S{2,20}ي\s+(?:اسمه|اسمها)\s+(.+)$/u.exec(message.trim()) : null;
+  if (possessive) {
+    const rest = possessive[1]!;
+    const stop = NAME_STOP.exec(rest);
+    const candidate = (stop ? rest.slice(0, stop.index) : rest).replace(/^[«"']|[»"']$/gu, "").trim();
+    const displayName = candidate.length >= 2 && candidate.length <= 60 ? candidate : undefined;
+    if (displayName) return { kind: "INTRODUCE", categoryKey: categoryOf(text), displayName };
+  }
   if (inContext) {
     const info = infoFrom(message, text);
     if (info) return info;

@@ -3775,6 +3775,55 @@ await test("catalog readers (DINAR_CONNECT_CATALOG_READERS): a large page, Shopi
   }
 });
 
+await test("E2E fixes: a store-registration claim without a receipt is withheld; status phrasings and the inline business path (DINAR_CONNECT_LINK_INLINE_BUSINESS)", async () => {
+  const { claimsMarketplaceAction } = await import("../src/ai/action-receipts");
+  const { linkFlowIntent } = await import("../src/ai/connect-store-link-turn");
+  const { businessIntent } = await import("../src/ai/business-intent");
+  for (const claim of ["تم تسجيل اسم متجرك بنجاح.", "تم حفظ اسم متجرك «متجر اختبار».", "سجّلت متجرك في جاسم.", "تم ربط موقعك بجاسم."])
+    assert.equal(claimsMarketplaceAction(claim), true, claim);
+  for (const plain of ["سيتم تسجيل متجرك بعد مراجعتك.", "هل تريد تسجيل متجرك؟", "لم يُنشأ شيء بعد."])
+    assert.equal(claimsMarketplaceAction(plain), false, plain);
+
+  const previous = process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS;
+  try {
+    delete process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS;
+    assert.equal(linkFlowIntent("وش وضع متجري في جاسم"), undefined, "flag off: unchanged");
+    process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS = "true";
+    for (const ask of ["وش وضع متجري في جاسم", "ما هي حالة نشاطي التجاري", "حالة ربط متجري", "حالة متجري (في جاسم)"])
+      assert.deepEqual(linkFlowIntent(ask), { kind: "STATUS" }, ask);
+    assert.equal(linkFlowIntent("ما حالة الطقس"), undefined);
+
+    // «ما اسم نشاطك؟» answered with «متجري اسمه …» creates the draft (in the business context only).
+    const named = businessIntent("متجري اسمه بيت الاختبار", true);
+    assert.equal(named?.kind, "INTRODUCE");
+    assert.equal((named as { displayName?: string }).displayName, "بيت الاختبار");
+    assert.notEqual(businessIntent("سجّل نشاطي التجاري", false), undefined, "the card's button starts registration in the chat");
+
+    const { linkScanSurface } = await import("../src/connect/link-flow");
+    const scan = JSON.stringify(linkScanSurface({ hostname: "inline.shop.example", hasBusiness: false, inlineBusiness: true } as never));
+    assert.match(scan, /سجّل نشاطي التجاري/u);
+    assert.doesNotMatch(scan, /"path":"\/connect"/u, "no circular hand-off to the /connect page");
+
+    const fresh = await register("inline-business");
+    const conversation = await call("/ai/conversations", fresh, {});
+    const say = async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, fresh, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      return String(done?.assistantMessage?.body ?? turn.text.slice(0, 400));
+    };
+    const ask = await say("سجّل نشاطي التجاري");
+    assert.match(ask, /مسودة نشاطك.*الاسم التجاري/su, ask);
+    assert.doesNotMatch(ask, /نشاط آخر/u);
+    const named2 = await say("متجري اسمه الربط المباشر");
+    assert.match(named2, /نوع النشاط|الربط المباشر/u, named2);
+    assert.doesNotMatch(named2, /تم تسجيل اسم متجرك/u);
+    const [draft] = await db.select().from(businessOperatingProfiles).where(eq(businessOperatingProfiles.ownerUserId, fresh.id));
+    assert.equal(draft?.displayName, "الربط المباشر", "the name reached the server-side draft, not only the reply");
+  } finally {
+    if (previous === undefined) delete process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS; else process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS = previous;
+  }
+});
+
 await test("site-ownership review: with DINAR_CONNECT_SITE_REVIEW a verified site plus the admin's partner review is enough, without business documents", async () => {
   const { connectBusinessEligible } = await import("../src/connect/partners");
   // Pure: document-verified always; with the flag any business the admin has not rejected or suspended.
