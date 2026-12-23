@@ -12,7 +12,7 @@ import { recordCatalogChange } from "../lib/deal-payments/admin";
 import { dealPaymentsEnabled, dealTermsEnabled } from "../lib/deal-payments/flag";
 import { adminDecideClassification, CLASSIFICATION_LABELS_AR, declareSellerClassification, resolveSellerClassification } from "../lib/seller-classification";
 import { db } from "@workspace/db";
-import { adminSetDealStatus, applyDealAction, applyTermsAction, dealCardFor, dealInstructions, sellerMethodsView, setSellerMethods } from "../lib/deal-payments/service";
+import { adminSetDealStatus, applyConnectDealAction, applyDealAction, applyTermsAction, connectDealCard, connectDealInstructions, connectSellerDeals, dealCardFor, dealInstructions, sellerMethodsView, setSellerMethods } from "../lib/deal-payments/service";
 
 const router = Router();
 const id = (value: unknown) => String(value).slice(0, 80);
@@ -116,6 +116,22 @@ router.get("/orders/:id/deal-card/instructions", enabled, requireAuth, noStore, 
 router.post("/orders/:id/deal-card/actions", enabled, requireAuth, noStore, async (req, res) => {
   const body = z.object({ action: Action, expectedVersion: z.number().int().positive().optional() }).strict().parse(req.body);
   res.json(await applyDealAction({ actorId: req.actor!.id, orderId: id(req.params.id), market: await marketFor(req), action: body.action, expectedVersion: body.expectedVersion }));
+});
+
+// Jassim Connect orders (0125): cash on delivery or the business's own CliQ, after the business's own
+// system accepted the order. Same actions and checks as a marketplace order; the flag is checked inside.
+router.get("/connect/action-confirmations/:id/deal-payment", requireAuth, noStore, async (req, res) => {
+  res.json(await connectDealCard({ actorId: req.actor!.id, confirmationId: id(req.params.id), market: await marketFor(req) }));
+});
+router.get("/connect/action-confirmations/:id/deal-payment/instructions", requireAuth, noStore, async (req, res) => {
+  res.json(await connectDealInstructions({ actorId: req.actor!.id, confirmationId: id(req.params.id), market: await marketFor(req) }));
+});
+router.post("/connect/action-confirmations/:id/deal-payment", requireAuth, noStore, async (req, res) => {
+  const body = z.object({ action: Action, expectedVersion: z.number().int().positive().optional() }).strict().parse(req.body);
+  res.json(await applyConnectDealAction({ actorId: req.actor!.id, confirmationId: id(req.params.id), market: await marketFor(req), action: body.action, expectedVersion: body.expectedVersion }));
+});
+router.get("/connect/deal-payments", requireAuth, noStore, async (req, res) => {
+  res.json({ cards: await connectSellerDeals({ actorId: req.actor!.id, market: await marketFor(req) }) });
 });
 
 // P2 consolidated agreement: propose a version (place/time are the party's own words) or approve the current one.

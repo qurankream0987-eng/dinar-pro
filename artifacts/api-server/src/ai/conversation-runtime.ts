@@ -1382,6 +1382,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     const { connectEnabled } = await import("../connect/access-gate");
     if (connectEnabled() && connectJoinIntent(context.message)) return (await connectJoinTurn({ market: context.market })) as never;
   }
+  // «مدفوعات طلبات متجري»: the business's Connect orders awaiting its word on COD or CliQ (DINAR_CONNECT_DEAL_PAYMENTS).
+  if (!options.planStep && !context.imageObjectPaths?.length) {
+    const { executeConnectDealPaymentsTurn } = await import("./connect-deal-payments-turn");
+    const deals = await executeConnectDealPaymentsTurn({ actorId: context.actorId, market: context.market, message: context.message });
+    if (deals) {
+      options.onToolSelected?.(deals.tool);
+      return deals as never;
+    }
+  }
   // «اربط متجري <رابط>» / «تحقق من <نطاق>»: one store-link card in the chat (DINAR_CONNECT_STORE_LINK),
   // before the G1 provider phrases that share the words «اربط متجري» but carry no address.
   if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {

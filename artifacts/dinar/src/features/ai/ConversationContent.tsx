@@ -53,6 +53,7 @@ import { isProviderPayload } from "./provider-types";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
 import { PlanRecommendationCard, isPlanRecommendation } from "./PlanRecommendationCard";
 import { StoreLinkCard, isStoreLink } from "./StoreLinkCard";
+import { ConnectDealPaymentPanel, isConnectDealCard } from "./smart-store/ConnectDealPaymentPanel";
 import type { LocationSubmission } from "./delivery-types";
 
 function isPolicyReview(value: unknown): value is PolicyReview {
@@ -1192,6 +1193,13 @@ function ResultBlock({
   if (block.type === "SURFACE" && block.payload.surface === "ADVICE")
     return (
       <>
+        {Array.isArray((block.payload.advice as { connectDeals?: unknown } | undefined)?.connectDeals) && (
+          <div className="mt-3 max-w-xl space-y-3" data-testid="connect-deals">
+            {((block.payload.advice as { connectDeals: unknown[] }).connectDeals).filter(isConnectDealCard).map((card) => (
+              <ConnectDealPaymentPanel key={card.confirmationId} confirmationId={card.confirmationId} initial={card} active={Boolean(activeWorkflow)} />
+            ))}
+          </div>
+        )}
         {isStoreLink((block.payload.advice as { storeLink?: unknown } | undefined)?.storeLink) && (
           <StoreLinkCard card={(block.payload.advice as { storeLink: Parameters<typeof StoreLinkCard>[0]["card"] }).storeLink} />
         )}

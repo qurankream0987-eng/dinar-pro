@@ -10,7 +10,13 @@
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import {
+  businessProfiles,
+  connectActionConfirmations,
+  connectIntegrations,
+  connectPartners,
+  connectTools,
   db,
+  markets,
   dealPaymentAgreements,
   dealPaymentEvents,
   conversations,
@@ -23,7 +29,7 @@ import {
   users,
 } from "@workspace/db";
 import { approveTerms, DealTermsError, proposeTerms, TERMS_RECORD_NOTICE, termsView } from "./terms";
-import { dealPaymentsEnabled } from "./flag";
+import { connectDealPaymentsEnabled, dealPaymentsEnabled } from "./flag";
 import { recommendPayment } from "./recommend";
 import { definitionFor, isDeclared, METHODS, methodLabel, methodStanding, negotiable, offerableMethods, resolveCountry, STANDING_LABELS_AR, type InstructionField, type ResolvedCountry, type ResolvedMethod } from "./catalog";
 
@@ -49,6 +55,40 @@ const NEGOTIATING = new Set(["DRAFT", "WAITING_FOR_SELLER", "WAITING_FOR_BUYER",
 const AGREED = new Set(["AWAITING_PAYMENT", "COD_PENDING_DELIVERY", "PAYMENT_METHOD_CONFIRMED"]);
 const SETTLED = new Set(["SELLER_CONFIRMED_RECEIPT", "COD_COLLECTED", "COMPLETED"]);
 const DELIVERY_METHODS = new Set(["SELLER_DELIVERY", "COURIER", "EXTERNAL_PROVIDER"]);
+
+/**
+ * What is being paid for (0125): a marketplace order, or an order a Jassim Connect business accepted
+ * in its own system after the buyer confirmed it. Either way the money goes straight from the buyer
+ * to the seller; the agreement only records each party's own statements.
+ */
+/** Connect orders settle only by cash on delivery or the business's own CliQ (or the store's own payment page, outside this agreement). */
+const CONNECT_METHODS = new Set(["COD", "CLIQ"]);
+type DealSubject = {
+  kind: "ORDER" | "CONNECT";
+  id: string;
+  marketId: string;
+  countryCode: string;
+  currencyCode: string;
+  buyerId: string;
+  sellerId: string;
+  open: boolean;
+  order?: Order;
+};
+const orderSubject = (order: Order): DealSubject => ({
+  kind: "ORDER",
+  id: order.id,
+  marketId: order.marketId,
+  countryCode: order.countryCode,
+  currencyCode: order.currencyCode,
+  buyerId: order.buyerId,
+  sellerId: order.sellerId,
+  open: OPEN_ORDER.has(order.status),
+  order,
+});
+const subjectWhere = (subject: DealSubject) =>
+  subject.kind === "ORDER" ? eq(dealPaymentAgreements.orderId, subject.id) : eq(dealPaymentAgreements.connectConfirmationId, subject.id);
+const subjectColumns = (subject: DealSubject) =>
+  subject.kind === "ORDER" ? { orderId: subject.id, connectConfirmationId: null } : { orderId: null, connectConfirmationId: subject.id };
 
 export const STATUS_LABELS_AR: Record<string, string> = {
   DRAFT: "مسودة",
@@ -211,15 +251,15 @@ function clean(instructions?: Partial<Record<string, string>>) {
  * now, narrowed by any listing-level restriction on every item (multi-item orders take the
  * intersection). A listing published before this system with legacy CASH_DIRECT counts as cash.
  */
-async function acceptedFor(tx: any, order: Order): Promise<string[]> {
-  const country = await resolveCountry(order.countryCode, tx);
-  const allowed = (code: string) => negotiable(methodStanding(country, code, order.currencyCode));
+async function acceptedFor(tx: any, subject: DealSubject): Promise<string[]> {
+  const country = await resolveCountry(subject.countryCode, tx);
+  const allowed = (code: string) => negotiable(methodStanding(country, code, subject.currencyCode));
   const rows = await tx
     .select({ code: sellerPaymentMethods.methodCode })
     .from(sellerPaymentMethods)
-    .where(and(eq(sellerPaymentMethods.sellerId, order.sellerId), eq(sellerPaymentMethods.marketId, order.marketId), eq(sellerPaymentMethods.paused, false)));
+    .where(and(eq(sellerPaymentMethods.sellerId, subject.sellerId), eq(sellerPaymentMethods.marketId, subject.marketId), eq(sellerPaymentMethods.paused, false)));
   let accepted: string[] = rows.map((r: { code: string }) => r.code);
-  const items = (Array.isArray(order.data?.items) ? order.data.items : []) as { listingId?: string; paymentMethods?: string[] }[];
+  const items = (Array.isArray(subject.order?.data?.items) ? subject.order!.data.items : []) as { listingId?: string; paymentMethods?: string[] }[];
   if (!accepted.length && items.length && items.every((item) => item.paymentMethods?.includes("CASH_DIRECT"))) accepted = ["CASH_IN_PERSON", "COD"];
   const listingIds = [...new Set(items.map((i) => i.listingId).filter((id): id is string => typeof id === "string"))];
   if (listingIds.length) {
@@ -229,6 +269,7 @@ async function acceptedFor(tx: any, order: Order): Promise<string[]> {
       if (Array.isArray(restriction) && restriction.length) accepted = accepted.filter((code) => restriction.includes(code));
     }
   }
+  if (subject.kind === "CONNECT") accepted = accepted.filter((code) => CONNECT_METHODS.has(code));
   return accepted.filter(allowed);
 }
 
@@ -238,12 +279,12 @@ async function lockOrder(tx: any, orderId: string, actorId: string, marketId: st
   return { order, role: order.buyerId === actorId ? "BUYER" : "SELLER" };
 }
 
-async function lockAgreement(tx: any, order: Order): Promise<Agreement> {
-  const [existing] = await tx.select().from(dealPaymentAgreements).where(eq(dealPaymentAgreements.orderId, order.id)).for("update");
+async function lockAgreement(tx: any, subject: DealSubject): Promise<Agreement> {
+  const [existing] = await tx.select().from(dealPaymentAgreements).where(subjectWhere(subject)).for("update");
   if (existing) {
     // Until a method is agreed, the seller's current preferences are what the buyer sees.
     if (existing.status === "WAITING_FOR_BUYER" || existing.status === "WAITING_FOR_SELLER") {
-      const accepted = await acceptedFor(tx, order);
+      const accepted = await acceptedFor(tx, subject);
       const status = accepted.length ? "WAITING_FOR_BUYER" : "WAITING_FOR_SELLER";
       if (JSON.stringify(accepted) !== JSON.stringify(existing.acceptedMethods) || status !== existing.status) {
         const [updated] = await tx
@@ -256,34 +297,46 @@ async function lockAgreement(tx: any, order: Order): Promise<Agreement> {
     }
     return existing;
   }
-  const accepted = await acceptedFor(tx, order);
+  const accepted = await acceptedFor(tx, subject);
   const id = randomUUID();
   const status = accepted.length ? "WAITING_FOR_BUYER" : "WAITING_FOR_SELLER";
   const [created] = await tx
     .insert(dealPaymentAgreements)
     .values({
       id,
-      orderId: order.id,
-      marketId: order.marketId,
-      countryCode: order.countryCode,
-      currencyCode: order.currencyCode,
-      buyerId: order.buyerId,
-      sellerId: order.sellerId,
+      ...subjectColumns(subject),
+      marketId: subject.marketId,
+      countryCode: subject.countryCode,
+      currencyCode: subject.currencyCode,
+      buyerId: subject.buyerId,
+      sellerId: subject.sellerId,
       acceptedMethods: accepted,
       status,
     })
     .onConflictDoNothing()
     .returning();
   if (!created) {
-    const [raced] = await tx.select().from(dealPaymentAgreements).where(eq(dealPaymentAgreements.orderId, order.id)).for("update");
+    const [raced] = await tx.select().from(dealPaymentAgreements).where(subjectWhere(subject)).for("update");
     return raced;
   }
-  await tx.insert(dealPaymentEvents).values({ id: randomUUID(), agreementId: id, orderId: order.id, actorRole: "SYSTEM", event: "CREATED", toStatus: status, detail: { acceptedMethods: accepted } });
+  await tx.insert(dealPaymentEvents).values({ id: randomUUID(), agreementId: id, ...subjectColumns(subject), actorRole: "SYSTEM", event: "CREATED", toStatus: status, detail: { acceptedMethods: accepted } });
   return created;
 }
 
 type CodCheck = { available: boolean; reason?: string };
-async function codAvailability(tx: any, order: Order): Promise<CodCheck> {
+async function codAvailability(tx: any, subject: DealSubject): Promise<CodCheck> {
+  if (subject.kind === "CONNECT") {
+    // The business delivers through its own system; Jassim holds no delivery record or destination
+    // for it, so area limits cannot be checked here and are not guessed.
+    const [profile] = await tx
+      .select({ codAreas: sellerPaymentMethods.codAreas })
+      .from(sellerPaymentMethods)
+      .where(and(eq(sellerPaymentMethods.sellerId, subject.sellerId), eq(sellerPaymentMethods.marketId, subject.marketId), eq(sellerPaymentMethods.methodCode, "COD")));
+    return (profile?.codAreas ?? []).length
+      ? { available: false, reason: "حدد النشاط مناطق للدفع عند الاستلام، وطلب المتجر لا يحمل موقع تسليم يتحقق منه جاسم؛ اختر طريقة أخرى أو اسأل النشاط." }
+      : { available: true };
+  }
+  const order = subject.order!;
   const [fulfilment] = await tx.select().from(orderFulfillments).where(eq(orderFulfillments.orderId, order.id));
   if (!fulfilment || ["CANCELLED", "FAILED"].includes(fulfilment.status)) return { available: false, reason: "اختر طريقة توصيل أولًا؛ الدفع عند الاستلام يحتاج توصيلًا." };
   if (!DELIVERY_METHODS.has(fulfilment.method)) return { available: false, reason: "الدفع عند الاستلام متاح مع التوصيل فقط، لا مع الاستلام الشخصي." };
@@ -324,13 +377,14 @@ async function record(tx: any, agreement: Agreement, actor: { id: string | null;
   if (note) {
     const labelText = methodLabel(String(detail.method ?? agreement.proposedMethod ?? agreement.agreedMethod ?? ""), (detail.label as string | null) ?? agreement.proposedLabel ?? agreement.agreedLabel);
     const body = note({ ...detail, labelText }, actor.role);
-    const [thread] = await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.orderId, agreement.orderId)).limit(1);
+    const [thread] = agreement.orderId ? await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.orderId, agreement.orderId)).limit(1) : [];
     if (body && thread) await tx.insert(messages).values({ id: randomUUID(), conversationId: thread.id, body });
   }
   await tx.insert(dealPaymentEvents).values({
     id: randomUUID(),
     agreementId: agreement.id,
     orderId: agreement.orderId,
+    connectConfirmationId: agreement.connectConfirmationId,
     actorId: actor.id,
     actorRole: actor.role,
     event,
@@ -368,12 +422,21 @@ export type DealAction =
  * when given, refuses an action taken on a card that is no longer current.
  */
 export async function applyDealAction(input: { actorId: string; orderId: string; market: MarketRef; action: DealAction; expectedVersion?: number }) {
-  const result = await db.transaction(async (tx) => {
+  const result = await runDealAction(input, async (tx) => {
     const { order, role } = await lockOrder(tx, input.orderId, input.actorId, input.market.id);
+    return { subject: orderSubject(order), role };
+  });
+  return { message: result.message, card: await dealCard({ actorId: input.actorId, orderId: input.orderId, market: input.market }) };
+}
+
+type SubjectLock = (tx: any) => Promise<{ subject: DealSubject; role: Role }>;
+async function runDealAction(input: { actorId: string; action: DealAction; expectedVersion?: number }, lock: SubjectLock) {
+  return db.transaction(async (tx) => {
+    const { subject: order, role } = await lock(tx);
     let agreement = await lockAgreement(tx, order);
     if (input.expectedVersion !== undefined && input.expectedVersion !== agreement.version)
       reject(409, "AGREEMENT_CHANGED", "تغيّرت بطاقة الصفقة منذ عرضها؛ راجع الحالة الحالية.");
-    if (!OPEN_ORDER.has(order.status) && input.action.type !== "CANCEL") reject(409, "ORDER_CLOSED", "الطلب مغلق؛ لا يمكن تعديل اتفاق الدفع.");
+    if (!order.open && input.action.type !== "CANCEL") reject(409, "ORDER_CLOSED", "الطلب مغلق؛ لا يمكن تعديل اتفاق الدفع.");
     if (agreement.status === "CANCELLED") reject(409, "AGREEMENT_CANCELLED", "اتفاق الدفع ملغى.");
     const actor = { id: input.actorId, role };
     const action = input.action;
@@ -385,6 +448,8 @@ export async function applyDealAction(input: { actorId: string; orderId: string;
           reject(409, "PAYMENT_ALREADY_REPORTED", "لا يمكن تغيير طريقة الدفع بعد الإبلاغ عن الدفع أو تأكيده.");
         const definition = definitionFor(action.method, action.customLabel);
         if (!definition) reject(400, "UNKNOWN_METHOD", "طريقة الدفع غير معروفة.");
+        if (order.kind === "CONNECT" && !CONNECT_METHODS.has(action.method))
+          reject(409, "CONNECT_METHOD_NOT_OFFERED", "طلبات المتاجر المربوطة تُدفع عند الاستلام أو عبر CliQ النشاط أو صفحة دفع المتجر نفسه.");
         if ((action.method === "OTHER_AGREED" || isDeclared(action.method)) && !action.customLabel?.trim() && !agreement.acceptedMethods.includes(action.method))
           reject(400, "CUSTOM_LABEL_REQUIRED", "اكتب اسم الوسيلة التي تقترحها.");
         const country = await resolveCountry(order.countryCode, tx);
@@ -526,7 +591,6 @@ export async function applyDealAction(input: { actorId: string; orderId: string;
     }
     return { agreement, message };
   });
-  return { message: result.message, card: await dealCard({ actorId: input.actorId, orderId: input.orderId, market: input.market }) };
 }
 
 async function sellerInstructions(tx: any, agreement: Agreement) {
@@ -562,12 +626,12 @@ export async function adminSetDealStatus(input: { adminId: string; orderId: stri
 export async function dealCard(input: { actorId: string; orderId: string; market: MarketRef }) {
   return db.transaction(async (tx) => {
     const { order, role } = await lockOrder(tx, input.orderId, input.actorId, input.market.id);
-    let agreement = await lockAgreement(tx, order);
+    let agreement = await lockAgreement(tx, orderSubject(order));
     const scale = order.minorUnitScale;
     const money = (minor: number) => (minor / 10 ** scale).toFixed(scale);
     const country = await resolveCountry(order.countryCode, tx);
     const offerable = offerableMethods(country, order.currencyCode);
-    const cod = await codAvailability(tx, order);
+    const cod = await codAvailability(tx, orderSubject(order));
     const [fulfilment] = await tx.select().from(orderFulfillments).where(eq(orderFulfillments.orderId, order.id));
     const [buyer] = await tx.select({ name: users.displayName }).from(users).where(eq(users.id, order.buyerId));
     const orderClosed = !OPEN_ORDER.has(order.status);
@@ -857,4 +921,174 @@ export async function dealTermsCard(input: { actorId: string; orderId: string; m
       notice: TERMS_RECORD_NOTICE,
     };
   });
+}
+
+// ── Jassim Connect orders (0125, behind DINAR_CONNECT_DEAL_PAYMENTS) ─────────────────────────────
+//
+// After the buyer confirmed an order and the business's own system accepted it, the buyer and the
+// business agree here on cash on delivery or the business's own CliQ. The buyer pays the business
+// directly; the buyer's «دفعت» stays a claim, and only the business's owner confirms receipt or
+// cash collected. Jassim never receives, holds or verifies the money.
+
+const ORDER_CAPABILITIES = new Set(["CREATE", "BOOK", "PAY", "SCHEDULE"]);
+const CONNECT_NOTICE =
+  "الدفع يتم مباشرة بينك وبين النشاط: عند الاستلام أو عبر CliQ النشاط. جاسم لا يستلم المبلغ ولا يحتفظ به ولا يتحقق من أي تحويل؛ «دفعت» إبلاغ من المشتري، والتأكيد من النشاط وحده.";
+
+function connectFlag() {
+  if (!connectDealPaymentsEnabled()) reject(404, "CONNECT_DEAL_PAYMENTS_DISABLED", "الدفع عند الاستلام وCliQ لطلبات المتاجر غير مفعّل.");
+}
+
+async function lockConnectSubject(tx: any, confirmationId: string, actorId: string, marketId: string): Promise<{ subject: DealSubject; role: Role; businessName: string; storeAmount: { amountMinor: number; currencyCode: string } | null; minorUnitScale: number }> {
+  const [row] = await tx
+    .select({
+      confirmation: connectActionConfirmations,
+      capability: connectTools.capability,
+      partnerMarket: connectPartners.marketId,
+      ownerId: businessProfiles.ownerUserId,
+      businessName: businessProfiles.displayName,
+      countryCode: markets.countryCode,
+      currencyCode: markets.currencyCode,
+      minorUnitScale: markets.minorUnitScale,
+    })
+    .from(connectActionConfirmations)
+    .innerJoin(connectTools, eq(connectTools.id, connectActionConfirmations.toolId))
+    .innerJoin(connectIntegrations, eq(connectIntegrations.id, connectActionConfirmations.integrationId))
+    .innerJoin(connectPartners, eq(connectPartners.id, connectIntegrations.partnerId))
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .innerJoin(markets, eq(markets.id, connectPartners.marketId))
+    .where(eq(connectActionConfirmations.id, confirmationId))
+    .for("update", { of: connectActionConfirmations });
+  // Strangers, other markets, read-only tools and a business ordering from itself learn nothing.
+  if (!row || row.partnerMarket !== marketId || !ORDER_CAPABILITIES.has(row.capability) || row.confirmation.actorId === row.ownerId) notFound();
+  if (row.confirmation.actorId !== actorId && row.ownerId !== actorId) notFound();
+  if (row.confirmation.status !== "SUCCEEDED") reject(409, "CONNECT_ORDER_NOT_ACCEPTED", "يُتفق على الدفع بعد أن يقبل نظام المتجر الطلب.");
+  const link = row.confirmation.paymentLink as { status?: string; amountMinor?: number; currencyCode?: string } | null;
+  const storeAmount = link && typeof link.amountMinor === "number" && link.currencyCode === row.currencyCode ? { amountMinor: link.amountMinor, currencyCode: row.currencyCode } : null;
+  return {
+    subject: {
+      kind: "CONNECT",
+      id: row.confirmation.id,
+      marketId: row.partnerMarket,
+      countryCode: row.countryCode,
+      currencyCode: row.currencyCode,
+      buyerId: row.confirmation.actorId,
+      sellerId: row.ownerId,
+      open: true,
+    },
+    role: row.confirmation.actorId === actorId ? "BUYER" : "SELLER",
+    businessName: row.businessName,
+    storeAmount,
+    minorUnitScale: row.minorUnitScale,
+  };
+}
+
+export type ConnectDealCard = {
+  kind: "CONNECT_DEAL_PAYMENT";
+  confirmationId: string;
+  viewerRole: Role;
+  businessName: string;
+  status: string;
+  statusLabel: string;
+  version: number;
+  currency: string;
+  /** The store's own figure from its system, when it gave one; never a Jassim total. */
+  storeAmount: { amount: string; source: "STORE" } | null;
+  acceptedMethods: { code: string; label: string; kind: "DIRECT" | "COD"; available: boolean; reason?: string }[];
+  proposal: { code: string; label: string; by: Role; awaiting: Role } | null;
+  agreedMethod: { code: string; label: string; kind: "DIRECT" | "COD" } | null;
+  instructionsAvailable: boolean;
+  instructionFields: string[];
+  payment: { verification: "NONE" | "UNVERIFIED_BUYER_CLAIM" | "SELLER_ATTESTED"; platformVerified: false };
+  actions: string[];
+  notice: string;
+};
+
+export async function connectDealCard(input: { actorId: string; confirmationId: string; market: MarketRef }): Promise<ConnectDealCard> {
+  connectFlag();
+  return db.transaction(async (tx) => {
+    const locked = await lockConnectSubject(tx, input.confirmationId, input.actorId, input.market.id);
+    const { subject, role } = locked;
+    let agreement = await lockAgreement(tx, subject);
+    // The business chose in advance to show its CliQ details to confirmed buyers.
+    if (!agreement.instructionsShared && agreement.agreedMethod && (AGREED.has(agreement.status) || agreement.status === "BUYER_REPORTED_PAID")) {
+      const [profile] = await tx
+        .select()
+        .from(sellerPaymentMethods)
+        .where(and(eq(sellerPaymentMethods.sellerId, subject.sellerId), eq(sellerPaymentMethods.marketId, subject.marketId), eq(sellerPaymentMethods.methodCode, agreement.agreedMethod)));
+      if (profile?.sharePolicy === "CONFIRMED_BUYERS" && Object.keys(profile.instructions ?? {}).length) {
+        await record(tx, agreement, { id: null, role: "SYSTEM" }, "INSTRUCTIONS_SHARED", agreement.status, { method: agreement.agreedMethod, basis: "SELLER_POLICY_CONFIRMED_BUYERS", fields: Object.keys(profile.instructions) });
+        agreement = await update(tx, agreement, { instructionsShared: profile.instructions, instructionsSharedAt: new Date() });
+      }
+    }
+    const cod = await codAvailability(tx, subject);
+    const method = (code: string, label?: string | null) => {
+      const definition = definitionFor(code, label ?? undefined);
+      return { code, label: methodLabel(code, label ?? null), kind: (definition?.kind ?? "DIRECT") as "DIRECT" | "COD" };
+    };
+    const scale = locked.minorUnitScale;
+    const agreedDefinition = agreement.agreedMethod ? definitionFor(agreement.agreedMethod, agreement.agreedLabel ?? undefined) : null;
+    const verification = agreement.status === "BUYER_REPORTED_PAID" || agreement.status === "DISPUTED" ? "UNVERIFIED_BUYER_CLAIM" : SETTLED.has(agreement.status) ? "SELLER_ATTESTED" : "NONE";
+    return {
+      kind: "CONNECT_DEAL_PAYMENT",
+      confirmationId: subject.id,
+      viewerRole: role,
+      businessName: locked.businessName,
+      status: agreement.status,
+      statusLabel: STATUS_LABELS_AR[agreement.status] ?? agreement.status,
+      version: agreement.version,
+      currency: subject.currencyCode,
+      storeAmount: locked.storeAmount ? { amount: (locked.storeAmount.amountMinor / 10 ** scale).toFixed(scale), source: "STORE" } : null,
+      acceptedMethods: (agreement.acceptedMethods as string[]).map((code) => ({ ...method(code), ...(code === "COD" ? { available: cod.available, ...(cod.reason ? { reason: cod.reason } : {}) } : { available: true }) })),
+      proposal: agreement.status === "PAYMENT_METHOD_PROPOSED" && agreement.proposedMethod && agreement.proposedBy
+        ? { code: agreement.proposedMethod, label: methodLabel(agreement.proposedMethod, agreement.proposedLabel), by: agreement.proposedBy as Role, awaiting: (agreement.proposedBy === "BUYER" ? "SELLER" : "BUYER") as Role }
+        : null,
+      agreedMethod: agreement.agreedMethod ? method(agreement.agreedMethod, agreement.agreedLabel) : null,
+      instructionsAvailable: Boolean(agreement.instructionsShared) && agreement.status !== "CANCELLED",
+      instructionFields: role === "SELLER" && agreedDefinition?.kind === "DIRECT" ? [...agreedDefinition.instructionFields] : [],
+      payment: { verification, platformVerified: false },
+      actions: actionsFor(role, agreement.status, agreement, false),
+      notice: CONNECT_NOTICE,
+    } satisfies ConnectDealCard;
+  });
+}
+
+export async function applyConnectDealAction(input: { actorId: string; confirmationId: string; market: MarketRef; action: DealAction; expectedVersion?: number }) {
+  connectFlag();
+  const result = await runDealAction(input, async (tx) => {
+    const { subject, role } = await lockConnectSubject(tx, input.confirmationId, input.actorId, input.market.id);
+    return { subject, role };
+  });
+  return { message: result.message, card: await connectDealCard(input) };
+}
+
+/** The business's CliQ details for this order, shown to its buyer only once the business shared them. */
+export async function connectDealInstructions(input: { actorId: string; confirmationId: string; market: MarketRef }) {
+  connectFlag();
+  return db.transaction(async (tx) => {
+    const { subject, role } = await lockConnectSubject(tx, input.confirmationId, input.actorId, input.market.id);
+    const [agreement] = await tx.select().from(dealPaymentAgreements).where(subjectWhere(subject)).for("update");
+    if (!agreement || !agreement.instructionsShared || !agreement.agreedMethod || agreement.status === "CANCELLED" || !(AGREED.has(agreement.status) || agreement.status === "BUYER_REPORTED_PAID" || agreement.status === "DISPUTED"))
+      reject(404, "INSTRUCTIONS_NOT_AVAILABLE", "لا توجد تعليمات دفع متاحة لك في هذا الطلب.");
+    if (role === "BUYER") await record(tx, agreement!, { id: input.actorId, role }, "INSTRUCTIONS_VIEWED", agreement!.status, { method: agreement!.agreedMethod });
+    return {
+      confirmationId: subject.id,
+      method: { code: agreement!.agreedMethod, label: methodLabel(agreement!.agreedMethod!, agreement!.agreedLabel) },
+      instructions: agreement!.instructionsShared,
+      notice: "حوّل المبلغ بنفسك من تطبيق بنكك إلى CliQ النشاط. جاسم لا ينفذ التحويل ولا يتحقق من وصوله، ولا يطلب منك رمز تحقق أو كلمة مرور.",
+    };
+  });
+}
+
+/** The business owner's open Connect payment agreements, newest first: what awaits their word. */
+export async function connectSellerDeals(input: { actorId: string; market: MarketRef; limit?: number }) {
+  connectFlag();
+  const rows = await db
+    .select({ confirmationId: dealPaymentAgreements.connectConfirmationId, status: dealPaymentAgreements.status, updatedAt: dealPaymentAgreements.updatedAt })
+    .from(dealPaymentAgreements)
+    .where(and(eq(dealPaymentAgreements.sellerId, input.actorId), eq(dealPaymentAgreements.marketId, input.market.id), sql`${dealPaymentAgreements.connectConfirmationId} IS NOT NULL`, inArray(dealPaymentAgreements.status, ["PAYMENT_METHOD_PROPOSED", "AWAITING_PAYMENT", "BUYER_REPORTED_PAID", "COD_PENDING_DELIVERY", "DISPUTED"])))
+    .orderBy(desc(dealPaymentAgreements.updatedAt))
+    .limit(Math.min(Math.max(input.limit ?? 10, 1), 20));
+  const cards: ConnectDealCard[] = [];
+  for (const row of rows) cards.push(await connectDealCard({ actorId: input.actorId, confirmationId: row.confirmationId!, market: input.market }));
+  return cards;
 }

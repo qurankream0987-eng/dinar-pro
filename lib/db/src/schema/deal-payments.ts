@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique } from "drizzle-orm/pg-core";
 import { markets, orders, users } from "./index";
+import { connectActionConfirmations } from "./connect";
 
 /**
  * Deal payment agreement (0081). JassimAI arranges how buyer and seller settle; money never
@@ -71,7 +72,9 @@ export const dealPaymentAgreements = pgTable(
   "deal_payment_agreements",
   {
     id: text("id").primaryKey(),
-    orderId: text("order_id").notNull().references(() => orders.id),
+    /** Exactly one subject (0125): a marketplace order, or an order confirmed in a Connect business's own system. */
+    orderId: text("order_id").references(() => orders.id),
+    connectConfirmationId: text("connect_confirmation_id").references(() => connectActionConfirmations.id),
     marketId: text("market_id").notNull().references(() => markets.id),
     countryCode: text("country_code").notNull(),
     currencyCode: text("currency_code").notNull(),
@@ -92,6 +95,8 @@ export const dealPaymentAgreements = pgTable(
   },
   (t) => [
     unique("deal_payment_agreements_order_unique").on(t.orderId),
+    unique("deal_payment_agreements_connect_unique").on(t.connectConfirmationId),
+    check("deal_payment_agreements_one_subject", sql`(${t.orderId} IS NULL) <> (${t.connectConfirmationId} IS NULL)`),
     index("deal_payment_agreements_seller_idx").on(t.sellerId, t.status),
     index("deal_payment_agreements_buyer_idx").on(t.buyerId, t.status),
     check(
@@ -116,7 +121,8 @@ export const dealPaymentEvents = pgTable(
   {
     id: text("id").primaryKey(),
     agreementId: text("agreement_id").notNull().references(() => dealPaymentAgreements.id),
-    orderId: text("order_id").notNull(),
+    orderId: text("order_id"),
+    connectConfirmationId: text("connect_confirmation_id"),
     actorId: text("actor_id").references(() => users.id),
     actorRole: text("actor_role").notNull(),
     event: text("event").notNull(),
@@ -129,6 +135,7 @@ export const dealPaymentEvents = pgTable(
     index("deal_payment_events_agreement_idx").on(t.agreementId, t.createdAt),
     check("deal_payment_events_actor_role_valid", sql`${t.actorRole} IN ('BUYER', 'SELLER', 'ADMIN', 'SYSTEM')`),
     check("deal_payment_events_admin_reason", sql`${t.actorRole} <> 'ADMIN' OR length(trim(coalesce(${t.detail}->>'reason', ''))) > 0`),
+    check("deal_payment_events_one_subject", sql`(${t.orderId} IS NULL) <> (${t.connectConfirmationId} IS NULL)`),
     check("deal_payment_events_actor_present", sql`${t.actorRole} = 'SYSTEM' OR ${t.actorId} IS NOT NULL`),
   ],
 );
