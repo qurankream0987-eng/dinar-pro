@@ -144,6 +144,8 @@ test("A6: each missing capability is named honestly with an alternative", () => 
   }
   for (const phrase of ["ابحث عن ملابس بنت", "أريد كاميرا تصوير", "ابحث عن صيدلية في خلدا", "أبيع ساعة", "قارن الأول والثاني", "أبي جوال بصور واضحة", "كم سعر الكرتونة؟"])
     assert.equal(unavailableCapability(phrase), undefined, phrase);
+  for (const hire of ["أبي أحد يصمم لي شعارًا لمقهى", "أريد مصمم يصمم لي شعار", "بدي شخص يعدل لي الصور"])
+    assert.equal(unavailableCapability(hire), undefined, `hiring a person is a service search: ${hire}`);
 });
 
 test("A6: in the conversation the honest answer comes without a model or a search", async () => {

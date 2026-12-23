@@ -3791,7 +3791,9 @@ await test("E2E fixes: a store-registration claim without a receipt is withheld;
     process.env.DINAR_CONNECT_LINK_INLINE_BUSINESS = "true";
     for (const ask of ["وش وضع متجري في جاسم", "ما هي حالة نشاطي التجاري", "حالة ربط متجري", "حالة متجري (في جاسم)"])
       assert.deepEqual(linkFlowIntent(ask), { kind: "STATUS" }, ask);
-    assert.equal(linkFlowIntent("ما حالة الطقس"), undefined);
+    for (const ask of ["هل تم تسجيل متجري؟", "تم تسجيل نشاطي التجاري؟", "هل متجري مسجل في جاسم؟", "هل تم ربط موقعي"])
+      assert.deepEqual(linkFlowIntent(ask), { kind: "STATUS" }, ask);
+    for (const other of ["ما حالة الطقس", "سجّل متجري", "أريد تسجيل متجري", "هل تم تسجيل طلبي؟"]) assert.equal(linkFlowIntent(other), undefined, other);
 
     // «ما اسم نشاطك؟» answered with «متجري اسمه …» creates the draft (in the business context only).
     const named = businessIntent("متجري اسمه بيت الاختبار", true);
@@ -3828,6 +3830,8 @@ await test("E2E fixes: a store-registration claim without a receipt is withheld;
     process.env.DINAR_CONNECT_LINK_FLOW = "true";
     setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response("<!doctype html><p>shop</p>", { headers: { "content-type": "text/html" } }) }) });
     try {
+      const status = await say("هل تم تسجيل متجري؟");
+      assert.match(status, /«الربط المباشر» محفوظ كمسودة/u, "the status question sees the draft made in this chat");
       const scanned = await say(`اربط متجري https://${host}`);
       assert.doesNotMatch(scanned, /سجّل نشاطي التجاري هنا/u, scanned);
       const code = await say(`تابع ربط ${host}`);

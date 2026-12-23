@@ -10,7 +10,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { aiUiBlocks, businessProfiles, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
+import { aiUiBlocks, businessOperatingProfiles, businessProfiles, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
 import { connectAccess, connectEnabled } from "../connect/access-gate";
 import { connectStoreLinkEnabled, createConnectSite, registerConnectPartner, verifyConnectSite } from "../connect/partners";
 import { assertConnectTestDependencyInjection, type ConnectDns, type ConnectNetwork } from "../connect/network";
@@ -18,7 +18,7 @@ import { renewConnectSiteChallenge } from "../connect/sites";
 import { connectPublicPreviewEnabled, previewPublicCatalog, type PublicPreview } from "../connect/public-catalog";
 import { detectStoreFromUrlAndSignals } from "../connect/url-auto-connect";
 import { normalizeSearch } from "./search-context";
-import { connectLinkFlowEnabled, linkActivationSurface, linkIntroSurface, linkScanSurface } from "../connect/link-flow";
+import { businessStatusLine, connectLinkFlowEnabled, linkActivationSurface, linkIntroSurface, linkScanSurface } from "../connect/link-flow";
 import { connectDealPaymentsEnabled } from "../lib/deal-payments/flag";
 import type { ToolResult } from "./tool-registry";
 import { ComposedSurfaceSchema } from "@workspace/api-zod/surface-composition";
@@ -159,6 +159,9 @@ export function connectInlineBusinessEnabled(env: NodeJS.ProcessEnv = process.en
   return env.DINAR_CONNECT_LINK_INLINE_BUSINESS?.trim().toLowerCase() === "true";
 }
 
+/** «هل تم تسجيل متجري؟», «هل متجري مسجل؟»: the same status question asked as yes/no. */
+const REGISTERED_QUESTION = /^(?:جاسم\s+)?(?:(?:هل\s+)?(?:(?:تم|صار)\s+(?:تسجيل|ربط|حفظ)|تسجل|انسجل|انربط)\s+(?:متجري|موقعي|نشاطي(?:\s+التجاري)?)|هل\s+(?:متجري|موقعي|نشاطي(?:\s+التجاري)?)\s+(?:مسجل|مربوط|محفوظ))(?:\s+(?:في|على|مع|عند)\s+جاسم(?:\s+كونكت)?)?(?:\s+(?:الان|او\s+لا|ولا\s+لا))?$/u;
+
 export function linkFlowIntent(message: string): { kind: "START" } | { kind: "STATUS" } | { kind: "CONTINUE" | "FIX"; address: string } | undefined {
   const said = words(message);
   const match = DOMAIN.exec(message);
@@ -167,6 +170,7 @@ export function linkFlowIntent(message: string): { kind: "START" } | { kind: "ST
     if (/^(?:جاسم\s+)?(?:ما\s+|شو\s+)?حال[ةه]\s+(?:متجري|موقعي|نشاطي)(?:\s+في\s+جاسم)?$/u.test(said)) return { kind: "STATUS" };
     // E2E finding: other ways owners ask the same thing went to the general model, which then cited records it never read.
     if (connectInlineBusinessEnabled() && /^(?:جاسم\s+)?(?:ما\s+|شو\s+|وش\s+|كيف\s+)?(?:هي\s+)?(?:حال[ةه]|وضع)\s+(?:ربط\s+)?(?:متجري|موقعي|نشاطي(?:\s+التجاري)?)(?:\s+(?:في|على|مع)\s+جاسم(?:\s+كونكت)?)?(?:\s+الان)?$/u.test(said)) return { kind: "STATUS" };
+    if (connectInlineBusinessEnabled() && REGISTERED_QUESTION.test(said)) return { kind: "STATUS" };
     return undefined;
   }
   if (/^(?:جاسم\s+)?تابع\s+(?:ال)?ربط$/u.test(said)) return { kind: "CONTINUE", address: match[0] };
@@ -183,14 +187,21 @@ async function activationTurn(actorId: string, market: Market): Promise<Turn> {
     .from(connectPublicCatalogs).where(and(eq(connectPublicCatalogs.ownerUserId, actorId), eq(connectPublicCatalogs.marketId, market.id)))
     .orderBy(desc(connectPublicCatalogs.observedAt)).limit(1);
   const hostname = site?.hostname ?? catalog?.hostname;
+  // The business registered in the chat lives in its own table and is not a Connect partner until «تابع الربط».
+  const [business] = connectInlineBusinessEnabled()
+    ? await db.select({ name: businessOperatingProfiles.displayName, status: businessOperatingProfiles.status }).from(businessOperatingProfiles)
+      .where(and(eq(businessOperatingProfiles.ownerUserId, actorId), eq(businessOperatingProfiles.marketId, market.id)))
+      .orderBy(desc(businessOperatingProfiles.updatedAt)).limit(1)
+    : [];
   const surface = linkActivationSurface({
     hostname,
     siteVerified: Boolean(site?.status === "VERIFIED" && site.validUntil && site.validUntil.getTime() > Date.now()),
     ...(catalog && (!site || catalog.hostname === site.hostname) ? { catalogStatus: catalog.status, catalogItems: catalog.itemCount } : {}),
     ...(partners[0] ? { partnerStatus: partners[0].status } : {}),
+    ...(business ? { business } : {}),
     inJassimOrders: connectDealPaymentsEnabled(),
   });
-  return withSurface(card(hostname ? `هذه حالة ${hostname} في جاسم الآن.` : "لا يوجد موقع مربوط بعد. اكتب «اربط متجري» مع رابط متجرك.", undefined), surface);
+  return withSurface(card(hostname ? `هذه حالة ${hostname} في جاسم الآن.` : business ? `${businessStatusLine(business)} لم يُربط به موقع بعد؛ لربطه اكتب «اربط متجري» مع رابط متجرك.` : "لا يوجد موقع مربوط بعد. اكتب «اربط متجري» مع رابط متجرك.", undefined), surface);
 }
 
 /** Link flow: right after Jassim asked for the address (intro or «ابدأ الربط»), a bare link is that address. */

@@ -127,6 +127,10 @@ await test("G3b-01 pure: from, to, what and when by fixed code; questions are no
   assert.deepEqual(deliveryRequestOf("ودّي هالكيس لأمي في الزرقاء"), { slots: { DESTINATION: "امي في الزرقاء", ITEM: "الكيس" }, missing: ["ORIGIN"] });
   assert.deepEqual(deliveryRequestOf("جيب لي قهوة من ستاربكس للمكتب الساعة 5")?.slots, { ORIGIN: "ستاربكس", DESTINATION: "المكتب", TIME: "الساعه 5", ITEM: "قهوه" });
   assert.deepEqual(deliveryRequestOf("دليفري من الصيدلية للبيت")?.missing, ["ITEM"]);
+  // «أريد أحد …» alone names no courier: what they do decides.
+  for (const service of ["أريد أحد ينظف بيتي الخميس", "ابي شخص يصلح المكيف اليوم", "بدي حدا يدرس ابني"]) assert.equal(deliveryRequestOf(service), undefined, service);
+  assert.deepEqual(deliveryRequestOf("أريد مندوب")?.missing, ["ORIGIN", "DESTINATION", "ITEM"]);
+  assert.ok(deliveryRequestOf("أريد أحد يوصل"), "a delivery verb keeps it a delivery request");
   for (const other of ["هل فيه توصيل؟", "وصلني الطلب", "خلص وصلني الغرض؟", "وصل لي الطلب من المتجر؟", "ابي ايفون 15", "ارسل لي الصور", "متى توصلون للزرقاء؟", "دينار أبي مندوب يوصل طلبي", "أبي مندوب غيره"])
     assert.equal(deliveryRequestOf(other), undefined, other);
   for (const own of ["دينار أبي مندوب يوصل طلبي", "أبي مندوب غيره"]) assert.equal(connectIntentOf(own), undefined, `the marketplace courier flow keeps «${own}»`);

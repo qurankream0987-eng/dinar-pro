@@ -28,7 +28,10 @@ const fold = (message: string) =>
 // A delivery verb said as a request, or a courier noun with a request verb. A question about a listing
 // («هل فيه توصيل؟») or a report that something arrived («وصلني الطلب») is not one.
 const VERB = String.raw`(?:ودي|وديلي|وصل|وصلي|وصللي|ارسل|ارسلي|اشحن|جيب|جيبلي|يجيب|يجيبلي|يوصل|يوصللي|يودي|يستلم|استلم|يسلم|سلم|ينقل|انقل)`;
-const COURIER = /(?:^|\s)(?:ابي|ابغي|اريد|بدي|احتاج|محتاج|اطلب|اطلبلي)\s+(?:لي\s+)?(?:احد|حدا|شخص|مندوب|دليفري|ديليفري|سايق|سواق)(?:\s|$)|^(?:دليفري|ديليفري|مندوب|توصيل)\s+(?:من|الى|لعند)\s/u;
+const COURIER = /(?:^|\s)(?:ابي|ابغي|اريد|بدي|احتاج|محتاج|اطلب|اطلبلي)\s+(?:لي\s+)?(?:مندوب|دليفري|ديليفري|سايق|سواق)(?:\s|$)|^(?:دليفري|ديليفري|مندوب|توصيل)\s+(?:من|الى|لعند)\s/u;
+// «أريد أحد …» names no courier: it is a delivery request only when what they do is a delivery verb
+// («أريد أحد ينظف بيتي» asks for a cleaner).
+const SOMEONE_TO_DELIVER = new RegExp(String.raw`(?:^|\s)(?:ابي|ابغي|اريد|بدي|احتاج|محتاج|اطلب|اطلبلي)\s+(?:لي\s+)?(?:احد|حدا|شخص)\s+(?:.{0,40}\s)?${VERB}(?:\s|$)`, "u");
 const ACTION = new RegExp(String.raw`(?:^|\s)${VERB}(?:\s+لي)?\s`, "u");
 const NOT_REQUEST = /(?:^|\s)(?:هل|فيه|في\s+عندكم|عندكم)\s+(?:توصيل|دليفري|شحن)(?:\s|$)|(?:^|\s)(?:وصلني|وصلتني|وصلك|وصل)\s+(?:لي\s+)?(?:الطلب|الغرض|الطرد|الشحنه)(?:\s|$)|^(?:هل|متى|ليش|كيف)\s|(?:^|\s)(?:يوصل|يوصللي|توصيل|توصل|وصل|ودي|يودي)\s+(?:لي\s+)?(?:طلبي|طلباتي|طلبيتي|الطلب|طلبيه|الطلبيه)(?:\s|$)|(?:^|\s)(?:لا|ما)\s+(?:استطيع|اقدر|بقدر)(?:\s|$)/u;
 const STOP = String.raw`(?=\s+(?:الساعه|بكره|بكرا|اليوم|الحين|الان|الليله|بعد\s+\d|من\s|الى\s|الي\s|لعند\s|لحد\s|ل\S)|\s*$)`;
@@ -39,7 +42,7 @@ const ITEM_STOP = new Set(["من", "الى", "الي", "لي", "احد", "حدا
 export function deliveryRequestOf(message: string): DeliveryRequest | undefined {
   const text = fold(message);
   if (NOT_REQUEST.test(text) || OWN_ORDER_DELIVERY.test(text)) return undefined;
-  const courier = COURIER.test(text);
+  const courier = COURIER.test(text) || SOMEONE_TO_DELIVER.test(text);
   const action = ACTION.test(text);
   if (!courier && !action) return undefined;
   const slots: DeliveryRequest["slots"] = {};

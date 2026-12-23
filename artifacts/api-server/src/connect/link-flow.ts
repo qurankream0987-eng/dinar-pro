@@ -119,6 +119,8 @@ export type ActivationInput = {
   catalogStatus?: string;
   catalogItems?: number;
   partnerStatus?: string;
+  /** The business registered in the chat, when there is one. */
+  business?: { name: string; status: string };
   inJassimOrders: boolean;
 };
 
@@ -129,11 +131,16 @@ const PARTNER_STATUS: Record<string, string> = {
   APPROVED: "معتمد", PENDING_REVIEW: "بانتظار الاعتماد", DRAFT: "لم يُقدَّم للاعتماد", DOCUMENTS_REQUIRED: "ينقصه مستندات", SUSPENDED: "موقوف", REJECTED: "مرفوض",
 };
 
+const BUSINESS_STATUS: Record<string, string> = { DRAFT: "محفوظ كمسودة", ACTIVE: "مسجّل ونشط", SUSPENDED: "موقوف", CLOSED: "مغلق" };
+export const businessStatusLine = (business: { name: string; status: string }) =>
+  `نشاطك «${business.name.slice(0, 60)}» ${BUSINESS_STATUS[business.status] ?? business.status} في جاسم.`;
+
 /** «حالة متجري في جاسم»: each part's real state; activation is the owner's own step on the Connect page. */
 export function linkActivationSurface(input: ActivationInput): ComposedSurface {
   const approved = input.partnerStatus === "APPROVED";
   const ready = input.siteVerified && approved;
   const rows = [
+    ...(input.business ? [["business", "النشاط في جاسم", `${input.business.name.slice(0, 60)}: ${BUSINESS_STATUS[input.business.status] ?? input.business.status}`]] : []),
     ["link", "ربط الموقع", input.hostname ? (input.siteVerified ? `${input.hostname}: الملكية موثّقة` : `${input.hostname}: لم تُوثَّق الملكية بعد`) : "لا يوجد موقع مربوط"],
     ["catalog", "قراءة المنتجات", input.catalogStatus ? `${input.catalogItems ?? 0} — ${CATALOG_STATUS[input.catalogStatus] ?? input.catalogStatus}` : "لم تُقرأ بعد"],
     ["search", "البحث والاختيار", input.catalogStatus === "LISTED" || approved ? "متاح للمشترين" : "بعد مراجعة جاسم"],

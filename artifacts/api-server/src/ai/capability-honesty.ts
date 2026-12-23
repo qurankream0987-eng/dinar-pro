@@ -53,10 +53,14 @@ const RULES: Array<{ id: UnavailableCapability; pattern: RegExp; answer: string 
   },
 ];
 
+/** «أبي أحد يصمم لي شعارًا», «أريد مصمم …»: hiring a person for image work is a service search, not a request to Jassim. */
+const HIRES_SOMEONE = /(?:^|\s)(?:[أا]بي|[أا]بغ[ىي]|[أا]ريد|بدي|[أا]حتاج|محتاج|[أا]بحث\s+عن|[أا]دور(?:\s+على)?)\s+(?:لي\s+)?(?:[أا]حد[اًا]*|حدا|شخص[اًا]*|مصمم[ةه]?|رسام[ةه]?|مصور[ةه]?)(?=\s|$)/u;
+
 export function unavailableCapability(message: string): { id: UnavailableCapability; answer: string } | undefined {
   const text = message.replace(/\s+/gu, " ").trim();
   if (!text || text.length > 400) return undefined;
-  const rule = RULES.find((candidate) => candidate.pattern.test(text));
+  const hires = HIRES_SOMEONE.test(text);
+  const rule = RULES.find((candidate) => !(hires && (candidate.id === "IMAGE_GENERATION" || candidate.id === "IMAGE_EDITING")) && candidate.pattern.test(text));
   return rule ? { id: rule.id, answer: rule.answer } : undefined;
 }
 
