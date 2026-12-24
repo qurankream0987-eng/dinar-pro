@@ -1,5 +1,5 @@
 import { ExternalLinkAction } from "./ExternalLinkAction";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
   ArrowDownRight, ArrowUpRight, BarChart3, Banknote, Briefcase, Check, Circle, Clock3, CreditCard, Crown, Gauge, Handshake,
@@ -411,6 +411,49 @@ export function ActionRow({ items, onSend }: { items: SurfaceAction[]; onSend?: 
         <SurfaceActionButton key={index} action={action} onSend={onSend} />
       ))}
     </div>
+  );
+}
+
+/** One public site address, with or without https://; undefined for anything else. An Arabic domain is sent in its Latin form. */
+export const linkAddress = (typed: string): string | undefined => {
+  const address = typed.trim();
+  if (!address || address.length > 300 || /\s/u.test(address)) return undefined;
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:/iu.test(address) && !/^[^/:]+:\d/u.test(address) ? address : `https://${address}`);
+    if (!/^https?:$/u.test(url.protocol) || !/^(?:[a-z0-9-]+\.)+[a-z]{2,24}$/u.test(url.hostname)) return undefined;
+    return /^[\x21-\x7e]+$/u.test(address) ? address : url.href;
+  } catch {
+    return undefined;
+  }
+};
+
+export function LinkInput({ label, placeholder, submitLabel, messagePrefix, testId, onSend }: Omit<Section<"linkInput">, "type"> & { onSend: (text: string) => void }) {
+  const [typed, setTyped] = useState("");
+  const [refused, setRefused] = useState(false);
+  const id = useId();
+  return (
+    <form
+      className="ds-link-input"
+      noValidate
+      data-testid={testId}
+      onSubmit={(event) => {
+        event.preventDefault();
+        const address = linkAddress(typed);
+        setRefused(!address);
+        if (!address) return;
+        setTyped("");
+        onSend(`${messagePrefix} ${address}`);
+      }}
+    >
+      <label htmlFor={id}>{label}</label>
+      <div>
+        <input id={id} type="url" inputMode="url" dir="ltr" autoCapitalize="none" autoComplete="url" spellCheck={false} maxLength={300}
+          placeholder={placeholder} value={typed} aria-invalid={refused || undefined} aria-describedby={refused ? `${id}-error` : undefined}
+          onChange={(event) => { setTyped(event.target.value); setRefused(false); }} />
+        <Button type="submit" size="sm">{submitLabel}</Button>
+      </div>
+      {refused && <p id={`${id}-error`} role="alert">اكتب رابطًا كاملًا، مثل https://mystore.com</p>}
+    </form>
   );
 }
 

@@ -335,6 +335,15 @@ export const SurfaceSectionSchema = z.discriminatedUnion("type", [
   /** PENDING states that a reviewed action has not happened yet. */
   z.object({ type: z.literal("notice"), tone: z.enum([...SURFACE_TONES, "PENDING"]), text: paragraph, testId: testId.optional() }).strict(),
   z.object({ type: z.literal("actions"), items: z.array(SurfaceActionSchema).min(1).max(6) }).strict(),
+  /** One field for a site address. Its button sends `messagePrefix` and the address as the person's own chat message. */
+  z.object({
+    type: z.literal("linkInput"),
+    label: short,
+    placeholder: short,
+    submitLabel: short,
+    messagePrefix: z.string().trim().min(1).max(60),
+    testId: testId.optional(),
+  }).strict(),
 ]);
 export type SurfaceSection = z.infer<typeof SurfaceSectionSchema>;
 
