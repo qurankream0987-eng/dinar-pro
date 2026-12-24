@@ -1,3 +1,4 @@
+import { InstallAppCard } from "@/components/InstallAppCard";
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { PushSettingsCard } from "../components/PushSettingsCard";
 import { Link, useSearch } from "wouter";
@@ -360,6 +361,7 @@ export function SettingsPage() {
       </ListGroup>
 
       <EmailNotificationsSettings />
+      <InstallAppCard />
       <PushSettingsCard />
 
       <AdPersonalizationSettings />

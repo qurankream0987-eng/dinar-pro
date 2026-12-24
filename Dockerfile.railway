@@ -61,6 +61,9 @@ ARG VITE_JASSIM_LOOK=""
 ENV VITE_JASSIM_LOOK=$VITE_JASSIM_LOOK
 ARG VITE_JASSIM_HOME_CONNECT=""
 ENV VITE_JASSIM_HOME_CONNECT=$VITE_JASSIM_HOME_CONNECT
+# Jassim as an installable app (manifest, offline page); off unless "true".
+ARG VITE_JASSIM_APP=""
+ENV VITE_JASSIM_APP=$VITE_JASSIM_APP
 
 RUN pnpm --filter @workspace/dinar run build \
   && pnpm --filter @workspace/api-server run build
