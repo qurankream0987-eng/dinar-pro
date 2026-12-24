@@ -12,6 +12,7 @@
  */
 import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
 import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, heardOnly } from "./fast-call";
+import { leanAnswerTool, leanInstructions, leanPrompt } from "./lean-prompt";
 import { compressConversationWindow } from "./context-compressor";
 import { hashStaticPrefix } from "./prompt-cache-layout";
 import { DRAWING_INSTRUCTION, explainDrawings } from "./explain-drawings";
@@ -881,7 +882,7 @@ const forCall = (message: string, context: ModelContext) =>
  */
 export function modelMessagesFor(message: string, context: ModelContext): ModelMessage[] {
   const history = conversationHistory(context, message);
-  const systemInstructions = [
+  const instructions = [
     forCall(message, context) ? callInstructions(SYSTEM_PROMPT) : SYSTEM_PROMPT,
     // Dialect guidance for every model call, so the LEGACY model fallback gets it too (not only MODEL_FIRST).
     DIALECT_GUIDANCE,
@@ -891,6 +892,14 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
       ? "You may call one of the listed DINAR read-only tools to obtain current, server-authorized facts. After each result, either make another allowed read or return the normal structured response. Never claim a tool succeeded before its result is returned. Never use tools to change data, send messages, publish, approve, pay, or purchase."
       : "",
   ].filter(Boolean).join("\n");
+  const systemInstructions = leanPrompt()
+    ? leanInstructions(instructions, {
+        employee: Boolean(context.serverContext?.sellerEmployee),
+        digest: Boolean(history.digest),
+        listing: Boolean(context.sellerListing),
+        page: (context.toolFeedback ?? []).some((entry) => entry.tool === "readWebPage"),
+      })
+    : instructions;
   const memory = context.conversationMemory?.slice(0, MAX_CONVERSATION_MEMORY_CHARS).trim();
   return [
     { role: "system", content: systemInstructions },
@@ -989,7 +998,8 @@ export async function interpretWithModel(
   // An owner-configured fallback model is tried once after the primary failed for a reason
   // other than the deadline. Every request is recorded so retries and fallbacks are costed.
   const inCall = fastCall();
-  const answerTool = forCall(message, context) ? callTool(MODEL_TOOL) : MODEL_TOOL;
+  const fullTool = forCall(message, context) ? callTool(MODEL_TOOL) : MODEL_TOOL;
+  const answerTool = leanPrompt() ? leanAnswerTool(fullTool, Boolean(context.serverContext?.sellerEmployee)) : fullTool;
   const deadline = startedAt + Math.max(50, inCall ? Math.min(timeoutMs, CALL_ANSWER_MS) : timeoutMs);
   const maxRetries = Math.min(Math.max(Number.isInteger(Number(process.env.DINAR_AI_MAX_RETRIES ?? 1)) ? Number(process.env.DINAR_AI_MAX_RETRIES ?? 1) : 1, 0), 2);
   const attempts: AiCallRecord[] = [];
