@@ -112,19 +112,25 @@ test("LC-7 a token opens its own room only", async () => {
   for (const id of ["one", "two"]) await endLiveCall(id, undefined, env, d.deps);
 });
 
-test("LC-6 the routes need an account, and the page may reach LiveKit only when calls are on", async () => {
+test("LC-6 a visitor learns only whether calls are on, a call needs an account, and the page may reach LiveKit only when calls are on", async () => {
   const server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
   try {
     const off = await fetch(`${base}/ai/live`);
-    assert.equal(off.status, 401);
+    assert.equal(off.status, 200);
+    assert.equal((await off.json() as any).enabled, false);
     assert.doesNotMatch(off.headers.get("content-security-policy")!, /livekit/);
     const post = await fetch(`${base}/ai/live/calls`, { method: "POST", headers: { "Content-Type": "application/json", origin: base.replace("/api", "") }, body: "{}" });
     assert.equal(post.status, 401);
     Object.assign(process.env, env);
     delete process.env.BDINAR_BLOCK_MODEL_CALLS;
-    assert.match((await fetch(`${base}/ai/live`)).headers.get("content-security-policy")!, /connect-src [^;]*wss:\/\/jassim\.livekit\.cloud/);
+    const on = await fetch(`${base}/ai/live`);
+    assert.deepEqual(Object.keys(await on.clone().json() as any).sort(), ["enabled", "maxMinutes"]);
+    assert.equal((await on.json() as any).enabled, true);
+    const visitor = await fetch(`${base}/ai/live/calls`, { method: "POST", headers: { "Content-Type": "application/json", origin: base.replace("/api", "") }, body: "{}" });
+    assert.equal(visitor.status, 401);
+    assert.match(on.headers.get("content-security-policy")!, /connect-src [^;]*wss:\/\/jassim\.livekit\.cloud/);
   } finally {
     for (const name of Object.keys(env)) delete process.env[name];
     process.env.BDINAR_BLOCK_MODEL_CALLS = "1";
