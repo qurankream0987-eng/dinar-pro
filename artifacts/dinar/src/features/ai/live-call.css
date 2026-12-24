@@ -1,4 +1,4 @@
-/* Jassim Live: navy, turquoise and gold. It sits between the chat and the composer and covers neither. */
+/* Jassim Live: navy, turquoise and gold. It opens over the chat; beside an answer's cards it sits above the composer and covers neither. */
 .jc-live {
   margin: 0 auto 0.5rem; width: min(calc(100% - 1.25rem), 34rem); padding: 0.875rem 1rem;
   border: 1px solid #1f6f8f; border-radius: 1.5rem; color: #f3f8fc;
@@ -8,9 +8,21 @@
 .jc-live-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
 .jc-live-state { font-weight: 700; font-size: 1rem; }
 .jc-live-time { font-size: 0.875rem; font-variant-numeric: tabular-nums; color: #b9d3e6; }
-.jc-live-wave { display: flex; align-items: center; justify-content: center; gap: 4px; height: 3.25rem; margin: 0.375rem 0; direction: ltr; }
-.jc-live-wave i { width: 4px; height: 100%; border-radius: 4px; background: #35d0dc; transform: scaleY(0.08); }
-.jc-live-wave[data-voice="jassim"] i { background: #f3c14b; }
+/* The still ball is what a device without WebGL sees. */
+.jc-live-orb { display: block; width: 100%; height: 6.5rem; background: radial-gradient(circle at 50% 50%, #0e5f7d 0, #2a2f7a 1.6rem, #d9b566 2.3rem, transparent 2.45rem); }
+.jc-live-orb[data-large] { width: min(100vw, 46rem); height: min(100vw, 52dvh, 30rem); background: radial-gradient(circle at 50% 50%, #0e5f7d 0, #2a2f7a 22%, #d9b566 31%, transparent 32%); }
+.jc-live-orb[data-drawn] { background: none; }
+.jc-live-open { display: block; width: 100%; border-radius: 1rem; }
+.jc-live-full {
+  position: fixed; inset: 0; z-index: 80; width: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; text-align: center;
+  padding: max(1rem, env(safe-area-inset-top)) 1rem max(1.25rem, env(safe-area-inset-bottom)); overflow: hidden auto;
+  background: radial-gradient(90% 60% at 50% 45%, #0a1c3c 0%, #050d20 60%, #030814 100%);
+}
+.jc-live-full .jc-live-head { flex-direction: column; gap: 0.25rem; }
+.jc-live-full .jc-live-state { font-size: 1.125rem; }
+.jc-live-full .jc-live-text { max-width: 34rem; min-height: 3.2em; -webkit-line-clamp: 3; }
+.jc-live-shrink { position: absolute; top: max(1rem, env(safe-area-inset-top)); inset-inline-start: 1rem; }
 .jc-live-text { font-size: 0.9375rem; line-height: 1.6; color: #dbe9f4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .jc-live-text[data-final="false"] { color: #a9c6db; }
 .jc-live-notice { margin-top: 0.375rem; font-size: 0.9375rem; line-height: 1.7; color: #dbe9f4; }

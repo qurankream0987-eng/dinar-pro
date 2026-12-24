@@ -2393,6 +2393,8 @@ export default function AiPage() {
     stop: () => handleComposerStop(),
     conversationId: () => liveView.current.activeId ?? undefined,
   }), []);
+  const lastReply = liveView.current.messages.at(-1);
+  const cardsInReply = lastReply?.role === "ASSISTANT" && !lastReply.id.startsWith("local-") && lastReply.blocks?.length ? lastReply.id : undefined;
   const startLive = useStableCallback(() => { setError(""); setCalling(true); });
   const endLive = useStableCallback(() => setCalling(false));
   const canStopActiveStream = Boolean(
@@ -2424,7 +2426,7 @@ export default function AiPage() {
   const composerRegion = (
     <div className="dinar-chat-dock">
       <p className="sr-only" role="status" aria-live="polite" data-testid="cart-confirmation-status">{cartNotice}</p>
-      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} searching={stage === "searching"} onClose={endLive} /></Suspense>}
+      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} cards={cardsInReply} searching={stage === "searching"} onClose={endLive} /></Suspense>}
       {pdfUploading && (
         <p className="mx-4 mb-2 rounded-lg bg-muted px-3 py-2 text-sm md:mx-10" role="status" aria-live="polite" data-testid="status-pdf-uploading">
           استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.
