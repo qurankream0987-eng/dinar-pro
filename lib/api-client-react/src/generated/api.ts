@@ -28881,6 +28881,472 @@ export const useRecordAdPlacementEngagement = <TError = ErrorType<unknown>,
       return useMutation(getRecordAdPlacementEngagementMutationOptions(options), queryClient);
     }
 
+export const getGetAdPersonalizationUrl = () => {
+
+
+
+
+  return `/api/account/ad-personalization`
+}
+
+/**
+ * @summary Jassim Ads: the reader's own interest-based ads switch and stored interests
+ */
+export const getAdPersonalization = async ( options?: Parameters<typeof customFetch>[1]): Promise<CommercialJsonObject> => {
+
+  return customFetch<CommercialJsonObject>(getGetAdPersonalizationUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdPersonalizationQueryKey = () => {
+    return [
+    `/api/account/ad-personalization`
+    ] as const;
+    }
+
+
+export const getGetAdPersonalizationQueryOptions = <TData = Awaited<ReturnType<typeof getAdPersonalization>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPersonalization>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdPersonalizationQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdPersonalization>>> = ({ signal }) => getAdPersonalization({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdPersonalization>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAdPersonalizationQueryResult = NonNullable<Awaited<ReturnType<typeof getAdPersonalization>>>
+export type GetAdPersonalizationQueryError = ErrorType<unknown>
+
+
+export function useGetAdPersonalization<TData = Awaited<ReturnType<typeof getAdPersonalization>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPersonalization>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdPersonalization>>,
+          TError,
+          Awaited<ReturnType<typeof getAdPersonalization>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAdPersonalization<TData = Awaited<ReturnType<typeof getAdPersonalization>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPersonalization>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdPersonalization>>,
+          TError,
+          Awaited<ReturnType<typeof getAdPersonalization>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAdPersonalization<TData = Awaited<ReturnType<typeof getAdPersonalization>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPersonalization>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Jassim Ads: the reader's own interest-based ads switch and stored interests
+ */
+
+export function useGetAdPersonalization<TData = Awaited<ReturnType<typeof getAdPersonalization>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPersonalization>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAdPersonalizationQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSetAdPersonalizationUrl = () => {
+
+
+
+
+  return `/api/account/ad-personalization`
+}
+
+/**
+ * @summary Jassim Ads: turn interest-based ads on or off for the reader
+ */
+export const setAdPersonalization = async (commercialJsonObject: CommercialJsonObject, options?: Parameters<typeof customFetch>[1]): Promise<CommercialJsonObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<CommercialJsonObject>(getSetAdPersonalizationUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(commercialJsonObject)
+  }
+);}
+
+
+
+
+
+export const getSetAdPersonalizationMutationKey = () => ['setAdPersonalization'] as const;
+
+export const getSetAdPersonalizationMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setAdPersonalization>>, TError,SetAdPersonalizationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setAdPersonalization>>, TError,SetAdPersonalizationMutationVariables, TContext> => {
+
+const mutationKey = getSetAdPersonalizationMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setAdPersonalization>>, SetAdPersonalizationMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  setAdPersonalization(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetAdPersonalizationMutationResult = NonNullable<Awaited<ReturnType<typeof setAdPersonalization>>>
+    export type SetAdPersonalizationMutationBody = BodyType<CommercialJsonObject>
+    export type SetAdPersonalizationMutationError = ErrorType<unknown>
+    export type SetAdPersonalizationMutationVariables = {data: BodyType<CommercialJsonObject>}
+
+    /**
+ * @summary Jassim Ads: turn interest-based ads on or off for the reader
+ */
+export const useSetAdPersonalization = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setAdPersonalization>>, TError,SetAdPersonalizationMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setAdPersonalization>>,
+        TError,
+        SetAdPersonalizationMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetAdPersonalizationMutationOptions(options), queryClient);
+    }
+
+export const getClearAdInterestsUrl = () => {
+
+
+
+
+  return `/api/account/ad-interests/clear`
+}
+
+/**
+ * @summary Jassim Ads: erase the reader's stored interests
+ */
+export const clearAdInterests = async (commercialJsonObject: CommercialJsonObject, options?: Parameters<typeof customFetch>[1]): Promise<CommercialJsonObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<CommercialJsonObject>(getClearAdInterestsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(commercialJsonObject)
+  }
+);}
+
+
+
+
+
+export const getClearAdInterestsMutationKey = () => ['clearAdInterests'] as const;
+
+export const getClearAdInterestsMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearAdInterests>>, TError,ClearAdInterestsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof clearAdInterests>>, TError,ClearAdInterestsMutationVariables, TContext> => {
+
+const mutationKey = getClearAdInterestsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof clearAdInterests>>, ClearAdInterestsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  clearAdInterests(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ClearAdInterestsMutationResult = NonNullable<Awaited<ReturnType<typeof clearAdInterests>>>
+    export type ClearAdInterestsMutationBody = BodyType<CommercialJsonObject>
+    export type ClearAdInterestsMutationError = ErrorType<unknown>
+    export type ClearAdInterestsMutationVariables = {data: BodyType<CommercialJsonObject>}
+
+    /**
+ * @summary Jassim Ads: erase the reader's stored interests
+ */
+export const useClearAdInterests = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof clearAdInterests>>, TError,ClearAdInterestsMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof clearAdInterests>>,
+        TError,
+        ClearAdInterestsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getClearAdInterestsMutationOptions(options), queryClient);
+    }
+
+export const getGetAdPreferencesUrl = () => {
+
+
+
+
+  return `/api/account/ad-preferences`
+}
+
+/**
+ * @summary Jassim Ads: which placements the reader sees
+ */
+export const getAdPreferences = async ( options?: Parameters<typeof customFetch>[1]): Promise<CommercialJsonObject> => {
+
+  return customFetch<CommercialJsonObject>(getGetAdPreferencesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAdPreferencesQueryKey = () => {
+    return [
+    `/api/account/ad-preferences`
+    ] as const;
+    }
+
+
+export const getGetAdPreferencesQueryOptions = <TData = Awaited<ReturnType<typeof getAdPreferences>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPreferences>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAdPreferencesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAdPreferences>>> = ({ signal }) => getAdPreferences({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAdPreferences>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAdPreferencesQueryResult = NonNullable<Awaited<ReturnType<typeof getAdPreferences>>>
+export type GetAdPreferencesQueryError = ErrorType<unknown>
+
+
+export function useGetAdPreferences<TData = Awaited<ReturnType<typeof getAdPreferences>>, TError = ErrorType<unknown>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPreferences>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getAdPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAdPreferences<TData = Awaited<ReturnType<typeof getAdPreferences>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPreferences>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAdPreferences>>,
+          TError,
+          Awaited<ReturnType<typeof getAdPreferences>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAdPreferences<TData = Awaited<ReturnType<typeof getAdPreferences>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPreferences>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Jassim Ads: which placements the reader sees
+ */
+
+export function useGetAdPreferences<TData = Awaited<ReturnType<typeof getAdPreferences>>, TError = ErrorType<unknown>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAdPreferences>>, TError, TData>>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAdPreferencesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSetAdPreferenceUrl = () => {
+
+
+
+
+  return `/api/account/ad-preferences`
+}
+
+/**
+ * @summary Jassim Ads: show or hide one placement for the reader
+ */
+export const setAdPreference = async (commercialJsonObject: CommercialJsonObject, options?: Parameters<typeof customFetch>[1]): Promise<CommercialJsonObject> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customFetch<CommercialJsonObject>(getSetAdPreferenceUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(commercialJsonObject)
+  }
+);}
+
+
+
+
+
+export const getSetAdPreferenceMutationKey = () => ['setAdPreference'] as const;
+
+export const getSetAdPreferenceMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setAdPreference>>, TError,SetAdPreferenceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setAdPreference>>, TError,SetAdPreferenceMutationVariables, TContext> => {
+
+const mutationKey = getSetAdPreferenceMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setAdPreference>>, SetAdPreferenceMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  setAdPreference(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetAdPreferenceMutationResult = NonNullable<Awaited<ReturnType<typeof setAdPreference>>>
+    export type SetAdPreferenceMutationBody = BodyType<CommercialJsonObject>
+    export type SetAdPreferenceMutationError = ErrorType<unknown>
+    export type SetAdPreferenceMutationVariables = {data: BodyType<CommercialJsonObject>}
+
+    /**
+ * @summary Jassim Ads: show or hide one placement for the reader
+ */
+export const useSetAdPreference = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setAdPreference>>, TError,SetAdPreferenceMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof setAdPreference>>,
+        TError,
+        SetAdPreferenceMutationVariables,
+        TContext
+      > => {
+      return useMutation(getSetAdPreferenceMutationOptions(options), queryClient);
+    }
+
 export const getGetWelcomeSponsoredCardsUrl = (params: GetWelcomeSponsoredCardsParams,) => {
   const normalizedParams = new URLSearchParams();
 

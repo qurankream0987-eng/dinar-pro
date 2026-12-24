@@ -255,7 +255,7 @@ await test("DS-01 general Arabic: canonical request reaches DeepSeek and the val
     "readConnectPartnerStatus",
     "findConnectTools",
     "useConnectTool",
-    "proposeConnectWorkflow",
+    // proposeConnectWorkflow is withheld while its card is switched off.
     "readPolicy",
     "readBusinessInquiries",
     "prepareInquiryMessage",

@@ -385,6 +385,15 @@ export async function searchMarketplaceListingsSplit(
   const tokenNeedle = (token: string) =>
     aliasTokens.has(token) ? aliasStem(token) || token : token;
   const minorUnitScale = "minorUnitScale" in market ? market.minorUnitScale : 3;
+  /** The seller's own title states every word of the value, and no word is negated there. */
+  const titleStates = (offer: typeof offers.$inferSelect, value: string) => {
+    const title = normalizeSearch(String(offer.data.title ?? "")).split(/\s+/u);
+    return normalizeSearch(value).split(/\s+/u).filter(Boolean).every((word) => title.some((part, index) => {
+      const before = title.slice(Math.max(0, index - 2), index).join(" ");
+      if (/(?:^|\s)(?:و|ف)?(?:ليس|ليست|غير|مو|مش|لا|بدون)(?:\s+(?:هو|هي))?$/u.test(before)) return false;
+      return tokenVariants(word).some((form) => tokenVariants(part).includes(form));
+    }));
+  };
   const matchesFilters = (offer: typeof offers.$inferSelect) =>
     (options.filters ?? []).every((filter) => {
       const actual =
@@ -401,12 +410,7 @@ export async function searchMarketplaceListingsSplit(
         // states them. This is positive text evidence only: never infer price or numbers,
         // certification, ownership or a negative constraint, and never override stored data.
         if (!["make", "model", "brand", "manufacturer", "color", "colour", "condition", "audience"].includes(filter.field) || typeof filter.value !== "string" || !["eq", "contains"].includes(filter.operator)) return false;
-        const title = normalizeSearch(String(offer.data.title ?? "")).split(/\s+/u);
-        return normalizeSearch(filter.value).split(/\s+/u).filter(Boolean).every((word) => title.some((part,index) => {
-          const before=title.slice(Math.max(0,index-2),index).join(" ");
-          if (/(?:^|\s)(?:و|ف)?(?:ليس|ليست|غير|مو|مش|لا|بدون)(?:\s+(?:هو|هي))?$/u.test(before)) return false;
-          return tokenVariants(word).some((form) => tokenVariants(part).includes(form));
-        }));
+        return titleStates(offer, filter.value);
       }
       if (typeof filter.value === "number") {
         const numericActual = typeof actual === "number" ? actual : Number(actual);
@@ -427,7 +431,10 @@ export async function searchMarketplaceListingsSplit(
         case "eq": return normalizedActual === normalizedValue;
         // Negation excludes every inflection that contains the unwanted value.
         case "ne": return !normalizedActual.includes(normalizedValue);
-        case "contains": return normalizedActual.includes(normalizedValue);
+        // A typed model code («X1504VA») is often only in the title, while the model field holds the
+        // family name («فيفوبوك»). The exact code in the title is the seller's own statement.
+        case "contains": return normalizedActual.includes(normalizedValue)
+          || (filter.field === "model" && /\d/u.test(normalizedValue) && titleStates(offer, filter.value));
         default: return false;
       }
     });

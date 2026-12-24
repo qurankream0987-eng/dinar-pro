@@ -59,8 +59,12 @@ await test("G-UX-05.3 ConversationItem is memoized and supports stable id-keyed 
 
 await test("G-UX-05.4 index.html loads Google Fonts non-blockingly so external CSS never delays FCP/LCP", () => {
   const indexHtml = fs.readFileSync(path.resolve(process.cwd(), "index.html"), "utf8");
-  assert.match(indexHtml, /media="print"\s+onload="this\.media='all'"/);
+  const withScript = indexHtml.replace(/<noscript>[\s\S]*?<\/noscript>/u, "");
   assert.match(indexHtml, /<noscript>/);
+  assert.doesNotMatch(withScript, /rel="stylesheet"/, "nothing external blocks the first paint");
+  assert.doesNotMatch(indexHtml, /\sonload=/, "the Content-Security-Policy refuses inline handlers");
+  assert.match(withScript, /id="jassim-font" rel="preload" as="style"/);
+  assert.match(fs.readFileSync(path.resolve(process.cwd(), "src/main.tsx"), "utf8"), /getElementById\("jassim-font"\)/);
 });
 
 await test("G-UX-05.5 CSS enforces prefers-reduced-motion across global and chat surfaces", () => {

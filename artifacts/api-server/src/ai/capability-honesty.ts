@@ -1,3 +1,4 @@
+import { webSearchEnabled } from "./web-research";
 import type { ToolResult } from "./tool-registry";
 
 /**
@@ -61,7 +62,7 @@ export function unavailableCapability(message: string): { id: UnavailableCapabil
   const text = message.replace(/\s+/gu, " ").trim();
   if (!text || text.length > 400) return undefined;
   const hires = HIRES_SOMEONE.test(text);
-  const rule = RULES.find((candidate) => !(hires && (candidate.id === "IMAGE_GENERATION" || candidate.id === "IMAGE_EDITING")) && candidate.pattern.test(text));
+  const rule = RULES.find((candidate) => !(hires && (candidate.id === "IMAGE_GENERATION" || candidate.id === "IMAGE_EDITING")) && !(candidate.id === "DEEP_WEB_SEARCH" && webSearchEnabled()) && candidate.pattern.test(text));
   return rule ? { id: rule.id, answer: rule.answer } : undefined;
 }
 

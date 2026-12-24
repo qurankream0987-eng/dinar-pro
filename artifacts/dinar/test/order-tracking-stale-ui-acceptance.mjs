@@ -7,7 +7,7 @@ const browser = await chromium.launch({
   args: ["--no-sandbox"],
 });
 const context = await browser.newContext({ baseURL, viewport: { width: 1440, height: 900 } });
-const trackingText = "بيانات الموقع قديمة وليست مباشرة";
+const trackingText = "قديم وليس مباشرًا";
 const block = {
   type: "SURFACE",
   version: 1,

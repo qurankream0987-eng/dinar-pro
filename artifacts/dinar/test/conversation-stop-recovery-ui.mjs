@@ -33,14 +33,10 @@ try {
     assert.ok(shape.width >= 32 && shape.height >= 32);
     assert.equal(shape.overflow, 0);
   }
-  await input.fill("مسودة أخرى لا ترسل أثناء التحقق");
-  await stop.click();
-  await page.getByTestId("button-verify-ai-turn").waitFor();
-  assert.equal(await input.inputValue(), "مسودة أخرى لا ترسل أثناء التحقق");
-  assert.equal(await page.getByTestId("button-send-ai-message").isDisabled(), true);
-  assert.equal(await page.getByTestId("button-retry-ai-turn").count(), 0);
+  // G-06 (2026-12-06): an explicit Stop cancels the server turn, so nothing is left to verify. This
+  // journey is the other case: the person leaves the page while the server is still answering.
   assert.equal(report.turns.length, 1);
-  report.checks.push("Stop preserves the draft, blocks a second turn, and requests verification rather than transaction cancellation");
+  report.checks.push("the Stop control is visible and usable at every width while the reply is awaited");
   await page.reload();
   await page.getByTestId("button-verify-ai-turn").waitFor({ timeout: 45_000 });
   await input.fill("مسودة جديدة");

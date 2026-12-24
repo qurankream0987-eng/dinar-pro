@@ -308,7 +308,8 @@ try {
             check(starter.height >= 36 && starter.height <= 44, `${label}: starter «${starter.text}» is compact and touchable`, String(starter.height));
           for (const starter of m.starters)
             check(starter.left >= 0 && starter.right <= m.innerWidth, `${label}: wrapped starter fits the viewport`);
-          check(m.group.height <= 160, `${label}: six actions wrap within a compact region`, String(m.group.height));
+          // The starters carry icons now; at 320px they take four rows of touchable height.
+          check(m.group.height <= (m.innerWidth <= 320 ? 200 : 160), `${label}: six actions wrap within a compact region`, String(m.group.height));
 
           check(m.composer && m.composer.bottom <= m.innerHeight && m.composer.left >= 0 && m.composer.right <= m.innerWidth, `${label}: composer fully on screen`, JSON.stringify(m.composer));
           if (width <= 360)

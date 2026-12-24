@@ -59,14 +59,14 @@ test("0123_notification_prefs_log migration matches manifest and reviewed list",
   const sqlText = readFileSync(sqlPath, "utf8");
   const sha = createHash("sha256").update(sqlText).digest("hex");
 
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.tag, "0123_notification_prefs_log");
-  assert.equal(REVIEWED_PENDING_MIGRATIONS.at(-1)?.sha256, sha);
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.filter((item) => item.tag === "0123_notification_prefs_log").length, 1);
+  assert.equal(REVIEWED_PENDING_MIGRATIONS.find((item) => item.tag === "0123_notification_prefs_log")?.sha256, sha);
 
   const manifest = JSON.parse(
     readFileSync(resolve(import.meta.dirname, "../../../lib/db/drizzle/release-manifest.json"), "utf8"),
   ) as Array<{ tag: string; sha256: string }>;
-  assert.equal(manifest.at(-1)?.tag, "0123_notification_prefs_log");
-  assert.equal(manifest.at(-1)?.sha256, sha);
+  assert.equal(manifest.filter((item) => item.tag === "0123_notification_prefs_log").length, 1);
+  assert.equal(manifest.find((item) => item.tag === "0123_notification_prefs_log")?.sha256, sha);
 });
 
 test("in-chat N-3 cards enforce owner-only admin toggle, quiet hours, device disable, and safe links", () => {

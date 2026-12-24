@@ -944,14 +944,14 @@ try {
     page = await openSession(cookies.seller);
     await newConversation();
   });
-  await record("UI-N36", "a sponsored unpriced listing keeps both its paid-placement label and truthful offer price", async () => {
+  await record("UI-N36", "an older unpriced listing with a paid promotion shows its truthful offer price and is not placed as an ad", async () => {
     page = await openSession(cookies.buyer);
     await newConversation();
     const search = await sendTurn(`ابحث عن تيشرت بلا سعر ${TOKEN}`);
     const card = page.getByTestId(`card-ai-result-${ids.sponsoredUnpriced}`);
     await card.waitFor();
-    await card.getByTestId(`label-sponsored-${ids.sponsoredUnpriced}`).waitFor();
     await card.getByText("قدّم عرضك", { exact: true }).waitFor();
+    assert.equal(await card.getByTestId(`label-sponsored-${ids.sponsoredUnpriced}`).count(), 0, "paid ads need a set price");
     assert.doesNotMatch(await textOf(card), /مجاني|0\.000|0 دينار/);
     await mobile("sponsored unpriced card", card);
     page = await openSession(cookies.seller);
@@ -1354,10 +1354,10 @@ try {
         const toggle = page.locator('[data-testid="button-toggle-conversation-history"]:visible').first();
         const item = page.locator(`button[data-testid="conversation-${conversation.id}"]`);
         if (!(await item.isVisible()) && (await toggle.count())) await toggle.click();
-        const history = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/ai/conversations/${conversation.id}` && response.request().method() === "GET");
+        // The conversation that is already open is not read again, so its status is asked for directly.
         await item.click();
-        const response = await history;
-        assert.equal(response.status(), 200, `${label} history ${conversation.id}`);
+        const status = await page.evaluate(async (id) => (await fetch(`/api/ai/conversations/${id}`, { credentials: "include" })).status, conversation.id);
+        assert.equal(status, 200, `${label} history ${conversation.id}`);
         await page.locator('[data-testid^="message-assistant-"]').first().waitFor();
         await settle();
         counters.staleSurfaces += await page.getByTestId("pending-notice").count();

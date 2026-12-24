@@ -44,7 +44,7 @@ import {
   type BusinessCapability,
 } from "../src/lib/business-capabilities";
 import { businessAnalytics, businessOrders, publishBusinessDraft, updateBusinessListing } from "../src/lib/business-catalog";
-import { uploadListingPhoto, UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { storedPublicListingPhoto, uploadListingPhoto, UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
@@ -172,7 +172,7 @@ async function registerVerifiedD2Identity(id: string, owner: Actor) {
   if (own && own.publicationRequirements.length)
     await updateBusinessProfile(owner.id, JO, business.d2BusinessId, {
       expectedRevision: own.revision,
-      photos: [UPLOADED_PHOTO],
+      photos: [await storedPublicListingPhoto(owner.id)],
       contact: { phone: "+962791112244", phoneVisibility: "PUBLIC" },
     });
   await db.update(businessProfiles).set({

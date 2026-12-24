@@ -70,7 +70,7 @@ test("CEW-05 English cards use English labels; untrusted names stay text", () =>
 test("CEW-06 gallery shows only stored photos; directory empty/unavailable states offer nothing", () => {
   const html = render(composeEntitySurface(card("STORE", { images: [{ src: "/objects/listing-photos/u/a.png", alt: "" }] })));
   assert.match(html, /class="ds-gallery"/);
-  assert.match(html, /src="\/objects\/listing-photos\/u\/a\.png"/);
+  assert.match(html, /src="\/api\/storage\/objects\/listing-photos\/u\/a\.png"/);
   const empty = render(composeEntityDirectory([]));
   assert.match(empty, /data-testid="entity-directory-empty"/);
   assert.equal(/<a |<button/.test(empty), false, "no action on an empty result");

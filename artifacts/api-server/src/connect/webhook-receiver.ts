@@ -13,6 +13,7 @@
  * The event is a recorded state, never an action: it creates no order, payment or approval and
  * carries no amount. Its text is provider data, shown to the owner as data.
  */
+import { noteOpsSignal } from "../lib/ops-watch";
 import { createHash } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { businessProfiles, connectAuditEvents, connectIntegrations, connectPartners, db } from "@workspace/db";
@@ -44,6 +45,7 @@ export async function receiveConnectWebhook(integrationId: string, raw: Buffer, 
   const verified = verifyConnectWebhook({ rawBody: raw.toString("utf8"), signatureHex: header("x-dinar-signature"), timestampMs: /^\d{1,16}$/u.test(timestamp) ? Number(timestamp) : Number.NaN, secret, nowMs });
   if (!verified.ok) {
     if (verified.reason === "INVALID_PAYLOAD") return { status: 422, body: { error: "حدث غير صالح", code: "INVALID_PAYLOAD" } };
+    noteOpsSignal("WEBHOOK_REFUSED");
     return { status: 401, body: { error: "توقيع غير صالح أو منتهي", code: verified.reason } };
   }
   // Paused (trial over, no Go/Pro): nothing is recorded; the provider may retry after a subscription.

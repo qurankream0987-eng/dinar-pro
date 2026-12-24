@@ -1393,11 +1393,21 @@ await test("only an independently proposed, explicitly accepted agreement can en
   const ledgerBefore = (
     await pool.query("select count(*)::int n from connect_commission_ledger")
   ).rows[0].n;
-  assert.equal(
-    (await call(`/connect/integrations/${integration.id}/resume`, owner, {}))
-      .response.status,
-    200,
-  );
+  const resumedWithoutKeys = await call(`/connect/integrations/${integration.id}/resume`, owner, {});
+  assert.equal(resumedWithoutKeys.response.status, 200);
+  assert.equal(resumedWithoutKeys.data.reconnectRequired, false, "a link that never had a key needs none");
+  // Pausing retires a stored key; the owner is told so when the link comes back.
+  await pool.query("insert into connect_secrets (id, integration_id, kind, ciphertext, revision) values ($1, $2, 'API_CREDENTIAL', 'test-only', 1)", [randomUUID(), integration.id]);
+  assert.equal((await call(`/connect/integrations/${integration.id}/suspend`, owner, {})).response.status, 200);
+  assert.equal((await call(`/connect/integrations/${integration.id}/resume`, owner, {})).data.reconnectRequired, true);
+  const { announceConnectLinkLost, orderAnnouncementsSettled } = await import("../src/lib/order-events");
+  const linkLost: string[] = [];
+  announceConnectLinkLost(integration.id, {
+    env: { DINAR_PUSH: "true", DINAR_PUSH_ORDERS: "true", DINAR_CONNECT_ENABLED: "true" }, transport: null,
+    recordLog: async (entry: { event: string; recipientId: string }) => void linkLost.push(`${entry.event} ${entry.recipientId}`),
+  } as never);
+  await orderAnnouncementsSettled();
+  assert.deepEqual(linkLost, [`connect.credential_expired ${owner.id}`], "only the store's owner is told");
   const key = await call(
     `/connect/integrations/${integration.id}/credentials`,
     owner,

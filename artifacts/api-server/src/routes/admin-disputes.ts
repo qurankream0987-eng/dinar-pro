@@ -1,3 +1,4 @@
+import { announceOrderChange } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -261,6 +262,7 @@ router.post("/admin/disputes/:orderId/resolve", async (req, res) => {
     res.status(result.status).json({ error: result.message });
     return;
   }
+  announceOrderChange("DISPUTED", { id: result.response.orderId, status: result.response.orderStatus });
   res.json(ResolveAdminDisputeResponse.parse(result.response));
 });
 

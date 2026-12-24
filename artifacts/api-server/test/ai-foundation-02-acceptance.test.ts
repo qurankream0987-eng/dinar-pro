@@ -238,7 +238,9 @@ test("F02-01 roles and advertised tools come from server rows, never from the me
   ].sort());
   assert.equal(MODEL_CAPABILITY_TOOL_NAMES.length, 13);
   const advertised = modelToolDefinitions(contextFor(seller, sellerConversation), ["BUYER", "SELLER"]).map((tool) => tool.name);
-  assert.equal(new Set(advertised).size, 32);
+  // proposeConnectWorkflow is advertised only when its card is switched on.
+  assert.equal(new Set(advertised).size, 31);
+  assert.equal(advertised.includes("proposeConnectWorkflow"), false);
   assert.equal(advertised.includes("addToCart"), false);
 });
 
