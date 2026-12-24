@@ -722,6 +722,7 @@ body[data-private-session-check="true"] > #dinar-private-session-check { display
 .dinar-map-synthetic { position: absolute; inset-inline: .5rem; bottom: .5rem; margin: 0; padding: .35rem .6rem; border-radius: .6rem; background: rgba(242, 184, 75, .92); color: #241603; font-size: .75rem; font-weight: 700; text-align: center; pointer-events: none; }
 .dinar-map-fallback { border-radius: 1rem; border: 1px dashed hsl(var(--border)); background: hsl(var(--muted) / .5); padding: .75rem; font-size: .875rem; }
 .dinar-map-marker { width: 22px; height: 22px; border-radius: 9999px 9999px 9999px 0; transform: rotate(-45deg); border: 2px solid #fff; box-shadow: 0 4px 12px rgba(4, 14, 25, .45); cursor: default; }
+.dinar-map-marker-text { display: block; color: #1a1206; font: 700 11px/18px sans-serif; text-align: center; }
 .dinar-map-marker--destination { background: var(--dinar-gold, #f2b84b); }
 .dinar-map-marker--pickup { background: var(--dinar-blue-soft, #5db6ff); }
 .dinar-map-marker--selection { background: var(--dinar-gold, #f2b84b); cursor: grab; width: 28px; height: 28px; }

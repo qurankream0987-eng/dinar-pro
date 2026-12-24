@@ -1,3 +1,4 @@
+import { shopsOnMap } from "./places";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, or } from "drizzle-orm";
 import { aiResultSets, aiUiBlocks, conversations, db, orders } from "@workspace/db";
@@ -37,6 +38,7 @@ function requestFor(message: string, surface?: string): OrderPurpose | "HIDE_MAP
   // «لم أستلم الطلب، افتح لي شكوى»: a problem with an order the buyer is waiting for.
   if (/(?:لم|ما)\s+(?:استلم|استلمت|يوصل|يوصلني|وصل|وصلني)|(?:شكوي|شكوه|نزاع|بلاغ)\s/u.test(`${text} `) && /(?:طلب|شكوي|شكوه|نزاع|استلم)/u.test(text))
     return "ISSUE";
+  if (shopsOnMap(message)) return undefined;
   if (/(?:اخف|اخفي|اغلق|اقفل).{0,16}الخريطه/u.test(text)) return "HIDE_MAP";
   if (/(?:اظهر|اعرض|افتح|ورني).{0,16}الخريطه/u.test(text)) return "SHOW_MAP";
   if (/طلباتي|(?:اعرض|افتح|ورني).{0,12}(?:الطلبات|طلباتي)|سجل الطلبات/u.test(text))
