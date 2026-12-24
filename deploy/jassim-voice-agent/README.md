@@ -66,6 +66,12 @@ left, is charged by its real seconds (15 at least), speaks about two sentences a
 20 seconds of silence and ends 10 later. `GET /api/admin/media-usage` shows this month's use and
 estimated cost. `DINAR_LEAN_TOOLS=on` sends the model only the tools a message could need.
 
+`DINAR_FAST_CALLS=true` (app, off by default) makes the answers quicker: the model's reply streams, so its
+first sentence is spoken while the rest is written; a request silent for 8 seconds is asked once more
+and a call's turn ends at 18; instructions and tools a call cannot use are not sent; and a sentence that
+adds to an unanswered one is asked together with it. `firstTokenMs` in the app's «JassimAI model call» log
+is the time to the first words.
+
 A call takes its full length from the day's minutes before it starts and returns what it did not use.
 It also uses one of the account's voice messages, and each sentence counts as a normal chat message.
 Speech is bounded too: at most 8 characters for each second of the call (2,400 for five minutes).

@@ -1,3 +1,4 @@
+import { fastCall } from "./fast-call";
 import { lastDayReport } from "../lib/ops-watch";
 import { unavailableCapabilityTurn } from "./capability-honesty";
 import { cartDealsEnabled } from "../lib/commerce-mode";
@@ -1946,7 +1947,8 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     // Optional background topic extraction: skipped when the user's AI allowance or the global
     // guard has no room (G1); the deterministic memory path above still runs.
     const memoryOwner = { kind: "USER" as const, userId: context.actorId!, market: context.market };
-    const memoryModelAllowed = await hasAiAllowance(memoryOwner, "TEXT_REQUEST").catch(() => false) && await globalGuardOpen(context.market).catch(() => false);
+    // It holds the answer back for up to 1.5 seconds, so a quick call goes without it (fast-call.ts).
+    const memoryModelAllowed = !fastCall() && await hasAiAllowance(memoryOwner, "TEXT_REQUEST").catch(() => false) && await globalGuardOpen(context.market).catch(() => false);
     // The extraction call is a platform cost: money is held and every call recorded (ai-spend).
     const memoryModel = memoryModelAllowed ? await modelGatewayFor(undefined, { marketId: context.market.id, countryCode: context.market.countryCode, currencyCode: context.market.currencyCode }) : undefined;
     const memoryGateway = memoryModel

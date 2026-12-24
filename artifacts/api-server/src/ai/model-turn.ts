@@ -11,6 +11,7 @@
  * key, payment number, coordinates or address; listing text is quoted as data.
  */
 import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
+import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, heardOnly } from "./fast-call";
 import { compressConversationWindow } from "./context-compressor";
 import { hashStaticPrefix } from "./prompt-cache-layout";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
@@ -856,6 +857,10 @@ export async function modelGatewayFor(
   });
 }
 
+/** A spoken turn that needs none of the instructions left out of a call. */
+const forCall = (message: string, context: ModelContext) =>
+  fastCall() && !context.sellerListing && !context.serverContext?.sellerEmployee && heardOnly(message);
+
 /**
  * The exact text one model call carries: the system instructions, the bounded recent turns, the
  * bounded user message and, when present, the bounded server correction. Both the provider request
@@ -865,7 +870,7 @@ export async function modelGatewayFor(
 export function modelMessagesFor(message: string, context: ModelContext): ModelMessage[] {
   const history = conversationHistory(context, message);
   const systemInstructions = [
-    SYSTEM_PROMPT,
+    forCall(message, context) ? callInstructions(SYSTEM_PROMPT) : SYSTEM_PROMPT,
     // Dialect guidance for every model call, so the LEGACY model fallback gets it too (not only MODEL_FIRST).
     DIALECT_GUIDANCE,
     context.canonicalRequests ? CANONICAL_REQUEST_INSTRUCTION : "",
@@ -970,7 +975,9 @@ export async function interpretWithModel(
   // default one); quota, credential and timeout failures are not retried on the same provider.
   // An owner-configured fallback model is tried once after the primary failed for a reason
   // other than the deadline. Every request is recorded so retries and fallbacks are costed.
-  const deadline = startedAt + Math.max(50, timeoutMs);
+  const inCall = fastCall();
+  const answerTool = forCall(message, context) ? callTool(MODEL_TOOL) : MODEL_TOOL;
+  const deadline = startedAt + Math.max(50, inCall ? Math.min(timeoutMs, CALL_ANSWER_MS) : timeoutMs);
   const maxRetries = Math.min(Math.max(Number.isInteger(Number(process.env.DINAR_AI_MAX_RETRIES ?? 1)) ? Number(process.env.DINAR_AI_MAX_RETRIES ?? 1) : 1, 0), 2);
   const attempts: AiCallRecord[] = [];
   let issuedCalls = 0;
@@ -990,7 +997,8 @@ export async function interpretWithModel(
     try {
       issuedCalls += 1;
       call = await Promise.race([
-        proposeThroughGateway(active, messages, [...(context.modelTools ?? []), MODEL_TOOL], {
+        proposeThroughGateway(active, messages, [...(context.modelTools ?? []), answerTool], {
+          ...(inCall ? { firstWordMs: FIRST_WORD_MS } : {}),
           signal: controller.signal,
           reasoningEffort: context.reasoningEffort,
         }),

@@ -1,11 +1,12 @@
 /**
- * DINAR_LEAN_TOOLS=on: a chat turn offers the model only the specialist tools its words could need.
+ * DINAR_LEAN_TOOLS=on, and every spoken turn with DINAR_FAST_CALLS: a chat turn offers the model only the specialist tools its words could need.
  *
  * Every tool's description is paid input on every message. A specialist group is left out only when
  * neither the message nor the recent talk mentions its subject. Anything unclear keeps every tool:
  * a message not written in Arabic, or one about the user's own things without naming which. This
  * removes offers, never permissions: what may run is still decided when a tool is executed.
  */
+import { fastCall } from "./fast-call";
 import type { ModelToolDefinition } from "./model-gateway";
 
 const GROUPS: readonly { tools: readonly string[]; words: RegExp }[] = [
@@ -38,7 +39,7 @@ const RECENT_MESSAGES = 6;
 const fold = (text: string) => text.toLowerCase().replace(/[\u064b-\u0652\u0640]/gu, "").replace(/[أإآ]/gu, "ا").replace(/ة/gu, "ه").replace(/ى/gu, "ي");
 
 export function relevantTools(tools: ModelToolDefinition[], message: string, history: readonly { body: string }[] = [], env: NodeJS.ProcessEnv = process.env): ModelToolDefinition[] {
-  if (env.DINAR_LEAN_TOOLS !== "on") return tools;
+  if (env.DINAR_LEAN_TOOLS !== "on" && !fastCall(env)) return tools;
   const said = fold(message);
   if (!/[\u0621-\u064a]/u.test(said) || OWN_THINGS.test(`${said} `)) return tools;
   const talk = [said, ...history.slice(-RECENT_MESSAGES).map((row) => fold(row.body))].join("\n");

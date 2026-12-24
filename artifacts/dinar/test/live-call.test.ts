@@ -116,3 +116,25 @@ test("the first sentence is said early, and then only the rest of the checked an
   assert.equal((await run("أهلًا فيك! كيف بقدر أساعدك؟", false)).rest, "أهلًا فيك! كيف بقدر أساعدك؟", "not said: nothing is lost");
   assert.equal((await run("هذا الجواب بعد التحقق.", true)).rest, "هذا الجواب بعد التحقق.");
 });
+
+test("in a quick call a sentence that adds to an unanswered one is asked with it, at once", async () => {
+  const f = fakeChat({ "بدي غسالة": { text: "غسالات", after: 60_000 }, "بدي غسالة سامسونج تحت 300": { text: "وجدت 2", after: 1000 } });
+  const turns = liveTurns(f.chat, f.time, undefined, undefined, true);
+  const first = turns.turn("1", "بدي غسالة");
+  await Promise.resolve();
+  const second = turns.turn("2", "سامسونج تحت 300");
+  assert.deepEqual([await first, await second], ["", "وجدت 2"]);
+  assert.deepEqual(f.sent, ["بدي غسالة", "بدي غسالة سامسونج تحت 300"]);
+  assert.ok(f.time.now() < 4_000, `${f.time.now()} ms`);
+});
+
+test("in a quick call words that may change something are never sent twice", async () => {
+  for (const act of ["نعم", "أضفها للسلة", "أكد الطلب", "احذف الإعلان"]) {
+    const f = fakeChat({ [act]: { text: "رد", after: 60_000 }, "وكم سعرها": { text: "جواب", after: 500 } });
+    const turns = liveTurns(f.chat, f.time, undefined, undefined, true);
+    void turns.turn("1", act);
+    await Promise.resolve();
+    assert.equal(await turns.turn("2", "وكم سعرها"), "جواب");
+    assert.deepEqual(f.sent, [act, "وكم سعرها"], act);
+  }
+});
