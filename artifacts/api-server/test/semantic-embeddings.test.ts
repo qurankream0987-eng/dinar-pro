@@ -52,7 +52,7 @@ await test("SE-3 the endpoint embedder sends the configured model; blocked test 
   const sent: unknown[] = [];
   const client = { embeddings: { create: async (body: any) => { sent.push(body); return { data: body.input.map((_: string, index: number) => ({ index, embedding: Array.from({ length: 16 }, () => 0.1) })) }; } } } as any;
   assert.equal((await createEndpointEmbedder(env, client)(["a", "b"])).length, 2);
-  assert.deepEqual(sent, [{ model: "openai/text-embedding-3-small", input: ["a", "b"] }]);
+  assert.deepEqual(sent, [{ model: "openai/text-embedding-3-small", input: ["a", "b"], encoding_format: "float" }]);
   await assert.rejects(createEndpointEmbedder({ ...env, BDINAR_BLOCK_MODEL_CALLS: "1" }, client)(["a"]), /MODEL_CALLS_BLOCKED/);
   assert.equal(sent.length, 1);
 });

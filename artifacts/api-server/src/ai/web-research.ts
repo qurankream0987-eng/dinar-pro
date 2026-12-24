@@ -11,7 +11,7 @@ import { publicResearchQuery } from "./research-source-contract";
 import { checkUrl, readWebPage, type WebPage } from "./web-reader";
 import type { ResearchScope } from "./research-source-contract";
 import type { ModelToolDefinition } from "./model-gateway";
-import { searchConfigurationFromEnv, withDailyLimit } from "./search-providers";
+import { databaseAllowance, searchConfigurationFromEnv, withDailyLimit, withShortCache } from "./search-providers";
 
 export type SearchHit = { url: string; title: string; snippet: string };
 export type SearchProvider = { name: string; search(query: string, limit: number, signal: AbortSignal): Promise<SearchHit[]> };
@@ -30,7 +30,7 @@ function configuredProvider(env: NodeJS.ProcessEnv): SearchProvider | undefined 
     .map((name) => `${name}=${env[name] ?? ""}`).join("|") + `|keys=${["DINAR_BRAVE_SEARCH_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_GOOGLE_CSE_API_KEY", "DINAR_GOOGLE_CSE_ENGINE_ID"].map((name) => (env[name] ? "1" : "0")).join("")}`;
   if (configured?.signature !== signature) {
     const config = searchConfigurationFromEnv(env);
-    configured = { signature, ...(config.status === "READY" ? { provider: withDailyLimit(config.provider, config.dailyLimit) } : {}) };
+    configured = { signature, ...(config.status === "READY" ? { provider: withShortCache(withDailyLimit(config.provider, config.dailyLimit, undefined, databaseAllowance)) } : {}) };
   }
   return configured.provider;
 }
