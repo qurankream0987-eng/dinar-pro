@@ -121,6 +121,7 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     fields: [
       c("DINAR_STT_ENGINE", "محرك فهم الصوت", { options: ["GROQ", "DEEPGRAM"] }),
       s("DEEPGRAM_API_KEY", "مفتاح Deepgram", { required: false }),
+      c("DINAR_LIVE_DICTATION", "يظهر الكلام في خانة الكتابة أثناء التسجيل؛ يحتاج DEEPGRAM (true لتشغيله)"),
     ],
     notes: ["إذا تعذّر Deepgram يُستخدم Groq تلقائيًا ما دام مفتاحه موجودًا."],
   },

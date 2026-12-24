@@ -136,7 +136,9 @@ import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassi
 import { connectTrialEndedNotice } from "../connect/access-gate";
 import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
 import { voiceConsent } from "../lib/voice-consent";
-import { transcribe, TranscriptionFailed, transcriptionModels } from "../lib/voice-transcription";
+import { keyterms, marketTitles, transcribe, TranscriptionFailed, transcriptionModels } from "../lib/voice-transcription";
+import { dialectWords } from "../lib/voice-dialect";
+import { type Dictation, dictationOf, LIVE_DICTATION_MODEL, liveDictationEnabled, startDictation } from "../lib/live-dictation";
 import { accountMediaLimits, mediaLeft, voiceSavingsEnabled, withinMediaQuota } from "../lib/media-usage";
 import { currentVoice, MAIN_VOICE, voiceProfile, voiceProfilesEnabled } from "../lib/voices";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
@@ -1118,6 +1120,69 @@ router.post(
       );
       res.status(503).json({ error: "تعذر تحويل التسجيل الصوتي الآن. حاول مجددًا لاحقًا." });
     }
+  },
+);
+
+/**
+ * One recording in pieces (lib/live-dictation.ts): the first call opens it, each answer carries the
+ * text so far, and `last=1` returns the whole text. The page falls back on any refusal here.
+ */
+router.post(
+  "/ai/voice-dictation",
+  express.raw({ type: ["audio/webm", "audio/ogg"], limit: "1mb" }),
+  async (req, res): Promise<void> => {
+    const refuse = (status: number, error: string, code?: string) => void res.status(status).json({ error, ...(code ? { code } : {}) });
+    if (!enabled() || !liveDictationEnabled()) return refuse(404, "هذه الميزة غير متاحة");
+    const actor = req.actor;
+    if (!actor) return refuse(401, "سجّل الدخول لترسل رسالة صوتية، أو اكتب رسالتك.", "SIGN_IN_REQUIRED");
+    const last = req.query.last === "1";
+    const audio = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+    const id = typeof req.query.id === "string" ? req.query.id : undefined;
+    let dictation: Dictation | undefined;
+    if (id) {
+      dictation = dictationOf(id, actor.id);
+      if (!dictation) return refuse(404, "انتهى التسجيل.");
+    } else {
+      if (!audio.length) return refuse(400, "تعذر قراءة التسجيل الصوتي.");
+      const limited = await consumeRateLimit([{ scope: AUTH_RATE_LIMIT_SCOPE.guestAiPreview, value: normalizeClientIp(req.ip || req.socket.remoteAddress || "") }], 900, 8);
+      if (limited) {
+        res.setHeader("Retry-After", String(limited.retryAfterSeconds));
+        return refuse(429, "طلبات صوتية كثيرة. حاول لاحقًا.");
+      }
+      if (!(await voiceConsent(actor.id)).granted) return refuse(403, "الرسالة الصوتية تحتاج موافقتك على استخدام الصوت أولًا.", "VOICE_CONSENT_REQUIRED");
+      const market = await marketFor(req);
+      const terms = keyterms(dialectWords(market.countryCode), await marketTitles(market.id));
+      const reserved = await reserveAiUsage({ owner: { kind: "USER", userId: actor.id, market }, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `dictation:${randomUUID()}`, expectedModels: [LIVE_DICTATION_MODEL] });
+      if (!reserved.ok) return refuse(429, usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), reserved.reason);
+      const reservationId = reserved.reservation.id;
+      // Counted before it is bought, and settled when the recording ends, whoever ends it.
+      dictation = await new Promise<Dictation | undefined>((opened, failed) => {
+        withinMediaQuota({ userId: actor.id, market, kind: "VOICE_MESSAGES", units: 1 }, async () => {
+          const started = startDictation({ userId: actor.id, countryCode: market.countryCode, terms });
+          opened(started);
+          if (!started) return { used: false, value: false };
+          const heard = await started.done;
+          await settleAiUsage(reservationId, {
+            outcome: heard.failed ? "PROVIDER_FAILED" : heard.text ? "SUCCESS" : "INVALID_OUTPUT",
+            providerCalls: 1,
+            ...LIVE_DICTATION_MODEL,
+            calls: [{ kind: "PRIMARY", outcome: heard.failed ? "FAILED" : "SUCCESS", ...LIVE_DICTATION_MODEL, ...(heard.seconds ? { audioSeconds: heard.seconds } : { unitsUnreported: true }) }],
+          });
+          return { used: Boolean(heard.text) && !heard.failed, value: true };
+        }).then(async (bought) => {
+          if (!bought?.value) await releaseAiUsage(reservationId);
+          opened(undefined);
+        }).catch((error) => {
+          req.log.warn("DINAR live dictation was not settled");
+          failed(error);
+        });
+      });
+      if (!dictation) return refuse(429, "خلصت رسائلك الصوتية المتاحة في باقتك هذا الشهر. يمكنك المتابعة بالكتابة.", "PLAN_LIMIT");
+    }
+    dictation.hear(audio);
+    const heard = last ? await dictation.end() : undefined;
+    if (heard?.failed || (!last && dictation.over)) return refuse(503, "تعذر تحويل التسجيل الصوتي الآن. حاول مجددًا لاحقًا.");
+    res.json({ id: dictation.id, text: heard ? heard.text : dictation.text });
   },
 );
 

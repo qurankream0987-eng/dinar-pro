@@ -224,7 +224,7 @@ app.use((req, res, next) => {
     for (const extra of additionalAppOrigins() ?? []) allowedOrigins.add(extra);
     const contentType = req.get("content-type")?.split(";")[0]?.trim().toLowerCase();
     const voiceTranscriptionUpload =
-      req.path === "/api/ai/voice-transcription" &&
+      ["/api/ai/voice-transcription", "/api/ai/voice-dictation"].includes(req.path) &&
       ["audio/webm", "audio/mp4", "audio/ogg", "audio/wav"].includes(contentType ?? "");
     // PDF-to-Product-Catalog: the merchant's PDF is the raw body (origin rules above still apply).
     // The catalog OCR intake (/api/catalog/documents) takes the file itself the same way; its route
