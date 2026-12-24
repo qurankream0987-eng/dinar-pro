@@ -70,15 +70,15 @@ export function pinnedLookup(addresses: readonly string[]): LookupFunction {
   };
 }
 
-export type WebTransport = (url: URL, lookup: LookupFunction, signal?: AbortSignal) => Promise<{ status: number; headers: Record<string, string | undefined>; body: Buffer }>;
+export type WebTransport = (url: URL, lookup: LookupFunction, signal?: AbortSignal, accept?: string) => Promise<{ status: number; headers: Record<string, string | undefined>; body: Buffer }>;
 export type WebResolver = (host: string) => Promise<string[]>;
 
 const defaultResolver: WebResolver = async (host) => (await dnsLookup(host, { all: true, verbatim: true })).map((entry) => entry.address);
 
 /** Native HTTPS with a pinned lookup: the address actually connected to is checked, not only the one resolved earlier. */
-export const nativeTransport: WebTransport = (url, lookup, signal) => new Promise((resolve, reject) => {
+export const nativeTransport: WebTransport = (url, lookup, signal, accept = "text/html,text/plain;q=0.9") => new Promise((resolve, reject) => {
   // TLS certificate verification stays on (Node default); no proxy: the pinned socket is the boundary.
-  const req = httpsRequest(url, { method: "GET", lookup, timeout: TIMEOUT_MS, ...(signal ? { signal } : {}), headers: { "user-agent": "JassimAI-Reader/1.0 (+https://jassimai.com)", accept: "text/html,text/plain;q=0.9", "accept-encoding": "identity" } }, (res) => {
+  const req = httpsRequest(url, { method: "GET", lookup, timeout: TIMEOUT_MS, ...(signal ? { signal } : {}), headers: { "user-agent": "JassimAI-Reader/1.0 (+https://jassimai.com)", accept, "accept-encoding": "identity" } }, (res) => {
     const parts: Buffer[] = [];
     let size = 0;
     res.on("data", (part: Buffer) => {
@@ -119,8 +119,8 @@ export function pageText(html: string): { title: string; text: string } {
   return { title: title.slice(0, 300), text };
 }
 
-/** Fetch, validate and bind one page to this turn's scope. Never throws for a remote failure. */
-export async function readWebPage(raw: string, scope: ResearchScope, now = new Date()): Promise<{ ok: true; page: WebPage } | { ok: false; reason: WebReadFailure }> {
+/** One public https resource: every hop resolved, checked and pinned; bounded in size and time. */
+export async function fetchPublic(raw: string, accept?: string): Promise<{ ok: true; url: URL; type: string; body: Buffer } | { ok: false; reason: WebReadFailure }> {
   let checked = checkUrl(raw);
   const total = Number(process.env.DINAR_WEB_READ_TOTAL_MS);
   const deadline = Date.now() + (Number.isInteger(total) && total >= 50 && total <= TOTAL_MS ? total : TOTAL_MS);
@@ -136,7 +136,7 @@ export async function readWebPage(raw: string, scope: ResearchScope, now = new D
     let response: Awaited<ReturnType<WebTransport>>;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("TIMEOUT")), Math.max(1, deadline - Date.now()));
-    try { response = await transport(url, pinned, controller.signal); } catch (error) {
+    try { response = await transport(url, pinned, controller.signal, accept); } catch (error) {
       clearTimeout(timer);
       if (controller.signal.aborted) return { ok: false, reason: "TIMEOUT" };
       const message = (error as Error)?.message;
@@ -152,21 +152,28 @@ export async function readWebPage(raw: string, scope: ResearchScope, now = new D
     // Identity encoding was requested; a compressed body is refused rather than inflated (no decompression bombs).
     const encoding = (response.headers["content-encoding"] ?? "identity").toLowerCase().trim();
     if (encoding && encoding !== "identity") return { ok: false, reason: "UNSUPPORTED_CONTENT" };
-    const type = (response.headers["content-type"] ?? "").toLowerCase();
-    if (!/^(text\/html|application\/xhtml\+xml|text\/plain)/u.test(type)) return { ok: false, reason: "UNSUPPORTED_CONTENT" };
     if (response.body.length > MAX_BYTES) return { ok: false, reason: "TOO_LARGE" };
-    const decoded = response.body.toString("utf8");
-    const { title, text } = type.startsWith("text/plain") ? { title: url.hostname, text: decoded.trim() } : pageText(decoded);
-    if (text.length < 40) return { ok: false, reason: "EMPTY" };
-    const retrievedAt = now.toISOString();
-    const pieces = Array.from({ length: Math.min(MAX_CHUNKS, Math.ceil(text.length / CHUNK)) }, (_, i) => text.slice(i * CHUNK, (i + 1) * CHUNK));
-    const bundle = validateResearchBundle({
-      version: 1, bundleId: randomUUID(), actorId: scope.actorId, conversationId: scope.conversationId, marketId: scope.marketId, turnId: scope.turnId, status: "SUCCEEDED",
-      sources: pieces.map((excerpt, i) => ({ id: `p${i + 1}`, kind: "EXTERNAL_WEB", title: title || url.hostname, excerpt, retrievedAt, contentHash: createHash("sha256").update(excerpt).digest("hex"), url: url.toString() })),
-    }, scope);
-    const kept = bundle.sources.filter((source) => source.disposition !== "QUARANTINED");
-    return { ok: true, page: { url: url.toString(), title: title || url.hostname, retrievedAt, chunks: kept.map((source) => ({ id: source.id, excerpt: source.excerpt })), quarantined: bundle.sources.length - kept.length } };
+    return { ok: true, url, type: (response.headers["content-type"] ?? "").toLowerCase(), body: response.body };
   }
+}
+
+/** Fetch, validate and bind one page to this turn's scope. Never throws for a remote failure. */
+export async function readWebPage(raw: string, scope: ResearchScope, now = new Date()): Promise<{ ok: true; page: WebPage } | { ok: false; reason: WebReadFailure }> {
+  const fetched = await fetchPublic(raw);
+  if (!fetched.ok) return fetched;
+  const { url, type, body } = fetched;
+  if (!/^(text\/html|application\/xhtml\+xml|text\/plain)/u.test(type)) return { ok: false, reason: "UNSUPPORTED_CONTENT" };
+  const decoded = body.toString("utf8");
+  const { title, text } = type.startsWith("text/plain") ? { title: url.hostname, text: decoded.trim() } : pageText(decoded);
+  if (text.length < 40) return { ok: false, reason: "EMPTY" };
+  const retrievedAt = now.toISOString();
+  const pieces = Array.from({ length: Math.min(MAX_CHUNKS, Math.ceil(text.length / CHUNK)) }, (_, i) => text.slice(i * CHUNK, (i + 1) * CHUNK));
+  const bundle = validateResearchBundle({
+    version: 1, bundleId: randomUUID(), actorId: scope.actorId, conversationId: scope.conversationId, marketId: scope.marketId, turnId: scope.turnId, status: "SUCCEEDED",
+    sources: pieces.map((excerpt, i) => ({ id: `p${i + 1}`, kind: "EXTERNAL_WEB", title: title || url.hostname, excerpt, retrievedAt, contentHash: createHash("sha256").update(excerpt).digest("hex"), url: url.toString() })),
+  }, scope);
+  const kept = bundle.sources.filter((source) => source.disposition !== "QUARANTINED");
+  return { ok: true, page: { url: url.toString(), title: title || url.hostname, retrievedAt, chunks: kept.map((source) => ({ id: source.id, excerpt: source.excerpt })), quarantined: bundle.sources.length - kept.length } };
 }
 
 export const WEB_READ_FAILURE_TEXT: Record<WebReadFailure, string> = {

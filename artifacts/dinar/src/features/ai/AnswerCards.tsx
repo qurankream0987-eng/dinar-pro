@@ -12,7 +12,7 @@ import { ExplainDrawing } from "./ExplainDrawing";
 import { textDirection } from "./rich-text";
 import { DataTable, SeriesChart } from "./surface/DataPrimitives";
 
-export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle", "dinar-form"] as const;
+export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle", "dinar-form", "dinar-ideas"] as const;
 export type AnswerCardLanguage = (typeof ANSWER_CARD_LANGUAGES)[number];
 export const isAnswerCardLanguage = (language: string): language is AnswerCardLanguage =>
   (ANSWER_CARD_LANGUAGES as readonly string[]).includes(language);
@@ -29,6 +29,9 @@ type Chart = { title?: string; unit?: string; items: { label: string; value: num
 type Options = { title?: string; items: { name: string; badge?: string; summary?: string; pros: string[]; cons: string[] }[] };
 type Price = { title?: string; note?: string; items: { label: string; amount: string; note?: string }[] };
 type Bundle = { title?: string; currency: string; budget?: number; items: { name: string; note?: string; quantity: number; price: number }[]; total: number };
+type Ideas = { title?: string; items: { name: string; why?: string; price?: string; image?: string; site?: string }[] };
+/** Only a path our own server signed; an address from anywhere else is never loaded. */
+const SIGNED_IMAGE = /^\/api\/ai\/answer-images\/[\w-]{8,1200}\.[\w-]{32}$/u;
 export type Form = { title?: string; submit: string; fields: { label: string; multiple: boolean; options: string[] }[] };
 type Choice = { question: string; options: string[] };
 type TableCard = Extract<SurfaceSection, { type: "table" }>;
@@ -81,7 +84,7 @@ function modelSection(language: "dinar-table" | "dinar-line" | "dinar-donut", ra
   return parsed.success && parsed.data.type === "series" ? parsed.data : undefined;
 }
 
-export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | Bundle | Form | undefined {
+export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | Bundle | Form | Ideas | undefined {
   if (code.length > MAX_CARD_CHARS) return undefined;
   let raw: any;
   try { raw = JSON.parse(code); } catch { return undefined; }
@@ -130,6 +133,14 @@ export function parseAnswerCard(language: AnswerCardLanguage, code: string): Cha
       // The total is added up here, in thousandths; a total written by the model is never read.
       const total = items.reduce((sum, item) => sum + Math.round(item.price * 1000) * item.quantity, 0) / 1000;
       return { title: str(raw.title, 80), currency, budget: amount(raw.budget), items, total };
+    }
+    case "dinar-ideas": {
+      const items = list(raw.items, 6, (item: any) => {
+        const name = str(item?.name, 80);
+        const image = typeof item?.image === "string" && SIGNED_IMAGE.test(item.image) ? (item.image as string) : undefined;
+        return name ? { name, why: str(item?.why, 200), price: str(item?.price, 40), image, site: image ? str(item?.site, 80) : undefined } : undefined;
+      });
+      return items.length >= 2 ? { title: str(raw.title, 80), items } : undefined;
     }
     case "dinar-form": {
       const fields = list(raw.fields, 4, (field: any) => {
@@ -266,6 +277,45 @@ function ChoiceCard({ card }: { card: Choice }) {
   );
 }
 
+/** Ideas with pictures from the web. The only action asks جاسم to look for the thing in its own market. */
+function IdeasCard({ card }: { card: Ideas }) {
+  const [broken, setBroken] = useState<readonly number[]>([]);
+  const [asked, setAsked] = useState<number>();
+  return (
+    <section className="answer-card answer-ideas" data-testid="answer-ideas" dir="rtl">
+      {card.title && <h4 className="answer-card-title">{card.title}</h4>}
+      <ul>
+        {card.items.map((item, index) => (
+          <li key={index}>
+            {item.image && !broken.includes(index) && (
+              <figure>
+                <img src={item.image} alt={item.name} loading="lazy" decoding="async" onError={() => setBroken((now) => [...now, index])} />
+                {item.site && <figcaption dir="ltr">{item.site}</figcaption>}
+              </figure>
+            )}
+            <strong dir={textDirection(item.name)}>{item.name}</strong>
+            {item.price && <span className="answer-ideas-price"><bdi>{item.price}</bdi></span>}
+            {item.why && <p>{item.why}</p>}
+            <button
+              type="button"
+              className="answer-form-option"
+              aria-label={`ابحث في جاسم عن ${item.name}`}
+              disabled={asked !== undefined}
+              onClick={() => {
+                setAsked(index);
+                window.dispatchEvent(new CustomEvent(COMPOSE_EVENT, { detail: `ابحث في جاسم عن ${item.name}` }));
+              }}
+            >
+              ابحث في جاسم
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="answer-price-foot">أفكار من الويب، ليست عروضًا في جاسم. الصور من المواقع المذكورة عليها، والسعر يتأكد عند المتجر.</p>
+    </section>
+  );
+}
+
 /** What a filled form says, as the user's own next message. */
 export function formMessage(form: Form, chosen: string[][], details: string): string {
   const answers = form.fields.flatMap((field, index) => (chosen[index]?.length ? [`${field.label}: ${chosen[index]!.join("، ")}`] : []));
@@ -351,6 +401,7 @@ export function AnswerCard({ language, code }: { language: AnswerCardLanguage; c
     case "dinar-options": return <OptionsCard card={card as Options} />;
     case "dinar-price": return <PriceCard card={card as Price} />;
     case "dinar-bundle": return <BundleCard card={card as Bundle} />;
+    case "dinar-ideas": return <IdeasCard card={card as Ideas} />;
     case "dinar-form": return <FormCard card={card as Form} />;
     case "dinar-choice": return <ChoiceCard card={card as Choice} />;
     case "dinar-drawing": return <ExplainDrawing drawing={card as Drawing} />;

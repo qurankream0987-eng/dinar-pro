@@ -13,6 +13,7 @@ import { and, desc, eq, gte } from "drizzle-orm";
 import { db, embeddingUsageDaily } from "@workspace/db";
 import { type DailyAllowance, WEB_SEARCH_USAGE } from "../lib/daily-allowance";
 import { logger } from "../lib/logger";
+import { answerImages } from "./answer-images";
 import type { SearchHit, SearchProvider } from "./web-research";
 
 export const SEARCH_PROVIDER_IDS = ["BRAVE", "TAVILY", "SEARXNG", "GOOGLE_CSE"] as const;
@@ -61,17 +62,24 @@ export function braveSearchProvider(apiKey: string, fetchImpl: Fetch = fetch): S
   };
 }
 
-export function tavilySearchProvider(apiKey: string, fetchImpl: Fetch = fetch): SearchProvider {
+const imageList = (value: unknown) => (Array.isArray(value) ? value : []).flatMap((image) => {
+  const url = typeof image === "string" ? image : (image as { url?: unknown } | null)?.url;
+  const description = strip((image as { description?: unknown } | null)?.description, 120);
+  return typeof url === "string" && url.startsWith("https://") ? [{ url, ...(description ? { description } : {}) }] : [];
+}).slice(0, 12);
+
+/** Pictures come in the same request, for the same one credit. */
+export function tavilySearchProvider(apiKey: string, fetchImpl: Fetch = fetch, withImages = false): SearchProvider {
   return {
     name: "TAVILY",
     async search(query, limit, signal) {
       const body = await json(fetchImpl, "https://api.tavily.com/search", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ query, max_results: Math.min(limit, 20), search_depth: "basic", include_answer: false }),
+        body: JSON.stringify({ query, max_results: Math.min(limit, 20), search_depth: "basic", include_answer: false, ...(withImages ? { include_images: true, include_image_descriptions: true } : {}) }),
         signal,
       }, "TAVILY");
-      return hits(body?.results, (item) => ({ url: String(item.url ?? ""), title: strip(item.title, 200), snippet: strip(item.content, 300) }), limit);
+      return hits(body?.results, (item) => ({ url: String(item.url ?? ""), title: strip(item.title, 200), snippet: strip(item.content, 300), ...(withImages ? { images: imageList(item.images) } : {}) }), limit);
     },
   };
 }
@@ -120,7 +128,7 @@ export function searchConfigurationFromEnv(env: NodeJS.ProcessEnv = process.env,
   let provider: SearchProvider | undefined;
   switch (id as SearchProviderId) {
     case "BRAVE": { const k = key("DINAR_BRAVE_SEARCH_API_KEY"); provider = k ? braveSearchProvider(k, fetchImpl) : undefined; break; }
-    case "TAVILY": { const k = key("DINAR_TAVILY_API_KEY"); provider = k ? tavilySearchProvider(k, fetchImpl) : undefined; break; }
+    case "TAVILY": { const k = key("DINAR_TAVILY_API_KEY"); provider = k ? tavilySearchProvider(k, fetchImpl, answerImages(env)) : undefined; break; }
     case "GOOGLE_CSE": { const k = key("DINAR_GOOGLE_CSE_API_KEY"), cx = key("DINAR_GOOGLE_CSE_ENGINE_ID"); provider = k && cx ? googleCseSearchProvider(k, cx, fetchImpl) : undefined; break; }
     case "SEARXNG": {
       const base = key("DINAR_SEARXNG_URL");

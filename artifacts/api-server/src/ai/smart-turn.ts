@@ -76,6 +76,7 @@ import { escalatesAfterLight, gatewayForTier, heavyTurnLimit, modelTieringEnable
 import { aiUsagePolicyFor, aiUsageSummary, reserveAiUsage, settleAiUsage, type AiUsageOutcome, type AiUsageOwner, type AiUsageRefusal } from "../lib/ai-usage";
 import { premiumTrialDeploymentAuthorized } from "../lib/ai-premium-trial";
 import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model-policy";
+import { type AnswerImage, withAnswerImages } from "./answer-images";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
 import { NO_CAPACITY_MESSAGE, isGreetingOrThanks, isSimpleSocialTurn, paidFallbackKilled, planModelRoute, type ModelPreference, type RoutePlan } from "./model-routing";
@@ -2144,6 +2145,7 @@ export async function executeModelFallback(
   // so a refused or failed read costs nothing and reaches no model. The text is untrusted evidence.
   let webPage: WebPage | undefined;
   let researchPages: WebPage[] = [];
+  let researchImages: AnswerImage[] = [];
   const link = webReadEnabled() && input.actorId ? linkedUrl(input.message) : undefined;
   if (link) {
     const read = await readWebPage(link, { actorId: input.actorId!, conversationId: input.conversationId, marketId: input.market.id, turnId: input.currentMessageId ?? randomUUID() });
@@ -2417,6 +2419,7 @@ export async function executeModelFallback(
         logger.info({ event: "jassim_web_research", status: outcome.status, ...(outcome.status === "SUCCEEDED" ? { pages: outcome.pages.length, snippets: outcome.snippets.length } : { code: outcome.code }) }, "web research");
         if (outcome.status === "SUCCEEDED") {
           researchPages = outcome.pages;
+          researchImages = outcome.images;
           toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: "SUCCEEDED", result: researchFeedback(outcome) });
         } else toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: outcome.status, code: outcome.code });
         loopContext.modelTools = [];
@@ -2694,6 +2697,8 @@ export async function executeModelFallback(
   // The citation is server-authored: the model cannot invent or drop the page it was given.
   if (webPage && outcome.turn.conversationalReply && !lastSearchResult && !lastResourceResult)
     outcome.turn.conversationalReply = `${outcome.turn.conversationalReply}\n\nالمصدر: ${webPage.title} — ${webPage.url}`;
+  if (outcome.turn.conversationalReply?.includes("```dinar-ideas"))
+    outcome.turn.conversationalReply = withAnswerImages(outcome.turn.conversationalReply, researchImages);
   if (researchPages.length && outcome.turn.conversationalReply && !lastSearchResult && !lastResourceResult)
     outcome.turn.conversationalReply = `${outcome.turn.conversationalReply}\n\n${researchSourcesLine(researchPages)}`;
   // Phase 2: the model's chosen form. Malformed directives are ignored whole; nothing in one is a figure.
