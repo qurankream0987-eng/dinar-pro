@@ -647,7 +647,7 @@ export function buildDraftReview(
     const own = draft.attributes?.[key];
     const candidates: Fact<string | number>[] = [...suggested(key), { value: own ?? null, source: sourceOf(`attributes.${key}`) }];
     if (own == null && !candidates.some((fact) => fact.value != null)) continue;
-    push(`attributes.${key}`, schema?.attributes[key]?.label ?? key, candidates);
+    push(`attributes.${key}`, schema?.attributes[key]?.label ?? (key === "condition" ? "الحالة" : key), candidates);
   }
   const images = [draft.imageUrl, ...(draft.imageUrls ?? [])].filter(Boolean).length;
   push("images", "الصور", [{ value: images || null, source: sourceOf("images") }]);

@@ -20,7 +20,8 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, Phone, ShoppingCart, SlidersHorizontal, Tag } from "lucide-react";
+import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, Phone, ShoppingCart, SlidersHorizontal, Tag, Scale } from "lucide-react";
+import { neonLook } from "@/lib/look";
 import {
   useGetMarketplaceCategories,
   useGetOrderContact,
@@ -1546,6 +1547,11 @@ function ResultBlock({
       <ResultLayout resultSetId={block.payload.resultSetId} layout={block.payload.composition?.layout === "TABLE" ? undefined : block.payload.composition?.layout}>
         {organicListings.map((listing, index) => renderResult(listing, index))}
       </ResultLayout>
+      {neonLook && activeResults && onSend && block.payload.presentation !== "DETAILS" && organicListings.length >= 2 && organicListings.length <= 4 && adListings.length === 0 && (
+        <Button className="mt-3" variant="secondary" onClick={() => onSend("قارن بينهم")} data-testid="button-compare-results">
+          <Scale size={18} aria-hidden /> مقارنة النتائج
+        </Button>
+      )}
       {adListings.length > 0 && (
         <div className="ai-results-ad-unit mt-4 rounded-2xl border border-accent/40 p-3" role="region" aria-label="إعلانات ممولة" data-testid={`ai-results-ad-unit-${block.payload.resultSetId}`}>
           <p className="mb-2 text-xs font-bold text-muted-foreground" data-testid="ai-results-ad-unit-label">إعلانات ممولة · ظهرت لأنها تطابق بحثك، وليست جزءًا من ترتيب النتائج</p>

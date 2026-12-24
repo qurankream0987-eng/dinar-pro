@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Check, Eye, EyeOff, ImageOff, Pencil, X } from "lucide-react";
+import { neonLook } from "@/lib/look";
 import { Button } from "@/ui/Button";
 import { SmartImage } from "@/ui/Media";
 import { PendingNotice } from "./SmartSurfaces";
@@ -104,6 +105,7 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
         </div>
       )}
       <div className="draft-card-body">
+        {neonLook && !preview && <p className="draft-card-heading">تجهيز المنتج للبيع</p>}
         <div className="draft-card-status">
           <span className="draft-card-badge" data-testid="draft-status-badge">{preview ? "معاينة" : "مسودة · غير منشورة"}</span>
           <span className="draft-card-source" data-testid="draft-entity-badge">{universalCard.entityLabelAr}</span>
