@@ -158,7 +158,7 @@ const nativeReady = (() => {
 test("native engine: the scanned Arabic fixture, clean and skewed, gives the table's products", { skip: nativeReady ? false : "needs the tesseract binary and DINAR_OCR_TESSDATA_BEST" }, async () => {
   const resolution = await resolveOcrPort({ env: { DINAR_OCR_TESSDATA_BEST: bestDirectory } });
   assert.ok(resolution.available && resolution.port.engine === "tesseract/local/ara+eng/best");
-  const read = await readPdf(readFileSync(new URL("./fixtures/catalog/ar-scanned.pdf", import.meta.url)));
+  const read = await readPdf(readFileSync(new URL("../test/fixtures/catalog/ar-scanned.pdf", import.meta.url)));
   assert.ok(read.ok);
   const page = read.pages[0]!;
   assert.ok(page.scan);

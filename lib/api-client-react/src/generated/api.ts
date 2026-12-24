@@ -7571,7 +7571,7 @@ export const getSynthesizeAiSpeechUrl = () => {
 }
 
 /**
- * @summary Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+ * @summary Read one Arabic reply segment aloud with the server-chosen engine (Azure Jordanian, Groq Orpheus or Piper)
  */
 export const synthesizeAiSpeech = async (aiSpeechInput: AiSpeechInput, options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
 
@@ -7637,7 +7637,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type SynthesizeAiSpeechMutationVariables = {data: BodyType<AiSpeechInput>}
 
     /**
- * @summary Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+ * @summary Read one Arabic reply segment aloud with the server-chosen engine (Azure Jordanian, Groq Orpheus or Piper)
  */
 export const useSynthesizeAiSpeech = <TError = ErrorType<void>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof synthesizeAiSpeech>>, TError,SynthesizeAiSpeechMutationVariables, TContext>, request?: SecondParameter<typeof customFetch>}

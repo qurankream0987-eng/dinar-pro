@@ -7,6 +7,7 @@
  * - The registered token is remembered locally so logout can delete it from the account.
  */
 import { api } from "../account/Account";
+import { siteWorker } from "../lib/app-install";
 
 const STORAGE_KEY = "dinar.push.token";
 export type TokenGetter = (registration: ServiceWorkerRegistration) => Promise<string | null>;
@@ -80,7 +81,7 @@ export async function enablePushFromUserAction(getToken?: TokenGetter): Promise<
   if (!getToken && (!config || !config.clientConfigured)) return "UNAVAILABLE";
   const permission = await Notification.requestPermission();
   if (permission !== "granted") return "DENIED";
-  const registration = await navigator.serviceWorker.register("/push-sw.js", { scope: "/" });
+  const registration = await navigator.serviceWorker.register(siteWorker(), { scope: "/" });
   const token = getToken
     ? await getToken(registration)
     : await defaultFirebaseTokenGetter(config!, registration);

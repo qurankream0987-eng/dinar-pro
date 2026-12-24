@@ -1,3 +1,4 @@
+import { countAr } from "../lib/arabic-count";
 import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
@@ -42,8 +43,6 @@ import { usageLimitMessage } from "../ai/usage-turn";
 import {
   AIProviderError,
   type ConversationModelGateway,
-  transcribeVoiceRecording,
-  VOICE_TRANSCRIPTION_MODEL,
 } from "../ai/model-gateway";
 import { conversationTitle } from "../ai/conversation-title";
 import {
@@ -135,6 +134,7 @@ import { requireAuth } from "../lib/auth";
 import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassim-bird-turn";
 import { connectTrialEndedNotice } from "../connect/access-gate";
 import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
+import { transcribe, TranscriptionFailed, transcriptionModels } from "../lib/voice-transcription";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
@@ -1055,31 +1055,30 @@ router.post(
     const owner: AiUsageOwner = req.actor
       ? { kind: "USER", userId: req.actor.id, market }
       : { kind: "GUEST", guestKey: guestKeyFor(req, res), market };
-    const reserved = await reserveAiUsage({ owner, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `voice:${randomUUID()}`, expectedModel: VOICE_TRANSCRIPTION_MODEL });
+    // A provider the spend policy has no price for is skipped for the next one, not a refusal.
+    const models = transcriptionModels();
+    const reserve = () => reserveAiUsage({ owner, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `voice:${randomUUID()}`, expectedModels: models });
+    let reserved = await reserve();
+    while (!reserved.ok && reserved.reason === "MODEL_UNPRICED" && models.length > 1) {
+      models.shift();
+      reserved = await reserve();
+    }
     if (!reserved.ok) {
       res.status(429).json({ error: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), code: reserved.reason });
       return;
     }
+    const reservationId = reserved.reservation.id;
     try {
-      const transcription = await transcribeVoiceRecording(req.body, mimeType).catch(async (error) => {
-        const reachedProvider = !(error instanceof AIProviderError && error.code === "NOT_CONFIGURED" && !error.httpStatus);
-        await settleAiUsage(reserved.reservation.id, {
-          outcome: "PROVIDER_FAILED",
-          providerCalls: reachedProvider ? 1 : 0,
-          ...(reachedProvider ? { calls: [{ kind: "PRIMARY" as const, outcome: "FAILED" as const, ...VOICE_TRANSCRIPTION_MODEL, unitsUnreported: true }] } : {}),
-        }).catch(() => undefined);
+      const transcription = await transcribe({ audio: req.body, mimeType, market, models }).catch(async (error) => {
+        const calls = error instanceof TranscriptionFailed ? error.calls : [];
+        await settleAiUsage(reservationId, { outcome: "PROVIDER_FAILED", providerCalls: calls.length, ...(calls.length ? { calls } : {}) }).catch(() => undefined);
         throw error;
       });
-      await settleAiUsage(reserved.reservation.id, {
+      await settleAiUsage(reservationId, {
         outcome: transcription.text ? "SUCCESS" : "INVALID_OUTPUT",
-        providerCalls: 1,
-        ...VOICE_TRANSCRIPTION_MODEL,
-        calls: [{
-          kind: "PRIMARY",
-          outcome: "SUCCESS",
-          ...VOICE_TRANSCRIPTION_MODEL,
-          ...(transcription.durationSeconds !== undefined ? { audioSeconds: transcription.durationSeconds } : { unitsUnreported: true }),
-        }],
+        providerCalls: transcription.calls.length,
+        ...transcription.used,
+        calls: transcription.calls,
       });
       const transcript = transcription.text;
       if (!transcript) {
@@ -1093,7 +1092,7 @@ router.post(
       );
     } catch (error) {
       req.log.warn(
-        { code: error instanceof AIProviderError ? error.code : "TRANSCRIPTION_FAILED" },
+        { code: error instanceof TranscriptionFailed ? error.code : "TRANSCRIPTION_FAILED" },
         "DINAR voice transcription failed",
       );
       res.status(503).json({ error: "تعذر تحويل التسجيل الصوتي الآن. حاول مجددًا لاحقًا." });
@@ -1541,7 +1540,7 @@ router.post("/ai/preview", async (req, res) => {
     query: reference ? previous : query,
     searchState: activeSearchState,
     body: listings.length
-      ? `وجدت ${listings.length} نتيجة في سوقك.`
+      ? `وجدت ${countAr(listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في سوقك.`
       : "لم أجد عروضًا مطابقة في السوق الحالي. جرّب اسم المنتج ومواصفاته. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.",
     blocks: [
       {
@@ -3130,15 +3129,15 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           : toolResult.listings.length && toolResult.query.nearMeaning === true
             ? `لم أجد عروضًا تطابق كلماتك، وهذه ${toolResult.listings.length === 1 ? "أقرب نتيجة" : `أقرب ${toolResult.listings.length} نتائج`} في المعنى داخل جاسم. قد لا تكون ما تريده تمامًا؛ راجع التفاصيل من البطاقات.`
           : toolResult.listings.length && typeof toolResult.query.widenedFromCategory === "string"
-            ? `لم أجد عروضًا مطابقة في تصنيف «${toolResult.query.widenedFromCategory}»، فعرضت ${toolResult.listings.length} عروض من تصنيفات أخرى تطابق كلماتك.`
+            ? `لم أجد عروضًا مطابقة في تصنيف «${toolResult.query.widenedFromCategory}»، فعرضت ${countAr(toolResult.listings.length, { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" })} من تصنيفات أخرى حسب كلماتك.`
           : toolResult.listings.length && Array.isArray(toolResult.query.broadenedFrom)
-            ? `لم أجد عروضًا تذكر «${toolResult.query.broadenedFrom.join(" ")}» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت ${toolResult.listings.length} عروض تطابق بقية طلبك.`
+            ? `لم أجد عروضًا تذكر «${toolResult.query.broadenedFrom.join(" ")}» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت ${countAr(toolResult.listings.length, { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" })} حسب بقية طلبك.`
           : toolResult.listings.length && typeof toolResult.query.complementNote === "string" && Array.isArray(toolResult.query.complements)
             // Contact-first release: the direct count stays separate from the labelled complements.
             ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length} ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length === 1 ? "عرضًا منشورًا يطابق" : "عروض منشورة تطابق"} طلبك. ${toolResult.query.complementNote}`
           : toolResult.listings.length
             // P2: the count is the organic results; the labelled ad unit is not one of them.
-            ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length} عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
+            ? `وجدت ${countAr(toolResult.listings.filter((listing) => !listing.isSponsored).length, { one: "عرضًا منشورًا واحدًا يطابق", two: "عرضين منشورين يطابقان", few: "عروض منشورة تطابق", many: "عرضًا منشورًا تطابق" })} طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
             : searchState?.filters.length
               ? "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
               : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."

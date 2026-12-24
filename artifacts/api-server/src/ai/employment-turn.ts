@@ -7,6 +7,7 @@
  * against those server-stored rows, and every mutation is a pending action that
  * an explicit confirmation from the same actor must apply.
  */
+import { countAr } from "../lib/arabic-count";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -685,7 +686,7 @@ async function renderJobResults(actorId: string, market: Market, state: JobSearc
   return {
     surface: "JOB_SEARCH_RESULTS",
     prompt: rows.length
-      ? `وجدت ${rows.length} وظائف منشورة في جاسم تطابق طلبك.`
+      ? `وجدت ${countAr(rows.length, { one: "وظيفة واحدة", two: "وظيفتين", few: "وظائف", many: "وظيفة" })} في جاسم حسب طلبك.`
       : "لم أجد وظائف منشورة في جاسم تطابق طلبك حاليًا. جرّب إزالة أحد الشروط.",
     query: { kind: "EMPLOYMENT", ownerId: actorId, view: "JOB_SEARCH", jobSearch: state, ...(parentResultSetId ? { parentResultSetId } : {}) },
     resourceIds: rows.map((row) => row.id),

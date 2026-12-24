@@ -19,12 +19,17 @@ export type Line = {
   size: number;
   rtl: boolean;
   text: string;
+  /** Left edge and width on the page, where known: they tell a table's columns apart. */
+  x?: number;
+  w?: number;
 };
 
 const ARABIC = /[؀-ۿݐ-ݿࢠ-ࣿﭐ-﷿ﹰ-﻿]/;
 /** Arabic letters only (an Arabic comma inside Latin text does not make it Arabic). */
 const ARABIC_LETTER = /[\u0621-\u064A\u0671-\u06D3\uFB50-\uFDFF\uFE70-\uFEFC]/;
 const LATIN_OR_DIGIT = /[A-Za-z0-9٠-٩۰-۹]/;
+/** A vowel mark on its own: it sits on its letter and never opens a gap. */
+const MARK = /^[\u064B-\u065F\u0670]+$/;
 const BIDI_CONTROLS = /[‎‏‪-‮⁦-⁩﻿]/g;
 
 const median = (values: number[]) => {
@@ -76,10 +81,12 @@ function assemble(items: RawTextItem[], rtl: boolean): string {
       const gap = Math.max(prev.x, item.x) - Math.min(prev.x + prev.w, item.x + item.w);
       const size = Math.max(prev.size, item.size, 1);
       const arabicPair = ARABIC.test(prev.str) && ARABIC.test(item.str);
-      if (gap > size * (arabicPair ? 0.6 : 0.15) && !text.endsWith(" ")) text += " ";
+      if (gap > size * (arabicPair ? 0.6 : 0.15) && !text.endsWith(" ") && !MARK.test(prev.str) && !MARK.test(item.str)) text += " ";
     }
     text += item.str;
   }
+  // Brackets are stored as drawn: in a right-to-left line «(دينار)» arrives as «)دينار(».
+  if (rtl && /^[^()]*\)[^()]*\(/.test(text)) text = text.replace(/[()]/g, (c) => (c === "(" ? ")" : "("));
   return normalizeLineText(text);
 }
 
@@ -130,7 +137,12 @@ export function pageLines(page: number, items: RawTextItem[], pageWidth = 0): Li
     const rtl = arabic > 0 && (arabic >= latin || (pageWidth > 0 && pageWidth - xMax < xMin));
     const size = median(row.map((item) => item.size));
     // Column segments: a gap wider than three glyphs separates independent texts on one baseline.
-    const byX = [...row].sort((a, b) => a.x - b.x);
+    // A blank stretched across the gap is the gap itself, not text that bridges two columns.
+    // A blank of no width beside a vowel mark is how the mark is placed; it separates nothing.
+    const marks = row.filter((item) => MARK.test(item.str));
+    const byX = row
+      .filter((item) => item.str.trim() || (item.w <= Math.max(size, 1) * 3 && !(item.w < 0.5 && marks.some((mark) => Math.abs(mark.x - item.x) < size * 0.6))))
+      .sort((a, b) => a.x - b.x);
     const segments: RawTextItem[][] = [[byX[0]!]];
     for (let i = 1; i < byX.length; i++) {
       const prev = byX[i - 1]!;
@@ -141,7 +153,9 @@ export function pageLines(page: number, items: RawTextItem[], pageWidth = 0): Li
     const ordered = rtl ? segments.reverse() : segments;
     for (const segment of ordered) {
       const text = assemble(segment, rtl);
-      if (text) lines.push({ page, index: lines.length, y: row[0]!.y, size, rtl, text });
+      const drawn = segment.filter((item) => item.str.trim());
+      const x = Math.min(...drawn.map((item) => item.x));
+      if (text) lines.push({ page, index: lines.length, y: row[0]!.y, size, rtl, text, x, w: Math.max(...drawn.map((item) => item.x + item.w)) - x });
     }
   }
   return lines;

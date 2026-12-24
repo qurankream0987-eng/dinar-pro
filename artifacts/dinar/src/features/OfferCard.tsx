@@ -1,6 +1,7 @@
 import React, { memo } from "react";
 import { Link } from "wouter";
-import { MapPin, Star } from "lucide-react";
+import { MapPin, Star, Store } from "lucide-react";
+import { neonLook } from "@/lib/look";
 import { useGetMarketplaceCategories } from "@workspace/api-client-react";
 import { cn } from "@/lib/utils";
 import { categoryIcon, fulfilment, offerPriceFallback, offerPriceNote, placeOf, stockOf, type Offer, type OfferSummary } from "@/lib/marketplace";
@@ -88,6 +89,19 @@ function OfferIntegrityBadges({ offerId, summary }: { offerId: string; summary?:
     );
   }
   return null;
+}
+
+/** Real reviews only: an offer without them shows nothing. */
+function OfferRating({ offer }: { offer: Offer }) {
+  const count = offer.reviewCount ?? 0;
+  if (count <= 0 || typeof offer.rating !== "number" || !Number.isFinite(offer.rating)) return null;
+  return (
+    <span className="ai-result-rating" data-testid={`rating-${offer.id}`} aria-label={`التقييم ${offer.rating.toFixed(1)} من 5، ${count} تقييم`}>
+      <Star size={14} aria-hidden />
+      <span className="num">{offer.rating.toFixed(1)}</span>
+      <span className="num">({count.toLocaleString("en")})</span>
+    </span>
+  );
 }
 
 export const OfferCard = memo(function OfferCard({
@@ -186,6 +200,8 @@ export const OfferCard = memo(function OfferCard({
             </span>
           )}
           <h3 className="ai-result-card-title">{offer.title}</h3>
+          {neonLook && offer.description?.trim() && <p className="ai-result-card-note">{offer.description}</p>}
+          {neonLook && <OfferRating offer={offer} />}
           <OfferIntegrityBadges offerId={offer.id} summary={offer.offerSummary} />
           <div className="ai-result-price-row">
             {offer.unitPrice == null ? (
@@ -223,6 +239,12 @@ export const OfferCard = memo(function OfferCard({
             </ul>
           )}
           <div className="ai-result-card-meta">
+            {neonLook && offer.sellerName && (
+              <span className="ai-result-fact">
+                <Store size={13} aria-hidden />
+                <span className="truncate">{offer.sellerName}</span>
+              </span>
+            )}
             {place && (
               <span className="ai-result-fact">
                 <MapPin size={13} aria-hidden />

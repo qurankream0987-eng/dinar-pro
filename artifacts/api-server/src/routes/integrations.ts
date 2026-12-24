@@ -4,6 +4,7 @@
  * as connected unless an adapter is actually registered, and nothing simulates a payment.
  */
 import { randomUUID } from "node:crypto";
+import { recentWebSearchUsage } from "../ai/search-providers";
 import { embeddingUsageReport, recentEmbeddingUsage } from "../ai/semantic-embeddings";
 import { Router, type RequestHandler } from "express";
 import { and, eq, inArray } from "drizzle-orm";
@@ -93,6 +94,7 @@ router.get("/admin/ai/embedding-usage", requireAuth, requireAdmin, async (_req, 
       day: row.day, endpoint: row.endpoint, model: row.model, calls: row.calls, texts: row.texts, inputTokens: row.inputTokens,
       estimatedCostUsd: row.estimatedCostMicros === null ? null : row.estimatedCostMicros / 1_000_000, limitedCalls: row.limitedCalls,
     })),
+    webSearch: await recentWebSearchUsage(30),
   });
 });
 

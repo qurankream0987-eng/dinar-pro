@@ -2,10 +2,11 @@ import { ExternalLinkAction } from "./ExternalLinkAction";
 import { useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
-  ArrowDownRight, ArrowUpRight, BarChart3, Banknote, Briefcase, Check, Circle, Clock3, CreditCard, Gauge, Handshake,
-  Info, MapPin, Megaphone, Minus, PencilLine, Phone, Receipt, Send, ShoppingBag, Sparkles, Stethoscope, Store, Tag, Truck, User,
+  ArrowDownRight, ArrowUpRight, BarChart3, Banknote, Briefcase, Check, Circle, Clock3, CreditCard, Crown, Gauge, Handshake,
+  Info, MapPin, Megaphone, Minus, PencilLine, Phone, Receipt, Rocket, Send, ShoppingBag, Sparkles, Stethoscope, Store, Tag, Truck, User,
   UtensilsCrossed, X, type LucideIcon,
 } from "lucide-react";
+import { neonLook } from "@/lib/look";
 import { resolveAssetUrl } from "@/asset-url";
 import { Button, buttonClass, type ButtonVariant } from "@/ui/Button";
 import { CopyPhoneButton } from "@/ui/CopyPhoneButton";
@@ -63,7 +64,7 @@ export function SurfaceCard({
     <section
       dir={dir}
       aria-label={label}
-      className={cn("ai-surface ds-card mt-3", className)}
+      className={cn("ai-surface ds-card jc-card mt-3", className)}
       data-tone={tone}
       data-state={state}
       data-status={status}
@@ -413,12 +414,21 @@ export function ActionRow({ items, onSend }: { items: SurfaceAction[]; onSend?: 
   );
 }
 
+function PlanIcon({ index }: { index: number }) {
+  const Icon = PLAN_ICONS[index % PLAN_ICONS.length]!;
+  return <span className="ds-plan-icon" aria-hidden="true"><Icon /></span>;
+}
+
+const OPTION_TINTS = ["gold", "blue", "violet"] as const;
+const PLAN_ICONS = [Sparkles, Rocket, Crown] as const;
+
 export function OptionList({ label, layout, items, onSend }: Omit<Section<"options">, "type"> & { onSend?: (text: string) => void }) {
   return (
     <ul className="ds-options" data-layout={layout} data-count={items.length} aria-label={label}>
-      {items.map((item) => (
-        <li key={item.key} className="ds-option" data-highlighted={item.highlighted || undefined} data-status={item.status} data-testid={item.testId}>
+      {items.map((item, index) => (
+        <li key={item.key} className="ds-option" data-tint={neonLook ? OPTION_TINTS[index % OPTION_TINTS.length] : undefined} data-highlighted={item.highlighted || undefined} data-status={item.status} data-testid={item.testId}>
           {item.image && <OptionImage src={item.image.src} alt={item.image.alt} />}
+          {neonLook && item.testId === "ai-plan" && <PlanIcon index={index} />}
           <div className="ds-option-head">
             <h4 className="ds-option-title">{item.title}</h4>
             {item.badge && <SurfaceBadge {...item.badge} />}

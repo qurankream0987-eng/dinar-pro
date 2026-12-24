@@ -56,6 +56,14 @@ ENV VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 # Map style (owner-approved provider, e.g. MapTiler). A public, domain-restricted key; https only.
 ARG VITE_DINAR_MAP_STYLE_URL=""
 ENV VITE_DINAR_MAP_STYLE_URL=$VITE_DINAR_MAP_STYLE_URL
+# The neon look (navy, sky blue and gold), off unless "neon"; the home Connect card is its own switch.
+ARG VITE_JASSIM_LOOK=""
+ENV VITE_JASSIM_LOOK=$VITE_JASSIM_LOOK
+ARG VITE_JASSIM_HOME_CONNECT=""
+ENV VITE_JASSIM_HOME_CONNECT=$VITE_JASSIM_HOME_CONNECT
+# Jassim as an installable app (manifest, offline page); off unless "true".
+ARG VITE_JASSIM_APP=""
+ENV VITE_JASSIM_APP=$VITE_JASSIM_APP
 
 RUN pnpm --filter @workspace/dinar run build \
   && pnpm --filter @workspace/api-server run build

@@ -50,7 +50,7 @@ export function AppShell({
   const shouldAnimateRoute = hasNavigatedRef.current || location !== initialLocationRef.current;
 
   return (
-    <div className="min-h-[100dvh] bg-background">
+    <div className="app-shell min-h-[100dvh] bg-background" data-page={chat ? "chat" : "site"}>
       <a
         href="#main"
         className="sr-only z-[90] rounded-md bg-primary px-4 py-2 text-primary-foreground focus:not-sr-only focus:fixed focus:start-3 focus:top-3"

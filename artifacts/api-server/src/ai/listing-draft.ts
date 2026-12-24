@@ -320,6 +320,8 @@ function initialDescription(
     .replace(/[،,؛;.!؟\s]+/g, " ")
     // "أريد أبيع هذا" with photos: a bare demonstrative describes nothing.
     .replace(/^(?:إعلان|اعلان|عرض|هذا|هذه|هاد|هاذا|هذي|هاي|ذا|هيدا|هيدي)$/iu, "")
+    // A bare answer («نعم»، «تمام») says nothing about the item.
+    .replace(/^\s*(?:نعم|أيوه|ايوه|أيوا|ايوا|آه|اه|أكيد|اكيد|تمام|طيب|ماشي|أوك|اوك|أوكي|اوكي|موافق|لا|كمل|كمّل|شكرا|شكرًا|yes|ok|okay|no)\s*$/iu, "")
     .trim();
   // A leftover with no words (a bare number from «السعر 95») describes nothing.
   if (!/\p{L}/u.test(description)) return "";
@@ -647,7 +649,7 @@ export function buildDraftReview(
     const own = draft.attributes?.[key];
     const candidates: Fact<string | number>[] = [...suggested(key), { value: own ?? null, source: sourceOf(`attributes.${key}`) }];
     if (own == null && !candidates.some((fact) => fact.value != null)) continue;
-    push(`attributes.${key}`, schema?.attributes[key]?.label ?? key, candidates);
+    push(`attributes.${key}`, schema?.attributes[key]?.label ?? (key === "condition" ? "الحالة" : key), candidates);
   }
   const images = [draft.imageUrl, ...(draft.imageUrls ?? [])].filter(Boolean).length;
   push("images", "الصور", [{ value: images || null, source: sourceOf("images") }]);

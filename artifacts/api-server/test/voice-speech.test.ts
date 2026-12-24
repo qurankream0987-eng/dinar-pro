@@ -4,7 +4,12 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createDailyCounter, GROQ_TTS_MODEL, groqVoice, piperUrl, speechEngine, speechSegments, synthesizeSpeech } from "../src/lib/voice-speech";
+import { transcribeVoiceRecording } from "../src/ai/model-gateway";
+import { conversationGuidance } from "../src/ai/conversation-guidance";
+import { MAX_SERVER_CONTEXT } from "../src/ai/model-turn";
+import { dialectWords, voiceVocabulary, withoutVocabularyEcho } from "../src/lib/voice-dialect";
+import { DEEPGRAM_TRANSCRIPTION_MODEL, deepgramLanguage, keyterms, transcribe, TranscriptionFailed, transcriptionModels } from "../src/lib/voice-transcription";
+import { azureSpeech, createDailyCounter, GROQ_TTS_MODEL, groqVoice, piperUrl, speechEngine, speechSegments, synthesizeSpeech } from "../src/lib/voice-speech";
 
 const wav = () => new Response(new Uint8Array(100));
 const groqDouble = (sent: any[], fail = false) => ({
@@ -58,4 +63,119 @@ test("VS-4 per-account daily limit; Piper alone; segments", async () => {
   assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "b" }, env, { fetchImpl: piperDouble([], false), counter }), { ok: false, reason: "UNAVAILABLE" });
   const parts = speechSegments("جملة أولى. جملة ثانية أطول من الأولى بكثير، وفيها كلمات.", 20);
   assert.ok(parts.every((p) => p.length <= 20) && parts.length >= 3);
+});
+
+test("VS-5 Azure Jordanian voices: request, safe text, daily characters and fallback", async () => {
+  const env = { DINAR_TTS_ENGINE: "AZURE", DINAR_AZURE_SPEECH_KEY: "k", DINAR_AZURE_SPEECH_REGION: "uaenorth", DINAR_AZURE_TTS_DAILY_CHAR_LIMIT: "50" };
+  assert.equal(speechEngine(env), "AZURE");
+  assert.equal(speechEngine({ ...env, DINAR_AZURE_SPEECH_KEY: "" }), "BROWSER");
+  assert.equal(azureSpeech({ ...env, DINAR_AZURE_SPEECH_REGION: "evil.example/" }), undefined, "only a plain region name");
+  const sent: { url: string; init: RequestInit }[] = [];
+  const azure = (status = 200) => (async (url: string, init: RequestInit) => { sent.push({ url, init }); return new Response(new Uint8Array(80), { status }); }) as typeof fetch;
+  const asked: unknown[] = [];
+  const allowance = async (...args: unknown[]) => { asked.push(args); return true; };
+  const ok = await synthesizeSpeech({ text: "شو بدك؟ <break/> & \"كاش\"", accountId: "a" }, env, { fetchImpl: azure(), counter: createDailyCounter(), allowance });
+  assert.ok(ok.ok && ok.engine === "AZURE" && ok.contentType === "audio/mpeg");
+  assert.equal(sent[0]!.url, "https://uaenorth.tts.speech.microsoft.com/cognitiveservices/v1");
+  assert.equal((sent[0]!.init.headers as Record<string, string>)["Ocp-Apim-Subscription-Key"], "k");
+  assert.match(String(sent[0]!.init.body), /name="ar-JO-TaimNeural">شو بدك؟ &lt;break\/&gt; &amp; &quot;كاش&quot;<\/voice>/);
+  assert.deepEqual(asked, [["SPEECH", "AZURE", 24, 50]]);
+  await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, { ...env, DINAR_AZURE_TTS_VOICE: "sana" }, { fetchImpl: azure(), counter: createDailyCounter(), allowance });
+  assert.match(String(sent[1]!.init.body), /ar-JO-SanaNeural/);
+  const down = { ok: false, reason: "UNAVAILABLE" };
+  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: azure(500), counter: createDailyCounter(), allowance }), down);
+  for (const refused of [async () => false, async () => { throw new Error("db down"); }])
+    assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: azure(), counter: createDailyCounter(), allowance: refused }), down);
+  assert.equal(sent.length, 3, "nothing is bought past the cap or when the count cannot be read");
+});
+
+test("VS-6 hearing: the Groq key alone is enough; the Jordanian words are sent only when switched on", async () => {
+  const sent: any[] = [];
+  const client = (text: string) => ({ audio: { transcriptions: { create: async (body: any) => { sent.push(body); return { text, duration: 2 }; } } } }) as any;
+  const audio = Buffer.from("x");
+  const env = { GROQ_API_KEY: "k", DINAR_AI_PROVIDER: "OPENROUTER" } as NodeJS.ProcessEnv;
+  assert.deepEqual(await transcribeVoiceRecording(audio, "audio/webm", env, { client: client(" بدي غسالة ") }), { text: "بدي غسالة", durationSeconds: 2 });
+  assert.equal("prompt" in sent[0], false);
+  assert.equal(voiceVocabulary("JO", {}), undefined);
+  const vocabulary = voiceVocabulary("jo", { DINAR_DIALECT_STYLE: "true" })!;
+  assert.ok(vocabulary.length < 400);
+  assert.equal((await transcribeVoiceRecording(audio, "audio/webm", env, { vocabulary, client: client("هسا، هلأ، قديش، وين") })).text, "", "silence answered with the list itself is not speech");
+  assert.equal(sent[1].prompt, vocabulary);
+  assert.equal(withoutVocabularyEcho("بدي سيارة مستعملة", vocabulary), "بدي سيارة مستعملة");
+  await assert.rejects(transcribeVoiceRecording(audio, "audio/webm", { DINAR_AI_PROVIDER: "GROQ" } as NodeJS.ProcessEnv, { client: client("x") }));
+  await assert.rejects(transcribeVoiceRecording(audio, "audio/webm", { ...env, BDINAR_BLOCK_MODEL_CALLS: "1" }, { client: client("x") }));
+  assert.equal(sent.length, 2);
+});
+
+test("VS-7 answering: the Jordanian style replaces only Jordan's market default and still fits", () => {
+  const market = (countryCode: string) => ({ id: countryCode, countryCode, currencyCode: "JOD" }) as any;
+  const before = JSON.stringify(conversationGuidance(market("JO"), true, true));
+  assert.match(before, /"colloquial Jordanian Arabic"/);
+  process.env.DINAR_DIALECT_STYLE = "true";
+  try {
+    const after = JSON.stringify(conversationGuidance(market("JO"), true, true));
+    assert.match(after, /no Egyptian or Gulf words/);
+    assert.match(after, /not evidence of the user's nationality/);
+    assert.ok(after.length <= MAX_SERVER_CONTEXT, `${after.length}`);
+    assert.match(JSON.stringify(conversationGuidance(market("KW"), true, true)), /"colloquial Kuwaiti Arabic"/);
+  } finally {
+    delete process.env.DINAR_DIALECT_STYLE;
+  }
+});
+
+test("VS-8 ElevenLabs: key and voice are both needed; one request, capped by the character", async () => {
+  const env = { DINAR_TTS_ENGINE: "ELEVENLABS", ELEVEN_API_KEY: "k", DINAR_ELEVEN_VOICE_ID: "JBFqnCBsd6RMkjVDRZzb" };
+  assert.equal(speechEngine(env), "ELEVENLABS");
+  assert.equal(speechEngine({ ...env, ELEVEN_API_KEY: "" }), "BROWSER");
+  assert.equal(speechEngine({ ...env, DINAR_ELEVEN_VOICE_ID: "../../v1/user" }), "BROWSER", "only a plain voice id");
+  const sent: { url: string; init: RequestInit }[] = [];
+  const eleven = (status = 200) => (async (url: string, init: RequestInit) => { sent.push({ url, init }); return new Response(new Uint8Array(80), { status }); }) as typeof fetch;
+  const asked: unknown[] = [];
+  const allowance = async (...args: unknown[]) => { asked.push(args); return true; };
+  const ok = await synthesizeSpeech({ text: "شو بدك؟", accountId: "a" }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance });
+  assert.ok(ok.ok && ok.engine === "ELEVENLABS" && ok.contentType === "audio/mpeg");
+  assert.equal(sent[0]!.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_24000_48");
+  assert.equal((sent[0]!.init.headers as Record<string, string>)["xi-api-key"], "k");
+  assert.deepEqual(JSON.parse(String(sent[0]!.init.body)), { text: "شو بدك؟", model_id: "eleven_flash_v2_5", language_code: "ar" });
+  assert.deepEqual(asked, [["SPEECH", "ELEVENLABS", 7, 2000]]);
+  const down = { ok: false, reason: "UNAVAILABLE" };
+  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: eleven(401), counter: createDailyCounter(), allowance }), down);
+  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance: async () => false }), down);
+  assert.equal(sent.length, 2, "nothing is bought past the cap");
+});
+
+test("VS-9 Deepgram hears the market's dialect with its words and product names; Groq is the fallback", async () => {
+  const env = { DINAR_STT_ENGINE: "DEEPGRAM", DEEPGRAM_API_KEY: "k", GROQ_API_KEY: "g" } as NodeJS.ProcessEnv;
+  assert.deepEqual(transcriptionModels({ ...env, DINAR_STT_ENGINE: "" }).map((m) => m.provider), ["GROQ"], "off by default");
+  assert.deepEqual(transcriptionModels({ ...env, DEEPGRAM_API_KEY: "" }).map((m) => m.provider), ["GROQ"]);
+  assert.deepEqual(transcriptionModels(env).map((m) => m.provider), ["DEEPGRAM", "GROQ"]);
+  assert.equal(deepgramLanguage("jo"), "ar-JO");
+  assert.equal(deepgramLanguage("OM"), "ar");
+  const sent: { url: URL; init: RequestInit }[] = [];
+  const deepgram = (answer: unknown, status = 200) => (async (url: string, init: RequestInit) => { sent.push({ url: new URL(url), init }); return Response.json(answer, { status }); }) as typeof fetch;
+  const heard = (transcript: string) => ({ metadata: { duration: 2.2 }, results: { channels: [{ alternatives: [{ transcript }] }] } });
+  const input = { audio: Buffer.from("x"), mimeType: "audio/webm", market: { id: "m", countryCode: "JO" } };
+  const titles = async () => ["غسالة سامسونج 9 كيلو لون أبيض", "غسالة سامسونج 9 كيلو لون أسود", "PlayStation 5"];
+  const groqCalls: unknown[] = [];
+  const groq = (async (...args: unknown[]) => { groqCalls.push(args); return { text: "من غروك", durationSeconds: 3 }; }) as any;
+
+  const ok = await transcribe(input, env, { fetchImpl: deepgram(heard(" بدي غسالة ")), titles, groq });
+  assert.deepEqual(ok, { text: "بدي غسالة", used: DEEPGRAM_TRANSCRIPTION_MODEL, calls: [{ kind: "PRIMARY", outcome: "SUCCESS", provider: "DEEPGRAM", model: "nova-3", audioSeconds: 3 }] });
+  const { url, init } = sent[0]!;
+  assert.equal(url.origin + url.pathname, "https://api.deepgram.com/v1/listen");
+  assert.deepEqual([url.searchParams.get("model"), url.searchParams.get("language"), url.searchParams.get("mip_opt_out")], ["nova-3", "ar-JO", "true"]);
+  const terms = url.searchParams.getAll("keyterm");
+  for (const term of ["هسا", "قديش", "شو في", "العقبة", "غسالة سامسونج 9 كيلو", "PlayStation 5"]) assert.ok(terms.includes(term), term);
+  assert.equal(new Set(terms).size, terms.length);
+  assert.equal((init.headers as Record<string, string>).Authorization, "Token k");
+  assert.equal(groqCalls.length, 0);
+
+  const fallback = await transcribe(input, env, { fetchImpl: deepgram({}, 500), titles, groq });
+  assert.equal(fallback.text, "من غروك");
+  assert.deepEqual(fallback.calls.map((c) => [c.kind, c.outcome, c.provider]), [["PRIMARY", "FAILED", "DEEPGRAM"], ["FALLBACK", "SUCCESS", "GROQ"]]);
+  await assert.rejects(transcribe(input, { ...env, GROQ_API_KEY: "" }, { fetchImpl: deepgram({}, 401), titles }), (error: any) => error instanceof TranscriptionFailed && error.calls.length === 1);
+  await assert.rejects(transcribe(input, { ...env, BDINAR_BLOCK_MODEL_CALLS: "1" }, { fetchImpl: deepgram(heard("x")), titles }), (error: any) => error.calls.length === 0);
+  assert.equal(sent.length, 3, "a blocked environment sends nothing");
+  const many = keyterms(dialectWords("JO"), Array.from({ length: 300 }, (_, i) => `منتج رقم ${i}`));
+  assert.ok(many.length <= 70 && many.join("").length <= 700);
 });

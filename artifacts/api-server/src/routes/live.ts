@@ -1,0 +1,70 @@
+/** Jassim Live calls (lib/live-call.ts). Signed-in accounts only; flag DINAR_JASSIM_LIVE. */
+import { randomUUID } from "node:crypto";
+import { Router, type IRouter } from "express";
+import { z } from "zod";
+import { and, eq } from "drizzle-orm";
+import { conversations, db } from "@workspace/db";
+import { usageLimitMessage } from "../ai/usage-turn";
+import { reserveAiUsage, settleAiUsage } from "../lib/ai-usage";
+import { requireAuth } from "../lib/auth";
+import { endLiveCall, LIVE_CALL_MODEL, liveCallMinutes, liveServer, startLiveCall } from "../lib/live-call";
+import { marketFor } from "../lib/markets";
+
+const router: IRouter = Router();
+const StartInput = z.object({ conversationId: z.uuid().optional() }).strict();
+const REFUSED = {
+  OFF: [404, "هذه الميزة غير متاحة"],
+  ACCOUNT_LIMIT: [429, "استخدمت مكالماتك المتاحة اليوم. يمكنك المتابعة بالكتابة أو برسالة صوتية."],
+  DAILY_LIMIT: [429, "المكالمات مشغولة اليوم. يمكنك المتابعة بالكتابة أو برسالة صوتية."],
+  UNAVAILABLE: [503, "تعذر بدء المكالمة الآن. حاول بعد قليل."],
+} as const;
+
+router.get("/ai/live", requireAuth, (_req, res) => {
+  res.set("Cache-Control", "no-store").json({ enabled: Boolean(liveServer()), maxMinutes: liveCallMinutes() });
+});
+
+router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
+  if (!liveServer()) {
+    res.status(404).json({ error: REFUSED.OFF[1], code: "OFF" });
+    return;
+  }
+  const { conversationId } = StartInput.parse(req.body);
+  if (conversationId) {
+    const [own] = await db.select({ id: conversations.id }).from(conversations)
+      .where(and(eq(conversations.id, conversationId), eq(conversations.ownerUserId, req.actor!.id), eq(conversations.kind, "AI")));
+    if (!own) {
+      res.status(404).json({ error: "المحادثة غير موجودة", code: "NOT_FOUND" });
+      return;
+    }
+  }
+  const market = await marketFor(req);
+  // The plan's voice allowance covers calls too. The call's whole hearing time is recorded up front.
+  const reserved = await reserveAiUsage({ owner: { kind: "USER", userId: req.actor!.id, market }, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `live:${randomUUID()}`, expectedModel: LIVE_CALL_MODEL });
+  if (!reserved.ok) {
+    res.status(429).json({ error: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), code: reserved.reason });
+    return;
+  }
+  const started = await startLiveCall({ accountId: req.actor!.id, conversationId, market }).catch(async (error) => {
+    await settleAiUsage(reserved.reservation.id, { outcome: "PROVIDER_FAILED", providerCalls: 0 }).catch(() => undefined);
+    throw error;
+  });
+  await settleAiUsage(reserved.reservation.id, started.ok
+    ? { outcome: "SUCCESS", providerCalls: 1, ...LIVE_CALL_MODEL, calls: [{ kind: "PRIMARY", outcome: "SUCCESS", ...LIVE_CALL_MODEL, audioSeconds: started.maxSeconds }] }
+    : { outcome: "PROVIDER_FAILED", providerCalls: 0 });
+  if (!started.ok) {
+    const [status, error] = REFUSED[started.reason];
+    res.status(status).json({ error, code: started.reason });
+    return;
+  }
+  const { ok: _ok, ...call } = started;
+  res.set("Cache-Control", "no-store").status(201).json(call);
+});
+
+const EndInput = z.object({ room: z.string().regex(/^jassim-[a-f0-9]{24}$/) }).strict();
+router.post("/ai/live/calls/end", requireAuth, async (req, res) => {
+  const body = EndInput.parse(req.body);
+  await endLiveCall(req.actor!.id, body.room);
+  res.status(204).end();
+});
+
+export default router;

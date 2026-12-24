@@ -570,7 +570,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
       data-size={size}
       data-stage={card.presentation?.stage ?? "GALLERY"}
       data-subject={card.subject}
-      className={`dinar-royal-store-card @container/card mt-3 w-full min-w-0 ${SIZE_CLASS[size]} overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] [overflow-wrap:anywhere] [contain:layout_paint] dark:bg-[#07182e]/98`}
+      className={`jc-card dinar-royal-store-card @container/card mt-3 w-full min-w-0 ${SIZE_CLASS[size]} overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 text-sm shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] [overflow-wrap:anywhere] [contain:layout_paint] dark:bg-[#07182e]/98`}
       style={{ borderColor: "var(--store-border-tint)" }}
     >
       {/* Notched Royal Blue & Gold Crown Header matching Owner Mockup 3 */}

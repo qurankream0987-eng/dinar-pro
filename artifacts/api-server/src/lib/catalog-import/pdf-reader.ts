@@ -47,6 +47,8 @@ export const PDF_LIMITS = {
   maxImageSide: 800,
   /** A scanned page's image is kept for OCR at this longer side (≈ 200 dpi for A4). */
   maxScanSide: 2400,
+  /** A scanner's usual page is larger than a product photo: A4 at 300 dpi is 8.7 MP, at 400 dpi 15.5. */
+  maxScanPixels: 16_000_000,
   /** A textless page's image counts as a scan when it covers at least this share of the page. */
   minScanCoverage: 0.3,
   maxPngBytes: 5 * 1024 * 1024,
@@ -76,7 +78,7 @@ process.once("message", (workerData) => (async () => {
   const { PNG } = require(pngjsPath);
   // pdfjs ImageKind 1: 1-bit gray, 2: RGB, 3: RGBA → PNG bytes (undefined for anything else),
   // reduced (box average) so the longer side is at most limits.maxImageSide.
-  const encode = (img, maxSide = limits.maxImageSide) => {
+  const encode = (img, maxSide = limits.maxImageSide, gray = false) => {
     const { width, height, kind, data } = img;
     const rowBytes = (width + 7) >> 3;
     if (kind === 3 ? data.length < width * height * 4 : kind === 2 ? data.length < width * height * 3 : kind === 1 ? data.length < rowBytes * height : true) return undefined;
@@ -116,26 +118,121 @@ process.once("message", (workerData) => (async () => {
       }
       sums.fill(0); counts.fill(0);
     }
-    return PNG.sync.write(png);
+    return gray ? PNG.sync.write(png, { colorType: 0, filterType: 4, deflateLevel: 6 }) : PNG.sync.write(png);
+  };
+  // A scan is read, not shown: gray is enough, and a grainy page that is still too large is reduced
+  // step by step (never below about 130 dpi for A4) instead of being dropped.
+  const encodeScan = (img, room) => {
+    for (const side of [limits.maxScanSide, 1900, 1500]) {
+      const png = encode(img, side, true);
+      if (!png) return undefined;
+      if (png.length <= Math.min(limits.maxPngBytes, room)) {
+        const scale = Math.max(1, Math.max(img.width, img.height) / side);
+        return { width: Math.max(1, Math.round(img.width / scale)), height: Math.max(1, Math.round(img.height / scale)), png: new Uint8Array(png.buffer, png.byteOffset, png.length).slice() };
+      }
+    }
+    return undefined;
+  };
+  // One glyph can stand for several Arabic letters («بز» in «خبز»). pdfjs turns a right-to-left run
+  // around letter by letter, which also turns the letters inside such a glyph («خزب»). The drawn
+  // glyphs say what was meant: a word is put right only when its letters and its width both match.
+  const RTL = /^[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFC]+$/;
+  const flip = (text) => [...text].reverse().join("");
+  const orderLigatures = (items, ops, OPS) => {
+    const words = new Map();
+    const letters = (glyph) => {
+      const plain = glyph.unicode.normalize("NFKC");
+      return plain.length > 1 ? plain : glyph.unicode;
+    };
+    const close = (glyphs) => {
+      if (!glyphs.some((glyph) => letters(glyph).length > 1)) return;
+      const wrong = flip(glyphs.map(letters).join(""));
+      const right = [...glyphs].reverse().map(letters).join("");
+      if (wrong === right) return;
+      const known = words.get(wrong) || { right, widths: [] };
+      known.widths.push(glyphs.reduce((sum, glyph) => sum + (glyph.width || 0), 0) / 1000);
+      words.set(wrong, known);
+    };
+    for (let i = 0; i < ops.fnArray.length; i++) {
+      if (ops.fnArray[i] !== OPS.showText) continue;
+      let word = [];
+      for (const glyph of ops.argsArray[i][0] || []) {
+        if (typeof glyph === "number") continue;
+        if (glyph && typeof glyph.unicode === "string" && RTL.test(glyph.unicode)) word.push(glyph);
+        else { close(word); word = []; }
+      }
+      close(word);
+    }
+    if (!words.size) return;
+    for (const item of items) {
+      if (!item.str.trim() || !item.size) continue;
+      const alone = !/\s/.test(item.str);
+      item.str = item.str.split(/(\s+)/).map((part) => {
+        const known = words.get(part);
+        if (!known) return part;
+        const width = item.w / item.size;
+        // Inside a longer run the width of one word is unknown; two letters alone are not proof.
+        const fits = alone ? known.widths.some((expected) => Math.abs(expected - width) <= expected * 0.08) : part.length > 2;
+        return fits ? known.right : part;
+      }).join("");
+    }
   };
   let pngBytes = 0;
   let skippedImages = 0;
   const pdfjs = await import(pdfjsUrl);
+  const open = (maxImageSize) => pdfjs.getDocument({
+    data: new Uint8Array(bytes),
+    isEvalSupported: false,
+    disableFontFace: true,
+    useSystemFonts: false,
+    isOffscreenCanvasSupported: false,
+    isImageDecodeSupported: false,
+    disableAutoFetch: true,
+    disableStream: true,
+    stopAtErrors: false,
+    maxImageSize,
+    verbosity: 0,
+  }).promise;
+  const imageOf = (page, fn, args) => fn === pdfjs.OPS.paintInlineImageXObject ? args[0] : new Promise((resolve) => {
+    const store = args[0].startsWith("g_") ? doc.commonObjs : page.objs;
+    try { store.get(args[0], resolve); } catch { resolve(undefined); }
+  });
   let doc;
+  // A page with neither text nor a usable picture may be a scan above the photo limit, which pdfjs
+  // left out. That one page is opened again with the scan limit; only its one large image is kept.
+  let largeDoc;
+  const largeScan = async (n, pageArea) => {
+    largeDoc = largeDoc || await open(limits.maxScanPixels);
+    const page = await largeDoc.getPage(n);
+    const ops = await page.getOperatorList();
+    const drawn = ops.fnArray.map((fn, i) => [fn, ops.argsArray[i]]).filter(([fn]) => fn === pdfjs.OPS.paintImageXObject);
+    // One picture is the page; several are photos, and those keep the photo limit.
+    if (drawn.length !== 1 || drawn[0][1][0].startsWith("g_")) { page.cleanup(); return undefined; }
+    const at = ops.fnArray.indexOf(pdfjs.OPS.paintImageXObject);
+    let ctm = [1, 0, 0, 1, 0, 0];
+    const stack = [];
+    for (let i = 0; i < at; i++) {
+      if (ops.fnArray[i] === pdfjs.OPS.save) stack.push(ctm);
+      else if (ops.fnArray[i] === pdfjs.OPS.restore) ctm = stack.pop() || [1, 0, 0, 1, 0, 0];
+      else if (ops.fnArray[i] === pdfjs.OPS.transform) ctm = mul(ctm, ops.argsArray[i]);
+    }
+    const placed = place(ctm);
+    const img = placed.w * placed.h >= pageArea * limits.minScanCoverage ? await imageOf(page, ...drawn[0]) : undefined;
+    const kept = img && img.data && img.width * img.height <= limits.maxScanPixels ? encodeScan(img, limits.maxTotalPngBytes - pngBytes) : undefined;
+    page.cleanup();
+    if (typeof gc === "function") gc();
+    if (!kept) return undefined;
+    pngBytes += kept.png.length;
+    return { ...placed, ...kept };
+  };
+  const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  const place = (ctm) => {
+    const xs = [ctm[4], ctm[4] + ctm[0], ctm[4] + ctm[2], ctm[4] + ctm[0] + ctm[2]];
+    const ys = [ctm[5], ctm[5] + ctm[1], ctm[5] + ctm[3], ctm[5] + ctm[1] + ctm[3]];
+    return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+  };
   try {
-    doc = await pdfjs.getDocument({
-      data: new Uint8Array(bytes),
-      isEvalSupported: false,
-      disableFontFace: true,
-      useSystemFonts: false,
-      isOffscreenCanvasSupported: false,
-      isImageDecodeSupported: false,
-      disableAutoFetch: true,
-      disableStream: true,
-      stopAtErrors: false,
-      maxImageSize: limits.maxImagePixels,
-      verbosity: 0,
-    }).promise;
+    doc = await open(limits.maxImagePixels);
   } catch (error) {
     parentPort.postMessage({ ok: false, code: error && error.name === "PasswordException" ? "PDF_ENCRYPTED" : "PDF_MALFORMED" });
     return;
@@ -156,11 +253,12 @@ process.once("message", (workerData) => (async () => {
     }
     const found = [];
     let scan;
+    let scanPhoto = -1;
     const pageArea = Math.max(1, (view[2] - view[0]) * (view[3] - view[1]));
     const ops = await page.getOperatorList();
+    if (items.length) orderLigatures(items, ops, pdfjs.OPS);
     const stack = [];
     let ctm = [1, 0, 0, 1, 0, 0];
-    const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
     for (let i = 0; i < ops.fnArray.length; i++) {
       const fn = ops.fnArray[i];
       const args = ops.argsArray[i];
@@ -169,15 +267,7 @@ process.once("message", (workerData) => (async () => {
       else if (fn === pdfjs.OPS.transform) ctm = mul(ctm, args);
       else if (fn === pdfjs.OPS.paintImageXObject || fn === pdfjs.OPS.paintInlineImageXObject) {
         if (images >= limits.maxImages) { skippedImages++; continue; }
-        let img;
-        if (fn === pdfjs.OPS.paintInlineImageXObject) img = args[0];
-        else {
-          const id = args[0];
-          img = await new Promise((resolve) => {
-            const store = id.startsWith("g_") ? doc.commonObjs : page.objs;
-            try { store.get(id, resolve); } catch { resolve(undefined); }
-          });
-        }
+        const img = await imageOf(page, fn, args);
         if (!img || !img.data || !img.width || !img.height) continue;
         if (img.width < limits.minImageSide || img.height < limits.minImageSide) continue;
         if (img.width * img.height > limits.maxImagePixels) { skippedImages++; continue; }
@@ -187,30 +277,33 @@ process.once("message", (workerData) => (async () => {
         pngBytes += encoded.length;
         // Decoding and encoding leave large temporary buffers: reclaim them before the next photo.
         if (typeof gc === "function") gc();
-        const xs = [ctm[4], ctm[4] + ctm[0], ctm[4] + ctm[2], ctm[4] + ctm[0] + ctm[2]];
-        const ys = [ctm[5], ctm[5] + ctm[1], ctm[5] + ctm[3], ctm[5] + ctm[1] + ctm[3]];
         const png = new Uint8Array(encoded.buffer, encoded.byteOffset, encoded.length).slice();
         images++;
-        const placed = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+        const placed = place(ctm);
         found.push({ ...placed, width: img.width, height: img.height, png });
+        const photo = found.length - 1;
         // Scanned page: no text layer and one image over most of the page. Keep it at OCR resolution.
         if (!items.length && placed.w * placed.h >= pageArea * limits.minScanCoverage && (!scan || placed.w * placed.h > scan.w * scan.h)) {
-          const large = encode(img, limits.maxScanSide);
-          if (large && large.length <= limits.maxPngBytes && pngBytes + large.length <= limits.maxTotalPngBytes) {
-            pngBytes += large.length;
-            const scale = Math.max(1, Math.max(img.width, img.height) / limits.maxScanSide);
-            scan = { ...placed, width: Math.max(1, Math.round(img.width / scale)), height: Math.max(1, Math.round(img.height / scale)), png: new Uint8Array(large.buffer, large.byteOffset, large.length).slice() };
+          const large = encodeScan(img, limits.maxTotalPngBytes - pngBytes);
+          if (large) {
+            pngBytes += large.png.length;
+            scan = { ...placed, ...large };
+            scanPhoto = photo;
             if (typeof gc === "function") gc();
           }
         }
       }
     }
+    if (!items.length && !scan) scan = await largeScan(n, pageArea);
+    // The picture of a scanned page is the page itself, never a product photo.
+    if (scan && scanPhoto >= 0) found.splice(scanPhoto, 1);
     pages.push({ page: n, width: view[2] - view[0], height: view[3] - view[1], items, images: found, ...(scan ? { scan } : {}) });
     page.cleanup();
     // Decoded images of this page are garbage now: give the memory back before the next page.
     if (typeof gc === "function") gc();
   }
   await doc.destroy();
+  if (largeDoc) await largeDoc.destroy();
   parentPort.postMessage({ ok: true, pageCount: pages.length, pages, skippedImages });
 })().catch(() => parentPort.postMessage({ ok: false, code: "PDF_MALFORMED" })));
 `;

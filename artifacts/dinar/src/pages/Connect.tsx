@@ -9,6 +9,8 @@ import { ConnectTeam, ConnectReadOnlyCatalog } from "@/features/ConnectTeam";
 import { ConnectDiagnosticsPanel } from "@/features/ConnectDiagnostics";
 import { ConnectDashboard } from "@/features/ConnectDashboard";
 import { ConnectCardSandbox } from "@/features/ConnectCardSandbox";
+import { ConnectIntro } from "@/features/ConnectIntro";
+import { neonLook } from "@/lib/look";
 import { ConnectUniversalWizard } from "@/features/ConnectUniversalWizard";
 type Site = { id: string; hostname: string; status: string };
 type Integration = {
@@ -163,13 +165,13 @@ export default function ConnectPage() {
       className="container-app max-w-3xl space-y-5 py-6"
       data-testid="connect-portal"
     >
-      <h1 className="text-2xl font-bold">جاسم Connect — بوابة الشركاء</h1>
+      {neonLook ? <ConnectIntro /> : <h1 className="text-2xl font-bold">جاسم Connect — بوابة الشركاء</h1>}
       <p>
         التسجيل والعرض العضوي والإحالة الأساسية مجانية؛ لا يلزم اشتراك جاسم
         Business. أي عمولة تتطلب اتفاقًا منفصلًا مقبولًا وتحويلًا موثّقًا. الربط
         لا يمنح إذنًا للشراء أو التسوية.
       </p>
-      <ol aria-label="خطوات الربط في جاسم كونيكت" data-testid="connect-onboarding-stepper" className="grid grid-cols-2 gap-2.5 rounded-2xl border border-amber-400/30 bg-card/95 p-3.5 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_12px_28px_-14px_rgba(0,0,0,0.22)] sm:grid-cols-4">
+      <ol id="connect-steps" aria-label="خطوات الربط في جاسم كونيكت" data-testid="connect-onboarding-stepper" className="grid grid-cols-2 gap-2.5 rounded-2xl border border-amber-400/30 bg-card/95 p-3.5 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_12px_28px_-14px_rgba(0,0,0,0.22)] sm:grid-cols-4">
         {[
           { step: "1", title: "الربط السريع", desc: "أضف رابط متجرك أو اختر منصتك" },
           { step: "2", title: "التحقق من الملكية", desc: "تلقائي OAuth أو وسم أو DNS" },

@@ -21,8 +21,11 @@ import {
   MoreHorizontal,
   Pencil,
   Trash2,
+  ArrowLeft,
+  Plug,
   type LucideIcon,
 } from "lucide-react";
+import { homeConnectCard, neonLook } from "@/lib/look";
 import { DinarMark } from "@/ui/DinarMark";
 
 function prefersReducedMotion(): boolean {
@@ -42,6 +45,7 @@ export type WelcomeAction = {
     | "buy"
     | "sell"
     | "compare"
+    | "connect"
     | "attach"
     | "summarize"
     | "learn"
@@ -78,6 +82,15 @@ export const PRIMARY_ACTIONS: readonly WelcomeAction[] = [
     prefill: "أريد مقارنة الأسعار والمواصفات بين: ",
   },
 ];
+/** Shown only with the home Connect switch (see lib/look.ts); a first message like the others. */
+export const CONNECT_ACTION: WelcomeAction = {
+  id: "connect",
+  label: "Jassim Connect",
+  icon: Plug,
+  description: "اربط متجرك أو نشاطك بجاسم",
+  prompt: "أريد جاسم كونكت",
+};
+const HOME_ACTIONS = homeConnectCard ? [...PRIMARY_ACTIONS, CONNECT_ACTION] : PRIMARY_ACTIONS;
 export const STARTERS: readonly WelcomeAction[] = [
   { id: "attach", label: "أرفق صورة أو مستندًا", icon: Paperclip, attachment: true },
   {
@@ -363,8 +376,9 @@ export const Welcome = memo(function Welcome({
         className="premium-primary-actions"
         role="group"
         aria-label="ابدأ مع جاسم"
+        data-count={HOME_ACTIONS.length}
       >
-        {PRIMARY_ACTIONS.map((action) => (
+        {HOME_ACTIONS.map((action) => (
           <button
             key={action.id}
             type="button"
@@ -381,6 +395,12 @@ export const Welcome = memo(function Welcome({
               <strong>{action.label}</strong>
               <span>{action.description}</span>
             </span>
+            {action.id === "connect" && <span className="premium-action-badge">جديد</span>}
+            {neonLook && (
+              <span className="premium-action-go" aria-hidden="true">
+                <ArrowLeft />
+              </span>
+            )}
           </button>
         ))}
       </div>

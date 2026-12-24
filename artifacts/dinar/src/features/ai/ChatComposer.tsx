@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { iconButtonClass } from "@/ui/Button";
 import { useStableCallback } from "@/hooks/use-stable-callback";
-import { ArrowUp, Camera, LoaderCircle, Mic, MicOff, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Camera, LoaderCircle, Mic, MicOff, Phone, Plus, Square, X } from "lucide-react";
 // The camera is loaded on first use; it is not part of the chat's initial bundle.
 const CameraCapture = lazy(() => import("./CameraCapture").then((module) => ({ default: module.CameraCapture })));
 import { isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
@@ -9,7 +9,8 @@ import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
 import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
-import { readVoiceAutoSend, transcriptAction, VoiceAutoSendToggle, writeVoiceAutoSend } from "./voice-output";
+import { allowReading } from "./speech-server";
+import { noteSpokenTurn, readVoiceAutoSend, readVoiceReplies, stopReading, transcriptAction, VoiceAutoSendToggle, VoiceRepliesToggle, writeVoiceAutoSend, writeVoiceReplies } from "./voice-output";
 import { EffortPicker } from "./EffortPicker";
 
 export type ReasoningEffort = "low" | "medium" | "high";
@@ -92,7 +93,13 @@ export const ChatComposer = memo(function ChatComposer({
   reasoningEffort,
   onReasoningEffortChange,
   allowCatalogPdf = false,
+  onCall,
+  calling = false,
 }: {
+  /** The microphone belongs to the call while one is open. */
+  calling?: boolean;
+  /** Jassim Live: given only when the server offers calls and none is open. */
+  onCall?: () => void;
   /** G-13: PDF catalog import is offered only when the server reports it on (DINAR_CATALOG_IMPORT). */
   allowCatalogPdf?: boolean;
   draft: string;
@@ -122,6 +129,17 @@ export const ChatComposer = memo(function ChatComposer({
   const [transcribing, setTranscribing] = useState(false);
   // A2: off by default (review first, as before); the choice stays on this device.
   const [autoSend, setAutoSend] = useState(readVoiceAutoSend);
+  const [voiceReplies, setVoiceReplies] = useState(readVoiceReplies);
+  // This draft came from a recording, so its reply may be read aloud.
+  const spoken = useRef(false);
+  const submit = useStableCallback(() => {
+    if (spoken.current && voiceReplies) noteSpokenTurn();
+    spoken.current = false;
+    onSubmit();
+  });
+  useEffect(() => {
+    if (!draft) spoken.current = false;
+  }, [draft]);
   const pendingSend = useRef<string | null>(null);
   const autoSendRef = useRef(autoSend);
   autoSendRef.current = autoSend;
@@ -130,8 +148,8 @@ export const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     if (pendingSend.current === null || draft !== pendingSend.current) return;
     pendingSend.current = null;
-    onSubmit();
-  }, [draft, onSubmit]);
+    submit();
+  }, [draft, submit]);
   const [previews, setPreviews] = useState<Array<{ file: File; url: string }>>(
     [],
   );
@@ -178,6 +196,8 @@ export const ChatComposer = memo(function ChatComposer({
       setHint("تسجيل الصوت غير مدعوم في هذا المتصفح. يمكنك كتابة رسالتك.");
       return;
     }
+    stopReading();
+    if (voiceReplies) allowReading();
     try {
       setHint("سيُرسل التسجيل إلى Groq لتحويله إلى نص؛ لا يحفظ جاسم ملف الصوت.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -225,6 +245,7 @@ export const ChatComposer = memo(function ChatComposer({
         try {
           const transcript = await transcribeAiVoiceRecording(audio);
           const text = [voiceBase.current, transcript].filter(Boolean).join(voiceBase.current ? " " : "");
+          spoken.current = true;
           if (transcriptAction({ autoSend: autoSendRef.current, transcript, busy: liveState.current.busy, offline: liveState.current.offline }) === "SEND") {
             pendingSend.current = text;
             onDraftChange(text);
@@ -363,7 +384,7 @@ export const ChatComposer = memo(function ChatComposer({
       className="dinar-chat-composer ai-composer"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit();
+        submit();
       }}
       aria-label="إرسال رسالة"
     >
@@ -505,7 +526,7 @@ export const ChatComposer = memo(function ChatComposer({
               window.matchMedia("(pointer: fine)").matches
             ) {
               event.preventDefault();
-              if (!busy && !offline) onSubmit();
+              if (!busy && !offline) submit();
             }
           }}
           rows={1}
@@ -530,13 +551,19 @@ export const ChatComposer = memo(function ChatComposer({
             type="button"
             aria-label={recording ? "إيقاف التسجيل الصوتي" : transcribing ? "جارٍ تحويل التسجيل" : "بدء التسجيل الصوتي"}
             aria-pressed={recording}
-            title="يُرسل التسجيل إلى Groq للتفريغ العربي، ثم تراجع النص قبل إرساله."
-            disabled={busy || offline || transcribing}
+            title="يُرسل التسجيل إلى مزوّد تفريغ صوتي (Groq أو Deepgram)، ثم تراجع النص قبل إرساله."
+            disabled={busy || offline || transcribing || calling}
             onClick={toggleVoiceInput}
             className={`${iconButtonClass("ghost")} dinar-composer-mic ${recording ? "is-recording" : ""}`}
           >
             {transcribing ? <LoaderCircle size={19} className="animate-spin" aria-hidden /> : recording ? <MicOff size={19} aria-hidden /> : <Mic size={19} aria-hidden />}
           </button>
+          {onCall && !draft.trim() && !recording && !transcribing && (
+            <button type="button" onClick={onCall} disabled={busy || offline} aria-label="اتصل بجاسم" title="مكالمة صوتية مع جاسم"
+              data-testid="button-start-call" className={iconButtonClass("ghost")}>
+              <Phone size={19} aria-hidden />
+            </button>
+          )}
           {onStop && busy && (
             <button type="button" onClick={onStop} aria-label="إيقاف عرض الرد"
               title="يوقف عرض الرد فقط؛ يتحقق جاسم من نتيجة الطلب على الخادم."
@@ -578,6 +605,16 @@ export const ChatComposer = memo(function ChatComposer({
           onChange={(value) => {
             setAutoSend(value);
             writeVoiceAutoSend(value);
+          }}
+        />
+      )}
+      {(recording || transcribing || voiceReplies) && (
+        <VoiceRepliesToggle
+          checked={voiceReplies}
+          onChange={(value) => {
+            setVoiceReplies(value);
+            writeVoiceReplies(value);
+            if (value) allowReading();
           }}
         />
       )}

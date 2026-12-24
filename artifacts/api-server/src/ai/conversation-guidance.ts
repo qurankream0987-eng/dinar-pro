@@ -1,3 +1,4 @@
+import { dialectStyle } from "../lib/voice-dialect";
 import { CONVERSATION_CAPABILITY_REGISTRY } from "@workspace/api-zod/conversation-runtime";
 
 export type ConversationMarket = {
@@ -61,6 +62,7 @@ export function conversationGuidance(
     locale: {
       language: "Mirror the user's current language.",
       marketDefault:
+        dialectStyle(countryCode) ??
         MARKET_DEFAULT_DIALECT[countryCode] ??
         "Mirror the user's language; use Modern Standard Arabic only as a fallback.",
       identityBoundary:

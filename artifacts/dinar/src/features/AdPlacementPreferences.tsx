@@ -3,6 +3,7 @@ import { Megaphone } from "lucide-react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Badge, InlineAlert } from "@/ui/Feedback";
+import { Switch } from "@/ui/Field";
 
 /**
  * «إعدادات إعلاناتي»: the viewer's own switch for each kind of ad.
@@ -67,25 +68,13 @@ export function AdPlacementPreferences() {
           {card.items.map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-3 py-2.5">
               <span className="text-sm">{item.label}</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={item.visible}
-                aria-label={`${item.label}: ${item.visible ? "ظاهر" : "مخفي"}`}
+              <Switch
+                checked={item.visible}
+                label={`${item.label}: ${item.visible ? "ظاهر" : "مخفي"}`}
                 disabled={busy === item.id}
-                onClick={() => void toggle(item)}
-                data-testid={`switch-ad-preference-${item.id.toLowerCase()}`}
-                className={`relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
-                  item.visible ? "border-primary bg-primary" : "border-border bg-muted"
-                } disabled:opacity-60`}
-              >
-                <span
-                  className={`absolute top-0.5 h-4.5 w-4.5 rounded-full bg-background transition-all ${
-                    item.visible ? "right-0.5" : "right-5.5"
-                  }`}
-                />
-                <span className="sr-only">{item.visible ? "ظاهر" : "مخفي"}</span>
-              </button>
+                onChange={() => void toggle(item)}
+                testId={`switch-ad-preference-${item.id.toLowerCase()}`}
+              />
             </li>
           ))}
         </ul>

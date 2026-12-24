@@ -8,10 +8,11 @@
  */
 import { createHash } from "node:crypto";
 import OpenAI from "openai";
-import { and, asc, desc, eq, gt, gte, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, notInArray, sql } from "drizzle-orm";
 import { db, embeddingUsageDaily, listingEmbeddings, offers } from "@workspace/db";
 import { cosineSimilarity, setSemanticSearchAdapter, type RankedCandidate, type VectorIndexAdapter } from "./hybrid-search";
 import { endpointCredentials } from "./model-gateway";
+import { ALLOWANCE_USAGE } from "../lib/daily-allowance";
 import { createSemanticIndex, semanticRecallEnabled, setSemanticRecall } from "./semantic-recall";
 import { redactListingContactText } from "../lib/listing-contact";
 import { logger } from "../lib/logger";
@@ -20,11 +21,13 @@ import { logger } from "../lib/logger";
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 
 const MODEL_ID = /^[A-Za-z0-9._:/@-]{1,120}$/;
+const CLOUDFLARE_DEFAULT_MODEL = "@cf/baai/bge-m3";
 const EMBEDDING_ENDPOINTS = new Set(["OPENROUTER", "VERCEL", "CLOUDFLARE"]);
 
 export function embeddingsConfig(env: NodeJS.ProcessEnv = process.env): { endpoint: string; model: string } | undefined {
   const endpoint = env.DINAR_EMBEDDINGS_ENDPOINT?.trim().toUpperCase() ?? "";
-  const model = env.DINAR_EMBEDDINGS_MODEL?.trim() ?? "";
+  // Cloudflare's multilingual model needs no choice; the other gateways name theirs.
+  const model = env.DINAR_EMBEDDINGS_MODEL?.trim() || (endpoint === "CLOUDFLARE" ? CLOUDFLARE_DEFAULT_MODEL : "");
   if (!EMBEDDING_ENDPOINTS.has(endpoint) || !MODEL_ID.test(model) || !endpointCredentials(endpoint, env)) return undefined;
   return { endpoint, model };
 }
@@ -86,7 +89,7 @@ export const databaseEmbeddingUsageStore: EmbeddingUsageStore = {
 /** The last `days` days of recorded usage, newest first, for the admin report. */
 export async function recentEmbeddingUsage(days = 30, now = new Date()) {
   const since = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
-  return db.select().from(embeddingUsageDaily).where(gte(embeddingUsageDaily.day, since)).orderBy(desc(embeddingUsageDaily.day), embeddingUsageDaily.endpoint, embeddingUsageDaily.model);
+  return db.select().from(embeddingUsageDaily).where(and(gte(embeddingUsageDaily.day, since), notInArray(embeddingUsageDaily.endpoint, [...ALLOWANCE_USAGE]))).orderBy(desc(embeddingUsageDaily.day), embeddingUsageDaily.endpoint, embeddingUsageDaily.model);
 }
 
 /**
@@ -198,7 +201,9 @@ export function createEndpointEmbedder(
     if (!config || !credentials) throw new Error("EMBEDDINGS_NOT_CONFIGURED");
     await budget.admit();
     const api = client ?? new OpenAI({ apiKey: credentials.apiKey, baseURL: credentials.baseURL });
-    const result = await api.embeddings.create({ model: config.model, input: texts }, { timeout: 5_000, maxRetries: 0 });
+    // Without an explicit format the SDK asks for base64 and decodes the answer as base64; a gateway
+    // that answers with plain numbers would then give wrong vectors with no error.
+    const result = await api.embeddings.create({ model: config.model, input: texts, encoding_format: "float" }, { timeout: 5_000, maxRetries: 0 });
     await budget.record(texts, result.usage?.prompt_tokens);
     return validEmbeddings(result.data, texts.length);
   };

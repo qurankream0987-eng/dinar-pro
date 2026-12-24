@@ -1445,7 +1445,7 @@ paths:
     post:
       operationId: synthesizeAiSpeech
       tags: [ai]
-      summary: Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+      summary: Read one Arabic reply segment aloud with the server-chosen engine (Azure Jordanian, Groq Orpheus or Piper)
       requestBody:
         required: true
         content:
@@ -1453,7 +1453,7 @@ paths:
             schema: { $ref: "#/components/schemas/AiSpeechInput" }
       responses:
         "200":
-          description: WAV audio; the text is not retained
+          description: WAV or MP3 audio by engine (see Content-Type); the text is not retained
           content:
             audio/wav:
               schema: { type: string, format: binary }
@@ -6169,7 +6169,7 @@ components:
       additionalProperties: false
       required: [engine, maxChars]
       properties:
-        engine: { type: string, enum: [BROWSER, GROQ, PIPER] }
+        engine: { type: string, enum: [BROWSER, GROQ, PIPER, AZURE] }
         maxChars: { type: integer, minimum: 0, maximum: 600 }
     AiSpeechInput:
       type: object

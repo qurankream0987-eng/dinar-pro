@@ -2893,6 +2893,7 @@ export const AiSpeechConfigEngine = {
   BROWSER: 'BROWSER',
   GROQ: 'GROQ',
   PIPER: 'PIPER',
+  AZURE: 'AZURE',
 } as const;
 
 export interface AiSpeechConfig {

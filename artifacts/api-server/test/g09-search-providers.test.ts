@@ -4,14 +4,18 @@
  * production approval gate and the daily hard stop. Provider response shapes follow each provider's
  * public documentation as known at authoring time; a live call is needed to confirm them (G-AI2).
  */
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { eq } from "drizzle-orm";
+import { db, embeddingUsageDaily, pool } from "@workspace/db";
 import {
   braveSearchProvider, googleCseSearchProvider, searchConfigurationFromEnv, searxngSearchProvider,
   tavilySearchProvider, withDailyLimit,
 } from "../src/ai/search-providers";
+import { WEB_SEARCH_USAGE } from "../src/lib/daily-allowance";
 import { registerSearchProvider, runWebResearch, webSearchEnabled } from "../src/ai/web-research";
 
+after(() => pool.end());
 type Call = { url: string; init: RequestInit };
 const fake = (body: unknown, status = 200) => {
   const calls: Call[] = [];
@@ -119,6 +123,7 @@ test("G09-7 the configured provider is used by runWebResearch only when enabled,
     if (String(url).startsWith("https://search.test.example/")) { providerCalls += 1; return new Response(JSON.stringify({ results: [] }), { status: 200 }); }
     throw new Error("no other network in this test");
   }) as unknown as typeof fetch;
+  await db.delete(embeddingUsageDaily).where(eq(embeddingUsageDaily.endpoint, WEB_SEARCH_USAGE));
   try {
     for (const name of Object.keys(process.env)) if (name.startsWith("DINAR_WEB_SEARCH") || name === "DINAR_SEARXNG_URL") delete process.env[name];
     assert.equal(webSearchEnabled(), false, "OFF by default");

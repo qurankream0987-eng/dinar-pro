@@ -1,3 +1,4 @@
+import { liveConnectOrigins } from "./lib/live-call";
 import { noteOpsSignal } from "./lib/ops-watch";
 import { additionalAppOrigins } from "./lib/deployment-configuration";
 import { catalogImportEnabled } from "./lib/catalog-import/flag";
@@ -160,6 +161,7 @@ function browserConnectOrigins() {
     const origin = normalizeOrigin(process.env.OBJECT_STORAGE_S3_ENDPOINT);
     if (origin) origins.add(origin);
   }
+  for (const origin of liveConnectOrigins()) origins.add(origin);
   return ["'self'", ...origins].join(" ");
 }
 /** Google Identity Services origins, allowed only when Google sign-in is configured. */

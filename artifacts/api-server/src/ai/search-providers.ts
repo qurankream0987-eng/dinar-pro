@@ -3,11 +3,16 @@
  * SearchProvider seam (web-research.ts). Nothing here is active by default:
  *   - DINAR_WEB_SEARCH_ENABLED=true AND DINAR_WEB_SEARCH_PROVIDER set AND its credential present;
  *   - in a production deployment additionally DINAR_WEB_SEARCH_PRODUCTION_APPROVED=true (Owner G-AI2);
- *   - every call passes a per-process daily request cap (DINAR_WEB_SEARCH_DAILY_LIMIT, default 100),
- *     a hard stop independent of the provider's own billing.
+ *   - every call passes a daily request cap (DINAR_WEB_SEARCH_DAILY_LIMIT, default 100), counted in the
+ *     database across restarts and replicas: a hard stop independent of the provider's own billing;
+ *   - the same question within ten minutes is answered from memory and costs no request.
  * Errors never carry the URL, key or response body (a Google CSE key travels in the query string).
  * SEARXNG is a self-hosted, key-free option; the others are paid APIs that need Owner approval.
  */
+import { and, desc, eq, gte } from "drizzle-orm";
+import { db, embeddingUsageDaily } from "@workspace/db";
+import { type DailyAllowance, WEB_SEARCH_USAGE } from "../lib/daily-allowance";
+import { logger } from "../lib/logger";
 import type { SearchHit, SearchProvider } from "./web-research";
 
 export const SEARCH_PROVIDER_IDS = ["BRAVE", "TAVILY", "SEARXNG", "GOOGLE_CSE"] as const;
@@ -49,7 +54,7 @@ export function braveSearchProvider(apiKey: string, fetchImpl: Fetch = fetch): S
   return {
     name: "BRAVE",
     async search(query, limit, signal) {
-      const url = `https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: query, count: String(Math.min(limit, 20)) })}`;
+      const url = `https://api.search.brave.com/res/v1/web/search?${new URLSearchParams({ q: query, count: String(Math.min(limit, 20)), safesearch: "strict", ...(/[\u0600-\u06FF]/u.test(query) ? { search_lang: "ar" } : {}) })}`;
       const body = await json(fetchImpl, url, { method: "GET", headers: { Accept: "application/json", "X-Subscription-Token": apiKey }, signal }, "BRAVE");
       return hits(body?.web?.results, (item) => ({ url: String(item.url ?? ""), title: strip(item.title, 200), snippet: strip(item.description, 300) }), limit);
     },
@@ -131,8 +136,37 @@ export function searchConfigurationFromEnv(env: NodeJS.ProcessEnv = process.env,
   return provider ? { status: "READY", provider, dailyLimit } : { status: "DISABLED", reason: "MISSING_CREDENTIAL" };
 }
 
-/** Hard stop: a UTC-day request counter in front of any provider (per process; production runs one replica). */
-export function withDailyLimit(provider: SearchProvider, dailyLimit: number, now: () => Date = () => new Date()): SearchProvider & { usedToday(): number } {
+/** The last `days` days of web searches, newest first, for the admin report. */
+export async function recentWebSearchUsage(days = 30, now = new Date()) {
+  const since = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
+  return db.select({ day: embeddingUsageDaily.day, provider: embeddingUsageDaily.model, searches: embeddingUsageDaily.calls, refused: embeddingUsageDaily.limitedCalls })
+    .from(embeddingUsageDaily).where(and(gte(embeddingUsageDaily.day, since), eq(embeddingUsageDaily.endpoint, WEB_SEARCH_USAGE))).orderBy(desc(embeddingUsageDaily.day), embeddingUsageDaily.model);
+}
+
+const CACHE_MS = 10 * 60_000;
+const CACHE_SIZE = 200;
+/** Repeated questions within ten minutes reuse the same results: in memory only, never stored. */
+export function withShortCache(provider: SearchProvider, now: () => number = Date.now): SearchProvider {
+  const entries = new Map<string, { at: number; hits: SearchHit[] }>();
+  return {
+    name: provider.name,
+    async search(query, limit, signal) {
+      const key = `${limit}|${query.trim().replace(/\s+/g, " ").toLowerCase()}`;
+      const known = entries.get(key);
+      if (known && now() - known.at < CACHE_MS) return known.hits;
+      const hits = await provider.search(query, limit, signal);
+      entries.delete(key);
+      if (hits.length) {
+        if (entries.size >= CACHE_SIZE) entries.delete(entries.keys().next().value!);
+        entries.set(key, { at: now(), hits });
+      }
+      return hits;
+    },
+  };
+}
+
+/** Hard stop: a UTC-day request counter in front of any provider; with an allowance it holds across restarts too. */
+export function withDailyLimit(provider: SearchProvider, dailyLimit: number, now: () => Date = () => new Date(), allowance?: DailyAllowance): SearchProvider & { usedToday(): number } {
   let day = "";
   let used = 0;
   return {
@@ -143,6 +177,14 @@ export function withDailyLimit(provider: SearchProvider, dailyLimit: number, now
       if (today !== day) { day = today; used = 0; }
       if (used >= dailyLimit) throw new Error("web search daily limit reached");
       used += 1;
+      if (allowance) {
+        // When the shared count cannot be read, this process's own count above still caps the day.
+        const allowed = await allowance(WEB_SEARCH_USAGE, provider.name, 1, dailyLimit, today).catch((error: unknown) => {
+          logger.warn({ event: "web_search_usage_failed", code: error instanceof Error ? error.name : "UNKNOWN" }, "web search usage not recorded");
+          return true;
+        });
+        if (!allowed) throw new Error("web search daily limit reached");
+      }
       return provider.search(query, limit, signal);
     },
   };

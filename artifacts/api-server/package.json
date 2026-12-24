@@ -145,6 +145,7 @@
     "firebase-admin": "14.5.1",
     "google-auth-library": "^11.1.0",
     "libphonenumber-js": "^1.13.14",
+    "livekit-server-sdk": "^2.21.0",
     "openai": "^6.49.0",
     "parse5": "8.1.1",
     "pdfjs-dist": "5.4.296",

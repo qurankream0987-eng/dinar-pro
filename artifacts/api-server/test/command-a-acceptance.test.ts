@@ -511,7 +511,7 @@ await test("A7c a model search suggestion never replaces the answer to a general
   // Since Claude 03 «عندكم …؟» is recognised by جاسم itself (no model suggestion needed), so the
   // reply is the ordinary search reply; it must still be a search, never a general answer.
   const inventory = await say(buyer, conv, `عندكم كرسي ${TOKEN}؟`);
-  assert.match(inventory.body, /بحثت داخل جاسم|وجدت \d+ عروض منشورة/u);
+  assert.match(inventory.body, /بحثت داخل جاسم|وجدت (?:\d+ عروض منشورة|عرضًا منشورًا واحدًا|عرضين منشورين)/u);
   assert.ok(!isGeneralAnswer(inventory));
   behaviour = replyWith({});
 });

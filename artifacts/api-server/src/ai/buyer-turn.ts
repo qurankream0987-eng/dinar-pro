@@ -5,6 +5,7 @@
  * this adapter only keeps the buyer's stated constraints in the persisted result set,
  * re-ranks with transparent signals, and hands a chosen listing to the F0 action layer.
  */
+import { countAr } from "../lib/arabic-count";
 import { nearestByMeaning } from "./semantic-recall";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
@@ -444,7 +445,7 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
   const message = [
     widenedCategory ? `لم أجد اسم «${state.search}» في النص؛ هذه عروض فئة «${widenedCategory}» التي تطابق الشروط، وقد تتضمن أنواعًا أخرى. ` : broadenedFrom?.length ? `خففت كلمات الوصف «${broadenedFrom.join("، ")}» فقط؛ بقيت شروط السعر والحالة واللون والمقاس كما طلبتها.` : "",
     nearMeaning ? "لم أجد عروضًا تطابق كلماتك، وهذه أقرب النتائج في المعنى ضمن شروطك؛ قد لا تكون ما تريده تمامًا." : directCount
-      ? `وجدت ${directCount} ${directCount === 1 ? "عرضًا" : "عروض"} داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}.`
+      ? `وجدت ${countAr(directCount, { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" })} داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}.`
       : `لم أجد عروضًا مطابقة داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}. جرّب إزالة أحد الشروط.`,
     RANKING_TEXT[state.ranking],
     state.ranking !== "DEFAULT" ? "العروض الممولة لا تحصل على أي أفضلية في هذا الترتيب." : "",

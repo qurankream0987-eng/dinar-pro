@@ -54,6 +54,7 @@ import {
   type UIEvent,
 } from "react";
 
+const LiveCall = lazy(() => import("@/features/ai/LiveCall").then((module) => ({ default: module.LiveCall })));
 const UsageSidebarCard = lazy(() =>
   import("@/features/ai/UsageSidebarCard").then((m) => ({
     default: m.UsageSidebarCard,
@@ -106,6 +107,7 @@ import { useCart } from "@/cart/CartContext";
 import { cn } from "@/lib/utils";
 import { friendlyError } from "@/lib/errors";
 import { iconButtonClass, buttonClass } from "@/ui/Button";
+import { liveAvailable, type LiveChat } from "@/features/ai/live-call";
 import { ErrorState, Skeleton } from "@/ui/Feedback";
 import { ConfirmDialog } from "@/ui/Sheet";
 import { MarketChip } from "@/features/MarketSelector";
@@ -346,6 +348,14 @@ export default function AiPage() {
 
   // G-13: whether the server offers PDF catalog import (off by default in 1.0).
   const [catalogImportOn, setCatalogImportOn] = useState(false);
+  const [liveOffered, setLiveOffered] = useState(false);
+  const [calling, setCalling] = useState(false);
+  useEffect(() => {
+    if (!user) return setLiveOffered(false);
+    let current = true;
+    void liveAvailable().then((offered) => { if (current) setLiveOffered(offered); });
+    return () => { current = false; };
+  }, [user?.id]);
   useEffect(() => {
     let alive = true;
     fetch("/api/auth/me", { credentials: "include" })
@@ -2371,6 +2381,20 @@ export default function AiPage() {
     setSelectedPhotos(files);
     if (failedTurn?.imageObjectPaths) setFailedTurn(null);
   });
+  const liveView = useRef({ busy: false, messages, activeId });
+  liveView.current = { activeId, busy: streaming || createConversation.isPending || Boolean(verifyingTurn), messages };
+  const liveChat = useMemo<LiveChat>(() => ({
+    busy: () => liveView.current.busy || sending.current,
+    reply: () => {
+      const last = liveView.current.messages.at(-1);
+      return last?.role === "ASSISTANT" && !last.id.startsWith("local-") ? { id: last.id, text: last.body } : undefined;
+    },
+    send: (text) => sendQuickReply(text),
+    stop: () => handleComposerStop(),
+    conversationId: () => liveView.current.activeId ?? undefined,
+  }), []);
+  const startLive = useStableCallback(() => { setError(""); setCalling(true); });
+  const endLive = useStableCallback(() => setCalling(false));
   const canStopActiveStream = Boolean(
     streaming && activeStream.current?.dispatched && activeStream.current.stoppable,
   );
@@ -2378,6 +2402,8 @@ export default function AiPage() {
   const chatComposer = (
     <ChatComposer
       allowCatalogPdf={catalogImportOn}
+      calling={calling}
+      onCall={user && liveOffered && !calling ? startLive : undefined}
       draft={draft}
       onDraftChange={setDraft}
       onSubmit={handleComposerSubmit}
@@ -2397,6 +2423,7 @@ export default function AiPage() {
   const composerRegion = (
     <div className="dinar-chat-dock">
       <p className="sr-only" role="status" aria-live="polite" data-testid="cart-confirmation-status">{cartNotice}</p>
+      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} searching={stage === "searching"} onClose={endLive} /></Suspense>}
       {pdfUploading && (
         <p className="mx-4 mb-2 rounded-lg bg-muted px-3 py-2 text-sm md:mx-10" role="status" aria-live="polite" data-testid="status-pdf-uploading">
           استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.
@@ -3107,6 +3134,7 @@ export default function AiPage() {
                               onSend={sendQuickReply}
                               onSelectMarket={resumeGuestMarket}
                               busy={messageBusy}
+                              newest={message.id === visibleMessages.at(-1)?.id}
                             />
                           );
                         })}
