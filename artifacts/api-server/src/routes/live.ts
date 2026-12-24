@@ -2,6 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { z } from "zod";
+import { and, eq } from "drizzle-orm";
+import { conversations, db } from "@workspace/db";
 import { usageLimitMessage } from "../ai/usage-turn";
 import { reserveAiUsage, settleAiUsage } from "../lib/ai-usage";
 import { requireAuth } from "../lib/auth";
@@ -9,6 +11,7 @@ import { endLiveCall, LIVE_CALL_MODEL, liveCallMinutes, liveServer, startLiveCal
 import { marketFor } from "../lib/markets";
 
 const router: IRouter = Router();
+const StartInput = z.object({ conversationId: z.uuid().optional() }).strict();
 const REFUSED = {
   OFF: [404, "هذه الميزة غير متاحة"],
   ACCOUNT_LIMIT: [429, "استخدمت مكالماتك المتاحة اليوم. يمكنك المتابعة بالكتابة أو برسالة صوتية."],
@@ -25,6 +28,15 @@ router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
     res.status(404).json({ error: REFUSED.OFF[1], code: "OFF" });
     return;
   }
+  const { conversationId } = StartInput.parse(req.body);
+  if (conversationId) {
+    const [own] = await db.select({ id: conversations.id }).from(conversations)
+      .where(and(eq(conversations.id, conversationId), eq(conversations.ownerUserId, req.actor!.id), eq(conversations.kind, "AI")));
+    if (!own) {
+      res.status(404).json({ error: "المحادثة غير موجودة", code: "NOT_FOUND" });
+      return;
+    }
+  }
   const market = await marketFor(req);
   // The plan's voice allowance covers calls too. The call's whole hearing time is recorded up front.
   const reserved = await reserveAiUsage({ owner: { kind: "USER", userId: req.actor!.id, market }, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `live:${randomUUID()}`, expectedModel: LIVE_CALL_MODEL });
@@ -32,7 +44,7 @@ router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
     res.status(429).json({ error: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), code: reserved.reason });
     return;
   }
-  const started = await startLiveCall({ accountId: req.actor!.id, market }).catch(async (error) => {
+  const started = await startLiveCall({ accountId: req.actor!.id, conversationId, market }).catch(async (error) => {
     await settleAiUsage(reserved.reservation.id, { outcome: "PROVIDER_FAILED", providerCalls: 0 }).catch(() => undefined);
     throw error;
   });

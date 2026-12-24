@@ -55,7 +55,7 @@ export const liveCallMinutes = (env: NodeJS.ProcessEnv = process.env) => bounded
 type Rooms = Pick<RoomServiceClient, "createRoom" | "deleteRoom">;
 type Deps = { rooms?: Rooms; allowance?: DailyAllowance; counter?: ReturnType<typeof createDailyCounter>; titles?: typeof marketTitles; now?: () => number };
 const counter = createDailyCounter();
-type Call = { room: string; startedAt: number; day: string; seconds: number };
+type Call = { room: string; conversationId?: string; startedAt: number; day: string; seconds: number };
 const calls = new Map<string, Call>();
 
 const roomsOf = (server: NonNullable<ReturnType<typeof liveServer>>, deps: Deps): Rooms =>
@@ -66,7 +66,7 @@ export type LiveStart =
   | { ok: true; url: string; token: string; room: string; maxSeconds: number }
   | { ok: false; reason: "OFF" | "ACCOUNT_LIMIT" | "DAILY_LIMIT" | "UNAVAILABLE" };
 
-export async function startLiveCall(input: { accountId: string; market: { id: string; countryCode: string } }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<LiveStart> {
+export async function startLiveCall(input: { accountId: string; conversationId?: string; market: { id: string; countryCode: string } }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<LiveStart> {
   const server = liveServer(env);
   if (!server) return { ok: false, reason: "OFF" };
   const now = deps.now ?? Date.now;
@@ -93,7 +93,7 @@ export async function startLiveCall(input: { accountId: string; market: { id: st
     await allowance(LIVE_CALL_USAGE, "LIVEKIT", -seconds, dailySeconds(env), day).catch(() => undefined);
     return { ok: false, reason: "UNAVAILABLE" };
   }
-  calls.set(input.accountId, { room, startedAt: now(), day, seconds });
+  calls.set(input.accountId, { room, conversationId: input.conversationId, startedAt: now(), day, seconds });
   // The identity is random: LiveKit never learns the account. Join within a minute; microphone only.
   const token = new AccessToken(server.key, server.secret, { identity: `caller-${randomBytes(8).toString("hex")}`, ttl: 60 });
   token.addGrant({ room, roomJoin: true, canSubscribe: true, canPublish: true, canPublishSources: [TrackSource.MICROPHONE], canPublishData: true });
@@ -114,6 +114,7 @@ export async function endLiveCall(accountId: string, room: string | undefined, e
     if ((error as { status?: unknown })?.status !== 404) return false;
   }
   const used = Math.ceil(((deps.now ?? Date.now)() - call.startedAt) / 1000);
+  logger.info({ event: "live_call_ended", conversationId: call.conversationId, seconds: used }, "live call ended");
   const unused = call.seconds - Math.max(0, used);
   if (unused > 0) await (deps.allowance ?? databaseAllowance)(LIVE_CALL_USAGE, "LIVEKIT", -unused, dailySeconds(env), call.day).catch(() => undefined);
   return true;

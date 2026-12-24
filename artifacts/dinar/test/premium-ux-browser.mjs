@@ -144,7 +144,8 @@ try {
   await step("UX03 history search filters to the matching conversation", async () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const search = page.getByTestId("input-conversation-search");
-    if (!(await search.isVisible())) await page.getByTestId("button-toggle-conversation-history").first().click();
+    // At this width the sidebar is always open; it appears a moment after the resize.
+    await search.waitFor({ state: "visible", timeout: 15_000 });
     await search.fill(historyTitleWord);
     await page.locator(`[data-testid="conversation-${longConversation}"]`).waitFor({ state: "visible", timeout: 15_000 });
     await page.setViewportSize({ width: 390, height: 844 });

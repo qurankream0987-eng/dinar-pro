@@ -100,6 +100,18 @@ test("LC-5 the database count goes back by exactly what is returned, and never p
   assert.equal(row!.calls, 600);
 });
 
+test("LC-7 a token opens its own room only", async () => {
+  const d = double();
+  const one = await startLiveCall({ accountId: "one", market }, env, d.deps);
+  const two = await startLiveCall({ accountId: "two", market }, env, d.deps);
+  assert.ok(one.ok && two.ok);
+  const claims = await new TokenVerifier("key", env.LIVEKIT_API_SECRET!).verify(one.token);
+  assert.equal(claims.video?.room, one.room);
+  assert.notEqual(one.room, two.room);
+  assert.equal(await endLiveCall("one", two.room, env, d.deps), false);
+  for (const id of ["one", "two"]) await endLiveCall(id, undefined, env, d.deps);
+});
+
 test("LC-6 the routes need an account, and the page may reach LiveKit only when calls are on", async () => {
   const server = app.listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));

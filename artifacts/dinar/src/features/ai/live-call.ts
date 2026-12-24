@@ -12,17 +12,33 @@ export type LiveChat = {
   reply(): { id: string; text: string } | undefined;
   send(text: string): void;
   stop(): void;
+  /** The open conversation, when there is one already. */
+  conversationId(): string | undefined;
 };
-export type LivePhase = "CONNECTING" | "LISTENING" | "THINKING" | "SPEAKING";
+/** Every phase comes from something that happened; none is guessed. */
+export type LivePhase = "PERMISSION" | "CONNECTING" | "LISTENING" | "HEARING" | "THINKING" | "SPEAKING" | "INTERRUPTED" | "RECONNECTING";
 
 const SPOKEN_CHARS = 420;
+/** How long a new sentence waits for the answer before it. */
+const PATIENCE_MS = 8_000;
 export const ON_SCREEN = "النتيجة قدامك على الشاشة.";
 const NO_SERVICE = "خدمة المكالمات غير متاحة الآن. يمكنك المتابعة بالكتابة.";
 const NOT_SENT = "ما قدرت أرسل طلبك. راجع المحادثة على الشاشة.";
 
+const CURRENCY: Record<string, string> = { KWD: "دينار كويتي", JOD: "دينار أردني", BHD: "دينار بحريني", SAR: "ريال سعودي", QAR: "ريال قطري", OMR: "ريال عماني", AED: "درهم", USD: "دولار", EGP: "جنيه" };
+const CODES = Object.keys(CURRENCY).join("|");
+/** «1,250.000 KWD» is said «1250 دينار كويتي»: a price is heard as an amount, not as digits. */
+export function spokenMoney(text: string): string {
+  const amount = (raw: string) => raw.replace(/,/g, "").replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+  return text
+    .replace(new RegExp(`\\b(${CODES})\\s?(\\d[\\d,]*(?:\\.\\d+)?)`, "g"), (_, code, raw) => `${amount(raw)} ${CURRENCY[code]}`)
+    .replace(new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)\\s?(${CODES})\\b`, "g"), (_, raw, code) => `${amount(raw)} ${CURRENCY[code]}`)
+    .replace(/(\d[\d,]*(?:\.\d+)?)(?= (?:دينار|ريال|درهم))/gu, amount);
+}
+
 /** What is read aloud: the answer's words, cut at a sentence, with the rest left to the screen. */
 export function spokenAnswer(text: string): string {
-  const clean = speakableText(text).replace(/\s+/gu, " ").trim();
+  const clean = spokenMoney(speakableText(text)).replace(/\s+/gu, " ").trim();
   if (!clean) return ON_SCREEN;
   if (clean.length <= SPOKEN_CHARS) return clean;
   const head = clean.slice(0, SPOKEN_CHARS);
@@ -33,9 +49,12 @@ export function spokenAnswer(text: string): string {
 type Clock = { now(): number; sleep(ms: number): Promise<void> };
 const clock: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
 
-/** Turns what the voice service heard into chat messages, one at a time; a newer one replaces an unfinished one. */
+/** Turns what the voice service heard into chat messages, one at a time. A newer one waits for the
+ * work under way, so «خليها 250» changes the search it follows; only a long wait gives the work up. */
 export function liveTurns(chat: LiveChat, time: Clock = clock) {
   let current = "";
+  // A repeated delivery of one turn must not send the message twice.
+  const taken = new Map<string, Promise<string>>();
   const until = async (ready: () => boolean, ms: number, id: string) => {
     const end = time.now() + ms;
     while (!ready()) {
@@ -44,10 +63,9 @@ export function liveTurns(chat: LiveChat, time: Clock = clock) {
     }
     return current === id;
   };
-  return {
-    async turn(id: string, text: string): Promise<string> {
-      current = id;
-      if (chat.busy()) {
+  const run = async (id: string, text: string): Promise<string> => {
+      if (chat.busy() && !(await until(() => !chat.busy(), PATIENCE_MS, id))) {
+        if (current !== id) return "";
         chat.stop();
         if (!(await until(() => !chat.busy(), 15_000, id))) return current === id ? NOT_SENT : "";
       }
@@ -57,6 +75,15 @@ export function liveTurns(chat: LiveChat, time: Clock = clock) {
       if (!(await until(() => !chat.busy(), 70_000, id))) return "";
       const answer = chat.reply();
       return answer && answer.id !== before ? spokenAnswer(answer.text) : NOT_SENT;
+  };
+  return {
+    turn(id: string, text: string): Promise<string> {
+      const known = taken.get(id);
+      if (known) return known;
+      current = id;
+      const answer = run(id, text);
+      taken.set(id, answer);
+      return answer;
     },
     stop(id: string) {
       if (current !== id) return;
@@ -69,12 +96,44 @@ export function liveTurns(chat: LiveChat, time: Clock = clock) {
 export const liveAvailable = () =>
   api("/ai/live").then((value: any) => value?.enabled === true && typeof RTCPeerConnection === "function").catch(() => false);
 
-export type LiveHandle = { mute(muted: boolean): Promise<void>; end(): void };
+export type LiveHandle = {
+  mute(muted: boolean): void;
+  /** Silences Jassim and leaves a request still being worked on. */
+  hush(): void;
+  end(): void;
+  /** The loudness now, 0–1, of whoever is speaking: drawn as it is, never made up. */
+  level(): { caller: number; jassim: number };
+};
+
+type Meter = { read(): number; close(): void };
+function meter(context: AudioContext, track: MediaStreamTrack): Meter {
+  const source = context.createMediaStreamSource(new MediaStream([track]));
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 512;
+  source.connect(analyser);
+  const samples = new Uint8Array(analyser.fftSize);
+  return {
+    read() {
+      analyser.getByteTimeDomainData(samples);
+      return loudness(samples);
+    },
+    close: () => source.disconnect(),
+  };
+}
+/** Speech is quiet on a linear scale, so the scale is lifted; silence stays zero. */
+export function loudness(samples: Uint8Array): number {
+  let sum = 0;
+  for (const sample of samples) sum += ((sample - 128) / 128) ** 2;
+  const level = Math.sqrt(sum / samples.length);
+  return level < 0.008 ? 0 : Math.min(1, Math.sqrt(level) * 1.6);
+}
 
 /** Starts a call. `onEnd` is told once, with a message when the call ended by a fault. */
-export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): void; heard(text: string): void; end(message?: string): void }): Promise<LiveHandle> {
+export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): void; heard(text: string, final: boolean): void; end(message?: string): void }): Promise<LiveHandle> {
   // The microphone is asked for first: a refusal must not use up a call.
+  on.phase("PERMISSION");
   const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  on.phase("CONNECTING");
   let call: { url: string; token: string; room: string; maxSeconds: number } | undefined;
   let ended = false;
   let close = () => {};
@@ -90,26 +149,38 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
   };
   const leaving = () => finish();
   try {
-    const [{ Room, RoomEvent, Track }, started] = await Promise.all([import("livekit-client"), api("/ai/live/calls", "POST", {})]);
+    const [{ Room, RoomEvent, Track }, started] = await Promise.all([import("livekit-client"), api("/ai/live/calls", "POST", { conversationId: chat.conversationId() })]);
     call = started as NonNullable<typeof call>;
     const room = new Room({ adaptiveStream: false, dynacast: false });
     const audio: HTMLMediaElement[] = [];
+    const context = new AudioContext();
+    const own = meter(context, microphone.getAudioTracks()[0]!);
+    let jassim: Meter | undefined;
+    let settled = 0;
+    let phase: LivePhase = "CONNECTING";
+    let before: LivePhase = "LISTENING";
+    const show = (next: LivePhase) => { phase = next; on.phase(next); };
     let greeted = false;
     close = () => {
       audio.forEach((element) => element.remove());
+      own.close();
+      jassim?.close();
+      void context.close().catch(() => undefined);
       void room.disconnect();
     };
     const turns = liveTurns(chat);
     const read = (payload: string) => JSON.parse(payload) as { id: string; text: string };
     room.registerRpcMethod("jassim.turn", async ({ payload }) => {
       const { id, text } = read(payload);
-      on.heard(text);
+      on.heard(text, true);
       return JSON.stringify({ speech: await turns.turn(id, text) });
     });
     room.registerRpcMethod("jassim.stop", async ({ payload }) => { turns.stop(read(payload).id); return "{}"; });
     room.on(RoomEvent.TrackSubscribed, (track) => {
       if (track.kind !== Track.Kind.Audio) return;
       const element = track.attach();
+      jassim?.close();
+      jassim = meter(context, track.mediaStreamTrack);
       element.hidden = true;
       document.body.append(element);
       audio.push(element);
@@ -117,23 +188,45 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
     room.on(RoomEvent.ParticipantAttributesChanged, (changed, participant) => {
       if (participant.isAgent && changed["lk.agent.state"] === "speaking") greeted = true;
       const state = participant.isAgent ? changed["lk.agent.state"] : undefined;
-      if (state === "listening") on.phase("LISTENING");
-      if (state === "thinking") on.phase("THINKING");
-      if (state === "speaking") on.phase("SPEAKING");
+      // «قاطعته» and «يسمعك» stay until the caller's sentence is taken.
+      if (state === "listening" && phase !== "INTERRUPTED" && phase !== "HEARING") show("LISTENING");
+      if (state === "thinking") show("THINKING");
+      if (state === "speaking") show("SPEAKING");
     });
+    room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
+      if (topic !== "jassim.event" || !participant?.isAgent) return;
+      const event = JSON.parse(new TextDecoder().decode(payload)) as { type: string; text?: string; final?: boolean };
+      if (event.type === "heard" && event.text) {
+        on.heard(event.text, event.final === true);
+        if (phase === "LISTENING" || phase === "INTERRUPTED") show("HEARING");
+        // Words that needed no answer («وقف») leave Jassim listening.
+        window.clearTimeout(settled);
+        if (event.final) settled = window.setTimeout(() => { if (phase === "HEARING" && !ended) show("LISTENING"); }, 4_000);
+      }
+      if (event.type === "interrupted") show("INTERRUPTED");
+      if (event.type === "resumed") show("SPEAKING");
+    });
+    room.on(RoomEvent.Reconnecting, () => { before = phase; show("RECONNECTING"); });
+    room.on(RoomEvent.Reconnected, () => show(before === "RECONNECTING" ? "LISTENING" : before));
     // Leaving before a word means the voice service could not work (a wrong key, say), not a finished call.
     room.on(RoomEvent.ParticipantDisconnected, () => finish(greeted ? undefined : NO_SERVICE));
     room.on(RoomEvent.Disconnected, () => finish());
     window.addEventListener("pagehide", leaving);
     await room.connect(call.url, call.token);
-    if (ended) return { mute: async () => undefined, end: () => undefined };
+    if (ended) return { mute: () => undefined, hush: () => undefined, end: () => undefined, level: () => ({ caller: 0, jassim: 0 }) };
+    void context.resume().catch(() => undefined);
     void room.startAudio().catch(() => undefined);
     await room.localParticipant.publishTrack(microphone.getAudioTracks()[0]!, { source: Track.Source.Microphone });
     // A voice service that never comes must not leave the caller talking to an empty room.
     window.setTimeout(() => { if (!ended && room.remoteParticipants.size === 0) finish(NO_SERVICE); }, 15_000);
     return {
-      async mute(muted) { microphone.getAudioTracks().forEach((track) => { track.enabled = !muted; }); },
+      mute(muted) { microphone.getAudioTracks().forEach((track) => { track.enabled = !muted; }); },
+      hush() {
+        const agent = [...room.remoteParticipants.values()].find((participant) => participant.isAgent);
+        if (agent) void room.localParticipant.performRpc({ destinationIdentity: agent.identity, method: "jassim.hush", payload: "{}" }).catch(() => undefined);
+      },
       end: () => finish(),
+      level: () => ({ caller: own.read(), jassim: jassim?.read() ?? 0 }),
     };
   } catch (error) {
     ended = true;

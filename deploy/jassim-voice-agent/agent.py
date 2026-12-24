@@ -10,28 +10,47 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import sys
+import time
 import uuid
 from collections.abc import AsyncIterable
 from typing import Any
+from urllib.parse import urlparse
 
 from livekit import rtc
-from livekit.agents import Agent, AgentServer, AgentSession, JobContext, cli, llm
+from livekit.agents import Agent, AgentServer, AgentSession, JobContext, StopResponse, cli, inference, llm, room_io
 from livekit.plugins import deepgram, elevenlabs, silero
 
 logger = logging.getLogger("jassim-voice")
+
+
+class NoPrivateFields(logging.Filter):
+    """LiveKit puts what people say in `lk.pii.*` log fields, even in warnings: they are removed."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        for name in [name for name in record.__dict__ if name.startswith("lk.pii")]:
+            del record.__dict__[name]
+        return True
+
+
+for _name in ("livekit", "livekit.agents"):
+    logging.getLogger(_name).addFilter(NoPrivateFields())
 
 REQUIRED = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "DEEPGRAM_API_KEY", "ELEVEN_API_KEY", "DINAR_ELEVEN_VOICE_ID")
 AGENT_NAME = "jassim-live"
 TURN_METHOD = "jassim.turn"
 STOP_METHOD = "jassim.stop"
+HUSH_METHOD = "jassim.hush"
+EVENT_TOPIC = "jassim.event"
 GREETING = "أهلًا، أنا جاسم. كيف بقدر أساعدك؟"
 WAITING = "لحظة، بشوف لك."
 FAILED = "ما قدرت أكمل طلبك الآن. جرّب مرة ثانية أو اكتبه في المحادثة."
 ENDING = "خلص وقت المكالمة. بتقدر تكمل معي بالكتابة."
 WAIT_BEFORE_FILLER = 2.5
+LATE_CHECK = 0.5
 TURN_TIMEOUT = 75.0
 MAX_ANSWER_CHARS = 700
 MAX_CALL_SECONDS = 30 * 60
@@ -78,12 +97,52 @@ class NoModel(llm.LLM):
         raise RuntimeError("the voice service never calls a model")
 
 
+class Timings:
+    """How long each step took, in milliseconds. Numbers only: no words are kept."""
+
+    def __init__(self) -> None:
+        self.steps: dict[str, list[int]] = {}
+
+    def add(self, step: str, seconds: float | None) -> None:
+        if seconds is not None and 0 <= seconds < 600:
+            self.steps.setdefault(step, []).append(round(seconds * 1000))
+
+    def summary(self) -> dict[str, dict[str, int]]:
+        out = {}
+        for step, values in self.steps.items():
+            ordered = sorted(values)
+            at = lambda share: ordered[min(len(ordered) - 1, math.ceil(share * len(ordered)) - 1)]  # noqa: E731
+            out[step] = {"n": len(ordered), "p50": at(0.5), "p95": at(0.95)}
+        return out
+
+
+def _words(text: str) -> list[str]:
+    return re.sub(r"[^\w\s]|[\u064b-\u0652\u0640]", " ", text).lower().split()
+
+
+def only_noise(text: str) -> bool:
+    """«آه»، «ممم»: listening sounds, not a request."""
+    words = _words(text)
+    return bool(words) and all(re.fullmatch(r"[اآأ]+ه+[اآ]*|[اآأ]?م{2,}|ه+م+|u+h+|u+m+|m*h+m+", word) for word in words)
+
+
+def only_stop(text: str) -> bool:
+    """A request to be quiet. «إلغاء» is not one: it can answer a confirmation in the chat."""
+    words = [word for word in _words(text) if word not in ("جاسم", "يا", "لو", "سمحت")]
+    return bool(words) and len(words) <= 2 and all(word in ("وقف", "اوقف", "توقف", "اسكت", "بس", "خلص", "stop") for word in words)
+
+
 class JassimVoice(Agent):
-    def __init__(self, room: rtc.Room, caller: str, budget: Budget) -> None:
+    def __init__(self, room: rtc.Room, caller: str, budget: Budget, timings: Timings | None = None) -> None:
         super().__init__(instructions="")
         self._room = room
         self._caller = caller
         self._budget = budget
+        self._timings = timings or Timings()
+        self._turn = ""
+        self._late: asyncio.Task[None] | None = None
+        # The caller began speaking while Jassim was speaking or working.
+        self.talking_over = False
 
     async def _rpc(self, method: str, payload: dict[str, Any], timeout: float) -> str:
         return await self._room.local_participant.perform_rpc(
@@ -94,38 +153,71 @@ class JassimVoice(Agent):
         )
 
     async def _ask(self, turn: str, text: str) -> str:
+        started = time.monotonic()
         try:
             answer = json.loads(await self._rpc(TURN_METHOD, {"id": turn, "text": text[:2000]}, TURN_TIMEOUT))
             speech = answer.get("speech") if isinstance(answer, dict) else None
+            self._timings.add("jassim_answer", time.monotonic() - started)
             return speech.strip()[:MAX_ANSWER_CHARS] if isinstance(speech, str) and speech.strip() else ""
         except (rtc.RpcError, ValueError) as error:
             logger.warning("turn failed: %s", type(error).__name__)
             return FAILED
+
+    async def stt_node(self, audio: Any, model_settings: Any) -> AsyncIterable[Any]:
+        async for event in Agent.default.stt_node(self, audio, model_settings):
+            heard = getattr(event, "alternatives", None)
+            # Dropped, the sound counts as a false interruption and Jassim carries on speaking.
+            # In a silence «آه» can be a yes, so there it is kept.
+            if heard and self.talking_over and only_noise(heard[0].text):
+                continue
+            yield event
+
+    async def on_user_turn_completed(self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage) -> None:
+        if self.talking_over and only_stop(new_message.text_content or ""):
+            await self.stop_work()
+            raise StopResponse()
+
+    async def stop_work(self) -> None:
+        """An explicit stop: silence, and the chat is told to leave a request it is still working on."""
+        turn, self._turn = self._turn, ""
+        if turn:
+            try:
+                await self._rpc(STOP_METHOD, {"id": turn}, 5.0)
+            except rtc.RpcError:
+                pass
 
     async def llm_node(self, chat_ctx: llm.ChatContext, tools: Any, model_settings: Any) -> AsyncIterable[str]:
         said = next((item for item in reversed(chat_ctx.items) if item.type == "message" and item.role == "user"), None)
         text = (said.text_content or "").strip() if said else ""
         if not text:
             return
-        turn = str(uuid.uuid4())
+        turn = self._turn = str(uuid.uuid4())
         asking = asyncio.create_task(self._ask(turn, text))
+        given = False
         try:
             done, _ = await asyncio.wait({asking}, timeout=WAIT_BEFORE_FILLER)
             if not done and (filler := self._budget.take(WAITING)):
                 yield filler + " "
-            if answer := self._budget.take(await asking):
+            answer = await asyncio.shield(asking)
+            given = True
+            if answer := self._budget.take(answer):
                 yield answer
         finally:
-            # The caller spoke again before the answer came: their chat is told to stop working on it.
-            if not asking.done():
-                asking.cancel()
-                self._stopping = asyncio.create_task(self._stop(turn))
+            # A sound while Jassim was still working silences the voice, never the work itself.
+            if not given:
+                self._late = asyncio.create_task(self._speak_late(turn, asking))
 
-    async def _stop(self, turn: str) -> None:
-        try:
-            await self._rpc(STOP_METHOD, {"id": turn}, 5.0)
-        except rtc.RpcError:
-            pass
+    async def _speak_late(self, turn: str, asking: asyncio.Task[str]) -> None:
+        answer = await asking
+        # A new sentence takes this answer's place; it stays readable in the chat.
+        for _ in range(100):
+            await asyncio.sleep(LATE_CHECK)
+            if self._turn != turn:
+                return
+            if self.session.user_state != "speaking" and self.session.agent_state == "listening":
+                if answer := self._budget.take(answer):
+                    self.session.say(answer)
+                return
 
 
 def make_stt(settings: dict[str, Any]) -> Any:
@@ -147,6 +239,11 @@ def make_tts() -> Any:
     )
 
 
+def smart_interruption() -> bool:
+    host = urlparse(os.environ.get("LIVEKIT_URL", "")).hostname or ""
+    return host.endswith(".livekit.cloud") and os.environ.get("DINAR_LIVE_SMART_INTERRUPTION", "").strip().lower() != "false"
+
+
 def make_session(stt: Any, tts: Any, vad: Any) -> AgentSession:
     return AgentSession(
         stt=stt,
@@ -154,10 +251,17 @@ def make_session(stt: Any, tts: Any, vad: Any) -> AgentSession:
         vad=vad,
         llm=NoModel(),
         turn_handling={
-            # Local voice detection only: LiveKit's hosted detectors are billed and are not needed.
-            "turn_detection": "vad",
-            "endpointing": {"min_delay": 0.6, "max_delay": 3.0},
-            "interruption": {"mode": "vad", "min_duration": 0.5},
+            # The model that tells a finished sentence from a pause runs in this process, free, Arabic included.
+            "turn_detection": inference.TurnDetector(version="v1-mini"),
+            "endpointing": {"min_delay": 0.5, "max_delay": 3.0},
+            # On LiveKit Cloud a model tells «ممم» from a real interruption. The free plan stops at its
+            # allowance without charge and the voice detector takes over; a paid plan bills past it.
+            "interruption": {
+                "mode": "adaptive" if smart_interruption() else "vad",
+                "min_duration": 0.4,
+                "resume_false_interruption": True,
+                "false_interruption_timeout": 1.5,
+            },
             # A guess at an unfinished sentence would be sent to the chat as a real message.
             "preemptive_generation": {"enabled": False},
         },
@@ -174,8 +278,18 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
         return
     budget = Budget(settings["max_seconds"] * CHARS_PER_SECOND_OF_CALL)
     session = make_session(stt or make_stt(settings), tts or make_tts(), vad or silero.VAD.load())
+    timings = Timings()
+    voice = JassimVoice(ctx.room, caller.identity, budget, timings)
+    watch(session, voice, ctx.room, timings)
     session.on("close", lambda _event: ctx.shutdown(reason="call ended"))
-    await session.start(agent=JassimVoice(ctx.room, caller.identity, budget), room=ctx.room, record=False)
+    answered_at = time.monotonic()
+    await session.start(
+        agent=voice,
+        room=ctx.room,
+        # Jassim's words are already in the chat; what is heard goes out on our own channel.
+        room_options=room_io.RoomOptions(text_output=False),
+        record=False,
+    )
     session.say(budget.take(GREETING), allow_interruptions=True)
 
     async def hang_up() -> None:
@@ -188,11 +302,88 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
         await ctx.delete_room()
 
     timer = asyncio.create_task(hang_up())
-    ctx.add_shutdown_callback(lambda: _cancel(timer))
+
+    async def finish() -> None:
+        timer.cancel()
+        logger.info("call summary %s", json.dumps(call_summary(session, timings, time.monotonic() - answered_at)))
+
+    ctx.add_shutdown_callback(finish)
 
 
-async def _cancel(task: asyncio.Task[None]) -> None:
-    task.cancel()
+def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Timings) -> None:
+    """Real events only: what the caller's screen shows, and the timings."""
+    sending: set[asyncio.Task[None]] = set()
+    spoke_over_at: float | None = None
+
+    def tell(event: dict[str, Any]) -> None:
+        async def send() -> None:
+            try:
+                await room.local_participant.publish_data(json.dumps(event, ensure_ascii=False), topic=EVENT_TOPIC)
+            except Exception:  # noqa: BLE001 - the screen's hint is never worth the call
+                pass
+
+        task = asyncio.create_task(send())
+        sending.add(task)
+        task.add_done_callback(sending.discard)
+
+    @session.on("user_state_changed")
+    def user(event: Any) -> None:
+        nonlocal spoke_over_at
+        if event.new_state == "speaking":
+            voice.talking_over = session.agent_state in ("speaking", "thinking")
+            spoke_over_at = event.created_at if session.agent_state == "speaking" else None
+        else:
+            spoke_over_at = None
+
+    @session.on("agent_state_changed")
+    def agent(event: Any) -> None:
+        nonlocal spoke_over_at
+        if event.old_state == "speaking" and spoke_over_at is not None:
+            timings.add("voice_stopped", event.created_at - spoke_over_at)
+            spoke_over_at = None
+            tell({"type": "interrupted"})
+
+    @session.on("user_input_transcribed")
+    def heard(event: Any) -> None:
+        tell({"type": "heard", "text": event.transcript[:400], "final": event.is_final})
+
+    @session.on("agent_false_interruption")
+    def resumed(event: Any) -> None:
+        if event.resumed:
+            tell({"type": "resumed"})
+
+    @session.on("conversation_item_added")
+    def item(event: Any) -> None:
+        if getattr(event.item, "type", None) != "message":
+            return
+        metrics = event.item.metrics or {}
+        for step, field in (
+            ("words_ready", "transcription_delay"),
+            ("sentence_ended", "end_of_turn_delay"),
+            ("first_sound", "tts_node_ttfb"),
+            ("caller_waited", "e2e_latency"),
+        ):
+            timings.add(step, metrics.get(field))
+
+    @room.local_participant.register_rpc_method(HUSH_METHOD)
+    async def hush(data: rtc.RpcInvocationData) -> str:
+        if data.caller_identity == voice._caller:
+            await session.interrupt()
+            await voice.stop_work()
+        return "{}"
+
+
+def call_summary(session: Any, timings: Timings, seconds: float) -> dict[str, Any]:
+    """What the call cost, in units the providers bill, and how fast it was."""
+    used: dict[str, float] = {"call_seconds": round(seconds)}
+    for usage in session.usage.model_usage:
+        if usage.type not in ("stt_usage", "tts_usage"):
+            continue
+        for field in ("audio_duration", "characters_count"):
+            if value := getattr(usage, field, 0):
+                name = f"{'heard' if usage.type == 'stt_usage' else 'spoken'}_{'seconds' if field == 'audio_duration' else 'characters'}"
+                used[name] = round(used.get(name, 0) + value, 1)
+    return {"used": used, "ms": timings.summary()}
 
 
 # No spare processes: the default is one per CPU, which costs memory all day. A call starts about two seconds later.

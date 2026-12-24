@@ -28,10 +28,19 @@ Removing `DINAR_JASSIM_LIVE` turns calls off at once; the button disappears.
 
 ## Cost
 
-- Railway: about 150 MB of memory while waiting (measured locally); a call starts its own process, so
-  allow 1 GB. No call is taken above 70% CPU.
+- Railway: about 560 MB of memory while waiting (measured locally, most of it the Arabic end-of-sentence
+  model); a call starts its own process, so allow 1.5 GB. No call is taken above 70% CPU.
 - Per call: Deepgram by the minute heard, ElevenLabs by the character spoken, LiveKit Cloud by the
   participant minute (a call has two participants). Check the current prices and free amounts.
+
+## Taking turns
+
+- A local model tells a finished sentence from a pause. On LiveKit Cloud a second model tells «ممم» from
+  a real interruption. The free plan stops at its monthly allowance without charge and the voice detector
+  takes over; a paid plan bills past it, so set `DINAR_LIVE_SMART_INTERRUPTION=false` there to avoid that.
+- Speaking over Jassim silences the voice only. The request under way finishes, and a correction such as
+  «خليها 250» follows it. «وقف» or the stop button also stops the request.
+- Each call writes one `call summary` line to the log: units used and p50/p95 times, never words.
 
 ## Limits (app service, all optional)
 

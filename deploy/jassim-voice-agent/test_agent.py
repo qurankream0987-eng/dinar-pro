@@ -2,10 +2,11 @@
 
 import asyncio
 import json
+import logging
 import unittest
 
 from livekit import rtc
-from livekit.agents import llm
+from livekit.agents import StopResponse, llm
 
 import agent
 
@@ -28,6 +29,24 @@ class Chat:
         return "{}"
 
 
+class Session:
+    user_state, agent_state = "listening", "listening"
+
+    def __init__(self):
+        self.said = []
+
+    def say(self, text):
+        self.said.append(text)
+
+
+class Voice(agent.JassimVoice):
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.quiet = Session()
+
+    session = property(lambda self: self.quiet)
+
+
 def heard(text):
     context = llm.ChatContext.empty()
     context.add_message(role="user", content=text)
@@ -41,6 +60,7 @@ async def spoken(voice, text):
 class VoiceTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         agent.WAIT_BEFORE_FILLER = 0.05
+        agent.LATE_CHECK = 0.05
 
     async def test_what_is_heard_goes_to_the_callers_chat_and_its_answer_is_spoken(self):
         chat = Chat("وجدت 3 عروض.")
@@ -54,15 +74,59 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         failed = await spoken(agent.JassimVoice(Chat(error=rtc.RpcError(1500, "x")), "c", agent.Budget(1000)), "سؤال")
         self.assertEqual(failed, [agent.FAILED])
 
-    async def test_an_interrupted_turn_is_stopped_in_the_chat(self):
-        chat = Chat(delay=5)
-        voice = agent.JassimVoice(chat, "c", agent.Budget(1000))
+    async def interrupted(self, chat):
+        voice = Voice(chat, "c", agent.Budget(1000))
         answer = voice.llm_node(heard("سؤال"), [], None)
         self.assertEqual(await anext(answer), agent.WAITING + " ")
         await answer.aclose()
-        await voice._stopping
+        return voice
+
+    async def test_a_sound_during_work_silences_the_voice_but_not_the_work(self):
+        chat = Chat("جاهز", 0.15)
+        voice = await self.interrupted(chat)
+        await voice._late
+        self.assertEqual([call[1] for call in chat.calls], ["jassim.turn"], "nothing was cancelled")
+        self.assertEqual(voice.session.said, ["جاهز"], "the answer is spoken once the caller is quiet")
+
+    async def test_a_new_sentence_replaces_the_late_answer(self):
+        voice = await self.interrupted(Chat("قديم", 0.15))
+        self.assertEqual(await spoken(voice, "سؤال ثان"), [agent.WAITING + " ", "قديم"])
+        await voice._late
+        self.assertEqual(voice.session.said, [])
+
+    async def test_only_an_explicit_stop_leaves_the_work(self):
+        chat = Chat("جاهز", 0.15)
+        voice = await self.interrupted(chat)
+        voice.talking_over = True
+        with self.assertRaises(StopResponse):
+            await voice.on_user_turn_completed(None, heard("خلص وقف").items[0])
+        await voice._late
         self.assertEqual([call[1] for call in chat.calls], ["jassim.turn", "jassim.stop"])
         self.assertEqual(chat.calls[0][2]["id"], chat.calls[1][2]["id"])
+        self.assertEqual(voice.session.said, [])
+
+    def test_noises_and_stop_words(self):
+        for text in ("آه", "اه اه", "ممم", "امم...", "Mhm", "هممم"):
+            self.assertTrue(agent.only_noise(text), text)
+        for text in ("", "آه بدي ثلاجة", "لا", "نعم", "أهلا", "ماما", "أم"):
+            self.assertFalse(agent.only_noise(text), text)
+        for text in ("وقف", "بس يا جاسم", "اسكت", "خلص"):
+            self.assertTrue(agent.only_stop(text), text)
+        for text in ("إلغاء", "بس بدي أرخص", "نعم", "وقف الطلب"):
+            self.assertFalse(agent.only_stop(text), text)
+
+    def test_what_people_say_never_reaches_the_log(self):
+        with self.assertLogs("livekit.agents", "WARNING") as logs:
+            logging.getLogger("livekit.agents").warning("skipping", extra={"lk.pii.user_input": "بدي ثلاجة", "room": "r"})
+        self.assertNotIn("lk.pii.user_input", logs.records[0].__dict__)
+        self.assertEqual(logs.records[0].room, "r")
+
+    def test_timings_hold_numbers_only(self):
+        timings = agent.Timings()
+        for value in range(1, 101):
+            timings.add("caller_waited", value / 100)
+        timings.add("caller_waited", None)
+        self.assertEqual(timings.summary(), {"caller_waited": {"n": 100, "p50": 500, "p95": 950}})
 
     async def test_speech_is_bounded(self):
         self.assertEqual(await spoken(agent.JassimVoice(Chat("ن" * 50), "c", agent.Budget(40)), "سؤال"), [])
