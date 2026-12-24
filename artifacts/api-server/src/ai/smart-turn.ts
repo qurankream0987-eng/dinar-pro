@@ -2462,6 +2462,8 @@ export async function executeModelFallback(
           status: error instanceof ToolRejectedError ? "REJECTED" : "FAILED",
           code,
         });
+        // Only our own fixed English sentences are logged: an Arabic one can carry the user's words.
+        logger.info({ event: "dinar_ai_tool_refused", tool: request.name, code, ...(error instanceof ToolRejectedError && /^[\x20-\x7e]{1,120}$/.test(error.message) ? { reason: error.message } : {}) }, "tool request refused");
       } finally {
         if (toolTimer) clearTimeout(toolTimer);
       }

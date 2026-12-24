@@ -11,6 +11,8 @@
  * key, payment number, coordinates or address; listing text is quoted as data.
  */
 import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
+import { extractReplyDraft } from "./reply-draft-stream";
+import { keepWrittenAnswer, unfinishedAnswer, type AnswerProgress } from "./unfinished-answer";
 import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, heardOnly } from "./fast-call";
 import { leanAnswerTool, leanInstructions, leanPrompt } from "./lean-prompt";
 import { SEARCH_WEB_INSTRUCTION, SEARCH_WEB_TOOL } from "./web-research";
@@ -1024,6 +1026,7 @@ export async function interpretWithModel(
   let onFallback = false;
   let retriesLeft = maxRetries;
   let call: ProposedToolCall | "TIMEOUT" | undefined;
+  let progress: AnswerProgress = {};
   const turnSignal = currentTurnSignal();
   while (call === undefined) {
     if (turnSignal?.aborted) throw new TurnCancelledError();
@@ -1033,12 +1036,15 @@ export async function interpretWithModel(
     turnSignal?.addEventListener("abort", stopAttempt, { once: true });
     const kind: AiCallRecord["kind"] = onFallback ? "FALLBACK" : issuedCalls === 0 ? "PRIMARY" : "RETRY";
     const attemptModel = { provider: active.providerInfo?.provider ?? "UNKNOWN", model: active.providerInfo?.requestedModel ?? "UNKNOWN" };
+    progress = {};
+    const attemptStartedAt = Date.now();
     try {
       issuedCalls += 1;
       call = await Promise.race([
         proposeThroughGateway(active, messages, [...(context.modelTools ?? []), answerTool], {
           ...(inCall || (partnered && !onFallback) ? { firstWordMs: FIRST_WORD_MS } : {}),
           signal: controller.signal,
+          progress,
           reasoningEffort: context.reasoningEffort,
         }),
         new Promise<"TIMEOUT">((resolve) => {
@@ -1052,6 +1058,14 @@ export async function interpretWithModel(
       if (call === "TIMEOUT") {
         controller.abort();
         attempts.push({ kind, outcome: "TIMEOUT", ...attemptModel });
+        // Silence, a slow second model and a long answer look the same without this; sizes only, never words.
+        logger.info({
+          event: "dinar_ai_model_cut", kind, model: attemptModel.model, attemptMs: Date.now() - attemptStartedAt,
+          ...(progress.firstChunkAt ? { firstChunkMs: progress.firstChunkAt - attemptStartedAt } : {}),
+          ...(progress.firstTextAt ? { firstTokenMs: progress.firstTextAt - attemptStartedAt } : {}),
+          writtenChars: progress.arguments?.length ?? 0,
+          visibleChars: extractReplyDraft(progress.arguments ?? "")?.length ?? 0,
+        }, "model call cut at the deadline");
       } else
         attempts.push({
           kind,
@@ -1136,6 +1150,12 @@ export async function interpretWithModel(
   }
   if (call === "TIMEOUT") {
     recordResult(false, "TIMEOUT");
+    const kept = !inCall && keepWrittenAnswer() ? ModelTurnOutput.safeParse(JSON.parse(unfinishedAnswer(progress.arguments) ?? "null")) : undefined;
+    if (kept?.success) {
+      const turn = kept.data;
+      turn.conversationalReply = withoutModelCardFences(withoutPlacesFence(turn.conversationalReply)).text;
+      return { ok: true, turn, replyFiltered: UNSUPPORTED_CLAIMS.test(turn.conversationalReply), modelCall: getCallMetadata() };
+    }
     return { ok: false, reason: "TIMEOUT", modelCall: getCallMetadata() };
   }
   const requestedTool = context.modelTools?.find((tool) => tool.name === call?.name);
