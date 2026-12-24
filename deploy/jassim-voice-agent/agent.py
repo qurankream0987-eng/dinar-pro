@@ -22,6 +22,7 @@ from urllib.parse import urlparse
 
 from livekit import rtc
 from livekit.agents import Agent, AgentServer, AgentSession, JobContext, StopResponse, cli, inference, llm, room_io
+from livekit.agents.types import FlushSentinel
 from livekit.plugins import deepgram, elevenlabs, silero
 
 logger = logging.getLogger("jassim-voice")
@@ -70,9 +71,12 @@ AGENT_NAME = "jassim-live"
 TURN_METHOD = "jassim.turn"
 STOP_METHOD = "jassim.stop"
 HUSH_METHOD = "jassim.hush"
+FIRST_METHOD = "jassim.first"
 EVENT_TOPIC = "jassim.event"
 GREETING = "أهلًا، أنا جاسم. كيف بقدر أساعدك؟"
-WAITING = "لحظة، بشوف لك."
+# Said in turn, so that a long talk does not repeat itself.
+WAITING = ("لحظة، بشوف لك.", "ثواني معك.", "طيب، خليني أشوف.")
+STILL_WORKING = "لسا عم بشوف، خليك معي."
 FAILED = "ما قدرت أكمل طلبك الآن. جرّب مرة ثانية أو اكتبه في المحادثة."
 ENDING = "خلص وقت المكالمة. بتقدر تكمل معي بالكتابة."
 STILL_THERE = "لسا معي؟"
@@ -80,7 +84,8 @@ GOODBYE = "بسكر المكالمة الآن. اتصل فيني متى ما ب�
 # A forgotten call costs minutes. The caller may be reading the cards, so it is not hurried.
 QUIET_SECONDS = 60.0
 QUIET_AFTER_ASKING = 30.0
-WAIT_BEFORE_FILLER = 2.5
+WAIT_BEFORE_FILLER = 1.2
+WAIT_BEFORE_SECOND_FILLER = 7.0
 LATE_CHECK = 0.5
 TURN_TIMEOUT = 75.0
 MAX_ANSWER_CHARS = 700
@@ -182,6 +187,8 @@ class JassimVoice(Agent):
         self._timings = timings or Timings()
         self._turn = ""
         self._late: asyncio.Task[None] | None = None
+        self._first: asyncio.Future[str] | None = None
+        self._waits = 0
         # The caller began speaking while Jassim was speaking or working.
         self.talking_over = False
 
@@ -227,26 +234,46 @@ class JassimVoice(Agent):
             except rtc.RpcError:
                 pass
 
-    async def llm_node(self, chat_ctx: llm.ChatContext, tools: Any, model_settings: Any) -> AsyncIterable[str]:
+    async def llm_node(self, chat_ctx: llm.ChatContext, tools: Any, model_settings: Any) -> AsyncIterable[str | FlushSentinel]:
         said = next((item for item in reversed(chat_ctx.items) if item.type == "message" and item.role == "user"), None)
         text = (said.text_content or "").strip() if said else ""
         if not text:
             return
         turn = self._turn = str(uuid.uuid4())
+        first = self._first = asyncio.get_running_loop().create_future()
         asking = asyncio.create_task(self._ask(turn, text))
         given = False
         try:
-            done, _ = await asyncio.wait({asking}, timeout=WAIT_BEFORE_FILLER)
-            if not done and (filler := self._budget.take(WAITING)):
-                yield filler + " "
+            for patience, words in ((WAIT_BEFORE_FILLER, WAITING[self._waits % len(WAITING)]), (WAIT_BEFORE_SECOND_FILLER, STILL_WORKING)):
+                done, _ = await asyncio.wait({asking, first}, timeout=patience, return_when=asyncio.FIRST_COMPLETED)
+                if done:
+                    break
+                self._waits += 1
+                if filler := self._budget.take(words):
+                    yield filler
+                    # Without it the words are held until the answer comes, when they are of no use.
+                    yield FlushSentinel()
+            await asyncio.wait({asking, first}, return_when=asyncio.FIRST_COMPLETED)
+            if first.done():
+                yield first.result()
+                yield FlushSentinel()
             answer = await asyncio.shield(asking)
             given = True
             if answer := self._budget.take(answer):
                 yield answer
         finally:
+            if self._first is first:
+                self._first = None
             # A sound while Jassim was still working silences the voice, never the work itself.
             if not given:
                 self._late = asyncio.create_task(self._speak_late(turn, asking))
+
+    def begin(self, turn: str, text: str) -> bool:
+        """The answer's first sentence, while the rest is being written. False: say it with the rest."""
+        if turn != self._turn or self._first is None or self._first.done() or not text or not self._budget.take(text):
+            return False
+        self._first.set_result(text)
+        return True
 
     async def _speak_late(self, turn: str, asking: asyncio.Task[str]) -> None:
         answer = await asking
@@ -309,8 +336,8 @@ def make_session(stt: Any, tts: Any, vad: Any, quiet_seconds: float = QUIET_SECO
         turn_handling={
             # The model that tells a finished sentence from a pause runs in this process, free, Arabic included.
             "turn_detection": inference.TurnDetector(version="v1-mini"),
-            # People pause to think in the middle of a sentence: an unfinished one is given four seconds.
-            "endpointing": {"min_delay": 0.5, "max_delay": 4.0},
+            # People pause to think in the middle of a sentence: an unfinished one is given three seconds.
+            "endpointing": {"min_delay": 0.35, "max_delay": 3.0},
             # On LiveKit Cloud a model tells «ممم» from a real interruption. The free plan stops at its
             # allowance without charge and the voice detector takes over; a paid plan bills past it.
             "interruption": {
@@ -460,6 +487,12 @@ def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Ti
             ("caller_waited", "e2e_latency"),
         ):
             timings.add(step, metrics.get(field))
+
+    @room.local_participant.register_rpc_method(FIRST_METHOD)
+    async def first(data: rtc.RpcInvocationData) -> str:
+        said = json.loads(data.payload)
+        spoken = data.caller_identity == voice._caller and voice.begin(str(said["id"]), str(said["text"])[:200].strip())
+        return json.dumps({"spoken": spoken})
 
     @room.local_participant.register_rpc_method(HUSH_METHOD)
     async def hush(data: rtc.RpcInvocationData) -> str:

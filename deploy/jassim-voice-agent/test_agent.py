@@ -57,7 +57,7 @@ def heard(text):
 
 
 async def spoken(voice, text):
-    return [part async for part in voice.llm_node(heard(text), [], None)]
+    return [part async for part in voice.llm_node(heard(text), [], None) if isinstance(part, str)]
 
 
 class VoiceTest(unittest.IsolatedAsyncioTestCase):
@@ -73,14 +73,32 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_slow_answer_is_announced_and_a_failed_one_is_never_a_success(self):
         slow = await spoken(agent.JassimVoice(Chat("جاهز", 0.1), "c", agent.Budget(1000)), "سؤال")
-        self.assertEqual(slow, [agent.WAITING + " ", "جاهز"])
+        self.assertEqual(slow, [agent.WAITING[0], "جاهز"])
         failed = await spoken(agent.JassimVoice(Chat(error=rtc.RpcError(1500, "x")), "c", agent.Budget(1000)), "سؤال")
         self.assertEqual(failed, [agent.FAILED])
+
+    async def test_waiting_words_are_released_at_once_and_a_long_wait_is_told(self):
+        with patch.object(agent, "WAIT_BEFORE_SECOND_FILLER", 0.05):
+            voice = agent.JassimVoice(Chat("جاهز", 0.2), "c", agent.Budget(1000))
+            parts = [part async for part in voice.llm_node(heard("سؤال"), [], None)]
+        self.assertEqual([part if isinstance(part, str) else "|" for part in parts], [agent.WAITING[0], "|", agent.STILL_WORKING, "|", "جاهز"])
+
+    async def test_the_first_sentence_is_spoken_before_the_rest_and_only_for_its_own_turn(self):
+        voice = agent.JassimVoice(Chat("والباقي.", 0.04), "c", agent.Budget(1000))
+        self.assertFalse(voice.begin("", "أهلًا."), "nothing was asked")
+        answer = voice.llm_node(heard("سؤال"), [], None)
+        opening = asyncio.ensure_future(anext(answer))
+        await asyncio.sleep(0.01)
+        self.assertFalse(voice.begin("other", "أهلًا."))
+        self.assertTrue(voice.begin(voice._turn, "أهلًا."))
+        self.assertFalse(voice.begin(voice._turn, "أهلًا."), "once")
+        self.assertEqual(await opening, "أهلًا.")
+        self.assertEqual([part async for part in answer if isinstance(part, str)], ["والباقي."])
 
     async def interrupted(self, chat):
         voice = Voice(chat, "c", agent.Budget(1000))
         answer = voice.llm_node(heard("سؤال"), [], None)
-        self.assertEqual(await anext(answer), agent.WAITING + " ")
+        self.assertEqual(await anext(answer), agent.WAITING[0])
         await answer.aclose()
         return voice
 
@@ -93,7 +111,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_new_sentence_replaces_the_late_answer(self):
         voice = await self.interrupted(Chat("قديم", 0.15))
-        self.assertEqual(await spoken(voice, "سؤال ثان"), [agent.WAITING + " ", "قديم"])
+        self.assertEqual(await spoken(voice, "سؤال ثان"), [agent.WAITING[1], "قديم"])
         await voice._late
         self.assertEqual(voice.session.said, [])
 

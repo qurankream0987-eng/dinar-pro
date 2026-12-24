@@ -77,3 +77,10 @@ Speech is bounded too: at most 8 characters for each second of the call (2,400 f
 
 To update packages, edit `requirements.in` and run
 `uv pip compile requirements.in --python-version 3.13 --python-platform linux --generate-hashes -o requirements.txt`.
+
+## How an answer is spoken
+
+- The first sentence is spoken while the rest is written (`jassim.first`), only when it states no number, price, find or
+  finished act. The rest is spoken after the server has checked the answer; if the checked answer differs, it is spoken whole.
+- After 1.2 seconds without words Jassim says a short waiting phrase, and another after 7 more seconds. Each is flushed:
+  without `FlushSentinel` the voice library holds a single sentence until the next one arrives.

@@ -5,6 +5,7 @@ import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
 import { withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
+import { withSpokenTurn } from "../ai/conversation-guidance";
 import { withTurnText } from "../lib/complements";
 import { merchantPoliciesEnabled } from "../lib/merchant-policies/enforcement";
 import { catalogImportEnabled } from "../lib/catalog-import/flag";
@@ -2742,7 +2743,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     // The card the user has in view, as its opaque reference; only a claim until resolveReference
     // checks it against this conversation, owner, market and the stored result set.
     const surfaceReference = parseCardReferenceToken(input.surfaceRef);
-    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => executeAiConversationTurn(
+    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => withSpokenTurn(input.spoken === true, () => executeAiConversationTurn(
       {
         conversationId: conversation.id,
         currentMessageId: userMessageId,
@@ -2788,7 +2789,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           ));
         },
       },
-    ))), surfaceReference ? { surface: surfaceReference } : undefined);
+    )))), surfaceReference ? { surface: surfaceReference } : undefined);
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
     let draftSeq = 0;
     const draftTurn = (message: string) =>

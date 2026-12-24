@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { transcribeVoiceRecording } from "../src/ai/model-gateway";
-import { conversationGuidance } from "../src/ai/conversation-guidance";
+import { conversationGuidance, withSpokenTurn } from "../src/ai/conversation-guidance";
 import { MAX_SERVER_CONTEXT } from "../src/ai/model-turn";
 import { dialectWords, voiceVocabulary, withoutVocabularyEcho } from "../src/lib/voice-dialect";
 import { DEEPGRAM_TRANSCRIPTION_MODEL, deepgramLanguage, keyterms, transcribe, TranscriptionFailed, transcriptionModels } from "../src/lib/voice-transcription";
@@ -196,4 +196,19 @@ test("VS-9 Deepgram hears the market's dialect with its words and product names;
   assert.equal(sent.length, 3, "a blocked environment sends nothing");
   const many = keyterms(dialectWords("JO"), Array.from({ length: 300 }, (_, i) => `منتج رقم ${i}`));
   assert.ok(many.length <= 70 && many.join("").length <= 700);
+});
+
+test("a call changes the wording asked of the model and nothing else, and still fits whole", () => {
+  const usual = conversationGuidance({ id: "00000000-0000-4000-8000-000000000000", countryCode: "JO", currencyCode: "JOD" }, true, true);
+  for (const style of ["false", "true"]) {
+    process.env.DINAR_DIALECT_STYLE = style;
+    try {
+      const { spoken, ...rest } = withSpokenTurn(true, () => conversationGuidance({ id: "00000000-0000-4000-8000-000000000000", countryCode: "JO", currencyCode: "JOD" }, true, true)) as Record<string, unknown>;
+      assert.match(String(spoken), /live call/i);
+      assert.deepEqual({ ...rest, locale: null }, { ...usual, locale: null });
+      const length = JSON.stringify({ spoken, ...rest }).length;
+      assert.ok(length <= MAX_SERVER_CONTEXT, `${length}`);
+    } finally { delete process.env.DINAR_DIALECT_STYLE; }
+  }
+  assert.equal("spoken" in withSpokenTurn(false, () => conversationGuidance({ id: "00000000-0000-4000-8000-000000000000", countryCode: "JO", currencyCode: "JOD" }, true, true)), false);
 });

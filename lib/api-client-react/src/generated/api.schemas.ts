@@ -2755,6 +2755,8 @@ export interface AiTurnInput {
   modelPreference?: AiTurnInputModelPreference;
   /** Stable identifier for safe turn retries. */
   clientMessageId?: string;
+  /** The answer will be read aloud in a call. It changes the wording only. */
+  spoken?: boolean;
   /**
      * @maxItems 4
      * @items.minLength 1
