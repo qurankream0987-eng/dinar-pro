@@ -102,14 +102,19 @@ export function verifyEmailUnsubscribeToken(
   return secureDigestEqual(signature, expected);
 }
 
+/** DINAR_EMAIL_PRODUCTION=true: the production deployment may write to any address (sign-up and password codes). Off by default. */
+export const productionEmailEnabled = (env: NodeJS.ProcessEnv = process.env) =>
+  env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase() === "production" && env.DINAR_EMAIL_PRODUCTION?.trim().toLowerCase() === "true";
+
 export async function sendResendEmail(
   input: ResendEmailInput,
   env: NodeJS.ProcessEnv = process.env,
   fetcher: typeof fetch = fetch,
 ) {
-  if (env.DINAR_DEPLOYMENT_ENV !== "staging")
+  const production = productionEmailEnabled(env);
+  if (!production && env.DINAR_DEPLOYMENT_ENV !== "staging")
     throw new ResendEmailError("RESEND_STAGING_ONLY");
-  if (!isStagingEmailRecipientAllowed(input.to, env))
+  if (!production && !isStagingEmailRecipientAllowed(input.to, env))
     throw new ResendEmailError("RESEND_STAGING_RECIPIENT_NOT_ALLOWED");
   const configuration = resendEmailConfiguration(env);
   if (!configuration) throw new ResendEmailError("RESEND_NOT_CONFIGURED");
