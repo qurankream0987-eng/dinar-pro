@@ -28,8 +28,8 @@ export function registerSearchProvider(next: SearchProvider | undefined): Search
 // The configured provider is built once per configuration, so its daily counter persists.
 let configured: { signature: string; provider?: SearchProvider } | undefined;
 function configuredProvider(env: NodeJS.ProcessEnv): SearchProvider | undefined {
-  const signature = ["DINAR_WEB_SEARCH_ENABLED", "DINAR_WEB_SEARCH_PROVIDER", "DINAR_WEB_SEARCH_PRODUCTION_APPROVED", "DINAR_WEB_SEARCH_DAILY_LIMIT", "DINAR_DEPLOYMENT_ENV", "NODE_ENV", "DINAR_SEARXNG_URL"]
-    .map((name) => `${name}=${env[name] ?? ""}`).join("|") + `|keys=${["DINAR_BRAVE_SEARCH_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_GOOGLE_CSE_API_KEY", "DINAR_GOOGLE_CSE_ENGINE_ID"].map((name) => (env[name] ? "1" : "0")).join("")}`;
+  const signature = ["DINAR_WEB_SEARCH_ENABLED", "DINAR_WEB_SEARCH_PROVIDER", "DINAR_WEB_SEARCH_PRODUCTION_APPROVED", "DINAR_WEB_SEARCH_DAILY_LIMIT", "DINAR_DEPLOYMENT_ENV", "NODE_ENV", "DINAR_SEARXNG_URL", "DINAR_AI_BASE_URL", "DINAR_AI_GATEWAY_ID", "DINAR_CLOUDFLARE_SEARCH_ENGINE"]
+    .map((name) => `${name}=${env[name] ?? ""}`).join("|") + `|keys=${["DINAR_BRAVE_SEARCH_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_GOOGLE_CSE_API_KEY", "DINAR_GOOGLE_CSE_ENGINE_ID", "DINAR_AI_API_KEY"].map((name) => (env[name] ? "1" : "0")).join("")}`;
   if (configured?.signature !== signature) {
     const config = searchConfigurationFromEnv(env);
     configured = { signature, ...(config.status === "READY" ? { provider: withShortCache(withDailyLimit(config.provider, config.dailyLimit, undefined, databaseAllowance)) } : {}) };

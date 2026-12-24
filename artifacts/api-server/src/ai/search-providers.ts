@@ -15,7 +15,7 @@ import { type DailyAllowance, WEB_SEARCH_USAGE } from "../lib/daily-allowance";
 import { logger } from "../lib/logger";
 import type { SearchHit, SearchProvider } from "./web-research";
 
-export const SEARCH_PROVIDER_IDS = ["BRAVE", "TAVILY", "SEARXNG", "GOOGLE_CSE"] as const;
+export const SEARCH_PROVIDER_IDS = ["BRAVE", "TAVILY", "SEARXNG", "GOOGLE_CSE", "CLOUDFLARE"] as const;
 export type SearchProviderId = (typeof SEARCH_PROVIDER_IDS)[number];
 type Fetch = typeof fetch;
 
@@ -98,6 +98,54 @@ export function googleCseSearchProvider(apiKey: string, engineId: string, fetchI
   };
 }
 
+/**
+ * Cloudflare Web Search through the AI Gateway that already serves the chat: same account, token and
+ * gateway, billed to its credits. The token needs Workers AI Read and AI Gateway Read.
+ * DINAR_CLOUDFLARE_SEARCH_ENGINE picks the engine. The default is linkup: ceramic is the cheapest,
+ * but its own FAQ says it covers English pages only (checked 2026-12-24).
+ */
+const CLOUDFLARE_ENGINES = ["linkup", "ceramic", "exa"] as const;
+export function cloudflareSearchProvider(account: { accountId: string; token: string; gatewayId: string; engine: (typeof CLOUDFLARE_ENGINES)[number] }, fetchImpl: Fetch = fetch): SearchProvider {
+  return {
+    name: "CLOUDFLARE",
+    async search(query, limit, signal) {
+      const body = await json(fetchImpl, `https://api.cloudflare.com/client/v4/accounts/${account.accountId}/ai/websearch/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${account.token}` },
+        body: JSON.stringify({ query, provider: account.engine, limit: Math.min(limit, 10), options: { gateway: { id: account.gatewayId } } }),
+        signal,
+      }, "CLOUDFLARE");
+      return hits(body?.items ?? body?.result?.items, (item) => ({ url: String(item.url ?? ""), title: strip(item.title, 200), snippet: strip(item.description, 300) }), limit);
+    },
+  };
+}
+
+/** The chat's own Cloudflare account, or undefined when the chat is not on Cloudflare or has no gateway. */
+function cloudflareSearchAccount(env: NodeJS.ProcessEnv) {
+  const accountId = /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/([0-9a-f]{32})\//iu.exec(env.DINAR_AI_BASE_URL?.trim() ?? "")?.[1];
+  const token = env.DINAR_AI_API_KEY?.trim(), gatewayId = env.DINAR_AI_GATEWAY_ID?.trim();
+  const engine = CLOUDFLARE_ENGINES.find((name) => name === (env.DINAR_CLOUDFLARE_SEARCH_ENGINE?.trim().toLowerCase() || "linkup"));
+  return accountId && token && engine && gatewayId && /^[\w-]{1,64}$/u.test(gatewayId) ? { accountId, token, gatewayId, engine } : undefined;
+}
+
+const FIRST_SEARCH_MS = 4_000;
+/** Asks `second` only when `first` fails, finds nothing, or is still silent after four seconds. */
+export function withBackupSearch(first: SearchProvider, second: SearchProvider, firstMs = FIRST_SEARCH_MS): SearchProvider {
+  return {
+    name: first.name,
+    async search(query, limit, signal) {
+      try {
+        const found = await first.search(query, limit, AbortSignal.any([signal, AbortSignal.timeout(firstMs)]));
+        if (found.length) return found;
+      } catch (error) {
+        if (signal.aborted) throw error;
+        logger.warn({ event: "web_search_backup_used", provider: first.name }, "web search moved to the backup provider");
+      }
+      return second.search(query, limit, signal);
+    },
+  };
+}
+
 function isProductionDeployment(env: NodeJS.ProcessEnv) {
   const label = env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase();
   return label === "production" || (env.NODE_ENV === "production" && !label);
@@ -122,6 +170,13 @@ export function searchConfigurationFromEnv(env: NodeJS.ProcessEnv = process.env,
     case "BRAVE": { const k = key("DINAR_BRAVE_SEARCH_API_KEY"); provider = k ? braveSearchProvider(k, fetchImpl) : undefined; break; }
     case "TAVILY": { const k = key("DINAR_TAVILY_API_KEY"); provider = k ? tavilySearchProvider(k, fetchImpl) : undefined; break; }
     case "GOOGLE_CSE": { const k = key("DINAR_GOOGLE_CSE_API_KEY"), cx = key("DINAR_GOOGLE_CSE_ENGINE_ID"); provider = k && cx ? googleCseSearchProvider(k, cx, fetchImpl) : undefined; break; }
+    case "CLOUDFLARE": {
+      const account = cloudflareSearchAccount(env), brave = key("DINAR_BRAVE_SEARCH_API_KEY");
+      if (!account) break;
+      provider = cloudflareSearchProvider(account, fetchImpl);
+      if (brave) provider = withBackupSearch(provider, braveSearchProvider(brave, fetchImpl));
+      break;
+    }
     case "SEARXNG": {
       const base = key("DINAR_SEARXNG_URL");
       if (!base) break;
