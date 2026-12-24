@@ -48,6 +48,21 @@ export async function storedPublicListingPhoto(ownerId: string, name?: string): 
 }
 
 /**
+ * The fixture seed runs in its own process with its own test object store, so its rows point at
+ * photos this process does not have. A browser journey that shows a seeded listing calls this first.
+ */
+export async function restoreSeededPhotos(): Promise<void> {
+  const { db, offers } = await import("@workspace/db");
+  const restored = new Set<string>(); // one seller's rows share a photo
+  for (const row of await db.select({ sellerId: offers.sellerId, data: offers.data }).from(offers)) {
+    const name = /^\/objects\/listing-photos\/[^/]+\/([^/]+)\.png$/u.exec(String((row.data as { imageUrl?: unknown }).imageUrl ?? ""))?.[1];
+    if (!name || restored.has(name)) continue;
+    restored.add(name);
+    await storedPublicListingPhoto(row.sellerId, name);
+  }
+}
+
+/**
  * Marker a test puts where a seller would attach a photo. Suites that send listing bodies through
  * their own `request(path, method, body, cookie|actor)` helper call `resolveUploadedPhotos` there:
  * every marker is replaced by a NEW photo uploaded by that same caller through the real seller path

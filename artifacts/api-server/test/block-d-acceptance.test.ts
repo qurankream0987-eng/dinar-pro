@@ -389,7 +389,8 @@ await acceptance("D19", "location reading stays scoped: one-time reader for part
   for (const root of roots) await walk(root);
   assert.deepEqual(background, [], "no background or polled location API in DINAR source");
   assert.deepEqual(continuous.map((path) => path.split("/").at(-1)), ["driver-location-sharing.ts"], "continuous reading only in the driver's explicit sharing module");
-  assert.equal(readers.length, 1, `one explicit one-time reader only: ${readers.join(", ")}`);
+  // Second reader: the store's own delivery person, on a button in the manual order link they opened.
+  assert.deepEqual(readers.map((path) => path.split("/").at(-1)).sort(), ["ConnectManualLink.tsx", "one-time-location.ts"], "explicit one-time readers only");
   const tables = await pool.query(
     "select tablename from pg_tables where schemaname = 'public' and tablename ~ '(track|gps|movement|position|location_history|location_event|driver_(location|route|point|ping))' order by 1",
   );
@@ -402,7 +403,8 @@ await acceptance("D19", "location reading stays scoped: one-time reader for part
   const coordinates = await pool.query(
     "select distinct table_name from information_schema.columns where table_schema = 'public' and column_name ~ '(latitude|longitude)' order by 1",
   );
-  assert.deepEqual(coordinates.rows.map((row: { table_name: string }) => row.table_name), ["driver_location_shares", "transaction_locations"]);
+  // The manual order link keeps only the latest point, in the request's own row.
+  assert.deepEqual(coordinates.rows.map((row: { table_name: string }) => row.table_name), ["connect_manual_requests", "driver_location_shares", "transaction_locations"]);
 });
 
 await acceptance("D01", "permission request first; nothing is read or stored until the user acts; manual fallback", async () => {

@@ -49,7 +49,7 @@ function HeroGallery({ section }: { section: Extract<SmartSection, { kind: "HERO
 
   return (
     <div className="space-y-2.5">
-      <div className="relative overflow-hidden rounded-2xl border border-amber-400/30 bg-gradient-to-b from-slate-900/90 to-[#061325] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_12px_28px_-10px_rgba(0,0,0,0.45)]">
+      <div className="relative overflow-hidden rounded-2xl border border-amber-400/30 bg-gradient-to-b from-slate-100 to-slate-200 shadow-[0_12px_28px_-14px_rgba(0,0,0,0.35)] dark:from-slate-900/90 dark:to-[#061325] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_12px_28px_-10px_rgba(0,0,0,0.45)]">
         <figure className="relative m-0">
           <img
             src={resolveAssetUrl(current.url)}
@@ -701,7 +701,8 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
 
         <div data-slot="in-chat-payment-slot" aria-label="مساحة الدفع داخل المحادثة" />
 
-        {card.quote && card.quote.lines.length > 0 && (
+        {/* One line would only repeat the total below it. */}
+        {card.quote && card.quote.lines.length > 1 && (
           <dl
             className="space-y-1 rounded-xl border border-border/60 bg-muted/20 px-3 py-2 text-xs dark:border-sky-400/15 dark:bg-[#071526]/70"
             data-testid="smart-store-quote-lines"
@@ -709,7 +710,7 @@ export const SmartStoreCardView = memo(function SmartStoreCardView({
             {card.quote.lines.map((line, idx) => (
               <div key={idx} className="flex items-center justify-between gap-2">
                 <dt className="text-muted-foreground">{line.label}</dt>
-                <dd className="font-semibold tabular-nums text-foreground">
+                <dd className="shrink-0 whitespace-nowrap font-semibold tabular-nums text-foreground">
                   <bdi dir="ltr">{line.amount.label}</bdi>
                 </dd>
               </div>

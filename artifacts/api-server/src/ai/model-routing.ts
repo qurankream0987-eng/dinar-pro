@@ -150,3 +150,15 @@ export function isSimpleSocialTurn(message: string): boolean {
   const text = SOCIAL_FOLD(message);
   return text.length > 0 && text.length <= 40 && SOCIAL.test(text);
 }
+
+const GREETING_OR_THANKS =
+  /^(?:(?:و\s*)?(?:مرحبا|اهلا|هلا|هلا والله|السلام عليكم|عليكم السلام|صباح الخير|مساء الخير|صباح النور|مساء النور|hi|hello|hey|شكرا|مشكور|مشكوره|تسلم|تسلمي|يعطيك العافيه|الله يعطيك العافيه|جزاك الله خير|الف شكر|thanks|thank you)(?: (?:جزيلا|لك|كثير|كتير|يا جاسم|جاسم|اخي|اختي|حبيبي))*)$/u;
+
+/**
+ * Only a greeting or thanks. Unlike isSimpleSocialTurn it leaves out «نعم», «تمام», «طيب»: those
+ * may answer a question Jassim asked, so they keep every tool.
+ */
+export function isGreetingOrThanks(message: string): boolean {
+  const text = SOCIAL_FOLD(message);
+  return text.length <= 40 && GREETING_OR_THANKS.test(text);
+}

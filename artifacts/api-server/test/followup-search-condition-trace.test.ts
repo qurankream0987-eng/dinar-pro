@@ -13,7 +13,9 @@ await test('historical used-phone golden differences are exactly rows whose auth
  const golden=JSON.parse(readFileSync(new URL('./fixtures/search-golden.json',import.meta.url.replace('/.test-build/','/test/')),'utf8'));
  const q=golden.find((r:any)=>r.options.search==='أبي هاتف مستعمل'&&r.options.conversational===true);assert.ok(q);
  const actual=await searchMarketplaceListings(m,{...q.options,limit:100000});const ids=new Set(actual.map(r=>r.id));
- const expectedIds=q.full.map((r:any[])=>String(r[0]));const removed=expectedIds.filter((id:string)=>!ids.has(id));
+ // Listings without a set price are no longer listed to buyers of a search (publication rule), whatever their condition.
+ const unpriced=new Set(LISTINGS.flatMap((r,i)=>r.title==='هاتف بسعر مفتوح'?[listingId(i)]:[]));
+ const expectedIds=q.full.map((r:any[])=>String(r[0])).filter((id:string)=>!unpriced.has(id));const removed=expectedIds.filter((id:string)=>!ids.has(id));
  assert.ok(removed.length>0,'the historical contradiction must be exercised');
  const trace=removed.map((id:string)=>{const i=LISTINGS.findIndex((_,i)=>listingId(i)===id);assert.ok(i>=0);const row=LISTINGS[i]!;assert.equal(row.attributes?.condition,'جديد');return {id,title:row.title,condition:row.attributes?.condition}});
  for(const r of actual)assert.notEqual(r.attributes?.condition,'جديد','a used-only request cannot include an authoritative new condition');

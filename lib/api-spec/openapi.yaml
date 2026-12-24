@@ -4474,6 +4474,74 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+  /account/ad-personalization:
+    get:
+      operationId: getAdPersonalization
+      tags: [jassim-ads]
+      summary: "Jassim Ads: the reader's own interest-based ads switch and stored interests"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+    put:
+      operationId: setAdPersonalization
+      tags: [jassim-ads]
+      summary: "Jassim Ads: turn interest-based ads on or off for the reader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+  /account/ad-interests/clear:
+    post:
+      operationId: clearAdInterests
+      tags: [jassim-ads]
+      summary: "Jassim Ads: erase the reader's stored interests"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+  /account/ad-preferences:
+    get:
+      operationId: getAdPreferences
+      tags: [jassim-ads]
+      summary: "Jassim Ads: which placements the reader sees"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+    put:
+      operationId: setAdPreference
+      tags: [jassim-ads]
+      summary: "Jassim Ads: show or hide one placement for the reader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommercialJsonObject" }
   /ai/welcome-sponsored:
     get:
       operationId: getWelcomeSponsoredCards
@@ -7752,7 +7820,7 @@ components:
     ConnectSiteRegistrationInput: {"type":"object","properties":{"hostname":{"type":"string","minLength":3,"maxLength":253}},"required":["hostname"],"additionalProperties":false}
     ConnectIntegrationRegistrationInput: {"type":"object","properties":{"siteId":{"type":"string","format":"uuid","pattern":"^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"},"kind":{"type":"string","enum":["WEBSITE","FEED","API","OAUTH","MCP"]},"name":{"type":"string","minLength":2,"maxLength":100},"endpointUrl":{"type":"string","maxLength":500},"capabilities":{"minItems":1,"maxItems":4,"type":"array","items":{"type":"string","enum":["CATALOG_READ","CATALOG_IMPORT","EXTERNAL_REFERRAL","TRANSACTION_REPORT"]}},"mode":{"type":"string","enum":["SIMULATION_ONLY","LIVE"]},"allowedPathPrefixes":{"minItems":1,"maxItems":8,"type":"array","items":{"type":"string","minLength":1,"maxLength":120}},"referralParameter":{"type":"string","pattern":"^[a-z][a-z0-9_]{0,39}$"},"oauth":{"type":"object","properties":{"authorizationEndpoint":{"type":"string","maxLength":500,"format":"uri"},"tokenEndpoint":{"type":"string","maxLength":500,"format":"uri"},"clientId":{"type":"string","pattern":"^[A-Za-z0-9._~-]{1,200}$"},"scopes":{"minItems":1,"maxItems":10,"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9._:/-]{1,100}$"}},"scopeCapabilities":{"type":"object","propertyNames":{"type":"string","pattern":"^[A-Za-z0-9._:/-]{1,100}$"},"additionalProperties":{"minItems":1,"maxItems":14,"type":"array","items":{"type":"string","pattern":"^[A-Z]{2,16}$"}}}},"required":["authorizationEndpoint","tokenEndpoint","clientId","scopes"],"additionalProperties":false},"websiteCategoryId":{"type":"string","minLength":1,"maxLength":80},"reviewedTools":{"maxItems":10,"type":"array","items":{"type":"object","properties":{"name":{"type":"string","pattern":"^[A-Za-z][A-Za-z0-9_.-]{0,79}$"},"inputSchemaSha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},"readOnly":{"type":"boolean","const":true},"capability":{"type":"string","const":"CATALOG_READ"}},"required":["name","inputSchemaSha256","readOnly","capability"],"additionalProperties":false}}},"required":["siteId","kind","name","capabilities","mode","allowedPathPrefixes"],"additionalProperties":false}
     ConnectReviewDecisionInput: {"type":"object","properties":{"decision":{"type":"string","enum":["APPROVE","REJECT","SUSPEND"]},"expectedRevision":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"reason":{"type":"string","minLength":3,"maxLength":500}},"required":["decision","expectedRevision","reason"],"additionalProperties":false}
-    ConnectCatalogImportInput: {"type":"object","properties":{"batchId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"},"items":{"minItems":1,"maxItems":100,"type":"array","items":{"type":"object","properties":{"externalId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"},"kind":{"type":"string","enum":["PRODUCT","SERVICE"]},"title":{"type":"string","minLength":2,"maxLength":180},"description":{"type":"string","maxLength":700},"categoryId":{"type":"string","minLength":1,"maxLength":80},"price":{"anyOf":[{"type":"object","properties":{"amountMinor":{"type":"integer","minimum":0,"maximum":9007199254740991},"currency":{"type":"string","pattern":"^[A-Z]{3}$"},"minorUnitScale":{"type":"integer","minimum":0,"maximum":4}},"required":["amountMinor","currency","minorUnitScale"],"additionalProperties":false},{"type":"null"}]},"availability":{"type":"string","enum":["AVAILABLE","UNAVAILABLE","UNKNOWN"]},"targetPath":{"type":"string","minLength":1,"maxLength":400},"sourceVersion":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"sourceCheckedAt":{"type":"string","format":"date-time"},"attributes":{"maxItems":10,"type":"array","items":{"type":"object","properties":{"label":{"type":"string","minLength":1,"maxLength":80},"value":{"anyOf":[{"type":"string","maxLength":300},{"type":"null"}]}},"required":["label","value"],"additionalProperties":false}}},"required":["externalId","kind","title","description","categoryId","price","availability","targetPath","sourceVersion","sourceCheckedAt","attributes"],"additionalProperties":false}}},"required":["batchId","items"],"additionalProperties":false}
+    ConnectCatalogImportInput: {"type":"object","properties":{"batchId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"},"items":{"minItems":1,"maxItems":100,"type":"array","items":{"type":"object","properties":{"externalId":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"},"kind":{"type":"string","enum":["PRODUCT","SERVICE"]},"title":{"type":"string","minLength":2,"maxLength":180},"description":{"type":"string","maxLength":700},"categoryId":{"type":"string","minLength":1,"maxLength":80},"price":{"anyOf":[{"type":"object","properties":{"amountMinor":{"type":"integer","minimum":0,"maximum":9007199254740991},"currency":{"type":"string","pattern":"^[A-Z]{3}$"},"minorUnitScale":{"type":"integer","minimum":0,"maximum":4}},"required":["amountMinor","currency","minorUnitScale"],"additionalProperties":false},{"type":"null"}]},"availability":{"type":"string","enum":["AVAILABLE","UNAVAILABLE","UNKNOWN"]},"targetPath":{"type":"string","minLength":1,"maxLength":400},"sourceVersion":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"sourceCheckedAt":{"type":"string","format":"date-time"},"attributes":{"maxItems":10,"type":"array","items":{"type":"object","properties":{"label":{"type":"string","minLength":1,"maxLength":80},"value":{"anyOf":[{"type":"string","maxLength":300},{"type":"null"}]}},"required":["label","value"],"additionalProperties":false}},"options":{"maxItems":4,"type":"array","items":{"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":40},"values":{"minItems":1,"maxItems":20,"type":"array","items":{"type":"string","minLength":1,"maxLength":60}}},"required":["name","values"],"additionalProperties":false}},"deal":{"anyOf":[{"type":"object","properties":{"regularPrice":{"type":"object","properties":{"amountMinor":{"type":"integer","minimum":0,"maximum":9007199254740991},"currency":{"type":"string","pattern":"^[A-Z]{3}$"},"minorUnitScale":{"type":"integer","minimum":0,"maximum":4}},"required":["amountMinor","currency","minorUnitScale"],"additionalProperties":false},"endsAt":{"anyOf":[{"type":"null"},{"type":"string","format":"date-time"}]},"label":{"anyOf":[{"type":"string","minLength":1,"maxLength":60},{"type":"null"}]}},"required":["regularPrice","endsAt","label"],"additionalProperties":false},{"type":"null"}]}},"required":["externalId","kind","title","description","categoryId","price","availability","targetPath","sourceVersion","sourceCheckedAt","attributes"],"additionalProperties":false}}},"required":["batchId","items"],"additionalProperties":false}
     ConnectAttributionWithdrawalInput: {"type":"object","additionalProperties":false,"required":["granted"],"properties":{"granted":{"type":"boolean","const":false}}}
     ConnectAgreementProposalInput: {"type":"object","properties":{"mode":{"type":"string","enum":["SIMULATION_ONLY","LIVE"]},"currency":{"type":"string","pattern":"^[A-Z]{3}$"},"commission":{"oneOf":[{"type":"object","properties":{"kind":{"type":"string","const":"PERCENTAGE"},"basisPoints":{"type":"integer","minimum":0,"maximum":10000}},"required":["kind","basisPoints"],"additionalProperties":false},{"type":"object","properties":{"kind":{"type":"string","const":"FIXED"},"amountMinor":{"type":"integer","minimum":0,"maximum":9007199254740991}},"required":["kind","amountMinor"],"additionalProperties":false}]},"categoryRates":{"maxItems":30,"type":"array","items":{"type":"object","properties":{"categoryId":{"type":"string","minLength":1,"maxLength":80},"basisPoints":{"type":"integer","minimum":0,"maximum":10000}},"required":["categoryId","basisPoints"],"additionalProperties":false}},"excludedProductIds":{"maxItems":100,"type":"array","items":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"}},"excludedCategoryIds":{"maxItems":30,"type":"array","items":{"type":"string","minLength":1,"maxLength":80}},"attributionPolicy":{"type":"string","const":"CLICK_SNAPSHOT"},"attributionWindowSeconds":{"type":"integer","minimum":60,"maximum":31536000},"reportingGraceSeconds":{"type":"integer","minimum":0,"maximum":31536000},"effectiveFrom":{"type":"string","format":"date-time"},"effectiveUntil":{"anyOf":[{"type":"null"},{"type":"string","format":"date-time"}]},"refundPolicy":{"type":"string","enum":["PRO_RATA_ELIGIBLE_BASE","FULL_REVERSAL_ON_ANY_REFUND"]},"rounding":{"type":"string","enum":["HALF_UP","FLOOR"]},"eligibleEvents":{"minItems":1,"maxItems":3,"type":"array","items":{"type":"string","enum":["PURCHASE_COMPLETED","BOOKING_CONFIRMED","SERVICE_COMPLETED"]}},"settlementDueDays":{"type":"integer","minimum":0,"maximum":3650},"paymentTerms":{"type":"string","minLength":3,"maxLength":1000},"cancellationPolicy":{"type":"string","minLength":3,"maxLength":1000},"termsText":{"type":"string","minLength":10,"maxLength":12000},"attributionNotice":{"type":"string","minLength":10,"maxLength":700},"privacyPolicyVersion":{"type":"string","minLength":1,"maxLength":80}},"required":["mode","currency","commission","categoryRates","excludedProductIds","excludedCategoryIds","attributionPolicy","attributionWindowSeconds","reportingGraceSeconds","effectiveFrom","effectiveUntil","refundPolicy","rounding","eligibleEvents","settlementDueDays","paymentTerms","cancellationPolicy","termsText","attributionNotice","privacyPolicyVersion"],"additionalProperties":false}
     ConnectAgreementAcceptanceInput: {"type":"object","properties":{"expectedDigest":{"type":"string","pattern":"^[a-f0-9]{64}$"},"accept":{"type":"boolean","const":true},"idempotencyKey":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$"}},"required":["expectedDigest","accept","idempotencyKey"],"additionalProperties":false}

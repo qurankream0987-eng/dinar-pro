@@ -256,7 +256,11 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
       ? `خطة لبيع ${quantity} قطعة من «${target.title}» داخل جاسم. لا أعدك ببيع الكمية كلها؛ الترويج يزيد ظهور إعلانك فقط.`
       : `خطة ترويج «${target.title}» داخل جاسم.`;
     const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
-    if (opened) return storedAdsTurn(opened);
+    if (opened) {
+      // A seller who names a quantity must hear, before any price, that a campaign does not sell it.
+      const turn = storedAdsTurn(opened);
+      return quantity ? { ...turn, result: { ...turn.result, prompt: `${lead}\n${turn.result.prompt}` } } : turn;
+    }
     return adsNoticeTurn(input.actorId, `${lead} تعذر فتح بطاقة الحملة الآن. لم يتغير أي شيء.`, "UNAVAILABLE");
   }
 

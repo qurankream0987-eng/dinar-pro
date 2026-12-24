@@ -229,22 +229,12 @@ try {
   await listings.locator('[data-testid^="chat-seller-listing-"]').first().waitFor();
   await mobile("MY_LISTINGS", listings);
   await requestedViewports("SIGNED_IN_MY_LISTINGS", listings);
-  // Promotion from the same chat: options → week → review → cancel.
+  // Promotion from the same chat (the campaign card itself: batch1-ads-ui, jassim-ads-plan-ui).
   await sendTurn("روّج إعلاني");
-  const options = latestAssistant().getByTestId("promotion-surface-promotion_options");
-  await options.waitFor();
-  const chandelier = options.locator('[data-testid^="promotion-listing-"]').filter({ hasText: "ثريا" });
-  await chandelier.first().waitFor();
-  await clickTurn(chandelier.first().getByRole("button").first());
-  const plans = latestAssistant().getByTestId("promotion-surface-promotion_options");
-  await plans.getByTestId("promotion-plans").waitFor();
-  await clickTurn(plans.getByTestId("promotion-plan-1").getByRole("button"));
-  const promotionReview = latestAssistant().getByTestId("promotion-surface-promotion_review");
-  await promotionReview.getByTestId("promotion-review").waitFor();
-  assert.match(await promotionReview.innerText(), /JOD/);
-  await mobile("PROMOTION_REVIEW", promotionReview);
-  await sendTurn("إلغاء");
-  checks.push("seller reached the real promotion review from the chat and cancelled it");
+  const promotion = latestAssistant();
+  await promotion.getByText("ثريا").first().waitFor();
+  await mobile("PROMOTION choice of own listing", promotion);
+  checks.push("promotion starts from the same chat with the seller's own listings");
 
   const historyToggle = page.locator(
     '[data-testid="button-toggle-conversation-history"]:visible, [data-testid="button-expand-conversation-sidebar"]:visible',

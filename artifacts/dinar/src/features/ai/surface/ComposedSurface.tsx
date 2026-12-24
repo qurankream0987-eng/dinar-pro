@@ -46,6 +46,8 @@ const STATE_TEXT: Partial<Record<ComposedSurface["state"], string>> = {
   FAILED: "تعذر تحميل هذه البطاقة الآن.",
 };
 
+const FRESH_CARD_MS = 10 * 60_000;
+
 /**
  * A quiet line about the card's data state (not its action state). A saved copy says it is saved,
  * with the time only when the server gave the moment it was assembled; it does not claim to be out
@@ -58,6 +60,8 @@ export function cardDataNotice(envelope: Pick<CardEnvelope, "data"> | null | und
   if (data.freshness !== "SNAPSHOT") return undefined;
   const at = data.retrievedAt ? new Date(data.retrievedAt) : undefined;
   if (!at || Number.isNaN(at.getTime())) return "هذه نسخة محفوظة من البطاقة.";
+  // The answer the person is reading right now is not «a saved copy» to them yet.
+  if (Date.now() - at.getTime() < FRESH_CARD_MS) return undefined;
   const when = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
   return `هذه نسخة محفوظة من البطاقة كما عُرضت في ${when}.`;
 }
@@ -139,6 +143,7 @@ export function ComposedSurfaceView({
   const notice = STATE_NOTICE[view.state];
   // A composition that already explains its state (e.g. an outcome notice) is not repeated.
   const explainsState = view.sections.some((section) => section.type === "notice");
+  const showsFigures = view.sections.some((section) => ["facts", "metrics", "meter", "money", "bars", "table", "series"].includes(section.type));
   const send = active && surfaceAllowsActions(view.state) ? onSend : undefined;
   const dataNotice = cardDataNotice(parsedEnvelope);
   return (
@@ -168,7 +173,8 @@ export function ComposedSurfaceView({
         {view.sections.map((section, index) => (
           <Section key={index} section={section} onSend={send} />
         ))}
-        {!explainsState && notice && STATE_TEXT[view.state] && <SurfaceNotice tone={notice.tone} text={STATE_TEXT[view.state]!} />}
+        {/* «No data» under figures would contradict them: it is said only by a card that shows none. */}
+        {!explainsState && !(view.state === "EMPTY" && showsFigures) && notice && STATE_TEXT[view.state] && <SurfaceNotice tone={notice.tone} text={STATE_TEXT[view.state]!} />}
         {/* An EXPIRED card already says it ended; the data line would repeat it. */}
         {dataNotice && view.state !== "EXPIRED" && (
           <p className="ds-data-notice" data-testid="card-data-notice" data-freshness={parsedEnvelope?.data?.freshness}>{dataNotice}</p>

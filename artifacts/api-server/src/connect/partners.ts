@@ -1237,7 +1237,12 @@ export async function setConnectIntegrationStatus(
       "INTEGRATION_" + status,
       { integrationId },
     );
-    return integrationView(updated!);
+    // Pausing retires every key on purpose, so a resumed link that had one works again only after
+    // the owner connects it once more. Say so instead of looking connected.
+    const keys = status === "APPROVED"
+      ? await tx.select({ revokedAt: connectSecrets.revokedAt }).from(connectSecrets).where(eq(connectSecrets.integrationId, integrationId))
+      : [];
+    return { ...integrationView(updated!), ...(status === "APPROVED" ? { reconnectRequired: keys.length > 0 && keys.every((key) => key.revokedAt) } : {}) };
   });
 }
 export async function issueConnectCredential(

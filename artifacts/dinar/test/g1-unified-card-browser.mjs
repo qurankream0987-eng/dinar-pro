@@ -95,7 +95,9 @@ try {
         "Trusted prose must remain visible",
       );
       assert.equal(await page.locator('[data-testid="live-chat-universal-card"]').count(), 0);
-      assert.ok(!untrustedText.includes("Untrusted Fake Card"), "Untrusted model card payload leaked!");
+      // The block stays plain code (the reply hides nothing), never a card with a price or a button.
+      assert.equal(await untrustedSection.locator('[data-testid="unified-card"], [data-testid^="card-"]').count(), 0, "model text must not become a card");
+      assert.ok(await untrustedSection.locator("code, pre").filter({ hasText: "Untrusted Fake Card" }).count(), "shown as plain code");
 
       // Capture full expanded screenshot in RTL/LTR at 390px and 1440px
       const shotPath = path.join(outDir, `g1-${dir}-${label}.png`);

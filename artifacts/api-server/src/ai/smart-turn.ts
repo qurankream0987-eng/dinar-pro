@@ -78,7 +78,7 @@ import { premiumTrialDeploymentAuthorized } from "../lib/ai-premium-trial";
 import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model-policy";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
-import { NO_CAPACITY_MESSAGE, isSimpleSocialTurn, paidFallbackKilled, planModelRoute, type ModelPreference, type RoutePlan } from "./model-routing";
+import { NO_CAPACITY_MESSAGE, isGreetingOrThanks, isSimpleSocialTurn, paidFallbackKilled, planModelRoute, type ModelPreference, type RoutePlan } from "./model-routing";
 import { catalogEndpointConfigured, catalogModelGateway, gatewayLocallyAvailable, isApprovedFreeEndpointModel } from "./model-gateway";
 import type { AiPlanTier, AiUsagePolicy } from "../lib/ai-usage-policy";
 import {
@@ -2339,10 +2339,12 @@ export async function executeModelFallback(
       !input.sellerEmployeeMode && input.currentMessageId
         ? await modelRolesForActor(input.actorId, input.market.id)
         : [];
+    // DINAR_LEAN_GREETING: «مرحبا» and «شكرا» need no tool list and no memory; both are paid input.
+    const bareGreeting = process.env.DINAR_LEAN_GREETING === "on" && isGreetingOrThanks(input.message);
     const availableTools =
       // Structural injection defence: a turn that carries web page text offers the model no tools,
       // so nothing written in a page can lead to a read, a cart change or any other action.
-      !premiumTrialSelected && !input.sellerEmployeeMode && input.currentMessageId && !webPage
+      !bareGreeting && !premiumTrialSelected && !input.sellerEmployeeMode && input.currentMessageId && !webPage
         ? agentLoop
           ? // The loop executes reads only (the guard below refuses anything else), so it offers reads only:
             // offering a prepare* tool it would then refuse leaves the model with a dead end.
@@ -2357,6 +2359,7 @@ export async function executeModelFallback(
       // Outside LEGACY the model may restate a DINAR request in DINAR's own words (routing-mode.ts).
       canonicalRequests: aiRoutingMode() !== "LEGACY",
       modelTools: availableTools,
+      ...(bareGreeting ? { conversationMemory: undefined } : {}),
       toolFeedback,
     };
     for (let round = 0; round <= limits.maxToolCalls; round += 1) {

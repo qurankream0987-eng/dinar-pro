@@ -56,6 +56,8 @@ export type NotifyEventKey =
   | "delivery.returned"
   | "order.cancelled"
   | "order.refunded"
+  | "order.awaiting_receipt"
+  | "order.disputed"
   | "connect.tool_needs_approval"
   | "connect.credential_expired"
   | "connect.webhook_failing"
@@ -82,6 +84,8 @@ export type NotifyEventKey =
   | "ai.spend_100"
   | "ai.provider_limit"
   | "admin.webhook_errors"
+  | "admin.server_errors"
+  | "admin.daily_health"
   | "admin.report_new";
 
 export type NotifyEventData = {
@@ -490,6 +494,28 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     body: () => "أكّد النشاط إعادة المبلغ",
     link: (d) => orderSurfaceLink(d.orderId),
   },
+  "order.awaiting_receipt": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "normal",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "هل استلمت طلبك؟",
+    body: () => "سُجّل التسليم، أكّد الاستلام أو أبلغ عن مشكلة",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "order.disputed": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "بلاغ على طلب",
+    body: () => "الطرف الآخر أبلغ عن مشكلة، افتح الطلب للرد",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
   "connect.tool_needs_approval": {
     category: "orders",
     legacyPushCategory: "DEALS",
@@ -742,6 +768,28 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     ownerOnly: true,
     title: () => "أخطاء في Webhook",
     body: () => "تواقيع مرفوضة أو أحداث فاشلة",
+    link: () => adminSurfaceLink(),
+  },
+  "admin.server_errors": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "أعطال متكررة في جاسم",
+    body: () => "اكتب لجاسم «صحة النظام» لترى التفاصيل",
+    link: () => adminSurfaceLink(),
+  },
+  "admin.daily_health": {
+    category: "admin",
+    legacyPushCategory: "ACCOUNT",
+    channels: ["P"],
+    priority: "normal",
+    requiredFlags: ["DINAR_PUSH_ADMIN"],
+    ownerOnly: true,
+    title: () => "تقرير اليوم جاهز",
+    body: () => "اكتب لجاسم «صحة النظام» لتقرأه",
     link: () => adminSurfaceLink(),
   },
   "admin.report_new": {

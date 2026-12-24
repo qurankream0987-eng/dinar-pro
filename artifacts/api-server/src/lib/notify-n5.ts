@@ -34,6 +34,8 @@ export type AdminNotifyEvent =
   | "ai.spend_100"
   | "ai.provider_limit"
   | "admin.webhook_errors"
+  | "admin.server_errors"
+  | "admin.daily_health"
   | "admin.report_new";
 
 function ownerIds(env: NodeJS.ProcessEnv = process.env): string[] {

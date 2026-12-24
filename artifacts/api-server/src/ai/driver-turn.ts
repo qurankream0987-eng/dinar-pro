@@ -8,6 +8,7 @@
  * result sets of kind DRIVER so «الثاني» keeps meaning what was shown; reviews are F0
  * pending actions. No location is read: work is matched by coarse city only.
  */
+import { announceOrder } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -500,6 +501,7 @@ export async function executeDriverTurn(input: { conversationId: string; message
             tx,
           ),
         );
+        announceOrder(selectedOrderId, "failed", ctx.actorId);
         return notice(`أُعيدت المهمة ${row.reference} إلى المشتري لإعادة ترتيب التوصيل. أُلغي وصولك إلى عنوان التسليم؛ لم يُلغَ الطلب ولم تُنقل أجرة إلى مندوب آخر.`, "DRIVER_ASSIGNMENT_STATUS");
       } catch (error) {
         return failureNotice(error, "DRIVER_ASSIGNMENT_STATUS");
@@ -529,6 +531,7 @@ export async function executeDriverTurn(input: { conversationId: string; message
           market: ctx.market,
           type: isPickup ? "PICKED_UP" : "ARRIVED",
         });
+        if (result.changed) announceOrder(orderId, isPickup ? "picked_up" : "arriving", ctx.actorId);
         const label = isPickup ? "استلام الطلب من البائع" : "وصول المندوب إلى المشتري";
         return turn(
           "DRIVER_ASSIGNMENT_STATUS",
@@ -547,6 +550,7 @@ export async function executeDriverTurn(input: { conversationId: string; message
         );
       }
       await driverHandoff({ actorId: ctx.actorId, orderId, market: ctx.market });
+      announceOrder(orderId, "awaiting_receipt", ctx.actorId);
       const [fulfillment] = await db.select({ status: orderFulfillments.status }).from(orderFulfillments).where(eq(orderFulfillments.orderId, orderId));
       return turn(
         "DRIVER_ASSIGNMENT_STATUS",

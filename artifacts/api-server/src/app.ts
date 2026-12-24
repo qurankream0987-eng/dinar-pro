@@ -1,3 +1,4 @@
+import { noteOpsSignal } from "./lib/ops-watch";
 import { additionalAppOrigins } from "./lib/deployment-configuration";
 import { catalogImportEnabled } from "./lib/catalog-import/flag";
 import { acceptanceGate } from "./lib/acceptance-gate";
@@ -334,6 +335,7 @@ export function apiErrorHandler(error: any, req: any, res: any, _next: any) {
   if (status >= 500 && !exposed) {
     req.log.error({ err: error }, "API request failed");
     void reportServerError(error, req.id);
+    noteOpsSignal("SERVER_ERROR");
   }
   res.status(status).json({
     error:
