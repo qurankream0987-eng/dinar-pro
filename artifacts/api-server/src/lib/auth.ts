@@ -528,12 +528,21 @@ async function consumePhoneVerification(tx: any, verificationToken: string, norm
   return true;
 }
 
+/** One plain sentence per field: which one is wrong and what is expected. */
+const REGISTER_FIELD_ERRORS: Record<string, string> = {
+  displayName: "اكتب اسمك (من حرفين إلى 80 حرفًا)",
+  phoneCountryCode: "اختر رمز الدولة لرقم هاتفك",
+  phoneNumber: "أدخل رقم هاتف صحيحًا",
+  accountCountry: "اختر دولة الحساب",
+  password: "كلمة المرور يجب أن تكون من 12 إلى 128 حرفًا",
+  confirmPassword: "كلمتا المرور غير متطابقتين",
+  acceptTerms: "يلزم الموافقة على الشروط",
+};
 router.post("/auth/register", registrationLimit, async (req, res) => {
   const parsed = RegisterAccountBody.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({
-      error: "راجع بيانات التسجيل وتحقق من ملكية رقم الهاتف",
-    });
+    const field = String(parsed.error.issues[0]?.path[0] ?? "");
+    res.status(400).json({ error: REGISTER_FIELD_ERRORS[field] ?? "راجع بيانات التسجيل وتحقق من ملكية رقم الهاتف", ...(REGISTER_FIELD_ERRORS[field] ? { field } : {}) });
     return;
   }
   const b = parsed.data;
@@ -541,23 +550,17 @@ router.post("/auth/register", registrationLimit, async (req, res) => {
   try {
     phone = normalizePhone(b.phoneCountryCode, b.phoneNumber);
   } catch {
-    res.status(400).json({ error: "رقم الهاتف غير صالح للدولة المختارة" });
+    res.status(400).json({ error: "رقم الهاتف غير صالح للدولة المختارة", field: "phoneNumber" });
     return;
   }
-  if (
-    typeof b.displayName !== "string" ||
-    b.displayName.trim().length < 2 ||
-    b.displayName.length > 80 ||
-    typeof b.password !== "string" ||
-    b.password.length < 12 ||
-    b.password.length > 128 ||
-    b.password !== b.confirmPassword ||
-    b.acceptTerms !== true
-  ) {
-    res.status(400).json({
-      error:
-        "راجع الاسم وكلمة المرور (12 حرفًا على الأقل) وتأكيدها والموافقة على الشروط",
-    });
+  const wrong =
+    typeof b.displayName !== "string" || b.displayName.trim().length < 2 || b.displayName.length > 80 ? "displayName"
+    : typeof b.password !== "string" || b.password.length < 12 || b.password.length > 128 ? "password"
+    : b.password !== b.confirmPassword ? "confirmPassword"
+    : b.acceptTerms !== true ? "acceptTerms"
+    : undefined;
+  if (wrong) {
+    res.status(400).json({ error: REGISTER_FIELD_ERRORS[wrong], field: wrong });
     return;
   }
   // Owner decision 2026-11-25: every country may use Jassim (marketplace, cash sales). Provider
@@ -608,7 +611,10 @@ router.post("/auth/register", registrationLimit, async (req, res) => {
       })
       .onConflictDoNothing()
       .returning();
-    if (!created) return { kind: "duplicate" as const };
+    if (!created) {
+      const [samePhone] = await tx.select({ id: users.id }).from(users).where(eq(users.normalizedPhone, phone.normalizedPhone)).limit(1);
+      return { kind: "duplicate" as const, phone: Boolean(samePhone) };
+    }
     await grantPremiumTrialAtSignup(tx, created.id, now);
     // acceptTerms covers every policy version that requires acceptance; the append-only
     // consent ledger records the same explicit signup decision with its content hash.
@@ -630,10 +636,10 @@ router.post("/auth/register", registrationLimit, async (req, res) => {
     return;
   }
   if (user.kind === "duplicate") {
-    res.status(409).json({
-      error:
-        "تعذر إكمال التسجيل بهذه البيانات. تحقق من البيانات أو استخدم تسجيل الدخول.",
-    });
+    // Owner decision 2026-12-24: say what is wrong. Attempts per phone stay rate limited.
+    res.status(409).json(user.phone
+      ? { error: "رقم الهاتف هذا مسجّل بحساب موجود. سجّل الدخول به، أو استخدم رقمًا آخر.", code: "PHONE_ALREADY_REGISTERED", field: "phoneNumber" }
+      : { error: "هذا البريد مرتبط بحساب موجود. سجّل الدخول به، أو استخدم بريدًا آخر.", code: "EMAIL_ALREADY_REGISTERED" });
     return;
   }
   if (req.actor && req.actor.id !== user.user.id)
@@ -828,7 +834,8 @@ router.post("/auth/google/complete", registrationLimit, async (req, res): Promis
 router.post("/auth/login", loginLimit, async (req, res): Promise<void> => {
   const parsed = LoginAccountBody.safeParse(req.body);
   if (!parsed.success) {
-    res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة" });
+    const phoneWrong = parsed.error.issues.some((issue) => String(issue.path[0]).startsWith("phone"));
+    res.status(401).json(phoneWrong ? { error: "أدخل رقم هاتف صحيحًا", field: "phoneNumber" } : { error: "كلمة المرور غير صحيحة", field: "password" });
     return;
   }
   let phone;
@@ -838,7 +845,7 @@ router.post("/auth/login", loginLimit, async (req, res): Promise<void> => {
       parsed.data.phoneNumber,
     );
   } catch {
-    res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة" });
+    res.status(401).json({ error: "رقم الهاتف غير صالح للدولة المختارة", field: "phoneNumber" });
     return;
   }
   const [user] = await db
@@ -854,14 +861,24 @@ router.post("/auth/login", loginLimit, async (req, res): Promise<void> => {
       user?.passwordHash ??
         "scrypt:00000000000000000000000000000000:" + "00".repeat(64),
     ));
-  if (!user || !canHoldSession(user.status) || !valid) {
-    res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة" });
+  // Owner request 2026-12-24: say what is wrong. Where sign-up asks for a phone code, nobody without the
+  // phone can learn that a number has an account, so sign-in keeps one answer for both mistakes. Where it
+  // asks for none, sign-up tells it already and sign-in may be exact. The limits above bound the guessing.
+  if (!user || !valid) {
+    if (phoneVerificationRequired()) res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة. راجع رمز الدولة والرقم ثم كلمة المرور." });
+    else if (!user) res.status(401).json({ error: "لا يوجد حساب بهذا الرقم. تأكد من الرقم ورمز الدولة، أو أنشئ حسابًا جديدًا.", code: "PHONE_NOT_REGISTERED", field: "phoneNumber" });
+    else res.status(401).json({ error: "كلمة المرور غير صحيحة", code: "WRONG_PASSWORD", field: "password" });
+    return;
+  }
+  // Only the holder of the password learns this.
+  if (!canHoldSession(user.status)) {
+    res.status(401).json({ error: "هذا الحساب موقوف أو مغلق. تواصل مع الدعم.", code: "ACCOUNT_NOT_ACTIVE" });
     return;
   }
   let sessionUser = user;
   if (!user.phoneVerified && phoneVerificationRequired() && !canIssueSession(user)) {
     if (!parsed.data.verificationToken) {
-      res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة" });
+      res.status(401).json({ error: "لم تتحقق من رقم هاتفك بعد. أرسل رمز التحقق إليه من هذه الصفحة ثم سجّل الدخول.", code: "PHONE_NOT_VERIFIED" });
       return;
     }
     const tokenHash = phoneVerificationDigest(
@@ -897,7 +914,7 @@ router.post("/auth/login", loginLimit, async (req, res): Promise<void> => {
       return verified;
     });
     if (!verifiedUser) {
-      res.status(401).json({ error: "رقم الهاتف أو كلمة المرور غير صحيحة" });
+      res.status(401).json({ error: "انتهت صلاحية التحقق من رقم هاتفك. أرسل رمزًا جديدًا.", code: "PHONE_NOT_VERIFIED" });
       return;
     }
     sessionUser = verifiedUser;

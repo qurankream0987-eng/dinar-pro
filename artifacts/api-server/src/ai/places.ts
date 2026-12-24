@@ -94,6 +94,14 @@ export function townsOf(marketId: string): string[] {
 const NEIGHBOURHOODS: Record<string, string[]> = {
   JO: ["عبدون", "الصويفية", "خلدا", "تلاع العلي", "الجبيهة", "صويلح", "الرابية", "أم أذينة", "الشميساني", "العبدلي", "اللويبدة", "جبل عمان", "جبل الحسين", "دير غبار", "مرج الحمام", "طبربور", "ماركا", "الهاشمي", "الوحدات", "القويسمة", "أبو علندا", "أبو نصير", "شفا بدران", "وادي السير", "البيادر", "الدوار السابع", "المدينة الرياضية", "ضاحية الرشيد", "الياسمين", "خريبة السوق", "سحاب", "ناعور", "النزهة", "الأشرفية", "الجندويل", "وسط البلد", "الحي الشرقي", "الزرقاء الجديدة"],
 };
+/** Names a user can pick when their device gives no point: the towns, then the capital's neighbourhoods. */
+export const areaChoices = (marketId: string): string[] => [...new Set([...townsOf(marketId), ...(marketId in FILES ? NEIGHBOURHOODS[marketId] ?? [] : [])])].filter((name) => areaCentre(marketId, name)).sort((a, b) => a.localeCompare(b, "ar"));
+/** A picked name as a place: the middle of that area. */
+export function placeOfChoice(marketId: string, name: string): (Point & { area: string; city: string }) | undefined {
+  const centre = areaChoices(marketId).includes(name) ? areaCentre(marketId, name) : undefined;
+  if (!centre) return undefined;
+  return townsOf(marketId).includes(name) ? { ...centre, area: "", city: name } : { ...centre, area: name, city: areaNameAt(marketId, centre).city };
+}
 /** The general name of a point: its town, and its neighbourhood when several addresses around it say so. */
 export function areaNameAt(marketId: string, at: Point): { area: string; city: string } {
   const near = (marketId in FILES ? placesOf(marketId) : []).filter((place) => Math.abs(place.lat - at.lat) < 0.05 && Math.abs(place.lng - at.lng) < 0.05)

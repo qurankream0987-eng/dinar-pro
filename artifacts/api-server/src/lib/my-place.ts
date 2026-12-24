@@ -7,14 +7,14 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { accountPlaces, db, privacyConsentEvents } from "@workspace/db";
-import { areaCentre, areaNameAt, distanceKm, type Point } from "../ai/places";
+import { areaCentre, areaNameAt, distanceKm, placeOfChoice, type Point } from "../ai/places";
 import { myPlaceEnabled } from "../ai/my-place-instruction";
 import { deviceLocationSharingAllowed } from "./privacy-rights";
 
 export { myPlaceEnabled };
 export const PLACE_CONSENT = "SAVED_PLACE";
 /** Change it whenever what the notice says changes (the browser shows the text and sends this back). */
-export const PLACE_NOTICE_VERSION = "place-2026-12-24";
+export const PLACE_NOTICE_VERSION = "place-2026-12-24b";
 
 export type SavedPlace = Point & { area: string; city: string; label: string; updatedAt: Date };
 export async function savedPlace(userId: string | undefined): Promise<SavedPlace | undefined> {
@@ -24,9 +24,12 @@ export async function savedPlace(userId: string | undefined): Promise<SavedPlace
 }
 
 const coarse = (value: number) => Math.round(value * 100) / 100;
-export async function savePlace(userId: string, marketId: string, point: Point): Promise<SavedPlace> {
+export async function savePlace(userId: string, marketId: string, given: Point | { name: string }): Promise<SavedPlace> {
+  const picked = "name" in given ? placeOfChoice(marketId, given.name) : undefined;
+  if ("name" in given && !picked) throw Object.assign(new Error("اختر منطقتك من القائمة."), { status: 400, code: "UNKNOWN_AREA", expose: true });
+  const point = picked ?? (given as Point);
   // The name is read from the exact point, which is then dropped.
-  const name = areaNameAt(marketId, point);
+  const name = picked ? { area: picked.area, city: picked.city } : areaNameAt(marketId, point);
   await db.transaction(async (tx) => {
     if (!(await deviceLocationSharingAllowed(userId, tx)))
       throw Object.assign(new Error("أوقفت مشاركة الموقع في تفضيلاتك. قل لجاسم «اسمح بمشاركة موقعي» ثم أعد المحاولة."), { status: 409, code: "LOCATION_SHARING_DISABLED", expose: true });
