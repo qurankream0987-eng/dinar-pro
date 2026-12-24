@@ -39,6 +39,7 @@ import {
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, useAccount } from "@/account/Account";
+import { putFile } from "@/lib/upload-file";
 import { usePolicyIndex } from "@/pages/Policies";
 import {ConnectAttributionPrivacy} from "@/features/ConnectAttributionPrivacy";
 import { VoiceConsentSettings } from "@/features/VoiceConsentSettings";
@@ -109,12 +110,7 @@ export function ProfilePage() {
         size: file.size,
         contentType: file.type,
       });
-      const uploaded = await fetch(upload.uploadURL, {
-        method: "PUT",
-        credentials: "omit",
-        headers: { "Content-Type": file.type },
-        body: file,
-      });
+      const uploaded = await putFile(upload.uploadURL, file);
       if (!uploaded.ok) throw new Error("تعذر رفع الصورة. حاول مرة أخرى.");
       await api("/account/profile-avatar", "PUT", {
         objectPath: upload.objectPath,

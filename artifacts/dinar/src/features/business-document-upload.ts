@@ -1,4 +1,5 @@
 import { api } from "@/account/Account";
+import { putFile } from "@/lib/upload-file";
 
 /** D2: one private verification document of the user's own business (server checks everything again). */
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -16,7 +17,7 @@ export async function uploadBusinessDocument(businessId: string, kind: string, f
   if (typeof ticket?.uploadURL !== "string" || typeof ticket?.documentId !== "string") throw new Error("تعذر تجهيز رفع المستند.");
   let response: Response;
   try {
-    response = await fetch(ticket.uploadURL, { method: "PUT", headers: { "Content-Type": file.type }, body: file, credentials: "omit" });
+    response = await putFile(ticket.uploadURL, file);
   } catch {
     throw new Error("تعذر رفع المستند. تحقق من الاتصال وحاول مرة أخرى.");
   }
