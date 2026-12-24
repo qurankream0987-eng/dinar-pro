@@ -422,7 +422,7 @@ export const HISTORY_SCAN_ROWS = 120;
 const EARLIER_TOPICS = 6;
 const EARLIER_TOPIC_CHARS = 160;
 /** conversationGuidance must fit whole (conversation-router.test); it was cut at 1000 before. */
-export const MAX_SERVER_CONTEXT = 2400;
+export const MAX_SERVER_CONTEXT = 2700;
 /** B3: bounded inside <dinar_data> (MAX_CONTEXT), placed first so it is never the part cut. */
 export const MAX_DIGEST_CHARS = 1200;
 export const MAX_OPERATION_STATE_CHARS = 700;
