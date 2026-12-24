@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { AnswerCard, detectAnswerCardLanguage } from "./AnswerCards";
 import { isLiveInteractiveCardLanguage, isUntrustedCardLanguage, LiveInteractiveCard } from "./LiveInteractiveCards";
+import { MathText } from "./MathText";
 import { inlineText, parseRichText, textDirection, type Inline, type RichBlock } from "./rich-text";
 import { segmentBidiText } from "./stream-ux";
 
@@ -15,6 +16,8 @@ function InlineText({ parts }: { parts: Inline[] }) {
           <em key={index}>{part.text}</em>
         ) : part.kind === "code" ? (
           <code key={index} dir="ltr" className="ai-inline-code">{part.text}</code>
+        ) : part.kind === "math" ? (
+          <MathText key={index} source={part.text} />
         ) : (
           <span key={index}>
             {segmentBidiText(part.text).map((seg, segIdx) =>
@@ -89,6 +92,8 @@ function HeadingMark() {
 
 function Block({ block }: { block: RichBlock }) {
   switch (block.kind) {
+    case "math":
+      return <MathText source={block.source} block />;
     case "code":
       {
         if (isLiveInteractiveCardLanguage(block.language)) {
