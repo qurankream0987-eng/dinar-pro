@@ -117,9 +117,10 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         for text in ("إلغاء", "بس بدي أرخص", "نعم", "وقف الطلب"):
             self.assertFalse(agent.only_stop(text), text)
 
-    def test_what_people_say_never_reaches_the_log(self):
-        with self.assertLogs("livekit.agents", "WARNING") as logs:
-            logging.getLogger("livekit.agents").warning("skipping", extra={"lk.pii.user_input": "بدي ثلاجة", "room": "r"})
+    def test_what_people_say_never_reaches_child_logger_handlers(self):
+        child = logging.getLogger("livekit.agents.pipeline.test")
+        with self.assertLogs(child, "WARNING") as logs:
+            child.warning("skipping", extra={"lk.pii.user_input": "بدي ثلاجة", "room": "r"})
         self.assertNotIn("lk.pii.user_input", logs.records[0].__dict__)
         self.assertEqual(logs.records[0].room, "r")
 

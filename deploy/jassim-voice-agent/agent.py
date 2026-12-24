@@ -27,17 +27,20 @@ from livekit.plugins import deepgram, elevenlabs, silero
 logger = logging.getLogger("jassim-voice")
 
 
-class NoPrivateFields(logging.Filter):
-    """LiveKit puts what people say in `lk.pii.*` log fields, even in warnings: they are removed."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        for name in [name for name in record.__dict__ if name.startswith("lk.pii")]:
-            del record.__dict__[name]
-        return True
+# Strip LiveKit's speech-bearing lk.pii fields before any logger/handler sees the record.
+# Logger filters on parent loggers do not reliably run for propagated child-logger records.
+_previous_record_factory = logging.getLogRecordFactory()
 
 
-for _name in ("livekit", "livekit.agents"):
-    logging.getLogger(_name).addFilter(NoPrivateFields())
+def _privacy_safe_record_factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
+    record = _previous_record_factory(*args, **kwargs)
+    for name in tuple(record.__dict__):
+        if name.startswith("lk.pii"):
+            record.__dict__.pop(name, None)
+    return record
+
+
+logging.setLogRecordFactory(_privacy_safe_record_factory)
 
 REQUIRED = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "DEEPGRAM_API_KEY", "ELEVEN_API_KEY", "DINAR_ELEVEN_VOICE_ID", "DINAR_ELEVEN_ZERO_RETENTION")
 AGENT_NAME = "jassim-live"
