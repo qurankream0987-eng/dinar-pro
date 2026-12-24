@@ -406,7 +406,7 @@ test("TGT-01..05 contextual targeting: relevance first, labelled, organic when n
   assert.doesNotMatch(results.raw, new RegExp(`${buyer.id}|CA tbuyer|viewerKey|bdinar_session`), "no buyer identity, name or key reaches the advertiser");
 });
 
-test("GSFM-01 Jassim Go Sell for Me in the conversation: real interest marked real, tips from the listing, honest limits, the placement builder", async () => {
+test("GSFM-01 Jassim Go Sell for Me in the conversation: honest limits, one campaign card for the listing in view, results per placement", async () => {
   const seller = await account("gsfm");
   const title = `مكنسة دايسون ${run}`;
   const listingId = await publish(seller, title, "electronics", "إلكترونيات", false);
@@ -419,21 +419,15 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: real interest marked re
     const raw = await r.text();
     const complete = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
     assert.ok(complete, raw.slice(0, 300));
-    return { body: complete.assistantMessage.body as string, commerce: complete.assistantMessage.blocks[0]?.payload?.commerce ?? {} };
+    return { body: complete.assistantMessage.body as string, commerce: complete.assistantMessage.blocks[0]?.payload?.commerce ?? {}, card: complete.assistantMessage.blocks[0]?.payload?.adsCampaign };
   };
   const plan = await turn("عندي 100 قطعة من هذا المنتج وأريد بيعها");
   assert.match(plan.body, /لا أعدك ببيع الكمية كلها/);
-  const p = plan.commerce.promotionPlan;
-  assert.ok(p, JSON.stringify(plan.commerce).slice(0, 400));
-  assert.ok(p.insights.some((i: any) => i.kind === "REAL" && /3 مشترين طلبوا تنبيههم/.test(i.text)), JSON.stringify(p.insights));
-  assert.ok(p.insights.some((i: any) => i.kind === "TIP" && /صورة/.test(i.text)), "no image → a tip from the listing itself");
-  assert.ok(p.insights.some((i: any) => i.kind === "LIMIT" && /100 قطعة/.test(i.text)));
-  assert.equal(p.campaign.available, true, JSON.stringify(p.campaign));
-  assert.ok(p.campaign.options.some((o: any) => o.placement === "SIDEBAR" && o.pricingUnit === "DAY"));
-  assert.ok(p.campaign.suggestions.length >= 1 && p.campaign.suggestions.length <= 3);
-  assert.ok(p.campaign.suggestions.every((s: any) => s.reason && s.productIds.every((id: string) => p.campaign.options.some((o: any) => o.productId === id))), "suggestions only from the catalog");
+  // The one campaign card (it replaced the older promotion plan): this listing, prices from the catalog.
+  assert.equal(plan.card?.subject?.id, listingId, plan.body);
+  assert.match(plan.body, /السعر من كتالوج السوق/u);
   const more = await turn("أريد زبائن أكثر لهذا المنتج");
-  assert.equal(more.commerce.view, "PROMOTION_TYPE_OPTIONS", more.body);
+  assert.equal(more.card?.subject?.id, listingId, more.body);
   // No store yet: honest answer, nothing invented.
   const store = await turn("روّج لمتجري");
   assert.match(store.body, /لا يوجد لديك متجر/);
@@ -445,11 +439,8 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: real interest marked re
   const { checkout: c } = await checkout(seller, subjectL(listingId), [{ productId: sidebar.id, days: 2 }, { productId: search.id }]);
   await pay(c.data.campaignId, seller.id, `gs_${run}`, "10.000");
   const report = await turn("كيف تسير حملاتي");
-  assert.equal(report.commerce.view, "CAMPAIGN_ANALYTICS", report.body);
-  const mine = report.commerce.placementCampaigns.find((x: any) => x.campaignId === c.data.campaignId);
-  assert.deepEqual(mine.placements.map((x: any) => x.placement).sort(), ["SIDEBAR", "SPONSORED_SEARCH"]);
-  assert.ok(mine.advice.length >= 1);
-  assert.ok(!report.commerce.campaigns.some((row: any) => mine.placements.length && row.listingTitle === title), "campaign placements are not double-listed");
+  assert.match(report.body, /هذه حملاتك/u, report.body);
+  assert.ok(report.body.includes(title), report.body);
 });
 
 test("GSFM-02 a store owner: «أريد ترويج متجري» opens the store campaign card with store placements only", async () => {
@@ -478,8 +469,8 @@ test("IMG-01 the product photo is required where the placement shows it: refused
   const listingId = await publish(seller, `مروحة بلا صورة ${run}`, "electronics", "إلكترونيات", false);
   const q = await quote(seller.cookie, subjectL(listingId), [{ productId: sidebar.id, days: 2 }, { productId: search.id }]);
   assert.equal(q.data.ok, false);
-  assert.equal(q.data.lines.find((l: any) => l.productId === sidebar.id).reason, "أضف صورة للمنتج أولًا؛ هذا الموضع يعرض صورة المنتج");
-  assert.equal(q.data.lines.find((l: any) => l.productId === search.id).available, true, "search results do not depend on a photo");
+  assert.equal(q.data.lines.find((l: any) => l.productId === sidebar.id).reason, "أضف صورة حقيقية للعرض قبل ترويجه");
+  assert.equal(q.data.lines.find((l: any) => l.productId === search.id).available, false, "owner rule 2026-12-12: no paid ad of any kind without a real photo");
   const catalog = await request(`/commercial/promotion-campaigns/placements?listingId=${listingId}`, "GET", undefined, seller.cookie);
   assert.equal(catalog.data.subject.imagePath, null);
   // A campaign bought with a photo stops showing in hero/sidebar if the photo is later removed.

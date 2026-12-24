@@ -559,7 +559,7 @@ await test("user restriction and suspension are enforced server-side", async () 
     assert.equal(suspend.status, 200, suspend.text);
     const cookie = actor("SELLER").cookie;
     assert.equal((await request("/auth/me", "GET", undefined, cookie)).data.user, null);
-    assert.equal((await request("/listings", "POST", listingBody(`نشر موقوف ${runId}`), cookie)).status, 401);
+    assert.equal((await request("/listings", "POST", listingBody(`نشر موقوف ${runId}`, { imageUrl: "", imageUrls: [] }), cookie)).status, 401);
     assert.equal((await request(`/orders/${pending.data.id}`, "GET", undefined, cookie)).status, 401);
     const [remaining] = await db.select().from(sessions).where(eq(sessions.userId, actor("SELLER").id));
     assert.equal(remaining, undefined);
@@ -714,7 +714,7 @@ await test("account deletion deactivates, revokes, archives and preserves histor
     for (const cookie of [deleter.cookie, secondCookie]) {
       assert.equal((await request("/auth/me", "GET", undefined, cookie)).data.user, null);
       assert.equal((await request("/orders", "GET", undefined, cookie)).status, 401);
-      assert.equal((await request("/listings", "POST", listingBody(`بعد الحذف ${runId}`), cookie)).status, 401);
+      assert.equal((await request("/listings", "POST", listingBody(`بعد الحذف ${runId}`, { imageUrl: "/objects/listing-photos/none.png" }), cookie)).status, 401);
     }
     const login = await request("/auth/login", "POST", { phoneCountryCode: "+965", phoneNumber: deleter.phone, password });
     assert.equal(login.status, 401);

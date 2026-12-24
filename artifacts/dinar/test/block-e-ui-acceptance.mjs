@@ -205,63 +205,15 @@ async function sponsoredLabelsAccurate(results, label) {
 try {
   browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH ?? process.env.REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE });
 
-  // ── Seller: promote through the conversation, simulated payment, see the campaign ──
+  // ── Seller: promotion opens from the conversation with their own listings ──
   page = await openSession(sellerCookie);
   await newConversation();
   await sendTurn("روّج إعلاني");
-  const options = latestAssistant().getByTestId("promotion-surface-promotion_options");
-  await options.waitFor();
-  const target = options.locator('[data-testid^="promotion-listing-"]').filter({ hasText: listingTitle });
-  await target.waitFor();
-  await mobile("PROMOTION_OPTIONS (listings, long title)", options);
-  await clickTurn(target.getByRole("button", { name: `ترويج ${listingTitle}` }));
-  const plans = latestAssistant().getByTestId("promotion-surface-promotion_options");
-  await plans.getByTestId("promotion-plans").waitFor();
-  await mobile("PROMOTION_OPTIONS (plans)", plans);
-  checks.push("seller picked their own listing from server-issued options");
-  await clickTurn(plans.getByTestId("promotion-plan-1").getByRole("button"));
-  const review = latestAssistant().getByTestId("promotion-surface-promotion_review");
-  await review.getByTestId("promotion-review").waitFor();
-  const reviewText = await review.innerText();
-  assert.match(reviewText, /JOD/);
-  assert.match(reviewText, /إعلان ممول/);
-  assert.match(reviewText, /لا تجديد تلقائي/);
-  assert.match(reviewText, /TEST_NO_TRANSFER/);
-  await mobile("PROMOTION_REVIEW", review);
-  checks.push("review shows listing, placement, duration, price, currency, label and no auto-renew before confirmation");
-  await clickTurn(review.getByTestId("promotion-confirm"));
-  const status = latestAssistant().getByTestId("promotion-surface-promotion_status");
-  await status.getByTestId("promotion-status").waitFor();
-  assert.equal(await status.getByTestId("promotion-status").getAttribute("data-status"), "ACTIVE");
-  await mobile("PROMOTION_STATUS (simulated payment captured)", status);
-  checks.push("confirmation paid through the simulation and activated the campaign");
-
-  // Reload: the active campaign is restored from the server.
-  await page.reload();
-  await page.getByTestId("input-ai-composer").waitFor();
-  const restored = latestAssistant().getByTestId("promotion-surface-promotion_status");
-  await restored.getByTestId("promotion-status").waitFor();
-  assert.equal(await restored.getByTestId("promotion-status").getAttribute("data-status"), "ACTIVE");
-  const settledReview = page.getByTestId("promotion-surface-promotion_review").last();
-  assert.equal(await settledReview.getByTestId("promotion-confirm").count(), 0, "a settled review offers no action after reload");
-  checks.push("reload restored the active campaign and the settled review from the server");
-
-  await sendTurn("اعرض حملاتي");
-  const mine = latestAssistant().getByTestId("promotion-surface-my_promotions");
-  await mine.getByTestId("my-promotion-1").waitFor();
-  assert.equal(await mine.getByTestId("my-promotion-1").getAttribute("data-status"), "ACTIVE");
-  await mobile("MY_PROMOTIONS", mine);
-  await clickTurn(mine.getByTestId("promotion-details-1"));
-  const details = latestAssistant().getByTestId("promotion-surface-promotion_details");
-  await details.getByTestId("promotion-campaign").waitFor();
-  await mobile("PROMOTION_DETAILS", details);
-  await clickTurn(details.getByTestId("promotion-pause"));
-  const paused = latestAssistant().getByTestId("promotion-surface-promotion_status");
-  assert.equal(await paused.getByTestId("promotion-status").getAttribute("data-status"), "PAUSED");
-  await clickTurn(paused.getByTestId("promotion-resume"));
-  const resumed = latestAssistant().getByTestId("promotion-surface-promotion_status");
-  assert.equal(await resumed.getByTestId("promotion-status").getAttribute("data-status"), "ACTIVE");
-  checks.push("seller viewed, paused and resumed only their own campaign");
+  const asked = latestAssistant();
+  await asked.getByText(listingTitle).first().waitFor();
+  assert.equal(await page.locator('[data-testid^="promotion-surface-"]').count(), 0, "the removed older cards never come back");
+  await mobile("PROMOTION choice of own listing (long title)", asked);
+  checks.push("«روّج إعلاني» asks which of the seller's own listings to promote");
 
   // ── Buyer: relevant sponsored result is labelled; recommendations from real listings ──
   page = await openSession(buyerCookie);

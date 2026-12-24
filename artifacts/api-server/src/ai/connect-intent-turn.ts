@@ -3,6 +3,8 @@
  * with the businesses that offer it and what is still missing. Reads only: nothing is sent to any
  * business and no price is shown (G3 takes the request to an offer, a confirmation and a receipt).
  */
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { aiUiBlocks, db, orders } from "@workspace/db";
 import { randomUUID } from "node:crypto";
 import { connectEnabled } from "../connect/access-gate";
 import { routeConnectIntent, type ConnectIntentKind } from "../connect/intent-router";
@@ -17,6 +19,7 @@ import { callConnectTool } from "../connect/api-connector";
 import { marketCapabilityProfiles } from "../connect/capability-profile";
 import { connectTracking, parseRequestFrom, quoteLine, startConnectRequest } from "../connect/request-flow";
 import type { ConnectMarket } from "../connect/partners";
+import { deliveryIntent, normalizeDeliveryText } from "./delivery-turn";
 import { foldArabicLetters } from "./arabic-normalization";
 import { assertConnectTestDependencyInjection, type ConnectNetwork } from "../connect/network";
 
@@ -55,7 +58,22 @@ const advice = (prompt: string, options?: { label: string; message: string }[]):
   result: { kind: "SURFACE", surface: "ADVICE", resultSetId: randomUUID(), query: {}, listings: [], prompt, advice: { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "CONNECT", ...(options?.length ? { options } : {}) } } as ToolResult,
 });
 
-export async function executeConnectIntentTurn(input: { marketId: string; message: string; actorId?: string; market?: ConnectMarket }): Promise<Turn | null> {
+const SHARES_A_PLACE = /^(?:(?:يا\s+)?(?:جاسم|دينار)\s+)?(?:ارسل|ابعث|شارك)\s+(?:لي\s+)?(?:ال)?(?:موقع|عنوان)(?:ي|نا)?(?:\s|$)/u;
+const TO_THE_OTHER_PARTY = /^(?:(?:يا\s+)?جاسم\s+)?(?:اسال|اسالي|راسل|كلم|قل|قول|اكتب|ابعث|ارسل)\s+(?:لي\s+)?(?:ال|لل)(?:بائع|بايع|تاجر|مشتري|زبون)(?:\s|$)/u;
+/** The last card in this conversation is a purchase review («كيف تستلم؟»). */
+async function purchaseOnScreen(conversationId?: string): Promise<boolean> {
+  if (!conversationId) return false;
+  const [latest] = await db.select({ payload: aiUiBlocks.payload }).from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(desc(aiUiBlocks.createdAt)).limit(1);
+  return (latest?.payload as { surface?: unknown } | undefined)?.surface === "PURCHASE_REVIEW";
+}
+
+/** In any market: the delivery step itself explains when the order belongs to another one. */
+async function hasOpenOrder(buyerId: string): Promise<boolean> {
+  const rows = await db.select({ id: orders.id }).from(orders).where(and(eq(orders.buyerId, buyerId), inArray(orders.status, ["CREATED", "ACCEPTED"]))).limit(1);
+  return rows.length > 0;
+}
+
+export async function executeConnectIntentTurn(input: { marketId: string; message: string; actorId?: string; market?: ConnectMarket; conversationId?: string }): Promise<Turn | null> {
   if (!connectEnabled()) return null;
   // G3: «اطلب من <النشاط>: <الطلب>» and «وين طلبي من النشاطات».
   if (input.actorId && input.market) {
@@ -75,6 +93,13 @@ export async function executeConnectIntentTurn(input: { marketId: string; messag
     const g5 = await executeOrderServiceTurn({ actorId: input.actorId, marketId: input.marketId, message: input.message });
     if (g5) return g5;
   }
+  // «اسأل البائع هل يوصل إلى إربد» is a message to that seller, whatever it asks about.
+  // «أرسل موقعي للسائق», «أرسل موقع مطعمي إلى العميل»: sharing a place, not a parcel to carry.
+  const plain = foldArabicLetters(input.message).trim();
+  if (TO_THE_OTHER_PARTY.test(plain) || SHARES_A_PLACE.test(plain)) return null;
+  // «أريد توصيل», «توصيل من البائع»: the delivery choice of the purchase on screen, or of an order
+  // the buyer already has open here.
+  if (input.actorId && deliveryIntent(normalizeDeliveryText(input.message)) && ((await purchaseOnScreen(input.conversationId)) || (await hasOpenOrder(input.actorId)))) return null;
   const routing = await routeConnectIntent({ marketId: input.marketId, message: input.message });
   if (!routing) return executeDeliveryFallbackTurn(input);
   const need = KIND_NEED[routing.intent.kind];

@@ -10860,6 +10860,23 @@ export const importConnectOwnerCatalogBodyItemsItemAttributesItemValueOneMax = 3
 
 export const importConnectOwnerCatalogBodyItemsItemAttributesMax = 10;
 
+export const importConnectOwnerCatalogBodyItemsItemOptionsItemNameMax = 40;
+
+export const importConnectOwnerCatalogBodyItemsItemOptionsItemValuesItemMax = 60;
+
+export const importConnectOwnerCatalogBodyItemsItemOptionsItemValuesMax = 20;
+
+export const importConnectOwnerCatalogBodyItemsItemOptionsMax = 4;
+
+export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
+export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
+
+export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceCurrencyRegExp = new RegExp('^[A-Z]{3}$');
+export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMin = 0;
+export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMax = 4;
+
+export const importConnectOwnerCatalogBodyItemsItemDealOneLabelOneMax = 60;
+
 export const importConnectOwnerCatalogBodyItemsMax = 100;
 
 
@@ -10884,7 +10901,20 @@ export const ImportConnectOwnerCatalogBody = zod.object({
   "attributes": zod.array(zod.object({
   "label": zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemAttributesItemLabelMax),
   "value": zod.union([zod.string().max(importConnectOwnerCatalogBodyItemsItemAttributesItemValueOneMax),zod.null()])
-})).max(importConnectOwnerCatalogBodyItemsItemAttributesMax)
+})).max(importConnectOwnerCatalogBodyItemsItemAttributesMax),
+  "options": zod.array(zod.object({
+  "name": zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemNameMax),
+  "values": zod.array(zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesMax)
+})).max(importConnectOwnerCatalogBodyItemsItemOptionsMax).optional(),
+  "deal": zod.union([zod.object({
+  "regularPrice": zod.object({
+  "amountMinor": zod.int().min(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
+  "currency": zod.string().regex(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceCurrencyRegExp),
+  "minorUnitScale": zod.int().min(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMin).max(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMax)
+}),
+  "endsAt": zod.union([zod.null(),zod.coerce.date()]),
+  "label": zod.union([zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemDealOneLabelOneMax),zod.null()])
+}),zod.null()]).optional()
 })).min(1).max(importConnectOwnerCatalogBodyItemsMax)
 })
 
@@ -10941,6 +10971,23 @@ export const importConnectProviderCatalogBodyItemsItemAttributesItemValueOneMax 
 
 export const importConnectProviderCatalogBodyItemsItemAttributesMax = 10;
 
+export const importConnectProviderCatalogBodyItemsItemOptionsItemNameMax = 40;
+
+export const importConnectProviderCatalogBodyItemsItemOptionsItemValuesItemMax = 60;
+
+export const importConnectProviderCatalogBodyItemsItemOptionsItemValuesMax = 20;
+
+export const importConnectProviderCatalogBodyItemsItemOptionsMax = 4;
+
+export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
+export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
+
+export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceCurrencyRegExp = new RegExp('^[A-Z]{3}$');
+export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMin = 0;
+export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMax = 4;
+
+export const importConnectProviderCatalogBodyItemsItemDealOneLabelOneMax = 60;
+
 export const importConnectProviderCatalogBodyItemsMax = 100;
 
 
@@ -10965,7 +11012,20 @@ export const ImportConnectProviderCatalogBody = zod.object({
   "attributes": zod.array(zod.object({
   "label": zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemAttributesItemLabelMax),
   "value": zod.union([zod.string().max(importConnectProviderCatalogBodyItemsItemAttributesItemValueOneMax),zod.null()])
-})).max(importConnectProviderCatalogBodyItemsItemAttributesMax)
+})).max(importConnectProviderCatalogBodyItemsItemAttributesMax),
+  "options": zod.array(zod.object({
+  "name": zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemNameMax),
+  "values": zod.array(zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesMax)
+})).max(importConnectProviderCatalogBodyItemsItemOptionsMax).optional(),
+  "deal": zod.union([zod.object({
+  "regularPrice": zod.object({
+  "amountMinor": zod.int().min(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
+  "currency": zod.string().regex(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceCurrencyRegExp),
+  "minorUnitScale": zod.int().min(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMin).max(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceMinorUnitScaleMax)
+}),
+  "endsAt": zod.union([zod.null(),zod.coerce.date()]),
+  "label": zod.union([zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemDealOneLabelOneMax),zod.null()])
+}),zod.null()]).optional()
 })).min(1).max(importConnectProviderCatalogBodyItemsMax)
 })
 
@@ -12273,6 +12333,42 @@ export const GetAdPlacementCardsResponse = zod.record(zod.string(), zod.unknown(
 export const RecordAdPlacementEngagementBody = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
 
 export const RecordAdPlacementEngagementResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
+ * @summary Jassim Ads: the reader's own interest-based ads switch and stored interests
+ */
+export const GetAdPersonalizationResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
+ * @summary Jassim Ads: turn interest-based ads on or off for the reader
+ */
+export const SetAdPersonalizationBody = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+export const SetAdPersonalizationResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
+ * @summary Jassim Ads: erase the reader's stored interests
+ */
+export const ClearAdInterestsBody = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+export const ClearAdInterestsResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
+ * @summary Jassim Ads: which placements the reader sees
+ */
+export const GetAdPreferencesResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
+ * @summary Jassim Ads: show or hide one placement for the reader
+ */
+export const SetAdPreferenceBody = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+export const SetAdPreferenceResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
 
 
 /**

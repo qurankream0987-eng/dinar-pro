@@ -2,7 +2,7 @@
  * Phase 7 — alerts, the daily health report, and a backup that is really restored.
  * Loopback database only; nothing leaves the test.
  */
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -90,6 +90,10 @@ await test("OW-4 one report a day, however many servers ask", async () => {
   const early = new Date(day);
   early.setUTCHours(3);
   assert.equal(await sendDailyHealthReport(early, send as never), false, "not before the hour");
+  // A read that fails does not use up the day.
+  const readFails = mock.method(db, "execute", async () => { throw new Error("read failed"); });
+  await assert.rejects(sendDailyHealthReport(day, send as never), /read failed/);
+  readFails.mock.restore();
   const answers = await Promise.all([1, 2, 3].map(() => sendDailyHealthReport(day, send as never)));
   assert.equal(answers.filter(Boolean).length, 1);
   assert.deepEqual(sent, ["admin.daily_health"]);

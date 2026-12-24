@@ -165,6 +165,8 @@ await test("G-UX-06.6 Guest-to-authenticated continuity migration & zero added n
   const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"));
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
     "@workspace/global",
+    // Added on purpose for push notifications (B-02).
+    "firebase",
     "maplibre-gl",
     "qrcode",
   ]);

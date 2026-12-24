@@ -239,8 +239,9 @@ await test("C5 authorized inventory, orders and performance from real rows; anot
   const orders1 = await say(seller, conv, "كم طلبًا عندي؟");
   assert.match(orders1.body, /طلبات على إعلاناتك في هذا السوق: 1\. قيد التنفيذ 1/u);
   const perf = await say(seller, conv, "كيف أداء عروضي؟");
-  assert.match(perf.body, new RegExp(`«مكيف سبليت ${TOKEN}» — طلبات 1`, "u"));
-  assert.match(perf.body, /لا يسجّل جاسم مشاهدات/u, "absent analytics are stated, not invented");
+  assert.match(perf.body, new RegExp(`«مكيف سبليت ${TOKEN}» — .*طلبات شراء 1`, "u"));
+  assert.match(perf.body, /مشاهدات 0، /u, "no views yet is shown as zero, not invented");
+  assert.match(perf.body, /المشاهدات: زوار مختلفون في اليوم/u, "and what a view means is stated");
   const improve = await say(seller, conv, "اقترح كيف أحسن الإعلان الأول");
   assert.match(improve.body, /اقتراحات لتحسين/u);
   // Publication now requires a real photo, so «no photos» is no longer a suggestion; the short description still is.
