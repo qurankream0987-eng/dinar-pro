@@ -57,8 +57,8 @@ Removing `DINAR_JASSIM_LIVE` turns calls off at once; the button disappears.
 
 `DINAR_VOICE_SAVINGS=true` (off by default) counts per account in the database instead of
 `DINAR_LIVE_ACCOUNT_DAILY_CALLS`: call minutes for the day and month by plan, voice messages, paid
-read-aloud and web searches. `DINAR_MEDIA_QUOTAS` (JSON) changes any quota; the defaults in
-`artifacts/api-server/src/lib/media-usage.ts` are proposals. A call is then no longer than the minutes
+read-aloud and web searches. `DINAR_MEDIA_QUOTAS` (JSON) changes any quota; the owner approved the
+defaults in `artifacts/api-server/src/lib/media-usage.ts` on 2026-12-24. A call is then no longer than the minutes
 left, is charged by its real seconds (15 at least), speaks about two sentences an answer, asks after
 20 seconds of silence and ends 10 later. `GET /api/admin/media-usage` shows this month's use and
 estimated cost. `DINAR_LEAN_TOOLS=on` sends the model only the tools a message could need.
