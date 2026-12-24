@@ -120,6 +120,8 @@ export async function sendResendEmail(
   try {
     response = await fetcher("https://api.resend.com/emails", {
       method: "POST",
+      // A silent mail server must not hold the sending worker; the idempotency key makes a retry safe.
+      signal: AbortSignal.timeout(15_000),
       headers: {
         Authorization: `Bearer ${configuration.apiKey}`,
         "Content-Type": "application/json",

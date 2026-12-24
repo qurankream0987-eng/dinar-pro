@@ -7,7 +7,9 @@
  */
 import type { ConnectCatalogImportInputItemsItemAttributesItem } from './connectCatalogImportInputItemsItemAttributesItem';
 import type { ConnectCatalogImportInputItemsItemAvailability } from './connectCatalogImportInputItemsItemAvailability';
+import type { ConnectCatalogImportInputItemsItemDeal } from './connectCatalogImportInputItemsItemDeal';
 import type { ConnectCatalogImportInputItemsItemKind } from './connectCatalogImportInputItemsItemKind';
+import type { ConnectCatalogImportInputItemsItemOptionsItem } from './connectCatalogImportInputItemsItemOptionsItem';
 import type { ConnectCatalogImportInputItemsItemPrice } from './connectCatalogImportInputItemsItemPrice';
 
 export type ConnectCatalogImportInputItemsItem = {
@@ -41,4 +43,7 @@ export type ConnectCatalogImportInputItemsItem = {
   sourceCheckedAt: Date;
   /** @maxItems 10 */
   attributes: ConnectCatalogImportInputItemsItemAttributesItem[];
+  /** @maxItems 4 */
+  options?: ConnectCatalogImportInputItemsItemOptionsItem[];
+  deal?: ConnectCatalogImportInputItemsItemDeal;
 };

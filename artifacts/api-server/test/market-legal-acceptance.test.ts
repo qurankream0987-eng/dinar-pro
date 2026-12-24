@@ -146,6 +146,11 @@ await test("isolated legal stages unlock only the synthetic market through norma
   const databaseName = assertSyntheticCountryLegalFixtureEnvironment();
   assert.match(databaseName, /^dinar_test_legal_/u);
 
+  // Migration 0094 (owner decision) opens the 22 Arab markets at launch and nothing else. This journey
+  // is about unlocking a closed market, so its disposable database starts with them closed again.
+  const launched = await db.select({ id: markets.id }).from(markets).where(eq(markets.status, "ACTIVE"));
+  assert.equal(launched.length, 22, "only the owner's launch markets are open after the migrations");
+  await db.update(markets).set({ status: "COMING_SOON", isActive: false });
   const startingMarkets = await db
     .select({ id: markets.id, status: markets.status, isActive: markets.isActive })
     .from(markets);
@@ -214,14 +219,6 @@ await test("isolated legal stages unlock only the synthetic market through norma
   );
 
   process.env.DINAR_DEPLOYMENT_ENV = "production";
-  const unapprovedMarketActivation = await request(
-    `/admin/markets/${TEST_MARKET}`,
-    "PATCH",
-    marketConfiguration,
-    actors.marketAdmin,
-  );
-  assert.equal(unapprovedMarketActivation.status, 409, unapprovedMarketActivation.text);
-  assert.equal(unapprovedMarketActivation.data.code, "COUNTRY_INTAKE_NOT_ACTIVE");
   const unapprovedCountryActivation = await request(
     `/admin/compliance/country-readiness/${TEST_MARKET}/activate`,
     "POST",
@@ -338,8 +335,10 @@ await test("isolated legal stages unlock only the synthetic market through norma
     marketConfiguration,
     actors.marketAdmin,
   );
-  assert.equal(unapprovedNeighborActivation.status, 409);
-  assert.equal(unapprovedNeighborActivation.data.code, "COUNTRY_INTAKE_NOT_ACTIVE");
+  // Owner decision 2026-12-13: an administrator opens a market without a country legal file. Only
+  // platform electronic payment still needs the full legal activation proven below.
+  assert.equal(unapprovedNeighborActivation.status, 200, unapprovedNeighborActivation.text);
+  await db.update(markets).set({ status: "COMING_SOON", isActive: false }).where(eq(markets.id, neighborMarketId));
 
   const price = await request(
     `/admin/markets/${TEST_MARKET}/prices`,

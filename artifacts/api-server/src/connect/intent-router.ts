@@ -44,7 +44,9 @@ const PATTERNS: { kind: ConnectIntentKind; pattern: RegExp; serviceOnly: boolean
   // A request verb is needed: «هل فيه توصيل؟» about a listing is a marketplace question.
   { kind: "DELIVERY", pattern: /(?:^|\s)(?:(?:ابي|ابغي|اريد|بدي|اطلب|اطلبلي|احتاج)\s+(?:لي\s+)?(?:توصيل|مندوب|شحن)|ارسل\s+(?:طرد|غرض|شحنه)|اشحن\s+(?:طرد|غرض|شحنه)|وصل\s+(?:الطرد|الغرض|الاغراض|الشحنه))(?:\s|$)/u, serviceOnly: true },
   // An appointment, a table or a room: «احجز لي الغسالة» alone is a marketplace reservation.
-  { kind: "BOOKING", pattern: /(?:^|\s)(?:(?:احجز|احجزلي|حجز|ابي|ابغي|اريد|بدي)\s+(?:لي\s+)?(?:موعد|ميعاد|طاوله|غرفه)|موعد\s+(?:عند|في|مع))(?:\s|$)/u, serviceOnly: true },
+  // «أريد طاولة طعام», «أبغى غرفة نوم» are furniture: after a wanting verb a table or a room is a
+  // booking only when people, a time or a place to book follows. «احجز طاولة» always is.
+  { kind: "BOOKING", pattern: /(?:^|\s)(?:(?:احجز|احجزلي|حجز)\s+(?:لي\s+)?(?:موعد|ميعاد|طاوله|غرفه)|(?:ابي|ابغي|اريد|بدي)\s+(?:لي\s+)?(?:(?:موعد|ميعاد)|(?:طاوله|غرفه)(?=\s.*(?:لشخص|لشخصين|اشخاص|افراد|نفرين|الليله|اليوم|بكره|بكرا|غدا|الساعه|مطعم|فندق|ليله|ليلتين)(?:\s|$)))|موعد\s+(?:عند|في|مع))(?:\s|$)/u, serviceOnly: true },
   { kind: "FOOD", pattern: /(?:^|\s)(?:ابي|ابغي|ابغى|اريد|بدي|اطلب|اطلبلي|جوعان)\s+(?:لي\s+)?(?:[^\s]+\s+)?(?:برجر|بيتزا|شاورما|وجبه|غدا|عشا|فطور|اكل|سندويش|مشاوي|كبسه|منسف)(?:\s|$)/u, serviceOnly: false },
 ];
 const QUOTE = /(?:^|\s)(?:كم\s+(?:سعر|يكلف|تكلف|الاجره|الكلفه|التوصيل)|بكم|سعر\s+(?:التوصيل|المشوار))(?:\s|$)/u;

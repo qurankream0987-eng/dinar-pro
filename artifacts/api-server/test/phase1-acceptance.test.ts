@@ -1,5 +1,4 @@
 import "./listing-photo-shim"; // Stage 0: a Jassim-uploaded photo beside placeholder images
-import { storedFixturePhoto } from "./listing-photo-fixture";
 import { after, test } from "node:test";
 import { deleteDisposableUsers } from "./disposable-user-cleanup";
 import assert from "node:assert/strict";
@@ -47,7 +46,7 @@ import { defaultMarketplaceCategoryRules } from "@workspace/api-zod/marketplace-
 import { DeterministicPhotoSuggestionProvider } from "../src/ai/listing-photo-intelligence";
 import { calculateCommissionMinor, resolveCommissionPolicy } from "../src/lib/commission-policy";
 import { uploadListingPhoto } from "./listing-photo-fixture";
-import { storedPublicListingPhoto } from "./listing-photo-fixture";
+import { restoreSeededPhotos, storedPublicListingPhoto } from "./listing-photo-fixture";
 // Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
 process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
 process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
@@ -335,6 +334,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
 
     const fixtureIdByKey = new Map<string, string>();
     const fixturePhoto = await storedPublicListingPhoto(buyerId);
+    await restoreSeededPhotos();
     for (const { marketId, listing } of phase1DevelopmentListings) {
       const market = marketById.get(marketId);
       assert.ok(market, `missing configured market ${marketId}`);
@@ -358,7 +358,7 @@ await test("Phase 1 persisted marketplace acceptance journeys", async () => {
           id,
           sellerId: buyerId,
           // Stage 0 (publication rules): a Jassim-stored photo path beside the placeholder image.
-          imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), storedFixturePhoto(buyerId)],
+          imageUrls: [...(Array.isArray(listing.imageUrls) ? listing.imageUrls : []), fixturePhoto],
           sellerName: buyer.displayName,
           testFixture: "phase1-acceptance",
           testOwned: true,

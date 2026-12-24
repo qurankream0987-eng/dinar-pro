@@ -10,6 +10,10 @@ import './index.css';
 applyTheme();
 followThemeAcrossTabs();
 
+// The page is already readable in a system font; the web font takes over when it arrives (index.html).
+const fontHref = document.getElementById("jassim-font")?.getAttribute("href");
+if (fontHref) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: fontHref }));
+
 createRoot(document.getElementById('root')!, {
   // Keeps caught errors off reportError(), which would raise the dev overlay.
   onCaughtError: (error, errorInfo) => {
