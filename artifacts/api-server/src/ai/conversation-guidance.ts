@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { dialectStyle } from "../lib/voice-dialect";
 import { CONVERSATION_CAPABILITY_REGISTRY } from "@workspace/api-zod/conversation-runtime";
 
@@ -12,6 +13,12 @@ const MARKET_DEFAULT_DIALECT: Record<string, string> = {
   SA: "colloquial Saudi Arabic",
   KW: "colloquial Kuwaiti Arabic",
 };
+
+/** In a call the answer is heard, not read. It changes the wording only: tools, cards and checks stay the same. */
+const SPOKEN_STYLE =
+  "Live call: say 1-3 short warm sentences, first without numbers. No lists or links; details on screen.";
+const spokenTurn = new AsyncLocalStorage<boolean>();
+export const withSpokenTurn = <T>(spoken: boolean, run: () => T): T => spokenTurn.run(spoken, run);
 
 /**
  * Server-authored context shared by authenticated and guest model turns. Sent whole: model-turn
@@ -59,6 +66,7 @@ export function conversationGuidance(
         ]),
       ),
     },
+    ...(spokenTurn.getStore() ? { spoken: SPOKEN_STYLE } : {}),
     locale: {
       language: "Mirror the user's current language.",
       marketDefault:

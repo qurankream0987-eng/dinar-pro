@@ -690,6 +690,8 @@ export async function sendAiConversationTurn(
   modelPreference: "DEFAULT" | "PREMIUM_TRIAL" = "DEFAULT",
   /** The opaque reference of the card in view (latestCardReference), passed back unchanged. */
   surfaceRef?: string,
+  /** The answer will be read aloud in a call. */
+  spoken = false,
 ) {
   // No transport was attempted in this case, so it is not an unknown delivery.
   signal?.throwIfAborted();
@@ -705,7 +707,7 @@ export async function sendAiConversationTurn(
           Accept: "text/event-stream",
         },
         // An explicit location travels only in the POST body, never in a URL.
-        body: JSON.stringify({ message, clientMessageId, imageObjectPaths, reasoningEffort, modelPreference, ...(location ?? {}), ...(surfaceRef ? { surfaceRef } : {}) }),
+        body: JSON.stringify({ message, clientMessageId, imageObjectPaths, reasoningEffort, modelPreference, ...(location ?? {}), ...(surfaceRef ? { surfaceRef } : {}), ...(spoken ? { spoken } : {}) }),
         signal,
       },
     );

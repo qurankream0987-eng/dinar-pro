@@ -1,7 +1,7 @@
 /** Jassim Live in the chat: what is heard becomes one ordinary message, and only its own answer is spoken. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { liveTurns, loudness, spokenMoney, ON_SCREEN, spokenAnswer, type LiveChat } from "../src/features/ai/live-call";
+import { liveTurns, openingSentence, loudness, spokenMoney, ON_SCREEN, spokenAnswer, type LiveChat } from "../src/features/ai/live-call";
 
 function fakeChat(answers: Record<string, { text: string; after: number }>) {
   let now = 0;
@@ -94,4 +94,25 @@ test("a long answer is cut at a sentence and points to the screen; a card alone 
   assert.match(long, /عن العرض\. والباقي قدامك على الشاشة\.$/u);
   assert.equal(spokenAnswer(""), ON_SCREEN);
   assert.equal(spokenAnswer("السعر 5 د.أ"), "السعر 5 دينار");
+});
+
+test("only a finished sentence that claims nothing is said before the server has checked the answer", () => {
+  assert.equal(openingSentence("أهلًا وسهلًا، تمام! خليني أساعدك"), "أهلًا وسهلًا، تمام!");
+  assert.equal(openingSentence("أكيد، على راسي"), undefined, "not finished");
+  for (const claim of ["السعر مناسب.", "تم الأمر.", "لقيت لك طلبك.", "أكّدت الحجز.", "أضفتها للسلة.", "هاي بخمسين دينار.", "عندي ثلاث خيارات.", "الجهاز متوفر.", "معك 20.", "Your order is paid."])
+    assert.equal(openingSentence(`${claim} وبعدها كلام`), undefined, claim);
+});
+
+test("the first sentence is said early, and then only the rest of the checked answer", async () => {
+  const run = async (answer: string, spoken: boolean) => {
+    const f = fakeChat({ "كيفك": { text: answer, after: 3000 } });
+    const early: string[] = [];
+    const chat = { ...f.chat, draft: () => "أهلًا فيك! كيف" };
+    const rest = await liveTurns(chat, f.time, undefined, async (_id, sentence) => { early.push(sentence); return spoken; }).turn("1", "كيفك");
+    return { early, rest };
+  };
+  assert.deepEqual(await run("أهلًا فيك! كيف بقدر أساعدك؟", true), { early: ["أهلًا فيك!"], rest: "كيف بقدر أساعدك؟" });
+  assert.deepEqual(await run("أهلًا فيك!", true), { early: ["أهلًا فيك!"], rest: "" });
+  assert.equal((await run("أهلًا فيك! كيف بقدر أساعدك؟", false)).rest, "أهلًا فيك! كيف بقدر أساعدك؟", "not said: nothing is lost");
+  assert.equal((await run("هذا الجواب بعد التحقق.", true)).rest, "هذا الجواب بعد التحقق.");
 });

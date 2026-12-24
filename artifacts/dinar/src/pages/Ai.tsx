@@ -1538,6 +1538,7 @@ export default function AiPage() {
         modelPreference,
         // The card the user has in view when they wrote; the server checks it before using it.
         latestCardReference(prior),
+        calling,
       );
     } catch (cause) {
       if (epoch !== requestEpoch.current) return;
@@ -2388,6 +2389,10 @@ export default function AiPage() {
     reply: () => {
       const last = liveView.current.messages.at(-1);
       return last?.role === "ASSISTANT" && !last.id.startsWith("local-") ? { id: last.id, text: last.body } : undefined;
+    },
+    draft: () => {
+      const last = liveView.current.messages.at(-1);
+      return last?.role === "ASSISTANT" && last.id.startsWith("local-") ? last.body : undefined;
     },
     send: (text) => sendQuickReply(text),
     stop: () => handleComposerStop(),
