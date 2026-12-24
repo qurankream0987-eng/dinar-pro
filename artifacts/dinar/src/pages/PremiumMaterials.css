@@ -501,6 +501,15 @@
 .answer-form-submit { min-height: 46px; padding: 10px 20px; border: 0; border-radius: 14px; background: var(--dinar-gold); color: #1a1206; font: inherit; font-weight: 700; cursor: pointer; }
 .answer-form-option:focus-visible, .answer-form textarea:focus-visible, .answer-form-submit:focus-visible { outline: 2px solid var(--dinar-gold); outline-offset: 2px; }
 .answer-form fieldset:disabled .answer-form-option:not([aria-pressed="true"]), .answer-form-submit:disabled { opacity: .45; cursor: default; }
+.answer-ideas ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.answer-ideas li { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.answer-ideas figure { position: relative; margin: 0; border-radius: 14px; overflow: hidden; background: #fff; }
+.answer-ideas img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+.answer-ideas figcaption { position: absolute; inset: auto 0 0; padding: 3px 8px; background: rgb(0 0 0 / .62); color: #fff; font-size: .7em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.answer-ideas li p { margin: 0; font-size: .86em; line-height: 1.6; opacity: .82; }
+.answer-ideas-price { color: var(--dinar-gold); font-weight: 700; }
+.answer-ideas li button { margin-top: auto; font-size: .86em; }
+.answer-ideas li button:disabled { opacity: .45; cursor: default; }
 .answer-choice { border: 0; display: grid; gap: 8px; }
 .answer-choice legend { float: inline-start; width: 100%; padding: 0; }
 .answer-choice-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 12px; background: rgb(var(--chat-hi, 255 255 255) / .04); color: inherit; text-align: start; cursor: pointer; transition: background .2s ease; }

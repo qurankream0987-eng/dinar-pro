@@ -16,6 +16,7 @@ import { leanAnswerTool, leanInstructions, leanPrompt } from "./lean-prompt";
 import { SEARCH_WEB_INSTRUCTION, SEARCH_WEB_TOOL } from "./web-research";
 import { compressConversationWindow } from "./context-compressor";
 import { hashStaticPrefix } from "./prompt-cache-layout";
+import { withoutImagePaths } from "./answer-images";
 import { ANSWER_FORM_INSTRUCTION, answerForm, DRAWING_INSTRUCTION, explainDrawings, RICH_ANSWER_INSTRUCTION, richAnswers } from "./explain-drawings";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
 import { buildModelFirstDialectPrompt } from "./model-first-router";
@@ -693,7 +694,7 @@ export function conversationHistory(context: ModelContext, currentMessage?: stri
     .filter((item) => item.actor === "USER" || item.actor === "ASSISTANT")
     .map((item): ModelMessage => ({
       role: item.actor === "USER" ? "user" : "assistant",
-      content: redactForModel(item.body),
+      content: redactForModel(withoutImagePaths(item.body)),
     }))
     .filter((item) => item.content.trim());
   // The latest assistant answer is what a follow-up most often transforms («ارسمها», «اختصرها»,

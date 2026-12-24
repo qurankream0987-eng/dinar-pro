@@ -70,3 +70,12 @@ test("the question form: bounded, plain text, and one message from the answers",
   const longest = parseAnswerCard("dinar-form", JSON.stringify({ fields: wordy(9, 90).map((label) => ({ label, multiple: true, options: wordy(9, 90) })) })) as Form;
   assert.ok(formMessage(longest, longest.fields.map((field) => field.options), "ت".repeat(400)).length < 1_800, "never cut when it is sent");
 });
+
+test("ideas with pictures: only our server's signed path is loaded", () => {
+  const signed = `/api/ai/answer-images/${"a".repeat(40)}.${"b".repeat(32)}`;
+  const code = JSON.stringify({ title: "أفكار", items: [{ name: "ساعة", image: signed, site: "shop.example", price: "25 د.أ" }, { name: "عطر", image: "https://evil.example/x.png", site: "evil.example" }, { name: "كتاب", image: "i3" }, { name: "x", image: `${signed}?u=1` }, { name: "y", image: `//evil.example${signed}` }] });
+  const shown = renderToStaticMarkup(<AnswerCard language="dinar-ideas" code={code} />);
+  assert.deepEqual([...shown.matchAll(/<img src="([^"]+)"/g)].map((match) => match[1]), [signed]);
+  assert.match(shown, /shop\.example/);
+  assert.doesNotMatch(shown, /evil\.example|<a /);
+});

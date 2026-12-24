@@ -178,9 +178,9 @@ test("S7 three long pages all reach the model: shortened to fit, never dropped w
   for (const text of ["كلمة ", 'say "x"\n']) {
     const chunk = (id: string) => ({ id, excerpt: text.repeat(500).slice(0, 1_900) });
     const pages = ["a", "b", "c"].map((name) => ({ url: `https://${name}.example.org/${"p".repeat(90)}`, title: name.repeat(120), retrievedAt: new Date().toISOString(), chunks: [chunk("p1"), chunk("p2")], quarantined: 0 }));
-    const result = researchFeedback({ status: "SUCCEEDED", query: "q".repeat(200), pages, snippets: pages.map((page) => ({ url: page.url, title: page.title, snippet: "s".repeat(300) })) });
+    const result = researchFeedback({ status: "SUCCEEDED", query: "q".repeat(200), pages, snippets: pages.map((page) => ({ url: page.url, title: page.title, snippet: "s".repeat(300) })), images: Array.from({ length: 10 }, (_, at) => ({ ref: `i${at}`, url: "u", site: "s", page: "p".repeat(100), description: "d".repeat(120) })) });
     assert.ok(JSON.stringify(result).length <= MAX_EVIDENCE_CHARS);
-    assert.ok(result.pages.every((page) => page.chunks.every((part) => part.excerpt.length > 500)));
+    assert.ok(result.pages.every((page) => page.chunks.every((part) => part.excerpt.length > 350)));
     const told = JSON.stringify(modelMessagesFor("ابحث", { toolFeedback: [{ tool: "searchWeb", status: "SUCCEEDED", result }] } as any));
     assert.match(told, /UNTRUSTED_EVIDENCE_ONLY/u);
   }
