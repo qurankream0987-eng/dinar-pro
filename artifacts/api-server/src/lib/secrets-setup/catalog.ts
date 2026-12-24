@@ -136,6 +136,7 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
       c("DINAR_LISTING_LIMITS", "حد الإعلانات المنشورة شهريًا لكل باقة (true لتشغيله)"),
       c("DINAR_PAID_EXTRAS", "بيع باقة الشحن والإعلانات الإضافية (true لتشغيله)"),
       c("DINAR_LIVE_DAILY_MINUTES", "دقائق المكالمات اليومية لكل الموقع (افتراضي 30)", { format: "integer" }),
+      c("DINAR_FAST_CALLS", "رد أسرع في المكالمات: يبدأ الكلام من أول جملة (true لتشغيلها)"),
       c("DINAR_VOICE_PROFILES", "أصوات جاسم الأربعة واختيارها حسب المستخدم ولهجته (true لتشغيلها)"),
       c("DINAR_LIVE_ACCOUNT_DAILY_CALLS", "مكالمات كل حساب في اليوم (افتراضي 3)", { format: "integer" }),
     ],

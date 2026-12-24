@@ -4,6 +4,7 @@ import { Router, type IRouter, type RequestHandler } from "express";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { conversations, db } from "@workspace/db";
+import { fastCallsEnabled } from "../ai/fast-call";
 import { usageLimitMessage } from "../ai/usage-turn";
 import { reserveAiUsage, settleAiUsage } from "../lib/ai-usage";
 import { requireAuth } from "../lib/auth";
@@ -114,7 +115,7 @@ router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
     return;
   }
   const { ok: _ok, ...call } = started;
-  res.set("Cache-Control", "no-store").status(201).json({ ...call, ...(voices ? { voiceProfiles: true } : {}), ...(voiceSavingsEnabled() ? { spokenChars: BRIEF_SPOKEN_CHARS } : {}) });
+  res.set("Cache-Control", "no-store").status(201).json({ ...call, ...(voices ? { voiceProfiles: true } : {}), ...(fastCallsEnabled() ? { quick: true } : {}), ...(voiceSavingsEnabled() ? { spokenChars: BRIEF_SPOKEN_CHARS } : {}) });
 });
 
 const EndInput = z.object({ room: z.string().regex(/^jassim-[a-f0-9]{24}$/) }).strict();

@@ -23,6 +23,11 @@ export type LivePhase = "PERMISSION" | "CONNECTING" | "LISTENING" | "HEARING" | 
 const SPOKEN_CHARS = 420;
 /** How long a new sentence waits for the answer before it. */
 const PATIENCE_MS = 8_000;
+/** In a quick call it waits only this long; then both sentences are asked as one. */
+const QUICK_PATIENCE_MS = 1_200;
+/** Words that may already be changing something: they are never sent a second time. */
+const ACTS = /^(?:نعم|اي|ايوه|ايوا|اه|اوك|اوكي|تمام|موافق|ماشي)(?=\s|[.!،؟]|$)|اكد|تاكيد|اضف|ضيف|زيد|شيل|احذف|حذف|الغ|اطلب|اشتر|احجز|ادفع|انشر|ارسل|ابعث|راسل|قدم|اقبل|اوافق|وافق|ارفض|غير|عدل|احفظ|فعل|وقف|شغل/u;
+const mayAct = (text: string) => ACTS.test(text.normalize("NFKC").replace(/[\u064b-\u0652\u0640]/gu, "").replace(/[أإآ]/gu, "ا").trim());
 export const ON_SCREEN = "النتيجة قدامك على الشاشة.";
 const NO_SERVICE = "خدمة المكالمات غير متاحة الآن. يمكنك المتابعة بالكتابة.";
 const NOT_SENT = "ما قدرت أرسل طلبك. راجع المحادثة على الشاشة.";
@@ -75,8 +80,10 @@ const clock: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((resolv
 
 /** Turns what the voice service heard into chat messages, one at a time. A newer one waits for the
  * work under way, so «خليها 250» changes the search it follows; only a long wait gives the work up. */
-export function liveTurns(chat: LiveChat, time: Clock = clock, spokenChars?: number, /** Has a sentence spoken now; false when it was not. */ sayFirst?: (id: string, sentence: string) => Promise<boolean>) {
+export function liveTurns(chat: LiveChat, time: Clock = clock, spokenChars?: number, /** Has a sentence spoken now; false when it was not. */ sayFirst?: (id: string, sentence: string) => Promise<boolean>, /** A sentence that adds to an unanswered one is joined to it. */ quick = false) {
   let current = "";
+  /** What is being answered now, until the caller hears some of the answer. */
+  let unanswered = "";
   // A repeated delivery of one turn must not send the message twice.
   const taken = new Map<string, Promise<string>>();
   const until = async (ready: () => boolean, ms: number, id: string) => {
@@ -88,24 +95,33 @@ export function liveTurns(chat: LiveChat, time: Clock = clock, spokenChars?: num
     return current === id;
   };
   const run = async (id: string, text: string): Promise<string> => {
-      if (chat.busy() && !(await until(() => !chat.busy(), PATIENCE_MS, id))) {
+      const earlier = quick && unanswered && !mayAct(unanswered) ? unanswered : "";
+      const answered = chat.reply()?.id;
+      if (chat.busy() && !(await until(() => !chat.busy(), earlier ? QUICK_PATIENCE_MS : PATIENCE_MS, id))) {
         if (current !== id) return "";
         chat.stop();
         if (!(await until(() => !chat.busy(), 15_000, id))) return current === id ? NOT_SENT : "";
+        // Its answer came after all: then the new sentence stands alone.
+        if (earlier && chat.reply()?.id === answered && earlier.length + text.length < 600) text = `${earlier} ${text}`;
       }
       const before = chat.reply()?.id;
+      unanswered = text;
       chat.send(text);
       if (!(await until(() => chat.busy() || chat.reply()?.id !== before, 4_000, id))) return current === id ? NOT_SENT : "";
       let opening: { sentence: string; spoken: Promise<boolean> } | undefined;
       const finished = () => {
         if (!chat.busy()) return true;
         const sentence = sayFirst && !opening ? openingSentence(chat.draft?.() ?? "") : undefined;
-        if (sentence) opening = { sentence, spoken: sayFirst!(id, sentence).catch(() => false) };
+        if (sentence) {
+          unanswered = "";
+          opening = { sentence, spoken: sayFirst!(id, sentence).catch(() => false) };
+        }
         return false;
       };
       if (!(await until(finished, 70_000, id))) return "";
       const answer = chat.reply();
       if (!answer || answer.id === before) return NOT_SENT;
+      unanswered = "";
       if (opening && (await opening.spoken)) {
         const whole = speakableText(answer.text).replace(/\s+/gu, " ").trim();
         // The checked answer says it too: only the rest is left. Otherwise the checked answer is said whole.
@@ -128,6 +144,7 @@ export function liveTurns(chat: LiveChat, time: Clock = clock, spokenChars?: num
     stop(id: string) {
       if (current !== id) return;
       current = "";
+      unanswered = "";
       if (chat.busy()) chat.stop();
     },
   };
@@ -178,7 +195,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
   on.phase("PERMISSION");
   const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   on.phase("CONNECTING");
-  let call: { url: string; token: string; room: string; maxSeconds: number; spokenChars?: number; voiceProfiles?: boolean } | undefined;
+  let call: { url: string; token: string; room: string; maxSeconds: number; spokenChars?: number; voiceProfiles?: boolean; quick?: boolean } | undefined;
   let ended = false;
   let close = () => {};
   const finish = (message?: string) => {
@@ -221,7 +238,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
       const destinationIdentity = agentIdentity();
       if (!destinationIdentity) return false;
       return JSON.parse(await room.localParticipant.performRpc({ destinationIdentity, method: "jassim.first", payload: JSON.stringify({ id, text, voice: await voiceOf(id) }), responseTimeout: 3_000 })).spoken === true;
-    });
+    }, call.quick);
     const read = (payload: string) => JSON.parse(payload) as { id: string; text: string };
     room.registerRpcMethod("jassim.turn", async ({ payload }) => {
       const { id, text } = read(payload);

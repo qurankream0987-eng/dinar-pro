@@ -2,6 +2,7 @@ import { withoutVocabularyEcho } from "../lib/voice-dialect";
 import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
+import { fastCall } from "./fast-call";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
 
@@ -638,6 +639,8 @@ export type ReasoningEffort = "low" | "medium" | "high";
 export type ModelCallOptions = {
   signal?: AbortSignal;
   reasoningEffort?: ReasoningEffort;
+  /** A streamed request that has said nothing by then fails as an outage, so it can be asked again. */
+  firstWordMs?: number;
 };
 
 let modelGatewayCallCount = 0;
@@ -865,6 +868,31 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     requestOptions: { timeout: number; maxRetries: number; signal?: AbortSignal },
     sink: ReplyDraftSink,
     timing: { firstDraftAt?: number } = {},
+    firstWordMs?: number,
+  ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+    if (firstWordMs === undefined) return this.readStream(params, requestOptions, sink, timing);
+    const silence = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const silent = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new AIProviderError(this.providerInfo.provider, "UNAVAILABLE", this.providerInfo.requestedModel, undefined, firstWordMs));
+        silence.abort();
+      }, firstWordMs);
+    });
+    const signal = requestOptions.signal ? AbortSignal.any([requestOptions.signal, silence.signal]) : silence.signal;
+    try {
+      return await Promise.race([this.readStream(params, { ...requestOptions, signal }, sink, timing, () => clearTimeout(timer)), silent]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async readStream(
+    params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+    requestOptions: { timeout: number; maxRetries: number; signal?: AbortSignal },
+    sink: ReplyDraftSink,
+    timing: { firstDraftAt?: number },
+    onFirstWord?: () => void,
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
     const stream = await this.client.chat.completions.create(
       { ...params, stream: true, stream_options: { include_usage: true } },
@@ -896,6 +924,8 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       if (!choice) continue;
       if (choice.finish_reason) finishReason = choice.finish_reason;
       const delta = choice.delta;
+      // The opening chunk often names only the role: that is not an answer yet.
+      if (onFirstWord && delta && Object.entries(delta).some(([key, value]) => key !== "role" && value && (!Array.isArray(value) || value.length))) onFirstWord();
       if (delta?.content) content += delta.content;
       if (delta?.refusal) refusal = (refusal ?? "") + delta.refusal;
       for (const part of delta?.tool_calls ?? []) {
@@ -1019,10 +1049,12 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       };
       const requestOptions = { timeout: this.requestTimeoutMs, maxRetries: 0, signal: options.signal };
       // OpenRouter and the catalog gateways stream the reply draft; Groq and DeepSeek keep their canonical request contract.
-      const draftSink = STREAMING_PROVIDERS.has(this.providerInfo.provider) ? currentReplyDraftSink() : undefined;
+      // A configured OpenAI-compatible endpoint streams in a call, where the first sentence is spoken early.
+      const streams = STREAMING_PROVIDERS.has(this.providerInfo.provider) || (this.providerInfo.provider === "OPENAI_COMPATIBLE" && fastCall());
+      const draftSink = streams ? currentReplyDraftSink() : undefined;
       const timing: { firstDraftAt?: number } = {};
       const result = draftSink
-        ? await this.streamedCompletion(params, requestOptions, draftSink, timing)
+        ? await this.streamedCompletion(params, requestOptions, draftSink, timing, options.firstWordMs)
         : await this.client.chat.completions.create(params, requestOptions);
       const latencyMs = Date.now() - startedAt;
       const firstTokenMs = timing.firstDraftAt !== undefined ? Math.max(0, timing.firstDraftAt - startedAt) : undefined;
