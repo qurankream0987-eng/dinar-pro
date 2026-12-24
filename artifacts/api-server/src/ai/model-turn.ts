@@ -17,6 +17,7 @@ import { SEARCH_WEB_INSTRUCTION, SEARCH_WEB_TOOL } from "./web-research";
 import { compressConversationWindow } from "./context-compressor";
 import { hashStaticPrefix } from "./prompt-cache-layout";
 import { withoutImagePaths } from "./answer-images";
+import { withoutPlacesFence } from "./places";
 import { ANSWER_FORM_INSTRUCTION, answerForm, DRAWING_INSTRUCTION, explainDrawings, RICH_ANSWER_INSTRUCTION, richAnswers } from "./explain-drawings";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
 import { buildModelFirstDialectPrompt } from "./model-first-router";
@@ -1184,6 +1185,7 @@ export async function interpretWithModel(
   }
   const turn = parsed.data;
   // Model text never becomes a commercial card (card engine 1A-3): such blocks become plain code here.
+  turn.conversationalReply = withoutPlacesFence(turn.conversationalReply);
   const cards = withoutModelCardFences(turn.conversationalReply);
   if (cards.neutralized) {
     turn.conversationalReply = cards.text;

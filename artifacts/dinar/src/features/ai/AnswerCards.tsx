@@ -5,18 +5,19 @@
  * HTML, no links, no images from model output, and nothing here can buy, pay or publish. A
  * choice only sends its label as the user's next message, which the server judges as usual.
  */
-import { useId, useState } from "react";
+import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { SurfaceSectionSchema, type SurfaceSection } from "@workspace/api-zod/surface-composition";
 import { type Drawing, parseDrawing } from "./explain-drawing";
 import { ExplainDrawing } from "./ExplainDrawing";
 import { textDirection } from "./rich-text";
 import { DataTable, SeriesChart } from "./surface/DataPrimitives";
 
-export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle", "dinar-form", "dinar-ideas"] as const;
+export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle", "dinar-form", "dinar-ideas", "dinar-places"] as const;
 export type AnswerCardLanguage = (typeof ANSWER_CARD_LANGUAGES)[number];
 export const isAnswerCardLanguage = (language: string): language is AnswerCardLanguage =>
   (ANSWER_CARD_LANGUAGES as readonly string[]).includes(language);
 
+const DinarMap = lazy(() => import("../maps/DinarMap"));
 import { COMPOSE_EVENT } from "./active-conversation-context";
 export { COMPOSE_EVENT };
 
@@ -29,6 +30,7 @@ type Chart = { title?: string; unit?: string; items: { label: string; value: num
 type Options = { title?: string; items: { name: string; badge?: string; summary?: string; pros: string[]; cons: string[] }[] };
 type Price = { title?: string; note?: string; items: { label: string; amount: string; note?: string }[] };
 type Bundle = { title?: string; currency: string; budget?: number; items: { name: string; note?: string; quantity: number; price: number }[]; total: number };
+type Places = { items: { name: string; address?: string; phone?: string; site?: string; lat: number; lng: number }[] };
 type Ideas = { title?: string; items: { name: string; why?: string; price?: string; image?: string; site?: string }[] };
 /** Only a path our own server signed; an address from anywhere else is never loaded. */
 const SIGNED_IMAGE = /^\/api\/ai\/answer-images\/[\w-]{8,1200}\.[\w-]{32}$/u;
@@ -84,7 +86,7 @@ function modelSection(language: "dinar-table" | "dinar-line" | "dinar-donut", ra
   return parsed.success && parsed.data.type === "series" ? parsed.data : undefined;
 }
 
-export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | Bundle | Form | Ideas | undefined {
+export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | Bundle | Form | Ideas | Places | undefined {
   if (code.length > MAX_CARD_CHARS) return undefined;
   let raw: any;
   try { raw = JSON.parse(code); } catch { return undefined; }
@@ -133,6 +135,19 @@ export function parseAnswerCard(language: AnswerCardLanguage, code: string): Cha
       // The total is added up here, in thousandths; a total written by the model is never read.
       const total = items.reduce((sum, item) => sum + Math.round(item.price * 1000) * item.quantity, 0) / 1000;
       return { title: str(raw.title, 80), currency, budget: amount(raw.budget), items, total };
+    }
+    case "dinar-places": {
+      const within = (value: unknown, most: number) => (typeof value === "number" && Math.abs(value) <= most ? value : undefined);
+      const items = list(raw.items, 6, (item: any) => {
+        const name = str(item?.name, 80);
+        const lat = within(item?.lat, 90);
+        const lng = within(item?.lng, 180);
+        if (!name || lat === undefined || lng === undefined) return undefined;
+        const phone = typeof item.phone === "string" && /^\+\d{8,15}$/u.test(item.phone) ? (item.phone as string) : undefined;
+        const site = typeof item.site === "string" && /^https:\/\/[^\s"'<>]+$/u.test(item.site) ? (item.site as string) : undefined;
+        return { name, address: str(item.address, 140), phone, site, lat, lng };
+      });
+      return items.length ? { items } : undefined;
     }
     case "dinar-ideas": {
       const items = list(raw.items, 6, (item: any) => {
@@ -277,6 +292,36 @@ function ChoiceCard({ card }: { card: Choice }) {
   );
 }
 
+/** Real places, written by the server from open data (a card the model writes is removed there). The map loads on request. */
+function PlacesCard({ card }: { card: Places }) {
+  const [map, setMap] = useState(false);
+  const markers = useMemo(() => card.items.map((item, index) => ({ id: String(index), kind: "destination" as const, point: { latitude: item.lat, longitude: item.lng }, label: item.name, text: String(index + 1) })), [card]);
+  return (
+    <section className="answer-card answer-places" data-testid="answer-places" dir="rtl">
+      <ol>
+        {card.items.map((item, index) => (
+          <li key={index}>
+            <span className="answer-option-mark" aria-hidden="true">{index + 1}</span>
+            <div>
+              <strong dir={textDirection(item.name)}>{item.name}</strong>
+              {item.address && <p dir={textDirection(item.address)}>{item.address}</p>}
+              <nav aria-label={item.name}>
+                {item.phone && <a href={`tel:${item.phone}`} aria-label={`اتصل بـ ${item.name}`}>اتصل <bdi dir="ltr">{item.phone}</bdi></a>}
+                <a href={`https://www.google.com/maps/dir/?api=1&destination=${item.lat},${item.lng}`} target="_blank" rel="noopener noreferrer nofollow">الاتجاهات</a>
+                {item.site && <a href={item.site} target="_blank" rel="noopener noreferrer nofollow">الموقع</a>}
+              </nav>
+            </div>
+          </li>
+        ))}
+      </ol>
+      {map
+        ? <Suspense fallback={<div className="answer-card-pending" aria-hidden="true" />}><DinarMap markers={markers} ariaLabel="خريطة الأماكن" height={240} fitAll testId="answer-places-map" /></Suspense>
+        : <button type="button" className="answer-form-option" onClick={() => setMap(true)}>اعرض الخريطة</button>}
+      <p className="answer-price-foot">بيانات مفتوحة © Overture Maps Foundation، وقد تكون قديمة. اتصل قبل أن تذهب.</p>
+    </section>
+  );
+}
+
 /** Ideas with pictures from the web. The only action asks جاسم to look for the thing in its own market. */
 function IdeasCard({ card }: { card: Ideas }) {
   const [broken, setBroken] = useState<readonly number[]>([]);
@@ -401,6 +446,7 @@ export function AnswerCard({ language, code }: { language: AnswerCardLanguage; c
     case "dinar-options": return <OptionsCard card={card as Options} />;
     case "dinar-price": return <PriceCard card={card as Price} />;
     case "dinar-bundle": return <BundleCard card={card as Bundle} />;
+    case "dinar-places": return <PlacesCard card={card as Places} />;
     case "dinar-ideas": return <IdeasCard card={card as Ideas} />;
     case "dinar-form": return <FormCard card={card as Form} />;
     case "dinar-choice": return <ChoiceCard card={card as Choice} />;

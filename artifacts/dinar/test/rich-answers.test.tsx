@@ -79,3 +79,11 @@ test("ideas with pictures: only our server's signed path is loaded", () => {
   assert.match(shown, /shop\.example/);
   assert.doesNotMatch(shown, /evil\.example|<a /);
 });
+
+test("places: phone, directions and site only in their safe shapes; the map waits for a tap", () => {
+  const code = JSON.stringify({ items: [{ name: "متجر", lat: 31.95, lng: 35.91, phone: "+96265809999", site: "https://a.example/x", address: "عبدون" }, { name: "ثان", lat: 31.9, lng: 35.9, phone: "javascript:1", site: "javascript:alert(1)" }, { name: "بلا موقع", lat: 900, lng: 1 }] });
+  const shown = renderToStaticMarkup(<AnswerCard language="dinar-places" code={code} />);
+  assert.deepEqual([...shown.matchAll(/href="([^"]+)"/g)].map((match) => match[1]), ["tel:+96265809999", "https://www.google.com/maps/dir/?api=1&amp;destination=31.95,35.91", "https://a.example/x", "https://www.google.com/maps/dir/?api=1&amp;destination=31.9,35.9"]);
+  assert.match(shown, /اعرض الخريطة/);
+  assert.match(shown, /Overture/);
+});

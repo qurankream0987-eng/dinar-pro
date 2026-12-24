@@ -510,6 +510,13 @@
 .answer-ideas-price { color: var(--dinar-gold); font-weight: 700; }
 .answer-ideas li button { margin-top: auto; font-size: .86em; }
 .answer-ideas li button:disabled { opacity: .45; cursor: default; }
+.answer-places ol { display: grid; gap: 14px; margin: 0 0 14px; padding: 0; list-style: none; }
+.answer-places li { display: flex; gap: 12px; }
+.answer-places li > div { min-width: 0; overflow-wrap: anywhere; }
+.answer-places li p { margin: 2px 0 0; font-size: .86em; opacity: .75; }
+.answer-places nav { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.answer-places nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--dinar-gold); font-size: .92em; font-weight: 600; text-decoration: none; }
+.answer-places nav a:focus-visible { outline: 2px solid var(--dinar-gold); outline-offset: 2px; }
 .answer-choice { border: 0; display: grid; gap: 8px; }
 .answer-choice legend { float: inline-start; width: 100%; padding: 0; }
 .answer-choice-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 12px; background: rgb(var(--chat-hi, 255 255 255) / .04); color: inherit; text-align: start; cursor: pointer; transition: background .2s ease; }
