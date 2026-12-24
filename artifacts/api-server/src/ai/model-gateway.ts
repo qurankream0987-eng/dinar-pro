@@ -143,6 +143,11 @@ export function resolveAIProviderConfiguration(
   slot: "PRIMARY" | "FALLBACK" | "HEAVY" = "PRIMARY",
 ): AIProviderConfiguration {
   const configuration = resolveProviderSlot(env, slot);
+  requireApprovedFamily(configuration, slot, env);
+  return configuration;
+}
+
+function requireApprovedFamily(configuration: AIProviderConfiguration, slot: string, env: NodeJS.ProcessEnv): void {
   // No silent substitution: in staging/production every slot (primary, fallback, heavy) must be a
   // Gemma 4 model unless the owner explicitly allows another family.
   if (
@@ -151,7 +156,6 @@ export function resolveAIProviderConfiguration(
     !APPROVED_PRODUCTION_MODEL_FAMILY.test(configuration.requestedModel)
   )
     throw new Error(`${slot} model must be a Google Gemma 4 model in staging/production (DINAR_AI_ALLOW_NON_GEMMA is not set).`);
-  return configuration;
 }
 
 function resolveProviderSlot(
@@ -359,11 +363,20 @@ export function safeProviderBaseUrl(value: string | undefined, env: NodeJS.Proce
   return undefined;
 }
 
+export function partnerModelName(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const model = env.DINAR_AI_PARTNER_MODEL?.trim();
+  if (!model) return undefined;
+  if (!/^[A-Za-z0-9._:/@-]{1,120}$/.test(model)) throw new Error("DINAR_AI_PARTNER_MODEL is not a valid model name.");
+  return model;
+}
+
 export type AIModelRuntimeConfiguration = {
   primary: AIProviderConfiguration;
   fallback?: AIProviderConfiguration;
   /** The HEAVY tier model (DINAR_AI_HEAVY_PROVIDER / DINAR_AI_HEAVY_MODEL), used only when DINAR_AI_TIERING=on. */
   heavy?: AIProviderConfiguration;
+  /** The heavy and fallback model is the primary's partner: they back each other up. */
+  partner?: true;
   /** Whole-turn deadline across retries and fallback (DINAR_MODEL_TIMEOUT_MS). */
   timeoutMs: number;
   /** Retries of a transient outage on the same provider (DINAR_AI_MAX_RETRIES, 0–2). */
@@ -399,6 +412,17 @@ export function resolveAIModelRuntimeConfiguration(env: NodeJS.ProcessEnv = proc
     // A heavy tier identical to the primary is the primary at high effort (model-tier.ts), not a second model.
     if (candidate.provider !== primary.provider || candidate.requestedModel !== primary.requestedModel) heavy = candidate;
   }
+  // DINAR_AI_PARTNER_MODEL: a second model at the primary's own endpoint, with its key and settings. It takes the
+  // HEAVY work, and each of the two answers when the other fails. A separately configured slot wins.
+  const partnerModel = partnerModelName(env);
+  let partner: AIProviderConfiguration | undefined;
+  if (partnerModel && primary.provider === "OPENAI_COMPATIBLE" && partnerModel !== primary.requestedModel && !fallback && !heavy) {
+    const { profile: _profile, ...shared } = primary;
+    partner = { ...shared, requestedModel: partnerModel };
+    requireApprovedFamily(partner, "PARTNER", env);
+    fallback = partner;
+    heavy = partner;
+  }
   const retries = Number(env.DINAR_AI_MAX_RETRIES ?? 1);
   const outputTokens = Number(env.DINAR_AI_MAX_OUTPUT_TOKENS ?? MAX_OUTPUT_TOKENS);
   const timeout = Number(env.DINAR_MODEL_TIMEOUT_MS ?? 25000);
@@ -406,6 +430,7 @@ export function resolveAIModelRuntimeConfiguration(env: NodeJS.ProcessEnv = proc
     primary,
     ...(fallback ? { fallback } : {}),
     ...(heavy ? { heavy } : {}),
+    ...(partner ? { partner: true as const } : {}),
     timeoutMs: Number.isFinite(timeout) ? Math.min(Math.max(timeout, 50), 120_000) : 25000,
     maxRetries: Number.isInteger(retries) ? Math.min(Math.max(retries, 0), 2) : 1,
     maxOutputTokens: Number.isInteger(outputTokens) ? Math.min(Math.max(outputTokens, 256), MAX_OUTPUT_TOKENS) : MAX_OUTPUT_TOKENS,
@@ -1457,7 +1482,8 @@ export async function createConversationModelGateway(
   let heavy: ConversationModelGateway;
   try {
     // The heavy tier shares the primary's fallback: a heavy outage still has an answer path.
-    heavy = chatGateway(runtime.heavy, env, fallback);
+    // A partner's own fallback is the primary, which then has none of its own: two attempts, never a loop.
+    heavy = chatGateway(runtime.heavy, env, runtime.partner ? chatGateway(runtime.primary, env) : fallback);
   } catch {
     return primary; // An unconfigured heavy model is simply absent: HEAVY becomes high effort.
   }
