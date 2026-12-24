@@ -173,7 +173,7 @@ test("signup: one unchecked acknowledgement; submitting without it is refused in
   await page.goto(`${origin}/register`, { waitUntil: "networkidle" });
   const ack = page.getByTestId("terms-acknowledgement");
   await ack.waitFor({ timeout: 20_000 });
-  assert.match(await ack.innerText(), /أقر بأنني قرأت وأوافق على شروط الاستخدام، وأؤكد اطلاعي على سياسة الخصوصية/u);
+  assert.match(await ack.innerText(), /أقر بأنني قرأت وأوافق على شروط الاستخدام وسياسة الخصوصية وبقية سياسات جاسم/u);
   const box = page.locator('input[name="acceptTerms"]');
   assert.equal(await box.isChecked(), false, "not preselected");
   assert.equal(await ack.locator('a[href="/terms"]').count(), 1);

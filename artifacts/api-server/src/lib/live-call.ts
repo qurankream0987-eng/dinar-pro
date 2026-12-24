@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import { AccessToken, RoomAgentDispatch, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { type DailyAllowance, databaseAllowance, LIVE_CALL_USAGE } from "./daily-allowance";
 import { logger } from "./logger";
+import { elevenVoice } from "./voice-speech";
 import { returnMedia, takeMedia, voiceSavingsEnabled } from "./media-usage";
 import { dialectWords } from "./voice-dialect";
 import { DEEPGRAM_TRANSCRIPTION_MODEL, deepgramLanguage, keyterms, marketTitles } from "./voice-transcription";
@@ -107,7 +108,8 @@ export async function startLiveCall(input: { accountId: string; conversationId?:
       emptyTimeout: 30,
       departureTimeout: 10,
       maxParticipants: 2,
-      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds, ...(planned ? BRIEF_SILENCE : {}) }) })],
+      // voiceConsent: the route starts a call only for an account that gave it; the service checks it again.
+      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds, voiceId: elevenVoice(env), voiceConsent: true, ...(planned ? BRIEF_SILENCE : {}) }) })],
     });
   } catch (error) {
     logger.warn({ event: "live_call_room_failed", err: error instanceof Error ? error.name : "unknown" }, "live call could not start");

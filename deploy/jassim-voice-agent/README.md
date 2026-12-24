@@ -20,7 +20,13 @@ recorded, and what people say is not written to the logs.
    - One replica, no public domain, no volume. Health check path `/` with `PORT=8081`.
    - Turn off "serverless" sleeping: a sleeping service cannot answer a call.
 4. Variables of **this service**: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`,
-   `DEEPGRAM_API_KEY`, `ELEVEN_API_KEY`, `DINAR_ELEVEN_VOICE_ID` (optional: `DINAR_ELEVEN_MODEL`).
+   `DEEPGRAM_API_KEY`, `ELEVEN_API_KEY` (optional: `DINAR_ELEVEN_MODEL`).
+   The voice comes from the app with each call, so it is set in one place only.
+   ElevenLabs may keep the text it reads, so calls start only for accounts that agreed to voice
+   processing (`/api/ai/voice-consent`). `DINAR_ELEVEN_ZERO_RETENTION=true`, here and on the app, asks
+   ElevenLabs to keep nothing: set it only after they grant it (Enterprise), or they refuse every request.
+   After changing a variable in Railway, press **Deploy**: a value that is only staged never reaches
+   the service. The log tells «not set» from «set but empty».
 5. Variables of the **app service**: the same three `LIVEKIT_*` values, then `DINAR_JASSIM_LIVE=true`.
    `BDINAR_BLOCK_MODEL_CALLS=1` keeps calls off.
 
@@ -52,8 +58,8 @@ Removing `DINAR_JASSIM_LIVE` turns calls off at once; the button disappears.
 
 `DINAR_VOICE_SAVINGS=true` (off by default) counts per account in the database instead of
 `DINAR_LIVE_ACCOUNT_DAILY_CALLS`: call minutes for the day and month by plan, voice messages, paid
-read-aloud and web searches. `DINAR_MEDIA_QUOTAS` (JSON) changes any quota; the defaults in
-`artifacts/api-server/src/lib/media-usage.ts` are proposals. A call is then no longer than the minutes
+read-aloud and web searches. `DINAR_MEDIA_QUOTAS` (JSON) changes any quota; the owner approved the
+defaults in `artifacts/api-server/src/lib/media-usage.ts` on 2026-12-24. A call is then no longer than the minutes
 left, is charged by its real seconds (15 at least), speaks about two sentences an answer, asks after
 20 seconds of silence and ends 10 later. `GET /api/admin/media-usage` shows this month's use and
 estimated cost. `DINAR_LEAN_TOOLS=on` sends the model only the tools a message could need.

@@ -3,7 +3,9 @@
 import asyncio
 import json
 import logging
+import os
 import unittest
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from livekit import rtc
 from livekit.agents import StopResponse, llm
@@ -115,6 +117,41 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         for text in ("إلغاء", "بس بدي أرخص", "نعم", "وقف الطلب"):
             self.assertFalse(agent.only_stop(text), text)
 
+    def test_what_people_say_never_reaches_a_child_loggers_handlers(self):
+        for name in ("livekit.agents.voice", "livekit.plugins.elevenlabs", "another"):
+            log = logging.getLogger(name)
+            with self.assertLogs(log, "WARNING") as logs:
+                log.warning("skipping", extra={"lk.pii.user_input": "بدي ثلاجة", "room": "r"})
+            self.assertNotIn("lk.pii.user_input", logs.records[0].__dict__)
+            self.assertEqual(logs.records[0].room, "r")
+
+    def test_the_voice_and_whether_elevenlabs_may_keep_it(self):
+        voice = agent.call_settings('{"voiceId": "JBFqnCBsd6RMkjVDRZzb"}')["voice"]
+        self.assertEqual(agent.call_settings('{"voiceId": "../../v1/user"}')["voice"], agent.DEFAULT_VOICE)
+        for value, keeps in (("", True), ("false", True), ("true", False)):
+            with patch.dict(os.environ, {**{name: "x" for name in agent.REQUIRED}, "DINAR_ELEVEN_ZERO_RETENTION": value}, clear=True):
+                self.assertIsNone(agent.configuration_problem())
+                with patch.object(agent.elevenlabs, "TTS") as tts:
+                    agent.make_tts(voice)
+            self.assertEqual((tts.call_args.kwargs["voice_id"], tts.call_args.kwargs["enable_logging"]), (voice, keeps))
+
+    async def test_no_consent_no_call(self):
+        for metadata in ("{}", '{"voiceConsent": "true"}'):
+            ctx = MagicMock()
+            ctx.job.metadata = metadata
+            ctx.connect = AsyncMock()
+            await agent.run_call(ctx)
+            ctx.connect.assert_not_called()
+            ctx.shutdown.assert_called_once()
+
+    def test_the_start_message_tells_unset_from_empty_and_shows_no_value(self):
+        given = {"LIVEKIT_URL": "wss://secret.example", "LIVEKIT_API_KEY": "secret", "LIVEKIT_API_SECRET": "secret", "ELEVEN_API_KEY": "  "}
+        with patch.dict(os.environ, given, clear=True):
+            said = agent.configuration_problem()
+        self.assertIn("not set: DEEPGRAM_API_KEY;", said)
+        self.assertIn("set but empty: ELEVEN_API_KEY", said)
+        self.assertNotIn("secret", said)
+
     def test_what_people_say_never_reaches_the_log(self):
         with self.assertLogs("livekit.agents", "WARNING") as logs:
             logging.getLogger("livekit.agents").warning("skipping", extra={"lk.pii.user_input": "بدي ثلاجة", "room": "r"})
@@ -135,9 +172,9 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
     def test_settings_are_bounded_again(self):
         good = agent.call_settings(json.dumps({"language": "ar-JO", "keyterms": ["هسا", 5, "x" * 41], "maxSeconds": 300}))
-        self.assertEqual(good, {"language": "ar-JO", "keyterms": ["هسا"], "max_seconds": 300, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
+        self.assertEqual(good, {"language": "ar-JO", "keyterms": ["هسا"], "max_seconds": 300, "voice": agent.DEFAULT_VOICE, "consented": False, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
         for bad in (None, "", "no", "[]", json.dumps({"language": "en&x=1", "keyterms": "x", "maxSeconds": -1})):
-            self.assertEqual(agent.call_settings(bad), {"language": "ar", "keyterms": [], "max_seconds": 300, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
+            self.assertEqual(agent.call_settings(bad), {"language": "ar", "keyterms": [], "max_seconds": 300, "voice": agent.DEFAULT_VOICE, "consented": False, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
         short = agent.call_settings(json.dumps({"quietSeconds": 20, "goodbyeSeconds": 10}))
         self.assertEqual((short["quiet_seconds"], short["goodbye_seconds"]), (20.0, 10.0))
         for bad in ({"quietSeconds": 1, "goodbyeSeconds": 0}, {"quietSeconds": "20", "goodbyeSeconds": True}):

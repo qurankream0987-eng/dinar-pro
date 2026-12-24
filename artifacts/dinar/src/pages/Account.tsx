@@ -41,6 +41,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api, useAccount } from "@/account/Account";
 import { usePolicyIndex } from "@/pages/Policies";
 import {ConnectAttributionPrivacy} from "@/features/ConnectAttributionPrivacy";
+import { VoiceConsentSettings } from "@/features/VoiceConsentSettings";
 import { AdPersonalizationSettings } from "@/features/AdPersonalizationSettings";
 import { AdPlacementPreferences } from "@/features/AdPlacementPreferences";
 import { friendlyError } from "@/lib/errors";
@@ -363,6 +364,8 @@ export function SettingsPage() {
       <EmailNotificationsSettings />
       <InstallAppCard />
       <PushSettingsCard />
+
+      <VoiceConsentSettings />
 
       <AdPersonalizationSettings />
 
