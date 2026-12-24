@@ -27,19 +27,27 @@ from livekit.plugins import deepgram, elevenlabs, silero
 logger = logging.getLogger("jassim-voice")
 
 
-class NoPrivateFields(logging.Filter):
-    """LiveKit puts what people say in `lk.pii.*` log fields, even in warnings: they are removed."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        for name in [name for name in record.__dict__ if name.startswith("lk.pii")]:
-            del record.__dict__[name]
-        return True
+_make_record = logging.Logger.makeRecord
 
 
-for _name in ("livekit", "livekit.agents"):
-    logging.getLogger(_name).addFilter(NoPrivateFields())
+def _without_speech(self: logging.Logger, *args: Any, **kwargs: Any) -> logging.LogRecord:
+    """LiveKit puts what people say in `lk.pii.*` log fields, even in warnings: they are removed.
 
-REQUIRED = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "DEEPGRAM_API_KEY", "ELEVEN_API_KEY", "DINAR_ELEVEN_VOICE_ID")
+    Done where every logger builds its records. A filter on a parent logger never sees a child's
+    records, and a record factory runs before the extra fields are added.
+    """
+    record = _make_record(self, *args, **kwargs)
+    for name in [name for name in record.__dict__ if name.startswith("lk.pii")]:
+        del record.__dict__[name]
+    return record
+
+
+logging.Logger.makeRecord = _without_speech  # type: ignore[method-assign]
+
+REQUIRED = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "DEEPGRAM_API_KEY", "ELEVEN_API_KEY")
+# «Bilal A», the owner's choice. The app names the voice of each call; this copy must match its default
+# (artifacts/api-server/src/lib/voice-speech.ts; a test compares them).
+DEFAULT_VOICE = "jN2L0WufWIAXnexEWTfh"
 AGENT_NAME = "jassim-live"
 TURN_METHOD = "jassim.turn"
 STOP_METHOD = "jassim.stop"
@@ -73,6 +81,7 @@ def call_settings(metadata: str | None) -> dict[str, Any]:
         raw = {}
     language = raw.get("language")
     terms = raw.get("keyterms")
+    voice = raw.get("voiceId")
     seconds = raw.get("maxSeconds")
 
     def wait(name: str, least: int, most: int, usual: float) -> float:
@@ -81,6 +90,7 @@ def call_settings(metadata: str | None) -> dict[str, Any]:
 
     return {
         "language": language if isinstance(language, str) and re.fullmatch(r"ar(-[A-Z]{2})?", language) else "ar",
+        "voice": voice if isinstance(voice, str) and re.fullmatch(r"[A-Za-z0-9]{10,40}", voice) else DEFAULT_VOICE,
         "keyterms": [t for t in terms if isinstance(t, str) and 0 < len(t) <= 40][:70] if isinstance(terms, list) else [],
         "max_seconds": min(seconds, MAX_CALL_SECONDS) if type(seconds) is int and seconds > 0 else 300,
         "quiet_seconds": wait("quietSeconds", 10, 120, QUIET_SECONDS),
@@ -242,9 +252,28 @@ def make_stt(settings: dict[str, Any]) -> Any:
     )
 
 
-def make_tts() -> Any:
+def zero_retention() -> bool:
+    """The owner's confirmation that ElevenLabs granted this account Zero Retention (Enterprise only)."""
+    return os.environ.get("DINAR_ELEVEN_ZERO_RETENTION", "").strip().lower() == "true"
+
+
+def configuration_problem() -> str | None:
+    """Why the service must not start, by variable name only. Unset and empty are told apart."""
+    unset = [name for name in REQUIRED if name not in os.environ]
+    empty = [name for name in REQUIRED if name in os.environ and not os.environ[name].strip()]
+    said = [f"{label}: {', '.join(names)}" for label, names in (("not set", unset), ("set but empty", empty)) if names]
+    if not zero_retention():
+        said.append("DINAR_ELEVEN_ZERO_RETENTION is not true: what Jassim says is not sent to ElevenLabs")
+    return "; ".join(said) or None
+
+
+def make_tts(voice: str = DEFAULT_VOICE) -> Any:
+    if not zero_retention():
+        raise RuntimeError("ElevenLabs Zero Retention is not confirmed")
     return elevenlabs.TTS(
-        voice_id=os.environ["DINAR_ELEVEN_VOICE_ID"],
+        # Refused by ElevenLabs when the account has no Zero Retention, so nothing is kept by mistake.
+        enable_logging=False,
+        voice_id=voice,
         model=os.environ.get("DINAR_ELEVEN_MODEL") or "eleven_flash_v2_5",
         language="ar",
         api_key=os.environ["ELEVEN_API_KEY"],
@@ -291,7 +320,7 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
         ctx.shutdown(reason="nobody joined")
         return
     budget = Budget(settings["max_seconds"] * CHARS_PER_SECOND_OF_CALL)
-    session = make_session(stt or make_stt(settings), tts or make_tts(), vad or silero.VAD.load(), settings["quiet_seconds"])
+    session = make_session(stt or make_stt(settings), tts or make_tts(settings["voice"]), vad or silero.VAD.load(), settings["quiet_seconds"])
     timings = Timings()
     voice = JassimVoice(ctx.room, caller.identity, budget, timings)
     watch(session, voice, ctx.room, timings)
@@ -433,7 +462,7 @@ async def entrypoint(ctx: JobContext) -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in ("start", "dev"):
-        missing = [name for name in REQUIRED if not os.environ.get(name, "").strip()]
-        if missing:
-            sys.exit(f"missing variables: {', '.join(missing)}")
+        problem = configuration_problem()
+        if problem:
+            sys.exit(f"cannot start: {problem}")
     cli.run_app(server)

@@ -17,6 +17,7 @@ import { randomBytes } from "node:crypto";
 import { AccessToken, RoomAgentDispatch, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { type DailyAllowance, databaseAllowance, LIVE_CALL_USAGE } from "./daily-allowance";
 import { logger } from "./logger";
+import { elevenVoice, elevenZeroRetention } from "./voice-speech";
 import { returnMedia, takeMedia, voiceSavingsEnabled } from "./media-usage";
 import { dialectWords } from "./voice-dialect";
 import { DEEPGRAM_TRANSCRIPTION_MODEL, deepgramLanguage, keyterms, marketTitles } from "./voice-transcription";
@@ -34,6 +35,8 @@ const bounded = (value: string | undefined, fallback: number, max: number) => {
 /** The LiveKit server; undefined unless the switch is on and all three values are usable. */
 export function liveServer(env: NodeJS.ProcessEnv = process.env): { url: string; api: string; key: string; secret: string } | undefined {
   if (env.DINAR_JASSIM_LIVE?.trim().toLowerCase() !== "true" || env.BDINAR_BLOCK_MODEL_CALLS === "1") return undefined;
+  // Jassim speaks in calls through ElevenLabs: without confirmed Zero Retention there is no call button.
+  if (!elevenZeroRetention(env)) return undefined;
   const key = env.LIVEKIT_API_KEY?.trim();
   const secret = env.LIVEKIT_API_SECRET?.trim();
   if (!key || !secret) return undefined;
@@ -107,7 +110,7 @@ export async function startLiveCall(input: { accountId: string; conversationId?:
       emptyTimeout: 30,
       departureTimeout: 10,
       maxParticipants: 2,
-      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds, ...(planned ? BRIEF_SILENCE : {}) }) })],
+      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds, voiceId: elevenVoice(env), ...(planned ? BRIEF_SILENCE : {}) }) })],
     });
   } catch (error) {
     logger.warn({ event: "live_call_room_failed", err: error instanceof Error ? error.name : "unknown" }, "live call could not start");

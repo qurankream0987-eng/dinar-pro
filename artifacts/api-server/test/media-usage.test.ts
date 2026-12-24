@@ -2,11 +2,12 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
-import { accountMediaUsageDaily, db, markets, pool, users } from "@workspace/db";
+import { accountMediaUsageDaily, db, embeddingUsageDaily, markets, pool, users } from "@workspace/db";
 import app from "../src/app";
 import { relevantTools } from "../src/ai/lean-tools";
 import { modelToolDefinitions } from "../src/ai/tool-registry";
 import { startLiveCall, endLiveCall } from "../src/lib/live-call";
+import { databaseAllowance, monthUsed } from "../src/lib/daily-allowance";
 import { mediaLeft, mediaLimits, mediaQuota, mediaUsageReport, returnMedia, takeMedia, voiceSavingsEnabled, withinMediaQuota } from "../src/lib/media-usage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -17,7 +18,7 @@ const userId = person!.id;
 const clear = () => db.delete(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, userId));
 const units = async () => (await db.select().from(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, userId))).reduce((sum, row) => sum + row.units, 0);
 const on = { DINAR_VOICE_SAVINGS: "true" } as NodeJS.ProcessEnv;
-const calls = { ...on, DINAR_JASSIM_LIVE: "true", LIVEKIT_URL: "wss://jassim.livekit.cloud", LIVEKIT_API_KEY: "key", LIVEKIT_API_SECRET: "secret-that-is-long-enough-for-hs256" } as NodeJS.ProcessEnv;
+const calls = { ...on, DINAR_JASSIM_LIVE: "true", DINAR_ELEVEN_ZERO_RETENTION: "true", LIVEKIT_URL: "wss://jassim.livekit.cloud", LIVEKIT_API_KEY: "key", LIVEKIT_API_SECRET: "secret-that-is-long-enough-for-hs256" } as NodeJS.ProcessEnv;
 after(async () => { await clear(); await pool.end(); });
 
 test("MU-1 quotas are settings: replaced one by one, and an unusable value changes nothing", () => {
@@ -103,6 +104,15 @@ test("MU-4 one purchase: refused before it is bought, returned when not used, un
     delete process.env.DINAR_VOICE_SAVINGS;
     delete process.env.DINAR_MEDIA_QUOTAS;
   }
+});
+
+test("MU-7 the provider's month adds its days, and neither another month nor another provider", async () => {
+  const mine = eq(embeddingUsageDaily.endpoint, "MU7");
+  await db.delete(embeddingUsageDaily).where(mine);
+  for (const [provider, day, n] of [["A", "2001-01-31", 5], ["A", "2001-02-01", 10], ["A", "2001-02-09", 20], ["B", "2001-02-09", 40]] as const) await databaseAllowance("MU7", provider, n, 100, day);
+  assert.equal(await monthUsed("MU7", "A", "2001-02-09"), 30);
+  assert.equal(await monthUsed("MU7", "A", "2001-03-01"), 0);
+  await db.delete(embeddingUsageDaily).where(mine);
 });
 
 test("MU-5 the report is for operators only", async () => {

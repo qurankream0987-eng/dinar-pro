@@ -145,7 +145,9 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     fields: [
       c("DINAR_TTS_ENGINE", "محرك الصوت", { options: ["BROWSER", "ELEVENLABS", "AZURE", "GROQ", "PIPER"] }),
       s("ELEVEN_API_KEY", "مفتاح ElevenLabs", { required: false }),
-      c("DINAR_ELEVEN_VOICE_ID", "معرّف الصوت (Voice ID) من ElevenLabs"),
+      c("DINAR_ELEVEN_VOICE_ID", "معرّف الصوت (Voice ID) من ElevenLabs؛ الافتراضي Bilal A"),
+      c("DINAR_ELEVEN_ZERO_RETENTION", "تأكيد تفعيل Zero Retention من ElevenLabs", { options: ["true", "false"] }),
+      c("DINAR_ELEVEN_MONTHLY_CHAR_LIMIT", "سقف أحرف ElevenLabs الشهري (افتراضي 60000)", { format: "integer" }),
       c("DINAR_ELEVEN_DAILY_CHAR_LIMIT", "سقف أحرف ElevenLabs اليومي (افتراضي 2000)", { format: "integer" }),
       s("DINAR_AZURE_SPEECH_KEY", "مفتاح Azure Speech", { required: false }),
       c("DINAR_AZURE_SPEECH_REGION", "منطقة Azure (مثل uaenorth)"),
@@ -155,7 +157,7 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
       c("DINAR_PIPER_TTS_URL", "عنوان خدمة Piper الداخلي"),
       c("DINAR_PIPER_VOICE", "صوت Piper"),
     ],
-    notes: ["ELEVENLABS يحتاج المفتاح ومعرّف الصوت معًا، ويُدفع بالحرف.", "AZURE صوت أردني يُدفع بالحرف، وعند بلوغ السقف ينتقل إلى Piper ثم إلى صوت الجهاز.", "GROQ يستخدم مفتاح Groq نفسه، وإذا تعذّر ينتقل إلى Piper ثم إلى صوت الجهاز. خدمة Piper منفصلة (deploy/piper-tts) ولا تُنشر إلا بموافقة المالك."],
+    notes: ["ELEVENLABS يحتاج المفتاح وتأكيد Zero Retention، ويُدفع بالحرف. الميزة لحسابات Enterprise فقط: لا تضع true قبل تأكيد ElevenLabs.", "AZURE صوت أردني يُدفع بالحرف، وعند بلوغ السقف ينتقل إلى Piper ثم إلى صوت الجهاز.", "GROQ يستخدم مفتاح Groq نفسه، وإذا تعذّر ينتقل إلى Piper ثم إلى صوت الجهاز. خدمة Piper منفصلة (deploy/piper-tts) ولا تُنشر إلا بموافقة المالك."],
   },
   {
     id: "web-search", provider: "Brave / Tavily / Google CSE / SearXNG", purpose: "البحث في الويب داخل المحادثة", status: "CONFIGURABLE",
