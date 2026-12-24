@@ -1,6 +1,6 @@
 /** Jassim Live calls (lib/live-call.ts). Signed-in accounts only; flag DINAR_JASSIM_LIVE. */
 import { randomUUID } from "node:crypto";
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type RequestHandler } from "express";
 import { z } from "zod";
 import { and, eq } from "drizzle-orm";
 import { conversations, db } from "@workspace/db";
@@ -11,6 +11,7 @@ import { BRIEF_SPOKEN_CHARS, endLiveCall, LIVE_CALL_MODEL, liveCallMinutes, live
 import { marketFor } from "../lib/markets";
 import { recordVoiceConsent, voiceConsent, VOICE_NOTICE_VERSION } from "../lib/voice-consent";
 import { accountMediaLimits, mediaUsageReport, voiceSavingsEnabled } from "../lib/media-usage";
+import { currentVoice, MAIN_VOICE, providerVoices, saveVoicePreference, VOICE_KEYS, voiceProfilesEnabled, voiceSample, voiceSettings } from "../lib/voices";
 
 const router: IRouter = Router();
 const StartInput = z.object({ conversationId: z.uuid().optional() }).strict();
@@ -43,6 +44,35 @@ router.put("/ai/voice-consent", requireAuth, async (req, res): Promise<void> => 
   res.set("Cache-Control", "no-store").json(await voiceConsent(req.actor!.id));
 });
 
+/** Voices (lib/voices.ts). Off, these addresses do not exist. */
+const voicesOn: RequestHandler = (_req, res, next) => {
+  if (voiceProfilesEnabled()) next();
+  else res.status(404).json({ error: "هذه الميزة غير متاحة", code: "OFF" });
+};
+router.get("/ai/voices", requireAuth, voicesOn, async (req, res) => {
+  res.set("Cache-Control", "no-store").json(await voiceSettings(req.actor!.id));
+});
+const VoiceInput = z.union([z.object({ voice: z.enum(VOICE_KEYS) }).strict(), z.object({ auto: z.boolean() }).strict()]);
+router.put("/ai/voices", requireAuth, voicesOn, async (req, res) => {
+  await saveVoicePreference(req.actor!.id, VoiceInput.parse(req.body));
+  res.set("Cache-Control", "no-store").json(await voiceSettings(req.actor!.id));
+});
+/** Which voice says the answer to what was just heard. It stores nothing. */
+const HeardInput = z.object({ text: z.string().min(1).max(2_000) }).strict();
+router.post("/ai/voices/next", requireAuth, voicesOn, async (req, res) => {
+  const { voice } = await currentVoice(req.actor!.id, HeardInput.parse(req.body).text);
+  res.set("Cache-Control", "no-store").json({ voice });
+});
+router.get("/ai/voices/:key/sample", requireAuth, voicesOn, async (req, res): Promise<void> => {
+  const key = z.enum(VOICE_KEYS).safeParse(req.params.key);
+  const audio = key.success ? await voiceSample(key.data) : undefined;
+  if (!audio) {
+    res.status(404).json({ error: "معاينة هذا الصوت غير متاحة الآن.", code: "NO_SAMPLE" });
+    return;
+  }
+  res.set({ "Content-Type": "audio/mpeg", "Cache-Control": "private, max-age=86400" }).send(audio);
+});
+
 router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
   if (!liveServer()) {
     res.status(404).json({ error: REFUSED.OFF[1], code: "OFF" });
@@ -69,7 +99,9 @@ router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
     res.status(429).json({ error: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), code: reserved.reason });
     return;
   }
-  const started = await startLiveCall({ accountId: req.actor!.id, conversationId, market, limits }).catch(async (error) => {
+  // A voice is a preference: when it cannot be read, the call still starts, with the main voice.
+  const voices = voiceProfilesEnabled() ? { start: await currentVoice(req.actor!.id).then(({ voice }) => voice, () => MAIN_VOICE), ids: providerVoices() } : undefined;
+  const started = await startLiveCall({ accountId: req.actor!.id, conversationId, market, limits, voices }).catch(async (error) => {
     await settleAiUsage(reserved.reservation.id, { outcome: "PROVIDER_FAILED", providerCalls: 0 }).catch(() => undefined);
     throw error;
   });
@@ -82,7 +114,7 @@ router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
     return;
   }
   const { ok: _ok, ...call } = started;
-  res.set("Cache-Control", "no-store").status(201).json({ ...call, ...(voiceSavingsEnabled() ? { spokenChars: BRIEF_SPOKEN_CHARS } : {}) });
+  res.set("Cache-Control", "no-store").status(201).json({ ...call, ...(voices ? { voiceProfiles: true } : {}), ...(voiceSavingsEnabled() ? { spokenChars: BRIEF_SPOKEN_CHARS } : {}) });
 });
 
 const EndInput = z.object({ room: z.string().regex(/^jassim-[a-f0-9]{24}$/) }).strict();

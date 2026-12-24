@@ -156,7 +156,7 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         room.local_participant.publish_data = AsyncMock()
         session = MagicMock()
         session.on = lambda name: lambda handler: handlers.setdefault(name, handler)
-        agent.watch(session, MagicMock(), room, agent.Timings())
+        agent.watch(session, agent.JassimVoice(room, "c", agent.Budget(10)), room, agent.Timings())
         for kind, recoverable, code in (("stt_error", False, 1008), ("tts_error", True, 500), ("tts_error", True, 1008), ("tts_error", False, 1008)):
             handlers["error"](SimpleNamespace(error=SimpleNamespace(type=kind, recoverable=recoverable, error=SimpleNamespace(status_code=code))))
         await asyncio.sleep(0)
@@ -171,6 +171,65 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
                 with patch.object(agent.elevenlabs, "TTS") as tts:
                     agent.make_tts(voice)
             self.assertEqual((tts.call_args.kwargs["voice_id"], tts.call_args.kwargs["enable_logging"]), (voice, keeps))
+
+    def voices(self):
+        tts = MagicMock()
+        return tts, agent.Voices(tts, {"JASSIM_MAIN": "main000000", "ZARKA": "zarka00000"}, "main000000")
+
+    async def test_the_voice_changes_within_a_call_only_among_the_given_ones(self):
+        tts, voices = self.voices()
+        chat = Chat("جاهز")
+        voice = agent.JassimVoice(chat, "c", agent.Budget(1000), None, voices)
+        for name in ("JASSIM_MAIN", "OTHER", "zarka00000", None, 5, {}):
+            voices.choose(name)
+        tts.update_options.assert_not_called()
+        answer = chat.perform_rpc
+
+        async def named(**call):
+            return json.dumps({**json.loads(await answer(**call)), "voice": "ZARKA"})
+
+        chat.perform_rpc = named
+        self.assertEqual(await spoken(voice, "احكي زرقاوي"), ["جاهز"])
+        tts.update_options.assert_called_once_with(voice_id="zarka00000")
+        self.assertEqual(await spoken(voice, "كمل"), ["جاهز"])
+        self.assertEqual((tts.update_options.call_count, voices.changes), (1, 1), "the same voice is not set again")
+
+    async def test_the_opening_sentence_is_said_in_the_chosen_voice(self):
+        tts, voices = self.voices()
+        voice = agent.JassimVoice(Chat("والباقي.", 0.04), "c", agent.Budget(1000), None, voices)
+        answer = voice.llm_node(heard("سؤال"), [], None)
+        opening = asyncio.ensure_future(anext(answer))
+        await asyncio.sleep(0.01)
+        self.assertFalse(voice.begin("other", "أهلًا.", "ZARKA"))
+        tts.update_options.assert_not_called()
+        self.assertTrue(voice.begin(voice._turn, "أهلًا.", "ZARKA"))
+        tts.update_options.assert_called_once_with(voice_id="zarka00000")
+        await opening
+        await answer.aclose()
+
+    async def test_a_refused_voice_gives_way_to_the_main_one_and_is_not_tried_again(self):
+        handlers, room = {}, MagicMock()
+        room.local_participant.publish_data = AsyncMock()
+        session = MagicMock()
+        session.on = lambda name: lambda handler: handlers.setdefault(name, handler)
+        tts, voices = self.voices()
+        voices.choose("ZARKA")
+        agent.watch(session, agent.JassimVoice(room, "c", agent.Budget(10), None, voices), room, agent.Timings())
+        refused = SimpleNamespace(error=SimpleNamespace(type="tts_error", recoverable=True, error=SimpleNamespace(status_code=1008)))
+        handlers["error"](refused)
+        await asyncio.sleep(0)
+        self.assertEqual(tts.update_options.call_args.kwargs, {"voice_id": "main000000"})
+        room.local_participant.publish_data.assert_not_called()
+        voices.choose("ZARKA")
+        self.assertEqual(tts.update_options.call_count, 2)
+        handlers["error"](refused)
+        await asyncio.sleep(0)
+        room.local_participant.publish_data.assert_called_once()
+
+    def test_the_voices_of_a_call_are_checked(self):
+        given = {"JASSIM_MAIN": "0LJYSB76Qjg4ZYdLRV2l", "bad key": "0LJYSB76Qjg4ZYdLRV2l", "ZARKA": "../v1", "X": 5}
+        self.assertEqual(agent.call_settings(json.dumps({"voices": given}))["voices"], {"JASSIM_MAIN": "0LJYSB76Qjg4ZYdLRV2l"})
+        self.assertEqual(agent.call_settings('{"voices": ["a"]}')["voices"], {})
 
     async def test_no_consent_no_call(self):
         for metadata in ("{}", '{"voiceConsent": "true"}'):
@@ -209,9 +268,9 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
     def test_settings_are_bounded_again(self):
         good = agent.call_settings(json.dumps({"language": "ar-JO", "keyterms": ["هسا", 5, "x" * 41], "maxSeconds": 300}))
-        self.assertEqual(good, {"language": "ar-JO", "keyterms": ["هسا"], "max_seconds": 300, "voice": agent.DEFAULT_VOICE, "consented": False, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
+        self.assertEqual(good, {"language": "ar-JO", "keyterms": ["هسا"], "max_seconds": 300, "voice": agent.DEFAULT_VOICE, "consented": False, "voices": {}, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
         for bad in (None, "", "no", "[]", json.dumps({"language": "en&x=1", "keyterms": "x", "maxSeconds": -1})):
-            self.assertEqual(agent.call_settings(bad), {"language": "ar", "keyterms": [], "max_seconds": 300, "voice": agent.DEFAULT_VOICE, "consented": False, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
+            self.assertEqual(agent.call_settings(bad), {"language": "ar", "keyterms": [], "max_seconds": 300, "voice": agent.DEFAULT_VOICE, "consented": False, "voices": {}, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
         short = agent.call_settings(json.dumps({"quietSeconds": 20, "goodbyeSeconds": 10}))
         self.assertEqual((short["quiet_seconds"], short["goodbye_seconds"]), (20.0, 10.0))
         for bad in ({"quietSeconds": 1, "goodbyeSeconds": 0}, {"quietSeconds": "20", "goodbyeSeconds": True}):

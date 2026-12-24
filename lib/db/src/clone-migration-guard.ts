@@ -204,6 +204,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0128_account_media_usage", sha256: "bcebf9d93a9439b8c38952f28491731ca79df04aa8b2354fa96efe51ec262a1d" },
   // 0129 (2026-12-24, paid extras): one-time purchases and what they still give; usage kinds gain LISTINGS; additive.
   { tag: "0129_paid_extras", sha256: "1c981d40b2f758d7588e79cdd35b784ef11e97432066d451162bc498fdedd5bb" },
+  // 0130 (2026-12-24, voice profiles): account_voice_preferences, the voice an account chose; additive.
+  { tag: "0130_account_voice_preferences", sha256: "ce572896b942d64c51c9e59e2207df98eaac742e313f49c1badab55e74f23b53" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

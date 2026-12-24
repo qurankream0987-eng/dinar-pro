@@ -28,6 +28,7 @@ import {
   messages,
   offers,
   orders,
+  accountVoicePreferences,
   personalMemories,
   personalMemoryControls,
   policyAcceptances,
@@ -492,7 +493,7 @@ const bounded = <T>(rows: T[]) => ({ items: rows.slice(0, EXPORT_LIMIT), truncat
 export async function buildPersonalDataExport(userId: string) {
   const summary = await personalDataSummary(userId);
   const take = EXPORT_LIMIT + 1;
-  const [listingRows, orderRows, messageRows, conversationRows, memoryRows, summaryRows, reportRows, acceptanceRows, locationRows, usageRows, memoryControlRows, importRows] = await Promise.all([
+  const [listingRows, orderRows, messageRows, conversationRows, memoryRows, summaryRows, reportRows, acceptanceRows, locationRows, usageRows, memoryControlRows, importRows, voiceRows] = await Promise.all([
     db.select({ id: offers.id, status: offers.status, marketId: offers.marketId, unitPriceMinor: offers.unitPriceMinor, data: offers.data, createdAt: offers.createdAt }).from(offers).where(eq(offers.sellerId, userId)).orderBy(desc(offers.createdAt)).limit(take),
     db.select().from(orders).where(or(eq(orders.buyerId, userId), eq(orders.sellerId, userId))).orderBy(desc(orders.createdAt)).limit(take),
     db.select({ id: messages.id, conversationId: messages.conversationId, body: messages.body, createdAt: messages.createdAt }).from(messages).where(eq(messages.senderId, userId)).orderBy(desc(messages.createdAt)).limit(take),
@@ -506,6 +507,7 @@ export async function buildPersonalDataExport(userId: string) {
     db.select({ resource: aiUsageCounters.resource, periodStart: aiUsageCounters.periodStart, consumedRequests: aiUsageCounters.consumedRequests, consumedTokens: aiUsageCounters.consumedTokens }).from(aiUsageCounters).where(eq(aiUsageCounters.ownerKey, `user:${userId}`)).limit(take),
     db.select({ control: personalMemoryControls.control, enabled: personalMemoryControls.enabled }).from(personalMemoryControls).where(eq(personalMemoryControls.userId, userId)),
     db.select().from(catalogImports).where(eq(catalogImports.ownerUserId, userId)).orderBy(desc(catalogImports.createdAt)).limit(take),
+    db.select({ voice: accountVoicePreferences.voice, autoAdapt: accountVoicePreferences.autoAdapt }).from(accountVoicePreferences).where(eq(accountVoicePreferences.userId, userId)),
   ]);
   const ownAiConversationIds = conversationRows.filter((row) => row.kind === "AI").map((row) => row.id).slice(0, 100);
   const assistantRows = ownAiConversationIds.length
@@ -528,6 +530,7 @@ export async function buildPersonalDataExport(userId: string) {
     connect:await connectPersonalDataExport(userId,EXPORT_LIMIT),
     policyConsentEvents: await listPolicyConsentEvents(userId),
     personalMemoryControls: memoryControlRows,
+    voicePreference: voiceRows[0] ?? null,
     listings: bounded(listingRows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }))),
     orders: bounded(
       orderRows.map((row) => ({

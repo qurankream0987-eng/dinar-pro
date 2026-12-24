@@ -138,6 +138,7 @@ import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planA
 import { voiceConsent } from "../lib/voice-consent";
 import { transcribe, TranscriptionFailed, transcriptionModels } from "../lib/voice-transcription";
 import { accountMediaLimits, mediaLeft, voiceSavingsEnabled, withinMediaQuota } from "../lib/media-usage";
+import { currentVoice, MAIN_VOICE, voiceProfile, voiceProfilesEnabled } from "../lib/voices";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
@@ -1648,7 +1649,11 @@ router.post("/ai/speech", requireAuth, async (req, res): Promise<void> => {
     return;
   }
   const consented = speechEngine() === "ELEVENLABS" && (await voiceConsent(req.actor!.id)).granted;
-  const speak = () => synthesizeSpeech({ text: parsed.data.text, accountId: req.actor!.id, consented });
+  // The account's voice; when it cannot be read, the main one.
+  const voices = consented && voiceProfilesEnabled()
+    ? [await currentVoice(req.actor!.id).then(({ voice }) => voice, () => MAIN_VOICE), MAIN_VOICE].map((key) => voiceProfile(key).providerVoiceId)
+    : undefined;
+  const speak = () => synthesizeSpeech({ text: parsed.data.text, accountId: req.actor!.id, consented, voices });
   const result = PAID_SPEECH.has(speechEngine())
     ? (await withinMediaQuota({ userId: req.actor!.id, market: await marketFor(req), kind: "READ_ALOUD_CHARS", units: parsed.data.text.trim().length || 1 }, async () => {
         const value = await speak();

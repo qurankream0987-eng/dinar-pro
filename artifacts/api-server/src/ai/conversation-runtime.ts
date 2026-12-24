@@ -9,6 +9,7 @@ import { dealsQuestionTopic, executeConnectReadTurn } from "../connect/conversat
 import { connectSearchPlusEnabled } from "../connect/partners";
 import { businessDirectoryRequest } from "../lib/business-directory";
 import { businessDirectoryTurn } from "./business-directory-turn";
+import { executeVoiceTurn } from "./voice-turn";
 import { executeContactFirstTurn } from "./contact-first-turns";
 import { executeRequestTurn } from "./request-turns";
 import type { DomainSearchProvider } from "../connect/domains";
@@ -827,6 +828,14 @@ export async function executeAiConversationTurn(
         query: { kind: "CONVERSATION", ownerId: context.actorId },
         advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "SERVER" }, prompt: await lastDayReport(),
       } };
+    }
+  }
+  // «احكي زرقاوي»، «إعدادات الصوت»: the voice that speaks, never the answer's author or context.
+  if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const voice = await executeVoiceTurn({ message: context.message, actorId: context.actorId });
+    if (voice) {
+      options.onToolSelected?.(voice.tool);
+      return voice;
     }
   }
   // Batch 2 (A6): capabilities that do not exist yet answer honestly, before any model or search.

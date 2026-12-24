@@ -96,6 +96,8 @@ const COLOR = new RegExp(`^(?:(?:خله|خليه|خليها|خلها|بدي|اب
 const SIZE = /^(?:(?:بدي|ابي|اريد|خله|خليه)\s+)?(?:مقاس|قياس|سايز|size)\s*([a-z]{1,4}|\d{2,3}|صغير|وسط|كبير)$/u;
 const MAX_PRICE = /(?:عادي|ما عندي مشكله|ما في مشكله|لحد|حدي|ميزانيتي|اقصي|بحدود)/u;
 const QUALITY_WORDS = /(?:^|\s)(?:مميز|مميزه|ممتاز|ممتازه|فخم|فخمه|اصلي)(?=\s|$)/gu;
+/** «دورلي على مورد أرخص»، «شوفلي محل أرخص»: said of the current search, it is the same request as «أرخص». */
+const FIND_CHEAPER = /^(?:(?:ممكن|بدي|ابي|اريد)\s+)?(?:(?:دور|دورلي|شوف|شوفلي|لاقي|لاقيلي|جيب|جيبلي|هات|هاتلي|ابحث|في|فيه|عندك)\s+)?(?:لي\s+)?(?:(?:علي|عن)\s+)?(?:(?:مورد|بائع|بايع|محل|متجر|تاجر|واحد|شي|اشي|عرض|سعر)\s+)?(?=ارخص$)/u;
 const CHEAPEST = /^(?:(?:انا\s+)?(?:ابي|اريد|بدي|ابغي)\s+)?(?:ال)?ارخص(?:\s+(?:واحد|شي|شيء|فقط|بس|منهم))*$|(?:^|\s)(?:اهم شي|اهم شيء|المهم|يهمني)\s+(?:ال)?سعر(?:\s|$)|(?:^|\s)السعر\s+فقط(?:\s|$)|^(?:اي\s+واحد|ايهم|ايهن|مين|منو|شنو|انهو|اياهم)\s+(?:فيهم\s+|منهم\s+|فيهن\s+)?(?:ال)?ارخص(?:\s+(?:فيهم|منهم|فيهن|واحد))?$/u;
 /** «رتب الأرخص», «رتبها من الأرخص», «الأرخص أولا», «رتب حسب السعر من الأقل»: the same ranking, so the current filters stay. */
 const CHEAPEST_SORT = /^(?:(?:رتب|رتبها|رتبهم|رتبهن|رتبلي|نظم|نظمها|نظمهم|نظمهن|خلها|خليها)\s+)?(?:(?:حسب|ب)\s*(?:ال)?سعر\s+)?(?:(?:من\s+)?(?:ال)?ارخص|(?:من\s+)?(?:ال)?رخيص|(?:من\s+)?(?:ال)?اقل\s+سعرا?|من\s+(?:ال)?اقل)(?:\s+(?:اولا|اول|الي\s+الاغلي|للاغلي|فالاغلي))?$/u;
@@ -1039,7 +1041,7 @@ export async function executeBuyerTurn(input: {
 
   // Ranking requests on the current list; a leading «لا» or «غلطت» only corrects the previous one.
   // «طيب والأرخص؟»: a discourse lead and an attached «و» before the ranking word are ellipsis.
-  const asked = text.replace(CORRECTION_LEAD, "").replace(/^(?:(?:طيب|طب|اوكي|تمام|يعني)\s+)?و?(?=(?:ال)?(?:ارخص|افضل|احسن)(?:\s|$))/u, "");
+  const asked = text.replace(CORRECTION_LEAD, "").replace(/^(?:(?:طيب|طب|اوكي|تمام|يعني)\s+)?و?(?=(?:ال)?(?:ارخص|افضل|احسن)(?:\s|$))/u, "").replace(FIND_CHEAPER, "");
   const ranking: BuyerRanking | undefined = CONDITION_FIRST.test(asked)
     ? "CONDITION_FIRST"
     : CHEAPEST.test(asked) || CHEAPEST_SORT.test(asked)

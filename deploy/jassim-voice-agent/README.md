@@ -84,3 +84,11 @@ To update packages, edit `requirements.in` and run
   finished act. The rest is spoken after the server has checked the answer; if the checked answer differs, it is spoken whole.
 - After 1.2 seconds without words Jassim says a short waiting phrase, and another after 7 more seconds. Each is flushed:
   without `FlushSentinel` the voice library holds a single sentence until the next one arrives.
+
+## Voices (`DINAR_VOICE_PROFILES` in the app)
+
+The app sends the call's voices, by name, when the call starts, and names one with each answer. The list is
+in `artifacts/api-server/src/lib/voices.ts`. Every sentence opens its own ElevenLabs stream, so
+`TTS.update_options(voice_id=…)` changes the voice from the next sentence, in the same call; a sentence being
+spoken ends in the voice it began with. A voice that ElevenLabs refuses gives way to the main one for the rest
+of the call. Publish this service before turning the flag on: an older one keeps a single voice.

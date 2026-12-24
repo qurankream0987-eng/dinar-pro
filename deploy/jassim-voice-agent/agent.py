@@ -107,6 +107,13 @@ def call_settings(metadata: str | None) -> dict[str, Any]:
     voice = raw.get("voiceId")
     seconds = raw.get("maxSeconds")
 
+    voices = raw.get("voices")
+    voices = {
+        key: value
+        for key, value in (voices.items() if isinstance(voices, dict) else ())
+        if re.fullmatch(r"[A-Z0-9_]{2,20}", key) and isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9]{10,40}", value)
+    }
+
     def wait(name: str, least: int, most: int, usual: float) -> float:
         value = raw.get(name)
         return float(value) if type(value) is int and least <= value <= most else usual
@@ -114,6 +121,8 @@ def call_settings(metadata: str | None) -> dict[str, Any]:
     return {
         "language": language if isinstance(language, str) and re.fullmatch(r"ar(-[A-Z]{2})?", language) else "ar",
         "voice": voice if isinstance(voice, str) and re.fullmatch(r"[A-Za-z0-9]{10,40}", voice) else DEFAULT_VOICE,
+        # The voices this call may use by name, the main one first. Empty: one voice for the whole call.
+        "voices": dict(list(voices.items())[:8]),
         "consented": raw.get("voiceConsent") is True,
         "keyterms": [t for t in terms if isinstance(t, str) and 0 < len(t) <= 40][:70] if isinstance(terms, list) else [],
         "max_seconds": min(seconds, MAX_CALL_SECONDS) if type(seconds) is int and seconds > 0 else 300,
@@ -134,6 +143,36 @@ class Budget:
             return ""
         self.left -= len(text)
         return text
+
+
+class Voices:
+    """The voice of the next words. The app names it; only voices given at the call's start are used.
+
+    Every sentence opens its own stream, so a change is heard from the next sentence, in the same call.
+    """
+
+    def __init__(self, tts: Any, known: dict[str, str], speaking: str) -> None:
+        self._tts, self._known, self._speaking = tts, dict(known), speaking
+        self.changes = 0
+
+    def _use(self, voice: str) -> None:
+        self._tts.update_options(voice_id=voice)
+        self._speaking = voice
+
+    def choose(self, name: Any) -> None:
+        voice = self._known.get(name) if isinstance(name, str) else None
+        if voice and voice != self._speaking:
+            self._use(voice)
+            self.changes += 1
+
+    def fall_back(self) -> bool:
+        """The provider refused this voice: the main one speaks for the rest of the call."""
+        main = next(iter(self._known.values()), None)
+        if main is None or self._speaking == main:
+            return False
+        self._known = {name: voice for name, voice in self._known.items() if voice != self._speaking}
+        self._use(main)
+        return True
 
 
 class NoModel(llm.LLM):
@@ -179,12 +218,13 @@ def only_stop(text: str) -> bool:
 
 
 class JassimVoice(Agent):
-    def __init__(self, room: rtc.Room, caller: str, budget: Budget, timings: Timings | None = None) -> None:
+    def __init__(self, room: rtc.Room, caller: str, budget: Budget, timings: Timings | None = None, voices: Voices | None = None) -> None:
         super().__init__(instructions="")
         self._room = room
         self._caller = caller
         self._budget = budget
         self._timings = timings or Timings()
+        self.voices = voices or Voices(None, {}, "")
         self._turn = ""
         self._late: asyncio.Task[None] | None = None
         self._first: asyncio.Future[str] | None = None
@@ -205,6 +245,9 @@ class JassimVoice(Agent):
         try:
             answer = json.loads(await self._rpc(TURN_METHOD, {"id": turn, "text": text[:2000]}, TURN_TIMEOUT))
             speech = answer.get("speech") if isinstance(answer, dict) else None
+            # A newer sentence chooses its own voice.
+            if turn == self._turn and isinstance(answer, dict):
+                self.voices.choose(answer.get("voice"))
             self._timings.add("jassim_answer", time.monotonic() - started)
             return speech.strip()[:MAX_ANSWER_CHARS] if isinstance(speech, str) and speech.strip() else ""
         except (rtc.RpcError, ValueError) as error:
@@ -268,10 +311,11 @@ class JassimVoice(Agent):
             if not given:
                 self._late = asyncio.create_task(self._speak_late(turn, asking))
 
-    def begin(self, turn: str, text: str) -> bool:
+    def begin(self, turn: str, text: str, voice: Any = None) -> bool:
         """The answer's first sentence, while the rest is being written. False: say it with the rest."""
         if turn != self._turn or self._first is None or self._first.done() or not text or not self._budget.take(text):
             return False
+        self.voices.choose(voice)
         self._first.set_result(text)
         return True
 
@@ -365,9 +409,10 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
         ctx.shutdown(reason="nobody joined")
         return
     budget = Budget(settings["max_seconds"] * CHARS_PER_SECOND_OF_CALL)
-    session = make_session(stt or make_stt(settings), tts or make_tts(settings["voice"]), vad or silero.VAD.load(), settings["quiet_seconds"])
+    tts = tts or make_tts(settings["voice"])
+    session = make_session(stt or make_stt(settings), tts, vad or silero.VAD.load(), settings["quiet_seconds"])
     timings = Timings()
-    voice = JassimVoice(ctx.room, caller.identity, budget, timings)
+    voice = JassimVoice(ctx.room, caller.identity, budget, timings, Voices(tts, settings["voices"], settings["voice"]))
     watch(session, voice, ctx.room, timings)
     session.on("close", lambda _event: ctx.shutdown(reason="call ended"))
     answered_at = time.monotonic()
@@ -415,7 +460,7 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
         timer.cancel()
         if waiting:
             waiting.cancel()
-        logger.info("call summary %s", json.dumps(call_summary(session, timings, time.monotonic() - answered_at)))
+        logger.info("call summary %s", json.dumps({**call_summary(session, timings, time.monotonic() - answered_at), "voice_changes": voice.voices.changes}))
 
     ctx.add_shutdown_callback(finish)
 
@@ -455,6 +500,12 @@ def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Ti
         if silent or getattr(error, "type", "") != "tts_error":
             return
         if not error.recoverable or getattr(error.error, "status_code", None) == 1008:
+            if voice.voices.fall_back():
+                logger.warning("voice refused: the main voice speaks instead")
+                # LiveKit tries a recoverable one again by itself, now with the main voice.
+                if not error.recoverable:
+                    tell({"type": "voice_failed"})
+                return
             silent = True
             tell({"type": "voice_failed"})
 
@@ -491,7 +542,7 @@ def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Ti
     @room.local_participant.register_rpc_method(FIRST_METHOD)
     async def first(data: rtc.RpcInvocationData) -> str:
         said = json.loads(data.payload)
-        spoken = data.caller_identity == voice._caller and voice.begin(str(said["id"]), str(said["text"])[:200].strip())
+        spoken = data.caller_identity == voice._caller and voice.begin(str(said["id"]), str(said["text"])[:200].strip(), said.get("voice"))
         return json.dumps({"spoken": spoken})
 
     @room.local_participant.register_rpc_method(HUSH_METHOD)

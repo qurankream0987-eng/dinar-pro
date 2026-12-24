@@ -518,5 +518,9 @@
   {
     "tag": "0129_paid_extras",
     "sha256": "1c981d40b2f758d7588e79cdd35b784ef11e97432066d451162bc498fdedd5bb"
+  },
+  {
+    "tag": "0130_account_voice_preferences",
+    "sha256": "ce572896b942d64c51c9e59e2207df98eaac742e313f49c1badab55e74f23b53"
   }
 ]
