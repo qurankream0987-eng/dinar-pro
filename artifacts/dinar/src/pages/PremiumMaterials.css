@@ -893,7 +893,14 @@
   border-color: rgb(242 184 75 / .55);
   box-shadow: 0 0 16px rgb(56 189 248 / .18);
 }
-.dinar-composer-wave-pill[data-active] { border-color: rgb(56 189 248 / .9); background: rgb(56 189 248 / .24); box-shadow: 0 0 16px rgb(56 189 248 / .35); }
+/* A call under way: red and gold. */
+.dinar-composer-wave-pill[data-active], .dinar-composer-wave-pill[data-active]:hover:not(:disabled) {
+  border-color: #f3c14b;
+  background: linear-gradient(135deg, #d3303d, #8f1420);
+  box-shadow: 0 0 0 1px rgb(243 193 75 / .35), 0 0 18px rgb(211 48 61 / .55);
+  color: #ffd978;
+}
+.dinar-composer-wave-pill[data-active] rect { fill: #ffd978; }
 .dinar-composer-wave-pill:focus-visible { outline: 2px solid rgb(var(--chat-gold) / .8); outline-offset: 2px; }
 .dinar-composer-wave-pill:disabled { opacity: .45; cursor: default; }
 @media (max-width: 639px) {
