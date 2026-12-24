@@ -68,7 +68,8 @@ import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
 import { PremiumAdsPlanRequired } from "../lib/premium-ads-gate";
 import { premiumAdsRefusalTurn } from "./premium-ads-turn";
 import { plansCardPrompt, plansCardView, usageCardPrompt, usageCardView, usageProjection } from "./usage-turn";
-import { AI_USAGE_QUESTION } from "./usage-intent";
+import { AI_USAGE_QUESTION, EXTRAS_QUESTION } from "./usage-intent";
+import { listingLimitsEnabled, paidExtrasEnabled } from "../lib/paid-extras";
 import { resumeConversationDraftById } from "./draft-actions";
 import type { ToolResult } from "./tool-registry";
 import { businessIntent, isPossibleBusinessMessage, normalizeBusinessText, type BusinessIntent } from "./business-intent";
@@ -1392,7 +1393,7 @@ export async function aiUsageCardTurn(actorId: string, market: Market, question:
 }
 
 async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market, latest: CommerceQuery | undefined): Promise<Turn | null> {
-  if (P.aiUsage.test(text)) {
+  if (P.aiUsage.test(text) || ((paidExtrasEnabled() || listingLimitsEnabled()) && EXTRAS_QUESTION.test(text))) {
     const question = /تتجدد|يتجدد|تنتجدد/u.test(text) ? "RENEWAL" : /(?:وقف|توقف|يوقف|ما\s+يرد|ما\s+يشتغل)/u.test(text) ? "WHY_STOPPED" : "SUMMARY";
     const view = await usageCardView(actorId, market);
     const sufficiency = /(?:يكفي|يكفيني|بيكفي|بيكفيني|يوصلني|يكمل\s+معي|يلحقني)/u.test(text)

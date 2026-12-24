@@ -4,6 +4,7 @@
  * explain usage, and ordinary marketplace actions never depend on an AI allowance.
  */
 import { subscriptionBillingStatus } from "../lib/subscription-billing";
+import { extrasView } from "../lib/paid-extras";
 import { subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
 import { aiUsagePolicyFor, aiUsageSummary, globalGuardOpen, periodForTier, type AiUsageRefusal, type AiUsageSummary } from "../lib/ai-usage";
@@ -104,11 +105,12 @@ async function providerStatus(market: CardMarket): Promise<"AVAILABLE" | "NOT_CO
 
 export async function usageCardView(actorId: string, market: CardMarket) {
   const owner = { kind: "USER" as const, userId: actorId, market };
-  const [summary, guardOpen, provider, subscription] = await Promise.all([
+  const [summary, guardOpen, provider, subscription, extras] = await Promise.all([
     aiUsageSummary(owner),
     globalGuardOpen(market),
     providerStatus(market),
     getBusinessStatus(actorId, market as Parameters<typeof getBusinessStatus>[1]),
+    extrasView(actorId, market as Parameters<typeof extrasView>[1]),
   ]);
   const zone = summary.period.timeZone;
   return {
@@ -128,6 +130,7 @@ export async function usageCardView(actorId: string, market: CardMarket) {
     subscription: { statusLabel: subscription.statusLabel, ...("planName" in subscription ? { planName: subscription.planName, currentPeriodEnd: subscription.currentPeriodEnd } : {}) },
     costNote: "لا تُحتسب عليك تكلفة مالية لكل طلب؛ الاستخدام يُقاس بعدد الطلبات والرموز ضمن حصة باقتك.",
     essentials: ESSENTIALS_STILL_AVAILABLE,
+    ...(extras ? { extras } : {}),
   };
 }
 export type UsageCardView = Awaited<ReturnType<typeof usageCardView>>;
@@ -142,6 +145,9 @@ export function usageCardPrompt(view: UsageCardView, question: "SUMMARY" | "RENE
       : []),
     `معالجة الذكاء (الرموز): ${view.tokens.used.toLocaleString("en-US")} من ${view.tokens.limit.toLocaleString("en-US")}${view.tokens.percent !== null ? ` (${view.tokens.percent}%)` : ""}.`,
     `تتجدد الحصة في ${view.renewsAtLabel}.`,
+    ...(view.extras?.listings ? [`إعلاناتك هذا الشهر: متبقٍ ${view.extras.listings.left} (حد باقتك ${view.extras.listings.limit}). منتجات Connect والمستوردة من PDF لا تُحسب.`] : []),
+    ...(view.extras?.topupLeft ? [`متبقٍ من الشحن: ${view.extras.topupLeft}.`] : []),
+    ...(view.extras?.suggestion ? [view.extras.suggestion] : []),
   ];
   if (question === "RENEWAL") return [`تتجدد حصتك في ${view.renewsAtLabel} (بداية ${view.periodLabel} جديد).`, lines[0]!].join("\n");
   if (question === "WHY_STOPPED") {

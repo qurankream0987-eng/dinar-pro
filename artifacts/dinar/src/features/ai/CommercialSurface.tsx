@@ -6,6 +6,7 @@ import { ComposedSurfaceView } from "./surface/ComposedSurface";
 import { plansSurface, usageSurface } from "./surface/adapters";
 import { FactList, UsageMeter, factRows } from "./surface/primitives";
 import { BusinessCardSurface } from "./BusinessCardSurface";
+import { PaidExtras } from "./PaidExtras";
 import { CampaignBuilder, PlacementCampaignResults } from "./CampaignBuilder";
 
 export { COMMERCIAL_SURFACES, normalizeCommercial, type CommercialPayload } from "./commercial-types";
@@ -19,7 +20,7 @@ function ProductFacts({product}:{product:CommercialProduct}) { return <div class
 export function CommercialSurface({commerce,active,onSend}:{commerce:CommercialPayload;active:boolean;onSend?:(text:string)=>void}) {
   const [amount,setAmount] = useState("");
   // AI usage and plans are composed from the shared primitives; the rest keeps its own layout.
-  if (commerce.usage && commerce.view === "AI_USAGE" && !commerce.action) return <ComposedSurfaceView surface={usageSurface(commerce.usage)} active={active} onSend={onSend}/>;
+  if (commerce.usage && commerce.view === "AI_USAGE" && !commerce.action) return <><ComposedSurfaceView surface={usageSurface(commerce.usage)} active={active} onSend={onSend}/>{commerce.usage.extras && <PaidExtras extras={commerce.usage.extras} active={active} onSend={onSend}/>}</>;
   if (commerce.business && commerce.view === "BUSINESS_PROFILE") return <BusinessCardSurface business={commerce.business} active={active} onSend={onSend}/>;
   if (commerce.aiPlans && commerce.view === "AI_PLANS" && !commerce.action) return <ComposedSurfaceView surface={plansSurface(commerce.aiPlans)} active={active} onSend={onSend}/>;
   const send = active ? onSend : undefined;

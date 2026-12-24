@@ -11,6 +11,9 @@ const ALLOWANCE_QUESTION =
 // Shared with deterministic commerce routing as well as model re-entry guards.
 export const AI_USAGE_QUESTION = new RegExp(`${ALLOWANCE_QUESTION.source}|(?:خلص|انتهي|نفد)\\s+(?:ال)?رصيد(?:ي)?\\s+(?:من\\s+)?(?:ال)?(?:رسائل|رسائلي|محادثات)(?:\\s|$)`, "u");
 
+/** «باقة الشحن», «زيادة إعلانات»: never plain «شحن», which is delivery. Asked only while the extras are on. */
+export const EXTRAS_QUESTION = /باق(?:ه|ة)\s+(?:ال)?شحن|(?:بدي|ابي|كيف|ممكن)?\s*اشحن\s+(?:رصيدي|باقتي|دقائقي|حصتي|جاسم)|(?:زياد(?:ه|ة)|زيد|زود)\s+(?:لي\s+)?(?:عدد\s+)?(?:ال)?اعلانات|اعلانات\s+(?:اضافيه|زياده)|كم\s+(?:باقي\s+(?:لي\s+)?)?(?:ال)?اعلان(?:ات)?\s+(?:باقي|بقي|متبقي)/u;
+
 export function normalizeUsageText(message: string): string {
   return foldArabicLetters(normalizeDigits(message))
     .toLowerCase()

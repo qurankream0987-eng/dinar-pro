@@ -147,7 +147,7 @@ export async function importConnectOffer(input: { actorId: string; market: Marke
     imageUrls: body.imageUrls,
     contactPhone: null,
     ...(body.sharePhone ? { contactSharing: { phone: true, whatsapp: false } } : {}),
-  }, listingId);
+  }, listingId, { fromConnect: true });
   // 200 = the listing write replayed a concurrent click's publish: same listing, no second audit.
   if (created.status !== 201) return { result: "ALREADY_IMPORTED" as const, listingId: created.listing.id };
   await db.insert(marketAudit).values({

@@ -1,3 +1,4 @@
+import { withinListingLimit } from "../lib/paid-extras";
 import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
 import { cartDealsTurnText, openCartDeals } from "../lib/cart-deals";
 import { recordListingView } from "../lib/listing-views";
@@ -386,6 +387,8 @@ router.get("/listings/:id", async (req, res) => {
 export type TrustedListingContext = {
   /** Passed only by server services after business authorization; never read from a request body. */
   businessId?: string;
+  /** A Connect store's product: never counted in the monthly listing allowance (owner decision). */
+  fromConnect?: boolean;
   tx?: Parameters<Parameters<typeof db.transaction>[0]>[0] | typeof db;
 };
 
@@ -535,7 +538,9 @@ export async function createListingForActor(
         )
       : undefined;
     await makeListingPhotosPublic(finalPhotoPaths, actor.id);
-    const [published] = await executor
+    const published = await withinListingLimit(
+      { sellerId: actor.id, market, imported: trusted?.fromConnect === true || Boolean((row.data as Record<string, unknown>).catalogImport), executor: trusted?.tx },
+      async () => (await executor
       .update(offers)
       .set({
         status: "PUBLISHED",
@@ -549,7 +554,8 @@ export async function createListingForActor(
           eq(offers.status, "DRAFT"),
         ),
       )
-      .returning();
+      .returning())[0],
+    );
     if (published) {
       await enqueuePublishedOfferEmailsBestEffort(executor, published, market);
       return published;

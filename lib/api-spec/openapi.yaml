@@ -2531,6 +2531,22 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+  /account/extras/checkout:
+    post:
+      operationId: startAccountExtraCheckout
+      tags: [commercial]
+      summary: "One-time extra on top of the plan (404 while DINAR_PAID_EXTRAS is off); grants nothing until a verified provider event"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AccountExtraCheckoutInput" }
+      responses:
+        "201":
+          description: The provider's payment page
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommercialJsonObject" }
   /business/subscription-checkout/{subscriptionId}:
     get:
       operationId: getBusinessSubscriptionCheckout
@@ -6097,6 +6113,12 @@ components:
       additionalProperties: false
       properties:
         title: { type: string, minLength: 1, maxLength: 80 }
+    AccountExtraCheckoutInput:
+      type: object
+      required: [product]
+      additionalProperties: false
+      properties:
+        product: { type: string, enum: [VOICE_TOPUP, EXTRA_LISTINGS] }
     AiConversationCopyInput:
       type: object
       additionalProperties: false

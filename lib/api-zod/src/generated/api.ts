@@ -7551,6 +7551,16 @@ export const StartBusinessSubscriptionCheckoutResponse = zod.record(zod.string()
 
 
 /**
+ * @summary One-time extra on top of the plan (404 while DINAR_PAID_EXTRAS is off); grants nothing until a verified provider event
+ */
+export const StartAccountExtraCheckoutBody = zod.object({
+  "product": zod.enum(['VOICE_TOPUP', 'EXTRA_LISTINGS'])
+})
+
+export const StartAccountExtraCheckoutResponse = zod.record(zod.string(), zod.unknown()).describe('Commercial economy request/response object; bodies are validated strictly on the server and never accept owners, prices, balances or paid flags.')
+
+
+/**
  * @summary The buyer's own checkout state after returning from Whop (server record; 404 for others)
  */
 export const GetBusinessSubscriptionCheckoutParams = zod.object({

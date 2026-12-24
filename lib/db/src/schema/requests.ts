@@ -188,13 +188,61 @@ export const accountMediaUsageDaily = pgTable(
     day: date("day").notNull(),
     kind: text("kind").notNull(),
     units: integer("units").default(0).notNull(),
+    /** How many of them came from a paid extra, not from the plan (migration 0129). */
+    extraUnits: integer("extra_units").default(0).notNull(),
     estimatedCostMicros: bigint("estimated_cost_micros", { mode: "number" }).default(0).notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
   (t) => [
     primaryKey({ name: "account_media_usage_daily_pk", columns: [t.userId, t.day, t.kind] }),
     index("account_media_usage_daily_day_idx").on(t.day),
-    check("account_media_usage_daily_kind_valid", sql`${t.kind} IN ('CALL_SECONDS','VOICE_MESSAGES','READ_ALOUD_CHARS','WEB_SEARCHES')`),
+    check("account_media_usage_daily_kind_valid", sql`${t.kind} IN ('CALL_SECONDS','VOICE_MESSAGES','READ_ALOUD_CHARS','WEB_SEARCHES','LISTINGS')`),
+    check("account_media_usage_daily_extra_valid", sql`${t.extraUnits} >= 0 AND ${t.extraUnits} <= ${t.units}`),
     check("account_media_usage_daily_counts_valid", sql`${t.units} >= 0 AND ${t.estimatedCostMicros} >= 0`),
+  ],
+);
+
+/** One-time purchases on top of a plan (migration 0129). A row gives nothing until it is PAID. */
+export const accountExtraPurchases = pgTable(
+  "account_extra_purchases",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    marketId: text("market_id").notNull().references(() => markets.id),
+    product: text("product").notNull(),
+    priceMinor: integer("price_minor").notNull(),
+    currencyCode: text("currency_code").notNull(),
+    minorUnitScale: integer("minor_unit_scale").notNull(),
+    status: text("status").default("PENDING").notNull(),
+    providerKey: text("provider_key").notNull(),
+    providerCheckoutId: text("provider_checkout_id"),
+    paidAt: timestamp("paid_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("account_extra_purchases_user_idx").on(t.userId, t.product, t.status),
+    check("account_extra_purchases_product_valid", sql`${t.product} IN ('VOICE_TOPUP','EXTRA_LISTINGS')`),
+    check("account_extra_purchases_status_valid", sql`${t.status} IN ('PENDING','PAID','REFUNDED','DISPUTED')`),
+    check("account_extra_purchases_price_valid", sql`${t.priceMinor} > 0 AND ${t.minorUnitScale} BETWEEN 0 AND 3`),
+  ],
+);
+
+/** What a paid purchase still gives, per kind, until it expires. */
+export const accountExtraGrants = pgTable(
+  "account_extra_grants",
+  {
+    purchaseId: text("purchase_id").notNull().references(() => accountExtraPurchases.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    units: integer("units").notNull(),
+    used: integer("used").default(0).notNull(),
+    validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "account_extra_grants_pk", columns: [t.purchaseId, t.kind] }),
+    index("account_extra_grants_user_idx").on(t.userId, t.kind, t.validUntil),
+    check("account_extra_grants_kind_valid", sql`${t.kind} IN ('CALL_SECONDS','VOICE_MESSAGES','READ_ALOUD_CHARS','WEB_SEARCHES','LISTINGS')`),
+    check("account_extra_grants_counts_valid", sql`${t.units} >= 0 AND ${t.used} >= 0 AND ${t.used} <= ${t.units}`),
   ],
 );

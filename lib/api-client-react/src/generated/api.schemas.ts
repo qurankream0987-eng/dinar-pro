@@ -2675,6 +2675,18 @@ export interface AiConversationRenameInput {
   title: string;
 }
 
+export type AccountExtraCheckoutInputProduct = typeof AccountExtraCheckoutInputProduct[keyof typeof AccountExtraCheckoutInputProduct];
+
+
+export const AccountExtraCheckoutInputProduct = {
+  VOICE_TOPUP: 'VOICE_TOPUP',
+  EXTRA_LISTINGS: 'EXTRA_LISTINGS',
+} as const;
+
+export interface AccountExtraCheckoutInput {
+  product: AccountExtraCheckoutInputProduct;
+}
+
 export interface AiConversationCopyInput {
   /** Optional USER message to edit; only earlier text messages are copied into the new branch */
   beforeMessageId?: string;
