@@ -50,3 +50,21 @@ test("AG-02 set: every page and API needs the credentials; probes and signed web
     delete process.env.DINAR_DEPLOYMENT_ENV;
   }
 });
+
+test("AG-03 passing once is remembered by a signed cookie, so a wrong account password does not bring the gate back", async () => {
+  process.env.ACCEPTANCE_GATE_PASSWORD = "gate-test-password";
+  const withCookie = async (cookie: string) => (await fetch(`${origin}/api/markets`, { headers: { cookie } })).status;
+  try {
+    assert.equal((await get("/api/markets", basic("acceptance", "wrong"))).headers.get("set-cookie"), null);
+    const set = (await get("/api/markets", basic("acceptance", "gate-test-password"))).headers.getSetCookie().find((value) => value.startsWith("jassim_acceptance_gate="))!;
+    assert.match(set, /HttpOnly; SameSite=Lax/u);
+    assert.doesNotMatch(set, /gate-test-password/u);
+    const held = set.split(";")[0]!;
+    assert.notEqual(await withCookie(`other=1; ${held}`), 401);
+    const [expires, signature] = held.split("=")[1]!.split(".") as [string, string];
+    assert.equal(await withCookie(`jassim_acceptance_gate=${Number(expires) + 1000}.${signature}`), 401, "its expiry cannot be moved");
+    assert.equal(await withCookie(`jassim_acceptance_gate=1000000000000.${signature}`), 401);
+    process.env.ACCEPTANCE_GATE_PASSWORD = "changed-password";
+    assert.equal(await withCookie(held), 401, "void when the password changes");
+  } finally { delete process.env.ACCEPTANCE_GATE_PASSWORD; }
+});
