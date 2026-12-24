@@ -149,7 +149,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
   };
   const leaving = () => finish();
   try {
-    const [{ Room, RoomEvent, Track }, started] = await Promise.all([import("livekit-client"), api("/ai/live/calls", "POST", { conversationId: chat.conversationId() })]);
+    const [{ DisconnectReason, Room, RoomEvent, Track }, started] = await Promise.all([import("livekit-client"), api("/ai/live/calls", "POST", { conversationId: chat.conversationId() })]);
     call = started as NonNullable<typeof call>;
     const room = new Room({ adaptiveStream: false, dynacast: false });
     const audio: HTMLMediaElement[] = [];
@@ -206,11 +206,16 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
       if (event.type === "interrupted") show("INTERRUPTED");
       if (event.type === "resumed") show("SPEAKING");
     });
-    room.on(RoomEvent.Reconnecting, () => { before = phase; show("RECONNECTING"); });
-    room.on(RoomEvent.Reconnected, () => show(before === "RECONNECTING" ? "LISTENING" : before));
+    const lost = () => { if (phase !== "RECONNECTING") { before = phase; show("RECONNECTING"); } };
+    room.on(RoomEvent.SignalReconnecting, lost);
+    room.on(RoomEvent.Reconnecting, lost);
+    room.on(RoomEvent.Reconnected, () => { if (phase === "RECONNECTING") show(before === "SPEAKING" || before === "THINKING" ? before : "LISTENING"); });
     // Leaving before a word means the voice service could not work (a wrong key, say), not a finished call.
     room.on(RoomEvent.ParticipantDisconnected, () => finish(greeted ? undefined : NO_SERVICE));
-    room.on(RoomEvent.Disconnected, () => finish());
+    room.on(RoomEvent.Disconnected, (reason) => {
+      const closed = reason === DisconnectReason.ROOM_DELETED || reason === DisconnectReason.CLIENT_INITIATED;
+      finish(closed ? undefined : "انقطع الاتصال وانتهت المكالمة. محادثتك محفوظة.");
+    });
     window.addEventListener("pagehide", leaving);
     await room.connect(call.url, call.token);
     if (ended) return { mute: () => undefined, hush: () => undefined, end: () => undefined, level: () => ({ caller: 0, jassim: 0 }) };
