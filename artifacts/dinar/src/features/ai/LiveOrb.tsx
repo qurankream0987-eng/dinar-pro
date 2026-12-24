@@ -60,7 +60,7 @@ function program(gl: WebGLRenderingContext): WebGLProgram | null {
 }
 
 /** The ball follows the real loudness. Without WebGL the still ball drawn in CSS stays. */
-export function LiveOrb({ levels, mood, large }: { levels: () => Levels; mood: OrbMood; large: boolean }) {
+export function LiveOrb({ levels, mood }: { levels: () => Levels; mood: OrbMood }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const now = useRef({ levels, mood });
   now.current = { levels, mood };
@@ -77,7 +77,7 @@ export function LiveOrb({ levels, mood, large }: { levels: () => Levels; mood: O
     gl.vertexAttribPointer(gl.getAttribLocation(made, "a"), 2, gl.FLOAT, false, 0, 0);
     const at = Object.fromEntries(["size", "flow", "beat", "caller", "jassim", "ball"].map((name) => [name, gl.getUniformLocation(made, name)]));
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let frame = 0, last = 0, flow = 0, beat = 0, caller = 0, jassim = 0;
+    let frame = 0, last = 0, breath = 0, flow = 0, beat = 0, caller = 0, jassim = 0;
     const draw = (time: number) => {
       frame = requestAnimationFrame(draw);
       // Thirty pictures a second are enough for smoke and spare the phone's battery.
@@ -93,12 +93,14 @@ export function LiveOrb({ levels, mood, large }: { levels: () => Levels; mood: O
       const still = is === "MUTED" && jassim < 0.02;
       flow += passed * (still ? 0 : (is === "THINK" ? 0.12 : 0.3) + caller * 1.1 + jassim * 0.7) * (calm ? 0.3 : 1);
       beat += passed * (still ? 0 : jassim * 5) * (calm ? 0.3 : 1);
+      // While an answer is prepared the ball breathes: a mood, not a loudness.
+      breath = follow(breath, is === "THINK" && !calm ? 1 : 0);
       const scale = Math.min(window.devicePixelRatio || 1, 1.5);
       const width = Math.round(node.clientWidth * scale), height = Math.round(node.clientHeight * scale);
       if (!width || !height) return;
       if (node.width !== width || node.height !== height) { node.width = width; node.height = height; gl.viewport(0, 0, width, height); }
       gl.uniform2f(at.size!, width, height);
-      for (const [name, value] of Object.entries({ flow, beat, caller, jassim, ball: 0.32 })) gl.uniform1f(at[name]!, value);
+      for (const [name, value] of Object.entries({ flow, beat, caller, jassim, ball: 0.32 * (1 + 0.05 * breath * Math.sin(time / 420)) })) gl.uniform1f(at[name]!, value);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
     frame = requestAnimationFrame(draw);
@@ -106,5 +108,5 @@ export function LiveOrb({ levels, mood, large }: { levels: () => Levels; mood: O
     node.addEventListener("webglcontextlost", lost);
     return () => { cancelAnimationFrame(frame); node.removeEventListener("webglcontextlost", lost); gl.getExtension("WEBGL_lose_context")?.loseContext(); };
   }, []);
-  return <canvas ref={canvas} aria-hidden data-testid="live-orb" className="jc-live-orb" data-large={large || undefined} />;
+  return <canvas ref={canvas} aria-hidden data-testid="live-orb" className="jc-live-orb" />;
 }

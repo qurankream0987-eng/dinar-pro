@@ -350,6 +350,7 @@ export default function AiPage() {
   const [catalogImportOn, setCatalogImportOn] = useState(false);
   const [liveOffered, setLiveOffered] = useState(false);
   const [calling, setCalling] = useState(false);
+  const [callMuted, setCallMuted] = useState(false);
   useEffect(() => {
     if (!user) return setLiveOffered(false);
     let current = true;
@@ -2400,8 +2401,9 @@ export default function AiPage() {
   }), []);
   const lastReply = liveView.current.messages.at(-1);
   const cardsInReply = lastReply?.role === "ASSISTANT" && !lastReply.id.startsWith("local-") && lastReply.blocks?.length ? lastReply.id : undefined;
-  const startLive = useStableCallback(() => { setError(""); setCalling(true); });
-  const endLive = useStableCallback(() => setCalling(false));
+  const startLive = useStableCallback(() => { setError(""); setCallMuted(false); setCalling(true); });
+  const endLive = useStableCallback((fault?: string) => { setCalling(false); if (fault) setError(fault); });
+  const hangUp = useStableCallback(() => endLive());
   const canStopActiveStream = Boolean(
     streaming && activeStream.current?.dispatched && activeStream.current.stoppable,
   );
@@ -2412,6 +2414,9 @@ export default function AiPage() {
       calling={calling}
       signedIn={Boolean(user)}
       onCall={user && liveOffered && !calling ? startLive : undefined}
+      onEndCall={hangUp}
+      muted={callMuted}
+      onMute={setCallMuted}
       draft={draft}
       onDraftChange={setDraft}
       onSubmit={handleComposerSubmit}
@@ -2431,7 +2436,7 @@ export default function AiPage() {
   const composerRegion = (
     <div className="dinar-chat-dock">
       <p className="sr-only" role="status" aria-live="polite" data-testid="cart-confirmation-status">{cartNotice}</p>
-      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} cards={cardsInReply} searching={stage === "searching"} onClose={endLive} /></Suspense>}
+      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} small={Boolean(cardsInReply)} muted={callMuted} searching={stage === "searching"} onClose={endLive} /></Suspense>}
       {pdfUploading && (
         <p className="mx-4 mb-2 rounded-lg bg-muted px-3 py-2 text-sm md:mx-10" role="status" aria-live="polite" data-testid="status-pdf-uploading">
           استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.
@@ -3147,7 +3152,8 @@ export default function AiPage() {
                           );
                         })}
                     </Suspense>
-                    {stage && (
+                    {/* In a call the ball shows the work, as in any talk. */}
+                    {stage && !calling && (
                       <div
                         className="ai-typing ai-message-in"
                         data-testid="ai-typing"
