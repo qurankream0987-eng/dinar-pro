@@ -135,9 +135,14 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
 
     def test_settings_are_bounded_again(self):
         good = agent.call_settings(json.dumps({"language": "ar-JO", "keyterms": ["هسا", 5, "x" * 41], "maxSeconds": 300}))
-        self.assertEqual(good, {"language": "ar-JO", "keyterms": ["هسا"], "max_seconds": 300})
+        self.assertEqual(good, {"language": "ar-JO", "keyterms": ["هسا"], "max_seconds": 300, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
         for bad in (None, "", "no", "[]", json.dumps({"language": "en&x=1", "keyterms": "x", "maxSeconds": -1})):
-            self.assertEqual(agent.call_settings(bad), {"language": "ar", "keyterms": [], "max_seconds": 300})
+            self.assertEqual(agent.call_settings(bad), {"language": "ar", "keyterms": [], "max_seconds": 300, "quiet_seconds": 60.0, "goodbye_seconds": 30.0})
+        short = agent.call_settings(json.dumps({"quietSeconds": 20, "goodbyeSeconds": 10}))
+        self.assertEqual((short["quiet_seconds"], short["goodbye_seconds"]), (20.0, 10.0))
+        for bad in ({"quietSeconds": 1, "goodbyeSeconds": 0}, {"quietSeconds": "20", "goodbyeSeconds": True}):
+            kept = agent.call_settings(json.dumps(bad))
+            self.assertEqual((kept["quiet_seconds"], kept["goodbye_seconds"]), (60.0, 30.0))
         self.assertEqual(agent.call_settings('{"maxSeconds": 999999}')["max_seconds"], agent.MAX_CALL_SECONDS)
 
 

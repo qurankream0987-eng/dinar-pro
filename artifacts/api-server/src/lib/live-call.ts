@@ -9,11 +9,15 @@
  * Money: a call is paid for by the minute, so its full length is taken from the day's minutes before
  * it starts. Ending it here closes the room at LiveKit and returns what was not used, by this
  * server's clock. A restart forgets the call: nothing is returned, and the voice service still ends it.
+ *
+ * DINAR_VOICE_SAVINGS=true adds each account's own minutes for the day and month (lib/media-usage.ts),
+ * a call no longer than what is left of them, shorter spoken answers and a shorter wait in silence.
  */
 import { randomBytes } from "node:crypto";
 import { AccessToken, RoomAgentDispatch, RoomServiceClient, TrackSource } from "livekit-server-sdk";
 import { type DailyAllowance, databaseAllowance, LIVE_CALL_USAGE } from "./daily-allowance";
 import { logger } from "./logger";
+import { returnMedia, takeMedia, voiceSavingsEnabled } from "./media-usage";
 import { dialectWords } from "./voice-dialect";
 import { DEEPGRAM_TRANSCRIPTION_MODEL, deepgramLanguage, keyterms, marketTitles } from "./voice-transcription";
 import { createDailyCounter } from "./voice-speech";
@@ -52,10 +56,17 @@ export function liveConnectOrigins(env: NodeJS.ProcessEnv = process.env): string
 
 export const liveCallMinutes = (env: NodeJS.ProcessEnv = process.env) => bounded(env.DINAR_LIVE_CALL_MINUTES, 5, 30);
 
+/** Below this a call is not worth starting; however short, a call is charged at least the second number. */
+const SHORTEST_CALL_SECONDS = 30;
+const LEAST_CHARGED_SECONDS = 15;
+/** What a spoken answer may hold when savings are on: about two sentences; the cards carry the rest. */
+export const BRIEF_SPOKEN_CHARS = 220;
+const BRIEF_SILENCE = { quietSeconds: 20, goodbyeSeconds: 10 };
+
 type Rooms = Pick<RoomServiceClient, "createRoom" | "deleteRoom">;
-type Deps = { rooms?: Rooms; allowance?: DailyAllowance; counter?: ReturnType<typeof createDailyCounter>; titles?: typeof marketTitles; now?: () => number };
+type Deps = { rooms?: Rooms; allowance?: DailyAllowance; counter?: ReturnType<typeof createDailyCounter>; titles?: typeof marketTitles; now?: () => number; take?: typeof takeMedia; giveBack?: typeof returnMedia };
 const counter = createDailyCounter();
-type Call = { room: string; conversationId?: string; startedAt: number; day: string; seconds: number };
+type Call = { room: string; conversationId?: string; startedAt: number; day: string; seconds: number; planned: boolean };
 const calls = new Map<string, Call>();
 
 const roomsOf = (server: NonNullable<ReturnType<typeof liveServer>>, deps: Deps): Rooms =>
@@ -64,19 +75,29 @@ const dailySeconds = (env: NodeJS.ProcessEnv) => bounded(env.DINAR_LIVE_DAILY_MI
 
 export type LiveStart =
   | { ok: true; url: string; token: string; room: string; maxSeconds: number }
-  | { ok: false; reason: "OFF" | "ACCOUNT_LIMIT" | "DAILY_LIMIT" | "UNAVAILABLE" };
+  | { ok: false; reason: "OFF" | "ACCOUNT_LIMIT" | "PLAN_LIMIT" | "DAILY_LIMIT" | "UNAVAILABLE" };
 
-export async function startLiveCall(input: { accountId: string; conversationId?: string; market: { id: string; countryCode: string } }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<LiveStart> {
+export async function startLiveCall(input: { accountId: string; conversationId?: string; market: { id: string; countryCode: string }; limits?: { month: number; day: number } }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<LiveStart> {
   const server = liveServer(env);
   if (!server) return { ok: false, reason: "OFF" };
   const now = deps.now ?? Date.now;
   await endLiveCall(input.accountId, undefined, env, deps);
-  if (!(deps.counter ?? counter).take(`live:${input.accountId}`, bounded(env.DINAR_LIVE_ACCOUNT_DAILY_CALLS, 3, 1_000))) return { ok: false, reason: "ACCOUNT_LIMIT" };
-  const seconds = liveCallMinutes(env) * 60;
+  const planned = voiceSavingsEnabled(env);
+  // With savings on, the account's own minutes (kept in the database) replace the count of calls.
+  if (!planned && !(deps.counter ?? counter).take(`live:${input.accountId}`, bounded(env.DINAR_LIVE_ACCOUNT_DAILY_CALLS, 3, 1_000))) return { ok: false, reason: "ACCOUNT_LIMIT" };
+  let seconds = liveCallMinutes(env) * 60;
   const day = new Date(now()).toISOString().slice(0, 10);
   const allowance = deps.allowance ?? databaseAllowance;
+  const giveBack = (unused: number) => (deps.giveBack ?? returnMedia)(input.accountId, "CALL_SECONDS", unused, day, env).catch(() => undefined);
+  if (planned) {
+    seconds = input.limits ? await (deps.take ?? takeMedia)({ userId: input.accountId, kind: "CALL_SECONDS", want: seconds, min: SHORTEST_CALL_SECONDS, limits: input.limits, now: new Date(now()) }, env) : 0;
+    if (!seconds) return { ok: false, reason: "PLAN_LIMIT" };
+  }
   // Paid by the minute: when the day's count cannot be read, no call starts.
-  if (!(await allowance(LIVE_CALL_USAGE, "LIVEKIT", seconds, dailySeconds(env), day).catch(() => false))) return { ok: false, reason: "DAILY_LIMIT" };
+  if (!(await allowance(LIVE_CALL_USAGE, "LIVEKIT", seconds, dailySeconds(env), day).catch(() => false))) {
+    if (planned) await giveBack(seconds);
+    return { ok: false, reason: "DAILY_LIMIT" };
+  }
   const room = `jassim-${randomBytes(12).toString("hex")}`;
   const terms = keyterms(dialectWords(input.market.countryCode), await (deps.titles ?? marketTitles)(input.market.id));
   try {
@@ -86,14 +107,15 @@ export async function startLiveCall(input: { accountId: string; conversationId?:
       emptyTimeout: 30,
       departureTimeout: 10,
       maxParticipants: 2,
-      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds }) })],
+      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds, ...(planned ? BRIEF_SILENCE : {}) }) })],
     });
   } catch (error) {
     logger.warn({ event: "live_call_room_failed", err: error instanceof Error ? error.name : "unknown" }, "live call could not start");
     await allowance(LIVE_CALL_USAGE, "LIVEKIT", -seconds, dailySeconds(env), day).catch(() => undefined);
+    if (planned) await giveBack(seconds);
     return { ok: false, reason: "UNAVAILABLE" };
   }
-  calls.set(input.accountId, { room, conversationId: input.conversationId, startedAt: now(), day, seconds });
+  calls.set(input.accountId, { room, conversationId: input.conversationId, startedAt: now(), day, seconds, planned });
   // The identity is random: LiveKit never learns the account. Join within a minute; microphone only.
   const token = new AccessToken(server.key, server.secret, { identity: `caller-${randomBytes(8).toString("hex")}`, ttl: 60 });
   token.addGrant({ room, roomJoin: true, canSubscribe: true, canPublish: true, canPublishSources: [TrackSource.MICROPHONE], canPublishData: true });
@@ -116,6 +138,7 @@ export async function endLiveCall(accountId: string, room: string | undefined, e
   const used = Math.ceil(((deps.now ?? Date.now)() - call.startedAt) / 1000);
   logger.info({ event: "live_call_ended", conversationId: call.conversationId, seconds: used }, "live call ended");
   const unused = call.seconds - Math.max(0, used);
+  if (call.planned) await (deps.giveBack ?? returnMedia)(accountId, "CALL_SECONDS", call.seconds - Math.max(LEAST_CHARGED_SECONDS, used), call.day, env).catch(() => undefined);
   if (unused > 0) await (deps.allowance ?? databaseAllowance)(LIVE_CALL_USAGE, "LIVEKIT", -unused, dailySeconds(env), call.day).catch(() => undefined);
   return true;
 }

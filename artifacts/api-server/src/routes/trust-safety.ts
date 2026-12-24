@@ -3,6 +3,7 @@ import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { and, asc, desc, eq, gte, ilike, or, sql } from "drizzle-orm";
 import {
+  accountMediaUsageDaily,
   db,
   conversations,
   marketplacePolicyRules,
@@ -349,6 +350,7 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     // PDF catalog imports are the merchant's working copies: records go with the account.
     await deleteCatalogImportRecordsForOwner(tx, req.actor!.id);
     await deletePlanAdvisorStateForUser(tx, req.actor!.id);
+    await tx.delete(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, req.actor!.id));
     // Tracked like every privacy right; required records are kept per DATA_RETENTION_POLICY.
     await recordPrivacyRequest(
       {

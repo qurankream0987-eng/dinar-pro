@@ -135,6 +135,7 @@ import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassi
 import { connectTrialEndedNotice } from "../connect/access-gate";
 import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
 import { transcribe, TranscriptionFailed, transcriptionModels } from "../lib/voice-transcription";
+import { accountMediaLimits, mediaLeft, voiceSavingsEnabled, withinMediaQuota } from "../lib/media-usage";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
@@ -1069,11 +1070,21 @@ router.post(
     }
     const reservationId = reserved.reservation.id;
     try {
-      const transcription = await transcribe({ audio: req.body, mimeType, market, models }).catch(async (error) => {
+      const hear = async () => {
+        const value = await transcribe({ audio: req.body, mimeType, market, models });
+        return { used: Boolean(value.text), value };
+      };
+      const bought = await (req.actor ? withinMediaQuota({ userId: req.actor.id, market, kind: "VOICE_MESSAGES", units: 1 }, hear) : hear()).catch(async (error) => {
         const calls = error instanceof TranscriptionFailed ? error.calls : [];
         await settleAiUsage(reservationId, { outcome: "PROVIDER_FAILED", providerCalls: calls.length, ...(calls.length ? { calls } : {}) }).catch(() => undefined);
         throw error;
       });
+      if (!bought) {
+        await releaseAiUsage(reservationId);
+        res.status(429).json({ error: "خلصت رسائلك الصوتية المتاحة في باقتك هذا الشهر. يمكنك المتابعة بالكتابة.", code: "PLAN_LIMIT" });
+        return;
+      }
+      const transcription = bought.value;
       await settleAiUsage(reservationId, {
         outcome: transcription.text ? "SUCCESS" : "INVALID_OUTPUT",
         providerCalls: transcription.calls.length,
@@ -1608,8 +1619,12 @@ router.get("/admin/plan-advisor/stats", requireAuth, async (req, res): Promise<v
   res.set("Cache-Control", "no-store").json({ days: 30, rows: await planAdvisorStats(30) });
 });
 
-router.get("/ai/speech-config", requireAuth, (_req, res) => {
-  const engine = speechEngine();
+/** Engines bought from a provider; PIPER is our own server and BROWSER is the device. */
+const PAID_SPEECH = new Set(["GROQ", "AZURE", "ELEVENLABS"]);
+router.get("/ai/speech-config", requireAuth, async (req, res) => {
+  let engine = speechEngine();
+  // With savings on, the device's own voice reads unless the account's plan still has paid readings.
+  if (voiceSavingsEnabled() && PAID_SPEECH.has(engine) && !(await mediaLeft(req.actor!.id, "READ_ALOUD_CHARS", await accountMediaLimits(req.actor!.id, await marketFor(req), "READ_ALOUD_CHARS")))) engine = "BROWSER";
   res.setHeader("Cache-Control", "no-store");
   res.json({ engine, maxChars: speechMaxChars(engine) });
 });
@@ -1621,7 +1636,13 @@ router.post("/ai/speech", requireAuth, async (req, res): Promise<void> => {
     res.status(400).json({ error: "نص غير صالح للقراءة." });
     return;
   }
-  const result = await synthesizeSpeech({ text: parsed.data.text, accountId: req.actor!.id });
+  const speak = () => synthesizeSpeech({ text: parsed.data.text, accountId: req.actor!.id });
+  const result = PAID_SPEECH.has(speechEngine())
+    ? (await withinMediaQuota({ userId: req.actor!.id, market: await marketFor(req), kind: "READ_ALOUD_CHARS", units: parsed.data.text.trim().length || 1 }, async () => {
+        const value = await speak();
+        return { used: value.ok && value.engine !== "PIPER", value };
+      }))?.value ?? { ok: false as const, reason: "DAILY_LIMIT" as const }
+    : await speak();
   if (!result.ok) {
     // The client reads the text with the device's own voice instead; nothing was charged.
     res.status(result.reason === "DAILY_LIMIT" ? 429 : result.reason === "NOT_ARABIC" || result.reason === "TOO_LONG" ? 422 : 503).json({ error: "القراءة الصوتية من الخادم غير متاحة الآن.", code: result.reason });

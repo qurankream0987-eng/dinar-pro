@@ -179,3 +179,22 @@ export const embeddingUsageDaily = pgTable(
     ),
   ],
 );
+
+/** Per-account daily use of the paid extras (migration 0128): numbers only, never any text. */
+export const accountMediaUsageDaily = pgTable(
+  "account_media_usage_daily",
+  {
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    day: date("day").notNull(),
+    kind: text("kind").notNull(),
+    units: integer("units").default(0).notNull(),
+    estimatedCostMicros: bigint("estimated_cost_micros", { mode: "number" }).default(0).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    primaryKey({ name: "account_media_usage_daily_pk", columns: [t.userId, t.day, t.kind] }),
+    index("account_media_usage_daily_day_idx").on(t.day),
+    check("account_media_usage_daily_kind_valid", sql`${t.kind} IN ('CALL_SECONDS','VOICE_MESSAGES','READ_ALOUD_CHARS','WEB_SEARCHES')`),
+    check("account_media_usage_daily_counts_valid", sql`${t.units} >= 0 AND ${t.estimatedCostMicros} >= 0`),
+  ],
+);

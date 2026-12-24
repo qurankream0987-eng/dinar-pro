@@ -12,6 +12,7 @@ import { checkUrl, readWebPage, type WebPage } from "./web-reader";
 import type { ResearchScope } from "./research-source-contract";
 import type { ModelToolDefinition } from "./model-gateway";
 import { databaseAllowance } from "../lib/daily-allowance";
+import { withinMediaQuota } from "../lib/media-usage";
 import { searchConfigurationFromEnv, withDailyLimit, withShortCache } from "./search-providers";
 
 export type SearchHit = { url: string; title: string; snippet: string };
@@ -51,7 +52,7 @@ export const SEARCH_WEB_TOOL: ModelToolDefinition = {
 };
 
 export type ResearchOutcome =
-  | { status: "REJECTED"; code: "QUERY_NOT_PUBLIC" | "SEARCH_DISABLED" }
+  | { status: "REJECTED"; code: "QUERY_NOT_PUBLIC" | "SEARCH_DISABLED" | "PLAN_LIMIT" }
   | { status: "FAILED"; code: "SEARCH_FAILED" | "SEARCH_TIMEOUT" }
   | { status: "SUCCEEDED"; query: string; pages: WebPage[]; snippets: SearchHit[] };
 
@@ -67,7 +68,10 @@ export async function runWebResearch(rawQuery: unknown, scope: ResearchScope, de
   const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(8_000, deadlineAt - Date.now())));
   let hits: SearchHit[];
   try {
-    hits = (await provider.search(query, MAX_HITS, controller.signal)).slice(0, MAX_HITS);
+    const search = async () => ({ used: true, value: await provider.search(query, MAX_HITS, controller.signal) });
+    const bought = scope.actorId ? await withinMediaQuota({ userId: scope.actorId, market: { id: scope.marketId }, kind: "WEB_SEARCHES", units: 1 }, search) : await search();
+    if (!bought) return { status: "REJECTED", code: "PLAN_LIMIT" };
+    hits = bought.value.slice(0, MAX_HITS);
   } catch {
     return { status: "FAILED", code: controller.signal.aborted ? "SEARCH_TIMEOUT" : "SEARCH_FAILED" };
   } finally {

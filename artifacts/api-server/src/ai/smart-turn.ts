@@ -94,6 +94,7 @@ import { createHash } from "node:crypto";
 import { logger } from "../lib/logger";
 import { normalizeSearch } from "./search-context";
 import { isMarketingRequest, sellerListingFacts, unsupportedCopyClaims } from "./seller-management";
+import { relevantTools } from "./lean-tools";
 import { executeModelTool, modelToolDefinitions, ToolRejectedError, type ToolResult } from "./tool-registry";
 import { MODEL_CAPABILITY_TOOL_NAMES, modelRolesForActor } from "./model-capability-tools";
 
@@ -2349,7 +2350,7 @@ export async function executeModelFallback(
           ? // The loop executes reads only (the guard below refuses anything else), so it offers reads only:
             // offering a prepare* tool it would then refuse leaves the model with a dead end.
             modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
-          : [...modelToolDefinitions(toolContext, toolRoles), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : [])]
+          : [...relevantTools(modelToolDefinitions(toolContext, toolRoles), input.message, context.history), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : [])]
         : [];
     if (agentLoop)
       logger.info({ event: "dinar_ai_agent_loop", conversationId: input.conversationId, tools: availableTools.map((tool) => tool.name) }, "read-only agent loop active");

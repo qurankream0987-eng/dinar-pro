@@ -7,14 +7,16 @@ import { conversations, db } from "@workspace/db";
 import { usageLimitMessage } from "../ai/usage-turn";
 import { reserveAiUsage, settleAiUsage } from "../lib/ai-usage";
 import { requireAuth } from "../lib/auth";
-import { endLiveCall, LIVE_CALL_MODEL, liveCallMinutes, liveServer, startLiveCall } from "../lib/live-call";
+import { BRIEF_SPOKEN_CHARS, endLiveCall, LIVE_CALL_MODEL, liveCallMinutes, liveServer, startLiveCall } from "../lib/live-call";
 import { marketFor } from "../lib/markets";
+import { accountMediaLimits, mediaUsageReport, voiceSavingsEnabled } from "../lib/media-usage";
 
 const router: IRouter = Router();
 const StartInput = z.object({ conversationId: z.uuid().optional() }).strict();
 const REFUSED = {
   OFF: [404, "هذه الميزة غير متاحة"],
   ACCOUNT_LIMIT: [429, "استخدمت مكالماتك المتاحة اليوم. يمكنك المتابعة بالكتابة أو برسالة صوتية."],
+  PLAN_LIMIT: [429, "خلصت دقائق المكالمات المتاحة في باقتك الآن. يمكنك المتابعة بالكتابة، وتبقى محادثتك كما هي."],
   DAILY_LIMIT: [429, "المكالمات مشغولة اليوم. يمكنك المتابعة بالكتابة أو برسالة صوتية."],
   UNAVAILABLE: [503, "تعذر بدء المكالمة الآن. حاول بعد قليل."],
 } as const;
@@ -38,13 +40,14 @@ router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
     }
   }
   const market = await marketFor(req);
+  const limits = voiceSavingsEnabled() ? await accountMediaLimits(req.actor!.id, market, "CALL_SECONDS") : undefined;
   // The plan's voice allowance covers calls too. The call's whole hearing time is recorded up front.
   const reserved = await reserveAiUsage({ owner: { kind: "USER", userId: req.actor!.id, market }, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `live:${randomUUID()}`, expectedModel: LIVE_CALL_MODEL });
   if (!reserved.ok) {
     res.status(429).json({ error: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), code: reserved.reason });
     return;
   }
-  const started = await startLiveCall({ accountId: req.actor!.id, conversationId, market }).catch(async (error) => {
+  const started = await startLiveCall({ accountId: req.actor!.id, conversationId, market, limits }).catch(async (error) => {
     await settleAiUsage(reserved.reservation.id, { outcome: "PROVIDER_FAILED", providerCalls: 0 }).catch(() => undefined);
     throw error;
   });
@@ -57,7 +60,7 @@ router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
     return;
   }
   const { ok: _ok, ...call } = started;
-  res.set("Cache-Control", "no-store").status(201).json(call);
+  res.set("Cache-Control", "no-store").status(201).json({ ...call, ...(voiceSavingsEnabled() ? { spokenChars: BRIEF_SPOKEN_CHARS } : {}) });
 });
 
 const EndInput = z.object({ room: z.string().regex(/^jassim-[a-f0-9]{24}$/) }).strict();
@@ -65,6 +68,15 @@ router.post("/ai/live/calls/end", requireAuth, async (req, res) => {
   const body = EndInput.parse(req.body);
   await endLiveCall(req.actor!.id, body.room);
   res.status(204).end();
+});
+
+/** What the paid extras cost this month, estimated, by account: ids and numbers only. */
+router.get("/admin/media-usage", requireAuth, async (req, res): Promise<void> => {
+  if (req.actor?.role !== "ADMIN") {
+    res.status(403).json({ error: "هذه الصفحة متاحة لإدارة السوق فقط" });
+    return;
+  }
+  res.set("Cache-Control", "no-store").json({ enabled: voiceSavingsEnabled(), ...(await mediaUsageReport()) });
 });
 
 export default router;
