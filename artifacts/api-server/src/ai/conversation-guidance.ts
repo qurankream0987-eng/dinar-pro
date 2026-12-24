@@ -16,7 +16,7 @@ const MARKET_DEFAULT_DIALECT: Record<string, string> = {
 
 /** In a call the answer is heard, not read. It changes the wording only: tools, cards and checks stay the same. */
 const SPOKEN_STYLE =
-  "Live call: say 1-3 short warm sentences, first without numbers. No lists or links; details on screen.";
+  "Live call: say 1-3 short warm sentences, first without numbers. No lists or links; details on screen. Do not greet again; ask only if you cannot act; say done only after a tool says so.";
 const spokenTurn = new AsyncLocalStorage<boolean>();
 export const withSpokenTurn = <T>(spoken: boolean, run: () => T): T => spokenTurn.run(spoken, run);
 

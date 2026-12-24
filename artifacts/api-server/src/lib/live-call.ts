@@ -78,7 +78,7 @@ export type LiveStart =
   | { ok: true; url: string; token: string; room: string; maxSeconds: number }
   | { ok: false; reason: "OFF" | "ACCOUNT_LIMIT" | "PLAN_LIMIT" | "DAILY_LIMIT" | "UNAVAILABLE" };
 
-export async function startLiveCall(input: { accountId: string; conversationId?: string; market: { id: string; countryCode: string }; limits?: { month: number; day: number } }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<LiveStart> {
+export async function startLiveCall(input: { accountId: string; conversationId?: string; market: { id: string; countryCode: string }; limits?: { month: number; day: number }; /** DINAR_VOICE_PROFILES: the voices the service may use, the main one first, and the one to begin with. */ voices?: { start: string; ids: Record<string, string> } }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<LiveStart> {
   const server = liveServer(env);
   if (!server) return { ok: false, reason: "OFF" };
   const now = deps.now ?? Date.now;
@@ -109,7 +109,7 @@ export async function startLiveCall(input: { accountId: string; conversationId?:
       departureTimeout: 10,
       maxParticipants: 2,
       // voiceConsent: the route starts a call only for an account that gave it; the service checks it again.
-      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds, voiceId: elevenVoice(env), voiceConsent: true, ...(planned ? BRIEF_SILENCE : {}) }) })],
+      agents: [new RoomAgentDispatch({ agentName: LIVE_AGENT_NAME, metadata: JSON.stringify({ language: deepgramLanguage(input.market.countryCode), keyterms: terms, maxSeconds: seconds, voiceId: input.voices?.ids[input.voices.start] ?? elevenVoice(env), ...(input.voices ? { voices: input.voices.ids } : {}), voiceConsent: true, ...(planned ? BRIEF_SILENCE : {}) }) })],
     });
   } catch (error) {
     logger.warn({ event: "live_call_room_failed", err: error instanceof Error ? error.name : "unknown" }, "live call could not start");

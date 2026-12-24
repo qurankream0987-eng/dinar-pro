@@ -3,7 +3,7 @@
  * Additive only: four new tables, no change to an existing row.
  */
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, boolean, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint } from "drizzle-orm/pg-core";
 import { markets, offers, users } from "./index";
 
 /**
@@ -200,6 +200,18 @@ export const accountMediaUsageDaily = pgTable(
     check("account_media_usage_daily_extra_valid", sql`${t.extraUnits} >= 0 AND ${t.extraUnits} <= ${t.units}`),
     check("account_media_usage_daily_counts_valid", sql`${t.units} >= 0 AND ${t.estimatedCostMicros} >= 0`),
   ],
+);
+
+/** The voice an account chose (migration 0130; keys in the server's lib/voices.ts). */
+export const accountVoicePreferences = pgTable(
+  "account_voice_preferences",
+  {
+    userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    voice: text("voice").notNull(),
+    autoAdapt: boolean("auto_adapt").default(true).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [check("account_voice_preferences_voice_valid", sql`${t.voice} ~ '^[A-Z0-9_]{2,20}$'`)],
 );
 
 /** One-time purchases on top of a plan (migration 0129). A row gives nothing until it is PAID. */

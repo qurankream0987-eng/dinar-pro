@@ -1,3 +1,4 @@
+import { isVoiceSettings, type VoiceSettings, VoiceSettingsCard } from "./VoiceSettingsCard";
 import type { PolicyReview } from "./PolicyReviewPanel";
 import { normalizeMemory } from "./memory-types";
 import { normalizeInquiry } from "./inquiry-types";
@@ -1210,6 +1211,9 @@ function ResultBlock({
               <PublicCatalogReviewCard key={review.catalogId} review={review} active={Boolean(activeWorkflow)} />
             ))}
           </div>
+        )}
+        {isVoiceSettings((block.payload.advice as { voiceSettings?: unknown } | undefined)?.voiceSettings) && (
+          <VoiceSettingsCard card={(block.payload.advice as { voiceSettings: VoiceSettings }).voiceSettings} />
         )}
         {isStoreLink((block.payload.advice as { storeLink?: unknown } | undefined)?.storeLink) && (
           <StoreLinkCard card={(block.payload.advice as { storeLink: Parameters<typeof StoreLinkCard>[0]["card"] }).storeLink} />

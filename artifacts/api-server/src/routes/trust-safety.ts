@@ -5,6 +5,7 @@ import { deleteUnpaidExtras } from "../lib/paid-extras";
 import { and, asc, desc, eq, gte, ilike, or, sql } from "drizzle-orm";
 import {
   accountMediaUsageDaily,
+  accountVoicePreferences,
   db,
   conversations,
   marketplacePolicyRules,
@@ -353,6 +354,7 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     await deletePlanAdvisorStateForUser(tx, req.actor!.id);
     await deleteUnpaidExtras(tx, req.actor!.id);
     await tx.delete(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, req.actor!.id));
+    await tx.delete(accountVoicePreferences).where(eq(accountVoicePreferences.userId, req.actor!.id));
     // Tracked like every privacy right; required records are kept per DATA_RETENTION_POLICY.
     await recordPrivacyRequest(
       {

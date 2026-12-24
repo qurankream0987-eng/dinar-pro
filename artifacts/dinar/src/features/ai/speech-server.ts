@@ -6,6 +6,8 @@ let config: Promise<{ engine: string; maxChars: number }> | undefined;
 // Listening again costs nothing: the last clips stay in this page's memory.
 const KEPT_CLIPS = 20;
 const clips = new Map<string, Blob>();
+/** Kept clips are in the voice that read them: another voice reads again. */
+export const forgetClips = () => clips.clear();
 export const speechServer: SpeechServer = {
   config: () => (config ??= getAiSpeechConfig().catch((error) => { config = undefined; throw error; })),
   async speak(text) {

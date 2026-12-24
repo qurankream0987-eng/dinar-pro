@@ -175,10 +175,10 @@ async function viaAzure(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof 
   return audio.length > 0 && audio.length <= 8 * 1024 * 1024 ? audio : undefined;
 }
 
-async function viaEleven(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<Buffer | undefined> {
+async function viaEleven(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch, voiceId?: string): Promise<Buffer | undefined> {
   const eleven = elevenSpeech(env);
   if (!eleven) return undefined;
-  const response = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${eleven.voiceId}?output_format=mp3_24000_48${elevenZeroRetention(env) ? "&enable_logging=false" : ""}`, {
+  const response = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId ?? eleven.voiceId}?output_format=mp3_24000_48${elevenZeroRetention(env) ? "&enable_logging=false" : ""}`, {
     method: "POST",
     headers: { "xi-api-key": eleven.key, "Content-Type": "application/json" },
     body: JSON.stringify({ text, model_id: eleven.model, language_code: "ar" }),
@@ -204,7 +204,7 @@ async function withinElevenMonth(env: NodeJS.ProcessEnv, month: typeof monthUsed
  * Synthesizes one Arabic segment. AZURE and ELEVENLABS fall back to PIPER in the same way as GROQ. GROQ falls back to PIPER (when configured) at its daily limit or
  * on a provider error; when neither can answer the caller tells the browser to read it instead.
  */
-export async function synthesizeSpeech(input: { text: string; accountId: string; /** The account gave the voice consent; ElevenLabs needs it. */ consented?: boolean }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<SpeechResult> {
+export async function synthesizeSpeech(input: { text: string; accountId: string; /** The account gave the voice consent; ElevenLabs needs it. */ consented?: boolean; /** DINAR_VOICE_PROFILES: the account's voice, then the one that reads if it is refused. */ voices?: readonly string[] }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<SpeechResult> {
   const engine = speechEngine(env);
   if (engine === "BROWSER" || (engine === "ELEVENLABS" && input.consented !== true)) return { ok: false, reason: "BROWSER_ONLY" };
   const text = input.text.trim();
@@ -240,7 +240,10 @@ export async function synthesizeSpeech(input: { text: string; accountId: string;
     const allowed = await (deps.allowance ?? databaseAllowance)(SPEECH_USAGE, engine, text.length, cap).catch(() => false);
     const within = allowed && (engine === "AZURE" || (await withinElevenMonth(env, deps.month ?? monthUsed)));
     const started = Date.now();
-    const spoken = within ? await (engine === "AZURE" ? viaAzure : viaEleven)(text, env, fetchImpl).catch(() => undefined) : undefined;
+    let spoken: Buffer | undefined;
+    if (within && engine === "AZURE") spoken = await viaAzure(text, env, fetchImpl).catch(() => undefined);
+    // A refused voice buys nothing, so the main voice may read in its place.
+    else if (within) for (const voiceId of new Set(input.voices?.length ? input.voices : [undefined])) spoken ??= await viaEleven(text, env, fetchImpl, voiceId).catch(() => undefined);
     // Counts and times only, never the text.
     if (within) logger.info({ event: "speech_bought", engine, characters: text.length, ms: Date.now() - started, ok: Boolean(spoken) }, "speech bought");
     if (spoken) return { ok: true, engine, audio: spoken, contentType: "audio/mpeg" };

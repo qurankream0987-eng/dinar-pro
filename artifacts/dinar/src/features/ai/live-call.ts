@@ -168,13 +168,17 @@ export function loudness(samples: Uint8Array): number {
   return level < 0.008 ? 0 : Math.min(1, Math.sqrt(level) * 1.6);
 }
 
+/** The voice for the answer to these words, chosen by the server; undefined when it does not say in time. */
+export const nextVoice = (text: string, ask: () => Promise<any> = () => api("/ai/voices/next", "POST", { text: text.slice(0, 2_000) }), patience = 1_500): Promise<string | undefined> =>
+  Promise.race([ask().then((value) => (typeof value?.voice === "string" ? value.voice : undefined), () => undefined), clock.sleep(patience).then(() => undefined)]);
+
 /** Starts a call. `onEnd` is told once, with a message when the call ended by a fault. */
 export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): void; heard(text: string, final: boolean): void; /** Jassim cannot be heard; the answers are in the chat. */ silent?(): void; end(message?: string): void }): Promise<LiveHandle> {
   // The microphone is asked for first: a refusal must not use up a call.
   on.phase("PERMISSION");
   const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   on.phase("CONNECTING");
-  let call: { url: string; token: string; room: string; maxSeconds: number; spokenChars?: number } | undefined;
+  let call: { url: string; token: string; room: string; maxSeconds: number; spokenChars?: number; voiceProfiles?: boolean } | undefined;
   let ended = false;
   let close = () => {};
   const finish = (message?: string) => {
@@ -209,16 +213,20 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
       void room.disconnect();
     };
     const agentIdentity = () => [...room.remoteParticipants.values()].find((participant) => participant.isAgent)?.identity;
+    // Asked for while the answer is being written, so it adds no wait. Without it the voice stays as it is.
+    let voice: { id: string; key: Promise<string | undefined> } | undefined;
+    const voiceOf = (id: string) => (voice?.id === id ? voice.key : Promise.resolve(undefined));
     const turns = liveTurns(chat, clock, call.spokenChars, async (id, text) => {
       const destinationIdentity = agentIdentity();
       if (!destinationIdentity) return false;
-      return JSON.parse(await room.localParticipant.performRpc({ destinationIdentity, method: "jassim.first", payload: JSON.stringify({ id, text }), responseTimeout: 3_000 })).spoken === true;
+      return JSON.parse(await room.localParticipant.performRpc({ destinationIdentity, method: "jassim.first", payload: JSON.stringify({ id, text, voice: await voiceOf(id) }), responseTimeout: 3_000 })).spoken === true;
     });
     const read = (payload: string) => JSON.parse(payload) as { id: string; text: string };
     room.registerRpcMethod("jassim.turn", async ({ payload }) => {
       const { id, text } = read(payload);
       on.heard(text, true);
-      return JSON.stringify({ speech: await turns.turn(id, text) });
+      if (call?.voiceProfiles && voice?.id !== id) voice = { id, key: nextVoice(text) };
+      return JSON.stringify({ speech: await turns.turn(id, text), voice: await voiceOf(id) });
     });
     room.registerRpcMethod("jassim.stop", async ({ payload }) => { turns.stop(read(payload).id); return "{}"; });
     room.on(RoomEvent.TrackSubscribed, (track) => {
