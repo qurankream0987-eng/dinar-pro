@@ -19,11 +19,11 @@ export type ReasoningEffort = "low" | "medium" | "high";
 
 const WAVE_BARS = [18, 28, 42, 64, 36, 52, 84, 46, 30, 68, 94, 58, 38, 76, 48, 32, 62, 88, 54, 36, 70, 44, 26, 16];
 
-/** The wave is the call: it stands where «send» stands until there is something to send. */
-const CallWaveButton = memo(function CallWaveButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+/** The wave is the call: it stands where «send» stands until there is something to send, and ends the call it began. */
+const CallWaveButton = memo(function CallWaveButton({ active, disabled, onClick }: { active: boolean; disabled: boolean; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} disabled={disabled} aria-label="اتصل بجاسم" title="مكالمة صوتية مع جاسم"
-      data-testid="button-start-call" className="dinar-composer-wave-pill">
+    <button type="button" onClick={onClick} disabled={disabled} aria-label={active ? "إنهاء المكالمة" : "اتصل بجاسم"} title={active ? "إنهاء المكالمة" : "مكالمة صوتية مع جاسم"}
+      data-testid={active ? "button-end-call" : "button-start-call"} data-active={active || undefined} className="dinar-composer-wave-pill">
       {/* Phones have no room for the full wave: they get a round button. */}
       <AudioLines size={20} aria-hidden className="sm:hidden" />
       <svg width="104" height="24" viewBox="0 0 104 24" fill="none" aria-hidden className="hidden sm:block">
@@ -51,6 +51,9 @@ export const ChatComposer = memo(function ChatComposer({
   onReasoningEffortChange,
   allowCatalogPdf = false,
   onCall,
+  onEndCall,
+  muted = false,
+  onMute,
   calling = false,
   signedIn,
 }: {
@@ -60,6 +63,10 @@ export const ChatComposer = memo(function ChatComposer({
   calling?: boolean;
   /** Jassim Live: given only when the server offers calls and none is open. */
   onCall?: () => void;
+  onEndCall?: () => void;
+  /** The microphone of the call under way. */
+  muted?: boolean;
+  onMute?: (muted: boolean) => void;
   /** G-13: PDF catalog import is offered only when the server reports it on (DINAR_CATALOG_IMPORT). */
   allowCatalogPdf?: boolean;
   draft: string;
@@ -98,6 +105,7 @@ export const ChatComposer = memo(function ChatComposer({
     }
     return false;
   };
+  const hasContent = Boolean(draft.trim()) || photos.length > 0;
   const startCall = useStableCallback(async () => { if (await consented("CALL")) onCall?.(); });
   const [cameraOpen, setCameraOpen] = useState(false);
   const searching = photos.some(isSearchPhoto);
@@ -338,6 +346,7 @@ export const ChatComposer = memo(function ChatComposer({
   };
   const [dragging, setDragging] = useState(false);
 
+  const callOffered = onCall && !hasContent && !recording && !transcribing && !busy;
   return (
     <>
     {cameraOpen && (
@@ -528,14 +537,14 @@ export const ChatComposer = memo(function ChatComposer({
           <EffortPicker value={reasoningEffort} disabled={busy || offline} onChange={onReasoningEffortChange} />
           <button
             type="button"
-            aria-label={recording ? "إيقاف التسجيل الصوتي" : transcribing ? "جارٍ تحويل التسجيل" : "بدء التسجيل الصوتي"}
-            aria-pressed={recording}
-            title="يُرسل التسجيل إلى مزوّد تفريغ صوتي (Groq أو Deepgram)، ثم تراجع النص قبل إرساله."
-            disabled={busy || offline || transcribing || calling}
-            onClick={toggleVoiceInput}
+            aria-label={calling ? (muted ? "تشغيل الميكروفون" : "كتم الميكروفون") : recording ? "إيقاف التسجيل الصوتي" : transcribing ? "جارٍ تحويل التسجيل" : "بدء التسجيل الصوتي"}
+            aria-pressed={calling ? muted : recording}
+            title={calling ? undefined : "يُرسل التسجيل إلى مزوّد تفريغ صوتي (Groq أو Deepgram)، ثم تراجع النص قبل إرساله."}
+            disabled={!calling && (busy || offline || transcribing)}
+            onClick={calling ? () => onMute?.(!muted) : toggleVoiceInput}
             className={`${iconButtonClass("ghost")} dinar-composer-mic ${recording ? "is-recording" : ""}`}
           >
-            {transcribing ? <LoaderCircle size={19} className="animate-spin" aria-hidden /> : recording ? <MicOff size={19} aria-hidden /> : <Mic size={19} aria-hidden />}
+            {transcribing ? <LoaderCircle size={19} className="animate-spin" aria-hidden /> : recording || (calling && muted) ? <MicOff size={19} aria-hidden /> : <Mic size={19} aria-hidden />}
           </button>
           {onStop && busy && (
             <button type="button" onClick={onStop} aria-label="إيقاف عرض الرد"
@@ -544,9 +553,8 @@ export const ChatComposer = memo(function ChatComposer({
               <Square size={18} aria-hidden />
             </button>
           )}
-          {onCall && !draft.trim() && photos.length === 0 && !recording && !transcribing && !busy ? (
-            <CallWaveButton disabled={offline} onClick={startCall} />
-          ) : (
+          {(calling || callOffered) && <CallWaveButton active={calling} disabled={offline && !calling} onClick={calling ? () => onEndCall?.() : startCall} />}
+          {(calling ? hasContent : !callOffered) && (
             <button
               type="submit"
               disabled={(!draft.trim() && photos.length === 0) || busy || offline}

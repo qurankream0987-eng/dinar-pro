@@ -893,6 +893,7 @@
   border-color: rgb(242 184 75 / .55);
   box-shadow: 0 0 16px rgb(56 189 248 / .18);
 }
+.dinar-composer-wave-pill[data-active] { border-color: rgb(56 189 248 / .9); background: rgb(56 189 248 / .24); box-shadow: 0 0 16px rgb(56 189 248 / .35); }
 .dinar-composer-wave-pill:focus-visible { outline: 2px solid rgb(var(--chat-gold) / .8); outline-offset: 2px; }
 .dinar-composer-wave-pill:disabled { opacity: .45; cursor: default; }
 @media (max-width: 639px) {
