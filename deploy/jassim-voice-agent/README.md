@@ -20,9 +20,12 @@ recorded, and what people say is not written to the logs.
    - One replica, no public domain, no volume. Health check path `/` with `PORT=8081`.
    - Turn off "serverless" sleeping: a sleeping service cannot answer a call.
 4. Variables of **this service**: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`,
-   `DEEPGRAM_API_KEY`, `ELEVEN_API_KEY`, `DINAR_ELEVEN_VOICE_ID` (optional: `DINAR_ELEVEN_MODEL`).
+   `DEEPGRAM_API_KEY`, `ELEVEN_API_KEY`, `DINAR_ELEVEN_VOICE_ID`, `DINAR_ELEVEN_ZERO_RETENTION=true`
+   (optional: `DINAR_ELEVEN_MODEL`).
 5. Variables of the **app service**: the same three `LIVEKIT_*` values, then `DINAR_JASSIM_LIVE=true`.
    `BDINAR_BLOCK_MODEL_CALLS=1` keeps calls off.
+
+**Privacy gate:** ElevenLabs Zero Retention is plan-gated (the provider documents Enterprise eligibility and may apply additional restrictions). Do not set `DINAR_ELEVEN_ZERO_RETENTION=true` until the owner verifies that the account is eligible and the setting is accepted. The voice service fails closed without it; TTS requests use `enable_logging=false`.
 
 Removing `DINAR_JASSIM_LIVE` turns calls off at once; the button disappears.
 
