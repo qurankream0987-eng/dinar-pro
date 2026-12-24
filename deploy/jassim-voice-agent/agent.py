@@ -3,6 +3,7 @@
 It holds no Jassim account access and writes no answers of its own. What the caller says goes back to
 the caller's open chat (LiveKit RPC «jassim.turn»), which sends it as an ordinary message and returns
 the text to read aloud. Conversation text and audio are never logged or recorded here.
+With DINAR_GEMINI_LIVE_ENABLED=true ordinary talk is answered by Gemini Live instead (gemini_live.py).
 """
 
 from __future__ import annotations
@@ -24,6 +25,12 @@ from livekit import rtc
 from livekit.agents import Agent, AgentServer, AgentSession, JobContext, StopResponse, cli, inference, llm, room_io
 from livekit.agents.types import FlushSentinel
 from livekit.plugins import deepgram, elevenlabs, silero
+
+import gemini_live
+
+if gemini_live.enabled():
+    # Loaded only when used, and here because LiveKit registers plugins on the main thread.
+    from livekit.plugins import google  # noqa: F401
 
 logger = logging.getLogger("jassim-voice")
 
@@ -79,6 +86,7 @@ WAITING = ("لحظة، بشوف لك.", "ثواني معك.", "طيب، خلين
 STILL_WORKING = "لسا عم بشوف، خليك معي."
 FAILED = "ما قدرت أكمل طلبك الآن. جرّب مرة ثانية أو اكتبه في المحادثة."
 ENDING = "خلص وقت المكالمة. بتقدر تكمل معي بالكتابة."
+AGAIN = "انقطع الصوت لحظة. أنا معك، عيد علي آخر شي قلته."
 STILL_THERE = "لسا معي؟"
 GOODBYE = "بسكر المكالمة الآن. اتصل فيني متى ما بدك."
 # A forgotten call costs minutes. The caller may be reading the cards, so it is not hurried.
@@ -231,6 +239,12 @@ class JassimVoice(Agent):
         self._waits = 0
         # The caller began speaking while Jassim was speaking or working.
         self.talking_over = False
+        # Said when this path takes a call over.
+        self.opening = ""
+
+    async def on_enter(self) -> None:
+        if self.opening:
+            self.session.say(self.opening)
 
     async def _rpc(self, method: str, payload: dict[str, Any], timeout: float) -> str:
         return await self._room.local_participant.perform_rpc(
@@ -396,7 +410,60 @@ def make_session(stt: Any, tts: Any, vad: Any, quiet_seconds: float = QUIET_SECO
     )
 
 
-async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: Any = None) -> None:
+class Speaker:
+    """Who speaks in this call: Gemini Live while it works, otherwise the usual path, for good."""
+
+    def __init__(self, session: AgentSession, voice: JassimVoice, budget: Budget, live: gemini_live.GeminiCall | None) -> None:
+        self._session, self._voice, self._budget, self.live = session, voice, budget, live
+        self.greeted = False
+        self.fell_back = False
+        self._started = False
+        self._failed_early = ""
+        self._work: set[asyncio.Task[None]] = set()
+
+    def say(self, text: str, **options: Any) -> Any:
+        # One voice for the whole call: Gemini says the service's own sentences too.
+        if self.live:
+            return self._session.generate_reply(instructions=gemini_live.exactly(text), **options)
+        return self._session.say(text, **options)
+
+    def greet(self) -> None:
+        self._started = True
+        if self._failed_early:
+            self.fall_back(self._failed_early)
+            return
+        if not self.live:
+            self._session.say(self._budget.take(GREETING), allow_interruptions=True)
+            return
+
+        async def first_sound() -> None:
+            try:
+                self.say(GREETING)
+                await asyncio.wait_for(self.live.spoke.wait(), gemini_live.FIRST_SOUND_SECONDS)
+                self.greeted = True
+            except Exception:  # noqa: BLE001 - whatever went wrong, the caller must hear someone
+                self.fall_back("no first sound")
+
+        task = asyncio.create_task(first_sound())
+        self._work.add(task)
+        task.add_done_callback(self._work.discard)
+
+    def fall_back(self, why: str) -> None:
+        if not self.live:
+            return
+        if not self._started:  # LiveKit changes the speaker only in a call that has begun.
+            self._failed_early = why
+            return
+        logger.warning("gemini live gave way to the usual path: %s", why)
+        self.greeted = self.greeted or self.live.spoke.is_set()
+        self.live, self.fell_back = None, True
+        self._voice.opening = self._budget.take(AGAIN if self.greeted else GREETING)
+        # A sentence Gemini still owes would hold the change back.
+        self._session.interrupt(force=True)
+        self._session.update_agent(self._voice)
+
+
+async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: Any = None, live_model: Any = None) -> None:
     settings = call_settings(ctx.job.metadata)
     if not settings["consented"]:
         # The app starts calls only for callers who agreed to voice processing.
@@ -413,23 +480,30 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
     session = make_session(stt or make_stt(settings), tts, vad or silero.VAD.load(), settings["quiet_seconds"])
     timings = Timings()
     voice = JassimVoice(ctx.room, caller.identity, budget, timings, Voices(tts, settings["voices"], settings["voice"]))
-    watch(session, voice, ctx.room, timings)
+    live = None
+    if live_model or gemini_live.enabled():
+        try:
+            live = gemini_live.GeminiCall(voice, live_model or gemini_live.make_model())
+        except Exception as error:  # noqa: BLE001 - the call goes on without it
+            logger.warning("gemini live not used: %s", type(error).__name__)
+    speaker = Speaker(session, voice, budget, live)
+    watch(session, voice, ctx.room, timings, speaker)
     session.on("close", lambda _event: ctx.shutdown(reason="call ended"))
     answered_at = time.monotonic()
     await session.start(
-        agent=voice,
+        agent=live or voice,
         room=ctx.room,
         # Jassim's words are already in the chat; what is heard goes out on our own channel.
         room_options=room_io.RoomOptions(text_output=False),
         record=False,
     )
-    session.say(budget.take(GREETING), allow_interruptions=True)
+    speaker.greet()
 
     async def hang_up() -> None:
         # The app counted this many seconds and no more.
         await asyncio.sleep(max(5, settings["max_seconds"] - 8))
         try:
-            await asyncio.wait_for(session.say(ENDING, allow_interruptions=False).wait_for_playout(), 8)
+            await asyncio.wait_for(speaker.say(ENDING, allow_interruptions=False).wait_for_playout(), 8)
         except Exception:  # noqa: BLE001 - the call ends on time whatever happens to the goodbye
             pass
         await ctx.delete_room()
@@ -437,10 +511,10 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
     timer = asyncio.create_task(hang_up())
 
     async def nobody_there() -> None:
-        session.say(STILL_THERE)
+        speaker.say(STILL_THERE)
         await asyncio.sleep(settings["goodbye_seconds"])
         try:
-            await asyncio.wait_for(session.say(GOODBYE, allow_interruptions=False).wait_for_playout(), 8)
+            await asyncio.wait_for(speaker.say(GOODBYE, allow_interruptions=False).wait_for_playout(), 8)
         except Exception:  # noqa: BLE001 - the call ends whatever happens to the goodbye
             pass
         await ctx.delete_room()
@@ -460,12 +534,12 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
         timer.cancel()
         if waiting:
             waiting.cancel()
-        logger.info("call summary %s", json.dumps({**call_summary(session, timings, time.monotonic() - answered_at), "voice_changes": voice.voices.changes}))
+        logger.info("call summary %s", json.dumps({**call_summary(session, timings, time.monotonic() - answered_at), "voice_changes": voice.voices.changes, **({"gemini": {"to_chat": live.requests, "fell_back": speaker.fell_back}} if live else {})}))
 
     ctx.add_shutdown_callback(finish)
 
 
-def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Timings) -> None:
+def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Timings, speaker: Speaker | None = None) -> None:
     """Real events only: what the caller's screen shows, and the timings."""
     sending: set[asyncio.Task[None]] = set()
     spoke_over_at: float | None = None
@@ -497,6 +571,12 @@ def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Ti
         # 1008 is a refusal: trying again cannot help, so the caller is told at once.
         nonlocal silent
         error = event.error
+        if speaker and getattr(error, "type", "") == "realtime_model_error":
+            if not error.recoverable:
+                # Said to be recoverable, it does not end the call: the usual path carries on.
+                error.recoverable = True
+                speaker.fall_back(refusal(str(error.error)))
+            return
         if silent or getattr(error, "type", "") != "tts_error":
             return
         if not error.recoverable or getattr(error.error, "status_code", None) == 1008:
@@ -512,6 +592,8 @@ def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Ti
     @session.on("agent_state_changed")
     def agent(event: Any) -> None:
         nonlocal spoke_over_at
+        if speaker and speaker.live and event.new_state == "speaking":
+            speaker.live.spoke.set()
         if event.old_state == "speaking" and spoke_over_at is not None:
             timings.add("voice_stopped", event.created_at - spoke_over_at)
             spoke_over_at = None
@@ -519,6 +601,8 @@ def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Ti
 
     @session.on("user_input_transcribed")
     def heard(event: Any) -> None:
+        if speaker and speaker.live:
+            speaker.live.heard(event.transcript, event.is_final)
         tell({"type": "heard", "text": event.transcript[:400], "final": event.is_final})
 
     @session.on("agent_false_interruption")
@@ -557,6 +641,11 @@ def call_summary(session: Any, timings: Timings, seconds: float) -> dict[str, An
     """What the call cost, in units the providers bill, and how fast it was."""
     used: dict[str, float] = {"call_seconds": round(seconds)}
     for usage in session.usage.model_usage:
+        if usage.type == "llm_usage":
+            # Gemini Live bills tokens, speech and text at different prices.
+            for field in ("input_audio_tokens", "input_text_tokens", "input_cached_tokens", "output_audio_tokens", "output_text_tokens"):
+                if value := getattr(usage, field, 0):
+                    used[field] = used.get(field, 0) + value
         if usage.type not in ("stt_usage", "tts_usage"):
             continue
         for field in ("audio_duration", "characters_count"):
@@ -580,4 +669,6 @@ if __name__ == "__main__":
         problem = configuration_problem()
         if problem:
             sys.exit(f"cannot start: {problem}")
+        if problem := gemini_live.problem():
+            logger.warning("gemini live is off: %s", problem)
     cli.run_app(server)

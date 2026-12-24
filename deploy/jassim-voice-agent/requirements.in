@@ -1,1 +1,1 @@
-livekit-agents[deepgram,elevenlabs,silero]==1.9.7
+livekit-agents[deepgram,elevenlabs,google,silero]==1.9.7
