@@ -15,7 +15,7 @@ recorded, and what people say is not written to the logs.
 1. LiveKit: create a project on LiveKit Cloud, or use your own LiveKit server. Copy its URL (`wss://…`),
    API key and API secret.
 2. ElevenLabs: choose an Arabic voice and copy its voice ID.
-3. Railway: create a service from this repository.
+3. Railway: use the `jassimai-voice-agent` service (acceptance only) with this repository as its source.
    - Root directory: `/deploy/jassim-voice-agent` (Railway finds the Dockerfile there)
    - One replica, no public domain, no volume. Health check path `/` with `PORT=8081`.
    - Turn off "serverless" sleeping: a sleeping service cannot answer a call.
