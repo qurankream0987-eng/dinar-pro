@@ -4,6 +4,7 @@
  * this suite (never real provider prices). No provider is contacted: model calls go through
  * scripted gateways that behave like providers (usage, request ids, failures).
  */
+import { recordVoiceConsent } from "../src/lib/voice-consent";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -392,6 +393,9 @@ await test("C3-12 voice transcription is metered: refused without allowance; an 
   zeroAudio.tiers.FREE.requests.AUDIO_TRANSCRIPTION = 0;
   await setPolicy(zeroAudio);
   const voice = () => fetch(`${base}/ai/voice-transcription`, { method: "POST", headers: { "Content-Type": "audio/webm", Cookie: user.cookie, "X-Forwarded-For": `198.31.251.${ipSequence++ % 250}` }, body: Buffer.from([1, 2, 3, 4]) });
+  const unasked = await voice();
+  assert.deepEqual([unasked.status, (await unasked.json()).code], [403, "VOICE_CONSENT_REQUIRED"], "no recording leaves without the consent");
+  await recordVoiceConsent(user.id, true);
   const refused = await voice();
   assert.equal(refused.status, 429);
   assert.equal((await refused.json()).code, "NOT_INCLUDED");

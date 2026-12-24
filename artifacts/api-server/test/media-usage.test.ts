@@ -18,7 +18,7 @@ const userId = person!.id;
 const clear = () => db.delete(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, userId));
 const units = async () => (await db.select().from(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, userId))).reduce((sum, row) => sum + row.units, 0);
 const on = { DINAR_VOICE_SAVINGS: "true" } as NodeJS.ProcessEnv;
-const calls = { ...on, DINAR_JASSIM_LIVE: "true", DINAR_ELEVEN_ZERO_RETENTION: "true", LIVEKIT_URL: "wss://jassim.livekit.cloud", LIVEKIT_API_KEY: "key", LIVEKIT_API_SECRET: "secret-that-is-long-enough-for-hs256" } as NodeJS.ProcessEnv;
+const calls = { ...on, DINAR_JASSIM_LIVE: "true", LIVEKIT_URL: "wss://jassim.livekit.cloud", LIVEKIT_API_KEY: "key", LIVEKIT_API_SECRET: "secret-that-is-long-enough-for-hs256" } as NodeJS.ProcessEnv;
 after(async () => { await clear(); await pool.end(); });
 
 test("MU-1 quotas are settings: replaced one by one, and an unusable value changes nothing", () => {

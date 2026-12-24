@@ -2403,6 +2403,7 @@ export default function AiPage() {
     <ChatComposer
       allowCatalogPdf={catalogImportOn}
       calling={calling}
+      signedIn={Boolean(user)}
       onCall={user && liveOffered && !calling ? startLive : undefined}
       draft={draft}
       onDraftChange={setDraft}

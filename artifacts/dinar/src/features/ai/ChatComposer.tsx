@@ -9,6 +9,8 @@ import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
 import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
+import { VoiceConsentCard } from "./VoiceConsentCard";
+import { forgetVoiceConsent, voiceConsentGiven } from "./voice-consent";
 import { allowReading } from "./speech-server";
 import { noteSpokenTurn, readVoiceAutoSend, readVoiceReplies, stopReading, transcriptAction, VoiceAutoSendToggle, VoiceRepliesToggle, writeVoiceAutoSend, writeVoiceReplies } from "./voice-output";
 import { EffortPicker } from "./EffortPicker";
@@ -95,7 +97,10 @@ export const ChatComposer = memo(function ChatComposer({
   allowCatalogPdf = false,
   onCall,
   calling = false,
+  signedIn,
 }: {
+  /** Voice needs a consent kept in an account. */
+  signedIn: boolean;
   /** The microphone belongs to the call while one is open. */
   calling?: boolean;
   /** Jassim Live: given only when the server offers calls and none is open. */
@@ -124,6 +129,21 @@ export const ChatComposer = memo(function ChatComposer({
   const voiceBase = useRef("");
   const [hint, setHint] = useState("");
   const [recording, setRecording] = useState(false);
+  // The voice use that waits for the consent.
+  const [asking, setAsking] = useState<"MESSAGE" | "CALL" | null>(null);
+  useEffect(forgetVoiceConsent, [signedIn]);
+  const consented = async (use: "MESSAGE" | "CALL") => {
+    if (!signedIn) { setHint("سجّل الدخول لتتكلم مع جاسم، أو اكتب رسالتك."); return false; }
+    try {
+      if (await voiceConsentGiven()) return true;
+      setHint("");
+      setAsking(use);
+    } catch {
+      setHint("تعذر التحقق من موافقتك على الصوت. حاول بعد قليل.");
+    }
+    return false;
+  };
+  const call = useStableCallback(async () => { if (await consented("CALL")) onCall?.(); });
   const [cameraOpen, setCameraOpen] = useState(false);
   const searching = photos.some(isSearchPhoto);
   const [transcribing, setTranscribing] = useState(false);
@@ -198,8 +218,9 @@ export const ChatComposer = memo(function ChatComposer({
     }
     stopReading();
     if (voiceReplies) allowReading();
+    if (!(await consented("MESSAGE")) || recorder.current) return;
     try {
-      setHint("سيُرسل التسجيل إلى Groq لتحويله إلى نص؛ لا يحفظ جاسم ملف الصوت.");
+      setHint("سيُرسل التسجيل إلى Groq أو Deepgram لتحويله إلى نص؛ لا يحفظ جاسم ملف الصوت.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaStream.current = stream;
       const supportedTypes = [
@@ -255,6 +276,7 @@ export const ChatComposer = memo(function ChatComposer({
             setHint("راجع النص المحوّل، ثم أرسله إلى جاسم.");
           }
         } catch (error) {
+          if ((error as { status?: number }).status === 403) forgetVoiceConsent();
           setHint(error instanceof Error ? error.message : "تعذر تحويل التسجيل إلى نص.");
         } finally {
           setTranscribing(false);
@@ -378,6 +400,16 @@ export const ChatComposer = memo(function ChatComposer({
         }}
       />
       </Suspense>
+    )}
+    {asking && (
+      <VoiceConsentCard
+        onClose={() => setAsking(null)}
+        onAgree={() => {
+          setAsking(null);
+          if (asking === "CALL") onCall?.();
+          else void toggleVoiceInput();
+        }}
+      />
     )}
     <form
       dir="rtl"
@@ -559,7 +591,7 @@ export const ChatComposer = memo(function ChatComposer({
             {transcribing ? <LoaderCircle size={19} className="animate-spin" aria-hidden /> : recording ? <MicOff size={19} aria-hidden /> : <Mic size={19} aria-hidden />}
           </button>
           {onCall && !draft.trim() && !recording && !transcribing && (
-            <button type="button" onClick={onCall} disabled={busy || offline} aria-label="اتصل بجاسم" title="مكالمة صوتية مع جاسم"
+            <button type="button" onClick={() => void call()} disabled={busy || offline} aria-label="اتصل بجاسم" title="مكالمة صوتية مع جاسم"
               data-testid="button-start-call" className={iconButtonClass("ghost")}>
               <Phone size={19} aria-hidden />
             </button>

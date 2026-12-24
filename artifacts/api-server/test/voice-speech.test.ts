@@ -125,7 +125,7 @@ test("VS-7 answering: the Jordanian style replaces only Jordan's market default 
 });
 
 test("VS-8 ElevenLabs: key and voice are both needed; one request, capped by the character", async () => {
-  const env = { DINAR_TTS_ENGINE: "ELEVENLABS", ELEVEN_API_KEY: "k", DINAR_ELEVEN_VOICE_ID: "JBFqnCBsd6RMkjVDRZzb", DINAR_ELEVEN_ZERO_RETENTION: "true" };
+  const env = { DINAR_TTS_ENGINE: "ELEVENLABS", ELEVEN_API_KEY: "k", DINAR_ELEVEN_VOICE_ID: "JBFqnCBsd6RMkjVDRZzb" };
   const month = async () => 0;
   assert.equal(speechEngine(env), "ELEVENLABS");
   assert.equal(speechEngine({ ...env, ELEVEN_API_KEY: "" }), "BROWSER");
@@ -134,27 +134,30 @@ test("VS-8 ElevenLabs: key and voice are both needed; one request, capped by the
   const eleven = (status = 200) => (async (url: string, init: RequestInit) => { sent.push({ url, init }); return new Response(new Uint8Array(80), { status }); }) as typeof fetch;
   const asked: unknown[] = [];
   const allowance = async (...args: unknown[]) => { asked.push(args); return true; };
-  const ok = await synthesizeSpeech({ text: "شو بدك؟", accountId: "a" }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance, month });
+  const ok = await synthesizeSpeech({ text: "شو بدك؟", accountId: "a", consented: true }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance, month });
   assert.ok(ok.ok && ok.engine === "ELEVENLABS" && ok.contentType === "audio/mpeg");
-  assert.equal(sent[0]!.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_24000_48&enable_logging=false");
+  assert.equal(sent[0]!.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_24000_48");
+  await synthesizeSpeech({ text: "مرحبا", accountId: "a", consented: true }, { ...env, DINAR_ELEVEN_ZERO_RETENTION: "true" }, { fetchImpl: eleven(), counter: createDailyCounter(), allowance, month });
+  assert.match(sent.pop()!.url, /&enable_logging=false$/);
+  asked.pop();
+  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance, month }), { ok: false, reason: "BROWSER_ONLY" }, "no consent, nothing sent");
   assert.equal((sent[0]!.init.headers as Record<string, string>)["xi-api-key"], "k");
   assert.deepEqual(JSON.parse(String(sent[0]!.init.body)), { text: "شو بدك؟", model_id: "eleven_flash_v2_5", language_code: "ar" });
   assert.deepEqual(asked, [["SPEECH", "ELEVENLABS", 7, 2000]]);
   const down = { ok: false, reason: "UNAVAILABLE" };
-  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: eleven(401), counter: createDailyCounter(), allowance, month }), down);
-  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance: async () => false }), down);
+  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a", consented: true }, env, { fetchImpl: eleven(401), counter: createDailyCounter(), allowance, month }), down);
+  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a", consented: true }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance: async () => false }), down);
   assert.equal(sent.length, 2, "nothing is bought past the cap");
   for (const used of [async () => 60_001, async () => { throw new Error("db"); }])
-    assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance, month: used }), down);
+    assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a", consented: true }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance, month: used }), down);
   assert.equal(sent.length, 2, "nor past the plan's month");
   const slow = (async () => { throw new DOMException("slow", "TimeoutError"); }) as unknown as typeof fetch;
-  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a" }, env, { fetchImpl: slow, counter: createDailyCounter(), allowance, month }), down);
+  assert.deepEqual(await synthesizeSpeech({ text: "مرحبا", accountId: "a", consented: true }, env, { fetchImpl: slow, counter: createDailyCounter(), allowance, month }), down);
 });
 
-test("VS-10 ElevenLabs stays shut without confirmed Zero Retention, and Jassim has one voice everywhere", () => {
+test("VS-10 Jassim has one voice everywhere", () => {
   const env = { DINAR_TTS_ENGINE: "ELEVENLABS", ELEVEN_API_KEY: "k" };
-  for (const said of [undefined, "", "false", "1"]) assert.equal(speechEngine({ ...env, DINAR_ELEVEN_ZERO_RETENTION: said }), "BROWSER");
-  assert.equal(elevenSpeech({ ...env, DINAR_ELEVEN_ZERO_RETENTION: "true" })?.voiceId, "jN2L0WufWIAXnexEWTfh");
+  assert.equal(elevenSpeech(env)?.voiceId, "jN2L0WufWIAXnexEWTfh");
   const service = readFileSync(new URL("../../../deploy/jassim-voice-agent/agent.py", import.meta.url), "utf8");
   assert.equal(/^DEFAULT_VOICE = "(\w+)"$/m.exec(service)?.[1], ELEVEN_DEFAULT_VOICE);
 });

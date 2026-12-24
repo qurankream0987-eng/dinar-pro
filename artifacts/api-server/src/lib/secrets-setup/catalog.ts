@@ -157,7 +157,7 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
       c("DINAR_PIPER_TTS_URL", "عنوان خدمة Piper الداخلي"),
       c("DINAR_PIPER_VOICE", "صوت Piper"),
     ],
-    notes: ["ELEVENLABS يحتاج المفتاح وتأكيد Zero Retention، ويُدفع بالحرف. الميزة لحسابات Enterprise فقط: لا تضع true قبل تأكيد ElevenLabs.", "AZURE صوت أردني يُدفع بالحرف، وعند بلوغ السقف ينتقل إلى Piper ثم إلى صوت الجهاز.", "GROQ يستخدم مفتاح Groq نفسه، وإذا تعذّر ينتقل إلى Piper ثم إلى صوت الجهاز. خدمة Piper منفصلة (deploy/piper-tts) ولا تُنشر إلا بموافقة المالك."],
+    notes: ["ELEVENLABS يحتاج المفتاح، ويُدفع بالحرف، ولا يعمل إلا لمن وافق على استخدام الصوت. Zero Retention لحسابات Enterprise فقط: لا تضع true قبل تأكيد ElevenLabs، وإلا رفض الطلبات.", "AZURE صوت أردني يُدفع بالحرف، وعند بلوغ السقف ينتقل إلى Piper ثم إلى صوت الجهاز.", "GROQ يستخدم مفتاح Groq نفسه، وإذا تعذّر ينتقل إلى Piper ثم إلى صوت الجهاز. خدمة Piper منفصلة (deploy/piper-tts) ولا تُنشر إلا بموافقة المالك."],
   },
   {
     id: "web-search", provider: "Brave / Tavily / Google CSE / SearXNG", purpose: "البحث في الويب داخل المحادثة", status: "CONFIGURABLE",

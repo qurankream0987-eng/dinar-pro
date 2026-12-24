@@ -134,6 +134,7 @@ import { requireAuth } from "../lib/auth";
 import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassim-bird-turn";
 import { connectTrialEndedNotice } from "../connect/access-gate";
 import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
+import { voiceConsent } from "../lib/voice-consent";
 import { transcribe, TranscriptionFailed, transcriptionModels } from "../lib/voice-transcription";
 import { accountMediaLimits, mediaLeft, voiceSavingsEnabled, withinMediaQuota } from "../lib/media-usage";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
@@ -1051,6 +1052,13 @@ router.post(
       res.status(429).json({ error: "طلبات صوتية كثيرة. حاول لاحقًا." });
       return;
     }
+    // The consent is kept in an account, so voice messages need one.
+    if (!req.actor || !(await voiceConsent(req.actor.id)).granted) {
+      res.status(req.actor ? 403 : 401).json(req.actor
+        ? { error: "الرسالة الصوتية تحتاج موافقتك على استخدام الصوت أولًا.", code: "VOICE_CONSENT_REQUIRED" }
+        : { error: "سجّل الدخول لترسل رسالة صوتية، أو اكتب رسالتك.", code: "SIGN_IN_REQUIRED" });
+      return;
+    }
     // Voice input is a paid provider call like any other: allowance, spend hold, then settle.
     const market = await marketFor(req);
     const owner: AiUsageOwner = req.actor
@@ -1623,6 +1631,8 @@ router.get("/admin/plan-advisor/stats", requireAuth, async (req, res): Promise<v
 const PAID_SPEECH = new Set(["GROQ", "AZURE", "ELEVENLABS"]);
 router.get("/ai/speech-config", requireAuth, async (req, res) => {
   let engine = speechEngine();
+  // ElevenLabs may keep what it reads: without the account's voice consent the device reads instead.
+  if (engine === "ELEVENLABS" && !(await voiceConsent(req.actor!.id)).granted) engine = "BROWSER";
   // With savings on, the device's own voice reads unless the account's plan still has paid readings.
   if (voiceSavingsEnabled() && PAID_SPEECH.has(engine) && !(await mediaLeft(req.actor!.id, "READ_ALOUD_CHARS", await accountMediaLimits(req.actor!.id, await marketFor(req), "READ_ALOUD_CHARS")))) engine = "BROWSER";
   res.setHeader("Cache-Control", "no-store");
@@ -1636,7 +1646,8 @@ router.post("/ai/speech", requireAuth, async (req, res): Promise<void> => {
     res.status(400).json({ error: "نص غير صالح للقراءة." });
     return;
   }
-  const speak = () => synthesizeSpeech({ text: parsed.data.text, accountId: req.actor!.id });
+  const consented = speechEngine() === "ELEVENLABS" && (await voiceConsent(req.actor!.id)).granted;
+  const speak = () => synthesizeSpeech({ text: parsed.data.text, accountId: req.actor!.id, consented });
   const result = PAID_SPEECH.has(speechEngine())
     ? (await withinMediaQuota({ userId: req.actor!.id, market: await marketFor(req), kind: "READ_ALOUD_CHARS", units: parsed.data.text.trim().length || 1 }, async () => {
         const value = await speak();
