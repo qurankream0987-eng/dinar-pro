@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AnswerCard, parseAnswerCard } from "../src/features/ai/AnswerCards";
+import { AnswerCard, detectAnswerCardLanguage, type Form, formMessage, parseAnswerCard } from "../src/features/ai/AnswerCards";
 import { parseMath, speakableMath } from "../src/features/ai/math-text";
 import { RichText } from "../src/features/ai/RichText";
 import { parseInline, parseRichText } from "../src/features/ai/rich-text";
@@ -53,4 +53,20 @@ test("the bundle card adds up its own total and says what is left", () => {
 test("a bundle with an unreadable price is not drawn, so its total can't be wrong", () => {
   for (const price of ["120", -1, null, 1e999]) assert.equal(parseAnswerCard("dinar-bundle", bundle({ items: [{ name: "أ", price: 1 }, { name: "ب", price: 2 }, { name: "ج", price }] })), undefined);
   assert.equal(parseAnswerCard("dinar-bundle", bundle({ currency: undefined })), undefined);
+});
+
+const form = { title: "هدية لأمك", submit: "ابحث", fields: [{ label: "الميزانية", options: ["أقل من 20", "20-50", "20-50"] }, { label: "تحب", multiple: true, options: ["عطور", "مطبخ", "<b>x</b>"] }, { label: "ناقص", options: ["واحد"] }] };
+test("the question form: bounded, plain text, and one message from the answers", () => {
+  const card = parseAnswerCard("dinar-form", JSON.stringify(form)) as Form;
+  assert.deepEqual(card.fields.map((field) => [field.label, field.options.length, field.multiple]), [["الميزانية", 2, false], ["تحب", 3, true]]);
+  assert.equal(formMessage(card, [["20-50"], ["عطور", "مطبخ"]], " بدون  زجاج\n"), "الميزانية: 20-50\nتحب: عطور، مطبخ\nتفاصيل: بدون زجاج");
+  assert.equal(formMessage(card, [[], []], " "), "");
+  const shown = renderToStaticMarkup(<AnswerCard language="dinar-form" code={JSON.stringify(form)} />);
+  assert.match(shown, /<button type="submit"[^>]*disabled=""[^>]*>ابحث/, "nothing chosen, nothing to send");
+  assert.doesNotMatch(shown, /<b>x/);
+  assert.equal(parseAnswerCard("dinar-form", '{"fields":[]}'), undefined);
+  assert.equal(detectAnswerCardLanguage("json", JSON.stringify(form)), undefined, "only its own fence makes a card that sends");
+  const wordy = (count: number, size: number) => Array.from({ length: count }, (_, at) => `${at}${"ص".repeat(size)}`);
+  const longest = parseAnswerCard("dinar-form", JSON.stringify({ fields: wordy(9, 90).map((label) => ({ label, multiple: true, options: wordy(9, 90) })) })) as Form;
+  assert.ok(formMessage(longest, longest.fields.map((field) => field.options), "ت".repeat(400)).length < 1_800, "never cut when it is sent");
 });

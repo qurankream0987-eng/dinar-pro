@@ -5,14 +5,14 @@
  * HTML, no links, no images from model output, and nothing here can buy, pay or publish. A
  * choice only sends its label as the user's next message, which the server judges as usual.
  */
-import { useState } from "react";
+import { useId, useState } from "react";
 import { SurfaceSectionSchema, type SurfaceSection } from "@workspace/api-zod/surface-composition";
 import { type Drawing, parseDrawing } from "./explain-drawing";
 import { ExplainDrawing } from "./ExplainDrawing";
 import { textDirection } from "./rich-text";
 import { DataTable, SeriesChart } from "./surface/DataPrimitives";
 
-export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle"] as const;
+export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle", "dinar-form"] as const;
 export type AnswerCardLanguage = (typeof ANSWER_CARD_LANGUAGES)[number];
 export const isAnswerCardLanguage = (language: string): language is AnswerCardLanguage =>
   (ANSWER_CARD_LANGUAGES as readonly string[]).includes(language);
@@ -29,6 +29,7 @@ type Chart = { title?: string; unit?: string; items: { label: string; value: num
 type Options = { title?: string; items: { name: string; badge?: string; summary?: string; pros: string[]; cons: string[] }[] };
 type Price = { title?: string; note?: string; items: { label: string; amount: string; note?: string }[] };
 type Bundle = { title?: string; currency: string; budget?: number; items: { name: string; note?: string; quantity: number; price: number }[]; total: number };
+export type Form = { title?: string; submit: string; fields: { label: string; multiple: boolean; options: string[] }[] };
 type Choice = { question: string; options: string[] };
 type TableCard = Extract<SurfaceSection, { type: "table" }>;
 type SeriesCard = Extract<SurfaceSection, { type: "series" }>;
@@ -80,7 +81,7 @@ function modelSection(language: "dinar-table" | "dinar-line" | "dinar-donut", ra
   return parsed.success && parsed.data.type === "series" ? parsed.data : undefined;
 }
 
-export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | Bundle | undefined {
+export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | Bundle | Form | undefined {
   if (code.length > MAX_CARD_CHARS) return undefined;
   let raw: any;
   try { raw = JSON.parse(code); } catch { return undefined; }
@@ -129,6 +130,14 @@ export function parseAnswerCard(language: AnswerCardLanguage, code: string): Cha
       // The total is added up here, in thousandths; a total written by the model is never read.
       const total = items.reduce((sum, item) => sum + Math.round(item.price * 1000) * item.quantity, 0) / 1000;
       return { title: str(raw.title, 80), currency, budget: amount(raw.budget), items, total };
+    }
+    case "dinar-form": {
+      const fields = list(raw.fields, 4, (field: any) => {
+        const label = str(field?.label, 40);
+        const options = [...new Set(list(field?.options, 6, (option) => str(option, 40)))];
+        return label && options.length >= 2 ? { label, multiple: field.multiple === true, options } : undefined;
+      });
+      return fields.length ? { title: str(raw.title, 120), submit: str(raw.submit, 24) ?? "تابع", fields } : undefined;
     }
     case "dinar-choice": {
       const question = str(raw.question, 160);
@@ -257,6 +266,62 @@ function ChoiceCard({ card }: { card: Choice }) {
   );
 }
 
+/** What a filled form says, as the user's own next message. */
+export function formMessage(form: Form, chosen: string[][], details: string): string {
+  const answers = form.fields.flatMap((field, index) => (chosen[index]?.length ? [`${field.label}: ${chosen[index]!.join("، ")}`] : []));
+  if (details.trim()) answers.push(`تفاصيل: ${details.trim().replace(/\s+/gu, " ").slice(0, 300)}`);
+  return answers.join("\n");
+}
+
+/** A few questions answered together instead of one message each. Nothing is required but one answer. */
+function FormCard({ card }: { card: Form }) {
+  const id = useId();
+  const [chosen, setChosen] = useState<string[][]>(() => card.fields.map(() => []));
+  const [details, setDetails] = useState("");
+  const [sent, setSent] = useState(false);
+  const message = formMessage(card, chosen, details);
+  const pick = (index: number, option: string) =>
+    setChosen((now) => now.map((picked, at) => {
+      if (at !== index) return picked;
+      if (picked.includes(option)) return picked.filter((one) => one !== option);
+      return card.fields[index]!.multiple ? [...picked, option] : [option];
+    }));
+  return (
+    <form
+      className="answer-card answer-form"
+      data-testid="answer-form"
+      dir="rtl"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!message || sent) return;
+        setSent(true);
+        window.dispatchEvent(new CustomEvent(COMPOSE_EVENT, { detail: message }));
+      }}
+    >
+      {card.title && <h4 className="answer-card-title">{card.title}</h4>}
+      <fieldset disabled={sent}>
+        {card.fields.map((field, index) => (
+          <div key={index} role="group" aria-labelledby={`${id}-${index}`} className="answer-form-field">
+            <span id={`${id}-${index}`} className="answer-form-label">{field.label}{field.multiple && <small> (يمكن اختيار أكثر من واحد)</small>}</span>
+            <div className="answer-form-options">
+              {field.options.map((option) => (
+                <button key={option} type="button" aria-pressed={chosen[index]!.includes(option)} className="answer-form-option" onClick={() => pick(index, option)}>
+                  <span dir={textDirection(option)}>{option}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+        <label className="answer-form-field">
+          <span className="answer-form-label">تفاصيل أخرى <small>(اختياري)</small></span>
+          <textarea rows={2} maxLength={300} dir="auto" value={details} onChange={(event) => setDetails(event.target.value)} />
+        </label>
+        <button type="submit" className="answer-form-submit" disabled={!message}>{sent ? "أُرسل" : card.submit}</button>
+      </fieldset>
+    </form>
+  );
+}
+
 /**
  * A card the model fenced as ```json (or unlabelled) instead of ```dinar-…: recognised only when
  * the JSON fits one read-only card schema by its distinctive keys; otherwise it stays a code block.
@@ -268,7 +333,7 @@ export function detectAnswerCardLanguage(language: string, code: string): Answer
   try { raw = JSON.parse(code); } catch { return undefined; }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const first = Array.isArray(raw.items) ? raw.items[0] : undefined;
-  // Never the interactive choice: a tappable card needs the explicit ```dinar-choice fence.
+  // Never the choice or the form: a card that sends a message needs its own explicit fence.
   const guess: AnswerCardLanguage | undefined =
     first && typeof first.value === "number" && "label" in first ? "dinar-chart"
         : first && typeof first.amount === "string" && "label" in first ? "dinar-price"
@@ -286,6 +351,7 @@ export function AnswerCard({ language, code }: { language: AnswerCardLanguage; c
     case "dinar-options": return <OptionsCard card={card as Options} />;
     case "dinar-price": return <PriceCard card={card as Price} />;
     case "dinar-bundle": return <BundleCard card={card as Bundle} />;
+    case "dinar-form": return <FormCard card={card as Form} />;
     case "dinar-choice": return <ChoiceCard card={card as Choice} />;
     case "dinar-drawing": return <ExplainDrawing drawing={card as Drawing} />;
     case "dinar-table": {

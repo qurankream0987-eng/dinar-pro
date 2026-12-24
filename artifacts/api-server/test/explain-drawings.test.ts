@@ -28,3 +28,13 @@ test("RA-01 formulas and the bundle card: off by default, on by the switch, neve
   } finally { delete process.env.DINAR_RICH_ANSWERS; }
   assert.ok(RICH_ANSWER_INSTRUCTION.length < 1_500, "every written turn pays for it");
 });
+
+test("AF-01 the question form: off by default, on by the switch, never for a spoken turn", () => {
+  const form = () => JSON.stringify(modelMessagesFor("بدي هدية لأمي", {} as any)).includes("dinar-form");
+  assert.equal(form(), false);
+  process.env.DINAR_ANSWER_FORM = "true";
+  try {
+    assert.equal(form(), true);
+    assert.equal(withSpokenTurn(true, form), false);
+  } finally { delete process.env.DINAR_ANSWER_FORM; }
+});
