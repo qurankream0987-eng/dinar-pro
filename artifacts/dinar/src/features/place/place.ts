@@ -32,7 +32,7 @@ export async function readPoint(): Promise<Place> {
   const round = (value: number) => Math.round(value * 1000) / 1000;
   return { lat: round(reading.latitude), lng: round(reading.longitude) };
 }
-export const areasOf = async (country: string) => ((await api(`/place-areas?country=${encodeURIComponent(country)}`)) as { areas: string[] }).areas;
+export const areasOf = (country: string) => api(`/place-areas?country=${encodeURIComponent(country)}`) as Promise<{ areas: string[]; optional: boolean }>;
 export const storePlace = (point: Place) => api("/account/place", "PUT", { ...point, version: PLACE_NOTICE_VERSION }) as Promise<PlaceView>;
 
 /** At signup the account does not exist yet: the point waits in this page's memory only. */

@@ -39,10 +39,12 @@ export function SharePlace({ label = "شارك موقعي", onSaved, signup }: P
   useEffect(() => () => { attempt.current += 1; if (forSignup) { holdPlace(undefined); ready.current?.(false); } }, [forSignup]);
 
   const offerList = async () => {
-    const names = await areasOf(country).catch((): string[] | undefined => undefined);
-    setAreas(names ?? []);
-    // No list for this country: a device that cannot answer must not lock the user out.
-    if (forSignup && names && !names.length) { setWithout(true); ready.current?.(true); }
+    const mine = attempt.current;
+    const offered = await areasOf(country).catch(() => undefined);
+    if (mine !== attempt.current) return;
+    setAreas(offered?.areas ?? []);
+    // This country has no list of its own: a device that cannot answer must not lock the user out.
+    if (forSignup && offered?.optional) { setWithout(true); ready.current?.(true); }
   };
   const keep = async (place: Place) => {
     if (forSignup) {
@@ -117,7 +119,7 @@ export function SharePlace({ label = "شارك موقعي", onSaved, signup }: P
           </Select>
         </Field>
       )}
-      {without && <p role="status" className="text-sm text-muted-foreground">يمكنك إكمال التسجيل الآن، ومشاركة موقعك لاحقًا من حسابك.</p>}
+      {without && <p role="status" className="text-sm text-muted-foreground">{areas?.length ? "إن لم تكن منطقتك في القائمة فأكمل التسجيل الآن، وشارك موقعك لاحقًا من حسابك." : "يمكنك إكمال التسجيل الآن، ومشاركة موقعك لاحقًا من حسابك."}</p>}
       {signup?.error && !error && !without && <p className="text-xs font-medium text-destructive">{signup.error}</p>}
     </section>
   );

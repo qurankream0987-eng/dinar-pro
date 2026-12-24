@@ -1450,6 +1450,7 @@ export default function AiPage() {
       transport.turn = { conversationId, messageId: userMessage.id };
       // G-05: a provisional draft replaces itself; the final delta always replaces the draft.
       let lastDraftSeq = 0;
+      let draftText = "";
       await sendAiConversationTurn(
         conversationId,
         text,
@@ -1459,10 +1460,11 @@ export default function AiPage() {
           if (event.type === "draft") {
             if (event.seq <= lastDraftSeq) return;
             lastDraftSeq = event.seq;
+            const body = (draftText = draftText.slice(0, event.at) + event.text);
             setStage(null);
             setLocalMessages((current) =>
               (current ?? []).map((message) =>
-                message.id === assistantId ? { ...message, body: event.text } : message,
+                message.id === assistantId ? { ...message, body } : message,
               ),
             );
           }

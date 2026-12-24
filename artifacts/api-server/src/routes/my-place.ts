@@ -15,10 +15,15 @@ const Body = z.union([
   z.object({ name: z.string().min(2).max(60), version }).strict(),
 ]);
 
-/** Public: the names a new user can pick when the device gives no point. Empty where we have no place data. */
-router.get("/place-areas", (req, res): void => {
+/**
+ * Public: the names a user can pick when the device gives no point. A country without place data gets the
+ * names of the market in use, and `optional`, because its user may live outside that market.
+ */
+router.get("/place-areas", async (req, res): Promise<void> => {
   if (!myPlaceEnabled()) return void res.status(404).json({ error: "هذه الميزة غير متاحة" });
-  res.json({ areas: areaChoices(String(req.query.country ?? "")) });
+  const own = areaChoices(String(req.query.country ?? ""));
+  if (own.length) return void res.json({ areas: own, optional: false });
+  res.json({ areas: areaChoices((await marketFor(req)).id), optional: true });
 });
 
 router.get("/account/place", requireAuth, async (req, res): Promise<void> => {

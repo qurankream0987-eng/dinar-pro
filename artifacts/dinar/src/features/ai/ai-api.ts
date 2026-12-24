@@ -241,7 +241,8 @@ export type AiGuestHandoffResult = AiConversationDetail & {
 export type AiStreamEvent =
   | { type: "status"; stage: "understanding" | "searching" | "searchingWeb" }
   | { type: "delta"; content: string }
-  | { type: "draft"; seq: number; text: string }
+  /** `text` replaces the draft from character `at` on. */
+  | { type: "draft"; seq: number; at: number; text: string }
   | {
       type: "complete";
       conversation: AiConversationSummary;
@@ -814,7 +815,7 @@ function normalizeStreamEvent(value: unknown): AiStreamEvent | null {
   )
     return { type: "status", stage: event.stage };
   if (event.type === "draft" && typeof event.text === "string" && typeof event.seq === "number" && Number.isFinite(event.seq))
-    return { type: "draft", seq: event.seq, text: event.text };
+    return { type: "draft", seq: event.seq, at: Number.isInteger(event.at) ? (event.at as number) : 0, text: event.text };
   if (event.type === "delta" && typeof event.content === "string")
     return { type: "delta", content: event.content };
   if (event.type === "error" && typeof event.message === "string")

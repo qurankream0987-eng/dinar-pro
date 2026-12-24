@@ -18,6 +18,25 @@ export function currentReplyDraftSink(env: NodeJS.ProcessEnv = process.env): Rep
   return store.getStore();
 }
 
+export type ReplyDraftEvent = { type: "draft"; seq: number; at: number; text: string };
+/**
+ * The model hands over the whole text at every token. Only what was added goes to the browser, at most
+ * every `everyMs`: `text` replaces everything from character `at` on. (A long answer sent whole each time
+ * was a megabyte.) What is left at the end comes with the final text.
+ */
+export function replyDraftSender(send: (event: ReplyDraftEvent) => void, everyMs = 60, now: () => number = Date.now): ReplyDraftSink {
+  let sent = "";
+  let seq = 0;
+  let last = -Infinity;
+  return (text) => {
+    if (text === sent || now() - last < everyMs) return;
+    const at = text.startsWith(sent) ? sent.length : 0;
+    send({ type: "draft", seq: ++seq, at, text: text.slice(at) });
+    sent = text;
+    last = now();
+  };
+}
+
 const FIELD = /"conversationalReply"\s*:\s*"/;
 
 /**
