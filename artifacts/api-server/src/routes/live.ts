@@ -1,4 +1,4 @@
-/** Jassim Live calls (lib/live-call.ts). Signed-in accounts only; flag DINAR_JASSIM_LIVE. */
+/** Jassim Live calls (lib/live-call.ts). Only signed-in accounts can call; flag DINAR_JASSIM_LIVE. */
 import { randomUUID } from "node:crypto";
 import { Router, type IRouter, type RequestHandler } from "express";
 import { z } from "zod";
@@ -24,7 +24,8 @@ const REFUSED = {
   UNAVAILABLE: [503, "تعذر بدء المكالمة الآن. حاول بعد قليل."],
 } as const;
 
-router.get("/ai/live", requireAuth, (_req, res) => {
+/** Says only whether calls are offered, so visitors see the button too; a call itself needs an account. */
+router.get("/ai/live", (_req, res) => {
   res.set("Cache-Control", "no-store").json({ enabled: Boolean(liveServer()), maxMinutes: liveCallMinutes() });
 });
 

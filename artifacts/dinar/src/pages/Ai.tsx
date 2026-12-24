@@ -148,6 +148,7 @@ type PendingGuestHandoff = {
 };
 
 const UNSENT_DRAFT_KEY = "dinar-unsent-draft";
+const CALL_NEEDS_ACCOUNT = "المكالمة معي تحتاج حسابًا. أنشئ حسابك من البطاقة أدناه، أو سجّل دخولك إن كان لديك حساب، ثم اضغط زر المكالمة.";
 /** The draft stashed by a cart link before its navigation, removed once read. */
 function takeStashedDraft(): string {
   try {
@@ -351,8 +352,14 @@ export default function AiPage() {
   const [liveOffered, setLiveOffered] = useState(false);
   const [calling, setCalling] = useState(false);
   const [callMuted, setCallMuted] = useState(false);
+  // A visitor pressed the call button: show Jassim's sentence, not the end of the long card under it.
+  const [callAsked, setCallAsked] = useState(0);
   useEffect(() => {
-    if (!user) return setLiveOffered(false);
+    if (!callAsked) return;
+    const cards = conversationViewportRef.current?.querySelectorAll('[data-testid="guest-sign-in-card"]');
+    cards?.[cards.length - 1]?.closest('[data-testid^="message-assistant-"]')?.scrollIntoView({ block: "start" });
+  }, [callAsked]);
+  useEffect(() => {
     let current = true;
     void liveAvailable().then((offered) => { if (current) setLiveOffered(offered); });
     return () => { current = false; };
@@ -616,8 +623,9 @@ export default function AiPage() {
   useEffect(() => {
     // A guest's account button summons the sign-in card in this conversation (no page change),
     // so the transcript and any pending action stay on screen and resume after sign-in.
-    const open = (surface: "ACCOUNT" | "SETTINGS" | "AUTH", authMode?: "LOGIN" | "REGISTER") => {
-      shouldAutoFollow.current = true;
+    const open = (surface: "ACCOUNT" | "SETTINGS" | "AUTH", authMode?: "LOGIN" | "REGISTER", forCall = false) => {
+      shouldAutoFollow.current = !forCall;
+      if (forCall) setCallAsked((count) => count + 1);
       userScrollUntil.current = 0;
       // On a guest's screen ACCOUNT and AUTH are the same sign-in card: never stack a second one.
       const same = (shown: string | undefined) =>
@@ -641,7 +649,9 @@ export default function AiPage() {
             role: "ASSISTANT",
             body:
               surface === "AUTH"
-                ? authMode === "REGISTER"
+                ? forCall
+                  ? CALL_NEEDS_ACCOUNT
+                  : authMode === "REGISTER"
                   ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
                   : "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."
                 : surface === "ACCOUNT"
@@ -668,10 +678,11 @@ export default function AiPage() {
     const settings = () => open("SETTINGS");
     // «dinar:auth» is cancelable: a handled event tells a link not to leave the conversation.
     const auth = (event: Event) => {
-      const mode = (event as CustomEvent<{ mode?: string }>).detail?.mode === "REGISTER" ? "REGISTER" : "LOGIN";
+      const detail = (event as CustomEvent<{ mode?: string; forCall?: boolean }>).detail;
+      const mode = detail?.mode === "REGISTER" ? "REGISTER" : "LOGIN";
       event.preventDefault();
       if (user) open("ACCOUNT");
-      else open("AUTH", mode);
+      else open("AUTH", mode, detail?.forCall === true);
     };
     window.addEventListener("dinar:account", account);
     window.addEventListener("dinar:settings", settings);
@@ -2403,7 +2414,15 @@ export default function AiPage() {
   }), []);
   const lastReply = liveView.current.messages.at(-1);
   const cardsInReply = lastReply?.role === "ASSISTANT" && !lastReply.id.startsWith("local-") && lastReply.blocks?.length ? lastReply.id : undefined;
-  const startLive = useStableCallback(() => { setError(""); setCallMuted(false); setCalling(true); });
+  const startLive = useStableCallback(() => {
+    if (!user) {
+      // The sign-in page is already on screen there; elsewhere Jassim asks in the conversation.
+      if (authRoute) setError("سجّل الدخول أو أنشئ حسابًا لتتكلم مع جاسم بالصوت.");
+      else window.dispatchEvent(new CustomEvent("dinar:auth", { cancelable: true, detail: { mode: "REGISTER", forCall: true } }));
+      return;
+    }
+    setError(""); setCallMuted(false); setCalling(true);
+  });
   const endLive = useStableCallback((fault?: string) => { setCalling(false); if (fault) setError(fault); });
   const hangUp = useStableCallback(() => endLive());
   const canStopActiveStream = Boolean(
@@ -2415,7 +2434,7 @@ export default function AiPage() {
       allowCatalogPdf={catalogImportOn}
       calling={calling}
       signedIn={Boolean(user)}
-      onCall={user && liveOffered && !calling ? startLive : undefined}
+      onCall={!accountLoading && liveOffered && !calling ? startLive : undefined}
       onEndCall={hangUp}
       muted={callMuted}
       onMute={setCallMuted}

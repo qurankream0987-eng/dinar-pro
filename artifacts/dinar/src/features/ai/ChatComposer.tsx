@@ -62,7 +62,7 @@ export const ChatComposer = memo(function ChatComposer({
   signedIn: boolean;
   /** The microphone belongs to the call while one is open. */
   calling?: boolean;
-  /** Jassim Live: given only when the server offers calls and none is open. */
+  /** Jassim Live: given only when the server offers calls and none is open. For a visitor it asks for an account. */
   onCall?: () => void;
   onEndCall?: () => void;
   /** The microphone of the call under way. */
@@ -110,7 +110,8 @@ export const ChatComposer = memo(function ChatComposer({
     return false;
   };
   const hasContent = Boolean(draft.trim()) || photos.length > 0;
-  const startCall = useStableCallback(async () => { if (await consented("CALL")) onCall?.(); });
+  // A visitor is asked for an account first, by the page; the consent is kept in that account.
+  const startCall = useStableCallback(async () => { if (!signedIn || await consented("CALL")) onCall?.(); });
   const [cameraOpen, setCameraOpen] = useState(false);
   const searching = photos.some(isSearchPhoto);
   const [transcribing, setTranscribing] = useState(false);
