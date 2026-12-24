@@ -14,6 +14,7 @@ import { pool } from "@workspace/db";
 import app from "../src/app";
 import type { VisualAnalyzer } from "../src/ai/visual-search";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { restoreSeededPhotos } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 
 app.locals.visualAnalyzer = {
@@ -21,6 +22,7 @@ app.locals.visualAnalyzer = {
     return { status: "ANALYZED", analysis: { isProduct: true, brand: "iPhone", model: "14 Pro", category: "هواتف", keywords: ["ايفون"], confidence: 0.9 } };
   },
 } satisfies VisualAnalyzer;
+await restoreSeededPhotos();
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;

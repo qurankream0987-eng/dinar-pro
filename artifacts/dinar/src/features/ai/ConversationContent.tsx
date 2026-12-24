@@ -1774,7 +1774,8 @@ const MessageTurn = memo(function MessageTurn({
           (message.body || chip) &&
           !message.id.startsWith("local-assistant") && (
             <div className="ai-message-actions">
-              {message.body && !message.blocks?.length && <button
+              {/* No copy icon under a card; the provenance chip alone is not a card. */}
+              {message.body && !message.blocks?.some((_, index) => index !== chipIndex) && <button
                 type="button"
                 aria-label={copied ? "تم نسخ الرد" : "نسخ الرد"}
                 title="نسخ الرد"

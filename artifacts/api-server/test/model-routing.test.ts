@@ -509,7 +509,7 @@ test("J15 a full eligible model cycle preserves car references and buyer price c
   const buyer = await account();
   await grantBusinessProForTest(buyer);
   const seller = await account();
-  const marker = s;
+  const marker = "c9136f"; // reads as a model code: it is in the title, not in the model field
   const prices = ["3500", "4500", "4800", "12000", "17500", "18500", "19500"];
   const carIds: string[] = [];
   for (const [index, price] of prices.entries()) {
