@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from livekit import rtc
@@ -124,6 +125,24 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
                 log.warning("skipping", extra={"lk.pii.user_input": "بدي ثلاجة", "room": "r"})
             self.assertNotIn("lk.pii.user_input", logs.records[0].__dict__)
             self.assertEqual(logs.records[0].room, "r")
+
+    def test_a_refusal_is_logged_by_subject_only(self):
+        with self.assertLogs("livekit.plugins.elevenlabs", "ERROR") as logs:
+            logging.getLogger("livekit.plugins.elevenlabs").error("refused", extra={"lk.pii.error": "Free users cannot use library voices: بدي ثلاجة"})
+        self.assertEqual(logs.records[0].refused_for, "plan,voice")
+        self.assertNotIn("ثلاجة", str(logs.records[0].__dict__))
+        self.assertEqual([agent.refusal(text) for text in ("invalid_api_key", "quota_exceeded", "بدي ثلاجة")], ["key", "credit", "other"])
+
+    async def test_the_caller_is_told_once_when_the_voice_is_refused(self):
+        handlers, room = {}, MagicMock()
+        room.local_participant.publish_data = AsyncMock()
+        session = MagicMock()
+        session.on = lambda name: lambda handler: handlers.setdefault(name, handler)
+        agent.watch(session, MagicMock(), room, agent.Timings())
+        for kind, recoverable, code in (("stt_error", False, 1008), ("tts_error", True, 500), ("tts_error", True, 1008), ("tts_error", False, 1008)):
+            handlers["error"](SimpleNamespace(error=SimpleNamespace(type=kind, recoverable=recoverable, error=SimpleNamespace(status_code=code))))
+        await asyncio.sleep(0)
+        self.assertEqual([json.loads(call.args[0]) for call in room.local_participant.publish_data.call_args_list], [{"type": "voice_failed"}])
 
     def test_the_voice_and_whether_elevenlabs_may_keep_it(self):
         voice = agent.call_settings('{"voiceId": "JBFqnCBsd6RMkjVDRZzb"}')["voice"]

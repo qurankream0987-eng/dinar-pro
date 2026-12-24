@@ -25,7 +25,7 @@ test("Remediation-02: Ai.tsx and ChatComposer.tsx pass stable callback reference
   assert.ok(ai.includes("const handleComposerPhotosChange = useStableCallback("), "Ai.tsx must stabilize handleComposerPhotosChange");
   assert.ok(ai.includes("onSubmit={handleComposerSubmit}"), "ChatComposer must receive stable handleComposerSubmit");
   assert.ok(ai.includes("onPhotosChange={handleComposerPhotosChange}"), "ChatComposer must receive stable handleComposerPhotosChange");
-  assert.ok(comp.includes("const toggleVoiceInput = useStableCallback("), "ChatComposer must stabilize toggleVoiceInput for VoiceWaveformBadge");
+  assert.ok(comp.includes("const toggleVoiceInput = useStableCallback("), "ChatComposer must stabilize toggleVoiceInput for the microphone");
 });
 
 test("Remediation-03: vite.config.ts keeps charts lazy-loaded and Ai.tsx guards idle preloading with Save-Data & network type", () => {

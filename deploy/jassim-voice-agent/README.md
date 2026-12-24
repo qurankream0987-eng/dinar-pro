@@ -46,6 +46,8 @@ Removing `DINAR_JASSIM_LIVE` turns calls off at once; the button disappears.
   takes over; a paid plan bills past it, so set `DINAR_LIVE_SMART_INTERRUPTION=false` there to avoid that.
 - Speaking over Jassim silences the voice only. The request under way finishes, and a correction such as
   «خليها 250» follows it. «وقف» or the stop button also stops the request.
+- A provider that refuses a request is logged with `refused_for` (key, permission, credit, plan, voice…), and the
+  caller reads that Jassim's voice is off.
 - Each call writes one `call summary` line to the log: units used and p50/p95 times, never words.
 
 ## Limits (app service, all optional)

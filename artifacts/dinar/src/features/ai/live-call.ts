@@ -142,7 +142,7 @@ export function loudness(samples: Uint8Array): number {
 }
 
 /** Starts a call. `onEnd` is told once, with a message when the call ended by a fault. */
-export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): void; heard(text: string, final: boolean): void; end(message?: string): void }): Promise<LiveHandle> {
+export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): void; heard(text: string, final: boolean): void; /** Jassim cannot be heard; the answers are in the chat. */ silent?(): void; end(message?: string): void }): Promise<LiveHandle> {
   // The microphone is asked for first: a refusal must not use up a call.
   on.phase("PERMISSION");
   const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -216,6 +216,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
         window.clearTimeout(settled);
         if (event.final) settled = window.setTimeout(() => { if (phase === "HEARING" && !ended) show("LISTENING"); }, 4_000);
       }
+      if (event.type === "voice_failed") on.silent?.();
       if (event.type === "interrupted") show("INTERRUPTED");
       if (event.type === "resumed") show("SPEAKING");
     });
