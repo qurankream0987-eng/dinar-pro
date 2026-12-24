@@ -212,6 +212,10 @@ await test("authenticated contact browser microclosure", async () => {
     assert.equal((await request(`/orders/${orderId}/contact`, "GET", undefined, otherRegistered.cookie)).status, 404, "a different active market blocks release");
     assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, otherRegistered.cookie)).status, 200);
     await db.update(orders).set({ data: { ...orderRow!.data, selectedPaymentMethod: "CASH_DIRECT" } }).where(eq(orders.id, orderId));
+    // P2.1b: consent on the listing is not consent for this order; the seller gives it here.
+    assert.equal((await request(`/orders/${orderId}/contact`, "GET", undefined, otherRegistered.cookie)).status, 404, "the listing's consent does not release the number of an order");
+    const orderConsent = await request(`/orders/${orderId}/contact-sharing`, "PUT", { phone: true, whatsapp: false, confirmed: true }, cookie);
+    assert.equal(orderConsent.status, 200, orderConsent.raw);
     const cashContact = await request(`/orders/${orderId}/contact`, "GET", undefined, otherRegistered.cookie);
     assert.equal(cashContact.status, 200, cashContact.raw);
     assert.equal(cashContact.data.contacts?.[0]?.phone, report.alternateNumber, "eligible confirmed cash order releases only the seller-approved number");
@@ -262,7 +266,7 @@ await test("authenticated contact browser microclosure", async () => {
     assert.equal(buyerBrowser.consoleErrors.length, 0, buyerBrowser.consoleErrors.join("\n"));
     assert.equal(buyerBrowser.providerRequests.length, 0);
     const [consentedOffer] = await db.select().from(offers).where(eq(offers.id, ownListings.data[0].id));
-    await db.update(offers).set({ data: { ...consentedOffer!.data, contactPhone: null } }).where(eq(offers.id, ownListings.data[0].id));
+    assert.equal((await request(`/orders/${orderId}/contact-sharing`, "PUT", { phone: false, whatsapp: false, confirmed: true }, cookie)).status, 200);
     assert.equal((await request(`/orders/${orderId}/contact`, "GET", undefined, otherRegistered.cookie)).status, 404, "revoked seller consent blocks later reads");
     await db.update(offers).set({ data: consentedOffer!.data }).where(eq(offers.id, ownListings.data[0].id));
     const sellerCannotReadContact = await request(`/orders/${orderId}/contact`, "GET", undefined, cookie);

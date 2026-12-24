@@ -149,12 +149,12 @@ async function checkStrip(page, label) {
 }
 
 try {
-  // 1. A visitor never gets a bird and never asks for one.
+  // 1. A visitor asks once whether a guest teaser is on (DINAR_BIRD_ON_REQUEST, off here) and sees no bird.
   {
     const { context, page } = await open(null, MOBILE, { visitor: true });
     await page.waitForTimeout(3_000);
     check("visitor: no bird", (await page.getByTestId("jassim-bird-strip").count()) === 0);
-    check("visitor: no bird request", report.birdRequestsByVisitor === 0, report.birdRequestsByVisitor);
+    check("visitor: one availability read, never repeated", report.birdRequestsByVisitor === 1, report.birdRequestsByVisitor);
     await context.close();
   }
 

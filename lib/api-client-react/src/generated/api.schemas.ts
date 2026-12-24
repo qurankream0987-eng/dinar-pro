@@ -6338,6 +6338,42 @@ export type ConnectCatalogImportInputItemsItemAttributesItem = {
   value: string | null;
 };
 
+export type ConnectCatalogImportInputItemsItemOptionsItem = {
+  /**
+     * @minLength 1
+     * @maxLength 40
+     */
+  name: string;
+  /**
+     * @minItems 1
+     * @maxItems 20
+     * @items.minLength 1
+     * @items.maxLength 60
+     */
+  values: string[];
+};
+
+export type ConnectCatalogImportInputItemsItemDealRegularPrice = {
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  amountMinor: number;
+  /** @pattern ^[A-Z]{3}$ */
+  currency: string;
+  /**
+     * @minimum 0
+     * @maximum 4
+     */
+  minorUnitScale: number;
+};
+
+export type ConnectCatalogImportInputItemsItemDeal = {
+  regularPrice: ConnectCatalogImportInputItemsItemDealRegularPrice;
+  endsAt: null | string;
+  label: string | null;
+} | null;
+
 export type ConnectCatalogImportInputItemsItem = {
   /** @pattern ^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$ */
   externalId: string;
@@ -6369,6 +6405,9 @@ export type ConnectCatalogImportInputItemsItem = {
   sourceCheckedAt: string;
   /** @maxItems 10 */
   attributes: ConnectCatalogImportInputItemsItemAttributesItem[];
+  /** @maxItems 4 */
+  options?: ConnectCatalogImportInputItemsItemOptionsItem[];
+  deal?: ConnectCatalogImportInputItemsItemDeal;
 };
 
 export interface ConnectCatalogImportInput {

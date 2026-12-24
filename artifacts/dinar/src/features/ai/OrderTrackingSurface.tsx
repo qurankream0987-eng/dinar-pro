@@ -33,7 +33,9 @@ function ageLabel(observedAt: string, now: number) {
   const seconds = Math.max(0, Math.round((now - Date.parse(observedAt)) / 1000));
   if (seconds < 60) return `قبل ${seconds} ثانية`;
   const minutes = Math.round(seconds / 60);
-  return `قبل ${minutes} دقيقة`;
+  if (minutes < 60) return `قبل ${minutes} دقيقة`;
+  const hours = Math.round(minutes / 60);
+  return hours < 48 ? `قبل ${hours} ساعة` : `قبل ${Math.round(hours / 24)} يومًا`;
 }
 
 const UNAVAILABLE_COPY: Record<string, string> = {

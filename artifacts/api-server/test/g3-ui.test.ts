@@ -232,12 +232,14 @@ await test("setup: accounts, catalogue, a delivery with a precise location, a ma
   const sponsoredUnpriced = await request("/listings", "POST", {
     title: `تيشرت بلا سعر ${TOKEN}`, description: `قميص بدون سعر للاختبار ${TOKEN}`,
     category: "أزياء", categoryId: "fashion", area: "الصويفية", city: CITY,
-    attributes: {}, unitPrice: null, pricingMode: "OPEN_TO_OFFERS",
+    attributes: {}, unitPrice: "5",
     inventoryMode: "LIMITED", availableQuantity: 3, fulfilmentType: "DELIVERY",
     imageUrl: UPLOADED_PHOTO, imageUrls: [], contactSharing: { phone: true, whatsapp: false },
   }, seller!.cookie);
   assert.equal(sponsoredUnpriced.status, 201, sponsoredUnpriced.raw);
   ids.sponsoredUnpriced = sponsoredUnpriced.data.id;
+  // A new listing cannot be published without a price any more; this is a row from before that rule.
+  await db.update(offers).set({ pricingMode: "OPEN_TO_OFFERS", unitPriceMinor: null }).where(eq(offers.id, ids.sponsoredUnpriced!));
   await db.insert(listingPromotions).values({
     id: randomUUID(), listingId: ids.sponsoredUnpriced, sellerId: seller!.id, marketId: "JO",
     productId: fashionPlan.id, productNameSnapshot: fashionPlan.name, categoryIdSnapshot: "fashion",

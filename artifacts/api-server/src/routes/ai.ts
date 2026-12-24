@@ -2567,6 +2567,13 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   const modelPreference = input.modelPreference ?? "DEFAULT";
   const turnMetadata = { imageObjectPaths, modelPreference, ...(videoObjectPaths.length ? { videoObjectPaths } : {}), ...(locationDigest ? { locationDigest } : {}) };
   const turnId = randomUUID();
+  // Phase 8: how long the user waited, kept with the message so reports need no extra table.
+  const turnStartedAt = Date.now();
+  let firstTextAt: number | undefined;
+  const turnTiming = () => {
+    const now = Date.now();
+    return { tool: toolName, firstMs: (firstTextAt ?? now) - turnStartedAt, totalMs: now - turnStartedAt };
+  };
   const userMessageId = input.clientMessageId ?? randomUUID();
   let createdAt = new Date();
   let modelToolContinuation: unknown;
@@ -2755,7 +2762,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     let draftSeq = 0;
     const draftTurn = (message: string) =>
       runCancellableTurn({ turnId: userMessageId, actorId: req.actor!.id, conversationId: conversation.id }, () =>
-        withReplyDraftSink((text) => send(res, { type: "draft", seq: ++draftSeq, text }), () => runTurn(message)));
+        withReplyDraftSink((text) => (firstTextAt ??= Date.now(), send(res, { type: "draft", seq: ++draftSeq, text })), () => runTurn(message)));
     let execution = await draftTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
@@ -2988,7 +2995,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           .update(conversations)
           .set({ updatedAt: new Date() })
           .where(eq(conversations.id, conversation.id));
-        await tx.update(messages).set({ metadata: completedTurnMetadata }).where(eq(messages.id, userMessageId));
+        await tx.update(messages).set({ metadata: { ...completedTurnMetadata, timing: turnTiming() } }).where(eq(messages.id, userMessageId));
         return row;
       });
       // Comparing, negotiating or reviewing a purchase of a paid placement from the buyer's
@@ -3276,7 +3283,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         .update(conversations)
         .set({ updatedAt: messageCreatedAt })
         .where(eq(conversations.id, conversation.id));
-      await tx.update(messages).set({ metadata: completedTurnMetadata }).where(eq(messages.id, userMessageId));
+      await tx.update(messages).set({ metadata: { ...completedTurnMetadata, timing: turnTiming() } }).where(eq(messages.id, userMessageId));
     });
 
     // Smart store card for the first organic store of this reply (best effort; never fails the turn).

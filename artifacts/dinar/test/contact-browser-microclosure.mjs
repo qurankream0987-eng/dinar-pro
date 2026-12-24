@@ -217,6 +217,9 @@ try {
   await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
   await sendTurn("هذه صورة السماعة");
   await sendTurn("كاش");
+  // A number typed for this listing is shown to buyers only after the seller says yes to it.
+  assert.match(await latest().innerText(), /رقم التواصل لعملك وتوافق على إظهاره/);
+  await sendTurn("نعم");
   const sellerPublishSummary = await latest().innerText();
   assert.match(sellerPublishSummary, /كاش/);
   assert.match(sellerPublishSummary, /عمان/);

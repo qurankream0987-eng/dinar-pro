@@ -3,7 +3,7 @@
  *   PL-01 a market in pre-legal operation: the server refuses card payment (direct API call, no UI)
  *         before any provider call — no checkout row, no outbound request;
  *   PL-02 in the same market cash orders still work (TRANSACTIONS / CASH_PAYMENT stay open);
- *   PL-03 the market reports PRE_LEGAL to the client (what the UI-09 panel reads);
+ *   PL-03 the market reports its own switch (FULL) to the client (what the UI-09 panel reads);
  *   PL-04 once the market's ELECTRONIC_PAYMENT capability is legally enabled, the legal gate passes
  *         and the checkout proceeds to its next own check (no provider is called: no seller account).
  * The legal gate is enforced as in a deployment (DINAR_DEPLOYMENT_ENV=staging) only around the
@@ -146,10 +146,12 @@ test("PL-02 pre-legal market: cash orders still work", async () => {
   assert.equal(cash.data.status, "CREATED");
 });
 
-test("PL-03 the client sees the market as PRE_LEGAL (what the UI-09 panel reads)", async () => {
+// Owner decision 2026-12-13: an operationally open market is fully open without a legal file; only
+// electronic payment stays closed (PL-01).
+test("PL-03 the client sees an operationally open market as FULL while card payment stays refused", async () => {
   const listed = await deployedGate(() => request("/markets", "GET"));
   const jo = (Array.isArray(listed.data) ? listed.data : listed.data?.markets ?? []).find((m: any) => m.id === "JO");
-  assert.equal(jo?.operationMode, "PRE_LEGAL", listed.text.slice(0, 400));
+  assert.equal(jo?.operationMode, "FULL", listed.text.slice(0, 400));
 });
 
 test("PL-04 an approved market: the legal gate passes and the checkout continues to its own checks", async () => {

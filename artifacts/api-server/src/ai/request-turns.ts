@@ -20,12 +20,14 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { aiResultSets, db, offers, users } from "@workspace/db";
 import { ComposedSurfaceSchema, type ComposedSurface } from "@workspace/api-zod/surface-composition";
-import { normalizeSearch } from "./search-context";
+import { contextualQuery, normalizeSearch } from "./search-context";
+import { businessDirectoryTurn } from "./business-directory-turn";
+import { businessDirectoryRequest } from "../lib/business-directory";
 import type { ToolResult } from "./tool-registry";
 import type { marketFor } from "../lib/markets";
 import { createRfq, declineRfq, listBuyerRfqs, quoteRfq, RFQ_MAX_SUPPLIERS, sellerRfqInbox } from "../lib/rfqs";
 import { chooseServiceProvider, createServiceRequest, myServiceRequests, myServiceResponses, respondToServiceRequest, serviceBoard, serviceRequestResponsesFor } from "../lib/service-requests";
-import { inactiveBusinessListingIds } from "../lib/marketplace-listings";
+import { inactiveBusinessListingIds, searchMarketplaceListings } from "../lib/marketplace-listings";
 import { sellerContactTurn } from "./contact-first-turns";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -91,6 +93,7 @@ const RFQ_DECLINE = /^(?:اعتذر|اعتذار)\s+(?:عن\s+)?(?:ال)?طلب\
 
 const TRADES = "(?:سباك|كهربائي|كهربجي|فني\\s+\\S+|نجار|دهان|حداد|منظف(?:[ةه])?|عامل[ةه]?\\s+\\S+|مدرس|معلم|مصور|نقل\\s+عفش|صيانه\\s+\\S+|صيانة\\s+\\S+|تنظيف\\s+\\S+|مكيفات|ميكانيكي)";
 const SERVICE_START = new RegExp(`^(?:انا\\s+)?(?:احتاج|ابي|ابغي|ابغى|اريد|بدي|مطلوب|محتاج)\\s+(?:لي\\s+)?(?:واحد\\s+)?${TRADES}(?:\\s|$)|^(?:انشر|اطلب)\\s+(?:لي\\s+)?(?:طلب\\s+)?خدم[ةه]\\s*[:：]?\\s*\\S`, "u");
+const WANTS_SOMEONE = /^(?:انا\s+)?(?:احتاج|ابي|ابغي|ابغى|اريد|بدي|محتاج)\s+(?!.*مشروع)/u;
 const SERVICE_PUBLISH = /^(?:نعم\s+)?انشر\s+(?:طلب\s+(?:ال)?خدم[ةه]|(?:ال)?مشروع)$/u;
 const SERVICE_CANCEL = /^(?:الغ|الغي|احذف)\s+(?:طلب\s+(?:ال)?خدم[ةه]|(?:ال)?مشروع)$/u;
 const SERVICE_BUDGET = /^(?:ال)?ميزاني[ةه]\s+(\d+(?:\.\d+)?)$/u;
@@ -501,6 +504,14 @@ async function myRepliesTurn(input: Input & { actorId: string }): Promise<Turn> 
 
 // ─── Entry ──────────────────────────────────────────────────────────────────
 
+/** Whether this market already has a business or a published service that answers the request. */
+async function providerListed(input: Input): Promise<boolean> {
+  const directory = businessDirectoryRequest(input.message);
+  if (directory && (await businessDirectoryTurn(input.market, directory)).result.resourceIds?.length) return true;
+  const found = await searchMarketplaceListings(input.market, { search: contextualQuery(input.message), conversational: true, limit: 5, sponsoredPlacement: false });
+  return found.some((listing) => listing.fulfilmentType === "SERVICE" || listing.categoryId === "services" || listing.categoryId === DIGITAL);
+}
+
 export async function executeRequestTurn(input: Input): Promise<Turn | null> {
   const text = norm(input.message);
   const ours = isRequestTurn(input.message) || RFQ_QTY.test(text) || RFQ_DETAILS.test(input.message.trim()) || RFQ_DROP.test(text) || SERVICE_BUDGET.test(text);
@@ -618,6 +629,9 @@ export async function executeRequestTurn(input: Input): Promise<Turn | null> {
       );
     }
     if (SERVICE_MY_REPLIES.test(text)) return myRepliesTurn(actor);
+    // «أريد فني مكيفات»: someone who already offers it here is shown first; the request board is for
+    // when nobody does, or when the buyer asks for it by name («اطلب خدمة …», «انشر مشروع …»).
+    if (WANTS_SOMEONE.test(text) && (PROJECT_START.test(text) || SERVICE_START.test(text)) && (await providerListed(input))) return null;
     if (PROJECT_START.test(text)) return showServiceDraft(actor, serviceWhat(input.message, true), "جهزت المشروع.");
     if (SERVICE_START.test(text)) return showServiceDraft(actor, serviceWhat(input.message), "جهزت طلب الخدمة.");
   } catch (error) {
