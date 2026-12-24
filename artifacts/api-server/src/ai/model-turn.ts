@@ -13,6 +13,7 @@
 import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
 import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, heardOnly } from "./fast-call";
 import { leanAnswerTool, leanInstructions, leanPrompt } from "./lean-prompt";
+import { SEARCH_WEB_INSTRUCTION, SEARCH_WEB_TOOL } from "./web-research";
 import { compressConversationWindow } from "./context-compressor";
 import { hashStaticPrefix } from "./prompt-cache-layout";
 import { DRAWING_INSTRUCTION, explainDrawings } from "./explain-drawings";
@@ -892,6 +893,7 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
     context.modelTools?.length
       ? "You may call one of the listed DINAR read-only tools to obtain current, server-authorized facts. After each result, either make another allowed read or return the normal structured response. Never claim a tool succeeded before its result is returned. Never use tools to change data, send messages, publish, approve, pay, or purchase."
       : "",
+    context.modelTools?.some((tool) => tool.name === SEARCH_WEB_TOOL.name) ? SEARCH_WEB_INSTRUCTION : "",
   ].filter(Boolean).join("\n");
   const systemInstructions = leanPrompt()
     ? leanInstructions(instructions, {
@@ -987,6 +989,8 @@ export async function interpretWithModel(
           ? { httpStatus: providerError.httpStatus }
           : {}),
         ...(failureCode ? { failureCode } : {}),
+        ...(providerError?.detail ? { failureDetail: providerError.detail } : {}),
+        ...(providerError?.finishReason ? { finishReason: providerError.finishReason } : {}),
         // Paths and codes only, never values: enough to see why a turn was rejected.
         ...(schemaIssues?.length ? { schemaIssues } : {}),
         ...(normalizedFields?.length ? { normalizedFields } : {}),
