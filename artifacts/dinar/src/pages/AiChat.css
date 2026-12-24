@@ -682,6 +682,8 @@ body:has(.dinar-chatgpt) {
 .dinar-chatgpt .ai-thread > div {
   max-width: 960px;
   margin-inline: auto;
+  /* The jump control floats here, so at the end of the thread it covers no text. */
+  border-block-end: 34px solid transparent;
 }
 /* Slim scroll controls centred above the composer, icon-only. */
 .ai-jump-to-bottom {
