@@ -1,3 +1,4 @@
+import { myPlaceEnabled } from "./my-place-instruction";
 import { normalizeDigits, normalizeMarketplaceText } from "./arabic-normalization";
 import { isBareShowNumber, priceProposal } from "./price-proposal";
 import { contextText, statusQuestion } from "./context-intent";
@@ -111,7 +112,8 @@ export function surfaceIntent(message: string): string | undefined {
     )
   )
     return "POLICIES";
-  if (/اعدادات|الوضع.*داكن|موقعي/.test(text)) return "SETTINGS";
+  // With a saved place, «أقرب صيدلية من موقعي» is a question, not the settings.
+  if (/اعدادات|الوضع.*داكن/.test(text) || (/موقعي/.test(text) && !myPlaceEnabled())) return "SETTINGS";
   const cartText = text
     .replace(/ى/g, "ي")
     .replace(/ة/g, "ه")

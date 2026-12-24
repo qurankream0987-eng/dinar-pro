@@ -11,6 +11,8 @@ import {
   useVerifyPhoneVerificationChallenge,
 } from "@workspace/api-client-react";
 import { useAccount } from "@/account/Account";
+import { SharePlace } from "@/features/place/SharePlace";
+import { saveHeldPlace } from "@/features/place/place";
 import { friendlyError } from "@/lib/errors";
 import { Button, iconButtonClass } from "@/ui/Button";
 import { Checkbox, Field, Input } from "@/ui/Field";
@@ -128,7 +130,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
 }
 
 export function AuthPage({ register = false, next, embedded = false, frame = "page" }: { register?: boolean; next?: string; embedded?: boolean; frame?: "page" | "chat" }) {
-  const { refresh, user } = useAccount();
+  const { refresh, user, placeSharing } = useAccount();
   const [location, navigate] = useLocation();
   const params = new URLSearchParams(useSearch());
   const target = safeNext(next ?? params.get("next"));
@@ -322,6 +324,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
           },
         });
       }
+      if (register) await saveHeldPlace();
       await refresh();
       if (!embedded) navigate(target, { replace: true });
       toast.success(register ? "أهلًا بك في JassimAI" : "أهلًا بعودتك");
@@ -433,6 +436,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
               <Field label="تأكيد كلمة المرور" error={fieldErrors.confirmPassword}>
                 <PasswordInput name="confirmPassword" maxLength={128} autoComplete="new-password" />
               </Field>
+              {placeSharing && <SharePlace signup />}
               <div>
                 <Checkbox name="acceptTerms">
                   <TermsAcknowledgementText />

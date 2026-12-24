@@ -8,11 +8,14 @@
 import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { SurfaceSectionSchema, type SurfaceSection } from "@workspace/api-zod/surface-composition";
 import { type Drawing, parseDrawing } from "./explain-drawing";
+import { useAccount } from "@/account/Account";
+import { SharePlace } from "@/features/place/SharePlace";
+import { PLACE_SAVED_MESSAGE } from "@/features/place/place";
 import { ExplainDrawing } from "./ExplainDrawing";
 import { textDirection } from "./rich-text";
 import { DataTable, SeriesChart } from "./surface/DataPrimitives";
 
-export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle", "dinar-form", "dinar-ideas", "dinar-places"] as const;
+export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle", "dinar-form", "dinar-ideas", "dinar-places", "dinar-place"] as const;
 export type AnswerCardLanguage = (typeof ANSWER_CARD_LANGUAGES)[number];
 export const isAnswerCardLanguage = (language: string): language is AnswerCardLanguage =>
   (ANSWER_CARD_LANGUAGES as readonly string[]).includes(language);
@@ -136,6 +139,8 @@ export function parseAnswerCard(language: AnswerCardLanguage, code: string): Cha
       const total = items.reduce((sum, item) => sum + Math.round(item.price * 1000) * item.quantity, 0) / 1000;
       return { title: str(raw.title, 80), currency, budget: amount(raw.budget), items, total };
     }
+    // Only a consent button: nothing written by the model is shown or used.
+    case "dinar-place": return { items: [] };
     case "dinar-places": {
       const within = (value: unknown, most: number) => (typeof value === "number" && Math.abs(value) <= most ? value : undefined);
       const items = list(raw.items, 6, (item: any) => {
@@ -293,6 +298,16 @@ function ChoiceCard({ card }: { card: Choice }) {
 }
 
 /** Real places, written by the server from open data (a card the model writes is removed there). The map loads on request. */
+/** «شارك موقعي» inside an answer; after saving, the conversation goes on by itself. */
+function PlaceCard() {
+  if (!useAccount()?.placeSharing) return null;
+  return (
+    <section className="answer-card" data-testid="answer-place" dir="rtl">
+      <SharePlace onSaved={() => window.dispatchEvent(new CustomEvent(COMPOSE_EVENT, { detail: PLACE_SAVED_MESSAGE }))} />
+    </section>
+  );
+}
+
 function PlacesCard({ card }: { card: Places }) {
   const [map, setMap] = useState(false);
   const markers = useMemo(() => card.items.map((item, index) => ({ id: String(index), kind: "destination" as const, point: { latitude: item.lat, longitude: item.lng }, label: item.name, text: String(index + 1) })), [card]);
@@ -446,6 +461,7 @@ export function AnswerCard({ language, code }: { language: AnswerCardLanguage; c
     case "dinar-options": return <OptionsCard card={card as Options} />;
     case "dinar-price": return <PriceCard card={card as Price} />;
     case "dinar-bundle": return <BundleCard card={card as Bundle} />;
+    case "dinar-place": return <PlaceCard />;
     case "dinar-places": return <PlacesCard card={card as Places} />;
     case "dinar-ideas": return <IdeasCard card={card as Ideas} />;
     case "dinar-form": return <FormCard card={card as Form} />;

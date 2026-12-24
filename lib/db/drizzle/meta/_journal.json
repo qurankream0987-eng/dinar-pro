@@ -925,6 +925,13 @@
       "when": 1797929100000,
       "tag": "0131_partner_model_price",
       "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "7",
+      "when": 1797929200000,
+      "tag": "0132_account_places",
+      "breakpoints": true
     }
   ]
 }

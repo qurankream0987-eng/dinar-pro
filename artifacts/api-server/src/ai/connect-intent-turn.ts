@@ -10,6 +10,7 @@ import { connectEnabled } from "../connect/access-gate";
 import { routeConnectIntent, type ConnectIntentKind } from "../connect/intent-router";
 import { SLOT_LABELS, type ConnectSlot } from "../connect/capability-profile";
 import type { ToolResult } from "./tool-registry";
+import { savedPlace } from "../lib/my-place";
 import { planDelivery, saidLine } from "../connect/delivery-fallback";
 import { planOrderService, SERVICE_LABEL } from "../connect/order-services";
 import { openRelayRequest, sendToBusiness } from "../connect/hidden-contact";
@@ -189,8 +190,8 @@ export async function executeConnectRequestTurn(input: { actorId: string; market
 
 const ROUTE_LABEL = { TOOL: "عبر نظامه", MANUAL_LINK: "برابط الطلب اليدوي", JASSIM_DRIVERS: "سائقو جاسم" } as const;
 
-async function executeDeliveryFallbackTurn(input: { marketId: string; message: string }): Promise<Turn | null> {
-  const plan = await planDelivery({ marketId: input.marketId, message: input.message });
+async function executeDeliveryFallbackTurn(input: { marketId: string; message: string; actorId?: string }): Promise<Turn | null> {
+  const plan = await planDelivery({ marketId: input.marketId, message: input.message, home: (await savedPlace(input.actorId))?.label.replace("، ", " ") });
   if (!plan) return null;
   const said = saidLine(plan.request);
   if (plan.status === "ASK")

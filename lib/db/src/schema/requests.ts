@@ -258,3 +258,17 @@ export const accountExtraGrants = pgTable(
     check("account_extra_grants_counts_valid", sql`${t.units} >= 0 AND ${t.used} >= 0 AND ${t.used} <= ${t.units}`),
   ],
 );
+
+/** The one place an account chose to save, about 1 km precise, no history (migration 0132, lib/my-place.ts). */
+export const accountPlaces = pgTable(
+  "account_places",
+  {
+    userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    area: text("area").default("").notNull(),
+    city: text("city").default("").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [check("account_places_point_valid", sql`${t.lat} BETWEEN -90 AND 90 AND ${t.lng} BETWEEN -180 AND 180`)],
+);

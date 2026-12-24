@@ -44,6 +44,7 @@ import {ConnectAttributionPrivacy} from "@/features/ConnectAttributionPrivacy";
 import { VoiceConsentSettings } from "@/features/VoiceConsentSettings";
 import { AdPersonalizationSettings } from "@/features/AdPersonalizationSettings";
 import { AdPlacementPreferences } from "@/features/AdPlacementPreferences";
+import { SavedPlace } from "@/features/place/SavedPlace";
 import { friendlyError } from "@/lib/errors";
 import { longDate } from "@/lib/format";
 import { useTheme, type ThemePreference } from "@/lib/theme";
@@ -951,7 +952,7 @@ export function NotificationsPage() {
 }
 
 function AccountEditor() {
-  const { user, refresh, logout } = useAccount();
+  const { user, refresh, logout, placeSharing } = useAccount();
   const [name, setName] = useState(user?.displayName ?? "");
   const [city, setCity] = useState(user?.city ?? "");
   const [area, setArea] = useState(user?.area ?? "");
@@ -1029,6 +1030,7 @@ function AccountEditor() {
           حفظ البيانات
         </Button>
       </form>
+      {placeSharing && <SavedPlace />}
       <details className="border-t border-border pt-3">
         <summary className="cursor-pointer py-2 font-semibold">
           تغيير كلمة المرور

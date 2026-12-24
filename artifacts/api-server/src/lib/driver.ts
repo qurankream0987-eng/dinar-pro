@@ -46,7 +46,7 @@ export const DRIVER_STATUS_LABELS: Record<string, string> = {
 export const VEHICLE_TYPES = ["CAR", "MOTORCYCLE", "BICYCLE"] as const;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
 export const VEHICLE_LABELS: Record<VehicleType, string> = { CAR: "سيارة", MOTORCYCLE: "دراجة نارية", BICYCLE: "دراجة هوائية" };
-export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل" };
+export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل", companyName: "اسم الشركة" };
 
 /**
  * The market's driver policy boundary. DINAR has no regulated checks yet (licence,
@@ -62,8 +62,9 @@ export function driverPolicy(_market: Pick<Market, "id">) {
   };
 }
 
-export function missingDriverFields(profile: Pick<DriverProfileRow, "vehicleType" | "serviceCity"> | undefined, market: Pick<Market, "id">): string[] {
-  return driverPolicy(market).requiredFields.filter((field) => !profile?.[field]);
+export function missingDriverFields(profile: (Pick<DriverProfileRow, "vehicleType" | "serviceCity"> & { companyName?: string | null }) | undefined, market: Pick<Market, "id">): string[] {
+  // A company has many vehicles: only an individual names one.
+  return driverPolicy(market).requiredFields.filter((field) => !profile?.[field] && !(field === "vehicleType" && profile?.companyName));
 }
 
 async function audit(tx: any, marketId: string, actorId: string, action: string, data: Record<string, unknown>) {
@@ -94,6 +95,7 @@ export async function ensureDriverDraft(input: {
   market: Market;
   vehicleType?: VehicleType;
   serviceCity?: string;
+  companyName?: string;
 }): Promise<{ profile: DriverProfileRow; created: boolean }> {
   return db.transaction(async (tx) => {
     const user = await activeUser(tx, input.userId);
@@ -107,6 +109,7 @@ export async function ensureDriverDraft(input: {
         status: "DRAFT",
         vehicleType: input.vehicleType ?? null,
         serviceCity: input.serviceCity ?? null,
+        companyName: input.companyName ?? null,
       })
       .onConflictDoNothing({ target: [driverProfiles.userId, driverProfiles.marketId] })
       .returning();
@@ -122,6 +125,7 @@ export async function ensureDriverDraft(input: {
     const changes = {
       ...(input.vehicleType && input.vehicleType !== current!.vehicleType ? { vehicleType: input.vehicleType } : {}),
       ...(input.serviceCity && input.serviceCity !== current!.serviceCity ? { serviceCity: input.serviceCity } : {}),
+      ...(input.companyName && input.companyName !== current!.companyName ? { companyName: input.companyName } : {}),
     };
     if (!["DRAFT", "PENDING_VERIFICATION"].includes(current!.status) || !Object.keys(changes).length) return { profile: current!, created: false };
     const [updated] = await tx

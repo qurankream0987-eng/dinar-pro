@@ -12,6 +12,8 @@ import { businessDirectoryRequest } from "../lib/business-directory";
 import { businessDirectoryTurn } from "./business-directory-turn";
 import { executeVoiceTurn } from "./voice-turn";
 import { executeContactFirstTurn } from "./contact-first-turns";
+import { placeSaved } from "./my-place-instruction";
+import { executeMyPlaceTurn } from "./my-place-turn";
 import { executeRequestTurn } from "./request-turns";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
@@ -850,6 +852,11 @@ export async function executeAiConversationTurn(
   // Contact-first release: «تواصل مع البائع», «ابحث عن مندوب توصيل», «تأكيدات البيع» and the
   // Yes/No answers of the sale questions. Narrow phrases; everything else continues below.
   if (!context.imageObjectPaths?.length && context.location === undefined && !options.planStep) {
+    const place = await executeMyPlaceTurn({ conversationId: context.conversationId, market: context.market, actorId: context.actorId, message: context.message });
+    if (place) {
+      options.onToolSelected?.(place.tool);
+      return place;
+    }
     const contactFirst = await executeContactFirstTurn({ conversationId: context.conversationId, market: context.market, actorId: context.actorId, message: context.message });
     if (contactFirst) {
       options.onToolSelected?.(contactFirst.tool);
@@ -1641,7 +1648,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     context.actorId &&
     !context.imageObjectPaths?.length &&
     context.location === undefined &&
-    (draftFieldEdit(context.message)
+    (draftFieldEdit(context.message) || placeSaved(context.message)
       ? await hasResumableListingDraft(context.conversationId)
       : statedPrice(context.message) !== undefined && (await draftIsCurrentTask(context.conversationId)))
   ) {

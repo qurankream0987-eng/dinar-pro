@@ -66,14 +66,59 @@ const starts = (text: string, word: string) => text.includes(` ${word}`) || text
 const km = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos((a.lat * Math.PI) / 180));
 const middle = (numbers: number[]) => numbers.sort((a, b) => a - b)[Math.floor(numbers.length / 2)]!;
 const list = (value: unknown, max: number) => (Array.isArray(value) ? value : []).filter((item): item is string => typeof item === "string").map((item) => fold(item.slice(0, 40))).filter((item) => item.length > 1).slice(0, max);
+export type Point = { lat: number; lng: number };
+const partsOf = (area: string, separator: RegExp) => list(area.slice(0, 80).split(separator), 3).map((name) => name.replace(/^ال(?=\S{3})/u, ""));
+const centreOf = (places: readonly Place[]): Point => ({ lat: middle(places.map((place) => place.lat)), lng: middle(places.map((place) => place.lng)) });
+
+const centres = new Map<string, Point | null>();
+/** The middle of a named area («خلدا، عمان»), by its most exact known part; undefined when the file does not know it. */
+export function areaCentre(marketId: string, area: string): Point | undefined {
+  if (!(marketId in FILES) || !area.trim()) return undefined;
+  const key = `${marketId}:${fold(area.slice(0, 80))}`;
+  let centre = centres.get(key);
+  if (centre === undefined) {
+    const named = partsOf(area, /[|،,\-–/]/u).filter((name) => !/^(?:اردن|jordan)$/u.test(name)).map((name) => placesOf(marketId).filter((place) => starts(place.address, name))).filter((places) => places.length > 2).sort((a, b) => a.length - b.length)[0];
+    centre = named ? centreOf(named) : null;
+    if (centres.size > 2000) centres.clear();
+    centres.set(key, centre);
+  }
+  return centre ?? undefined;
+}
+/** Towns the file knows well, in Arabic, largest first. */
+export function townsOf(marketId: string): string[] {
+  if (!(marketId in FILES)) return [];
+  const counts = new Map<string, number>();
+  for (const { town } of placesOf(marketId)) if (/^[\u0600-\u06FF ]+$/u.test(town)) counts.set(town, (counts.get(town) ?? 0) + 1);
+  return [...counts].filter(([, count]) => count >= 50).sort((a, b) => b[1] - a[1]).map(([town]) => town);
+}
+const NEIGHBOURHOODS: Record<string, string[]> = {
+  JO: ["عبدون", "الصويفية", "خلدا", "تلاع العلي", "الجبيهة", "صويلح", "الرابية", "أم أذينة", "الشميساني", "العبدلي", "اللويبدة", "جبل عمان", "جبل الحسين", "دير غبار", "مرج الحمام", "طبربور", "ماركا", "الهاشمي", "الوحدات", "القويسمة", "أبو علندا", "أبو نصير", "شفا بدران", "وادي السير", "البيادر", "الدوار السابع", "المدينة الرياضية", "ضاحية الرشيد", "الياسمين", "خريبة السوق", "سحاب", "ناعور", "النزهة", "الأشرفية", "الجندويل", "وسط البلد", "الحي الشرقي", "الزرقاء الجديدة"],
+};
+/** The general name of a point: its town, and its neighbourhood when several addresses around it say so. */
+export function areaNameAt(marketId: string, at: Point): { area: string; city: string } {
+  const near = (marketId in FILES ? placesOf(marketId) : []).filter((place) => Math.abs(place.lat - at.lat) < 0.05 && Math.abs(place.lng - at.lng) < 0.05)
+    .map((place) => ({ place, far: km(place, at) })).filter(({ far }) => far < 4).sort((a, b) => a.far - b.far).slice(0, 80);
+  const most = (names: string[], least: number) => {
+    const counts = new Map<string, number>();
+    for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    const [first] = [...counts].sort((a, b) => b[1] - a[1]);
+    return first && first[1] >= least ? first[0] : "";
+  };
+  const city = most(near.map(({ place }) => place.town).filter((town) => /^[\u0600-\u06FF ]+$/u.test(town)), 2);
+  const area = most(near.filter(({ far }) => far < 1.5).flatMap(({ place }) => (NEIGHBOURHOODS[marketId] ?? []).filter((name) => starts(place.address, fold(name).replace(/^ال(?=\S{3})/u, "")))), 3);
+  return { area: fold(area) === fold(city) ? "" : area, city };
+}
+export const distanceKm = (a: Point, b: Point) => km(a, b);
+
 const AREA_KM = 2.5;
 const MAX_PLACES = 6;
 
-export function findPlaces(marketId: string, args: unknown): PlacesOutcome {
+/** With no area named, `home` (the user's own saved place) is the centre and the nearest come first. */
+export function findPlaces(marketId: string, args: unknown, home?: Point): PlacesOutcome {
   const input = (args ?? {}) as { kinds?: unknown; words?: unknown; area?: unknown };
   const kinds = list(input.kinds, 3).map((kind) => kind.replace(/ /gu, "_").replace(/s$/u, ""));
   const words = list(input.words, 4).map((word) => word.replace(/^ال(?=\S{3})/u, ""));
-  const areas = typeof input.area === "string" ? list(input.area.slice(0, 80).split("|"), 3).map((name) => name.replace(/^ال(?=\S{3})/u, "")) : [];
+  const areas = typeof input.area === "string" ? partsOf(input.area, /\|/u) : [];
   const all = placesOf(marketId);
   let near = (_place: Place) => true;
   let areaKnown = false;
@@ -81,19 +126,24 @@ export function findPlaces(marketId: string, args: unknown): PlacesOutcome {
     const named = all.filter((place) => areas.some((area) => starts(place.address, area)));
     if (named.length) {
       areaKnown = true;
-      const centre = { lat: middle(named.map((place) => place.lat)), lng: middle(named.map((place) => place.lng)) };
+      const centre = centreOf(named);
       const inArea = new Set(named);
       // A town is itself; a neighbourhood also has shops whose address does not name it.
       const town = named.filter((place) => areas.some((area) => starts(` ${fold(place.town)} `, area))).length > named.length / 2;
       near = (place) => (inArea.has(place) && (town || km(place, centre) < AREA_KM * 3)) || (!town && km(place, centre) <= AREA_KM);
     }
   }
+  const around = !areas.length ? home : undefined;
+  if (around) {
+    near = (place) => km(place, around) <= 8;
+    areaKnown = true;
+  }
   const seen = new Set<string>();
   const places = all.flatMap((place) => {
     const byKind = kinds.reduce((best, kind) => Math.max(best, place.kind === kind ? 3 : `_${place.kind}_`.includes(`_${kind}_`) ? 2 : 0), 0);
     const byName = words.reduce((sum, word) => sum + (starts(place.text, word) ? 2 : 0), 0);
     if ((!byKind && !byName) || !near(place)) return [];
-    return [{ place, score: byKind + Math.min(byName, 4) + place.confidence + (place.phone ? 0.5 : 0) }];
+    return [{ place, score: byKind + Math.min(byName, 4) + place.confidence + (place.phone ? 0.5 : 0) - (around ? km(place, around) / 2 : 0) }];
   }).sort((a, b) => b.score - a.score).filter(({ place }) => {
     const key = place.phone || place.text;
     return !seen.has(key) && Boolean(seen.add(key));
