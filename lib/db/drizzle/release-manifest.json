@@ -522,5 +522,9 @@
   {
     "tag": "0130_account_voice_preferences",
     "sha256": "ce572896b942d64c51c9e59e2207df98eaac742e313f49c1badab55e74f23b53"
+  },
+  {
+    "tag": "0131_partner_model_price",
+    "sha256": "78493196daa74297ed2c775ee2b8eee0e741fb7d705b45b88957592c0e16695b"
   }
 ]
