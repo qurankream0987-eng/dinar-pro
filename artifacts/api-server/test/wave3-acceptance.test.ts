@@ -565,7 +565,9 @@ await test("user restriction and suspension are enforced server-side", async () 
     assert.equal(remaining, undefined);
     const login = await request("/auth/login", "POST", { phoneCountryCode: "+965", phoneNumber: actor("SELLER").phone, password });
     assert.equal(login.status, 401);
-    assert.equal(login.data.error, "رقم الهاتف أو كلمة المرور غير صحيحة");
+    assert.equal(login.data.error, "هذا الحساب موقوف أو مغلق. تواصل مع الدعم.");
+    const guess = await request("/auth/login", "POST", { phoneCountryCode: "+965", phoneNumber: actor("SELLER").phone, password: `${password}x` });
+    assert.equal(guess.data.code, "WRONG_PASSWORD", "only the holder of the password learns that the account is suspended");
     const buyerView = await request(`/orders/${pending.data.id}`, "GET", undefined, actor("BUYER").cookie);
     assert.equal(buyerView.data.status, "COMPLETED", "buyer history unaffected");
   });

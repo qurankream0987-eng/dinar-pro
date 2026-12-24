@@ -2,13 +2,24 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
+import { areaChoices } from "../ai/places";
 import { marketFor } from "../lib/markets";
 import { forgetPlace, myPlaceEnabled, PLACE_NOTICE_VERSION, savedPlace, savePlace, type SavedPlace } from "../lib/my-place";
 
 const router = Router();
 // The point itself is not sent back: the page needs only the name.
 const view = (place?: SavedPlace) => ({ place: place ? { label: place.label, updatedAt: place.updatedAt.toISOString() } : null });
-const Body = z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), version: z.string().max(80) }).strict();
+const version = z.string().max(80);
+const Body = z.union([
+  z.object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180), version }).strict(),
+  z.object({ name: z.string().min(2).max(60), version }).strict(),
+]);
+
+/** Public: the names a new user can pick when the device gives no point. Empty where we have no place data. */
+router.get("/place-areas", (req, res): void => {
+  if (!myPlaceEnabled()) return void res.status(404).json({ error: "هذه الميزة غير متاحة" });
+  res.json({ areas: areaChoices(String(req.query.country ?? "")) });
+});
 
 router.get("/account/place", requireAuth, async (req, res): Promise<void> => {
   res.set("Cache-Control", "no-store").json(view(await savedPlace(req.actor!.id)));

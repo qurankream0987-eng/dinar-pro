@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { accountPlaces, db, driverProfiles, pool, privacyConsentEvents, users } from "@workspace/db";
 import app from "../src/app";
-import { areaCentre, areaNameAt, distanceKm, findPlaces, townsOf } from "../src/ai/places";
+import { areaCentre, areaChoices, areaNameAt, distanceKm, findPlaces, townsOf } from "../src/ai/places";
 import { modelMessagesFor } from "../src/ai/model-turn";
 import { listingDraft } from "../src/ai/listing-draft";
 import { sellerContactSurface } from "../src/ai/contact-first-turns";
@@ -220,4 +220,50 @@ test("«وصّل لي» goes to the saved area; without one it still asks", asyn
   const message = "وصل لي طاولة من الصويفية";
   assert.equal((await planDelivery({ marketId: "JO", message }))?.request.slots.DESTINATION, undefined);
   assert.equal((await planDelivery({ marketId: "JO", message, home: "خلدا عمان" }))?.request.slots.DESTINATION, "خلدا عمان");
+});
+
+test("a user whose device gives no point picks a known area instead", async () => {
+  const offered = await request("/place-areas?country=JO");
+  assert.deepEqual(offered.data.areas, areaChoices("JO"));
+  assert.ok(offered.data.areas.length > 30 && offered.data.areas.includes("خلدا") && offered.data.areas.includes("اربد"));
+  assert.deepEqual((await request("/place-areas?country=KW")).data.areas, []);
+  const actor = await register("picker");
+  const put = (body: object) => request("/account/place", "PUT", { version: PLACE_NOTICE_VERSION, ...body }, actor.cookie);
+  assert.equal((await put({ name: "زقزوقستان" })).data.code, "UNKNOWN_AREA");
+  assert.equal(await savedPlace(actor.id), undefined);
+  assert.equal((await put({ name: "خلدا" })).data.place.label, "خلدا، عمان");
+  assert.ok(distanceKm((await savedPlace(actor.id))!, KHALDA) < 4);
+  assert.equal((await put({ name: "اربد" })).data.place.label, "اربد");
+  for (const name of areaChoices("JO")) assert.equal((await put({ name })).status, 200, name);
+});
+
+test("sign-up and sign-in say exactly what is wrong", async () => {
+  const password = "right-password-1";
+  const phoneNumber = String(phoneBase + 3 * offset++);
+  const form = { displayName: "سامي", accountCountry: "KW", phoneCountryCode: "+965", phoneNumber, password, confirmPassword: password, acceptTerms: true };
+  const field = async (change: object) => { const r = await request("/auth/register", "POST", { ...form, ...change }); assert.equal(r.status, 400, r.raw); return [r.data.field, r.data.error]; };
+  assert.deepEqual(await field({ displayName: "س" }), ["displayName", "اكتب اسمك (من حرفين إلى 80 حرفًا)"]);
+  assert.deepEqual(await field({ password: "short", confirmPassword: "short" }), ["password", "كلمة المرور يجب أن تكون من 12 إلى 128 حرفًا"]);
+  assert.deepEqual(await field({ confirmPassword: "another-password" }), ["confirmPassword", "كلمتا المرور غير متطابقتين"]);
+  assert.equal((await field({ acceptTerms: false }))[0], "acceptTerms");
+  assert.equal((await field({ phoneNumber: "12" }))[0], "phoneNumber");
+  const login = (change: object = {}) => request("/auth/login", "POST", { phoneCountryCode: "+965", phoneNumber, password, ...change });
+  assert.deepEqual([(await login()).status, (await login()).data.code], [401, "PHONE_NOT_REGISTERED"]);
+  const verify = async () => {
+    const started = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+    return (await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: started.data.challengeId, code: started.data.developmentCode })).data.verificationToken;
+  };
+  assert.equal((await request("/auth/register", "POST", { ...form, verificationToken: await verify() })).status, 201);
+  // Without a phone token, as on Acceptance: the answer comes from the number itself.
+  const again = await request("/auth/register", "POST", form);
+  assert.deepEqual([again.status, again.data.code, again.data.field], [409, "PHONE_ALREADY_REGISTERED", "phoneNumber"], again.raw);
+  const wrong = await login({ password: "wrong-password-1" });
+  assert.deepEqual([wrong.status, wrong.data.code, wrong.data.error], [401, "WRONG_PASSWORD", "كلمة المرور غير صحيحة"]);
+  const before = process.env.BDINAR_REQUIRE_PHONE_VERIFICATION;
+  process.env.BDINAR_REQUIRE_PHONE_VERIFICATION = "1";
+  try {
+    const known = await login({ password: "wrong-password-1" }), unknown = await login({ phoneNumber: String(phoneBase + 3 * offset++) });
+    assert.deepEqual([known.status, known.raw], [unknown.status, unknown.raw], "with phone codes on, sign-in never tells whether a number is registered");
+  } finally { if (before === undefined) delete process.env.BDINAR_REQUIRE_PHONE_VERIFICATION; else process.env.BDINAR_REQUIRE_PHONE_VERIFICATION = before; }
+  assert.equal((await login()).status, 200);
 });

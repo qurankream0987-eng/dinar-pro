@@ -75,7 +75,7 @@ function ChatAuthFrame({ children, register, inline = false }: { children: React
             <li><MessageCircle size={17} /><span>كل شيء داخل المحادثة</span></li>
             <li><ShoppingBag size={17} /><span>الإجمالي واضح قبل كل طلب</span></li>
             <li><Store size={17} /><span>اعرض ما تبيعه من الحساب نفسه</span></li>
-            <li><ShieldCheck size={17} /><span>لا نطلب موقعك الدقيق عند التسجيل</span></li>
+            <li><ShieldCheck size={17} /><span>نحفظ منطقتك فقط، لا موقعك الدقيق</span></li>
           </ul>
         </aside>
       </div>
@@ -121,7 +121,7 @@ function AuthFrame({ children }: { children: ReactNode }) {
             </ul>
           </div>
           <p className="relative flex items-center gap-2 text-xs text-ink-foreground/65">
-            <ShieldCheck size={15} className="shrink-0" aria-hidden /> لا نطلب موقعك الدقيق عند التسجيل.
+            <ShieldCheck size={15} className="shrink-0" aria-hidden /> نحفظ منطقتك فقط، لا موقعك الدقيق.
           </p>
         </aside>
       </div>
@@ -165,6 +165,19 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
     };
   }, []);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [hasPlace, setHasPlace] = useState(false);
+  const placeReady = (ready: boolean) => { setHasPlace(ready); if (ready) setFieldErrors((previous) => ({ ...previous, place: "" })); };
+  // The refused field can be far above the button: take the user to it.
+  const showFieldErrors = (errors: Record<string, string>, form: HTMLFormElement) => {
+    setFieldErrors(errors);
+    if (!Object.keys(errors).length) return;
+    setError(Object.values(errors).join("، ").concat("."));
+    requestAnimationFrame(() => {
+      const first = form.querySelector<HTMLElement>('[aria-invalid="true"]');
+      first?.focus({ preventScroll: true });
+      first?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    });
+  };
   const [busy, setBusy] = useState(false);
   const [challengeId, setChallengeId] = useState("");
   const [challengePhoneKey, setChallengePhoneKey] = useState("");
@@ -246,16 +259,18 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
   const submit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
-    const data = Object.fromEntries(new FormData(e.currentTarget)) as Record<string, string>;
+    const form = e.currentTarget;
+    const data = Object.fromEntries(new FormData(form)) as Record<string, string>;
     const errs: Record<string, string> = {};
     if (!/^[+\d\s٠-٩۰-۹()-]{6,40}$/.test((data.phoneNumber ?? "").trim())) errs.phoneNumber = "أدخل رقم هاتف صحيحًا";
     if (register) {
       if ((data.displayName ?? "").trim().length < 2) errs.displayName = "أدخل اسمك (حرفان على الأقل)";
       if ((data.password ?? "").length < 12) errs.password = "12 حرفًا على الأقل";
       if (data.password !== data.confirmPassword) errs.confirmPassword = "كلمتا المرور غير متطابقتين";
+      if (placeSharing && !hasPlace) errs.place = "شارك موقعك أو اختر منطقتك لإنشاء الحساب";
       if (data.acceptTerms !== "on") errs.acceptTerms = "يلزم الموافقة على الشروط";
     } else if (!data.password) errs.password = "أدخل كلمة المرور";
-    setFieldErrors(errs);
+    showFieldErrors(errs, form);
     if (Object.keys(errs).length) return;
     setBusy(true);
     try {
@@ -329,7 +344,9 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
       if (!embedded) navigate(target, { replace: true });
       toast.success(register ? "أهلًا بك في JassimAI" : "أهلًا بعودتك");
     } catch (err) {
-      setError(friendlyError(err));
+      const field = (err as { data?: { field?: unknown } } | null)?.data?.field;
+      if (typeof field === "string") showFieldErrors({ [field]: friendlyError(err).replace(/\.$/u, "") }, form);
+      else setError(friendlyError(err));
     } finally {
       setBusy(false);
     }
@@ -436,7 +453,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
               <Field label="تأكيد كلمة المرور" error={fieldErrors.confirmPassword}>
                 <PasswordInput name="confirmPassword" maxLength={128} autoComplete="new-password" />
               </Field>
-              {placeSharing && <SharePlace signup />}
+              {placeSharing && <SharePlace key={country} signup={{ country, onReady: placeReady, error: fieldErrors.place }} />}
               <div>
                 <Checkbox name="acceptTerms">
                   <TermsAcknowledgementText />
