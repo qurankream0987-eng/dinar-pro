@@ -143,12 +143,22 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(agent.call_settings('{"maxSeconds": 999999}')["max_seconds"], agent.MAX_CALL_SECONDS)
 
 
+    def test_elevenlabs_tts_refuses_without_explicit_zero_retention_confirmation(self):
+        with patch.dict(os.environ, {
+            "DINAR_ELEVEN_VOICE_ID": "selected-voice-id",
+            "DINAR_ELEVEN_MODEL": "eleven_flash_v2_5",
+            "ELEVEN_API_KEY": "test-key",
+        }, clear=True):
+            with self.assertRaises(RuntimeError):
+                agent.make_tts()
+
     def test_elevenlabs_tts_uses_zero_retention_and_streaming(self):
         with patch.dict(os.environ, {
             "DINAR_ELEVEN_VOICE_ID": "selected-voice-id",
             "DINAR_ELEVEN_MODEL": "eleven_flash_v2_5",
             "ELEVEN_API_KEY": "test-key",
-        }):
+            "DINAR_ELEVEN_ZERO_RETENTION": "true",
+        }, clear=True):
             with patch.object(agent.elevenlabs, "TTS") as tts:
                 agent.make_tts()
         options = tts.call_args.kwargs

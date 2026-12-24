@@ -39,7 +39,7 @@ class NoPrivateFields(logging.Filter):
 for _name in ("livekit", "livekit.agents"):
     logging.getLogger(_name).addFilter(NoPrivateFields())
 
-REQUIRED = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "DEEPGRAM_API_KEY", "ELEVEN_API_KEY", "DINAR_ELEVEN_VOICE_ID")
+REQUIRED = ("LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET", "DEEPGRAM_API_KEY", "ELEVEN_API_KEY", "DINAR_ELEVEN_VOICE_ID", "DINAR_ELEVEN_ZERO_RETENTION")
 AGENT_NAME = "jassim-live"
 TURN_METHOD = "jassim.turn"
 STOP_METHOD = "jassim.stop"
@@ -236,6 +236,8 @@ def make_stt(settings: dict[str, Any]) -> Any:
 
 
 def make_tts() -> Any:
+    if os.environ.get("DINAR_ELEVEN_ZERO_RETENTION", "").strip().lower() != "true":
+        raise RuntimeError("ElevenLabs Zero Retention must be explicitly confirmed before live TTS")
     return elevenlabs.TTS(
         voice_id=os.environ["DINAR_ELEVEN_VOICE_ID"],
         model=os.environ.get("DINAR_ELEVEN_MODEL") or "eleven_flash_v2_5",

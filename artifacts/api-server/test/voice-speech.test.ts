@@ -124,8 +124,10 @@ test("VS-7 answering: the Jordanian style replaces only Jordan's market default 
 });
 
 test("VS-8 ElevenLabs: key and voice are both needed; one request, capped by the character", async () => {
-  const env = { DINAR_TTS_ENGINE: "ELEVENLABS", ELEVEN_API_KEY: "k", DINAR_ELEVEN_VOICE_ID: "JBFqnCBsd6RMkjVDRZzb" };
+  const env = { DINAR_TTS_ENGINE: "ELEVENLABS", ELEVEN_API_KEY: "k", DINAR_ELEVEN_VOICE_ID: "JBFqnCBsd6RMkjVDRZzb", DINAR_ELEVEN_ZERO_RETENTION: "true" };
   assert.equal(speechEngine(env), "ELEVENLABS");
+  assert.equal(speechEngine({ ...env, DINAR_ELEVEN_ZERO_RETENTION: "false" }), "BROWSER", "Zero Retention must be explicitly enabled");
+  assert.equal(speechEngine({ ...env, DINAR_ELEVEN_ZERO_RETENTION: undefined }), "BROWSER", "missing entitlement confirmation fails closed");
   assert.equal(speechEngine({ ...env, ELEVEN_API_KEY: "" }), "BROWSER");
   assert.equal(speechEngine({ ...env, DINAR_ELEVEN_VOICE_ID: "../../v1/user" }), "BROWSER", "only a plain voice id");
   const sent: { url: string; init: RequestInit }[] = [];

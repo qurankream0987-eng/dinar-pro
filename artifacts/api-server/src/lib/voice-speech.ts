@@ -66,6 +66,8 @@ export function azureSpeech(env: NodeJS.ProcessEnv = process.env): { url: string
 
 /** The account's key and chosen voice; undefined without both. */
 export function elevenSpeech(env: NodeJS.ProcessEnv = process.env): { key: string; voiceId: string; model: string } | undefined {
+  // ElevenLabs Zero Retention is plan-gated. Fail closed until the owner confirms account eligibility.
+  if (env.DINAR_ELEVEN_ZERO_RETENTION?.trim().toLowerCase() !== "true") return undefined;
   const key = env.ELEVEN_API_KEY?.trim();
   const voiceId = env.DINAR_ELEVEN_VOICE_ID?.trim() ?? "";
   const model = env.DINAR_ELEVEN_MODEL?.trim() || ELEVEN_TTS_MODEL;
