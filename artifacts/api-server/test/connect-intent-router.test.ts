@@ -11,10 +11,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { businessProfiles, connectIntegrations, connectPartners, connectSites, connectTools, db, pool } from "@workspace/db";
+import { desc, eq } from "drizzle-orm";
+import { aiUiBlocks, businessProfiles, connectIntegrations, connectPartners, connectSites, connectTools, db, pool } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { connectIntentOf, routeConnectIntent } from "../src/connect/intent-router";
+import { executeConnectIntentTurn } from "../src/ai/connect-intent-turn";
 import { setConnectKindHint } from "../src/connect/capability-profile";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -54,7 +56,11 @@ async function account(label: string): Promise<Actor> {
 }
 async function turn(actor: Actor, message: string) {
   const created = await request("/ai/conversations", "POST", {}, actor.cookie);
-  const response = await fetch(`${base}/ai/conversations/${created.data.id}/turns`, {
+  return turnIn(actor, created.data.id, message);
+}
+
+async function turnIn(actor: Actor, conversationId: string, message: string) {
+  const response = await fetch(`${base}/ai/conversations/${conversationId}/turns`, {
     method: "POST",
     headers: { "content-type": "application/json", cookie: actor.cookie, origin: new URL(base).origin },
     body: JSON.stringify({ message, clientMessageId: randomUUID() }),
@@ -123,6 +129,13 @@ await test("G2-01 pure: requests are read by fixed code; marketplace phrasings a
     assert.equal(connectIntentOf(marketplace), undefined, marketplace);
 });
 
+await test("G2-01b furniture is a product; a table for people, a time or a place is a booking", () => {
+  for (const message of ["أريد طاولة طعام", "أبغى غرفة نوم مستعملة", "بدي طاولة", "أريد طاولة مكتب خشب"])
+    assert.notEqual(connectIntentOf(message)?.kind, "BOOKING", message);
+  for (const message of ["احجز طاولة لشخصين", "أريد طاولة لشخصين الليلة", "أبغى غرفة في فندق", "أريد موعد", "بدي طاولة في مطعم اليوم"])
+    assert.equal(connectIntentOf(message)?.kind, "BOOKING", message);
+});
+
 await test("G2-02 a ride goes only to the ride business, with what it still needs", async () => {
   await setConnectKindHint(rider.id, rides.partnerId, "RIDE");
   const routed = await routeConnectIntent({ marketId: "JO", message: "وصلني من الجامعة إلى الدوار السابع" });
@@ -154,6 +167,22 @@ await test("G2-03 food to the restaurant; a product falls through; Connect hidde
   } finally {
     process.env.DINAR_CONNECT_ENABLED = "true";
   }
+});
+
+await test("G2-04 a word about delivery that belongs to a seller, a place or the purchase on screen is not a parcel", async () => {
+  const JO = { id: "JO" } as never;
+  const ask = (message: string, conversationId?: string) => executeConnectIntentTurn({ marketId: "JO", market: JO, actorId: customer.id, message, conversationId });
+  for (const message of ["اسأل البائع هل يوصل إلى إربد", "أرسل موقعي للسائق المسؤول عن طلبي", "أرسل موقع مطعمي إلى العميل الذي طلب زيارته"])
+    assert.equal(await ask(message), null, message);
+  // «كيف تستلم؟» is on screen: its own button must reach the purchase, not Connect.
+  const created = await request("/ai/conversations", "POST", {}, customer.cookie);
+  const conversationId = (created.data.conversation?.id ?? created.data.id) as string;
+  assert.ok(await ask("توصيل من البائع", conversationId), "with nothing on screen it is an ordinary delivery question");
+  await turnIn(customer, conversationId, "ابي ايفون 15");
+  const [block] = await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, conversationId)).orderBy(desc(aiUiBlocks.createdAt)).limit(1);
+  assert.ok(block, "the search answered with a card");
+  await db.update(aiUiBlocks).set({ payload: { ...(block.payload as object), surface: "PURCHASE_REVIEW" } }).where(eq(aiUiBlocks.id, block.id));
+  assert.equal(await ask("توصيل من البائع", conversationId), null);
 });
 
 server.close();

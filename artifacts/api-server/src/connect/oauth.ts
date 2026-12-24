@@ -10,6 +10,7 @@ import { ConnectNetwork, decryptConnectSecret, encryptConnectSecret, assertConne
 import { connectError, validateExternalUrl } from "./provider-registry";
 import { lockOwnedConnectIntegration, readyConnectIntegration, connectDigest, connectAudit, type ConnectTx, type ConnectMarket } from "./partners";
 import { retireConnectSecrets } from "./secret-lifecycle";
+import { announceConnectLinkLost } from "../lib/order-events";
 import { advanceBindingLifecycle, capabilityMutates, isConnectCapability, type BindingLifecycle } from "./binding";
 const verifierSchema = z.object({ verifier: z.string().regex(/^[A-Za-z0-9_-]{43,128}$/), revision: z.number().int().positive(), digest: z.string(), redirectUri: z.string().url() }).strict();
 // A catalog grant carries scope "catalog.read"; an API connector's grant (PR-5) the scopes the provider granted.
@@ -259,10 +260,17 @@ export async function apiOAuthHeaders(integrationId: string, network: ConnectNet
     await budget(integrationId);
     token = await exchange(network, refresh, new URLSearchParams({ grant_type: "refresh_token", refresh_token: refresh.grant.refreshToken! }));
   } catch {
+    // The old grant is already retired: from here the link is dead until the owner connects again.
+    announceConnectLinkLost(integrationId);
     return {};
   }
   let scopes: string[];
-  try { scopes = grantedScopes(token, refresh.grant.scopes!, true); } catch { return {}; }
+  try {
+    scopes = grantedScopes(token, refresh.grant.scopes!, true);
+  } catch {
+    announceConnectLinkLost(integrationId);
+    return {};
+  }
   const expiresAt = new Date(Date.now() + token.expires_in * 1000).toISOString();
   await db.transaction(async (tx) => {
     await storeGrant(tx, integrationId, refresh.state, { ...refresh.grant, accessToken: token.access_token, refreshToken: token.refresh_token ?? refresh.grant.refreshToken, expiresAt, scopes }, refresh.revision);

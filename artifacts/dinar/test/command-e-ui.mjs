@@ -85,7 +85,12 @@ function measure() {
   const small = controls
     // A visually hidden skip link (.sr-only until focused) is not a tap target.
     .filter((el) => !["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) && !inlineLink(el) && !(el.classList.contains("sr-only") && document.activeElement !== el))
-    .filter((el) => { const rect = el.getBoundingClientRect(); return rect.width < 40 || rect.height < 40; })
+    // What the finger hits: the box, plus a ::before laid around it to widen the touch area.
+    .filter((el) => {
+      const rect = el.getBoundingClientRect(); const around = getComputedStyle(el, "::before");
+      const wide = around.content !== "none" && around.position === "absolute";
+      return Math.max(rect.width, wide ? parseFloat(around.width) || 0 : 0) < 40 || Math.max(rect.height, wide ? parseFloat(around.height) || 0 : 0) < 40;
+    })
     .map((el) => { const rect = el.getBoundingClientRect(); return `${describe(el)} ${Math.round(rect.width)}x${Math.round(rect.height)}`; });
   const composer = document.querySelector('[data-testid="input-ai-composer"]');
   const crect = composer?.getBoundingClientRect();

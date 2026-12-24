@@ -168,7 +168,8 @@ export function needsMarketplaceCategoryContext(
  * refines the current search; the verb is not a search word. Only before a constraint word —
  * never before a bare number, which stays the seller's price edit («خليها 18»).
  */
-const REFINEMENT_LEAD = /^\s*(?:خليها|خلّيها|خلها|خليه|خلّيه|خله|خليهم|خلهم|اجعلها|اجعله)\s+(?=(?:[اأإآ]قل|[اأإآ]كثر|[اأإآ]رخص|[اأإآ]غلى|تحت|فوق|في|بس|فقط|لين|[اأإآ]لين|حتى|بين|ضمن|بحدود|مستعمل|جديد)(?:\s|$))/u;
+/** «بس تحت 400», «طيب اقل من 400» refine too; the bound keeps its own strictness. */
+const REFINEMENT_LEAD = /^\s*(?:(?:بس|فقط|طيب|طب)\s+(?=(?:تحت|فوق|دون|[اأإآ]قل|[اأإآ]كثر|بين)\s)|(?:خليها|خلّيها|خلها|خليه|خلّيه|خله|خليهم|خلهم|اجعلها|اجعله)\s+(?=(?:[اأإآ]قل|[اأإآ]كثر|[اأإآ]رخص|[اأإآ]غلى|تحت|فوق|في|بس|فقط|لين|[اأإآ]لين|حتى|بين|ضمن|بحدود|مستعمل|جديد)(?:\s|$)))/u;
 function stripRefinementLead(message: string): string {
   return message.replace(REFINEMENT_LEAD, "");
 }

@@ -9,7 +9,7 @@ import { createListingForActor } from "../src/routes/marketplace";
 import { resolveListingBehavior } from "../src/lib/listing-management";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
-import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
+import { UPLOADED_PHOTO, resolveUploadedPhotos, storedPublicListingPhoto } from "./listing-photo-fixture";
 requireSafeReplitDevelopmentDatabase("BDINAR_BLOCKE_ACCEPTANCE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 
@@ -139,7 +139,7 @@ test("narrow VIP, sponsored relevance, and natural-language entry probes", async
   assert.equal(jordan?.isActive, true);
   let internalValidationError: any;
   try {
-    await createListingForActor(sellerRow!, carPayload);
+    await createListingForActor(sellerRow!, { ...carPayload, imageUrl: await storedPublicListingPhoto(otherSeller.id) });
   } catch (error) {
     internalValidationError = error;
   }

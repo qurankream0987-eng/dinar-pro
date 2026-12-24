@@ -192,7 +192,7 @@ try {
       if ((me.user ?? me).activeMarketId !== "SA") throw new Error(`active market ${(me.user ?? me).activeMarketId}`);
       await layout(page, `market-${width}`);
       await page.screenshot({ path: `${out}/shots/ucc-market-${width}-${scheme}.png` });
-      const unsupported = await send(page, "دينار أريد تصفح عروض الإمارات");
+      const unsupported = await send(page, "حول سوقي إلى قطر");
       const notice = unsupported.locator.getByTestId("control-notice");
       await notice.waitFor();
       await compact(notice, `notice-${width}`);

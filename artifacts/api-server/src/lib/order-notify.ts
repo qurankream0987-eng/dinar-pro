@@ -26,7 +26,9 @@ export type UnifiedOrderStatus =
   | "failed"
   | "returned"
   | "cancelled"
-  | "refunded";
+  | "refunded"
+  | "awaiting_receipt"
+  | "disputed";
 
 export type OrderNotifyTarget = {
   id: string;
@@ -126,6 +128,10 @@ export async function notifyOrderStatus(
     }
     case "refunded":
       return notify("order.refunded", present([order.customerId]), { orderId }, resolved);
+    case "awaiting_receipt":
+      return notify("order.awaiting_receipt", present([order.customerId]), { orderId }, resolved);
+    case "disputed":
+      return notify("order.disputed", present([order.customerId, order.sellerId, ...businessRecipient(order)]), { orderId }, resolved);
     default:
       return [];
   }
