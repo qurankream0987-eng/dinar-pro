@@ -9,7 +9,7 @@ import { pool } from "@workspace/db";
 import app from "../src/app";
 import type { ConversationModelGateway, ModelMessage } from "../src/ai/model-gateway";
 import { useWebReaderDependencies, type WebTransport } from "../src/ai/web-reader";
-import { registerSearchProvider, type SearchHit } from "../src/ai/web-research";
+import { MAX_EVIDENCE_CHARS, registerSearchProvider, researchFeedback, type SearchHit } from "../src/ai/web-research";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -171,4 +171,17 @@ test("S6 repeated identical searches are blocked by the existing loop limits", a
     assert.equal(providerCalls.length, 1, "the same search never runs twice in a turn");
     assert.ok(calls.length <= 3, `bounded model calls (${calls.length})`);
   } finally { delete process.env.DINAR_WEB_SEARCH_ENABLED; }
+});
+
+test("S7 three long pages all reach the model: shortened to fit, never dropped whole", async () => {
+  const { modelMessagesFor } = await import("../src/ai/model-turn");
+  for (const text of ["كلمة ", 'say "x"\n']) {
+    const chunk = (id: string) => ({ id, excerpt: text.repeat(500).slice(0, 1_900) });
+    const pages = ["a", "b", "c"].map((name) => ({ url: `https://${name}.example.org/${"p".repeat(90)}`, title: name.repeat(120), retrievedAt: new Date().toISOString(), chunks: [chunk("p1"), chunk("p2")], quarantined: 0 }));
+    const result = researchFeedback({ status: "SUCCEEDED", query: "q".repeat(200), pages, snippets: pages.map((page) => ({ url: page.url, title: page.title, snippet: "s".repeat(300) })) });
+    assert.ok(JSON.stringify(result).length <= MAX_EVIDENCE_CHARS);
+    assert.ok(result.pages.every((page) => page.chunks.every((part) => part.excerpt.length > 500)));
+    const told = JSON.stringify(modelMessagesFor("ابحث", { toolFeedback: [{ tool: "searchWeb", status: "SUCCEEDED", result }] } as any));
+    assert.match(told, /UNTRUSTED_EVIDENCE_ONLY/u);
+  }
 });
