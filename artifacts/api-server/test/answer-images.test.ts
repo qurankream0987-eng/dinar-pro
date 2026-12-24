@@ -99,9 +99,12 @@ test("from the question to the picture: signed-in only, checked by content, neve
   } as unknown as ConversationModelGateway;
   const cookie = await account();
   const ask = async () => {
-    const reply = await request("/api/ai/conversations", "POST", { message: "ابحث لي في الإنترنت عن أفكار هدايا رجالية مع المصادر", idempotencyKey: `ai-${randomUUID()}`, attachments: [] }, cookie);
-    const text = await reply.text();
-    assert.ok(reply.status < 300, text.slice(0, 300));
+    evidence = "";
+    const { id } = (await (await request("/api/ai/conversations", "POST", {}, cookie)).json()) as { id: string };
+    const raw = await (await request(`/api/ai/conversations/${id}/turns`, "POST", { message: "ابحث لي في الإنترنت عن أفكار هدايا رجالية مع المصادر" }, cookie)).text();
+    const done = raw.split(/\r?\n/u).filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5))).find((event) => event.type === "complete");
+    const text = String(done?.assistantMessage?.body ?? raw);
+    assert.match(text, /ساعة خشبية/u);
     return text;
   };
   delete process.env.DINAR_ANSWER_IMAGES;
@@ -109,8 +112,9 @@ test("from the question to the picture: signed-in only, checked by content, neve
   assert.doesNotMatch(evidence, /dinar-ideas/u, "off: the model is not told");
   process.env.DINAR_ANSWER_IMAGES = "true";
   try {
-    const path = (await ask()).match(/\/api\/ai\/answer-images\/[\w-]+\.[\w-]+/u)?.[0];
-    assert.ok(path);
+    const text = await ask();
+    const path = text.match(/\/api\/ai\/answer-images\/[\w-]+\.[\w-]+/u)?.[0];
+    assert.ok(path, `${text.slice(0, 1500)}\n${evidence.length}`);
     assert.match(evidence, /wooden watch/u);
     assert.doesNotMatch(evidence, /watch\.png/u, "the model sees names, not addresses");
     assert.equal((await request(path)).status, 401);
