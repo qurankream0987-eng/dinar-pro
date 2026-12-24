@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { OpenAICompatibleChatGateway } from "../src/ai/model-gateway";
-import { extractReplyDraft, withReplyDraftSink, currentReplyDraftSink } from "../src/ai/reply-draft-stream";
+import { extractReplyDraft, replyDraftSender, type ReplyDraftEvent, withReplyDraftSink, currentReplyDraftSink } from "../src/ai/reply-draft-stream";
 
 const TOOL = { name: "dinarConversationTurn", description: "turn", parameters: { type: "object", properties: {} } } as any;
 const MODEL = "google/gemma-4-31b-it";
@@ -141,4 +141,19 @@ test("G05-W a written turn on the configured endpoint streams only with DINAR_WR
   } finally {
     if (before === undefined) delete process.env.DINAR_WRITTEN_STREAMING; else process.env.DINAR_WRITTEN_STREAMING = before;
   }
+});
+
+test("a draft sends only what was added, and the pieces rebuild the text", () => {
+  const events: ReplyDraftEvent[] = [];
+  let clock = 0;
+  const sink = replyDraftSender((event) => events.push(event), 60, () => clock);
+  const answer = "جملة من الجواب الطويل. ".repeat(300);
+  const show = () => events.reduce((text, event) => text.slice(0, event.at) + event.text, "");
+  for (let end = 4; end <= answer.length; end += 4) { clock += 16; sink(answer.slice(0, end)); }
+  assert.ok(answer.startsWith(show()) && answer.length - show().length < 20);
+  assert.ok(events.reduce((sum, event) => sum + event.text.length, 0) <= answer.length);
+  // A second attempt starts a new text: it replaces the first.
+  clock += 100; sink("بداية أخرى");
+  assert.equal(show(), "بداية أخرى");
+  assert.deepEqual(events.map((event) => event.seq), events.map((_, index) => index + 1));
 });

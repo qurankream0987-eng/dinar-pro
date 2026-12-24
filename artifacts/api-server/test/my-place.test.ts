@@ -226,7 +226,14 @@ test("a user whose device gives no point picks a known area instead", async () =
   const offered = await request("/place-areas?country=JO");
   assert.deepEqual(offered.data.areas, areaChoices("JO"));
   assert.ok(offered.data.areas.length > 30 && offered.data.areas.includes("خلدا") && offered.data.areas.includes("اربد"));
-  assert.deepEqual((await request("/place-areas?country=KW")).data.areas, []);
+  assert.equal(offered.data.optional, false);
+  // A Kuwaiti account in the Jordan market: its user may live in Jordan, or not.
+  assert.deepEqual((await request("/place-areas?country=KW", "GET", undefined, seller.cookie)).data, { areas: areaChoices("JO"), optional: true });
+  const abroad = await register("abroad");
+  assert.equal((await request("/account/market", "PATCH", { marketId: "KW" }, abroad.cookie)).status, 200);
+  assert.deepEqual((await request("/place-areas?country=KW", "GET", undefined, abroad.cookie)).data, { areas: [], optional: true });
+  const kept = await request("/account/place", "PUT", { name: "خلدا", version: PLACE_NOTICE_VERSION }, abroad.cookie);
+  assert.equal(kept.data.place?.label, "خلدا، عمان", kept.raw);
   const actor = await register("picker");
   const put = (body: object) => request("/account/place", "PUT", { version: PLACE_NOTICE_VERSION, ...body }, actor.cookie);
   assert.equal((await put({ name: "زقزوقستان" })).data.code, "UNKNOWN_AREA");

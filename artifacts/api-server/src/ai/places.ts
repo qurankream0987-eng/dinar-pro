@@ -96,9 +96,10 @@ const NEIGHBOURHOODS: Record<string, string[]> = {
 };
 /** Names a user can pick when their device gives no point: the towns, then the capital's neighbourhoods. */
 export const areaChoices = (marketId: string): string[] => [...new Set([...townsOf(marketId), ...(marketId in FILES ? NEIGHBOURHOODS[marketId] ?? [] : [])])].filter((name) => areaCentre(marketId, name)).sort((a, b) => a.localeCompare(b, "ar"));
-/** A picked name as a place: the middle of that area. */
-export function placeOfChoice(marketId: string, name: string): (Point & { area: string; city: string }) | undefined {
-  const centre = areaChoices(marketId).includes(name) ? areaCentre(marketId, name) : undefined;
+/** A picked name as a place: the middle of that area. The list offered may be of another market than the account's. */
+export function placeOfChoice(wanted: string, name: string): (Point & { area: string; city: string }) | undefined {
+  const marketId = [wanted, ...Object.keys(FILES)].find((id) => areaChoices(id).includes(name));
+  const centre = marketId && areaCentre(marketId, name);
   if (!centre) return undefined;
   return townsOf(marketId).includes(name) ? { ...centre, area: "", city: name } : { ...centre, area: name, city: areaNameAt(marketId, centre).city };
 }

@@ -2,7 +2,7 @@ import { countAr } from "../lib/arabic-count";
 import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
-import { withReplyDraftSink } from "../ai/reply-draft-stream";
+import { replyDraftSender, withReplyDraftSink } from "../ai/reply-draft-stream";
 import { cancelTurn, runCancellableTurn, TurnCancelledError } from "../ai/turn-cancel";
 import { refreshMerchantPolicyPayload } from "../ai/merchant-policy-turn";
 import { withSpokenTurn } from "../ai/conversation-guidance";
@@ -2862,10 +2862,10 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       },
     )))), surfaceReference ? { surface: surfaceReference } : undefined);
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
-    let draftSeq = 0;
+    const sendDraft = replyDraftSender((event) => send(res, event));
     const draftTurn = (message: string) =>
       runCancellableTurn({ turnId: userMessageId, actorId: req.actor!.id, conversationId: conversation.id }, () =>
-        withReplyDraftSink((text) => (firstTextAt ??= Date.now(), send(res, { type: "draft", seq: ++draftSeq, text })), () => runTurn(message)));
+        withReplyDraftSink((text) => (firstTextAt ??= Date.now(), sendDraft(text)), () => runTurn(message)));
     let execution = await draftTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
