@@ -1,29 +1,54 @@
 import { useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, ExternalLink } from "lucide-react";
 import { AnswerCard, detectAnswerCardLanguage } from "./AnswerCards";
 import { isLiveInteractiveCardLanguage, isUntrustedCardLanguage, LiveInteractiveCard } from "./LiveInteractiveCards";
+import { splitLinks } from "./answer-links";
 import { inlineText, parseRichText, textDirection, type Inline, type RichBlock } from "./rich-text";
 import { segmentBidiText } from "./stream-ux";
+
+function Words({ text }: { text: string }) {
+  return (
+    <>
+      {segmentBidiText(text).map((seg, index) => (seg.isolateLtr ? <bdi key={index} dir="ltr">{seg.text}</bdi> : seg.text))}
+    </>
+  );
+}
+
+/** Text whose web addresses can be tapped; each opens in a new tab and shows its real site. */
+function Linked({ text }: { text: string }) {
+  return (
+    <>
+      {splitLinks(text).map((part, index) =>
+        "href" in part ? (
+          <a key={index} href={part.href} target="_blank" rel="noopener noreferrer nofollow" title={part.href} className="ai-rich-link" data-testid="answer-link">
+            {part.label && <><Words text={part.label} />{" "}</>}
+            <span className="ai-rich-link-end">
+              <bdi dir="ltr" className={part.label ? "ai-rich-link-site" : undefined}>{part.site}</bdi>
+              <ExternalLink size={12} aria-hidden="true" />
+            </span>
+            <span className="sr-only"> (يفتح في نافذة جديدة)</span>
+          </a>
+        ) : (
+          <Words key={index} text={part.text} />
+        ),
+      )}
+    </>
+  );
+}
 
 function InlineText({ parts }: { parts: Inline[] }) {
   return (
     <>
       {parts.map((part, index) =>
         part.kind === "bold" ? (
-          <strong key={index} className="font-semibold">{part.text}</strong>
+          <strong key={index} className="font-semibold"><Linked text={part.text} /></strong>
         ) : part.kind === "italic" ? (
-          <em key={index}>{part.text}</em>
+          <em key={index}><Linked text={part.text} /></em>
         ) : part.kind === "code" ? (
           <code key={index} dir="ltr" className="ai-inline-code">{part.text}</code>
         ) : (
           <span key={index}>
-            {segmentBidiText(part.text).map((seg, segIdx) =>
-              seg.isolateLtr ? (
-                <bdi key={segIdx} dir="ltr">{seg.text}</bdi>
-              ) : (
-                seg.text
-              ),
-            )}
+            <Linked text={part.text} />
           </span>
         ),
       )}

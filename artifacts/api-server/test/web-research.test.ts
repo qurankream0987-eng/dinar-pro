@@ -75,10 +75,12 @@ async function account() {
   assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
   return { cookie: c.cookie };
 }
+let stages: string[] = [];
 async function say(cookie: string, message: string) {
   const id = (await request("/ai/conversations", "POST", {}, cookie)).data.id;
   const r = await fetch(`${base}/ai/conversations/${id}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ message }) });
   const raw = await r.text();
+  stages = [...raw.matchAll(/"type":"status","stage":"(\w+)"/gu)].map((found) => found[1]!);
   const done = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
   return String(done?.assistantMessage?.body ?? raw);
 }
@@ -95,6 +97,7 @@ test("S1 disabled by default: searchWeb is not offered and no provider is called
   await say(user.cookie, "اشرح لي كيف تعمل الخلايا الشمسية");
   assert.ok(calls.length && calls.every((c) => !JSON.stringify(c.messages).includes("Web search IS available")), "nothing promises a search that is off");
   assert.deepEqual(providerCalls, []);
+  assert.ok(!stages.includes("searchingWeb"), "never said without a web search");
 });
 
 test("S2 multi-source research in Arabic: public pages are read, private results dropped, sources cited by the server", async () => {
@@ -111,6 +114,7 @@ test("S2 multi-source research in Arabic: public pages are read, private results
     const user = await account();
     const body = await say(user.cookie, "جاسم ابحث عن أحدث الدراسات في الطاقة الشمسية وقارن نتائجها مع المصادر");
     assert.equal(calls.length, 2, "one research round, then the answer");
+    assert.ok(stages.includes("searchingWeb"), "the reader is told that Jassim is searching outside");
     assert.ok(calls[0]!.tools.includes("searchWeb"));
     assert.deepEqual(calls[1]!.tools.filter((t) => t !== "dinarConversationTurn"), [], "no further tools after research");
     assert.match(JSON.stringify(calls[0]!.messages), /Web search IS available in this turn/u, "the model is told it can search");

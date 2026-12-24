@@ -2089,7 +2089,7 @@ body:has(.dinar-chatgpt) {
   will-change: transform;
 }
 .ai-typing[data-stage="uploading"] .ai-typing-mark { animation-duration: 2.25s; }
-.ai-typing[data-stage="searching"] .ai-typing-mark { animation-duration: 1.35s; }
+.ai-typing:is([data-stage="searching"], [data-stage="searchingWeb"]) .ai-typing-mark { animation-duration: 1.35s; }
 .ai-typing[data-stage="uploading"] .ai-typing-avatar { animation-duration: 2.1s; }
 @keyframes dinar-mark-spin {
   0% { transform: rotate(0deg) scale(.94); }
@@ -2109,6 +2109,11 @@ body:has(.dinar-chatgpt) {
 /* ── Structured answers (RichText.tsx) — code always LTR, tables scroll in place ─────── */
 .ai-rich-text { display: grid; min-width: 0; gap: .7em; overflow-wrap: anywhere; }
 .ai-rich-text > :is(p, blockquote) { margin: 0; }
+.ai-rich-link { color: inherit; font-weight: 600; text-decoration: underline; text-decoration-color: var(--dinar-gold, #c9a227); text-underline-offset: .25em; }
+.ai-rich-link svg { display: inline-block; margin-inline-start: .25em; vertical-align: -.1em; }
+.ai-rich-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 4px; }
+.ai-rich-link-end { white-space: nowrap; }
+.ai-rich-link-site { font-size: .85em; font-weight: 400; opacity: .8; }
 .ai-rich-heading { margin: .45em 0 0; font-size: 1.08em; font-weight: 700; line-height: 1.6; }
 .ai-rich-subheading { margin: .3em 0 0; font-size: 1em; font-weight: 650; line-height: 1.6; }
 .ai-rich-list { display: grid; gap: .3em; margin: 0; padding-inline-start: 1.4em; list-style: disc; }
@@ -2732,7 +2737,7 @@ body:has(.dinar-chatgpt) {
 
 /* Processing mark: the DINAR AI symbol breathes instead of spinning. */
 .ai-typing-mark { animation-name: dinar-ai-breathe; animation-duration: 1.6s; }
-.ai-typing[data-stage="searching"] .ai-typing-mark { animation-name: dinar-mark-spin; }
+.ai-typing:is([data-stage="searching"], [data-stage="searchingWeb"]) .ai-typing-mark { animation-name: dinar-mark-spin; }
 @keyframes dinar-ai-breathe {
   0%, 100% { transform: scale(.92); opacity: .8; }
   50% { transform: scale(1.06); opacity: 1; }

@@ -1,10 +1,11 @@
 import React, { memo } from "react";
-import { CheckCircle2, Loader2, Search, ShieldCheck, Upload, WifiOff } from "lucide-react";
+import { CheckCircle2, Globe, Loader2, Search, ShieldCheck, Upload, WifiOff } from "lucide-react";
 
 export type ConversationLiveStage =
   | "uploading"
   | "understanding"
   | "searching"
+  | "searchingWeb"
   | "verifying"
   | "offline";
 
@@ -22,6 +23,7 @@ const STAGE_META: Record<
   uploading: { ar: "جاري رفع المرفقات بأمان…", en: "Uploading attachments safely…", stepIndex: 0 },
   understanding: { ar: "جاسم يفهم طلبك ويجهّز الرد…", en: "Jassim is understanding your request…", stepIndex: 1 },
   searching: { ar: "جاسم يبحث في المصادر الحقيقية داخل المنصة…", en: "Searching verified sources inside JassimAI…", stepIndex: 2 },
+  searchingWeb: { ar: "جاسم يبحث في الخارج…", en: "Jassim is searching the web…", stepIndex: 2 },
   verifying: { ar: "جاري التحقق من حالة المحادثة دون تكرار العملية…", en: "Verifying conversation state without duplicating actions…", stepIndex: 2 },
   offline: { ar: "انقطع الاتصال — ستبقى رسالتك محفوظة حتى يعود الاتصال.", en: "Offline — your draft is preserved until connection returns.", stepIndex: -1 },
 };
@@ -50,6 +52,8 @@ export const ConversationStageSteps = memo(function ConversationStageSteps({
       <WifiOff size={15} aria-hidden="true" />
     ) : stage === "uploading" ? (
       <Upload size={15} aria-hidden="true" />
+    ) : stage === "searchingWeb" ? (
+      <Globe size={15} aria-hidden="true" />
     ) : stage === "searching" ? (
       <Search size={15} aria-hidden="true" />
     ) : stage === "verifying" ? (

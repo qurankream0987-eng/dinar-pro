@@ -321,7 +321,7 @@
     animation: dinar-think 1.8s ease-in-out infinite !important;
     transform-origin: 50% 60%;
   }
-  .ai-typing[data-stage="searching"] .ai-typing-mark { animation-duration: 1.1s !important; }
+  .ai-typing:is([data-stage="searching"], [data-stage="searchingWeb"]) .ai-typing-mark { animation-duration: 1.1s !important; }
   @keyframes dinar-think {
     0%, 100% { transform: scale(1) rotate(0deg); opacity: .92; }
     35% { transform: scale(1.1) rotate(-5deg); opacity: 1; }

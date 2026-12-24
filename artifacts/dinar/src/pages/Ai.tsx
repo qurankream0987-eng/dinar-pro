@@ -272,7 +272,7 @@ export default function AiPage() {
   const [localMessages, setLocalMessages] = useState<AiMessage[] | null>(null);
   const [streaming, setStreaming] = useState(false);
   const [stage, setStage] = useState<
-    "understanding" | "searching" | "uploading" | null
+    "understanding" | "searching" | "searchingWeb" | "uploading" | null
   >(null);
   const [error, setError] = useState("");
   const [pdfUploading, setPdfUploading] = useState("");
@@ -2436,7 +2436,7 @@ export default function AiPage() {
   const composerRegion = (
     <div className="dinar-chat-dock">
       <p className="sr-only" role="status" aria-live="polite" data-testid="cart-confirmation-status">{cartNotice}</p>
-      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} small={Boolean(cardsInReply)} muted={callMuted} searching={stage === "searching"} onClose={endLive} /></Suspense>}
+      {calling && user && <Suspense fallback={null}><LiveCall chat={liveChat} small={Boolean(cardsInReply)} muted={callMuted} searching={stage === "searching"} searchingWeb={stage === "searchingWeb"} onClose={endLive} /></Suspense>}
       {pdfUploading && (
         <p className="mx-4 mb-2 rounded-lg bg-muted px-3 py-2 text-sm md:mx-10" role="status" aria-live="polite" data-testid="status-pdf-uploading">
           استلمتُ «{pdfUploading}» وأقرأ منتجاته الآن… لن يُحفظ شيء قبل موافقتك.

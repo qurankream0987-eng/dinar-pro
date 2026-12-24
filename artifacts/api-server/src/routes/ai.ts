@@ -182,6 +182,7 @@ import {
   ToolRejectedError,
 } from "../ai/tool-registry";
 import { validateListingPhotoPathsForOwner } from "../lib/listing-photos";
+import { SEARCH_WEB_TOOL } from "../ai/web-research";
 import { commerceStateExpiry, refreshCommercePayload } from "../ai/commerce-turn";
 import { afterOrganicSearch } from "../lib/demand-rescue";
 import { mintAttributionToken, recordConversationEngagement } from "../lib/promotion-attribution";
@@ -2836,7 +2837,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         domainSearchProviders: req.app.locals.connectDomainProviders as DomainSearchProvider[] | undefined,
         onToolSelected(name) {
           toolName = name;
-          send(res, { type: "status", stage: ["searchListings", "getResource", "compareListings"].includes(name) ? "searching" : "understanding" });
+          send(res, { type: "status", stage: name === SEARCH_WEB_TOOL.name ? "searchingWeb" : ["searchListings", "getResource", "compareListings"].includes(name) ? "searching" : "understanding" });
         },
         async onModelToolProgress(state) {
           const resumeCount =
