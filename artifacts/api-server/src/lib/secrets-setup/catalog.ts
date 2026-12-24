@@ -125,6 +125,20 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     notes: ["إذا تعذّر Deepgram يُستخدم Groq تلقائيًا ما دام مفتاحه موجودًا."],
   },
   {
+    id: "live-call", provider: "LiveKit (Jassim Live)", purpose: "مكالمة صوتية مباشرة مع جاسم", status: "CONFIGURABLE",
+    required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/lib/live-call.ts", "deploy/jassim-voice-agent/README.md"],
+    fields: [
+      c("LIVEKIT_URL", "عنوان LiveKit (يبدأ بـ wss://)"),
+      s("LIVEKIT_API_KEY", "مفتاح LiveKit", { required: false }),
+      s("LIVEKIT_API_SECRET", "سر LiveKit", { required: false }),
+      c("DINAR_LIVE_CALL_MINUTES", "أطول مكالمة بالدقائق (افتراضي 5)", { format: "integer" }),
+      c("DINAR_LIVE_DAILY_MINUTES", "دقائق المكالمات اليومية لكل الموقع (افتراضي 30)", { format: "integer" }),
+      c("DINAR_LIVE_ACCOUNT_DAILY_CALLS", "مكالمات كل حساب في اليوم (افتراضي 3)", { format: "integer" }),
+    ],
+    lockedNames: ["DINAR_JASSIM_LIVE"],
+    notes: ["تحتاج المكالمة خدمة الصوت المنفصلة (deploy/jassim-voice-agent) بالمفاتيح نفسها، ولا تُنشر إلا بموافقة المالك.", "التشغيل (DINAR_JASSIM_LIVE=true) لا يُكتب من هنا؛ يضبطه المالك في Railway."],
+  },
+  {
     id: "voice-output", provider: "صوت «استمع» (المتصفح / ElevenLabs / Azure أردني / Groq Orpheus / Piper)", purpose: "قراءة ردود جاسم بصوت عربي", status: "CONFIGURABLE",
     required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/lib/voice-speech.ts", "deploy/piper-tts/README.md"],
     fields: [

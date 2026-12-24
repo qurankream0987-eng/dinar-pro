@@ -1,0 +1,54 @@
+# Jassim Live voice service
+
+A live call with Jassim: the caller talks, Jassim answers aloud, and the caller can interrupt.
+It is a separate Railway service and is **not** deployed with the app.
+
+    browser ⇄ LiveKit ⇄ this service (Deepgram hears, ElevenLabs speaks)
+    browser → Jassim's normal chat (same brain, cards, confirmations and plan limits)
+
+What the caller says goes back to their own open chat, which sends it as an ordinary message. This
+service therefore has no database, no Jassim account access and no model of its own. Calls are not
+recorded, and what people say is not written to the logs.
+
+## Turning it on (owner)
+
+1. LiveKit: create a project on LiveKit Cloud, or use your own LiveKit server. Copy its URL (`wss://…`),
+   API key and API secret.
+2. ElevenLabs: choose an Arabic voice and copy its voice ID.
+3. Railway: create a service from this repository.
+   - Root directory: `/deploy/jassim-voice-agent` (Railway finds the Dockerfile there)
+   - One replica, no public domain, no volume. Health check path `/` with `PORT=8081`.
+   - Turn off "serverless" sleeping: a sleeping service cannot answer a call.
+4. Variables of **this service**: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`,
+   `DEEPGRAM_API_KEY`, `ELEVEN_API_KEY`, `DINAR_ELEVEN_VOICE_ID` (optional: `DINAR_ELEVEN_MODEL`).
+5. Variables of the **app service**: the same three `LIVEKIT_*` values, then `DINAR_JASSIM_LIVE=true`.
+   `BDINAR_BLOCK_MODEL_CALLS=1` keeps calls off.
+
+Removing `DINAR_JASSIM_LIVE` turns calls off at once; the button disappears.
+
+## Cost
+
+- Railway: about 150 MB of memory while waiting (measured locally); a call starts its own process, so
+  allow 1 GB. No call is taken above 70% CPU.
+- Per call: Deepgram by the minute heard, ElevenLabs by the character spoken, LiveKit Cloud by the
+  participant minute (a call has two participants). Check the current prices and free amounts.
+
+## Limits (app service, all optional)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DINAR_LIVE_CALL_MINUTES` | 5 | longest call |
+| `DINAR_LIVE_DAILY_MINUTES` | 30 | minutes a day for the whole site |
+| `DINAR_LIVE_ACCOUNT_DAILY_CALLS` | 3 | calls a day for one account (counted in memory; a restart resets it) |
+
+A call takes its full length from the day's minutes before it starts and returns what it did not use.
+It also uses one of the account's voice messages, and each sentence counts as a normal chat message.
+Speech is bounded too: at most 8 characters for each second of the call (2,400 for five minutes).
+
+## Checks
+
+    pip install --require-hashes -r requirements.txt
+    python -m unittest test_agent
+
+To update packages, edit `requirements.in` and run
+`uv pip compile requirements.in --python-version 3.13 --python-platform linux --generate-hashes -o requirements.txt`.

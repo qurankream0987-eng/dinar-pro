@@ -1,7 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { iconButtonClass } from "@/ui/Button";
 import { useStableCallback } from "@/hooks/use-stable-callback";
-import { ArrowUp, Camera, LoaderCircle, Mic, MicOff, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Camera, LoaderCircle, Mic, MicOff, Phone, Plus, Square, X } from "lucide-react";
 // The camera is loaded on first use; it is not part of the chat's initial bundle.
 const CameraCapture = lazy(() => import("./CameraCapture").then((module) => ({ default: module.CameraCapture })));
 import { isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
@@ -93,7 +93,13 @@ export const ChatComposer = memo(function ChatComposer({
   reasoningEffort,
   onReasoningEffortChange,
   allowCatalogPdf = false,
+  onCall,
+  calling = false,
 }: {
+  /** The microphone belongs to the call while one is open. */
+  calling?: boolean;
+  /** Jassim Live: given only when the server offers calls and none is open. */
+  onCall?: () => void;
   /** G-13: PDF catalog import is offered only when the server reports it on (DINAR_CATALOG_IMPORT). */
   allowCatalogPdf?: boolean;
   draft: string;
@@ -546,12 +552,18 @@ export const ChatComposer = memo(function ChatComposer({
             aria-label={recording ? "إيقاف التسجيل الصوتي" : transcribing ? "جارٍ تحويل التسجيل" : "بدء التسجيل الصوتي"}
             aria-pressed={recording}
             title="يُرسل التسجيل إلى مزوّد تفريغ صوتي (Groq أو Deepgram)، ثم تراجع النص قبل إرساله."
-            disabled={busy || offline || transcribing}
+            disabled={busy || offline || transcribing || calling}
             onClick={toggleVoiceInput}
             className={`${iconButtonClass("ghost")} dinar-composer-mic ${recording ? "is-recording" : ""}`}
           >
             {transcribing ? <LoaderCircle size={19} className="animate-spin" aria-hidden /> : recording ? <MicOff size={19} aria-hidden /> : <Mic size={19} aria-hidden />}
           </button>
+          {onCall && !draft.trim() && !recording && !transcribing && (
+            <button type="button" onClick={onCall} disabled={busy || offline} aria-label="اتصل بجاسم" title="مكالمة صوتية مع جاسم"
+              data-testid="button-start-call" className={iconButtonClass("ghost")}>
+              <Phone size={19} aria-hidden />
+            </button>
+          )}
           {onStop && busy && (
             <button type="button" onClick={onStop} aria-label="إيقاف عرض الرد"
               title="يوقف عرض الرد فقط؛ يتحقق جاسم من نتيجة الطلب على الخادم."

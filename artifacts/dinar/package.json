@@ -84,6 +84,7 @@
   "dependencies": {
     "@workspace/global": "workspace:*",
     "firebase": "13.4.0",
+    "livekit-client": "^2.26.3",
     "maplibre-gl": "5.24.2",
     "qrcode": "1.5.4"
   }
