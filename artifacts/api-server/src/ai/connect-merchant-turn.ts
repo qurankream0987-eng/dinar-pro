@@ -24,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { businessProfiles, connectOffers, connectPartners, db } from "@workspace/db";
 import { CONNECT_EXTERNAL_PURCHASE_MODES, CONNECT_INTERNAL_SALE_MODES, type ConnectParticipationMode } from "@workspace/api-zod/connect-platform";
+import { linkFlowReady, linkIntroSurface } from "../connect/link-flow";
 import { partnerView } from "../connect/partners";
 import { connectAccess, connectEnabled, CONNECT_TRIAL_ENDED_MESSAGE, markConnectTrialEndedNotice, startConnectTrial } from "../connect/access-gate";
 import { previewConnectImport } from "../connect/catalog-import";
@@ -91,21 +92,28 @@ const dayLabel = (date: Date) => date.toLocaleDateString("ar-u-nu-latn", { day: 
  * to subscribe. The trial is written once per account; nothing else is created or charged.
  */
 export async function connectJoinTurn(input: { actorId?: string; market: Market }): Promise<Turn> {
+  const inChat = linkFlowReady();
+  // The card with the link field comes with the answer. A bare link sent next is read as that link; any other message is ordinary talk.
+  const withLinkCard = (turn: Turn): Turn => {
+    if (!inChat) return turn;
+    const result = turn.result as Turn["result"] & { advice?: object };
+    return { ...turn, result: { ...result, advice: { ...result.advice, linkAwaitingUrl: true }, displaySurface: linkIntroSurface() } as ToolResult };
+  };
   if (!input.actorId) return advice("سجّل حسابًا في جاسم أولًا، ثم اطلب مني جاسم كونكت لتحصل على تجربة مجانية ثلاثة أيام. لم يُنشأ شيء.");
   const before = await connectAccess(input.actorId, input.market);
-  const open = "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
-  if (before.via === "GATE_OFF") return advice(`جاسم كونكت مفتوح لحسابك الآن. ${open}`);
-  if (before.via === "PLAN") return advice(`اشتراكك في جاسم جو أو جاسم برو يشمل جاسم كونكت. ${open}`);
-  if (before.via === "TRIAL") return advice(`تجربتك المجانية لجاسم كونكت مستمرة حتى ${dayLabel(before.endsAt)}. ${open}`);
+  const open = inChat ? "ضع رابط متجرك في البطاقة لأفحصه، أو أكمل حديثك معي في أي شيء." : "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
+  if (before.via === "GATE_OFF") return withLinkCard(advice(`جاسم كونكت مفتوح لحسابك الآن. ${open}`));
+  if (before.via === "PLAN") return withLinkCard(advice(`اشتراكك في جاسم جو أو جاسم برو يشمل جاسم كونكت. ${open}`));
+  if (before.via === "TRIAL") return withLinkCard(advice(`تجربتك المجانية لجاسم كونكت مستمرة حتى ${dayLabel(before.endsAt)}. ${open}`));
   if (before.via === "TRIAL_ENDED") {
     await markConnectTrialEndedNotice(input.actorId);
     return advice(CONNECT_TRIAL_ENDED_MESSAGE);
   }
   const trial = await startConnectTrial(input.actorId);
   if (!trial.created) return connectJoinTurn(input);
-  return advice(
+  return withLinkCard(advice(
     `بدأت تجربتك المجانية لجاسم كونكت: ثلاثة أيام حتى ${dayLabel(trial.endsAt)}. ${open} بعد انتهائها يتوقف الربط مؤقتًا وتبقى بياناتك، ويعود فورًا حين تشترك في جاسم جو أو جاسم برو. التجربة مرة واحدة لكل حساب، ولم يُخصم أي مبلغ.`,
-  );
+  ));
 }
 
 const advice = (prompt: string, options?: { label: string; message: string }[]): Turn => ({

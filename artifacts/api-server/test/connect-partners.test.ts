@@ -3261,7 +3261,7 @@ await test("link flow: a real scan card first, the ownership code only after «�
 
     const intro = await say("جاسم، أريد أن أربط موقعي أو تطبيقي");
     assert.equal(intro.surface?.testId, "connect-intro", intro.body);
-    assert.match(JSON.stringify(intro.surface), /اربط نشاطك بجاسم.*ابدأ الربط/su);
+    assert.match(JSON.stringify(intro.surface), /اربط نشاطك بجاسم.*linkInput/su);
     assert.match((await say("ابدأ الربط")).body, /أرسل رابط موقعك/u);
 
     // E2E finding: after Jassim asks for the address, the bare link is that address (not the page reader).

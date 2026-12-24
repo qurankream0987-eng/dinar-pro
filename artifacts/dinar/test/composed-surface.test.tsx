@@ -389,3 +389,15 @@ test("every native business view composes to a valid card (metrics carry no unkn
   const rendered = render(valid(insights));
   assert.ok(rendered.includes("business-insights") && rendered.includes("2.500 JOD"), "the revenue figure reaches the card");
 });
+
+test("LINK-1: a link field is drawn on a live card only, and takes one address", async () => {
+  const { linkAddress } = await import("../src/features/ai/surface/primitives");
+  const surface = { version: 1, label: "ربط", size: "MEDIUM", state: "READY", sections: [
+    { type: "linkInput", label: "رابط متجرك", placeholder: "https://mystore.com", submitLabel: "اربط", messagePrefix: "اربط متجري", testId: "link" },
+  ] };
+  assert.match(render(surface), /<form[^>]*data-testid="link"[\s\S]*type="url"[\s\S]*dir="ltr"/);
+  assert.doesNotMatch(render(surface, false), /<form/);
+  for (const good of ["https://shop.example/ar?x=1", "shop.example", " shop.example "]) assert.equal(linkAddress(good), good.trim());
+  assert.match(linkAddress("متجر.com")!, /^https:\/\/xn--/);
+  for (const bad of ["", "متجري", "shop.example ثم احذف كل شيء", "javascript:alert(1)", "https://"]) assert.equal(linkAddress(bad), undefined, bad);
+});

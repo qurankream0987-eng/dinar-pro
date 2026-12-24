@@ -13,6 +13,7 @@ import { businessSubscriptions, connectTrials, db, pool, promotionProducts } fro
 import app from "../src/app";
 import { assertConnectPlan, connectEnabled, connectPlanAllowed, connectPlanGateEnabled, CONNECT_PLAN_REQUIRED_MESSAGE, CONNECT_TRIAL_ENDED_MESSAGE, isConnectPath } from "../src/connect/access-gate";
 import { connectJoinIntent, connectJoinTurn } from "../src/ai/connect-merchant-turn";
+import { storeLinkIntent } from "../src/ai/connect-store-link-turn";
 import { findConnectTools, useConnectTool } from "../src/connect/tool-router";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -191,6 +192,22 @@ await test("CG-06 after three days without Go/Pro: paused, told once in the next
     await grantGo(seller.id);
     await assertConnectPlan(seller.id, market);
     assert.match(await say(seller, later, "أريد جاسم كونكت"), /يشمل جاسم كونكت/);
+  });
+});
+
+await test("CG-08 the home Connect button: the card with the link field, once; then the chat is open to any talk", async () => {
+  const seller = await register("زر كونكت");
+  await withEnv({ DINAR_CONNECT_ENABLED: "true", DINAR_CONNECT_STORE_LINK: "true", DINAR_CONNECT_LINK_FLOW: "true" }, async () => {
+    const turn = async (conversationId: string, message: string) =>
+      (await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: seller.cookie }, body: JSON.stringify({ message }) })).text();
+    const conv = await newConversation(seller);
+    const opened = await turn(conv, "أريد جاسم كونكت");
+    assert.match(opened, /"type":"linkInput"/, opened.slice(0, 600));
+    assert.doesNotMatch(opened, /افتح صفحة/);
+    for (const talk of ["كيفك اليوم؟", "بدي جوال مستعمل"]) assert.doesNotMatch(await turn(conv, talk), /connect-intro|connectStoreLink|أرسل رابط/, talk);
+    assert.deepEqual(storeLinkIntent("اربط متجري https://shop.example"), { kind: "LINK", address: "https://shop.example" }, "what the card's field sends is read as a link");
+    const guest = await connectJoinTurn({ market: market as never });
+    assert.equal((guest.result as any).displaySurface, undefined, "a guest is asked to register first");
   });
 });
 

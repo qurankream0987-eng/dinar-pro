@@ -12,6 +12,7 @@
  * Pure builders; the turn in ai/connect-store-link-turn.ts reads the records.
  */
 import { ComposedSurfaceSchema, type ComposedSurface } from "@workspace/api-zod/surface-composition";
+import { connectStoreLinkEnabled } from "./partners";
 import type { PublicPreview } from "./public-catalog";
 
 export function connectLinkFlowEnabled(env: NodeJS.ProcessEnv = process.env) {
@@ -24,12 +25,16 @@ const AVAILABILITY: Record<string, string> = { AVAILABLE: "متوفر", UNAVAILA
 /** The platforms whose store pages Jassim reads; anything else is a website read the same way. */
 const KNOWN = new Set(["SHOPIFY", "SALLA", "ZID", "WOOCOMMERCE", "MCP_NATIVE"]);
 
+/** The whole «link in the chat» path is on: a link sent here is read, not only announced. */
+export const linkFlowReady = (env: NodeJS.ProcessEnv = process.env) => connectLinkFlowEnabled(env) && connectStoreLinkEnabled(env);
+
 export function linkIntroSurface(): ComposedSurface {
   return ComposedSurfaceSchema.parse({
     version: 1, label: "اربط نشاطك بجاسم", size: "MEDIUM", state: "READY", testId: "connect-intro",
     sections: [
       { type: "header", title: "اربط نشاطك بجاسم", subtitle: "جاسم كونيكت", badge: { label: "ربط موقع", tone: "INFO" } },
-      { type: "text", text: "خلّ جاسم يتعرّف على منتجاتك وخدماتك، ويعرضها للعملاء، ويساعدهم في البحث والطلب مباشرة من المحادثة. أرسل رابط موقعك أو متجرك أو تطبيقك." },
+      { type: "text", text: "خلّ جاسم يتعرّف على منتجاتك وخدماتك، ويعرضها للعملاء، ويساعدهم في البحث والطلب مباشرة من المحادثة." },
+      { type: "linkInput", label: "رابط موقعك أو متجرك", placeholder: "https://mystore.com", submitLabel: "اربط", messagePrefix: "اربط متجري", testId: "connect-intro-link" },
       { type: "facts", rows: [
         { label: "البحث في منتجاتك وخدماتك", value: "بعد قراءة صفحتك العامة" },
         { label: "استقبال طلبات الشراء", value: "بعد توثيق الموقع واعتماد جاسم" },
@@ -37,7 +42,6 @@ export function linkIntroSurface(): ComposedSurface {
       ] },
       { type: "notice", tone: "INFO", text: "بعد الرابط يتعرّف جاسم على منصتك ويعرض خطوة التحقق المناسبة، دون أن تحتاج لفهم API أو MCP. الدفع يبقى في متجرك؛ جاسم لا يمسك المال. لم يُنشأ شيء بعد." },
       { type: "actions", items: [
-        { kind: "SEND", label: "ابدأ الربط", message: "ابدأ الربط", emphasis: "PRIMARY", testId: "connect-intro-start" },
         { kind: "SEND", label: "الربط بمفتاح API", message: "أريد مفتاح API", emphasis: "QUIET" },
       ] },
     ],

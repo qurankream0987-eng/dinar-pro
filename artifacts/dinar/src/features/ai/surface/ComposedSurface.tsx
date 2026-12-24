@@ -14,6 +14,7 @@ import {
   BarList,
   FactList,
   Gallery,
+  LinkInput,
   MetricGrid,
   MoneyBreakdown,
   OptionList,
@@ -112,6 +113,8 @@ function Section({ section, onSend }: { section: SurfaceSection; onSend?: (text:
       return <SurfaceNotice tone={section.tone} text={section.text} testId={section.testId} />;
     case "actions":
       return <ActionRow items={section.items} onSend={onSend} />;
+    case "linkInput":
+      return onSend ? <LinkInput {...section} onSend={onSend} /> : null;
   }
 }
 
