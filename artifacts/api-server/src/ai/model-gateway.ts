@@ -1374,6 +1374,18 @@ export function cloudflarePrefixCacheHeaders(baseURL: string | undefined, model:
   return { "x-session-affinity": `dinar-${createHash("sha256").update(model).digest("hex").slice(0, 16)}` };
 }
 
+/**
+ * DINAR_AI_GATEWAY_ID: Workers AI calls go through that AI Gateway, where the owner sets a spend limit and sees
+ * the use. The gateway is told to keep no text of a conversation and to answer nothing from its response cache.
+ * A malformed ID stops the call, so a spend limit is never bypassed in silence. Other hosts get no header.
+ */
+export function cloudflareGatewayHeaders(baseURL: string | undefined, env: NodeJS.ProcessEnv = process.env): Record<string, string> | undefined {
+  const id = env.DINAR_AI_GATEWAY_ID?.trim();
+  if (!id || !cloudflarePrefixCacheHeaders(baseURL, "")) return undefined;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new AIProviderError("OPENAI_COMPATIBLE", "NOT_CONFIGURED", "");
+  return { "cf-aig-gateway-id": id, "cf-aig-collect-log-payload": "false", "cf-aig-skip-cache": "true" };
+}
+
 function chatGateway(configuration: AIProviderConfiguration, env: NodeJS.ProcessEnv, fallback?: ConversationModelGateway) {
   // The Replit proxy and an OPENAI_COMPATIBLE endpoint have no public default: without a URL
   // (and a model) they are not configured.
@@ -1387,7 +1399,7 @@ function chatGateway(configuration: AIProviderConfiguration, env: NodeJS.Process
   const client = new OpenAI({
     apiKey: env[configuration.credentialName]!,
     ...(configuration.baseURL ? { baseURL: configuration.baseURL } : {}),
-    ...(affinity ? { defaultHeaders: affinity } : {}),
+    ...(affinity ? { defaultHeaders: { ...affinity, ...cloudflareGatewayHeaders(configuration.baseURL, env) } } : {}),
   });
   // The SDK deadline follows DINAR_MODEL_TIMEOUT_MS (default 25 s, as before), so a longer
   // configured turn is not cut short by a fixed client timeout.
