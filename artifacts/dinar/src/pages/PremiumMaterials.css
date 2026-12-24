@@ -876,28 +876,27 @@
 
 /* Composer live waveform capsule */
 .dinar-composer-wave-pill {
+  display: inline-flex;
+  flex: none;
   align-items: center;
   justify-content: center;
-  height: 36px;
+  height: 42px;
   padding-inline: 10px;
   border-radius: 999px;
   border: 1px solid rgb(var(--chat-line) / .24);
   background: radial-gradient(ellipse at 50% 50%, rgb(56 189 248 / .12), rgb(242 184 75 / .06) 65%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .12);
+  color: var(--chat-ink);
   cursor: pointer;
-  transition: border-color 180ms ease, transform 180ms ease, box-shadow 180ms ease;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
 }
 .dinar-composer-wave-pill:hover:not(:disabled) {
   border-color: rgb(242 184 75 / .55);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .2), 0 0 16px rgb(56 189 248 / .18);
+  box-shadow: 0 0 16px rgb(56 189 248 / .18);
 }
-.dinar-composer-wave-pill[data-recording="true"] {
-  border-color: rgb(242 184 75 / .85);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .25), 0 0 22px rgb(242 184 75 / .3);
-}
-@keyframes dinar-wave-pulse {
-  0% { transform: scaleY(0.55); }
-  100% { transform: scaleY(1.32); }
+.dinar-composer-wave-pill:focus-visible { outline: 2px solid rgb(var(--chat-gold) / .8); outline-offset: 2px; }
+.dinar-composer-wave-pill:disabled { opacity: .45; cursor: default; }
+@media (max-width: 639px) {
+  .dinar-composer-wave-pill { width: 44px; height: 44px; padding: 0; }
 }
 
 /* Gold-rimmed Welcome Sponsored row matching Owner Mockup 1 */

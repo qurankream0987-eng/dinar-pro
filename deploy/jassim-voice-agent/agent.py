@@ -29,6 +29,21 @@ logger = logging.getLogger("jassim-voice")
 
 _make_record = logging.Logger.makeRecord
 
+REFUSALS = {
+    "permission": r"permission",
+    "key": r"api.?key|authenticat|unauthori[sz]ed",
+    "credit": r"quota|credit|payment|limit",
+    "plan": r"subscription|upgrade|free user|tier|\bplan\b",
+    "voice": r"voice",
+    "model": r"model",
+    "unusual_activity": r"unusual",
+}
+
+
+def refusal(error: str) -> str:
+    """What a provider's error is about, in our own words, so a log never holds what was said."""
+    return ",".join(name for name, words in REFUSALS.items() if re.search(words, error, re.I)) or "other"
+
 
 def _without_speech(self: logging.Logger, *args: Any, **kwargs: Any) -> logging.LogRecord:
     """LiveKit puts what people say in `lk.pii.*` log fields, even in warnings: they are removed.
@@ -37,6 +52,9 @@ def _without_speech(self: logging.Logger, *args: Any, **kwargs: Any) -> logging.
     records, and a record factory runs before the extra fields are added.
     """
     record = _make_record(self, *args, **kwargs)
+    # A provider's refusal sits in those fields too: its subject is kept, never its text.
+    if self.name.startswith("livekit.plugins.") and (error := record.__dict__.get("lk.pii.error")):
+        record.__dict__["refused_for"] = refusal(str(error))
     for name in [name for name in record.__dict__ if name.startswith("lk.pii")]:
         del record.__dict__[name]
     return record
@@ -399,6 +417,19 @@ def watch(session: AgentSession, voice: JassimVoice, room: rtc.Room, timings: Ti
             spoke_over_at = event.created_at if session.agent_state == "speaking" else None
         else:
             spoke_over_at = None
+
+    silent = False
+
+    @session.on("error")
+    def failed(event: Any) -> None:
+        # 1008 is a refusal: trying again cannot help, so the caller is told at once.
+        nonlocal silent
+        error = event.error
+        if silent or getattr(error, "type", "") != "tts_error":
+            return
+        if not error.recoverable or getattr(error.error, "status_code", None) == 1008:
+            silent = True
+            tell({"type": "voice_failed"})
 
     @session.on("agent_state_changed")
     def agent(event: Any) -> None:

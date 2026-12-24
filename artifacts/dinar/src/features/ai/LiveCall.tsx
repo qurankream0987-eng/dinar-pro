@@ -27,6 +27,7 @@ export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searchi
   const [phase, setPhase] = useState<Shown>("PERMISSION");
   const [heard, setHeard] = useState({ text: "", final: true });
   const [fault, setFault] = useState("");
+  const [silent, setSilent] = useState(false);
   const [muted, setMuted] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const handle = useRef<LiveHandle | null>(null);
@@ -36,9 +37,10 @@ export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searchi
   useEffect(() => {
     let gone = false;
     stopReading();
-    setPhase("PERMISSION"); setHeard({ text: "", final: true }); setFault(""); setMuted(false); setSeconds(0);
+    setPhase("PERMISSION"); setHeard({ text: "", final: true }); setFault(""); setSilent(false); setMuted(false); setSeconds(0);
     startCall(chat, {
-      phase: (next) => { if (!gone) setPhase(next); },
+      phase: (next) => { if (gone) return; setPhase(next); if (next === "SPEAKING") setSilent(false); },
+      silent: () => { if (!gone) setSilent(true); },
       heard: (text, final) => { if (!gone) setHeard({ text, final }); },
       end: (message) => { handle.current = null; if (!gone) { setFault(message ?? ""); setPhase(message ? "ERROR" : "ENDED"); } },
     })
@@ -76,6 +78,7 @@ export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searchi
       {over
         ? fault && <p className="jc-live-text">{fault}</p>
         : heard.text && <p className="jc-live-text" dir="auto" data-final={heard.final} data-testid="live-heard">{heard.text}</p>}
+      {silent && !over && <p role="alert" className="jc-live-notice" data-testid="live-silent">صوت جاسم متوقف الآن. ردوده مكتوبة في المحادثة.</p>}
       <div className="jc-live-actions">
         {over ? (
           <>
