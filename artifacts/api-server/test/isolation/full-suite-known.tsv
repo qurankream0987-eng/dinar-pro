@@ -3,6 +3,6 @@ sc01-browser-journey	DEFERRED_CHECKOUT	REAL_E2E order journey; the web build is 
 sc03-browser-journey	DEFERRED_CHECKOUT	negotiation to an order at the agreed price; orders are deferred in contact-first
 sc10-browser-journey	DEFERRED_CHECKOUT	payment-claim and dispute journey; payments are deferred
 followup-sc01-observed-browser	DEFERRED_CHECKOUT	same journey as sc01 with observation
-g3-ui	CONTACT_FIRST_DRIFT	UI-SG journeys publish without the photo and phone confirmation the publication rule requires, and later steps search for those listings; publishing with both is proven by contact-browser-microclosure and block-f5
+g3-ui	CONTACT_FIRST_DRIFT	UI-SG journeys publish without the price, photo and phone confirmation the publication rule requires, and later steps search for those listings; publishing with both is proven by contact-browser-microclosure and block-f5
 google-oauth-public-pages-browser	OWNER_DECISION	the current privacy text (2026-11-18) no longer states Google sign-in, AI conversations or data sharing, which the 2026-11-13 text did; the owner decides the wording
 jassim-ads-plan-browser-journey	RETIRED_SURFACE	drives the older placement-builder card removed on 2026-12-22; the campaign card that replaced it is covered by jassim-ads-campaigns and block-e
