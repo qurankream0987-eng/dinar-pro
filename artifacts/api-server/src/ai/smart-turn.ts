@@ -1461,6 +1461,8 @@ async function withinSpendPolicy(gateway: ConversationModelGateway, market: AiUs
   };
   const [heavy, fallback] = await Promise.all([allowed(gateway.heavy), allowed(gateway.fallback)]);
   if (heavy === gateway.heavy && fallback === gateway.fallback) return gateway;
+  // Without this line a configured second model that has no price row is silently never used.
+  logger.warn({ event: "dinar_ai_model_left_out", models: [...new Set([heavy ? undefined : gateway.heavy, fallback ? undefined : gateway.fallback].flatMap((left) => left?.providerInfo?.requestedModel ?? []))] }, "a second model has no acceptable price and is not used");
   const restrictedHeavy = heavy && heavy.fallback && !(await allowed(heavy.fallback)) ? stripFallback(heavy) : heavy;
   return {
     providerInfo: gateway.providerInfo,

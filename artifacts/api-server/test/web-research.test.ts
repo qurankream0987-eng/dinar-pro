@@ -92,6 +92,8 @@ test("S1 disabled by default: searchWeb is not offered and no provider is called
   const reply = await say(user.cookie, "ابحث في الإنترنت عن أحدث دراسات الطاقة الشمسية");
   assert.match(JSON.stringify(reply), /الإنترنت غير متاح|لا أستطيع البحث في الإنترنت/u);
   assert.ok(calls.every((c) => !c.tools.includes("searchWeb")));
+  await say(user.cookie, "اشرح لي كيف تعمل الخلايا الشمسية");
+  assert.ok(calls.length && calls.every((c) => !JSON.stringify(c.messages).includes("Web search IS available")), "nothing promises a search that is off");
   assert.deepEqual(providerCalls, []);
 });
 
@@ -111,6 +113,8 @@ test("S2 multi-source research in Arabic: public pages are read, private results
     assert.equal(calls.length, 2, "one research round, then the answer");
     assert.ok(calls[0]!.tools.includes("searchWeb"));
     assert.deepEqual(calls[1]!.tools.filter((t) => t !== "dinarConversationTurn"), [], "no further tools after research");
+    assert.match(JSON.stringify(calls[0]!.messages), /Web search IS available in this turn/u, "the model is told it can search");
+    assert.doesNotMatch(JSON.stringify(calls[1]!.messages), /Web search IS available/u, "not after the one search is spent");
     const evidence = JSON.stringify(calls[1]!.messages);
     assert.match(evidence, /بيروفسكايت/u);
     assert.match(evidence, /22 percent/u);

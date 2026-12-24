@@ -51,6 +51,10 @@ export const SEARCH_WEB_TOOL: ModelToolDefinition = {
   },
 };
 
+/** Sent only on a turn that offers searchWeb; it replaces what the standing instructions say about not browsing. */
+export const SEARCH_WEB_INSTRUCTION =
+  "Web search IS available in this turn through searchWeb, whatever other instructions say about browsing or live data. Call searchWeb before answering when the user asks you to search the web or internet, or when a correct answer depends on information that changes or is recent: news, weather, today's prices, currency or gold rates, new products and their specifications, opening hours, sports results. Never answer that you have no internet access or no live information: search, or, when asked only whether you can, say that you can and ask what to look for. Do not use it for calculations, writing, stable general knowledge, or for products to buy and the user's own things in DINAR, which have their own tools.";
+
 export type ResearchOutcome =
   | { status: "REJECTED"; code: "QUERY_NOT_PUBLIC" | "SEARCH_DISABLED" | "PLAN_LIMIT" }
   | { status: "FAILED"; code: "SEARCH_FAILED" | "SEARCH_TIMEOUT" }
