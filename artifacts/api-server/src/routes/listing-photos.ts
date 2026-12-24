@@ -12,6 +12,7 @@ import {
   MAX_LISTING_PHOTO_BYTES,
 } from "../lib/listing-photos";
 import { ObjectNotFoundError, ObjectStorageService } from "../lib/objectStorage";
+import { relayUpload } from "../lib/upload-relay";
 
 const router = Router();
 const storage = new ObjectStorageService();
@@ -20,6 +21,9 @@ const extensions: Record<string, string> = {
   "image/png": "png",
   "image/webp": "webp",
 };
+
+/** Every signed upload's second way, when the browser cannot reach the storage itself. */
+router.put("/account/uploads", requireAuth, relayUpload);
 
 router.post("/account/listing-photos/upload-url", requireAuth, async (req, res) => {
   const body = RequestListingPhotoUploadBody.parse(req.body);

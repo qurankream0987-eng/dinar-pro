@@ -18,6 +18,8 @@ import { createSlotListingPhotoSuggestionProvider } from "./ai/quick-sell";
 import { ListingImagePolicyReviewError } from "./ai/listing-image-policy-review";
 import { createWebFrontend } from "./lib/web-frontend";
 import { googleClientId } from "./lib/google-identity";
+import { uploadBucketUrl } from "./lib/s3ObjectStorage";
+import { UPLOAD_RELAY_PATH, UPLOAD_RELAY_TYPES } from "./lib/upload-relay";
 import { driverLocationSharingEnabled, firstPartyTrackingProvider } from "./lib/driver-location";
 import { receiveWhopWebhook } from "./lib/whop/webhooks";
 import { CONNECT_WEBHOOK_PATH, receiveConnectWebhook } from "./connect/webhook-receiver";
@@ -161,6 +163,8 @@ function browserConnectOrigins() {
   if (process.env.OBJECT_STORAGE_PROVIDER === "s3") {
     const origin = normalizeOrigin(process.env.OBJECT_STORAGE_S3_ENDPOINT);
     if (origin) origins.add(origin);
+    const bucket = uploadBucketUrl();
+    if (bucket) origins.add(bucket.origin);
   }
   for (const origin of liveConnectOrigins()) origins.add(origin);
   return ["'self'", ...origins].join(" ");
@@ -234,6 +238,8 @@ app.use((req, res, next) => {
       req.method === "POST" &&
       contentType === "application/pdf" &&
       ((catalogImportEnabled() && req.path === "/api/catalog-imports") || req.path === "/api/catalog/documents");
+    // The file itself, on its way to its signed storage URL (lib/upload-relay.ts bounds it).
+    const relayedUpload = req.method === "PUT" && req.path === UPLOAD_RELAY_PATH && UPLOAD_RELAY_TYPES.has(contentType ?? "");
     // RFC 8058 unsubscribe POSTs carry a signed token in the URL. The signature is
     // bound to the account's current email and the route accepts only the one-click body.
     const emailUnsubscribePost =
@@ -248,7 +254,7 @@ app.use((req, res, next) => {
         (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) &&
         !emailUnsubscribePost) ||
       (req.headers["sec-fetch-site"] === "cross-site" && !emailUnsubscribePost) ||
-      (!req.is("application/json") && !voiceTranscriptionUpload && !catalogPdfUpload && !emailUnsubscribePost && !signedWebhook)
+      (!req.is("application/json") && !voiceTranscriptionUpload && !catalogPdfUpload && !relayedUpload && !emailUnsubscribePost && !signedWebhook)
     ) {
       res.status(403).json({ error: "طلب غير مسموح" });
       return;

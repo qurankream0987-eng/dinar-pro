@@ -1,4 +1,5 @@
 import { api } from "@/account/Account";
+import { putFile } from "@/lib/upload-file";
 
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const SUPPORTED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
@@ -28,12 +29,7 @@ async function uploadPhoto(file: File, kind: "listing-photos" | "visual-search")
 
   let response: Response;
   try {
-    response = await fetch(ticket.uploadURL, {
-      method: "PUT",
-      headers: { "Content-Type": file.type },
-      body: file,
-      credentials: "omit",
-    });
+    response = await putFile(ticket.uploadURL, file);
   } catch {
     throw new Error("تعذر رفع الصورة. تحقق من الاتصال وحاول مرة أخرى.");
   }
@@ -62,7 +58,7 @@ export async function uploadChatVideo(file: File): Promise<string> {
   if (typeof ticket?.uploadURL !== "string" || typeof ticket?.objectPath !== "string") throw new Error("تعذر تجهيز رفع الفيديو.");
   let response: Response;
   try {
-    response = await fetch(ticket.uploadURL, { method: "PUT", headers: { "Content-Type": file.type }, body: file, credentials: "omit" });
+    response = await putFile(ticket.uploadURL, file);
   } catch {
     throw new Error("تعذر رفع الفيديو. تحقق من الاتصال وحاول مرة أخرى.");
   }
