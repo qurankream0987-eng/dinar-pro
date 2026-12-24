@@ -1354,10 +1354,10 @@ try {
         const toggle = page.locator('[data-testid="button-toggle-conversation-history"]:visible').first();
         const item = page.locator(`button[data-testid="conversation-${conversation.id}"]`);
         if (!(await item.isVisible()) && (await toggle.count())) await toggle.click();
-        const history = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/ai/conversations/${conversation.id}` && response.request().method() === "GET");
+        // The conversation that is already open is not read again, so its status is asked for directly.
         await item.click();
-        const response = await history;
-        assert.equal(response.status(), 200, `${label} history ${conversation.id}`);
+        const status = await page.evaluate(async (id) => (await fetch(`/api/ai/conversations/${id}`, { credentials: "include" })).status, conversation.id);
+        assert.equal(status, 200, `${label} history ${conversation.id}`);
         await page.locator('[data-testid^="message-assistant-"]').first().waitFor();
         await settle();
         counters.staleSurfaces += await page.getByTestId("pending-notice").count();

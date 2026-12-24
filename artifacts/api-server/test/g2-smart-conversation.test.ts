@@ -2286,7 +2286,8 @@ await acceptance("G2-59", "promotion advice does not auto-promote", async () => 
   assert.equal(advice.payload.advice.promotionActivated, false);
   assert.equal((await db.select().from(listingPromotions)).length, before);
   const next = await deterministicTurn(seller, "تمام روجه", conv);
-  assert.match(String(next.surface), /^PROMOTION_/, `${next.surface}: ${next.body}`);
+  // With Jassim Ads off (its default) the honest answer is the PROMOTION notice, not a price.
+  assert.match(String(next.surface), /^PROMOTION(?:_|$)/, `${next.surface}: ${next.body}`);
   assert.equal((await db.select().from(listingPromotions)).length, before, "Block E review first; nothing activated");
 });
 

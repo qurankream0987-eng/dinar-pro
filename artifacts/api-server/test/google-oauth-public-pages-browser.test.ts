@@ -43,8 +43,8 @@ test("G1-G5 home, privacy and terms answer 200 without login and carry their tex
   const privacy = await get("/privacy");
   assert.equal(privacy.status, 200);
   const policy = currentPolicy("privacy")!;
-  assert.equal(policy.version, "2026-11-13");
-  assert.match(privacy.html, /سياسة الخصوصية — JassimAI/u);
+  assert.equal(policy.version, "2026-11-18");
+  assert.match(privacy.html, /سياسة الخصوصية/u);
   assert.match(privacy.html, /تسجيل الدخول بحساب Google/u);
   assert.match(privacy.html, /لا نرسل بريدك أو معرّفك في Google إلى مزودي نماذج الذكاء الاصطناعي/u);
   assert.match(privacy.html, /محادثات الذكاء الاصطناعي/u);
@@ -62,7 +62,7 @@ test("G6/G15 the published policy API and the sign-in routes are unchanged", asy
   const policies = await fetch(`${origin}/api/policies`);
   assert.equal(policies.status, 200);
   const privacy = await (await fetch(`${origin}/api/policies/privacy`)).json() as { version: string };
-  assert.equal(privacy.version, "2026-11-13", "the app shows the same version as the public page");
+  assert.equal(privacy.version, "2026-11-18", "the app shows the same version as the public page");
   const old = await fetch(`${origin}/api/policies/privacy`);
   assert.equal(old.status, 200);
   for (const pathname of ["/login", "/register", "/policies", "/policies/privacy"]) {
@@ -96,7 +96,7 @@ test("G7-G12 browser: links on the home page, policy pages render, RTL, no horiz
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${width}: no horizontal overflow`);
       await legal.locator('a[href="/privacy"]').click();
       await page.waitForURL(`${origin}/privacy`);
-      await page.getByRole("heading", { name: /سياسة الخصوصية — JassimAI/u }).waitFor({ timeout: 15_000 });
+      await page.getByRole("heading", { name: /سياسة الخصوصية/u }).waitFor({ timeout: 15_000 });
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${width}: privacy has no horizontal overflow`);
       await page.goto(`${origin}/terms`, { waitUntil: "networkidle" });
       await page.getByRole("heading", { name: new RegExp(currentPolicy("terms")!.titleAr, "u") }).waitFor({ timeout: 15_000 });

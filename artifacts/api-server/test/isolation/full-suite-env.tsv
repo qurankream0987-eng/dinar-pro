@@ -9,3 +9,4 @@ pre-switch	DINAR_SUITE_SEED=development
 phase2-commission-acceptance	DINAR_SUITE_SEED=development	
 g-final	BDINAR_WAVE4_ACCEPTANCE=development	
 g1-provider	BDINAR_WAVE4_ACCEPTANCE=development	
+experience-upgrade-acceptance	BDINAR_REQUIRE_PHONE_VERIFICATION=1	
