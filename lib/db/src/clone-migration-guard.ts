@@ -206,6 +206,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0129_paid_extras", sha256: "1c981d40b2f758d7588e79cdd35b784ef11e97432066d451162bc498fdedd5bb" },
   // 0130 (2026-12-24, voice profiles): account_voice_preferences, the voice an account chose; additive.
   { tag: "0130_account_voice_preferences", sha256: "ce572896b942d64c51c9e59e2207df98eaac742e313f49c1badab55e74f23b53" },
+  // 0131 (2026-12-24, partner model): one published price row for DeepSeek V4.1 Flash; data only, keeps an existing price.
+  { tag: "0131_partner_model_price", sha256: "78493196daa74297ed2c775ee2b8eee0e741fb7d705b45b88957592c0e16695b" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
