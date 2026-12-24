@@ -31,6 +31,7 @@ import {
   driverProfileFor,
   ensureDriverDraft,
   listDeliveryWork,
+  driverPolicy,
   missingDriverFields,
   setDriverAvailability,
   type DeliveryWorkCard,
@@ -151,7 +152,7 @@ function profileView(profile: DriverProfileRow | undefined, phoneVerified: boole
   const missing = missingDriverFields(profile, market);
   const remaining = [
     ...missing.map((field) => DRIVER_FIELD_LABELS[field]!),
-    ...(!phoneVerified ? ["توثيق رقم هاتف الحساب"] : []),
+    ...(!phoneVerified && driverPolicy(market).requiresVerifiedPhone ? ["توثيق رقم هاتف الحساب"] : []),
     ...(["DRAFT", "PENDING_VERIFICATION"].includes(profile.status) ? ["مراجعة إدارة جاسم"] : []),
   ];
   return {

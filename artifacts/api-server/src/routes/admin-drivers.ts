@@ -3,7 +3,7 @@ import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, driverProfiles, users } from "@workspace/db";
 import { requireAuth } from "../lib/auth";
-import { DRIVER_STATUS_LABELS, reviewDriverProfile, revokeCourierAssignment, VEHICLE_LABELS, type VehicleType } from "../lib/driver";
+import { DRIVER_STATUS_LABELS, driverPolicy, reviewDriverProfile, revokeCourierAssignment, VEHICLE_LABELS, type VehicleType } from "../lib/driver";
 import { marketFor } from "../lib/markets";
 
 /**
@@ -22,7 +22,7 @@ router.get("/admin/drivers", requireAuth, async (req, res): Promise<void> => {
     .where(and(eq(driverProfiles.marketId, (await marketFor(req)).id), ne(driverProfiles.status, "DRAFT")))
     .orderBy(sql`${driverProfiles.status} = 'PENDING_VERIFICATION' DESC`, desc(driverProfiles.updatedAt)).limit(100);
   res.json(rows.map(({ profile, ...owner }) => ({
-    id: profile.id, ...owner, company: profile.companyName, vehicle: profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] ?? null : null,
+    id: profile.id, ...owner, canApprove: owner.phoneVerified || !driverPolicy({ id: profile.marketId }).requiresVerifiedPhone, company: profile.companyName, vehicle: profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] ?? null : null,
     serviceCity: profile.serviceCity, status: profile.status, statusLabel: DRIVER_STATUS_LABELS[profile.status],
   })));
 });

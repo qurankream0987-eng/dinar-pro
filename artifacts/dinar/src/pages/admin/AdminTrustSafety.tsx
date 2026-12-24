@@ -319,7 +319,7 @@ function UsersTab() {
   );
 }
 
-type DriverRow = { id: string; name: string; company: string | null; vehicle: string | null; serviceCity: string | null; phone: string; phoneVerified: boolean; status: string; statusLabel: string };
+type DriverRow = { id: string; name: string; company: string | null; vehicle: string | null; serviceCity: string | null; phone: string; phoneVerified: boolean; canApprove: boolean; status: string; statusLabel: string };
 function DriversTab() {
   const queryClient = useQueryClient();
   const drivers = useQuery<DriverRow[]>({ queryKey: ["admin-drivers"], queryFn: async () => (await api("/admin/drivers")) as DriverRow[] });
@@ -340,10 +340,10 @@ function DriversTab() {
             <Badge tone={row.status === "APPROVED" ? "success" : "warning"}>{row.statusLabel}</Badge>
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
-            {[row.company ? `شركة توصيل، صاحب الحساب ${row.name}` : row.vehicle, row.serviceCity].filter(Boolean).join(" · ")} · <span dir="ltr">{row.phone}</span> ({row.phoneVerified ? "موثق" : "غير موثق، لا يمكن اعتماده بعد"})
+            {[row.company ? `شركة توصيل، صاحب الحساب ${row.name}` : row.vehicle, row.serviceCity].filter(Boolean).join(" · ")} · <span dir="ltr">{row.phone}</span> ({row.phoneVerified ? "موثق" : row.canApprove ? "غير موثق، اتصل به قبل الاعتماد" : "غير موثق، لا يمكن اعتماده بعد"})
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {row.status !== "APPROVED" && <Button size="sm" disabled={review.isPending || !row.phoneVerified} onClick={() => review.mutate({ id: row.id, decision: "APPROVE" })}>اعتماد</Button>}
+            {row.status !== "APPROVED" && <Button size="sm" disabled={review.isPending || !row.canApprove} onClick={() => review.mutate({ id: row.id, decision: "APPROVE" })}>اعتماد</Button>}
             {row.status !== "SUSPENDED" && <Button size="sm" variant="danger-soft" disabled={review.isPending} onClick={() => review.mutate({ id: row.id, decision: "SUSPEND" })}>إيقاف</Button>}
           </div>
         </Card>

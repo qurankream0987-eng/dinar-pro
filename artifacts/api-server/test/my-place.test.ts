@@ -175,6 +175,30 @@ test("«تريد سائقًا؟» is asked for a thing that is carried, not for 
   assert.doesNotMatch(contact(false), /لهذا العرض/u);
 });
 
+test("an unverified phone blocks the approval unless the owner's temporary switch is on", async () => {
+  const fresh = await register("unverified");
+  await db.update(users).set({ phoneVerified: false }).where(eq(users.id, fresh.id));
+  await share(fresh, IRBID);
+  await say(fresh, "أريد أشتغل سائق");
+  await say(fresh, "سيارة");
+  await say(fresh, "نعم");
+  const [profile] = await db.select().from(driverProfiles).where(eq(driverProfiles.userId, fresh.id));
+  const approve = () => request(`/admin/drivers/${profile!.id}/review`, "POST", { decision: "APPROVE" }, admin.cookie);
+  const listed = async () => (await request("/admin/drivers", "GET", undefined, admin.cookie)).data.find((row: any) => row.id === profile!.id);
+  assert.equal((await listed()).canApprove, false);
+  assert.equal((await approve()).status, 409);
+  process.env.DINAR_DRIVER_UNVERIFIED_PHONE = "true";
+  try {
+    assert.equal((await listed()).canApprove, true);
+    assert.doesNotMatch(await say(fresh, "حالة تسجيلي كسائق"), /توثيق رقم/u);
+    const [{ phone }] = await db.select({ phone: users.normalizedPhone }).from(users).where(eq(users.id, fresh.id)) as [{ phone: string }];
+    await db.update(users).set({ normalizedPhone: `none:${fresh.id}` }).where(eq(users.id, fresh.id));
+    assert.equal((await approve()).status, 409, "no real number");
+    await db.update(users).set({ normalizedPhone: phone }).where(eq(users.id, fresh.id));
+    assert.equal((await approve()).status, 200);
+  } finally { delete process.env.DINAR_DRIVER_UNVERIFIED_PHONE; }
+});
+
 test("after the seller's contact a yes finds the nearest driver and says where both are", async () => {
   const listed = await request("/listings", "POST", { title: "زقزوقة نحاسية", description: "زقزوقة نحاسية نظيفة كما أعلنها البائع", category: "أخرى", categoryId: "other", area: "خلدا، عمان", attributes: {}, unitPrice: "40", inventoryMode: "UNLIMITED", fulfilmentType: "PICKUP", imageUrl: await uploadListingPhoto(base, seller.cookie), imageUrls: [], contactSharing: { phone: true, whatsapp: false } }, seller.cookie);
   assert.equal(listed.status, 201, listed.raw);
