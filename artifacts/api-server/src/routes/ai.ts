@@ -43,8 +43,6 @@ import { usageLimitMessage } from "../ai/usage-turn";
 import {
   AIProviderError,
   type ConversationModelGateway,
-  transcribeVoiceRecording,
-  VOICE_TRANSCRIPTION_MODEL,
 } from "../ai/model-gateway";
 import { conversationTitle } from "../ai/conversation-title";
 import {
@@ -136,7 +134,7 @@ import { requireAuth } from "../lib/auth";
 import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassim-bird-turn";
 import { connectTrialEndedNotice } from "../connect/access-gate";
 import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
-import { voiceVocabulary } from "../lib/voice-dialect";
+import { transcribe, TranscriptionFailed, transcriptionModels } from "../lib/voice-transcription";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
@@ -1057,31 +1055,30 @@ router.post(
     const owner: AiUsageOwner = req.actor
       ? { kind: "USER", userId: req.actor.id, market }
       : { kind: "GUEST", guestKey: guestKeyFor(req, res), market };
-    const reserved = await reserveAiUsage({ owner, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `voice:${randomUUID()}`, expectedModel: VOICE_TRANSCRIPTION_MODEL });
+    // A provider the spend policy has no price for is skipped for the next one, not a refusal.
+    const models = transcriptionModels();
+    const reserve = () => reserveAiUsage({ owner, resource: "AUDIO_TRANSCRIPTION", idempotencyKey: `voice:${randomUUID()}`, expectedModels: models });
+    let reserved = await reserve();
+    while (!reserved.ok && reserved.reason === "MODEL_UNPRICED" && models.length > 1) {
+      models.shift();
+      reserved = await reserve();
+    }
     if (!reserved.ok) {
       res.status(429).json({ error: usageLimitMessage(reserved, undefined, { plansConfigured: false, planHintAlreadyShown: true }), code: reserved.reason });
       return;
     }
+    const reservationId = reserved.reservation.id;
     try {
-      const transcription = await transcribeVoiceRecording(req.body, mimeType, process.env, { vocabulary: voiceVocabulary(market.countryCode) }).catch(async (error) => {
-        const reachedProvider = !(error instanceof AIProviderError && error.code === "NOT_CONFIGURED" && !error.httpStatus);
-        await settleAiUsage(reserved.reservation.id, {
-          outcome: "PROVIDER_FAILED",
-          providerCalls: reachedProvider ? 1 : 0,
-          ...(reachedProvider ? { calls: [{ kind: "PRIMARY" as const, outcome: "FAILED" as const, ...VOICE_TRANSCRIPTION_MODEL, unitsUnreported: true }] } : {}),
-        }).catch(() => undefined);
+      const transcription = await transcribe({ audio: req.body, mimeType, market, models }).catch(async (error) => {
+        const calls = error instanceof TranscriptionFailed ? error.calls : [];
+        await settleAiUsage(reservationId, { outcome: "PROVIDER_FAILED", providerCalls: calls.length, ...(calls.length ? { calls } : {}) }).catch(() => undefined);
         throw error;
       });
-      await settleAiUsage(reserved.reservation.id, {
+      await settleAiUsage(reservationId, {
         outcome: transcription.text ? "SUCCESS" : "INVALID_OUTPUT",
-        providerCalls: 1,
-        ...VOICE_TRANSCRIPTION_MODEL,
-        calls: [{
-          kind: "PRIMARY",
-          outcome: "SUCCESS",
-          ...VOICE_TRANSCRIPTION_MODEL,
-          ...(transcription.durationSeconds !== undefined ? { audioSeconds: transcription.durationSeconds } : { unitsUnreported: true }),
-        }],
+        providerCalls: transcription.calls.length,
+        ...transcription.used,
+        calls: transcription.calls,
       });
       const transcript = transcription.text;
       if (!transcript) {
@@ -1095,7 +1092,7 @@ router.post(
       );
     } catch (error) {
       req.log.warn(
-        { code: error instanceof AIProviderError ? error.code : "TRANSCRIPTION_FAILED" },
+        { code: error instanceof TranscriptionFailed ? error.code : "TRANSCRIPTION_FAILED" },
         "DINAR voice transcription failed",
       );
       res.status(503).json({ error: "تعذر تحويل التسجيل الصوتي الآن. حاول مجددًا لاحقًا." });

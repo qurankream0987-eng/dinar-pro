@@ -17,6 +17,10 @@ export const voiceVocabulary = (countryCode: string, env: NodeJS.ProcessEnv = pr
 export const dialectStyle = (countryCode: string, env: NodeJS.ProcessEnv = process.env): string | undefined =>
   dialectStyleEnabled(env) ? STYLE[countryCode.toUpperCase()] : undefined;
 
+/** The same words one by one, for a transcriber that takes key terms rather than a sentence. */
+export const dialectWords = (countryCode: string): string[] =>
+  (VOCABULARY[countryCode.toUpperCase()] ?? "").split(":").at(-1)!.split("،").map((word) => word.replace(/\.$/u, "").trim()).filter(Boolean);
+
 const words = (text: string) => text.normalize("NFKC").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 /** On silence the transcriber can repeat its word list; three or more of its words in order are not speech. */
 export function withoutVocabularyEcho(text: string, vocabulary: string | undefined): string {

@@ -3,7 +3,7 @@ import { Square, Volume2 } from "lucide-react";
 
 /**
  * Batch 2 (A1, A2) and step 3: reading a reply aloud and the composer's optional "send the
- * transcript at once". «استمع» uses the server voice the owner chose (Azure, Groq Orpheus or Piper) for
+ * transcript at once". «استمع» uses the server voice the owner chose (ElevenLabs, Azure, Groq Orpheus or Piper) for
  * Arabic when one is offered, and the device's own voice otherwise or when the server voice fails.
  */
 
@@ -36,7 +36,7 @@ export type BrowserSpeech = NonNullable<ReturnType<typeof browserSpeech>>;
 
 export const speechLanguage = (text: string) => (/[\u0600-\u06FF]/u.test(text) ? "ar" : "en");
 
-/** The server voice (Azure, Groq Orpheus or Piper), injected so this file needs no network client. */
+/** The server voice (ElevenLabs, Azure, Groq Orpheus or Piper), injected so this file needs no network client. */
 export type SpeechServer = {
   config(): Promise<{ engine: string; maxChars: number }>;
   speak(text: string): Promise<Blob>;
