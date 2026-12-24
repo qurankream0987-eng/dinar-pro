@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, MicOff, PhoneOff, Square, X, Phone } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ChevronDown, Mic, MicOff, PhoneOff, Square, X, Phone } from "lucide-react";
 import { type LiveChat, type LiveHandle, type LivePhase, startCall } from "./live-call";
+import { LiveOrb } from "./LiveOrb";
 import { stopReading } from "./voice-output";
 import "./live-call.css";
 
@@ -19,10 +21,15 @@ const WORDS: Record<Shown, string> = {
   ENDED: "انتهت المكالمة",
 };
 const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-const BARS = 27;
+const SILENCE = { caller: 0, jassim: 0 };
 
-/** The voice layer above the composer. The chat and its cards stay in the middle, and typing still works. */
-export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searching: boolean; onClose: () => void }) {
+/**
+ * The call opens as a ball in the middle of the screen. When an answer brings cards it moves above the
+ * composer, so the cards are seen and typing works; the ball opens it again.
+ */
+export function LiveCall({ chat, searching, cards, onClose }: { chat: LiveChat; searching: boolean; /** The newest answer that came with cards. */ cards?: string; onClose: () => void }) {
+  const [large, setLarge] = useState(true);
+  const shownCards = useRef(cards);
   const [attempt, setAttempt] = useState(0);
   const [phase, setPhase] = useState<Shown>("PERMISSION");
   const [heard, setHeard] = useState({ text: "", final: true });
@@ -40,7 +47,8 @@ export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searchi
     setPhase("PERMISSION"); setHeard({ text: "", final: true }); setFault(""); setSilent(false); setMuted(false); setSeconds(0);
     startCall(chat, {
       phase: (next) => { if (gone) return; setPhase(next); if (next === "SPEAKING") setSilent(false); },
-      silent: () => { if (!gone) setSilent(true); },
+      // Unheard answers must be readable: the chat comes back.
+      silent: () => { if (!gone) { setSilent(true); setLarge(false); } },
       heard: (text, final) => { if (!gone) setHeard({ text, final }); },
       end: (message) => { handle.current = null; if (!gone) { setFault(message ?? ""); setPhase(message ? "ERROR" : "ENDED"); } },
     })
@@ -56,6 +64,20 @@ export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searchi
   }, [attempt]);
 
   useEffect(() => {
+    if (cards && cards !== shownCards.current) setLarge(false);
+    shownCards.current = cards;
+  }, [cards]);
+  const full = large && !over;
+  const shrink = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!full) return;
+    shrink.current?.focus();
+    const leave = (event: KeyboardEvent) => { if (event.key === "Escape") setLarge(false); };
+    window.addEventListener("keydown", leave);
+    return () => window.removeEventListener("keydown", leave);
+  }, [full]);
+
+  useEffect(() => {
     if (!connected) return;
     const timer = window.setInterval(() => setSeconds((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
@@ -68,13 +90,15 @@ export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searchi
 
   const shown: Shown = phase === "THINKING" && searching ? "SEARCHING" : phase;
   const working = shown === "THINKING" || shown === "SEARCHING";
-  return (
-    <section aria-label="مكالمة مع جاسم" data-testid="live-call" data-phase={shown} className="jc-live">
+  const orb = <LiveOrb large={full} mood={muted ? "MUTED" : working ? "THINK" : "WAIT"} levels={() => handle.current?.level() ?? SILENCE} />;
+  const screen = (
+    <section aria-label="مكالمة مع جاسم" data-testid="live-call" data-phase={shown} dir="rtl" className={full ? "jc-live jc-live-full" : "jc-live"} {...(full ? { role: "dialog", "aria-modal": true } : {})}>
+      {full && <button ref={shrink} type="button" className="jc-live-round jc-live-shrink" aria-label="أظهر المحادثة" title="أظهر المحادثة" onClick={() => setLarge(false)}><ChevronDown size={22} aria-hidden /></button>}
       <div className="jc-live-head">
         <p role="status" className="jc-live-state">{muted && (phase === "LISTENING" || phase === "HEARING") ? "الميكروفون مكتوم" : WORDS[shown]}</p>
         {(connected || phase === "ENDED") && <span className="jc-live-time" aria-label={`مدة المكالمة ${time(seconds)}`}>{time(seconds)}</span>}
       </div>
-      {!over && <Wave handle={handle} muted={muted} />}
+      {full ? orb : !over && <button type="button" className="jc-live-open" aria-label="كبّر شاشة المكالمة" onClick={() => setLarge(true)}>{orb}</button>}
       {over
         ? fault && <p className="jc-live-text">{fault}</p>
         : heard.text && <p className="jc-live-text" dir="auto" data-final={heard.final} data-testid="live-heard">{heard.text}</p>}
@@ -104,35 +128,5 @@ export function LiveCall({ chat, searching, onClose }: { chat: LiveChat; searchi
       </div>
     </section>
   );
-}
-
-/** Bars that follow the real loudness: turquoise for the caller, gold for Jassim, flat in silence. */
-function Wave({ handle, muted }: { handle: { current: LiveHandle | null }; muted: boolean }) {
-  const box = useRef<HTMLDivElement>(null);
-  const quiet = useRef(muted);
-  quiet.current = muted;
-  useEffect(() => {
-    // Fewer steps for people who asked for less motion.
-    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const past = new Array<number>(Math.ceil(BARS / 2)).fill(0);
-    let last = 0;
-    let frame = 0;
-    const draw = (now: number) => {
-      frame = requestAnimationFrame(draw);
-      if (now - last < (calm ? 400 : 50) || !box.current) return;
-      last = now;
-      const level = handle.current?.level() ?? { caller: 0, jassim: 0 };
-      const jassim = level.jassim > 0;
-      past.unshift(jassim ? level.jassim : quiet.current ? 0 : level.caller);
-      past.pop();
-      box.current.dataset.voice = jassim ? "jassim" : "caller";
-      const middle = Math.floor(BARS / 2);
-      [...box.current.children].forEach((bar, i) => {
-        (bar as HTMLElement).style.transform = `scaleY(${0.08 + 0.92 * past[Math.abs(i - middle)]!})`;
-      });
-    };
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, []);
-  return <div ref={box} className="jc-live-wave" aria-hidden data-testid="live-wave">{Array.from({ length: BARS }, (_, i) => <i key={i} />)}</div>;
+  return full ? createPortal(screen, document.body) : screen;
 }
