@@ -9,6 +9,7 @@ import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
 import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
+import { canDictateLive, LiveDictation, PIECE_MS } from "./live-dictation";
 import { VoiceConsentCard } from "./VoiceConsentCard";
 import { forgetVoiceConsent, voiceConsentGiven } from "./voice-consent";
 import { allowReading } from "./speech-server";
@@ -89,6 +90,9 @@ export const ChatComposer = memo(function ChatComposer({
   const audioChunks = useRef<Blob[]>([]);
   const recordingTimer = useRef<number | undefined>(undefined);
   const voiceBase = useRef("");
+  const dictation = useRef<LiveDictation | null>(null);
+  // Send was pressed while recording: the message goes once its last words are in.
+  const sendWhenHeard = useRef(false);
   const [hint, setHint] = useState("");
   const [recording, setRecording] = useState(false);
   // The voice use that waits for the consent.
@@ -116,6 +120,12 @@ export const ChatComposer = memo(function ChatComposer({
   // This draft came from a recording, so its reply may be read aloud.
   const spoken = useRef(false);
   const submit = useStableCallback(() => {
+    if (recorder.current?.state === "recording") {
+      sendWhenHeard.current = true;
+      window.clearTimeout(recordingTimer.current);
+      recorder.current.stop();
+      return;
+    }
     if (spoken.current && voiceReplies) noteSpokenTurn();
     spoken.current = false;
     onSubmit();
@@ -123,16 +133,17 @@ export const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     if (!draft) spoken.current = false;
   }, [draft]);
-  const pendingSend = useRef<string | null>(null);
+  // State, not a ref: the text may already be in the box, so the draft alone would not change.
+  const [pendingSend, setPendingSend] = useState<string | null>(null);
   const autoSendRef = useRef(autoSend);
   autoSendRef.current = autoSend;
   const liveState = useRef({ busy, offline });
   liveState.current = { busy, offline };
   useEffect(() => {
-    if (pendingSend.current === null || draft !== pendingSend.current) return;
-    pendingSend.current = null;
+    if (pendingSend === null || draft !== pendingSend) return;
+    setPendingSend(null);
     submit();
-  }, [draft, submit]);
+  }, [draft, pendingSend, submit]);
   const [previews, setPreviews] = useState<Array<{ file: File; url: string }>>(
     [],
   );
@@ -146,6 +157,7 @@ export const ChatComposer = memo(function ChatComposer({
   }, [photos]);
 
   useEffect(() => () => {
+    dictation.current?.cancel();
     window.clearTimeout(recordingTimer.current);
     if (recorder.current) {
       recorder.current.onstop = null;
@@ -159,6 +171,7 @@ export const ChatComposer = memo(function ChatComposer({
       window.clearTimeout(recordingTimer.current);
       const active = recorder.current;
       if (active) {
+        dictation.current?.cancel();
         active.onstop = null;
         if (active.state !== "inactive") active.stop();
         recorder.current = null;
@@ -196,10 +209,18 @@ export const ChatComposer = memo(function ChatComposer({
       const active = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       audioChunks.current = [];
       voiceBase.current = draft.trimEnd();
+      sendWhenHeard.current = false;
+      const withBase = (heard: string) => [voiceBase.current, heard].filter(Boolean).join(" ");
+      const type = active.mimeType || mimeType || "";
+      const live = canDictateLive(type) ? new LiveDictation(type, (heard) => onDraftChange(withBase(heard))) : null;
+      dictation.current = live;
       active.ondataavailable = (event) => {
-        if (event.data.size) audioChunks.current.push(event.data);
+        if (!event.data.size) return;
+        audioChunks.current.push(event.data);
+        live?.add(event.data);
       };
       active.onerror = () => {
+        live?.cancel();
         active.onstop = null;
         recorder.current = null;
         mediaStream.current?.getTracks().forEach((track) => track.stop());
@@ -227,11 +248,11 @@ export const ChatComposer = memo(function ChatComposer({
         setTranscribing(true);
         setHint("أحوّل التسجيل إلى نص عربي…");
         try {
-          const transcript = await transcribeAiVoiceRecording(audio);
-          const text = [voiceBase.current, transcript].filter(Boolean).join(voiceBase.current ? " " : "");
+          const transcript = (await live?.finish()) ?? (await transcribeAiVoiceRecording(audio));
+          const text = withBase(transcript);
           spoken.current = true;
-          if (transcriptAction({ autoSend: autoSendRef.current, transcript, busy: liveState.current.busy, offline: liveState.current.offline }) === "SEND") {
-            pendingSend.current = text;
+          if (transcriptAction({ autoSend: autoSendRef.current || sendWhenHeard.current, transcript, busy: liveState.current.busy, offline: liveState.current.offline }) === "SEND") {
+            setPendingSend(text);
             onDraftChange(text);
             setHint("أرسلت النص المحوّل إلى جاسم.");
           } else {
@@ -246,7 +267,7 @@ export const ChatComposer = memo(function ChatComposer({
         }
       };
       recorder.current = active;
-      active.start();
+      active.start(live ? PIECE_MS : undefined);
       setRecording(true);
       recordingTimer.current = window.setTimeout(() => {
         if (recorder.current?.state === "recording") {
