@@ -9,6 +9,8 @@ import { isSpokenTurn } from "./conversation-guidance";
 
 export const fastCallsEnabled = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_FAST_CALLS?.trim().toLowerCase() === "true";
 export const fastCall = (env?: NodeJS.ProcessEnv) => isSpokenTurn() && fastCallsEnabled(env);
+/** DINAR_WRITTEN_STREAMING=true: a written answer from the configured OpenAI-compatible endpoint shows while it is written. */
+export const writtenStreaming = (env: NodeJS.ProcessEnv = process.env) => !isSpokenTurn() && env.DINAR_WRITTEN_STREAMING?.trim().toLowerCase() === "true";
 
 /** An answer usually begins well within this; a request still silent then is asked again. */
 export const FIRST_WORD_MS = 8_000;

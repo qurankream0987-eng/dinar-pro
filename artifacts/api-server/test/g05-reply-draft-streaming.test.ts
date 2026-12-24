@@ -118,3 +118,27 @@ test("G05-5 catalog gateways stream too and report time to the first reply text;
   assert.deepEqual(calls, [{ stream: false }]);
   assert.equal(r.firstTokenMs, undefined);
 });
+
+test("G05-W a written turn on the configured endpoint streams only with DINAR_WRITTEN_STREAMING, with the same result", async () => {
+  const before = process.env.DINAR_WRITTEN_STREAMING;
+  const args = JSON.stringify({ conversationalReply: "تمام، هذا الجواب كاملًا.", cards: [] });
+  const ask = async () => {
+    const calls: { stream: boolean }[] = [];
+    const drafts: string[] = [];
+    const compatible = new OpenAICompatibleChatGateway(fakeClient(args, seeded(3), calls), { provider: "OPENAI_COMPATIBLE" as any, requestedModel: MODEL });
+    const result = await withReplyDraftSink((text) => drafts.push(text), () => compatible.proposeToolCall([{ role: "user", content: "س" }] as any, [TOOL]));
+    const { latencyMs: _latency, firstTokenMs: _first, ...same } = result as any;
+    return { stream: calls[0]!.stream, last: drafts.at(-1), same };
+  };
+  try {
+    delete process.env.DINAR_WRITTEN_STREAMING;
+    const off = await ask();
+    process.env.DINAR_WRITTEN_STREAMING = "true";
+    const on = await ask();
+    assert.deepEqual([off.stream, off.last], [false, undefined]);
+    assert.deepEqual([on.stream, on.last], [true, "تمام، هذا الجواب كاملًا."]);
+    assert.deepEqual(on.same, off.same);
+  } finally {
+    if (before === undefined) delete process.env.DINAR_WRITTEN_STREAMING; else process.env.DINAR_WRITTEN_STREAMING = before;
+  }
+});

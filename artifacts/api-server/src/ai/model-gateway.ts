@@ -2,7 +2,7 @@ import { withoutVocabularyEcho } from "../lib/voice-dialect";
 import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
-import { fastCall } from "./fast-call";
+import { fastCall, writtenStreaming } from "./fast-call";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
 
@@ -1049,8 +1049,9 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       };
       const requestOptions = { timeout: this.requestTimeoutMs, maxRetries: 0, signal: options.signal };
       // OpenRouter and the catalog gateways stream the reply draft; Groq and DeepSeek keep their canonical request contract.
-      // A configured OpenAI-compatible endpoint streams in a call, where the first sentence is spoken early.
-      const streams = STREAMING_PROVIDERS.has(this.providerInfo.provider) || (this.providerInfo.provider === "OPENAI_COMPATIBLE" && fastCall());
+      // A configured OpenAI-compatible endpoint streams in a call, where the first sentence is spoken early,
+      // and in a written turn with DINAR_WRITTEN_STREAMING.
+      const streams = STREAMING_PROVIDERS.has(this.providerInfo.provider) || (this.providerInfo.provider === "OPENAI_COMPATIBLE" && (fastCall() || writtenStreaming()));
       const draftSink = streams ? currentReplyDraftSink() : undefined;
       const timing: { firstDraftAt?: number } = {};
       const result = draftSink
