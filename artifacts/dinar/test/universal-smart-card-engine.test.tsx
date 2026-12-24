@@ -341,5 +341,12 @@ test("D3. the seller's own number, name and business are on the draft card, with
   const card = draw({});
   for (const shown of ["+962790000000", "سارة", "متجر النور", "أرسل صورة المنتج", "شارك موقعي"]) assert.ok(card.includes(shown), shown);
   assert.ok(!draw({ photos: ["/objects/listing-photos/a/b.png"] }).includes("أرسل صورة المنتج"));
+  // Before the photo there is only the button; the photo, or the final review, brings the card.
+  const waiting = { ...review, awaitingPhoto: true };
+  assert.ok(draw({ review: waiting }).includes("أرسل صورة المنتج"));
+  assert.ok(!draw({ review: waiting }).includes("draft-review"));
+  assert.ok(!draw({ review: waiting, active: false }).includes("أرسل صورة المنتج"));
+  assert.ok(draw({ review: waiting, photos: ["/objects/listing-photos/a/b.png"] }).includes("draft-review"));
+  assert.ok(draw({ review: waiting, step: "publish_review" }).includes("draft-review"));
   assert.ok(!draw({ contactPreference: "CHAT_ONLY" }).includes("+962790000000"), "a seller who chose chat only sees no number");
 });

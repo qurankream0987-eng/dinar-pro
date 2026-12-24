@@ -117,9 +117,11 @@ test("QS-2 «أريد أن أبيع» asks for a photo; the photo fills the card
   const first = await turn(cookie, conv, "أريد أن أبيع شيئًا");
   assert.match(first.body, /أرسل صورة منتجك/u);
   assert.doesNotMatch(first.body, /اختر تصنيف/u);
+  assert.equal(first.payload.draftReview.awaitingPhoto, true, "no card before the photo");
   const image = await uploadListingPhoto(`${origin}/api`, cookie);
   seen = phone();
   const card = await turn(cookie, conv, "أريد انشر إعلان", [image]);
+  assert.equal(card.payload.draftReview.awaitingPhoto, undefined, "the photo brings the card");
   const draft = card.payload.draft;
   assert.equal(draft.title, "هاتف Samsung Galaxy S23 أسود");
   assert.equal(draft.categoryId, "electronics");
@@ -178,6 +180,23 @@ test("QS-4 a failed reading keeps the photo and asks only for the name", async (
   assert.equal(named.payload.draft.title, "ايفون 13");
 });
 
+test("QS-6 a seller without a photo can still finish by words, and gets the card to review", async () => {
+  on();
+  const cookie = await seller("no photo");
+  const conv = await newChat(cookie);
+  await turn(cookie, conv, "أريد أن أبيع");
+  let last = await turn(cookie, conv, "ايفون 13");
+  assert.equal(last.payload.draftReview.awaitingPhoto, true);
+  const answers: Record<string, string> = { category: "إلكترونيات", description: "هاتف نظيف بحالة ممتازة مع العلبة والشاحن", price: "200 دينار", area: "عمان", "attribute:condition": "مستعمل" };
+  for (let i = 0; i < 6 && last.payload.draftStep !== "review"; i += 1) {
+    const answer = answers[last.payload.draftStep];
+    assert.ok(answer, `asked for ${last.payload.draftStep}: ${last.body}`);
+    last = await turn(cookie, conv, answer);
+  }
+  assert.equal(last.payload.draftStep, "review");
+  assert.equal(last.payload.draftReview.awaitingPhoto, undefined);
+});
+
 test("QS-5 with the switch off the first question is as before", async () => {
   on();
   process.env.DINAR_QUICK_SELL = "false";
@@ -185,4 +204,5 @@ test("QS-5 with the switch off the first question is as before", async () => {
   const first = await turn(cookie, await newChat(cookie), "أريد أن أبيع شيئًا");
   assert.doesNotMatch(first.body, /أرسل صورة منتجك/u);
   assert.equal(first.payload.draftReview.brand, undefined);
+  assert.equal(first.payload.draftReview.awaitingPhoto, undefined);
 });

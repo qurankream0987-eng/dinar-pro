@@ -12,7 +12,7 @@ import { conversationActionMessage } from "@workspace/api-zod/conversation-runti
 import { adaptDraftReviewToUniversalCard } from "./universal-engine/entity-adapters";
 /** Block F1: server-built draft review (provenance, missing fields) and seller insight. The client only renders them. */
 type ReviewField = { field: string; label: string; value: string | number | null; source: string; needsConfirmation: boolean };
-export type DraftReview = { fields: ReviewField[]; missingFields: { field: string; label: string }[]; actions: string[]; /** The account's own business name (quick sell). */ brand?: string };
+export type DraftReview = { fields: ReviewField[]; missingFields: { field: string; label: string }[]; actions: string[]; /** The account's own business name (quick sell). */ brand?: string; /** Quick sell: no photo yet, so only the way to send one is shown. */ awaitingPhoto?: boolean };
 export type SellerInsight = {
   kind: "PRICE_SUGGESTION" | "LISTING_FACTORS";
   count?: number;
@@ -38,6 +38,10 @@ export function isSellerInsight(value: unknown): value is SellerInsight {
   return insight?.kind === "PRICE_SUGGESTION" || insight?.kind === "LISTING_FACTORS";
 }
 
+/** Quick sell before the photo: no card yet, only Jassim's request and the photo button. */
+export const awaitsPhoto = (payload: { surface?: unknown; draftReview?: unknown; draftStep?: unknown } | undefined) =>
+  payload?.surface === "SELL" && isDraftReview(payload.draftReview) && payload.draftReview.awaitingPhoto === true && payload.draftStep !== "publish_review";
+
 /** The draft's own photos (primary first), as stored on the draft; at most three. */
 export function draftPhotos(draft: unknown): string[] {
   const value = draft as { imageUrl?: unknown; imageUrls?: unknown } | undefined;
@@ -59,6 +63,13 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
   // What the account already holds is shown on the seller's own card, so they never type it.
   const account = useAccount();
   const seller = account?.user ?? undefined;
+  const photoButton = active && onSend && seller ? (
+    <Button size="sm" variant="gold" icon={<Camera size={14} aria-hidden />} onClick={() => window.dispatchEvent(new Event(PICK_PHOTO_EVENT))} data-testid="draft-add-photo">
+      أرسل صورة المنتج
+    </Button>
+  ) : null;
+  // The card comes with the photo (owner request 2026-12-24); before it, Jassim only asks.
+  if (review.awaitingPhoto === true && photos.length === 0 && step !== "publish_review") return photoButton && <div className="mt-3">{photoButton}</div>;
   const universalCard = adaptDraftReviewToUniversalCard({ review, step, photos, active });
   const publishReview = step === "publish_review";
   const known = review.fields.filter((field) => field.value !== null && field.value !== "");
@@ -116,11 +127,7 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
             <div className="draft-card-noimage" data-testid="draft-no-photo">
               <ImageOff size={22} aria-hidden />
               <span>لا توجد صورة بعد</span>
-              {active && onSend && !preview && !publishReview && seller && (
-                <Button size="sm" variant="gold" icon={<Camera size={14} aria-hidden />} onClick={() => window.dispatchEvent(new Event(PICK_PHOTO_EVENT))} data-testid="draft-add-photo">
-                  أرسل صورة المنتج
-                </Button>
-              )}
+              {!preview && !publishReview && photoButton}
             </div>
           )}
         </div>
