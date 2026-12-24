@@ -73,3 +73,10 @@ test("APP-3: the worker stores built files and the offline page only, never page
   assert.equal([...stored.keys()].filter((key) => key.startsWith("/assets/")).length, 150);
   assert.ok(stored.has("/offline.html"));
 });
+
+test("APP-HOME: the welcome screen's round button shows only where Jassim can be installed", async () => {
+  const { InstallAppButton } = await import("../src/components/InstallAppCard");
+  const draw = (state: "HIDDEN" | "READY" | "IOS_STEPS") => renderToStaticMarkup(<InstallAppButton state={state} />);
+  assert.equal(draw("HIDDEN"), "");
+  for (const state of ["READY", "IOS_STEPS"] as const) assert.match(draw(state), /aria-label="ثبّت جاسم كتطبيق على هاتفك"/);
+});

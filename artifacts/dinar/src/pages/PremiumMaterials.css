@@ -1091,3 +1091,11 @@
 /* A fourth home card (Jassim Connect), when it is switched on. */
 @media (min-width: 768px) { .premium-primary-actions[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .premium-action-badge { margin-inline-start: auto; padding: 1px 9px; border-radius: 99px; background: var(--premium-gold); color: #172337; font-size: 11px; font-weight: 750; }
+
+/* Install Jassim on the phone: a small round button at the corner of the welcome screen. */
+.premium-welcome:has(> .home-install) { position: relative; }
+.home-install { position: absolute; inset-block-start: 10px; inset-inline-end: 12px; z-index: 2; display: grid; justify-items: end; gap: 8px; }
+.home-install button { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--premium-gold); border-radius: 50%; background: hsl(var(--card)); color: var(--premium-gold); }
+.home-install svg { width: 20px; height: 20px; }
+.home-install p { max-width: 230px; margin: 0; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 14px; background: hsl(var(--card)); font-size: 13px; line-height: 1.7; text-align: start; }
+@media (min-width: 768px) { .home-install { display: none; } }

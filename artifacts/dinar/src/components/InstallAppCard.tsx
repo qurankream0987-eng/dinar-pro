@@ -1,6 +1,8 @@
-import { useSyncExternalStore } from "react";
-import { Smartphone } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
+import { Download, Smartphone } from "lucide-react";
 import { currentInstallState, installApp, onInstallChange } from "@/lib/app-install";
+
+const IOS_STEPS = "على iPhone وiPad: اضغط زر المشاركة في المتصفح، ثم «إضافة إلى الشاشة الرئيسية».";
 
 /** Account page: puts Jassim on the home screen. Shown only where that is possible and not yet done. */
 export function InstallAppCard({ state: given }: { state?: ReturnType<typeof currentInstallState> }) {
@@ -23,9 +25,27 @@ export function InstallAppCard({ state: given }: { state?: ReturnType<typeof cur
         </>
       ) : (
         <p className="text-xs leading-6 text-muted-foreground" data-testid="install-ios-steps">
-          على iPhone وiPad: اضغط زر المشاركة في المتصفح، ثم «إضافة إلى الشاشة الرئيسية». الإشعارات تعمل بعد الإضافة وفتح جاسم من أيقونته.
+          {IOS_STEPS} الإشعارات تعمل بعد الإضافة وفتح جاسم من أيقونته.
         </p>
       )}
     </section>
+  );
+}
+
+/** Welcome screen on a phone: a small round button that installs Jassim, or shows the iPhone steps. Gone once installed. */
+export function InstallAppButton({ state: given }: { state?: ReturnType<typeof currentInstallState> }) {
+  const live = useSyncExternalStore(onInstallChange, currentInstallState, () => "HIDDEN" as const);
+  const [steps, setSteps] = useState(false);
+  const state = given ?? live;
+  if (state === "HIDDEN") return null;
+  const ios = state === "IOS_STEPS";
+  return (
+    <div className="home-install">
+      <button type="button" className="pressable" aria-label="ثبّت جاسم كتطبيق على هاتفك" title="ثبّت جاسم" data-testid="home-install"
+        aria-expanded={ios ? steps : undefined} onClick={() => (ios ? setSteps(!steps) : void installApp())}>
+        <Download aria-hidden="true" />
+      </button>
+      {ios && steps && <p role="status">{IOS_STEPS}</p>}
+    </div>
   );
 }
