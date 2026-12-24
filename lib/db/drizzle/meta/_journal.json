@@ -918,6 +918,13 @@
       "when": 1797929000000,
       "tag": "0130_account_voice_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "7",
+      "when": 1797929100000,
+      "tag": "0131_partner_model_price",
+      "breakpoints": true
     }
   ]
 }
