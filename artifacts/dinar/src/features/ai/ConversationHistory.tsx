@@ -25,6 +25,7 @@ import {
   Plug,
   type LucideIcon,
 } from "lucide-react";
+import { InstallAppButton } from "@/components/InstallAppCard";
 import { homeConnectCard, neonLook } from "@/lib/look";
 import { DinarMark } from "@/ui/DinarMark";
 
@@ -367,6 +368,7 @@ export const Welcome = memo(function Welcome({
   };
   return (
     <div className="ai-welcome premium-welcome">
+      <InstallAppButton />
       <div className="ai-welcome-copy">
         <InteractiveLogo />
         <h1>كيف أساعدك اليوم؟</h1>
