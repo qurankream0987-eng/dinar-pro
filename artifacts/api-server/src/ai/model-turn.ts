@@ -45,6 +45,7 @@ import {
 } from "./model-gateway";
 import { logger } from "../lib/logger";
 import { withoutModelCardFences } from "./model-card-fences";
+import { mendedReply } from "./broken-answer";
 import type { AiCallRecord } from "../lib/ai-spend";
 import {
   providerDeploymentEnvironment,
@@ -701,7 +702,8 @@ export function conversationHistory(context: ModelContext, currentMessage?: stri
     .filter((item) => item.actor === "USER" || item.actor === "ASSISTANT")
     .map((item): ModelMessage => ({
       role: item.actor === "USER" ? "user" : "assistant",
-      content: redactForModel(withoutImagePaths(item.body)),
+      // A looping answer in the history teaches the model to loop again.
+      content: redactForModel(withoutImagePaths(item.actor === "ASSISTANT" ? mendedReply(item.body).text : item.body)),
     }))
     .filter((item) => item.content.trim());
   // The latest assistant answer is what a follow-up most often transforms («ارسمها», «اختصرها»,
@@ -1116,6 +1118,8 @@ export async function interpretWithModel(
                 ? "NOT_CONFIGURED"
                 : "UNAVAILABLE"
           : "UNAVAILABLE";
+      if (error instanceof AIProviderError && error.detail === "REPETITION")
+        logger.info({ event: "dinar_ai_answer_loop", kind, model: attemptModel.model, attemptMs: Date.now() - attemptStartedAt, writtenChars: progress.arguments?.length ?? 0 }, "model call stopped in a loop");
       const budgetLeft = deadline - Date.now() > MIN_RETRY_BUDGET_MS;
       // The same request would hit the same output ceiling, refusal or abort again: never re-billed.
       const repeatable = !notSent && !(error instanceof AIProviderError && (error.detail === "OUTPUT_LIMIT" || error.detail === "REFUSAL" || error.detail === "INCOMPLETE" || error.detail === "MODEL_IDENTITY_MISMATCH"));
@@ -1153,7 +1157,7 @@ export async function interpretWithModel(
     const kept = !inCall && keepWrittenAnswer() ? ModelTurnOutput.safeParse(JSON.parse(unfinishedAnswer(progress.arguments) ?? "null")) : undefined;
     if (kept?.success) {
       const turn = kept.data;
-      turn.conversationalReply = withoutModelCardFences(withoutPlacesFence(turn.conversationalReply)).text;
+      turn.conversationalReply = withoutModelCardFences(withoutPlacesFence(mendedReply(turn.conversationalReply).text)).text;
       return { ok: true, turn, replyFiltered: UNSUPPORTED_CLAIMS.test(turn.conversationalReply), modelCall: getCallMetadata() };
     }
     return { ok: false, reason: "TIMEOUT", modelCall: getCallMetadata() };
@@ -1209,6 +1213,15 @@ export async function interpretWithModel(
     return { ok: false, reason: "MALFORMED", modelCall: getCallMetadata(call) };
   }
   const turn = parsed.data;
+  const mended = mendedReply(turn.conversationalReply);
+  if (mended.mended) {
+    logger.info({ event: "dinar_ai_reply_mended", model: safeModel(call.actualModel ?? call.requestedModel), before: turn.conversationalReply.length, after: mended.text.length }, "loops removed from a model reply");
+    if (!mended.text) {
+      recordResult(false, "MALFORMED", call);
+      return { ok: false, reason: "MALFORMED", modelCall: getCallMetadata(call) };
+    }
+    turn.conversationalReply = mended.text;
+  }
   // Model text never becomes a commercial card (card engine 1A-3): such blocks become plain code here.
   turn.conversationalReply = withoutPlacesFence(turn.conversationalReply);
   const cards = withoutModelCardFences(turn.conversationalReply);
