@@ -39,7 +39,7 @@ router.put("/ai/voice-consent", requireAuth, async (req, res): Promise<void> => 
     return;
   }
   await recordVoiceConsent(req.actor!.id, body.granted);
-  if (!body.granted) await endLiveCall(req.actor!.id);
+  if (!body.granted) await endLiveCall(req.actor!.id, undefined);
   res.set("Cache-Control", "no-store").json(await voiceConsent(req.actor!.id));
 });
 

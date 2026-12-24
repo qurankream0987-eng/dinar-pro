@@ -6,9 +6,9 @@ export const neonLook = import.meta.env?.VITE_JASSIM_LOOK === "neon";
 
 /**
  * The fourth home card, Jassim Connect. Its own switch, because Connect stays hidden before launch
- * (owner decision 12/19): VITE_JASSIM_HOME_CONNECT=true, and only with the neon look.
+ * (owner decision 12/19) and is shown where the owner asks for it: VITE_JASSIM_HOME_CONNECT=true.
  */
-export const homeConnectCard = neonLook && import.meta.env?.VITE_JASSIM_HOME_CONNECT === "true";
+export const homeConnectCard = import.meta.env?.VITE_JASSIM_HOME_CONNECT === "true";
 
 /** Marks the page and loads the look's stylesheet before the first paint. */
 export async function applyLook(): Promise<void> {

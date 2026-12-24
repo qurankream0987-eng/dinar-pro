@@ -1063,3 +1063,7 @@
   .ai-auth-features svg { flex: none; width: 30px; height: 30px; padding: 6px; border-radius: 10px;
     color: rgb(var(--chat-gold)); background: rgb(var(--chat-gold) / .12); border: 1px solid rgb(var(--chat-gold) / .3); }
 }
+
+/* A fourth home card (Jassim Connect), when it is switched on. */
+@media (min-width: 768px) { .premium-primary-actions[data-count="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.premium-action-badge { margin-inline-start: auto; padding: 1px 9px; border-radius: 99px; background: var(--premium-gold); color: #172337; font-size: 11px; font-weight: 750; }

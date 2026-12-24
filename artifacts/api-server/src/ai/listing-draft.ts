@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { isGreetingOrThanks } from "./model-routing";
 import { PROHIBITED_ITEM_REFUSAL, publishedProhibitedItem } from "../lib/publication-policy";
 import { AMOUNT_MULTIPLIER_WORD, cardinalWordValue, expandAmountMultipliers, foldArabicLetters, multipliedAmount, normalizeDigits } from "./arabic-normalization";
 import {
@@ -1964,7 +1966,28 @@ export function isGeneralRequest(message: string): boolean {
   const normalized = normalizeSearch(message);
   return DRAFT_INTERRUPTION.test(message) || DRAFT_INTERRUPTION.test(normalized) || TOPIC_RETURN.test(normalized);
 }
+/** An answer that repeats what the draft already holds («كاش», «مستعملة») is still about the sale. */
+const SALE_WORDS = /(?:^|\s)(?:ال)?(?:مستعمل|جديد|نظيف|اصلي|كاش|نقد|تحويل|بطاق|محفظ|كليك|سعر|ثابت|تفاوض|كمي|حب|قطع|محدود|توصيل|استلام|شحن|صور|رقم|تواصل|محادث|نشر|انشر|اعلان|مسود|تصنيف|وصف|عنوان)/u;
+/** Talk addressed to Jassim («كيفك», «شكرا», «احكيلي نكتة», «أنا تعبان»): never a title, a description or a place. */
+const TALK =
+  /^(?:يا\s+)?(?:جاسم\s+)?(?:كيفك|كيفكم|كيفو|(?:شو|ايش|وش|شنو|ما)\s+(?:اخبارك|الاخبار|علومك|احوالك|رايك|بتعمل|تسوي|بتسوي|اسمك)|(?:مين|من)\s+(?:انت|انتا|انتي|صنعك|عملك)|(?:احكيلي|احكي\s+لي|قولي|قل\s+لي|خبرني|اخبرني|سمعني|حكيلي)|(?:بدي|ابي|ابغي|اريد|حاب|ممكن)\s+(?:ان\s+)?(?:اسالك|احكي\s+معك|اتكلم\s+معك|استفسر)|(?:انا\s+)?(?:تعبان|تعبانه|زعلان|زعلانه|مبسوط|مبسوطه|زهقان|زهقانه|طفشان|طفشانه|حزين|حزينه|جوعان|جوعانه|مريض|مريضه|بخير)|(?:لا\s+)?(?:خلاص|بطلت|غيرت\s+رايي|مش\s+الان|مو\s+الحين|بعدين)|لا\s+شكرا|(?:مع\s+السلامه|باي|تصبح\s+علي\s+خير|الحمد\s*لله))(?=\s|$)/u;
+export function isTalk(message: string): boolean {
+  if (isGreetingOrThanks(message)) return true;
+  const text = normalizeSearch(message).replace(/ة/gu, "ه").replace(/[،,.!؟?]+/gu, " ").replace(/\s+/gu, " ").trim();
+  // A greeting or thanks may open a real answer («مرحبا، السعر 300»): only a short one with no fact is talk.
+  const opening = /^(?:مرحبا|اهلا|هلا|السلام\s+عليكم|صباح\s|مساء\s|شكرا|مشكور|تسلم|يعطيك\s+العافيه)/u.test(text);
+  return TALK.test(text) || (opening && text.split(" ").length <= 6 && !/[0-9]/u.test(text) && !SALE_WORDS.test(text));
+}
+function aboutTheItem(text: string, draft: z.infer<typeof ConversationDraft>): boolean {
+  const words = normalizeSearch(text);
+  if (SALE_WORDS.test(words)) return true;
+  // One bare word is a place or a value («الشويخ»), unless it only acknowledges.
+  if (!/\s/u.test(words.trim()) && !/^(?:تمام|طيب|اوكي|ok|okay|ماشي|حسنا|حلو|ممتاز|رائع|جميل|نعم|لا|اي|ايوه|اكيد)$/iu.test(words.trim())) return true;
+  const known = ` ${normalizeSearch([draft.title, draft.description, draft.category, draft.area, draft.city, ...Object.values(draft.attributes ?? {})].filter(Boolean).join(" "))} `;
+  return words.split(/\s+/u).some((word) => word.length > 3 && known.includes(` ${word} `));
+}
 export function isDraftInterruption(message: string): boolean {
+  if (isTalk(message)) return true;
   // «لا قصدي بدون سعر» corrects the draft; only a real search request leaves it.
   return isGeneralRequest(message) || hasExplicitMarketplaceSearchIntent(stripCorrectionPrefix(message));
 }
@@ -2391,13 +2414,28 @@ export async function listingDraft(
     const negotiable = negotiableStatement(text);
     if (negotiable !== undefined) draft.negotiable = negotiable;
     markDraftSources(before, draft, "USER_DECLARED");
+    // The draft keeps only what answers or edits it. Anything else is ordinary conversation: it is
+    // answered by its meaning, and the draft stays saved for the next real answer.
+    const reviewAsked = /^(?:راجع|مراجعة|اعرض المسودة|راجع المسودة|انتهيت)$/u.test(normalizeSearch(text));
+    if (
+      surface !== "SELL" &&
+      !imageObjectPaths.length &&
+      !fieldEdit &&
+      !deicticPrice &&
+      !categoryChanges &&
+      !stepAnswerConsumed &&
+      !reviewAsked &&
+      step !== "contact" &&
+      !/[0-9\u0660-\u0669]/u.test(text) &&
+      !aboutTheItem(text, draft) &&
+      isDeepStrictEqual(before, draft)
+    )
+      return;
     const following = nextDraftStepWithSources(draft, configured);
     step =
       accountPhoneClarification
         ? "contact_account_confirmation"
-        : /^(?:راجع|مراجعة|اعرض المسودة|راجع المسودة|انتهيت)$/u.test(
-        normalizeSearch(text),
-      )
+        : reviewAsked
         ? "review"
         : following;
   }
