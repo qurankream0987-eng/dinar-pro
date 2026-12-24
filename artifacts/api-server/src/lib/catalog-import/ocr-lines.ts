@@ -8,7 +8,7 @@
  * extractor and the photo attachment treat both alike.
  */
 import { assertLocalOcrEngine, resolveOcrPort, type OcrPort } from "../../catalog/ocr-port";
-import { reconstructLines, type PositionedRun } from "../../catalog/text-layout";
+import { reconstructLines, joinLineRuns, type PositionedRun } from "../../catalog/text-layout";
 import type { Line } from "./lines";
 import type { RawPage } from "./pdf-reader";
 
@@ -34,14 +34,33 @@ export function scanLines(page: Pick<RawPage, "page" | "scan">, words: Positione
   const sy = scan.h / scan.height;
   return reconstructLines(words, { page: page.page, yAxis: "down" })
     .filter((line) => line.text.trim())
-    .map((line, index) => ({
-      page: page.page,
-      index,
-      y: scan.y + scan.h - line.y * sy,
-      size: Math.max(1, median(line.runs.map((run) => run.height)) * Math.max(sx, sy)),
-      rtl: line.rtl,
-      text: line.text,
-    }));
+    .flatMap((line) => {
+      const height = Math.max(1, median(line.runs.map((run) => run.height)));
+      // Column segments, like a page with a text layer: a wide gap separates two cells.
+      const byX = [...line.runs].sort((a, b) => a.x - b.x);
+      const segments: PositionedRun[][] = [];
+      for (const run of byX) {
+        const last = segments[segments.length - 1];
+        const end = last ? Math.max(...last.map((entry) => entry.x + entry.width)) : 0;
+        if (last && run.x - end <= height * 2) last.push(run);
+        else segments.push([run]);
+      }
+      return (line.rtl ? segments.reverse() : segments).map((runs) => {
+        const x = Math.min(...runs.map((run) => run.x));
+        return {
+          page: page.page,
+          index: 0,
+          y: scan.y + scan.h - line.y * sy,
+          size: height * Math.max(sx, sy),
+          rtl: line.rtl,
+          text: segments.length === 1 ? line.text : joinLineRuns(runs),
+          x: scan.x + x * sx,
+          w: (Math.max(...runs.map((run) => run.x + run.width)) - x) * sx,
+        };
+      });
+    })
+    .filter((line) => line.text.trim())
+    .map((line, index) => ({ ...line, index }));
 }
 
 export async function ocrScannedPages(

@@ -384,6 +384,7 @@ await test("CI-08 bad files fail honestly and leave nothing behind; discard remo
     ["broken.pdf", Buffer.from("%PDF-1.7\nbroken broken broken"), 422, "CATALOG_PDF_MALFORMED"],
     ["encrypted.pdf", fixture("encrypted.pdf"), 422, "CATALOG_PDF_ENCRYPTED"],
     ["scanned.pdf", fixture("scanned.pdf"), 422, "CATALOG_NO_TEXT"],
+    ["real-invoice.pdf", fixture("real-invoice.pdf"), 422, "CATALOG_INVOICE"],
   ];
   for (const [name, bytes, status, code] of cases) {
     const res = await upload(other, name, undefined, bytes);

@@ -39,7 +39,7 @@ import { readPdf, PDF_LIMITS, type RawImage, type PdfReadFailure } from "./pdf-r
 import { normalizeLineText, pageLines } from "./lines";
 import { ocrScannedPages } from "./ocr-lines";
 import type { OcrPort } from "../../catalog/ocr-port";
-import { extractProducts, type ExtractedItem } from "./extract";
+import { extractProducts, looksLikeInvoice, type ExtractedItem } from "./extract";
 import { catalogPhotoSnapshotPath, publishIntentPath, resolvePublishIntents } from "./retention";
 import { logger } from "../logger";
 
@@ -70,7 +70,7 @@ export type StoredItem = {
 const failure = (status: number, code: string, message: string) => Object.assign(new Error(message), { status, code, expose: true });
 
 /** Merchant-facing explanation of each reading failure (honest about what was not done). */
-const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS", [number, string]> = {
+const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT" | "NO_PRODUCTS" | "INVOICE", [number, string]> = {
   NOT_PDF: [415, "الملف ليس PDF. أرسل ملف PDF لقائمة منتجاتك."],
   TOO_LARGE: [413, "حجم الملف أكبر من 10 ميغابايت. قسّمه إلى ملفات أصغر وأرسلها واحدًا واحدًا."],
   PDF_ENCRYPTED: [422, "الملف محمي بكلمة مرور، فلا أستطيع قراءته. أرسل نسخة غير محمية منه. لا ترسل كلمة المرور في المحادثة."],
@@ -80,6 +80,7 @@ const READ_FAILURES: Record<PdfReadFailure | "NOT_PDF" | "TOO_LARGE" | "NO_TEXT"
   PDF_TOO_COMPLEX: [422, "الملف معقد جدًا للقراءة الآمنة. جرّب ملفًا أبسط أو أصغر."],
   PDF_BUSY: [503, "أقرأ ملفات أخرى الآن. أعد إرسال الملف بعد دقيقة؛ لم يُحفظ منه شيء."],
   NO_TEXT: [422, "لم أجد نصًا قابلًا للقراءة في الملف، ولم أختلق أي منتج. إن كان صورًا ممسوحة ضوئيًا فقراءتها غير متاحة الآن أو الصورة غير واضحة؛ أرسل ملف PDF فيه نص أو صورًا أوضح، أو أضف المنتجات بالمحادثة."],
+  INVOICE: [422, "هذا الملف فاتورة أو إيصال، لا قائمة منتجات للبيع، فلم أضف منه أي منتج. أرسل قائمة أسعارك بصيغة PDF."],
   NO_PRODUCTS: [422, "قرأتُ الملف لكن لم أجد فيه منتجات بأسعار أو أسماء واضحة، ولم أختلق شيئًا. أرسل قائمة فيها اسم كل منتج وسعره."],
 };
 const readFailure = (code: keyof typeof READ_FAILURES) => {
@@ -312,6 +313,7 @@ export async function createCatalogImport(input: { ownerId: string; market: Mark
   const lines = [...textLines, ...scanned.lines.map((line) => ({ ...line, text: normalizeLineText(line.text) }))]
     .filter((line) => line.text)
     .sort((a, b) => a.page - b.page);
+  if (looksLikeInvoice(lines)) throw readFailure("INVOICE");
   const images = read.pages.flatMap((page) => page.images.map((image, index) => ({ ...image, page: page.page, index })));
   const extraction = extractProducts(lines, images);
   if (scanned.pages.length) extraction.notes.push({ code: "OCR_PAGES", count: scanned.pages.length, text: scanned.pages.join("، ") });
