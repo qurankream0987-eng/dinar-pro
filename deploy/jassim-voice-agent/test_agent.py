@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import unittest
+from unittest.mock import patch
 
 from livekit import rtc
 from livekit.agents import StopResponse, llm
@@ -139,6 +140,20 @@ class VoiceTest(unittest.IsolatedAsyncioTestCase):
         for bad in (None, "", "no", "[]", json.dumps({"language": "en&x=1", "keyterms": "x", "maxSeconds": -1})):
             self.assertEqual(agent.call_settings(bad), {"language": "ar", "keyterms": [], "max_seconds": 300})
         self.assertEqual(agent.call_settings('{"maxSeconds": 999999}')["max_seconds"], agent.MAX_CALL_SECONDS)
+
+
+    def test_elevenlabs_tts_uses_zero_retention_and_streaming(self):
+        with patch.dict(os.environ, {
+            "DINAR_ELEVEN_VOICE_ID": "selected-voice-id",
+            "DINAR_ELEVEN_MODEL": "eleven_flash_v2_5",
+            "ELEVEN_API_KEY": "test-key",
+        }):
+            with patch.object(agent.elevenlabs, "TTS") as tts:
+                agent.make_tts()
+        options = tts.call_args.kwargs
+        self.assertFalse(options["enable_logging"])
+        self.assertTrue(options["auto_mode"])
+        self.assertEqual(options["model"], "eleven_flash_v2_5")
 
 
 if __name__ == "__main__":

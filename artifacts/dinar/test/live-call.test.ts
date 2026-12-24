@@ -51,14 +51,14 @@ test("prices are said as amounts, and silence draws nothing", () => {
   assert.ok(loudness(new Uint8Array(512).map((_, i) => (i % 2 ? 160 : 96))) > 0.5);
 });
 
-test("speaking again replaces the unfinished answer, which is never read", async () => {
+test("a correction queues behind the active answer without cancelling it", async () => {
   const f = fakeChat({ "بدي غسالة": { text: "غسالات", after: 60_000 }, "لا، ثلاجة": { text: "ثلاجات", after: 1000 } });
   const turns = liveTurns(f.chat, f.time);
   const first = turns.turn("1", "بدي غسالة");
   await Promise.resolve();
   const second = turns.turn("2", "لا، ثلاجة");
   assert.deepEqual([await first, await second], ["", "ثلاجات"]);
-  assert.equal(f.stops(), 1);
+  assert.equal(f.stops(), 0, "barge-in queues the correction; it does not cancel the active chat turn");
   assert.deepEqual(f.sent, ["بدي غسالة", "لا، ثلاجة"]);
 });
 

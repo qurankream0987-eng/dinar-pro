@@ -134,7 +134,7 @@ test("VS-8 ElevenLabs: key and voice are both needed; one request, capped by the
   const allowance = async (...args: unknown[]) => { asked.push(args); return true; };
   const ok = await synthesizeSpeech({ text: "شو بدك؟", accountId: "a" }, env, { fetchImpl: eleven(), counter: createDailyCounter(), allowance });
   assert.ok(ok.ok && ok.engine === "ELEVENLABS" && ok.contentType === "audio/mpeg");
-  assert.equal(sent[0]!.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_24000_48");
+  assert.equal(sent[0]!.url, "https://api.elevenlabs.io/v1/text-to-speech/JBFqnCBsd6RMkjVDRZzb?output_format=mp3_24000_48&enable_logging=false");
   assert.equal((sent[0]!.init.headers as Record<string, string>)["xi-api-key"], "k");
   assert.deepEqual(JSON.parse(String(sent[0]!.init.body)), { text: "شو بدك؟", model_id: "eleven_flash_v2_5", language_code: "ar" });
   assert.deepEqual(asked, [["SPEECH", "ELEVENLABS", 7, 2000]]);

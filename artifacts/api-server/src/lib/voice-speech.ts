@@ -160,7 +160,7 @@ async function viaAzure(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof 
 async function viaEleven(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<Buffer | undefined> {
   const eleven = elevenSpeech(env);
   if (!eleven) return undefined;
-  const response = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${eleven.voiceId}?output_format=mp3_24000_48`, {
+  const response = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${eleven.voiceId}?output_format=mp3_24000_48&enable_logging=false`, {
     method: "POST",
     headers: { "xi-api-key": eleven.key, "Content-Type": "application/json" },
     body: JSON.stringify({ text, model_id: eleven.model, language_code: "ar" }),

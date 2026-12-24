@@ -19,8 +19,8 @@ export type LiveChat = {
 export type LivePhase = "PERMISSION" | "CONNECTING" | "LISTENING" | "HEARING" | "THINKING" | "SPEAKING" | "INTERRUPTED" | "RECONNECTING";
 
 const SPOKEN_CHARS = 420;
-/** How long a new sentence waits for the answer before it. */
-const PATIENCE_MS = 8_000;
+/** A newer utterance waits for in-flight chat work; only an explicit stop cancels it. */
+const TURN_QUEUE_TIMEOUT_MS = 80_000;
 export const ON_SCREEN = "النتيجة قدامك على الشاشة.";
 const NO_SERVICE = "خدمة المكالمات غير متاحة الآن. يمكنك المتابعة بالكتابة.";
 const NOT_SENT = "ما قدرت أرسل طلبك. راجع المحادثة على الشاشة.";
@@ -49,8 +49,9 @@ export function spokenAnswer(text: string): string {
 type Clock = { now(): number; sleep(ms: number): Promise<void> };
 const clock: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
 
-/** Turns what the voice service heard into chat messages, one at a time. A newer one waits for the
- * work under way, so «خليها 250» changes the search it follows; only a long wait gives the work up. */
+/** Turns what the voice service heard into chat messages, one at a time. A correction waits
+ * for the active chat request to finish. A newer utterance suppresses the stale spoken reply, but does
+ * not cancel the underlying task; only the explicit stop RPC does that. */
 export function liveTurns(chat: LiveChat, time: Clock = clock) {
   let current = "";
   // A repeated delivery of one turn must not send the message twice.
@@ -64,15 +65,13 @@ export function liveTurns(chat: LiveChat, time: Clock = clock) {
     return current === id;
   };
   const run = async (id: string, text: string): Promise<string> => {
-      if (chat.busy() && !(await until(() => !chat.busy(), PATIENCE_MS, id))) {
-        if (current !== id) return "";
-        chat.stop();
-        if (!(await until(() => !chat.busy(), 15_000, id))) return current === id ? NOT_SENT : "";
+      if (chat.busy() && !(await until(() => !chat.busy(), TURN_QUEUE_TIMEOUT_MS, id))) {
+        return current === id ? NOT_SENT : "";
       }
       const before = chat.reply()?.id;
       chat.send(text);
       if (!(await until(() => chat.busy() || chat.reply()?.id !== before, 4_000, id))) return current === id ? NOT_SENT : "";
-      if (!(await until(() => !chat.busy(), 70_000, id))) return "";
+      if (!(await until(() => !chat.busy(), TURN_QUEUE_TIMEOUT_MS, id))) return "";
       const answer = chat.reply();
       return answer && answer.id !== before ? spokenAnswer(answer.text) : NOT_SENT;
   };

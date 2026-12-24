@@ -241,6 +241,10 @@ def make_tts() -> Any:
         model=os.environ.get("DINAR_ELEVEN_MODEL") or "eleven_flash_v2_5",
         language="ar",
         api_key=os.environ["ELEVEN_API_KEY"],
+        # Zero-retention request mode: voice content is not added to ElevenLabs history.
+        enable_logging=False,
+        # Let the provider flush sentence-sized audio chunks as they are generated.
+        auto_mode=True,
     )
 
 
