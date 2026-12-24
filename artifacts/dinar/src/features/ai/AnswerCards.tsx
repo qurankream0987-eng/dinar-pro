@@ -7,10 +7,12 @@
  */
 import { useState } from "react";
 import { SurfaceSectionSchema, type SurfaceSection } from "@workspace/api-zod/surface-composition";
+import { type Drawing, parseDrawing } from "./explain-drawing";
+import { ExplainDrawing } from "./ExplainDrawing";
 import { textDirection } from "./rich-text";
 import { DataTable, SeriesChart } from "./surface/DataPrimitives";
 
-export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut"] as const;
+export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing"] as const;
 export type AnswerCardLanguage = (typeof ANSWER_CARD_LANGUAGES)[number];
 export const isAnswerCardLanguage = (language: string): language is AnswerCardLanguage =>
   (ANSWER_CARD_LANGUAGES as readonly string[]).includes(language);
@@ -77,7 +79,7 @@ function modelSection(language: "dinar-table" | "dinar-line" | "dinar-donut", ra
   return parsed.success && parsed.data.type === "series" ? parsed.data : undefined;
 }
 
-export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | undefined {
+export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | undefined {
   if (code.length > MAX_CARD_CHARS) return undefined;
   let raw: any;
   try { raw = JSON.parse(code); } catch { return undefined; }
@@ -87,6 +89,8 @@ export function parseAnswerCard(language: AnswerCardLanguage, code: string): Cha
     case "dinar-line":
     case "dinar-donut":
       return modelSection(language, raw);
+    case "dinar-drawing":
+      return parseDrawing(raw);
     case "dinar-chart": {
       const items = list(raw.items, 12, (item: any) => {
         const label = str(item?.label, 40);
@@ -237,6 +241,7 @@ export function AnswerCard({ language, code }: { language: AnswerCardLanguage; c
     case "dinar-options": return <OptionsCard card={card as Options} />;
     case "dinar-price": return <PriceCard card={card as Price} />;
     case "dinar-choice": return <ChoiceCard card={card as Choice} />;
+    case "dinar-drawing": return <ExplainDrawing drawing={card as Drawing} />;
     case "dinar-table": {
       const table = card as TableCard;
       return <div className="answer-card answer-data" data-testid="answer-table" dir="rtl"><DataTable label={table.label} caption={table.label} columns={table.columns} rows={table.rows} source={table.source} /></div>;
