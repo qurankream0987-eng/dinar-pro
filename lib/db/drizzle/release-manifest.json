@@ -526,5 +526,9 @@
   {
     "tag": "0131_partner_model_price",
     "sha256": "78493196daa74297ed2c775ee2b8eee0e741fb7d705b45b88957592c0e16695b"
+  },
+  {
+    "tag": "0132_account_places",
+    "sha256": "731be0b967ddfe5ca430d750e713b0b1bbdfa6e696c7d48e411445aae3009860"
   }
 ]

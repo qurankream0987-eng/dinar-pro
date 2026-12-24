@@ -1,3 +1,4 @@
+import { myPlaceEnabled } from "../ai/my-place-instruction";
 import { clearGuestId } from "./guest-policy";
 import {
   randomBytes,
@@ -295,6 +296,8 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     catalogImport: catalogImportEnabled(),
     // G-16: CONTACT_FIRST (1.0 default) hides order-only entries such as «طلباتي».
     commerceMode: commerceMode(),
+    // Whether the page may offer «شارك موقعي» (DINAR_MY_PLACE, off by default).
+    placeSharing: myPlaceEnabled(),
     // G-10: email signup (deferred-phone launch mode) and password reset by email code.
     emailSignup: emailAuthEnabled() && phoneVerificationDeferred(),
     passwordReset: emailAuthEnabled(),

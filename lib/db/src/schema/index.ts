@@ -2187,6 +2187,8 @@ export const driverProfiles = pgTable(
     serviceAreas: jsonb("service_areas").$type<string[]>().default([]).notNull(),
     workingHoursNote: text("working_hours_note"),
     bio: text("bio"),
+    /** 0132: set when the profile is a delivery company; it needs no vehicle type. */
+    companyName: text("company_name"),
     reviewedBy: text("reviewed_by").references(() => users.id),
     version: integer("version").default(1).notNull(),
     ...dates(),

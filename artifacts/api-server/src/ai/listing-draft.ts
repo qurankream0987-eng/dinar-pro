@@ -23,6 +23,8 @@ import {
 } from "../lib/marketplace-categories";
 import { extractListingContactPhone } from "../lib/listing-contact";
 import { commerceMode } from "../lib/commerce-mode";
+import { myPlaceEnabled, savedPlace } from "../lib/my-place";
+import { placeSaved } from "./my-place-instruction";
 import { users } from "@workspace/db";
 import { publicPhoneOf } from "../lib/publication-requirements";
 import {
@@ -774,6 +776,8 @@ function consumeDraftAnswer(
   const normalized = normalizeSearchNumberText(text).trim();
   const schema = categoryForDraft(draft, configured);
 
+  // Nothing to read in it: the area comes from the saved place right after (listingDraft).
+  if (placeSaved(text)) return true;
   if (step === "payment_methods") {
     const methods = parseSellerPaymentMethods(text, true);
     if (!methods) return false;
@@ -2119,7 +2123,7 @@ export async function listingDraft(
       : undefined;
   // An explicit field edit also reaches a draft that is not the last reply (another answer came in
   // between); bare answers keep the strict rule so they never hijack another conversation.
-  const previous = latestDraft ?? (!guest && (draftFieldEdit(message) || (statedPrice(message) !== undefined && (await draftIsCurrentTask(conversationId)))) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
+  const previous = latestDraft ?? (!guest && (draftFieldEdit(message) || (placeSaved(message) && myPlaceEnabled()) || (statedPrice(message) !== undefined && (await draftIsCurrentTask(conversationId)))) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
   // «المنتج التالي» after a product of a multi-product message was published or cancelled.
   if (!guest && !fromBatch && isNextBatchProduct(message) && (!latestDraft || latestDraft.draftStep === "cancelled")) {
     const pending = await pendingSaleBatch(conversationId);
@@ -2441,8 +2445,18 @@ export async function listingDraft(
   }
 
   let askPayments = false;
+  let offerPlace = false;
   if (step !== "cancelled" && step !== "published") {
     applyShortDraftDefaults(draft);
+    // The seller's own saved area, shown as جاسم's suggestion; they change it by saying so.
+    if (!draft.area && !guest && actorId && myPlaceEnabled()) {
+      const area = (await savedPlace(actorId))?.label;
+      if (area) {
+        draft.area = area;
+        draft.sources = { ...(draft.sources ?? {}), area: "DINAR_DERIVED" };
+        if (step === "area") step = nextDraftStepWithSources(draft, configured);
+      } else offerPlace = step === "area";
+    }
     const decided = await contactAndPaymentStep(draft, step, configured, guest ? undefined : actorId);
     step = decided.step;
     askPayments = decided.askPayments;
@@ -2564,6 +2578,7 @@ export async function listingDraft(
       step === "category"
         ? categoryPrompt
         : promptForDraftStep(step, draft, configured),
+      offerPlace ? "أو قل «شارك موقعي» فأملأ منطقتك تلقائيًا هنا وفي كل مرة." : "",
       askPayments ? OPTIONAL_PAYMENT_QUESTION : "",
       photoNote,
     ].filter(Boolean).join(" "),

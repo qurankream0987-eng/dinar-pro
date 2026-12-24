@@ -77,6 +77,7 @@ import { aiUsagePolicyFor, aiUsageSummary, reserveAiUsage, settleAiUsage, type A
 import { premiumTrialDeploymentAuthorized } from "../lib/ai-premium-trial";
 import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model-policy";
 import { type AnswerImage, withAnswerImages } from "./answer-images";
+import { myPlaceEnabled, savedPlace } from "../lib/my-place";
 import { asksForPlace, FIND_PLACES_TOOL, findPlaces, type FoundPlace, placesEnabled, placesFeedback, withPlaces } from "./places";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
@@ -1016,6 +1017,7 @@ export async function modelContext(input: Input): Promise<ModelContext> {
   return {
     marketAvailable,
     serverContext: contextualServerFacts,
+    ...(myPlaceEnabled() && input.actorId && !sellerEmployeeRequested ? { userPlace: (await savedPlace(input.actorId))?.label || null } : {}),
     goal: null,
     preferences: input.actorId && !sellerEmployeeRequested ? (await personalContext.getRelevantContext(input.actorId, input.message, input.conversationId)).map(m => `${m.kind}: ${m.label}${m.value ? ` (${m.value})` : ""}; ${m.reason}`) : [],
     // Only coarse listing facts; never seller contact, coordinates or ids.
@@ -2418,7 +2420,7 @@ export async function executeModelFallback(
       // Open data about places: names in it are other people's text, so no tool follows it either.
       if (request.name === FIND_PLACES_TOOL.name && placesEnabled(input.market.id)) {
         input.onToolSelected?.(request.name);
-        const outcome = findPlaces(input.market.id, args);
+        const outcome = findPlaces(input.market.id, args, await savedPlace(input.actorId));
         logger.info({ event: "jassim_places", found: outcome.places.length, areaKnown: outcome.areaKnown }, "places");
         foundPlaces = outcome.places;
         toolFeedback.push({ tool: FIND_PLACES_TOOL.name, status: "SUCCEEDED", result: placesFeedback(outcome) });

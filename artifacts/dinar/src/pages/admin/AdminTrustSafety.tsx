@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Flag, ShieldAlert } from "lucide-react";
+import { Flag, ShieldAlert, Truck } from "lucide-react";
 import { api, useAccount } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
@@ -8,7 +8,7 @@ import { Badge, EmptyState, ErrorState, InlineAlert, Skeleton } from "@/ui/Feedb
 import { Field, Input, Segmented, Select, Textarea } from "@/ui/Field";
 import { Card, CardTitle, PageHeader } from "@/ui/Layout";
 
-type Tab = "reports" | "listings" | "users" | "rules" | "policies" | "audit";
+type Tab = "reports" | "listings" | "users" | "drivers" | "rules" | "policies" | "audit";
 type ReportRow = {
   id: string;
   targetType: "LISTING" | "USER" | "ORDER";
@@ -319,6 +319,39 @@ function UsersTab() {
   );
 }
 
+type DriverRow = { id: string; name: string; company: string | null; vehicle: string | null; serviceCity: string | null; phone: string; phoneVerified: boolean; canApprove: boolean; status: string; statusLabel: string };
+function DriversTab() {
+  const queryClient = useQueryClient();
+  const drivers = useQuery<DriverRow[]>({ queryKey: ["admin-drivers"], queryFn: async () => (await api("/admin/drivers")) as DriverRow[] });
+  const review = useMutation({
+    mutationFn: ({ id, decision }: { id: string; decision: "APPROVE" | "SUSPEND" }) => api(`/admin/drivers/${id}/review`, "POST", { decision }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["admin-drivers"] }),
+  });
+  if (drivers.isLoading) return <Skeleton className="h-24" />;
+  if (drivers.error) return <InlineAlert tone="danger">{friendlyError(drivers.error)}</InlineAlert>;
+  return (
+    <div className="space-y-3">
+      {review.error && <InlineAlert tone="danger">{friendlyError(review.error)}</InlineAlert>}
+      {!drivers.data?.length && <EmptyState icon={Truck} title="لا توجد طلبات تسجيل سائقين" />}
+      {(drivers.data ?? []).map((row) => (
+        <Card key={row.id}>
+          <div className="flex flex-wrap items-center gap-2">
+            <b>{row.company ?? row.name}</b>
+            <Badge tone={row.status === "APPROVED" ? "success" : "warning"}>{row.statusLabel}</Badge>
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {[row.company ? `شركة توصيل، صاحب الحساب ${row.name}` : row.vehicle, row.serviceCity].filter(Boolean).join(" · ")} · <span dir="ltr">{row.phone}</span> ({row.phoneVerified ? "موثق" : row.canApprove ? "غير موثق، اتصل به قبل الاعتماد" : "غير موثق، لا يمكن اعتماده بعد"})
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {row.status !== "APPROVED" && <Button size="sm" disabled={review.isPending || !row.canApprove} onClick={() => review.mutate({ id: row.id, decision: "APPROVE" })}>اعتماد</Button>}
+            {row.status !== "SUSPENDED" && <Button size="sm" variant="danger-soft" disabled={review.isPending} onClick={() => review.mutate({ id: row.id, decision: "SUSPEND" })}>إيقاف</Button>}
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 function RulesTab() {
   const queryClient = useQueryClient();
   const { markets } = useAccount();
@@ -509,6 +542,7 @@ export default function AdminTrustSafetyPage() {
             { value: "reports", label: "البلاغات" },
             { value: "listings", label: "العروض" },
             { value: "users", label: "الحسابات" },
+            { value: "drivers", label: "السائقون" },
             { value: "rules", label: "المحظورات" },
             { value: "policies", label: "السياسات" },
             { value: "audit", label: "السجل" },
@@ -518,6 +552,7 @@ export default function AdminTrustSafetyPage() {
       {tab === "reports" && <ReportsTab />}
       {tab === "listings" && <ListingsTab />}
       {tab === "users" && <UsersTab />}
+      {tab === "drivers" && <DriversTab />}
       {tab === "rules" && <RulesTab />}
       {tab === "policies" && <PoliciesTab />}
       {tab === "audit" && <AuditTab />}

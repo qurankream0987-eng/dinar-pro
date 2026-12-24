@@ -9,6 +9,7 @@
  * same transaction. Every later step is a Block D transition or the shared order
  * handoff. There is no driver location, tracking, history or earnings here.
  */
+import { publicPhoneOf } from "./publication-requirements";
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
@@ -46,24 +47,29 @@ export const DRIVER_STATUS_LABELS: Record<string, string> = {
 export const VEHICLE_TYPES = ["CAR", "MOTORCYCLE", "BICYCLE"] as const;
 export type VehicleType = (typeof VEHICLE_TYPES)[number];
 export const VEHICLE_LABELS: Record<VehicleType, string> = { CAR: "سيارة", MOTORCYCLE: "دراجة نارية", BICYCLE: "دراجة هوائية" };
-export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل" };
+export const DRIVER_FIELD_LABELS: Record<string, string> = { vehicleType: "نوع المركبة", serviceCity: "مدينة العمل", companyName: "اسم الشركة" };
 
 /**
  * The market's driver policy boundary. DINAR has no regulated checks yet (licence,
  * insurance, identity, background): a market administrator reviews each request, and
  * real verification belongs to the legal rollout. Only the account's existing phone
  * verification is read; nothing here sends an SMS.
+ *
+ * DINAR_DRIVER_UNVERIFIED_PHONE=true (off by default; owner decision 2026-12-24, temporary) lets the
+ * administrator approve an account whose phone is not verified, after calling it. The account still
+ * needs a real phone number.
  */
 export function driverPolicy(_market: Pick<Market, "id">) {
   return {
     requiredFields: ["vehicleType", "serviceCity"] as const,
-    requiresVerifiedPhone: true,
+    requiresVerifiedPhone: process.env.DINAR_DRIVER_UNVERIFIED_PHONE?.trim().toLowerCase() !== "true",
     approval: "ADMIN_REVIEW" as const,
   };
 }
 
-export function missingDriverFields(profile: Pick<DriverProfileRow, "vehicleType" | "serviceCity"> | undefined, market: Pick<Market, "id">): string[] {
-  return driverPolicy(market).requiredFields.filter((field) => !profile?.[field]);
+export function missingDriverFields(profile: (Pick<DriverProfileRow, "vehicleType" | "serviceCity"> & { companyName?: string | null }) | undefined, market: Pick<Market, "id">): string[] {
+  // A company has many vehicles: only an individual names one.
+  return driverPolicy(market).requiredFields.filter((field) => !profile?.[field] && !(field === "vehicleType" && profile?.companyName));
 }
 
 async function audit(tx: any, marketId: string, actorId: string, action: string, data: Record<string, unknown>) {
@@ -94,6 +100,7 @@ export async function ensureDriverDraft(input: {
   market: Market;
   vehicleType?: VehicleType;
   serviceCity?: string;
+  companyName?: string;
 }): Promise<{ profile: DriverProfileRow; created: boolean }> {
   return db.transaction(async (tx) => {
     const user = await activeUser(tx, input.userId);
@@ -107,6 +114,7 @@ export async function ensureDriverDraft(input: {
         status: "DRAFT",
         vehicleType: input.vehicleType ?? null,
         serviceCity: input.serviceCity ?? null,
+        companyName: input.companyName ?? null,
       })
       .onConflictDoNothing({ target: [driverProfiles.userId, driverProfiles.marketId] })
       .returning();
@@ -122,6 +130,7 @@ export async function ensureDriverDraft(input: {
     const changes = {
       ...(input.vehicleType && input.vehicleType !== current!.vehicleType ? { vehicleType: input.vehicleType } : {}),
       ...(input.serviceCity && input.serviceCity !== current!.serviceCity ? { serviceCity: input.serviceCity } : {}),
+      ...(input.companyName && input.companyName !== current!.companyName ? { companyName: input.companyName } : {}),
     };
     if (!["DRAFT", "PENDING_VERIFICATION"].includes(current!.status) || !Object.keys(changes).length) return { profile: current!, created: false };
     const [updated] = await tx
@@ -166,9 +175,10 @@ export async function reviewDriverProfile(input: { adminId: string; profileId: s
     if (input.decision === "APPROVE") {
       if (!["PENDING_VERIFICATION", "SUSPENDED"].includes(profile.status)) throw fail(409, "لا يمكن اعتماد الملف في حالته الحالية", "INVALID_STATUS");
       if (missingDriverFields(profile, { id: profile.marketId }).length) throw fail(409, "الملف ناقص", "MISSING_FIELDS");
-      const [owner] = await tx.select({ phoneVerified: users.phoneVerified, status: users.status }).from(users).where(eq(users.id, profile.userId));
+      const [owner] = await tx.select({ phoneVerified: users.phoneVerified, phone: users.normalizedPhone, status: users.status }).from(users).where(eq(users.id, profile.userId));
       if (driverPolicy({ id: profile.marketId }).requiresVerifiedPhone && !owner?.phoneVerified)
         throw fail(409, "رقم هاتف الحساب غير موثق", "PHONE_UNVERIFIED");
+      if (!owner?.phoneVerified && !publicPhoneOf(owner?.phone, profile.marketId)) throw fail(409, "لا يوجد رقم هاتف صالح في الحساب", "PHONE_MISSING");
       next = { status: "APPROVED" };
     } else {
       if (!["PENDING_VERIFICATION", "APPROVED"].includes(profile.status)) throw fail(409, "لا يمكن إيقاف الملف في حالته الحالية", "INVALID_STATUS");

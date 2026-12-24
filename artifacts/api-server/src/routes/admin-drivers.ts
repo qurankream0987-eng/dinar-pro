@@ -1,7 +1,9 @@
 import { Router } from "express";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
+import { db, driverProfiles, users } from "@workspace/db";
 import { requireAuth } from "../lib/auth";
-import { DRIVER_STATUS_LABELS, reviewDriverProfile, revokeCourierAssignment } from "../lib/driver";
+import { DRIVER_STATUS_LABELS, driverPolicy, reviewDriverProfile, revokeCourierAssignment, VEHICLE_LABELS, type VehicleType } from "../lib/driver";
 import { marketFor } from "../lib/markets";
 
 /**
@@ -11,6 +13,19 @@ import { marketFor } from "../lib/markets";
 const router = Router();
 
 const ReviewBody = z.object({ decision: z.enum(["APPROVE", "SUSPEND"]) }).strict();
+
+/** The market's registrations, those waiting for a decision first. */
+router.get("/admin/drivers", requireAuth, async (req, res): Promise<void> => {
+  if (req.actor!.role !== "ADMIN" || req.actor!.status !== "ACTIVE") return void res.status(403).json({ error: "هذا الإجراء لإدارة السوق فقط" });
+  const rows = await db.select({ profile: driverProfiles, name: users.displayName, phone: users.normalizedPhone, phoneVerified: users.phoneVerified })
+    .from(driverProfiles).innerJoin(users, eq(users.id, driverProfiles.userId))
+    .where(and(eq(driverProfiles.marketId, (await marketFor(req)).id), ne(driverProfiles.status, "DRAFT")))
+    .orderBy(sql`${driverProfiles.status} = 'PENDING_VERIFICATION' DESC`, desc(driverProfiles.updatedAt)).limit(100);
+  res.json(rows.map(({ profile, ...owner }) => ({
+    id: profile.id, ...owner, canApprove: owner.phoneVerified || !driverPolicy({ id: profile.marketId }).requiresVerifiedPhone, company: profile.companyName, vehicle: profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] ?? null : null,
+    serviceCity: profile.serviceCity, status: profile.status, statusLabel: DRIVER_STATUS_LABELS[profile.status],
+  })));
+});
 
 router.post("/admin/drivers/:id/review", requireAuth, async (req, res) => {
   const parsed = ReviewBody.safeParse(req.body);

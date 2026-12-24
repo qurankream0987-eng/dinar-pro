@@ -10,6 +10,9 @@ import { InlineAlert } from "@/ui/Feedback";
 import { PhoneInput } from "@/ui/PhoneInput";
 import { CountrySelector } from "@/ui/CountrySelector";
 import { TermsAcknowledgementText } from "@/features/legal/TermsAcknowledgement";
+import { useAccount } from "@/account/Account";
+import { SharePlace } from "@/features/place/SharePlace";
+import { saveHeldPlace } from "@/features/place/place";
 import { detectCountry } from "@/lib/detect-country";
 
 async function post(path: string, body: unknown): Promise<{ ok: boolean; status: number; data: any }> {
@@ -24,6 +27,7 @@ const codeInput = (value: string, set: (v: string) => void, testId: string) => (
 );
 
 export function EmailSignupPanel({ onSignedIn }: { onSignedIn: () => void }) {
+  const { placeSharing } = useAccount();
   const [detected] = useState(() => detectCountry());
   const [step, setStep] = useState<"email" | "code" | "details">("email");
   const [email, setEmail] = useState("");
@@ -56,6 +60,7 @@ export function EmailSignupPanel({ onSignedIn }: { onSignedIn: () => void }) {
       password: String(form.get("password") ?? ""), confirmPassword: String(form.get("confirmPassword") ?? ""), acceptTerms: form.get("acceptTerms") === "on", emailVerificationToken: token,
     });
     if (!r.ok) return setError(problem(r, "تعذر إنشاء الحساب. راجع البيانات."));
+    await saveHeldPlace();
     onSignedIn();
   }); };
 
@@ -91,6 +96,7 @@ export function EmailSignupPanel({ onSignedIn }: { onSignedIn: () => void }) {
           </Field>
           <Field label="كلمة المرور" hint="12 حرفًا على الأقل."><Input name="password" type="password" autoComplete="new-password" maxLength={128} /></Field>
           <Field label="تأكيد كلمة المرور"><Input name="confirmPassword" type="password" autoComplete="new-password" maxLength={128} /></Field>
+          {placeSharing && <SharePlace signup />}
           <Checkbox name="acceptTerms"><TermsAcknowledgementText /></Checkbox>
           <Button type="submit" size="lg" block loading={busy} data-testid="button-email-signup-create">إنشاء الحساب</Button>
         </form>
