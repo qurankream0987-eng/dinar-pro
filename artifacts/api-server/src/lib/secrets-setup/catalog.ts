@@ -132,6 +132,7 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
       s("LIVEKIT_API_KEY", "مفتاح LiveKit", { required: false }),
       s("LIVEKIT_API_SECRET", "سر LiveKit", { required: false }),
       c("DINAR_LIVE_CALL_MINUTES", "أطول مكالمة بالدقائق (افتراضي 5)", { format: "integer" }),
+      c("DINAR_MEDIA_QUOTAS", "حصص الباقات من المكالمات والرسائل الصوتية والقراءة والبحث (JSON، تعمل مع DINAR_VOICE_SAVINGS)"),
       c("DINAR_LIVE_DAILY_MINUTES", "دقائق المكالمات اليومية لكل الموقع (افتراضي 30)", { format: "integer" }),
       c("DINAR_LIVE_ACCOUNT_DAILY_CALLS", "مكالمات كل حساب في اليوم (افتراضي 3)", { format: "integer" }),
     ],

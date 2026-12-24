@@ -510,5 +510,9 @@
   {
     "tag": "0127_connect_offer_options",
     "sha256": "babdaf02b31a78521aeca81058e151409ae406fc1ae26da233042dfe07b4687b"
+  },
+  {
+    "tag": "0128_account_media_usage",
+    "sha256": "bcebf9d93a9439b8c38952f28491731ca79df04aa8b2354fa96efe51ec262a1d"
   }
 ]

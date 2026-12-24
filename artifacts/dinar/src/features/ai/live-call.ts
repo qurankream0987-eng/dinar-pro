@@ -36,11 +36,24 @@ export function spokenMoney(text: string): string {
     .replace(/(\d[\d,]*(?:\.\d+)?)(?= (?:دينار|ريال|درهم))/gu, amount);
 }
 
+/** Two sentences at most. A question at the end is kept: without it the caller would not know Jassim is waiting. */
+function briefly(clean: string, most: number): string {
+  const sentences = clean.split(/(?<=[.!؟?])\s+/u);
+  const last = sentences.at(-1)!;
+  const question = sentences.length > 1 && /[؟?]$/u.test(last) && last.length <= most / 2 ? last : "";
+  const room = most - question.length;
+  const first = sentences[0]!;
+  const second = sentences.length > (question ? 2 : 1) ? `${first} ${sentences[1]}` : first;
+  const head = second.length <= room ? second : first.length <= room ? first : clean.slice(0, Math.max(clean.lastIndexOf(" ", room), 1));
+  return `${head} ${question || "والباقي قدامك على الشاشة."}`;
+}
+
 /** What is read aloud: the answer's words, cut at a sentence, with the rest left to the screen. */
-export function spokenAnswer(text: string): string {
+export function spokenAnswer(text: string, most = SPOKEN_CHARS): string {
   const clean = spokenMoney(speakableText(text)).replace(/\s+/gu, " ").trim();
   if (!clean) return ON_SCREEN;
-  if (clean.length <= SPOKEN_CHARS) return clean;
+  if (clean.length <= most) return clean;
+  if (most < SPOKEN_CHARS) return briefly(clean, most);
   const head = clean.slice(0, SPOKEN_CHARS);
   const sentence = Math.max(...[".", "!", "؟", "?"].map((mark) => head.lastIndexOf(`${mark} `)));
   return `${sentence > 80 ? head.slice(0, sentence + 1) : head.slice(0, Math.max(head.lastIndexOf(" "), 1))} والباقي قدامك على الشاشة.`;
@@ -51,7 +64,7 @@ const clock: Clock = { now: () => Date.now(), sleep: (ms) => new Promise((resolv
 
 /** Turns what the voice service heard into chat messages, one at a time. A newer one waits for the
  * work under way, so «خليها 250» changes the search it follows; only a long wait gives the work up. */
-export function liveTurns(chat: LiveChat, time: Clock = clock) {
+export function liveTurns(chat: LiveChat, time: Clock = clock, spokenChars?: number) {
   let current = "";
   // A repeated delivery of one turn must not send the message twice.
   const taken = new Map<string, Promise<string>>();
@@ -74,7 +87,7 @@ export function liveTurns(chat: LiveChat, time: Clock = clock) {
       if (!(await until(() => chat.busy() || chat.reply()?.id !== before, 4_000, id))) return current === id ? NOT_SENT : "";
       if (!(await until(() => !chat.busy(), 70_000, id))) return "";
       const answer = chat.reply();
-      return answer && answer.id !== before ? spokenAnswer(answer.text) : NOT_SENT;
+      return answer && answer.id !== before ? spokenAnswer(answer.text, spokenChars) : NOT_SENT;
   };
   return {
     turn(id: string, text: string): Promise<string> {
@@ -134,7 +147,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
   on.phase("PERMISSION");
   const microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   on.phase("CONNECTING");
-  let call: { url: string; token: string; room: string; maxSeconds: number } | undefined;
+  let call: { url: string; token: string; room: string; maxSeconds: number; spokenChars?: number } | undefined;
   let ended = false;
   let close = () => {};
   const finish = (message?: string) => {
@@ -168,7 +181,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
       void context.close().catch(() => undefined);
       void room.disconnect();
     };
-    const turns = liveTurns(chat);
+    const turns = liveTurns(chat, clock, call.spokenChars);
     const read = (payload: string) => JSON.parse(payload) as { id: string; text: string };
     room.registerRpcMethod("jassim.turn", async ({ payload }) => {
       const { id, text } = read(payload);

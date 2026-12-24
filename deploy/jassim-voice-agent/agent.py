@@ -74,10 +74,17 @@ def call_settings(metadata: str | None) -> dict[str, Any]:
     language = raw.get("language")
     terms = raw.get("keyterms")
     seconds = raw.get("maxSeconds")
+
+    def wait(name: str, least: int, most: int, usual: float) -> float:
+        value = raw.get(name)
+        return float(value) if type(value) is int and least <= value <= most else usual
+
     return {
         "language": language if isinstance(language, str) and re.fullmatch(r"ar(-[A-Z]{2})?", language) else "ar",
         "keyterms": [t for t in terms if isinstance(t, str) and 0 < len(t) <= 40][:70] if isinstance(terms, list) else [],
         "max_seconds": min(seconds, MAX_CALL_SECONDS) if type(seconds) is int and seconds > 0 else 300,
+        "quiet_seconds": wait("quietSeconds", 10, 120, QUIET_SECONDS),
+        "goodbye_seconds": wait("goodbyeSeconds", 5, 60, QUIET_AFTER_ASKING),
     }
 
 
@@ -249,13 +256,13 @@ def smart_interruption() -> bool:
     return host.endswith(".livekit.cloud") and os.environ.get("DINAR_LIVE_SMART_INTERRUPTION", "").strip().lower() != "false"
 
 
-def make_session(stt: Any, tts: Any, vad: Any) -> AgentSession:
+def make_session(stt: Any, tts: Any, vad: Any, quiet_seconds: float = QUIET_SECONDS) -> AgentSession:
     return AgentSession(
         stt=stt,
         tts=tts,
         vad=vad,
         llm=NoModel(),
-        user_away_timeout=QUIET_SECONDS,
+        user_away_timeout=quiet_seconds,
         turn_handling={
             # The model that tells a finished sentence from a pause runs in this process, free, Arabic included.
             "turn_detection": inference.TurnDetector(version="v1-mini"),
@@ -284,7 +291,7 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
         ctx.shutdown(reason="nobody joined")
         return
     budget = Budget(settings["max_seconds"] * CHARS_PER_SECOND_OF_CALL)
-    session = make_session(stt or make_stt(settings), tts or make_tts(), vad or silero.VAD.load())
+    session = make_session(stt or make_stt(settings), tts or make_tts(), vad or silero.VAD.load(), settings["quiet_seconds"])
     timings = Timings()
     voice = JassimVoice(ctx.room, caller.identity, budget, timings)
     watch(session, voice, ctx.room, timings)
@@ -312,7 +319,7 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
 
     async def nobody_there() -> None:
         session.say(STILL_THERE)
-        await asyncio.sleep(QUIET_AFTER_ASKING)
+        await asyncio.sleep(settings["goodbye_seconds"])
         try:
             await asyncio.wait_for(session.say(GOODBYE, allow_interruptions=False).wait_for_playout(), 8)
         except Exception:  # noqa: BLE001 - the call ends whatever happens to the goodbye

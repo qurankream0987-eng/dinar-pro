@@ -79,6 +79,15 @@ test("stop ends only the turn it names", async () => {
   assert.equal(await running, "");
 });
 
+test("brief answers: two sentences at most, and a question Jassim is waiting on is never lost", () => {
+  assert.equal(spokenAnswer("لقيت 3 عروض. أرخصها 250 دينار.", 220), "لقيت 3 عروض. أرخصها 250 دينار.");
+  const extra = "وهذه تفاصيل كثيرة عن الحالة والضمان والتوصيل. ".repeat(8);
+  assert.equal(spokenAnswer(`لقيت 3 عروض. أرخصها 250 دينار. ${extra}`, 220), "لقيت 3 عروض. أرخصها 250 دينار. والباقي قدامك على الشاشة.");
+  assert.equal(spokenAnswer(`لقيت 3 عروض. أرخصها 250 دينار. ${extra}بأي مدينة بدك؟`, 220), "لقيت 3 عروض. أرخصها 250 دينار. بأي مدينة بدك؟");
+  const endless = spokenAnswer("كلمة ".repeat(200), 220);
+  assert.ok(endless.length < 260 && endless.endsWith("كلمة والباقي قدامك على الشاشة."));
+});
+
 test("a long answer is cut at a sentence and points to the screen; a card alone is announced", () => {
   const long = spokenAnswer(Array.from({ length: 30 }, (_, i) => `هذه الجملة رقم ${i} عن العرض.`).join(" "));
   assert.ok(long.length < 460);
