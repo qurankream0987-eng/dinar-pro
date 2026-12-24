@@ -53,7 +53,7 @@ type CapabilityState = "CONFIGURED" | "AVAILABLE" | "HEALTHY" | "UNAVAILABLE";
 
 export type ListingPhotoVisionCapability = {
   capability: "VISION_ANALYSIS";
-  provider: "GROQ";
+  provider: string;
   model: string;
   state: CapabilityState;
   configured: boolean;
@@ -65,7 +65,14 @@ type CachedResult = { expiresAt: number; value: unknown };
 const resultCache = new Map<string, CachedResult>();
 const inFlight = new Map<string, Promise<unknown>>();
 
-function strictSchema() {
+export function photoContent(images: string[]) {
+  return [
+    { type: "text" as const, text: "Review these attached listing photos and return the strict candidate schema." },
+    ...images.map((url) => ({ type: "image_url" as const, image_url: { url } })),
+  ];
+}
+
+export function strictSchema() {
   return {
     type: "object",
     additionalProperties: false,
@@ -101,6 +108,7 @@ function buildPrompt(input: {
   category?: CategoryInput;
   categories: SuggestionInput["categories"];
   imageCount: number;
+  arabicCard?: boolean;
 }) {
   const categories = input.categories.map((category) => ({
     id: category.id,
@@ -121,6 +129,12 @@ function buildPrompt(input: {
     "Use imageIndex from 0 through imageCount-1 for every candidate. Use category as field with its registry id as value. Use title and description for text candidates. Use other field names only from the supplied visibleAttributeFields.",
     "Keep every candidate tentative. Confidence is a rough visual estimate, not proof. Include uncertainty codes whenever evidence is ambiguous or incomplete.",
     "Allowed uncertainty codes: CATEGORY_UNCERTAIN, MODEL_UNCERTAIN, VISIBILITY_LIMITED, CONDITION_NOT_VERIFIABLE, SERVICE_CREDENTIALS_NOT_VERIFIABLE, PARTIAL_IMAGE_COVERAGE, OTHER_DETAILS_NEED_SELLER.",
+    ...(input.arabicCard
+      ? [
+          "Write title and description in Arabic (keep brand and model names as printed). The title names the item with its visible brand, model and colour. The description is one to three short sentences of what is visible. Always suggest title, description and category when an item is identifiable, plus every supplied attribute that is directly visible.",
+          "Never use words about novelty, condition, authenticity or warranty in the title or description; the seller states those.",
+        ]
+      : []),
     `Seller-selected category, if any: ${input.category ? `${input.category.id} — ${input.category.label} (${input.category.resourceType ?? "UNSPECIFIED"})` : "none"}.`,
     `Attached image count: ${input.imageCount}.`,
     `Active categories and visible fields: ${JSON.stringify(categories)}.`,
@@ -206,12 +220,15 @@ export class GroqListingPhotoSuggestionProvider
   private lastFailureAt?: number;
   private hasSucceeded = false;
   private hasAttempted = false;
+  protected readonly providerLabel: string = "GROQ";
+  protected readonly analysesPerHour: number = VISION_RATE_LIMIT_MAX_ANALYSES;
+  protected readonly arabicCard: boolean = false;
   private readonly storage: Pick<ObjectStorageService, "getObjectEntityFile">;
   private readonly rateLimiter: NonNullable<VisionDependencies["rateLimiter"]>;
 
   constructor(
-    private readonly client: OpenAI,
-    private readonly configuration: AIProviderConfiguration,
+    protected readonly client: OpenAI,
+    protected readonly configuration: AIProviderConfiguration,
     dependencies: VisionDependencies = {},
   ) {
     this.storage = dependencies.storage ?? new ObjectStorageService();
@@ -231,7 +248,7 @@ export class GroqListingPhotoSuggestionProvider
           : "CONFIGURED";
     return {
       capability: "VISION_ANALYSIS",
-      provider: "GROQ",
+      provider: this.providerLabel,
       model: this.configuration.requestedModel,
       state,
       configured: true,
@@ -284,16 +301,45 @@ export class GroqListingPhotoSuggestionProvider
     return structuredClone(await request);
   }
 
+  /** One model call for up to three photos; returns the JSON text of strictSchema(). */
+  protected async complete(prompt: string, images: string[], _onCall?: SuggestionInput["onCall"]): Promise<string> {
+    const response = await this.client.chat.completions.create(
+      {
+        model: this.configuration.requestedModel,
+        temperature: 0.1,
+        max_completion_tokens: 1200,
+        messages: [
+          { role: "system", content: prompt },
+          { role: "user", content: photoContent(images) },
+        ],
+        response_format: {
+          type: "json_schema",
+          json_schema: {
+            name: "dinar_vision_seller_candidates",
+            strict: true,
+            schema: strictSchema(),
+          },
+        },
+      },
+      { timeout: 20_000, maxRetries: 0 },
+    );
+    const content = response.choices[0]?.message.content;
+    if (typeof content !== "string")
+      throw new Error("Vision provider returned no structured content.");
+    return content;
+  }
+
   private async analyze(input: {
     imageObjectPaths: string[];
     category?: CategoryInput;
     categories: SuggestionInput["categories"];
     actorId: string;
+    onCall?: SuggestionInput["onCall"];
   }) {
     const decision = await this.rateLimiter(
       [{ scope: "listing-vision-user", value: input.actorId }],
       VISION_RATE_LIMIT_WINDOW_SECONDS,
-      VISION_RATE_LIMIT_MAX_ANALYSES,
+      this.analysesPerHour,
     );
     if (decision) throw new Error("Vision analysis rate limit reached.");
 
@@ -340,42 +386,16 @@ export class GroqListingPhotoSuggestionProvider
     for (const group of groups) {
       const groupPaths = group.map((photo) => photo.imageObjectPath);
       try {
-        const response = await this.client.chat.completions.create(
-          {
-            model: this.configuration.requestedModel,
-            temperature: 0.1,
-            max_completion_tokens: 1200,
-            messages: [
-              { role: "system", content: buildPrompt({
-                category: input.category,
-                categories: input.categories,
-                imageCount: group.length,
-              }) },
-              {
-                role: "user",
-                content: [
-                  { type: "text", text: "Review these attached listing photos and return the strict candidate schema." },
-                  ...group.map((photo) => ({
-                    type: "image_url" as const,
-                    image_url: { url: photo.dataUrl },
-                  })),
-                ],
-              },
-            ],
-            response_format: {
-              type: "json_schema",
-              json_schema: {
-                name: "dinar_vision_seller_candidates",
-                strict: true,
-                schema: strictSchema(),
-              },
-            },
-          },
-          { timeout: 20_000, maxRetries: 0 },
+        const content = await this.complete(
+          buildPrompt({
+            category: input.category,
+            categories: input.categories,
+            imageCount: group.length,
+            arabicCard: this.arabicCard,
+          }),
+          group.map((photo) => photo.dataUrl),
+          input.onCall,
         );
-        const content = response.choices[0]?.message.content;
-        if (typeof content !== "string")
-          throw new Error("Vision provider returned no structured content.");
         const parsed = parseResponse(content);
         successfulGroups += 1;
         const proposedCategory = parsed.suggestions.find(
@@ -405,7 +425,9 @@ export class GroqListingPhotoSuggestionProvider
         for (const candidate of parsed.suggestions) {
           const imageObjectPath = groupPaths[candidate.imageIndex];
           if (!imageObjectPath) continue;
-          allSuggestions.push({ ...candidate, imageObjectPath });
+          // imageIndex stays here: the reader of these candidates accepts exactly these four fields.
+          const { field, value, confidence } = candidate;
+          allSuggestions.push({ field, value, confidence, imageObjectPath });
         }
       } catch (error) {
         firstFailure ??= error;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AiCallRecord } from "../lib/ai-spend";
 import {
   validateCategoryAttributesAgainstSchema,
   type MarketplaceCategorySchema,
@@ -49,7 +50,11 @@ export interface ListingPhotoSuggestionProvider {
       "id" | "label" | "resourceType" | "attributes"
     >[];
     actorId?: string;
+    /** Each paid call actually made, with the usage the provider reported. */
+    onCall?: (call: AiCallRecord) => void;
   }): Promise<unknown>;
+  /** True when every paid call is reported through onCall (none reported = none made). */
+  readonly reportsCalls?: boolean;
 }
 
 /** Test-only adapter for deterministic suggestion and validation coverage. */
@@ -87,6 +92,7 @@ export async function collectListingPhotoSuggestions(input: {
   categories?: readonly MarketplaceCategorySchema[];
   provider?: ListingPhotoSuggestionProvider;
   actorId?: string;
+  onCall?: (call: AiCallRecord) => void;
 }): Promise<ListingPhotoSuggestionResult> {
   if (!input.imageObjectPaths.length)
     return { status: "NO_SUGGESTIONS", suggestions: [] };
@@ -107,6 +113,7 @@ export async function collectListingPhotoSuggestions(input: {
           }),
         ),
         ...(input.actorId ? { actorId: input.actorId } : {}),
+        ...(input.onCall ? { onCall: input.onCall } : {}),
       });
     const envelope = CandidateEnvelope.safeParse(raw);
     const candidates = envelope.success

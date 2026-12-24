@@ -1295,7 +1295,7 @@ function ResultBlock({
           />
         )}
         {block.payload.surface === "SELL" && isDraftReview(block.payload.draftReview) && (
-          <DraftReviewPanel review={block.payload.draftReview} step={block.payload.draftStep} active={Boolean(activeWorkflow)} onSend={onSend} photos={draftPhotos(block.payload.draft)} presentation={block.payload.cardPresentation as DraftPresentation | undefined} />
+          <DraftReviewPanel review={block.payload.draftReview} step={block.payload.draftStep} active={Boolean(activeWorkflow)} onSend={onSend} photos={draftPhotos(block.payload.draft)} presentation={block.payload.cardPresentation as DraftPresentation | undefined} contactPreference={(block.payload.draft as { contactPreference?: string } | undefined)?.contactPreference} />
         )}
         {block.payload.surface === "SELL" && (
           <DraftCardEditor card={block.payload.card as Parameters<typeof DraftCardEditor>[0]["card"]} draftStep={block.payload.draftStep as string | undefined} active={Boolean(activeWorkflow)} />
