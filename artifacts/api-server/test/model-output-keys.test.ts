@@ -30,6 +30,16 @@ test("MT-03 Workers AI calls carry a stable, user-free prefix-cache affinity key
   assert.equal(cloudflarePrefixCacheHeaders(undefined, "x"), undefined);
 });
 
+test("MT-03b DINAR_AI_GATEWAY_ID routes only Cloudflare calls through the gateway, which keeps no text", async () => {
+  const { cloudflareGatewayHeaders } = await import("../src/ai/model-gateway");
+  const cf = "https://api.cloudflare.com/client/v4/accounts/abc/ai/v1";
+  const env = { DINAR_AI_GATEWAY_ID: " jassim " } as NodeJS.ProcessEnv;
+  assert.deepEqual(cloudflareGatewayHeaders(cf, env), { "cf-aig-gateway-id": "jassim", "cf-aig-collect-log-payload": "false", "cf-aig-skip-cache": "true" });
+  assert.equal(cloudflareGatewayHeaders(cf, {} as NodeJS.ProcessEnv), undefined);
+  assert.equal(cloudflareGatewayHeaders("https://openrouter.ai/api/v1", env), undefined);
+  assert.throws(() => cloudflareGatewayHeaders(cf, { DINAR_AI_GATEWAY_ID: "my gateway" } as NodeJS.ProcessEnv), /./);
+});
+
 test("MT-04 an empty canonicalRequest is no request; the reply survives and nothing else is loosened", async () => {
   const { withoutEmptyRequest, ModelTurnOutput } = await import("../src/ai/model-turn");
   const base = { responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "أهلا، كيف أساعدك؟" };
