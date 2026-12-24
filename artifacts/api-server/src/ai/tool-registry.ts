@@ -1,3 +1,4 @@
+import { nearestByMeaning } from "./semantic-recall";
 import type { UniversalCardsPayload } from "@workspace/api-zod/connect";
 import { complementListings, complementNote } from "../lib/complements";
 import { recordAdInterest } from "../lib/ad-interests";
@@ -530,9 +531,27 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
           widenedFromCategory = undefined;
         }
       }
+      // Nothing matches the words at all: the nearest listings by meaning, under the same hard
+      // filters and without paid placement, reported as close rather than matching.
+      let nearMeaning = false;
+      if (!listings.length && input.query) {
+        const ids = await nearestByMeaning(context.market.id, input.query);
+        if (ids.length) {
+          listings = await searchMarketplaceListings(context.market, {
+            search: "",
+            allowedIds: ids,
+            conversational: true,
+            ...(specificFilters ? { category: input.category, categoryId: input.categoryId } : {}),
+            filters: input.filters as SearchFilter[] | undefined,
+            sponsoredPlacement: false,
+            limit: 6,
+          });
+          nearMeaning = listings.length > 0;
+        }
+      }
       const sponsoredIds = listings.filter((item) => item.isSponsored).map((item) => item.id);
       // Contact-first release: real complementary listings after the direct results, labelled.
-      const complements = listings.length && input.query && !broadenedFrom
+      const complements = listings.length && input.query && !broadenedFrom && !nearMeaning
         ? await complementListings(context.market, `${input.query} ${context.userMessage ?? ""}`, new Set(listings.map((item) => item.id)))
         : [];
       // P2: the labelled ad unit stays last, after the organic results and their complements.
@@ -551,6 +570,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
           ...(input.sort ? { sort: input.sort } : {}),
           ...(broadenedFrom ? { broadenedFrom } : {}),
           ...(widenedFromCategory ? { widenedFromCategory } : {}),
+          ...(nearMeaning ? { nearMeaning: true } : {}),
           // Which positions were paid, so a restored result keeps the same labels.
           ...(sponsoredIds.length ? { sponsoredIds } : {}),
         },

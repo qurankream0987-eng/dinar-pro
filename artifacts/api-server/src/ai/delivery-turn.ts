@@ -12,6 +12,7 @@
  * only on confirmation. Settled, expired or superseded previews have their location
  * scrubbed; stored conversation blocks never contain coordinates or address text.
  */
+import { announceOrder } from "../lib/order-events";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gt, inArray, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -428,7 +429,8 @@ export async function applyDeliveryAction(input: {
   market: Market;
   decision: "CONFIRM" | "CANCEL";
 }): Promise<DeliveryActionOutcome> {
-  return db.transaction(async (tx) => {
+  let moved: string | undefined;
+  const outcome = await db.transaction(async (tx) => {
     const [set] = await tx
       .select()
       .from(aiResultSets)
@@ -496,6 +498,7 @@ export async function applyDeliveryAction(input: {
           }
           case "TRANSITION": {
             const result = await transitionDelivery({ ...base, to: action.to, failureReason: action.failureReason }, sp);
+            if (result.changed) moved = action.to;
             return result.changed
               ? action.to === "CANCELLED"
                 ? "أُلغي ترتيب التسليم. الطلب نفسه لم يُلغَ."
@@ -512,6 +515,9 @@ export async function applyDeliveryAction(input: {
       throw error;
     }
   });
+  if (outcome.status === "CONFIRMED" && moved === "OUT_FOR_DELIVERY") announceOrder(outcome.orderId, "picked_up", input.actorId);
+  if (outcome.status === "CONFIRMED" && moved === "FAILED") announceOrder(outcome.orderId, "failed", input.actorId);
+  return outcome;
 }
 
 // ─── Turn ────────────────────────────────────────────────────────────────────

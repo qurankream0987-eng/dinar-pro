@@ -160,6 +160,8 @@ import { taskPlanNotice } from "../ai/task-plan";
 import { executeAiConversationTurn } from "../ai/conversation-runtime";
 import { claimsCompletedAction, claimsUsersCompletedAction, enforceModelAuthority, MODEL_CLAIM_WITHHELD, receiptIdsOf, receiptsForTurn, receiptViews, receiptViewsByIds } from "../ai/action-receipts";
 import { runInTurn } from "../ai/turn-context";
+import { noteOpsSignal } from "../lib/ops-watch";
+import { withTurnReadMemo } from "../lib/turn-read-memo";
 import {
   LISTING_PHOTO_UNCERTAINTIES,
   type ListingPhotoSuggestionProvider,
@@ -2565,6 +2567,13 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
   const modelPreference = input.modelPreference ?? "DEFAULT";
   const turnMetadata = { imageObjectPaths, modelPreference, ...(videoObjectPaths.length ? { videoObjectPaths } : {}), ...(locationDigest ? { locationDigest } : {}) };
   const turnId = randomUUID();
+  // Phase 8: how long the user waited, kept with the message so reports need no extra table.
+  const turnStartedAt = Date.now();
+  let firstTextAt: number | undefined;
+  const turnTiming = () => {
+    const now = Date.now();
+    return { tool: toolName, firstMs: (firstTextAt ?? now) - turnStartedAt, totalMs: now - turnStartedAt };
+  };
   const userMessageId = input.clientMessageId ?? randomUUID();
   let createdAt = new Date();
   let modelToolContinuation: unknown;
@@ -2702,7 +2711,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
     // The card the user has in view, as its opaque reference; only a claim until resolveReference
     // checks it against this conversation, owner, market and the stored result set.
     const surfaceReference = parseCardReferenceToken(input.surfaceRef);
-    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnText(turnMessage, () => executeAiConversationTurn(
+    const runTurn = (turnMessage: string) => runInTurn(userMessageId, () => withTurnReadMemo(() => withTurnText(turnMessage, () => executeAiConversationTurn(
       {
         conversationId: conversation.id,
         currentMessageId: userMessageId,
@@ -2748,12 +2757,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           ));
         },
       },
-    )), surfaceReference ? { surface: surfaceReference } : undefined);
+    ))), surfaceReference ? { surface: surfaceReference } : undefined);
     // G-05: provisional reply text while the model writes; the validated final text replaces it.
     let draftSeq = 0;
     const draftTurn = (message: string) =>
       runCancellableTurn({ turnId: userMessageId, actorId: req.actor!.id, conversationId: conversation.id }, () =>
-        withReplyDraftSink((text) => send(res, { type: "draft", seq: ++draftSeq, text }), () => runTurn(message)));
+        withReplyDraftSink((text) => (firstTextAt ??= Date.now(), send(res, { type: "draft", seq: ++draftSeq, text })), () => runTurn(message)));
     let execution = await draftTurn(runtimeMessage);
     // Photo search: when the distinctive words find nothing, one broader read-only search.
     const broader = visualAnalysis ? visualFallbackTerms(visualAnalysis) : undefined;
@@ -2986,7 +2995,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           .update(conversations)
           .set({ updatedAt: new Date() })
           .where(eq(conversations.id, conversation.id));
-        await tx.update(messages).set({ metadata: completedTurnMetadata }).where(eq(messages.id, userMessageId));
+        await tx.update(messages).set({ metadata: { ...completedTurnMetadata, timing: turnTiming() } }).where(eq(messages.id, userMessageId));
         return row;
       });
       // Comparing, negotiating or reviewing a purchase of a paid placement from the buyer's
@@ -3118,6 +3127,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             ? recommendationText(toolResult.query, toolResult.listings.length)
           : typeof (toolResult.query.buyer as { message?: unknown } | undefined)?.message === "string"
             ? String((toolResult.query.buyer as { message: string }).message)
+          : toolResult.listings.length && toolResult.query.nearMeaning === true
+            ? `لم أجد عروضًا تطابق كلماتك، وهذه ${toolResult.listings.length === 1 ? "أقرب نتيجة" : `أقرب ${toolResult.listings.length} نتائج`} في المعنى داخل جاسم. قد لا تكون ما تريده تمامًا؛ راجع التفاصيل من البطاقات.`
           : toolResult.listings.length && typeof toolResult.query.widenedFromCategory === "string"
             ? `لم أجد عروضًا مطابقة في تصنيف «${toolResult.query.widenedFromCategory}»، فعرضت ${toolResult.listings.length} عروض من تصنيفات أخرى تطابق كلماتك.`
           : toolResult.listings.length && Array.isArray(toolResult.query.broadenedFrom)
@@ -3272,7 +3283,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         .update(conversations)
         .set({ updatedAt: messageCreatedAt })
         .where(eq(conversations.id, conversation.id));
-      await tx.update(messages).set({ metadata: completedTurnMetadata }).where(eq(messages.id, userMessageId));
+      await tx.update(messages).set({ metadata: { ...completedTurnMetadata, timing: turnTiming() } }).where(eq(messages.id, userMessageId));
     });
 
     // Smart store card for the first organic store of this reply (best effort; never fails the turn).
@@ -3332,6 +3343,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           metadata: {
             ...current.metadata,
             turnStatus: addToCartIntent(message) || toolName === "addToCart" ? "uncertain" : "failed",
+            // The user pressing Stop is not a fault; reports leave it out.
+            ...(error instanceof TurnCancelledError ? { stoppedByUser: true } : {}),
           },
         }).where(eq(messages.id, userMessageId));
     });
@@ -3346,6 +3359,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         : error instanceof AIProviderError
           ? "AI_PROVIDER_ERROR"
           : "AI_RUNTIME_ERROR";
+    if (code === "AI_RUNTIME_ERROR") noteOpsSignal("SERVER_ERROR");
 
     req.log.warn(
       {

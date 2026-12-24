@@ -1,3 +1,4 @@
+import { startOpsWatch } from "./lib/ops-watch";
 import app from "./app";
 import { remindPendingConfirmations, sendClosureReminders } from "./lib/order-closure";
 import { logger } from "./lib/logger";
@@ -158,6 +159,8 @@ birdContactSweep.unref();
 startConnectCatalogRefresh();
 // Whop phase 2: one reminder per paid period, three days before it ends (hourly, claim-before-send).
 startRenewalReminderSweep();
+// Phase 7: alerts when errors pile up, and one health report a day (off unless DINAR_OPS_WATCH=on).
+startOpsWatch();
 
 let stopSearchIndexMaintenance: (() => void) | undefined;
 let stopNotificationEmailWorker: (() => void) | undefined;

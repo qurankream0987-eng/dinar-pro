@@ -1304,6 +1304,17 @@ await acceptance("E34", "connected seller promotion and buyer recommendation jou
   const promoted = await publish(browserSeller, { categoryId: "other", category: "أخرى", title: listingTitle, price: "45" });
   await publish(browserSeller, { categoryId: "other", category: "أخرى", title: `ثريا نحاسية ${runId}`, price: "35" });
   await publish(browserSeller, { categoryId: "other", category: "أخرى", title: `ثريا صغيرة ${runId}`, price: "25" });
+  // The older promotion cards were removed on 2026-12-22 (the campaign card has its own journeys:
+  // batch1-ads-ui, jassim-ads-plan-ui); the buyer half needs a listing with a running campaign.
+  const [plan] = await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.categoryId, "other"), eq(promotionProducts.placement, "SEARCH_AND_CHAT")));
+  assert.ok(plan, "a simulated plan exists");
+  await db.insert(listingPromotions).values({
+    id: randomUUID(), listingId: promoted, sellerId: browserSeller.id, marketId: "JO", productId: plan.id,
+    productNameSnapshot: plan.name, categoryIdSnapshot: "other", priceMinorSnapshot: plan.priceMinor,
+    currencyCodeSnapshot: plan.currencyCode, placementSnapshot: "SEARCH_AND_CHAT", durationDaysSnapshot: plan.durationDays,
+    status: "ACTIVE", paymentStatus: "SIMULATION_CAPTURED",
+    startsAt: new Date(Date.now() - 60_000), expiresAt: new Date(Date.now() + 86_400_000),
+  });
   const web = await startDinarBrowserTestWeb();
   const resultPath = `/tmp/dinar-blocke-ui-${runId}.json`;
   let browserError: unknown;

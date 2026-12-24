@@ -1,3 +1,4 @@
+import { lastDayReport } from "../lib/ops-watch";
 import { unavailableCapabilityTurn } from "./capability-honesty";
 import { cartDealsEnabled } from "../lib/commerce-mode";
 import { imageDocumentSurface } from "./image-document-card";
@@ -12,7 +13,9 @@ import { executeContactFirstTurn } from "./contact-first-turns";
 import { executeRequestTurn } from "./request-turns";
 import type { DomainSearchProvider } from "../connect/domains";
 import {
+  draftIsCurrentTask,
   hasResumableListingDraft,
+  statedPrice,
   hasActiveListingDraft,
   isDraftContactChoice,
   hasPendingListingPhotoSuggestions,
@@ -43,7 +46,7 @@ import {
 import { SearchFilterInput, SearchSortInput } from "./search-state";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
-import { aiResultSets, aiUiBlocks, db, messages, offers } from "@workspace/db";
+import { aiResultSets, aiUiBlocks, db, messages, offers , users } from "@workspace/db";
 import { isMarketAvailable, type marketFor } from "../lib/markets";
 import { publishedListingCities, searchMarketplaceListings } from "../lib/marketplace-listings";
 import {
@@ -493,14 +496,17 @@ async function resolveConversationReference(
     if (recent.some((set) => StoredSearchQuery.safeParse(set.query ?? {}).data?.categoryId))
       for (const category of await listMarketplaceCategories())
         categoryNames.set(category.id, [category.label, ...(category.aliases ?? [])].join(" "));
-    const earlier = recent.find((set) => {
+    // The buyer's own words name the search; category names («ايفون» is also an electronics alias)
+    // decide only when no search used those words.
+    const matches = (byCategory: boolean) => recent.find((set) => {
       // The topic may be the current one («خلينا نرجع للجوالات» after a side question): re-running it is still right.
       if (set.expiresAt && set.expiresAt.getTime() <= Date.now()) return false;
       const stored = StoredSearchQuery.safeParse(set.query ?? {});
-      const topic = stored.success ? `${stored.data.search ?? ""} ${stored.data.categoryId ? categoryNames.get(stored.data.categoryId) ?? "" : ""}` : "";
+      const topic = stored.success ? `${stored.data.search ?? ""} ${byCategory && stored.data.categoryId ? categoryNames.get(stored.data.categoryId) ?? "" : ""}` : "";
       const words = contextText(topic).replace(/ى/g, "ي").split(/\s+/u).map(topicStem).filter((word) => word.length >= 3);
       return wanted.some((want) => words.some((word) => word.startsWith(want) || want.startsWith(word)));
     });
+    const earlier = matches(false) ?? matches(true);
     if (earlier) {
       const stored = StoredSearchQuery.safeParse(earlier.query ?? {});
       if (stored.success)
@@ -611,6 +617,8 @@ async function resultReferenceCorrection(conversationId: string, message: string
   const words = foldArabicLetters(stripped).replace(/[؟?!.،,؛;:()«»"']+/gu, " ").split(/\s+/u).filter(Boolean);
   const wants = words.filter((word) => REFERENCE_WANT.test(word)).length;
   const others = words.filter((word) => !REFERENCE_WANT.test(word)).length - 1;
+  // «الأرخص أول», «الأحدث أول»: an order for the list, not the first item of it.
+  if (words.some((word) => /^(?:ال)?(?:ارخص|اغلي|اغلى|احدث|اقدم|اقل|اعلي|اعلى|جديد|قديم)$/u.test(word))) return undefined;
   // Exactly the ordinal, optionally one noun («الطاولة») and a want verb; anything more is a new request.
   if (others > 1 || (!corrected && others === 0 && !wants)) return undefined;
   const [latest] = await db
@@ -743,6 +751,8 @@ async function executeTaskPlanTurn(
   return runStep(plan, first);
 }
 
+const HEALTH_REPORT = /^(?:(?:اعرض|أعرض|هات|اعطني|أعطني|وريني)\s+)?(?:لي\s+)?(?:صحة النظام|تقرير الصحة|تقرير صحة النظام|التقرير اليومي|تقرير اليوم)[؟?.!]*$/u;
+
 export async function executeAiConversationTurn(
   context: {
     conversationId: string;
@@ -805,6 +815,18 @@ export async function executeAiConversationTurn(
     if (photoTurn) {
       options.onToolSelected?.(photoTurn.tool);
       return photoTurn;
+    }
+  }
+  // The owner's health report, for market administrators only; anyone else's words go on as usual.
+  if (HEALTH_REPORT.test(context.message.trim()) && context.actorId && !options.planStep) {
+    const [reader] = await db.select({ role: users.role }).from(users).where(eq(users.id, context.actorId));
+    if (reader?.role === "ADMIN") {
+      options.onToolSelected?.("healthReport");
+      return { tool: "healthReport", version: 1, result: {
+        kind: "SURFACE", surface: "ADVICE", listings: [],
+        query: { kind: "CONVERSATION", ownerId: context.actorId },
+        advice: { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "SERVER" }, prompt: await lastDayReport(),
+      } };
     }
   }
   // Batch 2 (A6): capabilities that do not exist yet answer honestly, before any model or search.
@@ -1445,7 +1467,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     // Jassim Connect G2: a request a connected business can serve («وصّلني من … إلى …»، «احجز موعد»).
     {
       const { executeConnectIntentTurn } = await import("./connect-intent-turn");
-      const routed = await executeConnectIntentTurn({ marketId: context.market.id, message: context.message, actorId: context.actorId, market: context.market as never });
+      const routed = await executeConnectIntentTurn({ conversationId: context.conversationId, marketId: context.market.id, message: context.message, actorId: context.actorId, market: context.market as never });
       if (routed) return routed as never;
     }
     const interaction = displayInteraction(context.message);
@@ -1609,8 +1631,9 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     context.actorId &&
     !context.imageObjectPaths?.length &&
     context.location === undefined &&
-    draftFieldEdit(context.message) &&
-    (await hasResumableListingDraft(context.conversationId))
+    (draftFieldEdit(context.message)
+      ? await hasResumableListingDraft(context.conversationId)
+      : statedPrice(context.message) !== undefined && (await draftIsCurrentTask(context.conversationId)))
   ) {
     const openReview = await openPublishReview({ conversationId: context.conversationId, market: context.market, actorId: context.actorId });
     const result = await listingDraft(context.conversationId, context.message, "SELL", [], options.photoSuggestionProvider, context.actorId);

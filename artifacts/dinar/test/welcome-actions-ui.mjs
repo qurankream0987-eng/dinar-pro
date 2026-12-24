@@ -133,7 +133,9 @@ export async function verifyCartNavigation({ browser, contextFor, openConversati
       const originalAssistant = before.data.messages.find(message => message.actor === 'ASSISTANT');
       await page.getByTestId('message-assistant-' + originalAssistant.id).waitFor({state:'visible'});
       const after = await api('/ai/conversations/' + original);
-      check(JSON.stringify(after.data) === JSON.stringify(before.data), 'closing cart by selecting original conversation preserves its pending state and confirmations');
+      // `retrievedAt` is when this read happened, not stored content.
+      const content = (value) => JSON.stringify(value, (key, item) => key === 'retrievedAt' ? undefined : item);
+      check(content(after.data) === content(before.data), 'closing cart by selecting original conversation preserves its pending state and confirmations');
       check(JSON.stringify((await api('/orders')).data) === JSON.stringify(ordersBefore.data), 'cart navigation creates no order');
       check(JSON.stringify((await api('/cart')).data) === JSON.stringify(cartBefore.data), 'opening and closing cart changes no quantities');
       check(!forbidden.length, 'navigation must never call financial or commerce mutation endpoints');

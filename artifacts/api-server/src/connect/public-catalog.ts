@@ -21,7 +21,7 @@ import { connectWooCartEnabled, readWebsiteCatalog, shopifyCartRefs, wooCartRefs
 import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
 import { PAGE_MAX_BYTES, connectCatalogReadersEnabled, readFailureReason, readShopifyProductsJson, readSitemapProducts, shopifyCurrency } from "./public-readers";
 import { connectUcpEnabled, createUcpCart, discoverUcp, readUcpCatalog, ucpPermalink, type UcpProfile } from "./ucp";
-import { assertConnectAdmin, foldSearchText, searchTokens, type ConnectActor, type ConnectMarket } from "./partners";
+import { assertConnectAdmin, foldSearchText, matchesTokenForms, searchTokenForms, type ConnectActor, type ConnectMarket } from "./partners";
 
 /** One tap to pay on the store's own site, and «أكملت الشراء؟» on return (DINAR_CONNECT_BUY_WINDOW). */
 export function connectBuyWindowEnabled(env: NodeJS.ProcessEnv = process.env) {
@@ -238,7 +238,7 @@ const PUBLIC_PREFIX = "public:";
 /** Listed unverified items matching every query word, as unverified external cards (never internal). */
 export async function publicCatalogCards(market: ConnectMarket, query: string, options: { excludeHosts?: Set<string>; limit: number }): Promise<UniversalCard[]> {
   if (!connectPublicPreviewEnabled() || options.limit <= 0) return [];
-  const tokens = searchTokens(query);
+  const tokens = searchTokenForms(query);
   if (!tokens.length) return [];
   const rows = await db
     .select()
@@ -253,7 +253,7 @@ export async function publicCatalogCards(market: ConnectMarket, query: string, o
     row.items.forEach((item, index) => {
       if (cards.length >= options.limit) return;
       const text = foldSearchText(`${item.title} ${item.description}`);
-      if (!tokens.every((token) => text.includes(token)) || !publicItemUrl(row.hostname, item.targetPath)) return;
+      if (!matchesTokenForms(text, tokens) || !publicItemUrl(row.hostname, item.targetPath)) return;
       const id = `${PUBLIC_PREFIX}${row.id}:${index}`;
       const price = item.price && item.price.currency === market.currencyCode ? item.price : null;
       cards.push({

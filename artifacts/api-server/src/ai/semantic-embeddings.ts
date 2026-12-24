@@ -1,6 +1,6 @@
 /**
  * Step 3 (2026-12-20): the embeddings provider behind hybrid-search.ts. Embeddings come from the
- * owner's OpenRouter or Vercel gateway (DINAR_EMBEDDINGS_ENDPOINT + DINAR_EMBEDDINGS_MODEL, the same
+ * owner's OpenRouter, Vercel or Cloudflare gateway (DINAR_EMBEDDINGS_ENDPOINT + DINAR_EMBEDDINGS_MODEL, the same
  * key as that gateway): no new provider. It only reorders listings the lexical search already
  * admitted, so it can never surface an out-of-market, unpublished or paid item, and any failure
  * leaves the lexical order unchanged. Listing vectors are stored once per text and model
@@ -12,6 +12,7 @@ import { and, asc, desc, eq, gt, gte, inArray, sql } from "drizzle-orm";
 import { db, embeddingUsageDaily, listingEmbeddings, offers } from "@workspace/db";
 import { cosineSimilarity, setSemanticSearchAdapter, type RankedCandidate, type VectorIndexAdapter } from "./hybrid-search";
 import { endpointCredentials } from "./model-gateway";
+import { createSemanticIndex, semanticRecallEnabled, setSemanticRecall } from "./semantic-recall";
 import { redactListingContactText } from "../lib/listing-contact";
 import { logger } from "../lib/logger";
 
@@ -19,7 +20,7 @@ import { logger } from "../lib/logger";
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 
 const MODEL_ID = /^[A-Za-z0-9._:/@-]{1,120}$/;
-const EMBEDDING_ENDPOINTS = new Set(["OPENROUTER", "VERCEL"]);
+const EMBEDDING_ENDPOINTS = new Set(["OPENROUTER", "VERCEL", "CLOUDFLARE"]);
 
 export function embeddingsConfig(env: NodeJS.ProcessEnv = process.env): { endpoint: string; model: string } | undefined {
   const endpoint = env.DINAR_EMBEDDINGS_ENDPOINT?.trim().toUpperCase() ?? "";
@@ -324,6 +325,11 @@ export function registerSemanticSearch(env: NodeJS.ProcessEnv = process.env): bo
   activeBudget = budget;
   const adapter = createListingVectorAdapter({ model: config.model, embed: createEndpointEmbedder(env, undefined, budget) });
   setSemanticSearchAdapter(adapter);
+  if (semanticRecallEnabled(env)) {
+    const index = createSemanticIndex({ model: config.model });
+    setSemanticRecall({ index, embedQuery: (text) => adapter.embedQuery(text) });
+    index.refresh().catch((error) => logger.warn({ event: "semantic_index_failed", code: error instanceof Error ? error.message.slice(0, 40) : "UNKNOWN" }, "semantic index not loaded"));
+  }
   // New and edited listings get their vector within about a minute, before anyone searches for them.
   const sweepMs = boundedInt(env.DINAR_EMBEDDINGS_SWEEP_SECONDS, 60, 15, 3_600) * 1_000;
   const timer = setInterval(() => {

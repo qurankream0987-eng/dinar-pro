@@ -299,12 +299,14 @@ test("UCC-C browsing market: review, confirm, listings and currency follow; old 
   assert.equal(await activeMarket(shopper), "SA", "an expired confirmation cannot execute");
 
   const emirates = await say(shopper, conv, "دينار أريد تصفح عروض الإمارات");
-  assert.equal(controlOf(emirates).view, "CONTROL_NOTICE");
-  assert.equal(controlOf(emirates).tone, "UNAVAILABLE");
-  assert.ok((controlOf(emirates).options ?? []).length >= 1, "available markets offered");
-  await db.insert(markets).values({ id: "QA", countryCode: "QA", countryNameAr: "قطر", countryNameEn: "Qatar", currencyCode: "QAR", currencySymbolAr: "ر.ق", unitPriceMinor: 100, minorUnitScale: 2, isActive: false, status: "COMING_SOON" }).onConflictDoNothing();
+  // Every Arab market is open since launch (migration 0094): the Emirates is a normal choice.
+  assert.equal(payloadOf(emirates).surface, "MARKET_SWITCH_REVIEW", emirates.body);
+  assert.equal(controlOf(emirates).to.marketId, "AE");
+  await say(shopper, conv, "إلغاء");
+  await db.update(markets).set({ isActive: false, status: "COMING_SOON" }).where(eq(markets.id, "QA"));
   const qatar = await say(shopper, conv, "حول سوقي إلى قطر");
   assert.equal(controlOf(qatar).tone, "UNAVAILABLE", qatar.body);
+  assert.ok((controlOf(qatar).options ?? []).length >= 1, "available markets offered");
   assert.equal(await activeMarket(shopper), "SA");
 
   const residence = await say(shopper, conv, "غير بلد إقامتي إلى الأردن");

@@ -123,9 +123,10 @@ test("LR-02 conversation: time, description, newest; a review card each time, no
   const jacketMonth = await publish(cookie, "جاكيت شتوي أسود", "30");
   const lamp = await publish(cookie, "مصباح مكتب", "10");
   await ageDays(jacketWeek, 7);
-  await ageDays(sofaYesterday, 1.2);
+  // Noon yesterday by the UTC+3 calendar the words use; a fixed number of hours is two days ago just after midnight.
+  const startOfToday = Math.floor((Date.now() + 3 * 3_600_000) / DAY) * DAY - 3 * 3_600_000;
+  await ageDays(sofaYesterday, (Date.now() - startOfToday + DAY / 2) / DAY);
   await ageDays(jacketMonth, 35);
-  await ageDays(lamp, 0.01);
   const conv = (await req("/ai/conversations", "POST", {}, cookie)).data.id;
 
   const price = await turn(cookie, conv, "غيّر سعر الجاكيت اللي رفعته قبل أسبوع إلى 8");

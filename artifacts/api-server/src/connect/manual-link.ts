@@ -19,6 +19,7 @@
  *
  * Nothing here creates an order, a payment or an approval, and nothing carries an amount.
  */
+import { announceConnectRequest } from "../lib/order-events";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
@@ -287,7 +288,8 @@ export async function answerManualRequest(token: string, raw: unknown) {
   if (tried === "MISSING") throw connectError(409, "HANDOVER_CODE_REQUIRED", "اطلب رمز التسليم من صاحب الطلب واكتبه");
   if (tried === "WRONG") throw connectError(409, "HANDOVER_CODE_WRONG", "رمز التسليم غير صحيح");
   if (tried === "LOCKED") throw connectError(409, "HANDOVER_LOCKED", "تجاوزت محاولات رمز التسليم؛ لم يُغلق الطلب");
-  return db.transaction(async (tx) => {
+  let answered: { id: string; requesterId: string | null } | undefined;
+  const result = await db.transaction(async (tx) => {
     const row = await byToken(tx, token, true);
     const from = row.status as ManualStatus;
     const allowed = row.purpose === "VERIFICATION" ? (from === "SENT" ? ["ACCEPTED", "DECLINED"] : []) : NEXT[from];
@@ -304,6 +306,7 @@ export async function answerManualRequest(token: string, raw: unknown) {
       await connectAudit(tx, row.partnerId, null, "PROVIDER", "CONNECT_MANUAL_STATUS", { integrationId: row.integrationId, requestId: row.id, from, to: status });
       if (!next) {
         if (row.conversationId) await say(tx, row.conversationId, row.id, status);
+        answered = { id: row.id, requesterId: row.requesterId };
         return { status, closed: true };
       }
       const link = await insertRequest(tx, { integrationId: row.integrationId, partnerId: row.partnerId, purpose: "REQUEST", requesterId: row.requesterId, conversationId: row.conversationId, details: { ...facts, _jassim: { ...jassim, driverId: next.userId, declined } } });
@@ -327,8 +330,11 @@ export async function answerManualRequest(token: string, raw: unknown) {
     }
     await connectAudit(tx, row.partnerId, null, "PROVIDER", "CONNECT_MANUAL_STATUS", { integrationId: row.integrationId, requestId: row.id, from, to: status });
     if (row.conversationId) await say(tx, row.conversationId, row.id, status);
+    if (row.purpose === "REQUEST") answered = { id: row.id, requesterId: row.requesterId };
     return { status, closed: closes };
   });
+  if (answered) announceConnectRequest(answered, status);
+  return result;
 }
 
 /** Latest position only, while the request is out for delivery; cleared when it closes. */

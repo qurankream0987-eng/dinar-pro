@@ -1,5 +1,5 @@
 import { PROHIBITED_ITEM_REFUSAL, publishedProhibitedItem } from "../lib/publication-policy";
-import { AMOUNT_MULTIPLIER_WORD, cardinalWordValue, expandAmountMultipliers, foldArabicLetters, multipliedAmount } from "./arabic-normalization";
+import { AMOUNT_MULTIPLIER_WORD, cardinalWordValue, expandAmountMultipliers, foldArabicLetters, multipliedAmount, normalizeDigits } from "./arabic-normalization";
 import {
   validateCategoryAttributesAgainstSchema,
   type MarketplaceCategorySchema,
@@ -2094,7 +2094,7 @@ export async function listingDraft(
       : undefined;
   // An explicit field edit also reaches a draft that is not the last reply (another answer came in
   // between); bare answers keep the strict rule so they never hijack another conversation.
-  const previous = latestDraft ?? (!guest && draftFieldEdit(message) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
+  const previous = latestDraft ?? (!guest && (draftFieldEdit(message) || (statedPrice(message) !== undefined && (await draftIsCurrentTask(conversationId)))) && !imageObjectPaths.length ? await resumableDraftPayload(conversationId) : undefined);
   // «المنتج التالي» after a product of a multi-product message was published or cancelled.
   if (!guest && !fromBatch && isNextBatchProduct(message) && (!latestDraft || latestDraft.draftStep === "cancelled")) {
     const pending = await pendingSaleBatch(conversationId);
@@ -2211,7 +2211,7 @@ export async function listingDraft(
   // «عدّل السعر», «خليه 15», «بدي أنزلها من 20 إلى 15», «خلّي البداية من 30»: the draft's price (R3E).
   // «لا، خله 14 برو»: a correction of the title's model or number, before any price reading.
   const titleFix = previous?.draft && !imageObjectPaths.length ? correctedDraftTitle(message, (previous.draft as { title?: string }).title) : undefined;
-  const draftEdit = previous?.draft && !imageObjectPaths.length && !draftFieldEdit(message) && !titleFix ? priceEdit(message) : undefined;
+  const draftEdit = previous?.draft && !imageObjectPaths.length && !draftFieldEdit(message) && !titleFix ? priceEdit(message) ?? (latestDraft ? undefined : statedAmount(message)) : undefined;
   if (
     !imageObjectPaths.length &&
     surface !== "SELL" &&
@@ -2562,6 +2562,32 @@ export async function resumableDraftPayload(conversationId: string): Promise<Rec
   const sell = recent.find((block) => block.payload.surface === "SELL");
   if (!sell?.payload.draft) return undefined;
   return ["published", "choose_draft", "cancelled"].includes(String(sell.payload.draftStep ?? "")) ? undefined : sell.payload;
+}
+
+/** «السعر 50», «سعرها 50 دينار»: the whole message states a price, with no verb. */
+export function statedPrice(message: string): number | undefined {
+  const match = normalizeDigits(message).trim().match(/^(?:ال)?سعر(?:ه|ها)?\s*(?:هو|صار|:)?\s*(\d+(?:\.\d+)?)(?:\s*(?:دينار|دنانير|ريال|درهم|جنيه|دولار))?[.!]?$/u);
+  return match ? Number(match[1]) : undefined;
+}
+const statedAmount = (message: string): ReturnType<typeof priceEdit> => {
+  const amount = statedPrice(message);
+  return amount === undefined ? undefined : { amount };
+};
+
+/**
+ * The draft is what the seller is working on when no search results came after it. A stated price
+ * then belongs to the draft even if a question was answered in between; after a search it is a
+ * condition on that search, as before.
+ */
+export async function draftIsCurrentTask(conversationId: string): Promise<boolean> {
+  const recent = await db
+    .select({ blockType: aiUiBlocks.blockType, payload: aiUiBlocks.payload })
+    .from(aiUiBlocks)
+    .where(eq(aiUiBlocks.conversationId, conversationId))
+    .orderBy(desc(aiUiBlocks.createdAt))
+    .limit(25);
+  const last = recent.find((block) => block.payload.surface === "SELL" || block.blockType === "LISTING_RESULTS");
+  return last?.payload.surface === "SELL" && Boolean(last.payload.draft) && !["published", "choose_draft", "cancelled"].includes(String(last.payload.draftStep ?? ""));
 }
 
 export async function hasResumableListingDraft(conversationId: string): Promise<boolean> {

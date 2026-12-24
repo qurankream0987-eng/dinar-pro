@@ -1,3 +1,4 @@
+import { webSearchEnabled } from "./web-research";
 import type { ToolResult } from "./tool-registry";
 
 /**
@@ -23,12 +24,12 @@ const RULES: Array<{ id: UnavailableCapability; pattern: RegExp; answer: string 
   },
   {
     id: "IMAGE_EDITING",
-    pattern: new RegExp(`(?:عد[ّ]?ل|حس[ّ]?ن|نق[ّ]?ي|فلتر|غي[ّ]?ر\\s+لون|لو[ّ]?ن|قص[ّ]?)\\s+(?:لي\\s+)?(?:هذه\\s+|هاي\\s+|هذي\\s+)?${IMAGE}|(?:احذف|أزل|ازل|شيل|امسح)\\s+(?:لي\\s+)?(?:ال)?خلفي[ةه]|(?:remove|edit)\\s+(?:the\\s+)?(?:background|image|photo)`, "iu"),
+    pattern: new RegExp(`(?<!\\p{L})[وف]?ت?(?:عد[ّ]?ل|حس[ّ]?ن|نق[ّ]?ي|فلتر|غي[ّ]?ر\\s+لون|لو[ّ]?ن|قص[ّ]?)\\s+(?:لي\\s+)?(?:هذه\\s+|هاي\\s+|هذي\\s+)?${IMAGE}|(?:احذف|أزل|ازل|شيل|امسح)\\s+(?:لي\\s+)?(?:ال)?خلفي[ةه]|(?:remove|edit)\\s+(?:the\\s+)?(?:background|image|photo)`, "iu"),
     answer: "تعديل الصور (القص، الخلفية، الألوان) غير متاح بعد. البديل: التقط صورة جديدة بإضاءة جيدة وخلفية بسيطة، وعند نشر الإعلان أراجع الصورة معك قبل النشر.",
   },
   {
     id: "IMAGE_GENERATION",
-    pattern: new RegExp(`(?:ارسم|أرسم|اصنع|إصنع|سو[ّ]?ي|ولد|ول[ّ]?د|انشئ|أنشئ|صمم|صم[ّ]?م)\\s+(?:لي\\s+)?${IMAGE}|(?:توليد|انشاء|إنشاء)\\s+${IMAGE}|(?:generate|create|draw)\\s+(?:an?\\s+|me\\s+an?\\s+)?(?:image|picture|logo)`, "iu"),
+    pattern: new RegExp(`(?<!\\p{L})[وف]?ت?(?:ارسم|رسم|أرسم|اصنع|إصنع|سو[ّ]?ي|ولد|ول[ّ]?د|انشئ|أنشئ|صمم|صم[ّ]?م)\\s+(?:لي\\s+)?${IMAGE}|(?:توليد|انشاء|إنشاء)\\s+${IMAGE}|(?:generate|create|draw)\\s+(?:an?\\s+|me\\s+an?\\s+)?(?:image|picture|logo)`, "iu"),
     answer: "توليد الصور غير متاح بعد في جاسم. البديل: صف ما تريده بالكلمات وسأبحث لك عن عروض منشورة بصورها الحقيقية، أو ارفع صورة منتجك عند نشر إعلانك.",
   },
   {
@@ -53,14 +54,15 @@ const RULES: Array<{ id: UnavailableCapability; pattern: RegExp; answer: string 
   },
 ];
 
-/** «أبي أحد يصمم لي شعارًا», «أريد مصمم …»: hiring a person for image work is a service search, not a request to Jassim. */
-const HIRES_SOMEONE = /(?:^|\s)(?:[أا]بي|[أا]بغ[ىي]|[أا]ريد|بدي|[أا]حتاج|محتاج|[أا]بحث\s+عن|[أا]دور(?:\s+على)?)\s+(?:لي\s+)?(?:[أا]حد[اًا]*|حدا|شخص[اًا]*|مصمم[ةه]?|رسام[ةه]?|مصور[ةه]?)(?=\s|$)/u;
+/** The verb must start its word («تصمم», «وصمم»): «مصمم» and «يصمم» name someone else. */
+/** «أبي أحد يصمم لي شعارًا», «أريد مصمم …», «مين يصمم شعارات»: hiring a person for image work is a service search, not a request to Jassim. */
+const HIRES_SOMEONE = /(?:^|\s)(?:[أا]بي|[أا]بغ[ىي]|[أا]ريد|بدي|[أا]حتاج|محتاج|[أا]بحث\s+عن|[أا]دور(?:\s+على)?)\s+(?:لي\s+)?(?:[أا]حد[اًا]*|حدا|شخص[اًا]*|مصمم[ةه]?|رسام[ةه]?|مصور[ةه]?)(?=\s|$)|(?:^|\s)(?:مين|منو|من)\s+(?:اللي\s+)?(?:يصمم|يرسم|يسوي|يعمل|يصور|يعدل|بيصمم|بيرسم|بيعمل)/u;
 
 export function unavailableCapability(message: string): { id: UnavailableCapability; answer: string } | undefined {
   const text = message.replace(/\s+/gu, " ").trim();
   if (!text || text.length > 400) return undefined;
   const hires = HIRES_SOMEONE.test(text);
-  const rule = RULES.find((candidate) => !(hires && (candidate.id === "IMAGE_GENERATION" || candidate.id === "IMAGE_EDITING")) && candidate.pattern.test(text));
+  const rule = RULES.find((candidate) => !(hires && (candidate.id === "IMAGE_GENERATION" || candidate.id === "IMAGE_EDITING")) && !(candidate.id === "DEEP_WEB_SEARCH" && webSearchEnabled()) && candidate.pattern.test(text));
   return rule ? { id: rule.id, answer: rule.answer } : undefined;
 }
 

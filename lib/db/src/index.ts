@@ -26,6 +26,9 @@ export const pool = new Pool({
   // A replica's ceiling on concurrent PostgreSQL backends is a deployment fact, not a guess; the
   // D13 load harness measures what the library default costs under concurrency before it is raised.
   max: readPositiveInt(process.env.DINAR_DB_POOL_MAX) ?? 10,
+  // Unset = no limit, as before. When set, PostgreSQL ends a statement that runs longer, so one
+  // runaway query cannot hold one of the few connections above for ever.
+  statement_timeout: readPositiveInt(process.env.DINAR_DB_STATEMENT_TIMEOUT_MS),
 });
 // pg.Pool emits errors for idle clients; an unhandled error event would terminate the process.
 // Log only the driver code so connection details cannot leak into platform logs.

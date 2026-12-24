@@ -106,7 +106,7 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     id: "embeddings", provider: "Embeddings (عبر OpenRouter أو Vercel AI Gateway)", purpose: "البحث الدلالي (داخل قاعدة البيانات، بلا إضافات)", status: "CONFIGURABLE",
     required10: "OPTIONAL", paid: "USAGE", codeRefs: ["artifacts/api-server/src/ai/semantic-embeddings.ts"],
     fields: [
-      c("DINAR_EMBEDDINGS_ENDPOINT", "البوابة", { options: ["OPENROUTER", "VERCEL"], required: true }),
+      c("DINAR_EMBEDDINGS_ENDPOINT", "البوابة", { options: ["OPENROUTER", "VERCEL", "CLOUDFLARE"], required: true }),
       c("DINAR_EMBEDDINGS_MODEL", "اسم نموذج التضمين", { required: true }),
       c("DINAR_EMBEDDINGS_DAILY_CALL_LIMIT", "سقف الاستدعاءات اليومي (افتراضي 2000)"),
       c("DINAR_EMBEDDINGS_DAILY_TOKEN_LIMIT", "سقف الرموز اليومي (افتراضي 500000)"),
