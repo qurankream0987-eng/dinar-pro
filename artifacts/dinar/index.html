@@ -22,9 +22,28 @@
     <noscript>
       <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />
     </noscript>
+    <!-- The opening picture is drawn with the page itself, before any script. It never waits for anything:
+         src/main.tsx takes it away when the app is drawn, and at 2.6 s it goes by itself. Taps pass through it. -->
+    <style>
+      #jassim-splash { position: fixed; inset: 0; z-index: 2147483000; display: grid; place-content: center; justify-items: center; gap: 18px; pointer-events: none;
+        background: radial-gradient(70% 45% at 50% 46%, #10386a 0, #071a35 55%, #061321 100%); animation: splash-end .3s ease 2.3s both; }
+      #jassim-splash.is-done { animation: splash-end .25s ease both; }
+      #jassim-splash i { position: relative; display: grid; place-items: center; width: 132px; height: 132px; }
+      #jassim-splash i::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 10%, #35d0dc 45%, #f3c14b 85%, transparent);
+        -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); mask: radial-gradient(closest-side, transparent calc(100% - 3px), #000 calc(100% - 2px)); animation: splash-turn .9s linear infinite; }
+      #jassim-splash img { width: 92px; height: 92px; object-fit: contain; animation: splash-in .45s cubic-bezier(.2,.9,.3,1.2) both; }
+      #jassim-splash b { font: 700 26px/1.2 "IBM Plex Sans Arabic", system-ui, sans-serif; color: #f3f8fc; animation: splash-in .45s ease .1s both; }
+      #jassim-splash b span { color: #f3c14b; }
+      @keyframes splash-end { to { opacity: 0; visibility: hidden; } }
+      @keyframes splash-in { from { opacity: 0; transform: scale(.82); } }
+      @keyframes splash-turn { to { transform: rotate(1turn); } }
+      @media (prefers-reduced-motion: reduce) { #jassim-splash i::before, #jassim-splash img, #jassim-splash b { animation: none; } }
+      @media print { #jassim-splash { display: none; } }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="jassim-splash" aria-hidden="true" dir="ltr"><i><img src="%BASE_URL%brand/jassimai-mark-224.webp" alt="" width="92" height="92" /></i><b>Jassim<span>AI</span></b></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
