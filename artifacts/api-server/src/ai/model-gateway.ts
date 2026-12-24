@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
 import { fastCall, writtenStreaming } from "./fast-call";
+import { endsInLoop, withoutOpenRun } from "./broken-answer";
 import type { AnswerProgress } from "./unfinished-answer";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
@@ -18,7 +19,7 @@ export type AIProviderErrorCode =
 /** Why a provider answered without a usable DINAR turn (a model outcome, not a transport fault). */
 /** INCOMPLETE: the provider ended generation for a reason that leaves the call unfinished (DeepSeek `aborted`). */
 /** Disabled, unsupported, and over-context requests are local refusals: nothing was sent to the provider. */
-export type AIResponseDetail = "OUTPUT_LIMIT" | "REFUSAL" | "NO_TOOL_CALL" | "INCOMPLETE" | "DISABLED" | "CIRCUIT_OPEN" | "UNSUPPORTED_OPTION" | "MODEL_IDENTITY_MISMATCH" | "CONTEXT_TOO_LARGE";
+export type AIResponseDetail = "OUTPUT_LIMIT" | "REFUSAL" | "NO_TOOL_CALL" | "INCOMPLETE" | "DISABLED" | "CIRCUIT_OPEN" | "UNSUPPORTED_OPTION" | "MODEL_IDENTITY_MISMATCH" | "CONTEXT_TOO_LARGE" | "REPETITION";
 export const LOCAL_REFUSAL_DETAILS: readonly AIResponseDetail[] = ["DISABLED", "CIRCUIT_OPEN", "UNSUPPORTED_OPTION", "CONTEXT_TOO_LARGE"];
 /** An option this model cannot take (a per-call reasoning effort), refused before any request. */
 function unsupportedOption(provider: AIProvider, model: string): AIProviderError {
@@ -924,9 +925,11 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     onFirstWord?: () => void,
     progress?: AnswerProgress,
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
+    const startedAt = Date.now();
+    const stop = new AbortController();
     const stream = await this.client.chat.completions.create(
       { ...params, stream: true, stream_options: { include_usage: true } },
-      requestOptions,
+      { ...requestOptions, signal: requestOptions.signal ? AbortSignal.any([requestOptions.signal, stop.signal]) : stop.signal },
     );
     let id = "";
     let model = "";
@@ -968,8 +971,15 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
         calls.set(part.index, slot);
         if (progress && part.index === 0) progress.arguments = slot.args;
         if (part.function?.arguments) {
+          // Nothing useful follows a loop, and every further token is paid for: stop here and let the next model answer.
+          if (endsInLoop(slot.args)) {
+            stop.abort();
+            const error = new AIProviderError(this.providerInfo.provider, "INVALID_RESPONSE", this.providerInfo.requestedModel, Date.now() - startedAt, undefined, model || undefined);
+            error.detail = "REPETITION";
+            throw error;
+          }
           const draft = extractReplyDraft(slot.args);
-          if (draft !== undefined) emit(draft);
+          if (draft !== undefined) emit(withoutOpenRun(draft));
         }
       }
     }
