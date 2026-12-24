@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Redirect, Route, Router as WouterRouter, Switch, useLocation } from "wouter";
 import { ErrorBoundary } from "@/components/error-boundary";
-import { AccountProvider } from "./account/Account";
+import { AccountProvider, useAccount } from "./account/Account";
 import { CartProvider } from "./cart/CartContext";
 import { AppShell } from "./features/AppShell";
 import { MarketSheetProvider } from "./features/MarketSelector";
@@ -256,6 +256,15 @@ function Routes() {
   );
 }
 
+const PolicyAcceptanceGate = lazy(() => import("./features/legal/PolicyAcceptanceGate").then((m) => ({ default: m.PolicyAcceptanceGate })));
+/** Reading a policy, and the page that exports or deletes the account, never wait for an acceptance. */
+function PolicyAcceptance() {
+  const [location] = useLocation();
+  const { user } = useAccount();
+  if (!user || isPolicyRoute(location) || location === "/settings") return null;
+  return <Suspense fallback={null}><PolicyAcceptanceGate key={user.id} userId={user.id} /></Suspense>;
+}
+
 function DeferredToaster() {
   const [ready, setReady] = useState(false);
   useEffect(() => {
@@ -288,6 +297,7 @@ export default function App() {
             <MarketSheetProvider>
               <AppShell>
                 <Routes />
+                <PolicyAcceptance />
               </AppShell>
             </MarketSheetProvider>
           </WouterRouter>

@@ -134,7 +134,7 @@ function PolicyDocument({ policyKey }: { policyKey: string }) {
               </span>
               {section.heading}
             </h2>
-            <p className="mt-2 text-base leading-7 text-text-secondary">
+            <p className="mt-2 whitespace-pre-line text-base leading-7 text-text-secondary">
               {section.body}
             </p>
           </section>
