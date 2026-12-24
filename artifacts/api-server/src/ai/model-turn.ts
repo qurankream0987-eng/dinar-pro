@@ -32,6 +32,7 @@ import {
   type ModelMessage,
   type ModelToolDefinition,
   createConversationModelGateway,
+  partnerModelName,
   proposeThroughGateway,
   type ReasoningEffort,
 } from "./model-gateway";
@@ -921,7 +922,7 @@ export async function interpretWithModel(
   const promptPrefixHash = staticPromptPrefixHash(messages);
   const startedAt = Date.now();
   const safeModel = (value: string | undefined) =>
-    value && /^[A-Za-z0-9._:/-]{1,120}$/.test(value) ? value : undefined;
+    value && /^[A-Za-z0-9._:/@-]{1,120}$/.test(value) ? value : undefined;
   const getCallMetadata = (
     call?: ProposedToolCall,
     providerError?: AIProviderError,
@@ -991,7 +992,9 @@ export async function interpretWithModel(
   const inCall = fastCall();
   const answerTool = forCall(message, context) ? callTool(MODEL_TOOL) : MODEL_TOOL;
   const deadline = startedAt + Math.max(50, inCall ? Math.min(timeoutMs, CALL_ANSWER_MS) : timeoutMs);
-  const maxRetries = Math.min(Math.max(Number.isInteger(Number(process.env.DINAR_AI_MAX_RETRIES ?? 1)) ? Number(process.env.DINAR_AI_MAX_RETRIES ?? 1) : 1, 0), 2);
+  // With a partner model, the second attempt is the partner's: asking the same silent model again only adds waiting.
+  const partnered = Boolean(partnerModelName() && gateway.fallback);
+  const maxRetries = partnered ? 0 : Math.min(Math.max(Number.isInteger(Number(process.env.DINAR_AI_MAX_RETRIES ?? 1)) ? Number(process.env.DINAR_AI_MAX_RETRIES ?? 1) : 1, 0), 2);
   const attempts: AiCallRecord[] = [];
   let issuedCalls = 0;
   let active = gateway;
@@ -1011,7 +1014,7 @@ export async function interpretWithModel(
       issuedCalls += 1;
       call = await Promise.race([
         proposeThroughGateway(active, messages, [...(context.modelTools ?? []), answerTool], {
-          ...(inCall ? { firstWordMs: FIRST_WORD_MS } : {}),
+          ...(inCall || (partnered && !onFallback) ? { firstWordMs: FIRST_WORD_MS } : {}),
           signal: controller.signal,
           reasoningEffort: context.reasoningEffort,
         }),

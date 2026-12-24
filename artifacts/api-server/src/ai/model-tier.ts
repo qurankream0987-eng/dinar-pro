@@ -15,7 +15,7 @@
  *
  * Off by default (DINAR_AI_TIERING unset or "off"): the single-model behaviour is unchanged.
  */
-import { gatewayLocallyAvailable, type ConversationModelGateway, type ReasoningEffort } from "./model-gateway";
+import { gatewayLocallyAvailable, partnerModelName, type ConversationModelGateway, type ReasoningEffort } from "./model-gateway";
 import type { ModelFailure } from "./model-turn";
 import { isDecisionUtterance } from "./routing-mode";
 import { normalizeSearch } from "./search-context";
@@ -59,6 +59,9 @@ export function heavyTurnLimit(env: NodeJS.ProcessEnv = process.env): number {
 const ANALYSIS = /(?:^|\s)(?:حلل|حللي|حللّي|تحليل|خطه|خطة|استراتيجيه|استراتيجية|دراسه\s+جدوى|دراسة\s+جدوى|بالتفصيل|خطوه\s+بخطوه|خطوة\s+بخطوة|نقطه\s+التعادل|نقطة\s+التعادل|قارن\s+(?:لي\s+)?بين|من\s+حيث)(?=\s|$)/u;
 // A calculation: three or more figures together with a money/arithmetic term.
 const CALCULATION_TERMS = /(?:^|\s)(?:احسب|احسبلي|حساب|ربح|ربحي|الربح|صافي|نسبه|نسبة|خصم|عموله|عمولة|ضريبه|ضريبة|تكلفه|تكلفة|التكلفه|التكلفة|هامش|مصاريف|يطلع)(?=\s|$)|%/u;
+// With a partner model that is good at it (DINAR_AI_PARTNER_MODEL): a word problem, or a named exercise in logic or mathematics.
+const HOW_MUCH = /(?:^|\s)[وفب]?(?:كم|بكم|قديش|شقد|متي)(?=\s|$)/u;
+const EXERCISE = /(?:^|\s)(?:ال)?(?:لغز|معادل[هة]|معادلات|احتمال|احتمالات|برهن|اثبت|رياضيات|مسال[هة])(?=\s|$)/u;
 const WRITE_VERB = /(?:^|\s)(?:اكتب|اكتبلي|صيغ|صيغلي|صغ|صغلي|جهزلي|جهز)(?=\s|$)/u;
 // Writing is HEAVY only when long-form or multi-variant; one listing's copy is LIGHT.
 const LONG_FORM = /(?:^|\s)(?:حمله|حملة|مقال|سلسله|سلسلة|نسخ|اساليب|أساليب|عده|عدة|خمس|ثلاث|عشر|كامله|كاملة)(?=\s|$)/u;
@@ -93,6 +96,8 @@ export function selectModelTier(
   const text = normalizeSearch(instruction);
   if (ANALYSIS.test(text)) return { tier: "HEAVY", reason: "ANALYSIS" };
   if ((text.match(/\d+(?:[.,]\d+)?/gu) ?? []).length >= 3 && CALCULATION_TERMS.test(text)) return { tier: "HEAVY", reason: "CALCULATION" };
+  if (partnerModelName(env) && (EXERCISE.test(text) || ((text.match(/\d+(?:[.,]\d+)?/gu) ?? []).length >= 3 && HOW_MUCH.test(text))))
+    return { tier: "HEAVY", reason: "CALCULATION" };
   if (WRITE_VERB.test(text) && LONG_FORM.test(text)) return { tier: "HEAVY", reason: "WRITING" };
   if ((instruction.match(/[?؟]/gu) ?? []).length >= 3) return { tier: "HEAVY", reason: "MULTI_QUESTION" };
   // Declared registry fields can only move a default-LIGHT turn to HEAVY, never the reverse, and

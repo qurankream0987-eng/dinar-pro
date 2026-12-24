@@ -50,7 +50,7 @@ import { executeInquiryTurn, sellerEmployeeInquiryModelContext } from "./inquiry
 import { executeNegotiationTurn } from "./negotiation-turn";
 import { ConversationDraft, buildDraftReview, isGeneralRequest } from "./listing-draft";
 import { conversationGuidance } from "./conversation-guidance";
-import { AIProviderError, type ConversationModelGateway, type ReasoningEffort } from "./model-gateway";
+import { partnerModelName, AIProviderError, type ConversationModelGateway, type ReasoningEffort } from "./model-gateway";
 import {
   MAX_TOOL_FEEDBACK_CHARS,
   interpretWithModel,
@@ -1408,8 +1408,9 @@ export async function draftWithClaimGuard(
         outcome = await interpretWithModel(chosen.gateway, message, { ...context, reasoningEffort: chosen.reasoningEffort }, deadlineLeft());
         outcomes.push(outcome);
       }
-    } else if (chosen.heavyKind === "SEPARATE_MODEL" && (outcome.reason === "UNAVAILABLE" || outcome.reason === "QUOTA_LIMITED" || outcome.reason === "NOT_CONFIGURED" || outcome.reason === "CONTEXT_TOO_LARGE")) {
+    } else if (chosen.heavyKind === "SEPARATE_MODEL" && !partnerModelName() && (outcome.reason === "UNAVAILABLE" || outcome.reason === "QUOTA_LIMITED" || outcome.reason === "NOT_CONFIGURED" || outcome.reason === "CONTEXT_TOO_LARGE")) {
       // The separate HEAVY model could not answer (its own fallback included): LIGHT answers once.
+      // A partner's own fallback is LIGHT, which has then already been asked.
       reason = "HEAVY_UNAVAILABLE";
       chosen = gatewayForTier(gateway, "LIGHT", context.reasoningEffort);
       outcome = await interpretWithModel(chosen.gateway, message, { ...context, reasoningEffort: chosen.reasoningEffort }, deadlineLeft());
