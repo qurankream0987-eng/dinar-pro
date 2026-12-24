@@ -2,18 +2,20 @@
  * Voice savings (DINAR_VOICE_SAVINGS=true; off by default): what each account may use of the paid
  * extras in a day and in a month, by plan, and an estimate of what it cost.
  *
- * The numbers below are proposals the owner has not approved. DINAR_MEDIA_QUOTAS replaces any of
+ * The owner approved the numbers below (2026-12-24). DINAR_MEDIA_QUOTAS replaces any of
  * them without a release, e.g. {"FREE":{"callMinutes":3},"BUSINESS_GO":{"webSearches":80}}.
  * Days and months are UTC. Everything is counted before it is bought, and what was not used is returned.
  */
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
-import { accountMediaUsageDaily, db } from "@workspace/db";
+import { accountExtraGrants, accountMediaUsageDaily, db } from "@workspace/db";
 import type { AiPlanTier } from "./ai-usage-policy";
 import { aiPlanFor } from "./business";
 import { logger } from "./logger";
 
 export type MediaKind = "CALL_SECONDS" | "VOICE_MESSAGES" | "READ_ALOUD_CHARS" | "WEB_SEARCHES";
+/** Published listings are counted in the same table and by the same rules (lib/paid-extras.ts). */
+export type CountedKind = MediaKind | "LISTINGS";
 type Env = NodeJS.ProcessEnv;
 
 export const voiceSavingsEnabled = (env: Env = process.env) => env.DINAR_VOICE_SAVINGS?.trim().toLowerCase() === "true";
@@ -55,7 +57,7 @@ const rate = (value: string | undefined, fallback: number) => {
   return Number.isFinite(parsed) && parsed >= 0 && parsed <= 10_000_000 ? parsed : fallback;
 };
 /** Estimated millionths of a dollar for one unit. Hearing, speech and LiveKit for a call; its text turns are in the AI ledger, as voice messages are. */
-function microsPerUnit(kind: MediaKind, env: Env): number {
+function microsPerUnit(kind: CountedKind, env: Env): number {
   if (kind === "CALL_SECONDS") return rate(env.DINAR_LIVE_COST_MICROS_PER_MINUTE, 25_000) / 60;
   if (kind === "READ_ALOUD_CHARS") return rate(env.DINAR_SPEECH_COST_MICROS_PER_1K_CHARS, 40_000) / 1000;
   if (kind === "WEB_SEARCHES") return rate(env.DINAR_WEB_SEARCH_COST_MICROS, 8_000);
@@ -64,36 +66,75 @@ function microsPerUnit(kind: MediaKind, env: Env): number {
 
 const dayOf = (now: Date) => now.toISOString().slice(0, 10);
 
-/** Takes up to `want` units, at least `min`, in one step; the units granted, 0 when `min` does not fit. */
-export async function takeMedia(input: { userId: string; kind: MediaKind; want: number; min?: number; limits: { month: number; day: number }; now?: Date }, env: Env = process.env): Promise<number> {
+const lock = (tx: any, userId: string, kind: CountedKind) => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`media:${userId}:${kind}`}, 0))`);
+const monthRows = (tx: any, userId: string, kind: CountedKind, day: string): Promise<{ day: string; units: number; extraUnits: number }[]> =>
+  tx.select({ day: accountMediaUsageDaily.day, units: accountMediaUsageDaily.units, extraUnits: accountMediaUsageDaily.extraUnits }).from(accountMediaUsageDaily)
+    .where(and(eq(accountMediaUsageDaily.userId, userId), eq(accountMediaUsageDaily.kind, kind), gte(accountMediaUsageDaily.day, `${day.slice(0, 7)}-01`)));
+/** What the plan itself still covers: units paid for with an extra never use it up. */
+function leftOfPlan(rows: { day: string; units: number; extraUnits: number }[], day: string, limits: { month: number; day: number }) {
+  const today = rows.find((row) => row.day === day);
+  return Math.max(0, Math.min(limits.month - rows.reduce((sum, row) => sum + row.units - row.extraUnits, 0), limits.day - (today ? today.units - today.extraUnits : 0)));
+}
+const openGrants = (userId: string, kind: CountedKind, now: Date) => and(eq(accountExtraGrants.userId, userId), eq(accountExtraGrants.kind, kind), gt(accountExtraGrants.validUntil, now), lt(accountExtraGrants.used, accountExtraGrants.units));
+
+/**
+ * Takes up to `want` units, at least `min`, in one step; the units granted, 0 when `min` does not fit.
+ * The plan is used first, then what the account bought, the soonest to expire first.
+ */
+export async function takeMedia(input: { userId: string; kind: CountedKind; want: number; min?: number; limits: { month: number; day: number }; now?: Date; executor?: any }, env: Env = process.env): Promise<number> {
   const { userId, kind, want, limits } = input;
-  const day = dayOf(input.now ?? new Date());
-  return db.transaction(async (tx) => {
+  const now = input.now ?? new Date();
+  const day = dayOf(now);
+  return (input.executor ?? db).transaction(async (tx: any) => {
     // Two calls or tabs of one account wait for each other, so together they cannot pass the limit.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`media:${userId}:${kind}`}, 0))`);
-    const rows = await tx.select({ day: accountMediaUsageDaily.day, units: accountMediaUsageDaily.units }).from(accountMediaUsageDaily)
-      .where(and(eq(accountMediaUsageDaily.userId, userId), eq(accountMediaUsageDaily.kind, kind), gte(accountMediaUsageDaily.day, `${day.slice(0, 7)}-01`)));
-    const month = rows.reduce((sum, row) => sum + row.units, 0);
-    const today = rows.find((row) => row.day === day)?.units ?? 0;
-    const granted = Math.min(want, limits.month - month, limits.day - today);
+    await lock(tx, userId, kind);
+    const planned = Math.min(want, leftOfPlan(await monthRows(tx, userId, kind, day), day, limits));
+    const grants: (typeof accountExtraGrants.$inferSelect)[] = planned < want ? await tx.select().from(accountExtraGrants).where(openGrants(userId, kind, now)).orderBy(asc(accountExtraGrants.validUntil)).for("update") : [];
+    const extra = Math.min(want - planned, grants.reduce((sum, grant) => sum + grant.units - grant.used, 0));
+    const granted = planned + extra;
     if (granted <= 0 || granted < (input.min ?? want)) return 0;
+    let rest = extra;
+    for (const grant of grants) {
+      const part = Math.min(rest, grant.units - grant.used);
+      if (!part) break;
+      rest -= part;
+      await tx.update(accountExtraGrants).set({ used: grant.used + part }).where(and(eq(accountExtraGrants.purchaseId, grant.purchaseId), eq(accountExtraGrants.kind, kind)));
+    }
     const cost = Math.round(granted * microsPerUnit(kind, env));
-    await tx.insert(accountMediaUsageDaily).values({ userId, day, kind, units: granted, estimatedCostMicros: cost }).onConflictDoUpdate({
+    await tx.insert(accountMediaUsageDaily).values({ userId, day, kind, units: granted, extraUnits: extra, estimatedCostMicros: cost }).onConflictDoUpdate({
       target: [accountMediaUsageDaily.userId, accountMediaUsageDaily.day, accountMediaUsageDaily.kind],
-      set: { units: sql`${accountMediaUsageDaily.units} + ${granted}`, estimatedCostMicros: sql`${accountMediaUsageDaily.estimatedCostMicros} + ${cost}`, updatedAt: new Date() },
+      set: { units: sql`${accountMediaUsageDaily.units} + ${granted}`, extraUnits: sql`${accountMediaUsageDaily.extraUnits} + ${extra}`, estimatedCostMicros: sql`${accountMediaUsageDaily.estimatedCostMicros} + ${cost}`, updatedAt: new Date() },
     });
     return granted;
   });
 }
 
-/** Gives back units that were taken on `day` and not used. */
-export async function returnMedia(userId: string, kind: MediaKind, units: number, day = dayOf(new Date()), env: Env = process.env): Promise<void> {
+/** Gives back units that were taken on `day` and not used: what was bought first, then the plan's own. */
+export async function returnMedia(userId: string, kind: CountedKind, units: number, day = dayOf(new Date()), env: Env = process.env, executor: any = db): Promise<void> {
   if (units <= 0) return;
-  await db.update(accountMediaUsageDaily).set({
-    units: sql`greatest(0, ${accountMediaUsageDaily.units} - ${units})`,
-    estimatedCostMicros: sql`greatest(0, ${accountMediaUsageDaily.estimatedCostMicros} - ${Math.round(units * microsPerUnit(kind, env))})`,
-    updatedAt: new Date(),
-  }).where(and(eq(accountMediaUsageDaily.userId, userId), eq(accountMediaUsageDaily.day, day), eq(accountMediaUsageDaily.kind, kind)));
+  await executor.transaction(async (tx: any) => {
+    await lock(tx, userId, kind);
+    const here = and(eq(accountMediaUsageDaily.userId, userId), eq(accountMediaUsageDaily.day, day), eq(accountMediaUsageDaily.kind, kind));
+    const [row] = await tx.select().from(accountMediaUsageDaily).where(here);
+    if (!row) return;
+    const back = Math.min(units, row.units);
+    let extra = Math.min(back, row.extraUnits);
+    await tx.update(accountMediaUsageDaily).set({
+      units: row.units - back,
+      extraUnits: row.extraUnits - extra,
+      estimatedCostMicros: sql`greatest(0, ${accountMediaUsageDaily.estimatedCostMicros} - ${Math.round(units * microsPerUnit(kind, env))})`,
+      updatedAt: new Date(),
+    }).where(here);
+    if (!extra) return;
+    const grants: (typeof accountExtraGrants.$inferSelect)[] = await tx.select().from(accountExtraGrants)
+      .where(and(eq(accountExtraGrants.userId, userId), eq(accountExtraGrants.kind, kind), gt(accountExtraGrants.used, 0))).orderBy(desc(accountExtraGrants.validUntil)).for("update");
+    for (const grant of grants) {
+      const part = Math.min(extra, grant.used);
+      if (!part) break;
+      extra -= part;
+      await tx.update(accountExtraGrants).set({ used: grant.used - part }).where(and(eq(accountExtraGrants.purchaseId, grant.purchaseId), eq(accountExtraGrants.kind, kind)));
+    }
+  });
 }
 
 /** The limits of the account's own plan, read from its live subscription. */
@@ -121,12 +162,11 @@ export async function withinMediaQuota<T>(input: { userId: string; market: { id:
   }
 }
 
-/** Whether any of this month's (and today's) allowance is left; reads only. */
-export async function mediaLeft(userId: string, kind: MediaKind, limits: { month: number; day: number }, now = new Date()): Promise<number> {
+/** What is left of this month's (and today's) allowance, with what was bought; reads only. */
+export async function mediaLeft(userId: string, kind: CountedKind, limits: { month: number; day: number }, now = new Date()): Promise<number> {
   const day = dayOf(now);
-  const rows = await db.select({ day: accountMediaUsageDaily.day, units: accountMediaUsageDaily.units }).from(accountMediaUsageDaily)
-    .where(and(eq(accountMediaUsageDaily.userId, userId), eq(accountMediaUsageDaily.kind, kind), gte(accountMediaUsageDaily.day, `${day.slice(0, 7)}-01`)));
-  return Math.max(0, Math.min(limits.month - rows.reduce((sum, row) => sum + row.units, 0), limits.day - (rows.find((row) => row.day === day)?.units ?? 0)));
+  const [extra] = await db.select({ left: sql<number>`coalesce(sum(${accountExtraGrants.units} - ${accountExtraGrants.used}), 0)::int` }).from(accountExtraGrants).where(openGrants(userId, kind, now));
+  return leftOfPlan(await monthRows(db, userId, kind, day), day, limits) + (extra?.left ?? 0);
 }
 
 /** Operators: this month's use and estimated cost, the costliest accounts first. Ids and numbers only. */
@@ -136,7 +176,7 @@ export async function mediaUsageReport(now = new Date(), limit = 50) {
   const of = (kind: MediaKind) => sql<number>`coalesce(sum(${accountMediaUsageDaily.units}) filter (where ${accountMediaUsageDaily.kind} = ${kind}), 0)::float8`;
   const accounts = await db.select({
     userId: accountMediaUsageDaily.userId, callSeconds: of("CALL_SECONDS"), voiceMessages: of("VOICE_MESSAGES"), readAloudChars: of("READ_ALOUD_CHARS"), webSearches: of("WEB_SEARCHES"), estimatedCostMicros: cost,
-  }).from(accountMediaUsageDaily).where(gte(accountMediaUsageDaily.day, from)).groupBy(accountMediaUsageDaily.userId).orderBy(desc(cost)).limit(limit);
+  }).from(accountMediaUsageDaily).where(and(gte(accountMediaUsageDaily.day, from), ne(accountMediaUsageDaily.kind, "LISTINGS"))).groupBy(accountMediaUsageDaily.userId).orderBy(desc(cost)).limit(limit);
   const [total] = await db.select({ estimatedCostMicros: sql<number>`coalesce(${cost}, 0)::float8` }).from(accountMediaUsageDaily).where(gte(accountMediaUsageDaily.day, from));
   return { from, estimatedCostMicros: total?.estimatedCostMicros ?? 0, accounts };
 }

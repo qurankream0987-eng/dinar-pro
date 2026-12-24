@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { deflateSync, constants as zlibConstants, createDeflate } from "node:zlib";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { catalogImports, db, offers, pool } from "@workspace/db";
+import { accountMediaUsageDaily, catalogImports, db, offers, pool } from "@workspace/db";
 import { ObjectStorageService, ObjectNotFoundError } from "../src/lib/objectStorage";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, installMemoryUploadEndpoint, resolveUploadedPhotos } from "./listing-photo-fixture";
@@ -176,8 +176,13 @@ await test("LC-01 export: the merchant's imports (file name, products as read, s
   const mine = await upload(owner, "منيو التصدير.pdf", imagesPdf);
   assert.equal(mine.status, 201, mine.raw);
   const ready = await completeForPublication(owner, mine.data);
+  // A full monthly listing limit never stops a product imported from a PDF, and it is not counted.
+  process.env.DINAR_LISTING_LIMITS = "true";
+  await db.insert(accountMediaUsageDaily).values({ userId: owner.id, day: new Date().toISOString().slice(0, 10), kind: "LISTINGS", units: 100 });
   const approved = await send(owner, ready, { type: "APPROVE", sharePhone: true, itemIds: [ready.items.find((i: any) => !i.blockers.length && !i.duplicate).id] });
+  delete process.env.DINAR_LISTING_LIMITS;
   assert.equal(approved.status, 200, approved.raw);
+  assert.equal((await db.select().from(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, owner.id)))[0]!.units, 100);
   assert.equal((await upload(stranger, "stranger.pdf", textPdf("Stranger Lamp ..... 4.000 JOD"))).status, 201);
 
   const summary = await request("/account/privacy", "GET", undefined, owner.cookie);

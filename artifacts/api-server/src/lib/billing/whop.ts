@@ -1,4 +1,4 @@
-import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../promotion-billing";
+import { registerPromotionBillingProvider, unregisterPromotionBillingProvider, type PromotionCheckoutRequest } from "../promotion-billing";
 /**
  * Whop billing adapter for JassimAI subscriptions (Jassim Go / Pro / Business) — prepared, off by
  * default. Built against Whop's current docs (docs.whop.com, read 2026-11-13) and the official
@@ -170,6 +170,11 @@ export const metadataPromotion = (metadata: Record<string, unknown> | null | und
   const value = metadata?.jassim_promotion_id;
   return metadata?.kind === "JASSIM_PROMOTION" && typeof value === "string" && /^[0-9a-f-]{36}$/.test(value) ? value : undefined;
 };
+/** A one-time extra (lib/paid-extras.ts) names its purchase. */
+const metadataExtra = (metadata: Record<string, unknown> | null | undefined) => {
+  const value = metadata?.jassim_extra_id;
+  return metadata?.kind === "JASSIM_EXTRA" && typeof value === "string" && /^[0-9a-f-]{36}$/.test(value) ? value : undefined;
+};
 const metadataUser = (metadata: Record<string, unknown> | null | undefined) => (typeof metadata?.jassim_user_id === "string" ? metadata.jassim_user_id : undefined);
 
 export class WhopUnavailableError extends Error {
@@ -291,23 +296,23 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
    * Jassim Ads: a one-time checkout for one promotion at the server's snapshot price. The plan is
    * created inline (no price lives in Whop beforehand); metadata ties the payment to the campaign.
    */
-  async function createPromotionCheckout(input: { promotionId: string; userId: string; currencyCode: string; priceMinor: number; scale: number; productRef: string; title: string }) {
+  async function createPromotionCheckout(input: PromotionCheckoutRequest, extra = false) {
     const major = input.priceMinor / 10 ** input.scale;
     let response;
     try {
       response = await transport({
         method: "POST",
         path: "/checkout_configurations",
-        idempotencyKey: `jassim-promotion-${input.promotionId}`,
+        idempotencyKey: `jassim-${extra ? "extra" : "promotion"}-${input.promotionId}`,
         body: {
           plan: {
             company_id: config.accountId,
             currency: input.currencyCode.toLowerCase(),
             plan_type: "one_time",
             initial_price: Number(major.toFixed(input.scale)),
-            product: { external_identifier: `jassim-promotion-${input.productRef}`.slice(0, 120), title: input.title.slice(0, 80) },
+            product: { external_identifier: `jassim-${extra ? "extra" : "promotion"}-${input.productRef}`.slice(0, 120), title: input.title.slice(0, 80) },
           },
-          metadata: { kind: "JASSIM_PROMOTION", jassim_promotion_id: input.promotionId, jassim_user_id: input.userId },
+          metadata: { ...(extra ? { kind: "JASSIM_EXTRA", jassim_extra_id: input.promotionId } : { kind: "JASSIM_PROMOTION", jassim_promotion_id: input.promotionId }), jassim_user_id: input.userId },
           ...(config.redirectUrl ? { redirect_url: config.redirectUrl } : {}),
         },
       });
@@ -332,9 +337,9 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
    * cycle). Only facts Whop's own API returned are passed; the domain decides the campaign.
    */
   async function promotion(event: Omit<WhopPromotionEvent, "accountId">): Promise<WhopWebhookResult> {
-    const { applyPromotionProviderEvent } = await import("../promotion-payments");
     const payment = event.payment;
-    return applyPromotionProviderEvent({
+    const apply = metadataExtra(payment.metadata) ? (await import("../paid-extras")).applyExtraProviderEvent : (await import("../promotion-payments")).applyPromotionProviderEvent;
+    return apply({
       providerKey: WHOP_PROVIDER_KEY,
       eventId: event.eventId,
       type: event.type,
@@ -383,7 +388,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
     if (type === "payment.succeeded" || type === "payment.failed") {
       if (!objectId?.startsWith("pay_")) return recordOnly(verified.id, type, digest, "REJECTED", "MALFORMED_BODY");
       const payment = await get<WhopPayment>(`/payments/${encodeURIComponent(objectId)}`);
-      const promotionId = metadataPromotion(payment.metadata);
+      const promotionId = metadataPromotion(payment.metadata) ?? metadataExtra(payment.metadata);
       if (promotionId) return promotion({ eventId: verified.id, type: type === "payment.succeeded" ? "PAID" : "FAILED", eventType: type, digest, promotionId, payment });
       const subscriptionId = metadataSubscription(payment.metadata);
       if (!subscriptionId) return recordOnly(verified.id, type, digest, "IGNORED", "NOT_A_JASSIM_SUBSCRIPTION");
@@ -454,7 +459,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
       if (!objectId || !paymentId?.startsWith("pay_")) return recordOnly(verified.id, type, digest, "REJECTED", "MALFORMED_BODY");
       if (refund.status !== "succeeded") return recordOnly(verified.id, type, digest, "IGNORED", "REFUND_NOT_SUCCEEDED");
       const payment = await get<WhopPayment>(`/payments/${encodeURIComponent(paymentId)}`);
-      const refundPromotion = metadataPromotion(payment.metadata);
+      const refundPromotion = metadataPromotion(payment.metadata) ?? metadataExtra(payment.metadata);
       if (refundPromotion) return promotion({ eventId: verified.id, type: "REFUNDED", eventType: type, digest, promotionId: refundPromotion, payment });
       const subscriptionId = metadataSubscription(payment.metadata);
       if (!subscriptionId) return recordOnly(verified.id, type, digest, "IGNORED", "NOT_A_JASSIM_SUBSCRIPTION");
@@ -485,7 +490,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
           if (error instanceof WhopUnavailableError && error.message === "Whop 404") return undefined;
           throw error;
         });
-        const disputedPromotion = payment ? metadataPromotion(payment.metadata) : undefined;
+        const disputedPromotion = payment ? metadataPromotion(payment.metadata) ?? metadataExtra(payment.metadata) : undefined;
         if (disputedPromotion && payment) return promotion({ eventId: verified.id, type: "DISPUTED", eventType: type, digest, promotionId: disputedPromotion, payment });
       }
       logger.warn({ event: "whop_dispute", type }, "Whop dispute received for review");
@@ -509,7 +514,8 @@ export function installWhopBilling(config: WhopConfig, transport?: WhopTransport
     key: WHOP_PROVIDER_KEY,
     displayName: "Whop",
     currencies: WHOP_PROMOTION_CURRENCIES,
-    createCheckout: adapter.createPromotionCheckout,
+    createCheckout: (input) => adapter.createPromotionCheckout(input),
+    createExtraCheckout: (input) => adapter.createPromotionCheckout(input, true),
     checkoutUrl: adapter.promotionCheckoutUrl,
   });
   active = adapter;

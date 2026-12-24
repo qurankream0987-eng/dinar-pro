@@ -9,7 +9,7 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, count, eq } from "drizzle-orm";
-import { buyerDemandRequests, businessProfiles, commercialLedger, connectIntegrations, connectOffers, connectPartners, connectSites, db, demandMatchNotices, listingPromotions, marketAudit, markets, offers, pool, users } from "@workspace/db";
+import { accountMediaUsageDaily, buyerDemandRequests, businessProfiles, commercialLedger, connectIntegrations, connectOffers, connectPartners, connectSites, db, demandMatchNotices, listingPromotions, marketAudit, markets, offers, pool, users } from "@workspace/db";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { resolveMarket } from "../src/lib/markets";
 import { changePromotion } from "../src/lib/promotions";
@@ -162,6 +162,24 @@ test("CI-07 importing is free and leaves website checkout off; HYBRID imports th
   assert.equal(view.data.participation.nativeCatalogCheckout.enabled, false);
   assert.equal(view.data.participation.internalSale.enabled, true);
   assert.equal(view.data.registrationFeeMinor, 0);
+});
+
+test("CI-07b a full monthly listing limit stops an ordinary listing, never a connected store's product", async () => {
+  process.env.DINAR_LISTING_LIMITS = "true";
+  try {
+    await db.insert(accountMediaUsageDaily).values({ userId: owner.id, day: new Date().toISOString().slice(0, 10), kind: "LISTINGS", units: 100 });
+    const { confirm: _c, expectedSourceVersion: _v, expectedPriceMinor: _p, sharePhone: _s, ...rest } = ownerInput as Record<string, unknown>;
+    const ordinary = await request("/listings", "POST", { ...rest, title: "سماعة أبيعها بنفسي", description: "سماعة مستعملة نظيفة أبيعها بنفسي", category: "إلكترونيات", categoryId: "electronics", unitPrice: "10.000", contactSharing: { phone: true, whatsapp: false } }, owner.cookie);
+    assert.equal(ordinary.status, 409, ordinary.raw);
+    assert.match(ordinary.raw, /LISTING_LIMIT_REACHED/);
+    const third = await offer({ title: "كيبل شحن من المتجر", description: "كيبل شحن أصلي بعلبته من متجري الإلكتروني", priceMinor: 3_000 });
+    const imported = await request(path(third), "POST", { ...ownerInput, expectedPriceMinor: 3_000 }, owner.cookie);
+    assert.equal(imported.data.result, "CREATED", imported.raw);
+    const [row] = await db.select({ units: accountMediaUsageDaily.units }).from(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, owner.id));
+    assert.equal(row!.units, 100);
+  } finally {
+    delete process.env.DINAR_LISTING_LIMITS;
+  }
 });
 
 test("CI-08 Connect + «جاسم روح بيع لي»: an imported product matches saved demand for exactly 10 days — exact, partial, none, opted-out, expired, wrong market, cancellation", async () => {

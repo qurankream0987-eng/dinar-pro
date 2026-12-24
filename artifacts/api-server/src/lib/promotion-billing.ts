@@ -60,6 +60,8 @@ export interface PromotionBillingProvider {
   currencies: ReadonlySet<string>;
   createCheckout(input: PromotionCheckoutRequest): Promise<{ checkoutId: string; checkoutUrl: string }>;
   checkoutUrl(checkoutId: string): Promise<string>;
+  /** A one-time purchase for an account (lib/paid-extras.ts); `promotionId` carries its purchase id. */
+  createExtraCheckout?(input: PromotionCheckoutRequest): Promise<{ checkoutId: string; checkoutUrl: string }>;
 }
 
 const providers = new Map<string, PromotionBillingProvider>();

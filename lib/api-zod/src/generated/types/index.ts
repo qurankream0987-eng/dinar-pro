@@ -7,6 +7,8 @@
  */
 
 export * from './accountEmailStatus';
+export * from './accountExtraCheckoutInput';
+export * from './accountExtraCheckoutInputProduct';
 export * from './adminDispute';
 export * from './adminDisputeResolutionResult';
 export * from './adminDisputeResolutionResultDisputeStatus';
