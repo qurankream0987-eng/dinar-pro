@@ -168,6 +168,17 @@ export function withoutTolerated(raw: unknown): unknown {
   return Object.fromEntries(entries.filter(([key, value]) => !(TOLERATED_UNDECLARED_KEYS.has(key) && (typeof value === "string" || typeof value === "number"))));
 }
 
+/**
+ * An empty canonicalRequest means there is none (Gemma 4 sends "" or one stray character instead
+ * of leaving it out), so it is dropped and the turn's own reply survives. It is the only field
+ * treated so: an empty reply, a wrong type or an overlong request is still refused.
+ */
+export function withoutEmptyRequest(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const { canonicalRequest, ...rest } = raw as Record<string, unknown>;
+  return typeof canonicalRequest === "string" && canonicalRequest.trim().length < 2 ? rest : raw;
+}
+
 /** Names of undeclared keys for the log only (bounded, sanitized): which extras a model adds, never their values. */
 export function undeclaredKeyNames(issue: { keys?: unknown }): string {
   const keys = Array.isArray(issue.keys) ? issue.keys : [];
@@ -1133,7 +1144,7 @@ export async function interpretWithModel(
     recordResult(false, "MALFORMED", call);
     return { ok: false, reason: "MALFORMED", modelCall: getCallMetadata(call) };
   }
-  const clamped = clampAdvisoryFields(withoutTolerated(withoutNullFields(raw)));
+  const clamped = clampAdvisoryFields(withoutEmptyRequest(withoutTolerated(withoutNullFields(raw))));
   raw = clamped.value;
   const action = (raw as { suggestedAction?: unknown } | null)?.suggestedAction;
   if (action !== undefined && !(SUGGESTED_ACTIONS as readonly unknown[]).includes(action)) {

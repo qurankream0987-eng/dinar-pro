@@ -29,3 +29,26 @@ test("MT-03 Workers AI calls carry a stable, user-free prefix-cache affinity key
   assert.equal(cloudflarePrefixCacheHeaders("https://openrouter.ai/api/v1", "x"), undefined);
   assert.equal(cloudflarePrefixCacheHeaders(undefined, "x"), undefined);
 });
+
+test("MT-04 an empty canonicalRequest is no request; the reply survives and nothing else is loosened", async () => {
+  const { withoutEmptyRequest, ModelTurnOutput } = await import("../src/ai/model-turn");
+  const base = { responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "أهلا، كيف أساعدك؟" };
+  for (const canonicalRequest of ["", "   ", "-"]) {
+    assert.equal(ModelTurnOutput.safeParse({ ...base, canonicalRequest }).success, false);
+    const parsed = ModelTurnOutput.parse(withoutEmptyRequest({ ...base, canonicalRequest }));
+    assert.equal(parsed.conversationalReply, base.conversationalReply);
+    assert.equal("canonicalRequest" in parsed, false);
+  }
+  const real = { ...base, canonicalRequest: "ابحث عن جوال" };
+  assert.equal(withoutEmptyRequest(real), real);
+  assert.equal(ModelTurnOutput.safeParse(withoutEmptyRequest({ ...base, canonicalRequest: 5 })).success, false);
+  assert.equal(ModelTurnOutput.safeParse(withoutEmptyRequest({ ...base, canonicalRequest: "ا".repeat(161) })).success, false);
+  assert.equal(ModelTurnOutput.safeParse(withoutEmptyRequest({ ...base, canonicalRequest: "", conversationalReply: "" })).success, false);
+  // The whole call, as in a real turn: the model's own answer is used, not a server substitute.
+  const { interpretWithModel } = await import("../src/ai/model-turn");
+  const turn = await interpretWithModel({
+    providerInfo: { provider: "OPENAI_COMPATIBLE", requestedModel: "fixture/empty-request" },
+    proposeToolCall: async () => ({ id: "fixture", name: "dinarConversationTurn", arguments: JSON.stringify({ ...base, canonicalRequest: "" }) }),
+  } as never, "كيف حالك؟", {});
+  assert.equal(turn.ok, true);
+});
