@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { db, markets, pool } from "@workspace/db";
+import { countAr } from "../src/lib/arabic-count";
 import { draftFieldEdit, statedQuantity } from "../src/ai/draft-field-edit";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -94,6 +95,21 @@ await test("edit the draft at any point; the current question is not lost", asyn
   assert.equal(city.draft.city, "إربد");
   assert.equal(city.draft.unitPrice, "280");
   assert.equal(city.draft.availableQuantity, "2");
+});
+
+await test("a bare «نعم» or «تمام» while drafting is never written into the description", async () => {
+  const actor = await seller();
+  const start = await say(actor, "بدي أبيع طاولة خشب بلون بني غامق");
+  assert.equal(start.surface, "SELL");
+  for (const answer of ["نعم", "تمام!"]) {
+    const after = await say(actor, answer);
+    assert.doesNotMatch(String(after.draft.description ?? ""), /نعم|تمام/u, answer);
+  }
+});
+
+await test("counts read as Arabic says them", () => {
+  const forms = { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" };
+  assert.deepEqual([1, 2, 3, 10, 11, 24, 100, 103].map((n) => countAr(n, forms)), ["عرضًا واحدًا", "عرضين", "3 عروض", "10 عروض", "11 عرضًا", "24 عرضًا", "100 عرضًا", "103 عروض"]);
 });
 
 await test("an explicit edit resumes the draft after another reply came in between", async () => {

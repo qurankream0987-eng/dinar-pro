@@ -1,3 +1,4 @@
+import { countAr } from "../lib/arabic-count";
 import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
 import { CountryLegalReadinessError } from "../lib/country-legal-readiness";
@@ -1542,7 +1543,7 @@ router.post("/ai/preview", async (req, res) => {
     query: reference ? previous : query,
     searchState: activeSearchState,
     body: listings.length
-      ? `وجدت ${listings.length} نتيجة في سوقك.`
+      ? `وجدت ${countAr(listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في سوقك.`
       : "لم أجد عروضًا مطابقة في السوق الحالي. جرّب اسم المنتج ومواصفاته. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.",
     blocks: [
       {
@@ -3131,15 +3132,15 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           : toolResult.listings.length && toolResult.query.nearMeaning === true
             ? `لم أجد عروضًا تطابق كلماتك، وهذه ${toolResult.listings.length === 1 ? "أقرب نتيجة" : `أقرب ${toolResult.listings.length} نتائج`} في المعنى داخل جاسم. قد لا تكون ما تريده تمامًا؛ راجع التفاصيل من البطاقات.`
           : toolResult.listings.length && typeof toolResult.query.widenedFromCategory === "string"
-            ? `لم أجد عروضًا مطابقة في تصنيف «${toolResult.query.widenedFromCategory}»، فعرضت ${toolResult.listings.length} عروض من تصنيفات أخرى تطابق كلماتك.`
+            ? `لم أجد عروضًا مطابقة في تصنيف «${toolResult.query.widenedFromCategory}»، فعرضت ${countAr(toolResult.listings.length, { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" })} من تصنيفات أخرى حسب كلماتك.`
           : toolResult.listings.length && Array.isArray(toolResult.query.broadenedFrom)
-            ? `لم أجد عروضًا تذكر «${toolResult.query.broadenedFrom.join(" ")}» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت ${toolResult.listings.length} عروض تطابق بقية طلبك.`
+            ? `لم أجد عروضًا تذكر «${toolResult.query.broadenedFrom.join(" ")}» تحديدًا، فوسعت البحث باستبعاد هذا الوصف فقط وعرضت ${countAr(toolResult.listings.length, { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" })} حسب بقية طلبك.`
           : toolResult.listings.length && typeof toolResult.query.complementNote === "string" && Array.isArray(toolResult.query.complements)
             // Contact-first release: the direct count stays separate from the labelled complements.
             ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length} ${toolResult.listings.filter((listing) => !listing.isSponsored).length - toolResult.query.complements.length === 1 ? "عرضًا منشورًا يطابق" : "عروض منشورة تطابق"} طلبك. ${toolResult.query.complementNote}`
           : toolResult.listings.length
             // P2: the count is the organic results; the labelled ad unit is not one of them.
-            ? `وجدت ${toolResult.listings.filter((listing) => !listing.isSponsored).length} عروض منشورة تطابق طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
+            ? `وجدت ${countAr(toolResult.listings.filter((listing) => !listing.isSponsored).length, { one: "عرضًا منشورًا واحدًا يطابق", two: "عرضين منشورين يطابقان", few: "عروض منشورة تطابق", many: "عرضًا منشورًا تطابق" })} طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
             : searchState?.filters.length
               ? "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
               : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."
