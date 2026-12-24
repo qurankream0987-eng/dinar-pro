@@ -90,7 +90,7 @@ test("BATCH1 browser: organic page then a separate labelled ad unit (P2); TOP_BA
   assert.ok(!listingsPayload.includes(`${idOf("هاتف مستعمل رقم 29")}*`), "a paid listing already on the organic page is not repeated as an ad");
   assert.ok(listingsPayload.slice(-turnAds.length).every((id: string) => id.endsWith("*")), "the ad unit trails the organic results");
   assert.ok(listingsPayload.length <= 24, "one stored result set");
-  assert.match(complete.assistantMessage.body, new RegExp(`وجدت ${listingsPayload.length - turnAds.length} عروض`), "the reply counts organic results only");
+  assert.match(complete.assistantMessage.body, new RegExp(`وجدت ${listingsPayload.length - turnAds.length} (?:عروض|عرضًا) `), "the reply counts organic results only");
   const web = await startDinarBrowserTestWeb(origin);
   const reportPath = `/tmp/dinar-batch1-${randomUUID()}.json`;
   let runError: unknown;
