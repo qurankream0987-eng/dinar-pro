@@ -4,7 +4,7 @@ import { LiveOrb } from "./LiveOrb";
 import { stopReading } from "./voice-output";
 import "./live-call.css";
 
-type Shown = LivePhase | "SEARCHING";
+type Shown = LivePhase | "SEARCHING" | "SEARCHING_WEB";
 /** Said to screen readers. On the screen the ball's movement and the chat say it. */
 const WORDS: Record<Shown, string> = {
   PERMISSION: "اسمح باستخدام الميكروفون",
@@ -13,6 +13,7 @@ const WORDS: Record<Shown, string> = {
   HEARING: "جاسم يسمعك",
   THINKING: "جاسم يجهز الرد",
   SEARCHING: "جاسم يبحث في السوق",
+  SEARCHING_WEB: "جاسم يبحث في الخارج",
   SPEAKING: "جاسم يتكلم",
   INTERRUPTED: "جاسم يسمعك",
   RECONNECTING: "انقطع الاتصال، نعيده…",
@@ -23,7 +24,7 @@ const SILENCE = { caller: 0, jassim: 0 };
  * The call is a ball above the composer and nothing else: the chat stays in view and in use, and the
  * composer's own buttons end the call and mute the microphone. Speaking interrupts Jassim; so does a tap.
  */
-export function LiveCall({ chat, searching, small, muted, onClose }: { chat: LiveChat; searching: boolean; /** The newest answer has cards, which need the room. */ small: boolean; muted: boolean; /** With words when the call ended by a fault. */ onClose: (fault?: string) => void }) {
+export function LiveCall({ chat, searching, searchingWeb, small, muted, onClose }: { chat: LiveChat; searching: boolean; searchingWeb: boolean; /** The newest answer has cards, which need the room. */ small: boolean; muted: boolean; /** With words when the call ended by a fault. */ onClose: (fault?: string) => void }) {
   const [phase, setPhase] = useState<LivePhase>("PERMISSION");
   const [silent, setSilent] = useState(false);
   const handle = useRef<LiveHandle | null>(null);
@@ -49,8 +50,8 @@ export function LiveCall({ chat, searching, small, muted, onClose }: { chat: Liv
   }, []);
   useEffect(() => { mute.current = muted; handle.current?.mute(muted); }, [muted]);
 
-  const shown: Shown = phase === "THINKING" && searching ? "SEARCHING" : phase;
-  const working = shown === "THINKING" || shown === "SEARCHING";
+  const shown: Shown = phase !== "THINKING" ? phase : searchingWeb ? "SEARCHING_WEB" : searching ? "SEARCHING" : phase;
+  const working = phase === "THINKING";
   const notice = phase === "RECONNECTING" ? WORDS.RECONNECTING : silent ? "صوت جاسم متوقف الآن. ردوده مكتوبة في المحادثة." : "";
   return (
     <section aria-label="مكالمة مع جاسم" data-testid="live-call" data-phase={shown} dir="rtl" className="jc-live" data-small={small || undefined}>

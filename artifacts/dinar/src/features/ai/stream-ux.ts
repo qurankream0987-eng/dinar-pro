@@ -118,7 +118,7 @@ export function preserveInterruptedTurn(
 
 export function deriveStreamUxState(input: {
   streaming: boolean;
-  stage: "uploading" | "understanding" | "searching" | null;
+  stage: "uploading" | "understanding" | "searching" | "searchingWeb" | null;
   hasPartialBody: boolean;
   hasPendingVerification: boolean;
   hasInterruptedPartial: boolean;
@@ -127,7 +127,7 @@ export function deriveStreamUxState(input: {
 }): StreamUxPhase {
   if (input.hasPendingVerification) return "RECOVERABLE_ERROR";
   if (input.streaming) {
-    if (input.stage === "searching") return "WAITING_FOR_CARDS";
+    if (input.stage === "searching" || input.stage === "searchingWeb") return "WAITING_FOR_CARDS";
     if (input.hasPartialBody) return "ACTIVE_STREAMING";
     return "INITIAL_LOADING";
   }
