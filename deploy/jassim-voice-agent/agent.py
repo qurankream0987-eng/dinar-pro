@@ -49,6 +49,11 @@ GREETING = "أهلًا، أنا جاسم. كيف بقدر أساعدك؟"
 WAITING = "لحظة، بشوف لك."
 FAILED = "ما قدرت أكمل طلبك الآن. جرّب مرة ثانية أو اكتبه في المحادثة."
 ENDING = "خلص وقت المكالمة. بتقدر تكمل معي بالكتابة."
+STILL_THERE = "لسا معي؟"
+GOODBYE = "بسكر المكالمة الآن. اتصل فيني متى ما بدك."
+# A forgotten call costs minutes. The caller may be reading the cards, so it is not hurried.
+QUIET_SECONDS = 60.0
+QUIET_AFTER_ASKING = 30.0
 WAIT_BEFORE_FILLER = 2.5
 LATE_CHECK = 0.5
 TURN_TIMEOUT = 75.0
@@ -250,10 +255,12 @@ def make_session(stt: Any, tts: Any, vad: Any) -> AgentSession:
         tts=tts,
         vad=vad,
         llm=NoModel(),
+        user_away_timeout=QUIET_SECONDS,
         turn_handling={
             # The model that tells a finished sentence from a pause runs in this process, free, Arabic included.
             "turn_detection": inference.TurnDetector(version="v1-mini"),
-            "endpointing": {"min_delay": 0.5, "max_delay": 3.0},
+            # People pause to think in the middle of a sentence: an unfinished one is given four seconds.
+            "endpointing": {"min_delay": 0.5, "max_delay": 4.0},
             # On LiveKit Cloud a model tells «ممم» from a real interruption. The free plan stops at its
             # allowance without charge and the voice detector takes over; a paid plan bills past it.
             "interruption": {
@@ -303,8 +310,30 @@ async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: An
 
     timer = asyncio.create_task(hang_up())
 
+    async def nobody_there() -> None:
+        session.say(STILL_THERE)
+        await asyncio.sleep(QUIET_AFTER_ASKING)
+        try:
+            await asyncio.wait_for(session.say(GOODBYE, allow_interruptions=False).wait_for_playout(), 8)
+        except Exception:  # noqa: BLE001 - the call ends whatever happens to the goodbye
+            pass
+        await ctx.delete_room()
+
+    waiting: asyncio.Task[None] | None = None
+
+    @session.on("user_state_changed")
+    def quiet(event: Any) -> None:
+        nonlocal waiting
+        if waiting:
+            waiting.cancel()
+            waiting = None
+        if event.new_state == "away":
+            waiting = asyncio.create_task(nobody_there())
+
     async def finish() -> None:
         timer.cancel()
+        if waiting:
+            waiting.cancel()
         logger.info("call summary %s", json.dumps(call_summary(session, timings, time.monotonic() - answered_at)))
 
     ctx.add_shutdown_callback(finish)

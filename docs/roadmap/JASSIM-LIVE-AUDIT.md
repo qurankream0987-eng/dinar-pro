@@ -86,6 +86,21 @@ flowchart LR
 | زمن أول كلمة من Gemma | DEFERRED | الموجود الآن زمن رد جاسم كاملًا |
 | اختبارات البحث والبطاقة الثانية وConnect والطلب صوتيًا | BLOCKED | تحتاج Gemma والمفاتيح على acceptance |
 
+## ما استفدناه من GitHub وتجارب المستخدمين
+
+أفكار فقط، ولم يُنسخ أي كود.
+
+| الملاحظة | المصدر | ما طُبّق |
+|---|---|---|
+| المساعد يقاطع من يتوقف ليفكر | شكاوى في [منتدى OpenAI](https://community.openai.com/t/feature-request-advanced-voice-mode-keeps-interrupting-me/962909) | نموذج نهاية الجملة، و4 ثوان للجملة غير المكتملة |
+| السعال و«ممم» يقطعان الكلام | [LiveKit](https://livekit.com/blog/adaptive-interruption-handling) | تُسقط الأصوات، ويكمل جاسم كلامه؛ والنموذج الأذكى عند وجود LiveKit Cloud |
+| عبارة الانتظار الطويلة تؤخر الرد نفسه | [تجربة على GitHub](https://github.com/definitelynotchirag/realtime-backchanneling) | عبارة قصيرة واحدة، وبعد 2.5 ثانية فقط |
+| المساعد يسمع نفسه فيتوقف | [منتدى OpenAI](https://community.openai.com/t/voice-mode-not-working-in-mac-app-cutting-off/1245791) | إلغاء الصدى في المتصفح؛ يبقى الاختبار على هواتف حقيقية |
+| الأرقام والأسماء والعامية أكثر ما يخطئ فيه السمع العربي | [دليل العربية](https://www.dograh.com/hub/blogs/arabic-ai-voice-agents) | كلمات السوق وأسماء المنتجات ترسل إلى Deepgram؛ والتسجيلات الحقيقية مطلوبة |
+| مكالمة منسية تستهلك دقائق | سلوك المكتبة نفسها | «لسا معي؟» بعد دقيقة صمت، ثم إنهاء بعد 30 ثانية |
+
+لم يجد البحث نقاشات Reddit مباشرة.
+
 ## الناقص من المالك
 
 مشروع LiveKit Cloud ومفاتيحه، ومفتاحا Deepgram وElevenLabs، ورقم الصوت، وتسجيلات أردنية وخليجية للاختبار (بموافقة أصحابها)، ومتجر Connect حقيقي للتجربة.
