@@ -6,8 +6,9 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 COPY agent.py .
-RUN useradd --create-home voice
-USER voice
+# Not "voice": Debian already has a system group of that name and useradd fails.
+RUN useradd --create-home jassim
+USER jassim
 ENV PYTHONUNBUFFERED=1
 # Health check: GET / on 8081. INFO keeps what people say out of the logs.
 EXPOSE 8081
