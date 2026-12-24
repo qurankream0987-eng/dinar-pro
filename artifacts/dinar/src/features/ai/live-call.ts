@@ -201,6 +201,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
     let before: LivePhase = "LISTENING";
     const show = (next: LivePhase) => { phase = next; on.phase(next); };
     let greeted = false;
+    let voiceless = false;
     close = () => {
       audio.forEach((element) => element.remove());
       own.close();
@@ -218,7 +219,10 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
     room.registerRpcMethod("jassim.turn", async ({ payload }) => {
       const { id, text } = read(payload);
       on.heard(text, true);
-      return JSON.stringify({ speech: await turns.turn(id, text) });
+      const speech = await turns.turn(id, text);
+      // The voice was refused: the answer is already in the chat, so nothing is awaited while the service tries again.
+      if (voiceless && phase === "THINKING") show("LISTENING");
+      return JSON.stringify({ speech });
     });
     room.registerRpcMethod("jassim.stop", async ({ payload }) => { turns.stop(read(payload).id); return "{}"; });
     room.on(RoomEvent.TrackSubscribed, (track) => {
@@ -236,7 +240,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
       // «قاطعته» and «يسمعك» stay until the caller's sentence is taken.
       if (state === "listening" && phase !== "INTERRUPTED" && phase !== "HEARING") show("LISTENING");
       if (state === "thinking") show("THINKING");
-      if (state === "speaking") show("SPEAKING");
+      if (state === "speaking") { voiceless = false; show("SPEAKING"); }
     });
     room.on(RoomEvent.DataReceived, (payload, participant, _kind, topic) => {
       if (topic !== "jassim.event" || !participant?.isAgent) return;
@@ -248,7 +252,7 @@ export async function startCall(chat: LiveChat, on: { phase(phase: LivePhase): v
         window.clearTimeout(settled);
         if (event.final) settled = window.setTimeout(() => { if (phase === "HEARING" && !ended) show("LISTENING"); }, 4_000);
       }
-      if (event.type === "voice_failed") on.silent?.();
+      if (event.type === "voice_failed") { voiceless = true; on.silent?.(); }
       if (event.type === "interrupted") show("INTERRUPTED");
       if (event.type === "resumed") show("SPEAKING");
     });
