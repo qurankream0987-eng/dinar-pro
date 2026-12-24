@@ -4170,13 +4170,13 @@ export const getAiSpeechConfigResponseMaxCharsMax = 600;
 
 
 export const GetAiSpeechConfigResponse = zod.object({
-  "engine": zod.enum(['BROWSER', 'GROQ', 'PIPER']),
+  "engine": zod.enum(['BROWSER', 'GROQ', 'PIPER', 'AZURE']),
   "maxChars": zod.int().min(getAiSpeechConfigResponseMaxCharsMin).max(getAiSpeechConfigResponseMaxCharsMax)
 })
 
 
 /**
- * @summary Read one Arabic reply segment aloud with the server-chosen engine (Groq Orpheus or Piper)
+ * @summary Read one Arabic reply segment aloud with the server-chosen engine (Azure Jordanian, Groq Orpheus or Piper)
  */
 export const synthesizeAiSpeechBodyTextMax = 600;
 

@@ -8,11 +8,11 @@
  */
 import { createHash } from "node:crypto";
 import OpenAI from "openai";
-import { and, asc, desc, eq, gt, gte, inArray, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, notInArray, sql } from "drizzle-orm";
 import { db, embeddingUsageDaily, listingEmbeddings, offers } from "@workspace/db";
 import { cosineSimilarity, setSemanticSearchAdapter, type RankedCandidate, type VectorIndexAdapter } from "./hybrid-search";
 import { endpointCredentials } from "./model-gateway";
-import { WEB_SEARCH_USAGE } from "./search-providers";
+import { ALLOWANCE_USAGE } from "../lib/daily-allowance";
 import { createSemanticIndex, semanticRecallEnabled, setSemanticRecall } from "./semantic-recall";
 import { redactListingContactText } from "../lib/listing-contact";
 import { logger } from "../lib/logger";
@@ -89,7 +89,7 @@ export const databaseEmbeddingUsageStore: EmbeddingUsageStore = {
 /** The last `days` days of recorded usage, newest first, for the admin report. */
 export async function recentEmbeddingUsage(days = 30, now = new Date()) {
   const since = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
-  return db.select().from(embeddingUsageDaily).where(and(gte(embeddingUsageDaily.day, since), ne(embeddingUsageDaily.endpoint, WEB_SEARCH_USAGE))).orderBy(desc(embeddingUsageDaily.day), embeddingUsageDaily.endpoint, embeddingUsageDaily.model);
+  return db.select().from(embeddingUsageDaily).where(and(gte(embeddingUsageDaily.day, since), notInArray(embeddingUsageDaily.endpoint, [...ALLOWANCE_USAGE]))).orderBy(desc(embeddingUsageDaily.day), embeddingUsageDaily.endpoint, embeddingUsageDaily.model);
 }
 
 /**

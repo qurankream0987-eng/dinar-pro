@@ -1,21 +1,27 @@
 /**
- * Voice output (owner decision 2026-12-20): three levels, chosen on the server.
+ * Voice output (owner decision 2026-12-20): four engines, chosen on the server.
  *  1. BROWSER (default): the device's own speech engine reads the reply; nothing is sent here.
  *  2. GROQ: Orpheus Arabic (Saudi) from the owner's Groq key. The free plan allows ~100 requests a
  *     day for the whole account, so this process stops at DINAR_GROQ_TTS_DAILY_LIMIT (default 90).
  *  3. PIPER: a self-hosted Piper HTTP service (ar_JO "kareem") reached at DINAR_PIPER_TTS_URL,
  *     normally a Railway private address; it costs only that service's CPU.
+ *  4. AZURE: Microsoft's Jordanian voices, Taim and Sana (ar-JO). Paid by the character, so the
+ *     day's characters are capped (DINAR_AZURE_TTS_DAILY_CHAR_LIMIT, default 16,000: about half a
+ *     million a month) and counted in the database across restarts. The answer is a small MP3.
  * Only Arabic text is synthesized; anything else stays with the browser. Text is never logged.
  */
 import OpenAI from "openai";
+import { type DailyAllowance, databaseAllowance, SPEECH_USAGE } from "./daily-allowance";
 
-export type SpeechEngine = "BROWSER" | "GROQ" | "PIPER";
+export type SpeechEngine = "BROWSER" | "GROQ" | "PIPER" | "AZURE";
 
 export const GROQ_TTS_MODEL = "canopylabs/orpheus-arabic-saudi";
 export const GROQ_TTS_VOICES = ["abdullah", "fahad", "sultan", "lulwa", "noura", "aisha"] as const;
 /** Orpheus accepts at most 200 characters per request. */
 export const GROQ_TTS_MAX_CHARS = 200;
 export const PIPER_TTS_MAX_CHARS = 600;
+export const AZURE_TTS_MAX_CHARS = 600;
+export const AZURE_TTS_VOICES = { TAIM: "ar-JO-TaimNeural", SANA: "ar-JO-SanaNeural" } as const;
 export const PIPER_DEFAULT_VOICE = "ar_JO-kareem-medium";
 
 const ARABIC = /[\u0600-\u06FF]/u;
@@ -41,16 +47,28 @@ export function groqVoice(env: NodeJS.ProcessEnv = process.env): (typeof GROQ_TT
   return (GROQ_TTS_VOICES as readonly string[]).includes(voice ?? "") ? (voice as (typeof GROQ_TTS_VOICES)[number]) : "abdullah";
 }
 
+export function azureVoice(env: NodeJS.ProcessEnv = process.env): string {
+  return env.DINAR_AZURE_TTS_VOICE?.trim().toUpperCase() === "SANA" ? AZURE_TTS_VOICES.SANA : AZURE_TTS_VOICES.TAIM;
+}
+
+/** Azure's address for the resource's region; undefined without a key and a plain region name. */
+export function azureSpeech(env: NodeJS.ProcessEnv = process.env): { url: string; key: string } | undefined {
+  const key = env.DINAR_AZURE_SPEECH_KEY?.trim();
+  const region = env.DINAR_AZURE_SPEECH_REGION?.trim().toLowerCase() ?? "";
+  return key && /^[a-z0-9]{3,30}$/.test(region) ? { url: `https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, key } : undefined;
+}
+
 /** The configured engine, or BROWSER when the chosen one has no key or address here. */
 export function speechEngine(env: NodeJS.ProcessEnv = process.env): SpeechEngine {
   const chosen = env.DINAR_TTS_ENGINE?.trim().toUpperCase();
   if (chosen === "GROQ" && env.GROQ_API_KEY) return "GROQ";
   if (chosen === "PIPER" && piperUrl(env)) return "PIPER";
+  if (chosen === "AZURE" && azureSpeech(env)) return "AZURE";
   return "BROWSER";
 }
 
 export function speechMaxChars(engine: SpeechEngine): number {
-  return engine === "GROQ" ? GROQ_TTS_MAX_CHARS : engine === "PIPER" ? PIPER_TTS_MAX_CHARS : 0;
+  return engine === "GROQ" ? GROQ_TTS_MAX_CHARS : engine === "PIPER" ? PIPER_TTS_MAX_CHARS : engine === "AZURE" ? AZURE_TTS_MAX_CHARS : 0;
 }
 
 /** Per-process daily counters (UTC day): the Groq account cap and a per-account fairness cap. */
@@ -79,10 +97,10 @@ const limit = (value: string | undefined, fallback: number, max: number) => {
 };
 
 export type SpeechResult =
-  | { ok: true; engine: "GROQ" | "PIPER"; audio: Buffer; contentType: "audio/wav" }
+  | { ok: true; engine: "GROQ" | "PIPER" | "AZURE"; audio: Buffer; contentType: "audio/wav" | "audio/mpeg" }
   | { ok: false; reason: "BROWSER_ONLY" | "NOT_ARABIC" | "TOO_LONG" | "DAILY_LIMIT" | "BLOCKED" | "UNAVAILABLE" };
 
-type Deps = { fetchImpl?: typeof fetch; groq?: Pick<OpenAI, "audio">; counter?: ReturnType<typeof createDailyCounter> };
+type Deps = { fetchImpl?: typeof fetch; groq?: Pick<OpenAI, "audio">; counter?: ReturnType<typeof createDailyCounter>; allowance?: DailyAllowance };
 
 async function viaPiper(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<Buffer | undefined> {
   const base = piperUrl(env);
@@ -99,8 +117,33 @@ async function viaPiper(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof 
   return audio.length > 44 && audio.length <= 8 * 1024 * 1024 ? audio : undefined;
 }
 
+const xml = (text: string) =>
+  text.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, " ").replace(/[<>&"']/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" })[c]!);
+
+async function viaAzure(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<Buffer | undefined> {
+  const azure = azureSpeech(env);
+  if (!azure) return undefined;
+  const response = await fetchImpl(azure.url, {
+    method: "POST",
+    headers: {
+      "Ocp-Apim-Subscription-Key": azure.key,
+      "Content-Type": "application/ssml+xml",
+      "X-Microsoft-OutputFormat": "audio-24khz-48kbitrate-mono-mp3",
+      "User-Agent": "speech-client",
+    },
+    body: `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="ar-JO"><voice name="${azureVoice(env)}">${xml(text)}</voice></speak>`,
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    return undefined;
+  }
+  const audio = Buffer.from(await response.arrayBuffer());
+  return audio.length > 0 && audio.length <= 8 * 1024 * 1024 ? audio : undefined;
+}
+
 /**
- * Synthesizes one Arabic segment. GROQ falls back to PIPER (when configured) at its daily limit or
+ * Synthesizes one Arabic segment. AZURE falls back to PIPER in the same way as GROQ. GROQ falls back to PIPER (when configured) at its daily limit or
  * on a provider error; when neither can answer the caller tells the browser to read it instead.
  */
 export async function synthesizeSpeech(input: { text: string; accountId: string }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<SpeechResult> {
@@ -132,6 +175,12 @@ export async function synthesizeSpeech(input: { text: string; accountId: string 
       if (audio) return { ok: true, engine: "PIPER", audio, contentType: "audio/wav" };
     }
     return { ok: false, reason: "UNAVAILABLE" };
+  }
+  if (engine === "AZURE") {
+    // Paid by the character: when the day's count cannot be read, nothing is bought.
+    const allowed = await (deps.allowance ?? databaseAllowance)(SPEECH_USAGE, "AZURE", text.length, limit(env.DINAR_AZURE_TTS_DAILY_CHAR_LIMIT, 16_000, 10_000_000)).catch(() => false);
+    const spoken = allowed ? await viaAzure(text, env, fetchImpl).catch(() => undefined) : undefined;
+    if (spoken) return { ok: true, engine: "AZURE", audio: spoken, contentType: "audio/mpeg" };
   }
   const audio = await viaPiper(text, env, fetchImpl).catch(() => undefined);
   return audio ? { ok: true, engine: "PIPER", audio, contentType: "audio/wav" } : { ok: false, reason: "UNAVAILABLE" };

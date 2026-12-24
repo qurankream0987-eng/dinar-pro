@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
-import { browserSpeech, ListenButton, readAloud, readVoiceAutoSend, speechLanguage, speechSegments, transcriptAction, VoiceAutoSendToggle, writeVoiceAutoSend } from "../src/features/ai/voice-output";
+import { browserSpeech, ListenButton, noteSpokenTurn, readAloud, readVoiceAutoSend, readVoiceReplies, speakableText, speechLanguage, speechSegments, takeSpokenTurn, transcriptAction, VoiceAutoSendToggle, writeVoiceAutoSend, writeVoiceReplies } from "../src/features/ai/voice-output";
 
 function fakeHost() {
   const spoken: Array<{ text: string; lang: string }> = [];
@@ -116,4 +116,25 @@ test("V4: segments never exceed the limit and keep every word", () => {
   const parts = speechSegments(text, 25);
   assert.ok(parts.every((p) => p.length <= 25));
   assert.equal(parts.join(" ").replace(/\s+/g, " "), text);
+});
+
+test("V5: only the words are read: no Markdown, code, links or emoji; short currency marks are said in full", () => {
+  assert.equal(speakableText("### الخلاصة\n- **آيفون 13** بسعر 250 د.أ 🎉\n1. راجع [العرض](https://x.example/a)"), "الخلاصة\nآيفون 13 بسعر 250 دينار\n1. راجع العرض");
+  assert.equal(speakableText("| المنتج | السعر |\n|---|---|\n| غسالة | 90 |"), "المنتج ، السعر\nغسالة ، 90");
+  assert.equal(speakableText("انظر https://example.com/a?b=1 الآن"), "انظر رابط الآن");
+  assert.equal(speakableText("```ts\nconst a = 1;\n```"), "", "a reply that is only code has no listen button");
+  assert.equal(speakableText("السعر 12.5 دينار، والموعد 10-12."), "السعر 12.5 دينار، والموعد 10-12.", "ordinary text is unchanged");
+});
+
+test("V6: a spoken message's reply is read once, only if chosen, and the note lapses", () => {
+  const data = new Map<string, string>();
+  const store = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v) };
+  assert.equal(readVoiceReplies(store), false, "off by default");
+  writeVoiceReplies(true, store);
+  assert.deepEqual([readVoiceReplies(store), readVoiceAutoSend(store)], [true, false], "the two choices are separate");
+  assert.equal(takeSpokenTurn(), false, "nothing was spoken");
+  noteSpokenTurn(1_000);
+  assert.deepEqual([takeSpokenTurn(2_000), takeSpokenTurn(2_000)], [true, false], "taken once");
+  noteSpokenTurn(1_000);
+  assert.equal(takeSpokenTurn(1_000 + 3 * 60_000), false);
 });

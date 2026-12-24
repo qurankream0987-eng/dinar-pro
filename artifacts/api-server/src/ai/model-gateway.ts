@@ -1,3 +1,4 @@
+import { withoutVocabularyEcho } from "../lib/voice-dialect";
 import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
@@ -1448,35 +1449,24 @@ export function providerCachedInputTokens(usage: unknown): number | undefined {
 export const VOICE_TRANSCRIPTION_MODEL = { provider: "GROQ" as const, model: GROQ_TRANSCRIPTION_MODEL };
 
 /**
- * Audio is transcribed with Groq only; this never changes the selected text provider. The
+ * Audio is transcribed with Groq only, whichever provider answers in text: its key is all it needs. The
  * provider-reported duration (billing unit) is returned when present; absent, cost stays unpriced.
  */
 export async function transcribeVoiceRecording(
   audio: Buffer,
   mimeType: string,
   env: NodeJS.ProcessEnv = process.env,
+  options: { vocabulary?: string; client?: Pick<OpenAI, "audio"> } = {},
 ): Promise<{ text: string; durationSeconds?: number }> {
-  let configuration: AIProviderConfiguration;
-  try {
-    configuration = resolveAIProviderConfiguration(env);
-  } catch {
-    throw new AIProviderError("GROQ", "NOT_CONFIGURED", GROQ_TRANSCRIPTION_MODEL);
-  }
-  if (configuration.provider !== "GROQ")
-    throw new AIProviderError(
-      configuration.provider,
-      "NOT_CONFIGURED",
-      GROQ_TRANSCRIPTION_MODEL,
-    );
   const apiKey = env.GROQ_API_KEY;
-  if (!apiKey)
+  if (!apiKey || env.BDINAR_BLOCK_MODEL_CALLS === "1")
     throw new AIProviderError("GROQ", "NOT_CONFIGURED", GROQ_TRANSCRIPTION_MODEL);
 
   const extension =
     mimeType === "audio/mp4" ? "mp4" :
     mimeType === "audio/ogg" ? "ogg" :
     mimeType === "audio/wav" ? "wav" : "webm";
-  const client = new OpenAI({ apiKey, baseURL: GROQ_API_BASE_URL });
+  const client = options.client ?? new OpenAI({ apiKey, baseURL: GROQ_API_BASE_URL });
   const startedAt = Date.now();
   try {
     const result = await client.audio.transcriptions.create({
@@ -1485,10 +1475,11 @@ export async function transcribeVoiceRecording(
       language: "ar",
       response_format: "verbose_json",
       temperature: 0,
+      ...(options.vocabulary ? { prompt: options.vocabulary } : {}),
     });
     const duration = (result as { duration?: unknown }).duration;
     return {
-      text: result.text.trim(),
+      text: withoutVocabularyEcho(result.text.trim(), options.vocabulary),
       ...(typeof duration === "number" && Number.isFinite(duration) && duration >= 0 ? { durationSeconds: Math.ceil(duration) } : {}),
     };
   } catch (error) {

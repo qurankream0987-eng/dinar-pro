@@ -9,8 +9,9 @@
  * Errors never carry the URL, key or response body (a Google CSE key travels in the query string).
  * SEARXNG is a self-hosted, key-free option; the others are paid APIs that need Owner approval.
  */
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte } from "drizzle-orm";
 import { db, embeddingUsageDaily } from "@workspace/db";
+import { type DailyAllowance, WEB_SEARCH_USAGE } from "../lib/daily-allowance";
 import { logger } from "../lib/logger";
 import type { SearchHit, SearchProvider } from "./web-research";
 
@@ -135,25 +136,6 @@ export function searchConfigurationFromEnv(env: NodeJS.ProcessEnv = process.env,
   return provider ? { status: "READY", provider, dailyLimit } : { status: "DISABLED", reason: "MISSING_CREDENTIAL" };
 }
 
-/** The endpoint name web searches are counted under in embedding_usage_daily (counts only, one row per day). */
-export const WEB_SEARCH_USAGE = "WEB_SEARCH";
-/** Takes one request from today's allowance; false when it is spent. Throws when the count cannot be read. */
-export type DailyAllowance = (provider: string, day: string, limit: number) => Promise<boolean>;
-
-/** One atomic statement, so parallel requests and several replicas can never pass the cap together. */
-export const databaseAllowance: DailyAllowance = async (provider, day, limit) => {
-  if (limit < 1) return false;
-  const taken = await db.insert(embeddingUsageDaily).values({ day, endpoint: WEB_SEARCH_USAGE, model: provider, calls: 1 }).onConflictDoUpdate({
-    target: [embeddingUsageDaily.day, embeddingUsageDaily.endpoint, embeddingUsageDaily.model],
-    set: { calls: sql`${embeddingUsageDaily.calls} + 1`, updatedAt: new Date() },
-    setWhere: lt(embeddingUsageDaily.calls, limit),
-  }).returning({ calls: embeddingUsageDaily.calls });
-  if (taken.length) return true;
-  await db.update(embeddingUsageDaily).set({ limitedCalls: sql`${embeddingUsageDaily.limitedCalls} + 1` })
-    .where(and(eq(embeddingUsageDaily.day, day), eq(embeddingUsageDaily.endpoint, WEB_SEARCH_USAGE), eq(embeddingUsageDaily.model, provider)));
-  return false;
-};
-
 /** The last `days` days of web searches, newest first, for the admin report. */
 export async function recentWebSearchUsage(days = 30, now = new Date()) {
   const since = new Date(now.getTime() - (days - 1) * 86_400_000).toISOString().slice(0, 10);
@@ -197,7 +179,7 @@ export function withDailyLimit(provider: SearchProvider, dailyLimit: number, now
       used += 1;
       if (allowance) {
         // When the shared count cannot be read, this process's own count above still caps the day.
-        const allowed = await allowance(provider.name, today, dailyLimit).catch((error: unknown) => {
+        const allowed = await allowance(WEB_SEARCH_USAGE, provider.name, 1, dailyLimit, today).catch((error: unknown) => {
           logger.warn({ event: "web_search_usage_failed", code: error instanceof Error ? error.name : "UNKNOWN" }, "web search usage not recorded");
           return true;
         });

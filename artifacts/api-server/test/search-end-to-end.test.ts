@@ -9,7 +9,8 @@ import assert from "node:assert/strict";
 import { and, count, eq } from "drizzle-orm";
 import { db, embeddingUsageDaily, listingEmbeddings, offers, pool } from "@workspace/db";
 import { setSemanticSearchAdapter } from "../src/ai/hybrid-search";
-import { databaseAllowance, recentWebSearchUsage, WEB_SEARCH_USAGE, withDailyLimit, withShortCache } from "../src/ai/search-providers";
+import { recentWebSearchUsage, withDailyLimit, withShortCache } from "../src/ai/search-providers";
+import { databaseAllowance, WEB_SEARCH_USAGE } from "../src/lib/daily-allowance";
 import { recentEmbeddingUsage, registerSemanticSearch } from "../src/ai/semantic-embeddings";
 import { setSemanticRecall } from "../src/ai/semantic-recall";
 import { aiToolRegistry, type ToolContext } from "../src/ai/tool-registry";
@@ -120,9 +121,9 @@ await test("SX-2 Brave: Arabic, strict safe search, a repeated question is free,
 
 await test("SX-3 the cap: parallel requests cannot pass it; an unreadable count falls back to this process's own", async () => {
   const day = "2026-01-02";
-  const taken = await Promise.all(Array.from({ length: 12 }, () => databaseAllowance("RACE", day, 5)));
+  const taken = await Promise.all(Array.from({ length: 12 }, () => databaseAllowance("TEST", "RACE", 1, 5, day)));
   assert.equal(taken.filter(Boolean).length, 5);
-  assert.equal(await databaseAllowance("RACE", day, 0), false);
+  assert.equal(await databaseAllowance("TEST", "RACE", 1, 0, day), false);
   const [row] = await db.select().from(embeddingUsageDaily).where(and(eq(embeddingUsageDaily.day, day), eq(embeddingUsageDaily.model, "RACE")));
   assert.deepEqual([row!.calls, row!.limitedCalls], [5, 7]);
 

@@ -135,6 +135,7 @@ import { requireAuth } from "../lib/auth";
 import { GUEST_BIRD_SIGNUP_MESSAGE, isGuestJassimBirdMessage } from "../ai/jassim-bird-turn";
 import { connectTrialEndedNotice } from "../connect/access-gate";
 import { countPlanAdvisorEvent, dismissPlanSuggestion, planAdvisorEnabled, planAdvisorStats, planCardForRefusal, PLAN_ADVISOR_TARGETS, PLAN_ADVISOR_TRIGGERS } from "../lib/plan-advisor";
+import { voiceVocabulary } from "../lib/voice-dialect";
 import { PIPER_TTS_MAX_CHARS, speechEngine, speechMaxChars, synthesizeSpeech } from "../lib/voice-speech";
 import {
   AUTH_RATE_LIMIT_SCOPE,
@@ -1061,7 +1062,7 @@ router.post(
       return;
     }
     try {
-      const transcription = await transcribeVoiceRecording(req.body, mimeType).catch(async (error) => {
+      const transcription = await transcribeVoiceRecording(req.body, mimeType, process.env, { vocabulary: voiceVocabulary(market.countryCode) }).catch(async (error) => {
         const reachedProvider = !(error instanceof AIProviderError && error.code === "NOT_CONFIGURED" && !error.httpStatus);
         await settleAiUsage(reserved.reservation.id, {
           outcome: "PROVIDER_FAILED",

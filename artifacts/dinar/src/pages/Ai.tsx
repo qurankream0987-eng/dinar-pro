@@ -3107,6 +3107,7 @@ export default function AiPage() {
                               onSend={sendQuickReply}
                               onSelectMarket={resumeGuestMarket}
                               busy={messageBusy}
+                              newest={message.id === visibleMessages.at(-1)?.id}
                             />
                           );
                         })}

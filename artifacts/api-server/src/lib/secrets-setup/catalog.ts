@@ -116,15 +116,19 @@ export const INTEGRATIONS: readonly IntegrationSpec[] = [
     notes: ["يستخدم مفتاح البوابة المختارة نفسه، بلا مزوّد جديد. التشغيل (DINAR_HYBRID_SEARCH=true) لا يُكتب من هنا؛ يضبطه المالك في Railway ثم يُعاد النشر."],
   },
   {
-    id: "voice-output", provider: "صوت «استمع» (المتصفح / Groq Orpheus / Piper)", purpose: "قراءة ردود جاسم بصوت عربي", status: "CONFIGURABLE",
+    id: "voice-output", provider: "صوت «استمع» (المتصفح / Azure أردني / Groq Orpheus / Piper)", purpose: "قراءة ردود جاسم بصوت عربي", status: "CONFIGURABLE",
     required10: "OPTIONAL", paid: "FREE_TIER", codeRefs: ["artifacts/api-server/src/lib/voice-speech.ts", "deploy/piper-tts/README.md"],
     fields: [
-      c("DINAR_TTS_ENGINE", "محرك الصوت", { options: ["BROWSER", "GROQ", "PIPER"] }),
+      c("DINAR_TTS_ENGINE", "محرك الصوت", { options: ["BROWSER", "AZURE", "GROQ", "PIPER"] }),
+      s("DINAR_AZURE_SPEECH_KEY", "مفتاح Azure Speech", { required: false }),
+      c("DINAR_AZURE_SPEECH_REGION", "منطقة Azure (مثل uaenorth)"),
+      c("DINAR_AZURE_TTS_VOICE", "الصوت الأردني: تيم أو سنا", { options: ["TAIM", "SANA"] }),
+      c("DINAR_AZURE_TTS_DAILY_CHAR_LIMIT", "سقف الأحرف اليومي (افتراضي 16000)", { format: "integer" }),
       c("DINAR_GROQ_TTS_VOICE", "صوت Groq", { options: ["abdullah", "fahad", "sultan", "lulwa", "noura", "aisha"] }),
       c("DINAR_PIPER_TTS_URL", "عنوان خدمة Piper الداخلي"),
       c("DINAR_PIPER_VOICE", "صوت Piper"),
     ],
-    notes: ["GROQ يستخدم مفتاح Groq نفسه، وإذا تعذّر ينتقل إلى Piper ثم إلى صوت الجهاز. خدمة Piper منفصلة (deploy/piper-tts) ولا تُنشر إلا بموافقة المالك."],
+    notes: ["AZURE صوت أردني يُدفع بالحرف، وعند بلوغ السقف ينتقل إلى Piper ثم إلى صوت الجهاز.", "GROQ يستخدم مفتاح Groq نفسه، وإذا تعذّر ينتقل إلى Piper ثم إلى صوت الجهاز. خدمة Piper منفصلة (deploy/piper-tts) ولا تُنشر إلا بموافقة المالك."],
   },
   {
     id: "web-search", provider: "Brave / Tavily / Google CSE / SearXNG", purpose: "البحث في الويب داخل المحادثة", status: "CONFIGURABLE",

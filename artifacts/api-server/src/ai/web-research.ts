@@ -11,7 +11,8 @@ import { publicResearchQuery } from "./research-source-contract";
 import { checkUrl, readWebPage, type WebPage } from "./web-reader";
 import type { ResearchScope } from "./research-source-contract";
 import type { ModelToolDefinition } from "./model-gateway";
-import { databaseAllowance, searchConfigurationFromEnv, withDailyLimit, withShortCache } from "./search-providers";
+import { databaseAllowance } from "../lib/daily-allowance";
+import { searchConfigurationFromEnv, withDailyLimit, withShortCache } from "./search-providers";
 
 export type SearchHit = { url: string; title: string; snippet: string };
 export type SearchProvider = { name: string; search(query: string, limit: number, signal: AbortSignal): Promise<SearchHit[]> };

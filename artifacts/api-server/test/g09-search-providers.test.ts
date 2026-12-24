@@ -10,8 +10,9 @@ import { eq } from "drizzle-orm";
 import { db, embeddingUsageDaily, pool } from "@workspace/db";
 import {
   braveSearchProvider, googleCseSearchProvider, searchConfigurationFromEnv, searxngSearchProvider,
-  tavilySearchProvider, WEB_SEARCH_USAGE, withDailyLimit,
+  tavilySearchProvider, withDailyLimit,
 } from "../src/ai/search-providers";
+import { WEB_SEARCH_USAGE } from "../src/lib/daily-allowance";
 import { registerSearchProvider, runWebResearch, webSearchEnabled } from "../src/ai/web-research";
 
 after(() => pool.end());

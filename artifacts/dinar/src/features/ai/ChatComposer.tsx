@@ -9,7 +9,8 @@ import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
 import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
-import { readVoiceAutoSend, transcriptAction, VoiceAutoSendToggle, writeVoiceAutoSend } from "./voice-output";
+import { allowReading } from "./speech-server";
+import { noteSpokenTurn, readVoiceAutoSend, readVoiceReplies, stopReading, transcriptAction, VoiceAutoSendToggle, VoiceRepliesToggle, writeVoiceAutoSend, writeVoiceReplies } from "./voice-output";
 import { EffortPicker } from "./EffortPicker";
 
 export type ReasoningEffort = "low" | "medium" | "high";
@@ -122,6 +123,17 @@ export const ChatComposer = memo(function ChatComposer({
   const [transcribing, setTranscribing] = useState(false);
   // A2: off by default (review first, as before); the choice stays on this device.
   const [autoSend, setAutoSend] = useState(readVoiceAutoSend);
+  const [voiceReplies, setVoiceReplies] = useState(readVoiceReplies);
+  // This draft came from a recording, so its reply may be read aloud.
+  const spoken = useRef(false);
+  const submit = useStableCallback(() => {
+    if (spoken.current && voiceReplies) noteSpokenTurn();
+    spoken.current = false;
+    onSubmit();
+  });
+  useEffect(() => {
+    if (!draft) spoken.current = false;
+  }, [draft]);
   const pendingSend = useRef<string | null>(null);
   const autoSendRef = useRef(autoSend);
   autoSendRef.current = autoSend;
@@ -130,8 +142,8 @@ export const ChatComposer = memo(function ChatComposer({
   useEffect(() => {
     if (pendingSend.current === null || draft !== pendingSend.current) return;
     pendingSend.current = null;
-    onSubmit();
-  }, [draft, onSubmit]);
+    submit();
+  }, [draft, submit]);
   const [previews, setPreviews] = useState<Array<{ file: File; url: string }>>(
     [],
   );
@@ -178,6 +190,8 @@ export const ChatComposer = memo(function ChatComposer({
       setHint("تسجيل الصوت غير مدعوم في هذا المتصفح. يمكنك كتابة رسالتك.");
       return;
     }
+    stopReading();
+    if (voiceReplies) allowReading();
     try {
       setHint("سيُرسل التسجيل إلى Groq لتحويله إلى نص؛ لا يحفظ جاسم ملف الصوت.");
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -225,6 +239,7 @@ export const ChatComposer = memo(function ChatComposer({
         try {
           const transcript = await transcribeAiVoiceRecording(audio);
           const text = [voiceBase.current, transcript].filter(Boolean).join(voiceBase.current ? " " : "");
+          spoken.current = true;
           if (transcriptAction({ autoSend: autoSendRef.current, transcript, busy: liveState.current.busy, offline: liveState.current.offline }) === "SEND") {
             pendingSend.current = text;
             onDraftChange(text);
@@ -363,7 +378,7 @@ export const ChatComposer = memo(function ChatComposer({
       className="dinar-chat-composer ai-composer"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit();
+        submit();
       }}
       aria-label="إرسال رسالة"
     >
@@ -505,7 +520,7 @@ export const ChatComposer = memo(function ChatComposer({
               window.matchMedia("(pointer: fine)").matches
             ) {
               event.preventDefault();
-              if (!busy && !offline) onSubmit();
+              if (!busy && !offline) submit();
             }
           }}
           rows={1}
@@ -578,6 +593,16 @@ export const ChatComposer = memo(function ChatComposer({
           onChange={(value) => {
             setAutoSend(value);
             writeVoiceAutoSend(value);
+          }}
+        />
+      )}
+      {(recording || transcribing || voiceReplies) && (
+        <VoiceRepliesToggle
+          checked={voiceReplies}
+          onChange={(value) => {
+            setVoiceReplies(value);
+            writeVoiceReplies(value);
+            if (value) allowReading();
           }}
         />
       )}

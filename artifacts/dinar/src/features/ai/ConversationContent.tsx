@@ -1603,8 +1603,11 @@ const MessageTurn = memo(function MessageTurn({
   resumeRequest,
   activeResults,
   busy,
+  newest,
 }: {
   busy?: boolean;
+  /** The conversation's last message: the reply that is read aloud after a spoken message. */
+  newest?: boolean;
   activeWorkflow?: boolean;
   /** The user words an expired review answered: offered again as «راجع من جديد». */
   resumeRequest?: string;
@@ -1803,7 +1806,7 @@ const MessageTurn = memo(function MessageTurn({
                   <Copy size={16} aria-hidden />
                 )}
               </button>}
-              {message.body && <ListenButton text={privateTranscript(message.body)} server={speechServer} play={playAudio} />}
+              {message.body && <ListenButton text={privateTranscript(message.body)} server={speechServer} play={playAudio} newest={newest} />}
               {chip && (
                 <span className="ai-scope-chip" data-testid="advice" data-scope={chipAdvice?.scope} data-kind={chipAdvice?.kind}>
                   {chip}
