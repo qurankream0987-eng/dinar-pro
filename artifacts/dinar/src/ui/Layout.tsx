@@ -96,7 +96,7 @@ export function Card({
   testId?: string;
 }) {
   return (
-    <Tag data-testid={testId} className={cn("rounded-xl border border-border bg-card", padded && "p-4 md:p-5", className)}>
+    <Tag data-testid={testId} className={cn("jc-card rounded-xl border border-border bg-card", padded && "p-4 md:p-5", className)}>
       {children}
     </Tag>
   );

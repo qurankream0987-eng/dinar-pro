@@ -15,5 +15,5 @@ export async function applyLook(): Promise<void> {
   if (!neonLook) return;
   document.documentElement.dataset.look = "neon";
   // A stylesheet that fails to load leaves the ordinary look; it must never stop the app.
-  await import("../neon.css").catch(() => undefined);
+  await Promise.all([import("../neon.css"), import("../cards.css")]).catch(() => undefined);
 }

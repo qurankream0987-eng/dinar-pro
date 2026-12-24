@@ -259,3 +259,28 @@ export function Chip({
     </button>
   );
 }
+
+export function Switch({ checked, onChange, label, disabled, testId }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean; testId?: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      disabled={disabled}
+      data-testid={testId}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        "dinar-switch relative inline-flex h-11 w-12 shrink-0 items-center rounded-full disabled:opacity-60",
+        checked ? "text-primary" : "text-border-strong",
+      )}
+    >
+      <span
+        className={cn(
+          "absolute top-3 h-5 w-5 rounded-full bg-white shadow-sm",
+          checked ? "start-6" : "start-1",
+        )}
+      />
+    </button>
+  );
+}

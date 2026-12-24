@@ -56,9 +56,23 @@ function pureGeneratedSchemas(): Plugin {
   };
 }
 
+/** The neon look ships its own font (src/cards.css), so that build asks no font server for one. */
+function ownFontOnly(): Plugin {
+  return {
+    name: 'jassim-own-font',
+    transformIndexHtml: (html) =>
+      process.env.VITE_JASSIM_LOOK === 'neon'
+        ? html
+            .replace(/<noscript>\s*<link[^>]*fonts\.googleapis[^>]*>\s*<\/noscript>/, '')
+            .replace(/\s*<link[^>]*fonts\.(?:googleapis|gstatic)\.com[^>]*>/g, '')
+        : html,
+  };
+}
+
 export default defineConfig({
   base: basePath,
   plugins: [
+    ownFontOnly(),
     pureGeneratedSchemas(),
     react(),
     tailwindcss(),

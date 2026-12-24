@@ -7,7 +7,7 @@ import { FULFILMENT, categoryIcon, remainingOf, type Offer } from "@/lib/marketp
 import { storage } from "@/lib/storage";
 import { cn } from "@/lib/utils";
 import { Button, iconButtonClass, buttonClass } from "@/ui/Button";
-import { Chip } from "@/ui/Field";
+import { Chip, Switch } from "@/ui/Field";
 import { EmptyState, ErrorState } from "@/ui/Feedback";
 import { BackButton } from "@/ui/Layout";
 import { Sheet } from "@/ui/Sheet";
@@ -537,28 +537,5 @@ function FilterGroup({ title, children }: { title: string; children: React.React
       <legend className="mb-2.5 text-md font-bold">{title}</legend>
       <div className="flex flex-wrap gap-2">{children}</div>
     </fieldset>
-  );
-}
-
-export function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      onClick={() => onChange(!checked)}
-      className={cn(
-        "dinar-switch relative inline-flex h-11 w-12 shrink-0 items-center rounded-full",
-        checked ? "text-primary" : "text-border-strong",
-      )}
-    >
-      <span
-        className={cn(
-          "absolute top-3 h-5 w-5 rounded-full bg-white shadow-sm",
-          checked ? "start-6" : "start-1",
-        )}
-      />
-    </button>
   );
 }

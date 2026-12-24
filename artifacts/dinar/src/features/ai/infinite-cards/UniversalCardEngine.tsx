@@ -80,7 +80,7 @@ export const UniversalCardEngine = memo(function UniversalCardEngine({
       dir="rtl"
       data-testid={`universal-card-${spec.cardId}`}
       data-stage-mode={spec.stageMode}
-      className="animate-fade w-full max-w-[468px] overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] dark:bg-[#07182e]/98 [contain:layout_paint]"
+      className="jc-card animate-fade w-full max-w-[468px] overflow-hidden rounded-[26px] border border-amber-400/40 bg-card/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_22px_50px_-16px_rgba(0,8,24,0.65)] dark:bg-[#07182e]/98 [contain:layout_paint]"
     >
       <header
         className={

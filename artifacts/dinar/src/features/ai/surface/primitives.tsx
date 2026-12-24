@@ -64,7 +64,7 @@ export function SurfaceCard({
     <section
       dir={dir}
       aria-label={label}
-      className={cn("ai-surface ds-card mt-3", className)}
+      className={cn("ai-surface ds-card jc-card mt-3", className)}
       data-tone={tone}
       data-state={state}
       data-status={status}

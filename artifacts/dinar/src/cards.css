@@ -1,0 +1,71 @@
+/*
+ * The card system of the neon look. Every card engine marks its outer box with .jc-card, so a new
+ * card gets the same size, spacing, text and surface without a rule of its own. Boxes built from the
+ * shared utilities (settings, account, Connect, admin) match the same rules through CARD below.
+ * Shape and type only: no text, order or behaviour lives here.
+ */
+@font-face {
+  font-family: "Readex Pro";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 160 700;
+  src: url(./assets/fonts/readex-pro-arabic-wght-normal.woff2) format('woff2');
+  unicode-range: U+0600-06FF,U+0750-077F,U+0870-088E,U+0890-0891,U+0897-08E1,U+08E3-08FF,U+200C-200E,U+2010-2011,U+204F,U+2E41,U+FB50-FDFF,U+FE70-FE74,U+FE76-FEFC,U+102E0-102FB,U+10E60-10E7E,U+10EC2-10EC4,U+10EFC-10EFF,U+1EE00-1EE03,U+1EE05-1EE1F,U+1EE21-1EE22,U+1EE24,U+1EE27,U+1EE29-1EE32,U+1EE34-1EE37,U+1EE39,U+1EE3B,U+1EE42,U+1EE47,U+1EE49,U+1EE4B,U+1EE4D-1EE4F,U+1EE51-1EE52,U+1EE54,U+1EE57,U+1EE59,U+1EE5B,U+1EE5D,U+1EE5F,U+1EE61-1EE62,U+1EE64,U+1EE67-1EE6A,U+1EE6C-1EE72,U+1EE74-1EE77,U+1EE79-1EE7C,U+1EE7E,U+1EE80-1EE89,U+1EE8B-1EE9B,U+1EEA1-1EEA3,U+1EEA5-1EEA9,U+1EEAB-1EEBB,U+1EEF0-1EEF1;
+}
+@font-face {
+  font-family: "Readex Pro";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 160 700;
+  src: url(./assets/fonts/readex-pro-latin-wght-normal.woff2) format('woff2');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+:root[data-look="neon"] {
+  /* Self-hosted: no request to a font server, and the page never waits for one. */
+  --app-font-sans: "Readex Pro", "IBM Plex Sans Arabic", "Segoe UI", Tahoma, system-ui, sans-serif;
+  --jc-radius: 22px;  /* a card */
+  --jc-inner: 14px;   /* a box inside a card, a control */
+  --jc-pad: 16px;
+  --jc-title: 16px;
+  --jc-text: 14px;
+  --jc-meta: 12.5px;
+}
+@media (min-width: 768px) { :root[data-look="neon"] { --jc-pad: 18px; } }
+
+/* ── The card ── */
+:root[data-look="neon"] :is(
+  .jc-card,
+  .ds-card,
+  :is(section, article, aside, div, form, li, details, fieldset, a).border:is(.bg-card, .bg-card\/95, .bg-card\/90, .bg-card\/80):is(.rounded-lg, .rounded-xl, .rounded-2xl)
+):not(:is(.jc-card, .ds-card, .bg-card, .bg-card\/95, [role="dialog"]) *) {
+  border-radius: var(--jc-radius);
+  border-color: var(--store-border-tint, var(--neon-edge));
+  background: var(--neon-glass);
+  box-shadow: var(--neon-glow);
+}
+/* One padding for every card that has padding; a card without it (media to the edge) keeps none. */
+:root[data-look="neon"] :is(.jc-card, .bg-card, .bg-card\/95, .bg-card\/90):is(.p-3, .p-3\.5, .p-4, .p-5):not(:is(.jc-card, .ds-card, .bg-card, .bg-card\/95) *) { padding: var(--jc-pad); }
+:root[data-look="neon"] .ds-size > .ds-card { padding: var(--jc-pad); }
+
+/* ── A box inside a card ── */
+:root[data-look="neon"] :is(.jc-card, .ds-card, .bg-card, .bg-card\/95) :is(div, section, article, li, ul, ol, dl, p, form, fieldset, label, details, a, button).border:is(.rounded-lg, .rounded-xl, .rounded-2xl) {
+  border-radius: var(--jc-inner);
+}
+:root[data-look="neon"] :is(.jc-card, .ds-card) :is(.ds-metric, .ds-option, .ds-notice):not([data-testid="ai-plan"]) { border-radius: var(--jc-inner); }
+
+/* ── Its text: three sizes, none below 12px, Arabic line height ── */
+:root[data-look="neon"] :is(.jc-card, .ds-card, .bg-card, .bg-card\/95) {
+  & :is(h2, h3, .ds-title) { font-size: var(--jc-title); line-height: 1.55; font-weight: 700; letter-spacing: 0; }
+  & .text-sm, & .ds-text { font-size: var(--jc-text); line-height: 1.75; }
+  & .text-xs, & .ds-muted, & .ds-subtitle { font-size: var(--jc-meta); line-height: 1.7; }
+  & :is(.text-\[9px\], .text-\[10px\], .text-\[10\.5px\], .text-\[11px\], .text-\[11\.5px\], .text-2xs) { font-size: 12px; line-height: 1.6; }
+}
+/* A store name or a tab keeps its words: two lines before anything is cut. */
+:root[data-look="neon"] :is(.jc-card, .bg-card, .bg-card\/95) :is(header, [role="tab"]) .truncate {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal;
+}
+/* A card nested in a grouped list is one of its rows, not a second frame. */
+:root[data-look="neon"] .jc-card .jc-card { border-width: 0 0 1px; border-radius: 0; background: none; box-shadow: none; }
+/* A figure is never split over two lines. */
+:root[data-look="neon"] .ds-option .ds-fact dd { flex: none; max-width: none; white-space: nowrap; }
