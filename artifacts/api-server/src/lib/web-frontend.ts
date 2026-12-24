@@ -1,6 +1,6 @@
 import express, { type Router } from "express";
 import { existsSync, readFileSync } from "node:fs";
-import { currentPolicy } from "./policies";
+import { currentPolicy, withPrivacyContact } from "./policies";
 import path from "node:path";
 
 /**
@@ -130,8 +130,9 @@ export function publicPage(pathname: string): { title: string; body: string } | 
     };
   }
   const key = pathname === "/privacy" ? "privacy" : pathname === "/terms" ? "terms" : undefined;
-  const policy = key ? currentPolicy(key) : undefined;
-  if (!policy) return undefined;
+  const current = key ? currentPolicy(key) : undefined;
+  if (!current) return undefined;
+  const policy = withPrivacyContact(current);
   return {
     title: `${policy.titleAr} — JassimAI`,
     body: [
@@ -139,7 +140,7 @@ export function publicPage(pathname: string): { title: string; body: string } | 
       `<h1>${escapeHtml(policy.titleAr)}</h1>`,
       `<p>${escapeHtml(policy.summaryAr)}</p>`,
       `<p>النسخة ${escapeHtml(policy.version)} — سارية من ${escapeHtml(policy.effectiveDate)}</p>`,
-      ...policy.sections.map((section) => `<section><h2>${escapeHtml(section.heading)}</h2><p>${escapeHtml(section.body)}</p></section>`),
+      ...policy.sections.map((section) => `<section><h2>${escapeHtml(section.heading)}</h2><p>${escapeHtml(section.body).replaceAll("\n", "<br>")}</p></section>`),
       '<p><a href="/">الصفحة الرئيسية</a></p>',
       LEGAL_LINKS,
       "</main>",

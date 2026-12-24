@@ -32,6 +32,7 @@ import {
 import {
   currentPolicies,
   currentPolicy,
+  withPrivacyContact,
   DATA_RETENTION_POLICY,
 } from "../lib/policies";
 import {
@@ -90,7 +91,7 @@ router.get("/policies/:key", async (req, res) => {
   if (!policy) throw fail(404, "السياسة غير موجودة");
   const registered = await policyLifecycleFor(policy.key, policy.version);
   res.json({
-    ...policy,
+    ...withPrivacyContact(policy),
     contentSha256: policyContentSha256(policy),
     lifecycle: registered?.lifecycle ?? "NOT_REGISTERED",
   });
