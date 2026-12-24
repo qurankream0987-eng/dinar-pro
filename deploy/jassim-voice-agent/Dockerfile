@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
-COPY agent.py .
+COPY agent.py gemini_live.py ./
 # Not "voice": Debian already has a system group of that name and useradd fails.
 RUN useradd --create-home jassim
 USER jassim

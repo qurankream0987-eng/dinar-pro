@@ -76,6 +76,27 @@ A call takes its full length from the day's minutes before it starts and returns
 It also uses one of the account's voice messages, and each sentence counts as a normal chat message.
 Speech is bounded too: at most 8 characters for each second of the call (2,400 for five minutes).
 
+## Gemini Live (optional, off)
+
+With `DINAR_GEMINI_LIVE_ENABLED=true` and `GOOGLE_API_KEY`, Gemini Live hears and speaks, so ordinary talk is
+answered at once. Anything about the market, prices, orders, the account or an action still goes to the caller's
+chat, in the caller's own words; Gemini cannot write or confirm a request. If it is unreachable, silent for six
+seconds at the start, or lost in mid-call, the usual path takes the call over by itself.
+
+| Variable | Value |
+|---|---|
+| `DINAR_GEMINI_LIVE_ENABLED` | `true` to use it; anything else keeps the usual path |
+| `GOOGLE_API_KEY` | a Google AI Studio key, entered by the owner in Railway |
+| `DINAR_GEMINI_LIVE_MODEL` | `gemini-3.8-live` (the default and the only one accepted) |
+| `DINAR_GEMINI_LIVE_PROVIDER` | `google` or unset |
+| `DINAR_GEMINI_LIVE_VOICE` | a Gemini voice, `Charon` by default |
+
+- It speaks in a Gemini voice. The model answers in sound only, so ElevenLabs voices are not used with it.
+- Ordinary talk stays in the call and is not written to the chat.
+- Use it only with test calls until the privacy policy and the voice consent name Google, and the key belongs to a
+  project with billing: Google may use what is sent on its free tier to improve its products.
+- The call summary in the log counts tokens (`input_audio_tokens`, `output_audio_tokens`…), never words.
+
 ## Checks
 
     pip install --require-hashes -r requirements.txt
