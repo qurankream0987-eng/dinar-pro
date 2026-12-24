@@ -477,6 +477,19 @@
 .answer-price-note { font-size: .8em; opacity: .7; }
 .answer-price-foot { margin: 10px 0 0; font-size: .78em; opacity: .6; }
 @media (max-width: 480px) { .answer-price-grid { grid-template-columns: 1fr 1fr; } }
+.answer-bundle ul { margin: 0; padding: 0; list-style: none; }
+.answer-bundle li, .answer-bundle-total, .answer-bundle-left { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+.answer-bundle li { padding: 9px 0; border-bottom: 1px solid rgb(var(--chat-hi, 255 255 255) / .08); }
+.answer-bundle-name { min-width: 0; overflow-wrap: anywhere; }
+.answer-bundle-name small { display: block; font-size: .8em; opacity: .7; }
+.answer-bundle-count { opacity: .7; }
+.answer-bundle-price, .answer-bundle-total strong { flex: none; font-variant-numeric: tabular-nums; }
+.answer-bundle-total { margin: 12px 0 0; font-weight: 700; }
+.answer-bundle-total strong { font-size: 1.3em; font-weight: 800; color: var(--dinar-gold); }
+.answer-bundle-left { margin: 4px 0 0; font-size: .88em; opacity: .85; }
+.answer-bundle-left.is-over { font-weight: 700; opacity: 1; }
+.ai-math { font-size: 1.12em; unicode-bidi: isolate; }
+.ai-math-block { margin: .7em 0; font-size: 1.3em; overflow-x: auto; overflow-y: hidden; }
 .answer-choice { border: 0; display: grid; gap: 8px; }
 .answer-choice legend { float: inline-start; width: 100%; padding: 0; }
 .answer-choice-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 12px; background: rgb(var(--chat-hi, 255 255 255) / .04); color: inherit; text-align: start; cursor: pointer; transition: background .2s ease; }

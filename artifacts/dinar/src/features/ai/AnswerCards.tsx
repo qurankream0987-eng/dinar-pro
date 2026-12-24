@@ -12,7 +12,7 @@ import { ExplainDrawing } from "./ExplainDrawing";
 import { textDirection } from "./rich-text";
 import { DataTable, SeriesChart } from "./surface/DataPrimitives";
 
-export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing"] as const;
+export const ANSWER_CARD_LANGUAGES = ["dinar-chart", "dinar-options", "dinar-price", "dinar-choice", "dinar-table", "dinar-line", "dinar-donut", "dinar-drawing", "dinar-bundle"] as const;
 export type AnswerCardLanguage = (typeof ANSWER_CARD_LANGUAGES)[number];
 export const isAnswerCardLanguage = (language: string): language is AnswerCardLanguage =>
   (ANSWER_CARD_LANGUAGES as readonly string[]).includes(language);
@@ -28,6 +28,7 @@ const list = <T,>(value: unknown, max: number, map: (item: unknown) => T | undef
 type Chart = { title?: string; unit?: string; items: { label: string; value: number }[] };
 type Options = { title?: string; items: { name: string; badge?: string; summary?: string; pros: string[]; cons: string[] }[] };
 type Price = { title?: string; note?: string; items: { label: string; amount: string; note?: string }[] };
+type Bundle = { title?: string; currency: string; budget?: number; items: { name: string; note?: string; quantity: number; price: number }[]; total: number };
 type Choice = { question: string; options: string[] };
 type TableCard = Extract<SurfaceSection, { type: "table" }>;
 type SeriesCard = Extract<SurfaceSection, { type: "series" }>;
@@ -79,7 +80,7 @@ function modelSection(language: "dinar-table" | "dinar-line" | "dinar-donut", ra
   return parsed.success && parsed.data.type === "series" ? parsed.data : undefined;
 }
 
-export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | undefined {
+export function parseAnswerCard(language: AnswerCardLanguage, code: string): Chart | Options | Price | Choice | TableCard | SeriesCard | Drawing | Bundle | undefined {
   if (code.length > MAX_CARD_CHARS) return undefined;
   let raw: any;
   try { raw = JSON.parse(code); } catch { return undefined; }
@@ -113,6 +114,21 @@ export function parseAnswerCard(language: AnswerCardLanguage, code: string): Cha
         return label && amount ? { label, amount, note: str(item?.note, 80) } : undefined;
       });
       return items.length ? { title: str(raw.title, 80), note: str(raw.note, 200), items } : undefined;
+    }
+    case "dinar-bundle": {
+      const amount = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10_000_000 ? value : undefined);
+      const currency = str(raw.currency, 12);
+      const items = list(raw.items, 12, (item: any) => {
+        const name = str(item?.name, 80);
+        const price = amount(item?.price);
+        const quantity = Number.isInteger(item?.quantity) && item.quantity >= 1 && item.quantity <= 999 ? (item.quantity as number) : 1;
+        return name && price !== undefined ? { name, note: str(item?.note, 120), quantity, price } : undefined;
+      });
+      // A line that cannot be read would make the total wrong, so the card is not drawn at all.
+      if (!currency || items.length < 2 || items.length !== raw.items.length) return undefined;
+      // The total is added up here, in thousandths; a total written by the model is never read.
+      const total = items.reduce((sum, item) => sum + Math.round(item.price * 1000) * item.quantity, 0) / 1000;
+      return { title: str(raw.title, 80), currency, budget: amount(raw.budget), items, total };
     }
     case "dinar-choice": {
       const question = str(raw.question, 160);
@@ -187,6 +203,35 @@ function PriceCard({ card }: { card: Price }) {
   );
 }
 
+function BundleCard({ card }: { card: Bundle }) {
+  const money = (value: number) => <bdi>{display(value)} {card.currency}</bdi>;
+  const left = card.budget === undefined ? undefined : Math.round((card.budget - card.total) * 1000) / 1000;
+  return (
+    <section className="answer-card answer-bundle" data-testid="answer-bundle" dir="rtl">
+      {card.title && <h4 className="answer-card-title">{card.title}</h4>}
+      <ul>
+        {card.items.map((item, index) => (
+          <li key={index}>
+            <span className="answer-bundle-name">
+              <span dir={textDirection(item.name)}>{item.name}</span>
+              {item.quantity > 1 && <span className="answer-bundle-count"> × {item.quantity}</span>}
+              {item.note && <small>{item.note}</small>}
+            </span>
+            <span className="answer-bundle-price">{money((Math.round(item.price * 1000) * item.quantity) / 1000)}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="answer-bundle-total"><span>المجموع التقريبي</span><strong>{money(card.total)}</strong></p>
+      {left !== undefined && (
+        <p className={`answer-bundle-left${left < 0 ? " is-over" : ""}`}>
+          <span>{left < 0 ? "فوق الميزانية" : "يبقى من الميزانية"}</span><span>{money(Math.abs(left))}</span>
+        </p>
+      )}
+      <p className="answer-price-foot">أسعار تقريبية من المساعد، ليست عرضًا في جاسم. تأكد من السعر عند المتجر.</p>
+    </section>
+  );
+}
+
 function ChoiceCard({ card }: { card: Choice }) {
   const [chosen, setChosen] = useState<string>();
   return (
@@ -240,6 +285,7 @@ export function AnswerCard({ language, code }: { language: AnswerCardLanguage; c
     case "dinar-chart": return <ChartCard card={card as Chart} />;
     case "dinar-options": return <OptionsCard card={card as Options} />;
     case "dinar-price": return <PriceCard card={card as Price} />;
+    case "dinar-bundle": return <BundleCard card={card as Bundle} />;
     case "dinar-choice": return <ChoiceCard card={card as Choice} />;
     case "dinar-drawing": return <ExplainDrawing drawing={card as Drawing} />;
     case "dinar-table": {

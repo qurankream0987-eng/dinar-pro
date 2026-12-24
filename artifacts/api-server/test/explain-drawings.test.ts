@@ -1,7 +1,7 @@
 // The drawing instruction reaches a written turn only with DINAR_EXPLAIN_DRAWINGS=true.
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { DRAWING_INSTRUCTION } from "../src/ai/explain-drawings";
+import { DRAWING_INSTRUCTION, RICH_ANSWER_INSTRUCTION } from "../src/ai/explain-drawings";
 import { withSpokenTurn } from "../src/ai/conversation-guidance";
 import { modelMessagesFor } from "../src/ai/model-turn";
 
@@ -16,4 +16,15 @@ test("ED-01 off by default, on by the switch, never for a spoken turn", () => {
   assert.equal(told(), true);
   assert.equal(withSpokenTurn(true, told), false);
   assert.ok(DRAWING_INSTRUCTION.length < 1_700, "every written turn pays for it");
+});
+
+test("RA-01 formulas and the bundle card: off by default, on by the switch, never for a spoken turn", () => {
+  const rich = () => JSON.stringify(modelMessagesFor("كم نصف ثلاثة أرباع؟", {} as any)).includes("dinar-bundle");
+  assert.equal(rich(), false);
+  process.env.DINAR_RICH_ANSWERS = "true";
+  try {
+    assert.equal(rich(), true);
+    assert.equal(withSpokenTurn(true, rich), false);
+  } finally { delete process.env.DINAR_RICH_ANSWERS; }
+  assert.ok(RICH_ANSWER_INSTRUCTION.length < 1_500, "every written turn pays for it");
 });
