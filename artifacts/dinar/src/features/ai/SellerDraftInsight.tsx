@@ -38,6 +38,10 @@ export function isSellerInsight(value: unknown): value is SellerInsight {
   return insight?.kind === "PRICE_SUGGESTION" || insight?.kind === "LISTING_FACTORS";
 }
 
+/** Quick sell before the photo: no card yet, only Jassim's request and the photo button. */
+export const awaitsPhoto = (payload: { surface?: unknown; draftReview?: unknown; draftStep?: unknown } | undefined) =>
+  payload?.surface === "SELL" && isDraftReview(payload.draftReview) && payload.draftReview.awaitingPhoto === true && payload.draftStep !== "publish_review";
+
 /** The draft's own photos (primary first), as stored on the draft; at most three. */
 export function draftPhotos(draft: unknown): string[] {
   const value = draft as { imageUrl?: unknown; imageUrls?: unknown } | undefined;

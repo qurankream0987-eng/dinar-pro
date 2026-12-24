@@ -43,7 +43,7 @@ import { cartMode, checkoutMode } from "@/lib/commerce-mode";
 import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
 import { DraftCardEditor } from "./DraftCardEditor";
-import { DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
+import { awaitsPhoto, DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
 import { adaptListingToUniversalCard } from "./universal-engine/entity-adapters";
 import { BusinessSummaryPanel, isBusinessInsight } from "./BusinessSummaryPanel";
 import { RichText } from "./RichText";
@@ -1297,7 +1297,7 @@ function ResultBlock({
         {block.payload.surface === "SELL" && isDraftReview(block.payload.draftReview) && (
           <DraftReviewPanel review={block.payload.draftReview} step={block.payload.draftStep} active={Boolean(activeWorkflow)} onSend={onSend} photos={draftPhotos(block.payload.draft)} presentation={block.payload.cardPresentation as DraftPresentation | undefined} contactPreference={(block.payload.draft as { contactPreference?: string } | undefined)?.contactPreference} />
         )}
-        {block.payload.surface === "SELL" && !(isDraftReview(block.payload.draftReview) && block.payload.draftReview.awaitingPhoto) && (
+        {block.payload.surface === "SELL" && !awaitsPhoto(block.payload) && (
           <DraftCardEditor card={block.payload.card as Parameters<typeof DraftCardEditor>[0]["card"]} draftStep={block.payload.draftStep as string | undefined} active={Boolean(activeWorkflow)} />
         )}
         {isAdvice(block.payload.advice) && block.payload.advice.options && (
@@ -1315,7 +1315,7 @@ function ResultBlock({
         )}
         {/* A business answer is complete in its card; the full listings workflow would repeat it.
             So is a business directory answer (entity cards): there is no workflow behind it. */}
-        {!isBusinessInsight(block.payload.sellerInsight) && block.payload.surface !== "BUSINESS_DIRECTORY" && (
+        {!isBusinessInsight(block.payload.sellerInsight) && block.payload.surface !== "BUSINESS_DIRECTORY" && !awaitsPhoto(block.payload) && (
           <Workflow
             surface={block.payload.surface ?? "UNSUPPORTED"}
             resourceIds={block.payload.resourceIds}
@@ -1753,7 +1753,7 @@ const MessageTurn = memo(function MessageTurn({
                 <BlockBoundary>
                   <CardEnvelopeProvider value={block.payload.card}>
                     <CardContinuitySlot
-                      cardKey={continuityKey}
+                      cardKey={block.type === "SURFACE" && awaitsPhoto(block.payload) ? null : continuityKey}
                       label={continuityLabel}
                       statusLabel={continuityStatus}
                       tone={continuityTone}
