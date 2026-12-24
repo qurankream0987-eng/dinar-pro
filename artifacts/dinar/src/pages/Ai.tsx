@@ -2032,7 +2032,7 @@ export default function AiPage() {
   // An answer card's choice is sent as the user's next message in the open conversation.
   useEffect(() => {
     const onCompose = (event: Event) => {
-      const text = String((event as CustomEvent).detail ?? "").trim().slice(0, 200);
+      const text = String((event as CustomEvent).detail ?? "").trim().slice(0, 1_800);
       if (!text) return;
       if (activeId) void sendMessage(activeId, text);
       else void startConversation(text, []);
