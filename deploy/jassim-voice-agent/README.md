@@ -20,13 +20,14 @@ recorded, and what people say is not written to the logs.
    - One replica, no public domain, no volume. Health check path `/` with `PORT=8081`.
    - Turn off "serverless" sleeping: a sleeping service cannot answer a call.
 4. Variables of **this service**: `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`,
-   `DEEPGRAM_API_KEY`, `ELEVEN_API_KEY`, `DINAR_ELEVEN_ZERO_RETENTION=true` (optional: `DINAR_ELEVEN_MODEL`).
+   `DEEPGRAM_API_KEY`, `ELEVEN_API_KEY` (optional: `DINAR_ELEVEN_MODEL`).
    The voice comes from the app with each call, so it is set in one place only.
-   **`DINAR_ELEVEN_ZERO_RETENTION=true` only after ElevenLabs confirms Zero Retention for the account**
-   (an Enterprise feature). Without it the service does not start and the app shows no call button.
+   ElevenLabs may keep the text it reads, so calls start only for accounts that agreed to voice
+   processing (`/api/ai/voice-consent`). `DINAR_ELEVEN_ZERO_RETENTION=true`, here and on the app, asks
+   ElevenLabs to keep nothing: set it only after they grant it (Enterprise), or they refuse every request.
    After changing a variable in Railway, press **Deploy**: a value that is only staged never reaches
    the service. The log tells «not set» from «set but empty».
-5. Variables of the **app service**: the same three `LIVEKIT_*` values and `DINAR_ELEVEN_ZERO_RETENTION`, then `DINAR_JASSIM_LIVE=true`.
+5. Variables of the **app service**: the same three `LIVEKIT_*` values, then `DINAR_JASSIM_LIVE=true`.
    `BDINAR_BLOCK_MODEL_CALLS=1` keeps calls off.
 
 Removing `DINAR_JASSIM_LIVE` turns calls off at once; the button disappears.

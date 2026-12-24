@@ -9,6 +9,7 @@ import { reserveAiUsage, settleAiUsage } from "../lib/ai-usage";
 import { requireAuth } from "../lib/auth";
 import { BRIEF_SPOKEN_CHARS, endLiveCall, LIVE_CALL_MODEL, liveCallMinutes, liveServer, startLiveCall } from "../lib/live-call";
 import { marketFor } from "../lib/markets";
+import { recordVoiceConsent, voiceConsent, VOICE_NOTICE_VERSION } from "../lib/voice-consent";
 import { accountMediaLimits, mediaUsageReport, voiceSavingsEnabled } from "../lib/media-usage";
 
 const router: IRouter = Router();
@@ -25,12 +26,33 @@ router.get("/ai/live", requireAuth, (_req, res) => {
   res.set("Cache-Control", "no-store").json({ enabled: Boolean(liveServer()), maxMinutes: liveCallMinutes() });
 });
 
+/** The one consent of voice messages, calls and spoken replies (lib/voice-consent.ts). */
+router.get("/ai/voice-consent", requireAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json(await voiceConsent(req.actor!.id));
+});
+// The version proves which notice was on the screen; an old page must reload before it can agree.
+const ConsentInput = z.object({ granted: z.boolean(), version: z.string().max(80) }).strict();
+router.put("/ai/voice-consent", requireAuth, async (req, res): Promise<void> => {
+  const body = ConsentInput.parse(req.body);
+  if (body.granted && body.version !== VOICE_NOTICE_VERSION) {
+    res.status(409).json({ error: "تغيّر نص الموافقة. حدّث الصفحة ثم وافق من جديد.", code: "STALE_NOTICE" });
+    return;
+  }
+  await recordVoiceConsent(req.actor!.id, body.granted);
+  if (!body.granted) await endLiveCall(req.actor!.id);
+  res.set("Cache-Control", "no-store").json(await voiceConsent(req.actor!.id));
+});
+
 router.post("/ai/live/calls", requireAuth, async (req, res): Promise<void> => {
   if (!liveServer()) {
     res.status(404).json({ error: REFUSED.OFF[1], code: "OFF" });
     return;
   }
   const { conversationId } = StartInput.parse(req.body);
+  if (!(await voiceConsent(req.actor!.id)).granted) {
+    res.status(403).json({ error: "المكالمة تحتاج موافقتك على استخدام الصوت أولًا.", code: "VOICE_CONSENT_REQUIRED" });
+    return;
+  }
   if (conversationId) {
     const [own] = await db.select({ id: conversations.id }).from(conversations)
       .where(and(eq(conversations.id, conversationId), eq(conversations.ownerUserId, req.actor!.id), eq(conversations.kind, "AI")));

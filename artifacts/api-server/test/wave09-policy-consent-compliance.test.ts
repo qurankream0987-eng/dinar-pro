@@ -162,16 +162,15 @@ await test("policy summaries carry a content hash and an honest unregistered lif
   assert.match(terms.contentSha256, /^[0-9a-f]{64}$/);
 });
 
-await test("registration records one explicit signup consent per required policy", async () => {
+await test("registration records one explicit signup consent per current policy", async () => {
   const rows = await db
     .select()
     .from(policyConsentEvents)
     .where(eq(policyConsentEvents.userId, seller.id));
-  const required = currentPolicies().filter(
-    (policy) => policy.requiresAcceptance,
-  );
-  assert.equal(rows.length, required.length);
-  for (const policy of required) {
+  // The sign-up text names every policy (owner decision 2026-12-24), so each one is recorded.
+  const named = currentPolicies();
+  assert.equal(rows.length, named.length);
+  for (const policy of named) {
     const row = rows.find((item) => item.policyKey === policy.key);
     assert.ok(row, `missing signup consent for ${policy.key}`);
     assert.equal(row!.source, "SIGNUP");

@@ -527,8 +527,8 @@ export async function listPolicyConsentEvents(userId: string, limit = 200) {
 export type SignupChannel = "PHONE" | "GOOGLE";
 export async function signupConsentRows(userId: string, tx: any = db, channel: SignupChannel = "PHONE") {
   const rows: Array<typeof policyConsentEvents.$inferInsert> = [];
+  // The sign-up text names every policy, so each one's version and content hash is recorded.
   for (const document of currentPolicies()) {
-    if (!document.requiresAcceptance) continue;
     const version = await acceptanceVersion(tx, document);
     rows.push({
       id: randomUUID(),

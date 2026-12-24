@@ -12,8 +12,9 @@
  *     (DINAR_ELEVEN_VOICE_ID), paid and capped by the character like AZURE
  *     (DINAR_ELEVEN_DAILY_CHAR_LIMIT, default 2,000) and by the month (DINAR_ELEVEN_MONTHLY_CHAR_LIMIT,
  *     default 60,000: the Starter plan's 30,000 credits at half a credit a character; a warning is
- *     logged from 80%). Calls speak from the voice service and are not in this count. Off until
- *     DINAR_ELEVEN_ZERO_RETENTION=true confirms that ElevenLabs granted the account Zero Retention.
+ *     logged from 80%). Calls speak from the voice service and are not in this count. ElevenLabs
+ *     may keep the text, so it reads only for accounts that gave the voice consent (voice-consent.ts).
+ *     DINAR_ELEVEN_ZERO_RETENTION=true, once ElevenLabs grants it, asks it to keep nothing.
  * Only Arabic text is synthesized; anything else stays with the browser. Text is never logged.
  */
 import OpenAI from "openai";
@@ -70,7 +71,7 @@ export function azureSpeech(env: NodeJS.ProcessEnv = process.env): { url: string
   return key && /^[a-z0-9]{3,30}$/.test(region) ? { url: `https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, key } : undefined;
 }
 
-/** Zero Retention is for ElevenLabs Enterprise accounts: only the owner's confirmation opens it. */
+/** Zero Retention is for ElevenLabs Enterprise accounts, which refuses the request from any other. */
 export function elevenZeroRetention(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.DINAR_ELEVEN_ZERO_RETENTION?.trim().toLowerCase() === "true";
 }
@@ -81,12 +82,12 @@ export function elevenVoice(env: NodeJS.ProcessEnv = process.env): string | unde
   return /^[A-Za-z0-9]{10,40}$/.test(voice) ? voice : undefined;
 }
 
-/** The account's key and voice; undefined without a key, a usable voice and Zero Retention. */
+/** The account's key and voice; undefined without a key and a usable voice. */
 export function elevenSpeech(env: NodeJS.ProcessEnv = process.env): { key: string; voiceId: string; model: string } | undefined {
   const key = env.ELEVEN_API_KEY?.trim();
   const voiceId = elevenVoice(env);
   const model = env.DINAR_ELEVEN_MODEL?.trim() || ELEVEN_TTS_MODEL;
-  return elevenZeroRetention(env) && key && voiceId && /^[a-z0-9_]{3,40}$/.test(model) ? { key, voiceId, model } : undefined;
+  return key && voiceId && /^[a-z0-9_]{3,40}$/.test(model) ? { key, voiceId, model } : undefined;
 }
 
 /** The configured engine, or BROWSER when the chosen one has no key or address here. */
@@ -177,7 +178,7 @@ async function viaAzure(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof 
 async function viaEleven(text: string, env: NodeJS.ProcessEnv, fetchImpl: typeof fetch): Promise<Buffer | undefined> {
   const eleven = elevenSpeech(env);
   if (!eleven) return undefined;
-  const response = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${eleven.voiceId}?output_format=mp3_24000_48&enable_logging=false`, {
+  const response = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${eleven.voiceId}?output_format=mp3_24000_48${elevenZeroRetention(env) ? "&enable_logging=false" : ""}`, {
     method: "POST",
     headers: { "xi-api-key": eleven.key, "Content-Type": "application/json" },
     body: JSON.stringify({ text, model_id: eleven.model, language_code: "ar" }),
@@ -203,9 +204,9 @@ async function withinElevenMonth(env: NodeJS.ProcessEnv, month: typeof monthUsed
  * Synthesizes one Arabic segment. AZURE and ELEVENLABS fall back to PIPER in the same way as GROQ. GROQ falls back to PIPER (when configured) at its daily limit or
  * on a provider error; when neither can answer the caller tells the browser to read it instead.
  */
-export async function synthesizeSpeech(input: { text: string; accountId: string }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<SpeechResult> {
+export async function synthesizeSpeech(input: { text: string; accountId: string; /** The account gave the voice consent; ElevenLabs needs it. */ consented?: boolean }, env: NodeJS.ProcessEnv = process.env, deps: Deps = {}): Promise<SpeechResult> {
   const engine = speechEngine(env);
-  if (engine === "BROWSER") return { ok: false, reason: "BROWSER_ONLY" };
+  if (engine === "BROWSER" || (engine === "ELEVENLABS" && input.consented !== true)) return { ok: false, reason: "BROWSER_ONLY" };
   const text = input.text.trim();
   if (!ARABIC.test(text)) return { ok: false, reason: "NOT_ARABIC" };
   if (text.length > speechMaxChars(engine)) return { ok: false, reason: "TOO_LONG" };

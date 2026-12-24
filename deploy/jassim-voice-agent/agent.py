@@ -91,6 +91,7 @@ def call_settings(metadata: str | None) -> dict[str, Any]:
     return {
         "language": language if isinstance(language, str) and re.fullmatch(r"ar(-[A-Z]{2})?", language) else "ar",
         "voice": voice if isinstance(voice, str) and re.fullmatch(r"[A-Za-z0-9]{10,40}", voice) else DEFAULT_VOICE,
+        "consented": raw.get("voiceConsent") is True,
         "keyterms": [t for t in terms if isinstance(t, str) and 0 < len(t) <= 40][:70] if isinstance(terms, list) else [],
         "max_seconds": min(seconds, MAX_CALL_SECONDS) if type(seconds) is int and seconds > 0 else 300,
         "quiet_seconds": wait("quietSeconds", 10, 120, QUIET_SECONDS),
@@ -253,7 +254,7 @@ def make_stt(settings: dict[str, Any]) -> Any:
 
 
 def zero_retention() -> bool:
-    """The owner's confirmation that ElevenLabs granted this account Zero Retention (Enterprise only)."""
+    """ElevenLabs granted this account Zero Retention (Enterprise only; it refuses the request otherwise)."""
     return os.environ.get("DINAR_ELEVEN_ZERO_RETENTION", "").strip().lower() == "true"
 
 
@@ -262,17 +263,12 @@ def configuration_problem() -> str | None:
     unset = [name for name in REQUIRED if name not in os.environ]
     empty = [name for name in REQUIRED if name in os.environ and not os.environ[name].strip()]
     said = [f"{label}: {', '.join(names)}" for label, names in (("not set", unset), ("set but empty", empty)) if names]
-    if not zero_retention():
-        said.append("DINAR_ELEVEN_ZERO_RETENTION is not true: what Jassim says is not sent to ElevenLabs")
     return "; ".join(said) or None
 
 
 def make_tts(voice: str = DEFAULT_VOICE) -> Any:
-    if not zero_retention():
-        raise RuntimeError("ElevenLabs Zero Retention is not confirmed")
     return elevenlabs.TTS(
-        # Refused by ElevenLabs when the account has no Zero Retention, so nothing is kept by mistake.
-        enable_logging=False,
+        enable_logging=not zero_retention(),
         voice_id=voice,
         model=os.environ.get("DINAR_ELEVEN_MODEL") or "eleven_flash_v2_5",
         language="ar",
@@ -313,6 +309,10 @@ def make_session(stt: Any, tts: Any, vad: Any, quiet_seconds: float = QUIET_SECO
 
 async def run_call(ctx: JobContext, *, stt: Any = None, tts: Any = None, vad: Any = None) -> None:
     settings = call_settings(ctx.job.metadata)
+    if not settings["consented"]:
+        # The app starts calls only for callers who agreed to voice processing.
+        ctx.shutdown(reason="no voice consent")
+        return
     await ctx.connect()
     try:
         caller = await asyncio.wait_for(ctx.wait_for_participant(), 45)

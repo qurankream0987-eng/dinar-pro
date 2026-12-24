@@ -11,7 +11,7 @@ import { createDailyCounter } from "../src/lib/voice-speech";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_SC06_ACCEPTANCE");
-const env = { DINAR_JASSIM_LIVE: "true", DINAR_ELEVEN_ZERO_RETENTION: "true", LIVEKIT_URL: "wss://jassim.livekit.cloud", LIVEKIT_API_KEY: "key", LIVEKIT_API_SECRET: "secret-that-is-long-enough-for-hs256" } as NodeJS.ProcessEnv;
+const env = { DINAR_JASSIM_LIVE: "true", LIVEKIT_URL: "wss://jassim.livekit.cloud", LIVEKIT_API_KEY: "key", LIVEKIT_API_SECRET: "secret-that-is-long-enough-for-hs256" } as NodeJS.ProcessEnv;
 const market = { id: "m", countryCode: "JO" };
 const titles = async () => ["غسالة سامسونج"];
 
@@ -36,7 +36,7 @@ function double(fail?: "create" | "delete") {
 
 test("LC-1 off unless switched on with a safe address and both keys", () => {
   assert.ok(liveServer(env));
-  for (const change of [{ DINAR_JASSIM_LIVE: "" }, { DINAR_ELEVEN_ZERO_RETENTION: "" }, { LIVEKIT_API_KEY: "" }, { LIVEKIT_API_SECRET: "" }, { LIVEKIT_URL: "" }, { LIVEKIT_URL: "ws://evil.example" }, { LIVEKIT_URL: "wss://user:pw@x.example" }, { BDINAR_BLOCK_MODEL_CALLS: "1" }])
+  for (const change of [{ DINAR_JASSIM_LIVE: "" }, { LIVEKIT_API_KEY: "" }, { LIVEKIT_API_SECRET: "" }, { LIVEKIT_URL: "" }, { LIVEKIT_URL: "ws://evil.example" }, { LIVEKIT_URL: "wss://user:pw@x.example" }, { BDINAR_BLOCK_MODEL_CALLS: "1" }])
     assert.equal(liveServer({ ...env, ...change }), undefined, JSON.stringify(change));
   assert.deepEqual(liveConnectOrigins({}), []);
   assert.deepEqual(liveConnectOrigins(env), ["wss://jassim.livekit.cloud", "https://jassim.livekit.cloud", "wss://*.livekit.cloud", "https://*.livekit.cloud"]);
