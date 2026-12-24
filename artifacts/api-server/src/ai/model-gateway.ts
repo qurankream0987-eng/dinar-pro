@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
 import { fastCall, writtenStreaming } from "./fast-call";
+import type { AnswerProgress } from "./unfinished-answer";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
 
@@ -666,6 +667,8 @@ export type ModelCallOptions = {
   reasoningEffort?: ReasoningEffort;
   /** A streamed request that has said nothing by then fails as an outage, so it can be asked again. */
   firstWordMs?: number;
+  /** Filled while a streamed answer is written, so a deadline can tell silence from a long answer. */
+  progress?: AnswerProgress;
 };
 
 let modelGatewayCallCount = 0;
@@ -894,8 +897,9 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     sink: ReplyDraftSink,
     timing: { firstDraftAt?: number } = {},
     firstWordMs?: number,
+    progress?: AnswerProgress,
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
-    if (firstWordMs === undefined) return this.readStream(params, requestOptions, sink, timing);
+    if (firstWordMs === undefined) return this.readStream(params, requestOptions, sink, timing, undefined, progress);
     const silence = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     const silent = new Promise<never>((_, reject) => {
@@ -906,7 +910,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     });
     const signal = requestOptions.signal ? AbortSignal.any([requestOptions.signal, silence.signal]) : silence.signal;
     try {
-      return await Promise.race([this.readStream(params, { ...requestOptions, signal }, sink, timing, () => clearTimeout(timer)), silent]);
+      return await Promise.race([this.readStream(params, { ...requestOptions, signal }, sink, timing, () => clearTimeout(timer), progress), silent]);
     } finally {
       clearTimeout(timer);
     }
@@ -918,6 +922,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
     sink: ReplyDraftSink,
     timing: { firstDraftAt?: number },
     onFirstWord?: () => void,
+    progress?: AnswerProgress,
   ): Promise<OpenAI.Chat.Completions.ChatCompletion> {
     const stream = await this.client.chat.completions.create(
       { ...params, stream: true, stream_options: { include_usage: true } },
@@ -939,9 +944,11 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       lastDraft = text;
       lastSentAt = now;
       timing.firstDraftAt ??= now;
+      if (progress) progress.firstTextAt ??= now;
       try { sink(text); } catch { /* a closed client never breaks the model call */ }
     };
     for await (const chunk of stream) {
+      if (progress) progress.firstChunkAt ??= Date.now();
       if (!id && chunk.id) id = chunk.id;
       if (!model && chunk.model) model = chunk.model;
       if (chunk.usage) usage = chunk.usage;
@@ -959,6 +966,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
         if (part.function?.name) slot.name += part.function.name;
         if (part.function?.arguments) slot.args += part.function.arguments;
         calls.set(part.index, slot);
+        if (progress && part.index === 0) progress.arguments = slot.args;
         if (part.function?.arguments) {
           const draft = extractReplyDraft(slot.args);
           if (draft !== undefined) emit(draft);
@@ -1080,7 +1088,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
       const draftSink = streams ? currentReplyDraftSink() : undefined;
       const timing: { firstDraftAt?: number } = {};
       const result = draftSink
-        ? await this.streamedCompletion(params, requestOptions, draftSink, timing, options.firstWordMs)
+        ? await this.streamedCompletion(params, requestOptions, draftSink, timing, options.firstWordMs, options.progress)
         : await this.client.chat.completions.create(params, requestOptions);
       const latencyMs = Date.now() - startedAt;
       const firstTokenMs = timing.firstDraftAt !== undefined ? Math.max(0, timing.firstDraftAt - startedAt) : undefined;
