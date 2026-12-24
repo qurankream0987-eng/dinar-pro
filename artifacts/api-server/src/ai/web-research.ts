@@ -11,11 +11,12 @@ import { publicResearchQuery } from "./research-source-contract";
 import { checkUrl, readWebPage, type WebPage } from "./web-reader";
 import type { ResearchScope } from "./research-source-contract";
 import type { ModelToolDefinition } from "./model-gateway";
+import { type AnswerImage, answerImages, IDEAS_RULE, imagesOf } from "./answer-images";
 import { databaseAllowance } from "../lib/daily-allowance";
 import { withinMediaQuota } from "../lib/media-usage";
 import { searchConfigurationFromEnv, withDailyLimit, withShortCache } from "./search-providers";
 
-export type SearchHit = { url: string; title: string; snippet: string };
+export type SearchHit = { url: string; title: string; snippet: string; images?: { url: string; description?: string }[] };
 export type SearchProvider = { name: string; search(query: string, limit: number, signal: AbortSignal): Promise<SearchHit[]> };
 
 let registered: SearchProvider | undefined;
@@ -28,7 +29,7 @@ export function registerSearchProvider(next: SearchProvider | undefined): Search
 // The configured provider is built once per configuration, so its daily counter persists.
 let configured: { signature: string; provider?: SearchProvider } | undefined;
 function configuredProvider(env: NodeJS.ProcessEnv): SearchProvider | undefined {
-  const signature = ["DINAR_WEB_SEARCH_ENABLED", "DINAR_WEB_SEARCH_PROVIDER", "DINAR_WEB_SEARCH_PRODUCTION_APPROVED", "DINAR_WEB_SEARCH_DAILY_LIMIT", "DINAR_DEPLOYMENT_ENV", "NODE_ENV", "DINAR_SEARXNG_URL"]
+  const signature = ["DINAR_WEB_SEARCH_ENABLED", "DINAR_WEB_SEARCH_PROVIDER", "DINAR_WEB_SEARCH_PRODUCTION_APPROVED", "DINAR_WEB_SEARCH_DAILY_LIMIT", "DINAR_DEPLOYMENT_ENV", "NODE_ENV", "DINAR_SEARXNG_URL", "DINAR_ANSWER_IMAGES"]
     .map((name) => `${name}=${env[name] ?? ""}`).join("|") + `|keys=${["DINAR_BRAVE_SEARCH_API_KEY", "DINAR_TAVILY_API_KEY", "DINAR_GOOGLE_CSE_API_KEY", "DINAR_GOOGLE_CSE_ENGINE_ID"].map((name) => (env[name] ? "1" : "0")).join("")}`;
   if (configured?.signature !== signature) {
     const config = searchConfigurationFromEnv(env);
@@ -58,7 +59,7 @@ export const SEARCH_WEB_INSTRUCTION =
 export type ResearchOutcome =
   | { status: "REJECTED"; code: "QUERY_NOT_PUBLIC" | "SEARCH_DISABLED" | "PLAN_LIMIT" }
   | { status: "FAILED"; code: "SEARCH_FAILED" | "SEARCH_TIMEOUT" }
-  | { status: "SUCCEEDED"; query: string; pages: WebPage[]; snippets: SearchHit[] };
+  | { status: "SUCCEEDED"; query: string; pages: WebPage[]; snippets: SearchHit[]; images: AnswerImage[] };
 
 const MAX_HITS = 6;
 const MAX_PAGES = 3;
@@ -96,7 +97,8 @@ export async function runWebResearch(rawQuery: unknown, scope: ResearchScope, de
   // A result that resolves to an internal address is dropped entirely: not read, not quoted, not listed.
   const blocked = new Set(attempted.filter((_, i) => { const read = reads[i]!; return !read.ok && read.reason === "BLOCKED_ADDRESS"; }).map((hit) => hit.url));
   const snippets = usable.filter((hit) => !blocked.has(hit.url) && !readUrls.has(new URL(hit.url).toString())).map((hit) => ({ url: hit.url, title: hit.title.slice(0, 200), snippet: hit.snippet.slice(0, 300) }));
-  return { status: "SUCCEEDED", query, pages, snippets };
+  const images = answerImages() ? imagesOf(usable.filter((hit) => !blocked.has(hit.url))) : [];
+  return { status: "SUCCEEDED", query, pages, snippets, images };
 }
 
 /** Below MAX_TOOL_FEEDBACK_CHARS (model-turn.ts), with room for the entry around it and an earlier failed read. */
@@ -121,6 +123,7 @@ function feedback(outcome: Extract<ResearchOutcome, { status: "SUCCEEDED" }>, ex
     pages: outcome.pages.map((page, index) => ({ ref: index + 1, title: page.title, url: page.url, retrievedAt: page.retrievedAt, chunks: page.chunks.map((chunk) => ({ ...chunk, excerpt: chunk.excerpt.slice(0, excerptChars) })) })),
     unverifiedSnippets: outcome.snippets.slice(0, 3),
     found: outcome.pages.length,
+    ...(outcome.images.length ? { images: outcome.images.map(({ ref, page, description }) => ({ ref, page, ...(description ? { description } : {}) })), ideasCard: IDEAS_RULE } : {}),
   };
 }
 

@@ -477,6 +477,46 @@
 .answer-price-note { font-size: .8em; opacity: .7; }
 .answer-price-foot { margin: 10px 0 0; font-size: .78em; opacity: .6; }
 @media (max-width: 480px) { .answer-price-grid { grid-template-columns: 1fr 1fr; } }
+.answer-bundle ul { margin: 0; padding: 0; list-style: none; }
+.answer-bundle li, .answer-bundle-total, .answer-bundle-left { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+.answer-bundle li { padding: 9px 0; border-bottom: 1px solid rgb(var(--chat-hi, 255 255 255) / .08); }
+.answer-bundle-name { min-width: 0; overflow-wrap: anywhere; }
+.answer-bundle-name small { display: block; font-size: .8em; opacity: .7; }
+.answer-bundle-count { opacity: .7; }
+.answer-bundle-price, .answer-bundle-total strong { flex: none; font-variant-numeric: tabular-nums; }
+.answer-bundle-total { margin: 12px 0 0; font-weight: 700; }
+.answer-bundle-total strong { font-size: 1.3em; font-weight: 800; color: var(--dinar-gold); }
+.answer-bundle-left { margin: 4px 0 0; font-size: .88em; opacity: .85; }
+.answer-bundle-left.is-over { font-weight: 700; opacity: 1; }
+.ai-math { font-size: 1.12em; unicode-bidi: isolate; }
+.ai-math-block { margin: .7em 0; font-size: 1.3em; overflow-x: auto; overflow-y: hidden; }
+.answer-form fieldset { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.answer-form-field { display: grid; gap: 8px; min-width: 0; }
+.answer-form-label { font-size: .92em; font-weight: 600; }
+.answer-form-label small { font-weight: 400; opacity: .7; }
+.answer-form-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.answer-form-option { min-height: 44px; padding: 8px 16px; border: 0; border-radius: 22px; background: rgb(var(--chat-hi, 255 255 255) / .05); box-shadow: inset 0 0 0 1px rgb(var(--chat-hi, 255 255 255) / .12); color: inherit; font: inherit; cursor: pointer; }
+.answer-form-option[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--dinar-gold); font-weight: 700; }
+.answer-form textarea { box-sizing: border-box; width: 100%; min-height: 64px; padding: 10px 12px; border: 0; border-radius: 12px; background: rgb(var(--chat-hi, 255 255 255) / .05); box-shadow: inset 0 0 0 1px rgb(var(--chat-hi, 255 255 255) / .12); color: inherit; font: inherit; font-size: 16px; resize: vertical; }
+.answer-form-submit { min-height: 46px; padding: 10px 20px; border: 0; border-radius: 14px; background: var(--dinar-gold); color: #1a1206; font: inherit; font-weight: 700; cursor: pointer; }
+.answer-form-option:focus-visible, .answer-form textarea:focus-visible, .answer-form-submit:focus-visible { outline: 2px solid var(--dinar-gold); outline-offset: 2px; }
+.answer-form fieldset:disabled .answer-form-option:not([aria-pressed="true"]), .answer-form-submit:disabled { opacity: .45; cursor: default; }
+.answer-ideas ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+.answer-ideas li { display: flex; flex-direction: column; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.answer-ideas figure { position: relative; margin: 0; border-radius: 14px; overflow: hidden; background: #fff; }
+.answer-ideas img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+.answer-ideas figcaption { position: absolute; inset: auto 0 0; padding: 3px 8px; background: rgb(0 0 0 / .62); color: #fff; font-size: .7em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.answer-ideas li p { margin: 0; font-size: .86em; line-height: 1.6; opacity: .82; }
+.answer-ideas-price { color: var(--dinar-gold); font-weight: 700; }
+.answer-ideas li button { margin-top: auto; font-size: .86em; }
+.answer-ideas li button:disabled { opacity: .45; cursor: default; }
+.answer-places ol { display: grid; gap: 14px; margin: 0 0 14px; padding: 0; list-style: none; }
+.answer-places li { display: flex; gap: 12px; }
+.answer-places li > div { min-width: 0; overflow-wrap: anywhere; }
+.answer-places li p { margin: 2px 0 0; font-size: .86em; opacity: .75; }
+.answer-places nav { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.answer-places nav a { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; color: var(--dinar-gold); font-size: .92em; font-weight: 600; text-decoration: none; }
+.answer-places nav a:focus-visible { outline: 2px solid var(--dinar-gold); outline-offset: 2px; }
 .answer-choice { border: 0; display: grid; gap: 8px; }
 .answer-choice legend { float: inline-start; width: 100%; padding: 0; }
 .answer-choice-option { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 12px; border: 0; border-radius: 12px; background: rgb(var(--chat-hi, 255 255 255) / .04); color: inherit; text-align: start; cursor: pointer; transition: background .2s ease; }

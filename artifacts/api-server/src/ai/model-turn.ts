@@ -16,7 +16,9 @@ import { leanAnswerTool, leanInstructions, leanPrompt } from "./lean-prompt";
 import { SEARCH_WEB_INSTRUCTION, SEARCH_WEB_TOOL } from "./web-research";
 import { compressConversationWindow } from "./context-compressor";
 import { hashStaticPrefix } from "./prompt-cache-layout";
-import { DRAWING_INSTRUCTION, explainDrawings } from "./explain-drawings";
+import { withoutImagePaths } from "./answer-images";
+import { withoutPlacesFence } from "./places";
+import { ANSWER_FORM_INSTRUCTION, answerForm, DRAWING_INSTRUCTION, explainDrawings, RICH_ANSWER_INSTRUCTION, richAnswers } from "./explain-drawings";
 import { CANONICAL_REQUEST_INSTRUCTION } from "./routing-mode";
 import { buildModelFirstDialectPrompt } from "./model-first-router";
 import { z } from "zod";
@@ -693,7 +695,7 @@ export function conversationHistory(context: ModelContext, currentMessage?: stri
     .filter((item) => item.actor === "USER" || item.actor === "ASSISTANT")
     .map((item): ModelMessage => ({
       role: item.actor === "USER" ? "user" : "assistant",
-      content: redactForModel(item.body),
+      content: redactForModel(withoutImagePaths(item.body)),
     }))
     .filter((item) => item.content.trim());
   // The latest assistant answer is what a follow-up most often transforms («ارسمها», «اختصرها»,
@@ -794,7 +796,7 @@ export function clampAdvisoryFields(value: unknown): { value: unknown; normalize
 /** Dialect guidance sent with every model call (fixed text, so counted once in the input cap). */
 const DIALECT_GUIDANCE = buildModelFirstDialectPrompt();
 export const MAX_MODEL_INPUT_CHARS =
-  SYSTEM_PROMPT.length + DIALECT_GUIDANCE.length + 1 + CANONICAL_REQUEST_INSTRUCTION.length + 1 + DRAWING_INSTRUCTION.length + 1 + MAX_HISTORY_CHARS + MAX_CONTEXT + MAX_SERVER_CONTEXT + MAX_ACTION_RECEIPTS_CHARS + MAX_CONVERSATION_MEMORY_CHARS + ACTION_RECEIPTS_FRAMING + MAX_TOOL_FEEDBACK_CHARS + TOOL_FEEDBACK_FRAMING + MAX_MESSAGE + CONTEXT_FRAMING + 600 + HISTORY_TURNS + 3;
+  SYSTEM_PROMPT.length + DIALECT_GUIDANCE.length + 1 + CANONICAL_REQUEST_INSTRUCTION.length + 1 + DRAWING_INSTRUCTION.length + 1 + RICH_ANSWER_INSTRUCTION.length + 1 + ANSWER_FORM_INSTRUCTION.length + 1 + MAX_HISTORY_CHARS + MAX_CONTEXT + MAX_SERVER_CONTEXT + MAX_ACTION_RECEIPTS_CHARS + MAX_CONVERSATION_MEMORY_CHARS + ACTION_RECEIPTS_FRAMING + MAX_TOOL_FEEDBACK_CHARS + TOOL_FEEDBACK_FRAMING + MAX_MESSAGE + CONTEXT_FRAMING + 600 + HISTORY_TURNS + 3;
 
 let sharedGateway: Promise<ConversationModelGateway> | undefined;
 /**
@@ -889,6 +891,8 @@ export function modelMessagesFor(message: string, context: ModelContext): ModelM
     // Dialect guidance for every model call, so the LEGACY model fallback gets it too (not only MODEL_FIRST).
     DIALECT_GUIDANCE,
     explainDrawings() ? DRAWING_INSTRUCTION : "",
+    richAnswers() ? RICH_ANSWER_INSTRUCTION : "",
+    answerForm() ? ANSWER_FORM_INSTRUCTION : "",
     context.canonicalRequests ? CANONICAL_REQUEST_INSTRUCTION : "",
     context.modelTools?.length
       ? "You may call one of the listed DINAR read-only tools to obtain current, server-authorized facts. After each result, either make another allowed read or return the normal structured response. Never claim a tool succeeded before its result is returned. Never use tools to change data, send messages, publish, approve, pay, or purchase."
@@ -1181,6 +1185,7 @@ export async function interpretWithModel(
   }
   const turn = parsed.data;
   // Model text never becomes a commercial card (card engine 1A-3): such blocks become plain code here.
+  turn.conversationalReply = withoutPlacesFence(turn.conversationalReply);
   const cards = withoutModelCardFences(turn.conversationalReply);
   if (cards.neutralized) {
     turn.conversationalReply = cards.text;

@@ -76,6 +76,8 @@ import { escalatesAfterLight, gatewayForTier, heavyTurnLimit, modelTieringEnable
 import { aiUsagePolicyFor, aiUsageSummary, reserveAiUsage, settleAiUsage, type AiUsageOutcome, type AiUsageOwner, type AiUsageRefusal } from "../lib/ai-usage";
 import { premiumTrialDeploymentAuthorized } from "../lib/ai-premium-trial";
 import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model-policy";
+import { type AnswerImage, withAnswerImages } from "./answer-images";
+import { asksForPlace, FIND_PLACES_TOOL, findPlaces, type FoundPlace, placesEnabled, placesFeedback, withPlaces } from "./places";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
 import { NO_CAPACITY_MESSAGE, isGreetingOrThanks, isSimpleSocialTurn, paidFallbackKilled, planModelRoute, type ModelPreference, type RoutePlan } from "./model-routing";
@@ -2146,6 +2148,8 @@ export async function executeModelFallback(
   // so a refused or failed read costs nothing and reaches no model. The text is untrusted evidence.
   let webPage: WebPage | undefined;
   let researchPages: WebPage[] = [];
+  let researchImages: AnswerImage[] = [];
+  let foundPlaces: FoundPlace[] = [];
   const link = webReadEnabled() && input.actorId ? linkedUrl(input.message) : undefined;
   if (link) {
     const read = await readWebPage(link, { actorId: input.actorId!, conversationId: input.conversationId, marketId: input.market.id, turnId: input.currentMessageId ?? randomUUID() });
@@ -2353,7 +2357,7 @@ export async function executeModelFallback(
           ? // The loop executes reads only (the guard below refuses anything else), so it offers reads only:
             // offering a prepare* tool it would then refuse leaves the model with a dead end.
             modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
-          : [...relevantTools(modelToolDefinitions(toolContext, toolRoles), input.message, context.history), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : [])]
+          : [...relevantTools(modelToolDefinitions(toolContext, toolRoles), input.message, context.history), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : []), ...(placesEnabled(input.market.id) && asksForPlace(input.message) ? [FIND_PLACES_TOOL] : [])]
         : [];
     if (agentLoop)
       logger.info({ event: "dinar_ai_agent_loop", conversationId: input.conversationId, tools: availableTools.map((tool) => tool.name) }, "read-only agent loop active");
@@ -2411,6 +2415,16 @@ export async function executeModelFallback(
       }
       seenToolCalls.add(signature);
       toolCallCount += 1;
+      // Open data about places: names in it are other people's text, so no tool follows it either.
+      if (request.name === FIND_PLACES_TOOL.name && placesEnabled(input.market.id)) {
+        input.onToolSelected?.(request.name);
+        const outcome = findPlaces(input.market.id, args);
+        logger.info({ event: "jassim_places", found: outcome.places.length, areaKnown: outcome.areaKnown }, "places");
+        foundPlaces = outcome.places;
+        toolFeedback.push({ tool: FIND_PLACES_TOOL.name, status: "SUCCEEDED", result: placesFeedback(outcome) });
+        loopContext.modelTools = [];
+        continue;
+      }
       // General web research: same call limit, deadline and per-round metering as every read. After
       // it, the model is offered no further tools, so nothing in a result page can lead to an action.
       if (request.name === SEARCH_WEB_TOOL.name && webSearchEnabled() && input.actorId) {
@@ -2419,6 +2433,7 @@ export async function executeModelFallback(
         logger.info({ event: "jassim_web_research", status: outcome.status, ...(outcome.status === "SUCCEEDED" ? { pages: outcome.pages.length, snippets: outcome.snippets.length } : { code: outcome.code }) }, "web research");
         if (outcome.status === "SUCCEEDED") {
           researchPages = outcome.pages;
+          researchImages = outcome.images;
           toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: "SUCCEEDED", result: researchFeedback(outcome) });
         } else toolFeedback.push({ tool: SEARCH_WEB_TOOL.name, status: outcome.status, code: outcome.code });
         loopContext.modelTools = [];
@@ -2696,12 +2711,16 @@ export async function executeModelFallback(
   // The citation is server-authored: the model cannot invent or drop the page it was given.
   if (webPage && outcome.turn.conversationalReply && !lastSearchResult && !lastResourceResult)
     outcome.turn.conversationalReply = `${outcome.turn.conversationalReply}\n\nالمصدر: ${webPage.title} — ${webPage.url}`;
+  if (outcome.turn.conversationalReply?.includes("```dinar-ideas"))
+    outcome.turn.conversationalReply = withAnswerImages(outcome.turn.conversationalReply, researchImages);
   if (researchPages.length && outcome.turn.conversationalReply && !lastSearchResult && !lastResourceResult)
     outcome.turn.conversationalReply = `${outcome.turn.conversationalReply}\n\n${researchSourcesLine(researchPages)}`;
   // Phase 2: the model's chosen form. Malformed directives are ignored whole; nothing in one is a figure.
   const directive: DisplayDirective | undefined = parseDisplayDirective(outcome.turn.display);
   if (directive?.format === "TEXT")
     outcome.turn.conversationalReply = withoutVisualFences(outcome.turn.conversationalReply) || outcome.turn.conversationalReply;
+  if (foundPlaces.length && outcome.turn.conversationalReply)
+    outcome.turn.conversationalReply = withPlaces(outcome.turn.conversationalReply, foundPlaces);
   // «كبّر الصورة», «حط السعر فوق»: the model asked to rearrange the latest cards (results or draft).
   if (!lastSearchResult && !lastResourceResult && !lastCapabilityRead && directive?.presentation && input.actorId) {
     const { applyDisplayInteraction } = await import("./display-interaction");

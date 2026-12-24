@@ -1,3 +1,4 @@
+import { isFormula, speakableMath } from "./math-text";
 import { useEffect, useRef, useState } from "react";
 import { Square, Volume2 } from "lucide-react";
 
@@ -101,6 +102,8 @@ export async function readAloud(input: {
 export function speakableText(text: string): string {
   return text
     .replace(/```[\s\S]*?(?:```|$)/g, " ")
+    .replace(/\$\$([^$]+)\$\$|\\\((.+?)\\\)|\\\[([\s\S]+?)\\\]/g, (_, a?: string, b?: string, c?: string) => speakableMath((a ?? b ?? c)!))
+    .replace(/\$(?![\s$])([^$\n]+?)(?<!\s)\$(?![\d$])/g, (whole, inside: string) => (isFormula(inside) ? speakableMath(inside) : whole))
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+/g, "رابط")
     .replace(/^[ \t]*\|?[ \t:|-]*-{3,}[ \t:|-]*$/gm, "")
