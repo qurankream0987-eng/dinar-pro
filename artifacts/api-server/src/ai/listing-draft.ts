@@ -604,6 +604,8 @@ export type DraftReview = {
   fields: DraftReviewField[];
   missingFields: { field: string; label: string }[];
   actions: ("PUBLISH" | "EDIT" | "CANCEL")[];
+  /** Quick sell: the seller has sent no photo yet, so the app keeps the card back and offers the photo button. */
+  awaitingPhoto?: true;
 };
 
 /**
@@ -704,7 +706,9 @@ export function buildDraftReview(
       ? schema?.attributes[step.slice("attribute:".length)]?.label ?? step
       : STEP_LABELS[step] ?? step,
   }));
-  return { fields, missingFields, actions: missingFields.length ? ["EDIT", "CANCEL"] : ["PUBLISH", "EDIT", "CANCEL"] };
+  // A photo is not required to publish: a draft completed by words alone still gets its card to review.
+  const awaitingPhoto = quickSellEnabled() && !images && missingFields.length > 0;
+  return { fields, missingFields, actions: missingFields.length ? ["EDIT", "CANCEL"] : ["PUBLISH", "EDIT", "CANCEL"], ...(awaitingPhoto ? { awaitingPhoto } : {}) };
 }
 
 export function promptForDraftStep(
