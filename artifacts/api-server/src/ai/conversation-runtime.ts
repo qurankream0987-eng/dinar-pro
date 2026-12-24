@@ -136,7 +136,8 @@ import {
   sellerEmployeeDraftBindingMatches,
 } from "../lib/business-delegations";
 import type { ListingPhotoSuggestionProvider } from "./listing-photo-intelligence";
-import { personalContext } from "./personal-context-service";
+import { needsModelReading, personalContext, type PersonalContextService } from "./personal-context-service";
+import { logger } from "../lib/logger";
 import { executePersonalMemoryTurn, memoryAcknowledgement } from "./personal-memory-turn";
 import { draftFieldEdit } from "./draft-field-edit";
 import { modelGatewayFor } from "./model-turn";
@@ -1951,21 +1952,9 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     return commerce;
   }
   if (interactionToProcess) {
-    // Optional background topic extraction: skipped when the user's AI allowance or the global
-    // guard has no room (G1); the deterministic memory path above still runs.
-    const memoryOwner = { kind: "USER" as const, userId: context.actorId!, market: context.market };
-    // It holds the answer back for up to 1.5 seconds, so a quick call goes without it (fast-call.ts).
-    const memoryModelAllowed = !fastCall() && await hasAiAllowance(memoryOwner, "TEXT_REQUEST").catch(() => false) && await globalGuardOpen(context.market).catch(() => false);
-    // The extraction call is a platform cost: money is held and every call recorded (ai-spend).
-    const memoryModel = memoryModelAllowed ? await modelGatewayFor(undefined, { marketId: context.market.id, countryCode: context.market.countryCode, currencyCode: context.market.currencyCode }) : undefined;
-    const memoryGateway = memoryModel
-      ? await meteredPlatformGateway(memoryModel, { purpose: "PLATFORM_MEMORY_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(context.market) })
-      : { gateway: undefined, settle: async () => undefined };
-    try {
-      await memoryService.processInteraction(interactionToProcess, memoryGateway.gateway);
-    } finally {
-      await memoryGateway.settle();
-    }
+    await memoryService.processInteraction(interactionToProcess);
+    // Reading the message for interests is a model call of its own: it never holds the reply back.
+    if (!fastCall() && needsModelReading(interactionToProcess.text)) void rememberAfterReply(memoryService, interactionToProcess, context.market);
     const acknowledgement = memoryAcknowledgement(context.message);
     if (acknowledgement) return acknowledgement;
   }
@@ -2548,6 +2537,28 @@ export function cartRequestItemWords(message: string): string[] {
   const words = normalizeSearch(message.replace(/ة/g, "ه").replace(/[؟?!،,.«»"0-9٠-٩-]+/g, " ")).split(/\s+/).filter(Boolean);
   const left = words.filter((word) => !CART_REQUEST_WORDS.has(word) && !CART_REQUEST_WORDS.has(word.replace(/^و/u, "")) && word.length >= 2);
   return left.length ? itemTokens(left) : [];
+}
+
+/**
+ * The optional interest extraction, beside the reply. Skipped when the user's AI allowance or the global
+ * guard has no room (G1). It is a platform cost: money is held and every call recorded (ai-spend).
+ */
+async function rememberAfterReply(memory: PersonalContextService, interaction: Parameters<PersonalContextService["readWithModel"]>[0], market: ConversationMarket): Promise<void> {
+  try {
+    const owner = { kind: "USER" as const, userId: interaction.userId, market };
+    if (!(await hasAiAllowance(owner, "TEXT_REQUEST")) || !(await globalGuardOpen(market))) return;
+    const model = await modelGatewayFor(undefined, { marketId: market.id, countryCode: market.countryCode, currencyCode: market.currencyCode });
+    if (!model) return;
+    const metered = await meteredPlatformGateway(model, { purpose: "PLATFORM_MEMORY_EXTRACTION", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(market) });
+    if (!metered.gateway) return;
+    try {
+      await memory.readWithModel(interaction, metered.gateway);
+    } finally {
+      await metered.settle();
+    }
+  } catch (error) {
+    logger.warn({ event: "jassim_memory_extraction_failed", reason: error instanceof Error ? error.name : "UNKNOWN" }, "Memory extraction after the reply failed");
+  }
 }
 
 /**
