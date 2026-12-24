@@ -4,7 +4,7 @@ import { useStableCallback } from "@/hooks/use-stable-callback";
 import { ArrowUp, AudioLines, Camera, LoaderCircle, Mic, MicOff, Plus, Square, X } from "lucide-react";
 // The camera is loaded on first use; it is not part of the chat's initial bundle.
 const CameraCapture = lazy(() => import("./CameraCapture").then((module) => ({ default: module.CameraCapture })));
-import { isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
+import { PICK_PHOTO_EVENT, isSearchPhoto, markSearchPhoto } from "./visual-search-photo";
 import { textDirection } from "./rich-text";
 import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-upload";
 import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
@@ -113,6 +113,11 @@ export const ChatComposer = memo(function ChatComposer({
   // A visitor is asked for an account first, by the page; the consent is kept in that account.
   const startCall = useStableCallback(async () => { if (!signedIn || await consented("CALL")) onCall?.(); });
   const [cameraOpen, setCameraOpen] = useState(false);
+  useEffect(() => {
+    const pick = () => fileInput.current?.click();
+    window.addEventListener(PICK_PHOTO_EVENT, pick);
+    return () => window.removeEventListener(PICK_PHOTO_EVENT, pick);
+  }, []);
   const searching = photos.some(isSearchPhoto);
   const [transcribing, setTranscribing] = useState(false);
   // A2: off by default (review first, as before); the choice stays on this device.

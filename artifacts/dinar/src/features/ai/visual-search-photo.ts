@@ -26,3 +26,6 @@ export function saleRequested(text: string): boolean {
   const statedPrice = /(?:السعر|سعره|سعرها|بسعر)\s*[:：]?\s*\d|\d[\d.,]*\s*(?:دينار|د\.ا|دولار|ريال|درهم|جنيه|ليرة|JOD|KWD|USD|SAR|AED)/iu;
   return statedPrice.test(text) && !/[؟?]|(?:^|\s)هل(?:\s|$)/u.test(text);
 }
+
+/** The draft card's «أرسل صورة المنتج» opens the composer's own file picker. */
+export const PICK_PHOTO_EVENT = "dinar:pick-photo";

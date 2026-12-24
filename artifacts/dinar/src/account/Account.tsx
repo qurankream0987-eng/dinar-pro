@@ -118,7 +118,7 @@ type AccountContext = {
   refreshMarkets: () => Promise<void>;
   logout: () => Promise<void>;
 };
-const Context = createContext<AccountContext>(null!);
+export const Context = createContext<AccountContext>(null!);
 export const useAccount = () => useContext(Context);
 /** Presentation-only suspension; standalone UI tests have no account provider. */
 export const useSessionChecking = () => useContext(Context)?.verifying ?? false;

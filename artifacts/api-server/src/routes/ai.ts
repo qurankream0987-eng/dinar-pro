@@ -1,3 +1,4 @@
+import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
 import { countAr } from "../lib/arabic-count";
 import { unifiedConnectCards } from "../connect/conversation";
 import type { ListingEditExtractor } from "../ai/listing-edit-extraction";
@@ -2903,7 +2904,9 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         draft: toolResult.draft,
         draftStep: toolResult.draftStep,
         cancelledDraftId: toolResult.cancelledDraftId,
-        draftReview: toolResult.draftReview,
+        draftReview: toolResult.draftReview && toolResult.draftStep !== "published" && quickSellEnabled()
+          ? { ...toolResult.draftReview, brand: await sellerBrand(req.actor!.id, market.id) }
+          : toolResult.draftReview,
         saleBatch: toolResult.saleBatch,
         saleBatchItem: toolResult.saleBatchItem,
         cardPresentation: toolResult.cardPresentation,

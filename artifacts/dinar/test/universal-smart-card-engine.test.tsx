@@ -17,6 +17,7 @@ import {
   adaptBusinessToUniversalCard,
   parseUniversalCardSpec,
 } from "../src/features/ai/universal-engine";
+import { Context as Account } from "../src/account/Account";
 import { DraftReviewPanel, type DraftReview } from "../src/features/ai/SellerDraftInsight";
 import { SearchCompareDrawer } from "../src/features/search/SearchCompareDrawer";
 import { mergeStreamDelta } from "../src/features/ai/stream-ux";
@@ -323,4 +324,22 @@ test("G-07 seller claims never become verified offers; totals are never computed
   const moq = adaptListingToUniversalCard({ id: "s3", title: "شامبو", unitPrice: "2.50", currency: "JOD", attributes: { minOrderQuantity: 100 } });
   const cmp = compareUniversalOffers([moq, wordOnly]);
   assert.ok(cmp.rows.every((r) => r.calculableTotalMinor === undefined));
+});
+
+test("D3. the seller's own number, name and business are on the draft card, with a photo button until there is one", () => {
+  const review: DraftReview = {
+    fields: [
+      { field: "title", label: "العنوان", value: "هاتف", source: "IMAGE_INFERRED", needsConfirmation: true },
+      { field: "contactPreference", label: "طريقة التواصل", value: "رقم حسابك المسجل — يظهر للمشترين بعد تأكيدك للنشر", source: "DINAR_DERIVED", needsConfirmation: false },
+    ],
+    missingFields: [{ field: "price", label: "السعر" }],
+    actions: ["EDIT", "CANCEL"],
+    brand: "متجر النور",
+  };
+  const account = { user: { displayName: "سارة", normalizedPhone: "+962790000000" }, placeSharing: true, market: { id: "JO" } };
+  const draw = (props: object) => renderToStaticMarkup(<Account.Provider value={account as never}><DraftReviewPanel review={review} active onSend={() => undefined} contactPreference="ACCOUNT_PHONE" {...props} /></Account.Provider>);
+  const card = draw({});
+  for (const shown of ["+962790000000", "سارة", "متجر النور", "أرسل صورة المنتج", "شارك موقعي"]) assert.ok(card.includes(shown), shown);
+  assert.ok(!draw({ photos: ["/objects/listing-photos/a/b.png"] }).includes("أرسل صورة المنتج"));
+  assert.ok(!draw({ contactPreference: "CHAT_ONLY" }).includes("+962790000000"), "a seller who chose chat only sees no number");
 });

@@ -14,6 +14,7 @@ import health from "./routes/health";
 import { logger, serializeSafeError } from "./lib/logger";
 import { reportServerError } from "./lib/monitoring";
 import { createDevelopmentListingPhotoSuggestionProvider } from "./ai/groq-listing-photo-provider";
+import { createSlotListingPhotoSuggestionProvider } from "./ai/quick-sell";
 import { ListingImagePolicyReviewError } from "./ai/listing-image-policy-review";
 import { createWebFrontend } from "./lib/web-frontend";
 import { googleClientId } from "./lib/google-identity";
@@ -25,7 +26,7 @@ import { registerSemanticSearch } from "./ai/semantic-embeddings";
 const app: Express = express();
 registerSemanticSearch();
 const listingPhotoSuggestionProvider =
-  createDevelopmentListingPhotoSuggestionProvider();
+  createSlotListingPhotoSuggestionProvider() ?? createDevelopmentListingPhotoSuggestionProvider();
 if (listingPhotoSuggestionProvider)
   app.locals.listingPhotoSuggestionProvider = listingPhotoSuggestionProvider;
 // Live courier position comes from the assigned driver's own device, only while that driver has
