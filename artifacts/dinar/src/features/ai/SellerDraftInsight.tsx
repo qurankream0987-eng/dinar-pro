@@ -72,6 +72,7 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
   if (review.awaitingPhoto === true && photos.length === 0 && step !== "publish_review") return photoButton && <div className="mt-3">{photoButton}</div>;
   const universalCard = adaptDraftReviewToUniversalCard({ review, step, photos, active });
   const publishReview = step === "publish_review";
+  const missing = review.missingFields;
   const known = review.fields.filter((field) => field.value !== null && field.value !== "");
   const byField = (name: string) => known.find((field) => field.field === name);
   const title = byField("title");
@@ -157,9 +158,9 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
           </dl>
         )}
         {compact && details.length > shown.length && <p className="draft-card-more">و{details.length - shown.length} تفاصيل أخرى — اطلب «كل التفاصيل» لعرضها.</p>}
-        {!preview && title && review.missingFields.length > 0 && (
+        {!preview && title && missing.length > 0 && (!active || !onSend || publishReview) && (
           <p className="draft-card-missing" data-testid="draft-missing">
-            ناقص: {review.missingFields.map((field) => field.label).join("، ")}
+            ناقص: {missing.map((field) => field.label).join("، ")}
           </p>
         )}
         <p className="draft-card-note">{preview ? "هكذا سيظهر الإعلان للمشترين بعد نشره. لم يُنشر بعد." : "لن يُنشر العرض إلا بعد مراجعتك وتأكيد النشر."}</p>
@@ -180,11 +181,6 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
               </>
             ) : (
               <>
-                {review.missingFields.length === 0 && (
-                  <Button size="sm" onClick={() => onSend(conversationActionMessage("PUBLISH_LISTING"))} data-testid="draft-publish">
-                    نشر العرض
-                  </Button>
-                )}
                 <Button size="sm" variant="secondary" icon={<Pencil size={14} aria-hidden />} onClick={() => onSend("أبي أعدل المسودة")} data-testid="draft-edit">
                   تعديل المسودة
                 </Button>
@@ -200,6 +196,19 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
             </Button>
           )}
         </div>
+        {/* Always the card's last thing, so the seller sees where they are going; it opens when nothing required is missing. */}
+        {active && onSend && !preview && !publishReview && (
+          <div className="space-y-2 pt-2">
+            <Button block variant="gold" icon={<Check size={16} aria-hidden />} disabled={missing.length > 0} aria-describedby={missing.length ? "draft-publish-needs" : undefined} onClick={() => onSend(conversationActionMessage("PUBLISH_LISTING"))} data-testid="draft-publish">
+              نشر العرض
+            </Button>
+            {missing.length > 0 && (
+              <p id="draft-publish-needs" className="draft-card-missing" data-testid="draft-missing">
+                يعمل زر النشر بعد إكمال الناقص: {missing.map((field) => field.label).join("، ")}
+              </p>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );
