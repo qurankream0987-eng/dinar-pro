@@ -131,7 +131,9 @@ function buildPrompt(input: {
     "Allowed uncertainty codes: CATEGORY_UNCERTAIN, MODEL_UNCERTAIN, VISIBILITY_LIMITED, CONDITION_NOT_VERIFIABLE, SERVICE_CREDENTIALS_NOT_VERIFIABLE, PARTIAL_IMAGE_COVERAGE, OTHER_DETAILS_NEED_SELLER.",
     ...(input.arabicCard
       ? [
-          "Write title and description in Arabic (keep brand and model names as printed). The title names the item with its visible brand, model and colour. The description is one to three short sentences of what is visible. Always suggest title, description and category when an item is identifiable, plus every supplied attribute that is directly visible.",
+          "Write title and description in Arabic (keep brand and model names as printed). The title names the item and its colour, with a brand or model only when it is printed on the item and readable, or unmistakable from its shape; when unsure, name the kind of item only. Always suggest title, description and category when an item is identifiable, plus every supplied attribute that is directly visible.",
+          "The description is one to three short, plain sentences, and every word of it must be something a person can point to in the photo: the item itself, its colours, shape, visible parts and their exact count, readable text on it, and any visible mark or damage. Check each statement against the photo before writing it and leave out whatever you are not sure of: a short true description is better than a long one.",
+          "Never guess or add from general knowledge: no storage, memory, size, weight, capacity, year, material, performance, features, uses or accessories unless printed on the item or plainly visible. No praise or sales words. Do not describe the background, the room, hands or other things that are not for sale. The title, the description and the attributes must agree.",
           "Never use words about novelty, condition, authenticity or warranty in the title or description; the seller states those.",
         ]
       : []),

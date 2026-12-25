@@ -2664,7 +2664,9 @@ async function quickCardPrompt(draft: Draft, configured: readonly MarketplaceCat
     return options?.length ? `${label} (${options.join(" أو ")})` : label;
   });
   const hint = asked.some(({ field }) => field === "price") ? await similarPriceHint(draft, schema?.id, conversationId, actorId) : "";
-  return [ready, labels.length ? `بقي: ${labels.join("، ")}.` : "", labels.length > 1 ? "اكتبها في رسالة واحدة." : "", hint].filter(Boolean).join(" ");
+  // Without a saved place the card carries the share button; the seller may also just write it.
+  const place = missing.some(({ field }) => field === "area") ? "الموقع إلزامي للنشر: اكتب منطقتك." : "";
+  return [ready, labels.length ? `بقي: ${labels.join("، ")}.` : "", labels.length > 1 ? "اكتبها في رسالة واحدة." : "", hint, place].filter(Boolean).join(" ");
 }
 
 /** A range from real published listings only; never the model's guess, and never set as the price. */
