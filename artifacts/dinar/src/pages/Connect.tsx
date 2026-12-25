@@ -294,9 +294,12 @@ export default function ConnectPage() {
                   const mode = modeDraft ?? partner.participationMode;
                   if (!mode) return;
                   void run(
-                    () => api(`/connect/partners/${partner.id}/participation-mode`, "POST", { mode, expectedRevision: partner.revision }),
+                    async () => {
+                      await api(`/connect/partners/${partner.id}/participation-mode`, "POST", { mode, expectedRevision: partner.revision });
+                      setModeDraft(null);
+                    },
                     "حُفظ وضع المشاركة. لم يُحذف أي طلب أو اتفاق أو التزام مالي.",
-                  ).then(() => setModeDraft(null));
+                  );
                 }}
               >
                 <ModeChoice name={`change-${partner.id}`} value={modeDraft ?? partner.participationMode ?? "BUY_ON_MERCHANT_WEBSITE"} onChange={setModeDraft} />

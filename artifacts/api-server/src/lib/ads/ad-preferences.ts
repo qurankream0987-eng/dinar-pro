@@ -90,6 +90,12 @@ const PLACEMENT_WORDS: [RegExp, AdPlacement][] = [
   [/(?:ال)?اعلان\s+(?:ال)?رئيسي|(?:ال)?رئيسي|(?:ال)?هيرو|hero/u, "HERO"],
   [/(?:ال)?شريط\s+(?:ال)?جانبي|(?:ال)?جانبي|sidebar/u, "SIDEBAR"],
   [/(?:شريط|شريطه)\s+(?:ال)?منتجات|(?:ال)?منتجات\s+(?:ال)?مروجه|(?:ال)?مروجه|top\s*bar|(?:ال)?شريط\s+(?:ال)?علوي/u, "TOP_BAR"],
+  // Specific store/shelf/boost placements before generic words.
+  [/(?:ال)?متجر\s+(?:ال)?مميز|(?:ال)?متاجر\s+(?:ال)?مميزه|featured\s*store/u, "FEATURED_STORE"],
+  [/(?:تعزيز|دعم)\s+(?:ال)?متجر|(?:تعزيز|دعم)\s+متاجر|store\s*boost/u, "STORE_BOOST"],
+  [/(?:تعزيز|دعم)\s+(?:ال)?منتج|product\s*boost/u, "PRODUCT_BOOST"],
+  [/(?:رعايه|راعي)\s+(?:ال)?فئه|(?:رعايه|راعي)\s+(?:ال)?تصنيف|category\s*sponsorship/u, "CATEGORY_SPONSORSHIP"],
+  [/(?:ال)?حمله\s+(?:ال)?موسميه|(?:ال)?موسمي|(?:ال)?موسميه|seasonal/u, "SEASONAL"],
   // The paid search ad is named before the generic search words, so «إعلان البحث» is not the
   // featured strip.
   [/(?:اعلان|اعلانات)\s+(?:ال)?بحث|(?:ال)?بحث\s+(?:ال)?مدفوع|sponsored\s*search/u, "SPONSORED_SEARCH"],

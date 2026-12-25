@@ -464,6 +464,8 @@ async function releasePendingStopClaim(input: {
     .where(
       and(
         eq(messages.id, input.messageId),
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'campaignId') = ${input.pending.campaignId}`,
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'requestedAt') = ${input.pending.requestedAt}`,
         sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'consumedAt') IS NOT NULL`,
       ),
     );

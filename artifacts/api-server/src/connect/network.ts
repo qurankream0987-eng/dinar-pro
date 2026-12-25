@@ -242,7 +242,10 @@ export class ConnectNetwork {
       const response = await bounded(
         this.options.transport
           ? this.options.transport(request)
-          : this.native(request, addresses),
+          : this.native(request, addresses, {
+              maxBytes: options.maxBytes,
+              truncateAt: options.truncateAt,
+            }),
         Math.max(20, Math.min(this.options.timeoutMs ?? 4000, 10000)),
         () => controller.abort(),
       );
@@ -319,6 +322,7 @@ export class ConnectNetwork {
   private async native(
     request: Request,
     addresses: { address: string; family: number }[],
+    options: { maxBytes?: number; truncateAt?: number } = {},
   ): Promise<Response> {
     // A host-only CONNECT proxy can resolve the host again after validation. Refuse
     // generic pulls rather than bypassing the inherited proxy or weakening pinning.
@@ -364,20 +368,11 @@ export class ConnectNetwork {
                 )) as any,
         },
         (res) => {
-          res.on("data", (chunk: Buffer) => {
-            total += chunk.length;
-            if (total > 131072) {
-              req.destroy();
-              reject(
-                connectError(
-                  502,
-                  "PROVIDER_RESPONSE_TOO_LARGE",
-                  "رد المزوّد تجاوز الحد المسموح",
-                ),
-              );
-            } else chunks.push(chunk);
-          });
-          res.once("end", () => {
+          const maxBytes = Math.min(Math.max(options.maxBytes ?? 131072, 131072), 2_097_152);
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
             const headers = new Headers();
             for (const [key, value] of Object.entries(res.headers)) {
               if (value !== undefined)
@@ -405,7 +400,29 @@ export class ConnectNetwork {
                 ),
               );
             }
+          };
+          res.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            total += chunk.length;
+            if (options.truncateAt && total >= options.truncateAt) {
+              chunks.push(chunk.subarray(0, chunk.length - (total - options.truncateAt)));
+              req.destroy();
+              finish();
+              return;
+            }
+            if (total > maxBytes) {
+              settled = true;
+              req.destroy();
+              reject(
+                connectError(
+                  502,
+                  "PROVIDER_RESPONSE_TOO_LARGE",
+                  "رد المزوّد تجاوز الحد المسموح",
+                ),
+              );
+            } else chunks.push(chunk);
           });
+          res.once("end", finish);
         },
       );
       request.signal.addEventListener("abort", () => req.destroy(), {

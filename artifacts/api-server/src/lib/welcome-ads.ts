@@ -435,10 +435,19 @@ export async function displayPlacementEngagement(input: {
     return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement }, input.click);
   }
   const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
-  if (!campaign || campaign.marketId !== input.market.id || !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot))
+  const now = new Date();
+  if (
+    !campaign ||
+    campaign.marketId !== input.market.id ||
+    campaign.productTypeSnapshot === "PRODUCT_BOOST" ||
+    !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot) ||
+    !isServingCampaign(campaign, now)
+  )
     throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
+  const path = `/listings/${encodeURIComponent(campaign.listingId)}`;
+  if (input.viewerId && campaign.sellerId === input.viewerId) return { path };
   // Every click is recorded with its facts and a verdict first. A rejected click is stored, not
-  // counted, and never charged: the charge below reads the verdict.
+  // counted, and never charged: only qualified clicks enter attribution and campaign totals.
   const { recordAdClick } = await import("./ads/ad-click-store");
   const verdict = await recordAdClick({
     campaignId: campaign.campaignId ?? campaign.id,
@@ -448,8 +457,9 @@ export async function displayPlacementEngagement(input: {
     viewerId: input.viewerId,
     ip: input.click?.ip ?? null,
     userAgent: input.click?.userAgent ?? null,
+    now,
   }).catch(() => ({ qualified: false, flags: ["UNRECORDED"] }));
-  if (input.viewerId)
-    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED", invalidTraffic: !verdict.qualified }).catch(() => undefined);
-  return { path: `/listings/${encodeURIComponent(campaign.listingId)}` };
+  if (input.viewerId && verdict.qualified)
+    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED" }).catch(() => undefined);
+  return { path };
 }

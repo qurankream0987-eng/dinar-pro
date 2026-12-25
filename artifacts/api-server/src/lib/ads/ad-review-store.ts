@@ -5,7 +5,7 @@
  * same rules decide the outcome in a test and in the database. A missing row means "no review was
  * required when this campaign was prepared": the serving rule leaves it alone.
  */
-import { inArray, eq } from "drizzle-orm";
+import { and, inArray, eq } from "drizzle-orm";
 import { adCreativeReviews, db } from "@workspace/db";
 import {
   applyAdReviewEvent,
@@ -86,7 +86,7 @@ export async function decideCreativeReview(input: {
   const current = (await loadCreativeReview(input.listingId)) ?? emptyAdReview(input.listingId);
   const outcome = applyAdReviewEvent(current, input.event);
   if (outcome.status === "REJECTED") return { ok: false, code: outcome.code, message: outcome.message };
-  await db
+  const [updated] = await db
     .update(adCreativeReviews)
     .set({
       state: outcome.review.state,
@@ -94,7 +94,10 @@ export async function decideCreativeReview(input: {
       decisions: outcome.review.decisions,
       updatedAt: new Date(),
     })
-    .where(eq(adCreativeReviews.listingId, input.listingId));
+    .where(and(eq(adCreativeReviews.listingId, input.listingId), eq(adCreativeReviews.seq, current.seq)))
+    .returning({ listingId: adCreativeReviews.listingId });
+  if (!updated)
+    return { ok: false, code: "REVIEW_CONFLICT", message: "تغيّرت حالة المراجعة بالتزامن؛ أعد تحميل الطلب." };
   return { ok: true, state: outcome.review.state };
 }
 

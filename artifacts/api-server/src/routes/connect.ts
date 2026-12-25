@@ -51,6 +51,14 @@ import { resolveMarket } from "../lib/markets";
 import { assertMarketLegalCapability } from "../lib/d16-readiness";
 import { assertConnectPlan, connectEnabled, isConnectPath } from "../connect/access-gate";
 const router = Router();
+function appOrigin(): string | null {
+  try {
+    const url = new URL(process.env.APP_ORIGIN ?? "");
+    return url.protocol === "https:" ? url.origin : null;
+  } catch {
+    return null;
+  }
+}
 // Connect stays hidden until the owner switches DINAR_CONNECT_ENABLED on: same JSON 404 as an unknown path.
 router.use((req, res, next) => {
   if (!connectEnabled() && isConnectPath(req.path)) return void res.status(404).json({ error: "Not found" });
@@ -213,7 +221,9 @@ router.post("/connect/integrations/:id/oauth/disconnect", requireAuth, async (re
   res.set("Cache-Control", "no-store").json(await oauth.disconnectConnectOAuth(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body)));
 router.get("/connect/oauth/callback", requireAuth, async (req, res) => {
   await oauth.completeConnectOAuth(req.actor!.id, await marketFor(req), req.query, connectNetworkFor(req));
-  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL("/connect", process.env.APP_ORIGIN!).href);
+  const origin = appOrigin();
+  if (!origin) throw connectError(503, "APP_ORIGIN_UNAVAILABLE", "عنوان التطبيق غير مضبوط");
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL("/connect", origin).href);
 });
 router.post("/connect/integrations/:id/sync", requireAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json(await syncConnectCatalog(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body, connectNetworkFor(req)));
@@ -529,9 +539,9 @@ router.post("/connect/outbound", requireAuth, async (req, res) => {
   const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
   let inlineCheckout = false;
   if (connectInlineCheckoutEnabled()) {
-    const origin = `https://${req.get("host") ?? ""}`;
-    const target = await outboundTarget(req, market, { query: { kind: "CONNECT_OUTBOUND", ...destinationRecord, sourceResultSetId: source.id } }).catch(() => null);
-    inlineCheckout = target ? await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), target, origin) : false;
+    const origin = appOrigin();
+    const target = origin ? await outboundTarget(req, market, { query: { kind: "CONNECT_OUTBOUND", ...destinationRecord, sourceResultSetId: source.id } }).catch(() => null) : null;
+    inlineCheckout = origin && target ? await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), target, origin) : false;
   }
   res
     .status(201)
@@ -578,8 +588,9 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
   // whose store page is checked without its query (so the check adds nothing to any cart). A Shopify cart
   // or a UCP permalink redirects to the store's checkout, which is not checked here: it opens in the window.
   const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
-  const inlineCheckout = Boolean(plan.cartUrl && plan.via !== "UCP" && plan.items.every((item) => item.cartKind === "WOO") && connectInlineCheckoutEnabled() &&
-    await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, `https://${req.get("host") ?? ""}`));
+  const origin = appOrigin();
+  const inlineCheckout = Boolean(origin && plan.cartUrl && plan.via !== "UCP" && plan.items.every((item) => item.cartKind === "WOO") && connectInlineCheckoutEnabled() &&
+    await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, origin));
   res.status(201).set("Cache-Control", "no-store").json(
     plan.cartUrl
       ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId, ...("ucpCart" in plan && plan.ucpCart ? { ucpCartUrl: plan.cartUrl } : {}) }), checkoutLocation: "EXTERNAL", internalOrderCreated: false, ...(plan.via === "UCP" ? { via: "UCP" } : {}), ...(inlineCheckout ? { inlineCheckout: true } : {}) }
