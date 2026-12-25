@@ -394,6 +394,7 @@ export const ChatComposer = memo(function ChatComposer({
     )}
     {asking && (
       <VoiceConsentCard
+        call={asking === "CALL"}
         onClose={() => setAsking(null)}
         onAgree={() => {
           setAsking(null);
