@@ -57,7 +57,7 @@ export function PolicyAcceptanceGate({ userId }: { userId: string }) {
       testId="policy-acceptance"
       footer={
         <div className="flex flex-col-reverse gap-2 sm:flex-row">
-          <Button variant="ghost" block disabled={busy} onClick={() => void run(logout)} data-testid="button-policies-logout">تسجيل الخروج</Button>
+          <Button variant="secondary" block disabled={busy} onClick={() => void run(logout)} data-testid="button-policies-logout">تسجيل الخروج</Button>
           <Button block loading={busy} onClick={() => void accept()} data-testid="button-policies-accept">أوافق وأتابع</Button>
         </div>
       }
