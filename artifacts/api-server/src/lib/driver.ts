@@ -101,6 +101,7 @@ export async function ensureDriverDraft(input: {
   vehicleType?: VehicleType;
   serviceCity?: string;
   companyName?: string;
+  companyLicence?: string;
 }): Promise<{ profile: DriverProfileRow; created: boolean }> {
   return db.transaction(async (tx) => {
     const user = await activeUser(tx, input.userId);
@@ -115,6 +116,7 @@ export async function ensureDriverDraft(input: {
         vehicleType: input.vehicleType ?? null,
         serviceCity: input.serviceCity ?? null,
         companyName: input.companyName ?? null,
+        companyLicence: input.companyLicence ?? null,
       })
       .onConflictDoNothing({ target: [driverProfiles.userId, driverProfiles.marketId] })
       .returning();
@@ -131,6 +133,7 @@ export async function ensureDriverDraft(input: {
       ...(input.vehicleType && input.vehicleType !== current!.vehicleType ? { vehicleType: input.vehicleType } : {}),
       ...(input.serviceCity && input.serviceCity !== current!.serviceCity ? { serviceCity: input.serviceCity } : {}),
       ...(input.companyName && input.companyName !== current!.companyName ? { companyName: input.companyName } : {}),
+      ...(input.companyLicence && input.companyLicence !== current!.companyLicence ? { companyLicence: input.companyLicence } : {}),
     };
     if (!["DRAFT", "PENDING_VERIFICATION"].includes(current!.status) || !Object.keys(changes).length) return { profile: current!, created: false };
     const [updated] = await tx

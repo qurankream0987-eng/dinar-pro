@@ -8,6 +8,7 @@
  * result sets of kind DRIVER so «الثاني» keeps meaning what was shown; reviews are F0
  * pending actions. No location is read: work is matched by coarse city only.
  */
+import { directOrdersEnabled } from "../lib/commerce-mode";
 import { myPlaceEnabled, savedPlace } from "../lib/my-place";
 import { setDriverPublicContact } from "../lib/driver-directory";
 import { townsOf } from "./places";
@@ -103,7 +104,9 @@ export function isDriverOnboardingIntent(message: string): boolean {
 /** «سجّل شركة توصيل باسم السهم في عمان» (DINAR_MY_PLACE): a company on the same reviewed path as one driver. */
 const COMPANY = /^(?:(?:اريد|ابي|بدي|ابغي)\s+(?:ان\s+)?)?(?:سجل|اسجل|سجلوا|تسجيل|اضف|اضيف)\s+(?:لي\s+)?(?:شركه|شركتي|شركتنا|مكتب|مكتبي)\s+(?:ال|لل)?توصيل(?:\s|$)/u;
 const companyNameIn = (message: string) =>
-  /(?:باسم|بإسم|اسمها|إسمها|اسمه)\s+[«"']?(.{2,80})/u.exec(message)?.[1]?.replace(/[<>«»"']/gu, "").replace(/\s+في\s+.*$/u, "").replace(/\s+/gu, " ").trim();
+  /(?:باسم|بإسم|اسمها|إسمها|اسمه)\s+[«"']?(.{2,80})/u.exec(message)?.[1]?.replace(/[<>«»"']/gu, "").replace(/\s+(?:في|(?:و?رقم\s+)?(?:ال)?رخص[ةه]).*$/u, "").replace(/\s+/gu, " ").trim();
+/** The licence number a delivery company declares; the admin checks it before approving. */
+const licenceIn = (message: string) => /رخص(?:ة|ه|تها|تنا)\s*(?:رقم(?:ها)?\s*)?[:：]?\s*([\p{N}A-Za-z][\p{N}A-Za-z/-]{1,39})/u.exec(message)?.[1];
 
 const STATUS = new RegExp(
   String.raw`(?:حاله|وضع)\s+(?:تسجيلي|طلبي|ملفي|حسابي)\s+${AS}${DRIVER_NOUN}|(?:حالتي|وضعي)\s+${AS}${DRIVER_NOUN}|هل\s+(?:تم\s+)?(?:اعتمادي|قبولي)\s+${AS}${DRIVER_NOUN}`,
@@ -214,7 +217,7 @@ async function statusTurn(ctx: Context, lead = ""): Promise<Turn> {
   return turn("DRIVER_STATUS", `${lead}حالة تسجيلك كسائق: ${view.statusLabel}. ${detail}`.trim(), { profile: view, activeAssignments: active.length });
 }
 
-async function onboardingStep(ctx: Context, text: string, lead = "", companyName?: string): Promise<Turn> {
+async function onboardingStep(ctx: Context, text: string, lead = "", companyName?: string, companyLicence?: string): Promise<Turn> {
   const existing = await driverProfileFor(ctx.actorId, ctx.market.id);
   if (existing && existing.status !== "DRAFT") return statusTurn(ctx, "لديك تسجيل كسائق بالفعل. ");
   const [[user], cities] = await Promise.all([
@@ -229,7 +232,7 @@ async function onboardingStep(ctx: Context, text: string, lead = "", companyName
   const city = cityIn(text, known) ?? (!existing?.serviceCity && ownCity ? ownCity : undefined);
   let profile: DriverProfileRow;
   try {
-    profile = (await ensureDriverDraft({ userId: ctx.actorId, market: ctx.market, vehicleType: vehicle, serviceCity: city, companyName })).profile;
+    profile = (await ensureDriverDraft({ userId: ctx.actorId, market: ctx.market, vehicleType: vehicle, serviceCity: city, companyName, companyLicence })).profile;
   } catch (error) {
     const status = (error as { status?: unknown }).status;
     if (typeof status === "number" && status < 500 && error instanceof Error) return notice(`${error.message} لم يُنشأ أي تسجيل.`);
@@ -451,7 +454,9 @@ export async function executeDriverTurn(input: { conversationId: string; message
   if (myPlaceEnabled() && COMPANY.test(text)) {
     const name = companyNameIn(input.message);
     if (!name) return notice("ما اسم الشركة؟ اكتبه في جملة واحدة مع المدينة، مثل: «سجّل شركة توصيل باسم السهم في عمان». لم يُنشأ أي تسجيل بعد.");
-    return onboardingStep(ctx, text, "", name);
+    const licence = licenceIn(input.message);
+    if (directOrdersEnabled() && !licence) return notice(`ما رقم رخصة الشركة؟ اكتب الجملة كاملة، مثل: «سجّل شركة توصيل باسم ${name} رخصة 12345 في عمان». تراجعه الإدارة قبل الاعتماد. لم يُنشأ أي تسجيل بعد.`);
+    return onboardingStep(ctx, text, "", name, licence);
   }
   if (!EMPLOYMENT_WORDS.test(text) && ONBOARD.some((pattern) => pattern.test(text))) return onboardingStep(ctx, text);
 

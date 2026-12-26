@@ -21,6 +21,7 @@ import { listingOptionsOf, offeredGroups } from "./product-options";
 import { directPurchaseAllowed, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { savedPlace } from "./my-place";
 import { acceptedAgreementsByListing } from "./negotiations";
+import { carrierView } from "./order-delivery";
 import { autoAcceptOn, savedOrderDetails } from "./order-preferences";
 import type { marketFor } from "./markets";
 
@@ -260,22 +261,23 @@ export async function directOrderCard(input: { actorId: string; orderId: string;
         : kind === "PICKUP" ? { city: String((listing?.data as any)?.city ?? ""), area: String((listing?.data as any)?.area ?? ""), details: null } : null,
       when: place?.note ?? null,
     },
+    carrier: await carrierView({ actorId: input.actorId, order, market: input.market }),
     phones: role === "BUYER" ? sellerPhones : buyerPhone ? [buyerPhone] : [],
   };
 }
 
 /** New orders this seller has to answer or, when accepted for them, has not opened yet. */
-export async function ordersAwaitingSeller(sellerId: string, marketId: string): Promise<{ count: number; accepted: boolean; latest: { id: string; title: string } | null }> {
+export async function ordersAwaitingSeller(sellerId: string, marketId: string): Promise<{ count: number; accepted: boolean; confirm: boolean; latest: { id: string; title: string } | null }> {
   const rows = await db
     .select({ id: orders.id, status: orders.status, title: sql<string>`${orders.data} ->> 'listingTitle'`, count: sql<number>`count(*) over (partition by ${orders.status})::int` })
     .from(orders)
     .where(and(
       eq(orders.sellerId, sellerId), eq(orders.marketId, marketId), sql`${orders.data} ? 'direct'`,
-      sql`((${orders.status} = 'CREATED' AND ${orders.reservationExpiresAt} > now()) OR (${orders.status} = 'ACCEPTED' AND ${orders.data} #> '{direct,accepted}' IS NOT NULL AND ${orders.data} #> '{direct,seenAt}' IS NULL))`,
+      sql`((${orders.status} = 'CREATED' AND ${orders.reservationExpiresAt} > now()) OR (${orders.status} = 'ACCEPTED' AND ${orders.data} #> '{direct,accepted}' IS NOT NULL AND ${orders.data} #> '{direct,seenAt}' IS NULL) OR (${orders.status} = 'SELLER_MARKED_DELIVERED' AND ${orders.data} #> '{closure,confirmations,BUYER}' IS NOT NULL AND ${orders.data} #> '{closure,confirmations,SELLER}' IS NULL))`,
     ))
-    // An order that needs an answer comes before one that only needs preparing.
-    .orderBy(sql`(${orders.status} = 'CREATED') desc, ${orders.createdAt} desc`)
+    // An order that needs an answer comes first, then one whose money the seller has yet to confirm.
+    .orderBy(sql`(${orders.status} = 'CREATED') desc, (${orders.status} = 'SELLER_MARKED_DELIVERED') desc, ${orders.createdAt} desc`)
     .limit(1);
   const [first] = rows;
-  return { count: first?.count ?? 0, accepted: first?.status === "ACCEPTED", latest: first ? { id: first.id, title: first.title } : null };
+  return { count: first?.count ?? 0, accepted: first?.status === "ACCEPTED", confirm: first?.status === "SELLER_MARKED_DELIVERED", latest: first ? { id: first.id, title: first.title } : null };
 }

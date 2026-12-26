@@ -2189,6 +2189,8 @@ export const driverProfiles = pgTable(
     bio: text("bio"),
     /** 0132: set when the profile is a delivery company; it needs no vehicle type. */
     companyName: text("company_name"),
+    /** 0135: the licence number the company declared; the admin checks it before approving. */
+    companyLicence: text("company_licence"),
     reviewedBy: text("reviewed_by").references(() => users.id),
     version: integer("version").default(1).notNull(),
     ...dates(),

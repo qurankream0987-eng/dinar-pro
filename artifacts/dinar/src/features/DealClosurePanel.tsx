@@ -79,7 +79,7 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
 
       {isBuyer && closure.handoverCode && (
         <div className="mb-3">
-          <p className="text-sm text-text-secondary">رمز التسليم الخاص بك. أعطه للبائع فقط بعد فحص المنتج ودفع المبلغ.</p>
+          <p className="text-sm text-text-secondary">رمز التسليم الخاص بك. أعطه للبائع، أو لمن يوصل طلبك، فقط بعد فحص المنتج ودفع المبلغ.</p>
           <p className="num mt-2 text-center text-4xl font-bold tracking-[0.4em]" dir="ltr" data-testid="text-handover-code" aria-label={`رمز التسليم ${closure.handoverCode.split("").join(" ")}`}>
             {closure.handoverCode}
           </p>
@@ -101,7 +101,7 @@ export function DealClosurePanel({ orderId, status }: { orderId: string; status:
           يسلّم مندوب التوصيل المسند هذا الطلب ويسجّل التسليم. لا يكتمل الطلب إلا بتأكيد الطرفين.
         </p>
       )}
-      {!isBuyer && closure.canEnterCode && (
+      {!isBuyer && closure.canEnterCode && !closure.confirmations.buyer && (
         <>
           <p className="text-sm text-text-secondary">لا تسلّم المنتج قبل استلام المبلغ ورمز التسليم معًا. أدخل الرمز الذي يعطيك إياه المشتري.</p>
           <form

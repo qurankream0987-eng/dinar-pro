@@ -1,0 +1,193 @@
+/**
+ * Delivery inside the order card (owner decision 2026-12-26): the party who needs a carrier compares
+ * the companies and independent drivers that serve the place, picks one, and both follow it here. The
+ * carrier is paid directly by whoever asked. The driver's side is DeliveryJobs: accept, set off, enter
+ * the buyer's code. Names, fees, places and every state come from the server.
+ */
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Phone as PhoneIcon, Truck } from "lucide-react";
+import { api } from "@/account/Account";
+import { friendlyError } from "@/lib/errors";
+import { Button } from "@/ui/Button";
+import { ChoiceCard, Field, Input } from "@/ui/Field";
+import { InlineAlert, Skeleton } from "@/ui/Feedback";
+import { Sheet } from "@/ui/Sheet";
+
+type Phone = { e164: string; display: string };
+export type Carrier = {
+  canRequest: boolean;
+  needsAddress: boolean;
+  missed: { name: string; status: string } | null;
+  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; phone: Phone | null; canCancel: boolean } | null;
+};
+type Options = { payer: "BUYER" | "SELLER"; collect: string | null; options: { id: string; kind: string; name: string; note: string | null; fee: string | null }[] };
+
+const STATUS: Record<string, string> = { REQUESTED: "بانتظار رده", ACCEPTED: "قبل التوصيل", ON_THE_WAY: "الطلب معه في الطريق", DELIVERED: "سلّم الطلب" };
+const Call = ({ phone, label }: { phone: Phone; label: string }) => (
+  <a href={`tel:${phone.e164}`} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border px-4 text-sm font-semibold"><PhoneIcon size={16} aria-hidden />{label} <span dir="ltr">{phone.display}</span></a>
+);
+
+export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string; carrier: Carrier; onOrder: (order: unknown) => void }) {
+  const base = `/direct-orders/${encodeURIComponent(orderId)}`;
+  const [choosing, setChoosing] = useState(false);
+  const [picked, setPicked] = useState("");
+  const [city, setCity] = useState("");
+  const [area, setArea] = useState("");
+  const [details, setDetails] = useState("");
+  const [placed, setPlaced] = useState(!carrier.needsAddress);
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const where = carrier.needsAddress ? `?city=${encodeURIComponent(city.trim())}&area=${encodeURIComponent(area.trim())}` : "";
+  const options = useQuery<Options>({ queryKey: ["order-carriers", orderId, placed ? where : ""], queryFn: () => api(`${base}/carriers${where}`), enabled: choosing && placed, retry: 1, staleTime: 30_000 });
+  const send = async (name: string, path: string, body: object) => {
+    setBusy(name);
+    setError("");
+    try {
+      onOrder(await api(path, "POST", body));
+      setChoosing(false);
+      setPicked("");
+    } catch (e) {
+      setError(friendlyError(e));
+      void options.refetch();
+    } finally {
+      setBusy("");
+    }
+  };
+  const { current } = carrier;
+  if (current)
+    return (
+      <div className="space-y-3 rounded-xl border border-border p-3 text-sm" data-testid="order-carrier">
+        <p className="leading-6">
+          <span className="inline-flex items-center gap-2 font-semibold"><Truck size={16} aria-hidden />{current.name}: {current.kind === "SYSTEM" && current.status === "REQUESTED" ? "وصل الطلب إلى الشركة" : STATUS[current.status]}</span>
+          <br />
+          {current.fee ? `الأجرة: ${current.fee}. ` : ""}{current.payer === "BUYER" ? "يدفعها المشتري" : "يدفعها البائع"} للموصّل مباشرة.
+        </p>
+        {(current.phone || current.canCancel) && (
+          <div className="flex flex-wrap gap-2">
+            {current.phone && <Call phone={current.phone} label="اتصل بالموصّل" />}
+            {current.canCancel && <Button variant="ghost" loading={busy === "CANCEL"} onClick={() => void send("CANCEL", `${base}/carrier/cancel`, {})} data-testid="order-carrier-cancel">{current.kind === "SYSTEM" ? "اختر غيره" : "ألغِ التوصيل"}</Button>}
+          </div>
+        )}
+        {current.kind === "SYSTEM" && current.canCancel && <p className="text-xs text-muted-foreground">إن اخترت غيره فألغِ الطلب لدى الشركة أيضًا.</p>}
+        {error && <InlineAlert tone="danger">{error}</InlineAlert>}
+      </div>
+    );
+  if (!carrier.canRequest) return null;
+  const chosen = options.data?.options.find((option) => option.id === picked);
+  return (
+    <div className="space-y-3">
+      {carrier.missed && <InlineAlert tone="warning">{carrier.missed.status === "EXPIRED" ? `لم يرد ${carrier.missed.name}.` : `لم يقبل ${carrier.missed.name} التوصيل.`} اختر غيره.</InlineAlert>}
+      {!choosing ? (
+        <Button block variant="secondary" icon={<Truck size={18} />} onClick={() => setChoosing(true)} data-testid="order-carrier-open">{carrier.needsAddress ? "اطلب من يوصله إليك" : "اطلب من يوصله"}</Button>
+      ) : !placed ? (
+        <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); setPlaced(true); }}>
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="المدينة"><Input required minLength={2} maxLength={100} value={city} onChange={(e) => setCity(e.target.value)} data-testid="carrier-city" /></Field>
+            <Field label="المنطقة"><Input required minLength={2} maxLength={100} value={area} onChange={(e) => setArea(e.target.value)} data-testid="carrier-area" /></Field>
+          </div>
+          <Field label="الشارع والبناية"><Input required minLength={3} maxLength={300} value={details} onChange={(e) => setDetails(e.target.value)} data-testid="carrier-details" /></Field>
+          <Button block type="submit" data-testid="carrier-place-next">اعرض الموصّلين</Button>
+        </form>
+      ) : options.isLoading ? (
+        <div aria-busy="true" aria-label="جارٍ البحث عن موصّلين"><Skeleton className="h-28 w-full rounded-xl" /></div>
+      ) : options.isError ? (
+        <InlineAlert tone="danger">{friendlyError(options.error)}</InlineAlert>
+      ) : !options.data?.options.length ? (
+        <p className="text-sm text-muted-foreground" data-testid="order-carrier-none">لا يوجد موصّل متاح في هذه المنطقة الآن.</p>
+      ) : (
+        <>
+          <div role="radiogroup" aria-label="من يوصل الطلب؟" className="space-y-2">
+            {options.data.options.map((option) => (
+              <ChoiceCard key={option.id} name="order-carrier" value={option.id} selected={picked === option.id} onSelect={() => setPicked(option.id)} title={option.name} description={[option.note, option.fee ?? "اسأله عن الأجرة"].filter(Boolean).join(" · ")} testId="order-carrier-option" />
+            ))}
+          </div>
+          <p className="text-xs leading-5 text-muted-foreground">
+            {options.data.payer === "BUYER" ? "تدفع أجرته أنت" : "أنت من يدفع أجرته"} مباشرة، ولا تمر بجاسم. يرى العنوان والأرقام بعد قبوله.
+            {options.data.collect ? ` يستلم من المشتري ${options.data.collect} ويسلّمها للبائع.` : ""}
+          </p>
+          <Button block loading={busy === "ASK"} disabled={!chosen || !!busy} onClick={() => void send("ASK", `${base}/carrier`, { option: picked, ...(carrier.needsAddress ? { address: { city: city.trim(), area: area.trim(), details: details.trim() } } : {}) })} data-testid="order-carrier-send">{chosen ? `اطلب التوصيل من ${chosen.name}` : "اختر موصّلًا"}</Button>
+        </>
+      )}
+      {error && <InlineAlert tone="danger" testId="order-carrier-error">{error}</InlineAlert>}
+    </div>
+  );
+}
+
+type Place = { city: string; area: string; details: string | null; phone: Phone | null };
+type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title: string; quantity: number; pickup: Place; dropoff: Place; fee: string | null; payer: "BUYER" | "SELLER"; collect: string | null; answerBy: string | null };
+const line = (place: Place) => [place.city, place.area, place.details].filter(Boolean).join("، ");
+
+/** One line above the driver's conversation while they have deliveries, and the deliveries themselves. */
+export function DeliveryJobs() {
+  const qc = useQueryClient();
+  const query = useQuery<{ jobs: Job[] }>({ queryKey: ["delivery-jobs"], queryFn: () => api("/delivery-jobs"), staleTime: 20_000, refetchInterval: 60_000, retry: false });
+  const [open, setOpen] = useState(false);
+  const [codes, setCodes] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const jobs = query.data?.jobs ?? [];
+  if (!jobs.length && !open) return null;
+  const act = async (job: Job, action: string) => {
+    setBusy(job.id + action);
+    setError("");
+    try {
+      qc.setQueryData(["delivery-jobs"], await api(`/delivery-jobs/${encodeURIComponent(job.id)}`, "POST", { action, ...(action === "DELIVERED" ? { code: codes[job.id] } : {}) }));
+    } catch (e) {
+      setError(friendlyError(e));
+      void query.refetch();
+    } finally {
+      setBusy("");
+    }
+  };
+  const fresh = jobs.filter((job) => job.status === "REQUESTED").length;
+  return (
+    <>
+      {jobs.length > 0 && (
+        <aside aria-label="طلبات التوصيل" data-testid="delivery-jobs-strip" className="mx-auto mb-2 flex w-[calc(100%-1.5rem)] max-w-3xl items-center gap-3 rounded-2xl border border-border bg-card p-3 text-start text-card-foreground">
+          <Truck size={20} className="shrink-0 text-primary" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold">{fresh ? (fresh === 1 ? "طلب توصيل ينتظر ردك" : `${fresh} طلبات توصيل تنتظر ردك`) : "توصيل لم يكتمل"}</p>
+            <p className="truncate text-xs leading-5 text-muted-foreground">من {jobs[0]!.pickup.area || jobs[0]!.pickup.city} إلى {jobs[0]!.dropoff.area || jobs[0]!.dropoff.city}</p>
+          </div>
+          <button type="button" onClick={() => setOpen(true)} data-testid="delivery-jobs-open" className="min-h-11 shrink-0 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground">افتحه</button>
+        </aside>
+      )}
+      <Sheet open={open} onOpenChange={setOpen} title="طلبات التوصيل">
+        <div className="space-y-4 p-4 text-start" dir="rtl">
+          {error && <InlineAlert tone="danger" testId="delivery-job-error">{error}</InlineAlert>}
+          {!jobs.length && <p className="text-sm text-muted-foreground">لا توجد طلبات توصيل الآن.</p>}
+          {jobs.map((job) => (
+            <section key={job.id} className="space-y-3 rounded-xl border border-border p-3" data-testid="delivery-job">
+              <h3 className="text-md font-semibold">{job.title}{job.quantity > 1 ? ` × ${job.quantity}` : ""}</h3>
+              <p className="text-sm leading-6">
+                <b>من:</b> {line(job.pickup)}<br />
+                <b>إلى:</b> {line(job.dropoff)}<br />
+                <b>الأجرة:</b> {job.fee ?? "اتفقا عليها"}، {job.payer === "BUYER" ? "من المشتري" : "من البائع"}
+                {job.collect && <><br /><b>استلم من المشتري:</b> <span className="num">{job.collect}</span> وسلّمها للبائع</>}
+              </p>
+              {job.status === "REQUESTED" ? (
+                <div className="flex gap-2">
+                  <Button loading={busy === `${job.id}ACCEPT`} disabled={!!busy} onClick={() => void act(job, "ACCEPT")} data-testid="delivery-job-accept">اقبل التوصيل</Button>
+                  <Button variant="secondary" disabled={!!busy} onClick={() => void act(job, "DECLINE")} data-testid="delivery-job-decline">اعتذر</Button>
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap gap-2">
+                    {job.pickup.phone && <Call phone={job.pickup.phone} label="البائع" />}
+                    {job.dropoff.phone && <Call phone={job.dropoff.phone} label="المشتري" />}
+                  </div>
+                  {job.status === "ACCEPTED" && <Button variant="secondary" loading={busy === `${job.id}ON_THE_WAY`} disabled={!!busy} onClick={() => void act(job, "ON_THE_WAY")} data-testid="delivery-job-way">استلمته وأنا في الطريق</Button>}
+                  <Field label="رمز التسليم من المشتري" hint="أربعة أرقام تظهر للمشتري. أدخلها عند التسليم.">
+                    <Input value={codes[job.id] ?? ""} inputMode="numeric" autoComplete="one-time-code" maxLength={4} dir="ltr" onChange={(e) => setCodes({ ...codes, [job.id]: e.target.value.replace(/\D/g, "").slice(0, 4) })} data-testid="delivery-job-code" />
+                  </Field>
+                  <Button block loading={busy === `${job.id}DELIVERED`} disabled={(codes[job.id] ?? "").length !== 4 || !!busy} onClick={() => void act(job, "DELIVERED")} data-testid="delivery-job-done">سلّمت الطلب</Button>
+                </>
+              )}
+            </section>
+          ))}
+        </div>
+      </Sheet>
+    </>
+  );
+}

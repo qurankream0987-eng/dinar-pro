@@ -18,6 +18,8 @@ import { Button } from "@/ui/Button";
 import { Checkbox, Chip, ChoiceCard, Field, Input } from "@/ui/Field";
 import { ErrorState, InlineAlert, Skeleton } from "@/ui/Feedback";
 import { SmartImage } from "@/ui/Media";
+import { CarrierSection, type Carrier } from "@/features/ai/OrderCarrier";
+import { Sheet } from "@/ui/Sheet";
 import { DealClosurePanel } from "@/features/DealClosurePanel";
 
 type Payment = "CASH_IN_PERSON" | "CLIQ";
@@ -53,6 +55,7 @@ export type DirectOrder = {
   payment: { method: Payment; label: string; state: string | null; cliqReady: boolean; storedCliq: string | null };
   delivery: { method: Fulfilment; when: string | null; status: string | null; place: { city: string; area: string; details: string | null } | null };
   phones: Phone[];
+  carrier: Carrier | null;
 };
 
 const orderKey = (id: string) => [...getGetOrderQueryKey(id), "direct"];
@@ -216,7 +219,7 @@ function OrderForm({ data, cardRef, onPlaced }: { data: FormData; cardRef: strin
       </div>
       {error && <InlineAlert tone="danger" testId="direct-order-error">{error}</InlineAlert>}
       <Button block size="lg" variant="gold" loading={busy} onClick={() => void submit()} data-testid="direct-order-submit">أرسل الطلب إلى البائع</Button>
-      <p className="text-xs leading-5 text-muted-foreground">لا تدفع الآن. تدفع للبائع مباشرة بعد قبول الطلب. جاسم لا يستلم المبلغ.</p>
+      <p className="text-xs leading-5 text-muted-foreground">لا تدفع الآن. تدفع للبائع مباشرة بعد قبول الطلب. جاسم لا يستلم المبلغ. يصل عنوانك ورقمك إلى البائع ومن يوصل الطلب فقط.</p>
     </Frame>
   );
 }
@@ -225,13 +228,14 @@ const PLACE_LABEL: Record<Fulfilment, string> = { DELIVERY: "التوصيل إل
 const DECLINE = { SELLER: ["المنتج لم يعد متوفرًا", "لا أستطيع الوصول إلى هذه المنطقة", "سبب آخر لدى البائع"], BUYER: ["غيّرت رأيي", "طلبت بالخطأ", "سبب آخر لدى المشتري"] };
 
 /** What this reader should know now, in one sentence. */
-export function directOrderHeadline(order: Pick<DirectOrder, "role" | "status" | "delivery" | "automatic">): { title: string; tone: "info" | "success" | "warning" | "danger" } {
+export function directOrderHeadline(order: Pick<DirectOrder, "role" | "status" | "delivery" | "automatic"> & { carrier?: Carrier | null }): { title: string; tone: "info" | "success" | "warning" | "danger" } {
   const buyer = order.role === "BUYER";
   if (order.status === "CREATED") return buyer ? { title: "بانتظار قبول البائع", tone: "info" } : { title: "طلب جديد ينتظر قبولك", tone: "warning" };
   if (order.status === "COMPLETED") return { title: "اكتمل الطلب", tone: "success" };
   if (order.status === "CANCELLED") return { title: "أُلغي الطلب", tone: "danger" };
   if (order.status === "DISPUTED") return { title: "الطلب قيد المراجعة", tone: "warning" };
-  if (order.delivery.status === "OUT_FOR_DELIVERY") return { title: buyer ? "الطلب في الطريق إليك" : "الطلب في الطريق إلى المشتري", tone: "info" };
+  if (order.status === "SELLER_MARKED_DELIVERED" && order.carrier?.current?.status === "DELIVERED") return buyer ? { title: "وصلك الطلب، بانتظار تأكيد البائع", tone: "success" } : { title: "سُلّم الطلب. أكّد عندما يصلك ثمنه", tone: "warning" };
+  if (order.delivery.status === "OUT_FOR_DELIVERY" || order.carrier?.current?.status === "ON_THE_WAY") return { title: buyer ? "الطلب في الطريق إليك" : "الطلب في الطريق إلى المشتري", tone: "info" };
   if (order.delivery.status === "READY_FOR_PICKUP") return { title: buyer ? "الطلب جاهز للاستلام" : "الطلب جاهز وينتظر المشتري", tone: "info" };
   if (order.automatic && !buyer) return { title: order.automatic === "AGREED" ? "طلب مؤكد بالسعر المتفق عليه، جهّزه" : "طلب جديد قُبل تلقائيًا، جهّزه", tone: "success" };
   return { title: buyer ? "قُبل طلبك" : "قبلت الطلب، جهّزه للمشتري", tone: "success" };
@@ -315,6 +319,9 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
       <InlineAlert tone={headline.tone} title={headline.title} testId="direct-order-status">
         {order.closedReason ?? (order.answerBy ? `مهلة القبول حتى ${new Date(order.answerBy).toLocaleString("ar-JO-u-nu-latn", { weekday: "long", hour: "numeric", minute: "2-digit" })}.` : null)}
       </InlineAlert>
+      {seller && order.status === "SELLER_MARKED_DELIVERED" && order.carrier?.current?.status === "DELIVERED" && (
+        <Button block loading={busy === "MONEY"} disabled={!!busy} onClick={() => void run("MONEY", `/orders/${encodeURIComponent(orderId)}/sold-without-code`)} data-testid="direct-order-money">وصلني ثمن الطلب، أكمل الصفقة</Button>
+      )}
       <ProductLine
         title={order.title}
         imageUrl={order.imageUrl}
@@ -363,9 +370,10 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
           </div>
         ) : <p className="text-sm text-muted-foreground">ننتظر أن يرسل البائع اسم CliQ.</p>
       )}
+      {order.carrier && <CarrierSection orderId={orderId} carrier={order.carrier} onOrder={(next) => qc.setQueryData(orderKey(orderId), next)} />}
       {seller && live && (
         <div className="flex flex-wrap gap-2">
-          {order.delivery.method === "DELIVERY" && ["ACCEPTED", "REQUESTED"].includes(order.delivery.status ?? "") && <Button variant="secondary" loading={busy === "OUT"} disabled={!!busy} onClick={() => step("OUT")} data-testid="direct-order-out">خرج للتوصيل</Button>}
+          {!order.carrier?.current && order.delivery.method === "DELIVERY" && ["ACCEPTED", "REQUESTED"].includes(order.delivery.status ?? "") && <Button variant="secondary" loading={busy === "OUT"} disabled={!!busy} onClick={() => step("OUT")} data-testid="direct-order-out">خرج للتوصيل</Button>}
           {order.delivery.method === "PICKUP" && ["ACCEPTED", "REQUESTED"].includes(order.delivery.status ?? "") && <Button variant="secondary" loading={busy === "READY"} disabled={!!busy} onClick={() => step("READY")} data-testid="direct-order-ready">جاهز للاستلام</Button>}
           {order.payment.method === "CLIQ" && ["AWAITING_PAYMENT", "BUYER_REPORTED_PAID", "DISPUTED"].includes(order.payment.state ?? "") && <Button loading={busy === "RECEIVED"} disabled={!!busy} onClick={() => step("RECEIVED")} data-testid="direct-order-received">استلمت المبلغ</Button>}
           {order.payment.state === "BUYER_REPORTED_PAID" && <Button variant="secondary" loading={busy === "NOT_RECEIVED"} disabled={!!busy} onClick={() => step("NOT_RECEIVED")}>لم يصلني المبلغ</Button>}
@@ -394,17 +402,24 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
 
 /** One line above the conversation while a buyer waits for this seller's answer. */
 export function NewOrderStrip({ onOpen, busy }: { onOpen: (message: string) => void; busy: boolean }) {
-  const waiting = useQuery<{ count: number; accepted: boolean; latest: { id: string; title: string } | null }>({ queryKey: ["direct-orders-awaiting"], queryFn: () => api("/direct-orders/awaiting"), staleTime: 20_000, refetchInterval: 60_000, retry: false });
+  const waiting = useQuery<{ count: number; accepted: boolean; confirm: boolean; latest: { id: string; title: string } | null }>({ queryKey: ["direct-orders-awaiting"], queryFn: () => api("/direct-orders/awaiting"), staleTime: 20_000, refetchInterval: 60_000, retry: false });
+  /** The order opened from here: it stays open while the seller works on it, after it left the strip. */
+  const [opened, setOpened] = useState("");
   const latest = waiting.data?.latest;
-  if (!latest) return null;
-  return (
+  const sheet = (
+    <Sheet open={!!opened} onOpenChange={(open) => { if (!open) setOpened(""); }} title="طلب شراء">
+      {opened && <DirectOrderCard orderId={opened} />}
+    </Sheet>
+  );
+  if (!latest) return sheet;
+  return (<>{sheet}
     <aside aria-label="طلب شراء جديد" data-testid="new-order-strip" className="mx-auto mb-2 flex w-[calc(100%-1.5rem)] max-w-3xl items-center gap-3 rounded-2xl border border-border bg-card p-3 text-start text-card-foreground">
       <ShoppingBag size={20} className="shrink-0 text-primary" aria-hidden />
       <div className="min-w-0 flex-1">
-        <p className="text-sm font-semibold">{waiting.data!.accepted ? "طلب جديد قُبل تلقائيًا، جهّزه" : waiting.data!.count === 1 ? "طلب شراء ينتظر قبولك" : `${waiting.data!.count} طلبات تنتظر قبولك`}</p>
+        <p className="text-sm font-semibold">{waiting.data!.confirm ? "سُلّم الطلب، أكّد وصول ثمنه" : waiting.data!.accepted ? "طلب جديد قُبل تلقائيًا، جهّزه" : waiting.data!.count === 1 ? "طلب شراء ينتظر قبولك" : `${waiting.data!.count} طلبات تنتظر قبولك`}</p>
         <p className="truncate text-xs leading-5 text-muted-foreground">{latest.title}</p>
       </div>
-      <button type="button" disabled={busy} onClick={() => onOpen("طلباتي")} data-testid="new-order-open" className="min-h-11 shrink-0 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">افتحه</button>
-    </aside>
+      <button type="button" disabled={busy} onClick={() => (waiting.data!.count > 1 ? onOpen("طلباتي") : setOpened(latest.id))} data-testid="new-order-open" className="min-h-11 shrink-0 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">افتحه</button>
+    </aside></>
   );
 }

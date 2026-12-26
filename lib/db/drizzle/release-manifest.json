@@ -538,5 +538,9 @@
   {
     "tag": "0134_order_preferences",
     "sha256": "cb397687712ef6f9596f5a83e7e8da3e7de9c60ffd0c9dc9aa760ea0eaa2c39c"
+  },
+  {
+    "tag": "0135_order_deliveries",
+    "sha256": "f55679880f2cf902cccc35c90fe4c4b3419ee1df4ed640c61fb875941d67021c"
   }
 ]
