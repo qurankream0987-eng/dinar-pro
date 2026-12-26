@@ -27,7 +27,7 @@ export async function company(who: { id: string }, name: string, tools: StubTool
   const granted = tools.map((tool) => tool.capability);
   await db.insert(connectIntegrations).values({ id: integrationId, partnerId, siteId, name: `od-${integrationId.slice(0, 6)}`, kind: "WEBSITE", mode: "LIVE", status: "APPROVED", lifecycle: "VERIFIED", endpointUrl: `https://od-${integrationId.slice(0, 6)}.example/api`, capabilities: granted, grantedCapabilities: granted, revision: 1, approvedRevision: 1, verifiedAt: new Date(), config: { supportedCapabilities: granted } } as any);
   for (const tool of tools) {
-    const write = tool.capability === "CREATE";
+    const write = ["CREATE", "CANCEL"].includes(tool.capability);
     const fields = { type: "object", properties: Object.fromEntries(tool.properties.map((property) => (typeof property === "string" ? [property, { type: "string" }] : property))), required: tool.required };
     await db.insert(connectTools).values({ id: randomUUID(), integrationId, name: tool.name, capability: tool.capability, access: write ? "WRITE" : "READ", status: "AUTHORIZED", inputSchemaSha256: randomBytes(32).toString("hex"), authorizedBy: who.id, authorizedAt: new Date(), ...(write ? { customerWrite: true } : { publicRead: true }), operation: { ...tool.operation, inputSchema: (tool.operation as { body?: boolean }).body ? { type: "object", properties: { body: fields }, required: ["body"] } : fields } } as any);
   }

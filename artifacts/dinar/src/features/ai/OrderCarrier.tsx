@@ -20,7 +20,8 @@ export type Carrier = {
   needsAddress: boolean;
   place: { city: string; area: string; details: string } | null;
   missed: { name: string; status: string } | null;
-  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean } | null;
+  current: { name: string; kind: "DRIVER" | "LINK" | "SYSTEM"; status: string; fee: string | null; payer: "BUYER" | "SELLER"; tracking: string | null; phone: Phone | null; canCancel: boolean; tellsCompany?: boolean } | null;
+  dropped?: { name: string; told: boolean; tracking: string | null } | null;
 };
 type Ask = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
 type Option = { id: string; kind: string; name: string; note: string | null; fee: string | null; asks: Ask[]; quotes?: boolean };
@@ -75,11 +76,18 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
             {current.canCancel && <Button variant="ghost" loading={busy === "CANCEL"} onClick={() => void send("CANCEL", `${base}/carrier/cancel`, {})} data-testid="order-carrier-cancel">{current.kind === "SYSTEM" ? "اختر غيره" : "ألغِ التوصيل"}</Button>}
           </div>
         )}
-        {current.kind === "SYSTEM" && current.canCancel && <p className="text-xs text-muted-foreground">إن اخترت غيره فألغِ الطلب لدى الشركة أيضًا.</p>}
+        {current.kind === "SYSTEM" && current.canCancel && <p className="text-xs text-muted-foreground">{current.tellsCompany ? "إن اخترت غيره أبلغ جاسم الشركة بالإلغاء." : "إن اخترت غيره فألغِ الطلب لدى الشركة أيضًا."}</p>}
         {error && <InlineAlert tone="danger">{error}</InlineAlert>}
       </div>
     );
-  if (!carrier.canRequest) return null;
+  const dropped = carrier.dropped && (
+    <div data-testid="order-carrier-dropped">
+      <InlineAlert tone={carrier.dropped.told ? "success" : "warning"}>
+        {carrier.dropped.told ? `أبلغ جاسم ${carrier.dropped.name} بإلغاء التوصيل، واستلم نظامها الإلغاء.` : `لم يؤكد نظام ${carrier.dropped.name} الإلغاء. ألغِه لديها${carrier.dropped.tracking ? ` برقم التتبع ${carrier.dropped.tracking}` : ""}.`}
+      </InlineAlert>
+    </div>
+  );
+  if (!carrier.canRequest) return dropped || null;
   const all = options.data?.options ?? [];
   const chosen = all.find((option) => option.id === picked);
   const best = all.find((option) => option.id === options.data?.suggested?.id);
@@ -108,6 +116,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
   );
   return (
     <div className="space-y-3">
+      {dropped}
       {carrier.missed && <InlineAlert tone="warning">{carrier.missed.status === "EXPIRED" ? `لم يرد ${carrier.missed.name}.` : `لم يقبل ${carrier.missed.name} التوصيل.`} اختر غيره.</InlineAlert>}
       {placed && carrier.needsAddress && (
         <p className="text-sm leading-6">يصلك إلى: {city}، {area} <button type="button" onClick={() => { setPlaced(false); setChoosing(true); }} className="min-h-11 px-2 font-semibold text-primary" data-testid="carrier-place-change">غيّر العنوان</button></p>
