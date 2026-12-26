@@ -190,13 +190,21 @@ test("DEMO-03 trial accounts: an admin's one-time links on the staging Sandbox o
     return { status: r.status, cookie: r.headers.get("set-cookie")?.match(/bdinar_session=[^;]+/u)?.[0] ?? "" };
   };
   assert.deepEqual(["أعطني حسابات التجربة", "حسابات تجريبية", "احذف الحسابات التجريبية", "كم حساب عندي", "احذف حسابي"].map(trialAccountsIntent), ["LINKS", "LINKS", "REMOVE", undefined, undefined]);
+  for (const said of ["جاسم اعطني حسابات تجريبية", "بدي حساب تجربة", "وين حسابات التجربة؟", "روابط حسابات التجربة", "ارسل لي روابط دخول حسابات التجربة", "حسابات للتجربة"])
+    assert.equal(trialAccountsIntent(said), "LINKS", said);
+  for (const said of ["حساب المدير", "احذف حسابي", "انشئ حساب جديد", "بيع حسابات تجربة نتفلكس"]) assert.equal(trialAccountsIntent(said), undefined, said);
   process.env.DINAR_DIRECT_ORDERS = "true";
   delete process.env.BDINAR_COMMERCE_MODE;
   process.env.APP_ORIGIN = "https://trial.example";
   assert.equal((await links()).length, 0, "nothing without the staging Sandbox");
   Object.assign(process.env, staging);
   try {
-    assert.doesNotMatch((await (await conversation(viewer))("أعطني حسابات التجربة")).body, /auth\/trial/u, "an admin only");
+    const refused = (await (await conversation(viewer))("أعطني حسابات التجربة")).body;
+    assert.doesNotMatch(refused, /auth\/trial/u, "an admin only");
+    assert.match(refused, /ليس حساب مدير/u, "and told why");
+    process.env.OWNER_IDS = viewer.id;
+    assert.match((await (await conversation(viewer))("ابي روابط حسابات التجربة")).body, /auth\/trial/u, "the owner's account by OWNER_IDS");
+    delete process.env.OWNER_IDS;
     const [buyerLink, sellerLink, driverLink, ...rest] = await links();
     assert.ok(buyerLink && sellerLink && driverLink && !rest.length);
     assert.equal((await open(buyerLink, viewer.cookie)).status, 409, "nobody is signed out of their own account");
