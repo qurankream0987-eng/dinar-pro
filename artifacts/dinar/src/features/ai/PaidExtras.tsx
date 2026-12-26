@@ -39,6 +39,7 @@ export function PaidExtras({ extras, active, onSend }: { extras: Extras; active:
         </div>
       ))}
       {extras.suggestion && <div className="space-y-2 border-t border-border pt-3"><p>{extras.suggestion}</p>{active && onSend && <Button size="sm" onClick={() => onSend("اشترك في Pro")}>اشترك في Pro</Button>}</div>}
+      {extras.upgrades && extras.upgrades.length > 0 && active && onSend && <div className="flex flex-wrap gap-2 border-t border-border pt-3">{extras.upgrades.map((plan) => <Button key={plan} size="sm" variant="secondary" onClick={() => onSend(`اشترك في ${plan}`)} data-testid={`usage-upgrade-${plan}`}>اشترك في {plan}</Button>)}</div>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
   );

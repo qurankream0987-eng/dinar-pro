@@ -130,7 +130,8 @@ export async function usageCardView(actorId: string, market: CardMarket) {
     subscription: { statusLabel: subscription.statusLabel, ...("planName" in subscription ? { planName: subscription.planName, currentPeriodEnd: subscription.currentPeriodEnd } : {}) },
     costNote: "لا تُحتسب عليك تكلفة مالية لكل طلب؛ الاستخدام يُقاس بعدد الطلبات والرموز ضمن حصة باقتك.",
     essentials: ESSENTIALS_STILL_AVAILABLE,
-    ...(extras ? { extras } : {}),
+    // The plans above this one, as buttons beside what can be bought; a two-month top-up suggestion brings its own.
+    ...(extras ? { extras: { ...extras, ...(!extras.suggestion && summary.tier !== "BUSINESS_PRO" ? { upgrades: summary.tier === "FREE" ? ["Go", "Pro"] : ["Pro"] } : {}) } } : {}),
   };
 }
 export type UsageCardView = Awaited<ReturnType<typeof usageCardView>>;

@@ -134,3 +134,34 @@ test("SP-4 «اشترك في Go» with the provider connected opens the review w
   assert.doesNotMatch(plansCardPrompt(view), /المحادثات الذكية \d/u);
   assert.ok(normalizeCommercial(JSON.parse(JSON.stringify(shown.commerce))), "the app accepts the card");
 });
+
+test("SP-5 every wording of an allowance or a plan opens its own card, with what is really left", async () => {
+  Object.assign(process.env, SANDBOX, { DINAR_LISTING_LIMITS: "true", DINAR_PAID_EXTRAS: "true" });
+  const conversationId = randomUUID();
+  await db.insert(conversations).values({ id: conversationId, ownerUserId: userId, marketId: "JO", kind: "AI", title: "الحصص" });
+  const ask = async (message: string) => {
+    const turn = await executeCommerceTurn({ message, conversationId, actorId: userId, market } as any);
+    assert.ok(turn, message);
+    const commerce = (turn!.result as any).commerce;
+    assert.ok(normalizeCommercial(JSON.parse(JSON.stringify(commerce))), `the app accepts the card for ${message}`);
+    return { commerce, said: JSON.stringify(turn) };
+  };
+  for (const message of ["جاسم رصيد إعلاناتي انتهى", "بدي أشتري إعلانات زيادة"]) {
+    const { commerce, said } = await ask(message);
+    assert.equal(commerce.view, "AI_USAGE", message);
+    assert.ok(commerce.usage.extras.offers.some((offer: any) => offer.product === "EXTRA_LISTINGS"));
+    assert.deepEqual(commerce.usage.extras.upgrades, ["Go", "Pro"]);
+    assert.doesNotMatch(said, /انتهت إعلاناتك لهذا الشهر/u, "a claim is not repeated while listings are left");
+    assert.match(said, /متبقٍ لك \d+ من إعلانات هذا الشهر/u);
+  }
+  assert.equal((await ask("خلصت دقائق المكالمات")).commerce.view, "AI_USAGE");
+  for (const message of ["جدد اشتراكي", "اشتراكي انتهى", "شو الباقات عندكم؟", "كم سعر الاشتراك؟"]) assert.equal((await ask(message)).commerce.view, "AI_PLANS", message);
+  const go = (await plansCardView(userId, market)).tiers.find((tier) => tier.tier === "BUSINESS_GO")!;
+  const id = randomUUID();
+  await db.insert(businessSubscriptions).values({ id, userId, marketId: "JO", planId: go.planId, planNameSnapshot: "Go", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "USD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1, entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "ACTIVE", idempotencyKey: `sp-${id}`, currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 864e6) } as any);
+  const active = await ask("اشتراكي انتهى");
+  assert.equal(active.commerce.view, "BUSINESS_STATUS");
+  assert.match(active.said, /لا تحتاج إلى اشتراك جديد/u);
+  assert.deepEqual((await ask("بدي دقائق زيادة")).commerce.usage.extras.offers.map((offer: any) => offer.product).sort(), ["EXTRA_LISTINGS", "VOICE_TOPUP"]);
+  await db.delete(businessSubscriptions).where(eq(businessSubscriptions.id, id));
+});

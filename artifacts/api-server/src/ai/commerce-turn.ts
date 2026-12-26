@@ -63,7 +63,7 @@ import { markLatestNeedUnsatisfied, needFromSearch } from "../lib/demand-signals
 import { demandOptions } from "../lib/demand-rescue";
 import { normalizeSearch } from "./search-context";
 import { findOrdinalMention, foldArabicLetters, normalizeDigits, parseResultReference } from "./arabic-normalization";
-import { wantsJassimPlan, promotionIntent } from "./intent";
+import { accountNeed, wantsJassimPlan, promotionIntent, type AccountNeed } from "./intent";
 import { aiUsageSummary } from "../lib/ai-usage";
 import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
 import { PremiumAdsPlanRequired } from "../lib/premium-ads-gate";
@@ -207,7 +207,7 @@ const P = {
   bundle: /(?:اشتر|اشتري|ابي|اريد|اعرض|وريني)\s+(?:لي\s+)?(?:ال)?باق(?:ه|ات)|^(?:ال)?باقات(?:\s+(?:الاعلانيه|الاعلانات))?$|^باقات الاعلانات$/u,
   bundleStatus: /^(?:كم\s+)?(?:باقي\s+(?:في|من)\s+)?باقاتي$|^وحدات\s+باقاتي$|^اعرض\s+باقاتي$/u,
   featured: new RegExp(String.raw`^(?:${WANT}(?:(?:خل|خلي|اجعل|سو|صير)\s+${LISTING_NOUN}(?:\s+\S+){0,3}\s+مميز|اعلان\s+مميز(?:\s+ل\S+)?|ميز\s+${LISTING_NOUN})|.*\bfeatured\b.*)$`, "u"),
-  promoteEntry: /^(?:روج\s+(?:اعلاني|اعلاناتي)|اعرض\s+(?:خيارات\s+)?الترويج)$/u,
+  promoteEntry: /^(?:(?:جاسم\s+)?(?:(?:اريد|ابي|ابغي|بدي|ودي|حاب)\s+)?(?:ان\s+)?(?:(?:اعمل|اسوي|سوي|ابدا|انشئ|اطلق)\s+(?:لي\s+)?حمله(?:\s+(?:اعلانيه|ترويج|ترويجيه))?|(?:يطلع|يظهر|اطلع|اظهر|طلع|ارفع)\s+(?:اعلاني|اعلاناتي)\s+(?:بالاول|بالاعلي|في\s+(?:الاول|البدايه|المقدمه|الاعلي)))|روج\s+(?:اعلاني|اعلاناتي)|اعرض\s+(?:خيارات\s+)?الترويج)$/u,
   vip: /(?:^|\s)vip(?:\s|$)|في\s+اي\s+بي/u,
   refresh: new RegExp(String.raw`^${WANT}(?:ارفع|جدد|جددي|رفع|تجديد|حدث)\s+${LISTING_NOUN}`, "u"),
   demand: /روح\s+بع(?:ه|ها)?\s*لي|روح\s+بيع(?:ه|ها)?\s*لي|روح\s+بيعه|فعل\s+روح\s+بع|بع\s+لي\s+(?:هذا|هذي|هذه)|(?:دينار|جاسم)\s+بع\s*لي|(?:ساعدني|ساعد)\s+.*(?:الاقي|احصل|اجيب)\s+.*(?:مشتري|مشترين|عميل|عملاء)|(?:سوق|روج)\s+لي\s+(?:اعلاني|الاعلان|هذا\s+الاعلان|العرض)/u,
@@ -231,6 +231,8 @@ const P = {
   sellForNeed: /بع\s+لهذا\s+الطلب|بيع\s+لهذا\s+الطلب/u,
   unsatisfied: /ما\s+عجبني|ولا\s+(?:واحد|وحده|شي|شيء)\s+(?:عجبني|مناسب|ينفع)|في\s+غيرهم|فيه\s+غيرهم|في\s+غيرها|ما\s+لقيت\s+(?:اللي|الي|شي)|ابي\s+خيار\s+ثاني|اريد\s+خيارات\s+(?:ثانيه|اخري|غيرها)|خيارات\s+ثانيه|غير\s+هذول|ولا\s+واحد/u,
 };
+// «شو الباقات عندكم»، «كم سعر الاشتراك»: the plans, asked as a question.
+const PLAN_QUESTION = /^(?:(?:جاسم|طيب|لو سمحت)\s+)*(?:(?:شو|وش|ايش|ما|ماهي|كم|بكم|قديش|اعرض|وريني|ورجيني|شوف)\s+)(?:(?:هي|هو|هم|لي|عندكم|سعر|اسعار|يكلف|بيكلف|تكلفه)\s+)*(?:ال)?(?:باقات|خطط|اشتراك|اشتراكات)(?:\s+(?:عندكم|عندك|المتاحه|الموجوده|الشهريه|الشهري|بجاسم|جاسم|في|معكم|لي))*$/u;
 const CONFIRM = /^(?:نعم|اكيد|اكد|تاكيد|موافق|تمام|اوكي|ok|yes|نفذ|اشحن|ادفع|اشترك|اكد الشراء|تاكيد الشراء|نعم اشحن|نعم اشترك)$/u;
 const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا شكرا)$/u;
 const BUDGET = /(?:ميزانيت(?:ي|ه)|ميزانيه|بميزانيه|حط|خلها|خليها)\s*(?:للحمله\s*)?(\d+(?:\.\d+)?)|^(\d+(?:\.\d+)?)\s*(?:دينار|دنانير|jod|kwd)?$/u;
@@ -360,7 +362,7 @@ function tutorialFor(text: string): TutorialPayload | undefined {
 
 export function isCommerceCommand(message: string): boolean {
   const text = normalize(message);
-  return isDinarTutorialQuestion(text) || wantsJassimPlan(message) ||
+  return isDinarTutorialQuestion(text) || wantsJassimPlan(message) || Boolean(accountNeed(message)) || PLAN_QUESTION.test(text) ||
     isMarketPulseQuestion(text) ||
     Object.entries(P).some(([key, pattern]) => !["pulse", "pulseUnmet", "pulseSell", "pulseCompare", "unsatisfied"].includes(key) && pattern.test(text)) ||
     promotionIntent(message)?.kind === "ACTION";
@@ -963,10 +965,10 @@ async function commerceTurn(
 
   if (P.businessCancel.test(text)) {
     const status = await getBusinessStatus(actorId, market);
-    if (status.status !== "ACTIVE" && status.status !== "PAST_DUE") return notice(actorId, "لا يوجد اشتراك جاسم بزنس نشط لإلغائه.", market, "BUSINESS_STATUS");
+    if (status.status !== "ACTIVE" && status.status !== "PAST_DUE") return notice(actorId, "لا يوجد اشتراك نشط لإلغائه.", market, "BUSINESS_STATUS");
     return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS", action: { type: "CANCEL_SUBSCRIPTION" }, status: "PENDING" }, [], "هل تريد إيقاف تجديد اشتراكك؟ تبقى مزاياه حتى نهاية الفترة المدفوعة. اكتب «نعم» أو «لا».", actorId, market);
   }
-  if (P.businessStatus.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], "حالة اشتراكك في جاسم بزنس.", actorId, market);
+  if (P.businessStatus.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], "حالة اشتراكك في جاسم.", actorId, market);
   if (P.business.test(text)) return businessReview(actorId, market);
 
   if (P.history.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "COMMERCIAL_LEDGER_SUMMARY" }, [], "سجل مدفوعاتك لخدمات جاسم التجارية (تجريبي، دون أموال حقيقية).", actorId, market);
@@ -1397,7 +1399,38 @@ export async function aiUsageCardTurn(actorId: string, market: Market, question:
   return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: question }, [], usageCardPrompt(view, question), actorId, market);
 }
 
+/**
+ * «رصيد إعلاناتي انتهى», «بدي دقائق زيادة», «جدد اشتراكي»: the card that answers, with what is really left
+ * read from the server first. The person's claim is never repeated as a fact.
+ */
+async function accountNeedTurn(need: AccountNeed, actorId: string, market: Market): Promise<Turn> {
+  if (need.of === "SUBSCRIPTION") {
+    const status = await getBusinessStatus(actorId, market);
+    if ("planName" in status && !["CANCELLED", "EXPIRED", "PAYMENT_FAILED", "PENDING"].includes(status.status)) {
+      const until = status.currentPeriodEnd ? ` حتى ${status.currentPeriodEnd.slice(0, 10)}` : "";
+      return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], `اشتراكك في ${status.planName}: ${status.statusLabel}${until}. لا تحتاج إلى اشتراك جديد الآن.`, actorId, market);
+    }
+    const view = await plansCardView(actorId, market);
+    return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS" }, [], `لا يوجد اشتراك نشط في حسابك الآن. اختر باقتك من زر البطاقة.\n${plansCardPrompt(view)}`, actorId, market);
+  }
+  const view = await usageCardView(actorId, market);
+  const listings = view.extras?.listings;
+  const offers = view.extras?.offers.some((offer) => offer.product === (need.of === "LISTINGS" ? "EXTRA_LISTINGS" : "VOICE_TOPUP"));
+  const upgrade = view.extras?.upgrades?.length;
+  const buy = offers && upgrade ? "تستطيع شراء إضافة أو ترقية باقتك من أزرار البطاقة." : offers ? "تستطيع شراء إضافة من زر البطاقة." : upgrade ? "تستطيع ترقية باقتك من زر البطاقة." : "";
+  const lead = need.of === "LISTINGS" && listings
+    ? listings.left === 0
+      ? `انتهت إعلاناتك لهذا الشهر. ${buy} منتجات Connect والمستوردة من PDF لا تُحسب.`
+      : `متبقٍ لك ${listings.left} من إعلانات هذا الشهر. ${buy} منتجات Connect والمستوردة من PDF لا تُحسب.`
+    : need.of === "VOICE"
+      ? `${view.extras?.topupLeft ? `متبقٍ من الشحن: ${view.extras.topupLeft}. ` : ""}${buy}`
+      : "";
+  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: "SUMMARY" }, [], lead.trim() || [buy, usageCardPrompt(view, "SUMMARY")].filter(Boolean).join("\n"), actorId, market);
+}
+
 async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market, latest: CommerceQuery | undefined): Promise<Turn | null> {
+  const need = accountNeed(text);
+  if (need) return accountNeedTurn(need, actorId, market);
   if (P.aiUsage.test(text) || ((paidExtrasEnabled() || listingLimitsEnabled()) && EXTRAS_QUESTION.test(text))) {
     const question = /تتجدد|يتجدد|تنتجدد/u.test(text) ? "RENEWAL" : /(?:وقف|توقف|يوقف|ما\s+يرد|ما\s+يشتغل)/u.test(text) ? "WHY_STOPPED" : "SUMMARY";
     const view = await usageCardView(actorId, market);
@@ -1421,7 +1454,7 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
   }
   // «اشترك» right after the plans card picks a tier from that card.
   const afterPlans = latest?.view === "AI_PLANS";
-  if (!named && !(both && P.aiPlanTier.test(text)) && !wantsJassimPlan(text) && !P.aiPlans.test(text) && !(afterPlans && WANTS_TIER_CHANGE.test(text))) return null;
+  if (!named && !(both && P.aiPlanTier.test(text)) && !wantsJassimPlan(text) && !PLAN_QUESTION.test(text) && !P.aiPlans.test(text) && !(afterPlans && WANTS_TIER_CHANGE.test(text))) return null;
   const view = await plansCardView(actorId, market);
   const wantsChange = (WANTS_TIER_CHANGE.test(text) || (Boolean(named) && WANTS_NAMED_TIER.test(text))) && !ASKS_TIER_PRICE.test(text);
   if (named && (wantsChange || (RELATIVE_TIER.test(text) && WANTS_TIER_CHANGE.test(text)))) {
