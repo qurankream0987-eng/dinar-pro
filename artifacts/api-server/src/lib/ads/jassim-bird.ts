@@ -714,7 +714,7 @@ const BIRD_PROVIDER_PREFIX = "bird-provider:";
  * Jassim: the merchant hands them over, as before.
  */
 async function startBirdProviderCheckout(input: { actorId: string; market: Market; id: string; now?: Date }, providerKey: string): Promise<BirdApproval> {
-  const { promotionBillingProvider } = await import("../promotion-billing");
+  const { chargeNote, promotionBillingProvider } = await import("../promotion-billing");
   const provider = promotionBillingProvider(providerKey)!;
   const now = input.now ?? new Date();
   const reserved = await db.transaction(async (tx: Tx) => {
@@ -800,7 +800,7 @@ async function startBirdProviderCheckout(input: { actorId: string; market: Marke
     charge: reserved.charge,
     checkoutUrl,
     providerName: provider.displayName,
-    amountLabel: formatMoneyLabel(campaign.totalMinor, campaign.currencyCode),
+    amountLabel: formatMoneyLabel(campaign.totalMinor, campaign.currencyCode) + chargeNote(provider.key, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale: input.market.minorUnitScale }),
   };
 }
 

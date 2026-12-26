@@ -3,7 +3,7 @@ import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
 import { embeddedCheckout, ProviderForm } from "./EmbeddedPayment";
-import { askToPay, LastMessageContext } from "./pay-words";
+import { askToPay, LastMessageContext, paymentReturn } from "./pay-words";
 
 export type Price = { minor: number; currencyCode: string; label: string };
 /** Fired when a card was saved or deleted, so open cards ask the server again. */
@@ -52,7 +52,7 @@ export function PayWithSavedCard({ words: allowed, checkoutId, title, price, car
 /** Saving a card: an explicit yes, then the provider's own form. Nothing is charged. */
 export function SaveCard() {
   const [form, setForm] = useState<{ url: string; email?: string }>();
-  const [state, setState] = useState<"ASK" | "OPENING" | "FORM" | "CHECKING" | "SAVED">("ASK");
+  const [state, setState] = useState<"ASK" | "OPENING" | "FORM" | "CHECKING" | "SAVED">(paymentReturn.cardSaved ? "CHECKING" : "ASK");
   const [label, setLabel] = useState("");
   const [error, setError] = useState("");
   const gone = useRef(false);
@@ -86,6 +86,11 @@ export function SaveCard() {
     setForm(undefined);
     setState("ASK");
   };
+  // The provider may bring the person back after saving: the card is then confirmed without another tap.
+  useEffect(() => {
+    if (paymentReturn.cardSaved) void confirm().finally(() => { paymentReturn.cardSaved = false; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const checkout = form && embeddedCheckout(form.url);
   if (state === "SAVED") return <p role="status" className="text-sm text-success" data-testid="card-saved">حُفظت بطاقتك: <bdi>{label}</bdi>. في الشراء القادم يكفي أن تقول «نعم» على السعر.</p>;
   return (

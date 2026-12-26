@@ -84,9 +84,9 @@ test("PE-2 one dinar buys three listings, once, and only when the provider's own
   assert.equal(first.checkoutUrl, second.checkoutUrl);
   assert.equal(checkouts.length, 1);
   const body = checkouts[0];
-  assert.deepEqual([body.plan.initial_price, body.plan.currency, body.plan.plan_type, body.metadata.kind], [1, "jod", "one_time", "JASSIM_EXTRA"]);
+  assert.deepEqual([body.plan.initial_price, body.plan.currency, body.plan.plan_type, body.metadata.kind], [1.41, "usd", "one_time", "JASSIM_EXTRA"]);
   await assert.rejects(publish(), { code: "LISTING_LIMIT_REACHED" });
-  assert.equal((await deliver("payment.succeeded", body, { subtotal: { amount: "0.5", currency: "jod" } })).result.failureCode, "AMOUNT_MISMATCH_REVIEW");
+  assert.equal((await deliver("payment.succeeded", body, { subtotal: { amount: "1", currency: "usd" } })).result.failureCode, "AMOUNT_MISMATCH_REVIEW");
   assert.equal((await deliver("payment.succeeded", body, { metadata: { ...body.metadata, jassim_user_id: "other" } })).result.failureCode, "OWNER_MISMATCH");
   assert.equal((await deliver("payment.succeeded", body, { status: "open" })).result.failureCode, "PROVIDER_STATE_NOT_PAID");
   await assert.rejects(publish(), { code: "LISTING_LIMIT_REACHED" });
@@ -96,7 +96,7 @@ test("PE-2 one dinar buys three listings, once, and only when the provider's own
   assert.equal((await deliver("payment.succeeded", body)).result.failureCode, "ALREADY_PAID_SECOND_PAYMENT_REVIEW");
   assert.equal((await extrasView(userId, market))!.listings!.left, 3);
   for (let i = 0; i < 2; i++) assert.equal(await publish(), "x");
-  const back = await deliver("refund.updated", body, { refunded_amount: { amount: "1", currency: "jod" } }, paid.id);
+  const back = await deliver("refund.updated", body, { refunded_amount: { amount: "1.41", currency: "usd" } }, paid.id);
   assert.equal(back.result.outcome, "APPLIED");
   await assert.rejects(publish(), { code: "LISTING_LIMIT_REACHED" }, "the unused one is taken back");
 });

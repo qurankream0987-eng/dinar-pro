@@ -18,7 +18,7 @@ import { aiPlanFor } from "./business";
 import { logger } from "./logger";
 import { paymentsClosedBeforeLegal } from "./sandbox-payments";
 import { READING_CHARS, mediaLeft, returnMedia, takeMedia, voiceSavingsEnabled, type CountedKind } from "./media-usage";
-import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
+import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { getSubscriptionBillingProvider } from "./subscription-billing";
 
 type Env = NodeJS.ProcessEnv;
@@ -73,6 +73,8 @@ function provider() {
   const payments = promotionBillingProvider(subscriptions?.providerKey);
   return subscriptions && payments?.createExtraCheckout ? { subscriptions, payments, open: payments.createExtraCheckout } : undefined;
 }
+/** The price, and what is really charged when the provider cannot charge in its currency. */
+const labelOf = (product: ExtraProduct) => { const { priceLabel, priceMinor, currencyCode, scale } = PRODUCTS[product]; return priceLabel + chargeNote(provider()?.payments.key, { minor: priceMinor, currencyCode, scale }); };
 /** Each extra is sold only while the limit it raises is on: nobody pays for what is already unlimited. */
 const offered = (product: ExtraProduct, tier: AiPlanTier, market: Market) =>
   paidExtrasEnabled() && !paymentsClosedBeforeLegal(market) && Boolean(provider()?.payments.currencies.has(PRODUCTS[product].currencyCode) || (product === "VOICE_TOPUP" && provider())) &&
@@ -93,7 +95,7 @@ export async function extrasView(userId: string, market: Market, now = new Date(
     ...(listingLimitsEnabled() ? { listings: { limit: LISTINGS_PER_MONTH[tier], left: await mediaLeft(userId, "LISTINGS", listingLimits(tier), now) } } : {}),
     ...(remaining.length ? { topupLeft: remaining.join("، ") } : {}),
     offers: (Object.keys(PRODUCTS) as ExtraProduct[]).filter((product) => offered(product, tier, market))
-      .map((product) => ({ product, title: PRODUCTS[product].title, priceLabel: PRODUCTS[product].priceLabel, includes: PRODUCTS[product].includes, validity: VALIDITY })),
+      .map((product) => ({ product, title: PRODUCTS[product].title, priceLabel: labelOf(product), includes: PRODUCTS[product].includes, validity: VALIDITY })),
     ...(tier === "BUSINESS_GO" && (await toppedUpTwoMonths(userId, now)) ? { suggestion: "شحنت شهرين متتاليين. باقة Pro قد تناسبك أكثر: حصتها أكبر كل شهر." } : {}),
   };
 }
@@ -140,7 +142,7 @@ export async function startExtraCheckout(input: { userId: string; market: Market
   const { tier } = await aiPlanFor(input.userId, input.market);
   if (item.tiers && !item.tiers.includes(tier)) throw fail(403, "باقة الشحن لمشتركي Go وPro.", "PLAN_REQUIRED");
   if (!offered(input.product, tier, input.market)) throw fail(409, "هذه الإضافة غير متاحة في سوقك الآن.", "EXTRA_NOT_OFFERED");
-  const answer = (checkoutUrl: string) => ({ checkoutUrl, priceLabel: item.priceLabel, providerName: billing.payments.displayName });
+  const answer = (checkoutUrl: string) => ({ checkoutUrl, priceLabel: labelOf(input.product), providerName: billing.payments.displayName });
   return db.transaction(async (tx) => {
     // Two taps show one payment page, not two purchases.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`extra:${input.userId}:${input.product}`}, 0))`);
@@ -176,7 +178,7 @@ export async function applyExtraProviderEvent(event: PromotionProviderEvent) {
     const now = new Date();
     if (event.type === "PAID") {
       if (facts.status !== "paid") return done("IGNORED", "PROVIDER_STATE_NOT_PAID");
-      if (facts.subtotal?.currency.toUpperCase() !== row.currencyCode || minor(facts.subtotal) !== row.priceMinor) return done("REJECTED", "AMOUNT_MISMATCH_REVIEW");
+      if (!paysPrice(event.providerKey, facts.subtotal, { minor: row.priceMinor, currencyCode: row.currencyCode, scale: row.minorUnitScale })) return done("REJECTED", "AMOUNT_MISMATCH_REVIEW");
       if (row.status !== "PENDING") return done("IGNORED", row.status === "PAID" ? "ALREADY_PAID_SECOND_PAYMENT_REVIEW" : "ALREADY_SETTLED_PAYMENT_REVIEW");
       return done("APPLIED", null, async () => {
         await tx.update(accountExtraPurchases).set({ status: "PAID", paidAt: now, updatedAt: now }).where(eq(accountExtraPurchases.id, row.id));

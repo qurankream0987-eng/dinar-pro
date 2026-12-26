@@ -1,4 +1,4 @@
-import { registerPromotionBillingProvider, unregisterPromotionBillingProvider, type PromotionCheckoutRequest } from "../promotion-billing";
+import { registerPromotionBillingProvider, unregisterPromotionBillingProvider, type ChargePrice, type PromotionCheckoutRequest } from "../promotion-billing";
 /**
  * Whop billing adapter for JassimAI subscriptions (Jassim Go / Pro / Business) — prepared, off by
  * default. Built against Whop's current docs (docs.whop.com, read 2026-11-13) and the official
@@ -28,6 +28,7 @@ import { logger } from "../logger";
 import { notifyBillingEvent } from "../notify-n5";
 import { scaleOfCurrency } from "../commercial-policy";
 import { isCountryBlocked } from "../whop/countries";
+import { jodMinorToUsdMinor } from "../whop/commission";
 import { whopConfig } from "../whop/config";
 
 /** The card in the chat opens the form by the checkout id; a page address that lacks it carries it after «#». */
@@ -36,6 +37,15 @@ const withCheckoutId = (url: string, id: string) => (url.includes(id) ? url : `$
 export const WHOP_PROVIDER_KEY = "whop";
 /** Arab-market currencies Whop accepts for plans (docs.whop.com, read 2026-11-27). */
 export const WHOP_PROMOTION_CURRENCIES: ReadonlySet<string> = new Set(["AED", "BHD", "DZD", "EGP", "ILS", "JOD", "KWD", "MAD", "OMR", "QAR", "SAR", "TND"]);
+/**
+ * The provider refuses the Jordanian dinar («not supported by our payment processors», sandbox, 2026-12-26), so
+ * prices in dinars are charged in dollars at this fixed rate (owner, 2026-12-26). Our records keep the dinar price.
+ * A change here must wait until no checkout is open: a payment is accepted only at the amount computed here.
+ */
+export const USD_PER_JOD = 1.41;
+const WHOP_MINIMUM_CENTS = 100;
+export const whopCharge = (price: ChargePrice): ChargePrice =>
+  price.currencyCode === "JOD" ? { minor: jodMinorToUsdMinor(price.minor, USD_PER_JOD), currencyCode: "USD", scale: 2 } : price;
 // 2026-10-24: payments carry `Money` objects, `account_id` and `membership_id` (verified in the
 // sandbox 2026-11-16; the 2026-08-14 pin returns plain numbers and nested objects instead).
 export const WHOP_API_VERSION_DATE = "2026-10-24";
@@ -58,6 +68,12 @@ export type WhopConfig = {
   redirectUrl?: string;
 };
 
+/** Where a buyer who paid on the provider's own page returns: the chat, which opens the conversation they left. */
+const chatPage = (origin: string | undefined) => {
+  const base = origin?.trim().replace(/\/+$/, "");
+  return base && /^https:\/\/[A-Za-z0-9.-]+(:\d+)?$/.test(base) ? `${base}/` : undefined;
+};
+
 /** Reads the flag-gated configuration. Absent or partial configuration means "not connected". */
 export function whopConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WhopConfig | undefined {
   if (env.DINAR_WHOP_BILLING_ENABLED !== "true") return undefined;
@@ -78,7 +94,7 @@ export function whopConfigFromEnv(env: NodeJS.ProcessEnv = process.env): WhopCon
   }
   if (!apiKey || !webhookSecret?.startsWith("ws_") || !/^biz_[A-Za-z0-9]+$/.test(accountId ?? "")) return undefined;
   if (!Object.entries(plans).every(([key, plan]) => /^DINAR_(GO|PRO|BUSINESS)(:\d{1,3})?$/.test(key) && typeof plan === "string" && /^plan_[A-Za-z0-9]+$/.test(plan))) return undefined;
-  return { environment, apiKey, webhookSecret, accountId: accountId!, plans, redirectUrl: env.DINAR_WHOP_REDIRECT_URL };
+  return { environment, apiKey, webhookSecret, accountId: accountId!, plans, redirectUrl: env.DINAR_WHOP_REDIRECT_URL ?? chatPage(env.APP_ORIGIN) };
 }
 
 // ─── Signature verification (Standard Webhooks, Whop key derivation) ────────────────────────────
@@ -323,15 +339,18 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
    * created inline (no price lives in Whop beforehand); metadata ties the payment to the campaign.
    */
   async function createPromotionCheckout(input: PromotionCheckoutRequest, extra = false) {
-    const major = input.priceMinor / 10 ** input.scale;
+    const price = whopCharge({ minor: input.priceMinor, currencyCode: input.currencyCode, scale: input.scale });
+    if (price.currencyCode === "USD" && price.minor < WHOP_MINIMUM_CENTS)
+      throw Object.assign(new Error("أقل مبلغ يقبله مزوّد الدفع هو دولار واحد، وسعر هذه الخدمة وحدها أقل من ذلك. لم يُخصم شيء."), { status: 409, code: "BELOW_PROVIDER_MINIMUM", expose: true });
+    const major = price.minor / 10 ** price.scale;
     let response;
     try {
       response = await openCheckout(`jassim-${extra ? "extra" : "promotion"}-${input.promotionId}`, {
           plan: {
             company_id: config.accountId,
-            currency: input.currencyCode.toLowerCase(),
+            currency: price.currencyCode.toLowerCase(),
             plan_type: "one_time",
-            initial_price: Number(major.toFixed(input.scale)),
+            initial_price: Number(major.toFixed(price.scale)),
             product: { external_identifier: `jassim-${extra ? "extra" : "promotion"}-${input.productRef}`.slice(0, 120), title: input.title.slice(0, 80) },
           },
           metadata: { ...(extra ? { kind: "JASSIM_EXTRA", jassim_extra_id: input.promotionId } : { kind: "JASSIM_PROMOTION", jassim_promotion_id: input.promotionId }), jassim_user_id: input.userId },
@@ -607,6 +626,7 @@ export function installWhopBilling(config: WhopConfig, transport?: WhopTransport
     key: WHOP_PROVIDER_KEY,
     displayName: "مزوّد الدفع",
     currencies: WHOP_PROMOTION_CURRENCIES,
+    charges: whopCharge,
     createCheckout: (input) => adapter.createPromotionCheckout(input),
     createExtraCheckout: (input) => adapter.createPromotionCheckout(input, true),
     checkoutUrl: adapter.promotionCheckoutUrl,

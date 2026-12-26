@@ -1,12 +1,13 @@
 import { and, eq } from "drizzle-orm";
 import { accountExtraPurchases, businessSubscriptions, db, listingPromotions, markets, promotionCampaigns } from "@workspace/db";
 import { extraTitle } from "./paid-extras";
+import { chargeNote } from "./promotion-billing";
 import { PRODUCT_TYPE_LABELS } from "./promotions";
 
 export type PaymentState = "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED";
 /** `price` is there for the one-time purchases a saved card may pay; a subscription is paid in the provider's form. */
 export type PaymentStatus = { state: PaymentState; title: string; until?: string; price?: { minor: number; currencyCode: string; scale: number; label: string } };
-const priceOf = (minor: number, currencyCode: string, scale: number) => ({ price: { minor, currencyCode, scale, label: `${(minor / 10 ** scale).toLocaleString("en", { minimumFractionDigits: minor % 10 ** scale ? Math.min(scale, 2) : 0, maximumFractionDigits: scale })} ${CURRENCY[currencyCode] ?? currencyCode}` } });
+const priceOf = (minor: number, currencyCode: string, scale: number, provider: string | null) => ({ price: { minor, currencyCode, scale, label: `${(minor / 10 ** scale).toLocaleString("en", { minimumFractionDigits: minor % 10 ** scale ? Math.min(scale, 2) : 0, maximumFractionDigits: scale })} ${CURRENCY[currencyCode] ?? currencyCode}${chargeNote(provider, { minor, currencyCode, scale })}` } });
 const CURRENCY: Record<string, string> = { USD: "دولار", JOD: "دينار أردني" };
 
 const SUBSCRIPTION: Record<string, PaymentState> = { ACTIVE: "PAID", CANCEL_AT_PERIOD_END: "PAID", PAST_DUE: "PAID", PENDING: "PENDING", PAYMENT_FAILED: "FAILED" };
@@ -24,18 +25,18 @@ export async function paymentStatus(userId: string, checkoutId: string): Promise
     const state = SUBSCRIPTION[subscription.status] ?? "ENDED";
     return { state, title: `اشتراك ${subscription.name}`, ...(state === "PAID" && subscription.end ? { until: subscription.end.toISOString() } : {}) };
   }
-  const [extra] = await db.select({ status: accountExtraPurchases.status, product: accountExtraPurchases.product, minor: accountExtraPurchases.priceMinor, currency: accountExtraPurchases.currencyCode, scale: accountExtraPurchases.minorUnitScale }).from(accountExtraPurchases)
+  const [extra] = await db.select({ provider: accountExtraPurchases.providerKey, status: accountExtraPurchases.status, product: accountExtraPurchases.product, minor: accountExtraPurchases.priceMinor, currency: accountExtraPurchases.currencyCode, scale: accountExtraPurchases.minorUnitScale }).from(accountExtraPurchases)
     .where(and(eq(accountExtraPurchases.userId, userId), eq(accountExtraPurchases.providerCheckoutId, checkoutId)));
-  if (extra) return { state: EXTRA[extra.status] ?? "ENDED", title: extraTitle(extra.product), ...priceOf(extra.minor, extra.currency, extra.scale) };
+  if (extra) return { state: EXTRA[extra.status] ?? "ENDED", title: extraTitle(extra.product), ...priceOf(extra.minor, extra.currency, extra.scale, extra.provider) };
   // A campaign's own row first: its placements share its payment.
-  const [campaign] = await db.select({ paid: promotionCampaigns.paymentStatus, status: promotionCampaigns.status, minor: promotionCampaigns.totalMinor, currency: promotionCampaigns.currencyCode, scale: markets.minorUnitScale }).from(promotionCampaigns).innerJoin(markets, eq(markets.id, promotionCampaigns.marketId))
+  const [campaign] = await db.select({ provider: promotionCampaigns.paymentProviderKey, paid: promotionCampaigns.paymentStatus, status: promotionCampaigns.status, minor: promotionCampaigns.totalMinor, currency: promotionCampaigns.currencyCode, scale: markets.minorUnitScale }).from(promotionCampaigns).innerJoin(markets, eq(markets.id, promotionCampaigns.marketId))
     .where(and(eq(promotionCampaigns.sellerId, userId), eq(promotionCampaigns.paymentReference, checkoutId)));
-  if (campaign) return { state: adState(campaign.paid, campaign.status), title: "حملتك الإعلانية", ...priceOf(campaign.minor, campaign.currency, campaign.scale) };
-  const [promotion] = await db.select({ paid: listingPromotions.paymentStatus, status: listingPromotions.status, type: listingPromotions.productTypeSnapshot, end: listingPromotions.expiresAt, minor: listingPromotions.priceMinorSnapshot, currency: listingPromotions.currencyCodeSnapshot, scale: markets.minorUnitScale }).from(listingPromotions).leftJoin(markets, eq(markets.id, listingPromotions.marketId))
+  if (campaign) return { state: adState(campaign.paid, campaign.status), title: "حملتك الإعلانية", ...priceOf(campaign.minor, campaign.currency, campaign.scale, campaign.provider) };
+  const [promotion] = await db.select({ provider: listingPromotions.paymentProviderKey, paid: listingPromotions.paymentStatus, status: listingPromotions.status, type: listingPromotions.productTypeSnapshot, end: listingPromotions.expiresAt, minor: listingPromotions.priceMinorSnapshot, currency: listingPromotions.currencyCodeSnapshot, scale: markets.minorUnitScale }).from(listingPromotions).leftJoin(markets, eq(markets.id, listingPromotions.marketId))
     .where(and(eq(listingPromotions.sellerId, userId), eq(listingPromotions.paymentReference, checkoutId)));
   if (!promotion) return undefined;
   const state = adState(promotion.paid, promotion.status);
-  return { state, title: PRODUCT_TYPE_LABELS[promotion.type] ?? "ترويج إعلانك", ...(promotion.scale === null ? {} : priceOf(promotion.minor, promotion.currency, promotion.scale)), ...(state === "PAID" && promotion.status === "ACTIVE" ? { until: promotion.end.toISOString() } : {}) };
+  return { state, title: PRODUCT_TYPE_LABELS[promotion.type] ?? "ترويج إعلانك", ...(promotion.scale === null ? {} : priceOf(promotion.minor, promotion.currency, promotion.scale, promotion.provider)), ...(state === "PAID" && promotion.status === "ACTIVE" ? { until: promotion.end.toISOString() } : {}) };
 }
 
 const adState = (paid: string, status: string): PaymentState => {

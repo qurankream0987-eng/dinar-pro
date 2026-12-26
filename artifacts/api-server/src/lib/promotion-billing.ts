@@ -52,12 +52,17 @@ export type PromotionCheckoutRequest = {
   title: string;
 };
 
+/** An amount in a currency's smallest unit. */
+export type ChargePrice = { minor: number; currencyCode: string; scale: number };
+
 export interface PromotionBillingProvider {
   key: string;
   /** Shown to the seller: «الدفع عبر …». */
   displayName: string;
   /** Currencies this provider can charge in (others stay closed for paid promotions). */
   currencies: ReadonlySet<string>;
+  /** What this provider really charges for one of our prices, when it cannot charge in that currency. */
+  charges?(price: ChargePrice): ChargePrice;
   createCheckout(input: PromotionCheckoutRequest): Promise<{ checkoutId: string; checkoutUrl: string }>;
   checkoutUrl(checkoutId: string): Promise<string>;
   /** A one-time purchase for an account (lib/paid-extras.ts); `promotionId` carries its purchase id. */
@@ -75,6 +80,21 @@ export function unregisterPromotionBillingProvider(key: string) {
 }
 export function promotionBillingProvider(key: string | null | undefined) {
   return key ? providers.get(key) : undefined;
+}
+
+/** The amount a provider charges for our price: the price itself, unless the provider converts it. */
+export const chargedPrice = (providerKey: string | null | undefined, price: ChargePrice): ChargePrice => promotionBillingProvider(providerKey)?.charges?.(price) ?? price;
+
+/** « (يُخصم 1.41 دولار)» after a price that is charged in another currency; nothing otherwise. */
+export function chargeNote(providerKey: string | null | undefined, price: ChargePrice): string {
+  const charged = chargedPrice(providerKey, price);
+  return charged.currencyCode === price.currencyCode ? "" : ` (يُخصم ${(charged.minor / 10 ** charged.scale).toFixed(charged.scale)} ${charged.currencyCode === "USD" ? "دولار" : charged.currencyCode})`;
+}
+
+/** True only when a payment's pre-tax amount is exactly what this provider charges for our price. */
+export function paysPrice(providerKey: string, subtotal: ProviderMoney | null | undefined, price: ChargePrice): boolean {
+  const charged = chargedPrice(providerKey, price);
+  return subtotal?.currency.toUpperCase() === charged.currencyCode && providerMoneyToMinor(subtotal, charged.scale) === charged.minor;
 }
 
 /** Exact major-unit decimal → integer minor units at `scale`; a fraction finer than the scale fails. */
