@@ -1373,7 +1373,7 @@ function ResultBlock({
               : "عرض التفاصيل";
           // The purchase is agreed with the seller directly; Jassim takes no payment for it.
           // A priced product in stock is ordered in the conversation; anything else contacts the seller.
-          const ordersHere = directOrders && offerDirectPurchase(listing) && stock.tone !== "out" && ["PICKUP", "DELIVERY"].includes(listing.fulfilmentType);
+          const ordersHere = directOrders && offerDirectPurchase(listing) && stock.tone !== "out" && ["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"].includes(listing.fulfilmentType);
           const buyLabel = !offerDirectPurchase(listing) || stock.tone === "out" ? "تواصل" : listing.fulfilmentType === "SERVICE" ? "احجز" : "شراء";
           const addLabel =
             listing.fulfilmentType === "SERVICE"

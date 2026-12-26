@@ -212,6 +212,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0132_account_places", sha256: "731be0b967ddfe5ca430d750e713b0b1bbdfa6e696c7d48e411445aae3009860" },
   // 0133 (2026-12-26, «جاسم ادفع»): account_saved_cards (the provider's card reference) and account_card_charges; additive.
   { tag: "0133_saved_cards", sha256: "a759f51269817c871243961c86cae88e82b41611996d92c21c1acf507e5afb41" },
+  // 0134 (2026-12-26, direct orders): account_order_preferences, saved order details and a seller's automatic acceptance; additive.
+  { tag: "0134_order_preferences", sha256: "cb397687712ef6f9596f5a83e7e8da3e7de9c60ffd0c9dc9aa760ea0eaa2c39c" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;

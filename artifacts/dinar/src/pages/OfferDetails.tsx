@@ -529,9 +529,9 @@ function OfferView({
                       </Button>
                     </div>
                   ) : (<>
-                    {directOrders && user && !own && !out && ["PICKUP", "DELIVERY"].includes(offer.fulfilmentType) && (
+                    {directOrders && user && !own && !out && ["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"].includes(offer.fulfilmentType) && (
                       <Button block size="lg" variant="gold" className="mb-2" onClick={() => (onSend ? onSend("اشتري هذا") : setOrdering(true))} data-testid="button-direct-order">
-                        شراء
+                        {offer.fulfilmentType === "SERVICE" ? "احجز" : "شراء"}
                       </Button>
                     )}
                     <Sheet open={ordering} onOpenChange={setOrdering} title="طلب الشراء">

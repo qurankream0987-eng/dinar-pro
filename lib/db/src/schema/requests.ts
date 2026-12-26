@@ -259,6 +259,24 @@ export const accountExtraGrants = pgTable(
   ],
 );
 
+/** Direct orders (0134): details an account chose to keep for its next order, and a seller's standing choice to accept automatically. */
+export const accountOrderPreferences = pgTable(
+  "account_order_preferences",
+  {
+    userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    city: text("city"),
+    area: text("area"),
+    details: text("details"),
+    phone: text("phone"),
+    paymentMethod: text("payment_method"),
+    buyerSavedAt: timestamp("buyer_saved_at", { withTimezone: true }),
+    autoAccept: boolean("auto_accept").default(false).notNull(),
+    autoAcceptAt: timestamp("auto_accept_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [check("account_order_preferences_method_valid", sql`${t.paymentMethod} IS NULL OR ${t.paymentMethod} IN ('CASH_IN_PERSON','CLIQ')`)],
+);
+
 /** «جاسم ادفع» (0133): the provider's reference to the one card an account saved; never a card number. Without a payment method the saving was not finished. */
 export const accountSavedCards = pgTable(
   "account_saved_cards",

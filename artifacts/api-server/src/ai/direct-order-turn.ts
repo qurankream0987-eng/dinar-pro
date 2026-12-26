@@ -7,18 +7,20 @@ import { randomUUID } from "node:crypto";
 import { aiResultSets, db } from "@workspace/db";
 import { directOrdersEnabled } from "../lib/commerce-mode";
 import { orderableListing } from "../lib/direct-orders";
+import { setAutoAccept } from "../lib/order-preferences";
 import type { marketFor } from "../lib/markets";
 import { sellerContactTurn, type Turn } from "./contact-first-turns";
 import { resolveReference } from "./action-foundation";
 import { normalizeSearch } from "./search-context";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
-const BUY = /^(?:جاسم\s+)?(?:(?:اريد|بدي|ابي|ابغي|حاب|ودي)\s+)?(?:اشتري|اشتريه|اشتريها|شراء|اطلب|اطلبه|اطلبها)(?:\s+(?:لي\s+)?(?:هذا|هذه|هاي|هاد|العرض|المنتج|الاول|الثاني|الثالث|الرابع|الخامس|رقم|\d+).{0,30})?$/u;
+const BUY = /^(?:جاسم\s+)?(?:(?:اريد|بدي|ابي|ابغي|حاب|ودي)\s+)?(?:اشتري|اشتريه|اشتريها|شراء|اطلب|اطلبه|اطلبها|احجز|احجزه|احجزها)(?:\s+(?:لي\s+)?(?:هذا|هذه|هاي|هاد|العرض|المنتج|الاول|الثاني|الثالث|الرابع|الخامس|رقم|\d+).{0,30})?$/u;
 
+const AUTO = /^(?:جاسم\s+)?(شغل|فعل|اوقف|وقف|عطل|الغ|الغي)\s+(?:ال)?قبول\s+(?:ال)?(?:تلقائي|طلبات تلقائيا)(?:\s+لل?طلبات(?:ي)?)?$/u;
 const say = (prompt: string, surface: "CLARIFY" | "AUTH" = "CLARIFY"): Turn => ({ tool: "directOrder", version: 1, result: { kind: "SURFACE", surface, query: {}, listings: [], prompt } });
 
 export async function directOrderTurn(input: { conversationId: string; market: Market; actorId: string; listingId: string }): Promise<Turn> {
-  const found = await orderableListing(input.listingId, input.market);
+  const found = await orderableListing(input.listingId, input.market, input.actorId);
   if (!found || found.offer.sellerId === input.actorId) return sellerContactTurn(input);
   const id = randomUUID();
   await db.insert(aiResultSets).values({ id, conversationId: input.conversationId, marketId: input.market.id, query: { kind: "DIRECT_ORDER", listingId: input.listingId }, resourceIds: [input.listingId], expiresAt: new Date(Date.now() + 86_400_000) });
@@ -39,7 +41,16 @@ export async function directOrderTurn(input: { conversationId: string; market: M
 }
 
 export async function directOrderRequestTurn(input: { conversationId: string; market: Market; actorId?: string; message: string }): Promise<Turn | null> {
-  if (!directOrdersEnabled() || !BUY.test(normalizeSearch(input.message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim())) return null;
+  if (!directOrdersEnabled()) return null;
+  const words = normalizeSearch(input.message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  const auto = AUTO.exec(words);
+  if (auto) {
+    if (!input.actorId) return say("سجّل الدخول لتضبط قبول طلباتك.", "AUTH");
+    const on = auto[1] === "شغل" || auto[1] === "فعل";
+    await setAutoAccept(input.actorId, on);
+    return say(on ? "فعّلت القبول التلقائي: أي طلب جديد على إعلاناتك يُقبل فورًا ما دامت الكمية متوفرة. لإيقافه قل «أوقف القبول التلقائي»." : "أوقفت القبول التلقائي؛ سأنتظر قبولك لكل طلب جديد.");
+  }
+  if (!BUY.test(words)) return null;
   const reference = input.actorId ? await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message: input.message }) : undefined;
   if (!input.actorId) return say("سجّل الدخول لتطلب المنتج؛ يصل الطلب إلى البائع باسمك.", "AUTH");
   // Nothing named and nothing in focus («أريد أشتري»): an ordinary shopping sentence, not an order.

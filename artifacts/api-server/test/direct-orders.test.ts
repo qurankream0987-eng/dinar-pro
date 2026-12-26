@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { db, markets, offers, orders, paymentIntents, pool, sellerDues, transactionLocations } from "@workspace/db";
+import { db, markets, negotiations, offers, orders, paymentIntents, pool, sellerDues, transactionLocations } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -15,6 +15,7 @@ requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 delete process.env.BDINAR_COMMERCE_MODE;
 process.env.DINAR_DIRECT_ORDERS = "true";
 const { default: app } = await import("../src/app");
+const { autoAcceptOn } = await import("../src/lib/order-preferences");
 const { releaseExpiredReservations } = await import("../src/routes/marketplace");
 app.locals.conversationModelGateway = {
   async proposeToolCall() {
@@ -162,13 +163,77 @@ await test("DO-03 CliQ: the seller must give it, only the buyer of an accepted o
   assert.equal((await request(`/direct-orders/${next.data.orderId}`, "GET", undefined, buyer!.cookie)).data.closedReason, "المنتج لم يعد متوفرًا");
 });
 
-await test("DO-04 what the seller declares limits the payment; own, service and expired orders", async () => {
+await test("DO-06 fewer steps: saved details, automatic acceptance, a code without a delivery step", async () => {
+  const id = await publish("مروحة", "DELIVERY");
+  const form = () => request(`/direct-orders/form?listingId=${id}&ref=${randomUUID()}`, "GET", undefined, buyer!.cookie);
+  assert.equal((await form()).data.saved, false, "nothing is kept without the buyer's choice");
+  // CliQ was given once in DO-03; the seller now accepts automatically.
+  assert.equal((await request("/direct-orders/auto-accept", "PUT", { on: true }, seller!.cookie)).data.on, true);
+  const placed = await request("/direct-orders", "POST", place(id, { method: "CLIQ", address: ADDRESS, remember: true }), buyer!.cookie);
+  assert.equal(placed.data.status, "ACCEPTED", placed.raw);
+  assert.equal(placed.data.automatic, "SETTING");
+  assert.equal(placed.data.payment.cliqReady, true, "the stored CliQ is shared without another tap");
+  const saved = (await form()).data;
+  assert.deepEqual([saved.saved, saved.phone, saved.method, saved.place.details], [true, "+962790000555", "CLIQ", ADDRESS.details]);
+  const strip = () => request("/direct-orders/awaiting", "GET", undefined, seller!.cookie);
+  assert.equal((await strip()).data.accepted, true);
+  assert.equal((await request(`/direct-orders/${placed.data.orderId}`, "GET", undefined, seller!.cookie)).data.autoAccept, true);
+  assert.equal((await strip()).data.count, 0, "opened once, it is no longer new");
+  const code = (await request(`/orders/${placed.data.orderId}/closure`, "GET", undefined, buyer!.cookie)).data.handoverCode;
+  assert.equal((await request(`/orders/${placed.data.orderId}/handover-code`, "POST", { code }, seller!.cookie)).data.status, "COMPLETED", "the code alone records the handover");
+  assert.equal((await request("/direct-orders/auto-accept", "PUT", { on: false }, seller!.cookie)).data.on, false);
+  const asked = await request("/direct-orders", "POST", place(id, { address: ADDRESS, remember: false }), buyer!.cookie);
+  assert.equal(asked.data.status, "CREATED");
+  assert.equal((await form()).data.saved, false, "the buyer can forget what was saved");
+});
+
+await test("DO-07 a service and a digital product use the same card", async () => {
+  const service = await publish("تنظيف", "SERVICE");
+  assert.equal((await request("/direct-orders", "POST", place(service), buyer!.cookie)).status, 400, "a service needs its place");
+  const booked = await request("/direct-orders", "POST", place(service, { address: ADDRESS, when: "السبت عصرًا" }), buyer!.cookie);
+  assert.equal(booked.status, 201, booked.raw);
+  assert.deepEqual([booked.data.delivery.method, booked.data.delivery.when], ["SERVICE", "السبت عصرًا"]);
+  assert.equal((await request(`/direct-orders/${booked.data.orderId}`, "GET", undefined, seller!.cookie)).data.delivery.place.details, null);
+  const digital = await request("/direct-orders", "POST", place(await publish("قالب", "DIGITAL")), buyer!.cookie);
+  assert.equal(digital.data?.delivery?.method, "DIGITAL", digital.raw);
+  for (const { data } of [booked, digital]) {
+    assert.equal((await request(`/direct-orders/${data.orderId}/accept`, "POST", {}, seller!.cookie)).data.status, "ACCEPTED");
+    const code = (await request(`/orders/${data.orderId}/closure`, "GET", undefined, buyer!.cookie)).data.handoverCode;
+    assert.equal((await request(`/orders/${data.orderId}/handover-code`, "POST", { code }, seller!.cookie)).data.status, "COMPLETED");
+  }
+});
+
+await test("DO-08 a price both agreed on is ordered at that price and needs no second acceptance", async () => {
+  const id = await publish("خزانة", "PICKUP");
+  const now = new Date();
+  await db.insert(negotiations).values({ id: randomUUID(), listingId: id, buyerId: buyer!.id, sellerId: seller!.id, marketId: "JO", currencyCode: "JOD", status: "ACCEPTED", lastActor: "SELLER", minorUnitScale: 3, quantity: 2, offerAmountMinor: 8_000, agreedAmountMinor: 8_000, expiresAt: new Date(now.getTime() + 86_400_000) });
+  const form = await request(`/direct-orders/form?listingId=${id}&ref=${randomUUID()}`, "GET", undefined, buyer!.cookie);
+  assert.deepEqual([form.data.listing.unitPriceMinor, form.data.listing.agreedPrice, form.data.listing.available], [8_000, true, 2], form.raw);
+  const placed = await request("/direct-orders", "POST", place(id, { expectedSubtotalMinor: 16_000 }), buyer!.cookie);
+  assert.deepEqual([placed.data.status, placed.data.automatic, placed.data.total], ["ACCEPTED", "AGREED", "16.000"], placed.raw);
+});
+
+await test("DO-09 a connected store's required questions are answered from the saved details only", async () => {
+  const schema = { properties: { phone: { type: "string" }, delivery_address: { type: "string" }, customer_name: { type: "string" }, product: { type: "string" }, email: { type: "string" }, notes: { type: "string" } }, required: ["phone", "delivery_address", "customer_name", "product", "email"] };
+  const { savedArguments } = await import("../src/connect/pick");
+  assert.deepEqual(savedArguments(schema, null), {});
+  assert.deepEqual(savedArguments(schema, { name: "سارة", city: "عمان", area: "خلدا", details: "شارع 5", phone: "+962790000555", method: null }), { phone: "+962790000555", delivery_address: "عمان، خلدا، شارع 5", customer_name: "سارة" });
+});
+
+await test("DO-10 the seller switches automatic acceptance in words", async () => {
+  const started = await request("/ai/conversations", "POST", {}, seller!.cookie);
+  const say = (message: string) => request(`/ai/conversations/${started.data.id}/turns`, "POST", { message }, seller!.cookie);
+  await say("فعّل القبول التلقائي");
+  assert.equal(await autoAcceptOn(seller!.id), true);
+  await say("أوقف القبول التلقائي");
+  assert.equal(await autoAcceptOn(seller!.id), false);
+});
+
+await test("DO-04 what the seller declares limits the payment; own and expired orders", async () => {
   const cashOnly = await publish("طاولة", "PICKUP", { acceptedPayments: { methods: ["CASH"] } });
   assert.equal((await request("/direct-orders", "POST", place(cashOnly, { method: "CLIQ" }), buyer!.cookie)).status, 409);
   assert.equal((await request("/direct-orders", "POST", place(cashOnly), seller!.cookie)).status, 409);
   assert.equal((await request("/direct-orders", "POST", place(cashOnly, { phone: "12345678901234567" }), buyer!.cookie)).status, 400);
-  const service = await publish("تصليح", "SERVICE");
-  assert.equal((await request("/direct-orders", "POST", place(service), buyer!.cookie)).status, 409);
   const placed = await request("/direct-orders", "POST", place(cashOnly), buyer!.cookie);
   assert.equal(placed.status, 201, placed.raw);
   await releaseExpiredReservations(new Date(Date.now() + 23 * 3_600_000));
