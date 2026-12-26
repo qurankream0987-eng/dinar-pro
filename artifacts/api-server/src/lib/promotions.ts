@@ -192,9 +192,11 @@ export function sponsoredScore(input: {
 
 /**
  * What was sold comes before the score (owner, 2026-12-26): a VIP ad is ahead of every featured or
- * other ad that passed the same gates. A dedicated surface ad (HERO, SIDEBAR) stands with VIP there.
+ * other ad that passed the same gates. On its own surface (HERO, SIDEBAR) the ad that bought that
+ * surface is ahead of VIP, which only visits it (owner, 2026-12-26).
  */
-export function placementTier(placement: string): number {
+export function placementTier(placement: string, surface?: string): number {
+  if (surface && placement === surface) return 2;
   return placement === "VIP" || placement === "HERO" || placement === "SIDEBAR" ? 1 : 0;
 }
 
@@ -204,10 +206,10 @@ export function rankSponsored<T extends { id: string; score: number; tier?: numb
 }
 
 /** For one listing, the serving campaign that represents it (VIP first, then highest priority, newest). */
-export function representativeCampaign(campaigns: PromotionRow[], listingId: string): PromotionRow | undefined {
+export function representativeCampaign(campaigns: PromotionRow[], listingId: string, surface?: string): PromotionRow | undefined {
   return campaigns
     .filter((campaign) => campaign.listingId === listingId)
-    .sort((a, b) => placementTier(b.placementSnapshot) - placementTier(a.placementSnapshot) || b.priorityWeightSnapshot - a.priorityWeightSnapshot || b.startsAt.getTime() - a.startsAt.getTime() || a.id.localeCompare(b.id))[0];
+    .sort((a, b) => placementTier(b.placementSnapshot, surface) - placementTier(a.placementSnapshot, surface) || b.priorityWeightSnapshot - a.priorityWeightSnapshot || b.startsAt.getTime() - a.startsAt.getTime() || a.id.localeCompare(b.id))[0];
 }
 
 // ─── Eligibility ─────────────────────────────────────────────────────────────

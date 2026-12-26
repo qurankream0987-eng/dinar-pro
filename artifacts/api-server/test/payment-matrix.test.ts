@@ -151,6 +151,8 @@ const lastBody = () => [...checkouts.values()].at(-1)!.body;
 const go = (await businessPlans(JO)).find((plan) => plan.planCode === "DINAR_GO")!;
 await db.insert(businessSubscriptions).values({ id: randomUUID(), userId: subscriber.id, marketId: "JO", planId: go.id, planNameSnapshot: "Go", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "USD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1, entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "ACTIVE", idempotencyKey: randomUUID(), currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 20 * 864e5) } as any);
 const ads = (await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.enabled, true), like(promotionProducts.id, "sandbox-ad-%"))))
+  // The spots (HERO, SIDEBAR, store shelves) are bought through a campaign, tried in ads-ready-offer.test.ts.
+  .filter((product) => !["HERO_BANNER", "SIDEBAR_AD", "STORE_BOOST", "FEATURED_STORE"].includes(product.productType))
   .filter((product) => !product.categoryId || product.categoryId === "electronics");
 
 test("PM-1 every approved ad, for a free account and a Go one: price, refusals, payment once, refund", async () => {

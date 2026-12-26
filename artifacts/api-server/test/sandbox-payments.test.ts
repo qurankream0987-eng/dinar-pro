@@ -103,6 +103,10 @@ test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all re
   assert.deepEqual([price("FEATURED_LISTING", 3), price("FEATURED_LISTING", 7), price("FEATURED_LISTING", 30)], [[1_500], [3_000], [9_000]]);
   assert.deepEqual([price("VIP_LISTING", 3), price("VIP_LISTING", 7), price("REFRESH_LISTING", 1)], [[3_000], [6_000], [1_000]]);
   assert.deepEqual(SANDBOX_AD_PRICES.filter((row) => row.type === "DEMAND_CAPTURE").map((row) => [row.days, row.jod]), [[7, 4], [30, 12]]);
+  // The spots approved on 2026-12-26.
+  assert.deepEqual([price("HERO_BANNER", 3), price("HERO_BANNER", 7), price("HERO_BANNER", 14)], [[5_000], [10_000], [18_000]]);
+  assert.deepEqual([price("SIDEBAR_AD", 7), price("SIDEBAR_AD", 30), price("STORE_BOOST", 7), price("STORE_BOOST", 30)], [[4_000], [12_000], [6_000], [20_000]]);
+  assert.deepEqual([price("FEATURED_STORE", 7), price("FEATURED_STORE", 30)], [[10_000], [30_000]]);
   assert.deepEqual(rows.filter((row) => !row.enabled).map((row) => row.priceMinor).sort((x, y) => x - y), [1_000, 2_000, 15_000]);
 
   // Go pays 20% less, a non-subscriber the table price, and «روح بِع لي» is not discounted twice.

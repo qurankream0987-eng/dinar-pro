@@ -9,13 +9,16 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { and, eq as eq2 } from "drizzle-orm";
-import { billingWebhookEvents, db, listingPromotions, markets, offers, pool, users } from "@workspace/db";
+import { billingWebhookEvents, businessProfiles, businessSubscriptions, db, listingPromotions, markets, offers, pool, users } from "@workspace/db";
 import app from "../src/app";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
 import { applyPromotionProviderEvent } from "../src/lib/promotion-payments";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
 import { promotionProducts } from "@workspace/db";
+import { businessPlans } from "../src/lib/business";
+import { allMarkets } from "../src/lib/markets";
+import { displayPlacementCards } from "../src/lib/welcome-ads";
 import { ensureSandboxAdPrices } from "../src/lib/ads/sandbox-ad-prices";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -141,12 +144,63 @@ test("ARO-02 a product named by its name opens its own prices, and «روح بي
   assert.match(grow.body, /7 أيام 4\.000 JOD، 30 يومًا 12\.000 JOD/u);
 });
 
+test("ARO-04 the spots approved on 2026-12-26: named in a sentence, priced from the table, and first in their own place", async () => {
+  const seller = await account("spots");
+  const listing = await publish(seller, `دراجة ${run}`);
+  const turn = await conversation(seller);
+  for (const [message, amount, days] of [
+    ["روّج لهذا المنتج في الواجهة الرئيسية", 5_000, 3],
+    ["روّج لهذا المنتج في الواجهة الرئيسية لمدة أسبوع", 10_000, 7],
+    ["اجعلها 14 يومًا", 18_000, 14],
+    ["في الشريط الجانبي", 4_000, 7],
+    ["اجعلها شهر", 12_000, 30],
+  ] as const) {
+    const { card, body } = await turn(message);
+    assert.equal(card?.price?.totalMinor ?? null, amount, `${message}: ${body}`);
+    assert.equal(card.durationDays ?? card.days ?? days, days, message);
+  }
+  assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, listing))).length, 0, "looking buys nothing");
+
+  // A store's own spots.
+  const storeId = randomUUID();
+  await db.insert(businessProfiles).values({ id: storeId, ownerUserId: seller.id, marketId: "JO", displayName: `متجر ${run}`, normalizedName: `store-${storeId}`, categoryKey: "OTHER", legalName: "Synthetic Store", legalForm: "COMPANY", verificationStatus: "VERIFIED", verifiedAt: new Date(), verifiedBy: admin.id, publicationStatus: "PUBLISHED", idempotencyKey: randomUUID() });
+  const store = await conversation(seller);
+  for (const [message, amount] of [["أريد متجر مميز", 10_000], ["أعلن عن متجري في الواجهة الرئيسية", 10_000], ["تعزيز المتجر", 6_000], ["المتجر المميز لمدة شهر", 30_000]] as const) {
+    const { card, body } = await store(message);
+    assert.equal(card?.price?.totalMinor, amount, `${message}: ${body}`);
+  }
+
+  // A live Go subscription pays 20% less on them, like the other ads.
+  await appendCommercialPolicy({ marketId: "JO", policy: { subscriberPromotionDiscountBps: 2_000 }, actorId: admin.id });
+  const go = (await businessPlans((await allMarkets()).find((row) => row.id === "JO")! as any)).find((plan) => plan.planCode === "DINAR_GO");
+  const hero = `sandbox-ad-hero-7d-jo`;
+  const quote = async () => (await request("/commercial/promotion-campaigns/quote", "POST", { subject: { kind: "LISTING", listingId: listing }, items: [{ productId: hero }] }, seller.cookie)).data;
+  const plain = await quote();
+  assert.equal(plain.totalMinor ?? plain.quote?.totalMinor, 10_000, JSON.stringify(plain));
+  if (go) {
+    await db.insert(businessSubscriptions).values({ id: randomUUID(), userId: seller.id, marketId: "JO", planId: go.id, planNameSnapshot: "Go", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "USD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1, entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "ACTIVE", idempotencyKey: randomUUID(), currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 864e5) } as any);
+    assert.equal((await quote()).totalMinor ?? (await quote()).quote?.totalMinor, 8_000);
+  }
+
+  // In HERO the seller who bought HERO comes before VIP, even with VIP bought later and weighing more.
+  const vipListing = await publish(seller, `خيمة ${run}`);
+  const live = (listingId: string, productId: string, type: string, placement: string, weight: number) => db.insert(listingPromotions).values({
+    id: randomUUID(), listingId, sellerId: seller.id, marketId: "JO", productId, productNameSnapshot: type, categoryIdSnapshot: "electronics", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "JOD",
+    placementSnapshot: placement, durationDaysSnapshot: 7, productTypeSnapshot: type, priorityWeightSnapshot: weight, status: "ACTIVE", paymentMode: "PROVIDER_LIVE", paymentSource: "PROVIDER_DIRECT",
+    paymentProviderKey: "test-gateway", paymentReference: `aro-${randomUUID()}`, paymentStatus: "PROVIDER_PAID", startsAt: new Date(Date.now() - 1_000), expiresAt: new Date(Date.now() + 864e5),
+  });
+  await live(listing, hero, "HERO_BANNER", "HERO", 100);
+  await live(vipListing, "sandbox-ad-vip-7d-jo-electronics", "VIP_LISTING", "VIP", 300);
+  const cards = (await displayPlacementCards({ placement: "HERO", market: (await allMarkets()).find((row) => row.id === "JO")! as any })).cards;
+  assert.deepEqual(cards.map((card) => card.title).filter((title) => title.includes(run)), [`دراجة ${run}`, `خيمة ${run}`]);
+});
+
 test("ARO-03 a campaign placement is paid from its card, and a paid one is never asked for again", async () => {
   await seedApprovedAdCatalog({ marketCode: "JO" });
   const seller = await account("card");
   const listing = await publish(seller, `كاميرا ${run}`);
   const turn = await conversation(seller);
-  const card = (await turn("روّج لهذا المنتج")).card;
+  const card = (await turn("روّج لهذا المنتج في الواجهة الرئيسية")).card;
   assert.ok(card?.price?.totalMinor > 0 && card.allowedActions.includes("PAY_PROVIDER"), JSON.stringify(card));
   const page = await turn("ادفع بالبطاقة");
   assert.equal(page.card?.payment?.state, "AWAITING_PROVIDER", page.body);

@@ -106,12 +106,12 @@ function storedAdsTurn(campaign: AdsTurnOutcome) {
 }
 
 /**
- * No campaign placement is sold to a product in this market: the seller gets the ready listing offer
- * with its price and payment instead of a card that can only ask for a placement.
+ * The seller named no placement (or none is sold to a product here): they get the ready listing offer
+ * with its price and payment instead of a spot nobody asked for.
  */
 async function readyOffer(campaign: AdsTurnOutcome, actorId: string, market: Market) {
   const card = campaign.card;
-  if (!card?.subject.id || card.campaignType === "STORE" || card.slot.key) return null;
+  if (!card?.subject.id || card.campaignType === "STORE" || (card.slot.key && !campaign.slotSuggested)) return null;
   return (await import("./commerce-turn")).readyPromotionTurn({ actorId, market, listingId: card.subject.id });
 }
 

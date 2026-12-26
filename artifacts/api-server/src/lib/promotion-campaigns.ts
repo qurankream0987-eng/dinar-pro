@@ -1286,6 +1286,7 @@ export function suggestPlacementSets(options: PlacementOption[], goal: "SELL_STO
   };
   if (goal === "STORE") {
     add(pick(["SIDEBAR"]), "الأقل كلفة لظهور متجرك بشكل دائم في الشريط الجانبي.");
+    add(pick(["STORE_BOOST"]), "يظهر متجرك في رف المتاجر الممولة داخل المحادثة.");
     add(pick(["HERO", "SIDEBAR"]), "أوسع ظهور لمتجرك: أعلى الصفحة والشريط الجانبي معًا.");
   } else if (goal === "SELL_STOCK") {
     add(pick(["SPONSORED_SEARCH", "DEMAND"]), "يصل إلى من يبحث فعلًا عن منتج مثله، وإلى من طلب تنبيهه عنه.");
