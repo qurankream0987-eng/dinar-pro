@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
+import { type CardForm, CardFields } from "./CardFields";
 import { embeddedCheckout, ProviderForm } from "./EmbeddedPayment";
 import { askToPay, LastMessageContext, paymentReturn } from "./pay-words";
 
@@ -51,19 +52,19 @@ export function PayWithSavedCard({ words: allowed, checkoutId, title, price, car
 
 /** Saving a card: an explicit yes, then the provider's own form. Nothing is charged. */
 export function SaveCard() {
-  const [form, setForm] = useState<{ url: string; email?: string }>();
+  const [form, setForm] = useState<{ url?: string; fields?: CardForm; email?: string }>();
   const [state, setState] = useState<"ASK" | "OPENING" | "FORM" | "CHECKING" | "SAVED">(paymentReturn.cardSaved ? "CHECKING" : "ASK");
   const [label, setLabel] = useState("");
   const [error, setError] = useState("");
   const gone = useRef(false);
   useEffect(() => { gone.current = false; return () => { gone.current = true; }; }, []);
-  const open = async () => {
+  const open = async (hosted = false) => {
     setState("OPENING");
     setError("");
     try {
-      const started = await api("/account/saved-card/setup", "POST", { consent: true });
-      if (!embeddedCheckout(started.checkoutUrl)) throw new Error();
-      setForm({ url: started.checkoutUrl, email: started.email });
+      const started = await api("/account/saved-card/setup", "POST", { consent: true, ...(hosted ? { hosted } : {}) });
+      if (!(started.form && started.email) && !embeddedCheckout(started.checkoutUrl ?? "")) throw new Error();
+      setForm({ url: started.checkoutUrl, fields: started.form, email: started.email });
       setState("FORM");
     } catch (cause) {
       setError(friendlyError(cause, "تعذر فتح نموذج حفظ البطاقة الآن."));
@@ -91,7 +92,7 @@ export function SaveCard() {
     if (paymentReturn.cardSaved) void confirm().finally(() => { paymentReturn.cardSaved = false; });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const checkout = form && embeddedCheckout(form.url);
+  const checkout = form?.url ? embeddedCheckout(form.url) : undefined;
   if (state === "SAVED") return <p role="status" className="text-sm text-success" data-testid="card-saved">حُفظت بطاقتك: <bdi>{label}</bdi>. في الشراء القادم يكفي أن تقول «نعم» على السعر.</p>;
   return (
     <div className="space-y-2" data-testid="save-card">
@@ -100,7 +101,8 @@ export function SaveCard() {
         <Button size="sm" variant="secondary" disabled={state === "OPENING"} onClick={() => void open()} data-testid="save-card-open">{state === "OPENING" ? "جارٍ الفتح…" : "أوافق، احفظ بطاقتي"}</Button>
       </>}
       {state === "CHECKING" && <p role="status" className="text-sm text-muted-foreground">نتأكد من حفظ البطاقة…</p>}
-      {state === "FORM" && checkout && <ProviderForm id={checkout.id} environment={checkout.environment} email={form.email} onComplete={() => void confirm()} onFail={() => { setError("تعذر إظهار نموذج حفظ البطاقة."); setState("ASK"); }} />}
+      {state === "FORM" && form?.fields && form.email && <CardFields form={form.fields} email={form.email} label="احفظ البطاقة" send={(confirmationToken) => api("/account/saved-card/confirm", "POST", { confirmationToken })} onComplete={() => void confirm()} onFail={() => void open(true)} />}
+      {state === "FORM" && checkout && <ProviderForm id={checkout.id} environment={checkout.environment} email={form?.email} onComplete={() => void confirm()} onFail={() => { setError("تعذر إظهار نموذج حفظ البطاقة."); setState("ASK"); }} />}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>
   );

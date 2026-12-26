@@ -39,6 +39,8 @@ const checkouts = new Map<string, { body: any; idempotencyKey?: string }>();
 let posts = 0;
 let refuseMethods = false;
 const setups: Record<string, unknown>[] = [], deletedCards: string[] = [], charges: { body: any; idempotencyKey?: string }[] = [];
+const typedSetups: any[] = [];
+let typedSaved = false, step: Record<string, unknown> = { status: "processing" };
 let chargeAnswer: "PAID" | "DECLINED" | "DOWN" = "PAID";
 const transport: WhopTransport = async ({ method, path, body, idempotencyKey }) => {
   if (method === "POST" && path === "/checkout_configurations") {
@@ -53,6 +55,9 @@ const transport: WhopTransport = async ({ method, path, body, idempotencyKey }) 
     const { plan, metadata } = checkouts.get(id!)!.body;
     return { status: 200, json: { id, purchase_url: `https://whop.com/checkout/${id}`, metadata, variant: plan && { id: `plan_${id}`, initial_price: plan.initial_price, currency: plan.currency } } };
   }
+  if (path === "/setup_intents") { typedSetups.push(body); return { status: 201, json: { id: "sint_typed", status: "requires_action", client_secret: "sint_secret" } }; }
+  if (path === "/setup_intents/sint_typed") return { status: 200, json: { id, status: typedSaved ? "succeeded" : "processing", member_id: "mber_1", payment_method_id: "payt_typed", payment_method_type: "card", payment_instrument: { card: { brand: "visa", last4: "1111" } } } };
+  if (kind === "payments" && path.endsWith("/status")) return { status: 200, json: step };
   if (path.startsWith("/setup_intents?")) return { status: 200, json: { data: setups } };
   if (method === "DELETE" && kind === "payment_methods") { deletedCards.push(path); return { status: 200, json: { id } }; }
   if (method === "POST" && path === "/payments") {
@@ -60,7 +65,7 @@ const transport: WhopTransport = async ({ method, path, body, idempotencyKey }) 
     if (chargeAnswer === "DOWN") throw new Error("network");
     const known = [...payments.values()].find((payment) => payment.key === idempotencyKey);
     if (known) return { status: 201, json: known };
-    const made = { id: `pay_c${charges.length}${randomUUID().slice(0, 6)}`, key: idempotencyKey, status: chargeAnswer === "PAID" ? "paid" : "open", failure_message: chargeAnswer === "PAID" ? null : "declined", billing_reason: "one_time", membership_id: null, account_id: ACCOUNT, subtotal: { amount: "5.00", currency: "usd" }, total: { amount: "5.00", currency: "usd" }, metadata: null };
+    const made = { id: `pay_c${charges.length}${randomUUID().slice(0, 6)}`, key: idempotencyKey, client_secret: "pay_secret", status: chargeAnswer === "PAID" ? "paid" : "open", failure_message: chargeAnswer === "PAID" ? null : "declined", billing_reason: "one_time", membership_id: null, account_id: ACCOUNT, subtotal: { amount: "5.00", currency: "usd" }, total: { amount: "5.00", currency: "usd" }, metadata: null };
     payments.set(made.id, made);
     return { status: 201, json: made };
   }
@@ -367,4 +372,63 @@ test("PM-8 the chat prepares and never charges: whole messages only", async () =
   process.env.DINAR_JASSIM_PAY = "";
   const off = await says("بدي دقائق زيادة");
   assert.ok(!("card" in off.usage.extras) && !("focus" in off.usage.extras));
+});
+
+test("PM-10 a card typed in the secure fields: off by default, our email and price, one payment, a bank step resumed and a refusal retried", async () => {
+  process.env.DINAR_JASSIM_PAY = "true";
+  chargeAnswer = "PAID";
+  await deliver("payment.succeeded", { id: [...payments.keys()].at(-1)! }); // the saved card's payment left open above
+  const id = await topup();
+  const token = (n: number) => `ctok_test${n}`;
+  const confirm = (n: number, over: object = {}, cookie = subscriber.cookie) => request(`/account/payments/${id}/confirm`, "POST", { confirmationToken: token(n), priceMinor: 500, currencyCode: "USD", ...over }, cookie);
+  const view = async () => (await request(`/account/payments/${id}`, "GET", undefined, subscriber.cookie)).data;
+  const [before] = await db.select().from(users).where(eq(users.id, subscriber.id));
+  const email = `pm10-${run}@example.test`;
+  await db.update(users).set({ email, emailVerifiedAt: new Date() }).where(eq(users.id, subscriber.id));
+  try {
+    assert.equal((await view()).form, undefined);
+    assert.equal((await confirm(1)).status, 404);
+    process.env.DINAR_PAY_FORM = "true";
+    assert.deepEqual((await view()).form, { accountId: ACCOUNT, environment: "sandbox", currency: "usd", amountMinor: 500 });
+    const sent = charges.length;
+    assert.equal((await confirm(1, { priceMinor: 400 })).data.code, "PRICE_CHANGED");
+    assert.equal((await confirm(1, { confirmationToken: "4242424242424242" })).status, 400);
+    assert.equal((await confirm(1, {}, seller.cookie)).status, 409, "no confirmed email");
+    assert.equal(charges.length, sent);
+    const twice = await Promise.all([confirm(1), confirm(2)]);
+    assert.equal(charges.length, sent + 1, "two taps are one payment");
+    assert.ok(twice.some((r) => r.data.clientSecret === "pay_secret"));
+    const { confirmation_token, member_id, ...body } = charges.at(-1)!.body;
+    assert.match(confirmation_token, /^ctok_test[12]$/);
+    assert.deepEqual([body.email, body.variant_id, body.metadata.jassim_user_id, member_id], [email, `plan_${id}`, subscriber.id, undefined]);
+    assert.equal((await view()).charge, undefined, "the form stays open for the bank step");
+    assert.equal((await confirm(3)).data.state, "PROCESSING");
+    step = { status: "requires_action" };
+    assert.deepEqual((await confirm(4)).data, { state: "ACTION", clientSecret: "pay_secret" });
+    assert.equal(charges.length, sent + 1, "a bank step is finished, not paid again");
+    step = { status: "requires_confirmation", last_payment_error: { code: "card_declined" } };
+    assert.equal((await confirm(5)).data.clientSecret, "pay_secret");
+    assert.equal(charges.length, sent + 2);
+    assert.notEqual(charges.at(-1)!.idempotencyKey, charges.at(-2)!.idempotencyKey);
+    assert.equal((await deliver("payment.succeeded", { id: [...payments.keys()].at(-1)! })).body.outcome, "APPLIED");
+    const paid = await view();
+    assert.deepEqual([paid.state, paid.form], ["PAID", undefined]);
+
+    await request("/account/saved-card", "DELETE", {}, subscriber.cookie);
+    const opened = (await request("/account/saved-card/setup", "POST", { consent: true }, subscriber.cookie)).data;
+    assert.deepEqual([opened.checkoutUrl, opened.form.accountId, opened.email], [undefined, ACCOUNT, email]);
+    const save = (body: object) => request("/account/saved-card/confirm", "POST", body, subscriber.cookie);
+    assert.equal((await save({})).status, 202);
+    assert.deepEqual((await save({ confirmationToken: token(6) })).data, { pending: true, clientSecret: "sint_secret" });
+    assert.deepEqual([typedSetups.at(-1).email, typedSetups.at(-1).confirmation_token], [email, token(6)]);
+    assert.equal((await save({})).status, 202);
+    typedSaved = true;
+    assert.equal((await save({})).data.label, "بطاقة Visa تنتهي بـ 1111");
+    assert.equal((await save({ confirmationToken: token(7) })).status, 404, "a saved card is not replaced");
+    await request("/account/saved-card", "DELETE", {}, subscriber.cookie);
+    assert.ok((await request("/account/saved-card/setup", "POST", { consent: true, hosted: true }, subscriber.cookie)).data.checkoutUrl, "the ready form stays possible");
+  } finally {
+    delete process.env.DINAR_PAY_FORM;
+    await db.update(users).set({ email: before!.email, emailVerifiedAt: before!.emailVerifiedAt }).where(eq(users.id, subscriber.id));
+  }
 });

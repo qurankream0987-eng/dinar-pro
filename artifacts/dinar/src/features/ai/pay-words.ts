@@ -22,7 +22,7 @@ export const paymentReturn = (() => {
   const { payment, setup, status, pay } = Object.fromEntries(url.searchParams) as Record<string, string | undefined>;
   const paid = payment?.startsWith("pay_"), saved = setup?.startsWith("sint_");
   if (!paid && !saved) return {};
-  for (const name of ["payment", "setup", "status", "pay"]) url.searchParams.delete(name);
+  for (const name of ["payment", "setup", "status", "pay", "client_secret"]) url.searchParams.delete(name);
   try { window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`); } catch { /* the words stay in the address; harmless */ }
   return { payment: Boolean(paid && status !== "canceled" && status !== "failed"), checkout: pay, cardSaved: Boolean(saved && (!status || status === "succeeded")) };
 })() as { payment?: boolean; checkout?: string; cardSaved?: boolean };

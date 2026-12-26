@@ -24,7 +24,7 @@ import { getCommercialPolicy } from "../lib/commercial-policy";
 import { planChangeKind, planCodeOfProduct } from "../lib/subscription-plans";
 import { subscriptionEconomics } from "../lib/subscription-economics";
 import { quotaOfferView, startExtraCheckout } from "../lib/paid-extras";
-import { cardChargeState, chargeSavedCard, confirmCardSetup, forgetCard, savedCardView, startCardSetup } from "../lib/saved-card";
+import { cardChargeState, cardFields, chargeSavedCard, confirmCardSetup, forgetCard, savedCardView, saveTypedCard, startCardSetup } from "../lib/saved-card";
 import { configuredAppOrigin, startSubscriptionCheckout, subscriptionCheckoutStatus } from "../lib/subscription-checkout";
 import { getSubscriptionBillingProvider, planChangePreview, receiveBillingWebhook, subscriptionBillingStatus, tierOfEntitlements } from "../lib/subscription-billing";
 import { retentionPolicy } from "../lib/privacy-rights";
@@ -163,8 +163,9 @@ router.get("/account/payments/:checkoutId", requireAuth, async (req, res) => {
   const { email, emailVerifiedAt } = req.actor!;
   const pending = status.state === "PENDING";
   const savedCard = await savedCardView(req.actor!.id);
+  const form = pending && status.price && email && emailVerifiedAt ? cardFields(status.price) : undefined;
   const charge = pending && savedCard ? await cardChargeState(checkoutId) : undefined;
-  res.set("Cache-Control", "no-store").json({ ...status, ...(pending && email && emailVerifiedAt ? { email } : {}), ...(savedCard ? { savedCard } : {}), ...(charge ? { charge } : {}) });
+  res.set("Cache-Control", "no-store").json({ ...status, ...(pending && email && emailVerifiedAt ? { email } : {}), ...(savedCard ? { savedCard } : {}), ...(charge ? { charge } : {}), ...(form ? { form } : {}) });
 });
 /** «نعم» to the price on the card: charges the saved card for this checkout only, at that price only. */
 router.post("/account/payments/:checkoutId/charge", requireAuth, async (req, res) => {
@@ -172,14 +173,30 @@ router.post("/account/payments/:checkoutId/charge", requireAuth, async (req, res
   const price = z.object({ priceMinor: z.number().int().positive(), currencyCode: z.string().regex(/^[A-Z]{3}$/) }).strict().parse(req.body);
   res.set("Cache-Control", "no-store").json(await chargeSavedCard({ userId: req.actor!.id, checkoutId, ...price }));
 });
+/** The card typed in the provider's secure fields: a single-use token comes here, never a card number. */
+const CardToken = z.string().regex(/^ctok_[A-Za-z0-9_-]{1,200}$/);
+const needEmail = () => Object.assign(new Error("أكّد بريدك في حسابك أولًا."), { status: 409, code: "EMAIL_NOT_CONFIRMED", expose: true });
+router.post("/account/payments/:checkoutId/confirm", requireAuth, async (req, res) => {
+  const checkoutId = CheckoutId.parse(req.params.checkoutId);
+  const { confirmationToken: token, ...price } = z.object({ confirmationToken: CardToken, priceMinor: z.number().int().positive(), currencyCode: z.string().regex(/^[A-Z]{3}$/) }).strict().parse(req.body);
+  const { id: userId, email, emailVerifiedAt } = req.actor!;
+  if (!email || !emailVerifiedAt) throw needEmail();
+  res.set("Cache-Control", "no-store").json(await chargeSavedCard({ userId, checkoutId, ...price, typed: { token, email } }));
+});
 /** The saved card: opened with the person's consent, confirmed from the provider, deleted at any time. */
 router.post("/account/saved-card/setup", requireAuth, async (req, res) => {
   const { email, emailVerifiedAt } = req.actor!;
-  z.object({ consent: z.literal(true) }).strict().parse(req.body);
-  res.status(201).set("Cache-Control", "no-store").json({ ...(await startCardSetup(req.actor!.id)), ...(email && emailVerifiedAt ? { email } : {}) });
+  const { hosted } = z.object({ consent: z.literal(true), hosted: z.literal(true).optional() }).strict().parse(req.body);
+  res.status(201).set("Cache-Control", "no-store").json({ ...(await startCardSetup(req.actor!.id, Boolean(!hosted && email && emailVerifiedAt))), ...(email && emailVerifiedAt ? { email } : {}) });
 });
 router.post("/account/saved-card/confirm", requireAuth, async (req, res) => {
-  const saved = await confirmCardSetup(req.actor!.id);
+  const { confirmationToken } = z.object({ confirmationToken: CardToken.optional() }).strict().parse(req.body ?? {});
+  const { id: userId, email, emailVerifiedAt } = req.actor!;
+  if (confirmationToken) {
+    if (!email || !emailVerifiedAt) throw needEmail();
+    return void res.status(202).set("Cache-Control", "no-store").json(await saveTypedCard(userId, confirmationToken, email));
+  }
+  const saved = await confirmCardSetup(userId);
   res.status(saved ? 200 : 202).set("Cache-Control", "no-store").json(saved ?? { pending: true });
 });
 router.delete("/account/saved-card", requireAuth, async (req, res) => {
