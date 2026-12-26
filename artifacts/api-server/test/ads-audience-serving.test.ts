@@ -4,8 +4,9 @@
  *
  *  AU-01 a paid subscription in the market (active, or cancelled at period end, period not over)
  *        is an ad-free plan; an ended period, another market or no account is not.
- *  AU-02 display placements (top bar here) show the campaign to a free viewer and nothing to a
- *        subscriber, with the reason SUBSCRIBER.
+ *  AU-02 display placements (top bar here) show the campaign to a free viewer and, by default, to a
+ *        subscriber; a subscriber who turned every ad off sees none, with the reason SUBSCRIBER.
+ *        From there on, «subscriber» in this suite is one who turned ads off.
  *  AU-03 search: the labelled sponsored unit is shown to a free viewer and never to a subscriber;
  *        the organic page is exactly the same for both.
  *  AU-04 recommendations: a subscriber gets no sponsored suggestion; the organic suggestions are
@@ -27,16 +28,18 @@ import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { users } from "@workspace/db";
 import { aiResultSets, businessSubscriptions, conversations, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
-import { account, run, server } from "./ads-harness";
+import { account, request, run, server } from "./ads-harness";
 import { idOf, SELLERS, seedSearchFixture } from "./search-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { marketFor } from "../src/lib/markets";
-import { hasAdFreePlan } from "../src/lib/business";
+import { hasPaidPlan } from "../src/lib/business";
 import { searchMarketplaceListingsSplit } from "../src/lib/marketplace-listings";
 import { recommendListings } from "../src/lib/recommendations";
 import { displayPlacementCards, welcomeSponsoredCards } from "../src/lib/welcome-ads";
-import { setAdPreferenceFor } from "../src/lib/ad-preferences-store";
+import { preferenceCardFor, setAdPreferenceFor, setAllAdsFor } from "../src/lib/ad-preferences-store";
 import { frequencyCapFromEnv, frequencyCappedPromotions } from "../src/lib/ads/ad-audience";
+import { executeAdsAssistantTurn } from "../src/ai/ads-assistant-turn";
+import { parseAllAdsCommand } from "../src/lib/ads/ad-preferences";
 import { executeRegisteredTool } from "../src/ai/tool-registry";
 import { actorKey } from "../src/lib/commercial-policy";
 import { seedApprovedAdCatalog } from "../src/lib/ads/approved-catalog";
@@ -100,17 +103,21 @@ await subscribe(ended.id, "ACTIVE", new Date(Date.now() - 1000));
 const searchOptions = { search: "سامسونج", conversational: true };
 
 test("AU-01 a live paid subscription in the market is an ad-free plan; nothing else is", async () => {
-  assert.equal(await hasAdFreePlan(subscriber.id, "JO"), true);
-  assert.equal(await hasAdFreePlan(cancelling.id, "JO"), true, "paid until the period ends");
-  assert.equal(await hasAdFreePlan(ended.id, "JO"), false, "an ended period grants nothing");
-  assert.equal(await hasAdFreePlan(free.id, "JO"), false);
-  assert.equal(await hasAdFreePlan(subscriber.id, "KW"), false, "a plan is per market");
-  assert.equal(await hasAdFreePlan(undefined, "JO"), false);
+  assert.equal(await hasPaidPlan(subscriber.id, "JO"), true);
+  assert.equal(await hasPaidPlan(cancelling.id, "JO"), true, "paid until the period ends");
+  assert.equal(await hasPaidPlan(ended.id, "JO"), false, "an ended period grants nothing");
+  assert.equal(await hasPaidPlan(free.id, "JO"), false);
+  assert.equal(await hasPaidPlan(subscriber.id, "KW"), false, "a plan is per market");
+  assert.equal(await hasPaidPlan(undefined, "JO"), false);
 });
 
 test("AU-02 display placements: a free viewer sees the ad, a subscriber sees none", async () => {
   const shown = await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: free.id });
   assert.deepEqual(shown.cards.map((card) => card.promotionId), [topBarId]);
+  for (const viewer of [subscriber, cancelling, ended]) {
+    assert.equal((await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: viewer.id })).cards.length, 1, "ads are on by default");
+    await setAllAdsFor(viewer.id, false);
+  }
   for (const viewer of [subscriber, cancelling]) {
     const hidden = await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: viewer.id });
     assert.deepEqual(hidden.cards, []);
@@ -254,4 +261,23 @@ test("AU-09 a reopened result never shows its saved ad to a viewer who may no lo
   await db.update(conversations).set({ ownerUserId: free.id }).where(eq(conversations.id, conversationId));
   const forFree = await read(free.id);
   assert.ok(forFree.some((row: any) => row.id === A55 && row.isSponsored), JSON.stringify(forFree));
+});
+
+test("AU-10 «أوقف كل الإعلانات»: one switch for a subscriber, refused to others; «إعلاناتي» stays the seller's own ads", async () => {
+  const say = async (actorId: string, message: string) => (await executeAdsAssistantTurn({ conversationId: randomUUID(), message, market, actorId }))!.result as any;
+  const on = await say(subscriber.id, "شغّل الإعلانات");
+  assert.equal(on.query.card.allAds.visible, true);
+  assert.equal((await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: subscriber.id })).cards.length, 1);
+  const off = await say(subscriber.id, "أوقف كل الإعلانات");
+  assert.match(off.prompt, /أوقفت كل الإعلانات/u);
+  assert.deepEqual((await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: subscriber.id })).cards, []);
+  const refused = await say(free.id, "أوقف كل الإعلانات");
+  assert.match(refused.prompt, /Go وPro/u);
+  assert.equal(refused.query.card.allAds, undefined);
+  assert.equal((await displayPlacementCards({ placement: "TOP_BAR", market, viewerId: free.id })).cards.length, 1);
+  const put = (cookie: string) => request("/account/ad-preferences", "PUT", { placement: "ALL", visible: true }, cookie);
+  assert.equal((await put(free.cookie)).status, 403);
+  assert.equal((await put(subscriber.cookie)).data.card.allAds.visible, true);
+  assert.equal((await preferenceCardFor(ended.id, "JO")).allAds, undefined, "the switch leaves with the plan");
+  for (const own of ["أوقف إعلاناتي", "إعلاناتي", "احذف إعلاني", "أوقف الإعلان"]) assert.equal(parseAllAdsCommand(own), null, own);
 });

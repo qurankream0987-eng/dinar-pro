@@ -19,8 +19,9 @@ import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
 import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
 import { answerShelfQuestion } from "../lib/ads/shelf";
 import { goSellPlanFor, goSellPrompt } from "../lib/ads/go-sell";
-import { parsePreferenceCommand, preferenceCard } from "../lib/ads/ad-preferences";
-import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
+import { parsePreferenceCommand, parseAllAdsCommand } from "../lib/ads/ad-preferences";
+import { hasPaidPlan } from "../lib/business";
+import { preferenceCardFor, setAdPreferenceFor, setAllAdsFor } from "../lib/ad-preferences-store";
 import { formatMinorAmount } from "../lib/commercial-policy";
 import { randomUUID } from "node:crypto";
 
@@ -74,7 +75,7 @@ export function adsIntent(
   message: string,
 ): "OVERVIEW" | "COPY" | "REPORT" | "PLAN" | "STORE" | "PREFERENCES" | "ADVICE" | undefined {
   const t = normalizeAdsText(message);
-  if (parsePreferenceCommand(message)) return "PREFERENCES";
+  if (parsePreferenceCommand(message) || parseAllAdsCommand(message)) return "PREFERENCES";
   if (PREFERENCES.test(t)) return "PREFERENCES";
   // A question about the catalog is answered before any campaign is opened: the seller may be
   // asking to understand the options, not to buy one now.
@@ -125,7 +126,9 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
   // The campaign builder (draft → price → eligibility → card) runs on the conversation's own
   // stored state. It reads the catalog, the subject and the task snapshot on the server; the
   // sentence only names a choice. A refused turn changes nothing.
-  const campaign = await adsCampaignConversationTurn({
+  // «أوقف كل الإعلانات» is about the ads the viewer sees, so the campaign builder never reads it.
+  const all = parseAllAdsCommand(input.message);
+  const campaign = all ? null : await adsCampaignConversationTurn({
     conversationId: input.conversationId,
     actorId: input.actorId,
     market: input.market,
@@ -138,11 +141,17 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
   // change a campaign, a budget or another viewer's view.
   if (intent === "PREFERENCES") {
     const command = parsePreferenceCommand(input.message);
-    const prefs = command
-      ? await setAdPreferenceFor(input.actorId, command.placement, command.visible)
-      : await readAdPreferences(input.actorId);
-    const card = preferenceCard(prefs);
-    const prompt = command
+    if (command) await setAdPreferenceFor(input.actorId, command.placement, command.visible);
+    const subscriber = all ? await hasPaidPlan(input.actorId, input.market.id) : false;
+    if (all && subscriber) await setAllAdsFor(input.actorId, all.visible);
+    const card = await preferenceCardFor(input.actorId, input.market.id);
+    const prompt = all
+      ? subscriber
+        ? all.visible
+          ? "شغّلت الإعلانات التي تظهر لك. الأنواع التي أخفيتها بنفسك تبقى مخفية."
+          : "أوقفت كل الإعلانات التي تظهر لك، ولم تتغير حملاتك أنت. تستطيع تشغيلها متى شئت بقول «شغّل الإعلانات»."
+        : "إيقاف كل الإعلانات بضغطة واحدة متاح لمشتركي Go وPro. ويمكنك إخفاء أي نوع من البطاقة أدناه."
+      : command
       ? `${command.visible ? "أظهرت لك" : "أخفيت عنك"} ${AD_PLACEMENT_LABELS[command.placement]}. بقية الأنواع كما اخترتها، ولم تتغير أي حملة.`
       : `${card.title}: يمكنك إيقاف أو تشغيل كل نوع من الأنواع أدناه. اختر من البطاقة أو قل مثلًا «أخفِ الإعلان الجانبي».`;
     return {

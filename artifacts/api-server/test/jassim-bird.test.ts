@@ -51,7 +51,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { adCreativeReviews, birdAttempts, birdCampaigns, birdEvents, birdExposures, birdRewardContacts, birdRewards, businessSubscriptions, commercialLedger, db, offers, pool, promotionCampaigns, promotionProducts } from "@workspace/db";
-import { hasAdFreePlan } from "../src/lib/business";
+import { hasPaidPlan } from "../src/lib/business";
 import "./local-object-storage";
 import app from "../src/app";
 import { uploadListingPhoto } from "./listing-photo-fixture";
@@ -342,7 +342,7 @@ test("JB-06 manual discovery lists, starts nothing, keeps the cooldown; subscrib
     status: "ACTIVE", idempotencyKey: `jb-${randomUUID()}`, currentPeriodStart: new Date(Date.now() - 86_400_000), currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000),
   } as any);
   const subAuto = await request("/jassim-bird/current", "GET", undefined, subscriber.cookie);
-  assert.equal(await hasAdFreePlan(subscriber.id, "JO"), true, "the fixture is a real ad-free subscriber");
+  assert.equal(await hasPaidPlan(subscriber.id, "JO"), true, "the fixture is a real ad-free subscriber");
   assert.equal(subAuto.data.status, "SHOW", "owner decision: the automatic bird shows to subscribers too");
   const subList = await request("/jassim-bird/campaigns", "GET", undefined, subscriber.cookie);
   assert.ok(subList.data.campaigns.some((c: any) => c.id === id), "a subscriber who asks still gets the campaigns");

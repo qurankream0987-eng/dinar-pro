@@ -161,7 +161,7 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
 export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey: string; conversationId?: string; market: Market; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   if (!isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
-  // A paid subscriber sees no ads; then the viewer's own switch, before any campaign: hiding a
+  // The subscriber's own «all ads» switch; then the viewer's own switch, before any campaign: hiding a
   // kind of ad hides it everywhere.
   const audience = await adAudienceFor(input.actorId, input.market.id, WELCOME_SOURCE_PLACEMENT);
   if (!audience.allowed) return { cards: [], reason: audience.reason };
@@ -322,7 +322,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
   if (input.placement === "SEASONAL" && !seasonAt(input.market.id, now)) return { cards: [], reason: "OUT_OF_SEASON" };
   // The viewer's own switch comes before the campaign query, so a paid campaign can never
   // override it, and hiding one placement leaves the others exactly as they were.
-  // A paid subscriber in this market sees no ads on any placement.
+  // A paid subscriber who turned ads off sees none on any placement.
   const audience = await adAudienceFor(input.viewerId, input.market.id, input.placement);
   if (!audience.allowed) return { cards: [], reason: audience.reason };
   const spec = DISPLAY_PLACEMENTS[input.placement];

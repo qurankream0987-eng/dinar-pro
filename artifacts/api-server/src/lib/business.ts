@@ -75,11 +75,11 @@ async function grantingSubscription(userId: string, marketId: string) {
 }
 
 /**
- * Jassim Ads (2026-12-16 completion spec): a paid subscriber in this market sees no ads. The check
- * only reads, so serving paths never write; an ended period or an unverified Business plan grants
+ * Jassim Ads: a live paid plan in this market, which lets the viewer turn every ad off with one
+ * switch (owner decision 2026-12-26: subscribers see ads by default). The check only reads, so serving paths never write; an ended period or an unverified Business plan grants
  * nothing here, exactly as for every other entitlement.
  */
-export async function hasAdFreePlan(userId: string | undefined, marketId: string): Promise<boolean> {
+export async function hasPaidPlan(userId: string | undefined, marketId: string): Promise<boolean> {
   if (!userId) return false;
   return Boolean(await grantingSubscription(userId, marketId));
 }
