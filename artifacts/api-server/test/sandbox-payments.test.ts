@@ -92,9 +92,16 @@ test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all re
   addedAds.push(...rows.map((row) => row.id));
   assert.equal(rows.length, added);
   assert.equal(await ensureSandboxAdPrices("JO"), 0, "added once");
+  // A refresh row added at the old half dinar follows the new price; an operator's own row keeps its price.
+  const [first, second] = rows.filter((row) => row.productType === "REFRESH_LISTING");
+  await db.update(promotionProducts).set({ priceMinor: 500 }).where(eq(promotionProducts.id, first!.id));
+  await db.update(promotionProducts).set({ priceMinor: 700 }).where(eq(promotionProducts.id, second!.id));
+  await ensureSandboxAdPrices("JO");
+  const stored = async (id: string) => (await db.select().from(promotionProducts).where(eq(promotionProducts.id, id)))[0]!.priceMinor;
+  assert.deepEqual([await stored(first!.id), await stored(second!.id)], [1_000, 700]);
   const price = (type: string, days: number) => [...new Set(rows.filter((row) => row.productType === type && row.durationDays === days && row.enabled).map((row) => row.priceMinor))];
   assert.deepEqual([price("FEATURED_LISTING", 3), price("FEATURED_LISTING", 7), price("FEATURED_LISTING", 30)], [[1_500], [3_000], [9_000]]);
-  assert.deepEqual([price("VIP_LISTING", 3), price("VIP_LISTING", 7), price("REFRESH_LISTING", 1)], [[3_000], [6_000], [500]]);
+  assert.deepEqual([price("VIP_LISTING", 3), price("VIP_LISTING", 7), price("REFRESH_LISTING", 1)], [[3_000], [6_000], [1_000]]);
   assert.deepEqual(SANDBOX_AD_PRICES.filter((row) => row.type === "DEMAND_CAPTURE").map((row) => [row.days, row.jod]), [[7, 4], [30, 12]]);
   assert.deepEqual(rows.filter((row) => !row.enabled).map((row) => row.priceMinor).sort((x, y) => x - y), [1_000, 2_000, 15_000]);
 

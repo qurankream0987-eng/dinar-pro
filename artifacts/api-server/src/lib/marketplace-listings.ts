@@ -618,7 +618,6 @@ export async function searchMarketplaceListingsSplit(
           matchedRows,
           {
             categoryId: categoryRow?.id,
-            queryText: tokens.join(" "),
             searchableText,
             categoryIdOf: (offer) =>
               typeof offer.data.categoryId === "string"
@@ -650,7 +649,6 @@ async function sponsoredPlacementIds(
   rankedRows: OfferRow[],
   context: {
     categoryId?: string;
-    queryText: string;
     searchableText: (offer: typeof offers.$inferSelect) => string;
     categoryIdOf: (offer: typeof offers.$inferSelect) => string | undefined;
     activeCategoryIds: Set<string>;
@@ -701,7 +699,8 @@ async function sponsoredPlacementIds(
         {
           marketId: market.id,
           categoryId: context.categoryId,
-          queryText: context.queryText,
+          // No query text: every row here already matched it with the search's own rules (inflections and
+          // synonyms, «جوال» for «هاتف»); a second, literal check would drop those paid listings.
           searchableText: context.searchableText(row.offer),
           now,
           simulationEnabled: true,
@@ -764,7 +763,7 @@ async function legacyCandidates(marketId: string, accepted: (row: OfferRow) => b
     .from(offers)
     .innerJoin(users, eq(users.id, offers.sellerId))
     .where(eq(offers.marketId, marketId))
-    .orderBy(asc(offers.createdAt), asc(offers.id));
+    .orderBy(desc(offers.createdAt), asc(offers.id));
   const matched = rows.filter(accepted);
   lastStats = { engine: "LEGACY", rowsRead: rows.length, batches: 1, matched: matched.length, staleRows: 0, textIndexUsed: false };
   return matched;
@@ -858,15 +857,15 @@ async function sqlCandidates(input: {
   const where = and(...conditions)!;
 
   // The final order, as sort keys PostgreSQL can walk; JavaScript re-sorts identically (stable).
-  // Organic (no explicit sort): creation time, then id — the pre-C1 order was the heap's, unspecified.
+  // Organic (no explicit sort): newest first, then id, so a new listing is seen without paying.
   const priceMissing = sql<number>`(${offers.unitPriceMinor} IS NULL)::int`;
   const price = sql<number>`coalesce(${offers.unitPriceMinor}, 0)`;
   type Key = { expr: SQL; dir: "ASC" | "DESC"; cast: string };
-  const created: Key = { expr: sql`${offers.createdAt}`, dir: "ASC", cast: "timestamptz" };
+  const created: Key = { expr: sql`${offers.createdAt}`, dir: "DESC", cast: "timestamptz" };
   const id: Key = { expr: sql`${offers.id}`, dir: "ASC", cast: "text" };
   const keys: Key[] =
     input.sortField === "PRICE"
-      ? [{ expr: priceMissing, dir: "ASC", cast: "int" }, { expr: price, dir: input.sortDirection, cast: "bigint" }, { ...created, dir: "DESC" }, id]
+      ? [{ expr: priceMissing, dir: "ASC", cast: "int" }, { expr: price, dir: input.sortDirection, cast: "bigint" }, created, id]
       : input.sortField === "CREATED_AT"
         ? [{ ...created, dir: input.sortDirection }, id]
         : [created, id];

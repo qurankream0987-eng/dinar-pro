@@ -147,7 +147,7 @@ await test("setup: disposable loopback DB, fresh actors and listings", async () 
 await test("A8-01 general informational question reaches the model and a complete answer is returned", async () => {
   const buyer = await register("B1");
   const conv = await conversation(buyer);
-  const answer = `الطاقة الشمسية هي تحويل ضوء الشمس إلى كهرباء أو حرارة.\n${"شرح مفصل. ".repeat(220)}`.slice(0, 2400);
+  const answer = `الطاقة الشمسية هي تحويل ضوء الشمس إلى كهرباء أو حرارة.\n${Array.from({ length: 220 }, (_, i) => `شرح مفصل للنقطة ${i + 1}. `).join("")}`.slice(0, 2400);
   behaviour = replyWith({ conversationalReply: answer });
   const before = getModelGatewayCallCount();
   const view = await say(buyer, conv, "دينار اشرح لي الطاقة الشمسية.");
@@ -379,7 +379,7 @@ await test("A8-10b signed-in model turns are rate limited per actor; determinist
 await test("A8-11 a long conversation reloads whole and in order", async () => {
   const buyer = await register("B8");
   const conv = await conversation(buyer);
-  const long = `${"فقرة طويلة. ".repeat(400)}`.trim();
+  const long = Array.from({ length: 400 }, (_, i) => `فقرة ${i + 1}. `).join("").trim().slice(0, 4800).trim();
   for (let index = 0; index < 13; index += 1) {
     behaviour = replyWith({ conversationalReply: index === 6 ? long : `جواب ${index}` });
     await say(buyer, conv, index % 4 === 3 ? `ابحث عن طاولة ${TOKEN}` : `سؤال عام رقم ${index}`);

@@ -14,6 +14,7 @@ import {
   CreateAdminPromotionProductBody,
   CreateAdminPromotionProductResponse,
   GetAdminPromotionProductsResponse,
+  GetAdminPromotionProductsResponseItem,
   GetPromotionProductsResponse,
   PreviewListingPromotionBody,
   PreviewListingPromotionResponse,
@@ -281,7 +282,9 @@ router.get(
       .from(promotionProducts)
       .where(eq(promotionProducts.marketId, marketId))
       .orderBy(asc(promotionProducts.createdAt));
-    res.json(GetAdminPromotionProductsResponse.parse(rows));
+    // Block E plans only; Jassim Ads display/shelf/boost placements are managed via /admin/ad-placements.
+    const blockERows = rows.filter((row) => GetAdminPromotionProductsResponseItem.safeParse(row).success);
+    res.json(GetAdminPromotionProductsResponse.parse(blockERows));
   },
 );
 

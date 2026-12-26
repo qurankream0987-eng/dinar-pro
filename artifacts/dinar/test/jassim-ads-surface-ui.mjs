@@ -34,7 +34,7 @@ try {
 
   const hero = viewer.page.getByTestId("hero-sponsored");
   await hero.waitFor({ state: "visible", timeout: 30_000 });
-  assert.equal((await hero.getByTestId("hero-sponsored-label").innerText()).trim(), "مُموَّل");
+  assert.equal((await hero.getByTestId("hero-sponsored-label").innerText()).trim(), "إعلان ممول");
   assert.ok((await hero.innerText()).includes(F.heroTitle));
   checks.push("HeroSponsored renders in active conversation thread with sponsored label");
 
@@ -60,12 +60,12 @@ try {
   await seller.page.goto("/", { waitUntil: "domcontentloaded", timeout: 60_000 });
   await seller.page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
 
-  const adviceReply = await seller.say("ما خيارات الترويج المتاحة؟");
+  const adviceReply = await seller.say("ما الفرق بين الإعلان الرئيسي وترويج منتج؟");
   const adviceCard = adviceReply.getByTestId("ads-advice-card");
   await adviceCard.waitFor({ state: "visible", timeout: 30_000 });
   checks.push("ADS_OPTIONS card renders catalog options in PromotionSurface");
 
-  const goSellReply = await seller.say("جاسم روح بيع لي");
+  const goSellReply = await seller.say("أريد زبائن أكثر");
   const goSellCard = goSellReply.getByTestId("ads-go-sell-card");
   await goSellCard.waitFor({ state: "visible", timeout: 30_000 });
   assert.ok((await goSellCard.innerText()).includes("بلا ضمان بيع"), "Go Sell card states no guaranteed sale");
@@ -124,6 +124,7 @@ try {
     JSON.stringify(
       {
         checks: [...checks, ...recorder.checks],
+        steps: recorder.steps,
         failure,
         pageErrors: recorder.pageErrors,
         consoleErrors: recorder.consoleErrors,
