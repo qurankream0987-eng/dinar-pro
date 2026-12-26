@@ -12,6 +12,7 @@ import { accountExtraPurchases, businessSubscriptions, db, listingPromotions, ma
 import app from "../src/app";
 import { resolveMarket } from "../src/lib/markets";
 import { installWhopBilling, signWhopPayload, type WhopTransport } from "../src/lib/billing/whop";
+import { logger } from "../src/lib/logger";
 import { businessPlans } from "../src/lib/business";
 import { ensureSandboxAdPrices } from "../src/lib/ads/sandbox-ad-prices";
 import { ensureSandboxPlans } from "../src/lib/sandbox-payments";
@@ -213,11 +214,14 @@ test("PM-4 the form offers the owner's methods only; refused by the provider, th
   const opened = await buy("EXTRA_LISTINGS");
   assert.equal(opened.status, 201, opened.raw);
   assert.deepEqual(lastBody().payment_method_configuration, { enabled: ["card", "apple_pay", "google_pay", "paypal", "paypal_express"], disabled: [], include_platform_defaults: false });
+  const refusals: any[] = [], warn = logger.warn;
+  logger.warn = ((line: unknown) => void refusals.push(line)) as typeof logger.warn;
   refuseMethods = true;
   try {
     assert.equal((await buy("VOICE_TOPUP")).status, 201, "a refused list does not stop the sale");
     assert.equal(lastBody().payment_method_configuration, undefined);
-  } finally { refuseMethods = false; }
+    assert.ok(refusals.some((line) => line.event === "whop_checkout_refused" && line.message === "unknown payment method" && line.methodsListed === true), "the provider's reason is in the log");
+  } finally { refuseMethods = false; logger.warn = warn; }
 });
 
 test("PM-5 the form gets the buyer's own confirmed email, only while the payment is open", async () => {
