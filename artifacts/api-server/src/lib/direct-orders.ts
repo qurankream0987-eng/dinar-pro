@@ -23,6 +23,7 @@ import { savedPlace } from "./my-place";
 import { acceptedAgreementsByListing } from "./negotiations";
 import { carrierView } from "./order-delivery";
 import { autoAcceptOn, savedOrderDetails } from "./order-preferences";
+import { recordSalesEvent, salesAgentAcceptsOrders } from "./sales-agent";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -174,7 +175,12 @@ export async function standingAcceptance(orderId: string): Promise<{ reason: "SE
   const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
   if (order?.status !== "CREATED" || !order.data.direct) return null;
   if (Array.isArray(order.data.negotiationIds) && order.data.negotiationIds.length) return { reason: "AGREED", sellerId: order.sellerId };
-  return (await autoAcceptOn(order.sellerId)) ? { reason: "SETTING", sellerId: order.sellerId } : null;
+  if (await autoAcceptOn(order.sellerId)) return { reason: "SETTING", sellerId: order.sellerId };
+  // «روح بِع لي»: the seller let Jassim accept this product's orders at its published price.
+  const listingId = String((order.data as { listingId?: unknown }).listingId ?? "");
+  if (!(await salesAgentAcceptsOrders(listingId))) return null;
+  await recordSalesEvent(listingId, "ORDER_ACCEPTED", order.id);
+  return { reason: "SETTING", sellerId: order.sellerId };
 }
 
 /** The same follow-up as a tap on «اقبل», with the CliQ the seller already stored (asked for later when none). */

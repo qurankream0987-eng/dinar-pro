@@ -11,6 +11,8 @@ import type { ComposedSurfaceInput, SurfaceAction, SurfaceSection } from "@works
 // ─── Negotiation ──────────────────────────────────────────────────────────────
 
 export type NegotiationView = {
+  /** «روح بِع لي»: what Jassim answered for the seller. */
+  agentNote?: string;
   negotiationId?: string;
   title?: string;
   role?: "BUYER" | "SELLER";
@@ -294,6 +296,7 @@ export function negotiationSurface(negotiation: Negotiation): ComposedSurfaceInp
     status: statusToken(negotiation.status),
     sections: [
       { type: "header", title: negotiation.title || "عرض سعر", subtitle, icon: "HANDSHAKE" },
+      ...(!review && negotiation.agentNote ? [{ type: "notice" as const, tone: "INFO" as const, text: negotiation.agentNote, testId: "negotiation-agent-note" }] : []),
       ...(facts.length ? [{ type: "facts" as const, rows: facts }] : []),
       ...(timeline ? [timeline] : []),
       { type: "text", muted: true, text: PUBLIC_PRICE_NOTE },

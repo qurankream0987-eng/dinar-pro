@@ -48,6 +48,11 @@ async function openAlerts(actorId: string, market: Market): Promise<Turn> {
       : "لا توجد لديك تنبيهات. ابحث عمّا تريده، ثم اكتب «نبّهني إذا توفر».");
   }
   const needs = [...new Set(alerts.map((row) => row.need))].slice(0, 3).map((need) => `«${need}»`).join("، ");
+  const asked = alerts.every((row) => row.source === "ALERT");
+  const paid = alerts.filter((row) => row.listing.isSponsored).length;
+  const lead = asked ? `طلبت أن أنبهك عن ${needs}.` : `بحثت سابقًا عن ${needs} ولم تجد ما يناسبك.`;
+  const label = !paid ? "" : paid === alerts.length
+    ? " من بائعين يدفعون لخدمة «روح بِع لي»، لذلك عليها شارة «ممول»" : ". ما عليه شارة «ممول» دفع بائعه لخدمة «روح بِع لي»";
   return {
     tool: "searchListings",
     version: 1,
@@ -55,7 +60,7 @@ async function openAlerts(actorId: string, market: Market): Promise<Turn> {
       kind: "SEARCH",
       query: {
         search: "", category: null, categoryId: null, filters: [], demandRescue: "DEMAND_ALERT",
-        buyer: { message: `طلبت أن أنبهك عن ${needs}. ${alerts.length === 1 ? "هذا عرض مناسب" : "هذه عروض مناسبة"} من بائعين يدفعون لخدمة «روح بِع لي»، لذلك عليها شارة «ممول».` },
+        buyer: { message: `${lead} ${alerts.length === 1 ? "هذا عرض مناسب" : "هذه عروض مناسبة"}${label}.${asked ? "" : " لإيقاف هذه الاقتراحات اكتب «أخفِ إعلانات روح بيع لي»."}` },
       },
       listings: alerts.map((row) => row.listing),
     },

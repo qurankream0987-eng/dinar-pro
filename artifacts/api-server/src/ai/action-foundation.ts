@@ -66,6 +66,7 @@ import {
   resolveCommercialUnitPrice,
   roleOf,
 } from "../lib/negotiations";
+import { answerForSeller } from "../lib/sales-agent";
 import {
   directPurchaseAllowed,
   priceRepresentationOf,
@@ -781,7 +782,8 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     ],
     execute: async ({ actorId, market, resourceId, values }) => {
       const negotiation = await openNegotiation({ buyerId: actorId, listingId: resourceId, amountMinor: Number(values.amountMinor), quantity: Number(values.quantity), market });
-      return { negotiationId: negotiation.id, status: negotiation.status };
+      const sellerReply = await answerForSeller(negotiation.id, market);
+      return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
   /** A buyer asks the seller for their price through the same negotiation authority. */
@@ -812,7 +814,8 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         quantity: Number(values.quantity),
         market,
       });
-      return { negotiationId: negotiation.id, status: negotiation.status };
+      const sellerReply = await answerForSeller(negotiation.id, market);
+      return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
   /** G2: the seller answers a buyer's open offer with a counter amount. */
@@ -830,7 +833,8 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     ],
     execute: async ({ actorId, market, resourceId, values, expected }) => {
       const negotiation = await decideNegotiation({ actorId, negotiationId: resourceId, decision: "COUNTER", amountMinor: Number(values.amountMinor), market, expectedVersion: Number(expected.version) });
-      return { negotiationId: negotiation.id, status: negotiation.status };
+      const sellerReply = negotiation.buyerId === actorId ? await answerForSeller(negotiation.id, market) : null;
+      return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
   /** G2: the party the negotiation awaits accepts the amount on the table. */

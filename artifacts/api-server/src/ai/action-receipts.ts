@@ -151,6 +151,8 @@ export type ReceiptFacts = {
   paymentStatus?: string;
   paymentAmountMinor?: number;
   orderId?: string;
+  /** «روح بِع لي»: Jassim answered this offer for the seller in the same step. */
+  sellerReply?: unknown;
   resource?: string;
   currency?: { code: string; scale: number };
   now: Date;
@@ -197,6 +199,8 @@ export function describeReceipt(facts: ReceiptFacts): ActionReceiptView {
       nextStep =
         paymentState === "AWAITING_CONFIRMATION" ? "الدفع بانتظار التأكيد؛ لم يُستلم أي مبلغ بعد."
           : paymentState === "SIMULATED_CAPTURED" ? "هذه محاكاة؛ لم تُحصَّل أموال حقيقية."
+            : facts.sellerReply === "ACCEPT" ? "تم الاتفاق على هذا السعر؛ راجع الطلب من البطاقة."
+            : facts.sellerReply === "COUNTER" ? "ردّ البائع بسعر مقابل؛ القرار لك."
             : AWAITS_OTHER_PARTY.has(facts.action) ? "القرار للطرف الآخر؛ لم يُتفق على سعر بعد."
               : facts.action === "ACCEPT_NEGOTIATION" ? "يمكن للمشتري مراجعة الطلب بالسعر المتفق عليه."
                 : facts.action === "PLACE_ORDER" ? "تابع الدفع من بطاقة الطلب."
@@ -327,6 +331,7 @@ function receiptViewOf(row: ReceiptRow, records: ReceiptRecords, lapsed?: boolea
     expiresAt: row.expiresAt,
     ...(query.status === "PENDING" ? { lapsed: lapsed === true } : {}),
     notice: query.notice,
+    sellerReply: query.result?.sellerReply,
     ...(Number.isInteger(amountMinor) ? { amountMinor } : {}),
     ...(accepted ? { agreedAmountMinor: accepted.agreedAmountMinor } : {}),
     ...(intent && intent.orderId === ownOrder?.id ? { paymentStatus: intent.status, paymentAmountMinor: intent.amountMinor } : {}),

@@ -14,6 +14,7 @@
  * becomes the same unsent inquiry review. A question the layer does not recognise keeps the
  * ordinary conversation path.
  */
+import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, offers } from "@workspace/db";
 import type { CategoryAttributeDefinition } from "@workspace/api-zod/marketplace-schemas";
@@ -28,6 +29,7 @@ import { resolveReference } from "./action-foundation";
 import { latestListingSet, normalizeBuyerText, notice } from "./buyer-turn";
 import { searchMarketplaceListings } from "../lib/marketplace-listings";
 import { draftListingQuestion } from "./inquiry-turn";
+import { activeSalesRules, questionsLeft, recordSalesEvent, salesAgentEnabled, unitPriceFor, type SalesRules } from "../lib/sales-agent";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: number; result: ToolResult };
@@ -333,9 +335,78 @@ function askSeller(input: FactInput, listingId: string, body: string, lead: stri
   };
 }
 
+const DELIVERY_ASKED = /(?:^|\s)(?:ال|ب|و)*(?:توصيل|شحن|توصل|توصلون|يوصل|توصلوا|بتوصل|بتوصلوا)(?:\s|$)/u;
+const BULK_ASKED = /(?:^|\s)(?:ال|ب)?(?:جمله|كميه|كميات)(?:\s|$)|(?:اخذت|اخذ|طلبت|شريت|اشتريت)\s+(?:اكثر|كميه|كثير|عده|\d+)/u;
+const ASKS = /[؟?]\s*$/u;
+
+/**
+ * «روح بِع لي»: the seller's own words that answer the question, quoted as written. Two of the
+ * question's words, or its only one, must be in the same sentence; nothing is composed or inferred.
+ */
+export function sellerWordsFor(question: string, rules: Pick<SalesRules, "deliveryNote" | "notes" | "bulkQuantity" | "bulkDiscountBps">, listing: { title: string; description: string; unitPriceMinor: number | null }, price: (minor: number) => string): string | undefined {
+  const text = normalizeBuyerText(question);
+  if (DELIVERY_ASKED.test(text) && rules.deliveryNote) return rules.deliveryNote;
+  if (BULK_ASKED.test(text) && rules.bulkQuantity && rules.bulkDiscountBps && listing.unitPriceMinor)
+    return `إذا أخذت ${rules.bulkQuantity} قطع أو أكثر فسعر القطعة ${price(unitPriceFor(rules, listing.unitPriceMinor, rules.bulkQuantity))} بدل ${price(listing.unitPriceMinor)}. اكتب عرضك بهذا السعر مع الكمية.`;
+  const title = vocabularyOf(listing.title);
+  const asked = [...new Set(subjectOf(text).filter((word) => word.length >= 3 && !/^(?:معه|معها|معاه|معاها|لها|عندك|عندكم)$/u.test(word)).map(stem))].filter((word) => ![...title].some((candidate) => overlaps(word, candidate)));
+  if (!asked.length) return undefined;
+  let best: { sentence: string; hits: number } | undefined;
+  for (const sentence of [rules.notes, rules.deliveryNote, listing.description].filter(Boolean).join("\n").split(/[\n.!؛]+/u).map((part) => part.trim()).filter((part) => part.length >= 4)) {
+    const vocabulary = [...vocabularyOf(sentence)];
+    const hits = asked.filter((word) => vocabulary.some((candidate) => overlaps(word, candidate))).length;
+    if (hits >= Math.min(2, asked.length) && hits > (best?.hits ?? 0)) best = { sentence, hits };
+  }
+  return best?.sentence;
+}
+
+/** The answer Jassim gives for a seller whose «روح بِع لي» serves this listing; null keeps the ordinary path. */
+async function sellerAnswer(input: FactInput, listingId: string, last: boolean): Promise<Turn | null> {
+  const active = await activeSalesRules(listingId);
+  if (!active || active.rules.sellerId === input.actorId) return null;
+  const [row] = await db.select({ data: offers.data, price: offers.unitPriceMinor }).from(offers).where(and(eq(offers.id, listingId), eq(offers.marketId, input.market.id), eq(offers.status, "PUBLISHED")));
+  if (!row) return null;
+  const title = String(row.data.title ?? "الإعلان");
+  const scale = input.market.minorUnitScale;
+  const words = sellerWordsFor(input.message, active.rules, { title, description: String(row.data.description ?? ""), unitPriceMinor: row.price }, (minor) => `${Number((minor / 10 ** scale).toFixed(scale))} ${input.market.currencyCode}`);
+  const ref = randomUUID();
+  if (!words || !(await questionsLeft(listingId, active.since))) {
+    if (!words && last) await recordSalesEvent(listingId, "QUESTION_OPEN", ref);
+    return null;
+  }
+  await recordSalesEvent(listingId, "QUESTION_ANSWERED", ref);
+  return {
+    tool: "listingFactQuestion", version: 1,
+    result: { kind: "SURFACE", surface: "CLARIFY", query: {}, listings: [], resourceIds: [listingId], resourceId: listingId, prompt: `البائع يقول عن «${title}»: ${words.replace(/[.\s]+$/u, "")}. تريد أن تطلبه أو تعرض سعرًا؟` },
+  };
+}
+
+/** The buyer's own order, or a price they name, belongs to the order and negotiation handlers. */
+const NOT_A_FACT = /(?:^|\s)(?:طلبي|طلبيتي|طلباتي|شحنتي|عرضي)(?:\s|$)/u;
+
+/**
+ * Asked twice in one turn: early, so «هل يوجد توصيل؟» about the open product is answered from its
+ * seller before the order-delivery handler reads it, and in the ordinary place (`last`), where a
+ * question left without an answer is counted for the seller's report.
+ */
+export async function executeSellerAnswerTurn(input: FactInput, last = false): Promise<Turn | null> {
+  if (!salesAgentEnabled()) return null;
+  const text = normalizeBuyerText(input.message);
+  if (!(ASKS.test(input.message) || QUESTION.test(text)) || PRICE_QUESTION.test(text) || NOT_A_FACT.test(text) || (/\d/u.test(text) && !BULK_ASKED.test(text))) return null;
+  const set = await listingSetFor(input);
+  if (!set?.resourceIds.length) return null;
+  const position = positionIn(text.split(/\s+/u), set.resourceIds.length);
+  const listingId = position !== undefined
+    ? set.resourceIds[position - 1]
+    : input.actorId ? (await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message: "هذا" }))?.resourceId : undefined;
+  return listingId ? sellerAnswer(input, listingId, last) : null;
+}
+
 export async function executeListingFactQuestion(input: FactInput): Promise<Turn | null> {
   if (!input.actorId && !input.guestResourceIds) return null;
   const text = normalizeBuyerText(input.message);
+  const fromSeller = await executeSellerAnswerTurn(input, true);
+  if (fromSeller) return fromSeller;
   const referenced = text.split(/\s+/u).some((word) => ORDINALS[word] !== undefined || DEICTIC.has(word));
   if (PRICE_QUESTION.test(text) || (PRICE_TAIL.test(text) && referenced)) return listingPriceAnswer(input, text);
   const fact = FACTS.find((candidate) => candidate.test.test(text));

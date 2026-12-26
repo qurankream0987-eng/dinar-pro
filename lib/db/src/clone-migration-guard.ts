@@ -216,6 +216,8 @@ export const REVIEWED_PENDING_MIGRATIONS: ReadonlyArray<{ tag: string; sha256: s
   { tag: "0134_order_preferences", sha256: "cb397687712ef6f9596f5a83e7e8da3e7de9c60ffd0c9dc9aa760ea0eaa2c39c" },
   // 0135 (2026-12-26, direct orders): order_deliveries and driver_profiles.company_licence; additive.
   { tag: "0135_order_deliveries", sha256: "f55679880f2cf902cccc35c90fe4c4b3419ee1df4ed640c61fb875941d67021c" },
+  // 0136 (2026-12-26, «روح بِع لي»): listing_sales_rules and sales_agent_events; additive.
+  { tag: "0136_sales_agent", sha256: "3cf7d405a7f089e4d7fcf42e87abffdf1ef8205f0fc70fa472eec94f2eecf5d0" },
 ];
 export const EXPECTED_JOURNAL_ENTRIES =
   EXPECTED_BASELINE_MIGRATIONS + REVIEWED_PENDING_MIGRATIONS.length;
