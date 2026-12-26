@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleCheck } from "lucide-react";
 import { api } from "@/account/Account";
 import { Button } from "@/ui/Button";
+import { type CardForm, CardFields } from "./CardFields";
 import { paymentReturn, returnAddress } from "./pay-words";
 import { PayWithSavedCard, type Price, SAVED_CARD_CHANGED, SaveCard } from "./SavedCard";
 
@@ -13,8 +14,9 @@ import { PayWithSavedCard, type Price, SAVED_CARD_CHANGED, SaveCard } from "./Sa
 const SCRIPT = "https://cdn.whop.com/elements/amber/elements.js";
 const READY_WITHIN_MS = 20_000;
 type Element = { mount: (target: HTMLElement) => void; destroy: () => void };
-type Elements = (options: object) => { checkout: { create: (options: object) => { create: (name: "checkout", options: object) => Element } } };
-const provider = () => (window as { WhopElements?: Elements }).WhopElements;
+type Payments = { create: (name: "payment" | "branding", options: object) => Element; createConfirmationToken: (input: object) => Promise<{ confirmationToken: string }>; destroy: () => void };
+type Elements = (options: object) => { payments: { create: (options: object) => Payments; handleNextAction: (input: { clientSecret: string }) => Promise<{ status: string; redirected: boolean }> }; checkout: { create: (options: object) => { create: (name: "checkout", options: object) => Element } } };
+export const provider = () => (window as { WhopElements?: Elements }).WhopElements;
 
 /** The checkout and its environment, read from the page address the server returned; nothing else is trusted. */
 export function embeddedCheckout(url: string): { id: string; environment: "sandbox" | "production" } | undefined {
@@ -29,7 +31,7 @@ export function embeddedCheckout(url: string): { id: string; environment: "sandb
 }
 
 let loading: Promise<void> | undefined;
-function loadProvider(): Promise<void> {
+export function loadProvider(): Promise<void> {
   if (provider()) return Promise.resolve();
   return (loading ??= new Promise<void>((resolve, reject) => {
     const script = Object.assign(document.createElement("script"), { src: SCRIPT, async: true });
@@ -40,7 +42,7 @@ function loadProvider(): Promise<void> {
   }));
 }
 
-type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string; email?: string; price?: Price; savedCard?: { label?: string }; charge?: "SENT" | "DECLINED" };
+type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string; email?: string; price?: Price; savedCard?: { label?: string }; charge?: "SENT" | "DECLINED"; form?: CardForm };
 const CHECK_EVERY_MS = 4_000;
 /** Fired when any part of the app learns of a confirmed payment, so open cards ask the server again. */
 export const PAYMENT_CONFIRMED = "jassim-payment-confirmed";
@@ -98,6 +100,7 @@ export function EmbeddedPayment({ url, start = false, active = true, words = tru
     return () => window.clearTimeout(timer);
   }, [back]);
   const [otherWay, setOtherWay] = useState(false);
+  const [readyForm, setReadyForm] = useState(false);
   const [sent, setSent] = useState(false);
   const [refused, setRefused] = useState(false);
   const paid = useRef(onPaid);
@@ -156,14 +159,21 @@ export function EmbeddedPayment({ url, start = false, active = true, words = tru
   if (state === "IDLE") return <>{children}{declined}<Button size="sm" variant="gold" onClick={() => setState("LOADING")} data-testid={testId}>ادفع الآن</Button></>;
   if (state === "PAGE")
     return <>{children}{declined}<a onClick={() => setLeft(true)} className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={url} target="_blank" rel="noopener noreferrer" data-testid={testId}>افتح صفحة الدفع الآمنة</a></>;
+  const own = !readyForm && status?.price && status.email ? status.form : undefined;
+  const useReadyForm = () => { setReadyForm(true); setState("LOADING"); };
   return (
     <div className="space-y-2" data-testid="embedded-payment">
       {children}
       {declined}
       {state === "LOADING" && <p role="status" className="text-sm text-muted-foreground">جارٍ تجهيز نموذج الدفع الآمن…</p>}
-      {state === "PAID" && <p role="status" className="text-sm text-muted-foreground">وصل الدفع، وننتظر تأكيده…</p>}
+      {state === "PAID" && <p role="status" className="text-sm text-muted-foreground">أُرسل الدفع، وننتظر تأكيده…</p>}
       {/* The first answer brings the account's email; without an answer the form still opens, with an empty field. */}
-      {asked && <ProviderForm id={id!} environment={environment!} email={status?.email} onReady={() => setState((now) => (now === "LOADING" ? "READY" : now))} onComplete={() => setState("PAID")} onFail={() => setState((now) => (now === "LOADING" ? "PAGE" : now))} />}
+      {asked && own && state !== "PAID" && <>
+        <CardFields form={own} email={status!.email!} checkoutId={id!} label={`ادفع ${status!.price!.label}`} onReady={() => setState((now) => (now === "LOADING" ? "READY" : now))} onComplete={() => setState("PAID")} onFail={useReadyForm}
+          send={(confirmationToken) => api(`/account/payments/${id}/confirm`, "POST", { confirmationToken, priceMinor: status!.price!.minor, currencyCode: status!.price!.currencyCode })} />
+        {state === "READY" && <><p className="text-xs text-muted-foreground">قد تُضاف ضريبة بلدك إن وُجدت.</p><Button size="sm" variant="ghost" onClick={useReadyForm} data-testid="ready-form">طرق دفع أخرى</Button></>}
+      </>}
+      {asked && !own && <ProviderForm id={id!} environment={environment!} email={status?.email} onReady={() => setState((now) => (now === "LOADING" ? "READY" : now))} onComplete={() => setState("PAID")} onFail={() => setState((now) => (now === "LOADING" ? "PAGE" : now))} />}
     </div>
   );
 }

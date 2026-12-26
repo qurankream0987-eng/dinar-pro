@@ -382,10 +382,12 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
 
   /** The card that one finished setup saved, from the provider's own list. */
   async function savedBySetup(checkoutId: string, since: Date) {
-    type Setup = { checkout_configuration_id: string | null; status: string; member_id: string | null; payment_method_id: string | null; payment_method_type: string | null; payment_instrument?: { card?: { brand?: string | null; last4?: string | null } | null } | null };
+    type Setup = { id?: string;  checkout_configuration_id: string | null; status: string; member_id: string | null; payment_method_id: string | null; payment_method_type: string | null; payment_instrument?: { card?: { brand?: string | null; last4?: string | null } | null } | null };
     const query = new URLSearchParams({ account_id: config.accountId, status: "succeeded", created_after: new Date(since.getTime() - 60_000).toISOString(), first: "100" });
-    const found = (await get<{ data?: Setup[] }>(`/setup_intents?${query}`)).data?.find((setup) => setup.checkout_configuration_id === checkoutId && setup.status === "succeeded");
-    if (!found) return undefined;
+    const found = checkoutId.startsWith("sint_")
+      ? await get<Setup>(`/setup_intents/${encodeURIComponent(checkoutId)}`)
+      : (await get<{ data?: Setup[] }>(`/setup_intents?${query}`)).data?.find((setup) => setup.checkout_configuration_id === checkoutId && setup.status === "succeeded");
+    if (found?.status !== "succeeded") return undefined;
     if (!found.member_id || !found.payment_method_id) {
       logger.warn({ event: "whop_saved_card_unusable", member: Boolean(found.member_id), method: Boolean(found.payment_method_id) }, "A saved card came without its references (check the key's permissions)");
       throw new WhopUnavailableError("تعذر حفظ البطاقة الآن");
@@ -403,18 +405,59 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
     return { variantId: variant.id, price: Number(variant.initial_price), currencyCode: variant.currency.toUpperCase(), userId: metadataUser(metadata), metadata: metadata as Record<string, string> };
   }
 
-  /** One charge of a saved card. The key makes a repeated request the same payment. */
-  async function chargeCard(input: { key: string; variantId: string; memberId: string; paymentMethodId: string; metadata: Record<string, string> }): Promise<{ paymentId: string } | "REFUSED" | "UNKNOWN"> {
+  /**
+   * One charge, of a saved card or of what the buyer just typed in the provider's fields. The key makes a
+   * repeated request the same payment. A typed card carries the account's own email from here, so the
+   * provider has no reason to ask the buyer to sign in.
+   */
+  type Paid = { memberId: string; paymentMethodId: string } | { token: string; email: string; checkoutId: string };
+  async function chargeCard(input: { key: string; variantId: string; with: Paid; metadata: Record<string, string> }): Promise<{ paymentId: string; clientSecret?: string } | "REFUSED" | "UNKNOWN"> {
+    const method = "token" in input.with
+      ? { confirmation_token: input.with.token, email: input.with.email, ...returnTo(input.with.checkoutId) }
+      : { member_id: input.with.memberId, payment_method_id: input.with.paymentMethodId };
     let response;
     try {
-      response = await transport({ method: "POST", path: "/payments", idempotencyKey: input.key, body: { account_id: config.accountId, variant_id: input.variantId, member_id: input.memberId, payment_method_id: input.paymentMethodId, metadata: input.metadata } });
+      response = await transport({ method: "POST", path: "/payments", idempotencyKey: input.key, body: { account_id: config.accountId, variant_id: input.variantId, ...method, metadata: input.metadata } });
     } catch {
       return "UNKNOWN";
     }
     noteRefusal(response, undefined, false);
     if ([400, 401, 402, 403, 404, 422].includes(response.status)) return "REFUSED";
-    const id = (response.json as { id?: string } | null)?.id;
-    return response.status < 300 && id?.startsWith("pay_") ? { paymentId: id } : "UNKNOWN";
+    const { id, client_secret: secret } = (response.json ?? {}) as { id?: string; client_secret?: string | null };
+    return response.status < 300 && id?.startsWith("pay_") ? { paymentId: id, ...(secret ? { clientSecret: secret } : {}) } : "UNKNOWN";
+  }
+
+  /** The chat's address, for a bank step that leaves it. */
+  function returnTo(checkoutId?: string) {
+    if (!config.redirectUrl) return {};
+    const url = new URL(config.redirectUrl);
+    if (checkoutId) url.searchParams.set("pay", checkoutId);
+    return { return_url: url.href };
+  }
+
+  /** How far a typed card's payment got. `clientSecret` lets the buyer's page finish a bank step; it opens this one payment only. */
+  async function paymentStep(paymentId: string): Promise<{ state: "PAID" | "PROCESSING" | "DECLINED" | "ACTION"; clientSecret?: string }> {
+    const path = `/payments/${encodeURIComponent(paymentId)}`;
+    const step = await get<{ status: string; last_payment_error?: object | null }>(`${path}/status`);
+    if (step.status === "succeeded") return { state: "PAID" };
+    if (step.status === "canceled" || (step.status === "requires_confirmation" && step.last_payment_error)) return { state: "DECLINED" };
+    if (step.status !== "requires_action") return { state: "PROCESSING" };
+    const secret = (await get<{ client_secret?: string | null }>(path)).client_secret;
+    return secret ? { state: "ACTION", clientSecret: secret } : { state: "PROCESSING" };
+  }
+
+  /** Saves a card typed in the provider's fields; nothing is charged. */
+  async function saveTypedCard(input: { userId: string; token: string; email: string }) {
+    let response;
+    try {
+      response = await transport({ method: "POST", path: "/setup_intents", idempotencyKey: `jassim-card-${createHash("sha256").update(input.token).digest("hex").slice(0, 40)}`, body: { account_id: config.accountId, confirmation_token: input.token, email: input.email, metadata: { kind: "JASSIM_CARD", jassim_user_id: input.userId }, ...returnTo() } });
+    } catch {
+      throw new WhopUnavailableError("تعذر الوصول إلى مزوّد الدفع");
+    }
+    noteRefusal(response, undefined, false);
+    const { id, client_secret: secret } = (response.json ?? {}) as { id?: string; client_secret?: string | null };
+    if (response.status >= 300 || !id?.startsWith("sint_")) throw new WhopUnavailableError("تعذر حفظ البطاقة الآن");
+    return { setupId: id, ...(secret ? { clientSecret: secret } : {}) };
   }
 
   /** The charge runs in the background at the provider; most are decided within a few seconds. */
@@ -611,7 +654,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
     return recordOnly(verified.id, type, digest, "IGNORED", "UNHANDLED_EVENT_TYPE");
   }
 
-  return { provider, receive, createPromotionCheckout, promotionCheckoutUrl, openCardSetup, savedBySetup, checkoutForCharge, chargeCard, chargeState, deleteCard, config: { accountId: config.accountId, environment: config.environment } };
+  return { provider, receive, createPromotionCheckout, promotionCheckoutUrl, openCardSetup, savedBySetup, checkoutForCharge, chargeCard, chargeState, paymentStep, saveTypedCard, deleteCard, config: { accountId: config.accountId, environment: config.environment } };
 }
 
 // ─── Installation (server code only; never from a request) ──────────────────────────────────────
