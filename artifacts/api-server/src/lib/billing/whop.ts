@@ -200,7 +200,19 @@ export type WhopPromotionEvent = {
   accountId: string;
 };
 
+/** The owner's choice of what the payment form offers; the provider orders them itself. */
+const PAYMENT_METHODS = { enabled: ["card", "apple_pay", "google_pay", "paypal", "paypal_express"], disabled: [], include_platform_defaults: false };
+
 export function createWhopAdapter(config: WhopConfig, transport: WhopTransport = fetchWhopTransport(config)) {
+  /** Opens a checkout with our short list of methods. If the provider refuses the list, buying still works without it. */
+  async function openCheckout(idempotencyKey: string, body: Record<string, unknown>) {
+    const request = { method: "POST" as const, path: "/checkout_configurations" };
+    const response = await transport({ ...request, idempotencyKey, body: { ...body, payment_method_configuration: PAYMENT_METHODS } });
+    if (response.status !== 400 && response.status !== 422) return response;
+    logger.warn({ event: "whop_payment_methods_refused", status: response.status }, "Payment method list refused; checkout opened without it");
+    return transport({ ...request, idempotencyKey: `${idempotencyKey}-any`, body });
+  }
+
   async function get<T>(path: string): Promise<T> {
     let response;
     try {
@@ -260,12 +272,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
       if (!subscription || !whopPlan) throw Object.assign(new Error("هذه الخطة غير مربوطة لدى مزوّد الدفع"), { status: 503, code: "WHOP_PLAN_NOT_MAPPED", expose: true });
       let response;
       try {
-        response = await transport({
-          method: "POST",
-          path: "/checkout_configurations",
-          idempotencyKey: `jassim-${idempotencyKey}`,
-          body: { variant_id: whopPlan, metadata: { jassim_subscription_id: subscriptionId, jassim_user_id: subscription.userId, jassim_plan: planId }, ...(returnUrl ?? config.redirectUrl ? { redirect_url: returnUrl ?? config.redirectUrl } : {}) },
-        });
+        response = await openCheckout(`jassim-${idempotencyKey}`, { variant_id: whopPlan, metadata: { jassim_subscription_id: subscriptionId, jassim_user_id: subscription.userId, jassim_plan: planId }, ...(returnUrl ?? config.redirectUrl ? { redirect_url: returnUrl ?? config.redirectUrl } : {}) });
       } catch {
         throw new WhopUnavailableError("تعذر الوصول إلى مزوّد الدفع");
       }
@@ -303,11 +310,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
     const major = input.priceMinor / 10 ** input.scale;
     let response;
     try {
-      response = await transport({
-        method: "POST",
-        path: "/checkout_configurations",
-        idempotencyKey: `jassim-${extra ? "extra" : "promotion"}-${input.promotionId}`,
-        body: {
+      response = await openCheckout(`jassim-${extra ? "extra" : "promotion"}-${input.promotionId}`, {
           plan: {
             company_id: config.accountId,
             currency: input.currencyCode.toLowerCase(),
@@ -317,7 +320,6 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
           },
           metadata: { ...(extra ? { kind: "JASSIM_EXTRA", jassim_extra_id: input.promotionId } : { kind: "JASSIM_PROMOTION", jassim_promotion_id: input.promotionId }), jassim_user_id: input.userId },
           ...(config.redirectUrl ? { redirect_url: config.redirectUrl } : {}),
-        },
       });
     } catch {
       throw new WhopUnavailableError("تعذر الوصول إلى مزوّد الدفع");

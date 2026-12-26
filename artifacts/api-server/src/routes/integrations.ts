@@ -157,7 +157,9 @@ router.get("/account/payments/:checkoutId", requireAuth, async (req, res) => {
   const checkoutId = z.string().regex(/^ch_[A-Za-z0-9]{1,80}$/).parse(req.params.checkoutId);
   const status = await paymentStatus(req.actor!.id, checkoutId);
   if (!status) throw Object.assign(new Error("عملية الدفع غير موجودة"), { status: 404, code: "PAYMENT_NOT_FOUND", expose: true });
-  res.set("Cache-Control", "no-store").json(status);
+  // The buyer's own confirmed email fills the payment form; it leaves only while there is something to pay.
+  const { email, emailVerifiedAt } = req.actor!;
+  res.set("Cache-Control", "no-store").json({ ...status, ...(status.state === "PENDING" && email && emailVerifiedAt ? { email } : {}) });
 });
 
 /** The return page asks the server; `?checkout=` in the URL is only a pointer, never proof of payment. */
