@@ -4,7 +4,6 @@ import { api } from "@/account/Account";
 import { Button } from "@/ui/Button";
 import { ConnectAgreements } from "@/features/ConnectAgreements";
 import { CONNECT_MCP_CATALOG_TOOL, CONNECT_MCP_CATALOG_INPUT_SHA256, ConnectCatalogReceiptSchema, CONNECT_PARTICIPATION_MODES, CONNECT_PARTICIPATION_MODE_LABELS, type ConnectParticipationMode } from "@workspace/api-zod/connect-platform";
-import { ConnectServices, ConnectServiceTools } from "@/features/ConnectServices";
 import { ConnectOAuthControls } from "@/features/ConnectOAuthControls";
 import { ConnectTeam, ConnectReadOnlyCatalog } from "@/features/ConnectTeam";
 import { ConnectDiagnosticsPanel } from "@/features/ConnectDiagnostics";
@@ -410,7 +409,10 @@ export default function ConnectPage() {
               </div>
             ))}
           </section>
-          <ConnectServices key={`services-${partner.id}`} partnerId={partner.id} sites={partner.sites} busy={busy} run={run} />
+          <p className="rounded-xl border p-4">
+            خدمات شركتك (التوصيل والحجوزات والطلبات) ومفتاح نظامها تُدار من المحادثة:{" "}
+            <Link href={`/ai?ask=${encodeURIComponent("خدمات شركتي")}`} className="font-semibold text-primary underline" data-testid="connect-services-in-chat">افتح بطاقة خدمات شركتي</Link>
+          </p>
           <section className="space-y-3 rounded-2xl border border-border/85 bg-card/95 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_12px_28px_-14px_rgba(0,0,0,0.18)] md:p-5">
             <h2 className="font-bold">ربط كتالوج خارجي</h2>
             <p>
@@ -501,9 +503,6 @@ export default function ConnectPage() {
                   {i.name} — {i.status}
                 </h3>
                 <p className="break-words">{i.capabilities.join("، ")}</p>
-                {i.kind === "API" && i.mode === "LIVE" && (i.status === "APPROVED"
-                  ? <ConnectServiceTools integrationId={i.id} partnerId={partner.id} revision={i.revision} manual={!i.endpointUrl} />
-                  : i.status === "PENDING_REVIEW" && <p role="status">بانتظار مراجعة جاسم. بعد الاعتماد تظهر هنا خطوات ربط خدماتك.</p>)}
                 {(i.kind === "OAUTH" || Boolean(i.config?.oauth)) && i.status === "APPROVED" && i.endpointUrl && <ConnectOAuthControls integrationId={i.id} revision={i.revision} endpoint={i.endpointUrl} />}
                 <div className="flex flex-wrap gap-2">
                   {i.status === "APPROVED" && (

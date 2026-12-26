@@ -22,7 +22,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq } from "drizzle-orm";
-import { businessProfiles, connectOffers, connectPartners, db } from "@workspace/db";
+import { businessProfiles, connectOffers, connectPartners, connectSites, db } from "@workspace/db";
 import { CONNECT_EXTERNAL_PURCHASE_MODES, CONNECT_INTERNAL_SALE_MODES, type ConnectParticipationMode } from "@workspace/api-zod/connect-platform";
 import { linkFlowReady, linkIntroSurface, serviceIntroSurface } from "../connect/link-flow";
 import { partnerView } from "../connect/partners";
@@ -49,9 +49,11 @@ const JOIN_VERB = /(?:^|\s)(?:اريد|ابي|ابغي|ابغى|بدي|ودي|ف
 /** «عندي شركة توصيل وأريد أربطها»: linking a company's system. «سجّل شركة توصيل باسم …» stays with driver-turn.ts. */
 const SERVICE_COMPANY = /(?:^|\s)(?:ل|ب)?(?:شرك[هة]|شركتي|مكتب|مكتبي)\s+(?:(?:لل|ال)?(?:توصيل|شحن|نقل|طرود|خدمات)|لتوصيل|لشحن)/u;
 const SERVICE_VERB = /(?:^|\s)و?(?:ا?ربط|اربطها|نربطها?|ربطها?)(?:\s|$)/u;
+/** «خدمات شركتي», «أضف خدمة لشركتي»: the company's own services card (its key, its tools, what it opens to customers). */
+const SERVICES = /^(?:جاسم\s+)?(?:(?:اريد|ابي|ابغي|ابغى|بدي)\s+)?(?:(?:اعرض|افتح|ادر|ادار[هة]|اربط|وريني)\s+(?:لي\s+)?)?(?:(?:خدمات|نظام|ادوات)\s+(?:شركتي|مكتبي)|(?:اضف|اضاف[هة]|ضيف)\s+خدم[هة]\s+(?:ل|الى\s+)(?:شركتي|مكتبي))(?:\s+(?:في|على|ب|مع)\s*(?:جاسم|كونكت|جاسم كونكت))?$/u;
 export function connectServiceIntent(message: string): boolean {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
-  return text.length < 90 && SERVICE_COMPANY.test(text) && SERVICE_VERB.test(text) && !/سا[يئ]ق/u.test(text);
+  return SERVICES.test(text) || text.length < 90 && SERVICE_COMPANY.test(text) && SERVICE_VERB.test(text) && !/سا[يئ]ق/u.test(text);
 }
 
 /** «اربط متجري», «أريد ربط متجري»: the owner's own store without its address yet; with an address it is a link to read. */
@@ -99,6 +101,15 @@ export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | 
 
 const dayLabel = (date: Date) => date.toLocaleDateString("ar-u-nu-latn", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 
+/** The account owns a business here with a site whose ownership is proven now. */
+async function ownsProvenSite(actorId: string, marketId: string): Promise<boolean> {
+  const [row] = await db.select({ id: connectSites.id }).from(connectSites)
+    .innerJoin(connectPartners, eq(connectPartners.id, connectSites.partnerId))
+    .innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId))
+    .where(and(eq(businessProfiles.ownerUserId, actorId), eq(connectPartners.marketId, marketId), eq(connectSites.status, "VERIFIED"))).limit(1);
+  return Boolean(row);
+}
+
 /**
  * The account asks Jassim for Connect (owner decision 2026-12-22): a signed-in account without
  * Go/Pro gets its one three-day trial now; a guest is asked to register; a finished trial is told
@@ -106,17 +117,24 @@ const dayLabel = (date: Date) => date.toLocaleDateString("ar-u-nu-latn", { day: 
  */
 export async function connectJoinTurn(input: { actorId?: string; market: Market; message?: string }): Promise<Turn> {
   const service = Boolean(input.message && connectServiceIntent(input.message));
+  const proven = service && Boolean(input.actorId) && (await ownsProvenSite(input.actorId!, input.market.id));
   const inChat = !service && linkFlowReady();
   // The card with the link field comes with the answer. A bare link sent next is read as that link; any other message is ordinary talk.
   const withLinkCard = (turn: Turn): Turn => {
-    if (service) return { ...turn, result: { ...turn.result, displaySurface: serviceIntroSurface() } as ToolResult };
+    if (service) {
+      const result = turn.result as Turn["result"] & { advice?: object };
+      // A company whose site is proven works in the services card; before that its first step is the site's link.
+      return { ...turn, result: { ...result, ...(proven
+        ? { advice: { ...result.advice, connectServices: true } }
+        : { advice: { ...result.advice, ...(linkFlowReady() ? { linkAwaitingUrl: true } : {}) }, displaySurface: serviceIntroSurface() }) } as ToolResult };
+    }
     if (!inChat) return turn;
     const result = turn.result as Turn["result"] & { advice?: object };
     return { ...turn, result: { ...result, advice: { ...result.advice, linkAwaitingUrl: true }, displaySurface: linkIntroSurface() } as ToolResult };
   };
   if (!input.actorId) return advice("سجّل حسابًا في جاسم أولًا، ثم اطلب مني جاسم كونكت لتحصل على تجربة مجانية ثلاثة أيام. لم يُنشأ شيء.");
   const before = await connectAccess(input.actorId, input.market);
-  const open = service ? "سجّل شركتك في كونكت، وبعد موافقتك واعتمادها يقترحها جاسم على من يحتاج خدمتها." : inChat ? "ضع رابط متجرك في البطاقة لأفحصه، أو أكمل حديثك معي في أي شيء." : "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
+  const open = proven ? "من هذه البطاقة تضيف خدمات شركتك، وتحفظ مفتاح نظامك، وتختار ما تفتحه للزبائن." : service ? "ابدأ برابط موقع شركتك، وبعد موافقتك واعتمادها يقترحها جاسم على من يحتاج خدمتها." : inChat ? "ضع رابط متجرك في البطاقة لأفحصه، أو أكمل حديثك معي في أي شيء." : "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
   if (before.via === "GATE_OFF") return withLinkCard(advice(`جاسم كونكت مفتوح لحسابك الآن. ${open}`));
   if (before.via === "PLAN") return withLinkCard(advice(`اشتراكك في جاسم جو أو جاسم برو يشمل جاسم كونكت. ${open}`));
   if (before.via === "TRIAL") return withLinkCard(advice(`تجربتك المجانية لجاسم كونكت مستمرة حتى ${dayLabel(before.endsAt)}. ${open}`));
@@ -147,7 +165,7 @@ async function profileTurn(partnerId: string, lead?: string): Promise<Turn> {
         const inputs = offer.inputs.length ? ` — يحتاج: ${offer.inputs.map((slot) => `${SLOT_LABELS[slot]}${offer.requiredInputs.includes(slot) ? "" : " (اختياري)"}`).join("، ")}` : "";
         return `${index + 1}. ${offer.label}${via}${inputs}`;
       })
-    : ["لا يقدّم نشاطك شيئًا عبر جاسم كونكت بعد: اعتمد أدوات موصلك وامنحها الصلاحيات من صفحة جاسم كونكت."];
+    : ["لا يقدّم نشاطك شيئًا عبر جاسم كونكت بعد: اكتب «خدمات شركتي» لتربط نظامك وتفتح خدماته."];
   const hint = profile.kindHint;
   const hintLine = hint.source === "OWNER" ? `نوع نشاطك: «${hint.label}» (ثبّتّه أنت).` : `أقترح أن نوع نشاطك «${hint.label}». أكّده أو غيّره.`;
   const options = [
