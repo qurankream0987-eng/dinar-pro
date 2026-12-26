@@ -83,3 +83,14 @@ test("Resend sends only to allowlisted staging addresses using the configured se
   assert.equal(body.to, "qa@example.test");
   assert.equal(body.from, "jassim@example.test");
 });
+
+test("production writes to any address only with its own switch; the switch does not widen acceptance", async () => {
+  const mail = { to: "customer@example.test", subject: "test", text: "test", html: "<p>test</p>", idempotencyKey: "email-prod-switch" };
+  let calls = 0;
+  const post = (async () => { calls += 1; return new Response(JSON.stringify({ id: "re_ok" }), { status: 200 }); }) as typeof fetch;
+  const code = (expected: string) => (error: unknown) => error instanceof ResendEmailError && error.code === expected;
+  await assert.rejects(sendResendEmail(mail, { ...stagingEnv, DINAR_EMAIL_PRODUCTION: "true" }, post), code("RESEND_STAGING_RECIPIENT_NOT_ALLOWED"));
+  assert.equal(calls, 0);
+  assert.deepEqual(await sendResendEmail(mail, { ...stagingEnv, DINAR_DEPLOYMENT_ENV: "production", DINAR_EMAIL_PRODUCTION: "true" }, post), { providerMessageId: "re_ok" });
+  assert.equal(calls, 1);
+});
