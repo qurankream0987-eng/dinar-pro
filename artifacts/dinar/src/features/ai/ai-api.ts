@@ -127,6 +127,7 @@ export type AiUiBlock = {
     draftStep?: string;
     /** Block F1 server-built draft review and seller insight. */
     draftReview?: unknown;
+    quotaOffer?: unknown;
     sellerInsight?: unknown;
     /** Block F2 comparison and purchase review. */
     comparison?: unknown;

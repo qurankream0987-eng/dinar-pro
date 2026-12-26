@@ -217,29 +217,7 @@ export function plansSurface(plans: Plans): ComposedSurfaceInput {
     size: "WIDE",
     testId: "ai-plans",
     sections: [
-      { type: "header", title: "باقات جاسم", subtitle: "القدرات نفسها في كل الباقات؛ الفرق في سعة الاستخدام.", icon: "SPARKLE" },
-      // D1: the three public plans as one facts list (the tier grid above stays the only options grid).
-      ...(plans.publicPlans?.length
-        ? [
-            { type: "text" as const, text: "خطط جاسم: جو وبرو لحسابك الشخصي، وبزنس لنشاط تجاري موثّق." },
-            {
-              type: "facts" as const,
-              rows: plans.publicPlans.map((plan) => ({
-                label: `${plan.name}${plan.current ? " (خطتك)" : ""} — ${plan.statusLabel}`,
-                value: (plan.marketPriceLabel ?? plan.referencePriceLabel).slice(0, 120),
-                testId: "dinar-plan",
-              })),
-            },
-            ...plans.publicPlans.filter((plan) => plan.requiresVerifiedBusiness).map((plan) => ({ type: "text" as const, muted: true, text: plan.eligibilityNote })),
-            ...(plans.publicPlansNote ? [{ type: "text" as const, muted: true, text: plans.publicPlansNote }] : []),
-            {
-              type: "actions" as const,
-              items: plans.publicPlans
-                .filter((plan) => !plan.current)
-                .map((plan) => ({ kind: "SEND" as const, label: `مراجعة ${plan.name}`, message: plan.planCode === "DINAR_BUSINESS" ? "أبي أشترك في بزنس" : `اشترك في ${plan.planCode === "DINAR_PRO" ? "Pro" : "Go"}`, emphasis: "SECONDARY" as const })),
-            },
-          ]
-        : []),
+      { type: "header", title: "باقات جاسم", subtitle: "اختر ما يناسبك، وابدأ في دقيقة.", icon: "SPARKLE" },
       {
         type: "options",
         label: "الباقات",
@@ -251,13 +229,10 @@ export function plansSurface(plans: Plans): ComposedSurfaceInput {
           subtitleMuted: !(tier.priceConfigured && tier.priceLabel),
           badge: tier.current ? { label: "باقتك", tone: "GOLD" as const } : undefined,
           highlighted: tier.current,
-          facts: [
-            ...tier.allowances.filter((item) => item.value > 0).map((item) => ({ label: item.label, value: number(item.value), ltr: true })),
-            { label: "سعة المعالجة (رموز)", value: number(tier.tokens), ltr: true },
-          ].slice(0, 8),
+          benefits: tier.benefits,
           actions:
             !tier.current && tier.tier !== "FREE" && tier.priceConfigured
-              ? [{ kind: "SEND" as const, label: `مراجعة ${tier.label}`, message: `اشترك في ${tier.tier === "BUSINESS_PRO" ? "Pro" : "Go"}`, emphasis: "SECONDARY" as const }]
+              ? [{ kind: "SEND" as const, label: `اشترك في ${tier.tier === "BUSINESS_PRO" ? "Pro" : "Go"}`, message: `اشترك في ${tier.tier === "BUSINESS_PRO" ? "Pro" : "Go"}`, emphasis: tier === plans.tiers.find((item) => !item.current && item.tier !== "FREE" && item.priceConfigured) ? "PRIMARY" as const : "SECONDARY" as const, testId: "plan-subscribe" }]
               : undefined,
           testId: "ai-plan",
         })),
@@ -265,7 +240,6 @@ export function plansSurface(plans: Plans): ComposedSurfaceInput {
       { type: "text", muted: true, text: plans.sameCapabilities },
       { type: "notice", tone: plans.billing.status === "NOT_CONNECTED" ? "INFO" : "NEUTRAL", text: plans.billing.note, testId: "ai-plans-billing" },
       { type: "text", muted: true, text: plans.renewalNote },
-      ...(plans.provisional ? [{ type: "text" as const, muted: true, text: "الحدود المعروضة مؤقتة وغير معتمدة نهائيًا." }] : []),
       { type: "actions", items: [{ kind: "SEND", label: "كم بقي من حصتي؟", message: "كم بقي من حصتي؟", emphasis: "SECONDARY", testId: "plans-show-usage" }] },
     ],
   };

@@ -16,6 +16,7 @@ import { accountExtraGrants, accountExtraPurchases, billingWebhookEvents, db, us
 import type { AiPlanTier } from "./ai-usage-policy";
 import { aiPlanFor } from "./business";
 import { logger } from "./logger";
+import { paymentsClosedBeforeLegal } from "./sandbox-payments";
 import { READING_CHARS, mediaLeft, returnMedia, takeMedia, voiceSavingsEnabled, type CountedKind } from "./media-usage";
 import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { getSubscriptionBillingProvider } from "./subscription-billing";
@@ -73,7 +74,7 @@ function provider() {
 }
 /** Each extra is sold only while the limit it raises is on: nobody pays for what is already unlimited. */
 const offered = (product: ExtraProduct, tier: AiPlanTier, market: Market) =>
-  paidExtrasEnabled() && market.operationMode !== "PRE_LEGAL" && Boolean(provider()?.payments.currencies.has(PRODUCTS[product].currencyCode) || (product === "VOICE_TOPUP" && provider())) &&
+  paidExtrasEnabled() && !paymentsClosedBeforeLegal(market) && Boolean(provider()?.payments.currencies.has(PRODUCTS[product].currencyCode) || (product === "VOICE_TOPUP" && provider())) &&
   (product === "VOICE_TOPUP" ? voiceSavingsEnabled() && PRODUCTS.VOICE_TOPUP.tiers!.includes(tier) : listingLimitsEnabled() && market.currencyCode === PRODUCTS.EXTRA_LISTINGS.currencyCode);
 
 /** The «extras» part of the usage card; undefined when neither switch is on. */
@@ -96,6 +97,22 @@ export async function extrasView(userId: string, market: Market, now = new Date(
   };
 }
 
+/** What an account whose allowance ended can buy now: the top-up for subscribers, and the plans above its own. */
+export async function quotaOfferView(userId: string, market: Market) {
+  const { tier } = await aiPlanFor(userId, market);
+  const offers = ((await extrasView(userId, market))?.offers ?? []).filter((offer) => offer.product === "VOICE_TOPUP");
+  const upgrades = [...(tier === "FREE" ? ["Go"] : []), ...(tier === "BUSINESS_PRO" ? [] : ["Pro"])];
+  return offers.length || upgrades.length ? { offers, upgrades } : undefined;
+}
+
+/** The same for a seller who used this month's listings: more listings, and the plans above. Nothing while some are left. */
+export async function listingQuotaOffer(userId: string, market: Market) {
+  const view = await extrasView(userId, market);
+  if (view?.listings?.left !== 0) return undefined;
+  const upgrades = (await quotaOfferView(userId, market))?.upgrades ?? [];
+  return { offers: view.offers.filter((offer) => offer.product === "EXTRA_LISTINGS"), upgrades };
+}
+
 async function toppedUpTwoMonths(userId: string, now: Date) {
   const rows = await db.select({ paidAt: accountExtraPurchases.paidAt }).from(accountExtraPurchases)
     .where(and(eq(accountExtraPurchases.userId, userId), eq(accountExtraPurchases.product, "VOICE_TOPUP"), eq(accountExtraPurchases.status, "PAID"), gte(accountExtraPurchases.paidAt, monthStart(now, 1))));
@@ -108,7 +125,7 @@ export async function startExtraCheckout(input: { userId: string; market: Market
   if (!paidExtrasEnabled()) throw fail(404, "هذه الإضافة غير متاحة الآن.", "EXTRAS_DISABLED");
   const billing = provider();
   if (!billing) throw fail(503, "الدفع غير موصول الآن؛ لم يُخصم شيء.", "BILLING_PROVIDER_NOT_CONNECTED");
-  if (input.market.operationMode === "PRE_LEGAL") throw fail(409, "الدفع الإلكتروني غير متاح في هذا السوق قبل اكتمال الاعتماد القانوني", "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS");
+  if (paymentsClosedBeforeLegal(input.market)) throw fail(409, "الدفع الإلكتروني غير متاح في هذا السوق قبل اكتمال الاعتماد القانوني", "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS");
   const [buyer] = await db.select({ country: users.accountCountry }).from(users).where(eq(users.id, input.userId));
   if (buyer?.country && !billing.subscriptions.supportsBuyerCountry(buyer.country)) throw fail(403, "الدفع غير متاح في بلدك حاليًا.", "PAYMENT_PROVIDER_COUNTRY_UNSUPPORTED");
   const { tier } = await aiPlanFor(input.userId, input.market);

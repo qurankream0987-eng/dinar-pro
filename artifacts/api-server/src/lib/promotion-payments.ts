@@ -33,6 +33,7 @@ import { getCommercialPolicy } from "./commercial-policy";
 import { assertMarketLegalCapability } from "./d16-readiness";
 import { logger } from "./logger";
 import { isPaidAdsPaymentsEnabled } from "./promotion-policy";
+import { sandboxPaymentsEnabled } from "./sandbox-payments";
 import {
   effectiveProduct,
   expireStalePromotions,
@@ -68,11 +69,11 @@ export async function promotionPaymentAvailability(market: Market, tx: any = db)
   const policy = await getCommercialPolicy(market.id, tx);
   const provider = promotionBillingProvider(policy.advertisingBillingProvider);
   if (!provider) return { available: false, code: "PROVIDER_NOT_CONNECTED", reason: "مزود الدفع غير موصول" };
-  if (policy.advertisingBillingActivation !== "PROVIDER_DIRECT") return { available: false, code: "POLICY_DISABLED", reason: "الدفع للترويج غير مفعّل في هذا السوق" };
+  if (policy.advertisingBillingActivation !== "PROVIDER_DIRECT" && !sandboxPaymentsEnabled()) return { available: false, code: "POLICY_DISABLED", reason: "الدفع للترويج غير مفعّل في هذا السوق" };
   if (!provider.currencies.has(market.currencyCode))
     return { available: false, code: "CURRENCY_UNSUPPORTED", reason: "الدفع الإلكتروني للترويج غير متاح بعملة هذا السوق" };
   try {
-    await assertMarketLegalCapability(market.id, "ELECTRONIC_PAYMENT", tx);
+    if (!sandboxPaymentsEnabled()) await assertMarketLegalCapability(market.id, "ELECTRONIC_PAYMENT", tx);
   } catch {
     return { available: false, code: "MARKET_NOT_APPROVED", reason: "الدفع الإلكتروني غير متاح في هذا السوق قبل اكتمال الاعتماد القانوني" };
   }

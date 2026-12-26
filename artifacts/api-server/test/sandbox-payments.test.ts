@@ -1,0 +1,103 @@
+/** Test payments on Acceptance (PURE MOCK of the provider: no network, no money). */
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { accountExtraPurchases, businessSubscriptions, conversations, db, markets, pool, promotionProducts, users } from "@workspace/db";
+import { executeCommerceTurn } from "../src/ai/commerce-turn";
+import { plansCardPrompt, plansCardView } from "../src/ai/usage-turn";
+import { installWhopBilling, type WhopTransport } from "../src/lib/billing/whop";
+import { businessPlans } from "../src/lib/business";
+import { extrasView, quotaOfferView, startExtraCheckout } from "../src/lib/paid-extras";
+import { promotionPaymentAvailability } from "../src/lib/promotion-payments";
+import { isPaidAdsPaymentsEnabled } from "../src/lib/promotion-policy";
+import { ensureSandboxPlans, sandboxPaymentsEnabled } from "../src/lib/sandbox-payments";
+import { startSubscriptionCheckout } from "../src/lib/subscription-checkout";
+import { normalizeCommercial } from "../../dinar/src/features/ai/commercial-types";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+
+requireSafeReplitDevelopmentDatabase("BDINAR_SC06_ACCEPTANCE");
+const SANDBOX = { DINAR_SANDBOX_PAYMENTS: "true", DINAR_DEPLOYMENT_ENV: "staging", DINAR_WHOP_ENVIRONMENT: "sandbox" };
+const [jordan] = await db.select().from(markets).where(eq(markets.id, "JO"));
+const market = { ...jordan!, operationMode: "PRE_LEGAL" } as any;
+const userId = randomUUID();
+await db.insert(users).values({ id: userId, displayName: "مشترٍ تجريبي", normalizedPhone: `+96279${Math.floor(1_000_000 + Math.random() * 8_999_999)}`, passwordHash: "x", activeMarketId: "JO", phoneCountryCode: "+962", accountCountry: "JO", phoneNumber: `079${Math.floor(1_000_000 + Math.random() * 8_999_999)}` } as any);
+const plansBefore = await db.select({ id: promotionProducts.id, enabled: promotionProducts.enabled }).from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.productType, "DINAR_BUSINESS")));
+await db.update(promotionProducts).set({ enabled: false }).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.productType, "DINAR_BUSINESS")));
+const sent: any[] = [];
+const transport: WhopTransport = async ({ body }) => { sent.push(body); return { status: 201, json: { id: `ch_${sent.length}`, purchase_url: `https://sandbox.whop.com/checkout/ch_${sent.length}` } }; };
+const uninstall = installWhopBilling({ environment: "sandbox", apiKey: "test-key-not-real", webhookSecret: `ws_${"ab12".repeat(16)}`, accountId: "biz_JassimTest", plans: { DINAR_GO: "plan_Go1", DINAR_PRO: "plan_Pro1" } }, transport);
+Object.assign(process.env, { DINAR_LISTING_LIMITS: "true", DINAR_PAID_EXTRAS: "true", DINAR_VOICE_SAVINGS: "true", BDINAR_PROMOTIONS_ENABLED: "true" });
+beforeEach(() => { for (const key of Object.keys(SANDBOX)) delete process.env[key]; });
+after(async () => {
+  uninstall();
+  await db.delete(accountExtraPurchases).where(eq(accountExtraPurchases.userId, userId));
+  await db.delete(businessSubscriptions).where(eq(businessSubscriptions.userId, userId));
+  await db.delete(conversations).where(eq(conversations.ownerUserId, userId));
+  await db.delete(promotionProducts).where(eq(promotionProducts.id, "sandbox-dinar-go-jo"));
+  await db.delete(promotionProducts).where(eq(promotionProducts.id, "sandbox-dinar-pro-jo"));
+  for (const plan of plansBefore) await db.update(promotionProducts).set({ enabled: plan.enabled }).where(eq(promotionProducts.id, plan.id));
+  await db.delete(users).where(eq(users.id, userId));
+  await pool.end();
+});
+
+test("SP-1 only a staging deployment on Whop's Sandbox opens test payments", () => {
+  assert.equal(sandboxPaymentsEnabled(SANDBOX), true);
+  for (const wrong of [{ DINAR_SANDBOX_PAYMENTS: "" }, { DINAR_DEPLOYMENT_ENV: "production" }, { DINAR_DEPLOYMENT_ENV: undefined }, { DINAR_WHOP_ENVIRONMENT: "production" }, { DINAR_WHOP_ENVIRONMENT: undefined }])
+    assert.equal(sandboxPaymentsEnabled({ ...SANDBOX, ...wrong }), false, JSON.stringify(wrong));
+});
+
+test("SP-2 without it every payment stays refused before legal approval and no plan is added", async () => {
+  assert.deepEqual(await ensureSandboxPlans("JO"), []);
+  assert.deepEqual((await extrasView(userId, market))!.offers, []);
+  await assert.rejects(startExtraCheckout({ userId, market, product: "EXTRA_LISTINGS" }), { code: "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS" });
+  assert.equal(isPaidAdsPaymentsEnabled(), false);
+  assert.equal(sent.length, 0);
+});
+
+test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all reach the Sandbox page", async () => {
+  Object.assign(process.env, SANDBOX);
+  assert.deepEqual(await ensureSandboxPlans("JO"), ["DINAR_GO", "DINAR_PRO"]);
+  assert.deepEqual(await ensureSandboxPlans("JO"), [], "added once");
+  const plans = await businessPlans(market);
+  const go = plans.find((plan) => plan.planCode === "DINAR_GO")!;
+  const [row] = await db.select().from(promotionProducts).where(eq(promotionProducts.id, go.id));
+  assert.deepEqual([row!.priceMinor, row!.currencyCode, row!.durationDays], [1_000, "USD", 30]);
+
+  const listings = await startExtraCheckout({ userId, market, product: "EXTRA_LISTINGS" });
+  assert.match(listings.checkoutUrl, /^https:\/\/sandbox\.whop\.com\//);
+  assert.deepEqual([sent.at(-1).plan.initial_price, sent.at(-1).plan.currency], [1, "jod"]);
+  assert.deepEqual(await quotaOfferView(userId, market), { offers: [], upgrades: ["Go", "Pro"] }, "the top-up is for subscribers");
+
+  const started = await startSubscriptionCheckout({ actorId: userId, market, planId: go.id, idempotencyKey: `sp-${randomUUID()}` });
+  assert.equal(sent.at(-1).variant_id, "plan_Go1");
+  assert.match(started.checkout.checkoutUrl, /^https:/);
+  await db.update(businessSubscriptions).set({ status: "ACTIVE", currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 86_400_000 * 20) }).where(eq(businessSubscriptions.id, started.subscriptionId));
+  const offer = await quotaOfferView(userId, market);
+  assert.deepEqual([offer!.offers.map((item) => item.product), offer!.upgrades], [["VOICE_TOPUP"], ["Pro"]]);
+  await startExtraCheckout({ userId, market, product: "VOICE_TOPUP" });
+  assert.deepEqual([sent.at(-1).plan.initial_price, sent.at(-1).plan.currency], [5, "usd"]);
+  await db.delete(businessSubscriptions).where(eq(businessSubscriptions.userId, userId));
+
+  assert.equal((await promotionPaymentAvailability(market)).available, true);
+});
+
+test("SP-4 «اشترك في Go» with the provider connected opens the review with its confirm button, and the cards carry no quota numbers", async () => {
+  Object.assign(process.env, SANDBOX);
+  await ensureSandboxPlans("JO");
+  const conversationId = randomUUID();
+  await db.insert(conversations).values({ id: conversationId, ownerUserId: userId, marketId: "JO", kind: "AI", title: "اشتراك" });
+  const turn = await executeCommerceTurn({ message: "اشترك في Go", conversationId, actorId: userId, market } as any);
+  const commerce = (turn!.result as any).commerce;
+  assert.equal(commerce.view, "BUSINESS_PLAN_REVIEW");
+  assert.equal(commerce.action.status, "PENDING");
+  assert.equal(commerce.review.plan.planCode, "DINAR_GO", "a USD plan is reviewed for the provider, not the JOD wallet");
+  assert.match(commerce.review.renewalNote, /يتجدد/u);
+  const card = normalizeCommercial(JSON.parse(JSON.stringify(commerce)));
+  assert.ok(card?.providerPayment, "the confirm button names the provider, not a simulation");
+  const shown = (await executeCommerceTurn({ message: "اعرض الباقات", conversationId, actorId: userId, market } as any))!.result as any;
+  const view = await plansCardView(userId, market);
+  assert.ok(view.tiers.every((tier) => tier.benefits.length >= 3 && tier.benefits.every((line) => !/[0-9٠-٩]/u.test(line))));
+  assert.doesNotMatch(plansCardPrompt(view), /المحادثات الذكية \d/u);
+  assert.ok(normalizeCommercial(JSON.parse(JSON.stringify(shown.commerce))), "the app accepts the card");
+});

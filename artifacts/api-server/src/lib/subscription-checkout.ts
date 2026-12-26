@@ -5,6 +5,7 @@
  * provider for a hosted payment page. PENDING grants nothing; entitlements start only from a
  * verified provider webhook. Without a registered provider nothing is created.
  */
+import { paymentsClosedBeforeLegal } from "./sandbox-payments";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { businessSubscriptions, conversations, db, promotionProducts, users } from "@workspace/db";
@@ -74,7 +75,7 @@ export async function startSubscriptionCheckout(input: {
     if (!owned) throw fail(404, "المحادثة غير موجودة", "CONVERSATION_NOT_FOUND");
   }
   // Electronic payments never run in a market that is open only on technical readiness.
-  if ((input.market as { operationMode?: string }).operationMode === "PRE_LEGAL")
+  if (paymentsClosedBeforeLegal(input.market as { operationMode?: string }))
     throw fail(409, "الدفع الإلكتروني غير متاح في هذا السوق قبل اكتمال الاعتماد القانوني", "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS");
   // Eligibility is the server's: Business needs the actor's own VERIFIED business; payment never verifies.
   const planCode = planCodeOfProduct(plan);

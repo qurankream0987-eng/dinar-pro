@@ -22,7 +22,7 @@ import { accessPlanFor, aiPlanFor, assertPlanEligibility, businessPlans } from "
 import { getCommercialPolicy } from "../lib/commercial-policy";
 import { planChangeKind, planCodeOfProduct } from "../lib/subscription-plans";
 import { subscriptionEconomics } from "../lib/subscription-economics";
-import { startExtraCheckout } from "../lib/paid-extras";
+import { quotaOfferView, startExtraCheckout } from "../lib/paid-extras";
 import { configuredAppOrigin, startSubscriptionCheckout, subscriptionCheckoutStatus } from "../lib/subscription-checkout";
 import { getSubscriptionBillingProvider, planChangePreview, receiveBillingWebhook, subscriptionBillingStatus, tierOfEntitlements } from "../lib/subscription-billing";
 import { retentionPolicy } from "../lib/privacy-rights";
@@ -143,6 +143,9 @@ router.post("/business/subscription-checkout", requireAuth, async (req, res) => 
 });
 
 /** A one-time extra (voice top-up, more listings): opens the provider's page; nothing is given before its signed event. */
+router.get("/account/quota-offer", requireAuth, async (req, res) => {
+  res.set("Cache-Control", "no-store").json((await quotaOfferView(req.actor!.id, await marketFor(req))) ?? { offers: [], upgrades: [] });
+});
 router.post("/account/extras/checkout", requireAuth, async (req, res) => {
   const { product } = z.object({ product: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS"]) }).strict().parse(req.body);
   res.status(201).json(await startExtraCheckout({ userId: req.actor!.id, market: await marketFor(req), product }));

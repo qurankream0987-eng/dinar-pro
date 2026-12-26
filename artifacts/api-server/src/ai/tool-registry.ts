@@ -119,6 +119,8 @@ export type ToolResult = {
   saleBatchItem?: { batchId: string; key: number };
   /** Block F typed draft review: values with provenance and every missing field. */
   draftReview?: Record<string, unknown>;
+  /** What a seller out of listings can buy now (lib/paid-extras.ts listingQuotaOffer). */
+  quotaOffer?: { offers: Record<string, unknown>[]; upgrades: string[] };
   /** Flexible cards: the arrangement of the seller's draft card (never its content). */
   cardPresentation?: import("@workspace/api-zod/surface-composition").CardPresentation;
   /** Block F seller insight (price comparables, listing factors); facts only. */

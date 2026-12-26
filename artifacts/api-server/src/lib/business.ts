@@ -206,6 +206,20 @@ export async function reviewBusinessSubscription(input: { actorId: string; marke
   };
 }
 
+/** The same review when a payment provider collects the money: no wallet is read and any plan currency is allowed. */
+export async function reviewProviderSubscription(input: { actorId: string; market: Market; planId: string; businessId?: string; providerName: string }) {
+  const plan = (await businessPlans(input.market)).find((item) => item.id === input.planId);
+  if (!plan) throw fail(404, "هذه الخطة غير متاحة في سوقك", "PRODUCT_DISABLED");
+  await assertPlanEligibility({ actorId: input.actorId, market: input.market, planCode: plan.planCode, businessId: input.businessId });
+  return {
+    plan,
+    amountLabel: plan.priceLabel,
+    sufficient: true,
+    renewalNote: `يتجدد عبر ${input.providerName} في نهاية كل فترة حتى تلغيه، وتبقى الباقة حتى نهاية الفترة المدفوعة.`,
+    rankNote: BUSINESS_RANK_NOTE,
+  };
+}
+
 /** One live subscription per seller and market; idempotent per key. */
 export async function subscribeBusiness(input: { actorId: string; market: Market; planId: string; idempotencyKey: string; businessId?: string }) {
   assertPromotionsAvailable();

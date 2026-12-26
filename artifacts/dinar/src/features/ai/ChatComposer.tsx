@@ -10,6 +10,7 @@ import { CHAT_VIDEO_TYPES, isChatVideoFile } from "@/features/listing-photo-uplo
 import { catalogPdfProblem, isCatalogPdf } from "./catalog-import/upload";
 import { transcribeAiVoiceRecording } from "./ai-api";
 import { canDictateLive, LiveDictation, PIECE_MS } from "./live-dictation";
+import { noteQuotaEnded, VoiceQuotaOffer } from "./PaidExtras";
 import { VoiceConsentCard } from "./VoiceConsentCard";
 import { forgetVoiceConsent, voiceConsentGiven } from "./voice-consent";
 import { allowReading } from "./speech-server";
@@ -267,6 +268,7 @@ export const ChatComposer = memo(function ChatComposer({
           }
         } catch (error) {
           if ((error as { status?: number }).status === 403) forgetVoiceConsent();
+          noteQuotaEnded(error);
           setHint(error instanceof Error ? error.message : "تعذر تحويل التسجيل إلى نص.");
         } finally {
           setTranscribing(false);
@@ -601,6 +603,7 @@ export const ChatComposer = memo(function ChatComposer({
           )}
         </div>
       </div>
+      {signedIn && <VoiceQuotaOffer onSend={onDraftChange} />}
       <p
         id="composer-hint"
         role="status"
