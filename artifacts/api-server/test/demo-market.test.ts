@@ -14,6 +14,10 @@ import { demoMarketIntent } from "../src/ai/demo-market-turn";
 import { displayPlacementCards } from "../src/lib/welcome-ads";
 import { listManualBirdCampaigns } from "../src/lib/ads/jassim-bird";
 import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
+import { placementTier, rankSponsored } from "../src/lib/promotions";
+import { saveDemandRequest } from "../src/lib/demand-requests";
+import { listingViewCounts } from "../src/lib/listing-views";
+import { goSellPlanFor } from "../src/lib/ads/go-sell";
 import { allMarkets } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -86,6 +90,7 @@ async function conversation(who: { cookie: string }) {
     const blocks = complete.assistantMessage.blocks ?? [];
     return {
       body: complete.assistantMessage.body as string,
+      listings: blocks.flatMap((block: any) => block?.payload?.listings ?? []),
       commerce: blocks[0]?.payload?.commerce ?? {},
       card: blocks.map((block: any) => block?.payload?.adsCampaign).find(Boolean) ?? null,
     };
@@ -121,11 +126,28 @@ test("DEMO-02 every ad is served, labelled as a demo; an admin removes and resto
     const found = await searchMarketplaceListings(market, { search: "سماعات", conversational: true, limit: 24, viewerId: viewer.id });
     const ads = found.filter((row) => row.isSponsored);
     assert.equal(found.length, 24);
-    assert.deepEqual(ads.map((row) => `${row.id} ${row.sponsoredTier}`).sort(), ["demo-market-featured STANDARD", "demo-market-vip VIP"]);
+    assert.deepEqual(ads.map((row) => `${row.id} ${row.sponsoredTier}`), ["demo-market-vip VIP", "demo-market-featured STANDARD"], "VIP is ahead of featured");
     assert.ok(found.every((row) => row.title.startsWith("تجريبي — ")));
     const photo = await fetch(`${base}/storage${(await db.select().from(offers).where(eq(offers.id, "demo-market-vip")))[0]!.data.imageUrl}`);
     assert.equal(photo.status, 200, "the picture loads for a visitor");
     assert.equal((await db.select().from(listingPromotions).where(and(eq(listingPromotions.sellerId, DEMO_SELLER_ID), eq(listingPromotions.placementSnapshot, "DEMAND"), eq(listingPromotions.status, "ACTIVE")))).length, 1);
+
+    // «روح بِع لي»: the buyer who asked for an alert gets it inside Jassim, opens the product, and the view counts.
+    const buyer = await conversation(viewer);
+    assert.match((await buyer("تنبيهاتي")).body, /لا توجد لديك تنبيهات/u);
+    assert.equal((await saveDemandRequest({ buyerId: viewer.id, market, needText: "حذاء رياضي", consent: true })).notified, 1);
+    const unread = async () => (await request("/demand-requests/matches", "GET", undefined, viewer.cookie)).data.matches.filter((row: any) => row.status === "UNREAD").map((row: any) => row.listingId);
+    assert.deepEqual(await unread(), ["demo-market-shoes"]);
+    const alert = await buyer("تنبيهاتي");
+    assert.match(alert.body, /ممول/u);
+    assert.deepEqual(alert.listings.map((row: any) => [row.id, row.isSponsored]), [["demo-market-shoes", true]]);
+    assert.deepEqual(await unread(), [], "opened alerts are seen");
+    const before = (await listingViewCounts(["demo-market-shoes"])).get("demo-market-shoes") ?? 0;
+    assert.equal((await buyer("افتح العرض الأول")).listings[0]?.id, "demo-market-shoes");
+    assert.equal((await listingViewCounts(["demo-market-shoes"])).get("demo-market-shoes"), before + 1, "opened in the conversation counts as a view");
+    assert.ok((await goSellPlanFor({ sellerId: DEMO_SELLER_ID, market })).items.length > 0);
+    assert.match((await buyer("احذف تنبيهاتي")).body, /حذفت طلبات التنبيه/u);
+    assert.match((await buyer("تنبيهاتي")).body, /لا توجد لديك تنبيهات/u);
 
     assert.equal(demoMarketIntent("احذف المنتجات التجريبية"), "REMOVE");
     assert.equal(demoMarketIntent("أضف المنتجات التجريبية"), "ADD");
@@ -144,4 +166,14 @@ test("DEMO-02 every ad is served, labelled as a demo; an admin removes and resto
   } finally {
     for (const key of Object.keys(staging)) delete process.env[key];
   }
+});
+
+test("DEMO-03 VIP stands ahead of any other ad by what was sold, never by weight; the dedicated surface ads keep their place", () => {
+  const ranked = rankSponsored([
+    { id: "featured", tier: placementTier("FEATURED"), score: 9 },
+    { id: "vip", tier: placementTier("VIP"), score: 0.1 },
+    { id: "boost", tier: placementTier("PRODUCT_BOOST"), score: 5 },
+  ], 2);
+  assert.deepEqual(ranked.map((row) => row.id), ["vip", "featured"]);
+  assert.equal(placementTier("SIDEBAR"), placementTier("VIP"));
 });

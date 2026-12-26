@@ -190,16 +190,24 @@ export function sponsoredScore(input: {
   return relevance * priority * bid * quality;
 }
 
-/** Orders eligible candidates by score, then a stable id tie-break; caps to `slots`. */
-export function rankSponsored<T extends { id: string; score: number }>(candidates: T[], slots: number): T[] {
-  return [...candidates].sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, Math.max(0, slots));
+/**
+ * What was sold comes before the score (owner, 2026-12-26): a VIP ad is ahead of every featured or
+ * other ad that passed the same gates. A dedicated surface ad (HERO, SIDEBAR) stands with VIP there.
+ */
+export function placementTier(placement: string): number {
+  return placement === "VIP" || placement === "HERO" || placement === "SIDEBAR" ? 1 : 0;
 }
 
-/** For one listing, the serving campaign that represents it (highest priority, newest). */
+/** Orders eligible candidates by tier, then score, then a stable id tie-break; caps to `slots`. */
+export function rankSponsored<T extends { id: string; score: number; tier?: number }>(candidates: T[], slots: number): T[] {
+  return [...candidates].sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || b.score - a.score || a.id.localeCompare(b.id)).slice(0, Math.max(0, slots));
+}
+
+/** For one listing, the serving campaign that represents it (VIP first, then highest priority, newest). */
 export function representativeCampaign(campaigns: PromotionRow[], listingId: string): PromotionRow | undefined {
   return campaigns
     .filter((campaign) => campaign.listingId === listingId)
-    .sort((a, b) => b.priorityWeightSnapshot - a.priorityWeightSnapshot || b.startsAt.getTime() - a.startsAt.getTime() || a.id.localeCompare(b.id))[0];
+    .sort((a, b) => placementTier(b.placementSnapshot) - placementTier(a.placementSnapshot) || b.priorityWeightSnapshot - a.priorityWeightSnapshot || b.startsAt.getTime() - a.startsAt.getTime() || a.id.localeCompare(b.id))[0];
 }
 
 // ─── Eligibility ─────────────────────────────────────────────────────────────

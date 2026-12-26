@@ -1,3 +1,4 @@
+import { recordListingView } from "../lib/listing-views";
 import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
 import { countAr } from "../lib/arabic-count";
 import { unifiedConnectCards } from "../connect/conversation";
@@ -3463,8 +3464,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
       blocks,
     };
     // A paid placement the buyer opened from their own result set is a qualified engagement.
-    if (toolResult.kind === "RESOURCE")
+    if (toolResult.kind === "RESOURCE") {
       await attributeEngagement(req, conversation.id, market, resourceIds, "DETAIL_OPENED");
+      // The product opened in the conversation is a view of it, as on its own page.
+      for (const item of toolResult.listings.slice(0, 1))
+        await recordListingView({ listingId: item.id, sellerId: item.sellerId, actorId: req.actor!.id });
+    }
     send(res, { type: "delta", content: finalAssistantText });
     send(res, {
       type: "complete",

@@ -156,6 +156,36 @@ export async function listDemandMatches(buyerId: string, market: Market) {
     }));
 }
 
+/**
+ * The buyer opens their alerts: the matched listings that are still public, newest first, labelled
+ * paid, and the notices become SEEN. The buyer asked for these, so no ad switch or plan hides them.
+ */
+export async function openDemandAlerts(buyerId: string, market: Market, limit = 6) {
+  const rows = await db
+    .select({ id: demandMatchNotices.id, listingId: demandMatchNotices.listingId, promotionId: demandMatchNotices.promotionId, need: buyerDemandRequests.needText })
+    .from(demandMatchNotices)
+    .innerJoin(buyerDemandRequests, eq(buyerDemandRequests.id, demandMatchNotices.requestId))
+    .where(and(eq(demandMatchNotices.buyerId, buyerId), eq(buyerDemandRequests.marketId, market.id), ne(demandMatchNotices.status, "DISMISSED"), ne(buyerDemandRequests.status, "DELETED")))
+    .orderBy(desc(demandMatchNotices.matchedAt), desc(demandMatchNotices.id))
+    .limit(50);
+  const byListing = new Map<string, (typeof rows)[number]>();
+  for (const row of rows) if (!byListing.has(row.listingId)) byListing.set(row.listingId, row);
+  const { searchMarketplaceListings } = await import("./marketplace-listings");
+  const found = byListing.size ? await searchMarketplaceListings(market, { search: "", allowedIds: [...byListing.keys()], limit: byListing.size }) : [];
+  if (rows.length) await db.update(demandMatchNotices).set({ status: "SEEN" }).where(and(inArray(demandMatchNotices.id, rows.map((row) => row.id)), eq(demandMatchNotices.status, "UNREAD")));
+  return found.slice(0, limit).map((listing) => {
+    const match = byListing.get(listing.id)!;
+    return { need: match.need, listing: { ...listing, isSponsored: true, sponsoredCampaignId: match.promotionId, sponsoredPlacement: "DEMAND", sponsoredTier: "STANDARD" as const } };
+  });
+}
+
+/** «احذف تنبيهاتي»: every saved request of this buyer, with its notices. Returns how many there were. */
+export async function deleteAllDemandRequests(buyerId: string, now = new Date()) {
+  const rows = await db.select({ id: buyerDemandRequests.id }).from(buyerDemandRequests).where(and(eq(buyerDemandRequests.buyerId, buyerId), ne(buyerDemandRequests.status, "DELETED")));
+  for (const row of rows) await deleteDemandRequest(buyerId, row.id, now);
+  return rows.length;
+}
+
 type CampaignRow = typeof listingPromotions.$inferSelect;
 
 async function listingFacts(listingId: string, market: Market) {

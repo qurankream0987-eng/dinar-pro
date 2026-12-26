@@ -9,8 +9,8 @@
  * It reads no conversation, returns no identity and promises no sale. It is the data path the
  * conversation uses when the seller asks for more customers, not a second engine.
  */
-import { and, eq } from "drizzle-orm";
-import { db, offers } from "@workspace/db";
+import { and, count, eq, gte, inArray, ne } from "drizzle-orm";
+import { db, offers, orderItems, orders, saleReports } from "@workspace/db";
 import {
   DEMAND_PRIVACY_THRESHOLD,
   SellerMarketingMandateSchema,
@@ -19,6 +19,7 @@ import {
   type SellerListingMetrics,
 } from "../../ai/jassim-go-sell-engine.ts";
 import { waitingBuyersForListing } from "../demand-requests.ts";
+import { listingViewCounts } from "../listing-views.ts";
 import type { marketFor } from "../markets.ts";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -37,28 +38,40 @@ export type GoSellPlan = {
 export async function goSellPlanFor(input: { sellerId: string; market: Market; now?: Date }): Promise<GoSellPlan> {
   const now = input.now ?? new Date();
   const rows = await db
-    .select({ id: offers.id, data: offers.data, unitPriceMinor: offers.unitPriceMinor })
+    .select({ id: offers.id, data: offers.data, unitPriceMinor: offers.unitPriceMinor, inventoryMode: offers.inventoryMode, availableQuantity: offers.availableQuantity, reservedQuantity: offers.reservedQuantity })
     .from(offers)
     .where(and(eq(offers.sellerId, input.sellerId), eq(offers.marketId, input.market.id), eq(offers.status, "PUBLISHED")))
     .limit(12);
   if (!rows.length) return { threshold: DEMAND_PRIVACY_THRESHOLD, items: [], reason: "NO_LISTINGS" };
 
+  // The last thirty days: distinct daily viewers, orders placed, and sales both sides confirmed.
+  const ids = rows.map((row) => row.id);
+  const since = new Date(now.getTime() - 30 * 86_400_000);
+  const [views, ordered, confirmed] = await Promise.all([
+    listingViewCounts(ids, 30, now),
+    db.select({ id: orderItems.offerId, n: count() }).from(orderItems).innerJoin(orders, eq(orders.id, orderItems.orderId))
+      .where(and(eq(orders.sellerId, input.sellerId), ne(orders.status, "CANCELLED"), gte(orders.createdAt, since), inArray(orderItems.offerId, ids))).groupBy(orderItems.offerId),
+    db.select({ id: saleReports.listingId, n: count() }).from(saleReports)
+      .where(and(eq(saleReports.sellerId, input.sellerId), eq(saleReports.buyerAnswer, "YES"), eq(saleReports.sellerAnswer, "YES"), gte(saleReports.createdAt, since), inArray(saleReports.listingId, ids))).groupBy(saleReports.listingId),
+  ]);
+  const sold = new Map<string, number>();
+  for (const row of [...ordered, ...confirmed]) sold.set(row.id, (sold.get(row.id) ?? 0) + Number(row.n));
+
   const metrics: SellerListingMetrics[] = [];
   const waitingByListing = new Map<string, number | null>();
   for (const row of rows) {
-    const data = (row.data ?? {}) as { title?: unknown; categoryId?: unknown; quantity?: unknown };
+    const data = (row.data ?? {}) as { title?: unknown; categoryId?: unknown };
     const waiting = await waitingBuyersForListing(row.id, input.sellerId, input.market, now).catch(() => ({ status: "NOT_ENOUGH_DATA" as const }));
     const count = waiting.status === "COUNT" ? waiting.buyers : null;
     waitingByListing.set(row.id, count);
-    const quantity = typeof data.quantity === "number" && Number.isFinite(data.quantity) ? Math.trunc(data.quantity) : 1;
     metrics.push({
       listingId: row.id,
       title: typeof data.title === "string" ? data.title.slice(0, 120) : "إعلان",
       category: typeof data.categoryId === "string" ? data.categoryId : "UNKNOWN",
-      stockQuantity: Math.max(quantity, 1),
+      stockQuantity: row.inventoryMode === "UNLIMITED" ? 1 : Math.max((row.availableQuantity ?? 0) - row.reservedQuantity, 0),
       unitPriceMinor: row.unitPriceMinor ?? 0,
-      recentViews: 0,
-      recentOrders: 0,
+      recentViews: views.get(row.id) ?? 0,
+      recentOrders: sold.get(row.id) ?? 0,
       matchedDemandCount: count ?? 0,
     });
   }

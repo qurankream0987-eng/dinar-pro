@@ -42,6 +42,7 @@ import {
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
 import { HeroSponsored, SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
+import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
 import { JassimBirdGuestStrip, JassimBirdStrip } from "@/features/ai/JassimBird";
 import {
   lazy,
@@ -3022,6 +3023,7 @@ export default function AiPage() {
                       // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
+                    {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                     {user && !activeId && (
                       <UnfinishedOperations
@@ -3047,7 +3049,8 @@ export default function AiPage() {
             ) : (
               <div className="ai-thread-region">
                 {/* Jassim Bird: signed-in users only, in the page flow so it never covers the composer. */}
-                {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
+                {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
+                    {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                 <TopBarSponsored conversationId={activeId ?? undefined} />
                 {/* One shelf, four shapes: featured store, store boost, category, seasonal. */}
                 <SponsoredShelf conversationId={activeId ?? undefined} />

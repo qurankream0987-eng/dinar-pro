@@ -24,7 +24,7 @@ import { and, count, desc, eq, gt, inArray, isNull, lte, ne } from "drizzle-orm"
 import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
 import { getCommercialPolicy } from "./commercial-policy";
 import { isSponsoredServingEnabled } from "./promotion-policy";
-import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponsored, representativeCampaign, sponsoredScore, SPONSORED_LABEL, SERVING_PAYMENT_STATUSES } from "./promotions";
+import { formatMinor, isServingCampaign, listingPromotionEligibility, placementTier, rankSponsored, representativeCampaign, sponsoredScore, SPONSORED_LABEL, SERVING_PAYMENT_STATUSES } from "./promotions";
 import { jassimAdsEnabled } from "./jassim-ads";
 import { mintAttributionToken, recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
@@ -350,7 +350,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       row.productTypeSnapshot !== "PRODUCT_BOOST");
   const displayCapped = await frequencyCappedPromotions(input.viewerId, campaigns.map((row) => row.id), now);
   campaigns.splice(0, campaigns.length, ...campaigns.filter((row) => !displayCapped.has(row.id)));
-  const scored: { id: string; kind: "LISTING" | "STORE"; listingId: string; promotionId: string; score: number }[] = [];
+  const scored: { id: string; kind: "LISTING" | "STORE"; listingId: string; promotionId: string; tier: number; score: number }[] = [];
   if (campaigns.length) {
     const listings = await db
       .select({ offer: offers, sellerStatus: users.status })
@@ -372,6 +372,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
         kind: "LISTING",
         listingId: row.offer.id,
         promotionId: campaign.id,
+        tier: placementTier(campaign.placementSnapshot),
         score: sponsoredScore({
           organicIndex: 0,
           priorityWeight: campaign.priorityWeightSnapshot,
@@ -391,6 +392,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       kind: "STORE",
       listingId: row.businessId,
       promotionId: row.id,
+      tier: placementTier(row.placementSnapshot),
       score: sponsoredScore({ organicIndex: 0, priorityWeight: row.priorityWeightSnapshot, unitChargeMinor: null, minorUnitScale: input.market.minorUnitScale, hasImage: false, descriptionLength: profile.description.length }),
     });
   if (!scored.length) return { cards: [], context: contextCategory ? "CONVERSATION" : "MARKET", reason: "NO_ELIGIBLE" };
