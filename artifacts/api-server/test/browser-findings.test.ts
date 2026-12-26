@@ -12,7 +12,7 @@ import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { addDemoMarket } from "../src/lib/demo-market";
 import { titleRole } from "../src/lib/arabic-search-terms";
-import { connectJoinIntent } from "../src/ai/connect-merchant-turn";
+import { connectJoinIntent, connectStoreSection } from "../src/ai/connect-merchant-turn";
 import { effortFor } from "../src/ai/model-tier";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -90,6 +90,9 @@ test("BF-03 «اربط متجري» is the store link; an address or a product i
   assert.match(reply.body, /كونكت/u);
   for (const said of ["اربط متجري", "أريد ربط متجري", "بدي أربط موقعي", "كيف أربط متجري مع جاسم؟"]) assert.ok(connectJoinIntent(said), said);
   for (const said of ["اربط متجري https://shop.example", "أريد رباط حذاء", "متجري", "اربط الطلب بالسائق"]) assert.ok(!connectJoinIntent(said), said);
+  // The business card opens on the section named; everyday requests with the same words do not.
+  for (const [said, section] of [["كتالوج كونكت", "CATALOG"], ["اعرض كتالوج متجري", "CATALOG"], ["غيّر وضع المشاركة", "MODE"], ["اتفاقيات كونكت", "AGREEMENTS"], ["اعرض لي تقارير كونكت", "REPORTS"], ["فريق كونيكت", "TEAM"]] as const) assert.equal(connectStoreSection(said), section, said);
+  for (const said of ["جهز اتفاق", "اتفاق مع البائع", "تقرير مبيعاتي", "أبي فريق تنظيف", "ابحث عن كتالوج ملابس", "شارك موقعي"]) assert.equal(connectStoreSection(said), undefined, said);
 });
 
 test("BF-04 a closed market is kept as chosen, and the visitor's page is told which open one to offer", async () => {

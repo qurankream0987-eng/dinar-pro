@@ -56,6 +56,7 @@ import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
 import { PlanRecommendationCard, isPlanRecommendation } from "./PlanRecommendationCard";
+import { connectStoreSection } from "./connect-store-section";
 import { StoreLinkCard, isStoreLink } from "./StoreLinkCard";
 import { PublicCatalogReviewCard, isPublicCatalogReview } from "./PublicCatalogReviewCard";
 import { ConnectDealPaymentPanel, isConnectDealCard } from "./smart-store/ConnectDealPaymentPanel";
@@ -87,6 +88,7 @@ const ListingManagementPreviewCard = lazy(() => import("./ListingManagementPrevi
 const ListingTable = lazy(() => import("./surface/ListingTable").then((m) => ({ default: m.ListingTable })));
 const SellerDraftHelper = lazy(() => import("./SellerDraftHelper").then((m) => ({ default: m.SellerDraftHelper })));
 const DealCardPanel = lazy(() => import("./DealCardPanel").then((m) => ({ default: m.DealCardPanel })));
+const ConnectStoreCard = lazy(() => import("./ConnectStoreCard").then((m) => ({ default: m.ConnectStoreCard })));
 const CatalogImportCard = lazy(() => import("./catalog-import/CatalogImportCard").then((m) => ({ default: m.CatalogImportCard })));
 
 class BlockBoundary extends Component<
@@ -1217,6 +1219,7 @@ function ResultBlock({
         <PolicyReviewPanel review={block.payload.policyReview} active={Boolean(activeWorkflow)} onSend={onSend} />
       </Suspense>
     );
+  const storeSection = connectStoreSection((block.payload.advice as { connectStore?: unknown } | undefined)?.connectStore);
   if (block.type === "SURFACE" && block.payload.surface === "ADVICE")
     return (
       <>
@@ -1234,6 +1237,9 @@ function ResultBlock({
             ))}
           </div>
         )}
+        {storeSection && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectStoreCard section={storeSection[0]} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «{storeSection[2]}».</p>)}
         {isVoiceSettings((block.payload.advice as { voiceSettings?: unknown } | undefined)?.voiceSettings) && (
           <VoiceSettingsCard card={(block.payload.advice as { voiceSettings: VoiceSettings }).voiceSettings} />
         )}

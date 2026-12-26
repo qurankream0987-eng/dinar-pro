@@ -88,7 +88,7 @@ const adviceScope = (advice: Advice) =>
 
 /** The provenance label when that is all the advice says; the message shows it with its actions. */
 export function adviceChipLabel(value: unknown): string | undefined {
-  if (!isAdvice(value)) return undefined;
+  if (!isAdvice(value) || "connectStore" in value) return undefined;
   // A block that carries a card of its own is shown, never folded into the label.
   const cards = value as { connectServices?: unknown; storeLink?: unknown; salesAgent?: unknown };
   if (cards.connectServices || cards.storeLink || cards.salesAgent) return undefined;

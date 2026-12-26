@@ -122,7 +122,7 @@ try {
   steps.push("an office without a system takes requests by link");
   // The old page only points back to the conversation.
   await desk.goto("/connect");
-  await desk.getByTestId("connect-services-in-chat").waitFor({ timeout: 45_000 });
+  await desk.getByTestId("connect-in-chat").waitFor({ timeout: 45_000 });
   assert.equal(await desk.getByTestId("connect-service-submit").count() + await desk.getByTestId("connect-service-tools").count(), 0);
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);

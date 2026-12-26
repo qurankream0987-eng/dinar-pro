@@ -234,7 +234,7 @@ router.get("/connect/oauth/callback", requireAuth, async (req, res) => {
   const appOrigin = configuredConnectAppOrigin();
   if (!appOrigin) throw connectError(503, "OAUTH_ORIGIN_UNCONFIGURED", "يلزم أصل HTTPS ثابت للعودة من المزوّد");
   await oauth.completeConnectOAuth(req.actor!.id, await marketFor(req), req.query, connectNetworkFor(req));
-  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL("/connect", appOrigin).href);
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL(`/ai?ask=${encodeURIComponent("كتالوج كونكت")}`, appOrigin).href);
 });
 router.post("/connect/integrations/:id/sync", requireAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json(await syncConnectCatalog(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body, connectNetworkFor(req)));
