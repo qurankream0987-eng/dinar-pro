@@ -6832,6 +6832,12 @@ components:
                 slot, days, the catalog price, wallet status, eligibility, missing fields, the
                 task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions.
                 Server-built from the stored task snapshot; the client never invents a stage.
+            adsCard:
+              type: object
+              additionalProperties: true
+              description: >
+                Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES,
+                ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.
             draft: { type: object, additionalProperties: true }
             draftStep: { type: string }
             draftReview:

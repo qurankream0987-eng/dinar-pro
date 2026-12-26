@@ -26,7 +26,7 @@ import { getCommercialPolicy } from "./commercial-policy";
 import { isSponsoredServingEnabled } from "./promotion-policy";
 import { formatMinor, isServingCampaign, listingPromotionEligibility, rankSponsored, representativeCampaign, sponsoredScore, SPONSORED_LABEL, SERVING_PAYMENT_STATUSES } from "./promotions";
 import { jassimAdsEnabled } from "./jassim-ads";
-import { recordAttributionEvent } from "./promotion-attribution";
+import { mintAttributionToken, recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
 import { adAudienceFor, frequencyCappedPromotions, notFrequencyCapped } from "./ads/ad-audience";
 import { listingsStoppedByReview } from "./ads/ad-review-store";
@@ -86,6 +86,8 @@ export type WelcomeCard = {
   path: string;
   /** Truthful «لماذا أرى هذا الإعلان؟»: the viewer's own interest that matched, or the market default. */
   whyShown: string;
+  /** Signed attribution token for click engagement + IVT verification when clicked. */
+  sponsoredToken?: string;
   /** PR-A7: the listing's own wholesale price or running discount, read from the server now. */
   offer?: PromotedOffer;
 };
@@ -104,7 +106,7 @@ async function whyShownText(reason: string | null | undefined): Promise<string> 
   return "إعلان عام في سوقك";
 }
 
-async function cardsFor(market: Market, rows: { slot: number; listingId: string; promotionId: string; personalizationReason?: string | null }[]): Promise<WelcomeCard[]> {
+async function cardsFor(market: Market, rows: { slot: number; listingId: string; promotionId: string; personalizationReason?: string | null }[], viewerUserId?: string, resultSetId?: string, now?: Date): Promise<WelcomeCard[]> {
   if (!rows.length) return [];
   const why = new Map<string, string>();
   for (const row of rows) why.set(row.listingId, await whyShownText(row.personalizationReason));
@@ -114,12 +116,25 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
     .innerJoin(users, eq(users.id, offers.sellerId))
     .where(inArray(offers.id, rows.map((row) => row.listingId)));
   const byId = new Map(listing.map((row) => [row.offer.id, row]));
-  return rows.flatMap((row) => {
+  const out: WelcomeCard[] = [];
+  for (const row of rows) {
     const found = byId.get(row.listingId);
     // A listing that stopped being published since it was chosen is simply not shown.
-    if (!found || found.offer.status !== "PUBLISHED") return [];
+    if (!found || found.offer.status !== "PUBLISHED") continue;
     const data = found.offer.data as { title?: string; imageUrl?: string; imageUrls?: unknown; city?: string };
-    return [{
+    const sponsoredToken = viewerUserId
+      ? await mintAttributionToken({
+          promotionId: row.promotionId,
+          listingId: row.listingId,
+          placement: WELCOME_PLACEMENT,
+          resultSetId,
+          marketId: market.id,
+          viewerUserId,
+          now,
+        }).catch(() => undefined)
+      : undefined;
+    const offer = listingPromotedOffer(found.offer, market);
+    out.push({
       slot: row.slot,
       listingId: row.listingId,
       promotionId: row.promotionId,
@@ -132,12 +147,11 @@ async function cardsFor(market: Market, rows: { slot: number; listingId: string;
       label: SPONSORED_LABEL,
       path: `/listings/${row.listingId}`,
       whyShown: why.get(row.listingId) ?? "إعلان عام في سوقك",
-      ...(() => {
-        const offer = listingPromotedOffer(found.offer, market);
-        return offer ? { offer } : {};
-      })(),
-    }];
-  });
+      ...(sponsoredToken ? { sponsoredToken } : {}),
+      ...(offer ? { offer } : {}),
+    });
+  }
+  return out;
 }
 
 /**
@@ -166,7 +180,7 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
   const existing = await db.select().from(welcomeAdExposures).where(ownKey);
   if (existing.length) {
     if (existing.some((row) => row.dismissedAt)) return { cards: [], reason: "DISMISSED" };
-    return { cards: await cardsFor(input.market, existing.sort((a, b) => a.slot - b.slot)) };
+    return { cards: await cardsFor(input.market, existing.sort((a, b) => a.slot - b.slot), input.actorId, `welcome:${input.welcomeKey}`, existing[0]?.shownAt ?? now) };
   }
 
   const policy = await getCommercialPolicy(input.market.id);
@@ -244,11 +258,11 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
     .returning();
   if (inserted.length !== chosen.length) {
     const winners = await db.select().from(welcomeAdExposures).where(ownKey);
-    return { cards: await cardsFor(input.market, winners.sort((a, b) => a.slot - b.slot)) };
+    return { cards: await cardsFor(input.market, winners.sort((a, b) => a.slot - b.slot), input.actorId, `welcome:${input.welcomeKey}`, winners[0]?.shownAt ?? now) };
   }
   for (const item of chosen)
     await recordAttributionEvent({ promotionId: item.promotionId, listingId: item.listingId, placement: WELCOME_SOURCE_PLACEMENT, recordedPlacement: WELCOME_PLACEMENT, market: input.market, viewerUserId: input.actorId, eventType: "IMPRESSION", resultSetId: `welcome:${input.welcomeKey}` });
-  return { cards: await cardsFor(input.market, chosen) };
+  return { cards: await cardsFor(input.market, chosen, input.actorId, `welcome:${input.welcomeKey}`, now) };
 }
 
 export async function dismissWelcomeCards(input: { actorId: string; welcomeKey: string; now?: Date }) {
@@ -435,10 +449,19 @@ export async function displayPlacementEngagement(input: {
     return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement }, input.click);
   }
   const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
-  if (!campaign || campaign.marketId !== input.market.id || !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot))
+  const now = new Date();
+  if (
+    !campaign ||
+    campaign.marketId !== input.market.id ||
+    campaign.productTypeSnapshot === "PRODUCT_BOOST" ||
+    !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot) ||
+    !isServingCampaign(campaign, now)
+  )
     throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
+  const path = `/listings/${encodeURIComponent(campaign.listingId)}`;
+  if (input.viewerId && campaign.sellerId === input.viewerId) return { path };
   // Every click is recorded with its facts and a verdict first. A rejected click is stored, not
-  // counted, and never charged: the charge below reads the verdict.
+  // counted, and never charged: only qualified clicks enter attribution and campaign totals.
   const { recordAdClick } = await import("./ads/ad-click-store");
   const verdict = await recordAdClick({
     campaignId: campaign.campaignId ?? campaign.id,
@@ -448,8 +471,9 @@ export async function displayPlacementEngagement(input: {
     viewerId: input.viewerId,
     ip: input.click?.ip ?? null,
     userAgent: input.click?.userAgent ?? null,
+    now,
   }).catch(() => ({ qualified: false, flags: ["UNRECORDED"] }));
-  if (input.viewerId)
-    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED", invalidTraffic: !verdict.qualified }).catch(() => undefined);
-  return { path: `/listings/${encodeURIComponent(campaign.listingId)}` };
+  if (input.viewerId && verdict.qualified)
+    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED" }).catch(() => undefined);
+  return { path };
 }

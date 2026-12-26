@@ -4434,6 +4434,7 @@ export const PreviewAiConversationResponse = zod.object({
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -5002,6 +5003,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -5449,6 +5451,7 @@ export const GetAiConversationResponse = zod.object({
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -5934,6 +5937,7 @@ export const CopyAiConversationResponse = zod.object({
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),
@@ -6438,6 +6442,7 @@ export const AddAiListingToCartResponse = zod.object({
   "version": zod.literal(1),
   "payload": zod.object({
   "adsCampaign": zod.record(zod.string(), zod.unknown()).optional().describe('The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage.\n'),
+  "adsCard": zod.record(zod.string(), zod.unknown()).optional().describe('Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.\n'),
   "draft": zod.record(zod.string(), zod.unknown()).optional(),
   "draftStep": zod.string().optional(),
   "draftReview": zod.record(zod.string(), zod.unknown()).optional().describe('Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL).\n'),

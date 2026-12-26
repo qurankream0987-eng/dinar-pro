@@ -666,9 +666,16 @@ async function sponsoredPlacementIds(
     rankedRows.map((row) => row.offer.id),
     now,
   );
-  // A campaign this viewer has already seen enough times today is not served again.
+  // A campaign this viewer has already seen enough times today, or whose specific placement
+  // (e.g. PRODUCT_BOOST or FEATURED) this viewer switched off, is not served.
   const capped = await frequencyCappedPromotions(context.viewerId, servable.map((campaign) => campaign.id), now);
-  const campaigns = servable.filter((campaign) => !capped.has(campaign.id));
+  const viewerPrefs = context.viewerId ? await (await import("./ad-preferences-store")).readAdPreferences(context.viewerId) : null;
+  const { isAdPreferencePlacement, placementVisible } = await import("./ads/ad-preferences");
+  const campaigns = servable.filter(
+    (campaign) =>
+      !capped.has(campaign.id) &&
+      (!viewerPrefs || !isAdPreferencePlacement(campaign.placementSnapshot) || placementVisible(viewerPrefs, campaign.placementSnapshot)),
+  );
   const rowsById = new Map(rankedRows.map((row) => [row.offer.id, row]));
   // A creative waiting for (or refused by) its reviewer is never a paid result. The organic copy of
   // the listing is untouched: review gates the ad, not the search.

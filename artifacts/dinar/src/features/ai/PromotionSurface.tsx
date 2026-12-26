@@ -1,7 +1,10 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { PendingNotice } from "./SmartSurfaces";
-import { Check, Megaphone, Pause, Play, X } from "lucide-react";
+import { Check, Megaphone, Pause, Play, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { Button } from "@/ui/Button";
+import { api } from "@/account/Account";
+import { friendlyError } from "@/lib/errors";
+import { minorToDecimal } from "@workspace/global";
 import type { PromotionCampaign, PromotionPayload, PromotionPlan } from "./promotion-types";
 import { conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
 import { FactList, SurfacePanel, factRows } from "./surface/primitives";
@@ -95,20 +98,249 @@ function CampaignActions({ campaign, send, ordinal }: { campaign: PromotionCampa
   );
 }
 
+function AdsPreferencesCardView({ card }: { card: Record<string, unknown> }) {
+  const initial = Array.isArray(card.items)
+    ? (card.items as { id: string; label: string; visible: boolean }[])
+    : [];
+  const [items, setItems] = useState(initial);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const toggle = async (placement: string, visible: boolean) => {
+    setBusy(placement);
+    setError("");
+    try {
+      const res = (await api("/account/ad-preferences", "PUT", { placement, visible })) as {
+        items?: { placement: string; visible: boolean }[];
+      };
+      if (Array.isArray(res.items)) {
+        const byId = new Map(res.items.map((item) => [item.placement, item.visible]));
+        setItems((prev) => prev.map((row) => ({ ...row, visible: byId.get(row.id) ?? row.visible })));
+      } else {
+        setItems((prev) => prev.map((row) => (row.id === placement ? { ...row, visible } : row)));
+      }
+    } catch (e) {
+      setError(friendlyError(e, "تعذر تحديث تفضيل الإعلانات."));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <section className="ai-surface mt-3 max-w-xl" aria-label="إعدادات إعلاناتي" data-testid="ads-preferences-card">
+      <SurfacePanel>
+        <p className="flex items-center gap-1.5 text-sm font-bold">
+          <SlidersHorizontal size={16} aria-hidden />
+          {typeof card.title === "string" ? card.title : "إعدادات إعلاناتي"}
+        </p>
+        {typeof card.note === "string" && <p className="mt-1 text-xs text-muted-foreground">{card.note}</p>}
+        <ul className="mt-3 space-y-2">
+          {items.map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 p-2.5" data-testid={`ads-pref-${item.id}`} data-visible={item.visible ? "true" : "false"}>
+              <span className="text-sm font-medium">{item.label}</span>
+              <Button
+                size="sm"
+                variant={item.visible ? "secondary" : "ghost"}
+                loading={busy === item.id}
+                onClick={() => void toggle(item.id, !item.visible)}
+                data-testid={`ads-pref-toggle-${item.id}`}
+              >
+                {item.visible ? "ظاهر (إخفاء)" : "مخفي (إظهار)"}
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {error && <p className="mt-2 text-xs text-destructive" role="alert">{error}</p>}
+      </SurfacePanel>
+    </section>
+  );
+}
+
+function AdsAuxiliaryCardView({ card, send }: { card: Record<string, unknown>; send?: Send }) {
+  const kind = String(card.kind ?? "");
+  if (kind === "ADS_PREFERENCES") return <AdsPreferencesCardView card={card} />;
+  if (kind === "ADS_GO_SELL") {
+    const items = Array.isArray(card.items)
+      ? (card.items as { listingId: string; title: string; rationaleAr: string; aggregatedDemandBadge?: string | null }[])
+      : [];
+    const threshold = typeof card.threshold === "number" ? card.threshold : 3;
+    const reason = typeof card.reason === "string" ? card.reason : null;
+    return (
+      <section className="ai-surface mt-3 max-w-xl" aria-label="جاسم روح بيع لي" data-testid="ads-go-sell-card">
+        <SurfacePanel>
+          <p className="flex items-center gap-1.5 text-sm font-bold">
+            <Sparkles size={16} aria-hidden />
+            جاسم روح بيع لي
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            مطابقة طلبات المشترين المجمّعة (بحد خصوصية لا يقل عن {threshold} مهتمين، بلا كشف هويات وبلا ضمان بيع).
+          </p>
+          {items.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {items.map((item, idx) => (
+                <li key={item.listingId} className="rounded-lg bg-muted/40 p-2.5 text-sm" data-testid={`ads-go-sell-item-${idx + 1}`}>
+                  <p className="font-semibold">«{item.title}»</p>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{item.rationaleAr}</p>
+                  {item.aggregatedDemandBadge && <p className="mt-1 text-xs font-medium text-primary">{item.aggregatedDemandBadge}</p>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-2 text-xs text-muted-foreground">
+              {reason === "NO_LISTINGS"
+                ? "انشر منتجك أولًا لنفحص الطلبات المجمّعة في سوقك."
+                : "لا توجد حاليًا مجموعة اهتمام تتجاوز حد الخصوصية."}
+            </p>
+          )}
+          {send && items.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button size="sm" variant="secondary" onClick={() => send("روّج منتجي بنظام روح بيع لي")} data-testid="ads-go-sell-start">
+                تجهيز حملة «روح بيع لي»
+              </Button>
+            </div>
+          )}
+        </SurfacePanel>
+      </section>
+    );
+  }
+  if (kind === "ADS_SHELF") {
+    const features = Array.isArray(card.features) ? (card.features as string[]) : [];
+    const prices = Array.isArray(card.prices) ? (card.prices as string[]) : [];
+    return (
+      <section className="ai-surface mt-3 max-w-xl" aria-label="تفاصيل موضع الإعلان" data-testid="ads-shelf-card" data-placement={String(card.placement ?? "")}>
+        <SurfacePanel>
+          <p className="flex items-center gap-1.5 text-sm font-bold">
+            <Megaphone size={16} aria-hidden />
+            {String(card.title ?? "موضع إعلاني")}
+          </p>
+          {typeof card.caption === "string" && <p className="mt-1 text-xs text-muted-foreground">{card.caption}</p>}
+          {features.length > 0 && (
+            <ul className="mt-2 list-inside list-disc space-y-1 text-xs text-muted-foreground">
+              {features.map((feat, idx) => <li key={idx}>{feat}</li>)}
+            </ul>
+          )}
+          {prices.length > 0 && (
+            <p className="mt-2 text-xs font-semibold">الأسعار المعتمدة: {prices.join(" · ")}</p>
+          )}
+          {typeof card.note === "string" && <p className="mt-1 text-xs text-muted-foreground">{card.note}</p>}
+        </SurfacePanel>
+      </section>
+    );
+  }
+  if (kind === "ADS_OPTIONS") {
+    const items = Array.isArray(card.items)
+      ? (card.items as { id: string; label: string; benefit: string; prices: string[]; forSale: boolean; note: string | null }[])
+      : [];
+    return (
+      <section className="ai-surface mt-3 max-w-xl" aria-label="خيارات الترويج" data-testid="ads-advice-card">
+        <SurfacePanel>
+          <p className="flex items-center gap-1.5 text-sm font-bold">
+            <Megaphone size={16} aria-hidden />
+            {String(card.title ?? "خيارات الترويج المتاحة")}
+          </p>
+          {typeof card.note === "string" && <p className="mt-1 text-xs text-muted-foreground">{card.note}</p>}
+          <ul className="mt-3 space-y-2">
+            {items.map((item) => (
+              <li key={item.id} className="rounded-lg bg-muted/40 p-2.5 text-xs" data-testid={`ads-option-${item.id}`}>
+                <p className="text-sm font-semibold">{item.label}</p>
+                <p className="mt-0.5 text-muted-foreground">{item.benefit}</p>
+                {item.prices.length > 0 && <p className="mt-1 font-medium">{item.prices.join(" · ")}</p>}
+                {item.note && <p className="mt-0.5 text-muted-foreground">{item.note}</p>}
+              </li>
+            ))}
+          </ul>
+        </SurfacePanel>
+      </section>
+    );
+  }
+  return null;
+}
+
+function AdsCampaignCardView({ card, send }: { card: Record<string, unknown>; send?: Send }) {
+  const subject = (card.subject ?? {}) as { title?: string | null };
+  const slot = (card.slot ?? {}) as { label?: string | null };
+  const price = (card.price ?? null) as { totalMinor?: number; currencyCode?: string } | null;
+  const budget = (card.budget ?? {}) as { status?: string; availableMinor?: number; shortfallMinor?: number; reason?: string };
+  const allowed = Array.isArray(card.allowedActions) ? (card.allowedActions as string[]) : [];
+  const missing = Array.isArray(card.missing) ? (card.missing as string[]) : [];
+  const stage = String(card.stage ?? "");
+  const state = String(card.state ?? "");
+  const priceLabel =
+    price && typeof price.totalMinor === "number" && typeof price.currencyCode === "string"
+      ? `${minorToDecimal(price.totalMinor, price.currencyCode)} ${price.currencyCode}`
+      : null;
+  return (
+    <section className="ai-surface mt-3 max-w-xl" aria-label="إعداد حملة إعلانية" data-testid="ads-campaign-card" data-stage={stage} data-state={state}>
+      <SurfacePanel>
+        <p className="flex items-center gap-1.5 text-sm font-bold">
+          <Megaphone size={16} aria-hidden />
+          {typeof card.title === "string" ? card.title : "حملة إعلانية"}
+        </p>
+        <div className="mt-3">
+          <FactList
+            rows={factRows(
+              ([
+                subject.title ? ["العنصر", subject.title] : null,
+                slot.label ? ["الموضع", slot.label] : null,
+                typeof card.days === "number" ? ["المدة", days(card.days)] : null,
+                priceLabel ? ["التكلفة المعتمدة", <span key="p" className="num">{priceLabel}</span>] : null,
+                budget.status === "SUFFICIENT" && typeof budget.availableMinor === "number" && price?.currencyCode
+                  ? ["الرصيد المتاح", <span key="b" className="num">{minorToDecimal(budget.availableMinor, price.currencyCode)} {price.currencyCode}</span>]
+                  : budget.status === "INSUFFICIENT" && typeof budget.shortfallMinor === "number" && price?.currencyCode
+                    ? ["النقص في الرصيد", <span key="s" className="num text-destructive">{minorToDecimal(budget.shortfallMinor, price.currencyCode)} {price.currencyCode}</span>]
+                    : null,
+              ] as ([string, ReactNode] | null)[]).filter((row): row is [string, ReactNode] => row !== null),
+            )}
+          />
+        </div>
+        {missing.length > 0 && (
+          <p className="mt-2 text-xs text-muted-foreground" data-testid="ads-campaign-missing">
+            أكمل الاختيار في المحادثة لتحديد السعر النهائي من الكتالوج.
+          </p>
+        )}
+        {send && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            {allowed.includes("PREPARE") && stage !== "CREATIVE_DRAFT" && stage !== "CREATIVE_REVIEW" && (
+              <Button size="sm" variant="secondary" onClick={() => send("جهز الإعلان")} data-testid="ads-campaign-prepare">
+                تجهيز الإعلان
+              </Button>
+            )}
+            {allowed.includes("REVIEW") && (
+              <Button size="sm" variant="secondary" onClick={() => send("راجع الإعلان")} data-testid="ads-campaign-review">
+                مراجعة الإعلان
+              </Button>
+            )}
+            {allowed.includes("APPROVE") && (
+              <Button size="sm" variant="primary" icon={<Check size={14} aria-hidden />} onClick={() => send("موافق")} data-testid="ads-campaign-approve">
+                موافق واعتماد
+              </Button>
+            )}
+          </div>
+        )}
+      </SurfacePanel>
+    </section>
+  );
+}
+
 /**
- * Promotion cards (Block E). Every action sends the same conversational command a seller
+ * Promotion cards (Block E & Jassim Ads). Every action sends the same conversational command a seller
  * could type, so one server authority decides; nothing here sets a price or a status.
  */
 export function PromotionSurface({
   promotion,
+  adsCampaign,
+  adsCard,
   active,
   onSend,
 }: {
-  promotion: PromotionPayload;
+  promotion?: PromotionPayload;
+  adsCampaign?: Record<string, unknown>;
+  adsCard?: Record<string, unknown>;
   active: boolean;
   onSend?: Send;
 }) {
   const send = active ? onSend : undefined;
+  if (adsCard) return <AdsAuxiliaryCardView card={adsCard} send={send} />;
+  if (adsCampaign) return <AdsCampaignCardView card={adsCampaign} send={send} />;
+  if (!promotion) return null;
   if (promotion.view === "JASSIM_BIRD") return <BirdSurface card={promotion.jassimBird as BirdCardPayload} onSend={send} />;
   const { view } = promotion;
   const pending = promotion.action?.status === "PENDING";

@@ -7,7 +7,7 @@
  * identify a person.
  */
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { adClickEvents, db } from "@workspace/db";
 import { evaluateAdClick, type AdClickFacts } from "./invalid-traffic.ts";
 import { ivtPolicyFromEnv, IVT_POLICY_VERSION } from "./ivt-policy.ts";
@@ -17,7 +17,8 @@ import { summarizeClicks, type ClickSummary } from "./click-summary.ts";
 export function clickSignalHash(value: string | null | undefined, env: NodeJS.ProcessEnv = process.env): string | null {
   const trimmed = value?.trim();
   if (!trimmed) return null;
-  const salt = env.ADS_IVT_SALT?.trim() || "jassim-ads-local";
+  const salt = env.ADS_IVT_SALT?.trim() || env.SESSION_SECRET?.trim() || (env.NODE_ENV === "production" ? "" : "jassim-ads-local");
+  if (!salt) return null;
   return createHmac("sha256", salt).update(trimmed).digest("hex");
 }
 
@@ -57,12 +58,6 @@ export async function recordAdClick(input: {
   const now = input.now ?? new Date();
   const policy = ivtPolicyFromEnv();
   const since = new Date(now.getTime() - policy.windowSeconds * 1000);
-  const history = await db
-    .select()
-    .from(adClickEvents)
-    .where(and(eq(adClickEvents.promotionId, input.promotionId), gte(adClickEvents.clickedAt, since)))
-    .orderBy(desc(adClickEvents.clickedAt))
-    .limit(500);
   const facts: AdClickFacts = {
     clickId: randomUUID(),
     campaignId: input.promotionId,
@@ -72,24 +67,33 @@ export async function recordAdClick(input: {
     at: now,
     impressionAt: input.impressionAt ?? null,
   };
-  const verdict = evaluateAdClick(facts, history.map(toFacts), policy);
-  await db.insert(adClickEvents).values({
-    id: facts.clickId,
-    campaignId: input.campaignId,
-    promotionId: input.promotionId,
-    listingId: input.listingId ?? null,
-    businessId: input.businessId ?? null,
-    marketId: input.marketId,
-    viewerKey: facts.visitorId!,
-    ipHash: facts.ipHash ?? null,
-    userAgentHash: facts.userAgentHash ?? null,
-    impressionAt: facts.impressionAt ?? null,
-    clickedAt: now,
-    qualified: !verdict.invalid,
-    flags: verdict.flags,
-    policyVersion: IVT_POLICY_VERSION,
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ad-click:${input.promotionId}`}))`);
+    const history = await tx
+      .select()
+      .from(adClickEvents)
+      .where(and(eq(adClickEvents.promotionId, input.promotionId), gte(adClickEvents.clickedAt, since)))
+      .orderBy(desc(adClickEvents.clickedAt))
+      .limit(500);
+    const verdict = evaluateAdClick(facts, history.map(toFacts), policy);
+    await tx.insert(adClickEvents).values({
+      id: facts.clickId,
+      campaignId: input.campaignId,
+      promotionId: input.promotionId,
+      listingId: input.listingId ?? null,
+      businessId: input.businessId ?? null,
+      marketId: input.marketId,
+      viewerKey: facts.visitorId!,
+      ipHash: facts.ipHash ?? null,
+      userAgentHash: facts.userAgentHash ?? null,
+      impressionAt: facts.impressionAt ?? null,
+      clickedAt: now,
+      qualified: !verdict.invalid,
+      flags: verdict.flags,
+      policyVersion: IVT_POLICY_VERSION,
+    });
+    return { qualified: !verdict.invalid, flags: verdict.flags };
   });
-  return { qualified: !verdict.invalid, flags: verdict.flags };
 }
 
 /** The seller's own click totals for one campaign, from recorded rows only. */
