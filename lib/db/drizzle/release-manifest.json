@@ -530,5 +530,9 @@
   {
     "tag": "0132_account_places",
     "sha256": "731be0b967ddfe5ca430d750e713b0b1bbdfa6e696c7d48e411445aae3009860"
+  },
+  {
+    "tag": "0133_saved_cards",
+    "sha256": "a759f51269817c871243961c86cae88e82b41611996d92c21c1acf507e5afb41"
   }
 ]

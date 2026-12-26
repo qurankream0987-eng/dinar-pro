@@ -63,14 +63,15 @@ import { markLatestNeedUnsatisfied, needFromSearch } from "../lib/demand-signals
 import { demandOptions } from "../lib/demand-rescue";
 import { normalizeSearch } from "./search-context";
 import { findOrdinalMention, foldArabicLetters, normalizeDigits, parseResultReference } from "./arabic-normalization";
-import { accountNeed, wantsJassimPlan, promotionIntent, type AccountNeed } from "./intent";
+import { accountNeed, savedCardWish, wantsJassimPlan, promotionIntent, type AccountNeed } from "./intent";
 import { aiUsageSummary } from "../lib/ai-usage";
 import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
 import { PremiumAdsPlanRequired } from "../lib/premium-ads-gate";
 import { premiumAdsRefusalTurn } from "./premium-ads-turn";
 import { plansCardPrompt, plansCardView, usageCardPrompt, usageCardView, usageProjection } from "./usage-turn";
 import { AI_USAGE_QUESTION, EXTRAS_QUESTION } from "./usage-intent";
-import { listingLimitsEnabled, paidExtrasEnabled } from "../lib/paid-extras";
+import { listingLimitsEnabled, paidExtrasEnabled, lastUnpaidExtra } from "../lib/paid-extras";
+import { jassimPayEnabled } from "../lib/saved-card";
 import { resumeConversationDraftById } from "./draft-actions";
 import type { ToolResult } from "./tool-registry";
 import { businessIntent, isPossibleBusinessMessage, normalizeBusinessText, type BusinessIntent } from "./business-intent";
@@ -153,6 +154,8 @@ const CommerceQuery = z
       .optional(),
     upsell: z.boolean().optional(),
     usageQuestion: z.enum(["SUMMARY", "RENEWAL", "WHY_STOPPED"]).optional(),
+    /** «جاسم ادفع»: the extra the person asked for, prepared on the card; it is paid only after their yes there. */
+    payFocus: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS"]).optional(),
     planFocus: z.enum(["BUSINESS_GO", "BUSINESS_PRO"]).optional(),
     /** D1: a public plan the user asked about (comparison or Business explanation). */
     publicPlanFocus: z.array(z.enum(PLAN_CODES)).max(3).optional(),
@@ -362,7 +365,7 @@ function tutorialFor(text: string): TutorialPayload | undefined {
 
 export function isCommerceCommand(message: string): boolean {
   const text = normalize(message);
-  return isDinarTutorialQuestion(text) || wantsJassimPlan(message) || Boolean(accountNeed(message)) || PLAN_QUESTION.test(text) ||
+  return isDinarTutorialQuestion(text) || (jassimPayEnabled() && Boolean(savedCardWish(message))) || wantsJassimPlan(message) || Boolean(accountNeed(message)) || PLAN_QUESTION.test(text) ||
     isMarketPulseQuestion(text) ||
     Object.entries(P).some(([key, pattern]) => !["pulse", "pulseUnmet", "pulseSell", "pulseCompare", "unsatisfied"].includes(key) && pattern.test(text)) ||
     promotionIntent(message)?.kind === "ACTION";
@@ -626,7 +629,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
         if (state.checkout) payload.checkout = { ...state.checkout, taxNote: subscriptionTaxNote() };
         break;
       case "AI_USAGE":
-        payload.usage = await usageCardView(actorId, market);
+        payload.usage = await usageCardView(actorId, market, state.payFocus);
         break;
       case "AI_PLANS":
         payload.aiPlans = await plansCardView(actorId, market);
@@ -1413,11 +1416,13 @@ async function accountNeedTurn(need: AccountNeed, actorId: string, market: Marke
     const view = await plansCardView(actorId, market);
     return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS" }, [], `لا يوجد اشتراك نشط في حسابك الآن. اختر باقتك من زر البطاقة.\n${plansCardPrompt(view)}`, actorId, market);
   }
-  const view = await usageCardView(actorId, market);
+  const wanted = need.of === "LISTINGS" ? "EXTRA_LISTINGS" as const : need.of === "VOICE" ? "VOICE_TOPUP" as const : undefined;
+  const payFocus = need.asks === "LEFT" ? undefined : wanted;
+  const view = await usageCardView(actorId, market, payFocus);
   const listings = view.extras?.listings;
   const offers = view.extras?.offers.some((offer) => offer.product === (need.of === "LISTINGS" ? "EXTRA_LISTINGS" : "VOICE_TOPUP"));
   const upgrade = view.extras?.upgrades?.length;
-  const buy = offers && upgrade ? "تستطيع شراء إضافة أو ترقية باقتك من أزرار البطاقة." : offers ? "تستطيع شراء إضافة من زر البطاقة." : upgrade ? "تستطيع ترقية باقتك من زر البطاقة." : "";
+  const buy = view.extras?.focus && view.extras.card?.label ? "جهّزت لك الإضافة في البطاقة. راجع السعر وقل «نعم»، وأدفعها ببطاقتك المحفوظة." : offers && upgrade ? "تستطيع شراء إضافة أو ترقية باقتك من أزرار البطاقة." : offers ? "تستطيع شراء إضافة من زر البطاقة." : upgrade ? "تستطيع ترقية باقتك من زر البطاقة." : "";
   const lead = need.of === "LISTINGS" && listings
     ? listings.left === 0
       ? `انتهت إعلاناتك لهذا الشهر. ${buy} منتجات Connect والمستوردة من PDF لا تُحسب.`
@@ -1425,12 +1430,27 @@ async function accountNeedTurn(need: AccountNeed, actorId: string, market: Marke
     : need.of === "VOICE"
       ? `${view.extras?.topupLeft ? `متبقٍ من الشحن: ${view.extras.topupLeft}. ` : ""}${buy}`
       : "";
-  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: "SUMMARY" }, [], lead.trim() || [buy, usageCardPrompt(view, "SUMMARY")].filter(Boolean).join("\n"), actorId, market);
+  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: "SUMMARY", ...(view.extras?.focus ? { payFocus } : {}) }, [], lead.trim() || [buy, usageCardPrompt(view, "SUMMARY")].filter(Boolean).join("\n"), actorId, market);
+}
+
+/** «جاسم ادفع» when no price is on the screen: the last extra left unpaid comes back, or the card asks what to buy. Nothing is charged here. */
+async function savedCardTurn(wish: "PAY" | "FORGET", actorId: string, market: Market): Promise<Turn> {
+  const payFocus = wish === "PAY" ? await lastUnpaidExtra(actorId) : undefined;
+  const view = await usageCardView(actorId, market, payFocus);
+  const card = view.extras?.card;
+  const text = wish === "FORGET"
+    ? card?.label ? `بطاقتك المحفوظة: ${card.label}. احذفها من زر «احذف بطاقتي» أدناه.` : "لا توجد بطاقة محفوظة في حسابك."
+    : view.extras?.focus
+      ? card?.label ? "هذه آخر عملية لم تُدفع. راجع السعر وقل «نعم»، وأدفعها ببطاقتك المحفوظة." : "هذه آخر عملية لم تُدفع. أكملها من زر البطاقة."
+      : view.extras?.offers.length ? "لا توجد عملية تنتظر الدفع. اختر من البطاقة ما تريد شراءه، ثم قل «نعم»." : "لا توجد عملية تنتظر الدفع. قل لي ما تريد: ترويج إعلان أو إضافة أو اشتراك، وأجهّزه لك.";
+  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_USAGE", usageQuestion: "SUMMARY", ...(view.extras?.focus ? { payFocus } : {}) }, [], text, actorId, market);
 }
 
 async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market, latest: CommerceQuery | undefined): Promise<Turn | null> {
   const need = accountNeed(text);
   if (need) return accountNeedTurn(need, actorId, market);
+  const wish = jassimPayEnabled() ? savedCardWish(text) : undefined;
+  if (wish) return savedCardTurn(wish, actorId, market);
   if (P.aiUsage.test(text) || ((paidExtrasEnabled() || listingLimitsEnabled()) && EXTRAS_QUESTION.test(text))) {
     const question = /تتجدد|يتجدد|تنتجدد/u.test(text) ? "RENEWAL" : /(?:وقف|توقف|يوقف|ما\s+يرد|ما\s+يشتغل)/u.test(text) ? "WHY_STOPPED" : "SUMMARY";
     const view = await usageCardView(actorId, market);

@@ -120,6 +120,14 @@ async function toppedUpTwoMonths(userId: string, now: Date) {
   return rows.some((row) => row.paidAt! >= monthStart(now)) && rows.some((row) => row.paidAt! < monthStart(now));
 }
 
+/** The extra this account opened in the last day and did not pay. */
+export async function lastUnpaidExtra(userId: string): Promise<ExtraProduct | undefined> {
+  const [row] = await db.select({ product: accountExtraPurchases.product }).from(accountExtraPurchases)
+    .where(and(eq(accountExtraPurchases.userId, userId), eq(accountExtraPurchases.status, "PENDING"), gte(accountExtraPurchases.createdAt, new Date(Date.now() - 86_400_000))))
+    .orderBy(desc(accountExtraPurchases.createdAt)).limit(1);
+  return row?.product as ExtraProduct | undefined;
+}
+
 /** Opens the provider's payment page at our price. Nothing is given until the provider's signed event. */
 export async function startExtraCheckout(input: { userId: string; market: Market; product: ExtraProduct }) {
   const item = PRODUCTS[input.product];

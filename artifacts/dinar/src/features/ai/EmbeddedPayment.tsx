@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleCheck } from "lucide-react";
 import { api } from "@/account/Account";
 import { Button } from "@/ui/Button";
+import { PayWithSavedCard, type Price, SAVED_CARD_CHANGED, SaveCard } from "./SavedCard";
 
 /**
  * The payment form inside the conversation's card. It is the payment provider's own hosted form: the card
@@ -38,7 +39,7 @@ function loadProvider(): Promise<void> {
   }));
 }
 
-type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string; email?: string };
+type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string; email?: string; price?: Price; savedCard?: { label?: string }; charge?: "SENT" | "DECLINED" };
 const CHECK_EVERY_MS = 4_000;
 /** Fired when any part of the app learns of a confirmed payment, so open cards ask the server again. */
 export const PAYMENT_CONFIRMED = "jassim-payment-confirmed";
@@ -52,24 +53,55 @@ export function rememberedCheckout(key: string | undefined): string | undefined 
   try { return (key && localStorage.getItem(memory(key))) || undefined; } catch { return undefined; }
 }
 
+/** The provider's own form for one checkout, mounted while it is shown. */
+export function ProviderForm({ id, environment, email, onReady, onComplete, onFail }: { id: string; environment: "sandbox" | "production"; email?: string; onReady?: () => void; onComplete: () => void; onFail: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const calls = useRef({ onReady, onComplete, onFail });
+  calls.current = { onReady, onComplete, onFail };
+  useEffect(() => {
+    let element: Element | undefined;
+    let gone = false;
+    let ready = false;
+    const fallBack = () => { if (!gone && !ready) calls.current.onFail(); };
+    const timer = window.setTimeout(fallBack, READY_WITHIN_MS);
+    loadProvider().then(() => {
+      if (gone || !box.current) return;
+      const dark = document.documentElement.classList.contains("dark");
+      const handle = provider()!({ environment, locale: "ar", appearance: { theme: { appearance: dark ? "dark" : "light" } } })
+        .checkout.create({ checkoutConfiguration: id, onComplete: () => { if (!gone) calls.current.onComplete(); } });
+      element = handle.create("checkout", { ...(email ? { buyerEmail: email, lockBuyerEmail: true } : {}), onReady: () => { window.clearTimeout(timer); ready = true; if (!gone) calls.current.onReady?.(); }, onError: fallBack });
+      element.mount(box.current);
+    }).catch(fallBack);
+    return () => { gone = true; window.clearTimeout(timer); element?.destroy(); };
+    // The email is read once, when the form opens: a later answer must not rebuild a form being filled.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, environment]);
+  return <div ref={box} className="min-w-0 overflow-hidden rounded-lg" />;
+}
+
 /**
  * One payment, from its button to «تم الدفع». `children` is what the card says while it is unpaid. Once the
  * server has the provider's signed confirmation, the card shows what was paid for and no button to pay again.
  */
-export function EmbeddedPayment({ url, start = false, active = true, testId, children, onPaid }: { url: string; start?: boolean; active?: boolean; testId?: string; children?: ReactNode; onPaid?: () => void }) {
+export function EmbeddedPayment({ url, start = false, active = true, words = true, testId, children, onPaid }: { url: string; start?: boolean; active?: boolean; words?: boolean; testId?: string; children?: ReactNode; onPaid?: () => void }) {
   const checkout = embeddedCheckout(url);
   const [state, setState] = useState<"IDLE" | "LOADING" | "READY" | "PAID" | "PAGE">(!checkout ? "PAGE" : start ? "LOADING" : "IDLE");
   const [status, setStatus] = useState<Status>();
   const [asked, setAsked] = useState(false);
   const [left, setLeft] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
+  const [otherWay, setOtherWay] = useState(false);
+  const [sent, setSent] = useState(false);
+  const [refused, setRefused] = useState(false);
   const paid = useRef(onPaid);
   paid.current = onPaid;
   const id = checkout?.id;
   const environment = checkout?.environment;
   const settled = Boolean(status && status.state !== "PENDING");
   const open = active && !settled && state !== "IDLE" && state !== "PAGE";
-  const paying = open || left;
+  const card = status?.savedCard?.label;
+  const cardSent = !refused && (sent || status?.charge === "SENT");
+  const cardAsks = active && !settled && !otherWay && !refused && !cardSent && status?.charge !== "DECLINED" && Boolean(card && status?.price) && state !== "PAID";
+  const paying = open || left || cardSent;
   useEffect(() => {
     if (!id || settled) return;
     let gone = false;
@@ -82,6 +114,7 @@ export function EmbeddedPayment({ url, start = false, active = true, testId, chi
         const next = (await api(`/account/payments/${id}`)) as Status;
         if (gone) return;
         setStatus(next);
+        if (next.charge !== "SENT") setSent(false);
         if (next.state === "PAID") paid.current?.();
         if (next.state !== "PENDING") return;
       } catch { /* asked again below */ }
@@ -91,48 +124,37 @@ export function EmbeddedPayment({ url, start = false, active = true, testId, chi
     const again = () => { if (document.visibilityState === "visible") void check(); };
     void check();
     window.addEventListener(PAYMENT_CONFIRMED, again);
+    window.addEventListener(SAVED_CARD_CHANGED, again);
     document.addEventListener("visibilitychange", again);
-    return () => { gone = true; window.clearTimeout(timer); window.removeEventListener(PAYMENT_CONFIRMED, again); document.removeEventListener("visibilitychange", again); };
+    return () => { gone = true; window.clearTimeout(timer); window.removeEventListener(PAYMENT_CONFIRMED, again); window.removeEventListener(SAVED_CARD_CHANGED, again); document.removeEventListener("visibilitychange", again); };
   }, [id, settled, paying, active]);
-  const email = status?.email;
-  useEffect(() => {
-    // The first answer brings the account's email; without an answer the form still opens, with an empty field.
-    if (!open || !id || !asked) return;
-    let element: Element | undefined;
-    let gone = false;
-    const fallBack = () => { if (!gone) setState((now) => (now === "LOADING" ? "PAGE" : now)); };
-    const timer = window.setTimeout(fallBack, READY_WITHIN_MS);
-    loadProvider().then(() => {
-      if (gone || !box.current) return;
-      const dark = document.documentElement.classList.contains("dark");
-      const handle = provider()!({ environment, locale: "ar", appearance: { theme: { appearance: dark ? "dark" : "light" } } })
-        .checkout.create({ checkoutConfiguration: id, onComplete: () => { if (!gone) setState("PAID"); } });
-      element = handle.create("checkout", { ...(email ? { buyerEmail: email, lockBuyerEmail: true } : {}), onReady: () => { window.clearTimeout(timer); if (!gone) setState((now) => (now === "LOADING" ? "READY" : now)); }, onError: fallBack });
-      element.mount(box.current);
-    }).catch(fallBack);
-    return () => { gone = true; window.clearTimeout(timer); element?.destroy(); };
-    // The email is read once, when the form opens: a later answer must not rebuild a form being filled.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, id, environment, asked]);
 
   if (status?.state === "PAID")
     return (
+      <div className="space-y-3">
       <div role="status" className="flex items-start gap-2 rounded-lg border border-success bg-success-soft p-3" data-testid="payment-paid">
         <CircleCheck size={20} className="mt-0.5 shrink-0 text-success" aria-hidden />
         <div><p className="font-semibold text-success">تم الدفع</p><p>{status.title}{status.until && <>، حتى <bdi>{new Date(status.until).toLocaleDateString("ar", { day: "numeric", month: "long", year: "numeric" })}</bdi></>}</p></div>
       </div>
+      {active && status.savedCard && !status.savedCard.label && <SaveCard />}
+      </div>
     );
   if (settled) return <p role="status" className="text-sm text-muted-foreground" data-testid="payment-ended">{status!.state === "REFUNDED" ? `استُرد مبلغ: ${status!.title}.` : status!.state === "FAILED" ? "لم يكتمل هذا الدفع. اطلبه من جديد في المحادثة." : "انتهت عملية الدفع هذه."}</p>;
   if (!active) return <>{children}</>;
-  if (state === "IDLE") return <>{children}<Button size="sm" variant="gold" onClick={() => setState("LOADING")} data-testid={testId}>ادفع الآن</Button></>;
+  if (cardSent) return <>{children}<p role="status" className="text-sm text-muted-foreground" data-testid="saved-card-sent">أرسل جاسم الدفع من بطاقتك، وننتظر تأكيده…</p></>;
+  if (cardAsks) return <>{children}<PayWithSavedCard words={words} checkoutId={id!} title={status!.title} price={status!.price!} card={card!} onSent={() => setSent(true)} onDeclined={() => setRefused(true)} onOther={() => { setOtherWay(true); setState((now) => (now === "IDLE" ? "LOADING" : now)); }} /></>;
+  const declined = (refused || status?.charge === "DECLINED") && <p role="alert" className="text-sm text-destructive" data-testid="saved-card-declined">لم تُقبل بطاقتك المحفوظة، ولم يُخصم شيء. ادفع من النموذج.</p>;
+  if (state === "IDLE") return <>{children}{declined}<Button size="sm" variant="gold" onClick={() => setState("LOADING")} data-testid={testId}>ادفع الآن</Button></>;
   if (state === "PAGE")
-    return <>{children}<a onClick={() => setLeft(true)} className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={url} target="_blank" rel="noopener noreferrer" data-testid={testId}>افتح صفحة الدفع الآمنة</a></>;
+    return <>{children}{declined}<a onClick={() => setLeft(true)} className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={url} target="_blank" rel="noopener noreferrer" data-testid={testId}>افتح صفحة الدفع الآمنة</a></>;
   return (
     <div className="space-y-2" data-testid="embedded-payment">
       {children}
+      {declined}
       {state === "LOADING" && <p role="status" className="text-sm text-muted-foreground">جارٍ تجهيز نموذج الدفع الآمن…</p>}
       {state === "PAID" && <p role="status" className="text-sm text-muted-foreground">وصل الدفع، وننتظر تأكيده…</p>}
-      <div ref={box} className="min-w-0 overflow-hidden rounded-lg" />
+      {/* The first answer brings the account's email; without an answer the form still opens, with an empty field. */}
+      {asked && <ProviderForm id={id!} environment={environment!} email={status?.email} onReady={() => setState((now) => (now === "LOADING" ? "READY" : now))} onComplete={() => setState("PAID")} onFail={() => setState((now) => (now === "LOADING" ? "PAGE" : now))} />}
       {state !== "PAID" && <a className="inline-flex min-h-11 items-center text-xs text-muted-foreground underline" href={url} target="_blank" rel="noopener noreferrer">لم يظهر النموذج؟ افتح صفحة الدفع</a>}
     </div>
   );

@@ -1,3 +1,4 @@
+import { answerPayment, LastMessageContext } from "@/features/ai/pay-words";
 import { COMPOSE_EVENT, ActiveConversationContext } from "@/features/ai/active-conversation-context";
 import { commandTarget } from "@/features/ai/command-target";
 import { checkoutMode } from "@/lib/commerce-mode";
@@ -1719,6 +1720,11 @@ export default function AiPage() {
   };
 
   const submit = async () => {
+    // «نعم» to the one price a card is asking about pays it there; it is not a chat message.
+    if (activeId && !selectedPhotos.length && answerPayment(draft)) {
+      setDraft("");
+      return;
+    }
     const pdf = selectedPhotos.find(isCatalogPdf);
     if (pdf) {
       await submitCatalogPdf(pdf);
@@ -3147,8 +3153,8 @@ export default function AiPage() {
                               ? addingListingId
                               : undefined;
                           return (
+                            <LastMessageContext.Provider key={message.id} value={message.id === messages.at(-1)?.id}>
                             <MessageBubble
-                              key={message.id}
                               message={message}
                               onEdit={user && activeId ? editOwnMessage : undefined}
                               activeWorkflow={
@@ -3171,6 +3177,7 @@ export default function AiPage() {
                               busy={messageBusy}
                               newest={message.id === visibleMessages.at(-1)?.id}
                             />
+                            </LastMessageContext.Provider>
                           );
                         })}
                     </Suspense>

@@ -4,7 +4,8 @@
  * explain usage, and ordinary marketplace actions never depend on an AI allowance.
  */
 import { subscriptionBillingStatus } from "../lib/subscription-billing";
-import { extrasView } from "../lib/paid-extras";
+import { extrasView, type ExtraProduct } from "../lib/paid-extras";
+import { savedCardView } from "../lib/saved-card";
 import { subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
 import { aiUsagePolicyFor, aiUsageSummary, globalGuardOpen, periodForTier, type AiUsageRefusal, type AiUsageSummary } from "../lib/ai-usage";
@@ -103,15 +104,18 @@ async function providerStatus(market: CardMarket): Promise<"AVAILABLE" | "NOT_CO
   }
 }
 
-export async function usageCardView(actorId: string, market: CardMarket) {
+export async function usageCardView(actorId: string, market: CardMarket, payFocus?: ExtraProduct) {
   const owner = { kind: "USER" as const, userId: actorId, market };
-  const [summary, guardOpen, provider, subscription, extras] = await Promise.all([
+  const [summary, guardOpen, provider, subscription, ownExtras, card] = await Promise.all([
     aiUsageSummary(owner),
     globalGuardOpen(market),
     providerStatus(market),
     getBusinessStatus(actorId, market as Parameters<typeof getBusinessStatus>[1]),
     extrasView(actorId, market as Parameters<typeof extrasView>[1]),
+    savedCardView(actorId),
   ]);
+  // «جاسم ادفع»: the saved card, and the extra that was asked for while it is still on offer.
+  const extras = ownExtras && { ...ownExtras, ...(card ? { card } : {}), ...(card && ownExtras.offers.some((offer) => offer.product === payFocus) ? { focus: payFocus } : {}) };
   const zone = summary.period.timeZone;
   return {
     tier: summary.tier,

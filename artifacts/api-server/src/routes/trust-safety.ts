@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { deleteUnpaidExtras } from "../lib/paid-extras";
+import { forgetCard } from "../lib/saved-card";
 import { and, asc, desc, eq, gte, ilike, or, sql } from "drizzle-orm";
 import {
   accountMediaUsageDaily,
@@ -371,6 +372,7 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     );
     return outcome;
   });
+  await forgetCard(req.actor!.id).catch((error) => logger.warn({ err: error }, "Closed account saved card could not be removed"));
   try {
     const removed = await deleteVisualSearchImagesForOwner(req.actor!.id);
     if (removed > 0) logger.info({ count: removed }, "Closed account visual-search photos removed");
