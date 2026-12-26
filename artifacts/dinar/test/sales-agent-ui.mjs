@@ -72,7 +72,7 @@ try {
   await page.getByTestId("sales-agent-report").waitFor({ timeout: 45_000 });
   await seller.widths("the report", card, [320, 390, 1280]);
   const store = page.getByTestId("sales-store-offers");
-  await store.getByText("باقة المتجر — 30 يومًا: 30 دينار أردني").waitFor();
+  await store.getByText("باقة المتجر — 30 يومًا: 30 دينارًا أردنيًا").waitFor();
   assert.equal(await store.getByRole("button").count(), 2, "both lengths");
   await shot(card, "6-report");
   steps.push("the whole-store package is offered with its price");

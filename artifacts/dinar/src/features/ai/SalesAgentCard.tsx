@@ -14,7 +14,7 @@ type Rules = { active: boolean; acceptOrders: boolean; lowestPrice: string; bulk
 type Report = { views: number; shownToSearchers: number; questionsAnswered: number; questionLimit: number; questionsOpen: number; offersCountered: number; offersAccepted: number; orders: number; advice: string[] };
 type Item = { listingId: string; title: string; imageUrl: string | null; price: string | null; until: string | null; rules: Rules | null; report: Report | null };
 
-type Store = { limit: number; until?: string; covered?: number; offers?: { product: string; title: string; priceLabel: string; basePriceLabel?: string; includes: string }[] };
+type Store = { limit: number; until?: string; covered?: number; offers?: { product: string; title: string; priceLabel: string; includes: string }[] };
 type Desk = { currency: string; items: Item[]; store?: Store };
 
 const day = (value: string) => new Date(value).toLocaleDateString("ar-u-nu-latn", { day: "numeric", month: "long" });
@@ -120,7 +120,6 @@ function StorePackage({ store, onPaid }: { store: Store; onPaid: () => void }) {
       {store.offers?.map((offer) => (
         <div key={offer.product} className="space-y-2 border-t border-border pt-3">
           <p className="font-semibold">{offer.title}: {offer.priceLabel}</p>
-          {offer.basePriceLabel && <p className="text-xs text-muted-foreground">بعد خصم المشترك من {offer.basePriceLabel}</p>}
           {page?.product === offer.product
             ? <EmbeddedPayment key={page.url} url={page.url} start={page.start} onPaid={() => { forgetCheckout(`store:${offer.product}`); onPaid(); }} />
             : <Button size="sm" variant="gold" disabled={Boolean(busy)} onClick={() => void buy(offer.product)} data-testid={`sales-store-buy-${offer.product}`}>{busy === offer.product ? "جارٍ فتح الدفع…" : "اشترِ الباقة"}</Button>}

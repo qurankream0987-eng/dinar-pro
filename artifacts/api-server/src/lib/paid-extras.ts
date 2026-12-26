@@ -3,7 +3,7 @@
  *  - VOICE_TOPUP: $5, Go and Pro only: 15 call minutes, 50 voice messages, 10 readings, 25 web searches;
  *  - EXTRA_LISTINGS: 1 JOD for 3 more published listings;
  *  - SALES_STORE_WEEK / SALES_STORE_MONTH: «روح بِع لي» on a store's products (lib/sales-store-package.ts), 10
- *    or 30 JOD less the subscriber discount; it lasts its own days.
+ *    or 30 JOD; it lasts its own days. Only subscribers buy it, so no subscriber discount (owner, 2026-12-26).
  * The first two last to the end of the next month (UTC) and are used after the plan's own allowance.
  *
  * DINAR_LISTING_LIMITS=true counts published listings (Free 10, Go 30, Pro 100 a month). Products of a
@@ -17,9 +17,8 @@ import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { accountExtraGrants, accountExtraPurchases, billingWebhookEvents, db, markets, users } from "@workspace/db";
 import type { AiPlanTier } from "./ai-usage-policy";
 import { aiPlanFor } from "./business";
-import { getCommercialPolicy } from "./commercial-policy";
 import { logger } from "./logger";
-import { assertPremiumAdProductAllowed, discountedMinor, subscriberDiscountBps } from "./premium-ads-gate";
+import { assertPremiumAdProductAllowed } from "./premium-ads-gate";
 import { coverStoreProductsQuietly, currentPackage, demandProduct, endStorePackage, isStorePackage, STORE_PACKAGE_DAYS, STORE_PACKAGE_LIMIT, storePackageOpen, type StorePackage } from "./sales-store-package";
 import { paymentsClosedBeforeLegal } from "./sandbox-payments";
 import { resolveMarket } from "./markets";
@@ -133,13 +132,6 @@ async function toppedUpTwoMonths(userId: string, now: Date) {
   return rows.some((row) => row.paidAt! >= monthStart(now)) && rows.some((row) => row.paidAt! < monthStart(now));
 }
 
-/** What this account pays for a store package: the owner's price less the subscriber discount (2026-12-26). */
-async function storePrice(product: StorePackage, userId: string, market: Market) {
-  const { priceMinor, currencyCode, scale } = PRODUCTS[product];
-  const minor = discountedMinor(priceMinor, await subscriberDiscountBps(userId, market, (await getCommercialPolicy(market.id)).subscriberPromotionDiscountBps));
-  return { minor, label: `${minor / 10 ** scale} دينار أردني${chargeNote(provider()?.payments.key, { minor, currencyCode, scale })}`, ...(minor < priceMinor ? { basePriceLabel: PRODUCTS[product].priceLabel } : {}) };
-}
-
 /** Why this account cannot buy a store package now, or nothing when it can. */
 async function storeRefusal(product: StorePackage, userId: string, market: Market): Promise<Error | undefined> {
   if (!storePackageOpen() || market.currencyCode !== PRODUCTS[product].currencyCode || !provider()?.payments.currencies.has(PRODUCTS[product].currencyCode) || paymentsClosedBeforeLegal(market) || !(await demandProduct(market.id, STORE_PACKAGE_DAYS[product])))
@@ -155,8 +147,7 @@ export async function storePackageOffers(userId: string, market: Market) {
   if (!paidExtrasEnabled() || !storePackageOpen()) return [];
   const offers = await Promise.all((Object.keys(STORE_PACKAGE_DAYS) as StorePackage[]).map(async (product) => {
     if (await storeRefusal(product, userId, market)) return undefined;
-    const { label, basePriceLabel } = await storePrice(product, userId, market);
-    return { product, title: PRODUCTS[product].title, priceLabel: label, basePriceLabel, includes: PRODUCTS[product].includes };
+    return { product, title: PRODUCTS[product].title, priceLabel: labelOf(product), includes: PRODUCTS[product].includes };
   }));
   return offers.filter((offer) => offer !== undefined);
 }
@@ -183,19 +174,18 @@ export async function startExtraCheckout(input: { userId: string; market: Market
   const store = isStorePackage(input.product) ? input.product : undefined;
   const refused = store && (await storeRefusal(store, input.userId, input.market));
   if (refused) throw refused;
-  const price = store ? await storePrice(store, input.userId, input.market) : { minor: item.priceMinor, label: labelOf(input.product) };
   if (!store && !offered(input.product as QuotaProduct, tier, input.market)) throw fail(409, "هذه الإضافة غير متاحة في سوقك الآن.", "EXTRA_NOT_OFFERED");
-  const answer = (checkoutUrl: string) => ({ checkoutUrl, priceLabel: price.label, providerName: billing.payments.displayName });
+  const answer = (checkoutUrl: string) => ({ checkoutUrl, priceLabel: labelOf(input.product), providerName: billing.payments.displayName });
   return db.transaction(async (tx) => {
     // Two taps show one payment page, not two purchases.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`extra:${input.userId}:${input.product}`}, 0))`);
     const [open] = await tx.select().from(accountExtraPurchases)
-      .where(and(eq(accountExtraPurchases.userId, input.userId), eq(accountExtraPurchases.product, input.product), eq(accountExtraPurchases.status, "PENDING"), eq(accountExtraPurchases.priceMinor, price.minor), eq(accountExtraPurchases.providerKey, billing.payments.key), gte(accountExtraPurchases.createdAt, new Date(Date.now() - 60 * 60_000))))
+      .where(and(eq(accountExtraPurchases.userId, input.userId), eq(accountExtraPurchases.product, input.product), eq(accountExtraPurchases.status, "PENDING"), eq(accountExtraPurchases.priceMinor, item.priceMinor), eq(accountExtraPurchases.providerKey, billing.payments.key), gte(accountExtraPurchases.createdAt, new Date(Date.now() - 60 * 60_000))))
       .orderBy(desc(accountExtraPurchases.createdAt)).limit(1);
     if (open?.providerCheckoutId) return answer(await billing.payments.checkoutUrl(open.providerCheckoutId));
     const id = randomUUID();
-    const checkout = await billing.open({ promotionId: id, userId: input.userId, currencyCode: item.currencyCode, priceMinor: price.minor, scale: item.scale, productRef: input.product.toLowerCase(), title: item.title });
-    await tx.insert(accountExtraPurchases).values({ id, userId: input.userId, marketId: input.market.id, product: input.product, priceMinor: price.minor, currencyCode: item.currencyCode, minorUnitScale: item.scale, providerKey: billing.payments.key, providerCheckoutId: checkout.checkoutId });
+    const checkout = await billing.open({ promotionId: id, userId: input.userId, currencyCode: item.currencyCode, priceMinor: item.priceMinor, scale: item.scale, productRef: input.product.toLowerCase(), title: item.title });
+    await tx.insert(accountExtraPurchases).values({ id, userId: input.userId, marketId: input.market.id, product: input.product, priceMinor: item.priceMinor, currencyCode: item.currencyCode, minorUnitScale: item.scale, providerKey: billing.payments.key, providerCheckoutId: checkout.checkoutId });
     return answer(checkout.checkoutUrl);
   });
 }
