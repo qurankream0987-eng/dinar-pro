@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CircleCheck } from "lucide-react";
+import { api } from "@/account/Account";
 import { Button } from "@/ui/Button";
 
 /**
@@ -36,13 +38,60 @@ function loadProvider(): Promise<void> {
   }));
 }
 
-export function EmbeddedPayment({ url, start = false, testId }: { url: string; start?: boolean; testId?: string }) {
+type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string };
+const CHECK_EVERY_MS = 4_000;
+/** Fired when any part of the app learns of a confirmed payment, so open cards ask the server again. */
+export const PAYMENT_CONFIRMED = "jassim-payment-confirmed";
+
+/** A checkout opened from a card that is not stored with it; the card finds its payment again after a reload. */
+const memory = (key: string) => `jassim-pay:${key}`;
+export function rememberCheckout(key: string | undefined, url: string) {
+  try { if (key) localStorage.setItem(memory(key), url); } catch { /* the card then forgets after a reload */ }
+}
+export function rememberedCheckout(key: string | undefined): string | undefined {
+  try { return (key && localStorage.getItem(memory(key))) || undefined; } catch { return undefined; }
+}
+
+/**
+ * One payment, from its button to «تم الدفع». `children` is what the card says while it is unpaid. Once the
+ * server has the provider's signed confirmation, the card shows what was paid for and no button to pay again.
+ */
+export function EmbeddedPayment({ url, start = false, active = true, testId, children, onPaid }: { url: string; start?: boolean; active?: boolean; testId?: string; children?: ReactNode; onPaid?: () => void }) {
   const checkout = embeddedCheckout(url);
   const [state, setState] = useState<"IDLE" | "LOADING" | "READY" | "PAID" | "PAGE">(!checkout ? "PAGE" : start ? "LOADING" : "IDLE");
+  const [status, setStatus] = useState<Status>();
+  const [left, setLeft] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const open = state !== "IDLE" && state !== "PAGE";
+  const paid = useRef(onPaid);
+  paid.current = onPaid;
   const id = checkout?.id;
   const environment = checkout?.environment;
+  const settled = Boolean(status && status.state !== "PENDING");
+  const open = active && !settled && state !== "IDLE" && state !== "PAGE";
+  const paying = open || left;
+  useEffect(() => {
+    if (!id || settled) return;
+    let gone = false;
+    let timer = 0;
+    // Someone paying is followed for ten minutes; a card only shown asks briefly, an old one once.
+    let checks = paying ? 150 : active ? 5 : 1;
+    const check = async () => {
+      window.clearTimeout(timer);
+      try {
+        const next = (await api(`/account/payments/${id}`)) as Status;
+        if (gone) return;
+        setStatus(next);
+        if (next.state === "PAID") paid.current?.();
+        if (next.state !== "PENDING") return;
+      } catch { /* asked again below */ }
+      if (!gone && --checks > 0) timer = window.setTimeout(() => void check(), CHECK_EVERY_MS);
+    };
+    const again = () => { if (document.visibilityState === "visible") void check(); };
+    void check();
+    window.addEventListener(PAYMENT_CONFIRMED, again);
+    document.addEventListener("visibilitychange", again);
+    return () => { gone = true; window.clearTimeout(timer); window.removeEventListener(PAYMENT_CONFIRMED, again); document.removeEventListener("visibilitychange", again); };
+  }, [id, settled, paying, active]);
   useEffect(() => {
     if (!open || !id) return;
     let element: Element | undefined;
@@ -60,13 +109,23 @@ export function EmbeddedPayment({ url, start = false, testId }: { url: string; s
     return () => { gone = true; window.clearTimeout(timer); element?.destroy(); };
   }, [open, id, environment]);
 
-  if (state === "IDLE") return <Button size="sm" variant="gold" onClick={() => setState("LOADING")} data-testid={testId}>ادفع الآن</Button>;
+  if (status?.state === "PAID")
+    return (
+      <div role="status" className="flex items-start gap-2 rounded-lg border border-success bg-success-soft p-3" data-testid="payment-paid">
+        <CircleCheck size={20} className="mt-0.5 shrink-0 text-success" aria-hidden />
+        <div><p className="font-semibold text-success">تم الدفع</p><p>{status.title}{status.until && <>، حتى <bdi>{new Date(status.until).toLocaleDateString("ar", { day: "numeric", month: "long", year: "numeric" })}</bdi></>}</p></div>
+      </div>
+    );
+  if (settled) return <p role="status" className="text-sm text-muted-foreground" data-testid="payment-ended">{status!.state === "REFUNDED" ? `استُرد مبلغ: ${status!.title}.` : status!.state === "FAILED" ? "لم يكتمل هذا الدفع. اطلبه من جديد في المحادثة." : "انتهت عملية الدفع هذه."}</p>;
+  if (!active) return <>{children}</>;
+  if (state === "IDLE") return <>{children}<Button size="sm" variant="gold" onClick={() => setState("LOADING")} data-testid={testId}>ادفع الآن</Button></>;
   if (state === "PAGE")
-    return <a className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={url} target="_blank" rel="noopener noreferrer" data-testid={testId}>افتح صفحة الدفع الآمنة</a>;
+    return <>{children}<a onClick={() => setLeft(true)} className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={url} target="_blank" rel="noopener noreferrer" data-testid={testId}>افتح صفحة الدفع الآمنة</a></>;
   return (
     <div className="space-y-2" data-testid="embedded-payment">
+      {children}
       {state === "LOADING" && <p role="status" className="text-sm text-muted-foreground">جارٍ تجهيز نموذج الدفع الآمن…</p>}
-      {state === "PAID" && <p role="status" className="font-medium text-success">تم الدفع. يتحدّث حسابك خلال لحظات؛ اكتب «استهلاكي» لترى الجديد.</p>}
+      {state === "PAID" && <p role="status" className="text-sm text-muted-foreground">وصل الدفع، وننتظر تأكيده…</p>}
       <div ref={box} className="min-w-0 overflow-hidden rounded-lg" />
       {state !== "PAID" && <a className="inline-flex min-h-11 items-center text-xs text-muted-foreground underline" href={url} target="_blank" rel="noopener noreferrer">لم يظهر النموذج؟ افتح صفحة الدفع</a>}
     </div>

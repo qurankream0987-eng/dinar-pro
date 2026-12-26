@@ -1189,7 +1189,7 @@ function ResultBlock({
       </Suspense>
     );
   if (block.type === "SURFACE" && block.payload.commerce)
-    return <Suspense fallback={<SurfaceLoading />}><CommercialSurface commerce={block.payload.commerce} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense>;
+    return <Suspense fallback={<SurfaceLoading />}><CommercialSurface commerce={block.payload.commerce} cardId={block.payload.resultSetId} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense>;
   if (block.type === "SURFACE" && block.payload.memory) {
     const memory = normalizeMemory(block.payload.memory);
     return memory ? <Suspense fallback={<SurfaceLoading />}><MemorySummary memory={memory} active={Boolean(activeWorkflow)} onSend={onSend} /></Suspense> : null;
@@ -1228,7 +1228,7 @@ function ResultBlock({
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
         )}
         {isQuotaOffer((block.payload.advice as { quotaOffer?: unknown } | undefined)?.quotaOffer) && (
-          <QuotaOfferCard offer={(block.payload.advice as { quotaOffer: QuotaOffer }).quotaOffer} active={Boolean(activeWorkflow)} onSend={onSend} />
+          <QuotaOfferCard offer={(block.payload.advice as { quotaOffer: QuotaOffer }).quotaOffer} cardId={block.payload.resultSetId} active={Boolean(activeWorkflow)} onSend={onSend} />
         )}
         {block.payload.displaySurface !== undefined && (
           // An example the user asked for («مثال توضيحي»), validated again by ComposedSurfaceView. A Connect
@@ -1302,7 +1302,7 @@ function ResultBlock({
             onSend={onSend}
           />
         )}
-        {isQuotaOffer(block.payload.quotaOffer) && <QuotaOfferCard offer={block.payload.quotaOffer} active={Boolean(activeWorkflow)} onSend={onSend} />}
+        {isQuotaOffer(block.payload.quotaOffer) && <QuotaOfferCard offer={block.payload.quotaOffer} cardId={block.payload.resultSetId} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {block.payload.surface === "SELL" && isDraftReview(block.payload.draftReview) && (
           <DraftReviewPanel review={block.payload.draftReview} step={block.payload.draftStep} active={Boolean(activeWorkflow)} onSend={onSend} photos={draftPhotos(block.payload.draft)} presentation={block.payload.cardPresentation as DraftPresentation | undefined} contactPreference={(block.payload.draft as { contactPreference?: string } | undefined)?.contactPreference} />
         )}

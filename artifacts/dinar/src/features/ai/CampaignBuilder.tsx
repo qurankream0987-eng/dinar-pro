@@ -1,4 +1,4 @@
-import { EmbeddedPayment } from "./EmbeddedPayment";
+import { EmbeddedPayment, rememberCheckout, rememberedCheckout } from "./EmbeddedPayment";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
@@ -20,7 +20,7 @@ type Checkout = { campaignId: string; checkoutUrl: string; amountLabel: string; 
  * allows), edit the ad text, see the server's price for every placement and the total, then confirm.
  * Every amount shown comes from the server's quote; nothing is priced here.
  */
-export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; copy: string[]; active: boolean }) {
+export function CampaignBuilder({ plan, copy, active, cardId }: { plan: CampaignPlan; copy: string[]; active: boolean; cardId?: string }) {
   const options = plan.options;
   const first = plan.suggestions[0]?.productIds ?? [];
   const initial = () => Object.fromEntries(options.filter((o) => first.includes(o.productId) && o.available).map((o) => [o.productId, o.defaultDays]));
@@ -30,6 +30,9 @@ export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; co
   const [quoting, setQuoting] = useState(false);
   const [error, setError] = useState("");
   const [checkout, setCheckout] = useState<Checkout | null>(null);
+  const paymentKey = cardId && `${cardId}:campaign`;
+  const [earlier] = useState(() => rememberedCheckout(paymentKey));
+  const [paid, setPaid] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const idempotency = useRef(`camp-${crypto.randomUUID()}`);
   const items = useMemo(() => Object.entries(selected).map(([productId, days]) => ({ productId, days })), [selected]);
@@ -85,6 +88,7 @@ export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; co
     setError("");
     try {
       const result = (await api("/commercial/promotion-campaigns/checkouts", "POST", { subject, items, adCopy, quoteKey: quote.quoteKey, idempotencyKey: idempotency.current })) as Checkout;
+      rememberCheckout(paymentKey, result.checkoutUrl);
       setCheckout(result);
     } catch (e) {
       const data = (e as { data?: { code?: string; quote?: Quote } }).data;
@@ -176,19 +180,21 @@ export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; co
         )}
       </div>
       {error && <p role="alert" className="text-sm text-destructive" data-testid="campaign-error">{error}</p>}
-      {active && !checkout && (
+      {active && !checkout && !paid && (
         <Button size="sm" disabled={!quote || !quote.ok || quoting || confirming || !items.length} onClick={confirm} data-testid="campaign-confirm">
           {confirming ? "جارٍ فتح صفحة الدفع…" : "تأكيد والمتابعة إلى الدفع"}
         </Button>
       )}
       {checkout && (
         <div className="space-y-2 rounded-lg border border-primary/40 p-3" data-testid="campaign-checkout">
+          <EmbeddedPayment url={checkout.checkoutUrl} active={active} testId="campaign-checkout-link">
           <p className="font-medium">دفع الحملة جاهز</p>
           <p className="flex justify-between"><span>المبلغ</span><bdi className="tabular-nums">{checkout.amountLabel}</bdi></p>
           <p className="text-xs leading-6 text-muted-foreground">{checkout.note}</p>
-          <EmbeddedPayment url={checkout.checkoutUrl} testId="campaign-checkout-link" />
+          </EmbeddedPayment>
         </div>
       )}
+      {!checkout && earlier && <EmbeddedPayment url={earlier} active={false} onPaid={() => setPaid(true)} />}
     </div>
   );
 }

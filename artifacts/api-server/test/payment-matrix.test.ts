@@ -116,6 +116,9 @@ await db.update(promotionProducts).set({ enabled: false }).where(adminPlans);
 await ensureSandboxPlans("JO");
 await ensureSandboxAdPrices("JO");
 after(async () => { uninstall(); server.close(); await pool.end(); });
+/** What the card in the conversation is told. */
+const cardSays = async (buyer: Actor, checkoutId: string) => (await request(`/account/payments/${checkoutId}`, "GET", undefined, buyer.cookie)).data.state;
+const lastCheckout = () => [...checkouts.keys()].at(-1)!;
 const lastBody = () => [...checkouts.values()].at(-1)!.body;
 
 const go = (await businessPlans(JO)).find((plan) => plan.planCode === "DINAR_GO")!;
@@ -146,17 +149,22 @@ test("PM-1 every approved ad, for a free account and a Go one: price, refusals, 
       await deliver("payment.failed", { id: pay(id, buyer.id, { amount: price, status: "failed" }) });
       assert.equal((await row(id)).status, "PENDING_PAYMENT", `${label}: a refused payment starts nothing`);
 
+      const checkout = lastCheckout();
+      assert.equal(await cardSays(buyer, checkout), "PENDING", `${label}: the card does not say paid`);
       const paid = pay(id, buyer.id, { amount: price });
       const first = await deliver("payment.succeeded", { id: paid });
       assert.equal(first.status, 200);
       const running = await row(id);
       assert.equal(running.status, "ACTIVE", label);
+      assert.equal(await cardSays(buyer, checkout), "PAID", label);
+      assert.equal((await request(`/account/payments/${checkout}`, "GET", undefined, (buyer === seller ? subscriber : seller).cookie)).status, 404, "another account learns nothing");
       await deliver("payment.succeeded", { id: paid }, { id: first.id });
       assert.equal((await row(id)).endsAt?.getTime(), running.endsAt?.getTime(), `${label}: a repeated webhook adds no time`);
 
       payments.set(paid, { ...payments.get(paid)!, refunded_amount: jod(price) });
       await deliver("refund.updated", { id: `re_${randomUUID().slice(0, 8)}`, status: "succeeded", payment_id: paid });
       assert.notEqual((await row(id)).status, "ACTIVE", `${label}: refunded`);
+      assert.equal(await cardSays(buyer, checkout), "REFUNDED", label);
     }
   }
 });
@@ -177,12 +185,23 @@ test("PM-2 the listings and top-up buttons: a repeated tap opens one page, a for
     assert.equal((await deliver("payment.succeeded", { id: event() }, { secret: `ws_${"ef56".repeat(16)}` })).status, 401);
     await deliver("payment.failed", { id: event({ status: "failed" }) });
     assert.ok(!(await purchases(subscriber.id)).includes(`${product}:PAID`));
+    assert.equal(await cardSays(subscriber, lastCheckout()), "PENDING");
     const paid = event();
     const first = await deliver("payment.succeeded", { id: paid });
     await deliver("payment.succeeded", { id: paid }, { id: first.id });
     assert.deepEqual((await purchases(subscriber.id)).filter((item) => item.startsWith(product)), [`${product}:PAID`]);
+    assert.equal(await cardSays(subscriber, lastCheckout()), "PAID");
     payments.set(paid, { ...payments.get(paid)!, refunded_amount: money(String(amount)) });
     await deliver("refund.updated", { id: `re_${randomUUID().slice(0, 8)}`, status: "succeeded", payment_id: paid });
     assert.deepEqual((await purchases(subscriber.id)).filter((item) => item.startsWith(product)), [`${product}:REFUNDED`]);
   }
+});
+
+test("PM-3 a subscription's card says paid only after the record is active, with the plan and its end", async () => {
+  const id = randomUUID(), checkout = "ch_subTest1", end = new Date(Date.now() + 30 * 864e5);
+  await db.insert(businessSubscriptions).values({ id, userId: seller.id, marketId: "JO", planId: go.id, planNameSnapshot: "Go", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "USD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1, entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "PENDING", providerKey: "whop", providerCheckoutId: checkout, idempotencyKey: randomUUID() } as any);
+  assert.equal(await cardSays(seller, checkout), "PENDING");
+  await db.update(businessSubscriptions).set({ status: "ACTIVE", currentPeriodStart: new Date(), currentPeriodEnd: end }).where(eq(businessSubscriptions.id, id));
+  assert.deepEqual((await request(`/account/payments/${checkout}`, "GET", undefined, seller.cookie)).data, { state: "PAID", title: "اشتراك Go", until: end.toISOString() });
+  assert.equal((await request(`/account/payments/${checkout}`)).status, 401);
 });

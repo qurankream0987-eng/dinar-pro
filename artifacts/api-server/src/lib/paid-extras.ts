@@ -37,6 +37,7 @@ const PRODUCTS: Record<ExtraProduct, { title: string; priceMinor: number; curren
   },
   EXTRA_LISTINGS: { title: "3 إعلانات إضافية", priceMinor: 1000, currencyCode: "JOD", scale: 3, priceLabel: "1 دينار أردني", includes: "3 إعلانات منشورة فوق حد باقتك", gives: { LISTINGS: 3 } },
 };
+export const extraTitle = (product: string) => PRODUCTS[product as ExtraProduct]?.title ?? "إضافة إلى حسابك";
 const VALIDITY = "صالحة حتى نهاية الشهر القادم";
 const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
 /** The end of the month after `from`. */
