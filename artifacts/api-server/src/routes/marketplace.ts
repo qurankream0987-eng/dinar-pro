@@ -1,4 +1,5 @@
 import { withinListingLimit } from "../lib/paid-extras";
+import { coverStoreProductsQuietly } from "../lib/sales-store-package";
 import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
 import { cartDealsTurnText, openCartDeals } from "../lib/cart-deals";
 import { recordListingView } from "../lib/listing-views";
@@ -566,6 +567,8 @@ export async function createListingForActor(
     );
     if (published) {
       await enqueuePublishedOfferEmailsBestEffort(executor, published, market);
+      // A paid store package covers a new product at once (inside a caller's transaction: when its card opens).
+      if (!trusted?.tx) await coverStoreProductsQuietly(actor.id, market);
       return published;
     }
     const [current] = await executor

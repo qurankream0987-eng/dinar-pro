@@ -11,6 +11,9 @@ import { listingViewCounts } from "./listing-views";
 import { categoryById, categorySchema } from "./marketplace-categories";
 import { listingImages } from "./publication-requirements";
 import { QUESTION_LIMIT, salesAgentEnabled, servingSalesCampaigns } from "./sales-agent";
+import { storePackageOffers } from "./paid-extras";
+import { coverStoreProducts, currentPackage, STORE_PACKAGE_LIMIT } from "./sales-store-package";
+import { logger } from "./logger";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -87,14 +90,28 @@ const rulesView = (rules: typeof listingSalesRules.$inferSelect | undefined, sca
     }
   : null;
 
+/** The whole-store package: what it covers now, or what can be bought. */
+async function storeView(sellerId: string, market: Market) {
+  const running = await coverStoreProducts(sellerId, market).catch(async (error) => {
+    logger.warn({ event: "store_package_cover_failed", err: error }, "store package not applied yet");
+    const current = await currentPackage(sellerId, market.id);
+    return current ? { until: current.endsAt, covered: 0 } : null;
+  });
+  if (running) return { until: running.until.toISOString(), covered: running.covered, limit: STORE_PACKAGE_LIMIT };
+  const offers = await storePackageOffers(sellerId, market);
+  return offers.length ? { offers, limit: STORE_PACKAGE_LIMIT } : undefined;
+}
+
 /** The seller's published products, those with the paid service first. */
 export async function salesDesk(sellerId: string, market: Market) {
+  const store = await storeView(sellerId, market);
   const rows = await db.select().from(offers).where(and(eq(offers.sellerId, sellerId), eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"))).orderBy(desc(offers.createdAt)).limit(200);
   const campaigns = await servingSalesCampaigns(rows.map((row) => row.id));
   const shown = [...rows].sort((a, b) => Number(campaigns.has(b.id)) - Number(campaigns.has(a.id))).slice(0, 12);
   const rules = shown.length ? await db.select().from(listingSalesRules).where(inArray(listingSalesRules.listingId, shown.map((row) => row.id))) : [];
   return {
     currency: market.currencyCode,
+    ...(store ? { store } : {}),
     items: await Promise.all(shown.map(async (offer) => {
       const campaign = campaigns.get(offer.id);
       return {

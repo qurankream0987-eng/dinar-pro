@@ -71,7 +71,11 @@ try {
   await page.reload();
   await page.getByTestId("sales-agent-report").waitFor({ timeout: 45_000 });
   await seller.widths("the report", card, [320, 390, 1280]);
+  const store = page.getByTestId("sales-store-offers");
+  await store.getByText("باقة المتجر — 30 يومًا: 30 دينار أردني").waitFor();
+  assert.equal(await store.getByRole("button").count(), 2, "both lengths");
   await shot(card, "6-report");
+  steps.push("the whole-store package is offered with its price");
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);
   for (const [label, target] of Object.entries(pages)) await target.screenshot({ path: `${env.SA_SHOTS}/failure-${label}.png` }).catch(() => {});

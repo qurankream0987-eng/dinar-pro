@@ -960,6 +960,13 @@
       "when": 1798190400000,
       "tag": "0136_sales_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "7",
+      "when": 1798276800000,
+      "tag": "0137_sales_store_package",
+      "breakpoints": true
     }
   ]
 }

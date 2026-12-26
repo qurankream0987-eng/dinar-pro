@@ -546,5 +546,9 @@
   {
     "tag": "0136_sales_agent",
     "sha256": "3cf7d405a7f089e4d7fcf42e87abffdf1ef8205f0fc70fa472eec94f2eecf5d0"
+  },
+  {
+    "tag": "0137_sales_store_package",
+    "sha256": "16dbdaa5ead1c39d2a714e140893f715dccf083d926567c24062653f71d4eabe"
   }
 ]

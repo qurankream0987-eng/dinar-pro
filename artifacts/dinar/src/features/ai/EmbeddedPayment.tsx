@@ -55,6 +55,9 @@ const memory = (key: string) => `jassim-pay:${key}`;
 export function rememberCheckout(key: string | undefined, url: string) {
   try { if (key) localStorage.setItem(memory(key), url); } catch { /* the card then forgets after a reload */ }
 }
+export function forgetCheckout(key: string) {
+  try { localStorage.removeItem(memory(key)); } catch { /* nothing was kept */ }
+}
 export function rememberedCheckout(key: string | undefined): string | undefined {
   try { return (key && localStorage.getItem(memory(key))) || undefined; } catch { return undefined; }
 }

@@ -150,7 +150,7 @@ router.get("/account/quota-offer", requireAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json((await quotaOfferView(req.actor!.id, await marketFor(req))) ?? { offers: [], upgrades: [] });
 });
 router.post("/account/extras/checkout", requireAuth, async (req, res) => {
-  const { product } = z.object({ product: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS"]) }).strict().parse(req.body);
+  const { product } = z.object({ product: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS", "SALES_STORE_WEEK", "SALES_STORE_MONTH"]) }).strict().parse(req.body);
   res.status(201).json(await startExtraCheckout({ userId: req.actor!.id, market: await marketFor(req), product }));
 });
 
