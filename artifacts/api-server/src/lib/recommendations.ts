@@ -23,6 +23,7 @@ import { searchMarketplaceListings } from "./marketplace-listings";
 import { getCommercialPolicy } from "./commercial-policy";
 import {
   RECOMMENDATION_PLACEMENTS,
+  placementTier,
   rankSponsored,
   representativeCampaign,
   servingCampaignsFor,
@@ -250,6 +251,7 @@ export async function recommendListings(
         return [{
           id: item.listing.id,
           campaign,
+          tier: placementTier(campaign.placementSnapshot),
           score: sponsoredScore({
             organicIndex,
             priorityWeight: campaign.priorityWeightSnapshot,

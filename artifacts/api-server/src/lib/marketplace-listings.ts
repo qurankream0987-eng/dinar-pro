@@ -38,7 +38,7 @@ import {
   isSponsoredServingEnabled,
   servingPaymentModes,
 } from "./promotion-policy";
-import { rankSponsored, representativeCampaign, servingCampaignsFor, sponsoredScore } from "./promotions";
+import { placementTier, rankSponsored, representativeCampaign, servingCampaignsFor, sponsoredScore } from "./promotions";
 import { getCommercialPolicy } from "./commercial-policy";
 import { itemTokens, textMatchesToken, tokenVariants } from "./arabic-search-terms";
 import { searchTextContext, searchableTextOf, searchTextVersionReady, SEARCH_TEXT_VERSION } from "./marketplace-search-index";
@@ -717,6 +717,7 @@ async function sponsoredPlacementIds(
       const campaign = representativeCampaign(campaigns, row.offer.id)!;
       return [{
         id: row.offer.id,
+        tier: placementTier(campaign.placementSnapshot),
         score: sponsoredScore({
           organicIndex,
           priorityWeight: campaign.priorityWeightSnapshot,
