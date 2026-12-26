@@ -21,6 +21,7 @@ import { answerShelfQuestion } from "../lib/ads/shelf";
 import { goSellPlanFor, goSellPrompt } from "../lib/ads/go-sell";
 import { parsePreferenceCommand, preferenceCard } from "../lib/ads/ad-preferences";
 import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
+import { formatMinorAmount } from "../lib/commercial-policy";
 import { randomUUID } from "node:crypto";
 
 /** The seller's own listing currently in view in this conversation (latest card), if any. */
@@ -86,6 +87,16 @@ export function adsIntent(
   return undefined;
 }
 
+/** What «روح بيع لي» costs in this market now, shortest period first. */
+async function demandPrices(market: Market) {
+  return (await adsCatalogRows(market.id))
+    .filter((row) => row.placement === "DEMAND" && row.available && !row.perClickMinor)
+    .sort((a, b) => a.durationDays - b.durationDays)
+    .map((row) => ({ days: row.durationDays, label: formatMinorAmount(row.priceMinor, market.minorUnitScale, row.currencyCode) }));
+}
+
+const NAMED_PRODUCT = /مم[يّ]*ز|vip|في\s+[اآ]ي\s+بي|روح\s+بي?ع/iu;
+
 /** The SURFACE turn as the route stores it; a stop request rides beside the same message. */
 function storedAdsTurn(campaign: AdsTurnOutcome) {
   return campaign.pendingStop
@@ -93,8 +104,24 @@ function storedAdsTurn(campaign: AdsTurnOutcome) {
     : campaign.turn;
 }
 
+/**
+ * No campaign placement is sold to a product in this market: the seller gets the ready listing offer
+ * with its price and payment instead of a card that can only ask for a placement.
+ */
+async function readyOffer(campaign: AdsTurnOutcome, actorId: string, market: Market) {
+  const card = campaign.card;
+  if (!card?.subject.id || card.campaignType === "STORE" || card.slot.key) return null;
+  return (await import("./commerce-turn")).readyPromotionTurn({ actorId, market, listingId: card.subject.id });
+}
+
 export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }) {
   if (!jassimAdsEnabled() || !input.actorId) return null;
+  // A product named by its own name (مميز، VIP، روح بيع لي) opens that product's prices, not a
+  // campaign card that has no slot for it. Loaded here: the commerce turn is the larger module.
+  if (NAMED_PRODUCT.test(input.message)) {
+    const named = await (await import("./commerce-turn")).namedPromotionTurn({ ...input, actorId: input.actorId });
+    if (named) return named;
+  }
   // The campaign builder (draft → price → eligibility → card) runs on the conversation's own
   // stored state. It reads the catalog, the subject and the task snapshot on the server; the
   // sentence only names a choice. A refused turn changes nothing.
@@ -104,7 +131,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     market: input.market,
     message: input.message,
   });
-  if (campaign) return storedAdsTurn(campaign);
+  if (campaign) return (await readyOffer(campaign, input.actorId, input.market)) ?? storedAdsTurn(campaign);
   const intent = adsIntent(input.message);
   if (!intent) return null;
   // The viewer's ad settings: the card and the sentence write the same rows, and neither can
@@ -248,7 +275,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
           resourceIds: plan.items.map((item) => item.listingId),
           query: { kind: "ADS_GO_SELL", ownerId: input.actorId, view: "GO_SELL", threshold: plan.threshold, reason: plan.reason, card },
           listings: [] as [],
-          prompt: goSellPrompt(plan),
+          prompt: goSellPrompt(plan, await demandPrices(input.market)),
         },
       };
     }
@@ -271,7 +298,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
     if (opened) {
       // A seller who names a quantity must hear, before any price, that a campaign does not sell it.
-      const turn = storedAdsTurn(opened);
+      const turn = (await readyOffer(opened, input.actorId, input.market)) ?? storedAdsTurn(opened);
       return quantity ? { ...turn, result: { ...turn.result, prompt: `${lead}\n${turn.result.prompt}` } } : turn;
     }
     return adsNoticeTurn(input.actorId, `${lead} تعذر فتح بطاقة الحملة الآن. لم يتغير أي شيء.`, "UNAVAILABLE");

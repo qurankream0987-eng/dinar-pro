@@ -83,7 +83,7 @@ export type BirdCardPayload =
   | { kind: "MANUAL_LIST"; campaigns: BirdManualCard[] }
   | { kind: "PLAY"; exposureId: string; bird: BirdView | null; outcome?: { outcome: string; message: string; rewardId?: string } }
   | { kind: "REWARDS"; rewards: { id: string; kindLabel: string; label: string; valueLabel: string | null; statusLabel: string; status: string; advertiser: string; expiresAt: string }[] }
-  | { kind: "VERIFY"; result?: { statusLabel: string; label: string; kindLabel: string; valueLabel: string | null; redeemed?: boolean; message?: string } }
+  | { kind: "VERIFY"; result?: { status?: string; statusLabel: string; label: string; kindLabel: string; valueLabel: string | null; canRedeem?: boolean; verifiedCode?: string; redeemed?: boolean; message?: string } }
   | { kind: "STAFF_STATS"; campaigns: BirdStaffCampaign[] }
   | { kind: "NOTICE"; text: string };
 

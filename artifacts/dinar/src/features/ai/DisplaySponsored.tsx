@@ -67,7 +67,24 @@ const slides = <T,>(cards: T[]) => (commerceV2Ui ? cards.slice(0, MAX_CAROUSEL_S
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
+/**
+ * The main ad sits above the first message. It is asked for (and so counted as shown) only once its
+ * place is on the screen: opening a long conversation at its end counts no view for the seller.
+ */
 export function HeroSponsored() {
+  const place = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !place.current) return;
+    if (typeof IntersectionObserver === "undefined") return setSeen(true);
+    const watch = new IntersectionObserver((entries) => entries.some((entry) => entry.isIntersecting) && setSeen(true));
+    watch.observe(place.current);
+    return () => watch.disconnect();
+  }, [seen]);
+  return seen ? <HeroCarousel /> : <div ref={place} className="h-px" aria-hidden />;
+}
+
+function HeroCarousel() {
   const placement = usePlacement("HERO");
   const cards = slides(placement.cards);
   const [index, setIndex] = useState(0);
@@ -130,7 +147,20 @@ export function HeroSponsored() {
  * a call to action, rotating through up to three ranked ads (dots). The server ranks; the first card
  * is always the most relevant one. With an open conversation the server shows only ads related to it.
  */
-export function SidebarSponsored({ conversationId, refreshKey }: { conversationId?: string; refreshKey?: string } = {}) {
+export function SidebarSponsored(props: { conversationId?: string; refreshKey?: string } = {}) {
+  // Asked for (and so counted as shown) only on a screen wide enough to show it: `xl` below.
+  const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(WIDE).matches);
+  useEffect(() => {
+    const screen = window.matchMedia(WIDE);
+    const changed = () => setWide(screen.matches);
+    screen.addEventListener("change", changed);
+    return () => screen.removeEventListener("change", changed);
+  }, []);
+  return wide ? <SidebarCarousel {...props} /> : null;
+}
+const WIDE = "(min-width: 1280px)";
+
+function SidebarCarousel({ conversationId, refreshKey }: { conversationId?: string; refreshKey?: string }) {
   const placement = usePlacement("SIDEBAR", conversationId, refreshKey);
   const { context } = placement;
   const cards = slides(placement.cards);

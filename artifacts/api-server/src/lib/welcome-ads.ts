@@ -471,7 +471,6 @@ export async function displayPlacementEngagement(input: {
     viewerId: input.viewerId,
     ip: input.click?.ip ?? null,
     userAgent: input.click?.userAgent ?? null,
-    now,
   }).catch(() => ({ qualified: false, flags: ["UNRECORDED"] }));
   if (input.viewerId && verdict.qualified)
     await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "ENGAGEMENT", kind: "DETAIL_OPENED" }).catch(() => undefined);

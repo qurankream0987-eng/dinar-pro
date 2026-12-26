@@ -55,20 +55,21 @@ export async function recordAdClick(input: {
   impressionAt?: Date | null;
   now?: Date;
 }): Promise<{ qualified: boolean; flags: string[] }> {
-  const now = input.now ?? new Date();
   const policy = ivtPolicyFromEnv();
-  const since = new Date(now.getTime() - policy.windowSeconds * 1000);
-  const facts: AdClickFacts = {
-    clickId: randomUUID(),
-    campaignId: input.promotionId,
-    visitorId: clickViewerKey(input.viewerId),
-    ipHash: clickSignalHash(input.ip),
-    userAgentHash: clickSignalHash(input.userAgent),
-    at: now,
-    impressionAt: input.impressionAt ?? null,
-  };
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`ad-click:${input.promotionId}`}))`);
+    // Read under the lock: a click that waited is later than the one it waited for, so it counts it.
+    const now = input.now ?? new Date();
+    const since = new Date(now.getTime() - policy.windowSeconds * 1000);
+    const facts: AdClickFacts = {
+      clickId: randomUUID(),
+      campaignId: input.promotionId,
+      visitorId: clickViewerKey(input.viewerId),
+      ipHash: clickSignalHash(input.ip),
+      userAgentHash: clickSignalHash(input.userAgent),
+      at: now,
+      impressionAt: input.impressionAt ?? null,
+    };
     const history = await tx
       .select()
       .from(adClickEvents)

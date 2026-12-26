@@ -546,7 +546,7 @@ export function JassimBirdStrip() {
     void check();
   }, [check]);
 
-  const leaveTimer = useRef<number>();
+  const leaveTimer = useRef<number | undefined>(undefined);
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible" && !disabled.current && Date.now() >= nextCheck.current) void check();

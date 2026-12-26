@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { EmbeddedPayment } from "./EmbeddedPayment";
 import { PendingNotice } from "./SmartSurfaces";
 import { Check, Megaphone, Pause, Play, SlidersHorizontal, Sparkles, X } from "lucide-react";
 import { Button } from "@/ui/Button";
@@ -263,6 +264,10 @@ function AdsCampaignCardView({ card, send }: { card: Record<string, unknown>; se
   const missing = Array.isArray(card.missing) ? (card.missing as string[]) : [];
   const stage = String(card.stage ?? "");
   const state = String(card.state ?? "");
+  const payment = (card.payment ?? {}) as { state?: string; checkoutUrl?: string; message?: string };
+  const paid = payment.state === "VERIFIED" || payment.state === "WALLET_CHARGED";
+  // Paying prepares, reviews and records the campaign on the server, so the seller has one button.
+  const pays = allowed.includes("PAY_PROVIDER") && !payment.checkoutUrl && !paid;
   const priceLabel =
     price && typeof price.totalMinor === "number" && typeof price.currencyCode === "string"
       ? `${minorToDecimal(price.totalMinor, price.currencyCode)} ${price.currencyCode}`
@@ -282,7 +287,7 @@ function AdsCampaignCardView({ card, send }: { card: Record<string, unknown>; se
                 slot.label ? ["الموضع", slot.label] : null,
                 typeof card.days === "number" ? ["المدة", days(card.days)] : null,
                 priceLabel ? ["التكلفة المعتمدة", <span key="p" className="num">{priceLabel}</span>] : null,
-                budget.status === "SUFFICIENT" && typeof budget.availableMinor === "number" && price?.currencyCode
+                paid || pays || payment.checkoutUrl ? null : budget.status === "SUFFICIENT" && typeof budget.availableMinor === "number" && price?.currencyCode
                   ? ["الرصيد المتاح", <span key="b" className="num">{minorToDecimal(budget.availableMinor, price.currencyCode)} {price.currencyCode}</span>]
                   : budget.status === "INSUFFICIENT" && typeof budget.shortfallMinor === "number" && price?.currencyCode
                     ? ["النقص في الرصيد", <span key="s" className="num text-destructive">{minorToDecimal(budget.shortfallMinor, price.currencyCode)} {price.currencyCode}</span>]
@@ -296,7 +301,19 @@ function AdsCampaignCardView({ card, send }: { card: Record<string, unknown>; se
             أكمل الاختيار في المحادثة لتحديد السعر النهائي من الكتالوج.
           </p>
         )}
-        {send && (
+        {payment.checkoutUrl && !paid && (
+          <div className="mt-3"><EmbeddedPayment url={payment.checkoutUrl} start active={Boolean(send)} testId="ads-campaign-checkout" /></div>
+        )}
+        {paid && <p className="mt-3 flex items-center gap-1.5 text-sm font-bold" role="status" data-testid="ads-campaign-paid"><Check size={16} aria-hidden />تم الدفع</p>}
+        {send && pays && (
+          <div className="mt-3 space-y-2">
+            <Button variant="primary" onClick={() => send("ادفع بالبطاقة")} data-testid="ads-campaign-pay">
+              ادفع {priceLabel && <span className="num">{priceLabel}</span>} وابدأ الترويج
+            </Button>
+            <p className="text-xs text-muted-foreground">{payment.message}</p>
+          </div>
+        )}
+        {send && !pays && !paid && !payment.checkoutUrl && (
           <div className="mt-3 flex flex-wrap gap-2">
             {allowed.includes("PREPARE") && stage !== "CREATIVE_DRAFT" && stage !== "CREATIVE_REVIEW" && (
               <Button size="sm" variant="secondary" onClick={() => send("جهز الإعلان")} data-testid="ads-campaign-prepare">

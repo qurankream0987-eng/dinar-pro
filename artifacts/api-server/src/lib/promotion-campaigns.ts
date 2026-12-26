@@ -83,7 +83,7 @@ export type CampaignItemRequest = { productId: string; days?: number };
 /** Where each placement appears, in the seller's words (shown in the card). */
 export const PLACEMENT_WHERE: Record<string, string> = {
   HERO: "الشريط الإعلاني الرئيسي أعلى الصفحة",
-  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي",
+  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي (على الشاشات العريضة فقط، لا على الهاتف)",
   TOP_BAR: "الشريط الإعلاني فوق المحادثة",
   FEATURED: "بطاقات المنتجات المميزة في قسم الإعلانات",
   VIP: "أولوية في الخانات الممولة (الرئيسي والجانبي والبحث)",
@@ -275,7 +275,8 @@ const slotKind = (kind: CampaignSubjectKind): "LISTING" | "STORE" => (kind === "
 
 async function placementAvailability(product: ProductRow, subject: ResolvedSubject, tx: any): Promise<string | undefined> {
   // A priced placement with no serving surface is not on sale: the seller reads the reason.
-  if (!placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
+  // VIP is an older placement outside the campaign catalog; it is shown in HERO, the sidebar and search.
+  if (product.placement !== "VIP" && !placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
   if (!subject.available) return subject.reason ?? "غير متاح للترويج";
   // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
   if (!subjectMayUsePlacement(product.placement, slotKind(subject.kind), product.subjectKinds ?? ["LISTING"]))
