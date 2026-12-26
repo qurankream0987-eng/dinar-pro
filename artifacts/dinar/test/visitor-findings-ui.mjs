@@ -20,7 +20,7 @@ try {
   for (const width of [390, 320, 1366]) {
     const touch = width < 600;
     const context = await browser.newContext({ baseURL: WEB, viewport: { width, height: 844 }, isMobile: touch, hasTouch: touch, locale: "ar", deviceScaleFactor: 1 });
-    await context.addCookies([{ name: "bdinar_guest_market", value: "JO", domain: new URL(WEB).hostname, path: "/" }]);
+    await context.addCookies([{ name: "bdinar_guest_market", value: width === 390 ? "IQ" : "JO", domain: new URL(WEB).hostname, path: "/" }]);
     await context.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
       const headers = await route.request().allHeaders();
@@ -37,6 +37,12 @@ try {
     await page.goto("/");
     const composer = page.getByTestId("input-ai-composer");
     await composer.waitFor({ timeout: 60_000 });
+    if (width === 390) {
+      // An old choice of a market that is not open: moved to the open one, in words.
+      await page.getByText("غير مفتوح الآن").waitFor({ timeout: 20_000 });
+      const { marketId } = await page.evaluate(async () => (await fetch("/api/auth/me")).json());
+      check(`${width}: a closed market is left for an open one, and said`, marketId === "JO", marketId);
+    }
     await composer.fill("ابحث عن سماعات");
     await page.waitForFunction(() => document.querySelector('[data-testid="button-send-ai-message"]')?.getAttribute("data-ready") === "true");
     await page.getByTestId("button-send-ai-message").click();

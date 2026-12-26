@@ -10,7 +10,7 @@ import { readFile, unlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { db, markets, pool } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
@@ -30,6 +30,7 @@ test.after(async () => { server.close(); await pool.end(); });
 
 test("a visitor buys result 3, sees no repeated ad, and changes market without losing the conversation", async () => {
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(inArray(markets.id, ["JO", "KW"]));
+  await db.update(markets).set({ isActive: false, status: "DISABLED" }).where(eq(markets.id, "IQ"));
   await addDemoMarket();
   const web = await startDinarBrowserTestWeb(origin);
   const reportPath = `/tmp/dinar-visitor-${randomUUID()}.json`;
@@ -48,5 +49,5 @@ test("a visitor buys result 3, sees no repeated ad, and changes market without l
   assert.equal(report.failure, undefined, report.failure);
   assert.deepEqual(report.pageErrors, []);
   assert.deepEqual(report.externalRequests, []);
-  assert.ok(report.checks.length >= 21, JSON.stringify(report.checks));
+  assert.ok(report.checks.length >= 22, JSON.stringify(report.checks));
 });

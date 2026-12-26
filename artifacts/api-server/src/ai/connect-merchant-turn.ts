@@ -92,7 +92,8 @@ export function connectMerchantIntent(message: string): "IMPORT" | "EXTERNAL" | 
   if (PROMOTE.test(text)) return "PROMOTE";
   if (IMPORT.test(text)) return "IMPORT";
   if (EXTERNAL.test(text)) return "EXTERNAL";
-  if (connectJoinIntent(message)) return "JOIN";
+  // «اربط متجري» from an account is the store-connection review (provider-turn), a command of its own.
+  if (connectJoinIntent(message) && !(LINK_OWN.test(text) && /متجري|محلي/u.test(text))) return "JOIN";
   return undefined;
 }
 

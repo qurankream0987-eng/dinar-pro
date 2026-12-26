@@ -92,10 +92,10 @@ test("BF-03 «اربط متجري» is the store link; an address or a product i
   for (const said of ["اربط متجري https://shop.example", "أريد رباط حذاء", "متجري", "اربط الطلب بالسائق"]) assert.ok(!connectJoinIntent(said), said);
 });
 
-test("BF-04 a visitor is never left in a market that is not open", async () => {
+test("BF-04 a closed market is kept as chosen, and the visitor's page is told which open one to offer", async () => {
   await db.update(markets).set({ isActive: false, status: "DISABLED" }).where(eq(markets.id, "IQ"));
-  assert.equal((await request("/auth/me", "GET", undefined, "bdinar_guest_market=IQ")).data.marketId, "JO");
-  assert.equal((await request("/auth/me", "GET", undefined, JO)).data.marketId, "JO");
+  const me = (await request("/auth/me", "GET", undefined, "bdinar_guest_market=IQ")).data;
+  assert.deepEqual([me.marketId, me.guestDefaultMarketId], ["IQ", "JO"]);
 });
 
 test("BF-05 an ad never repeats a result on screen, and the strip follows the search", async () => {
