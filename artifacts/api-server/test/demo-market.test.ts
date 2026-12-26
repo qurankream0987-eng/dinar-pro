@@ -189,6 +189,7 @@ test("DEMO-03 VIP stands ahead of any other ad by what was sold, never by weight
 test("DEMO-03 equal ads take turns, evenly; a better match or a higher tier never moves", () => {
   const at = (n: number) => new Date(Date.UTC(2027, 0, 1) + n * 10 * 60_000);
   const ads = [{ id: "a", tier: 0, score: 1 }, { id: "b", tier: 0, score: 1 }, { id: "c", tier: 0, score: 1 }, { id: "weak", tier: 0, score: 0.9 }];
+  delete process.env.DINAR_AD_FAIR_ROTATION;
   assert.deepEqual([at(0), at(1), at(2)].map((now) => rankSponsored(ads, 1, now)[0]!.id), ["a", "a", "a"], "off: as before");
   process.env.DINAR_AD_FAIR_ROTATION = "true";
   try {
