@@ -38,7 +38,7 @@ function loadProvider(): Promise<void> {
   }));
 }
 
-type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string };
+type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string; email?: string };
 const CHECK_EVERY_MS = 4_000;
 /** Fired when any part of the app learns of a confirmed payment, so open cards ask the server again. */
 export const PAYMENT_CONFIRMED = "jassim-payment-confirmed";
@@ -60,6 +60,7 @@ export function EmbeddedPayment({ url, start = false, active = true, testId, chi
   const checkout = embeddedCheckout(url);
   const [state, setState] = useState<"IDLE" | "LOADING" | "READY" | "PAID" | "PAGE">(!checkout ? "PAGE" : start ? "LOADING" : "IDLE");
   const [status, setStatus] = useState<Status>();
+  const [asked, setAsked] = useState(false);
   const [left, setLeft] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const paid = useRef(onPaid);
@@ -84,6 +85,7 @@ export function EmbeddedPayment({ url, start = false, active = true, testId, chi
         if (next.state === "PAID") paid.current?.();
         if (next.state !== "PENDING") return;
       } catch { /* asked again below */ }
+      finally { if (!gone) setAsked(true); }
       if (!gone && --checks > 0) timer = window.setTimeout(() => void check(), CHECK_EVERY_MS);
     };
     const again = () => { if (document.visibilityState === "visible") void check(); };
@@ -92,8 +94,10 @@ export function EmbeddedPayment({ url, start = false, active = true, testId, chi
     document.addEventListener("visibilitychange", again);
     return () => { gone = true; window.clearTimeout(timer); window.removeEventListener(PAYMENT_CONFIRMED, again); document.removeEventListener("visibilitychange", again); };
   }, [id, settled, paying, active]);
+  const email = status?.email;
   useEffect(() => {
-    if (!open || !id) return;
+    // The first answer brings the account's email; without an answer the form still opens, with an empty field.
+    if (!open || !id || !asked) return;
     let element: Element | undefined;
     let gone = false;
     const fallBack = () => { if (!gone) setState((now) => (now === "LOADING" ? "PAGE" : now)); };
@@ -103,11 +107,13 @@ export function EmbeddedPayment({ url, start = false, active = true, testId, chi
       const dark = document.documentElement.classList.contains("dark");
       const handle = provider()!({ environment, locale: "ar", appearance: { theme: { appearance: dark ? "dark" : "light" } } })
         .checkout.create({ checkoutConfiguration: id, onComplete: () => { if (!gone) setState("PAID"); } });
-      element = handle.create("checkout", { onReady: () => { window.clearTimeout(timer); if (!gone) setState((now) => (now === "LOADING" ? "READY" : now)); }, onError: fallBack });
+      element = handle.create("checkout", { ...(email ? { buyerEmail: email, lockBuyerEmail: true } : {}), onReady: () => { window.clearTimeout(timer); if (!gone) setState((now) => (now === "LOADING" ? "READY" : now)); }, onError: fallBack });
       element.mount(box.current);
     }).catch(fallBack);
     return () => { gone = true; window.clearTimeout(timer); element?.destroy(); };
-  }, [open, id, environment]);
+    // The email is read once, when the form opens: a later answer must not rebuild a form being filled.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, id, environment, asked]);
 
   if (status?.state === "PAID")
     return (

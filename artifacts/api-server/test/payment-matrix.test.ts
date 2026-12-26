@@ -34,8 +34,10 @@ const JO = await marketRow("JO");
 const payments = new Map<string, Record<string, unknown>>();
 const checkouts = new Map<string, { body: any; idempotencyKey?: string }>();
 let posts = 0;
+let refuseMethods = false;
 const transport: WhopTransport = async ({ method, path, body, idempotencyKey }) => {
   if (method === "POST" && path === "/checkout_configurations") {
+    if (refuseMethods && (body as any).payment_method_configuration) return { status: 422, json: { error: "unknown payment method" } };
     posts++;
     const id = `ch_p${posts}`;
     checkouts.set(id, { body, idempotencyKey });
@@ -204,4 +206,28 @@ test("PM-3 a subscription's card says paid only after the record is active, with
   await db.update(businessSubscriptions).set({ status: "ACTIVE", currentPeriodStart: new Date(), currentPeriodEnd: end }).where(eq(businessSubscriptions.id, id));
   assert.deepEqual((await request(`/account/payments/${checkout}`, "GET", undefined, seller.cookie)).data, { state: "PAID", title: "اشتراك Go", until: end.toISOString() });
   assert.equal((await request(`/account/payments/${checkout}`)).status, 401);
+});
+
+test("PM-4 the form offers the owner's methods only; refused by the provider, the purchase still opens", async () => {
+  const buy = (product: string) => request("/account/extras/checkout", "POST", { product }, subscriber.cookie);
+  const opened = await buy("EXTRA_LISTINGS");
+  assert.equal(opened.status, 201, opened.raw);
+  assert.deepEqual(lastBody().payment_method_configuration, { enabled: ["card", "apple_pay", "google_pay", "paypal", "paypal_express"], disabled: [], include_platform_defaults: false });
+  refuseMethods = true;
+  try {
+    assert.equal((await buy("VOICE_TOPUP")).status, 201, "a refused list does not stop the sale");
+    assert.equal(lastBody().payment_method_configuration, undefined);
+  } finally { refuseMethods = false; }
+});
+
+test("PM-5 the form gets the buyer's own confirmed email, only while the payment is open", async () => {
+  const email = `pm-${randomUUID().slice(0, 8)}@example.com`;
+  const says = async (id: string) => (await request(`/account/payments/${id}`, "GET", undefined, subscriber.cookie)).data;
+  const open = lastCheckout();
+  assert.ok(!("email" in (await says(open))), "an account without an email types it");
+  await db.update(users).set({ email, emailVerifiedAt: new Date() }).where(eq(users.id, subscriber.id));
+  assert.equal((await says(open)).email, email);
+  assert.equal((await request(`/account/payments/${open}`, "GET", undefined, seller.cookie)).status, 404);
+  await db.update(accountExtraPurchases).set({ status: "PAID" } as any).where(eq(accountExtraPurchases.providerCheckoutId, open));
+  assert.ok(!("email" in (await says(open))));
 });
