@@ -15,7 +15,7 @@
  */
 import { assertPremiumAdProductAllowed, subscriberPromotionPrice } from "./premium-ads-gate";
 import { paidAdsExclusion } from "./publication-requirements";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
 import {
   commercialAccounts,
@@ -200,9 +200,22 @@ export function placementTier(placement: string, surface?: string): number {
   return placement === "VIP" || placement === "HERO" || placement === "SIDEBAR" ? 1 : 0;
 }
 
-/** Orders eligible candidates by tier, then score, then a stable id tie-break; caps to `slots`. */
-export function rankSponsored<T extends { id: string; score: number; tier?: number }>(candidates: T[], slots: number): T[] {
-  return [...candidates].sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || b.score - a.score || a.id.localeCompare(b.id)).slice(0, Math.max(0, slots));
+/** Equal ads trade places this often; within it a reload or the next page shows the same order. */
+const ROTATION_MS = 10 * 60_000;
+/** DINAR_AD_FAIR_ROTATION (off by default): off, the same ad always wins a tie by its id. */
+const rotationOf = (id: string, now: Date) => createHash("sha256").update(`${Math.floor(now.getTime() / ROTATION_MS)}:${id}`).digest("hex");
+
+/**
+ * Orders eligible candidates by tier, then score; caps to `slots`. Ads equal in both take turns, so two
+ * sellers who paid for the same thing are both seen (2026-12-26). A better match or a higher tier is
+ * never moved by the turn.
+ */
+export function rankSponsored<T extends { id: string; score: number; tier?: number }>(candidates: T[], slots: number, now = new Date()): T[] {
+  const rotate = process.env.DINAR_AD_FAIR_ROTATION?.trim().toLowerCase() === "true";
+  const turn = new Map(rotate ? candidates.map((item) => [item.id, rotationOf(item.id, now)]) : []);
+  return [...candidates]
+    .sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || b.score - a.score || (turn.get(a.id) ?? "").localeCompare(turn.get(b.id) ?? "") || a.id.localeCompare(b.id))
+    .slice(0, Math.max(0, slots));
 }
 
 /** For one listing, the serving campaign that represents it (VIP first, then highest priority, newest). */

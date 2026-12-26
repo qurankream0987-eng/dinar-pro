@@ -186,6 +186,25 @@ test("DEMO-03 VIP stands ahead of any other ad by what was sold, never by weight
   assert.deepEqual(hero.map((row) => row.id), ["hero", "vip"]);
 });
 
+test("DEMO-03 equal ads take turns, evenly; a better match or a higher tier never moves", () => {
+  const at = (n: number) => new Date(Date.UTC(2027, 0, 1) + n * 10 * 60_000);
+  const ads = [{ id: "a", tier: 0, score: 1 }, { id: "b", tier: 0, score: 1 }, { id: "c", tier: 0, score: 1 }, { id: "weak", tier: 0, score: 0.9 }];
+  delete process.env.DINAR_AD_FAIR_ROTATION;
+  assert.deepEqual([at(0), at(1), at(2)].map((now) => rankSponsored(ads, 1, now)[0]!.id), ["a", "a", "a"], "off: as before");
+  process.env.DINAR_AD_FAIR_ROTATION = "true";
+  try {
+    const first: Record<string, number> = {};
+    for (let n = 0; n < 3_000; n++) {
+      const [top] = rankSponsored(ads, 1, at(n));
+      first[top!.id] = (first[top!.id] ?? 0) + 1;
+      assert.equal(rankSponsored([...ads, { id: "vip", tier: 1, score: 0.1 }], 1, at(n))[0]!.id, "vip");
+    }
+    assert.equal(first.weak, undefined);
+    for (const id of ["a", "b", "c"]) assert.ok(first[id]! > 900 && first[id]! < 1_100, `${id} ${first[id]}`);
+    assert.deepEqual(rankSponsored(ads, 4, at(5)), rankSponsored([...ads].reverse(), 4, new Date(at(5).getTime() + 599_000)), "the same order inside one turn");
+  } finally { delete process.env.DINAR_AD_FAIR_ROTATION; }
+});
+
 test("DEMO-03 trial accounts: an admin's one-time links on the staging Sandbox only, and an order between them", async () => {
   const links = async () => {
     const reply = await (await conversation(admin))("أعطني حسابات التجربة");
