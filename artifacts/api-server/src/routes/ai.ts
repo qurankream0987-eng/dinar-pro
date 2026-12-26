@@ -55,7 +55,7 @@ import { ConversationDraft, guestDraftBlockPayload, guestDraftPayload, isGeneral
 import { draftFieldEdit } from "../ai/draft-field-edit";
 import { isPublishDraftRequest } from "../ai/draft-actions";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
-import { addToCartIntent, authIntentMode, wantsJassimPlan, surfaceIntent } from "../ai/intent";
+import { accountNeed, addToCartIntent, authIntentMode, wantsJassimPlan, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
 import {
   hasExplicitMarketplaceSearchIntent,
@@ -1255,7 +1255,9 @@ router.post("/ai/preview", async (req, res) => {
   const marketAvailable = isMarketAvailable(market);
   // A visitor who asks to subscribe signs up first; the plans belong to an account.
   const wantsPlan = wantsJassimPlan(message);
-  const surface = wantsPlan ? "AUTH" : surfaceIntent(message);
+  // «رصيد إعلاناتي انتهى»: what is left belongs to an account, so a visitor signs in.
+  const needsAccount = !wantsPlan && Boolean(accountNeed(message));
+  const surface = wantsPlan || needsAccount ? "AUTH" : surfaceIntent(message);
   const explicitGuestSell =
     surface === "SELL" ||
     GUEST_SELL_REQUEST.test(normalizeSearch(message));
@@ -1387,6 +1389,8 @@ router.post("/ai/preview", async (req, res) => {
       body:
         wantsPlan
           ? "للاشتراك في Go أو Pro أنشئ حسابك أولًا من البطاقة أدناه، أو سجّل دخولك إن كان لديك حساب. بعدها قل «أريد أن أشترك» لأعرض لك الباقات."
+          : needsAccount
+          ? "حصتك واشتراكك محفوظان في حسابك. سجّل دخولك من البطاقة أدناه، ثم أعد سؤالك لأعرض المتبقي وما يمكنك شراؤه."
           : authMode === "REGISTER"
           ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
           : authMode === "LOGIN"

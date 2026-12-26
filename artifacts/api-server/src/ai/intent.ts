@@ -88,6 +88,41 @@ export function wantsJassimPlan(message: string): boolean {
   return words.some((word) => SUBSCRIBE_WORD.test(word)) && words.some((word) => SUBSCRIBE_WISH.test(word) || PLAN_WORD.test(word));
 }
 
+// «رصيد إعلاناتي انتهى»، «بدي دقايق زيادة»، «جدد اشتراكي»: the account's own allowances and plan. As above, every word has to belong.
+const NEED_ENDED = /^(?:خلص(?:ت|و|وا|ن)?|خالص(?:ه|ين)?|انته(?:ي|ت|و|وا)|منتهي(?:ه)?|نف[دذ](?:ت)?|استهلكت(?:ها|هم)?|استن(?:فد|فذ)(?:ت)?|استخدمت(?:ها|هم)?|صفر)$/u;
+const NEED_LEFT = /^(?:ضل|ظل|ضايل(?:ه|ي)?|بقي|بقيت|باقي(?:ه|لي)?|متبقي(?:ه)?|عاد)$/u;
+const NEED_MORE = /^(?:ازيد|زيد(?:لي)?|ازود|زود(?:لي)?|زياده|اضافي(?:ه|ات)?|اضيف|ضيف(?:لي)?|كمان|اكثر|اشتري|شراء|اشحن(?:لي)?|شحن)$/u;
+const NEED_RENEW = /^(?:جدد(?:لي)?|اجدد|تجديد|نجدد|فعل(?:لي)?|افعل|رجع(?:لي)?|ارجع)$/u;
+const NEED_LISTINGS = /^(?:ال)?(?:اعلانات(?:ي|نا)?|بيعات)$/u;
+const NEED_CARDS = /(?:^| )(?:ال)?(?:بطاقات|بطايق) (?:ال)?بيع(?: |$)|(?:^| )(?:بطاقاتي|بطايقي) (?:لل|ل|ال)?بيع(?: |$)/u;
+const NEED_VOICE = /^(?:ال)?(?:صوت(?:ي|يه)?|مكالمات(?:ي)?|دقائق(?:ي)?|دقايق(?:ي)?)$/u;
+const NEED_MESSAGES = /^(?:ال)?(?:رسائل(?:ي)?|رسايل(?:ي)?|محادثات(?:ي)?)$/u;
+const NEED_QUOTA = /^(?:ال)?(?:حصه|حصتي|حصص|رصيد|رصيدي)$/u;
+const NEED_PLAN = /^(?:(?:ال)?اشتراك(?:ي|نا)?|باقتي|خطتي)$/u;
+const NEED_FILLER = /^(?:كل|جميع|كامل|عدد|هذا|هاد|هالشهر|الشهر|شهر|لهذا|كلها|كلهم|عندي|لدي|اعمل|ماذا|ليش|لماذا|تبع(?:ي|تي|ات|ون)?|تاع(?:ي|تي)?|قد|لقد|خلاص|كم|هل|اعلان|بطاقات|بطايق|بطاقاتي|بطايقي|بطاقه|بيع|البيع|للبيع)$/u;
+
+export type AccountNeed = { of: "LISTINGS" | "VOICE" | "MESSAGES" | "SUBSCRIPTION"; asks: "ENDED" | "MORE" | "LEFT" };
+
+/** What the person says about their own allowance or plan, in any order of words; undefined when a word is about something else. */
+export function accountNeed(message: string): AccountNeed | undefined {
+  const words = contextText(message).replace(/[أإآ]/gu, "ا").split(" ").filter(Boolean);
+  if (words.length < 2 || words.length > 16) return undefined;
+  const classes = [NEED_ENDED, NEED_LEFT, NEED_MORE, NEED_RENEW, NEED_LISTINGS, NEED_VOICE, NEED_MESSAGES, NEED_QUOTA, NEED_PLAN, NEED_FILLER, SUBSCRIBE_WISH, SUBSCRIBE_FILLER, /^(?:جاسم|jassim)$/u];
+  if (!words.every((word) => classes.some((known) => known.test(word)))) return undefined;
+  const text = words.join(" ");
+  const has = (known: RegExp) => words.some((word) => known.test(word));
+  // «ما بدي أجدد»، «ما خلصت إعلاناتي»: a refusal or a denial.
+  if (/(?:^| )(?:ما|مش|مو|لا|لم) (?:بدي|اريد|ابي|ابغي|ودي)(?: |$)/u.test(text) || words.some((word, index) => /^(?:ما|مش|مو|لا)$/u.test(word) && NEED_ENDED.test(words[index + 1] ?? ""))) return undefined;
+  const none = /(?:^| )ما (?:ضل|ظل|بقي|باقي|عاد|عندي|لدي)(?: |$)/u.test(text);
+  const asks = has(NEED_ENDED) || none ? "ENDED" : has(NEED_MORE) ? "MORE" : has(NEED_LEFT) && has(/^كم$/u) ? "LEFT" : undefined;
+  if (has(NEED_PLAN) && !has(NEED_LISTINGS) && !has(NEED_VOICE) && !has(NEED_MESSAGES)) return has(NEED_ENDED) || has(NEED_RENEW) ? { of: "SUBSCRIPTION", asks: "ENDED" } : undefined;
+  if (!asks) return undefined;
+  if (has(NEED_VOICE)) return { of: "VOICE", asks };
+  if (has(NEED_LISTINGS) || NEED_CARDS.test(text) || (asks !== "MORE" && has(/^اعلان$/u))) return { of: "LISTINGS", asks };
+  if (has(NEED_MESSAGES) || (asks === "ENDED" && has(NEED_QUOTA))) return { of: "MESSAGES", asks };
+  return undefined;
+}
+
 export function surfaceIntent(message: string): string | undefined {
   const text = message.replace(/[أإآ]/g, "ا");
   const folded = contextText(message);

@@ -131,6 +131,14 @@ await test("GF-P1 a visitor who asks to subscribe gets the sign-up card, not a s
   }
 });
 
+await test("GF-P2 a visitor who speaks of their own allowance or plan is asked to sign in", async () => {
+  for (const message of ["جاسم رصيد إعلاناتي انتهى", "جدد اشتراكي"]) {
+    const data = await preview(message);
+    assert.deepEqual([data.blocks?.[0]?.payload?.surface, data.blocks?.[0]?.payload?.authMode], ["AUTH", "LOGIN"], message);
+    assert.match(data.body, /محفوظان في حسابك/);
+  }
+});
+
 await test("GF-D3 «انشره» on a finished draft asks for a free account and publishes nothing", async () => {
   const finished = { draft: { ...started.draft }, draftStep: "review" };
   const data = await preview("انشره", finished);
