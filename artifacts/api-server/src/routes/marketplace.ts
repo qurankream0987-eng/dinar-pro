@@ -109,7 +109,7 @@ import {
 } from "../lib/listing-photos";
 import { findListingContactText, listingContactTextRefusal, normalizeExtraContactPhones, normalizeListingContactPhone } from "../lib/listing-contact";
 import { assertListingPublicationRequirements, publicListingCompliant } from "../lib/publication-requirements";
-import { assertCheckoutAvailable, cartDealsEnabled } from "../lib/commerce-mode";
+import { assertCheckoutAvailable, cartDealsEnabled, directOrdersEnabled } from "../lib/commerce-mode";
 import { getAuthorizedSellerContacts } from "../lib/contact-release";
 import { assertCheckoutPolicies, contactBlock } from "../lib/merchant-policies/enforcement";
 import { assertPoliciesAccepted } from "../lib/policy-gate";
@@ -211,6 +211,8 @@ async function assertSellerCanReceive(sellerId: string, tx: any = db) {
 function orderView(row: typeof orders.$inferSelect) {
   return {
     ...row.data,
+    // The buyer's number is shown by the direct-order card only, to the seller who accepted.
+    ...(row.data.direct ? { direct: { method: row.data.direct.method } } : {}),
     id: row.id,
     buyerId: row.buyerId,
     sellerId: row.sellerId,
@@ -276,6 +278,12 @@ export async function releaseExpiredReservations(now = new Date()) {
     return expired.map((row) => row.id);
   });
   for (const id of released) announceOrder(id, "cancelled");
+  // A finished direct order no longer needs the number the buyer typed for it.
+  if (directOrdersEnabled())
+    await db
+      .update(orders)
+      .set({ data: sql`${orders.data} #- '{direct,buyerPhone}'` })
+      .where(and(inArray(orders.status, ["COMPLETED", "CANCELLED"]), sql`${orders.data} #> '{direct,buyerPhone}' IS NOT NULL`));
   return released.length;
 }
 router.get("/listings", async (req, res) => {
@@ -778,15 +786,26 @@ router.post("/cart/deals", async (req, res) => {
   const outcome = await openCartDeals({ actorId: req.actor!.id, market, conversationId });
   res.json({ ...outcome, message: cartDealsTurnText(outcome), items: (await getMarketplaceCart(req.actor!.id, market)) });
 });
+/** A direct order's own terms; `arrange` records the delivery inside the order's transaction. */
+export type DirectOrderTerms = {
+  method: "CASH_IN_PERSON" | "CLIQ";
+  buyerPhone: string | null;
+  consentAt: string;
+  arrange: (tx: any, order: typeof orders.$inferSelect) => Promise<void>;
+};
+/** The seller answers within a day; the stock stays reserved for that long. */
+export const DIRECT_ORDER_ANSWER_MS = 24 * 60 * 60 * 1000;
 async function checkout(
   req: any,
   requested: any[],
   idempotencyKey: string,
   deliveryInstructions?: string,
   expected?: { subtotalMinor?: number; currency?: string },
+  direct?: DirectOrderTerms,
 ) {
-  // Contact-first release: no order or payment is created through Jassim (owner decision 05/12).
-  assertCheckoutAvailable();
+  // Contact-first release: no order or payment is created through Jassim (owner decision 05/12),
+  // except a direct order (26/12): cash or the seller's CliQ, no payment and no commission here.
+  if (!direct || !directOrdersEnabled()) assertCheckoutAvailable();
   const safeInstructions = deliveryInstructions?.trim().slice(0, 1000) || null;
   // 1B: a line carries option value ids only (never a price); they are re-priced below.
   const lines = requested.map((line) => {
@@ -1039,11 +1058,13 @@ async function checkout(
         commissionRateBps = rate.rateBasisPoints;
         classification = { classification: resolved.classification, confidence: resolved.confidence, source: resolved.source, recordId, rule: rate.rule, policyRateBasisPoints: commissionPolicy.rateBasisPoints };
       }
+      // Owner decision 26/12: a direct order carries no commission for anyone at the start.
+      if (direct) commissionRateBps = 0;
       const fee = calculateCommissionMinor(subtotal, { rateBasisPoints: commissionRateBps });
       const orderCommissionSnapshot = { ...commissionSnapshot(commissionPolicy), rateBasisPoints: commissionRateBps, ...(classification ? { sellerClassification: classification } : {}) };
       const id = randomUUID();
       const first = group[0].listing;
-      const reservationExpiresAt = new Date(Date.now() + 1800000);
+      const reservationExpiresAt = new Date(Date.now() + (direct ? DIRECT_ORDER_ANSWER_MS : 1800000));
       const items = group.map((l) => ({
         listingId: l.listing.id,
         listingTitle: l.listing.title,
@@ -1102,7 +1123,10 @@ async function checkout(
             expiresAt: reservationExpiresAt.toISOString(),
             deliveryProof: null,
             issue: null,
-            paymentMode: "TEST_NO_TRANSFER",
+            paymentMode: direct ? "DIRECT_BETWEEN_PARTIES" : "TEST_NO_TRANSFER",
+            ...(direct
+              ? { direct: { method: direct.method, buyerPhone: direct.buyerPhone, phoneSharedAt: direct.consentAt } }
+              : {}),
             commissionRateBps,
             commissionPolicy: orderCommissionSnapshot,
             ...(classification ? { sellerClassification: classification } : {}),
@@ -1155,8 +1179,11 @@ async function checkout(
       await tx.insert(messages).values({
         id: randomUUID(),
         conversationId: id,
-        body: "تم إنشاء الطلب وحجز المخزون. هذه بيئة اختبار؛ لم يتم تحويل أي مبلغ.",
+        body: direct
+          ? "وصل الطلب إلى البائع وحُجزت الكمية. الدفع بينكما مباشرة، ولا يستلم جاسم أي مبلغ."
+          : "تم إنشاء الطلب وحجز المخزون. هذه بيئة اختبار؛ لم يتم تحويل أي مبلغ.",
       });
+      if (direct) await direct.arrange(tx, row);
       // Several lines of one listing (other options) reserve together, never overwrite each other.
       for (const line of group)
         if (line.listing.inventoryMode === "LIMITED") {
@@ -1220,6 +1247,17 @@ export function checkoutForActor(
   idempotencyKey: string,
 ) {
   return checkout({ actor: { id: actorId } }, lines, idempotencyKey);
+}
+/** A direct order (routes/direct-orders.ts): one listing, the same authority and idempotency record. */
+export async function placeDirectOrder(input: {
+  actorId: string;
+  line: { listingId: string; quantity: number; fulfilmentType: string; selection?: string[] };
+  idempotencyKey: string;
+  expected: { subtotalMinor: number; currency: string };
+  terms: DirectOrderTerms;
+}): Promise<string> {
+  const result = await checkout({ actor: { id: input.actorId } }, [input.line], input.idempotencyKey, undefined, input.expected, input.terms);
+  return String((result as { orders: { id: string }[] }).orders[0]!.id);
 }
 router.post("/checkout", async (req, res) => {
   assertCheckoutAvailable();
@@ -1448,7 +1486,8 @@ router.post("/orders/:id/not-completed", async (req, res) => {
   const [view] = await orderViews([updated]);
   res.json(view);
 });
-router.post("/orders/:id/:action", async (req, res) => {
+/** One party's step on their order; `req` needs only the actor, the params and the body. */
+export async function runOrderAction(req: any) {
   let before = "";
   const result = await db.transaction(async (tx) => {
     const row = await authorizedOrder(req, tx, true);
@@ -1602,12 +1641,16 @@ router.post("/orders/:id/:action", async (req, res) => {
     const [view] = await orderViews([updated], tx);
     return { expired: false as const, order: view };
   });
+  if (result.expired) announceOrder(result.id, "cancelled");
+  else announceOrderChange(before, result.order as { id: string; status: string }, req.actor!.id);
+  return result;
+}
+router.post("/orders/:id/:action", async (req, res) => {
+  const result = await runOrderAction(req);
   if (result.expired) {
-    announceOrder(result.id, "cancelled");
     res.status(409).json({ error: "انتهت مهلة قبول الطلب وأُعيد المخزون." });
     return;
   }
-  announceOrderChange(before, result.order as { id: string; status: string }, req.actor!.id);
   res.json(result.order);
 });
 router.get("/seller-dues", async (req, res) => {

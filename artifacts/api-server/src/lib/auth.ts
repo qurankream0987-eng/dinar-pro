@@ -64,7 +64,7 @@ import {
 import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
 import { catalogImportEnabled } from "./catalog-import/flag";
-import { commerceMode } from "./commerce-mode";
+import { commerceMode, directOrdersEnabled } from "./commerce-mode";
 import {
   EMAIL_CODE_TTL_MS,
   EMAIL_VERIFIED_TTL_MS,
@@ -296,6 +296,8 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     catalogImport: catalogImportEnabled(),
     // G-16: CONTACT_FIRST (1.0 default) hides order-only entries such as «طلباتي».
     commerceMode: commerceMode(),
+    // Whether «شراء» opens an order card paid directly to the seller (DINAR_DIRECT_ORDERS).
+    directOrders: directOrdersEnabled(),
     // Whether the page may offer «شارك موقعي» (DINAR_MY_PLACE, off by default).
     placeSharing: myPlaceEnabled(),
     // G-10: email signup (deferred-phone launch mode) and password reset by email code.

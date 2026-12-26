@@ -15,6 +15,7 @@
  * model never writes a number, a price or a status. Detection is deliberately narrow so ordinary
  * conversation keeps reaching the model.
  */
+import { directOrderRequestTurn } from "./direct-order-turn";
 import { commerceMode } from "../lib/commerce-mode";
 import { acceptedPaymentsLabel, NO_PAYMENT_DECLARED_TEXT, OUTSIDE_JASSIM_TEXT, type AcceptedPayments } from "../lib/accepted-payments";
 import { randomUUID } from "node:crypto";
@@ -32,7 +33,7 @@ import { myPlaceEnabled, savedPlace } from "../lib/my-place";
 import type { Point } from "./places";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
-type Turn = { tool: string; version: number; result: ToolResult };
+export type Turn = { tool: string; version: number; result: ToolResult };
 
 const TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const testKey = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "x";
@@ -321,6 +322,8 @@ export async function executeContactFirstTurn(input: { conversationId: string; m
   if (answered) return answered;
   if (isSaleConfirmationListRequest(input.message)) return saleConfirmationListTurn(input);
   if (isDriverSearchRequest(input.message)) return driverDirectoryTurn({ ...input, near: await savedPlace(input.actorId) });
+  const buying = await directOrderRequestTurn(input);
+  if (buying) return buying;
   // In the dormant CHECKOUT mode an order keeps its own consented-contact path (ORDER surface).
   if (commerceMode() === "CONTACT_FIRST" && isContactSellerRequest(input.message)) return contactSellerRequestTurn(input);
   return null;

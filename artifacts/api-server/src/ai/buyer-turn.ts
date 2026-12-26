@@ -24,7 +24,8 @@ import { parseMinorUnits } from "../lib/market-pricing";
 import { boundedItemRelaxation, isDescriptiveOnly, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
 import { storedSponsoredIds } from "../lib/recommendations";
 import { complementListings, complementNote, directResultIds } from "../lib/complements";
-import { CONTACT_FIRST_MESSAGE, cartDealsEnabled, commerceMode } from "../lib/commerce-mode";
+import { directOrderTurn } from "./direct-order-turn";
+import { cartDealsEnabled, commerceMode, directOrdersEnabled, purchaseNotice } from "../lib/commerce-mode";
 import { CART_DEALS_HINT, openCartDeals, cartDealsTurnText, isCartDealsRequest } from "../lib/cart-deals";
 import { sellerContactTurn } from "./contact-first-turns";
 import { normalizeSearch } from "./search-context";
@@ -694,6 +695,8 @@ async function purchaseReview(input: { conversationId: string; market: Market; a
     return notice(/(?:^|\s)(?:هذا|هذه|هذي)(?:\s|$)/u.test(normalizeBuyerText(input.message))
       ? "أي عرض تقصد؟ اختر من النتائج الظاهرة، مثل «أبي الأول» أو «الثاني»."
       : "هذا الرقم غير موجود في النتائج الحالية. اختر عرضًا ظاهرًا في القائمة.");
+  // Direct orders: «أبي هذا» opens the one order card (or the seller's contact when it cannot be ordered).
+  if (directOrdersEnabled()) return directOrderTurn({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, listingId: reference.resourceId });
   // Contact-first release: «أبي هذا» opens the seller's contact, never a cart or checkout review.
   if (commerceMode() === "CONTACT_FIRST" && !cartDealsEnabled())
     return sellerContactTurn({ conversationId: input.conversationId, market: input.market, actorId: input.actorId, listingId: reference.resourceId });
@@ -1482,7 +1485,7 @@ export async function executePurchaseTurn(input: {
       const outcome = await openCartDeals({ actorId: input.actorId, market: input.market, conversationId: input.conversationId });
       return notice(cartDealsTurnText(outcome));
     }
-    if (PAY.test(said)) return notice(cartDealsEnabled() ? `${CONTACT_FIRST_MESSAGE} ${CART_DEALS_HINT}` : CONTACT_FIRST_MESSAGE);
+    if (PAY.test(said)) return notice(cartDealsEnabled() ? `${purchaseNotice()} ${CART_DEALS_HINT}` : purchaseNotice());
     const [newest] = await db.select().from(aiResultSets)
       .where(and(eq(aiResultSets.conversationId, input.conversationId), eq(aiResultSets.marketId, input.market.id)))
       .orderBy(desc(aiResultSets.createdAt)).limit(1);
@@ -1490,7 +1493,7 @@ export async function executePurchaseTurn(input: {
     // The item review keeps its own «نعم»/«إلغاء» (executeBuyerTurn adds to the cart).
     if (open && cartDealsEnabled() && open.action === "ADD_TO_CART")
       return CONFIRM.test(said) || CANCEL.test(said) ? null : notice(CART_DEALS_HINT);
-    return open ? notice(CONTACT_FIRST_MESSAGE) : null;
+    return open ? notice(purchaseNotice()) : null;
   }
   const actorId = input.actorId;
   const context = { conversationId: input.conversationId, market: input.market, actorId };

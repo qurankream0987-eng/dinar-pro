@@ -1,3 +1,5 @@
+import { Sheet } from "@/ui/Sheet";
+import { DirectOrderForm } from "@/features/ai/DirectOrderCard";
 import { ReportButton } from "@/features/ReportButton";
 import { SellerContactPanel } from "@/features/listing/SellerContactPanel";
 import { ContactSellerAction } from "@/features/listing/ContactSellerAction";
@@ -85,7 +87,10 @@ function OfferView({
   onSend?: (message: string) => void;
 }) {
   const [, navigate] = useLocation();
-  const { user, checkoutEnabled } = useAccount();
+  const { user, checkoutEnabled, directOrders } = useAccount();
+  // One reference per opened page: a repeated tap finds the same order.
+  const [orderRef] = useState(() => crypto.randomUUID());
+  const [ordering, setOrdering] = useState(false);
   const categories = useGetMarketplaceCategories();
   const cart = useCart();
   const [quantity, setQuantity] = useState(1);
@@ -523,7 +528,15 @@ function OfferView({
                         شراء بالسعر المعروض
                       </Button>
                     </div>
-                  ) : (
+                  ) : (<>
+                    {directOrders && user && !own && !out && ["PICKUP", "DELIVERY"].includes(offer.fulfilmentType) && (
+                      <Button block size="lg" variant="gold" className="mb-2" onClick={() => (onSend ? onSend("اشتري هذا") : setOrdering(true))} data-testid="button-direct-order">
+                        شراء
+                      </Button>
+                    )}
+                    <Sheet open={ordering} onOpenChange={setOrdering} title="طلب الشراء">
+                      {ordering && <DirectOrderForm listingId={offer.id} cardRef={orderRef} />}
+                    </Sheet>
                     <ContactSellerAction
                       listingId={offer.id}
                       sellerName={offer.sellerName}
@@ -531,7 +544,7 @@ function OfferView({
                       {...(offer.acceptedPayments ? { acceptedPayments: offer.acceptedPayments } : {})}
                       {...(onSend ? { onMessage: () => onSend("اسأل البائع هل ما زال متوفرًا") } : {})}
                     />
-                  )}
+                  </>)}
                   {/* Universal negotiation: a definite price can still be proposed against. */}
                   {buyerActions.includes("MAKE_OFFER") && (
                     onSend ? (

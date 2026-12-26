@@ -105,6 +105,8 @@ type AccountContext = {
   marketChosen: boolean;
   /** G-16: orders exist only in CHECKOUT mode; contact-first (1.0 default) hides «طلباتي». */
   checkoutEnabled: boolean;
+  /** «شراء» opens an order card paid directly to the seller (DINAR_DIRECT_ORDERS). */
+  directOrders: boolean;
   /** The server offers «شارك موقعي» (DINAR_MY_PLACE). */
   placeSharing: boolean;
   loading: boolean;
@@ -131,10 +133,10 @@ const sessionScoped = { predicate: (query: { queryKey: readonly unknown[] }) => 
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string; placeSharing?: boolean }>({
+  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean }>({
     queryKey: ["identity"],
     queryFn: async () => {
-      const next: { user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string; placeSharing?: boolean } = await api("/auth/me");
+      const next: { user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean } = await api("/auth/me");
       const previous = qc.getQueryState<{ user: User | null }>(["identity"])?.data;
       // Another tab signed out or in as someone else: drop every session-scoped cache before the
       // new identity renders, so this tab never pairs one account's identity with another's data.
@@ -265,6 +267,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         market: markets.data?.find((m) => m.id === currentMarketId),
         marketChosen: me.data?.marketChosen === true,
         checkoutEnabled: me.data?.commerceMode === "CHECKOUT",
+        directOrders: me.data?.directOrders === true,
         placeSharing: me.data?.placeSharing === true,
         loading: me.isLoading,
         verifying,

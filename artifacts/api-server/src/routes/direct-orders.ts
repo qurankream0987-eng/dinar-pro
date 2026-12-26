@@ -1,0 +1,106 @@
+/** The one-card direct order (lib/direct-orders.ts). Every route needs an account and the switch. */
+import { Router, type RequestHandler } from "express";
+import { z } from "zod";
+import { requireAuth } from "../lib/auth";
+import { marketFor } from "../lib/markets";
+import { DIRECT_STEPS, afterAcceptance, arrangeDelivery, assertDirectOrders, buyerPhoneOf, cliqAliasOf, directKey, directOrderCard, directOrderForm, directOrderStep, orderOfCard, orderableListing, ordersAwaitingSeller, sellerCliq, shareCliq } from "../lib/direct-orders";
+import { placeDirectOrder, runOrderAction } from "./marketplace";
+
+const router = Router();
+const open: RequestHandler = (_req, res, next) => {
+  assertDirectOrders();
+  res.set("Cache-Control", "private, no-store");
+  next();
+};
+const Ref = z.string().regex(/^[A-Za-z0-9-]{8,80}$/);
+const FormQuery = z.object({ listingId: z.string().min(1).max(120), ref: Ref }).strict();
+const text = (max: number) => z.string().trim().max(max);
+const PlaceBody = z
+  .object({
+    listingId: z.string().min(1).max(120),
+    ref: Ref,
+    quantity: z.number().int().min(1).max(1000),
+    selection: z.array(z.string().max(80)).max(60).optional(),
+    method: z.enum(["CASH_IN_PERSON", "CLIQ"]),
+    phone: text(32).min(6),
+    address: z.object({ city: text(100).min(2), area: text(100).min(2), details: text(300).min(3) }).strict().optional(),
+    expectedSubtotalMinor: z.number().int().min(0),
+  })
+  .strict();
+const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
+
+router.get("/direct-orders/form", open, requireAuth, async (req, res) => {
+  const query = FormQuery.parse(req.query);
+  res.json(await directOrderForm({ actorId: req.actor!.id, market: await marketFor(req), ...query }));
+});
+
+router.get("/direct-orders/awaiting", open, requireAuth, async (req, res) => {
+  res.json(await ordersAwaitingSeller(req.actor!.id, (await marketFor(req)).id));
+});
+
+router.post("/direct-orders", open, requireAuth, async (req, res) => {
+  const body = PlaceBody.parse(req.body);
+  const actorId = req.actor!.id;
+  const market = await marketFor(req);
+  let orderId = await orderOfCard(actorId, body.ref);
+  if (!orderId) {
+    const listing = await orderableListing(body.listingId, market);
+    if (!listing) throw fail(409, "لا يمكن طلب هذا المنتج الآن. تواصل مع البائع من بطاقة المنتج.", "NOT_ORDERABLE");
+    if (listing.offer.sellerId === actorId) throw fail(409, "هذا عرضك؛ لا يمكنك طلبه من نفسك.", "OWN_LISTING");
+    if (!listing.payments.includes(body.method)) throw fail(409, "البائع لا يقبل طريقة الدفع هذه.", "PAYMENT_NOT_ACCEPTED");
+    if (listing.fulfilment === "DELIVERY" && !body.address) throw fail(400, "اكتب عنوان التوصيل.", "ADDRESS_REQUIRED");
+    orderId = await placeDirectOrder({
+      actorId,
+      line: { listingId: body.listingId, quantity: body.quantity, fulfilmentType: listing.fulfilment, ...(body.selection?.length ? { selection: body.selection } : {}) },
+      idempotencyKey: directKey(body.ref),
+      expected: { subtotalMinor: body.expectedSubtotalMinor, currency: market.currencyCode },
+      terms: {
+        method: body.method,
+        buyerPhone: buyerPhoneOf(body.phone, market),
+        consentAt: new Date().toISOString(),
+        arrange: arrangeDelivery({ actorId, market, fulfilment: listing.fulfilment, ...(body.address ? { address: body.address } : {}) }),
+      },
+    });
+  }
+  res.status(201).json(await directOrderCard({ actorId, orderId, market }));
+});
+
+const target = async (req: Parameters<RequestHandler>[0]) => ({ actorId: req.actor!.id, orderId: String(req.params.id).slice(0, 80), market: await marketFor(req) });
+
+router.get("/direct-orders/:id", open, requireAuth, async (req, res) => {
+  res.json(await directOrderCard(await target(req)));
+});
+
+router.post("/direct-orders/:id/accept", open, requireAuth, async (req, res) => {
+  const { cliq } = z.object({ cliq: text(40).optional() }).strict().parse(req.body ?? {});
+  const order = await target(req);
+  const card = await directOrderCard(order);
+  if (card.role !== "SELLER") throw fail(403, "قبول الطلب للبائع.", "ROLE_FORBIDDEN");
+  const alias = card.payment.method === "CLIQ" ? cliqAliasOf(cliq) : undefined;
+  if (card.status === "CREATED") {
+    const result = await runOrderAction({ actor: req.actor, params: { id: order.orderId, action: "accept" }, body: {} });
+    if (result.expired) throw fail(409, "انتهت مهلة قبول الطلب وأُعيد المخزون.", "ORDER_EXPIRED");
+  }
+  await afterAcceptance({ ...order, ...(alias ? { alias } : {}) });
+  res.json(await directOrderCard(order));
+});
+
+router.get("/direct-orders/:id/cliq", open, requireAuth, async (req, res) => {
+  res.json(await sellerCliq(await target(req)));
+});
+
+router.post("/direct-orders/:id/cliq", open, requireAuth, async (req, res) => {
+  const { cliq } = z.object({ cliq: text(40) }).strict().parse(req.body);
+  const order = await target(req);
+  await shareCliq({ ...order, alias: cliq });
+  res.json(await directOrderCard(order));
+});
+
+router.post("/direct-orders/:id/steps", open, requireAuth, async (req, res) => {
+  const { step } = z.object({ step: z.enum(DIRECT_STEPS) }).strict().parse(req.body);
+  const order = await target(req);
+  await directOrderStep({ ...order, step });
+  res.json(await directOrderCard(order));
+});
+
+export default router;

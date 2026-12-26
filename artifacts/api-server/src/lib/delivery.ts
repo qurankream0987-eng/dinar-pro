@@ -411,7 +411,10 @@ export function buildDeliveryView(
   const byPurpose = new Map(locations.map((row) => [row.purpose, row]));
   const view = (purpose: LocationPurpose) => {
     const row = byPurpose.get(purpose);
-    return row ? locationView(row, order) : null;
+    if (!row) return null;
+    const shown = locationView(row, order);
+    // A direct order's written address reaches the seller only once they accept; before that, the area.
+    return role === "SELLER" && order.status === "CREATED" && (order.data as { direct?: unknown }).direct ? { ...shown, latitude: null, longitude: null, addressText: null, note: null } : shown;
   };
   const status = fulfillment?.status as DeliveryStatus | undefined;
   const method = fulfillment?.method as DeliveryMethod | undefined;
