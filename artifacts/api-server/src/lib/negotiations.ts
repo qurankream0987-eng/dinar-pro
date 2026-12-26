@@ -21,6 +21,7 @@ import {
   priceRepresentationOf,
   proposalCeilingMinor,
 } from "@workspace/api-zod/listing-pricing";
+import { salesNoteFor } from "./sales-agent";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -462,6 +463,7 @@ export async function negotiationView(row: Negotiation, actorId: string) {
     .orderBy(negotiationEvents.version);
   const status = effectiveStatus(row);
   const awaiting = awaitingRole(row);
+  const agentNote = await salesNoteFor(row);
   return {
     negotiationId: row.id,
     listingId: row.listingId,
@@ -490,6 +492,8 @@ export async function negotiationView(row: Negotiation, actorId: string) {
     decisions: negotiationDecisions({ role, status, amountOnTable: currentAmountMinor(row) !== null }),
     yourTurn: awaiting === role,
     ordered: Boolean(row.orderId),
+    /** «روح بِع لي»: what Jassim answered for the seller at this step. */
+    ...(agentNote ? { agentNote } : {}),
     expiresAt: row.expiresAt.toISOString(),
   };
 }

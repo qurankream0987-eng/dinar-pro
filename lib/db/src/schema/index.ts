@@ -4569,3 +4569,4 @@ export * from "./requests";
 export * from "./plan-advisor";
 export * from "./connect-trials";
 export * from "./connect-manual-requests";
+export * from "./sales-agent";

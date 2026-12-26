@@ -17,11 +17,15 @@
  * contact or a sale.
  */
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gt, inArray, lte, ne } from "drizzle-orm";
-import { buyerDemandRequests, db, demandMatchNotices, listingPromotions, offers, users } from "@workspace/db";
-import { getCommercialPolicy } from "./commercial-policy";
+import { and, count, desc, eq, gt, gte, inArray, lte, ne, or } from "drizzle-orm";
+import { buyerDemandRequests, db, demandMatchNotices, demandSignals, listingPromotions, offers, salesAgentEvents, users } from "@workspace/db";
+import { placementAllowedForViewer } from "./ad-preferences-store";
+import { ALL_ADS } from "./ads/ad-preferences";
+import { hasPaidPlan } from "./business";
+import { actorKey, getCommercialPolicy } from "./commercial-policy";
 import { needCoverage, needTokens } from "./demand-normalization";
 import { formatMinor, isServingCampaign, listingPromotionEligibility } from "./promotions";
+import { recordSalesEvent, salesAgentEnabled } from "./sales-agent";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -131,6 +135,65 @@ export async function deleteDemandRequest(buyerId: string, requestId: string, no
   return { deleted: true };
 }
 
+type SearchMatch = { ref: string; source: "ALERT" | "SEARCH"; need: string; listingId: string; promotionId: string | null; title: string; priceMinor: number | null; matchedAt: Date; seen: boolean };
+const SEARCH_MATCH_DAYS = 30;
+
+/**
+ * «روح بِع لي» (DINAR_SALES_AGENT, owner decision 2026-12-26): products that appeared after this buyer
+ * searched and found nothing, or saved an alert. It is worked out only when the buyer's own page asks,
+ * from their own one-way key, so nobody is looked up and no seller learns who searched. Any published
+ * product may match; a paid campaign comes first and carries the paid label. A buyer who hides
+ * «روح بِع لي» ads, or a subscriber who turned ads off, gets no paid match and nothing from searches.
+ */
+export async function searchMatches(buyerId: string, market: Market, now = new Date()): Promise<SearchMatch[]> {
+  if (!salesAgentEnabled()) return [];
+  const since = new Date(now.getTime() - SEARCH_MATCH_DAYS * DAY_MS);
+  const [requests, signals, demandAllowed, adsOn] = await Promise.all([
+    db.select().from(buyerDemandRequests).where(and(eq(buyerDemandRequests.buyerId, buyerId), liveRequests(market.id, now))),
+    db.select().from(demandSignals)
+      .where(and(eq(demandSignals.actorKey, actorKey(buyerId)), eq(demandSignals.marketId, market.id), inArray(demandSignals.state, ["ZERO_RESULTS", "USER_UNSATISFIED"]), gte(demandSignals.createdAt, since), gt(demandSignals.expiresAt, now)))
+      .orderBy(desc(demandSignals.createdAt)).limit(20),
+    placementAllowedForViewer(buyerId, "DEMAND"),
+    placementAllowedForViewer(buyerId, ALL_ADS),
+  ]);
+  const adsAllowed = demandAllowed && (adsOn || !(await hasPaidPlan(buyerId, market.id)));
+  const needs = [
+    ...requests.map((row) => ({ ref: `request:${row.id}`, source: "ALERT" as const, at: row.createdAt, city: row.city, categoryId: row.categoryId, needText: row.needText, priceMaxMinor: row.priceMaxMinor })),
+    ...(adsAllowed ? [...new Map(signals.map((row) => [row.needKey, row])).values()].slice(0, 5) : [])
+      .map((row) => ({ ref: `signal:${row.id}`, source: "SEARCH" as const, at: row.createdAt, city: row.city, categoryId: row.categoryId, needText: row.normalizedNeed, priceMaxMinor: row.priceMaxMinor })),
+  ];
+  if (!needs.length) return [];
+  const oldest = needs.reduce((least, need) => (need.at < least ? need.at : least), now);
+  const campaigns = adsAllowed
+    ? (await db.select().from(listingPromotions).where(and(eq(listingPromotions.marketId, market.id), eq(listingPromotions.placementSnapshot, "DEMAND"), eq(listingPromotions.status, "ACTIVE")))).filter((row) => isServingCampaign(row, now))
+    : [];
+  const paid = new Map(campaigns.map((row) => [row.listingId, row]));
+  const rows = await db.select({ offer: offers, sellerStatus: users.status }).from(offers).innerJoin(users, eq(users.id, offers.sellerId))
+    .where(and(eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"), ne(offers.sellerId, buyerId), or(gte(offers.createdAt, oldest), ...(paid.size ? [inArray(offers.id, [...paid.keys()])] : []))))
+    .orderBy(desc(offers.createdAt)).limit(300);
+  const policy = await getCommercialPolicy(market.id);
+  const [notified, events] = await Promise.all([
+    db.select({ requestId: demandMatchNotices.requestId, listingId: demandMatchNotices.listingId }).from(demandMatchNotices).where(eq(demandMatchNotices.buyerId, buyerId)),
+    db.select({ ref: salesAgentEvents.ref, listingId: salesAgentEvents.listingId }).from(salesAgentEvents).where(and(eq(salesAgentEvents.kind, "MATCH_SHOWN"), inArray(salesAgentEvents.ref, needs.map((need) => need.ref)))),
+  ]);
+  const known = new Set(notified.map((row) => row.listingId));
+  const seen = new Set(events.map((row) => `${row.ref}|${row.listingId}`));
+  const found: SearchMatch[] = [];
+  for (const { offer, sellerStatus } of [...rows].sort((a, b) => Number(paid.has(b.offer.id)) - Number(paid.has(a.offer.id)))) {
+    if (found.length >= 6) break;
+    // The notice of a paid campaign already told this buyer about the product.
+    if (known.has(offer.id)) continue;
+    const campaign = paid.get(offer.id);
+    const available = campaign && campaign.startsAt > offer.createdAt ? campaign.startsAt : offer.createdAt;
+    const data = offer.data as { title?: string; description?: string; attributes?: Record<string, unknown>; categoryId?: string; city?: string };
+    const facts = { title: String(data.title ?? ""), description: String(data.description ?? ""), attributes: data.attributes ?? {}, categoryId: data.categoryId ?? null, city: data.city ?? null, priceMinor: offer.unitPriceMinor };
+    const need = needs.find((item) => available > item.at && demandMatch(item, facts, policy.demandRelevanceMinCoverage));
+    if (!need || !(await listingPromotionEligibility(offer, sellerStatus, market)).ok) continue;
+    found.push({ ref: need.ref, source: need.source, need: need.needText, listingId: offer.id, promotionId: campaign?.id ?? null, title: facts.title, priceMinor: offer.unitPriceMinor, matchedAt: available, seen: seen.has(`${need.ref}|${offer.id}`) });
+  }
+  return found;
+}
+
 /** The buyer's in-app notices: the listing as any buyer may see it; never another buyer's data. */
 export async function listDemandMatches(buyerId: string, market: Market) {
   const rows = await db
@@ -140,7 +203,21 @@ export async function listDemandMatches(buyerId: string, market: Market) {
     .innerJoin(buyerDemandRequests, eq(buyerDemandRequests.id, demandMatchNotices.requestId))
     .where(and(eq(demandMatchNotices.buyerId, buyerId), inArray(buyerDemandRequests.status, ["ACTIVE", "EXPIRED", "OPTED_OUT"])))
     .orderBy(desc(demandMatchNotices.matchedAt));
-  return rows
+  const matched = (await searchMatches(buyerId, market)).map((row) => ({
+    id: `${row.ref}:${row.listingId}`,
+    requestId: row.ref,
+    need: row.need,
+    listingId: row.listingId,
+    title: row.title,
+    price: row.priceMinor == null ? null : formatMinor(row.priceMinor, market.minorUnitScale),
+    currency: market.currencyCode,
+    status: row.seen ? "SEEN" : "UNREAD",
+    matchedAt: row.matchedAt.toISOString(),
+    label: row.promotionId ? "إعلان ممول — جاسم روح بيع لي" : row.source === "ALERT" ? "تنبيه طلبته" : "قريب مما بحثت عنه",
+    sponsored: row.promotionId !== null,
+    source: row.source,
+  }));
+  return [...rows
     .filter((row) => row.offer.status === "PUBLISHED")
     .map((row) => ({
       id: row.notice.id,
@@ -153,7 +230,9 @@ export async function listDemandMatches(buyerId: string, market: Market) {
       status: row.notice.status,
       matchedAt: row.notice.matchedAt.toISOString(),
       label: "إعلان ممول — جاسم روح بيع لي",
-    }));
+      sponsored: true,
+      source: "ALERT" as const,
+    })), ...matched];
 }
 
 /**
@@ -170,13 +249,23 @@ export async function openDemandAlerts(buyerId: string, market: Market, limit = 
     .limit(50);
   const byListing = new Map<string, (typeof rows)[number]>();
   for (const row of rows) if (!byListing.has(row.listingId)) byListing.set(row.listingId, row);
+  const matched = new Map((await searchMatches(buyerId, market)).filter((row) => !byListing.has(row.listingId)).map((row) => [row.listingId, row]));
   const { searchMarketplaceListings } = await import("./marketplace-listings");
+  const extra = matched.size ? await searchMarketplaceListings(market, { search: "", allowedIds: [...matched.keys()], limit: matched.size }) : [];
+  for (const listing of extra) await recordSalesEvent(listing.id, "MATCH_SHOWN", matched.get(listing.id)!.ref);
   const found = byListing.size ? await searchMarketplaceListings(market, { search: "", allowedIds: [...byListing.keys()], limit: byListing.size }) : [];
   if (rows.length) await db.update(demandMatchNotices).set({ status: "SEEN" }).where(and(inArray(demandMatchNotices.id, rows.map((row) => row.id)), eq(demandMatchNotices.status, "UNREAD")));
-  return found.slice(0, limit).map((listing) => {
-    const match = byListing.get(listing.id)!;
-    return { need: match.need, listing: { ...listing, isSponsored: true, sponsoredCampaignId: match.promotionId, sponsoredPlacement: "DEMAND", sponsoredTier: "STANDARD" as const } };
-  });
+  const paidLabel = (promotionId: string) => ({ isSponsored: true, sponsoredCampaignId: promotionId, sponsoredPlacement: "DEMAND", sponsoredTier: "STANDARD" as const });
+  return [
+    ...found.map((listing) => {
+      const match = byListing.get(listing.id)!;
+      return { need: match.need, source: "ALERT" as const, listing: { ...listing, ...paidLabel(match.promotionId) } };
+    }),
+    ...extra.map((listing) => {
+      const match = matched.get(listing.id)!;
+      return { need: match.need, source: match.source, listing: match.promotionId ? { ...listing, ...paidLabel(match.promotionId) } : listing };
+    }),
+  ].slice(0, limit);
 }
 
 /** «احذف تنبيهاتي»: every saved request of this buyer, with its notices. Returns how many there were. */

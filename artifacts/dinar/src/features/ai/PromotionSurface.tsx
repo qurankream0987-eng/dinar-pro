@@ -204,11 +204,14 @@ function AdsAuxiliaryCardView({ card, send }: { card: Record<string, unknown>; s
                 : "لا توجد حاليًا مجموعة اهتمام تتجاوز حد الخصوصية."}
             </p>
           )}
-          {send && items.length > 0 && (
+          {send && (items.length > 0 || (card.salesAgent === true && reason !== "NO_LISTINGS")) && (
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="secondary" onClick={() => send("روّج منتجي بنظام روح بيع لي")} data-testid="ads-go-sell-start">
+              {items.length > 0 && <Button size="sm" variant="secondary" onClick={() => send("روّج منتجي بنظام روح بيع لي")} data-testid="ads-go-sell-start">
                 تجهيز حملة «روح بيع لي»
-              </Button>
+              </Button>}
+              {card.salesAgent === true && <Button size="sm" variant="secondary" onClick={() => send("البائع والمسوّق")} data-testid="ads-go-sell-desk">
+                حدود البيع والتقرير
+              </Button>}
             </div>
           )}
         </SurfacePanel>

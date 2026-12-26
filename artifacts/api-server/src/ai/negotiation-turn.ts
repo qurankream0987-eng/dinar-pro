@@ -732,7 +732,9 @@ export async function executeNegotiationTurn(input: {
         WITHDRAW_NEGOTIATION: "سُحب عرضك النشط. بقي سجل التفاوض محفوظًا.",
       };
       const turn = await statusTurn(negotiationId, actorId, prompts[action]);
-      const view = turn.result.negotiation as { role?: unknown; status?: unknown };
+      const view = turn.result.negotiation as { role?: unknown; status?: unknown; agentNote?: unknown };
+      // «روح بِع لي»: the seller's side answered at once, so the answer itself is the reply.
+      if (typeof view.agentNote === "string" && action !== "ACCEPT_NEGOTIATION") turn.result.prompt = view.agentNote;
       if (action === "ACCEPT_NEGOTIATION" && view.role === "BUYER" && view.status === "ACCEPTED")
         turn.result.prompt += " اكتب «اطلبه» لمراجعة الطلب بالسعر المتفق عليه؛ يُعاد التحقق من المخزون عند إنشاء الطلب.";
       return turn;

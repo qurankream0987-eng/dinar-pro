@@ -19,6 +19,7 @@ import { AD_PLACEMENT_LABELS } from "../lib/ads/catalog-cells";
 import { adviceIntent, answerCatalogQuestion, optionsCard } from "../lib/ads/ads-advice";
 import { answerShelfQuestion } from "../lib/ads/shelf";
 import { goSellPlanFor, goSellPrompt } from "../lib/ads/go-sell";
+import { salesAgentEnabled } from "../lib/sales-agent";
 import { parsePreferenceCommand, parseAllAdsCommand } from "../lib/ads/ad-preferences";
 import { hasPaidPlan } from "../lib/business";
 import { preferenceCardFor, setAdPreferenceFor, setAllAdsFor } from "../lib/ad-preferences-store";
@@ -266,6 +267,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
         title: "جاسم روح بيع لي — فرص الطلب المجمّعة",
         threshold: plan.threshold,
         reason: plan.reason,
+        ...(salesAgentEnabled() ? { salesAgent: true } : {}),
         items: plan.items.map((item) => ({
           listingId: item.listingId,
           title: item.title,

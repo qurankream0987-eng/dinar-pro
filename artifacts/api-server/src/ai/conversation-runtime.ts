@@ -1484,6 +1484,16 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       const { executeDemandAlertTurn } = await import("./demand-alert-turn");
       const alert = await executeDemandAlertTurn({ conversationId: context.conversationId, actorId: context.actorId, market: context.market, message: context.message });
       if (alert) return alert as never;
+      // «روح بِع لي»: the seller's limits and report.
+      const { executeSalesAgentTurn } = await import("./sales-agent-turn");
+      const desk = executeSalesAgentTurn({ actorId: context.actorId, message: context.message });
+      if (desk) return desk as never;
+      const { executeSellerAnswerTurn } = await import("./listing-fact-question");
+      const answered = await executeSellerAnswerTurn({ conversationId: context.conversationId, actorId: context.actorId, market: context.market, message: context.message });
+      if (answered) {
+        options.onToolSelected?.(answered.tool);
+        return answered as never;
+      }
     }
     // Jassim Connect: a merchant's own-store requests («استورد منتجات موقعي», «خل الشراء من موقعي»).
     {
