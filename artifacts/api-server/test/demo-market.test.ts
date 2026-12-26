@@ -1,0 +1,147 @@
+/** Acceptance demo products: every ad shows, only on the staging Sandbox, and an admin removes them in one sentence. */
+import "./listing-photo-shim"; // starts the loopback object storage
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { and, eq, inArray } from "drizzle-orm";
+import { birdCampaigns, db, listingPromotions, markets, offers, pool, users } from "@workspace/db";
+import app from "../src/app";
+import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
+import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
+import { ensureSandboxAdPrices } from "../src/lib/ads/sandbox-ad-prices";
+import { addDemoMarket, DEMO_COUNT, DEMO_SELLER_ID, ensureDemoMarket } from "../src/lib/demo-market";
+import { demoMarketIntent } from "../src/ai/demo-market-turn";
+import { displayPlacementCards } from "../src/lib/welcome-ads";
+import { listManualBirdCampaigns } from "../src/lib/ads/jassim-bird";
+import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
+import { allMarkets } from "../src/lib/markets";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+
+import { resolveUploadedPhotos } from "./listing-photo-fixture";
+// Contact-first release: this suite exercises the dormant cart/checkout module (owner decision 05/12).
+process.env.BDINAR_COMMERCE_MODE = "CHECKOUT";
+process.env.VITE_BDINAR_COMMERCE_MODE = "CHECKOUT"; // the web build offers the dormant cart too
+
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+process.env.BDINAR_PROMOTIONS_ENABLED = "true";
+process.env.DINAR_JASSIM_ADS = "true";
+process.env.DINAR_JASSIM_ADS_PAYMENTS = "true";
+const run = randomUUID().slice(0, 5);
+const checkouts = new Map<string, string>();
+registerPromotionBillingProvider({
+  key: "test-gateway",
+  displayName: "بوابة الاختبار",
+  currencies: new Set(["JOD"]),
+  async createCheckout(input) {
+    const id = `tg_${checkouts.size + 1}_${run}`;
+    checkouts.set(id, input.promotionId);
+    return { checkoutId: id, checkoutUrl: `https://pay.test-gateway.example/${id}` };
+  },
+  async checkoutUrl(id) {
+    return `https://pay.test-gateway.example/${id}`;
+  },
+});
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((r) => server.once("listening", r));
+const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+after(async () => {
+  unregisterPromotionBillingProvider("test-gateway");
+  for (const key of ["DINAR_JASSIM_ADS", "DINAR_JASSIM_ADS_PAYMENTS"]) delete process.env[key];
+  server.close();
+  await pool.end();
+});
+let ipn = Math.floor(Math.random() * 30_000);
+async function request(p: string, method = "GET", body?: unknown, cookie = "") {
+  body = await resolveUploadedPhotos(body, (p, b) => request(p, "POST", b, cookie), cookie);
+  const r = await fetch(base + p, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `198.62.${(ipn >> 8) & 255}.${ipn++ & 255}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const raw = await r.text();
+  let data: any;
+  try { data = JSON.parse(raw); } catch {}
+  return { status: r.status, data, raw, cookie: r.headers.get("set-cookie")?.split(";")[0] ?? "" };
+}
+const phoneBase = 51_210_000 + ((Date.now() + process.pid) % 9_000);
+let offset = 0;
+async function account(label: string) {
+  const phoneNumber = String(phoneBase + 3 * offset++);
+  const s = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const v = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: s.data.challengeId, code: s.data.developmentCode });
+  const password = `Pl-${randomUUID().slice(0, 12)}!`;
+  const c = await request("/auth/register", "POST", { displayName: `PL ${label}`, accountCountry: "KW", phoneCountryCode: "+965", phoneNumber, password, confirmPassword: password, acceptTerms: true, verificationToken: v.data.verificationToken });
+  assert.equal(c.status, 201, c.raw);
+  assert.equal((await request("/account/market", "PATCH", { marketId: "JO" }, c.cookie)).status, 200);
+  return { id: c.data.user.id as string, cookie: c.cookie };
+}
+const admin = await account("admin");
+await db.update(users).set({ role: "ADMIN" }).where(eq(users.id, admin.id));
+await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
+await appendCommercialPolicy({ marketId: "JO", policy: { advertisingBillingActivation: "PROVIDER_DIRECT", advertisingBillingProvider: "test-gateway" }, actorId: admin.id });
+async function conversation(who: { cookie: string }) {
+  const created = await request("/ai/conversations", "POST", {}, who.cookie);
+  const conversationId = created.data.conversation?.id ?? created.data.id;
+  return async (message: string) => {
+    const r = await fetch(`${base}/ai/conversations/${conversationId}/turns`, { method: "POST", headers: { "Content-Type": "application/json", Cookie: who.cookie }, body: JSON.stringify({ message }) });
+    const raw = await r.text();
+    const complete = raw.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => JSON.parse(l.slice(5))).find((e) => e.type === "complete");
+    assert.ok(complete, `${message}: ${raw.slice(0, 300)}`);
+    const blocks = complete.assistantMessage.blocks ?? [];
+    return {
+      body: complete.assistantMessage.body as string,
+      commerce: blocks[0]?.payload?.commerce ?? {},
+      card: blocks.map((block: any) => block?.payload?.adsCampaign).find(Boolean) ?? null,
+    };
+  };
+}
+
+const viewer = await account("viewer");
+const staging = { DINAR_SANDBOX_PAYMENTS: "true", DINAR_DEPLOYMENT_ENV: "staging", DINAR_WHOP_ENVIRONMENT: "sandbox" } as const;
+const mine = eq(offers.sellerId, DEMO_SELLER_ID);
+const published = async () => (await db.select().from(offers).where(and(mine, eq(offers.status, "PUBLISHED")))).length;
+
+test("DEMO-01 nothing is added outside the staging Sandbox", async () => {
+  await ensureDemoMarket({ ...staging, DINAR_DEPLOYMENT_ENV: "production" });
+  await ensureDemoMarket({ ...staging, DINAR_WHOP_ENVIRONMENT: "production" });
+  assert.equal(await addDemoMarket("JO", new Date(), {}), 0);
+  assert.equal((await db.select().from(users).where(eq(users.id, DEMO_SELLER_ID))).length, 0);
+});
+
+test("DEMO-02 every ad is served, labelled as a demo; an admin removes and restores them; a start never re-adds them", async () => {
+  Object.assign(process.env, staging);
+  try {
+    await ensureSandboxAdPrices("JO");
+    await ensureDemoMarket();
+    await ensureDemoMarket();
+    assert.equal(await published(), DEMO_COUNT);
+    const market = (await allMarkets()).find((row) => row.id === "JO")! as any;
+    const shown = async (placement: "HERO" | "SIDEBAR" | "TOP_BAR") => (await displayPlacementCards({ placement, market })).cards;
+    const hero = await shown("HERO");
+    assert.ok(hero.some((card) => /دراجة/u.test(card.title)) && hero.some((card) => /سماعات/u.test(card.title)), JSON.stringify(hero));
+    assert.ok((await shown("SIDEBAR")).some((card) => /دراجة|سماعات/u.test(card.title)));
+    assert.match((await shown("TOP_BAR"))[0]?.title ?? "", /تجريبي — كاميرا/u);
+    assert.equal((await listManualBirdCampaigns({ userId: viewer.id, market })).filter((row) => /عطر/u.test(row.productTitle)).length, 1);
+    const found = await searchMarketplaceListings(market, { search: "سماعات", conversational: true, limit: 24, viewerId: viewer.id });
+    const ads = found.filter((row) => row.isSponsored);
+    assert.equal(found.length, 24);
+    assert.deepEqual(ads.map((row) => `${row.id} ${row.sponsoredTier}`).sort(), ["demo-market-featured STANDARD", "demo-market-vip VIP"]);
+    assert.ok(found.every((row) => row.title.startsWith("تجريبي — ")));
+    const photo = await fetch(`${base}/storage${(await db.select().from(offers).where(eq(offers.id, "demo-market-vip")))[0]!.data.imageUrl}`);
+    assert.equal(photo.status, 200, "the picture loads for a visitor");
+    assert.equal((await db.select().from(listingPromotions).where(and(eq(listingPromotions.sellerId, DEMO_SELLER_ID), eq(listingPromotions.placementSnapshot, "DEMAND"), eq(listingPromotions.status, "ACTIVE")))).length, 1);
+
+    assert.equal(demoMarketIntent("احذف المنتجات التجريبية"), "REMOVE");
+    assert.equal(demoMarketIntent("أضف المنتجات التجريبية"), "ADD");
+    for (const other of ["احذف منتجاتي", "المنتجات التجريبية", "أضف منتج تجريبي للبيع"]) assert.equal(demoMarketIntent(other), undefined, other);
+    await (await conversation(viewer))("احذف المنتجات التجريبية");
+    assert.equal(await published(), DEMO_COUNT, "only an admin removes them");
+    const say = await conversation(admin);
+    assert.match((await say("احذف المنتجات التجريبية")).body, /حذفت المنتجات التجريبية/u);
+    assert.equal(await published(), 0);
+    assert.equal((await db.select().from(listingPromotions).where(and(eq(listingPromotions.sellerId, DEMO_SELLER_ID), inArray(listingPromotions.status, ["ACTIVE", "PAUSED"])))).length, 0);
+    assert.equal((await db.select().from(birdCampaigns).where(and(eq(birdCampaigns.sellerId, DEMO_SELLER_ID), eq(birdCampaigns.status, "ACTIVE")))).length, 0);
+    await ensureDemoMarket();
+    assert.equal(await published(), 0, "a restart does not bring them back");
+    assert.match((await say("أضف المنتجات التجريبية")).body, /أضفت المنتجات التجريبية \(33\)/u);
+    assert.equal(await published(), DEMO_COUNT);
+  } finally {
+    for (const key of Object.keys(staging)) delete process.env[key];
+  }
+});
