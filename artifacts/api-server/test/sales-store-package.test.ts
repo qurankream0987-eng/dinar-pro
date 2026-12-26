@@ -7,7 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
-import { accountExtraPurchases, db, listingPromotions, markets, offers, pool, promotionProducts } from "@workspace/db";
+import { accountExtraPurchases, businessSubscriptions, db, listingPromotions, markets, offers, pool, promotionProducts } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -102,7 +102,7 @@ await test("SP-01 the server's price; nothing runs before the signed payment", a
   for (let i = 0; i < 3; i++) ids.push(await publish(`كرسي ${TOKEN} ${i}`));
   const view = await desk();
   assert.deepEqual(view.store.offers.map((offer: any) => offer.product), ["SALES_STORE_WEEK", "SALES_STORE_MONTH"]);
-  assert.match(view.store.offers[0].priceLabel, /^10 دينار أردني/u);
+  assert.match(view.store.offers[0].priceLabel, /^10 دنانير أردنية/u);
   assert.equal((await buy("SALES_STORE_MONTH", "")).status, 401);
   const started = await buy("SALES_STORE_MONTH");
   assert.equal(started.status, 201, started.raw);
@@ -165,6 +165,14 @@ await test("SP-06 Go and Pro only when the gate is on, and closed with its switc
   try {
     assert.equal((await buy("SALES_STORE_WEEK")).data.code, "PREMIUM_ADS_PLAN_REQUIRED");
     assert.equal((await desk()).store, undefined);
+    // A Go subscriber pays the approved price: the general subscriber discount is not taken off it.
+    const plan = { id: randomUUID(), pricingVersion: 1 };
+    await db.insert(promotionProducts).values({ ...plan, marketId: "JO", name: `Go ${plan.id.slice(0, 8)}`, productType: "DINAR_BUSINESS", placement: "NONE", chargingMode: "SUBSCRIPTION", priceMinor: 7_000, currencyCode: "JOD", durationDays: 30, businessEntitlements: ["AI_USAGE_BUSINESS_GO"], enabled: false } as any);
+    await db.insert(businessSubscriptions).values({ id: randomUUID(), userId: seller!.id, marketId: "JO", planId: plan.id, planNameSnapshot: "t", priceMinorSnapshot: 1, currencyCodeSnapshot: "JOD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1, entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "ACTIVE", idempotencyKey: randomUUID(), currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 20 * DAY) } as any);
+    const started = await buy("SALES_STORE_WEEK");
+    assert.equal(started.status, 201, started.raw);
+    const open = (await db.select().from(accountExtraPurchases).where(eq(accountExtraPurchases.userId, seller!.id))).filter((row) => row.status === "PENDING");
+    assert.deepEqual(open.map((row) => row.priceMinor), [10_000]);
   } finally { delete process.env.DINAR_PREMIUM_ADS_GATE; }
   process.env.DINAR_SALES_STORE_PACKAGE = "false";
   assert.equal((await buy("SALES_STORE_WEEK")).data.code, "EXTRA_NOT_OFFERED");
