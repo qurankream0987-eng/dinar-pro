@@ -3528,6 +3528,11 @@ export const AiUiBlockPayloadMemoryView = {
  */
 export type AiUiBlockPayloadAdsCampaign = { [key: string]: unknown };
 
+/**
+ * Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read.
+ */
+export type AiUiBlockPayloadAdsCard = { [key: string]: unknown };
+
 export type AiUiBlockPayloadDraft = { [key: string]: unknown };
 
 /**
@@ -3684,6 +3689,8 @@ export type AiUiBlockPayloadCommerce = { [key: string]: unknown };
 export type AiUiBlockPayload = {
   /** The Jassim Ads seller-builder card (AdsSellerCard): campaign type, subject, slot, days, the catalog price, wallet status, eligibility, missing fields, the task stage (never above CAMPAIGN_READY), lifecycle state and allowed actions. Server-built from the stored task snapshot; the client never invents a stage. */
   adsCampaign?: AiUiBlockPayloadAdsCampaign;
+  /** Conversational Jassim Ads cards rendered inside PromotionSurface (ADS_PREFERENCES, ADS_OPTIONS, ADS_SHELF, ADS_GO_SELL). Rebuilt or refreshed from server state on read. */
+  adsCard?: AiUiBlockPayloadAdsCard;
   draft?: AiUiBlockPayloadDraft;
   draftStep?: string;
   /** Typed seller draft review built by the server: each value with its provenance (USER_DECLARED, IMAGE_INFERRED, DINAR_DERIVED, SERVER_FACT, UNKNOWN), image guesses marked as needing confirmation, every missing required field, and the allowed actions (PUBLISH only when nothing is missing, EDIT, CANCEL). */

@@ -514,7 +514,7 @@ export async function lockBirdDraftPrice(input: { actorId: string; market: Marke
   const now = input.now ?? new Date();
   return db.transaction(async (tx: Tx) => {
     const draft = await lockedOwnCampaign(tx, input.actorId, input.id);
-    if (draft.status !== "DRAFT" || draft.marketId !== input.market.id) return null;
+    if (draft.status !== "DRAFT" || draft.campaignId || draft.marketId !== input.market.id) return null;
     const { quote, charge } = await chargeNow(tx, draft, input.market);
     if (charge.kind !== "CONVERTED") return null;
     const kept = freshLock(draft.priceBreakdown, { currencyCode: charge.currencyCode, durationMinutes: draft.durationMinutes, jodMinor: quote.totalMinor, now });
@@ -847,7 +847,12 @@ export async function birdPaymentEvent(tx: Tx, campaign: { id: string; status: s
       return null;
     };
     const failure = await unavailable();
-    if (failure) return { started: false as const, failure };
+    if (failure) {
+      if (bird.status === "DRAFT") {
+        await tx.update(birdCampaigns).set({ campaignId: null, updatedAt: now }).where(eq(birdCampaigns.id, bird.id));
+      }
+      return { started: false as const, failure };
+    }
     await tx
       .update(birdCampaigns)
       .set({ status: "ACTIVE", startsAt: now, endsAt: new Date(now.getTime() + bird.durationMinutes * 60_000), updatedAt: now })
@@ -999,12 +1004,15 @@ export async function birdMerchantCard(campaign: CampaignRow, market: Market, no
   const provider = availability.available ? availability : null;
   const facts = await subjectFacts(db, campaign);
   const draftState = campaign.status === "DRAFT";
-  const stored = draftState ? null : (campaign.priceBreakdown as (BirdPriceQuote & { charge?: BirdCharge }) | null);
+  const snapshotted = !draftState || Boolean(campaign.campaignId);
+  const stored = snapshotted ? (campaign.priceBreakdown as (BirdPriceQuote & { charge?: BirdCharge }) | null) : null;
   const quote = stored && Array.isArray(stored.lines) ? stored : quoteBirdPrice(campaign.durationMinutes);
   let charge: BirdCharge;
   let lockedUntil: string | null = null;
-  if (!draftState) {
-    charge = stored?.charge ?? { kind: "SAME", currencyCode: campaign.priceCurrency ?? quote.currencyCode, chargeMinor: campaign.priceMinor ?? quote.totalMinor, jodMinor: quote.totalMinor };
+  if (snapshotted && stored?.charge) {
+    charge = stored.charge;
+  } else if (!draftState) {
+    charge = { kind: "SAME", currencyCode: campaign.priceCurrency ?? quote.currencyCode, chargeMinor: campaign.priceMinor ?? quote.totalMinor, jodMinor: quote.totalMinor };
   } else {
     charge = (await chargeNow(db, campaign, market)).charge;
     const lock = charge.kind === "CONVERTED" ? freshLock(campaign.priceBreakdown, { currencyCode: charge.currencyCode, durationMinutes: campaign.durationMinutes, jodMinor: quote.totalMinor, now }) : null;
@@ -1148,8 +1156,9 @@ export type BirdView = {
 function questionView(campaign: CampaignRow, stage: number): BirdQuestionView {
   const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
   if (!stages.length) return { stage: 0, totalStages: 0, prompt: null, hint: null, claim: true };
-  const current = stages[Math.min(stage, stages.length - 1)]!;
-  return { stage, totalStages: stages.length, prompt: current.prompt, hint: current.hint ?? null, claim: false };
+  const clamped = Math.max(0, Math.min(stage, stages.length - 1));
+  const current = stages[clamped]!;
+  return { stage: clamped, totalStages: stages.length, prompt: current.prompt, hint: current.hint ?? null, claim: false };
 }
 
 async function viewOf(tx: Tx, exposure: typeof birdExposures.$inferSelect, campaign: CampaignRow, participation: { attemptsUsed: number; stage: number } | null, now: Date): Promise<BirdView> {
@@ -1478,7 +1487,9 @@ export async function exposureViewFor(input: { userId: string; exposureId: strin
   const [exposure] = await db.select().from(birdExposures).where(eq(birdExposures.id, input.exposureId));
   if (!exposure || exposure.userId !== input.userId || exposure.endedAt || exposure.expiresAt.getTime() <= now.getTime()) return null;
   const [campaign] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, exposure.birdCampaignId));
-  if (!campaign) return null;
+  if (!campaign || !(campaign.status === "ACTIVE" || campaign.status === "EXHAUSTED") || (campaign.endsAt && campaign.endsAt <= now)) return null;
+  const [listing] = await db.select({ status: offers.status }).from(offers).where(eq(offers.id, campaign.listingId));
+  if (listing?.status !== "PUBLISHED" || (await listingsStoppedByReview([campaign.listingId])).has(campaign.listingId)) return null;
   const [participation] = await db
     .select()
     .from(birdParticipations)
@@ -1558,7 +1569,7 @@ export async function answerBird(input: { userId: string; exposureId: string; an
       return { refuse: new BirdError(409, "ALREADY_PLAYED", participation.status === "WON" ? "فزت بهذه الحملة من قبل." : "استنفدت محاولاتك في هذه الحملة.") };
     }
     const stages = ((campaign.rules ?? {}) as BirdRules).stages ?? [];
-    const stage = participation.stage;
+    const stage = stages.length ? Math.max(0, Math.min(participation.stage, stages.length - 1)) : 0;
     const answer = String(input.answer ?? "").slice(0, 200);
     const correct = stages.length === 0 ? true : (stages[stage]?.answers ?? []).includes(normalizeBirdAnswer(answer));
     const finalStage = stages.length === 0 || stage >= stages.length - 1;
@@ -2115,6 +2126,7 @@ export async function birdStaffCampaigns(input: { employeeId: string; now?: Date
 
 /** One campaign's aggregate statistics for an employee allowed to read them; otherwise not found. */
 export async function birdStaffCampaignStats(input: { employeeId: string; birdCampaignId: string }): Promise<BirdStaffCampaign> {
+  await settleEnded(db, new Date(), { id: input.birdCampaignId });
   const [row] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.id, input.birdCampaignId));
   const campaign = row as CampaignRow | undefined;
   const allowed =

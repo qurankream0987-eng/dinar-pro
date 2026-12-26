@@ -177,7 +177,9 @@ const server = app.listen(port, (err) => {
 });
 installGracefulShutdown(server, {
   beforeShutdown: () => {
+    clearInterval(driverLocationSweep);
     clearInterval(reservationSweep);
+    clearInterval(birdContactSweep);
     stopVisualSearchExpirySweep();
     stopNotificationEmailWorker?.();
     stopSearchIndexMaintenance?.();

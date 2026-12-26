@@ -185,9 +185,10 @@ export function parseBirdFields(message: string, minorUnitScale = 3): ParsedFiel
       const beside = folded.match(/(\d+(?:_\d+)?)\s*(?:دينار|دنانير|د\s*ا|jod|ريال|دولار)/u);
       const amount = beside ?? (numbers.length === 1 ? [numbers[0]!, numbers[0]!] : null);
       let kind: BirdRewardKind = "PHYSICAL";
-      if (/(?:نقد|نقدي|نقدا|كاش|مبلغ|دينار|دنانير)/u.test(folded) && amount) kind = "CASH";
+      if (/(?:نقد|نقدي|نقدا|كاش)/u.test(folded) && amount) kind = "CASH";
       else if (/(?:كوبون|قسيمه|كود\s+خصم|رمز\s+خصم|خصم)/u.test(folded)) kind = "COUPON";
       else if (/(?:رقمي|رقميه|اشتراك|كود\s+تفعيل|بطاقه\s+(?:هدايا|رقميه|شحن)|تحميل|رصيد\s+العاب)/u.test(folded)) kind = "DIGITAL";
+      else if (/(?:مبلغ|دينار|دنانير)/u.test(folded) && amount) kind = "CASH";
       patch.rewardKind = kind;
       patch.rewardLabel = label;
       patch.rewardValueMinor = kind === "CASH" && amount ? Math.round(Number(amount[1]!.replace("_", ".")) * 10 ** minorUnitScale) : null;
@@ -450,11 +451,44 @@ async function verifyTurn(actorId: string, t: string, raw: string, redeem: boole
     if (redeem) {
       const done = await redeemBirdReward(input);
       const message = done.redeemed ? "تم تسليم الجائزة وتسجيل الاستلام." : done.message;
-      return birdTurn(query, { kind: "VERIFY", result: { statusLabel: done.statusLabel, label: done.label, kindLabel: done.kindLabel, valueLabel: done.valueLabel, redeemed: done.redeemed, message } }, message || done.statusLabel);
+      return birdTurn(
+        query,
+        {
+          kind: "VERIFY",
+          result: {
+            status: done.status,
+            statusLabel: done.statusLabel,
+            label: done.label,
+            kindLabel: done.kindLabel,
+            valueLabel: done.valueLabel,
+            canRedeem: false,
+            redeemed: done.redeemed,
+            message,
+          },
+        },
+        message || done.statusLabel,
+      );
     }
     const check = await verifyBirdReward(input);
-    const prompt = check.status === "ISSUED" ? `الجائزة صالحة: ${check.kindLabel} — ${check.label}. قل «استرد الجائزة ${code[1]}-${code[2]}» أو اضغط «تسليم» في البطاقة.` : `${check.statusLabel}${check.message ? `: ${check.message}` : ""}`;
-    return birdTurn(query, { kind: "VERIFY", result: { statusLabel: check.statusLabel, label: check.label, kindLabel: check.kindLabel, valueLabel: check.valueLabel, message: check.message } }, prompt);
+    const formattedCode = `${code[1]}-${code[2]}`;
+    const prompt = check.status === "ISSUED" ? `الجائزة صالحة: ${check.kindLabel} — ${check.label}. قل «استرد الجائزة ${formattedCode}» أو اضغط «تسليم» في البطاقة.` : `${check.statusLabel}${check.message ? `: ${check.message}` : ""}`;
+    return birdTurn(
+      query,
+      {
+        kind: "VERIFY",
+        result: {
+          status: check.status,
+          statusLabel: check.statusLabel,
+          label: check.label,
+          kindLabel: check.kindLabel,
+          valueLabel: check.valueLabel,
+          canRedeem: check.canRedeem,
+          ...(check.canRedeem ? { verifiedCode: formattedCode } : {}),
+          message: check.message,
+        },
+      },
+      prompt,
+    );
   } catch (error) {
     if (error instanceof BirdError) return birdTurn(query, { kind: "VERIFY", result: { statusLabel: "مرفوض", label: "", kindLabel: "", valueLabel: null, message: error.message } }, error.message);
     throw error;
@@ -758,6 +792,8 @@ export async function refreshBirdPayload(
       const turn = await staffStatsTurn(context.actorId);
       return turn ? turn.result.promotion : stale("لم تعد لديك صلاحية متابعة إحصاءات هذه الحملات.");
     }
+    case "VERIFY":
+      return { view: "JASSIM_BIRD", jassimBird: { kind: "VERIFY" } satisfies BirdCardPayload, birdQuery: query };
     case "MANUAL_LIST": {
       // The listed campaigns that are still playable for this user, in their listed positions, so a
       // pick by number still means the same campaign. No new list view is counted.

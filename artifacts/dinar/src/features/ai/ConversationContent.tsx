@@ -1145,11 +1145,13 @@ function ResultBlock({
         />
       </Suspense>
     );
-  if (block.type === "SURFACE" && block.payload.promotion)
+  if (block.type === "SURFACE" && (block.payload.promotion || block.payload.adsCampaign || block.payload.adsCard))
     return (
       <Suspense fallback={<SurfaceLoading />}>
         <PromotionSurface
           promotion={block.payload.promotion}
+          adsCampaign={block.payload.adsCampaign}
+          adsCard={block.payload.adsCard}
           active={Boolean(activeWorkflow)}
           onSend={onSend}
         />

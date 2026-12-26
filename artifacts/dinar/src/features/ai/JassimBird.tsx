@@ -61,7 +61,7 @@ type WinnerContact = { rewardRef: string; rewardLabel: string; phone: string; sh
 type Stats = { impressions: number; uniqueViewers: number; manualStarts: number; dismissals: number; expiries: number; correctAnswers: number; wrongAnswers: number; winners: number; remaining: number | null; redeemed: number };
 type ManualCard = { position: number; id: string; advertiser: string; productTitle: string; mechanicLabel: string; rewardLabel: string; remaining: number | null; total: number | null; endsAt: string; message: string };
 type RewardRow = { id: string; kindLabel: string; label: string; valueLabel: string | null; statusLabel: string; status: string; advertiser: string; expiresAt: string };
-type Check_ = { rewardId?: string; status?: string; statusLabel: string; kindLabel: string; label: string; valueLabel: string | null; canRedeem?: boolean; redeemed?: boolean; message?: string };
+type Check_ = { rewardId?: string; status?: string; statusLabel: string; kindLabel: string; label: string; valueLabel: string | null; canRedeem?: boolean; redeemed?: boolean; verifiedCode?: string; message?: string };
 export type BirdCardPayload =
   | { kind: "MERCHANT"; card: MerchantCard; stats: Stats | null }
   | { kind: "PICK_LISTING"; listings: { position: number; id: string; title: string }[] }
@@ -308,7 +308,10 @@ async function savePassPicture(pass: Pass, qr: string): Promise<"shared" | "canc
   const name = `jassim-bird-${(pass.code ?? pass.id.slice(0, 8)).replace(/[^A-Za-z0-9-]/g, "")}.png`;
   const file = typeof File !== "undefined" ? new File([blob], name, { type: "image/png" }) : null;
   const nav = navigator as Navigator & { canShare?: (data: { files: File[] }) => boolean };
-  if (file && nav.share && nav.canShare?.({ files: [file] })) {
+  const preferShareSheet =
+    Object.hasOwn(nav, "share") ||
+    (typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)").matches));
+  if (preferShareSheet && file && nav.share && nav.canShare?.({ files: [file] })) {
     try {
       await nav.share({ files: [file], title: "جائزة جاسم الطائر" });
       return "shared";
@@ -542,6 +545,7 @@ export function JassimBirdStrip() {
     void check();
   }, [check]);
 
+  const leaveTimer = useRef<number>();
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible" && !disabled.current && Date.now() >= nextCheck.current) void check();
@@ -550,6 +554,7 @@ export function JassimBirdStrip() {
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.clearTimeout(timer.current);
+      window.clearTimeout(leaveTimer.current);
     };
   }, [check]);
 
@@ -565,7 +570,8 @@ export function JassimBirdStrip() {
 
   const leave = (after: number) => {
     setLeaving(true);
-    window.setTimeout(() => {
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(() => {
       setBird(null);
       setOutcome(null);
       setLeaving(false);
@@ -947,8 +953,10 @@ type Detector = { detect: (source: CanvasImageSource) => Promise<{ rawValue: str
 
 function VerifyCard({ initial }: { initial?: Check_ }) {
   const [result, setResult] = useState<Check_ | undefined>(initial);
-  const [code, setCode] = useState("");
-  const [input, setInput] = useState<{ token?: string; code?: string } | null>(null);
+  const [code, setCode] = useState(initial?.verifiedCode ?? "");
+  const [input, setInput] = useState<{ token?: string; code?: string } | null>(
+    initial?.verifiedCode ? { code: initial.verifiedCode } : null,
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -971,6 +979,7 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
   }, [stop]);
 
   const verify = async (body: { token?: string; code?: string }) => {
+    if (stream.current) stop();
     setBusy(true);
     setError("");
     try {
@@ -1031,6 +1040,11 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
         const value = found[0]?.rawValue;
         if (value) {
           stop();
+          if (!value.startsWith("JASSIM-BIRD:")) {
+            setResult(undefined);
+            setError("هذا الرمز ليس لجائزة جاسم الطائر؛ وجّه الكاميرا إلى بطاقة الجائزة أو اكتب الرمز القصير.");
+            return;
+          }
           void verify({ token: value });
           return;
         }
@@ -1045,10 +1059,14 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
     <Shell title="التحقق من جائزة جاسم الطائر" testId="jassim-bird-verify">
       {scanning && <video ref={video} className="jb-video" muted playsInline aria-label="الكاميرا تبحث عن رمز QR" />}
       <div className="flex flex-wrap gap-2">
-        {canScan && (
+        {canScan ? (
           <Button size="sm" variant="secondary" icon={scanning ? <X size={16} aria-hidden /> : <Camera size={16} aria-hidden />} onClick={scanning ? stop : scan} data-testid="jassim-bird-scan">
             {scanning ? "إيقاف الكاميرا" : "مسح QR بالكاميرا"}
           </Button>
+        ) : (
+          <p className="jb-note" data-testid="jassim-bird-scan-unsupported">
+            المسح المباشر بالكاميرا غير مدعوم في هذا المتصفح؛ اكتب الرمز القصير الظاهر تحت QR.
+          </p>
         )}
       </div>
       <form
