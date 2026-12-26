@@ -56,6 +56,7 @@ import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
 import { PlanRecommendationCard, isPlanRecommendation } from "./PlanRecommendationCard";
+import { connectStoreSection } from "./connect-store-section";
 import { StoreLinkCard, isStoreLink } from "./StoreLinkCard";
 import { PublicCatalogReviewCard, isPublicCatalogReview } from "./PublicCatalogReviewCard";
 import { ConnectDealPaymentPanel, isConnectDealCard } from "./smart-store/ConnectDealPaymentPanel";
@@ -76,6 +77,7 @@ const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard
 const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
 const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
 import { workflowCardVisible } from "./connect-visibility";
+const ConnectStoreCard = lazy(() => import("./ConnectStoreCard").then((m) => ({ default: m.ConnectStoreCard })));
 const ConnectServicesCard = lazy(() => import("./ConnectServicesCard").then((m) => ({ default: m.ConnectServicesCard })));
 const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));
 const MessageSmartStoreCard = lazy(() => import("./smart-store/MessageSmartStoreCard").then((m) => ({ default: m.MessageSmartStoreCard })));
@@ -1216,6 +1218,7 @@ function ResultBlock({
         <PolicyReviewPanel review={block.payload.policyReview} active={Boolean(activeWorkflow)} onSend={onSend} />
       </Suspense>
     );
+  const storeSection = connectStoreSection((block.payload.advice as { connectStore?: unknown } | undefined)?.connectStore);
   if (block.type === "SURFACE" && block.payload.surface === "ADVICE")
     return (
       <>
@@ -1242,6 +1245,9 @@ function ResultBlock({
         {(block.payload.advice as { connectServices?: unknown } | undefined)?.connectServices === true && (activeWorkflow
           ? <Suspense fallback={<SurfaceLoading />}><ConnectServicesCard onSend={onSend} /></Suspense>
           : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «خدمات شركتي».</p>)}
+        {storeSection && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectStoreCard section={storeSection[0]} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «{storeSection[2]}».</p>)}
         {isAdvice(block.payload.advice) && <AdvicePanel advice={block.payload.advice} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
