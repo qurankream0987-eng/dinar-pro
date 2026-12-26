@@ -536,28 +536,12 @@ async function connectOwnershipMeta(host: string, dns: ConnectDns, network?: Con
   return metaChallengeValues(page.text);
 }
 
-export async function verifyConnectSite(
-  actorId: string,
-  market: ConnectMarket,
-  siteId: string,
-  dns: ConnectDns = defaultConnectDns,
+/** The site's code is still published: the DNS TXT record first, then the home page's Meta Tag. */
+async function ownershipProofFound(
+  site: { hostname: string; challengeDigest: string },
+  dns: ConnectDns,
   network?: ConnectNetwork,
-) {
-  const [site] = await db
-    .select()
-    .from(connectSites)
-    .where(eq(connectSites.id, siteId));
-  if (!site) throw connectError(404, "NOT_FOUND", "الموقع غير موجود");
-  await connectAccess(actorId, market.id, site.partnerId, "OWNER");
-  if (
-    site.status === "REVOKED" ||
-    site.challengeExpiresAt.getTime() <= Date.now()
-  )
-    throw connectError(
-      409,
-      "CHALLENGE_EXPIRED",
-      "انتهى تحدي الموقع؛ أنشئ تحديًا جديدًا",
-    );
+): Promise<boolean> {
   await publicConnectAddresses(site.hostname, dns);
   const records: string[][] = await connectOwnershipTxt(
     site.hostname,
@@ -580,7 +564,53 @@ export async function verifyConnectSite(
     });
     found = metas.some(matches);
   }
-  if (!found)
+  return found;
+}
+
+/**
+ * A verified site stays verified while its owner keeps the same code published. Without this a store
+ * silently dropped out of Jassim every 30 days until the owner proved the site again by hand.
+ * Only a site that already passed «تحقق» is extended, by the same check; nothing is approved here.
+ */
+export async function extendConnectSiteProof(siteId: string, now = new Date(), dns: ConnectDns = defaultConnectDns, network?: ConnectNetwork): Promise<boolean> {
+  const [site] = await db.select().from(connectSites).where(eq(connectSites.id, siteId));
+  if (!site || site.status !== "VERIFIED" || !(await ownershipProofFound(site, dns, network))) return false;
+  return db.transaction(async (tx) => {
+    const [updated] = await tx
+      .update(connectSites)
+      .set({ validUntil: new Date(now.getTime() + SITE_PROOF_MS), updatedAt: now })
+      .where(and(eq(connectSites.id, siteId), eq(connectSites.status, "VERIFIED"), eq(connectSites.challengeDigest, site.challengeDigest)))
+      .returning({ id: connectSites.id });
+    if (!updated) return false;
+    await connectAudit(tx, site.partnerId, null, "SYSTEM", "SITE_OWNERSHIP_EXTENDED", { siteId, hostname: site.hostname });
+    return true;
+  });
+}
+const SITE_PROOF_MS = 30 * 86400_000;
+
+export async function verifyConnectSite(
+  actorId: string,
+  market: ConnectMarket,
+  siteId: string,
+  dns: ConnectDns = defaultConnectDns,
+  network?: ConnectNetwork,
+) {
+  const [site] = await db
+    .select()
+    .from(connectSites)
+    .where(eq(connectSites.id, siteId));
+  if (!site) throw connectError(404, "NOT_FOUND", "الموقع غير موجود");
+  await connectAccess(actorId, market.id, site.partnerId, "OWNER");
+  if (
+    site.status === "REVOKED" ||
+    site.challengeExpiresAt.getTime() <= Date.now()
+  )
+    throw connectError(
+      409,
+      "CHALLENGE_EXPIRED",
+      "انتهى تحدي الموقع؛ أنشئ تحديًا جديدًا",
+    );
+  if (!(await ownershipProofFound(site, dns, network)))
     throw connectError(
       409,
       "OWNERSHIP_NOT_PROVEN",
@@ -619,7 +649,7 @@ export async function verifyConnectSite(
         .set({
           status: "VERIFIED",
           verifiedAt: new Date(),
-          validUntil: new Date(Date.now() + 30 * 86400_000),
+          validUntil: new Date(Date.now() + SITE_PROOF_MS),
           updatedAt: new Date(),
         })
         .where(eq(connectSites.id, siteId))

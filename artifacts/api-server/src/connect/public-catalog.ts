@@ -11,7 +11,7 @@
  * link, CliQ or cash on delivery: those stay behind site verification and partner approval.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt } from "drizzle-orm";
 import { connectPublicCatalogs, db, users, type PublicCatalogItem } from "@workspace/db";
 import type { UniversalCard } from "@workspace/api-zod/connect";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
@@ -57,27 +57,18 @@ export type PublicPreview =
     }
   | { status: "UNREADABLE"; reason: string };
 
-/**
- * The one tap: read the public page, keep the snapshot, and say what the owner and buyers see.
- * A LISTED or REJECTED snapshot that did not change keeps its decision; a HIDDEN one stays hidden.
- */
-export async function previewPublicCatalog(input: { actorId: string; market: ConnectMarket; hostname: string; pageUrl: string; network?: ConnectNetwork }): Promise<PublicPreview> {
-  const limited = await consumeRateLimit(
-    [
-      { scope: "connect-public-preview-owner", value: input.actorId },
-      { scope: "connect-public-preview-host", value: input.hostname },
-    ],
-    3600,
-    10,
-  );
-  if (limited) return { status: "UNREADABLE", reason: "قرأت هذا المتجر مرات كثيرة خلال ساعة؛ حاول لاحقًا." };
+type PublicSignals = { platform?: string; platformLabel?: string; mcpAdvertised: boolean };
+type PublicStoreRead = { items: PublicCatalogItem[]; signals: PublicSignals; ucp?: UcpProfile; ucpRead: boolean; reason?: string };
+
+/** One bounded read of the store's public pages (guarded network, no scripts, nothing sent to the store). */
+async function readPublicStore(input: { hostname: string; pageUrl: string; network?: ConnectNetwork }): Promise<PublicStoreRead> {
   let observation: Awaited<ReturnType<typeof readWebsiteCatalog>> | undefined;
   let readError: unknown;
   let pageHtml = "";
   const readers = connectCatalogReadersEnabled();
   let cartRefs: Record<string, string> = {};
   let wooRefs: Record<string, string> = {};
-  let signals: { platform?: string; platformLabel?: string; mcpAdvertised: boolean } = { mcpAdvertised: false };
+  let signals: PublicSignals = { mcpAdvertised: false };
   try {
     observation = await readWebsiteCatalog(input.network ?? new ConnectNetwork(), input.pageUrl, { hostname: input.hostname, allowedPathPrefixes: ["/"], categoryId: "other" }, (html) => {
       if (readers) pageHtml = html.slice(0, 400_000);
@@ -94,7 +85,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
     // DINAR_CONNECT_CATALOG_READERS: a failed page is not the end; other public readers are tried and the reason is kept.
     if (!readers) {
       if (status && status < 500 && status !== 429) throw error;
-      return { status: "UNREADABLE", reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
+      return { items: [], signals, ucpRead: false, reason: "تعذرت قراءة صفحة المتجر العامة الآن؛ تأكد أن الرابط يفتح صفحة منتجات عامة." };
     }
     readError = error;
   }
@@ -120,11 +111,84 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
   const items = ucpItems.length ? ucpItems : pageItems;
   if (!items.length)
     return {
-      status: "UNREADABLE",
+      items, signals, ucpRead: false,
       reason: readers
         ? `${readError ? readFailureReason(readError) : "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product)."}${tried.length ? ` وجرّبت أيضًا ${tried.join(" و")} دون منتجات.` : ""} جرّب رابط صفحة منتج أو تصنيف.`
         : "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف.",
     };
+  return { items, signals, ...(ucp ? { ucp } : {}), ucpRead: ucpItems.length > 0 };
+}
+
+/** Buyers never see a price older than this from an unverified store without a new read (one read a day per store). */
+export const PUBLIC_REFRESH_MS = 24 * 3_600_000;
+const publicAttempts = new Map<string, number>();
+
+/**
+ * Keeps LISTED stores current (DINAR_CONNECT_AUTO_REFRESH): before this, a listed price stayed as it was
+ * on the day of the review. Only the products the admin reviewed are updated, matched by page and title;
+ * a new or renamed product waits for the owner's next read and its review. A product the page no longer
+ * shows keeps its place (open cards point to it by position) with no price and unknown stock.
+ */
+export async function refreshListedPublicCatalogs(input: { now?: Date; network?: ConnectNetwork; limit?: number } = {}): Promise<{ due: number; updated: number; failed: number }> {
+  const run = { due: 0, updated: 0, failed: 0 };
+  if (!connectPublicPreviewEnabled()) return run;
+  const now = input.now ?? new Date();
+  const rows = (
+    await db
+      .select()
+      .from(connectPublicCatalogs)
+      .where(and(eq(connectPublicCatalogs.status, "LISTED"), lt(connectPublicCatalogs.observedAt, new Date(now.getTime() - PUBLIC_REFRESH_MS))))
+      .orderBy(asc(connectPublicCatalogs.observedAt))
+      .limit(100)
+  ).filter((row) => now.getTime() - (publicAttempts.get(row.id) ?? 0) >= PUBLIC_REFRESH_MS / 4);
+  run.due = rows.length;
+  for (const row of rows.slice(0, input.limit ?? 3)) {
+    publicAttempts.set(row.id, now.getTime());
+    try {
+      const read = await readPublicStore({ hostname: row.hostname, pageUrl: row.pageUrl, ...(input.network ? { network: input.network } : {}) });
+      const fresh = new Map(read.items.map((item) => [`${item.targetPath}\n${item.title}`, item]));
+      const seen = row.items.filter((item) => fresh.has(`${item.targetPath}\n${item.title}`)).length;
+      if (!seen) {
+        run.failed += 1;
+        continue;
+      }
+      const items = row.items.map((item) => {
+        const current = fresh.get(`${item.targetPath}\n${item.title}`);
+        return current ? { ...current, description: item.description } : { ...item, price: null, availability: "UNKNOWN" as const };
+      });
+      const [updated] = await db
+        .update(connectPublicCatalogs)
+        .set({ items, snapshotDigest: digestOf(items), observedAt: now, updatedAt: now })
+        // The admin may hide the store, or its owner re-read it, while the page was loading: that wins.
+        .where(and(eq(connectPublicCatalogs.id, row.id), eq(connectPublicCatalogs.status, "LISTED"), eq(connectPublicCatalogs.snapshotDigest, row.snapshotDigest)))
+        .returning({ id: connectPublicCatalogs.id });
+      if (updated) {
+        run.updated += 1;
+        publicAttempts.delete(row.id);
+      }
+    } catch {
+      run.failed += 1;
+    }
+  }
+  return run;
+}
+
+/**
+ * The one tap: read the public page, keep the snapshot, and say what the owner and buyers see.
+ * A LISTED or REJECTED snapshot that did not change keeps its decision; a HIDDEN one stays hidden.
+ */
+export async function previewPublicCatalog(input: { actorId: string; market: ConnectMarket; hostname: string; pageUrl: string; network?: ConnectNetwork }): Promise<PublicPreview> {
+  const limited = await consumeRateLimit(
+    [
+      { scope: "connect-public-preview-owner", value: input.actorId },
+      { scope: "connect-public-preview-host", value: input.hostname },
+    ],
+    3600,
+    10,
+  );
+  if (limited) return { status: "UNREADABLE", reason: "قرأت هذا المتجر مرات كثيرة خلال ساعة؛ حاول لاحقًا." };
+  const { items, signals, ucp, ucpRead, reason } = await readPublicStore(input);
+  if (reason) return { status: "UNREADABLE", reason };
   const digest = digestOf(items);
   const now = new Date();
   const row = await db.transaction(async (tx) => {
@@ -170,7 +234,7 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
       availabilityKnown: row.items.filter((item) => item.availability !== "UNKNOWN").length,
       services: row.items.filter((item) => item.kind === "SERVICE").length,
       ...signals,
-      ...(ucp ? { ucp: { ...ucp, ...(ucpItems.length ? { catalogRead: true } : {}) } } : {}),
+      ...(ucp ? { ucp: { ...ucp, ...(ucpRead ? { catalogRead: true } : {}) } } : {}),
     },
   };
 }
