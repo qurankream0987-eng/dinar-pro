@@ -15,6 +15,7 @@ import { businessProfiles, connectIntegrations, connectOffers, connectPartners, 
 import { isConnectCapability, type ConnectCapability } from "./binding";
 import { connectError } from "./provider-registry";
 import { connectAudit } from "./partners";
+import { flattenSchema, type ShapeSpec } from "./schema-shape";
 
 // ─── Inputs: generic slots named from schema argument names (never provider descriptions) ───────
 
@@ -141,8 +142,9 @@ export function offersFromTools(tools: readonly { name: string; capability: stri
   for (const tool of tools) {
     if (!isConnectCapability(tool.capability)) continue;
     const operation = (tool.operation ?? {}) as { protocol?: string; inputSchema?: SchemaLike };
-    const properties = Object.keys(operation.inputSchema?.properties ?? {}).slice(0, 40);
-    const required = Array.isArray(operation.inputSchema?.required) ? (operation.inputSchema!.required as unknown[]).filter((item): item is string => typeof item === "string") : [];
+    const shape = flattenSchema((operation.inputSchema ?? {}) as ShapeSpec).schema;
+    const properties = Object.keys(shape.properties).slice(0, 40);
+    const required = shape.required;
     const via = operation.protocol === "MANUAL" ? "MANUAL_LINK" : "TOOL";
     const current = byCapability.get(tool.capability) ?? { capability: tool.capability, label: CAPABILITY_LABELS[tool.capability], via, inputs: [], requiredInputs: [], tools: 0 };
     current.inputs = [...new Set([...current.inputs, ...slotsOf(properties)])];

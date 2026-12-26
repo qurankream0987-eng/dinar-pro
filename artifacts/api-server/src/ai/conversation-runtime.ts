@@ -1468,6 +1468,13 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       options.onToolSelected?.(picked.tool);
       return picked as never;
     }
+    // The value a business's system still needs for the service asked of it (DINAR_CONNECT_ANY_SERVICE).
+    const { executeServiceAnswerTurn } = await import("./connect-service-turn");
+    const answered = await executeServiceAnswerTurn({ actorId: context.actorId, market: context.market as never, conversationId: context.conversationId, message: context.message });
+    if (answered) {
+      options.onToolSelected?.(answered.tool);
+      return answered as never;
+    }
   }
   // «اعرض الطلبات المفتوحة» from a Connect business owner: the open manual-link requests, before
   // the generic order reading (which would answer with the account's own marketplace orders).

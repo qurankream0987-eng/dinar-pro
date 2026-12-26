@@ -22,6 +22,7 @@ import { SLOT_LABELS, slotOf } from "./capability-profile";
 import { argumentsFor, customerToolsOf } from "./request-flow";
 import { isPublicCatalogCard } from "./public-catalog";
 import type { ConnectMarket } from "./partners";
+import { flattenSchema } from "./schema-shape";
 import { choicesLine, chosenValue, connectVariantsEnabled, optionArgument } from "./variants";
 import { connectOrderSummaryEnabled, type SummaryLine } from "./order-summary";
 
@@ -75,7 +76,7 @@ export function isPickCancel(message: string) {
 }
 
 /** A message that is clearly another request, never an answer to the question asked. */
-const OTHER_REQUEST = /^(?:جاسم\s+)?(?:ابحث|دور|فتش|اعرض|ورني|اربط|تحقق|اطلب من|وين|متاجر|مدفوعات|نبهني|بيع|انشر|اضف)(?:\s|$)/u;
+export const OTHER_REQUEST = /^(?:جاسم\s+)?(?:ابحث|دور|فتش|اعرض|ورني|اربط|تحقق|اطلب من|وين|متاجر|مدفوعات|نبهني|بيع|انشر|اضف)(?:\s|$)/u;
 
 export type PickRow = { id: string; query: Record<string, unknown> };
 
@@ -189,7 +190,8 @@ async function proceed(actorId: string, market: ConnectMarket, state: PickState)
     if (open)
       return { status: "ASK", state: { ...state, step: "ASKING", asking: { option: open.name, ...(items.length > 1 ? { item: index } : {}), label: open.name } }, businessName: first.businessName, title: lives[index]!.offer.title, label: open.name, values: open.values };
   }
-  const properties = write.schema.properties ?? {};
+  const shape = flattenSchema(write.schema);
+  const properties = shape.schema.properties;
   const withChoices = (target: Record<string, unknown>, into: Record<string, unknown>, index: number) => {
     for (const option of variants ? (lives[index]!.offer.options ?? []) : []) {
       const argument = optionArgument(target, option);
@@ -208,14 +210,14 @@ async function proceed(actorId: string, market: ConnectMarket, state: PickState)
   } else withChoices(properties, Object.assign(known, offerArguments(properties, first.offer, items[0]!.quantity)), 0);
   // What the person saved for their orders answers the store's required questions; the confirmation
   // card still shows every value before anything reaches the store.
-  Object.assign(known, savedArguments(write.schema, await savedOrderDetails(actorId)), state.answers);
+  Object.assign(known, savedArguments(shape.schema, await savedOrderDetails(actorId)), state.answers);
   const lines: SummaryLine[] = items.map((item, index) => {
     const offer = lives[index]!.offer;
     const chosen = choicesLine(item.choices ?? {});
     return { title: offer.title, ...(chosen ? { choices: chosen } : {}), quantity: item.quantity, unit: offer.priceMinor !== null && offer.currencyCode && offer.minorUnitScale !== null ? { amountMinor: offer.priceMinor, currency: offer.currencyCode, scale: offer.minorUnitScale } : null };
   });
   const requestText = lines.map((line) => `${line.title} × ${line.quantity}${line.choices ? ` (${line.choices})` : ""}`).join("؛ ");
-  const filled = argumentsFor(write.schema, {}, requestText, known);
+  const filled = argumentsFor(shape.schema, {}, requestText, known);
   const next = filled.missing[0];
   if (next) {
     const label = next.slot ? SLOT_LABELS[next.slot] : next.argument.slice(0, 40);
@@ -226,13 +228,14 @@ async function proceed(actorId: string, market: ConnectMarket, state: PickState)
   const summarize = connectOrderSummaryEnabled();
   const reader = summarize ? tools.find((tool) => tool.capability === "READ" && tool.integrationId === write.integrationId) : undefined;
   if (reader) {
-    const read = argumentsFor(reader.schema, {}, requestText, filled.args as Record<string, unknown>);
+    const asked = flattenSchema(reader.schema);
+    const read = argumentsFor(asked.schema, {}, requestText, filled.args as Record<string, unknown>);
     if (!read.missing.length) {
-      const result = await callConnectTool({ actorId, market, integrationId: reader.integrationId, toolName: reader.name, arguments: read.args }).catch(() => null);
+      const result = await callConnectTool({ actorId, market, integrationId: reader.integrationId, toolName: reader.name, arguments: asked.nest(read.args) }).catch(() => null);
       if (result?.status === "EXECUTED" && result.access === "READ") quote = result.result.data;
     }
   }
-  const call = await callConnectTool({ actorId, market, integrationId: write.integrationId, toolName: write.name, arguments: filled.args });
+  const call = await callConnectTool({ actorId, market, integrationId: write.integrationId, toolName: write.name, arguments: shape.nest(filled.args) });
   const done: PickState = { ...state, step: "DONE", asking: undefined };
   if (call.status === "CONFIRMATION_REQUIRED")
     return {
@@ -291,8 +294,7 @@ export async function answerPick(input: { actorId: string; market: ConnectMarket
   }
   if (!asking.argument) return "NOT_AN_ANSWER";
   const argument = asking.argument;
-  const tool = (await customerToolsOf(live.partnerId)).find((item) => item.schema.properties?.[argument]);
-  const spec = tool?.schema.properties?.[argument];
+  const spec = (await customerToolsOf(live.partnerId)).map((item) => flattenSchema(item.schema).schema.properties[argument]).find(Boolean);
   let value: string | number = text;
   if (spec?.type === "integer" || spec?.type === "number") {
     const number = Number(normalizeDigits(text));
