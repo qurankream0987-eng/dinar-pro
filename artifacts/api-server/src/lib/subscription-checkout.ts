@@ -180,7 +180,7 @@ export async function cancelSubscriptionEverywhere(input: { actorId: string; mar
       status: "CANCELLATION_REQUESTED" as const,
       subscriptionId: requested.subscription.id,
       effectiveAt: requested.effectiveAt || requested.subscription.currentPeriodEnd?.toISOString() || null,
-      message: "طُلب إيقاف التجديد من Whop. تبقى مزايا اشتراكك حتى نهاية الفترة المدفوعة، ويتحدّث حسابك فور وصول تأكيد Whop الموقّع.",
+      message: "طُلب إيقاف التجديد. تبقى مزايا اشتراكك حتى نهاية الفترة المدفوعة، ويتحدّث حسابك فور وصول التأكيد الموقّع.",
     };
   const view = await cancelBusinessSubscription(input);
   return { status: "CANCEL_AT_PERIOD_END" as const, subscription: view, message: "لن يتجدد اشتراكك؛ تبقى مزاياه حتى نهاية الفترة المدفوعة." };

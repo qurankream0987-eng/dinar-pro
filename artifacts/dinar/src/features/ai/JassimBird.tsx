@@ -1,3 +1,4 @@
+import { EmbeddedPayment } from "./EmbeddedPayment";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { Camera, Check, Download, Gift, Pause, Phone, Play, ScanLine, X } from "lucide-react";
@@ -824,11 +825,9 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       )}
       <p className="jb-note">{card.sandboxNote}</p>
       {card.status === "DRAFT" && card.payment?.checkoutUrl && (
-        <a className="mt-2 inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={card.payment.checkoutUrl} rel="noopener noreferrer" data-testid="jassim-bird-checkout-link">
-          الدفع عبر {card.payment.providerName}
-        </a>
+        <div className="mt-2"><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" /></div>
       )}
-      {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام عند {card.payment.providerName}؛ يبدأ الطائر بعد تأكيده.</p>}
+      {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام؛ يبدأ الطائر بعد تأكيده.</p>}
       {send && (
         <div className="mt-2 flex flex-wrap gap-2">
           {card.canApprove && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : "موافق والدفع") : "موافق واعتماد"}</Button>}

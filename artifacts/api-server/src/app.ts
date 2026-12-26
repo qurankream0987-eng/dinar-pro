@@ -177,21 +177,28 @@ function withGoogleIdentity(directive: string) {
   if (directive.startsWith("style-src ")) return `${directive} ${GOOGLE_IDENTITY_ORIGIN}/gsi/style`;
   return directive;
 }
+/** The payment form inside a chat card, allowed only where subscription billing is on. Card data stays in the provider's frame. */
+function paymentFormOrigins() {
+  if (process.env.DINAR_WHOP_BILLING_ENABLED?.trim().toLowerCase() !== "true") return undefined;
+  return { form: " https://cdn.whop.com", api: process.env.DINAR_WHOP_ENVIRONMENT === "production" ? " https://api.whop.com" : " https://sandbox-api.whop.com" };
+}
 function contentSecurityPolicy() {
+  const payment = paymentFormOrigins();
+  const google = googleClientId() ? ` ${GOOGLE_IDENTITY_ORIGIN}/gsi/` : "";
   return [
-    ...CONTENT_SECURITY_POLICY_DIRECTIVES.map(withGoogleIdentity).map((directive) =>
+    ...CONTENT_SECURITY_POLICY_DIRECTIVES.map(withGoogleIdentity).map((directive) => payment && directive.startsWith("script-src ") ? `${directive}${payment.form}` : directive).map((directive) =>
       directive.startsWith("frame-ancestors ") && (
         (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") ||
         process.env.REPLIT_DEPLOYMENT !== undefined ||
         !["", "development", "test"].includes(process.env.DINAR_DEPLOYMENT_ENV?.trim().toLowerCase() ?? "")
       ) ? "frame-ancestors 'self'" : directive,
     ),
-    `connect-src ${browserConnectOrigins()}${googleClientId() ? ` ${GOOGLE_IDENTITY_ORIGIN}/gsi/` : ""}`,
+    `connect-src ${browserConnectOrigins()}${google}${payment?.api ?? ""}`,
     // In-chat checkout (DINAR_CONNECT_INLINE_CHECKOUT): a store's own https page may be framed in a
     // card; which store is decided per tap from that store's own headers. Off: as before.
     ...(process.env.DINAR_CONNECT_INLINE_CHECKOUT?.trim().toLowerCase() === "true"
       ? ["frame-src 'self' https:"]
-      : googleClientId() ? [`frame-src ${GOOGLE_IDENTITY_ORIGIN}/gsi/`] : []),
+      : google || payment ? [`frame-src${google}${payment?.form ?? ""}`] : []),
   ].join("; ");
 }
 const PERMISSIONS_POLICY = [

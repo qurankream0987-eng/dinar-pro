@@ -30,6 +30,9 @@ import { scaleOfCurrency } from "../commercial-policy";
 import { isCountryBlocked } from "../whop/countries";
 import { whopConfig } from "../whop/config";
 
+/** The card in the chat opens the form by the checkout id; a page address that lacks it carries it after «#». */
+const withCheckoutId = (url: string, id: string) => (url.includes(id) ? url : `${url.split("#")[0]}#${id}`);
+
 export const WHOP_PROVIDER_KEY = "whop";
 /** Arab-market currencies Whop accepts for plans (docs.whop.com, read 2026-11-27). */
 export const WHOP_PROMOTION_CURRENCIES: ReadonlySet<string> = new Set(["AED", "BHD", "DZD", "EGP", "ILS", "JOD", "KWD", "MAD", "OMR", "QAR", "SAR", "TND"]);
@@ -203,7 +206,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
     try {
       response = await transport({ method: "GET", path });
     } catch {
-      throw new WhopUnavailableError("تعذر التحقق من Whop الآن");
+      throw new WhopUnavailableError("تعذر التحقق من الدفع الآن");
     }
     if (response.status !== 200 || !response.json) throw new WhopUnavailableError(`Whop ${response.status}`);
     return response.json as T;
@@ -214,7 +217,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
     try {
       response = await transport({ method: "POST", path: `/memberships/${encodeURIComponent(membershipId)}/cancel`, body: { cancel_at_period_end: false }, idempotencyKey: `jassim-refund-cancel-${membershipId}` });
     } catch {
-      throw new WhopUnavailableError("تعذر إنهاء العضوية في Whop الآن");
+      throw new WhopUnavailableError("تعذر إنهاء العضوية لدى مزوّد الدفع الآن");
     }
     // Already canceled at Whop is fine; anything else is retried through Whop's redelivery.
     if (response.status !== 200 && response.status !== 201 && response.status !== 409 && response.status !== 422) throw new WhopUnavailableError(`Whop ${response.status}`);
@@ -245,8 +248,8 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
 
   const provider: SubscriptionBillingProvider = {
     providerKey: WHOP_PROVIDER_KEY,
-    displayName: "Whop",
-    taxNote: "السعر المعروض قبل الضريبة. Whop هو البائع المسجّل وقد يضيف ضريبة المبيعات أو القيمة المضافة حسب بلدك، وتظهر قيمتها في صفحة الدفع قبل التأكيد.",
+    displayName: "مزوّد الدفع",
+    taxNote: "السعر المعروض قبل الضريبة. مزوّد الدفع هو البائع المسجّل وقد يضيف ضريبة المبيعات أو القيمة المضافة حسب بلدك، وتظهر قيمتها في صفحة الدفع قبل التأكيد.",
     supportsBuyerCountry: (country) => !isCountryBlocked(country, whopConfig().blockedCountries),
     async createCheckout({ subscriptionId, planId, idempotencyKey, returnUrl }) {
       const [subscription] = await db
@@ -254,7 +257,7 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
         .from(businessSubscriptions)
         .where(eq(businessSubscriptions.id, subscriptionId));
       const whopPlan = subscription?.planCode ? whopPlanFor(config.plans, subscription.planCode, subscription.periodDays) : undefined;
-      if (!subscription || !whopPlan) throw Object.assign(new Error("هذه الخطة غير مربوطة بخطة في Whop"), { status: 503, code: "WHOP_PLAN_NOT_MAPPED", expose: true });
+      if (!subscription || !whopPlan) throw Object.assign(new Error("هذه الخطة غير مربوطة لدى مزوّد الدفع"), { status: 503, code: "WHOP_PLAN_NOT_MAPPED", expose: true });
       let response;
       try {
         response = await transport({
@@ -264,22 +267,22 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
           body: { variant_id: whopPlan, metadata: { jassim_subscription_id: subscriptionId, jassim_user_id: subscription.userId, jassim_plan: planId }, ...(returnUrl ?? config.redirectUrl ? { redirect_url: returnUrl ?? config.redirectUrl } : {}) },
         });
       } catch {
-        throw new WhopUnavailableError("تعذر الوصول إلى Whop");
+        throw new WhopUnavailableError("تعذر الوصول إلى مزوّد الدفع");
       }
       const body = response.json as { id?: string; purchase_url?: string } | null;
       if (response.status !== 200 && response.status !== 201) throw new WhopUnavailableError(`Whop ${response.status}`);
       if (!body?.id || !body.purchase_url?.startsWith("https://")) throw new WhopUnavailableError("Whop checkout without a purchase URL");
-      return { checkoutUrl: body.purchase_url, providerCheckoutId: body.id, expiresAt: new Date(Date.now() + 60 * 60_000).toISOString() };
+      return { checkoutUrl: withCheckoutId(body.purchase_url, body.id), providerCheckoutId: body.id, expiresAt: new Date(Date.now() + 60 * 60_000).toISOString() };
     },
     async scheduleCancellation({ providerSubscriptionId, idempotencyKey }) {
       // Phase 2: the membership id is stored from the verified activation. Whop stops renewal at the
       // period end; our record changes only when Whop's signed `membership.updated` arrives.
-      if (!/^mem_[A-Za-z0-9]+$/.test(providerSubscriptionId)) throw Object.assign(new Error("عضوية Whop غير معروفة"), { status: 409, code: "WHOP_MEMBERSHIP_UNKNOWN", expose: true });
+      if (!/^mem_[A-Za-z0-9]+$/.test(providerSubscriptionId)) throw Object.assign(new Error("الاشتراك غير معروف لدى مزوّد الدفع"), { status: 409, code: "WHOP_MEMBERSHIP_UNKNOWN", expose: true });
       let response;
       try {
         response = await transport({ method: "POST", path: `/memberships/${encodeURIComponent(providerSubscriptionId)}/cancel`, body: { cancel_at_period_end: true }, idempotencyKey: `jassim-${idempotencyKey}` });
       } catch {
-        throw new WhopUnavailableError("تعذر الوصول إلى Whop");
+        throw new WhopUnavailableError("تعذر الوصول إلى مزوّد الدفع");
       }
       if (response.status !== 200 && response.status !== 201) throw new WhopUnavailableError(`Whop ${response.status}`);
       const body = response.json as { renewal_period_end?: string | null; current_period_end?: string | null } | null;
@@ -317,19 +320,19 @@ export function createWhopAdapter(config: WhopConfig, transport: WhopTransport =
         },
       });
     } catch {
-      throw new WhopUnavailableError("تعذر الوصول إلى Whop");
+      throw new WhopUnavailableError("تعذر الوصول إلى مزوّد الدفع");
     }
     const body = response.json as { id?: string; purchase_url?: string } | null;
     if (response.status !== 200 && response.status !== 201) throw new WhopUnavailableError(`Whop ${response.status}`);
     if (!body?.id || !body.purchase_url?.startsWith("https://")) throw new WhopUnavailableError("Whop checkout without a purchase URL");
-    return { checkoutId: body.id, checkoutUrl: body.purchase_url };
+    return { checkoutId: body.id, checkoutUrl: withCheckoutId(body.purchase_url, body.id) };
   }
 
   /** The purchase page of an existing checkout (a repeated request shows the same page again). */
   async function promotionCheckoutUrl(checkoutId: string) {
     const body = await get<{ id?: string; purchase_url?: string }>(`/checkout_configurations/${encodeURIComponent(checkoutId)}`);
     if (!body.purchase_url?.startsWith("https://")) throw new WhopUnavailableError("Whop checkout without a purchase URL");
-    return body.purchase_url;
+    return withCheckoutId(body.purchase_url, checkoutId);
   }
 
   /**
@@ -512,7 +515,7 @@ export function installWhopBilling(config: WhopConfig, transport?: WhopTransport
   // Jassim Ads: Whop is one registered collection provider for promotions.
   registerPromotionBillingProvider({
     key: WHOP_PROVIDER_KEY,
-    displayName: "Whop",
+    displayName: "مزوّد الدفع",
     currencies: WHOP_PROMOTION_CURRENCIES,
     createCheckout: (input) => adapter.createPromotionCheckout(input),
     createExtraCheckout: (input) => adapter.createPromotionCheckout(input, true),

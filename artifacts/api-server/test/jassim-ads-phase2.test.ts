@@ -139,7 +139,7 @@ test("AP-02 every gate must be open: provider, market policy, currency, legal ap
   uninstall = installWhopBilling({ environment: "sandbox", apiKey: "test-key-not-real", webhookSecret: SECRET, accountId: ACCOUNT, plans: {} }, transport);
   assert.equal(((await whopPromotionAvailability(JO)) as any).code, "POLICY_DISABLED", "default policy is DISABLED");
   await appendCommercialPolicy({ marketId: "JO", policy: { advertisingBillingActivation: "PROVIDER_DIRECT" }, actorId: admin.id });
-  assert.deepEqual(await whopPromotionAvailability(JO), { available: true, providerKey: "whop", displayName: "Whop" });
+  assert.deepEqual(await whopPromotionAvailability(JO), { available: true, providerKey: "whop", displayName: "مزوّد الدفع" });
   for (const unsupported of ["IQD", "SYP", "LBP", "YER"])
     assert.equal(((await whopPromotionAvailability({ ...JO, currencyCode: unsupported })) as any).code, "CURRENCY_UNSUPPORTED", unsupported);
   // A deployed environment enforces the legal gate: without an approved legal file, payments stay closed.

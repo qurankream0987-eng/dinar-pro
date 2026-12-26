@@ -777,9 +777,9 @@ export default function AiPage() {
         if (!response.ok) return setCheckoutNotice("تعذر العثور على عملية الدفع هذه.");
         const body = (await response.json()) as { paid?: boolean; status?: string; planName?: string };
         if (stopped) return;
-        if (body.paid) return setCheckoutNotice(`تم تأكيد الدفع من Whop، واشتراكك «${body.planName ?? ""}» نشط الآن.`);
+        if (body.paid) return setCheckoutNotice(`تم تأكيد الدفع، واشتراكك «${body.planName ?? ""}» نشط الآن.`);
         if (body.status === "PAYMENT_FAILED") return setCheckoutNotice("لم يكتمل الدفع؛ لم تُفعَّل الخطة. يمكنك المحاولة مرة أخرى من المحادثة.");
-        setCheckoutNotice("بانتظار تأكيد Whop للدفع… لن تُفعَّل الخطة قبل وصول التأكيد الموقّع.");
+        setCheckoutNotice("بانتظار تأكيد الدفع… لن تُفعَّل الخطة قبل وصول التأكيد الموقّع.");
         if (attempts < 12) setTimeout(() => void (stopped || check()), 5000);
       } catch {
         if (!stopped) setCheckoutNotice("تعذر التحقق من حالة الدفع الآن.");
