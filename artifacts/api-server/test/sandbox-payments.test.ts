@@ -2,7 +2,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
 import { accountExtraPurchases, businessSubscriptions, conversations, db, markets, pool, promotionProducts, users } from "@workspace/db";
 import { executeCommerceTurn } from "../src/ai/commerce-turn";
 import { plansCardPrompt, plansCardView } from "../src/ai/usage-turn";
@@ -11,6 +11,7 @@ import { businessPlans } from "../src/lib/business";
 import { extrasView, quotaOfferView, startExtraCheckout } from "../src/lib/paid-extras";
 import { promotionPaymentAvailability } from "../src/lib/promotion-payments";
 import { isPaidAdsPaymentsEnabled } from "../src/lib/promotion-policy";
+import { APPROVED_AD_CELLS, ensureSandboxAdPrices } from "../src/lib/ads/approved-catalog";
 import { ensureSandboxPlans, sandboxPaymentsEnabled } from "../src/lib/sandbox-payments";
 import { startSubscriptionCheckout } from "../src/lib/subscription-checkout";
 import { normalizeCommercial } from "../../dinar/src/features/ai/commercial-types";
@@ -25,12 +26,14 @@ await db.insert(users).values({ id: userId, displayName: "مشترٍ تجريب�
 const plansBefore = await db.select({ id: promotionProducts.id, enabled: promotionProducts.enabled }).from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.productType, "DINAR_BUSINESS")));
 await db.update(promotionProducts).set({ enabled: false }).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.productType, "DINAR_BUSINESS")));
 const sent: any[] = [];
+const addedAds: string[] = [];
 const transport: WhopTransport = async ({ body }) => { sent.push(body); return { status: 201, json: { id: `ch_${sent.length}`, purchase_url: `https://sandbox.whop.com/checkout/ch_${sent.length}` } }; };
 const uninstall = installWhopBilling({ environment: "sandbox", apiKey: "test-key-not-real", webhookSecret: `ws_${"ab12".repeat(16)}`, accountId: "biz_JassimTest", plans: { DINAR_GO: "plan_Go1", DINAR_PRO: "plan_Pro1" } }, transport);
 Object.assign(process.env, { DINAR_LISTING_LIMITS: "true", DINAR_PAID_EXTRAS: "true", DINAR_VOICE_SAVINGS: "true", BDINAR_PROMOTIONS_ENABLED: "true" });
 beforeEach(() => { for (const key of Object.keys(SANDBOX)) delete process.env[key]; });
 after(async () => {
   uninstall();
+  for (const id of addedAds) await db.delete(promotionProducts).where(eq(promotionProducts.id, id));
   await db.delete(accountExtraPurchases).where(eq(accountExtraPurchases.userId, userId));
   await db.delete(businessSubscriptions).where(eq(businessSubscriptions.userId, userId));
   await db.delete(conversations).where(eq(conversations.ownerUserId, userId));
@@ -49,6 +52,7 @@ test("SP-1 only a staging deployment on Whop's Sandbox opens test payments", () 
 
 test("SP-2 without it every payment stays refused before legal approval and no plan is added", async () => {
   assert.deepEqual(await ensureSandboxPlans("JO"), []);
+  assert.equal(await ensureSandboxAdPrices("JO"), 0);
   assert.deepEqual((await extrasView(userId, market))!.offers, []);
   await assert.rejects(startExtraCheckout({ userId, market, product: "EXTRA_LISTINGS" }), { code: "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS" });
   assert.equal(isPaidAdsPaymentsEnabled(), false);
@@ -80,6 +84,21 @@ test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all re
   await db.delete(businessSubscriptions).where(eq(businessSubscriptions.userId, userId));
 
   assert.equal((await promotionPaymentAvailability(market)).available, true);
+
+  // Ad prices: only what the market lacks, at the approved amounts, never per click, once.
+  const ads = () => db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), like(promotionProducts.id, "approved-%")));
+  const before = new Set((await ads()).map((row) => row.id));
+  const added = await ensureSandboxAdPrices("JO");
+  const rows = (await ads()).filter((row) => !before.has(row.id));
+  addedAds.push(...rows.map((row) => row.id));
+  assert.equal(rows.length, added);
+  assert.equal(await ensureSandboxAdPrices("JO"), 0, "added once");
+  for (const row of rows) {
+    const cell = APPROVED_AD_CELLS.find((item) => row.id === `approved-${item.key}-JO`)!;
+    assert.equal(row.enabled, cell.kind === "FIXED", row.id);
+    if (cell.kind === "FIXED") assert.equal(row.priceMinor, Math.round(cell.jod * 1000), row.id);
+  }
+  assert.ok(added + before.size > 0);
 });
 
 test("SP-4 «اشترك في Go» with the provider connected opens the review with its confirm button, and the cards carry no quota numbers", async () => {
