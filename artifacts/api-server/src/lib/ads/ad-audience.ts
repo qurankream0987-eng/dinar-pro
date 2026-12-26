@@ -1,7 +1,8 @@
 /**
  * Who may be shown an ad, decided once for every serving path (welcome, display placements,
  * search and recommendation slots):
- *   - a paid subscriber in the market sees no ads at all;
+ *   - a paid subscriber sees ads by default and may turn them all off with one switch (owner
+ *     decision 2026-12-26);
  *   - the viewer's own switch for a placement is honoured;
  *   - a campaign already shown to this viewer `cap` times in the last 24 hours is not shown again.
  * Every check reads only; nothing here records or charges anything.
@@ -9,8 +10,9 @@
 import { and, count, eq, gt, inArray, sql, type SQL } from "drizzle-orm";
 import { db, listingPromotions, promotionAttributions } from "@workspace/db";
 import { actorKey } from "../commercial-policy";
-import { hasAdFreePlan } from "../business";
+import { hasPaidPlan } from "../business";
 import { placementAllowedForViewer } from "../ad-preferences-store";
+import { ALL_ADS } from "./ad-preferences";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_FREQUENCY_CAP = 6;
@@ -23,9 +25,15 @@ export function frequencyCapFromEnv(env: NodeJS.ProcessEnv = process.env): numbe
 
 export type AdAudienceVerdict = { allowed: true } | { allowed: false; reason: "SUBSCRIBER" | "HIDDEN" };
 
-/** The viewer-level gate: subscribers first (they asked to pay for no ads), then the viewer's own switch. */
+/** A subscriber who turned every ad off. The choice waits, without effect, while no plan is live. */
+export async function subscriberTurnedAdsOff(viewerId: string | undefined, marketId: string): Promise<boolean> {
+  if (!viewerId || (await placementAllowedForViewer(viewerId, ALL_ADS))) return false;
+  return hasPaidPlan(viewerId, marketId);
+}
+
+/** The viewer-level gate: the subscriber's one switch, then the viewer's own switch for this kind. */
 export async function adAudienceFor(viewerId: string | undefined, marketId: string, placement: string): Promise<AdAudienceVerdict> {
-  if (await hasAdFreePlan(viewerId, marketId)) return { allowed: false, reason: "SUBSCRIBER" };
+  if (await subscriberTurnedAdsOff(viewerId, marketId)) return { allowed: false, reason: "SUBSCRIBER" };
   if (!(await placementAllowedForViewer(viewerId, placement))) return { allowed: false, reason: "HIDDEN" };
   return { allowed: true };
 }

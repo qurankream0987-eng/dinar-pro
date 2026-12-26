@@ -4,8 +4,8 @@
  *  - The paid campaign is the canonical `promotion_campaigns` row, charged from the existing Jassim
  *    Ads sandbox wallet (commercial ledger). No new wallet, balance or escrow; prizes are never
  *    funded from any wallet: the merchant hands them over at redemption.
- *  - The automatic bird is shown to every signed-in user, ad-free paid subscribers included (owner
- *    decision 2026-12-16, Bird only: other Jassim Ads stay hidden from subscribers), never to a
+ *  - The automatic bird is shown to every signed-in user, paid subscribers included unless they
+ *    turned every ad off (owner decision 2026-12-26), never to a
  *    visitor, at most once per global 3-hour cooldown that starts when the bird disappears (wrong answer, win,
  *    dismissal or the 60-second expiry). The cooldown is read from stored exposures, under a
  *    per-user transaction lock, so it survives refresh and device changes.
@@ -38,7 +38,7 @@ import {
 } from "@workspace/db";
 import { chargeAvailable, creditSplit } from "../commercial-ledger";
 import { actorKey, getCommercialPolicy, trafficClass } from "../commercial-policy";
-import { placementAllowedForViewer } from "../ad-preferences-store";
+import { adAudienceFor } from "./ad-audience";
 import { listingPromotionEligibility } from "../promotions";
 import { parsePhoneNumberFromString } from "libphonenumber-js/max";
 import {
@@ -1287,7 +1287,7 @@ export type BirdServe =
 export async function serveAutomaticBird(input: { userId: string; market: Market; now?: Date; onRequest?: boolean }): Promise<BirdServe> {
   if (!jassimBirdEnabled()) return { status: "NONE", reason: "DISABLED" };
   const now = input.now ?? new Date();
-  if (!(await placementAllowedForViewer(input.userId, BIRD_PLACEMENT))) return { status: "NONE", reason: "HIDDEN" };
+  if (!(await adAudienceFor(input.userId, input.market.id, BIRD_PLACEMENT)).allowed) return { status: "NONE", reason: "HIDDEN" };
   return db.transaction(async (tx: Tx) => {
     await userLock(tx, input.userId);
     await settleEnded(tx, now);

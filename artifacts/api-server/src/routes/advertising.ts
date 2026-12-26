@@ -5,12 +5,13 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
+import { hasPaidPlan } from "../lib/business";
 import { marketFor } from "../lib/markets";
 import { majorToMinor } from "../lib/commercial-policy";
 import { dismissWelcomeCards, displayPlacementCards, displayPlacementEngagement, welcomeSponsoredCards } from "../lib/welcome-ads";
 import { clearAdInterests, getAdPersonalization, hasDecidedAdPersonalization, listAdInterests, RETENTION_DAYS, setAdPersonalization } from "../lib/ad-interests";
-import { AD_PREFERENCE_PLACEMENTS, preferenceCard } from "../lib/ads/ad-preferences";
-import { readAdPreferences, setAdPreferenceFor } from "../lib/ad-preferences-store";
+import { AD_PREFERENCE_PLACEMENTS, ALL_ADS } from "../lib/ads/ad-preferences";
+import { preferenceCardFor, readAdPreferences, setAdPreferenceFor, setAllAdsFor } from "../lib/ad-preferences-store";
 import {
   DEMAND_REQUEST_DISCLOSURE,
   deleteDemandRequest,
@@ -102,17 +103,23 @@ router.post("/account/ad-interests/clear", requireAuth, async (req, res) => {
  * same rows; neither can change a campaign.
  */
 router.get("/account/ad-preferences", requireAuth, async (req, res) => {
-  const prefs = await readAdPreferences(req.actor!.id);
-  res.set("Cache-Control", "no-store").json({ preferences: prefs, card: preferenceCard(prefs) });
+  const market = await marketFor(req);
+  const [preferences, card] = await Promise.all([readAdPreferences(req.actor!.id), preferenceCardFor(req.actor!.id, market.id)]);
+  res.set("Cache-Control", "no-store").json({ preferences, card });
 });
 
 router.put("/account/ad-preferences", requireAuth, async (req, res) => {
   const body = z
-    .object({ placement: z.enum(AD_PREFERENCE_PLACEMENTS as unknown as [string, ...string[]]), visible: z.boolean() })
+    .object({ placement: z.enum([ALL_ADS, ...AD_PREFERENCE_PLACEMENTS] as [string, ...string[]]), visible: z.boolean() })
     .strict()
     .parse(req.body);
-  const prefs = await setAdPreferenceFor(req.actor!.id, body.placement, body.visible);
-  res.set("Cache-Control", "no-store").json({ preferences: prefs, card: preferenceCard(prefs) });
+  const market = await marketFor(req);
+  if (body.placement === ALL_ADS) {
+    if (!(await hasPaidPlan(req.actor!.id, market.id))) throw Object.assign(new Error("إيقاف كل الإعلانات متاح لمشتركي Go وPro"), { status: 403 });
+    await setAllAdsFor(req.actor!.id, body.visible);
+  } else await setAdPreferenceFor(req.actor!.id, body.placement, body.visible);
+  const [preferences, card] = await Promise.all([readAdPreferences(req.actor!.id), preferenceCardFor(req.actor!.id, market.id)]);
+  res.set("Cache-Control", "no-store").json({ preferences, card });
 });
 
 router.get("/demand-requests/disclosure", (_req, res) => {

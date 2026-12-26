@@ -688,9 +688,8 @@ async function freshBlocksForConversation(
     for (const item of adsBlocks) {
       const q = (byId.get(item.block.payload.resultSetId)?.query ?? null) as { kind?: string; ownerId?: string } | null;
       if (q?.kind === "ADS_PREFERENCES" && q.ownerId === actorId) {
-        const { readAdPreferences } = await import("../lib/ad-preferences-store");
-        const { preferenceCard } = await import("../lib/ads/ad-preferences");
-        item.block.payload.adsCard = preferenceCard(await readAdPreferences(actorId)) as unknown as Record<string, unknown>;
+        const { preferenceCardFor } = await import("../lib/ad-preferences-store");
+        item.block.payload.adsCard = (await preferenceCardFor(actorId, market.id)) as unknown as Record<string, unknown>;
       }
     }
   }

@@ -104,6 +104,9 @@ function AdsPreferencesCardView({ card }: { card: Record<string, unknown> }) {
     ? (card.items as { id: string; label: string; visible: boolean }[])
     : [];
   const [items, setItems] = useState(initial);
+  const stored = card.allAds as { id: string; label: string; visible: boolean } | undefined;
+  const [all, setAll] = useState(stored);
+  const allOff = all?.visible === false;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const toggle = async (placement: string, visible: boolean) => {
@@ -113,7 +116,8 @@ function AdsPreferencesCardView({ card }: { card: Record<string, unknown> }) {
       const res = (await api("/account/ad-preferences", "PUT", { placement, visible })) as {
         items?: { placement: string; visible: boolean }[];
       };
-      if (Array.isArray(res.items)) {
+      if (placement === all?.id) setAll({ ...all, visible });
+      else if (Array.isArray(res.items)) {
         const byId = new Map(res.items.map((item) => [item.placement, item.visible]));
         setItems((prev) => prev.map((row) => ({ ...row, visible: byId.get(row.id) ?? row.visible })));
       } else {
@@ -133,7 +137,16 @@ function AdsPreferencesCardView({ card }: { card: Record<string, unknown> }) {
           {typeof card.title === "string" ? card.title : "إعدادات إعلاناتي"}
         </p>
         {typeof card.note === "string" && <p className="mt-1 text-xs text-muted-foreground">{card.note}</p>}
-        <ul className="mt-3 space-y-2">
+        {all && (
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-border p-2.5" data-testid="ads-pref-all" data-visible={all.visible ? "true" : "false"}>
+            <span className="text-sm font-bold">{all.label}</span>
+            <Button size="sm" variant={all.visible ? "secondary" : "primary"} loading={busy === all.id} onClick={() => void toggle(all.id, !all.visible)} data-testid="ads-pref-toggle-all">
+              {all.visible ? "إيقاف الكل" : "تشغيل"}
+            </Button>
+          </div>
+        )}
+        {allOff && <p className="mt-2 text-xs text-muted-foreground">كل الإعلانات متوقفة عنك ما دام اشتراكك فعّالًا.</p>}
+        <ul className="mt-3 space-y-2" hidden={allOff}>
           {items.map((item) => (
             <li key={item.id} className="flex items-center justify-between gap-2 rounded-lg bg-muted/40 p-2.5" data-testid={`ads-pref-${item.id}`} data-visible={item.visible ? "true" : "false"}>
               <span className="text-sm font-medium">{item.label}</span>
