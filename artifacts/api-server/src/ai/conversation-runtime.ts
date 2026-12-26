@@ -1422,6 +1422,15 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     const { connectEnabled } = await import("../connect/access-gate");
     if (connectEnabled() && connectJoinIntent(context.message)) return (await connectJoinTurn({ market: context.market })) as never;
   }
+  // «أضف / احذف المنتجات التجريبية»: an admin on Acceptance only (lib/demo-market.ts).
+  if (!options.planStep && context.actorId && !context.imageObjectPaths?.length && context.message.length < 60) {
+    const { executeDemoMarketTurn } = await import("./demo-market-turn");
+    const demo = await executeDemoMarketTurn({ actorId: context.actorId, message: context.message });
+    if (demo) {
+      options.onToolSelected?.(demo.tool);
+      return demo as never;
+    }
+  }
   // «متاجر بانتظار المراجعة»: an admin's quick look at stores linked without verification (DINAR_CONNECT_PUBLIC_PREVIEW).
   if (!options.planStep && !context.imageObjectPaths?.length) {
     const { executePublicReviewTurn } = await import("./connect-public-review-turn");
