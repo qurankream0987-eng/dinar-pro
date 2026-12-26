@@ -3,7 +3,7 @@
  * Additive only: four new tables, no change to an existing row.
  */
 import { sql } from "drizzle-orm";
-import { pgTable, text, integer, boolean, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint } from "drizzle-orm/pg-core";
+import { pgTable, text, integer, boolean, timestamp, date, uniqueIndex, index, check, primaryKey, doublePrecision, bigint, jsonb } from "drizzle-orm/pg-core";
 import { markets, offers, users } from "./index";
 
 /**
@@ -256,6 +256,48 @@ export const accountExtraGrants = pgTable(
     index("account_extra_grants_user_idx").on(t.userId, t.kind, t.validUntil),
     check("account_extra_grants_kind_valid", sql`${t.kind} IN ('CALL_SECONDS','VOICE_MESSAGES','READ_ALOUD_CHARS','WEB_SEARCHES','LISTINGS')`),
     check("account_extra_grants_counts_valid", sql`${t.units} >= 0 AND ${t.used} >= 0 AND ${t.used} <= ${t.units}`),
+  ],
+);
+
+/** «جاسم ادفع» (0133): the provider's reference to the one card an account saved; never a card number. Without a payment method the saving was not finished. */
+export const accountSavedCards = pgTable(
+  "account_saved_cards",
+  {
+    userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    providerKey: text("provider_key").notNull(),
+    setupCheckoutId: text("setup_checkout_id").notNull(),
+    memberId: text("member_id"),
+    paymentMethodId: text("payment_method_id"),
+    brand: text("brand"),
+    last4: text("last4"),
+    savedAt: timestamp("saved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    check("account_saved_cards_complete", sql`(${t.paymentMethodId} IS NULL) = (${t.memberId} IS NULL) AND (${t.paymentMethodId} IS NULL) = (${t.savedAt} IS NULL)`),
+    check("account_saved_cards_last4_valid", sql`${t.last4} IS NULL OR ${t.last4} ~ '^[0-9]{4}$'`),
+  ],
+);
+
+/** One row per checkout charged to a saved card, written before the provider is asked, so a purchase is never charged twice. */
+export const accountCardCharges = pgTable(
+  "account_card_charges",
+  {
+    checkoutId: text("checkout_id").primaryKey(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    providerKey: text("provider_key").notNull(),
+    paymentMethodId: text("payment_method_id").notNull(),
+    paymentId: text("payment_id"),
+    metadata: jsonb("metadata").$type<Record<string, string>>().notNull(),
+    state: text("state").default("SENT").notNull(),
+    attempt: integer("attempt").default(1).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("account_card_charges_payment_idx").on(t.paymentId),
+    index("account_card_charges_user_idx").on(t.userId),
+    check("account_card_charges_state_valid", sql`${t.state} IN ('SENT','DECLINED')`),
   ],
 );
 

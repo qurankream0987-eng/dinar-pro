@@ -8,11 +8,13 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, like } from "drizzle-orm";
-import { accountExtraPurchases, businessSubscriptions, db, listingPromotions, markets, offers, pool, promotionProducts, users } from "@workspace/db";
+import { accountCardCharges, accountExtraPurchases, conversations, businessSubscriptions, db, listingPromotions, markets, offers, pool, promotionProducts, users } from "@workspace/db";
 import app from "../src/app";
 import { resolveMarket } from "../src/lib/markets";
 import { installWhopBilling, signWhopPayload, type WhopTransport } from "../src/lib/billing/whop";
 import { logger } from "../src/lib/logger";
+import { savedCardWish } from "../src/ai/intent";
+import { executeCommerceTurn } from "../src/ai/commerce-turn";
 import { businessPlans } from "../src/lib/business";
 import { ensureSandboxAdPrices } from "../src/lib/ads/sandbox-ad-prices";
 import { ensureSandboxPlans } from "../src/lib/sandbox-payments";
@@ -36,6 +38,8 @@ const payments = new Map<string, Record<string, unknown>>();
 const checkouts = new Map<string, { body: any; idempotencyKey?: string }>();
 let posts = 0;
 let refuseMethods = false;
+const setups: Record<string, unknown>[] = [], deletedCards: string[] = [], charges: { body: any; idempotencyKey?: string }[] = [];
+let chargeAnswer: "PAID" | "DECLINED" | "DOWN" = "PAID";
 const transport: WhopTransport = async ({ method, path, body, idempotencyKey }) => {
   if (method === "POST" && path === "/checkout_configurations") {
     if (refuseMethods && (body as any).payment_method_configuration) return { status: 422, json: { error: "unknown payment method" } };
@@ -45,7 +49,21 @@ const transport: WhopTransport = async ({ method, path, body, idempotencyKey }) 
     return { status: 201, json: { id, purchase_url: `https://whop.com/checkout/${id}`, metadata: (body as any).metadata } };
   }
   const [, kind, id] = path.split("/");
-  if (kind === "checkout_configurations" && checkouts.has(id!)) return { status: 200, json: { id, purchase_url: `https://whop.com/checkout/${id}` } };
+  if (kind === "checkout_configurations" && checkouts.has(id!)) {
+    const { plan, metadata } = checkouts.get(id!)!.body;
+    return { status: 200, json: { id, purchase_url: `https://whop.com/checkout/${id}`, metadata, variant: plan && { id: `plan_${id}`, initial_price: plan.initial_price, currency: plan.currency } } };
+  }
+  if (path.startsWith("/setup_intents?")) return { status: 200, json: { data: setups } };
+  if (method === "DELETE" && kind === "payment_methods") { deletedCards.push(path); return { status: 200, json: { id } }; }
+  if (method === "POST" && path === "/payments") {
+    charges.push({ body, idempotencyKey });
+    if (chargeAnswer === "DOWN") throw new Error("network");
+    const known = [...payments.values()].find((payment) => payment.key === idempotencyKey);
+    if (known) return { status: 201, json: known };
+    const made = { id: `pay_c${charges.length}${randomUUID().slice(0, 6)}`, key: idempotencyKey, status: chargeAnswer === "PAID" ? "paid" : "open", failure_message: chargeAnswer === "PAID" ? null : "declined", billing_reason: "one_time", membership_id: null, account_id: ACCOUNT, subtotal: { amount: "5.00", currency: "usd" }, total: { amount: "5.00", currency: "usd" }, metadata: null };
+    payments.set(made.id, made);
+    return { status: 201, json: made };
+  }
   const found = kind === "payments" ? payments.get(decodeURIComponent(id ?? "")) : undefined;
   return found ? { status: 200, json: found } : { status: 404, json: { error: "not found" } };
 };
@@ -234,4 +252,99 @@ test("PM-5 the form gets the buyer's own confirmed email, only while the payment
   assert.equal((await request(`/account/payments/${open}`, "GET", undefined, seller.cookie)).status, 404);
   await db.update(accountExtraPurchases).set({ status: "PAID" } as any).where(eq(accountExtraPurchases.providerCheckoutId, open));
   assert.ok(!("email" in (await says(open))));
+});
+
+const topup = async () => (await request("/account/extras/checkout", "POST", { product: "VOICE_TOPUP" }, subscriber.cookie)).data.checkoutUrl.match(/ch_\w+/)![0] as string;
+const charge = (id: string, over: object = {}, cookie = subscriber.cookie) => request(`/account/payments/${id}/charge`, "POST", { priceMinor: 500, currencyCode: "USD", ...over }, cookie);
+const saveCard = async (card: string) => {
+  const opened = await request("/account/saved-card/setup", "POST", { consent: true }, subscriber.cookie);
+  assert.equal(opened.status, 201, opened.raw);
+  const setup = opened.data.checkoutUrl.match(/ch_\w+/)![0];
+  assert.equal((await request("/account/saved-card/confirm", "POST", {}, subscriber.cookie)).status, 202, "nothing is saved before the provider lists it");
+  setups.push({ checkout_configuration_id: setup, status: "succeeded", member_id: "mber_1", payment_method_id: card, payment_method_type: "card", payment_instrument: { card: { brand: "visa", last4: "4242" } } });
+  return request("/account/saved-card/confirm", "POST", {}, subscriber.cookie);
+};
+
+test("PM-6 «جاسم ادفع»: closed by default; a card is saved with consent, pays only a price that was agreed to, once, and can be deleted", async () => {
+  const open = await topup();
+  assert.equal((await charge(open)).status, 404);
+  assert.equal((await request("/account/saved-card/setup", "POST", { consent: true }, subscriber.cookie)).status, 404);
+  process.env.DINAR_JASSIM_PAY = "true";
+  assert.equal((await request("/account/saved-card/setup", "POST", {}, subscriber.cookie)).status, 400, "saving needs an explicit consent");
+  assert.equal((await charge(open)).data.code, "NO_SAVED_CARD");
+  setups.push({ checkout_configuration_id: "ch_other", status: "succeeded", member_id: "mber_9", payment_method_id: "payt_9", payment_method_type: "card" });
+  assert.equal((await saveCard("payt_1")).data.label, "بطاقة Visa تنتهي بـ 4242");
+  const setup = checkouts.get(`ch_p${posts}`)!.body;
+  assert.deepEqual([setup.mode, setup.plan, setup.payment_method_configuration.enabled], ["setup", undefined, ["card"]]);
+
+  const status = (await request(`/account/payments/${open}`, "GET", undefined, subscriber.cookie)).data;
+  assert.deepEqual([status.price.minor, status.price.label, status.savedCard.label], [500, "5 دولار", "بطاقة Visa تنتهي بـ 4242"]);
+  assert.equal((await charge(open, { priceMinor: 400 })).data.code, "PRICE_CHANGED");
+  assert.equal((await charge(open, {}, seller.cookie)).status, 404, "another account's payment");
+  assert.equal(charges.length, 0, "nothing was asked of the provider yet");
+
+  const twice = await Promise.all([charge(open), charge(open)]);
+  assert.deepEqual(twice.map((r) => r.data.state), ["PROCESSING", "PROCESSING"], "paid only after the signed event");
+  assert.equal(charges.length, 1, "two taps are one charge");
+  assert.deepEqual([charges[0]!.body.variant_id, charges[0]!.body.member_id, charges[0]!.body.payment_method_id, charges[0]!.body.metadata.jassim_user_id], [`plan_${open}`, "mber_1", "payt_1", subscriber.id]);
+  assert.equal((await request(`/account/payments/${open}`, "GET", undefined, subscriber.cookie)).data.charge, "SENT");
+  // The payment came back without our metadata: our own record still names the purchase.
+  assert.equal((await deliver("payment.succeeded", { id: [...payments.keys()].at(-1)! })).body.outcome, "APPLIED");
+  assert.equal((await request(`/account/payments/${open}`, "GET", undefined, subscriber.cookie)).data.state, "PAID");
+  assert.equal((await charge(open)).data.state, "PAID");
+  assert.equal(charges.length, 1);
+});
+
+test("PM-7 a refused card gives nothing and is not tried again; an unanswered charge is never sent as a second one; deleting forgets the card", async () => {
+  chargeAnswer = "DECLINED";
+  const refused = await topup();
+  assert.equal((await charge(refused)).data.state, "DECLINED");
+  const sent = charges.length;
+  assert.equal((await charge(refused)).data.state, "DECLINED");
+  assert.equal(charges.length, sent);
+  const failed = await deliver("payment.failed", { id: [...payments.keys()].at(-1)! });
+  assert.equal(failed.body.outcome, "IGNORED");
+  assert.equal((await request(`/account/payments/${refused}`, "GET", undefined, subscriber.cookie)).data.state, "PENDING");
+
+  const gone = await request("/account/saved-card", "DELETE", {}, subscriber.cookie);
+  assert.equal(gone.data?.deletedAtProvider, true, `${gone.status} ${gone.raw}`);
+  assert.match(deletedCards[0]!, /^\/payment_methods\/payt_1\?member_id=mber_1$/);
+  assert.equal((await charge(refused)).data.code, "NO_SAVED_CARD");
+
+  chargeAnswer = "DOWN";
+  await saveCard("payt_2");
+  assert.equal((await charge(refused)).data.state, "PROCESSING");
+  assert.equal((await charge(refused)).data.state, "PROCESSING");
+  assert.equal(charges.length, sent + 1, "within a minute nothing is sent again");
+  await db.update(accountCardCharges).set({ updatedAt: new Date(Date.now() - 120_000) }).where(eq(accountCardCharges.checkoutId, refused));
+  assert.ok(!("charge" in (await request(`/account/payments/${refused}`, "GET", undefined, subscriber.cookie)).data), "the card may ask again");
+  chargeAnswer = "PAID";
+  await charge(refused);
+  assert.equal(charges.at(-1)!.idempotencyKey, charges.at(-2)!.idempotencyKey, "the same payment is asked for again");
+  assert.notEqual(charges.at(-1)!.idempotencyKey, charges[sent - 1]!.idempotencyKey);
+});
+
+test("PM-8 the chat prepares and never charges: whole messages only", async () => {
+  for (const text of ["جاسم ادفع", "يا جاسم ادفعها", "ادفع يا جاسم", "نعم جاسم ادفع", "ادفع من بطاقتي"]) assert.equal(savedCardWish(text), "PAY", text);
+  for (const text of ["احذف بطاقتي", "جاسم امسح بطاقتي المحفوظة"]) assert.equal(savedCardWish(text), "FORGET", text);
+  for (const text of ["ادفع", "نعم", "لا تدفع يا جاسم", "كيف ادفع ثمن الطلب", "احذف بطاقتي من الاعلان"]) assert.equal(savedCardWish(text), undefined, text);
+  const before = charges.length;
+  await db.update(accountCardCharges).set({ state: "DECLINED" });
+  const conversationId = randomUUID();
+  await db.insert(conversations).values({ id: conversationId, ownerUserId: subscriber.id, marketId: "JO", kind: "AI", title: "x" } as any);
+  const says = async (message: string) => {
+    const result = (await executeCommerceTurn({ message, conversationId, actorId: subscriber.id, market: JO } as any))!.result as any;
+    return { usage: result.commerce.usage, body: String(result.prompt) };
+  };
+  const paying = await says("جاسم ادفع");
+  assert.equal(paying.usage.extras.focus, "VOICE_TOPUP");
+  assert.match(paying.body, /قل «نعم»/u);
+  const more = await says("بدي دقائق زيادة");
+  assert.equal(more.usage.extras.focus, "VOICE_TOPUP");
+  assert.match(more.body, /راجع السعر وقل «نعم»/u);
+  assert.match((await says("احذف بطاقتي")).body, /Visa تنتهي بـ 4242/u);
+  assert.equal(charges.length, before);
+  process.env.DINAR_JASSIM_PAY = "";
+  const off = await says("بدي دقائق زيادة");
+  assert.ok(!("card" in off.usage.extras) && !("focus" in off.usage.extras));
 });

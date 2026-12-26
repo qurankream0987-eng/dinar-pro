@@ -825,7 +825,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       )}
       <p className="jb-note">{card.sandboxNote}</p>
       {card.status === "DRAFT" && card.payment?.checkoutUrl && (
-        <div className="mt-2"><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" /></div>
+        <div className="mt-2"><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" words={false} /></div>
       )}
       {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام؛ يبدأ الطائر بعد تأكيده.</p>}
       {send && (

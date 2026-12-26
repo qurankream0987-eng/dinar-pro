@@ -101,6 +101,14 @@ const NEED_QUOTA = /^(?:ال)?(?:حصه|حصتي|حصص|رصيد|رصيدي)$/u;
 const NEED_PLAN = /^(?:(?:ال)?اشتراك(?:ي|نا)?|باقتي|خطتي)$/u;
 const NEED_FILLER = /^(?:كل|جميع|كامل|عدد|هذا|هاد|هالشهر|الشهر|شهر|لهذا|كلها|كلهم|عندي|لدي|اعمل|ماذا|ليش|لماذا|تبع(?:ي|تي|ات|ون)?|تاع(?:ي|تي)?|قد|لقد|خلاص|كم|هل|اعلان|بطاقات|بطايق|بطاقاتي|بطايقي|بطاقه|بيع|البيع|للبيع)$/u;
 
+/** «جاسم ادفع» with nothing on the screen to pay yet, and «احذف بطاقتي»: whole messages only, never part of another request. */
+export function savedCardWish(message: string): "PAY" | "FORGET" | undefined {
+  const text = contextText(message).replace(/[أإآ]/gu, "ا");
+  if (/^(?:(?:نعم|تمام|موافق|يلا)\s+)?(?:يا\s+)?جاسم\s+(?:ادفع(?:ها|لي|\s+لي|\s+عني)?|ادفع\s+(?:من\s+)?(?:بطاقتي|بالبطاقه))$|^ادفع(?:ها|لي)?\s+يا\s+جاسم$|^ادفع\s+(?:من\s+|ب)بطاقتي$/u.test(text)) return "PAY";
+  if (/^(?:(?:يا\s+)?جاسم\s+)?(?:احذف|امسح|شيل|الغ|الغي|انس)\s+بطاقتي(?:\s+(?:المحفوظه|البنكيه))*$/u.test(text)) return "FORGET";
+  return undefined;
+}
+
 export type AccountNeed = { of: "LISTINGS" | "VOICE" | "MESSAGES" | "SUBSCRIPTION"; asks: "ENDED" | "MORE" | "LEFT" };
 
 /** What the person says about their own allowance or plan, in any order of words; undefined when a word is about something else. */

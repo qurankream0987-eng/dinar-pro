@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
 import type { CommercialPayload } from "./commercial-types";
+import { SavedCardRow, SaveCard } from "./SavedCard";
 import { EmbeddedPayment, rememberCheckout, rememberedCheckout } from "./EmbeddedPayment";
 
 type Extras = NonNullable<NonNullable<CommercialPayload["usage"]>["extras"]>;
@@ -28,6 +29,15 @@ export function PaidExtras({ extras, active, onSend, cardId }: { extras: Extras;
       setBusy(undefined);
     }
   };
+  // «خلصت إعلاناتي» with a saved card: the extra asked for is prepared at once, and only the yes to its price is left.
+  const prepared = useRef(false);
+  const focus = active && extras.card?.label && extras.focus && !pages[extras.focus] ? extras.focus : undefined;
+  useEffect(() => {
+    if (!focus || prepared.current) return;
+    prepared.current = true;
+    void open(focus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
   return (
     <section className="mt-3 space-y-3 rounded-lg border border-border p-3" aria-label="الإعلانات والإضافات" data-testid="paid-extras">
       {extras.listings && <p>إعلاناتك هذا الشهر: متبقٍ <bdi className="font-semibold tabular-nums">{extras.listings.left}</bdi>. حد باقتك <bdi className="tabular-nums">{extras.listings.limit}</bdi>، ومنتجات Connect والمستوردة من PDF لا تُحسب.</p>}
@@ -43,6 +53,8 @@ export function PaidExtras({ extras, active, onSend, cardId }: { extras: Extras;
       ))}
       {extras.suggestion && <div className="space-y-2 border-t border-border pt-3"><p>{extras.suggestion}</p>{active && onSend && <Button size="sm" onClick={() => onSend("اشترك في Pro")}>اشترك في Pro</Button>}</div>}
       {extras.upgrades && extras.upgrades.length > 0 && active && onSend && <div className="flex flex-wrap gap-2 border-t border-border pt-3">{extras.upgrades.map((plan) => <Button key={plan} size="sm" variant="secondary" onClick={() => onSend(`اشترك في ${plan}`)} data-testid={`usage-upgrade-${plan}`}>اشترك في {plan}</Button>)}</div>}
+      {extras.card?.label && <SavedCardRow label={extras.card.label} active={active} />}
+      {active && extras.card && !extras.card.label && !Object.keys(pages).length && <div className="border-t border-border pt-3"><SaveCard /></div>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
   );

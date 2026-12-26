@@ -1,0 +1,137 @@
+/**
+ * «جاسم ادفع» (DINAR_JASSIM_PAY, off by default): one card an account chose to save, for its own purchases
+ * from Jassim. The provider keeps the card; we keep its reference, brand and last four digits.
+ *
+ * A payment needs the person's own yes to a price on the screen, every time: the request names the checkout
+ * and the price that was shown, and the server charges only if both match its own record. No model and no
+ * tool reaches this. As everywhere, only the provider's signed event marks a purchase as paid.
+ */
+import { randomUUID } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import { accountCardCharges, accountSavedCards, db } from "@workspace/db";
+import { activeWhopAdapter, WHOP_PROVIDER_KEY } from "./billing/whop";
+import { logger } from "./logger";
+import { paymentStatus } from "./payment-status";
+
+type Env = Record<string, string | undefined>;
+export const jassimPayEnabled = (env: Env = process.env) => env.DINAR_JASSIM_PAY?.trim().toLowerCase() === "true";
+const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
+
+function adapter() {
+  if (!jassimPayEnabled()) throw fail(404, "الدفع بالبطاقة المحفوظة غير متاح الآن.", "JASSIM_PAY_DISABLED");
+  const active = activeWhopAdapter();
+  if (!active) throw fail(503, "الدفع غير موصول الآن؛ لم يُخصم شيء.", "BILLING_PROVIDER_NOT_CONNECTED");
+  return active;
+}
+
+async function cardOf(userId: string) {
+  const [row] = await db.select().from(accountSavedCards).where(and(eq(accountSavedCards.userId, userId), eq(accountSavedCards.providerKey, WHOP_PROVIDER_KEY)));
+  return row?.paymentMethodId && row.memberId ? { ...row, paymentMethodId: row.paymentMethodId, memberId: row.memberId } : undefined;
+}
+const BRANDS: Record<string, string> = { visa: "Visa", mastercard: "Mastercard", amex: "Amex" };
+const labelOf = (card: { brand: string | null; last4: string | null }) => `بطاقة${BRANDS[card.brand ?? ""] ? ` ${BRANDS[card.brand ?? ""]}` : ""}${card.last4 ? ` تنتهي بـ ${card.last4}` : ""}`;
+
+/** What cards on the screen need: the saved card's label, or that one can be saved. Undefined while the switch is off. */
+export async function savedCardView(userId: string): Promise<{ label?: string } | undefined> {
+  if (!jassimPayEnabled() || !activeWhopAdapter()) return undefined;
+  const card = await cardOf(userId);
+  return card ? { label: labelOf(card) } : {};
+}
+
+/** Opens the provider's form that saves a card without charging it. A saved card stays in use until a new one is confirmed deleted first. */
+export async function startCardSetup(userId: string) {
+  const provider = adapter();
+  if (await cardOf(userId)) throw fail(409, "لديك بطاقة محفوظة. احذفها أولًا لتحفظ غيرها.", "CARD_ALREADY_SAVED");
+  const opened = await provider.openCardSetup(userId, randomUUID());
+  const fresh = { providerKey: WHOP_PROVIDER_KEY, setupCheckoutId: opened.checkoutId, createdAt: new Date() };
+  await db.insert(accountSavedCards).values({ userId, ...fresh }).onConflictDoUpdate({ target: accountSavedCards.userId, set: fresh, setWhere: isNull(accountSavedCards.paymentMethodId) });
+  return { checkoutUrl: opened.checkoutUrl };
+}
+
+/** After the form says it is done: the provider's own list says which card this setup saved. Undefined while it is not there yet. */
+export async function confirmCardSetup(userId: string) {
+  const provider = adapter();
+  const [row] = await db.select().from(accountSavedCards).where(eq(accountSavedCards.userId, userId));
+  if (!row) throw fail(404, "لا توجد بطاقة قيد الحفظ.", "CARD_SETUP_NOT_FOUND");
+  if (row.paymentMethodId) return { label: labelOf(row) };
+  const saved = await provider.savedBySetup(row.setupCheckoutId, row.createdAt);
+  if (!saved) return undefined;
+  if (saved.type !== "card") throw fail(422, "تُحفظ البطاقات فقط لهذه الخدمة.", "CARD_ONLY");
+  const card = { memberId: saved.memberId, paymentMethodId: saved.paymentMethodId, brand: saved.brand?.slice(0, 30) ?? null, last4: /^\d{4}$/.test(saved.last4 ?? "") ? saved.last4! : null, savedAt: new Date() };
+  await db.update(accountSavedCards).set(card).where(and(eq(accountSavedCards.userId, userId), eq(accountSavedCards.setupCheckoutId, row.setupCheckoutId)));
+  return { label: labelOf(card) };
+}
+
+/** Jassim forgets the card at once; the provider is then asked to delete it too, and the answer says whether it did. */
+export async function forgetCard(userId: string) {
+  const [gone] = await db.delete(accountSavedCards).where(eq(accountSavedCards.userId, userId)).returning();
+  if (!gone?.paymentMethodId || !gone.memberId) return { deletedAtProvider: true };
+  const deletedAtProvider = (await activeWhopAdapter()?.deleteCard(gone.paymentMethodId, gone.memberId).catch(() => false)) ?? false;
+  if (!deletedAtProvider) logger.warn({ event: "saved_card_left_at_provider" }, "The provider did not delete a forgotten card");
+  return { deletedAtProvider };
+}
+
+export type ChargeResult = { state: "PAID" | "PROCESSING" | "DECLINED" };
+const KEY_LIVES_MS = 20 * 60 * 60_000;
+const RETRY_AFTER_MS = 60_000;
+
+/** Charges the saved card for one checkout that is already open, at the price the person just agreed to. */
+export async function chargeSavedCard(input: { userId: string; checkoutId: string; priceMinor: number; currencyCode: string }): Promise<ChargeResult> {
+  const provider = adapter();
+  const { userId, checkoutId } = input;
+  const record = await paymentStatus(userId, checkoutId);
+  if (!record) throw fail(404, "عملية الدفع غير موجودة", "PAYMENT_NOT_FOUND");
+  if (record.state === "PAID") return { state: "PAID" };
+  if (record.state !== "PENDING") throw fail(409, "انتهت هذه العملية. اطلبها من جديد.", "PAYMENT_ENDED");
+  const price = record.price;
+  if (!price) throw fail(409, "الاشتراك يُدفع من نموذج الدفع.", "CARD_NOT_FOR_THIS");
+  if (price.minor !== input.priceMinor || price.currencyCode !== input.currencyCode) throw fail(409, "تغيّر السعر. راجعه ثم وافق من جديد؛ لم يُخصم شيء.", "PRICE_CHANGED");
+  const card = await cardOf(userId);
+  if (!card) throw fail(409, "لا توجد بطاقة محفوظة.", "NO_SAVED_CARD");
+
+  const [earlier] = await db.select().from(accountCardCharges).where(eq(accountCardCharges.checkoutId, checkoutId));
+  if (earlier) {
+    if (earlier.state === "SENT" && earlier.paymentId) return outcome(await provider.chargeState(earlier.paymentId), checkoutId);
+    if (earlier.state === "DECLINED" && earlier.paymentMethodId === card.paymentMethodId) return { state: "DECLINED" };
+    // Sent without an answer: the same key asks again for the same payment, never for a second one.
+    if (earlier.state === "SENT" && Date.now() - earlier.updatedAt.getTime() < RETRY_AFTER_MS) return { state: "PROCESSING" };
+    if (earlier.state === "SENT" && (Date.now() - earlier.createdAt.getTime() > KEY_LIVES_MS || earlier.paymentMethodId !== card.paymentMethodId))
+      throw fail(409, "لم نتأكد من محاولة دفع سابقة لهذه العملية. راسل الدعم قبل أن تدفع مرة أخرى.", "CHARGE_UNCLEAR");
+  }
+  const checkout = await provider.checkoutForCharge(checkoutId);
+  if (checkout.userId !== userId || checkout.currencyCode !== price.currencyCode || Math.round(checkout.price * 10 ** price.scale) !== price.minor)
+    throw fail(409, "لا يطابق هذا الدفع سعره المعتمد؛ لم يُخصم شيء.", "PRICE_CHANGED");
+
+  // Written first: of two taps one wins this row, and only the winner asks the provider.
+  const now = new Date();
+  const row = { providerKey: WHOP_PROVIDER_KEY, paymentMethodId: card.paymentMethodId, metadata: checkout.metadata, state: "SENT", updatedAt: now };
+  const [mine] = earlier
+    ? await db.update(accountCardCharges)
+        .set({ ...row, ...(earlier.state === "DECLINED" ? { attempt: earlier.attempt + 1, paymentId: null, createdAt: now } : {}) })
+        .where(and(eq(accountCardCharges.checkoutId, checkoutId), eq(accountCardCharges.attempt, earlier.attempt), eq(accountCardCharges.state, earlier.state), eq(accountCardCharges.updatedAt, earlier.updatedAt))).returning()
+    : await db.insert(accountCardCharges).values({ checkoutId, userId, ...row, createdAt: now }).onConflictDoNothing().returning();
+  if (!mine) return { state: "PROCESSING" };
+
+  const sent = await provider.chargeCard({ key: `jassim-pay-${checkoutId}-${mine.attempt}`, variantId: checkout.variantId, memberId: card.memberId, paymentMethodId: card.paymentMethodId, metadata: checkout.metadata });
+  if (sent === "REFUSED") {
+    await declined(checkoutId);
+    return { state: "DECLINED" };
+  }
+  if (sent === "UNKNOWN") return { state: "PROCESSING" };
+  await db.update(accountCardCharges).set({ paymentId: sent.paymentId, updatedAt: new Date() }).where(and(eq(accountCardCharges.checkoutId, checkoutId), eq(accountCardCharges.attempt, mine.attempt)));
+  return outcome(await provider.chargeState(sent.paymentId), checkoutId);
+}
+
+const declined = (checkoutId: string) => db.update(accountCardCharges).set({ state: "DECLINED", updatedAt: new Date() }).where(eq(accountCardCharges.checkoutId, checkoutId));
+async function outcome(state: "PAID" | "PROCESSING" | "DECLINED", checkoutId: string): Promise<ChargeResult> {
+  if (state === "DECLINED") await declined(checkoutId);
+  // «PAID» here is not yet our record: the card keeps asking until the signed event is applied.
+  return { state: state === "DECLINED" ? "DECLINED" : "PROCESSING" };
+}
+
+/** How the saved card's payment of this checkout stands, for a card opened again. One that got no answer within a minute may be asked for again (the same payment). */
+export async function cardChargeState(checkoutId: string): Promise<"SENT" | "DECLINED" | undefined> {
+  const [row] = await db.select().from(accountCardCharges).where(eq(accountCardCharges.checkoutId, checkoutId));
+  if (row?.state === "SENT" && !row.paymentId && Date.now() - row.updatedAt.getTime() >= RETRY_AFTER_MS) return undefined;
+  return row?.state as "SENT" | "DECLINED" | undefined;
+}
