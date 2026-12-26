@@ -3909,6 +3909,99 @@ await test("site-ownership review: with DINAR_CONNECT_SITE_REVIEW a verified sit
     if (previous === undefined) delete process.env.DINAR_CONNECT_SITE_REVIEW; else process.env.DINAR_CONNECT_SITE_REVIEW = previous;
   }
 });
+await test("fewer steps: link, one «تابع», the code and «تحقق»; the review and the sync are requested alone, and proofs and listed prices renew alone", async () => {
+  const { setStoreLinkNetworkForTests } = await import("../src/ai/connect-store-link-turn");
+  const { extendExpiringSiteProofs } = await import("../src/connect/catalog-refresh");
+  const { refreshListedPublicCatalogs, PUBLIC_REFRESH_MS } = await import("../src/connect/public-catalog");
+  const names = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_LINK_FLOW", "DINAR_CONNECT_LINK_INLINE_BUSINESS", "DINAR_CONNECT_SITE_REVIEW"] as const;
+  const previous = names.map((name) => process.env[name]);
+  const merchant = await register("merchant-few-steps");
+  const conversation = await call("/ai/conversations", merchant, {});
+  const say = async (message: string) => {
+    const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, merchant, { message, clientMessageId: randomUUID() });
+    const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+    const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+    return { body: String(done?.assistantMessage?.body ?? turn.text.slice(0, 300)), link: blocks.map((b) => b.payload?.advice?.storeLink).find(Boolean), all: JSON.stringify(blocks) };
+  };
+  const host = `steps-${randomUUID().slice(0, 8)}.shop.example`;
+  let head = "", products: [string, string, string][] = [["قميص", "/p/a", "10.000"], ["حذاء", "/p/b", "20.000"]], down = false;
+  const network = new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => {
+    if (down) return new Response("down", { status: 500 });
+    const nodes = products.map(([name, path, price]) => ({ "@type": "Product", name, url: `https://${host}${path}`, offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } }));
+    return new Response(`<!doctype html><head>${head}<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": nodes })}</script></head>`, { headers: { "content-type": "text/html" } });
+  } });
+  const partnerRow = async () => (await pool.query("select p.id, p.status, b.display_name, b.verification_status from connect_partners p join business_profiles b on b.id = p.business_id where b.owner_user_id = $1", [merchant.id])).rows;
+  const siteRow = async () => (await pool.query("select id, status, valid_until from connect_sites where hostname = $1", [host])).rows[0];
+  const catalogRow = async () => (await pool.query("select * from connect_public_catalogs where hostname = $1", [host])).rows[0];
+  try {
+    for (const name of names) process.env[name] = "true";
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network });
+
+    const scan = await say(`اربط متجري https://${host}/all`);
+    assert.match(scan.all, new RegExp(`تابع ربط ${host}`), "the one button continues with this same site");
+    assert.match(scan.all, /أسجّل نشاطك مجانًا كمسودة/u, "the card says what continuing registers");
+    assert.equal((await partnerRow()).length, 0, "the scan registers nothing");
+
+    const code = await say(`تابع ربط ${host}`);
+    assert.equal(code.link?.view, "CODE", code.body);
+    assert.deepEqual((await partnerRow()).map((row) => [row.status, row.display_name, row.verification_status]), [["DRAFT", host, "DRAFT"]], "a free draft, never verified");
+
+    assert.equal((await say(`تحقق من ${host}`)).link?.view, "NOT_YET", "no code in the page yet");
+    assert.equal((await partnerRow())[0].status, "DRAFT", "nothing is requested before the proof");
+    head = code.link.metaTag;
+    const done = await say(`تحقق من ${host}`);
+    assert.equal(done.link?.view, "VERIFIED", done.body);
+    assert.match(done.body, /أرسلت نشاطك إلى مراجعة جاسم.*مزامنة منتجاتك/su);
+    const [partner] = await partnerRow();
+    assert.equal(partner.status, "PENDING_REVIEW", "requested, not approved");
+    const integrations = async () => (await pool.query("select id, status, revision, kind, endpoint_url from connect_integrations where partner_id = $1", [partner.id])).rows;
+    const [sync] = await integrations();
+    assert.deepEqual([sync.kind, sync.endpoint_url, sync.status === "APPROVED"], ["WEBSITE", `https://${host}/all`, false]);
+    await say(`اربط متجري https://${host}/all`);
+    assert.equal((await integrations()).length, 1, "asking again requests nothing twice");
+
+    // After the admin's two decisions the products arrive by themselves.
+    const pending = (await call(`/connect/partners/${partner.id}`, merchant)).data;
+    const approvedPartner = await call(`/admin/connect/partners/${partner.id}/review`, admin, { decision: "APPROVE", expectedRevision: pending.revision, reason: "Reviewed the verified site of this store" });
+    assert.equal(approvedPartner.response.status, 200, approvedPartner.text);
+    const approvedSync = await call(`/admin/connect/integrations/${sync.id}/review`, admin, { decision: "APPROVE", expectedRevision: sync.revision, reason: "Reviewed the public product page of this store" });
+    assert.equal(approvedSync.response.status, 200, approvedSync.text);
+    await refreshDueConnectCatalogs({ network, limit: 50 });
+    const offers = (await pool.query("select title from connect_offers where integration_id = $1 order by title", [sync.id])).rows.map((row) => row.title);
+    assert.deepEqual(offers.sort(), ["حذاء", "قميص"].sort(), "synced with no step by the owner");
+
+    // The 30-day proof renews while the code is still published, and only then.
+    const day = 86400_000;
+    const before = (await siteRow()).valid_until.getTime();
+    const late = new Date(before - 2 * day);
+    assert.equal(await extendExpiringSiteProofs({ now: new Date(before - 10 * day), dns: app.locals.connectDns, network, limit: 100 }).then(async () => (await siteRow()).valid_until.getTime()), before, "not due yet");
+    const tag = head;
+    head = "";
+    await extendExpiringSiteProofs({ now: late, dns: app.locals.connectDns, network, limit: 100 });
+    assert.equal((await siteRow()).valid_until.getTime(), before, "code removed: never extended");
+    head = tag;
+    await extendExpiringSiteProofs({ now: new Date(late.getTime() + day), dns: app.locals.connectDns, network, limit: 100 });
+    assert.equal((await siteRow()).valid_until.getTime(), late.getTime() + 31 * day);
+
+    // A listed public store: new prices, no new products without a review, positions kept.
+    await pool.query("update connect_public_catalogs set status = 'LISTED', reviewed_by = $2, reviewed_at = now() where hostname = $1", [host, admin.id]);
+    products = [["جديد", "/p/new", "5.000"], ["حذاء", "/p/b", "18.500"]];
+    const listed = await catalogRow();
+    const seenAt = listed.observed_at.getTime();
+    await refreshListedPublicCatalogs({ now: new Date(seenAt + PUBLIC_REFRESH_MS / 2), network, limit: 100 });
+    assert.equal((await catalogRow()).items.find((item: any) => item.title === "حذاء").price.amountMinor, 20000, "at most one read a day");
+    await refreshListedPublicCatalogs({ now: new Date(seenAt + PUBLIC_REFRESH_MS + 1000), network, limit: 100 });
+    const current = await catalogRow();
+    assert.equal(current.status, "LISTED");
+    assert.deepEqual(current.items.map((item: any) => [item.title, item.price?.amountMinor ?? null, item.availability]), listed.items.map((item: any) => (item.title === "حذاء" ? ["حذاء", 18500, "AVAILABLE"] : ["قميص", null, "UNKNOWN"])));
+    down = true;
+    await refreshListedPublicCatalogs({ now: new Date(seenAt + 3 * PUBLIC_REFRESH_MS), network, limit: 100 });
+    assert.deepEqual((await catalogRow()).items, current.items, "a failed read changes nothing");
+  } finally {
+    setStoreLinkNetworkForTests({});
+    names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
+  }
+});
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await localObjectStorage?.close();

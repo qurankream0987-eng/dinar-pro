@@ -8,11 +8,13 @@
  * Deterministic, no model. The owner's own business only. Proving the site is not partner approval:
  * the admin review stays a separate step, and no business document is asked for here.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, ne } from "drizzle-orm";
-import { aiUiBlocks, businessOperatingProfiles, businessProfiles, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
+import { aiUiBlocks, businessOperatingProfiles, businessProfiles, connectIntegrations, connectPartners, connectPublicCatalogs, connectSites, db } from "@workspace/db";
 import { connectAccess, connectEnabled } from "../connect/access-gate";
-import { connectStoreLinkEnabled, createConnectSite, registerConnectPartner, verifyConnectSite } from "../connect/partners";
+import { connectSiteReviewEnabled, connectStoreLinkEnabled, createConnectIntegration, createConnectSite, registerConnectPartner, submitConnectPartner, verifyConnectSite } from "../connect/partners";
+import { createBusinessDraft } from "../lib/business-profiles";
+import { assertMarketLegalCapability } from "../lib/d16-readiness";
 import { assertConnectTestDependencyInjection, type ConnectDns, type ConnectNetwork } from "../connect/network";
 import { renewConnectSiteChallenge } from "../connect/sites";
 import { connectPublicPreviewEnabled, previewPublicCatalog, type PublicPreview } from "../connect/public-catalog";
@@ -116,8 +118,44 @@ const previewPrompt = (preview: PublicPreview | undefined) =>
   !preview ? "" : preview.status === "UNREADABLE" ? `${preview.reason} ` : `${PREVIEW_TEXT[preview.status]} `;
 const UNLOCK = "وثّق ملكية موقعك بضغطة لتفتح الطلب داخل جاسم والدفع عند الاستلام وCliQ.";
 
-const verified = (hostname: string, validUntil: Date | string | null, platform?: Record<string, unknown>) =>
-  card(`تم توثيق ملكية ${hostname}. ${NOT_APPROVAL} الخطوة التالية: أعرض لك ما يقدّمه نشاطك لتؤكده.`, {
+/** What the owner would otherwise request on another page: their business to review, and the product sync. */
+type Advance = { submitted: boolean; sync: boolean };
+const refused = (error: unknown) => {
+  const status = (error as { status?: number }).status;
+  if (!status || status >= 500) throw error;
+  return false;
+};
+
+/**
+ * Right after the site is proven, the two requests the owner had to make on /connect are made here:
+ * the business goes to Jassim's review and the page already read becomes a read-only sync request.
+ * Both only wait for an admin; nothing is approved, published or sent to the store. Safe to repeat.
+ */
+async function advanceAfterProof(actorId: string, market: Market, site: { id: string; partnerId: string; hostname: string }): Promise<Advance> {
+  if (!connectInlineBusinessEnabled() || !connectSiteReviewEnabled()) return { submitted: false, sync: false };
+  const [partner] = await db.select({ status: connectPartners.status }).from(connectPartners).where(eq(connectPartners.id, site.partnerId));
+  if (!partner || !["DRAFT", "PENDING_REVIEW", "APPROVED"].includes(partner.status)) return { submitted: false, sync: false };
+  const submitted = partner.status === "PENDING_REVIEW"
+    || (partner.status === "DRAFT" && await submitConnectPartner(actorId, market, site.partnerId).then(() => true, refused));
+  const [existing] = await db.select({ id: connectIntegrations.id }).from(connectIntegrations).where(eq(connectIntegrations.siteId, site.id)).limit(1);
+  if (existing) return { submitted, sync: true };
+  const [catalog] = await db.select({ pageUrl: connectPublicCatalogs.pageUrl, status: connectPublicCatalogs.status }).from(connectPublicCatalogs)
+    .where(and(eq(connectPublicCatalogs.ownerUserId, actorId), eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.hostname, site.hostname)));
+  if (!catalog || !["PENDING_REVIEW", "LISTED"].includes(catalog.status)) return { submitted, sync: false };
+  const sync = await createConnectIntegration(actorId, market, site.partnerId, {
+    siteId: site.id, kind: "WEBSITE", name: `منتجات ${site.hostname}`.slice(0, 100), endpointUrl: catalog.pageUrl, websiteCategoryId: "other",
+    capabilities: ["CATALOG_READ", "CATALOG_IMPORT", "EXTERNAL_REFERRAL"], mode: "SIMULATION_ONLY", allowedPathPrefixes: ["/"],
+  }).then(() => true, refused);
+  return { submitted, sync };
+}
+
+const advanceLine = (advance?: Advance) =>
+  advance?.submitted
+    ? `أرسلت نشاطك إلى مراجعة جاسم${advance.sync ? "، ومعه طلب مزامنة منتجاتك من صفحتك لتتحدّث وحدها بعد الاعتماد" : ""}؛ لا يلزمك شيء الآن. أبقِ رمز التحقق في موقعك ليتجدد التوثيق وحده.`
+    : `${NOT_APPROVAL} الخطوة التالية: أعرض لك ما يقدّمه نشاطك لتؤكده.`;
+
+const verified = (hostname: string, validUntil: Date | string | null, platform?: Record<string, unknown>, advance?: Advance) =>
+  card(`تم توثيق ملكية ${hostname}. ${advanceLine(advance)}`, {
     view: "VERIFIED", hostname, ...(platform ?? {}),
     validUntil: validUntil ? new Date(validUntil).toISOString() : null,
   }, [{ label: "ملف قدرات نشاطي", message: "ملف قدرات نشاطي" }, ...(connectLinkFlowEnabled() ? [{ label: "حالة متجري في جاسم", message: "حالة متجري في جاسم" }] : [])]);
@@ -250,8 +288,15 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
       .where(and(eq(businessProfiles.ownerUserId, actorId), eq(businessProfiles.marketId, input.market.id)))
       .orderBy(desc(businessProfiles.createdAt)).limit(1)
     : [];
-  if (ownBusiness && intent.kind === "LINK" && intent.proceed) {
-    await registerConnectPartner(actorId, input.market, { businessId: ownBusiness.id });
+  if (intent.kind === "LINK" && intent.proceed && !partners.length && connectInlineBusinessEnabled()) {
+    // No business yet: the scan card said a free draft under the site's own name would be registered.
+    let businessId = ownBusiness?.id;
+    if (!businessId) {
+      await assertMarketLegalCapability(input.market.id, "BUSINESS_ONBOARDING");
+      const key = createHash("sha256").update(`${actorId}:${input.market.id}:${hostname}`).digest("hex").slice(0, 32);
+      businessId = (await createBusinessDraft(actorId, input.market, { displayName: hostname.slice(0, 120), categoryKey: "OTHER", idempotencyKey: `connect-link:${key}` })).business.id;
+    }
+    await registerConnectPartner(actorId, input.market, { businessId });
     partners = await ownPartners(actorId, input.market.id);
   }
   const ownedSite = await ownSite(partners.map((partner) => partner.id), hostname);
@@ -286,7 +331,7 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
     if (site.status === "VERIFIED" && site.validUntil && site.validUntil.getTime() > Date.now()) return verified(hostname, site.validUntil, platform);
     try {
       const result = await verifyConnectSite(actorId, input.market, site.id, injected.dns, injected.network);
-      return verified(hostname, result.validUntil ?? null, platform);
+      return verified(hostname, result.validUntil ?? null, platform, await advanceAfterProof(actorId, input.market, site));
     } catch (error) {
       const failure = error as { status?: number; message?: string };
       if (failure.status !== 409 && failure.status !== 400) throw error;
@@ -296,7 +341,7 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
     }
   }
 
-  if (site?.status === "VERIFIED" && site.validUntil && site.validUntil.getTime() > Date.now()) return verified(hostname, site.validUntil, platform);
+  if (site?.status === "VERIFIED" && site.validUntil && site.validUntil.getTime() > Date.now()) return verified(hostname, site.validUntil, platform, await advanceAfterProof(actorId, input.market, site));
   // A new link, or a fresh code for an unverified one (the code is never stored readable, so it is reissued).
   const issued = site
     ? await renewConnectSiteChallenge(actorId, input.market, site.id, { confirm: true })

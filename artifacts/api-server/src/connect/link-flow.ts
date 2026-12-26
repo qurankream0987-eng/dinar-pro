@@ -105,11 +105,12 @@ export function linkScanSurface(input: ScanInput): ComposedSurface {
       { label: "الطلبات والشراء", value: "في متجرك؛ وداخل جاسم بعد التوثيق واعتماد جاسم وموافقتك" },
     ] },
     { type: "notice", tone: "INFO", text: "لا يعدّل جاسم متجرك ولا يمسك أموالك. المعاينة لا تنشئ طلبات ولا تغيّر شيئًا، ولا تظهر منتجاتك للمشترين قبل مراجعة جاسم." },
+    ...(!input.hasBusiness && input.inlineBusiness ? [{ type: "notice", tone: "INFO", text: `بمتابعتك أسجّل نشاطك مجانًا كمسودة باسم «${input.hostname}»، بلا مستندات، وتغيّر الاسم متى شئت.` }] : []),
     { type: "actions", items: [
       input.hasBusiness
         ? { kind: "SEND", label: "موافق على الكل، تابع الربط", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-scan-continue" }
         : input.inlineBusiness
-          ? { kind: "SEND", label: "سجّل نشاطي التجاري هنا", message: "سجّل نشاطي التجاري", emphasis: "PRIMARY", testId: "connect-scan-register-business" }
+          ? { kind: "SEND", label: "سجّل نشاطي التجاري وتابع الربط", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-scan-register-business" }
           : { kind: "NAVIGATE", label: "أضف نشاطك في جاسم كونكت", path: "/connect", emphasis: "PRIMARY" },
       ...(read ? [{ kind: "SEND", label: "هناك بيانات تحتاج مراجعة", message: `بيانات ${input.hostname} تحتاج مراجعة`, emphasis: "QUIET" }] : []),
     ] },
@@ -161,7 +162,8 @@ export function linkActivationSurface(input: ActivationInput): ComposedSurface {
         rows: rows.map(([key, label, state]) => ({ key: key!, cells: [{ display: label! }, { display: state!.slice(0, 120) }] })) },
       { type: "notice", tone: "INFO", text: "تبقى إدارة المنتجات والأسعار والطلبات في نظام متجرك. هذه الحالة من سجلات جاسم الآن؛ لا يتغيّر شيء من هذه البطاقة." },
       { type: "actions", items: [
-        { kind: "NAVIGATE", label: approved ? "إدارة نشاطي في جاسم كونكت" : "اعتماد تفعيل المتجر", path: "/connect", emphasis: "PRIMARY", testId: "connect-activation-open" },
+        ...(input.hostname && !input.siteVerified ? [{ kind: "SEND", label: "تابع الربط", message: `تابع ربط ${input.hostname}`, emphasis: "PRIMARY", testId: "connect-activation-continue" }] : []),
+        { kind: "NAVIGATE", label: approved ? "إدارة نشاطي في جاسم كونكت" : "اعتماد تفعيل المتجر", path: "/connect", emphasis: input.hostname && !input.siteVerified ? "QUIET" : "PRIMARY", testId: "connect-activation-open" },
         { kind: "SEND", label: "مراجعة الإعدادات أولًا", message: "ملف قدرات نشاطي", emphasis: "QUIET" },
       ] },
     ],
