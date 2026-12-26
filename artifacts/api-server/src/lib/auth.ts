@@ -1,3 +1,5 @@
+import { isTrialPerson, spendTrialLink } from "./trial-accounts";
+import { sandboxPaymentsEnabled } from "./sandbox-payments";
 import { myPlaceEnabled } from "../ai/my-place-instruction";
 import { clearGuestId } from "./guest-policy";
 import {
@@ -938,6 +940,19 @@ router.post("/auth/login", loginLimit, async (req, res): Promise<void> => {
       req.cookies?.[GUEST_MARKET_COOKIE],
     ),
   });
+});
+/** A trial account's one-time link, on Acceptance only (lib/trial-accounts.ts). */
+router.get("/auth/trial/:token", async (req, res): Promise<void> => {
+  const page = (status: number, text: string) =>
+    void res.status(status).type("html").set("Cache-Control", "no-store").send(`<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>جاسم</title><p style="font:18px/1.8 system-ui;padding:24px;max-width:36rem;margin:auto">${text}</p></html>`);
+  if (!sandboxPaymentsEnabled()) return page(404, "الصفحة غير موجودة.");
+  if (req.method !== "GET") return void res.status(204).end();
+  // Opening the link where someone is signed in as themself would sign them out: the link stays unused.
+  if (req.actor && !isTrialPerson(req.actor.id)) return page(409, "أنت داخل بحسابك هنا. انسخ الرابط وافتحه في نافذة خاصة أو متصفح آخر. الرابط ما زال صالحًا.");
+  const user = await spendTrialLink(String(req.params.token).slice(0, 100));
+  if (!user || user.status !== "ACTIVE") return page(410, "انتهى هذا الرابط أو استُعمل. اكتب لجاسم من حساب الإدارة: «أعطني حسابات التجربة».");
+  await startSession(res, user);
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, "/");
 });
 router.post("/auth/logout", async (req, res) => {
   if (req.actor)

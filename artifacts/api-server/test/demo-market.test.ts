@@ -10,7 +10,7 @@ import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
 import { ensureSandboxAdPrices } from "../src/lib/ads/sandbox-ad-prices";
 import { addDemoMarket, DEMO_COUNT, DEMO_SELLER_ID, ensureDemoMarket } from "../src/lib/demo-market";
-import { demoMarketIntent } from "../src/ai/demo-market-turn";
+import { trialAccountsIntent, demoMarketIntent } from "../src/ai/demo-market-turn";
 import { displayPlacementCards } from "../src/lib/welcome-ads";
 import { listManualBirdCampaigns } from "../src/lib/ads/jassim-bird";
 import { searchMarketplaceListings } from "../src/lib/marketplace-listings";
@@ -176,4 +176,55 @@ test("DEMO-03 VIP stands ahead of any other ad by what was sold, never by weight
   ], 2);
   assert.deepEqual(ranked.map((row) => row.id), ["vip", "featured"]);
   assert.equal(placementTier("SIDEBAR"), placementTier("VIP"));
+});
+
+test("DEMO-03 trial accounts: an admin's one-time links on the staging Sandbox only, and an order between them", async () => {
+  const links = async () => {
+    const reply = await (await conversation(admin))("أعطني حسابات التجربة");
+    return [...reply.body.matchAll(/https:\/\/trial\.example(\/api\/auth\/trial\/[\w-]+)/gu)].map((match) => match[1]!.slice(4));
+  };
+  const open = async (path: string, cookie = "") => {
+    const r = await fetch(base + path, { redirect: "manual", headers: cookie ? { cookie } : {} });
+    return { status: r.status, cookie: r.headers.get("set-cookie")?.match(/bdinar_session=[^;]+/u)?.[0] ?? "" };
+  };
+  assert.deepEqual(["أعطني حسابات التجربة", "حسابات تجريبية", "احذف الحسابات التجريبية", "كم حساب عندي", "احذف حسابي"].map(trialAccountsIntent), ["LINKS", "LINKS", "REMOVE", undefined, undefined]);
+  process.env.DINAR_DIRECT_ORDERS = "true";
+  delete process.env.BDINAR_COMMERCE_MODE;
+  process.env.APP_ORIGIN = "https://trial.example";
+  assert.equal((await links()).length, 0, "nothing without the staging Sandbox");
+  Object.assign(process.env, staging);
+  try {
+    assert.doesNotMatch((await (await conversation(viewer))("أعطني حسابات التجربة")).body, /auth\/trial/u, "an admin only");
+    const [buyerLink, sellerLink, driverLink, ...rest] = await links();
+    assert.ok(buyerLink && sellerLink && driverLink && !rest.length);
+    assert.equal((await open(buyerLink, viewer.cookie)).status, 409, "nobody is signed out of their own account");
+    const [buyer, seller, driver] = [await open(buyerLink), await open(sellerLink), await open(driverLink)];
+    assert.deepEqual([buyer, seller, driver].map((row) => row.status), [303, 303, 303]);
+    assert.equal((await open(buyerLink)).status, 410, "once");
+    const token = buyerLink.split("/").pop()!;
+    assert.equal((await request("/auth/me", "GET", undefined, `bdinar_session=${(await links())[0]!.split("/").pop()}`)).data.user, null, "a link is not a session");
+    assert.ok(token.length > 40);
+    const me = (await request("/auth/me", "GET", undefined, buyer.cookie)).data;
+    assert.deepEqual([me.user.id, me.user.role === "ADMIN"], ["trial-buyer", false]);
+
+    process.env.APP_ORIGIN = "";
+    const placed = await request("/direct-orders", "POST", { listingId: "trial-listing-delivery", ref: randomUUID(), quantity: 1, method: "CASH_IN_PERSON", phone: "+962790000555", expectedSubtotalMinor: 12_000, address: { city: "عمان", area: "خلدا", details: "شارع التجربة 1" } }, buyer.cookie);
+    assert.equal(placed.status, 201, placed.raw);
+    const order = `/direct-orders/${placed.data.orderId}`;
+    assert.equal((await request(`${order}/accept`, "POST", {}, seller.cookie)).data.status, "ACCEPTED");
+    const { options } = (await request(`${order}/carriers`, "GET", undefined, seller.cookie)).data;
+    assert.deepEqual(options.map((row: any) => row.id), ["d:trial-driver-profile"]);
+    assert.equal((await request(`${order}/carrier`, "POST", { option: options[0].id }, seller.cookie)).status, 201);
+    assert.equal((await request("/delivery-jobs", "GET", undefined, driver.cookie)).data.jobs.length, 1);
+
+    process.env.APP_ORIGIN = "https://trial.example";
+    const unused = (await links())[0]!;
+    await (await conversation(admin))("احذف حسابات التجربة");
+    assert.equal((await open(unused)).status, 410);
+    assert.equal((await request("/auth/me", "GET", undefined, buyer.cookie)).data.user, null);
+    process.env.DINAR_DEPLOYMENT_ENV = "production";
+    assert.equal((await open(unused)).status, 404);
+  } finally {
+    for (const key of [...Object.keys(staging), "APP_ORIGIN", "DINAR_DIRECT_ORDERS"]) delete process.env[key];
+  }
 });
