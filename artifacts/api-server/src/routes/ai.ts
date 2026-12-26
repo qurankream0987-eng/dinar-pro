@@ -55,7 +55,7 @@ import { ConversationDraft, guestDraftBlockPayload, guestDraftPayload, isGeneral
 import { draftFieldEdit } from "../ai/draft-field-edit";
 import { isPublishDraftRequest } from "../ai/draft-actions";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
-import { addToCartIntent, authIntentMode, surfaceIntent } from "../ai/intent";
+import { addToCartIntent, authIntentMode, wantsJassimPlan, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
 import {
   hasExplicitMarketplaceSearchIntent,
@@ -1253,7 +1253,9 @@ router.post("/ai/preview", async (req, res) => {
   if (market.id !== marketId)
     throw fail(409, "تغيّر السوق؛ لم أستخدم سياق المحادثة السابق.");
   const marketAvailable = isMarketAvailable(market);
-  const surface = surfaceIntent(message);
+  // A visitor who asks to subscribe signs up first; the plans belong to an account.
+  const wantsPlan = wantsJassimPlan(message);
+  const surface = wantsPlan ? "AUTH" : surfaceIntent(message);
   const explicitGuestSell =
     surface === "SELL" ||
     GUEST_SELL_REQUEST.test(normalizeSearch(message));
@@ -1380,10 +1382,12 @@ router.post("/ai/preview", async (req, res) => {
 
   if (guestSurface && !sellerAdviceQuestion) {
     const privateSurface = GUEST_PRIVATE_SURFACES.has(guestSurface);
-    const authMode = guestSurface === "AUTH" ? (authIntentMode(message) ?? "LOGIN") : undefined;
+    const authMode = guestSurface === "AUTH" ? (wantsPlan ? "REGISTER" : authIntentMode(message) ?? "LOGIN") : undefined;
     return sendGuestPreview(res, {
       body:
-        authMode === "REGISTER"
+        wantsPlan
+          ? "للاشتراك في Go أو Pro أنشئ حسابك أولًا من البطاقة أدناه، أو سجّل دخولك إن كان لديك حساب. بعدها قل «أريد أن أشترك» لأعرض لك الباقات."
+          : authMode === "REGISTER"
           ? "أنشئ حسابك من البطاقة أدناه، وستبقى محادثتك كما هي."
           : authMode === "LOGIN"
           ? "سجّل دخولك من البطاقة أدناه، وستتابع من حيث توقفت."

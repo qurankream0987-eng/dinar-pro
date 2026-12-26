@@ -123,6 +123,14 @@ await test("GF-D2 the browser's copy is re-validated: images, phone and «server
   assert.equal(sellOf(junk.data)?.draft?.title, undefined);
 });
 
+await test("GF-P1 a visitor who asks to subscribe gets the sign-up card, not a search or an empty answer", async () => {
+  for (const message of ["بدي اشترك مع جاسم في خطة برو او جو", "أريد أن أشترك"]) {
+    const data = await preview(message);
+    assert.deepEqual([data.blocks?.[0]?.payload?.surface, data.blocks?.[0]?.payload?.authMode], ["AUTH", "REGISTER"], message);
+    assert.match(data.body, /للاشتراك/);
+  }
+});
+
 await test("GF-D3 «انشره» on a finished draft asks for a free account and publishes nothing", async () => {
   const finished = { draft: { ...started.draft }, draftStep: "review" };
   const data = await preview("انشره", finished);

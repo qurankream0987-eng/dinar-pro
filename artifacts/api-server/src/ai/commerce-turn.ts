@@ -63,7 +63,7 @@ import { markLatestNeedUnsatisfied, needFromSearch } from "../lib/demand-signals
 import { demandOptions } from "../lib/demand-rescue";
 import { normalizeSearch } from "./search-context";
 import { findOrdinalMention, foldArabicLetters, normalizeDigits, parseResultReference } from "./arabic-normalization";
-import { promotionIntent } from "./intent";
+import { wantsJassimPlan, promotionIntent } from "./intent";
 import { aiUsageSummary } from "../lib/ai-usage";
 import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
 import { PremiumAdsPlanRequired } from "../lib/premium-ads-gate";
@@ -360,7 +360,7 @@ function tutorialFor(text: string): TutorialPayload | undefined {
 
 export function isCommerceCommand(message: string): boolean {
   const text = normalize(message);
-  return isDinarTutorialQuestion(text) ||
+  return isDinarTutorialQuestion(text) || wantsJassimPlan(message) ||
     isMarketPulseQuestion(text) ||
     Object.entries(P).some(([key, pattern]) => !["pulse", "pulseUnmet", "pulseSell", "pulseCompare", "unsatisfied"].includes(key) && pattern.test(text)) ||
     promotionIntent(message)?.kind === "ACTION";
@@ -1408,7 +1408,9 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
   }
   const publicPlans = await publicPlansTurn(text, actorId, market);
   if (publicPlans) return publicPlans;
-  let named: "BUSINESS_GO" | "BUSINESS_PRO" | undefined = P.aiPlanTier.test(text) ? (/(?:^|\s)(?:pro|برو)(?:\s|$)/u.test(text) ? "BUSINESS_PRO" : "BUSINESS_GO") : undefined;
+  // «برو او جو» names both: the person chooses on the cards.
+  const both = /(?:^|\s)(?:pro|برو)(?:\s|$)/u.test(text) && /(?:^|\s)(?:go|جو)(?:\s|$)/u.test(text);
+  let named: "BUSINESS_GO" | "BUSINESS_PRO" | undefined = P.aiPlanTier.test(text) && !both ? (/(?:^|\s)(?:pro|برو)(?:\s|$)/u.test(text) ? "BUSINESS_PRO" : "BUSINESS_GO") : undefined;
   if (!named && RELATIVE_TIER.test(text) && PLAN_OBJECT.test(text) && WANTS_TIER_CHANGE.test(text)) {
     const order = ["FREE", "BUSINESS_GO", "BUSINESS_PRO"] as const;
     const current = (await plansCardView(actorId, market)).currentTier;
@@ -1419,7 +1421,7 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
   }
   // «اشترك» right after the plans card picks a tier from that card.
   const afterPlans = latest?.view === "AI_PLANS";
-  if (!named && !P.aiPlans.test(text) && !(afterPlans && WANTS_TIER_CHANGE.test(text))) return null;
+  if (!named && !(both && P.aiPlanTier.test(text)) && !wantsJassimPlan(text) && !P.aiPlans.test(text) && !(afterPlans && WANTS_TIER_CHANGE.test(text))) return null;
   const view = await plansCardView(actorId, market);
   const wantsChange = (WANTS_TIER_CHANGE.test(text) || (Boolean(named) && WANTS_NAMED_TIER.test(text))) && !ASKS_TIER_PRICE.test(text);
   if (named && (wantsChange || (RELATIVE_TIER.test(text) && WANTS_TIER_CHANGE.test(text)))) {
@@ -1436,7 +1438,7 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
     return businessReview(actorId, market, tier.planId, "الفوترة الحقيقية غير متصلة؛ هذا تفعيل تجريبي من رصيد تجريبي (TEST_NO_TRANSFER) دون تحويل أموال.");
   }
   const prompt = wantsChange && !named
-    ? `${plansCardPrompt(view)}\nأي باقة تريد؟ قل «اشترك في Go» أو «اشترك في Pro». لن يتغير شيء قبل مراجعتك وتأكيدك.`
+    ? `${plansCardPrompt(view)}\nاختر باقتك من زر البطاقة، أو قل «اشترك في Go» أو «اشترك في Pro». لن يتغير شيء قبل مراجعتك وتأكيدك.`
     : plansCardPrompt(view, named && ASKS_TIER_PRICE.test(text) ? named : undefined);
   return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", ...(named ? { planFocus: named } : {}) }, [], prompt, actorId, market);
 }
