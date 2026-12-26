@@ -21,7 +21,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, Phone, ShoppingCart, SlidersHorizontal, Tag, Scale } from "lucide-react";
+import { ArrowUpDown, CalendarDays, Check, ChevronLeft, ChevronRight, Copy, Image as ImageIcon, LayoutGrid, MapPin, Pencil, Search, ShoppingBag, ShoppingCart, SlidersHorizontal, Tag, Scale } from "lucide-react";
 import { neonLook } from "@/lib/look";
 import {
   useGetMarketplaceCategories,
@@ -42,6 +42,7 @@ import { animateListingToBasket } from "./cart-basket-animation";
 import { cartMode, checkoutMode } from "@/lib/commerce-mode";
 import { CardEnvelopeProvider, ComposedSurfaceView } from "./surface/ComposedSurface";
 import { CardContinuitySlot, resolveCardContinuityKey } from "./surface/card-continuity";
+import { isQuotaOffer, type QuotaOffer, QuotaOfferCard } from "./PaidExtras";
 import { DraftCardEditor } from "./DraftCardEditor";
 import { awaitsPhoto, DraftReviewPanel, type DraftPresentation, draftPhotos, isDraftReview, isSellerInsight, SellerInsightPanel } from "./SellerDraftInsight";
 import { adaptListingToUniversalCard } from "./universal-engine/entity-adapters";
@@ -1222,6 +1223,9 @@ function ResultBlock({
         {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
         )}
+        {isQuotaOffer((block.payload.advice as { quotaOffer?: unknown } | undefined)?.quotaOffer) && (
+          <QuotaOfferCard offer={(block.payload.advice as { quotaOffer: QuotaOffer }).quotaOffer} active={Boolean(activeWorkflow)} onSend={onSend} />
+        )}
         {block.payload.displaySurface !== undefined && (
           // An example the user asked for («مثال توضيحي»), validated again by ComposedSurfaceView. A Connect
           // link-flow card (server-built, advice topic CONNECT) keeps its buttons on the latest message:
@@ -1294,6 +1298,7 @@ function ResultBlock({
             onSend={onSend}
           />
         )}
+        {isQuotaOffer(block.payload.quotaOffer) && <QuotaOfferCard offer={block.payload.quotaOffer} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {block.payload.surface === "SELL" && isDraftReview(block.payload.draftReview) && (
           <DraftReviewPanel review={block.payload.draftReview} step={block.payload.draftStep} active={Boolean(activeWorkflow)} onSend={onSend} photos={draftPhotos(block.payload.draft)} presentation={block.payload.cardPresentation as DraftPresentation | undefined} contactPreference={(block.payload.draft as { contactPreference?: string } | undefined)?.contactPreference} />
         )}
@@ -1349,6 +1354,8 @@ function ResultBlock({
             listing.fulfilmentType === "SERVICE"
               ? "تفاصيل الخدمة"
               : "عرض التفاصيل";
+          // The purchase is agreed with the seller directly; Jassim takes no payment for it.
+          const buyLabel = !offerDirectPurchase(listing) || stock.tone === "out" ? "تواصل" : listing.fulfilmentType === "SERVICE" ? "احجز" : "شراء";
           const addLabel =
             listing.fulfilmentType === "SERVICE"
               ? "أضف الخدمة إلى السلة"
@@ -1443,14 +1450,15 @@ function ResultBlock({
                     buyers see the consented number); nothing is added to a cart or paid. */}
                 {!checkoutMode && activeResults && onSend && (
                   <Button
-                    className="ai-result-cart"
+                    className="min-w-0"
                     variant="gold"
                     onClick={() => onSend(`تواصل مع بائع العرض ${resultIndex + 1}`)}
                     data-testid={`button-contact-seller-${listing.id}`}
-                    aria-label={`تواصل مع بائع ${listing.title}`}
-                    title="تواصل مع البائع"
+                    aria-label={`${buyLabel}: ${listing.title}، تواصل مع البائع`}
+                    title="الشراء مباشرة من البائع"
                   >
-                    <Phone size={18} aria-hidden />
+                    <ShoppingBag size={18} aria-hidden />
+                    {buyLabel}
                   </Button>
                 )}
                 {/* Dormant checkout module (VITE_BDINAR_COMMERCE_MODE=CHECKOUT): the cart action. */}

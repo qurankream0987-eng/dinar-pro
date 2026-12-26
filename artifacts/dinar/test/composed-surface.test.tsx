@@ -223,7 +223,7 @@ test("business insights compose without the bespoke card", () => {
 
 const tier = (id: string, label: string, priceLabel: string | null, current = false) => ({
   tier: id, label, current, priceLabel, priceConfigured: id === "FREE" || priceLabel !== null,
-  allowances: [{ key: "TEXT_REQUEST", label: "المحادثات الذكية", value: 50 }, { key: "IMAGE", label: "الصور", value: 0 }], tokens: 100000,
+  benefits: ["محادثات أكثر مع جاسم كل شهر", "مكالمات ورسائل صوتية أطول"], allowances: [{ key: "TEXT_REQUEST", label: "المحادثات الذكية", value: 50 }, { key: "IMAGE", label: "الصور", value: 0 }], tokens: 100000,
 });
 const plans = {
   provisional: true,
@@ -243,7 +243,15 @@ test("plans: configured tiers only, no invented price, popularity or unlimited c
   const options = surface.sections.find((section) => section.type === "options");
   const actions = options?.type === "options" ? options.items.map((item) => item.actions?.[0]?.kind === "SEND" ? item.actions[0].message : null) : [];
   assert.deepEqual(actions, [null, "اشترك في Go", null], "only a priced, non-current paid tier offers review");
-  assert.ok(!html.includes("IMAGE") && !html.includes("الصور"), "zero allowances are not advertised");
+  assert.ok(!html.includes("المحادثات الذكية") && !html.includes("100,000"), "quotas are not shown on the plan cards");
+  assert.equal(count(html, "مكالمات ورسائل صوتية أطول"), 3, "each plan says what it gives in words");
+});
+
+test("plans: with Go and Pro both on sale the card is valid, both can be bought and one stands out", () => {
+  const surface = valid(plansSurface({ ...plans, tiers: [plans.tiers[0]!, plans.tiers[1]!, tier("BUSINESS_PRO", "Pro", "20.00 USD لكل 30 يومًا")] }));
+  const options = surface.sections.find((section) => section.type === "options");
+  const actions = options?.type === "options" ? options.items.flatMap((item) => item.actions ?? []) : [];
+  assert.deepEqual(actions.map((action) => [action.kind === "SEND" && action.message, action.kind === "SEND" && action.emphasis]), [["اشترك في Go", "PRIMARY"], ["اشترك في Pro", "SECONDARY"]]);
 });
 
 test("usage: meters from quota records, limits stated as provisional", () => {

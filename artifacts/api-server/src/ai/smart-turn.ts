@@ -1,4 +1,5 @@
 import { isReadOnlyAgentLoopEnabled, isSafeReadOnlyTool, MAX_AGENT_HOPS } from "./read-only-agent-loop";
+import { quotaOfferView } from "../lib/paid-extras";
 import { throwIfTurnCancelled, TurnCancelledError } from "./turn-cancel";
 import { operationStateFor } from "./operation-state";
 import { normalizeMarketplaceText } from "./arabic-normalization";
@@ -1538,6 +1539,8 @@ export async function usageRefusalTurn(refusal: AiUsageRefusal, owner: AiUsageOw
   const advisor = planAdvisorEnabled();
   const planRecommendation = advisor ? await planCardForRefusal(refusal, owner) : undefined;
   const hint = await planHintState(conversationId, market);
+  // An account at its limit sees what it can buy at once, as buttons.
+  const quotaOffer = owner.kind === "USER" && refusal.reason !== "DUPLICATE_IN_FLIGHT" && refusal.reason !== "ALREADY_PROCESSED" ? await quotaOfferView(owner.userId, market).catch(() => undefined) : undefined;
   return adviceTurn(
     usageLimitMessage(refusal, summary, advisor ? { ...hint, planHintAlreadyShown: true } : hint),
     {
@@ -1546,6 +1549,7 @@ export async function usageRefusalTurn(refusal: AiUsageRefusal, owner: AiUsageOw
       modelStatus: "USAGE_LIMIT",
       usageLimit: { reason: refusal.reason, resource: refusal.resource, renewsAt: refusal.renewsAt.toISOString() },
       ...(planRecommendation ? { planRecommendation } : {}),
+      ...(quotaOffer ? { quotaOffer } : {}),
     },
     { ownerId },
   );

@@ -15,6 +15,7 @@ import type { marketFor } from "../lib/markets";
 import { categorySchema, listMarketplaceCategories } from "../lib/marketplace-categories";
 import { createListingForActor } from "../routes/marketplace";
 import { listingStoredPhotos, publicPhoneOf } from "../lib/publication-requirements";
+import { listingQuotaOffer } from "../lib/paid-extras";
 import { acceptedPaymentsLabel } from "../lib/accepted-payments";
 
 function sameNumber(typed: string | undefined, account: string | null, marketId: string) {
@@ -358,7 +359,9 @@ export async function executeDraftActionTurn(input: {
           : "لم يُنشر الإعلان؛ بقيت المسودة كما هي. عدّلها أو اطلب مراجعة جديدة عندما تكون جاهزًا.",
       );
     if (outcome.status === "REVIEW_REQUIRED") return reviewTurn(input, read!.draft!, outcome.review.actionId, "تغيّرت المسودة منذ المراجعة. ");
-    return sellTurn(read?.draft ?? {}, "review", `لم يُنشر الإعلان: ${outcome.message}`);
+    // Out of listings this month: what can be bought comes with the refusal, as buttons.
+    const quotaOffer = await listingQuotaOffer(actorId, input.market).catch(() => undefined);
+    return sellTurn(read?.draft ?? {}, "review", `لم يُنشر الإعلان: ${outcome.message}`, quotaOffer ? { quotaOffer } : {});
   }
 
   // ── «انشره» again on a draft that is already published: say so; never publish twice.

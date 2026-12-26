@@ -165,6 +165,13 @@ export function usageCardPrompt(view: UsageCardView, question: "SUMMARY" | "RENE
   return lines.join("\n");
 }
 
+/** What each plan gives, in words. The quotas behind them stay enforced by the server and appear in «استهلاكي». */
+export const PLAN_BENEFITS = {
+  FREE: ["محادثات ذكية كل يوم", "بيع وشراء وتفاوض داخل المحادثة", "انشر إعلاناتك بصورة ورسالة واحدة"],
+  BUSINESS_GO: ["محادثات أكثر مع جاسم كل شهر", "مكالمات ورسائل صوتية أطول", "إعلانات أكثر لمنتجاتك", "بحث أوسع في الويب عن أفضل سعر"],
+  BUSINESS_PRO: ["أعلى سعة لجاسم في كل شيء", "أطول وقت للمكالمات الصوتية", "أكبر عدد من الإعلانات لمتجرك", "مهام ذكية متعددة الخطوات", "نبض السوق وتحليل حملاتك"],
+} as const;
+
 export async function plansCardView(actorId: string, market: CardMarket) {
   const [policy, plans, summary, overview] = await Promise.all([
     aiUsagePolicyFor(market),
@@ -181,6 +188,7 @@ export async function plansCardView(actorId: string, market: CardMarket) {
       current: summary.tier === tier,
       priceLabel: tier === "FREE" ? "مجانًا" : plan ? `${plan.priceLabel} لكل ${plan.durationDays} يومًا` : null,
       priceConfigured: tier === "FREE" || Boolean(plan),
+      benefits: [...PLAN_BENEFITS[tier]],
       planId: plan?.id,
       allowances: AI_USAGE_RESOURCES.map((resource) => ({ key: resource, label: AI_RESOURCE_LABELS[resource], value: policy.tiers[tier].requests[resource] })),
       tokens: policy.tiers[tier].tokens,
@@ -202,7 +210,9 @@ export async function plansCardView(actorId: string, market: CardMarket) {
             ? "الفوترة الحقيقية غير متصلة. في بيئة التطوير يمكن تجربة التفعيل من رصيد تجريبي فقط (TEST_NO_TRANSFER) دون تحويل أموال."
             : "الفوترة غير متصلة بعد؛ لا يمكن تفعيل باقة مدفوعة الآن، ولن يُخصم أي مبلغ.",
         },
-    renewalNote: "لا تجديد تلقائي؛ تنتهي الباقة المدفوعة بنهاية فترتها وتعود حصتك إلى المجاني.",
+    renewalNote: subscriptionBillingStatus().connected
+      ? "يتجدد الاشتراك كل شهر حتى تلغيه، وتبقى باقتك حتى نهاية الفترة المدفوعة."
+      : "لا تجديد تلقائي؛ تنتهي الباقة المدفوعة بنهاية فترتها وتعود حصتك إلى المجاني.",
     // D1: the three public plans as the server defines them (price, eligibility, status).
     publicPlans: overview.plans.map((plan) => ({
       planCode: plan.planCode,
@@ -230,9 +240,8 @@ export function plansCardPrompt(view: PlansCardView, focus?: "BUSINESS_GO" | "BU
       : `لم يُعتمد سعر ${tier.label} بعد في سوقك، لذلك لا يمكن الاشتراك فيها الآن. ${view.sameCapabilities}`;
   }
   return [
-    ...view.tiers.map((tier) => `• ${tier.label}${tier.current ? " (باقتك الحالية)" : ""}: ${tier.priceConfigured ? tier.priceLabel : "السعر غير معتمد بعد"} — المحادثات الذكية ${tier.allowances.find((item) => item.key === "TEXT_REQUEST")!.value} ${tier.periodLabel}.`),
+    ...view.tiers.map((tier) => `• ${tier.label}${tier.current ? " (باقتك الحالية)" : ""}: ${tier.priceConfigured ? tier.priceLabel : "السعر غير معتمد بعد"} — ${tier.benefits.join("، ")}.`),
     view.sameCapabilities,
-    ...(view.provisional ? ["الحدود المعروضة مؤقتة وغير معتمدة نهائيًا."] : []),
   ].join("\n");
 }
 

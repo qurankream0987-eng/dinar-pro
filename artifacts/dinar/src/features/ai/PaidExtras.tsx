@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
@@ -34,11 +34,54 @@ export function PaidExtras({ extras, active, onSend }: { extras: Extras; active:
           <p className="text-sm text-muted-foreground">{offer.includes}. {offer.validity}. دفعة واحدة لا تتجدد.</p>
           {page?.product === offer.product
             ? <a className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={page.url} target="_blank" rel="noopener noreferrer">أكمل الدفع عبر {page.provider}</a>
-            : active && <Button size="sm" variant="secondary" disabled={Boolean(busy)} onClick={() => void open(offer.product)}>{busy === offer.product ? "جارٍ فتح الدفع…" : "شراء"}</Button>}
+            : active && <Button size="sm" variant="gold" disabled={Boolean(busy)} onClick={() => void open(offer.product)}>{busy === offer.product ? "جارٍ فتح الدفع…" : offer.product === "VOICE_TOPUP" ? "اشترِ الباقة" : "اشترِ الآن"}</Button>}
         </div>
       ))}
-      {extras.suggestion && <div className="space-y-2 border-t border-border pt-3"><p>{extras.suggestion}</p>{active && onSend && <Button size="sm" onClick={() => onSend("اشترك في Pro")}>مراجعة Pro</Button>}</div>}
+      {extras.suggestion && <div className="space-y-2 border-t border-border pt-3"><p>{extras.suggestion}</p>{active && onSend && <Button size="sm" onClick={() => onSend("اشترك في Pro")}>اشترك في Pro</Button>}</div>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </section>
+  );
+}
+
+export type QuotaOffer = { offers: Extras["offers"]; upgrades: string[] };
+export const isQuotaOffer = (value: unknown): value is QuotaOffer =>
+  Boolean(value && typeof value === "object" && Array.isArray((value as QuotaOffer).offers) && Array.isArray((value as QuotaOffer).upgrades));
+
+/** Shown when an allowance ends: the top-up to buy, and the plans above the account's own. */
+export function QuotaOfferCard({ offer, active, onSend }: { offer: QuotaOffer; active: boolean; onSend?: (text: string) => void }) {
+  if (!offer.offers.length && !offer.upgrades.length) return null;
+  return (
+    <div className="max-w-xl" data-testid="quota-offer">
+      {offer.offers.length > 0 && <PaidExtras extras={{ offers: offer.offers }} active={active} onSend={onSend} />}
+      {offer.upgrades.length > 0 && active && onSend && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {offer.upgrades.map((plan) => <Button key={plan} size="sm" variant={offer.offers.length ? "secondary" : "gold"} onClick={() => onSend(`اشترك في ${plan}`)} data-testid={`quota-upgrade-${plan}`}>اشترك في {plan}</Button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const QUOTA_ENDED = "jassim-quota-ended";
+/** Tells the composer that a voice request was refused because the plan's allowance ended. */
+export function noteQuotaEnded(cause: unknown) {
+  const error = cause as { code?: unknown; data?: { code?: unknown } } | undefined;
+  if ([error?.code, error?.data?.code].some((code) => code === "PLAN_LIMIT" || code === "USER_ALLOWANCE_EXHAUSTED")) window.dispatchEvent(new Event(QUOTA_ENDED));
+}
+
+/** Above the composer after a refused call or voice message. */
+export function VoiceQuotaOffer({ onSend }: { onSend: (text: string) => void }) {
+  const [offer, setOffer] = useState<QuotaOffer>();
+  useEffect(() => {
+    const show = () => void api("/account/quota-offer").then((value) => { if (isQuotaOffer(value)) setOffer(value); }, () => undefined);
+    window.addEventListener(QUOTA_ENDED, show);
+    return () => window.removeEventListener(QUOTA_ENDED, show);
+  }, []);
+  if (!offer || (!offer.offers.length && !offer.upgrades.length)) return null;
+  return (
+    <div className="basis-full px-3 pb-3">
+      <QuotaOfferCard offer={offer} active onSend={(text) => { setOffer(undefined); onSend(text); }} />
+      <Button size="sm" variant="ghost" onClick={() => setOffer(undefined)}>ليس الآن</Button>
+    </div>
   );
 }

@@ -1,4 +1,5 @@
 import { startOpsWatch } from "./lib/ops-watch";
+import { reportPaymentReadiness } from "./lib/sandbox-payments";
 import app from "./app";
 import { remindPendingConfirmations, sendClosureReminders } from "./lib/order-closure";
 import { logger } from "./lib/logger";
@@ -164,6 +165,7 @@ startOpsWatch();
 
 let stopSearchIndexMaintenance: (() => void) | undefined;
 let stopNotificationEmailWorker: (() => void) | undefined;
+void reportPaymentReadiness();
 const server = app.listen(port, (err) => {
   if (err) {
     logger.error({ err }, "Error listening on port");

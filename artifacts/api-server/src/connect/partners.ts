@@ -1827,7 +1827,7 @@ export async function discoverConnectCatalog(
           providerId: row.partner.id,
           targetId: row.offer.id,
           intent: "VIEW_ON_PROVIDER",
-          label: `افتح ${row.offer.title.slice(0, 40)} لدى ${row.business.displayName.slice(0, 30)}`,
+          label: `شراء من ${row.business.displayName.slice(0, 40)}`,
         },
       ],
       disclosure: `الشراء والدفع خارج جاسم. ${row.integration.mode === "SIMULATION_ONLY" ? "هذا تكامل اختبار وليس عملية شراء أو عمولة حقيقية. " : ""}لا تُستحق عمولة من مجرد فتح الرابط؛ يلزم اتفاق مقبول وتحويل موثّق.`,

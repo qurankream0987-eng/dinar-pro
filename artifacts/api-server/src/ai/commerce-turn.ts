@@ -52,6 +52,7 @@ import {
   businessPlans,
   getBusinessStatus,
   reviewBusinessSubscription,
+  reviewProviderSubscription,
   subscribeBusiness,
 } from "../lib/business";
 import { approximate, insightView, marketPulse, type PulseMode } from "../lib/market-pulse";
@@ -609,9 +610,13 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
         break;
       }
       case "BUSINESS_PLAN_REVIEW": {
-        if (state.action?.type === "SUBSCRIBE") payload.review = await reviewBusinessSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId });
+        if (state.action?.type === "SUBSCRIBE" && subscriptionBillingStatus().connected) {
+          payload.review = await reviewProviderSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId, providerName: subscriptionProviderName() });
+          payload.providerPayment = { providerKey: subscriptionBillingStatus().providers[0] ?? "provider", displayName: subscriptionProviderName(), note: `${subscriptionTaxNote()} الدفع في صفحة ${subscriptionProviderName()}، ولا يرى جاسم بيانات بطاقتك.` };
+        } else if (state.action?.type === "SUBSCRIBE") payload.review = await reviewBusinessSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId });
         else payload.plans = await businessPlans(market);
-        payload.status = await getBusinessStatus(actorId, market);
+        // The provider review states its own renewal; the free account's status would contradict it.
+        if (!payload.providerPayment) payload.status = await getBusinessStatus(actorId, market);
         break;
       }
       case "BUSINESS_STATUS":
@@ -1426,7 +1431,7 @@ async function aiUsageAndPlansTurn(text: string, actorId: string, market: Market
       return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", planFocus: named }, [], `باقتك الحالية أعلى من ${tier.label}. لا يوجد تخفيض أثناء الفترة؛ تعود حصتك تلقائيًا إلى ما يناسب اشتراكك عند انتهائه. لم يتغير شيء.`, actorId, market);
     if (!tier.priceConfigured || !tier.planId)
       return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", planFocus: named }, [], `لم يُعتمد سعر ${tier.label} بعد في سوقك، لذلك لا يمكن الاشتراك فيها الآن. لم يتغير شيء ولم يُخصم أي مبلغ.`, actorId, market);
-    if (!view.billing.simulationAvailable)
+    if (view.billing.status !== "CONNECTED" && !view.billing.simulationAvailable)
       return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS", planFocus: named }, [], `${view.billing.note} لم يتغير شيء.`, actorId, market);
     return businessReview(actorId, market, tier.planId, "الفوترة الحقيقية غير متصلة؛ هذا تفعيل تجريبي من رصيد تجريبي (TEST_NO_TRANSFER) دون تحويل أموال.");
   }

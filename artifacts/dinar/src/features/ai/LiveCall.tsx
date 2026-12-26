@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { type LiveChat, type LiveHandle, type LivePhase, startCall } from "./live-call";
 import { LiveOrb } from "./LiveOrb";
+import { noteQuotaEnded } from "./PaidExtras";
 import { stopReading } from "./voice-output";
 import "./live-call.css";
 
@@ -42,6 +43,7 @@ export function LiveCall({ chat, searching, searchingWeb, small, muted, onClose 
       .then((started) => { if (gone) return started.end(); handle.current = started; started.mute(mute.current); })
       .catch((error: { name?: string; status?: number; message?: string }) => {
         if (gone) return;
+        noteQuotaEnded(error);
         onClose(error?.name === "NotAllowedError" ? "المكالمة تحتاج إذن الميكروفون. فعّله من إعدادات المتصفح ثم حاول."
           : error?.name === "NotFoundError" ? "لم نجد ميكروفونًا في هذا الجهاز."
           : error?.status ? error.message! : "تعذر بدء المكالمة الآن. حاول بعد قليل.");
