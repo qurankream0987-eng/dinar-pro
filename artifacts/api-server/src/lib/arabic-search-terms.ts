@@ -185,16 +185,18 @@ export function textMatchesToken(text: string, token: string): boolean {
 }
 
 /**
- * 0 when the title is about the thing asked for; 1 when it only comes with it («ساعة مع سماعات»),
- * is made for it («حامل للسماعات»), or is mentioned elsewhere in the listing. Order only: nothing is hidden.
+ * Where the title puts the thing asked for: "ITEM" when it is about it; "WITH" when the thing only comes
+ * with another («ساعة مع سماعات») or another is made for it («حامل للسماعات»); "ABSENT" when unnamed there.
  */
-export function titleTier(title: string, tokens: readonly string[]): 0 | 1 {
+export function titleRole(title: string, tokens: readonly string[]): "ITEM" | "WITH" | "ABSENT" {
   const head = tokens.find((token) => !DESCRIPTIVE.test(token));
-  if (!head) return 0;
+  if (!head) return "ITEM";
   const main = title.split(/\s(?:مع|with|شامل|شامله|هديه|هدية)\s|\+/u)[0]!;
   const words = main.split(/\s+/u).filter((word) => /^ل/u.test(head) || !/^لل?/u.test(word) || !tokenVariants(word).some((form) => form !== word && tokenVariants(head).includes(form)));
-  return textMatchesToken(words.join(" "), head) ? 0 : 1;
+  return textMatchesToken(words.join(" "), head) ? "ITEM" : textMatchesToken(title, head) ? "WITH" : "ABSENT";
 }
+/** Order only, nothing is hidden: what merely comes with the thing asked for goes after the thing itself. */
+export const titleTier = (title: string, tokens: readonly string[]): 0 | 1 => (titleRole(title, tokens) === "WITH" ? 1 : 0);
 
 /** Features a seller may leave out of a title; without a match the item itself is shown, and the reply says so. */
 const FEATURE = /^(?:ال)?(?:بلوتوث|bluetooth|لاسلكي[هة]?|wireless|سلكي[هة]?|ذكي[هة]?|رياضي[هة]?|محمول[هة]?|قابل[هة]?)$/u;

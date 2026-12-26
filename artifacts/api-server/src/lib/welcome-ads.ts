@@ -20,7 +20,7 @@
  */
 import { seasonAt } from "./ads/seasons";
 import { normalizeSearch } from "../ai/search-context";
-import { itemTokens, titleTier } from "./arabic-search-terms";
+import { itemTokens, titleRole } from "./arabic-search-terms";
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, inArray, isNull, lte, ne } from "drizzle-orm";
 import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
@@ -377,7 +377,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       if (stopped.has(row.offer.id)) continue;
       // Already in the results on screen: the same product is never shown a second time as an ad.
       if (shownIds.has(row.offer.id)) continue;
-      if (words.length && titleTier(normalizeSearch(String(row.offer.data.title ?? "")), words) !== 0) continue;
+      if (words.length && titleRole(normalizeSearch(String(row.offer.data.title ?? "")), words) !== "ITEM") continue;
       if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
       // Hero and sidebar show the product image: a listing without a photo is not shown there.
       if (!listingImage(row.offer.data as { imageUrl?: unknown; imageUrls?: unknown })) continue;

@@ -163,7 +163,7 @@ test("DEMO-02 every ad is served, labelled as a demo; an admin removes and resto
     assert.equal((await db.select().from(birdCampaigns).where(and(eq(birdCampaigns.sellerId, DEMO_SELLER_ID), eq(birdCampaigns.status, "ACTIVE")))).length, 0);
     await ensureDemoMarket();
     assert.equal(await published(), 0, "a restart does not bring them back");
-    assert.match((await say("أضف المنتجات التجريبية")).body, /أضفت المنتجات التجريبية \(33\)/u);
+    assert.match((await say("أضف المنتجات التجريبية")).body, /أضفت المنتجات التجريبية \(45\)/u);
     assert.equal(await published(), DEMO_COUNT);
   } finally {
     for (const key of Object.keys(staging)) delete process.env[key];

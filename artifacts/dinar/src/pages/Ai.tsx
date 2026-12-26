@@ -41,7 +41,7 @@ import {
 } from "@/features/ai/ConversationHistory";
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
-import { HeroSponsored, SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
+import { HeroSponsored, SidebarSponsored, SponsoredStrip } from "@/features/ai/DisplaySponsored";
 import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
 import { NewOrderStrip } from "@/features/ai/DirectOrderCard";
 import { DeliveryJobs } from "@/features/ai/OrderCarrier";
@@ -414,6 +414,21 @@ export default function AiPage() {
   }, [visibleConversations]);
   const activeConversation = detail.data;
   const messages = localMessages ?? activeConversation?.messages ?? [];
+  // What the ads read: the newest results on screen (their words, their listings, and whether an ad is among them).
+  const onScreen = useMemo(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1)
+      for (const block of messages[index]!.blocks ?? []) {
+        const listings = block.type === "LISTING_RESULTS" ? ((block.payload.listings ?? []) as Listing[]) : [];
+        if (listings.length)
+          return {
+            key: String(block.payload.resultSetId ?? messages[index]!.id),
+            search: (block.payload.searchState as { search?: string } | undefined)?.search || undefined,
+            listingIds: listings.map((listing) => listing.id),
+            hasAd: listings.some((listing) => (listing as { isSponsored?: boolean }).isSponsored),
+          };
+      }
+    return undefined;
+  }, [messages]);
   const showWelcome =
     messages.length === 0 && !detail.isLoading && !detail.isError;
   const visibleMessages = messages.slice(-visibleMessageCount);
@@ -537,7 +552,13 @@ export default function AiPage() {
         return;
       }
       handoffDecidedFor.current = undefined;
-      if (loadedGuestMarket.current !== market.id) {
+      if (loadedGuestMarket.current && loadedGuestMarket.current !== market.id && localMessages?.length) {
+        // The visitor changed market: their words stay on screen; what was searched in the other
+        // market (results, the pending purchase) does not follow them.
+        loadedGuestMarket.current = market.id;
+        guestContext.current = {};
+        authIntent.current = null;
+      } else if (loadedGuestMarket.current !== market.id) {
         loadedGuestMarket.current = market.id;
         const restored = restoreGuestConversation(
           sessionStorage.getItem(GUEST_HANDOFF_KEY),
@@ -726,6 +747,7 @@ export default function AiPage() {
       !(previousScope.current === `guest:${market.id}` && user) &&
       !restoringTargetedHandoff &&
       !resumingGuestMarket &&
+      !(previousScope.current.startsWith("guest:") && scope.startsWith("guest:")) &&
       !movedWithMarketSwitch
     ) {
       setActiveId(undefined);
@@ -1093,14 +1115,17 @@ export default function AiPage() {
       const opensAuthCard = (response.blocks ?? []).some(
         (block: AiUiBlock) => block.type === "SURFACE" && block.payload.surface === "AUTH",
       );
+      const chosenListingId = (response.blocks ?? []).find((block: AiUiBlock) => block.type === "SURFACE" && block.payload.surface === "AUTH")
+        ?.payload.resourceIds?.[0] as string | undefined;
       authIntent.current =
         response.requiresAuth === true && isSafeGuestHandoffText(text)
           ? {
               messageId: entry.id,
               marketId: targetMarketId,
               message: text,
-              ...(requestContext.resourceIds?.length === 1
-                ? { listingId: requestContext.resourceIds[0] }
+              // The server names the listing a request was about («اشتري العرض 3»).
+              ...(chosenListingId ?? (requestContext.resourceIds?.length === 1 ? requestContext.resourceIds[0] : undefined)
+                ? { listingId: chosenListingId ?? requestContext.resourceIds![0] }
                 : {}),
             }
         : opensAuthCard && authIntent.current?.marketId === targetMarketId
@@ -1152,11 +1177,13 @@ export default function AiPage() {
             ? { searchState: response.searchState }
             : {}),
         };
+      // The market card, the sign-in card and a comparison answer a request about the same results:
+      // those results stay the ones «العرض 3» counts in.
       else if (
         responseBlocks.some(
           (block) =>
             block.type === "SURFACE" &&
-            block.payload.surface === "MARKET_SELECTOR",
+            ["MARKET_SELECTOR", "AUTH", "COMPARISON"].includes(String(block.payload.surface)),
         )
       )
         guestContext.current = requestContext;
@@ -2904,7 +2931,7 @@ export default function AiPage() {
                 </div>
               )}
             </div>
-            <SidebarSponsored conversationId={activeId} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />
+            <SidebarSponsored conversationId={activeId} onScreen={onScreen} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />
             <div className="ai-sidebar-footer">
               {navItems.length > 0 && (
                 <nav className="ai-sidebar-management" aria-label="إدارة جاسم">
@@ -3056,9 +3083,8 @@ export default function AiPage() {
                 {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs /></>}
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
-                <TopBarSponsored conversationId={activeId ?? undefined} />
-                {/* One shelf, four shapes: featured store, store boost, category, seasonal. */}
-                <SponsoredShelf conversationId={activeId ?? undefined} />
+                {/* One paid strip at most: the top bar or one shape of the shelf. */}
+                <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} />
                 <div
                   ref={conversationViewportRef}
                   role="log"
@@ -3120,7 +3146,7 @@ export default function AiPage() {
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
                   >
-                    <HeroSponsored />
+                    <HeroSponsored onScreen={onScreen} />
                     {hasOlderMessages && (
                       <button
                         type="button"

@@ -1251,10 +1251,9 @@ body:has(.dinar-chatgpt) {
   white-space: nowrap;
 }
 .dinar-chatgpt .ai-result-map-link:hover { color: var(--chat-ink); text-decoration: underline; }
+.dinar-chatgpt .ai-carousel-controls { display: flex; justify-content: center; gap: 12px; }
+@media (hover: none) { .dinar-chatgpt .ai-carousel-controls { display: none; } }
 .dinar-chatgpt .ai-carousel-arrow {
-  position: absolute;
-  z-index: 6;
-  top: 78px;
   display: inline-flex;
   width: 40px;
   height: 40px;
@@ -1269,9 +1268,6 @@ body:has(.dinar-chatgpt) {
 }
 .dinar-chatgpt .ai-carousel-arrow:hover { border-color: rgb(var(--chat-gold) / .6); background: var(--chat-surface-2); }
 .dinar-chatgpt .ai-carousel-arrow:focus-visible { outline: 2px solid rgb(var(--chat-gold)); outline-offset: 2px; }
-.dinar-chatgpt .ai-carousel-arrow.is-forward { inset-inline-end: -6px; }
-.dinar-chatgpt .ai-carousel-arrow.is-back { inset-inline-start: -6px; }
-@media (hover: none) { .dinar-chatgpt .ai-carousel-arrow { display: none; } }
 /* The wide context panel already lists the current criteria. */
 @media (min-width: 1350px) {
   .dinar-chatgpt .ai-layout[data-has-context="true"][data-context-open="true"] .ai-inline-refinements { display: none; }

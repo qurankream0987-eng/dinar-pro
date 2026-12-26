@@ -634,6 +634,8 @@ function ResultCarousel({ resultSetId, children }: { resultSetId: string; childr
       >
         {children}
       </div>
+      {/* Below the cards, never over them: an arrow on top hid the main button's name. */}
+      {(edges.back || edges.forward) && <div className="ai-carousel-controls">
       {edges.back && (
         <button type="button" className="ai-carousel-arrow is-back" aria-label="النتائج السابقة" onClick={() => step(-1)}>
           <ChevronRight size={20} aria-hidden />
@@ -644,6 +646,7 @@ function ResultCarousel({ resultSetId, children }: { resultSetId: string; childr
           <ChevronLeft size={20} aria-hidden />
         </button>
       )}
+      </div>}
     </div>
   );
 }
@@ -1354,6 +1357,7 @@ function ResultBlock({
   if (block.type !== "LISTING_RESULTS" || block.version !== 1)
     return null;
   const resourceIds = block.payload.resourceIds ?? listings.map((listing) => listing.id);
+  const selectedPosition = selected ? (resourceIds as string[]).indexOf(selected) + 1 : 0;
   const organicListings = listings.filter((listing) => !listing.isSponsored);
   const adListings = listings.filter((listing) => listing.isSponsored);
   const renderResult = (listing: Listing, index: number) => {
@@ -1553,7 +1557,7 @@ function ResultBlock({
                 : "وجدت لك هذه الخيارات"}
         </p>
         <span className="num text-xs text-muted-foreground">
-          {organicListings.length} {organicListings.length === 1 ? "نتيجة" : "نتائج"}
+          {organicListings.length} {organicListings.length === 1 || organicListings.length > 10 ? "نتيجة" : "نتائج"}
           {listings.length > 1 && block.payload.presentation !== "DETAILS" && <span data-testid="ai-results-more"> · اسحب للمزيد</span>}
         </span>
       </div>
@@ -1607,20 +1611,30 @@ function ResultBlock({
             surface="LISTING"
             resourceId={selected}
             onBack={() => setSelected(undefined)}
-            // Conversation commands only for the listing the server put in focus («العرض الذي اخترته»);
-            // a card opened locally is not the conversation's focus.
+            // The listing the server put in focus takes the commands as they are; a card opened locally
+            // is not the conversation's focus, so its commands name its number in these results.
             onSend={
               activeResults &&
               block.payload.presentation === "DETAILS" &&
               selected === (block.payload.listings?.[0] as Listing | undefined)?.id
                 ? onSend
-                : undefined
+                : activeResults && onSend && selectedPosition > 0
+                  ? (message) => onSend(aboutResult(message, selectedPosition))
+                  : undefined
             }
           />
         </div>
       )}
     </section>
   );
+}
+
+/** A command from a card opened in the results, said about that result's number. */
+function aboutResult(message: string, position: number): string {
+  if (message === "اشتري هذا") return `اشتري العرض ${position}`;
+  if (message === "قدّم عرض سعر") return `قدّم عرض سعر على الإعلان رقم ${position}`;
+  if (message === "اطلب تسعيرة" || message === "اطلب آخر سعر") return conversationActionMessage("REQUEST_BEST_PRICE", { position });
+  return `تواصل مع بائع العرض ${position}`;
 }
 
 const MessageTurn = memo(function MessageTurn({

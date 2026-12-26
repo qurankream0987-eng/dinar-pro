@@ -48,7 +48,7 @@ async function register(label: string) {
   return { cookie: u.cookie, id: u.data.user.id as string };
 }
 
-test("BATCH1 browser: organic page then a separate labelled ad unit (P2); TOP_BAR card in the conversation (P5) — 390 and 1440, RTL", async () => {
+test("BATCH1 browser: organic page then a separate labelled ad unit (P2), and no strip above results that carry an ad; TOP_BAR card in a conversation without one (P5) — 390 and 1440, RTL", async () => {
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
   // P5 fixture: one running TOP_BAR campaign (no payment: a simulation-captured row, as in top-bar-placement).
   await db.insert(promotionProducts).values({

@@ -970,7 +970,7 @@ const GUEST_SELL_REQUEST =
 const GUEST_BUY_INTENT =
   /(?:^|\s)(?:ابي|ابغى|اريد|بدي|احتاج)\s*(?:ان\s*)?(?:اشتري|شراء|اطلب)|(?:^|\s)(?:اشتري|شراء|اطلب)(?=\s|$)/u;
 const GUEST_NEGOTIATION_OFFER_INTENT =
-  /^(?:ارسل|ارسله|قدم)\s+(?:العرض|عرض|عرضي|عرضا)(?:\s|$)|(?:^|\s)(?:قله|قلها|قول\s+له|قول\s+لها)\s*(?:اعطيه|أعطيه|اعطيها|أعطيها|اعرض\s+عليه|أعرض\s+عليه)\s*\d+(?:[.,]\d+)?|(?:^|\s)(?:اعطيه|أعطيه|اعطيها|أعطيها)\s*\d+(?:[.,]\d+)?/u;
+  /^(?:اطلب|اطلب\s+لي)\s+(?:تسعير[هة]|(?:اخر|افضل)\s+سعر)(?:\s|$)|^(?:ارسل|ارسله|قدم)\s+(?:العرض|عرض|عرضي|عرضا)(?:\s|$)|(?:^|\s)(?:قله|قلها|قول\s+له|قول\s+لها)\s*(?:اعطيه|أعطيه|اعطيها|أعطيها|اعرض\s+عليه|أعرض\s+عليه)\s*\d+(?:[.,]\d+)?|(?:^|\s)(?:اعطيه|أعطيه|اعطيها|أعطيها)\s*\d+(?:[.,]\d+)?/u;
 const GUEST_PRIVATE_SURFACES = new Set([
   "ORDERS",
   "ORDER",
@@ -1370,14 +1370,15 @@ router.post("/ai/preview", async (req, res) => {
     resultPosition(message) !== undefined ||
     parseStructuredSearch(message, previousState ?? { search: previous ?? "", filters: [] }) !== undefined;
   // «حذاء رياضي», «هاتف»: a visitor who types only a product gets the listings themselves, with no model call.
-  const bareWords = itemTokens(normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").split(/\s+/u).filter(Boolean));
+  // «رخيصة» orders the results; it is not a word to look for.
+  const bareWords = itemTokens(normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").split(/\s+/u).filter((word) => word && !/^رخيص[هة]?$/u.test(word)));
   const bareProduct =
     !guestSurface && !sellerAdviceQuestion && marketAvailable && !/[؟?]/u.test(message) &&
     bareWords.length > 0 && bareWords.length <= 4 &&
-    !isRequestOnly(bareWords) && !isDescriptiveOnly(bareWords) && !isVagueRequest(message) &&
+    !isRequestOnly(bareWords) && !isVagueRequest(message) &&
     !GUEST_SELLER_INTENT.test(normalizeSearch(message)) &&
     ((await listMarketplaceCategories()).some((category) => bareWords.length === 1 && category.aliases.some((alias) => normalizeSearch(alias) === bareWords[0])) ||
-      (await searchMarketplaceListings(market, { search: bareWords.join(" "), conversational: true, sponsoredPlacement: false, limit: 1 })).length > 0);
+      (!isDescriptiveOnly(bareWords) && (await searchMarketplaceListings(market, { search: bareWords.join(" "), conversational: true, sponsoredPlacement: false, limit: 1 })).length > 0));
   const generalTurn =
     sellerAdviceQuestion ||
     (!guestSurface && !bareProduct &&
@@ -1719,7 +1720,7 @@ router.post("/ai/preview", async (req, res) => {
     body: dropped
       ? `لم أجد ما يذكر «${dropped.join(" ")}»، وهذه أقرب العروض لبقية طلبك.`
       : listings.length
-      ? `وجدت ${countAr(listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في سوقك.`
+      ? `وجدت ${countAr(listings.filter((listing) => !listing.isSponsored).length || listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في سوقك.`
       : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن. جرّب اسمًا آخر أو وصفًا أقصر. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`,
     blocks: [
       {
