@@ -1,3 +1,4 @@
+import { DirectOrderForm } from "@/features/ai/DirectOrderCard";
 import { isVoiceSettings, type VoiceSettings, VoiceSettingsCard } from "./VoiceSettingsCard";
 import type { PolicyReview } from "./PolicyReviewPanel";
 import { normalizeMemory } from "./memory-types";
@@ -294,10 +295,12 @@ function Workflow({
   selectedListingId,
   draftStep,
   authMode,
+  resultSetId,
   onSend,
   onBack,
 }: {
   surface: string;
+  resultSetId?: string;
   authMode?: "LOGIN" | "REGISTER";
   resourceIds?: string[];
   resourceId?: string;
@@ -329,6 +332,13 @@ function Workflow({
   useEffect(() => {
     if (surface === "CART" && user) void refreshFromServer();
   }, [surface, user?.id, refreshFromServer]);
+  // «شراء» on one listing: the direct-order card (DINAR_DIRECT_ORDERS), tied to this message.
+  if (surface === "CHECKOUT" && resourceId && resultSetId && user)
+    return (
+      <div className="ai-workflow mt-3 rounded-xl border border-border bg-background" data-card-frame="order">
+        <DirectOrderForm listingId={resourceId} cardRef={resultSetId} />
+      </div>
+    );
   if (surface === "ORDER_TRACKING" && resourceId)
     return (
       <Suspense fallback={<SurfaceLoading />}>
@@ -1023,7 +1033,7 @@ function ResultBlock({
   );
   const [marketSelectionBusy, setMarketSelectionBusy] = useState(false);
   const [marketSelectionError, setMarketSelectionError] = useState("");
-  const { market, markets } = useAccount();
+  const { market, markets, directOrders } = useAccount();
   const selectMarket = async (marketId: string, resumeMessageId: string) => {
     if (!onSelectMarket || marketSelectionBusy) return;
     setMarketSelectionBusy(true);
@@ -1334,6 +1344,7 @@ function ResultBlock({
             selectedListingId={block.payload.resourceId}
             draftStep={block.payload.draftStep}
             authMode={block.payload.authMode}
+            resultSetId={block.payload.resultSetId}
             onSend={onSend}
           />
         )}
@@ -1361,6 +1372,8 @@ function ResultBlock({
               ? "تفاصيل الخدمة"
               : "عرض التفاصيل";
           // The purchase is agreed with the seller directly; Jassim takes no payment for it.
+          // A priced product in stock is ordered in the conversation; anything else contacts the seller.
+          const ordersHere = directOrders && offerDirectPurchase(listing) && stock.tone !== "out" && ["PICKUP", "DELIVERY"].includes(listing.fulfilmentType);
           const buyLabel = !offerDirectPurchase(listing) || stock.tone === "out" ? "تواصل" : listing.fulfilmentType === "SERVICE" ? "احجز" : "شراء";
           const addLabel =
             listing.fulfilmentType === "SERVICE"
@@ -1458,10 +1471,10 @@ function ResultBlock({
                   <Button
                     className="min-w-0"
                     variant="gold"
-                    onClick={() => onSend(`تواصل مع بائع العرض ${resultIndex + 1}`)}
+                    onClick={() => onSend(`${ordersHere ? "اشتري العرض" : "تواصل مع بائع العرض"} ${resultIndex + 1}`)}
                     data-testid={`button-contact-seller-${listing.id}`}
-                    aria-label={`${buyLabel}: ${listing.title}، تواصل مع البائع`}
-                    title="الشراء مباشرة من البائع"
+                    aria-label={ordersHere ? `شراء ${listing.title}` : `${buyLabel}: ${listing.title}، تواصل مع البائع`}
+                    title={ordersHere ? "اطلبه من البائع" : "الشراء مباشرة من البائع"}
                   >
                     <ShoppingBag size={18} aria-hidden />
                     {buyLabel}

@@ -71,7 +71,7 @@ function countryName(
 /* ---------------------------------------------------------------- Profile */
 
 export function ProfilePage() {
-  const { user, market, markets, logout, refresh, checkoutEnabled } = useAccount();
+  const { user, market, markets, logout, refresh, checkoutEnabled, directOrders } = useAccount();
   const dashboard = useGetDashboard();
   const { open } = useMarketSheet();
   const [error, setError] = useState("");
@@ -234,7 +234,7 @@ export function ProfilePage() {
       )}
 
       <div className="mb-5 grid grid-cols-4 gap-2">
-        {shortcuts.filter((s) => checkoutEnabled || s.href !== "/orders").map((s) => (
+        {shortcuts.filter((s) => checkoutEnabled || directOrders || s.href !== "/orders").map((s) => (
           <Link
             key={s.href}
             href={s.href}

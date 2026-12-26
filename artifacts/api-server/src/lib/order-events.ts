@@ -2,16 +2,17 @@
  * The one place an order's change becomes a notification. Callers announce AFTER their transaction
  * commits, so nobody is told of a change that was rolled back. Fire and forget: a failure here is
  * logged and never reaches the order. Off (and without a single query) unless push is on and
- * `DINAR_PUSH_ORDERS=true`.
+ * `DINAR_PUSH_ORDERS=true` or direct orders are open (a seller must hear about a new order).
  */
 import { eq } from "drizzle-orm";
 import { businessProfiles, connectIntegrations, connectPartners, db, orders } from "@workspace/db";
+import { directOrdersEnabled } from "./commerce-mode";
 import { logger, serializeSafeError } from "./logger";
 import { notifyConnectEvent, notifyOrderStatus, type UnifiedOrderStatus } from "./order-notify";
 import type { NotifyDeps } from "./notify";
 import { pushEnabled } from "./push";
 
-export const orderNotificationsOn = (env: NodeJS.ProcessEnv = process.env) => pushEnabled(env) && env.DINAR_PUSH_ORDERS === "true";
+export const orderNotificationsOn = (env: NodeJS.ProcessEnv = process.env) => pushEnabled(env) && (env.DINAR_PUSH_ORDERS === "true" || directOrdersEnabled(env));
 
 const STATUS_EVENT: Record<string, UnifiedOrderStatus | undefined> = {
   CREATED: "created",

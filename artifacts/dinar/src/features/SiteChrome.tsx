@@ -56,9 +56,10 @@ const NAV = [
   },
 ];
 
-/** G-16: «طلباتي» only when the server runs CHECKOUT; standalone UI tests have no provider. */
+/** G-16: «طلباتي» only when orders exist (CHECKOUT, or direct orders); standalone UI tests have no provider. */
 function useVisibleNav() {
-  const checkout = useAccount()?.checkoutEnabled === true;
+  const account = useAccount();
+  const checkout = account?.checkoutEnabled === true || account?.directOrders === true;
   return checkout ? NAV : NAV.filter((item) => item.href !== "/orders");
 }
 

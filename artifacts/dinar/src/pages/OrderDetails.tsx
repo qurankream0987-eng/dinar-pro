@@ -1,5 +1,6 @@
 import { ReportButton } from "@/features/ReportButton";
 import { OrderSettlementCard } from "@/features/ai/OrderSettlementCard";
+import { DirectOrderCard } from "@/features/ai/DirectOrderCard";
 import { DealClosurePanel } from "@/features/DealClosurePanel";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "wouter";
@@ -261,7 +262,12 @@ export function OrderInlineSurface({ orderId }: { orderId: string }) {
   return <OrderView order={order.data as Detail} />;
 }
 
+/** A direct order has its own single card for both parties; every other order keeps this view. */
 function OrderView({ order }: { order: Detail }) {
+  return (order as Detail & { direct?: unknown }).direct ? <DirectOrderCard orderId={order.id} /> : <StandardOrderView order={order} />;
+}
+
+function StandardOrderView({ order }: { order: Detail }) {
   const { user } = useAccount();
   const qc = useQueryClient();
   const role = roleIn(order, user?.id);

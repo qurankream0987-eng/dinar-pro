@@ -43,6 +43,7 @@ import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
 import { HeroSponsored, SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
 import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
+import { NewOrderStrip } from "@/features/ai/DirectOrderCard";
 import { JassimBirdGuestStrip, JassimBirdStrip } from "@/features/ai/JassimBird";
 import {
   lazy,
@@ -211,6 +212,7 @@ export default function AiPage() {
     market,
     marketChosen,
     checkoutEnabled,
+    directOrders,
     refresh,
     refreshMarkets,
     loading: accountLoading,
@@ -2128,8 +2130,8 @@ export default function AiPage() {
           testId: "nav-my-listings",
           onSelect: () => runCommand("اعرض إعلاناتي"),
         },
-        // G-16: orders exist only in CHECKOUT mode.
-        ...(checkoutEnabled
+        // G-16: orders exist only in CHECKOUT mode or with direct orders.
+        ...(checkoutEnabled || directOrders
           ? [{
               label: "طلباتي",
               icon: ShoppingBag,
@@ -3023,6 +3025,7 @@ export default function AiPage() {
                       // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
+                    {user && directOrders && <NewOrderStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                     {user && !activeId && (
@@ -3049,7 +3052,8 @@ export default function AiPage() {
             ) : (
               <div className="ai-thread-region">
                 {/* Jassim Bird: signed-in users only, in the page flow so it never covers the composer. */}
-                {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
+                {user && directOrders && <NewOrderStrip onOpen={runCommand} busy={streaming || !online} />}
+                    {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                 <TopBarSponsored conversationId={activeId ?? undefined} />
                 {/* One shelf, four shapes: featured store, store boost, category, seasonal. */}
