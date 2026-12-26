@@ -72,6 +72,22 @@ export function authIntentMode(message: string): "LOGIN" | "REGISTER" | undefine
   return undefined;
 }
 
+// Every word of the message has to belong to a plan request, so «أريد أشترك في نتفلكس» stays a question.
+const SUBSCRIBE_WORD = /^(?:(?:ا|ن|ت)?شترك(?:لي)?|(?:ال)?اشتراك(?:ات)?|اشتركني)$/u;
+const SUBSCRIBE_WISH = new RegExp(String.raw`^(?:${WISH}|اقدر|احب|بحب|لازم|رح|راح|حابه|يمكنني|اعرض|وريني|عندكم|عندك)$`, "u");
+const PLAN_WORD = /^(?:ب|لل|ال|ل)?(?:باقه|باقات|خطه|خطط|جو|برو|go|pro|جاسم|جاسماي|jassim|jassimai)$/u;
+const SUBSCRIBE_FILLER = /^(?:يا|ان|اني|انا|في|ب|مع|على|علي|الى|الي|من|معك|معكم|عندك|عندكم|او|ام|و|ولا|والا|احدى|احد|وحده|واحده|لو|سمحت|فضلك|الان|الحين|هلق|هلا|شهري|شهريا|الشهري|الشهريه|المدفوع|المدفوعه|مدفوعه|لي|هون|هنا|اليوم|كيف|شو|ما|هي|طيب|اوكي|ممكن)$/u;
+
+/** «بدي اشترك مع جاسم في خطة برو او جو»، «جاسم أريد أن أشترك»: asking for a JassimAI plan, in any wording. */
+export function wantsJassimPlan(message: string): boolean {
+  const words = contextText(message).replace(/[أإآ]/gu, "ا").split(" ").filter(Boolean);
+  if (words.length < 2 || words.length > 16) return false;
+  const known = words.every((word) => SUBSCRIBE_WORD.test(word) || PLAN_WORD.test(word) || SUBSCRIBE_WISH.test(word) || SUBSCRIBE_FILLER.test(word));
+  // «ما بدي اشترك»، «لا أريد»: a refusal; «ما هي الباقات» has its own route.
+  if (!known || /(?:^| )(?:ما|مش|مو|لا) (?:بدي|اريد|ابي|ابغي|ابغى|ودي)/u.test(words.join(" "))) return false;
+  return words.some((word) => SUBSCRIBE_WORD.test(word)) && words.some((word) => SUBSCRIBE_WISH.test(word) || PLAN_WORD.test(word));
+}
+
 export function surfaceIntent(message: string): string | undefined {
   const text = message.replace(/[أإآ]/g, "ا");
   const folded = contextText(message);

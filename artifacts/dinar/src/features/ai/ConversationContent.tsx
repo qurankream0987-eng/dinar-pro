@@ -70,6 +70,7 @@ function isDealCard(value: unknown): value is DealCard {
   return Boolean(card && card.kind === "DEAL_CARD" && typeof card.orderId === "string" && Array.isArray(card.acceptedMethods) && Array.isArray(card.actions));
 }
 
+import { isMissingBuiltFile, reloadForNewBuild } from "@/lib/stale-build";
 const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard").then((m) => ({ default: m.GuestSmartStoreCard })));
 const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
 const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
@@ -87,20 +88,23 @@ const CatalogImportCard = lazy(() => import("./catalog-import/CatalogImportCard"
 
 class BlockBoundary extends Component<
   { children: ReactNode },
-  { failed: boolean }
+  { failed: boolean; missing: boolean }
 > {
-  state = { failed: false };
-  static getDerivedStateFromError() {
-    return { failed: true };
+  state = { failed: false, missing: false };
+  static getDerivedStateFromError(error: unknown) {
+    return { failed: true, missing: isMissingBuiltFile(error) };
   }
   componentDidCatch(error: Error) {
     console.error("DINAR conversation surface unavailable");
+    // A page opened before a release asks for a card file that is gone: one reload brings the new one.
+    reloadForNewBuild(error);
   }
   render() {
     return this.state.failed ? (
-      <p role="alert" className="my-3 rounded-xl bg-muted p-4 text-sm">
-        تعذر عرض هذه البطاقة. يمكنك متابعة المحادثة أو إعادة تحميلها.
-      </p>
+      <div role="alert" className="my-3 rounded-xl bg-muted p-4 text-sm">
+        {this.state.missing ? "صدر تحديث لجاسم. حدّث الصفحة لعرض هذه البطاقة." : "تعذر عرض هذه البطاقة. يمكنك متابعة المحادثة أو إعادة تحميلها."}
+        {this.state.missing && <button type="button" onClick={() => window.location.reload()} className="mt-3 block min-h-11 rounded-xl bg-primary px-4 font-semibold text-primary-foreground">حدّث الصفحة</button>}
+      </div>
     ) : (
       this.props.children
     );

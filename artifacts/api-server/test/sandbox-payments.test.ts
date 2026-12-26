@@ -127,6 +127,8 @@ test("SP-4 «اشترك في Go» with the provider connected opens the review w
   const card = normalizeCommercial(JSON.parse(JSON.stringify(commerce)));
   assert.ok(card?.providerPayment, "the confirm button names the provider, not a simulation");
   const shown = (await executeCommerceTurn({ message: "اعرض الباقات", conversationId, actorId: userId, market } as any))!.result as any;
+  for (const message of ["بدي اشترك مع جاسم في خطة برو او جو", "جاسم أريد أن أشترك", "بدي اشترك في جاسم"])
+    assert.equal(((await executeCommerceTurn({ message, conversationId, actorId: userId, market } as any))!.result as any).commerce.view, "AI_PLANS", message);
   const view = await plansCardView(userId, market);
   assert.ok(view.tiers.every((tier) => tier.benefits.length >= 3 && tier.benefits.every((line) => !/[0-9٠-٩]/u.test(line))));
   assert.doesNotMatch(plansCardPrompt(view), /المحادثات الذكية \d/u);
