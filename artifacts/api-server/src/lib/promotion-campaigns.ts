@@ -45,7 +45,7 @@ import { frequencyCapFromEnv } from "./ads/ad-audience";
 import { recordAdClick } from "./ads/ad-click-store";
 import { aggregateCampaignReport, type AdDayRow } from "./ads/reporting";
 import { logger } from "./logger";
-import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
+import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { PROMOTION_PENDING_MINUTES, promotionPaymentAvailability, type PromotionWebhookResult } from "./promotion-payments";
 import {
   CAMPAIGN_ONLY_TYPES,
@@ -563,7 +563,7 @@ export async function startCampaignCheckout(input: {
     created: reserved.created,
     campaignId: campaign.id,
     checkoutUrl,
-    amountLabel: money(campaign.totalMinor, input.market),
+    amountLabel: money(campaign.totalMinor, input.market) + chargeNote(provider.key, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale: input.market.minorUnitScale }),
     providerName: provider.displayName,
     note: `الدفع مرة واحدة لكل المواضع في صفحة ${provider.displayName} الآمنة. لم يُخصم شيء بعد. يبدأ كل موضع فقط بعد التأكيد الموقّع للدفع، وينتهي تلقائيًا بعد مدته، دون تجديد تلقائي.`,
     quote,
@@ -671,8 +671,7 @@ export async function applyCampaignProviderEvent(event: PromotionProviderEvent):
 
     if (event.type === "PAID") {
       if (payment.status !== "paid") return done("IGNORED", "PROVIDER_STATE_NOT_PAID");
-      const amount = payment.subtotal && scale !== undefined ? providerMoneyToMinor(payment.subtotal, scale) : undefined;
-      if (!payment.subtotal || payment.subtotal.currency.toUpperCase() !== campaign.currencyCode || amount !== campaign.totalMinor) return done("REJECTED", "AMOUNT_MISMATCH_REVIEW");
+      if (scale === undefined || !paysPrice(event.providerKey, payment.subtotal, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale })) return done("REJECTED", "AMOUNT_MISMATCH_REVIEW");
       if (campaign.paymentStatus === "PROVIDER_PAID") return done("IGNORED", "ALREADY_PAID_SECOND_PAYMENT_REVIEW");
       if (campaign.paymentStatus === "PROVIDER_DISPUTED" || campaign.paymentStatus === "PROVIDER_REFUNDED") return done("IGNORED", "ALREADY_SETTLED_PAYMENT_REVIEW");
       if (campaign.status !== "PENDING_PAYMENT") return done("REJECTED", "PAID_AFTER_CANCEL_REFUND_REVIEW");

@@ -71,7 +71,7 @@ test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all re
 
   const listings = await startExtraCheckout({ userId, market, product: "EXTRA_LISTINGS" });
   assert.match(listings.checkoutUrl, /^https:\/\/sandbox\.whop\.com\//);
-  assert.deepEqual([sent.at(-1).plan.initial_price, sent.at(-1).plan.currency], [1, "jod"]);
+  assert.deepEqual([sent.at(-1).plan.initial_price, sent.at(-1).plan.currency], [1.41, "usd"]);
   assert.deepEqual(await quotaOfferView(userId, market), { offers: [], upgrades: ["Go", "Pro"] }, "the top-up is for subscribers");
 
   const started = await startSubscriptionCheckout({ actorId: userId, market, planId: go.id, idempotencyKey: `sp-${randomUUID()}` });

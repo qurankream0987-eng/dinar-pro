@@ -28,7 +28,7 @@ import { assertPremiumAdProductAllowed, subscriberPromotionPrice } from "./premi
 import { randomUUID } from "node:crypto";
 import { and, eq, lte } from "drizzle-orm";
 import { billingWebhookEvents, db, listingPromotions, markets, offers, users } from "@workspace/db";
-import { promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
+import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { getCommercialPolicy } from "./commercial-policy";
 import { assertMarketLegalCapability } from "./d16-readiness";
 import { logger } from "./logger";
@@ -239,7 +239,7 @@ export async function startPromotionCheckout(input: { actorId: string; market: M
     created: reserved.created,
     promotion: (await promotionViews([row], input.market))[0]!,
     checkoutUrl,
-    amountLabel: `${formatMinor(row.priceMinorSnapshot, input.market.minorUnitScale)} ${row.currencyCodeSnapshot}`,
+    amountLabel: `${formatMinor(row.priceMinorSnapshot, input.market.minorUnitScale)} ${row.currencyCodeSnapshot}${chargeNote(provider.key, { minor: row.priceMinorSnapshot, currencyCode: row.currencyCodeSnapshot, scale: input.market.minorUnitScale })}`,
     note: `الدفع في صفحة ${provider.displayName} الآمنة. يبدأ الترويج ${row.durationDaysSnapshot} ${row.durationDaysSnapshot === 1 ? "يومًا" : "أيام"} فقط بعد أن يؤكد مزود الدفع الدفع، دون تجديد تلقائي. قد يضيف المزود الضريبة المطبقة.`,
     providerKey: provider.key,
     providerName: provider.displayName,
@@ -289,8 +289,7 @@ export async function applyPromotionProviderEvent(event: PromotionProviderEvent)
 
     if (event.type === "PAID") {
       if (payment.status !== "paid") return done("IGNORED", "PROVIDER_STATE_NOT_PAID");
-      const amount = payment.subtotal && scale !== undefined ? providerMoneyToMinor(payment.subtotal, scale) : undefined;
-      if (!payment.subtotal || payment.subtotal.currency.toUpperCase() !== row.currencyCodeSnapshot || amount !== row.priceMinorSnapshot)
+      if (scale === undefined || !paysPrice(event.providerKey, payment.subtotal, { minor: row.priceMinorSnapshot, currencyCode: row.currencyCodeSnapshot, scale }))
         return done("REJECTED", "AMOUNT_MISMATCH_REVIEW");
       if (row.paymentStatus === "PROVIDER_PAID") return done("IGNORED", "ALREADY_PAID_SECOND_PAYMENT_REVIEW");
       // Out of order: a refund or dispute was already recorded on this campaign. Never activate.

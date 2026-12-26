@@ -11,6 +11,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { accountCardCharges, accountSavedCards, db } from "@workspace/db";
 import { activeWhopAdapter, WHOP_PROVIDER_KEY } from "./billing/whop";
 import { logger } from "./logger";
+import { chargedPrice } from "./promotion-billing";
 import { paymentStatus } from "./payment-status";
 
 type Env = Record<string, string | undefined>;
@@ -99,7 +100,8 @@ export async function chargeSavedCard(input: { userId: string; checkoutId: strin
       throw fail(409, "لم نتأكد من محاولة دفع سابقة لهذه العملية. راسل الدعم قبل أن تدفع مرة أخرى.", "CHARGE_UNCLEAR");
   }
   const checkout = await provider.checkoutForCharge(checkoutId);
-  if (checkout.userId !== userId || checkout.currencyCode !== price.currencyCode || Math.round(checkout.price * 10 ** price.scale) !== price.minor)
+  const charged = chargedPrice(WHOP_PROVIDER_KEY, price);
+  if (checkout.userId !== userId || checkout.currencyCode !== charged.currencyCode || Math.round(checkout.price * 10 ** charged.scale) !== charged.minor)
     throw fail(409, "لا يطابق هذا الدفع سعره المعتمد؛ لم يُخصم شيء.", "PRICE_CHANGED");
 
   // Written first: of two taps one wins this row, and only the winner asks the provider.

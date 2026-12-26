@@ -114,13 +114,14 @@ async function deliver(type: string, data: Record<string, unknown>, opts: { id?:
   const r = await fetch(`${base}/billing/whop/webhook`, { method: "POST", headers: { "content-type": "application/json", "webhook-id": id, "webhook-timestamp": timestamp, "webhook-signature": `v1,${signature}` }, body: raw });
   return { id, status: r.status, body: await r.json() };
 }
-const jod = (amount: string) => ({ amount, currency: "jod", decimals: 3 });
+/** The provider takes no dinars: a dinar price is charged in dollars at 1.41, and only that amount pays. */
+const usd = (amount: string) => ({ amount, currency: "usd", decimals: 2 });
 function pay(promotionId: string, userId: string, opts: { amount?: string; status?: string; currency?: string; kind?: string } = {}) {
   const id = `pay_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
-  const amount = opts.amount ?? "5.000";
+  const amount = opts.amount ?? "5.00";
   payments.set(id, {
     id, status: opts.status ?? "paid", billing_reason: "one_time", membership_id: null, account_id: ACCOUNT,
-    subtotal: { ...jod(amount), currency: opts.currency ?? "jod" }, total: { ...jod(amount), currency: opts.currency ?? "jod" }, refunded_amount: jod("0.000"),
+    subtotal: { ...usd(amount), currency: opts.currency ?? "usd" }, total: { ...usd(amount), currency: opts.currency ?? "usd" }, refunded_amount: usd("0.00"),
     metadata: { kind: opts.kind ?? "JASSIM_PROMOTION", jassim_promotion_id: promotionId, jassim_user_id: userId },
   });
   return id;
@@ -158,15 +159,21 @@ test("PM-1 every approved ad, for a free account and a Go one: price, refusals, 
         assert.equal(opened.data.code, "PREMIUM_ADS_PLAN_REQUIRED", label);
         continue;
       }
+      if (ad.productType === "REFRESH_LISTING") {
+        assert.deepEqual([opened.status, opened.data.code], [409, "BELOW_PROVIDER_MINIMUM"], `${label}: under one dollar`);
+        continue;
+      }
       assert.equal(opened.status, 201, `${label} ${opened.raw}`);
       const id = opened.data.promotion.id as string;
       const minor = buyer === subscriber && ad.productType !== "DEMAND_CAPTURE" ? ad.priceMinor * 0.8 : ad.priceMinor;
-      const price = (minor / 1_000).toFixed(3);
-      assert.deepEqual([lastBody().plan.initial_price, lastBody().plan.currency], [minor / 1_000, "jod"], label);
+      const price = (Math.round((minor * 1.41) / 10) / 100).toFixed(2);
+      assert.deepEqual([lastBody().plan.initial_price, lastBody().plan.currency], [Number(price), "usd"], label);
+      assert.ok(opened.data.amountLabel.endsWith(`(يُخصم ${price} دولار)`), opened.data.amountLabel);
 
       assert.equal((await deliver("payment.succeeded", { id: pay(id, buyer.id, { amount: price }) }, { secret: `ws_${"ef56".repeat(16)}` })).status, 401, `${label}: forged signature`);
       await deliver("payment.succeeded", { id: pay(id, buyer.id, { amount: "0.100" }) });
-      await deliver("payment.succeeded", { id: pay(id, buyer.id, { amount: price, currency: "usd" }) });
+      await deliver("payment.succeeded", { id: pay(id, buyer.id, { amount: price, currency: "jod" }) });
+      await deliver("payment.succeeded", { id: pay(id, buyer.id, { amount: (minor / 1_000).toFixed(2) }) });
       await deliver("payment.failed", { id: pay(id, buyer.id, { amount: price, status: "failed" }) });
       assert.equal((await row(id)).status, "PENDING_PAYMENT", `${label}: a refused payment starts nothing`);
 
@@ -182,7 +189,7 @@ test("PM-1 every approved ad, for a free account and a Go one: price, refusals, 
       await deliver("payment.succeeded", { id: paid }, { id: first.id });
       assert.equal((await row(id)).endsAt?.getTime(), running.endsAt?.getTime(), `${label}: a repeated webhook adds no time`);
 
-      payments.set(paid, { ...payments.get(paid)!, refunded_amount: jod(price) });
+      payments.set(paid, { ...payments.get(paid)!, refunded_amount: usd(price) });
       await deliver("refund.updated", { id: `re_${randomUUID().slice(0, 8)}`, status: "succeeded", payment_id: paid });
       assert.notEqual((await row(id)).status, "ACTIVE", `${label}: refunded`);
       assert.equal(await cardSays(buyer, checkout), "REFUNDED", label);
@@ -194,7 +201,7 @@ test("PM-2 the listings and top-up buttons: a repeated tap opens one page, a for
   const purchases = async (userId: string) => (await db.select().from(accountExtraPurchases).where(eq(accountExtraPurchases.userId, userId))).map((item) => `${item.product}:${item.status}`).sort();
   assert.equal((await request("/account/extras/checkout", "POST", { product: "VOICE_TOPUP" }, seller.cookie)).status, 403, "the top-up is for subscribers");
   assert.equal((await request("/account/extras/checkout", "POST", { product: "EXTRA_LISTINGS" })).status, 401, "a visitor signs in first");
-  for (const [product, amount, currency] of [["EXTRA_LISTINGS", 1, "jod"], ["VOICE_TOPUP", 5, "usd"]] as const) {
+  for (const [product, amount, currency] of [["EXTRA_LISTINGS", 1.41, "usd"], ["VOICE_TOPUP", 5, "usd"]] as const) {
     const before = checkouts.size;
     const taps = [await request("/account/extras/checkout", "POST", { product }, subscriber.cookie), await request("/account/extras/checkout", "POST", { product }, subscriber.cookie)];
     assert.deepEqual(taps.map((tap) => tap.status), [taps[0]!.status, taps[0]!.status], taps[0]!.raw);
@@ -293,6 +300,19 @@ test("PM-6 «جاسم ادفع»: closed by default; a card is saved with consen
   assert.equal((await request(`/account/payments/${open}`, "GET", undefined, subscriber.cookie)).data.state, "PAID");
   assert.equal((await charge(open)).data.state, "PAID");
   assert.equal(charges.length, 1);
+});
+
+test("PM-9 a dinar price: the card says both amounts, and the saved card pays the dollars", async () => {
+  chargeAnswer = "PAID";
+  const opened = await request("/account/extras/checkout", "POST", { product: "EXTRA_LISTINGS" }, subscriber.cookie);
+  const id = opened.data.checkoutUrl.match(/ch_\w+/)![0] as string;
+  assert.equal(opened.data.priceLabel, "1 دينار أردني (يُخصم 1.41 دولار)");
+  const { price } = (await request(`/account/payments/${id}`, "GET", undefined, subscriber.cookie)).data;
+  assert.deepEqual([price.minor, price.currencyCode, price.label], [1000, "JOD", "1 دينار أردني (يُخصم 1.41 دولار)"]);
+  const before = charges.length;
+  assert.equal((await charge(id, { priceMinor: 141, currencyCode: "USD" })).data.code, "PRICE_CHANGED");
+  assert.equal((await charge(id, { priceMinor: 1000, currencyCode: "JOD" })).data.state, "PROCESSING");
+  assert.equal(charges.length, before + 1);
 });
 
 test("PM-7 a refused card gives nothing and is not tried again; an unanswered charge is never sent as a second one; deleting forgets the card", async () => {
