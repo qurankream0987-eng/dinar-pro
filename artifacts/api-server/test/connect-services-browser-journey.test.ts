@@ -1,5 +1,5 @@
 /**
- * A delivery company connects its own system by itself, in the real Connect page (Chromium), and Jassim
+ * A delivery company connects its own system by itself, in cards of the one conversation (Chromium), and Jassim
  * then uses it for a customer's order: registration, site proof, service, Jassim's review, key, reading
  * its services, consent, a trial call, then the order's carrier list, request and tracking. A second
  * business with no system takes requests by link. The tools are never written to the database here.
@@ -14,7 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { businessProfiles, connectPartners, connectTools, db, markets, pool, users } from "@workspace/db";
+import { aiUiBlocks, businessProfiles, connectPartners, connectTools, db, markets, messages, pool, users } from "@workspace/db";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { UPLOADED_PHOTO, resolveUploadedPhotos } from "./listing-photo-fixture";
 
@@ -25,6 +25,8 @@ process.env.DINAR_DIRECT_ORDERS = "true";
 process.env.DINAR_MY_PLACE = "true";
 process.env.DINAR_CONNECT_ENABLED = "true";
 process.env.DINAR_CONNECT_LIVE_CALLS = "true";
+process.env.DINAR_CONNECT_STORE_LINK = "true";
+process.env.DINAR_CONNECT_LINK_FLOW = "true";
 process.env.DINAR_CONNECT_VAULT_KEY = randomBytes(32).toString("base64");
 const { default: app } = await import("../src/app");
 const { ConnectNetwork } = await import("../src/connect/network");
@@ -119,11 +121,11 @@ async function acceptedOrder() {
 
 await test("CSB-00 pure: a company asking to connect is not a driver, a customer or a shopper", async () => {
   const { connectServiceIntent } = await import("../src/ai/connect-merchant-turn");
-  for (const said of ["عندي شركة توصيل وأريد أربطها بجاسم", "كيف أربط شركة شحن", "اربط شركة التوصيل حقي", "شركتي للتوصيل أبي أربطها"]) assert.equal(connectServiceIntent(said), true, said);
-  for (const said of ["سجّل شركة توصيل باسم الريح في عمان", "أريد تسجيل شركة توصيل", "أريد أسجل سائق في شركة توصيل", "أبي شركة توصيل من عمان إلى إربد", "كم سعر شركة التوصيل", "سجّل نشاطي التجاري", "اربط متجري", "أريد أسجل كسائق"]) assert.equal(connectServiceIntent(said), false, said);
+  for (const said of ["عندي شركة توصيل وأريد أربطها بجاسم", "كيف أربط شركة شحن", "اربط شركة التوصيل حقي", "شركتي للتوصيل أبي أربطها", "خدمات شركتي", "أضف خدمة لشركتي", "افتح خدمات شركتي في كونكت"]) assert.equal(connectServiceIntent(said), true, said);
+  for (const said of ["سجّل شركة توصيل باسم الريح في عمان", "خدمات", "خدمات تنظيف", "أبي خدمة توصيل", "أريد تسجيل شركة توصيل", "أريد أسجل سائق في شركة توصيل", "أبي شركة توصيل من عمان إلى إربد", "كم سعر شركة التوصيل", "سجّل نشاطي التجاري", "اربط متجري", "أريد أسجل كسائق"]) assert.equal(connectServiceIntent(said), false, said);
 });
 
-await test("CSB-01 a company opens its own services in Connect and Jassim uses them for a customer", async () => {
+await test("CSB-01 a company opens its own services in the conversation and Jassim uses them for a customer", async () => {
   const [company, office2] = [await partnerOf(office!, `شركة السهم ${TOKEN}`, HOST), await partnerOf(kiosk!, `مكتب البرق ${TOKEN}`, "barq.example")];
   const web = await startDinarBrowserTestWeb(base.slice(0, -4));
   const shots = process.env.DINAR_OD_SHOTS || `/tmp/dinar-connect-services-${randomUUID().slice(0, 6)}`;
@@ -132,7 +134,7 @@ await test("CSB-01 a company opens its own services in Connect and Jassim uses t
   try {
     await promisify(execFile)(process.execPath, [`${process.cwd()}/../dinar/test/connect-services-ui.mjs`], {
       cwd: `${process.cwd()}/../dinar`,
-      env: { ...process.env, CS_WEB_BASE: web.baseUrl, CS_API_ORIGIN: base.slice(0, -4), CS_OWNER: office!.cookie, CS_KIOSK: kiosk!.cookie, CS_ADMIN: admin!.cookie, CS_HOST: HOST, CS_SHOTS: shots },
+      env: { ...process.env, CS_WEB_BASE: web.baseUrl, CS_API_ORIGIN: base.slice(0, -4), CS_OWNER: office!.cookie, CS_STARTER: buyer!.cookie, CS_KIOSK: kiosk!.cookie, CS_ADMIN: admin!.cookie, CS_HOST: HOST, CS_SHOTS: shots },
       timeout: 600_000, maxBuffer: 20 * 1024 * 1024,
     });
   } catch (error) {
@@ -146,6 +148,9 @@ await test("CSB-01 a company opens its own services in Connect and Jassim uses t
   assert.equal(browserError, undefined, String(browserError));
   assert.deepEqual([report.pageErrors, report.externalRequests, report.modelFallbacks], [[], [], []]);
   assert.ok(!JSON.stringify(report).includes("sahm-key-1"));
+  // The key went from its field to the vault: no message or card of any conversation holds it.
+  const kept = JSON.stringify([await db.select({ body: messages.body }).from(messages), await db.select({ payload: aiUiBlocks.payload }).from(aiUiBlocks)]);
+  assert.ok(kept.includes("connectServices") && !/sahm-key-1|wrong-key/u.test(kept));
   // The company closed nothing and opened exactly what it consented to.
   const tools = await db.select({ name: connectTools.name, status: connectTools.status, read: connectTools.publicRead, write: connectTools.customerWrite }).from(connectTools);
   assert.deepEqual(tools.map((tool) => [tool.name, tool.status, tool.read || tool.write]).sort(), [["createShipment", "AUTHORIZED", true], ["deliveryQuote", "AUTHORIZED", true], ["placeRequest", "AUTHORIZED", true], ["trackShipment", "AUTHORIZED", true]]);

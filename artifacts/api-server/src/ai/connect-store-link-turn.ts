@@ -158,7 +158,7 @@ const verified = (hostname: string, validUntil: Date | string | null, platform?:
   card(`تم توثيق ملكية ${hostname}. ${advanceLine(advance)}`, {
     view: "VERIFIED", hostname, ...(platform ?? {}),
     validUntil: validUntil ? new Date(validUntil).toISOString() : null,
-  }, [{ label: "ملف قدرات نشاطي", message: "ملف قدرات نشاطي" }, ...(connectLinkFlowEnabled() ? [{ label: "حالة متجري في جاسم", message: "حالة متجري في جاسم" }] : [])]);
+  }, [{ label: "ملف قدرات نشاطي", message: "ملف قدرات نشاطي" }, { label: "أضف خدمة لشركتي", message: "خدمات شركتي" }, ...(connectLinkFlowEnabled() ? [{ label: "حالة متجري في جاسم", message: "حالة متجري في جاسم" }] : [])]);
 
 /**
  * «أريد ربط موقعي» with no address: the «جاسم كونيكت» card that asks for the site's link. Without it
