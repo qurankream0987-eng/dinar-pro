@@ -230,7 +230,13 @@ export async function recommendListings(
     const slots = (await getCommercialPolicy(market.id)).recommendationSponsoredSlots;
     const unfiltered = await servingCampaignsFor(market.id, scored.map((item) => item.listing.id), new Date(), RECOMMENDATION_PLACEMENTS);
     const capped = await frequencyCappedPromotions(request.viewerId, unfiltered.map((campaign) => campaign.id));
-    const servingCampaigns = unfiltered.filter((campaign) => !capped.has(campaign.id));
+    const viewerPrefs = request.viewerId ? await (await import("./ad-preferences-store")).readAdPreferences(request.viewerId) : null;
+    const { isAdPreferencePlacement, placementVisible } = await import("./ads/ad-preferences");
+    const servingCampaigns = unfiltered.filter(
+      (campaign) =>
+        !capped.has(campaign.id) &&
+        (!viewerPrefs || !isAdPreferencePlacement(campaign.placementSnapshot) || placementVisible(viewerPrefs, campaign.placementSnapshot)),
+    );
     // A creative waiting for (or refused by) its reviewer is never a paid suggestion.
     const stoppedByReview = await listingsStoppedByReview(servingCampaigns.map((campaign) => campaign.listingId));
     const campaigns = servingCampaigns.filter((campaign) => {

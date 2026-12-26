@@ -225,6 +225,19 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     // A sentence that points at one listing («لهذا المنتج», «للثاني») keeps that listing's plan card.
     if (GROW.test(t) && index === undefined && !NAMES_ONE_LISTING.test(t)) {
       const plan = await goSellPlanFor({ sellerId: input.actorId, market: input.market });
+      const card = {
+        kind: "ADS_GO_SELL" as const,
+        title: "جاسم روح بيع لي — فرص الطلب المجمّعة",
+        threshold: plan.threshold,
+        reason: plan.reason,
+        items: plan.items.map((item) => ({
+          listingId: item.listingId,
+          title: item.title,
+          rationaleAr: item.rationaleAr,
+          aggregatedDemandBadge: item.aggregatedDemandBadge ?? null,
+          waitingBuyers: item.waitingBuyers,
+        })),
+      };
       return {
         tool: "sellerListingManagement",
         version: 1,
@@ -233,7 +246,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
           surface: "PROMOTION",
           resultSetId: randomUUID(),
           resourceIds: plan.items.map((item) => item.listingId),
-          query: { kind: "ADS_GO_SELL", ownerId: input.actorId, view: "GO_SELL", threshold: plan.threshold, reason: plan.reason },
+          query: { kind: "ADS_GO_SELL", ownerId: input.actorId, view: "GO_SELL", threshold: plan.threshold, reason: plan.reason, card },
           listings: [] as [],
           prompt: goSellPrompt(plan),
         },

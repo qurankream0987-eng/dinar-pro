@@ -16,12 +16,19 @@ type Product = {
 const TYPES: [string, string][] = [
   ["HERO_BANNER", "الشريط الإعلاني الرئيسي (Hero)"],
   ["SIDEBAR_AD", "الشريط الجانبي (Sidebar)"],
+  ["TOP_BAR_AD", "شريط المنتجات المروّجة (Top Bar)"],
+  ["PRODUCT_BOOST", "تعزيز المنتج (Product Boost)"],
   ["FEATURED_LISTING", "بطاقات المنتجات المميزة"],
   ["SPONSORED_SEARCH", "إبراز ضمن نتائج البحث"],
   ["SPONSORED_RECOMMENDATION", "اقتراح ممول داخل المحادثة"],
+  ["STORE_BOOST", "تعزيز المتجر (Store Boost)"],
+  ["FEATURED_STORE", "متجر مميز (Featured Store)"],
+  ["CATEGORY_SPONSORSHIP", "رعاية الفئة (Category Sponsorship)"],
+  ["SEASONAL_CAMPAIGN", "حملة موسمية (Seasonal Campaign)"],
   ["DEMAND_CAPTURE", "جاسم روح بيع لي (تنبيه الطلبات)"],
   ["VIP_LISTING", "VIP"],
 ];
+const STORE_ONLY_TYPES = new Set(["STORE_BOOST", "FEATURED_STORE"]);
 const AD_TYPES = new Set(TYPES.map(([type]) => type));
 type JodSyncItem = { action: string; productId: string | null; name: string; jodPriceLabel: string | null; priceLabel: string | null; previousPriceLabel: string | null };
 type JodSyncResult = { marketId: string; currencyCode: string; status: "OK" | "NO_RATE"; rate: { perJod: string; policyVersion: number } | null; applied: boolean; items: JodSyncItem[]; counts: Record<string, number> };
@@ -61,7 +68,7 @@ export default function AdminAdPlacementsPage() {
         ...(form.categoryId.trim() ? { categoryId: form.categoryId.trim() } : {}),
         priceMinor, durationDays: Number(form.durationDays), pricingUnit: form.pricingUnit,
         ...(form.pricingUnit === "DAY" ? { minDays: Number(form.minDays), maxDays: Number(form.maxDays) } : {}),
-        subjectKinds: display && form.store ? ["LISTING", "STORE"] : ["LISTING"],
+        subjectKinds: STORE_ONLY_TYPES.has(form.productType) ? ["STORE"] : display && form.store ? ["LISTING", "STORE"] : ["LISTING"],
         ...(form.capacity ? { capacity: Number(form.capacity) } : {}),
         pricingVersion: Number(form.pricingVersion) || 1,
       });

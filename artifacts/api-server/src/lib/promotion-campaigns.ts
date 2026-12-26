@@ -90,6 +90,10 @@ export const PLACEMENT_WHERE: Record<string, string> = {
   SPONSORED_SEARCH: "إبراز ضمن نتائج البحث عندما يطابق بحث المشتري",
   PRODUCT_BOOST: "إبراز المنتج في الخانات الممولة للبحث والاقتراحات، مع شارة «ممول» (لا يغيّر النتائج العادية)",
   SPONSORED_RECOMMENDATION: "اقتراح ممول داخل المحادثة عندما يطابق طلب المشتري",
+  STORE_BOOST: "تعزيز ظهور المتجر في رف المتاجر الممولة",
+  FEATURED_STORE: "متجر مميز في الواجهة الرئيسية للمتاجر الممولة",
+  CATEGORY_SPONSORSHIP: "رعاية حصرية للفئة المختارة في الرف الممول",
+  SEASONAL: "حملة موسمية في رف المواسم الممول",
   DEMAND: "«جاسم روح بيع لي»: تنبيه المشترين الذين طلبوا منتجًا مثله",
   REFRESH: "ظهور ممول مؤقت بعد تجديد الإعلان",
   SEARCH_AND_CHAT: "نتائج البحث والمحادثة",
@@ -425,6 +429,7 @@ async function releaseAbandoned(actorId: string, tx: any) {
   const now = new Date();
   await tx.update(listingPromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(inArray(listingPromotions.campaignId, ids), eq(listingPromotions.status, "PENDING_PAYMENT")));
   await tx.update(storePromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(inArray(storePromotions.campaignId, ids), eq(storePromotions.status, "PENDING_PAYMENT")));
+  await tx.update(birdCampaigns).set({ campaignId: null, updatedAt: now }).where(and(inArray(birdCampaigns.campaignId, ids), eq(birdCampaigns.status, "DRAFT")));
   await tx.update(promotionCampaigns).set({ status: "CANCELLED", failureCode: "ABANDONED_CHECKOUT", updatedAt: now }).where(inArray(promotionCampaigns.id, ids));
 }
 

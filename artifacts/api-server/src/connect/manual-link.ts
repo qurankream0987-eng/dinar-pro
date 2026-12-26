@@ -20,7 +20,7 @@
  * Nothing here creates an order, a payment or an approval, and nothing carries an amount.
  */
 import { announceConnectRequest } from "../lib/order-events";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { businessProfiles, connectIntegrations, connectManualRequests, connectPartners, conversations, db, messages } from "@workspace/db";
@@ -271,6 +271,11 @@ export async function viewManualRequest(token: string) {
 export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES), handoverCode: z.string().regex(/^\d{6}$/u).optional() }).strict();
 export const ManualLocationInput = z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) }).strict();
 
+function safeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length || a.length % 2 !== 0 || !/^[0-9a-f]+$/iu.test(a) || !/^[0-9a-f]+$/iu.test(b)) return false;
+  return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+}
+
 /** The business answers through the link. A verification link only accepts or declines. */
 export async function answerManualRequest(token: string, raw: unknown) {
   const { status, handoverCode } = ManualStatusInput.parse(raw);
@@ -280,7 +285,7 @@ export async function answerManualRequest(token: string, raw: unknown) {
     const jassim = jassimFieldsOf(row.details);
     if (!jassim || status !== "DELIVERED" || !NEXT[row.status as ManualStatus].includes("DELIVERED")) return "SKIP" as const;
     if (jassim.tries >= HANDOVER_MAX_TRIES) return "LOCKED" as const;
-    if (handoverCode && handoverDigest(handoverCode) === jassim.handoverSha256) return "OK" as const;
+    if (handoverCode && safeHexEqual(handoverDigest(handoverCode), jassim.handoverSha256)) return "OK" as const;
     if (!handoverCode) return "MISSING" as const;
     await tx.update(connectManualRequests).set({ details: { ...(row.details as object), _jassim: { ...jassim, tries: jassim.tries + 1 } }, updatedAt: new Date() }).where(eq(connectManualRequests.id, row.id));
     return "WRONG" as const;

@@ -116,6 +116,8 @@ export type AiUiBlock = {
     delivery?: DeliveryPayload;
     /** Server-built seller promotion view; present only on promotion surfaces. */
     promotion?: PromotionPayload;
+    adsCampaign?: Record<string, unknown>;
+    adsCard?: Record<string, unknown>;
     /** Server-built driver view (Block F4); present only on driver surfaces. */
     driver?: unknown;
     /** Server-built provider connection view (G1); never contains a key. */
@@ -309,9 +311,14 @@ function normalizeBlock(value: unknown): AiUiBlock | null {
     if (!commerce || commerce.view !== payload.surface) return null;
     payload.commerce = commerce;
   }
+  const hasAdsSurface =
+    payload.surface === "PROMOTION" &&
+    ((Boolean(payload.adsCampaign) && typeof payload.adsCampaign === "object" && !Array.isArray(payload.adsCampaign)) ||
+      (Boolean(payload.adsCard) && typeof payload.adsCard === "object" && !Array.isArray(payload.adsCard)));
   if (
     payload.surface &&
     (PROMOTION_SURFACES as readonly string[]).includes(payload.surface) &&
+    !hasAdsSurface &&
     !normalizePromotion(payload.promotion, payload.surface)
   )
     return null;
