@@ -56,7 +56,7 @@ const idOf = (key: string) => `demo-market-${key}`;
 const IDS = LISTINGS.map((row) => idOf(row.key));
 const photoPath = (photo: string) => `/objects/listing-photos/${DEMO_SELLER_ID}/${photo}.webp`;
 
-async function storePhotos() {
+export async function storePhotos() {
   const storage = new ObjectStorageService();
   for (const [name, body] of Object.entries(DEMO_PHOTOS)) {
     await storage.saveObjectEntityFromBuffer(photoPath(name), Buffer.from(body, "base64"), "image/webp");
@@ -66,6 +66,24 @@ async function storePhotos() {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 const lock = (tx: Tx) => tx.execute(sql`select pg_advisory_xact_lock(hashtext('demo-market'))`);
+
+export const DEMO_CITY = { city: "عمان", area: "الجبيهة" };
+type DemoListing = { id: string; photo: keyof typeof DEMO_PHOTOS; title: string; about: string; category: string; jod: number; fulfilment: "PICKUP" | "DELIVERY"; sellerId: string; sellerName: string };
+/** One published demo listing's row: its title and description say it is a demo. */
+export async function demoListing(tx: Tx, market: typeof markets.$inferSelect, demo: DemoListing, now: Date, createdAt = now, known?: Awaited<ReturnType<typeof listMarketplaceCategories>>) {
+  const categories = known ?? (await listMarketplaceCategories(false, tx)).filter((row) => !categoryIsRestricted(market, row));
+  const category = categories.find((row) => row.id === demo.category) ?? categories.find((row) => row.id === "other") ?? categories[0]!;
+  return {
+    status: "PUBLISHED", unitPriceMinor: Math.round(demo.jod * 10 ** market.minorUnitScale), pricingMode: "FIXED", inventoryMode: "UNLIMITED", availableQuantity: null, createdAt, updatedAt: now,
+    data: {
+      id: demo.id, title: `تجريبي — ${demo.title}`, description: demo.about,
+      category: category.label, categoryId: category.id, ...DEMO_CITY, attributes: {}, unitPrice: String(demo.jod), currency: market.currencyCode, pricingMode: "FIXED",
+      inventoryMode: "UNLIMITED", availableQuantity: null, reservedQuantity: 0, fulfilmentType: demo.fulfilment, sellerName: demo.sellerName, sellerId: demo.sellerId,
+      rating: 0, reviewCount: 0, imageUrl: photoPath(demo.photo), contactSharing: { phone: true, whatsapp: false, grantedAt: now.toISOString() },
+      status: "PUBLISHED", createdAt: createdAt.toISOString(), demo: true,
+    },
+  };
+}
 
 async function endAds(tx: Tx, now: Date) {
   await tx.update(listingPromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now })
@@ -92,7 +110,7 @@ export async function addDemoMarket(marketId = "JO", now = new Date(), env: Node
     await tx.insert(users).values({
       // Not a password hash: nobody can sign in as the demo seller.
       id: DEMO_SELLER_ID, displayName: "متجر تجريبي", phoneCountryCode: PHONE.country, phoneNumber: PHONE.number, normalizedPhone: `${PHONE.country}${PHONE.number}`,
-      accountCountry: marketId, activeMarketId: marketId, passwordHash: `disabled:${randomBytes(24).toString("hex")}`, city: "عمان", area: "الجبيهة",
+      accountCountry: marketId, activeMarketId: marketId, passwordHash: `disabled:${randomBytes(24).toString("hex")}`, ...DEMO_CITY,
     }).onConflictDoNothing();
     await endAds(tx, now);
     const expiresAt = new Date(now.getTime() + DAYS * 86_400_000);
@@ -102,16 +120,7 @@ export async function addDemoMarket(marketId = "JO", now = new Date(), env: Node
       const createdAt = demo.key.startsWith("plain-") ? new Date(now.getTime() - 86_400_000) : now;
       const category = categories.find((row) => row.id === demo.category) ?? fallback;
       const listingId = idOf(demo.key);
-      const values = {
-        status: "PUBLISHED", unitPriceMinor: Math.round(demo.jod * scale), pricingMode: "FIXED", inventoryMode: "UNLIMITED", availableQuantity: null, createdAt, updatedAt: now,
-        data: {
-          id: listingId, title: `تجريبي — ${demo.title}`, description: `${demo.about} منتج تجريبي لعرض شكل الإعلانات فقط، وليس للبيع.`,
-          category: category.label, categoryId: category.id, city: "عمان", area: "الجبيهة", attributes: {}, unitPrice: String(demo.jod), currency: market.currencyCode, pricingMode: "FIXED",
-          inventoryMode: "UNLIMITED", availableQuantity: null, reservedQuantity: 0, fulfilmentType: "PICKUP", sellerName: "متجر تجريبي", sellerId: DEMO_SELLER_ID,
-          rating: 0, reviewCount: 0, imageUrl: photoPath(demo.photo), contactSharing: { phone: true, whatsapp: false, grantedAt: now.toISOString() },
-          status: "PUBLISHED", createdAt: createdAt.toISOString(), demo: true,
-        },
-      };
+      const values = await demoListing(tx, market, { id: listingId, photo: demo.photo, title: demo.title, category: demo.category, jod: demo.jod, fulfilment: "PICKUP", sellerId: DEMO_SELLER_ID, sellerName: "متجر تجريبي", about: `${demo.about} منتج تجريبي لعرض شكل الإعلانات فقط، وليس للبيع.` }, now, createdAt, categories);
       await tx.insert(offers).values({ id: listingId, sellerId: DEMO_SELLER_ID, marketId, ...values }).onConflictDoUpdate({ target: offers.id, set: values });
 
       for (const ad of demo.ads) {
