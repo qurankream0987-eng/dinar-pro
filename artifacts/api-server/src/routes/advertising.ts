@@ -41,11 +41,14 @@ router.get("/ads/placements", async (req, res) => {
       slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
       categoryId: z.string().min(1).max(80).optional(),
       conversationId: z.string().uuid().optional(),
+      // What is on the viewer's screen: the search words and the listings already shown. They only narrow the ads.
+      q: z.string().trim().max(200).optional(),
+      shown: z.string().max(2400).optional(),
     })
     .strict()
     .parse(req.query);
   // conversationId: the viewer's own open conversation; its context is read server-side, owner-checked.
-  const result = await displayPlacementCards({ placement: query.slot, market: await marketFor(req), viewerId: req.actor?.id, categoryId: query.categoryId, conversationId: query.conversationId });
+  const result = await displayPlacementCards({ placement: query.slot, market: await marketFor(req), viewerId: req.actor?.id, categoryId: query.categoryId, conversationId: query.conversationId, search: query.q || undefined, shownIds: query.shown?.split(",").filter(Boolean).slice(0, 48) });
   res.set("Cache-Control", "no-store").json(result);
 });
 

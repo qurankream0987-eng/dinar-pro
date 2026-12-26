@@ -184,10 +184,25 @@ export function textMatchesToken(text: string, token: string): boolean {
   );
 }
 
+/**
+ * 0 when the title is about the thing asked for; 1 when it only comes with it («ساعة مع سماعات»),
+ * is made for it («حامل للسماعات»), or is mentioned elsewhere in the listing. Order only: nothing is hidden.
+ */
+export function titleTier(title: string, tokens: readonly string[]): 0 | 1 {
+  const head = tokens.find((token) => !DESCRIPTIVE.test(token));
+  if (!head) return 0;
+  const main = title.split(/\s(?:مع|with|شامل|شامله|هديه|هدية)\s|\+/u)[0]!;
+  const words = main.split(/\s+/u).filter((word) => /^ل/u.test(head) || !/^لل?/u.test(word) || !tokenVariants(word).some((form) => form !== word && tokenVariants(head).includes(form)));
+  return textMatchesToken(words.join(" "), head) ? 0 : 1;
+}
+
+/** Features a seller may leave out of a title; without a match the item itself is shown, and the reply says so. */
+const FEATURE = /^(?:ال)?(?:بلوتوث|bluetooth|لاسلكي[هة]?|wireless|سلكي[هة]?|ذكي[هة]?|رياضي[هة]?|محمول[هة]?|قابل[هة]?)$/u;
+
 /** Shared bounded recall; callers retain every hard filter and eligibility check. */
 export async function boundedItemRelaxation<T extends { title: string }>(query: string, normalize: (text: string) => string, run: (query: string) => Promise<T[]>): Promise<{ listings: T[]; dropped: string[] } | undefined> {
   const words = itemTokens(normalize(query).split(/\s+/u).filter(Boolean)).slice(0, 6);
-  if (words.length < 3) return undefined;
+  if (words.length < 3 && !(words.length === 2 && FEATURE.test(words[1]!))) return undefined;
   const [head, ...others] = words;
   // A definite adjective after a purpose/recipient phrase describes that destination,
   // not the item: do not turn «للمنزل الجديد» into a hard new-item constraint.

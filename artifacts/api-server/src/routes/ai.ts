@@ -80,7 +80,11 @@ import {
   refreshPromotionPayload,
 } from "../ai/promotion-turn";
 import { driverStateExpiry, refreshDriverPayload } from "../ai/driver-turn";
-import { pendingActionLapsed } from "../ai/action-foundation";
+import { parseCommandNumbers, pendingActionLapsed } from "../ai/action-foundation";
+import { connectJoinIntent, connectJoinTurn } from "../ai/connect-merchant-turn";
+import { connectEnabled } from "../connect/access-gate";
+import { buysShownItem } from "../ai/direct-order-turn";
+import { boundedItemRelaxation, isDescriptiveOnly, isRequestOnly, itemTokens } from "../lib/arabic-search-terms";
 import { executeListingFactQuestion } from "../ai/listing-fact-question";
 import { refreshBusinessPayload, type BusinessPayload } from "../ai/business-turn";
 import { recordSellerEmployeeDraftBindingTx } from "../lib/business-delegations";
@@ -151,6 +155,7 @@ import {
 } from "../lib/auth-rate-limiter";
 import {
   GUEST_MARKET_COOKIE,
+  allMarkets,
   isMarketAvailable,
   marketFor,
 } from "../lib/markets";
@@ -1305,10 +1310,40 @@ router.post("/ai/preview", async (req, res) => {
     surface === "CHECKOUT" ||
     hasExplicitMarketplaceSearchIntent(message) ||
     GUEST_BUY_INTENT.test(normalizeSearch(message)));
-  if (!req.actor && !req.cookies?.[GUEST_MARKET_COOKIE] && marketBoundIntent)
+  // One open market leaves nothing to choose: the visitor is already in it.
+  if (!req.actor && !req.cookies?.[GUEST_MARKET_COOKIE] && marketBoundIntent && (!marketAvailable || (await allMarkets()).filter(isMarketAvailable).length > 1))
     return sendGuestPreview(res, marketSelectionPreview(market, true));
   if (!marketAvailable && marketBoundIntent)
     return sendGuestPreview(res, marketSelectionPreview(market));
+  // «اشتري العرض 3», «قدّم عرض سعر على الإعلان رقم 3»: one of the listings shown. Its id travels with
+  // the sign-in card, so the same request continues on the same listing after signing in.
+  const chosenOrdinal = parseCommandNumbers(message).ordinal;
+  const chosenId = resourceIds?.length ? (chosenOrdinal !== undefined ? resourceIds[chosenOrdinal - 1] : resourceIds.length === 1 ? resourceIds[0] : undefined) : undefined;
+  const buysShown = !req.actor && marketAvailable && buysShownItem(message);
+  const [chosen] = chosenId && (buysShown || GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
+    ? await searchMarketplaceListings(market, { allowedIds: [chosenId], limit: 1 })
+    : [];
+  const chosenContext = chosen ? { resourceIds: [chosen.id] } : {};
+  if (buysShown && (resourceIds?.length || chosenOrdinal !== undefined))
+    return sendGuestPreview(res, chosen
+      ? {
+          body: `لطلب «${chosen.title}» أنشئ حسابك المجاني أو سجّل دخولك من البطاقة. بعدها أفتح لك بطاقة الطلب نفسه لتراجعه وتؤكده؛ لم يُرسل شيء بعد.`,
+          requiresAuth: true,
+          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", ...chosenContext } }],
+        }
+      : {
+          body: resourceIds?.length ? `أي عرض تريد؟ اكتب رقمه من 1 إلى ${resourceIds.length}، مثل «اشتري العرض 1».` : "لا أرى نتائج أمامك لأختار منها. ابحث عن المنتج أولًا، ثم اضغط زر الطلب على بطاقته.",
+          blocks: [],
+        });
+  // «اربط متجري», «أريد جاسم كونكت»: the owner's store, never a product to search for.
+  if (!req.actor && connectEnabled() && connectJoinIntent(message)) {
+    const joined = (await connectJoinTurn({ market, message })).result as { prompt?: unknown };
+    return sendGuestPreview(res, {
+      body: String(joined.prompt ?? ""),
+      requiresAuth: true,
+      blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
+    });
+  }
   if (!req.actor && GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
     return sendGuestPreview(res, {
       body: "عرض السعر يصل إلى البائع باسمك، لذلك يحتاج حسابًا. أنشئ حسابك المجاني أو سجّل دخولك؛ لن يُرسل أي عرض قبل مراجعتك للمبلغ.",
@@ -1321,6 +1356,7 @@ router.post("/ai/preview", async (req, res) => {
             resultSetId: randomUUID(),
             listings: [],
             surface: "AUTH",
+            ...chosenContext,
           },
         },
       ],
@@ -1333,9 +1369,18 @@ router.post("/ai/preview", async (req, res) => {
   const refinesSearch =
     resultPosition(message) !== undefined ||
     parseStructuredSearch(message, previousState ?? { search: previous ?? "", filters: [] }) !== undefined;
+  // «حذاء رياضي», «هاتف»: a visitor who types only a product gets the listings themselves, with no model call.
+  const bareWords = itemTokens(normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").split(/\s+/u).filter(Boolean));
+  const bareProduct =
+    !guestSurface && !sellerAdviceQuestion && marketAvailable && !/[؟?]/u.test(message) &&
+    bareWords.length > 0 && bareWords.length <= 4 &&
+    !isRequestOnly(bareWords) && !isDescriptiveOnly(bareWords) && !isVagueRequest(message) &&
+    !GUEST_SELLER_INTENT.test(normalizeSearch(message)) &&
+    ((await listMarketplaceCategories()).some((category) => bareWords.length === 1 && category.aliases.some((alias) => normalizeSearch(alias) === bareWords[0])) ||
+      (await searchMarketplaceListings(market, { search: bareWords.join(" "), conversational: true, sponsoredPlacement: false, limit: 1 })).length > 0);
   const generalTurn =
     sellerAdviceQuestion ||
-    (!guestSurface &&
+    (!guestSurface && !bareProduct &&
       !hasExplicitMarketplaceSearchIntent(message) &&
       (!hasSearchContext ||
         GUEST_SELLER_INTENT.test(normalizeSearch(message)) ||
@@ -1519,7 +1564,10 @@ router.post("/ai/preview", async (req, res) => {
     const turn = outcome.turn;
     const isSearchSuggestion =
       turn.suggestedAction === "SEARCH_LISTINGS" ||
-      turn.responseKind === "SEARCH_INTENT";
+      turn.responseKind === "SEARCH_INTENT" ||
+      // A short product phrase answered with a bare «تفضل»: the market is searched instead.
+      (turn.goal === "BUY" && bareWords.length <= 4 && bareWords.length > 0 && Boolean(turn.entities?.item?.trim()) &&
+        itemTokens(normalizeSearch(turn.entities!.item!).split(/\s+/u).filter(Boolean)).join(" ") === bareWords.join(" "));
     if (isSearchSuggestion) {
       if (!marketAvailable)
         return sendGuestPreview(res, marketSelectionPreview(market));
@@ -1594,8 +1642,10 @@ router.post("/ai/preview", async (req, res) => {
     search: previous ?? "",
     filters: [],
   };
+  // «رخيصة» asks for the cheapest first; it is never a word a listing must contain.
+  const searchMessage = message.replace(/(?:بسعر\s+)?رخيص(?:ة|ه)?(?=\s|$|[؟?!.،,])/u, "الأرخص");
   const structured = parseStructuredSearch(
-    message,
+    searchMessage,
     previousStructured,
     categories,
     { knownCities },
@@ -1655,14 +1705,22 @@ router.post("/ai/preview", async (req, res) => {
       categories.find((category) => category.id === activeSearchState.categoryId),
       activeSearchState.search,
     );
-    if (aliasWords.length) listings = await runPreview(remaining);
+    // «هاتف» with no phone on sale: the rest of the category is not an answer to it.
+    if (aliasWords.length && !isRequestOnly(normalizeSearch(remaining).split(/\s+/u).filter(Boolean))) listings = await runPreview(remaining);
+  }
+  let dropped: string[] | undefined;
+  if (!listings.length && !reference) {
+    const relaxed = await boundedItemRelaxation(activeSearchState.search, normalizeSearch, runPreview);
+    if (relaxed) { listings = relaxed.listings; dropped = relaxed.dropped; }
   }
   return sendGuestPreview(res, {
     query: reference ? previous : query,
     searchState: activeSearchState,
-    body: listings.length
+    body: dropped
+      ? `لم أجد ما يذكر «${dropped.join(" ")}»، وهذه أقرب العروض لبقية طلبك.`
+      : listings.length
       ? `وجدت ${countAr(listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في سوقك.`
-      : "لم أجد عروضًا مطابقة في السوق الحالي. جرّب اسم المنتج ومواصفاته. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.",
+      : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن. جرّب اسمًا آخر أو وصفًا أقصر. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`,
     blocks: [
       {
         type: "LISTING_RESULTS",
@@ -2104,6 +2162,7 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
     }
 
     if (continuationListing) {
+      const continuationOrdinal = input.continuation ? parseCommandNumbers(input.continuation.body).ordinal : undefined;
       const [existingContext] = await tx
         .select()
         .from(aiResultSets)
@@ -2145,7 +2204,7 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
           conversationId: conversation.id,
           marketId: market.id,
           messageId: contextMessage!.id,
-          query: searchState,
+          query: { ...searchState, ...(continuationOrdinal ? { restoredOrdinal: continuationOrdinal } : {}) },
           resourceIds: [continuationListing.id],
           expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
         });

@@ -54,7 +54,7 @@ export async function allMarkets() {
 export function guestDefaultMarket(env: NodeJS.ProcessEnv = process.env) {
   return env.DINAR_DEPLOYMENT_ENV === 'staging' ? 'JO' : DEFAULT_MARKET;
 }
-export async function marketFor(req: any, tx: any = db, lock = false) {
+export async function marketFor(req: any, tx: any = db, lock = false): Promise<Awaited<ReturnType<typeof resolveMarket>>> {
   const guestDefault = guestDefaultMarket();
   const cookieMarketId = req.cookies?.[GUEST_MARKET_COOKIE];
   const requestedMarketId = req.actor?.activeMarketId ??
@@ -75,14 +75,19 @@ export async function marketFor(req: any, tx: any = db, lock = false) {
   if (!row && !req.actor && guestDefault !== DEFAULT_MARKET)
     row = await findMarket(DEFAULT_MARKET);
   if (!row) throw marketError(400, 'السوق غير موجود');
-  return resolveMarket(row, tx);
+  const resolved = await resolveMarket(row, tx);
+  if (req.actor || isMarketAvailable(resolved)) return resolved;
+  // A visitor is never left in a market that is not open (an old cookie, or a default that has not
+  // opened yet): the default when it is open, otherwise the first open market.
+  const open = (await allMarkets()).filter(isMarketAvailable);
+  return open.find((market) => market.id === guestDefault) ?? open[0] ?? resolved;
 }
 /**
  * Commerce availability is the market's own activation decision. A historical market unit
  * price (a pre-flexible-pricing artifact) is never the reason commerce is enabled or denied;
  * listing prices are per-listing and evaluated at checkout.
  */
-export function isMarketAvailable(market: Awaited<ReturnType<typeof marketFor>>) {
+export function isMarketAvailable(market: Awaited<ReturnType<typeof resolveMarket>>) {
   return (market.isActive && ['ACTIVE', 'LIMITED'].includes(market.status)) || market.operationMode === 'PRE_LEGAL';
 }
 export function assertMarketActive(market: Awaited<ReturnType<typeof marketFor>>) {

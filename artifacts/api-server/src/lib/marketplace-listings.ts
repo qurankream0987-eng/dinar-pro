@@ -40,7 +40,7 @@ import {
 } from "./promotion-policy";
 import { placementTier, rankSponsored, representativeCampaign, servingCampaignsFor, sponsoredScore } from "./promotions";
 import { getCommercialPolicy } from "./commercial-policy";
-import { itemTokens, textMatchesToken, tokenVariants } from "./arabic-search-terms";
+import { itemTokens, textMatchesToken, titleTier, tokenVariants } from "./arabic-search-terms";
 import { searchTextContext, searchableTextOf, searchTextVersionReady, SEARCH_TEXT_VERSION } from "./marketplace-search-index";
 import { offerSearchDocuments, listingPromotions } from "@workspace/db";
 import { SEARCH_PLACEMENTS, SERVING_PAYMENT_STATUSES } from "./promotions";
@@ -560,6 +560,11 @@ export async function searchMarketplaceListingsSplit(
       const position = new Map(hybrid.order.map((id, index) => [id, index]));
       matchedRows.sort((a, b) => (position.get(a.offer.id) ?? Number.MAX_SAFE_INTEGER) - (position.get(b.offer.id) ?? Number.MAX_SAFE_INTEGER));
     }
+  }
+  // «سماعات» lists headphones before a watch that comes with them, in every order (stable: ties keep theirs).
+  if (options.conversational && !options.allowedIds && tokens.length) {
+    const tier = new Map(matchedRows.map((row) => [row.offer.id, titleTier(normalizeSearch(String(row.offer.data.title ?? "")), tokens)]));
+    matchedRows.sort((a, b) => tier.get(a.offer.id)! - tier.get(b.offer.id)!);
   }
   const toRecord = ({ offer, seller }: OfferRow, sponsored: boolean | PaidSlot): ListingRecord => {
     const categoryId =

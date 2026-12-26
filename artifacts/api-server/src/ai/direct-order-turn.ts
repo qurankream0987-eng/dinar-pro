@@ -14,7 +14,10 @@ import { resolveReference } from "./action-foundation";
 import { normalizeSearch } from "./search-context";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
-const BUY = /^(?:جاسم\s+)?(?:(?:اريد|بدي|ابي|ابغي|حاب|ودي)\s+)?(?:اشتري|اشتريه|اشتريها|شراء|اطلب|اطلبه|اطلبها|احجز|احجزه|احجزها)(?:\s+(?:لي\s+)?(?:هذا|هذه|هاي|هاد|العرض|المنتج|الاول|الثاني|الثالث|الرابع|الخامس|رقم|\d+).{0,30})?$/u;
+const BUY = /^(?:جاسم\s+)?(?:(?:اريد|بدي|ابي|ابغي|حاب|ودي)\s+)?(?:اشتري|اشتريه|اشتريها|شراء|اطلب|اطلبه|اطلبها|احجز|احجزه|احجزها)(?:\s+(?:لي\s+)?(?:هذا|هذه|هاي|هاد|العرض|المنتج|العرض|الاعلان|عرض|اعلان|الاول|الثاني|الثالث|الرابع|الخامس|رقم|\d+).{0,30})?$/u;
+
+/** «اشتري العرض 3», «اطلب الإعلان رقم 3», «اشتري هذا»: a purchase of something already shown, never a new search. */
+export const buysShownItem = (message: string) => BUY.test(normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim());
 
 const AUTO = /^(?:جاسم\s+)?(شغل|فعل|اوقف|وقف|عطل|الغ|الغي)\s+(?:ال)?قبول\s+(?:ال)?(?:تلقائي|طلبات تلقائيا)(?:\s+لل?طلبات(?:ي)?)?$/u;
 const say = (prompt: string, surface: "CLARIFY" | "AUTH" = "CLARIFY"): Turn => ({ tool: "directOrder", version: 1, result: { kind: "SURFACE", surface, query: {}, listings: [], prompt } });

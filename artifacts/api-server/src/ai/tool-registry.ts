@@ -441,6 +441,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       });
       let broadenedFrom: string[] | undefined;
       let widenedFromCategory: string | undefined;
+      let namedProductMissing = false;
       const serviceQuery=hasServiceMeaning(itemTokens(normalizeSearch(input.query??"").split(/\s+/u)));
       const specificFilters=(input.filters as SearchFilter[]|undefined)?.some(filter=>searchFilterDefinition(undefined,filter.field)===undefined);
       const searchAcrossCategories = async (search: string = input.query) => specificFilters ? [] :
@@ -467,7 +468,10 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
             widenedFromCategory = category?.label ?? input.category ?? input.categoryId;
           }
         }
-        if (!listings.length && aliasWords.length && !serviceQuery && !aliasWords.some(word=>/[\d٠-٩۰-۹]/u.test(word) || tokenVariants(word).some(form=>/^\d+$/u.test(form)))) {
+        // With no other word left («هاتف»), the rest of the category is not an answer: the product is not on sale.
+        const productOnly = aliasWords.length > 0 && isRequestOnly(normalizeSearch(remaining).split(/\s+/).filter(Boolean));
+        namedProductMissing = !listings.length && productOnly;
+        if (!listings.length && !productOnly && aliasWords.length && !serviceQuery && !aliasWords.some(word=>/[\d٠-٩۰-۹]/u.test(word) || tokenVariants(word).some(form=>/^\d+$/u.test(form)))) {
           listings = await run(remaining);
           if (listings.length) broadenedFrom = aliasWords;
         }
@@ -536,7 +540,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       // Nothing matches the words at all: the nearest listings by meaning, under the same hard
       // filters and without paid placement, reported as close rather than matching.
       let nearMeaning = false;
-      if (!listings.length && input.query) {
+      if (!listings.length && input.query && !namedProductMissing) {
         const ids = await nearestByMeaning(context.market.id, input.query);
         if (ids.length) {
           listings = await searchMarketplaceListings(context.market, {

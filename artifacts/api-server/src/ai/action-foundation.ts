@@ -294,7 +294,9 @@ export async function resolveReference(input: {
     const set = (await conversationSets(input.conversationId, input.marketId)).find(
       (candidate) => live(candidate) && isListingSet(candidate, input.actorId),
     );
-    const resourceId = set?.resourceIds[parsed.ordinal - 1];
+    // After sign-in a visitor's «اشتري العرض 3» resumes over the one listing they chose, kept with its number.
+    const restored = (set?.query as { restoredOrdinal?: unknown } | null)?.restoredOrdinal === parsed.ordinal;
+    const resourceId = set?.resourceIds[restored ? 0 : parsed.ordinal - 1];
     return set && resourceId ? { resourceId, resultSetId: set.id, ordinal: parsed.ordinal } : undefined;
   }
   if (parsed.deictic) return focusedResource(input.conversationId);

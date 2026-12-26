@@ -54,10 +54,13 @@ export function connectServiceIntent(message: string): boolean {
   return text.length < 90 && SERVICE_COMPANY.test(text) && SERVICE_VERB.test(text) && !/سا[يئ]ق/u.test(text);
 }
 
+/** «اربط متجري», «أريد ربط متجري»: the owner's own store without its address yet; with an address it is a link to read. */
+const LINK_OWN = /^(?:جاسم\s+)?(?:(?:اريد|ابي|ابغي|ابغى|بدي|ودي|حاب|كيف)\s+(?:ان\s+)?)?(?:ا?ربط|اربطلي|اوصل|وصل)\s+(?:لي\s+)?(?:متجري|موقعي|محلي|نشاطي)(?:\s+(?:الالكتروني|عندك|عندكم|معك|معكم|بجاسم|مع جاسم|في جاسم))*$/u;
+
 /** «أريد جاسم كونكت», «فعّل لي كونكت», «اربط نشاطي بكونكت»: the account asks Jassim for Connect. */
 export function connectJoinIntent(message: string): boolean {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
-  if (connectServiceIntent(message)) return true;
+  if (connectServiceIntent(message) || LINK_OWN.test(text)) return true;
   return CONNECT_NAME.test(text) && JOIN_VERB.test(text) && !/(?:ما هو|شو هو|ايش هو|وش هو|ماذا|كيف يعمل|ما الفرق)/u.test(text);
 }
 

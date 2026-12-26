@@ -73,7 +73,7 @@ import {
   resolveSellerEmployeeSession,
   type SellerEmployeeSessionContext,
 } from "../lib/business-delegations";
-import { escalatesAfterLight, gatewayForTier, heavyTurnLimit, modelTieringEnabled, selectModelTier, type ModelTier, type TierDecision, type TierReason, type TierRoute } from "./model-tier";
+import { effortFor, escalatesAfterLight, gatewayForTier, heavyTurnLimit, modelTieringEnabled, selectModelTier, type ModelTier, type TierDecision, type TierReason, type TierRoute } from "./model-tier";
 import { aiUsagePolicyFor, aiUsageSummary, reserveAiUsage, settleAiUsage, type AiUsageOutcome, type AiUsageOwner, type AiUsageRefusal } from "../lib/ai-usage";
 import { premiumTrialDeploymentAuthorized } from "../lib/ai-premium-trial";
 import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model-policy";
@@ -1348,7 +1348,8 @@ export async function executeGuestModelTurn(
   if (prepared.kind === "FAILED") return prepared.outcome;
   const marketAvailable = isMarketAvailable(input.market);
   return interpretWithModel(prepared.gateway, input.message, {
-    reasoningEffort: input.reasoningEffort,
+    // A model without a per-call effort refuses the option before any call, so it is left out there.
+    reasoningEffort: effortFor(prepared.gateway, input.reasoningEffort),
     marketAvailable,
     history: input.history ?? [],
     earlierUserTopics: input.earlierUserTopics ?? [],
