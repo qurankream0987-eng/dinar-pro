@@ -24,7 +24,7 @@ import { randomUUID } from "node:crypto";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { businessProfiles, connectOffers, connectPartners, db } from "@workspace/db";
 import { CONNECT_EXTERNAL_PURCHASE_MODES, CONNECT_INTERNAL_SALE_MODES, type ConnectParticipationMode } from "@workspace/api-zod/connect-platform";
-import { linkFlowReady, linkIntroSurface } from "../connect/link-flow";
+import { linkFlowReady, linkIntroSurface, serviceIntroSurface } from "../connect/link-flow";
 import { partnerView } from "../connect/partners";
 import { connectAccess, connectEnabled, CONNECT_TRIAL_ENDED_MESSAGE, markConnectTrialEndedNotice, startConnectTrial } from "../connect/access-gate";
 import { previewConnectImport } from "../connect/catalog-import";
@@ -46,9 +46,18 @@ const PROMOTE = new RegExp(String.raw`^(?:جاسم\s+)?(?:(?:ابي|ابغى|ا�
 const CONNECT_NAME = /(?:كونكت|كونيكت|connect)/iu;
 const JOIN_VERB = /(?:^|\s)(?:اريد|ابي|ابغي|ابغى|بدي|ودي|فعل|فعلي|شغل|شغلي|اطلب|اربط|اربطني|جرب|جربني|ابدا|ابدأ|اشترك|اشتراك|افتح لي|اعطني|عطني)(?:\s|$)/u;
 
+/** «عندي شركة توصيل وأريد أربطها»: linking a company's system. «سجّل شركة توصيل باسم …» stays with driver-turn.ts. */
+const SERVICE_COMPANY = /(?:^|\s)(?:ل|ب)?(?:شرك[هة]|شركتي|مكتب|مكتبي)\s+(?:(?:لل|ال)?(?:توصيل|شحن|نقل|طرود|خدمات)|لتوصيل|لشحن)/u;
+const SERVICE_VERB = /(?:^|\s)و?(?:ا?ربط|اربطها|نربطها?|ربطها?)(?:\s|$)/u;
+export function connectServiceIntent(message: string): boolean {
+  const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  return text.length < 90 && SERVICE_COMPANY.test(text) && SERVICE_VERB.test(text) && !/سا[يئ]ق/u.test(text);
+}
+
 /** «أريد جاسم كونكت», «فعّل لي كونكت», «اربط نشاطي بكونكت»: the account asks Jassim for Connect. */
 export function connectJoinIntent(message: string): boolean {
   const text = normalizeSearch(message).replace(/[؟?!.،,]/gu, " ").replace(/\s+/g, " ").trim();
+  if (connectServiceIntent(message)) return true;
   return CONNECT_NAME.test(text) && JOIN_VERB.test(text) && !/(?:ما هو|شو هو|ايش هو|وش هو|ماذا|كيف يعمل|ما الفرق)/u.test(text);
 }
 
@@ -91,17 +100,19 @@ const dayLabel = (date: Date) => date.toLocaleDateString("ar-u-nu-latn", { day: 
  * Go/Pro gets its one three-day trial now; a guest is asked to register; a finished trial is told
  * to subscribe. The trial is written once per account; nothing else is created or charged.
  */
-export async function connectJoinTurn(input: { actorId?: string; market: Market }): Promise<Turn> {
-  const inChat = linkFlowReady();
+export async function connectJoinTurn(input: { actorId?: string; market: Market; message?: string }): Promise<Turn> {
+  const service = Boolean(input.message && connectServiceIntent(input.message));
+  const inChat = !service && linkFlowReady();
   // The card with the link field comes with the answer. A bare link sent next is read as that link; any other message is ordinary talk.
   const withLinkCard = (turn: Turn): Turn => {
+    if (service) return { ...turn, result: { ...turn.result, displaySurface: serviceIntroSurface() } as ToolResult };
     if (!inChat) return turn;
     const result = turn.result as Turn["result"] & { advice?: object };
     return { ...turn, result: { ...result, advice: { ...result.advice, linkAwaitingUrl: true }, displaySurface: linkIntroSurface() } as ToolResult };
   };
   if (!input.actorId) return advice("سجّل حسابًا في جاسم أولًا، ثم اطلب مني جاسم كونكت لتحصل على تجربة مجانية ثلاثة أيام. لم يُنشأ شيء.");
   const before = await connectAccess(input.actorId, input.market);
-  const open = inChat ? "ضع رابط متجرك في البطاقة لأفحصه، أو أكمل حديثك معي في أي شيء." : "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
+  const open = service ? "سجّل شركتك في كونكت، وبعد موافقتك واعتمادها يقترحها جاسم على من يحتاج خدمتها." : inChat ? "ضع رابط متجرك في البطاقة لأفحصه، أو أكمل حديثك معي في أي شيء." : "افتح صفحة «جاسم كونكت» لتضيف نشاطك وتربط نظامك.";
   if (before.via === "GATE_OFF") return withLinkCard(advice(`جاسم كونكت مفتوح لحسابك الآن. ${open}`));
   if (before.via === "PLAN") return withLinkCard(advice(`اشتراكك في جاسم جو أو جاسم برو يشمل جاسم كونكت. ${open}`));
   if (before.via === "TRIAL") return withLinkCard(advice(`تجربتك المجانية لجاسم كونكت مستمرة حتى ${dayLabel(before.endsAt)}. ${open}`));

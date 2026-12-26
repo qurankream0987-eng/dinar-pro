@@ -22,6 +22,7 @@ import { syncConnectCatalog } from "../connect/catalog-pull";
 import { ConnectNetwork } from "../connect/network";
 import * as sites from "../connect/sites";
 import * as team from "../connect/team";
+import { connectCapabilityProfile, setConnectKindHint } from "../connect/capability-profile";
 import * as partners from "../connect/partners";
 import * as agreements from "../connect/agreements";
 import * as apiConnector from "../connect/api-connector";
@@ -263,6 +264,13 @@ router.post("/connect/partners/:id/participation-mode", requireAuth, async (req,
     ),
   ),
 );
+// What the business does (delivery, restaurant…): display and routing only, it grants nothing.
+router.post("/connect/partners/:id/kind", requireAuth, async (req, res) => {
+  const body = z.object({ kind: z.string().max(20) }).strict().parse(req.body);
+  const id = idParam(req.params.id);
+  await partners.connectAccess(req.actor!.id, (await marketFor(req)).id, id, "OWNER");
+  res.json(await setConnectKindHint(req.actor!.id, id, body.kind));
+});
 router.post("/connect/partners/:id/submit", requireAuth, async (req, res) =>
   res.json(
     await partners.submitConnectPartner(
@@ -768,6 +776,7 @@ router.get("/connect/integrations/:id/api-tools", requireAuth, async (req, res) 
   // The owner reviews the full operation and its digest before authorizing; credentials never appear.
   res.set("Cache-Control", "no-store").json({
     lifecycle: row.lifecycle,
+    kind: (await connectCapabilityProfile(row.partnerId))?.kindHint ?? null,
     verificationFailure: row.verificationFailure,
     credential: await vault.connectCredentialStatus(id),
     grantedCapabilities: row.grantedCapabilities,
