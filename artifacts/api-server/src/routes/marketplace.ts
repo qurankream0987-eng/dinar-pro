@@ -1125,10 +1125,7 @@ async function checkout(
             issue: null,
             paymentMode: direct ? "DIRECT_BETWEEN_PARTIES" : "TEST_NO_TRANSFER",
             ...(direct
-              ? {
-                  direct: { method: direct.method, buyerPhone: direct.buyerPhone },
-                  contactConsent: { BUYER: { phone: true, whatsapp: false, grantedAt: direct.consentAt } },
-                }
+              ? { direct: { method: direct.method, buyerPhone: direct.buyerPhone, phoneSharedAt: direct.consentAt } }
               : {}),
             commissionRateBps,
             commissionPolicy: orderCommissionSnapshot,

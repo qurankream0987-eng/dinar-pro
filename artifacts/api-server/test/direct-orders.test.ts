@@ -102,6 +102,8 @@ await test("DO-02 cash with the seller's delivery: private until accepted, no co
   assert.equal(before.data.delivery.place.area, "الجبيهة");
   assert.equal(before.data.delivery.place.details, null);
   assert.deepEqual(before.data.phones, []);
+  assert.equal((await request(`/orders/${orderId}/fulfillment`, "GET", undefined, seller!.cookie)).data.destination.area, "الجبيهة");
+  for (const path of ["/orders", `/orders/${orderId}`, `/orders/${orderId}/fulfillment`]) assert.ok(!(await request(path, "GET", undefined, seller!.cookie)).raw.includes(ADDRESS.details), "the address waits for acceptance");
   for (const path of ["/orders", `/orders/${orderId}`]) assert.ok(!(await request(path, "GET", undefined, seller!.cookie)).raw.includes("790000555"), "the typed number never leaks");
   assert.equal((await request(`/direct-orders/${orderId}`, "GET", undefined, stranger!.cookie)).status, 404);
   assert.equal((await request(`/direct-orders/${orderId}/accept`, "POST", {}, buyer!.cookie)).status, 403);
@@ -112,6 +114,7 @@ await test("DO-02 cash with the seller's delivery: private until accepted, no co
   assert.equal(accepted.data.phones[0].e164, "+962790000555");
   assert.equal(accepted.data.delivery.place.details, ADDRESS.details);
   assert.equal(accepted.data.delivery.status, "ACCEPTED");
+  assert.equal((await request(`/orders/${orderId}/counterpart-contact`, "GET", undefined, seller!.cookie)).data.counterpart.phone, null, "only the number typed for this order is shared, not the account's");
   assert.equal(accepted.data.payment.state, "AWAITING_PAYMENT");
   assert.equal((await request("/direct-orders/awaiting", "GET", undefined, seller!.cookie)).data.count, 0);
   const out = await request(`/direct-orders/${orderId}/steps`, "POST", { step: "OUT" }, seller!.cookie);
