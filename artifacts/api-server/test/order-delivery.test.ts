@@ -22,7 +22,7 @@ process.env.DINAR_CONNECT_LIVE_CALLS = "true";
 process.env.DINAR_PUSH = "true";
 process.env.DINAR_CONNECT_VAULT_KEY = randomBytes(32).toString("base64");
 const { default: app } = await import("../src/app");
-const { carrierArguments, carrierStatusOf, receiptOf, setOrderDeliveryNetworkForTests, suggestCarrier } = await import("../src/lib/order-delivery");
+const { cancelArguments, carrierArguments, carrierStatusOf, receiptOf, setOrderDeliveryNetworkForTests, suggestCarrier } = await import("../src/lib/order-delivery");
 const { company, stubCompanySystem } = await import("./delivery-company-fixture");
 const { getRecentNotifyLogsForTests } = await import("../src/lib/notify");
 const { orderAnnouncementsSettled } = await import("../src/lib/order-events");
@@ -288,6 +288,67 @@ await test("OD-08 a cancelled order ends its delivery; off means no route", asyn
   assert.equal((await get("/delivery-jobs", driver!)).status, 404);
   process.env.DINAR_DIRECT_ORDERS = "true";
   assert.ok((await db.select().from(orders).where(eq(orders.id, id))).length);
+});
+
+await test("OD-11 a cancelled delivery is told to the company's own system once, and only a confirmed answer is said to be one", async () => {
+  process.env.DINAR_CARRIER_CANCEL_SYNC = "true";
+  let answer: object = { status: "cancelled" };
+  const { sent, network } = stubCompanySystem((path) => (path.endsWith("/cancel") ? answer : { trackingNumber: "TRK-11" }));
+  setOrderDeliveryNetworkForTests(network);
+  const operation = (path: string) => ({ protocol: "OPENAPI", method: "POST", path, pathParams: [], queryParams: [], body: true });
+  const create = { name: "createShipment", capability: "CREATE", properties: ["pickupAddress", "deliveryAddress"], required: ["pickupAddress", "deliveryAddress"], operation: operation("/shipments") };
+  const [canceller, deaf] = await Promise.all([register("صاحب شركة تلغي"), register("صاحب شركة لا تلغي")]);
+  const full = await company(canceller!, "شركة تلغي", [create, { name: "cancelShipment", capability: "CANCEL", properties: ["shipmentId", "reason"], required: ["shipmentId", "reason"], operation: operation("/cancel") }]);
+  const none = await company(deaf!, "شركة لا تلغي", [create]);
+  const cancels = () => sent.filter((call) => call.path.endsWith("/cancel"));
+  const ask = async (id: string, partner: string) => {
+    // The suite's one seller asks more than ten times in an hour; that limit is covered by the Connect suites.
+    await db.update(connectActionConfirmations).set({ createdAt: new Date(Date.now() - 2 * 3_600_000) }).where(eq(connectActionConfirmations.actorId, seller!.id));
+    const asked = await post(`/direct-orders/${id}/carrier`, { option: `c:${partner}` }, seller!);
+    assert.equal(asked.status, 201, asked.raw);
+    return asked.data.carrier.current;
+  };
+  // The seller's own tap.
+  const id = await live("DELIVERY");
+  assert.equal((await ask(id, full)).tellsCompany, true);
+  const off = await post(`/direct-orders/${id}/carrier/cancel`, {}, seller!);
+  assert.deepEqual([off.data.carrier.dropped, off.data.carrier.canRequest], [{ name: "شركة تلغي", told: true, tracking: "TRK-11" }, true]);
+  assert.deepEqual(JSON.parse(cancels()[0]!.body), { shipmentId: "TRK-11", reason: "أُلغي الطلب" });
+  await get(`/direct-orders/${id}`, seller!);
+  assert.equal(cancels().length, 1, "told once");
+  assert.equal((await get(`/direct-orders/${id}`, buyer!)).data.carrier.dropped, null);
+  // The company answers and refuses.
+  answer = { success: false, error: "already shipped" };
+  await ask(id, full);
+  assert.equal((await post(`/direct-orders/${id}/carrier/cancel`, {}, seller!)).data.carrier.dropped.told, false);
+  // A company that opened no cancelling.
+  assert.equal((await ask(id, none)).tellsCompany, false);
+  assert.deepEqual((await post(`/direct-orders/${id}/carrier/cancel`, {}, seller!)).data.carrier.dropped, { name: "شركة لا تلغي", told: false, tracking: "TRK-11" });
+  // Both parties call the deal off: the delivery goes with it.
+  answer = { status: "cancelled" };
+  await ask(id, full);
+  for (const who of [buyer!, seller!]) {
+    const said = await post(`/orders/${id}/not-completed`, { outcome: "CANCELLED" }, who);
+    assert.equal(said.status, 200, said.raw);
+  }
+  for (let i = 0; i < 40 && cancels().length < 3; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const ended = (await get(`/direct-orders/${id}`, seller!)).data;
+  assert.deepEqual([ended.status, ended.carrier.dropped.told, cancels().length], ["CANCELLED", true, 3]);
+  // Off: nothing leaves, and the card asks the person to cancel there.
+  delete process.env.DINAR_CARRIER_CANCEL_SYNC;
+  const old = await live("DELIVERY");
+  await ask(old, full);
+  assert.equal((await post(`/direct-orders/${old}/carrier/cancel`, {}, seller!)).data.carrier.dropped, null);
+  assert.equal(cancels().length, 3);
+});
+
+await test("OD-12 pure: cancelling uses the company's own reference or nothing", () => {
+  const schema = (...required: string[]) => ({ properties: Object.fromEntries(required.map((name) => [name, { type: "string" }])), required });
+  assert.deepEqual(cancelArguments(schema("tracking_number"), { orderId: "7", trackingNumber: "T" }), { tracking_number: "T" });
+  assert.equal(cancelArguments(schema("shipmentId"), { orderId: "7", trackingNumber: "T" }), null, "two references: never guessed");
+  assert.equal(cancelArguments(schema("merchantId"), { trackingNumber: "T" }), null);
+  assert.equal(cancelArguments(schema("reason"), { trackingNumber: "T" }), null);
 });
 
 server.close();

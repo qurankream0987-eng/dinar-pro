@@ -65,6 +65,7 @@ import {
   reportNotCompleted,
   sellWithoutCode,
 } from "../lib/order-closure";
+import { tellCompaniesInBackground } from "../lib/order-delivery";
 import { announceOrder, announceOrderChange } from "../lib/order-events";
 import { marketAllowsCashDirect } from "../lib/market-capability-registry";
 import { enqueuePublishedOfferEmailsBestEffort } from "../lib/notification-email-outbox";
@@ -1483,6 +1484,7 @@ router.post("/orders/:id/not-completed", async (req, res) => {
     return reportNotCompleted(tx, order, req.actor!.id, outcome, new Date());
   });
   announceOrderChange(before, updated, req.actor!.id);
+  tellCompaniesInBackground(updated);
   const [view] = await orderViews([updated]);
   res.json(view);
 });

@@ -12,7 +12,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
-import { connectTools, db, dealPaymentAgreements, driverProfiles, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
+import { connectTools, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
 import { SLOT_LABELS, slotOf, type ConnectCapabilityProfile } from "../connect/capability-profile";
 import { openConnectProfiles } from "../connect/intent-router";
@@ -25,7 +25,8 @@ import type { marketFor } from "./markets";
 import { enterHandoverCode, type CodeOutcome } from "./order-closure";
 import { announceCarrierAnswer, announceCarrierAsked, announceOrder, announceOrderChange } from "./order-events";
 import { savedOrderDetails } from "./order-preferences";
-import { OPEN_DELIVERY, closeDeliveryLink } from "./order-delivery-end";
+import { CANCEL_MARK, OPEN_DELIVERY, carrierCancelSyncOn, closeDeliveryLink, markCancelled } from "./order-delivery-end";
+import { resolveMarket } from "./markets";
 import { driverProfileFor, driverWorkBlock, VEHICLE_LABELS, type VehicleType } from "./driver";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -351,12 +352,88 @@ export async function cancelCarrier(input: { actorId: string; orderId: string; m
   await ownOrder(input.actorId, input.orderId, input.market);
   const now = new Date();
   await db.transaction(async (tx) => {
-    const [row] = await tx.update(orderDeliveries).set({ status: "CANCELLED", updatedAt: now })
+    const [row] = await tx.update(orderDeliveries).set({ status: "CANCELLED", updatedAt: now, ...(carrierCancelSyncOn() ? markCancelled() : {}) })
       .where(and(eq(orderDeliveries.orderId, input.orderId), eq(orderDeliveries.requestedBy, input.actorId), inArray(orderDeliveries.status, ["REQUESTED", "ACCEPTED"])))
       .returning();
     if (!row) throw fail(409, "لا يمكن إلغاء التوصيل بعد خروجه.", "DELIVERY_LOCKED");
     await closeDeliveryLink(tx, row.manualRequestId, "CANCELLED", now);
   });
+  await tellCompaniesCancelled(input.orderId);
+}
+
+// ─── A cancelled delivery, told to the company's own system ─────────────────────
+
+type ReceiptValues = Record<string, string | number>;
+/** Pure: the company's cancel arguments from its own references alone, or null when they are not enough. */
+export function cancelArguments(schema: ArgumentSchema, receipt: ReceiptValues): Record<string, unknown> | null {
+  const known = Object.entries(receipt).filter(([key]) => key !== CANCEL_MARK);
+  const same = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const args: Record<string, unknown> = {};
+  for (const name of schema.required ?? []) {
+    const spec = schema.properties?.[name];
+    if (spec?.properties) {
+      const inner = cancelArguments(spec, receipt);
+      if (!inner) return null;
+      args[name] = inner;
+      continue;
+    }
+    const exact = known.find(([key]) => same(key) === same(name))?.[1];
+    // One reference only: it is the shipment, whatever the company calls it when cancelling.
+    const only = known.length === 1 && /^id$|(?:order|shipment|tracking|delivery|parcel|awb|request|reference)/i.test(name) ? known[0]![1] : undefined;
+    const value = typedValue(spec, exact ?? only ?? (/reason|note|comment/i.test(name) ? "أُلغي الطلب" : undefined));
+    if (value === undefined) return null;
+    args[name] = value;
+  }
+  // Without one of its references the company cannot know which delivery is meant.
+  const sent = JSON.stringify(args);
+  return known.some(([, value]) => sent.includes(JSON.stringify(value)) || sent.includes(JSON.stringify(String(value)))) ? args : null;
+}
+
+const cancelToolOf = async (row: Pick<Row, "partnerId" | "integrationId">) =>
+  (await customerToolsOf(row.partnerId!)).find((tool) => tool.capability === "CANCEL" && tool.integrationId === row.integrationId);
+
+/** A company can answer the call and still refuse in its words. */
+const refusedBy = (data: unknown) => {
+  const answer = data && typeof data === "object" && !Array.isArray(data) ? (data as Record<string, unknown>) : {};
+  return answer.success === false || answer.ok === false || Boolean(answer.error) || /fail|error|reject|denied|refus|not_|cannot|مرفوض|تعذر/iu.test(String(answer.status ?? answer.result ?? ""));
+};
+
+/**
+ * Tells the company, once, about deliveries of this order that were cancelled here. The person who asked
+ * for the delivery is the one who cancels it. What it could not confirm is said in the card as such.
+ */
+export async function tellCompaniesCancelled(orderId: string): Promise<void> {
+  if (!carrierCancelSyncOn()) return;
+  const mark = sql`${orderDeliveries.receipt} ->> ${CANCEL_MARK}`;
+  const set = (to: string) => ({ receipt: sql`${orderDeliveries.receipt} || ${JSON.stringify({ [CANCEL_MARK]: to })}::jsonb` });
+  const due: Row[] = await db.update(orderDeliveries).set(set("ASKED")).where(and(eq(orderDeliveries.orderId, orderId), eq(orderDeliveries.status, "CANCELLED"), sql`${mark} = 'DUE'`)).returning();
+  for (const row of due) {
+    let told = false;
+    try {
+      const tool = await cancelToolOf(row);
+      const args = tool && cancelArguments(tool.schema, row.receipt ?? {});
+      const [marketRow] = await db.select().from(markets).where(eq(markets.id, row.marketId));
+      if (tool && args && marketRow) {
+        const base = { actorId: row.requestedBy, market: await resolveMarket(marketRow), ...connect() };
+        const call = await callConnectTool({ ...base, integrationId: tool.integrationId, toolName: tool.name, arguments: args });
+        const done = call.status === "CONFIRMATION_REQUIRED" ? await confirmToolCall({ ...base, confirmationId: call.confirmationId }) : call;
+        told = done.status === "EXECUTED" && !refusedBy(done.result.data);
+      }
+    } catch (error) {
+      logger.warn({ event: "carrier_cancel_not_told", orderId, code: (error as { code?: string }).code ?? "PROVIDER_ERROR" }, "the company was not told of the cancellation");
+    }
+    await db.update(orderDeliveries).set(set(told ? "TOLD" : "FAILED")).where(eq(orderDeliveries.id, row.id));
+  }
+}
+/** After an order was cancelled: never holds or undoes the cancellation. */
+export function tellCompaniesInBackground(order: { id: string; status: string }): void {
+  if (order.status === "CANCELLED") void tellCompaniesCancelled(order.id).catch((error) => logger.warn({ event: "carrier_cancel_not_told", err: error }, "the company was not told of the cancellation"));
+}
+
+/** For whoever asked for the delivery: whether the company knows it is off. */
+function droppedOf(row: Row | undefined, actorId: string) {
+  const state = row?.status === "CANCELLED" && row.requestedBy === actorId ? (row.receipt ?? {})[CANCEL_MARK] : undefined;
+  return state ? { name: row!.carrierName, told: state === "TOLD", tracking: trackingOf(row!.receipt) } : null;
 }
 
 // ─── The company's own system: its status, read at most once a minute while someone looks ───────
@@ -399,6 +476,11 @@ const trackingOf = (receipt: Row["receipt"]) => {
 
 /** What both parties see about the carrier in the order card. */
 export async function carrierView(input: { actorId: string; order: Order; market: Market }) {
+  if (input.order.status === "CANCELLED" && carrierCancelSyncOn()) {
+    await tellCompaniesCancelled(input.order.id);
+    const dropped = droppedOf((await deliveriesOf(input.order.id))[0], input.actorId);
+    return dropped ? { canRequest: false, needsAddress: false, place: null, missed: null, dropped, current: null } : null;
+  }
   if (!["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED", "COMPLETED"].includes(input.order.status)) return null;
   await expireStale(input.order.id);
   const [latest] = await deliveriesOf(input.order.id);
@@ -411,15 +493,18 @@ export async function carrierView(input: { actorId: string; order: Order; market
     const profile = await driverProfileFor(current.driverId, input.market.id);
     phone = profile?.publicPhoneConsentAt ? publicPhoneOf(profile.publicPhone, input.market.id) ?? null : null;
   }
+  const canCancel = Boolean(current && current.requestedBy === input.actorId && ["REQUESTED", "ACCEPTED"].includes(current.status));
+  const tellsCompany = Boolean(canCancel && current!.kind === "SYSTEM" && carrierCancelSyncOn() && (await cancelToolOf(current!)));
   return {
     canRequest: Boolean(trip),
+    dropped: current ? null : droppedOf(row, input.actorId),
     needsAddress: Boolean(trip && !trip.dropoff),
     /** The buyer's own saved address, so a carrier can be suggested without typing. */
     place: saved?.city && saved.area && saved.details ? { city: saved.city, area: saved.area, details: saved.details } : null,
     /** Why the last one did not work out, so the person knows to choose again. */
     missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel: current.requestedBy === input.actorId && ["REQUESTED", "ACCEPTED"].includes(current.status) }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel, tellsCompany }
       : null,
   };
 }

@@ -13,11 +13,21 @@ export async function closeDeliveryLink(tx: any, requestId: string | null, statu
     .where(and(eq(connectManualRequests.id, requestId), isNull(connectManualRequests.closedAt)));
 }
 
+/**
+ * Telling a company's own system that its delivery is off (DINAR_CARRIER_CANCEL_SYNC, off by default). The
+ * mark is written with the cancellation itself, among the company's references: DUE → ASKED → TOLD or FAILED.
+ */
+export const CANCEL_MARK = "jassimCancellationNotice";
+export const carrierCancelSyncOn = (env: NodeJS.ProcessEnv = process.env) => env.DINAR_CARRIER_CANCEL_SYNC?.trim().toLowerCase() === "true";
+export const markCancelled = () => ({
+  receipt: sql`case when ${orderDeliveries.kind} = 'SYSTEM' and ${orderDeliveries.receipt} <> '{}'::jsonb then ${orderDeliveries.receipt} || ${JSON.stringify({ [CANCEL_MARK]: "DUE" })}::jsonb else ${orderDeliveries.receipt} end`,
+});
+
 export async function endOrderDeliveries(tx: any, orderId: string, terminal: "COMPLETED" | "CANCELLED", now: Date) {
   const status = terminal === "COMPLETED" ? "DELIVERED" : "CANCELLED";
   const open = await tx
     .update(orderDeliveries)
-    .set({ status, updatedAt: now })
+    .set({ status, updatedAt: now, ...(status === "CANCELLED" && carrierCancelSyncOn() ? markCancelled() : {}) })
     .where(and(eq(orderDeliveries.orderId, orderId), inArray(orderDeliveries.status, OPEN_DELIVERY)))
     .returning({ requestId: orderDeliveries.manualRequestId });
   for (const { requestId } of open) await closeDeliveryLink(tx, requestId, status, now);
