@@ -3170,6 +3170,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             toolResult.query?.kind === "ORDERS" ||
             toolResult.query?.kind === "CONNECT" ||
             toolResult.query?.kind === "CONNECT_PICK" ||
+            toolResult.query?.kind === "CONNECT_SERVICE" ||
             toolResult.query?.kind === "INQUIRY" ||
             toolResult.query?.kind === "DEAL_RECALL" ||
             toolResult.query?.kind === "CONTROL" ||
@@ -3197,7 +3198,7 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
               commerceStateExpiry(toolResult.query) ??
               driverStateExpiry(toolResult.query) ??
               // A pending Connect pick («اختر هذا») is kept 30 minutes.
-              (toolResult.query?.kind === "CONNECT_PICK" ? new Date(Date.now() + 30 * 60_000) : undefined) ??
+              (toolResult.query?.kind === "CONNECT_PICK" || toolResult.query?.kind === "CONNECT_SERVICE" ? new Date(Date.now() + 30 * 60_000) : undefined) ??
               (SMART_STATE_KINDS.includes(String(toolResult.query?.kind)) ? new Date(Date.now() + 24 * 60 * 60 * 1000) : undefined) ??
               new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
           });

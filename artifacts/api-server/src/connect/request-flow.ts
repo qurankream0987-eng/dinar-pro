@@ -23,6 +23,7 @@ import { marketCapabilityProfiles, slotOf, SLOT_LABELS, type ConnectSlot } from 
 import { connectIntentOf, serviceIntentOf, type ConnectIntent } from "./intent-router";
 import { MANUAL_STATUS_TEXT, type ManualStatus } from "./manual-link";
 import type { ConnectNetwork } from "./network";
+import { flattenSchema } from "./schema-shape";
 import type { ConnectMarket } from "./partners";
 
 type Schema = { type?: string; properties?: Record<string, { type?: string; enum?: unknown[] }>; required?: string[] };
@@ -104,20 +105,22 @@ export async function startConnectRequest(input: { actorId: string; market: Conn
   const tools = await customerToolsOf(profile.partnerId);
   const write = ORDER_PREFERENCE[intent.kind].map((capability) => tools.find((tool) => tool.capability === capability)).find(Boolean);
   if (!write) return { status: "NOT_OFFERED", businessName: profile.businessName };
-  const filled = argumentsFor(write.schema, intent.slots, input.request);
+  const shape = flattenSchema(write.schema);
+  const filled = argumentsFor(shape.schema, intent.slots, input.request);
   if (filled.missing.length)
     return { status: "MISSING", businessName: profile.businessName, missing: filled.missing.map((item) => ({ argument: item.argument, label: item.slot ? SLOT_LABELS[item.slot] : item.argument })) };
   // The business's own quote, when it opened a read whose required arguments are all known now.
   let quote: unknown | null = null;
   const reader = tools.find((tool) => tool.capability === "READ" && tool.integrationId === write.integrationId);
   if (reader) {
-    const read = argumentsFor(reader.schema, intent.slots, input.request, filled.args);
+    const asked = flattenSchema(reader.schema);
+    const read = argumentsFor(asked.schema, intent.slots, input.request, filled.args);
     if (!read.missing.length) {
-      const result = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: reader.integrationId, toolName: reader.name, arguments: read.args, network: input.network, live: input.live }).catch(() => null);
+      const result = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: reader.integrationId, toolName: reader.name, arguments: asked.nest(read.args), network: input.network, live: input.live }).catch(() => null);
       if (result?.status === "EXECUTED" && result.access === "READ") quote = result.result.data;
     }
   }
-  const call = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: write.integrationId, toolName: write.name, arguments: filled.args, network: input.network, live: input.live });
+  const call = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: write.integrationId, toolName: write.name, arguments: shape.nest(filled.args), network: input.network, live: input.live });
   if (call.status === "CONFIRMATION_REQUIRED") return { status: "AWAITING_CONFIRMATION", businessName: profile.businessName, quote, call };
   // A write never executes here: anything else is a refusal by the binding law.
   return { status: "REFUSED", businessName: profile.businessName, refusal: call.status === "REFUSED" ? call.refusal : "UNEXPECTED" };
@@ -171,7 +174,7 @@ export async function connectTracking(input: { actorId: string; market: ConnectM
     });
   // Requests sent through a business's own system: its TRACK tool, read with the request's own arguments.
   const done = await db
-    .select({ integrationId: connectActionConfirmations.integrationId, arguments: connectActionConfirmations.arguments, consumedAt: connectActionConfirmations.consumedAt, partnerId: connectIntegrations.partnerId, toolCapability: connectTools.capability })
+    .select({ integrationId: connectActionConfirmations.integrationId, arguments: connectActionConfirmations.arguments, consumedAt: connectActionConfirmations.consumedAt, partnerId: connectIntegrations.partnerId, toolCapability: connectTools.capability, operation: connectTools.operation })
     .from(connectActionConfirmations)
     .innerJoin(connectIntegrations, eq(connectIntegrations.id, connectActionConfirmations.integrationId))
     .innerJoin(connectTools, eq(connectTools.id, connectActionConfirmations.toolId))
@@ -182,9 +185,11 @@ export async function connectTracking(input: { actorId: string; market: ConnectM
     if (!capabilityMutates(row.toolCapability)) continue;
     const tracker = (await customerToolsOf(row.partnerId)).find((tool) => tool.capability === "TRACK" && tool.integrationId === row.integrationId);
     if (!tracker) continue;
-    const filled = argumentsFor(tracker.schema, {}, "", row.arguments as Record<string, unknown>);
+    const sent = flattenSchema(((row.operation as { inputSchema?: Schema } | null)?.inputSchema ?? {}) as Schema).read(row.arguments as Record<string, unknown>);
+    const asked = flattenSchema(tracker.schema);
+    const filled = argumentsFor(asked.schema, {}, "", sent);
     if (filled.missing.length) continue;
-    const read = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: tracker.integrationId, toolName: tracker.name, arguments: filled.args, network: input.network, live: input.live }).catch(() => null);
+    const read = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: tracker.integrationId, toolName: tracker.name, arguments: asked.nest(filled.args), network: input.network, live: input.live }).catch(() => null);
     if (read?.status !== "EXECUTED") continue;
     const data = read.result.data as Record<string, unknown> | null;
     const state = typeof data === "object" && data ? String(data.status ?? data.state ?? "").slice(0, 60) : String(data ?? "").slice(0, 60);
