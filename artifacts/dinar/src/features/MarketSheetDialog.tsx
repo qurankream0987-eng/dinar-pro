@@ -56,16 +56,16 @@ export default function MarketSheetDialog({
     }
   };
 
-  const confirm = async () => {
-    if (!selected) return;
+  const confirm = async (chosen = selected) => {
+    if (!chosen) return;
     setBusy(true);
     setError("");
     try {
-      await api("/account/market", "PATCH", { marketId: selected.id });
+      await api("/account/market", "PATCH", { marketId: chosen.id });
       await refresh();
       close(false);
       navigate("/");
-      toast.success(`أنت الآن في سوق ${selected.countryNameAr}`);
+      toast.success(`أنت الآن في سوق ${chosen.countryNameAr}`);
     } catch (e) {
       setError(friendlyError(e));
     } finally {
@@ -91,7 +91,7 @@ export default function MarketSheetDialog({
             <Button variant="secondary" block onClick={() => setSelected(undefined)} disabled={busy}>
               رجوع
             </Button>
-            <Button block onClick={confirm} loading={busy} icon={<ArrowRightLeft size={17} />} data-testid="button-confirm-market">
+            <Button block onClick={() => void confirm()} loading={busy} icon={<ArrowRightLeft size={17} />} data-testid="button-confirm-market">
               الانتقال للسوق
             </Button>
           </div>
@@ -140,6 +140,7 @@ export default function MarketSheetDialog({
             onChange={(e) => setQuery(e.target.value)}
             className="mb-3"
           />
+          {error && <InlineAlert tone="danger">{error}</InlineAlert>}
           {visibleMarkets.map((m) => {
             const current = m.id === (market?.id ?? DEFAULT_MARKET);
             return (
@@ -148,8 +149,9 @@ export default function MarketSheetDialog({
                 type="button"
                 role="radio"
                 aria-checked={current}
-                disabled={!current && !isMarketAvailable(m)}
-                onClick={() => (current ? close(false) : setSelected(m))}
+                disabled={busy || (!current && !isMarketAvailable(m))}
+                // A visitor has no cart or orders to be told about: one tap moves them.
+                onClick={() => (current ? close(false) : user ? setSelected(m) : void confirm(m))}
                 data-testid={`button-market-${m.id}`}
                 className={cn(
                   "pressable flex w-full items-center gap-3 rounded-lg border p-3.5 text-start disabled:opacity-60",

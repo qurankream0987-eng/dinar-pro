@@ -1,0 +1,98 @@
+/** Browser driver of api-server/test/visitor-findings-browser-journey.test.ts (a visitor, never signed in). */
+import { chromium } from "@playwright/test";
+import { mkdir, writeFile } from "node:fs/promises";
+
+const env = process.env;
+const { VF_WEB: WEB, VF_API: API, VF_SHOTS: SHOTS } = env;
+const report = { checks: [], pageErrors: [], externalRequests: [], failure: undefined };
+const check = (name, ok, detail) => {
+  report.checks.push({ name, ok: Boolean(ok), ...(detail === undefined ? {} : { detail }) });
+  if (!ok) throw new Error(`CHECK FAILED: ${name}${detail === undefined ? "" : ` — ${JSON.stringify(detail)}`}`);
+};
+const allowed = new Set([new URL(WEB).host, new URL(API).host, "fonts.googleapis.com", "fonts.gstatic.com"]);
+const browser = await chromium.launch({ headless: true, executablePath: env.CHROMIUM_PATH ?? env.REPLIT_PLAYWRIGHT_CHROMIUM_EXECUTABLE });
+await mkdir(SHOTS, { recursive: true });
+const assistant = (page) => page.locator('[data-testid^="message-assistant-"]');
+const answered = (page, before) => page.waitForFunction((count) => document.querySelectorAll('[data-testid^="message-assistant-"]').length > count &&
+  document.querySelector('[data-testid="button-send-ai-message"]')?.getAttribute("aria-label") === "إرسال الرسالة", before, { timeout: 60_000 });
+
+try {
+  for (const width of [390, 320, 1366]) {
+    const touch = width < 600;
+    const context = await browser.newContext({ baseURL: WEB, viewport: { width, height: 844 }, isMobile: touch, hasTouch: touch, locale: "ar", deviceScaleFactor: 1 });
+    await context.addCookies([{ name: "bdinar_guest_market", value: width === 390 ? "IQ" : "JO", domain: new URL(WEB).hostname, path: "/" }]);
+    await context.route("**/api/**", async (route) => {
+      const url = new URL(route.request().url());
+      const headers = await route.request().allHeaders();
+      for (const header of ["host", "origin", "referer", "content-length", "sec-fetch-site"]) delete headers[header];
+      headers.origin = API;
+      headers.referer = `${API}/`;
+      try { await route.fulfill({ response: await route.fetch({ url: `${API}${url.pathname}${url.search}`, headers }) }); } catch { /* context closed */ }
+    });
+    const page = await context.newPage();
+    page.on("pageerror", (error) => report.pageErrors.push(error.message));
+    page.on("request", (request) => {
+      if (/^https?:/u.test(request.url()) && !allowed.has(new URL(request.url()).host)) report.externalRequests.push(new URL(request.url()).host);
+    });
+    await page.goto("/");
+    const composer = page.getByTestId("input-ai-composer");
+    await composer.waitFor({ timeout: 60_000 });
+    if (width === 390) {
+      // An old choice of a market that is not open: moved to the open one, in words.
+      await page.getByText("غير مفتوح الآن").waitFor({ timeout: 20_000 });
+      const { marketId } = await page.evaluate(async () => (await fetch("/api/auth/me")).json());
+      check(`${width}: a closed market is left for an open one, and said`, marketId === "JO", marketId);
+    }
+    await composer.fill("ابحث عن سماعات");
+    await page.waitForFunction(() => document.querySelector('[data-testid="button-send-ai-message"]')?.getAttribute("data-ready") === "true");
+    await page.getByTestId("button-send-ai-message").click();
+    await answered(page, 0);
+    const third = page.locator('[data-result-index="2"]').first();
+    await third.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(1_500); // the ad spaces ask after the results
+
+    // Ads: at most one strip, and no product in two places on one screen.
+    const strips = await page.locator('[data-testid="top-bar-sponsored"], [data-testid="conversation-ad-shelf"]').count();
+    check(`${width}: one strip at most`, strips <= 1, strips);
+    const ads = await page.locator('[data-testid$="sponsored-card"], [data-testid="conversation-ad-shelf-card"]').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length).map((node) => node.getAttribute("data-listing-id")).filter(Boolean));
+    const results = await page.locator('[data-testid^="card-listing-"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid").replace("card-listing-", "")));
+    check(`${width}: no product is advertised twice or beside its own result`, new Set([...ads, ...results]).size === ads.length + results.length, { ads });
+
+    // The card's main button is what a finger or a pointer at its middle meets; no arrow lies over any button.
+    const buy = third.locator('[data-testid^="button-contact-seller-"]');
+    await buy.scrollIntoViewIfNeeded();
+    if (!touch) await third.hover();
+    const covered = await page.evaluate(() => {
+      const arrows = [...document.querySelectorAll(".ai-carousel-arrow")].map((node) => node.getBoundingClientRect()).filter((box) => box.width);
+      return [...document.querySelectorAll(".ai-result-item")].some((node) => { const box = node.getBoundingClientRect(); return arrows.some((arrow) => arrow.left < box.right && box.left < arrow.right && arrow.top < box.bottom && box.top < arrow.bottom); });
+    });
+    check(`${width}: no arrow covers a card`, !covered);
+    await page.screenshot({ path: `${SHOTS}/${width}-results.png` });
+
+    // Buying result 3: the sign-in card, and the same again.
+    for (const press of [1, 2]) {
+      const before = await assistant(page).count();
+      await page.locator('[data-result-index="2"] [data-testid^="button-contact-seller-"]').first().click();
+      await answered(page, before);
+      const reply = await assistant(page).last().innerText();
+      check(`${width}: press ${press} asks to sign in, no new search`, /دخول|حساب/u.test(reply) && (await assistant(page).last().locator('[data-testid^="card-listing-"]').count()) === 0, reply.slice(0, 160));
+    }
+    check(`${width}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
+
+    // Another market: open the list, tap the market; the conversation stays.
+    const said = await page.locator('[data-testid^="message-user-"]').count();
+    const chip = page.getByTestId("button-market").first();
+    if (width < 1024) await page.getByTestId("button-toggle-conversation-history").click();
+    await chip.click();
+    await page.getByTestId("button-market-KW").click();
+    await page.waitForFunction(() => !document.querySelector('[data-testid="button-market-KW"]'), undefined, { timeout: 20_000 });
+    await page.waitForTimeout(1_000);
+    check(`${width}: the conversation stays after changing market`, said > 0 && (await page.locator('[data-testid^="message-user-"]').count()) === said, said);
+    await page.screenshot({ path: `${SHOTS}/${width}-market.png` });
+    await context.close();
+  }
+} catch (error) {
+  report.failure = String(error?.message ?? error).slice(0, 1500);
+}
+await browser.close();
+await writeFile(env.VF_REPORT, JSON.stringify(report));

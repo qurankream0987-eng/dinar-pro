@@ -472,7 +472,7 @@ function OfferView({
                       className="mt-3"
                       data-testid="button-negotiate-in-chat"
                     >
-                      تفاوض مع البائع في المحادثة
+                      افتحه في المحادثة لتتفاوض
                     </ButtonLink>
                   )}
                 </div>
@@ -565,7 +565,7 @@ function OfferView({
                         className="mt-2"
                         data-testid="button-make-offer"
                       >
-                        قدّم عرض سعر في المحادثة
+                        افتحه في المحادثة لتقدّم عرضك
                       </ButtonLink>
                     )
                   )}

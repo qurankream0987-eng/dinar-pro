@@ -127,7 +127,7 @@ export type TierRoute = {
 };
 
 /** A per-call effort only where the model takes it (DeepSeek accepts and ignores one; test doubles have no provider). */
-function effortFor(gateway: ConversationModelGateway, effort?: ReasoningEffort): ReasoningEffort | undefined {
+export function effortFor(gateway: ConversationModelGateway, effort?: ReasoningEffort): ReasoningEffort | undefined {
   if (!effort) return undefined;
   return gateway.perCallReasoningEffort === true || gateway.providerInfo?.provider === "DEEPSEEK" || !gateway.providerInfo ? effort : undefined;
 }

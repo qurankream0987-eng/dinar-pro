@@ -1,0 +1,119 @@
+/**
+ * What a visitor's browser trial found (2026-12-26): buying a numbered result, searches for a product that is
+ * not on sale, «رخيصة», linking a store, a closed market in an old cookie, and ads that repeat or ignore the results.
+ */
+import "./listing-photo-shim";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db, markets, pool, users } from "@workspace/db";
+import app from "../src/app";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+import { addDemoMarket } from "../src/lib/demo-market";
+import { titleRole } from "../src/lib/arabic-search-terms";
+import { connectJoinIntent } from "../src/ai/connect-merchant-turn";
+import { effortFor } from "../src/ai/model-tier";
+
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+Object.assign(process.env, {
+  DINAR_SANDBOX_PAYMENTS: "true", DINAR_DEPLOYMENT_ENV: "staging", DINAR_WHOP_ENVIRONMENT: "sandbox",
+  DINAR_CONNECT_ENABLED: "true", DINAR_DIRECT_ORDERS: "true", DINAR_JASSIM_ADS: "true", BDINAR_PROMOTIONS_ENABLED: "true",
+});
+delete process.env.BDINAR_COMMERCE_MODE;
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((resolve) => server.once("listening", resolve));
+const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+let ip = 0;
+async function request(path: string, method = "GET", body?: unknown, cookie = "") {
+  const response = await fetch(base + path, { method, headers: { "content-type": "application/json", "X-Forwarded-For": `198.62.9.${ip++ % 250}`, ...(cookie ? { cookie } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const raw = await response.text();
+  let data: any;
+  try { data = JSON.parse(raw); } catch { /* an event stream */ }
+  return { status: response.status, data, raw, cookie: response.headers.getSetCookie().map((row) => row.split(";")[0]).join("; ") };
+}
+const JO = "bdinar_guest_market=JO";
+const guest = async (message: string, context: object = {}) => {
+  const { status, data, raw } = await request("/ai/preview", "POST", { message, marketId: "JO", ...context }, JO);
+  assert.equal(status, 200, raw);
+  const results = data.blocks.find((block: any) => block.type === "LISTING_RESULTS")?.payload;
+  return { ...data, titles: (results?.listings ?? []).map((row: any) => row.title.replace("تجريبي — ", "")), listings: results?.listings ?? [], context: results ? { query: data.query, resourceIds: results.resourceIds, searchState: data.searchState } : {}, card: data.blocks.find((block: any) => block.type === "SURFACE")?.payload };
+};
+await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
+await addDemoMarket();
+test.after(async () => { server.close(); await pool.end(); });
+
+test("BF-01 buying or offering on result 3 keeps result 3 through sign-in, however often it is pressed", async () => {
+  const found = await guest("ابحث عن سماعات");
+  const third = found.context.resourceIds[2];
+  for (const said of ["اشتري العرض 3", "اشتري العرض 3", "اطلب الإعلان رقم 3", "قدّم عرض سعر على الإعلان رقم 3", "اطلب تسعيرة للإعلان رقم 3"]) {
+    const reply = await guest(said, found.context);
+    assert.deepEqual([reply.requiresAuth, reply.card?.surface, reply.card?.resourceIds], [true, "AUTH", [third]], said);
+  }
+  assert.match((await guest("اشتري العرض 90", found.context)).body, /اكتب رقمه/u);
+
+  // Signing in continues the same words on the same listing.
+  const phoneNumber = String(56_600_000 + (Date.now() % 90_000));
+  const challenge = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const verified = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: challenge.data.challengeId, code: challenge.data.developmentCode });
+  const password = `Bf-${randomUUID().slice(0, 12)}!`;
+  const buyer = await request("/auth/register", "POST", { displayName: "مشتري", accountCountry: "KW", phoneCountryCode: "+965", phoneNumber, password, confirmPassword: password, acceptTerms: true, verificationToken: verified.data.verificationToken, city: "عمان", area: "الجبيهة" });
+  assert.equal(buyer.status, 201, buyer.raw);
+  await db.update(users).set({ activeMarketId: "JO" }).where(eq(users.id, buyer.data.user.id));
+  const messageId = randomUUID();
+  const handoff = await request("/ai/conversations/guest-handoff", "POST", { handoffId: randomUUID(), userId: buyer.data.user.id, marketId: "JO", messages: [{ id: randomUUID(), actor: "USER", body: "ابحث عن سماعات" }], continuation: { messageId, body: "اشتري العرض 3", listingId: third } }, buyer.cookie);
+  assert.ok(handoff.status < 300, handoff.raw);
+  const turn = await request(`/ai/conversations/${handoff.data.conversation?.id ?? handoff.data.conversationId ?? handoff.data.id}/turns`, "POST", { message: "اشتري العرض 3" }, buyer.cookie);
+  assert.match(turn.raw, new RegExp(`"resourceId":"${third}"`, "u"), turn.raw.slice(0, 900));
+});
+
+test("BF-02 a product that is not on sale is said so; the thing asked for comes before what it comes with", async () => {
+  for (const said of ["هاتف", "ابحث عن هاتف"]) {
+    const reply = await guest(said);
+    assert.deepEqual(reply.titles, [], said);
+    assert.match(reply.body, /لا يوجد «هاتف»/u);
+  }
+  assert.deepEqual((await guest("حذاء رياضي")).titles, ["حذاء رياضي"], "a bare product needs no model");
+  const cheap = await guest("سماعة رخيصة");
+  assert.ok(cheap.titles.length > 5 && cheap.titles.every((title: string) => title.startsWith("سماعات")), cheap.titles.join());
+  const prices = cheap.listings.map((row: any) => Number(row.unitPrice));
+  assert.deepEqual(prices, [...prices].sort((a, b) => a - b));
+  const bluetooth = await guest("ابحث عن سماعة بلوتوث رخيصة");
+  assert.match(bluetooth.body, /«بلوتوث»/u);
+  assert.ok(bluetooth.titles[0].startsWith("سماعات"));
+  assert.deepEqual(["سماعات لاسلكية", "ساعه مع سماعات", "حامل للسماعات", "ساعه ذكيه"].map((title) => titleRole(title, ["سماعات"])), ["ITEM", "WITH", "WITH", "ABSENT"]);
+});
+
+test("BF-03 «اربط متجري» is the store link; an address or a product is not", async () => {
+  const reply = await guest("اربط متجري");
+  assert.deepEqual([reply.requiresAuth, reply.card?.surface, reply.titles.length], [true, "AUTH", 0]);
+  assert.match(reply.body, /كونكت/u);
+  for (const said of ["اربط متجري", "أريد ربط متجري", "بدي أربط موقعي", "كيف أربط متجري مع جاسم؟"]) assert.ok(connectJoinIntent(said), said);
+  for (const said of ["اربط متجري https://shop.example", "أريد رباط حذاء", "متجري", "اربط الطلب بالسائق"]) assert.ok(!connectJoinIntent(said), said);
+});
+
+test("BF-04 a closed market is kept as chosen, and the visitor's page is told which open one to offer", async () => {
+  await db.update(markets).set({ isActive: false, status: "DISABLED" }).where(eq(markets.id, "IQ"));
+  const me = (await request("/auth/me", "GET", undefined, "bdinar_guest_market=IQ")).data;
+  assert.deepEqual([me.marketId, me.guestDefaultMarketId], ["IQ", "JO"]);
+});
+
+test("BF-05 an ad never repeats a result on screen, and the strip follows the search", async () => {
+  const ads = async (slot: string, query = "") => (await request(`/ads/placements?slot=${slot}${query}`, "GET", undefined, JO)).data.cards.map((card: any) => card.listingId);
+  const search = (words: string) => `&q=${encodeURIComponent(words)}`;
+  assert.deepEqual(await ads("TOP_BAR"), ["demo-market-camera"]);
+  assert.deepEqual(await ads("TOP_BAR", search("سماعات")), [], "a camera is no answer to headphones");
+  assert.deepEqual(await ads("TOP_BAR", search("كاميرا")), ["demo-market-camera"]);
+  assert.deepEqual(await ads("TOP_BAR", `${search("كاميرا")}&shown=demo-market-camera`), [], "already in the results");
+  for (const slot of ["HERO", "SIDEBAR"]) {
+    const all = await ads(slot);
+    assert.ok(all.length, slot);
+    assert.ok(!(await ads(slot, `&shown=${all[0]}`)).includes(all[0]), slot);
+  }
+});
+
+test("BF-06 a model without a per-call effort is not sent one", () => {
+  const gateway = (provider: string, perCallReasoningEffort?: boolean) => ({ providerInfo: { provider }, perCallReasoningEffort }) as never;
+  assert.equal(effortFor(gateway("OPENROUTER"), "high"), undefined);
+  assert.equal(effortFor(gateway("OPENROUTER", true), "high"), "high");
+});

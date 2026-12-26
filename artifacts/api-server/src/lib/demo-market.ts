@@ -43,11 +43,12 @@ export const DEMO_PRODUCTS: readonly Demo[] = [
   { key: "laptop", photo: "laptop", title: "لابتوب للدراسة", about: "ذاكرة 16 وشاشة 14 بوصة.", category: "electronics", jod: 320, ads: [{ type: "PRODUCT_BOOST", placement: "PRODUCT_BOOST", label: "ترويج منتج", jod: 1 }] },
   { key: "chair", photo: "table", title: "كرسي خشبي", about: "بلا إعلان، للمقارنة بالنتائج العادية.", category: "furniture", jod: 22, ads: [] },
 ];
-const PLAIN = 24;
+/** Enough plain headphones to fill a page of results, so the advertised ones show in the labelled ad unit. */
+const PLAIN = 36;
 const LISTINGS: readonly Demo[] = [
   ...DEMO_PRODUCTS,
   ...Array.from({ length: PLAIN }, (_, index): Demo => ({
-    key: `plain-${index + 1}`, photo: index % 2 ? "watch" : "headphones", title: `${index % 2 ? "ساعة مع سماعات" : "سماعات عادية"} ${index + 1}`,
+    key: `plain-${index + 1}`, photo: index % 2 && index < 24 ? "watch" : "headphones", title: `${index % 2 && index < 24 ? "ساعة مع سماعات" : "سماعات عادية"} ${index + 1}`,
     about: "بلا إعلان.", category: "electronics", jod: 10 + index, ads: [],
   })),
 ];

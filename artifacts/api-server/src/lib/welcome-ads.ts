@@ -19,6 +19,8 @@
  * No eligible campaign → no section at all (never filler).
  */
 import { seasonAt } from "./ads/seasons";
+import { normalizeSearch } from "../ai/search-context";
+import { itemTokens, titleRole } from "./arabic-search-terms";
 import { randomUUID } from "node:crypto";
 import { and, count, desc, eq, gt, inArray, isNull, lte, ne } from "drizzle-orm";
 import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
@@ -301,18 +303,29 @@ export const DISPLAY_PLACEMENTS = {
 } as const;
 export type DisplayPlacement = keyof typeof DISPLAY_PLACEMENTS;
 
+/** The category of the results a viewer is looking at (visitors have no stored conversation to read). */
+async function shownCategory(marketId: string, ids: string[] = []): Promise<string | undefined> {
+  if (!ids.length) return undefined;
+  const rows = await db.select({ id: offers.id, data: offers.data }).from(offers).where(and(inArray(offers.id, ids), eq(offers.marketId, marketId), eq(offers.status, "PUBLISHED")));
+  const first = ids.map((id) => rows.find((row) => row.id === id)).find((row) => typeof row?.data.categoryId === "string");
+  return first ? String(first.data.categoryId) : undefined;
+}
+
 /**
  * Hero carousel and sidebar card. Eligibility (published, active seller, policy, stock) and a
  * deterministic score decide; payment alone never shows an ad. With a context category (what the
  * viewer is searching or asking about) only ads of that category are shown — none rather than an
  * unrelated one — and stores (which have no single category) are left out.
  */
-export async function displayPlacementCards(input: { placement: DisplayPlacement; market: Market; viewerId?: string; categoryId?: string; conversationId?: string; now?: Date }): Promise<WelcomeAds> {
+export async function displayPlacementCards(input: { placement: DisplayPlacement; market: Market; viewerId?: string; categoryId?: string; conversationId?: string; search?: string; shownIds?: string[]; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
+  const shownIds = new Set(input.shownIds ?? []);
+  // The strip above the conversation follows the words of the current search, or shows nothing.
+  const words = input.placement === "TOP_BAR" && input.search ? itemTokens(normalizeSearch(input.search).split(/\s+/u).filter(Boolean)) : [];
   // The sidebar follows what the viewer is looking at in their own conversation (when there is one).
   const contextCategory =
     input.categoryId ??
-    (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? await conversationAdContext(input.viewerId, input.conversationId) : undefined);
+    (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? (await conversationAdContext(input.viewerId, input.conversationId)) ?? (await shownCategory(input.market.id, input.shownIds)) : undefined);
   input = { ...input, categoryId: contextCategory };
   if (!jassimAdsEnabled() || !isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
   // A category sponsor is shown only to a viewer who is in that category; with no category in view
@@ -362,6 +375,9 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market);
       if (!eligible.ok) continue;
       if (stopped.has(row.offer.id)) continue;
+      // Already in the results on screen: the same product is never shown a second time as an ad.
+      if (shownIds.has(row.offer.id)) continue;
+      if (words.length && titleRole(normalizeSearch(String(row.offer.data.title ?? "")), words) !== "ITEM") continue;
       if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
       // Hero and sidebar show the product image: a listing without a photo is not shown there.
       if (!listingImage(row.offer.data as { imageUrl?: unknown; imageUrls?: unknown })) continue;
@@ -385,7 +401,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
     }
   }
   const { servingStoreItems, recordStoreEvent } = await import("./promotion-campaigns");
-  const stores = input.categoryId ? [] : await servingStoreItems(input.market.id, input.placement, now, input.viewerId);
+  const stores = input.categoryId || words.length ? [] : await servingStoreItems(input.market.id, input.placement, now, input.viewerId);
   for (const { row, profile } of stores)
     scored.push({
       id: `s:${row.businessId}`,

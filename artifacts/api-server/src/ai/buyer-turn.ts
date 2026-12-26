@@ -21,7 +21,7 @@ import { composeSearchPage, publishedListingCities, searchMarketplaceListings, s
 /** How many organic results a conversational search shows; the labelled ad unit is extra. */
 const ORGANIC_PAGE = 24;
 import { parseMinorUnits } from "../lib/market-pricing";
-import { boundedItemRelaxation, isDescriptiveOnly, itemTokens, textMatchesToken } from "../lib/arabic-search-terms";
+import { boundedItemRelaxation, isDescriptiveOnly, itemTokens, textMatchesToken, titleTier } from "../lib/arabic-search-terms";
 import { storedSponsoredIds } from "../lib/recommendations";
 import { complementListings, complementNote, directResultIds } from "../lib/complements";
 import { directOrderTurn } from "./direct-order-turn";
@@ -320,7 +320,10 @@ export function rankListings(listings: ListingRecord[], state: BuyerState): { or
     reasons[listing.id] = why.slice(0, 4);
     return { listing, score, price };
   });
+  const asked = itemTokens(normalizeSearch(state.search).split(/\s+/u).filter(Boolean));
   scored.sort((a, b) => {
+    const tier = titleTier(normalizeSearch(a.listing.title), asked) - titleTier(normalizeSearch(b.listing.title), asked);
+    if (tier) return tier;
     if (state.ranking === "CHEAPEST") {
       if (a.price !== b.price) return a.price === null ? 1 : b.price === null ? -1 : a.price - b.price;
     } else if (b.score !== a.score) return b.score - a.score;
@@ -380,14 +383,14 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
     const relaxed = await boundedItemRelaxation(state.search, normalizeSearch, async (query) => matchesPreferences(await search(query)));
     if (relaxed) { matching = relaxed.listings; broadenedFrom = relaxed.dropped; }
   }
-  let widenedCategory:string|undefined;
+  let namedProductMissing=false;
   if (!matching.length && state.categoryId) {
     const category=(await listMarketplaceCategories()).find(row=>row.id===state.categoryId);
     const words=itemTokens(normalizeSearch(state.search).split(/\s+/u));
     const aliases=(category?.aliases??[]).map(normalizeSearch);
     if(words.length===1 && aliases.includes(words[0]!)) {
-      matching=matchesPreferences(await search(""));
-      if(matching.length){broadenedFrom=words;widenedCategory=category!.label;}
+      // The product itself is not on sale («هاتف»): other things of its category are no answer to it.
+      namedProductMissing=true;
     }
   }
   if (!matching.length && state.relaxed?.length) {
@@ -404,7 +407,7 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
   }
   // Phase 2: still nothing by words — the nearest listings by meaning, under the same conditions.
   let nearMeaning = false;
-  if (!matching.length && state.search) {
+  if (!matching.length && state.search && !namedProductMissing) {
     const ids = await nearestByMeaning(market.id, state.search);
     if (ids.length)
       matching = matchesPreferences(await searchMarketplaceListings(market, { search: "", allowedIds: ids, conversational: true, filters, sponsoredPlacement: false, limit: ORGANIC_PAGE,
@@ -446,9 +449,11 @@ export async function runBuyerSearch(market: Market, state: BuyerState): Promise
     state.targetPrice && !state.maxPrice ? `حول ${state.targetPrice} ${market.currencyCode}` : "",
   ].filter(Boolean);
   const message = [
-    widenedCategory ? `لم أجد اسم «${state.search}» في النص؛ هذه عروض فئة «${widenedCategory}» التي تطابق الشروط، وقد تتضمن أنواعًا أخرى. ` : broadenedFrom?.length ? `خففت كلمات الوصف «${broadenedFrom.join("، ")}» فقط؛ بقيت شروط السعر والحالة واللون والمقاس كما طلبتها.` : "",
+    broadenedFrom?.length ? `خففت كلمات الوصف «${broadenedFrom.join("، ")}» فقط؛ بقيت شروط السعر والحالة واللون والمقاس كما طلبتها.` : "",
     nearMeaning ? "لم أجد عروضًا تطابق كلماتك، وهذه أقرب النتائج في المعنى ضمن شروطك؛ قد لا تكون ما تريده تمامًا." : directCount
       ? `وجدت ${countAr(directCount, { one: "عرضًا واحدًا", two: "عرضين", few: "عروض", many: "عرضًا" })} داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}.`
+      : namedProductMissing && !notes.length
+        ? `لا يوجد «${state.search}» معروض داخل جاسم الآن.`
       : `لم أجد عروضًا مطابقة داخل جاسم${notes.length ? ` (${notes.join("، ")})` : ""}. جرّب إزالة أحد الشروط.`,
     RANKING_TEXT[state.ranking],
     state.ranking !== "DEFAULT" ? "العروض الممولة لا تحصل على أي أفضلية في هذا الترتيب." : "",

@@ -1,7 +1,8 @@
 /**
  * Batch 1 browser driver (run by api-server/test/batch1-ads-browser-journey.test.ts).
  * P2: the organic results come first, then a separate, labelled ad unit (never mixed into the order).
- * P5: one labelled TOP_BAR card above the active conversation, no overlap, no horizontal scroll.
+ * P5: one labelled TOP_BAR card above the active conversation, no overlap, no horizontal scroll;
+ * none while the results themselves carry an ad unit.
  */
 import { chromium } from "@playwright/test";
 import { writeFile, mkdir } from "node:fs/promises";
@@ -73,9 +74,8 @@ try {
     const conv = await newConversation(F.viewer);
     const { context, page } = await open(F.viewer, conv, viewport);
     check(`${name}: the document is RTL`, (await page.evaluate(() => getComputedStyle(document.documentElement).direction)) === "rtl");
-    const reply = await send(page, "أبحث عن هاتف");
-
-    // P5 — TOP_BAR in the active conversation.
+    // P5 — TOP_BAR in the active conversation: the one strip, before any results carry a labelled ad.
+    await send(page, "طلباتي");
     const topBar = page.getByTestId("top-bar-sponsored");
     await topBar.waitFor({ timeout: 20_000 });
     check(`${name}: one TOP_BAR card`, (await page.getByTestId("top-bar-sponsored-card").count()) === 1);
@@ -86,7 +86,12 @@ try {
     check(`${name}: the TOP_BAR does not overlap the composer`, !overlaps(barBox, composerBox), { barBox, composerBox });
     check(`${name}: the TOP_BAR fits the viewport`, barBox && barBox.x >= -1 && barBox.x + barBox.width <= viewport.width + 1, barBox);
 
-    // P2 — organic results, then the separate ad unit.
+    check(`${name}: one strip only`, (await page.locator('[data-testid^="sponsored-shelf-"]').count()) === 0);
+    await page.getByTestId("top-bar-sponsored").scrollIntoViewIfNeeded();
+    await shot(page, `${name}-top-bar`);
+
+    // P2 — organic results, then the separate ad unit; the strip above steps aside for it.
+    const reply = await send(page, "أبحث عن هاتف");
     const cards = reply.locator('[data-testid^="card-listing-"]');
     await cards.first().waitFor({ timeout: 20_000 });
     const unit = reply.locator('[data-testid^="ai-results-ad-unit-"][role="region"]');
@@ -107,10 +112,8 @@ try {
     } else {
       check(`${name}: no empty ad unit without a sponsored listing`, (await unit.count()) === 0);
     }
+    check(`${name}: no strip above results that carry an ad`, !F.expectAdUnit || (await page.getByTestId("top-bar-sponsored").count()) === 0);
     check(`${name}: no horizontal overflow`, await noOverflow(page));
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.getByTestId("top-bar-sponsored").scrollIntoViewIfNeeded();
-    await shot(page, `${name}-top-bar`);
     await context.close();
   }
 } catch (error) {

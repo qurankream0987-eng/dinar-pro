@@ -19,26 +19,40 @@ function OfferLine({ offer, className = "" }: { offer?: SponsoredOffer; classNam
 
 type Slot = "HERO" | "SIDEBAR" | "TOP_BAR" | "STORE_BOOST" | "FEATURED_STORE" | "CATEGORY_SPONSORSHIP" | "SEASONAL";
 
-function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string) {
+/** What the viewer has on screen: the ads never repeat it, and the strip follows its words. */
+export type OnScreen = { key: string; search?: string; listingIds: string[] };
+/** Products already shown by another ad space, so one product is never advertised twice on a screen. */
+const advertised = new Map<Slot, string[]>();
+
+function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string, onScreen?: OnScreen) {
+  const [settledFor, setSettledFor] = useState<string>();
   const [cards, setCards] = useState<Card[]>([]);
   const [context, setContext] = useState<"CONVERSATION" | "MARKET">("MARKET");
   useEffect(() => {
     let alive = true;
     // The sidebar follows the open conversation: the server reads its context (owner-checked).
-    const params = new URLSearchParams({ slot, ...(conversationId ? { conversationId } : {}) });
+    const params = new URLSearchParams({ slot, ...(conversationId ? { conversationId } : {}), ...(onScreen?.search ? { q: onScreen.search.slice(0, 200) } : {}) });
+    const elsewhere = [...advertised].flatMap(([other, ids]) => (other === slot ? [] : ids));
+    const shown = [...new Set([...(onScreen?.listingIds ?? []), ...elsewhere])].slice(0, 48);
+    if (shown.length) params.set("shown", shown.join(",").slice(0, 2400));
     fetch(`/api/ads/placements?${params}`, { credentials: "include" })
       .then((response) => (response.ok ? response.json() : { cards: [] }))
       .then((data: { cards?: Card[]; context?: "CONVERSATION" | "MARKET" }) => {
         if (!alive) return;
-        setCards(Array.isArray(data.cards) ? data.cards : []);
+        const cards = Array.isArray(data.cards) ? data.cards : [];
+        advertised.set(slot, cards.map((card) => card.listingId));
+        setCards(cards);
+        setSettledFor(onScreen?.key ?? "");
         setContext(data.context === "CONVERSATION" ? "CONVERSATION" : "MARKET");
       })
-      .catch(() => alive && setCards([]));
+      .catch(() => { if (alive) { setCards([]); setSettledFor(onScreen?.key ?? ""); } });
     return () => {
       alive = false;
+      advertised.delete(slot);
     };
-  }, [slot, conversationId, refreshKey]);
-  return { cards, context };
+    // onScreen is read through its key: the same results are asked about once.
+  }, [slot, conversationId, refreshKey, onScreen?.key]);
+  return { cards, context, settled: settledFor === (onScreen?.key ?? "") };
 }
 
 /** A click on a paid card is recorded by the server (never who clicked, only a keyed count). */
@@ -71,7 +85,7 @@ const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.
  * The main ad sits above the first message. It is asked for (and so counted as shown) only once its
  * place is on the screen: opening a long conversation at its end counts no view for the seller.
  */
-export function HeroSponsored() {
+export function HeroSponsored({ onScreen }: { onScreen?: OnScreen } = {}) {
   const place = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -81,12 +95,13 @@ export function HeroSponsored() {
     watch.observe(place.current);
     return () => watch.disconnect();
   }, [seen]);
-  return seen ? <HeroCarousel /> : <div ref={place} className="h-px" aria-hidden />;
+  return seen ? <HeroCarousel onScreen={onScreen} /> : <div ref={place} className="h-px" aria-hidden />;
 }
 
-function HeroCarousel() {
+function HeroCarousel({ onScreen }: { onScreen?: OnScreen }) {
   const placement = usePlacement("HERO");
-  const cards = slides(placement.cards);
+  // Asked for once; a product that has since appeared in the results leaves the main space.
+  const cards = slides(placement.cards.filter((card) => !onScreen?.listingIds.includes(card.listingId)));
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const touch = useTouchPause(setPaused);
@@ -147,7 +162,7 @@ function HeroCarousel() {
  * a call to action, rotating through up to three ranked ads (dots). The server ranks; the first card
  * is always the most relevant one. With an open conversation the server shows only ads related to it.
  */
-export function SidebarSponsored(props: { conversationId?: string; refreshKey?: string } = {}) {
+export function SidebarSponsored(props: { conversationId?: string; refreshKey?: string; onScreen?: OnScreen } = {}) {
   // Asked for (and so counted as shown) only on a screen wide enough to show it: `xl` below.
   const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(WIDE).matches);
   useEffect(() => {
@@ -160,8 +175,8 @@ export function SidebarSponsored(props: { conversationId?: string; refreshKey?: 
 }
 const WIDE = "(min-width: 1280px)";
 
-function SidebarCarousel({ conversationId, refreshKey }: { conversationId?: string; refreshKey?: string }) {
-  const placement = usePlacement("SIDEBAR", conversationId, refreshKey);
+function SidebarCarousel({ conversationId, refreshKey, onScreen }: { conversationId?: string; refreshKey?: string; onScreen?: OnScreen }) {
+  const placement = usePlacement("SIDEBAR", conversationId, refreshKey, onScreen);
   const { context } = placement;
   const cards = slides(placement.cards);
   const [index, setIndex] = useState(0);
@@ -224,8 +239,15 @@ const SHELF_HEADINGS: Record<ShelfSlot, string> = {
   SEASONAL: "موسم",
 };
 
-function ShelfBlock({ placement, conversationId }: { placement: ShelfSlot; conversationId?: string }) {
-  const { cards } = usePlacement(placement, conversationId);
+type StripProps = { conversationId?: string; onScreen?: OnScreen; onEmpty: () => void };
+/** Tells the strip that this space has nothing, so the next one is asked (and only then counted). */
+function useEmpty(empty: boolean, onEmpty: () => void) {
+  useEffect(() => { if (empty) onEmpty(); }, [empty]);
+}
+
+function ShelfBlock({ placement, conversationId, onScreen, onEmpty }: StripProps & { placement: ShelfSlot }) {
+  const { cards, settled } = usePlacement(placement, conversationId, undefined, onScreen);
+  useEmpty(settled && !cards.length, onEmpty);
   if (!cards.length) return null;
   const hero = placement === "FEATURED_STORE";
   const banner = placement === "SEASONAL";
@@ -272,19 +294,29 @@ function ShelfBlock({ placement, conversationId }: { placement: ShelfSlot; conve
   );
 }
 
-/** All four shapes on the one shelf. Each block renders only when the server served a campaign. */
-export function SponsoredShelf({ conversationId }: { conversationId?: string } = {}) {
-  return (
-    <>
-      {SHELF_SLOTS.map((placement) => (
-        <ShelfBlock key={placement} placement={placement} conversationId={conversationId} />
-      ))}
-    </>
-  );
+const STRIP_SLOTS = ["TOP_BAR", ...SHELF_SLOTS] as const;
+
+/**
+ * One paid strip above the conversation, never a stack of them. Its turn starts at a different space
+ * for each conversation, so every space that was sold is seen; an empty one passes to the next.
+ * Results that already carry a labelled ad need no strip above them.
+ */
+export function SponsoredStrip({ conversationId, onScreen, resultsHaveAd }: { conversationId?: string; onScreen?: OnScreen; resultsHaveAd?: boolean }) {
+  return resultsHaveAd ? null : <StripTurn key={onScreen?.key ?? ""} conversationId={conversationId} onScreen={onScreen} />;
 }
 
-export function TopBarSponsored({ conversationId }: { conversationId?: string } = {}) {
-  const { cards } = usePlacement("TOP_BAR", conversationId);
+function StripTurn({ conversationId, onScreen }: { conversationId?: string; onScreen?: OnScreen }) {
+  const [start] = useState(() => (conversationId ? [...conversationId].reduce((sum, char) => sum + char.charCodeAt(0), 0) : Math.floor(Math.random() * STRIP_SLOTS.length)) % STRIP_SLOTS.length);
+  const [passed, setPassed] = useState(0);
+  if (passed >= STRIP_SLOTS.length) return null;
+  const slot = STRIP_SLOTS[(start + passed) % STRIP_SLOTS.length]!;
+  const props = { conversationId, onScreen, onEmpty: () => setPassed((value) => value + 1) };
+  return slot === "TOP_BAR" ? <TopBarSponsored key={slot} {...props} /> : <ShelfBlock key={slot} placement={slot} {...props} />;
+}
+
+function TopBarSponsored({ conversationId, onScreen, onEmpty }: StripProps) {
+  const { cards, settled } = usePlacement("TOP_BAR", conversationId, undefined, onScreen);
+  useEmpty(settled && !cards.length, onEmpty);
   const card = cards[0];
   if (!card) return null;
   return (

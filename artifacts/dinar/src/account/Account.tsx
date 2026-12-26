@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { Button } from "@/ui/Button";
 import { DEFAULT_MARKET, formatMoney, minorToDecimal } from "@workspace/global";
 import { clearGuestHandoff } from "@/features/ai/conversation-storage";
@@ -133,10 +134,10 @@ const sessionScoped = { predicate: (query: { queryKey: readonly unknown[] }) => 
 
 export function AccountProvider({ children }: { children: ReactNode }) {
   const qc = useQueryClient();
-  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean }>({
+  const me = useQuery<{ user: User | null; marketId?: string; marketChosen?: boolean; guestDefaultMarketId?: string; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean }>({
     queryKey: ["identity"],
     queryFn: async () => {
-      const next: { user: User | null; marketId?: string; marketChosen?: boolean; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean } = await api("/auth/me");
+      const next: { user: User | null; marketId?: string; marketChosen?: boolean; guestDefaultMarketId?: string; commerceMode?: string; placeSharing?: boolean; directOrders?: boolean } = await api("/auth/me");
       const previous = qc.getQueryState<{ user: User | null }>(["identity"])?.data;
       // Another tab signed out or in as someone else: drop every session-scoped cache before the
       // new identity renders, so this tab never pairs one account's identity with another's data.
@@ -237,6 +238,21 @@ export function AccountProvider({ children }: { children: ReactNode }) {
         q.queryKey[0] !== "markets" && q.queryKey[0] !== "identity",
     });
   }, [qc, me]);
+  // A visitor who arrives in a market that is not open (an old choice, or one that has closed since) is
+  // moved to an open one and told so. Only on arrival: a market that closes under them is theirs to change.
+  const arrived = useRef(false);
+  useEffect(() => {
+    if (arrived.current || !me.data || !markets.data) return;
+    arrived.current = true;
+    const here = markets.data.find((row) => row.id === me.data.marketId);
+    const open = markets.data.filter(isMarketAvailable);
+    const next = open.find((row) => row.id === me.data.guestDefaultMarketId) ?? open[0];
+    if (me.data.user || !here || isMarketAvailable(here) || !next) return;
+    void api("/account/market", "PATCH", { marketId: next.id })
+      .then(refresh)
+      .then(() => toast(`سوق ${here.countryNameAr} غير مفتوح الآن، فنقلتك إلى سوق ${next.countryNameAr}. يمكنك تغييره متى شئت.`))
+      .catch(() => undefined);
+  }, [me.data, markets.data, refresh]);
   const refreshMarkets = useCallback(async () => {
     await qc.invalidateQueries({ queryKey: ["markets"] });
   }, [qc]);
