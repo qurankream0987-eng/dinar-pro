@@ -777,6 +777,7 @@ export default function AiPage() {
         if (!response.ok) return setCheckoutNotice("تعذر العثور على عملية الدفع هذه.");
         const body = (await response.json()) as { paid?: boolean; status?: string; planName?: string };
         if (stopped) return;
+        if (body.paid) window.dispatchEvent(new Event("jassim-payment-confirmed"));
         if (body.paid) return setCheckoutNotice(`تم تأكيد الدفع، واشتراكك «${body.planName ?? ""}» نشط الآن.`);
         if (body.status === "PAYMENT_FAILED") return setCheckoutNotice("لم يكتمل الدفع؛ لم تُفعَّل الخطة. يمكنك المحاولة مرة أخرى من المحادثة.");
         setCheckoutNotice("بانتظار تأكيد الدفع… لن تُفعَّل الخطة قبل وصول التأكيد الموقّع.");

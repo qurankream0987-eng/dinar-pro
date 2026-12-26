@@ -3,6 +3,7 @@
  * preview / checkout contract, and the billing webhook intake. Nothing here reports a provider
  * as connected unless an adapter is actually registered, and nothing simulates a payment.
  */
+import { paymentStatus } from "../lib/payment-status";
 import { randomUUID } from "node:crypto";
 import { recentWebSearchUsage } from "../ai/search-providers";
 import { embeddingUsageReport, recentEmbeddingUsage } from "../ai/semantic-embeddings";
@@ -149,6 +150,14 @@ router.get("/account/quota-offer", requireAuth, async (req, res) => {
 router.post("/account/extras/checkout", requireAuth, async (req, res) => {
   const { product } = z.object({ product: z.enum(["VOICE_TOPUP", "EXTRA_LISTINGS"]) }).strict().parse(req.body);
   res.status(201).json(await startExtraCheckout({ userId: req.actor!.id, market: await marketFor(req), product }));
+});
+
+/** The payment card asks what was confirmed; the answer is our record of the provider's signed events. */
+router.get("/account/payments/:checkoutId", requireAuth, async (req, res) => {
+  const checkoutId = z.string().regex(/^ch_[A-Za-z0-9]{1,80}$/).parse(req.params.checkoutId);
+  const status = await paymentStatus(req.actor!.id, checkoutId);
+  if (!status) throw Object.assign(new Error("عملية الدفع غير موجودة"), { status: 404, code: "PAYMENT_NOT_FOUND", expose: true });
+  res.set("Cache-Control", "no-store").json(status);
 });
 
 /** The return page asks the server; `?checkout=` in the URL is only a pointer, never proof of payment. */

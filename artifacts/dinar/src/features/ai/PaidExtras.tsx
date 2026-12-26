@@ -3,14 +3,16 @@ import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
 import type { CommercialPayload } from "./commercial-types";
-import { EmbeddedPayment } from "./EmbeddedPayment";
+import { EmbeddedPayment, rememberCheckout, rememberedCheckout } from "./EmbeddedPayment";
 
 type Extras = NonNullable<NonNullable<CommercialPayload["usage"]>["extras"]>;
 
 /** Published listings left this month, what remains of a top-up, and what can be bought. Prices come from the server. */
-export function PaidExtras({ extras, active, onSend }: { extras: Extras; active: boolean; onSend?: (text: string) => void }) {
+export function PaidExtras({ extras, active, onSend, cardId }: { extras: Extras; active: boolean; cardId?: string; onSend?: (text: string) => void }) {
   const [busy, setBusy] = useState<string>();
-  const [page, setPage] = useState<{ product: string; url: string }>();
+  const keyOf = (product: string) => cardId && `${cardId}:${product}`;
+  // Each offer keeps its own payment: buying the second does not hide that the first was paid.
+  const [pages, setPages] = useState<Record<string, { url: string; start: boolean }>>(() => Object.fromEntries(extras.offers.flatMap(({ product }) => { const url = rememberedCheckout(keyOf(product)); return url ? [[product, { url, start: false }]] : []; })));
   const [error, setError] = useState("");
   const open = async (product: string) => {
     setBusy(product);
@@ -18,7 +20,8 @@ export function PaidExtras({ extras, active, onSend }: { extras: Extras; active:
     try {
       const started = await api("/account/extras/checkout", "POST", { product });
       if (!String(started.checkoutUrl).startsWith("https://")) throw new Error("تعذر فتح صفحة الدفع الآن.");
-      setPage({ product, url: started.checkoutUrl });
+      rememberCheckout(keyOf(product), started.checkoutUrl);
+      setPages((all) => ({ ...all, [product]: { url: started.checkoutUrl, start: true } }));
     } catch (cause) {
       setError(friendlyError(cause, "تعذر فتح صفحة الدفع الآن."));
     } finally {
@@ -33,8 +36,8 @@ export function PaidExtras({ extras, active, onSend }: { extras: Extras; active:
         <div key={offer.product} className="space-y-2 border-t border-border pt-3" data-testid={`extra-${offer.product}`}>
           <p className="font-semibold">{offer.title}: {offer.priceLabel}</p>
           <p className="text-sm text-muted-foreground">{offer.includes}. {offer.validity}. دفعة واحدة لا تتجدد.</p>
-          {page?.product === offer.product
-            ? <EmbeddedPayment key={page.url} url={page.url} start />
+          {pages[offer.product]
+            ? <EmbeddedPayment key={pages[offer.product]!.url} url={pages[offer.product]!.url} start={pages[offer.product]!.start} active={active} />
             : active && <Button size="sm" variant="gold" disabled={Boolean(busy)} onClick={() => void open(offer.product)}>{busy === offer.product ? "جارٍ فتح الدفع…" : offer.product === "VOICE_TOPUP" ? "اشترِ الباقة" : "اشترِ الآن"}</Button>}
         </div>
       ))}
@@ -50,11 +53,11 @@ export const isQuotaOffer = (value: unknown): value is QuotaOffer =>
   Boolean(value && typeof value === "object" && Array.isArray((value as QuotaOffer).offers) && Array.isArray((value as QuotaOffer).upgrades));
 
 /** Shown when an allowance ends: the top-up to buy, and the plans above the account's own. */
-export function QuotaOfferCard({ offer, active, onSend }: { offer: QuotaOffer; active: boolean; onSend?: (text: string) => void }) {
+export function QuotaOfferCard({ offer, active, onSend, cardId }: { offer: QuotaOffer; active: boolean; cardId?: string; onSend?: (text: string) => void }) {
   if (!offer.offers.length && !offer.upgrades.length) return null;
   return (
     <div className="max-w-xl" data-testid="quota-offer">
-      {offer.offers.length > 0 && <PaidExtras extras={{ offers: offer.offers }} active={active} onSend={onSend} />}
+      {offer.offers.length > 0 && <PaidExtras extras={{ offers: offer.offers }} active={active} onSend={onSend} cardId={cardId} />}
       {offer.upgrades.length > 0 && active && onSend && (
         <div className="mt-3 flex flex-wrap gap-2">
           {offer.upgrades.map((plan) => <Button key={plan} size="sm" variant={offer.offers.length ? "secondary" : "gold"} onClick={() => onSend(`اشترك في ${plan}`)} data-testid={`quota-upgrade-${plan}`}>اشترك في {plan}</Button>)}
