@@ -83,13 +83,17 @@ export type CampaignItemRequest = { productId: string; days?: number };
 /** Where each placement appears, in the seller's words (shown in the card). */
 export const PLACEMENT_WHERE: Record<string, string> = {
   HERO: "الشريط الإعلاني الرئيسي أعلى الصفحة",
-  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي",
+  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي (على الشاشات العريضة فقط، لا على الهاتف)",
   TOP_BAR: "الشريط الإعلاني فوق المحادثة",
   FEATURED: "بطاقات المنتجات المميزة في قسم الإعلانات",
   VIP: "أولوية في الخانات الممولة (الرئيسي والجانبي والبحث)",
   SPONSORED_SEARCH: "إبراز ضمن نتائج البحث عندما يطابق بحث المشتري",
   PRODUCT_BOOST: "إبراز المنتج في الخانات الممولة للبحث والاقتراحات، مع شارة «ممول» (لا يغيّر النتائج العادية)",
   SPONSORED_RECOMMENDATION: "اقتراح ممول داخل المحادثة عندما يطابق طلب المشتري",
+  STORE_BOOST: "تعزيز ظهور المتجر في رف المتاجر الممولة",
+  FEATURED_STORE: "متجر مميز في الواجهة الرئيسية للمتاجر الممولة",
+  CATEGORY_SPONSORSHIP: "رعاية حصرية للفئة المختارة في الرف الممول",
+  SEASONAL: "حملة موسمية في رف المواسم الممول",
   DEMAND: "«جاسم روح بيع لي»: تنبيه المشترين الذين طلبوا منتجًا مثله",
   REFRESH: "ظهور ممول مؤقت بعد تجديد الإعلان",
   SEARCH_AND_CHAT: "نتائج البحث والمحادثة",
@@ -271,7 +275,8 @@ const slotKind = (kind: CampaignSubjectKind): "LISTING" | "STORE" => (kind === "
 
 async function placementAvailability(product: ProductRow, subject: ResolvedSubject, tx: any): Promise<string | undefined> {
   // A priced placement with no serving surface is not on sale: the seller reads the reason.
-  if (!placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
+  // VIP is an older placement outside the campaign catalog; it is shown in HERO, the sidebar and search.
+  if (product.placement !== "VIP" && !placementIsServed(product.placement)) return "هذا الموضع مسجّل بسعر معتمد، لكنه غير مهيأ للعرض بعد.";
   if (!subject.available) return subject.reason ?? "غير متاح للترويج";
   // D2: the owner rule wins over a catalog row that claims more (for example a STORE on TOP_BAR).
   if (!subjectMayUsePlacement(product.placement, slotKind(subject.kind), product.subjectKinds ?? ["LISTING"]))
@@ -425,6 +430,7 @@ async function releaseAbandoned(actorId: string, tx: any) {
   const now = new Date();
   await tx.update(listingPromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(inArray(listingPromotions.campaignId, ids), eq(listingPromotions.status, "PENDING_PAYMENT")));
   await tx.update(storePromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(inArray(storePromotions.campaignId, ids), eq(storePromotions.status, "PENDING_PAYMENT")));
+  await tx.update(birdCampaigns).set({ campaignId: null, updatedAt: now }).where(and(inArray(birdCampaigns.campaignId, ids), eq(birdCampaigns.status, "DRAFT")));
   await tx.update(promotionCampaigns).set({ status: "CANCELLED", failureCode: "ABANDONED_CHECKOUT", updatedAt: now }).where(inArray(promotionCampaigns.id, ids));
 }
 

@@ -200,6 +200,24 @@ function connectNetworkFor(req: import("express").Request) {
   if (injected) assertConnectTestDependencyInjection();
   return injected instanceof ConnectNetwork ? injected : undefined;
 }
+export function configuredConnectAppOrigin(): string | null {
+  let url: URL;
+  try {
+    url = new URL(process.env.APP_ORIGIN ?? "");
+  } catch {
+    return null;
+  }
+  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+  if (url.protocol === "http:" && url.hostname === "127.0.0.1") {
+    try {
+      assertConnectTestDependencyInjection();
+      return url.origin;
+    } catch {
+      return null;
+    }
+  }
+  return url.protocol === "https:" ? url.origin : null;
+}
 router.get("/connect/integrations/:id/oauth/status", requireAuth, async (req, res) =>
   res.set("Cache-Control", "no-store").json(await oauth.connectOAuthStatus(req.actor!.id, await marketFor(req), idParam(req.params.id))));
 router.post("/connect/integrations/:id/oauth/start", requireAuth, async (req, res) => {
@@ -212,8 +230,10 @@ router.post("/connect/integrations/:id/oauth/refresh", requireAuth, async (req, 
 router.post("/connect/integrations/:id/oauth/disconnect", requireAuth, async (req, res) =>
   res.set("Cache-Control", "no-store").json(await oauth.disconnectConnectOAuth(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body)));
 router.get("/connect/oauth/callback", requireAuth, async (req, res) => {
+  const appOrigin = configuredConnectAppOrigin();
+  if (!appOrigin) throw connectError(503, "OAUTH_ORIGIN_UNCONFIGURED", "يلزم أصل HTTPS ثابت للعودة من المزوّد");
   await oauth.completeConnectOAuth(req.actor!.id, await marketFor(req), req.query, connectNetworkFor(req));
-  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL("/connect", process.env.APP_ORIGIN!).href);
+  res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, new URL("/connect", appOrigin).href);
 });
 router.post("/connect/integrations/:id/sync", requireAuth, async (req, res) => {
   res.set("Cache-Control", "no-store").json(await syncConnectCatalog(req.actor!.id, await marketFor(req), idParam(req.params.id), req.body, connectNetworkFor(req)));
@@ -529,9 +549,11 @@ router.post("/connect/outbound", requireAuth, async (req, res) => {
   const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
   let inlineCheckout = false;
   if (connectInlineCheckoutEnabled()) {
-    const origin = `https://${req.get("host") ?? ""}`;
-    const target = await outboundTarget(req, market, { query: { kind: "CONNECT_OUTBOUND", ...destinationRecord, sourceResultSetId: source.id } }).catch(() => null);
-    inlineCheckout = target ? await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), target, origin) : false;
+    const appOrigin = configuredConnectAppOrigin();
+    const target = appOrigin
+      ? await outboundTarget(req, market, { query: { kind: "CONNECT_OUTBOUND", ...destinationRecord, sourceResultSetId: source.id } }).catch(() => null)
+      : null;
+    inlineCheckout = appOrigin && target ? await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), target, appOrigin) : false;
   }
   res
     .status(201)
@@ -578,8 +600,9 @@ router.post("/connect/public-cart", requireAuth, async (req, res) => {
   // whose store page is checked without its query (so the check adds nothing to any cart). A Shopify cart
   // or a UCP permalink redirects to the store's checkout, which is not checked here: it opens in the window.
   const { connectInlineCheckoutEnabled, storeAllowsFraming } = await import("../connect/inline-checkout");
-  const inlineCheckout = Boolean(plan.cartUrl && plan.via !== "UCP" && plan.items.every((item) => item.cartKind === "WOO") && connectInlineCheckoutEnabled() &&
-    await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, `https://${req.get("host") ?? ""}`));
+  const appOrigin = connectInlineCheckoutEnabled() ? configuredConnectAppOrigin() : null;
+  const inlineCheckout = Boolean(appOrigin && plan.cartUrl && plan.via !== "UCP" && plan.items.every((item) => item.cartKind === "WOO") &&
+    await storeAllowsFraming(connectNetworkFor(req) ?? new ConnectNetwork(), plan.cartUrl, appOrigin));
   res.status(201).set("Cache-Control", "no-store").json(
     plan.cartUrl
       ? { mode: "STORE_CART", hostname: plan.hostname, openPath: await record({ publicCart: body.lines, sourceCardId: body.lines[0]!.cardId, ...("ucpCart" in plan && plan.ucpCart ? { ucpCartUrl: plan.cartUrl } : {}) }), checkoutLocation: "EXTERNAL", internalOrderCreated: false, ...(plan.via === "UCP" ? { via: "UCP" } : {}), ...(inlineCheckout ? { inlineCheckout: true } : {}) }

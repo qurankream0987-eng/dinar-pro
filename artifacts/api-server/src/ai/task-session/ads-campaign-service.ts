@@ -464,6 +464,8 @@ async function releasePendingStopClaim(input: {
     .where(
       and(
         eq(messages.id, input.messageId),
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'campaignId') = ${input.pending.campaignId}`,
+        sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'requestedAt') = ${input.pending.requestedAt}`,
         sql`jsonb_extract_path_text(${messages.metadata}, ${ADS_PENDING_STOP_KEY}, 'consumedAt') IS NOT NULL`,
       ),
     );
@@ -1674,20 +1676,23 @@ export async function adsCampaignConversationTurn(input: {
   // confirmation; a payment for a listing that became ineligible meanwhile never starts it.
   let providerCheckout: { url: string; promotionId: string; providerKey: string; providerName: string; amountLabel: string; created: boolean } | null = null;
   let providerRefusal: string | null = null;
-  const providerAvailability = quote.status === "QUOTED" && !storeDraft ? await promotionPaymentAvailability(input.market).catch(() => null) : null;
-  if (resolved.kind === "PAY_PROVIDER") {
+  const providerAvailability = quote.status === "QUOTED" ? await promotionPaymentAvailability(input.market).catch(() => null) : null;
+  // One fixed-price placement: the seller can pay it with the provider, a store as well as a listing.
+  const payable = Boolean(providerAvailability?.available && quote.status === "QUOTED" && draft.subjectId && quote.lines.length === 1 && !quote.lines[0]!.perClickMinor);
+  // With no wallet to approve a charge from, the approval itself opens the payment form.
+  const paysNow = resolved.kind === "PAY_PROVIDER" || (resolved.kind === "APPROVE" && payable && quote.status === "QUOTED" && quote.budget.status === "WALLET_UNAVAILABLE");
+  if (paysNow) {
     if (quote.status !== "QUOTED" || !draft.subjectId || quote.lines.length !== 1) providerRefusal = null;
-    else if (storeDraft) providerRefusal = "الدفع عبر بوابة الدفع متاح لحملات المنتجات فقط الآن. ادفع حملة المتجر من محفظة الإعلانات بقول «وافقت».";
     else if (quote.lines[0]!.perClickMinor) providerRefusal = "حملة الدفع لكل نقرة تُحجز ميزانيتها من محفظة الإعلانات فقط. قل «وافقت» للدفع من المحفظة.";
     else if (!providerAvailability?.available) providerRefusal = `${providerAvailability?.reason ?? "الدفع عبر بوابة الدفع غير متاح الآن"}. تستطيع الدفع من محفظة الإعلانات بقول «وافقت».`;
-    else if (review === null) providerRefusal = "لم يُسجّل الإعلان للمراجعة بعد، فلم أفتح صفحة الدفع.";
+    else if (review === null && !storeDraft) providerRefusal = "لم يُسجّل الإعلان للمراجعة بعد، فلم أفتح صفحة الدفع.";
     else {
       try {
         // The page opens one promotion campaign (the same record the wallet path keeps), so the
         // paid campaign is listed in «حملاتي», paused, resumed and stopped by number like any other.
         // Its single placement is priced by the campaign quote; a different server price than the
         // card showed is refused, never charged.
-        const subject = { kind: "LISTING" as const, listingId: draft.subjectId };
+        const subject = storeDraft ? { kind: "STORE" as const, businessId: draft.subjectId } : { kind: "LISTING" as const, listingId: draft.subjectId };
         const items = [{ productId: quote.lines[0]!.productId, days: quote.lines[0]!.days ?? draft.days ?? undefined }];
         const campaignQuote = await quoteCampaign({ actorId: input.actorId, market: input.market, subject, items });
         if (campaignQuote.totalMinor !== quote.totalMinor) throw new Error("تغيّر سعر الموضع منذ عرض البطاقة؛ راجع السعر الجديد قبل الدفع.");
@@ -1744,17 +1749,23 @@ export async function adsCampaignConversationTurn(input: {
       if (holder) lines.push(`رعاية فئة هذا المنتج محجوزة حتى ${holder.toISOString().slice(0, 10)}، والرعاية لمعلن واحد في الوقت نفسه.`);
       else lines.push("فئة هذا المنتج متاحة للرعاية في هذه المدة، ولمعلن واحد فقط.");
     }
-    lines.push(quote.budget.status === "WALLET_UNAVAILABLE" ? NO_WALLET : quote.budget.status === "SUFFICIENT" ? "رصيد المحفظة يكفي هذه الحملة." : `الرصيد لا يكفي: ينقص ${(quote.budget.shortfallMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`);
+    lines.push(quote.budget.status === "WALLET_UNAVAILABLE" ? (payable ? "اضغط زر الدفع في البطاقة لتدفع بنموذج آمن داخلها. لا يُخصم شيء قبل ذلك." : NO_WALLET) : quote.budget.status === "SUFFICIENT" ? "رصيد المحفظة يكفي هذه الحملة." : `الرصيد لا يكفي: ينقص ${(quote.budget.shortfallMinor / 10 ** input.market.minorUnitScale).toLocaleString("en-US")} ${quote.currencyCode}.`);
   } else {
     lines.push(quote.message);
     if (quote.missing.length) lines.push(`ينقص: ${quote.missing.map((key) => ({ campaignType: "نوع الحملة", subjectId: "العنصر", slot: "الموضع", days: "المدة", productIds: "المنتجات" })[key] ?? key).join("، ")}.`);
   }
-  lines.push(
+  if (payable) {
+    card.allowedActions.push("PAY_PROVIDER");
+    card.payment = { ...card.payment, message: "الدفع بنموذج آمن داخل البطاقة، وتبدأ الحملة بعد تأكيد الدفع." };
+  }
+  if (!payable) lines.push(
     card.state === "READY_FOR_OWNER_APPROVAL"
       ? `${card.payment.message} الحملة جاهزة لموافقتك، لكنها لن تبدأ: تفعيل الحملات يحتاج تأكيد دفع موقّع.`
       : card.state === "AWAITING_PAYMENT_INTEGRATION"
         ? "لم تُفعّل الحملة. الدفع والتفعيل غير مفعّلين في هذه النسخة."
         : "لم تُجهّز الحملة بعد. قل «جهّز الإعلان» بعد اكتمال الاختيارات.",
+  );
+  lines.push(
     "يمكنك تغيير الموضع أو المدة في أي وقت دون إعادة بقية الاختيارات.",
   );
   // The recorded review is told to the seller: a creative that passed the content rules still waits
@@ -1794,12 +1805,11 @@ export async function adsCampaignConversationTurn(input: {
       checkoutUrl: providerCheckout.url,
     };
     lines.push(
-      `فتحتُ صفحة الدفع في ${providerCheckout.providerName} لحملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا. المبلغ في الصفحة: ${providerCheckout.amountLabel}.`,
-      `صفحة الدفع: ${providerCheckout.url}`,
+      `نموذج الدفع عبر ${providerCheckout.providerName} في البطاقة لحملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا. المبلغ: ${providerCheckout.amountLabel}.`,
       "لم يُخصم شيء بعد. تبدأ الحملة فقط بعد أن يؤكد مزود الدفع الدفع، ولا تُجدّد تلقائيًا.",
       review && !review.servable ? "وتظهر بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
     );
-  } else if (resolved.kind === "PAY_PROVIDER" && providerRefusal) {
+  } else if (paysNow && providerRefusal) {
     lines.push(`${providerRefusal} لم يُخصم أي مبلغ.`);
   } else if (
     resolved.kind === "APPROVE" &&
@@ -1818,7 +1828,9 @@ export async function adsCampaignConversationTurn(input: {
     const paid = await paidCampaignForDraft(input.actorId, draft.draftId).catch(() => null);
     if (paid) {
       const live = paid.status === "ACTIVE" && paid.expiresAt.getTime() > Date.now();
-      card.payment = { ...card.payment, state: "WALLET_CHARGED", shortfallMinor: 0, message: walletCopy("دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة.") };
+      const byProvider = "byProvider" in paid;
+      card.allowedActions = card.allowedActions.filter((name) => name !== "PAY_PROVIDER");
+      card.payment = { ...card.payment, state: byProvider ? "VERIFIED" : "WALLET_CHARGED", shortfallMinor: 0, message: byProvider ? "تم الدفع. لا تحتاج إلى الدفع مرة ثانية." : walletCopy("دُفعت من رصيد المحفظة التجريبي بموافقتك. لا تنتقل أموال حقيقية في هذه النسخة.") };
       lines.length = note.length;
       lines.push(
         `حملة «${draft.subjectTitle ?? "منتجك"}» على ${card.slot.label ?? "الموضع المختار"} مدفوعة ومسجّلة على الخادم.`,

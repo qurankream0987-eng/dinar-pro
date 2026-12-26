@@ -3547,10 +3547,11 @@ await test("WooCommerce one tap (DINAR_CONNECT_WOO_CART): a simple product opens
   const host = `woo-${randomUUID().slice(0, 8)}.shop.example`;
   const node = (name: string, path: string) => ({ "@type": "Product", name, url: `https://${host}${path}`, offers: { "@type": "Offer", price: "3.000", priceCurrency: "JOD", availability: "https://schema.org/InStock" } });
   const page = `<!doctype html><body class="woocommerce"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": [node(`${word} خزف`, "/product/clay/"), node(`${word} زجاج`, "/product/glass/")] })}</script><ul>${loop(host, "/product/clay/", "101")}${loop(host, "/product/glass/", "102")}</ul></body>`;
-  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW", "DINAR_CONNECT_WOO_CART"] as const;
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_BUY_WINDOW", "DINAR_CONNECT_WOO_CART", "APP_ORIGIN"] as const;
   const previous = keys.map((key) => process.env[key]);
   try {
     for (const key of keys) process.env[key] = "true";
+    process.env.APP_ORIGIN = "https://dinar.acceptance.example"; // framing is checked against the configured site only
     setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(page, { headers: { "content-type": "text/html" } }) }) });
     await (await chat(other))(`اربط متجري https://${host}/shop`);
     const row = (await pool.query("select items from connect_public_catalogs where hostname = $1", [host])).rows[0];

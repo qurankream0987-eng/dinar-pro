@@ -41,7 +41,7 @@ import {
 } from "@/features/ai/ConversationHistory";
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
-import { SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
+import { HeroSponsored, SidebarSponsored, SponsoredShelf, TopBarSponsored } from "@/features/ai/DisplaySponsored";
 import { JassimBirdGuestStrip, JassimBirdStrip } from "@/features/ai/JassimBird";
 import {
   lazy,
@@ -3112,6 +3112,7 @@ export default function AiPage() {
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
                   >
+                    <HeroSponsored />
                     {hasOlderMessages && (
                       <button
                         type="button"

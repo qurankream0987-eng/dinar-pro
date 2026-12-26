@@ -83,8 +83,8 @@ export async function goSellPlanFor(input: { sellerId: string; market: Market; n
   };
 }
 
-/** The prompt the seller reads. It repeats the engine's own reason and never promises a sale. */
-export function goSellPrompt(plan: GoSellPlan): string {
+/** The prompt the seller reads: the engine's own reason and the market's own prices, never a promised sale. */
+export function goSellPrompt(plan: GoSellPlan, prices: readonly { days: number; label: string }[] = []): string {
   if (plan.reason === "NO_LISTINGS")
     return "لا توجد لديك إعلانات منشورة في هذا السوق. انشر منتجك أولًا ثم أساعدك في الوصول إلى من يبحث عنه.";
   if (!plan.items.length)
@@ -93,6 +93,6 @@ export function goSellPrompt(plan: GoSellPlan): string {
     "هذه أفضل فرص البيع من بيانات إعلاناتك (أرقام مجمّعة، بلا كشف هويات):",
     ...plan.items.map((item, index) => `${index + 1}. «${item.title}» — ${item.rationaleAr}${item.aggregatedDemandBadge ? ` ${item.aggregatedDemandBadge}.` : ""}`),
     "",
-    `خدمة «جاسم روح بيع لي» تطابق منتجك مع هذه الفرص: 7 أيام 4 د.أ، 10 أيام 5 د.أ، 20 يومًا 9 د.أ، 30 يومًا 13 د.أ. لا أضمن مبيعات، والدفع يبقى في مسار الحملة المعتاد.`,
+    `خدمة «جاسم روح بيع لي» تطابق منتجك مع هذه الفرص${prices.length ? `: ${prices.map((row) => `${row.days} ${row.days > 10 ? "يومًا" : "أيام"} ${row.label}`).join("، ")}` : ""}. لا أضمن مبيعات، والدفع يبقى في مسار الحملة المعتاد.`,
   ].join("\n");
 }

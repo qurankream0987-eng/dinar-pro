@@ -242,7 +242,10 @@ export class ConnectNetwork {
       const response = await bounded(
         this.options.transport
           ? this.options.transport(request)
-          : this.native(request, addresses),
+          : this.native(request, addresses, {
+              maxBytes: options.maxBytes,
+              truncateAt: options.truncateAt,
+            }),
         Math.max(20, Math.min(this.options.timeoutMs ?? 4000, 10000)),
         () => controller.abort(),
       );
@@ -319,6 +322,7 @@ export class ConnectNetwork {
   private async native(
     request: Request,
     addresses: { address: string; family: number }[],
+    limits?: { maxBytes?: number; truncateAt?: number },
   ): Promise<Response> {
     // A host-only CONNECT proxy can resolve the host again after validation. Refuse
     // generic pulls rather than bypassing the inherited proxy or weakening pinning.
@@ -337,9 +341,28 @@ export class ConnectNetwork {
     const requestBody = request.body
       ? Buffer.from(await request.arrayBuffer())
       : null;
+    const byteLimit = Math.min(
+      Math.max(limits?.maxBytes ?? 131072, 131072),
+      2_097_152,
+    );
+    const truncateAt =
+      limits?.truncateAt && limits.truncateAt > 0
+        ? Math.min(limits.truncateAt, byteLimit)
+        : undefined;
     return new Promise((resolve, reject) => {
       const url = new URL(request.url);
       let total = 0;
+      let settled = false;
+      const settleResolve = (value: Response) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      };
+      const settleReject = (err: unknown) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
       const chunks: Buffer[] = [];
       const req = https.request(
         url,
@@ -364,20 +387,7 @@ export class ConnectNetwork {
                 )) as any,
         },
         (res) => {
-          res.on("data", (chunk: Buffer) => {
-            total += chunk.length;
-            if (total > 131072) {
-              req.destroy();
-              reject(
-                connectError(
-                  502,
-                  "PROVIDER_RESPONSE_TOO_LARGE",
-                  "رد المزوّد تجاوز الحد المسموح",
-                ),
-              );
-            } else chunks.push(chunk);
-          });
-          res.once("end", () => {
+          const buildResponse = () => {
             const headers = new Headers();
             for (const [key, value] of Object.entries(res.headers)) {
               if (value !== undefined)
@@ -388,7 +398,7 @@ export class ConnectNetwork {
             }
             try {
               const status = res.statusCode ?? 502;
-              resolve(
+              settleResolve(
                 new Response(
                   [204, 205, 304].includes(status)
                     ? null
@@ -397,7 +407,7 @@ export class ConnectNetwork {
                 ),
               );
             } catch {
-              reject(
+              settleReject(
                 connectError(
                   502,
                   "PROVIDER_INVALID_RESPONSE",
@@ -405,14 +415,38 @@ export class ConnectNetwork {
                 ),
               );
             }
+          };
+          res.on("data", (chunk: Buffer) => {
+            if (settled) return;
+            total += chunk.length;
+            if (truncateAt && total >= truncateAt) {
+              const keep = chunk.length - (total - truncateAt);
+              if (keep > 0) chunks.push(chunk.subarray(0, keep));
+              buildResponse();
+              req.destroy();
+              return;
+            }
+            if (total > byteLimit) {
+              settleReject(
+                connectError(
+                  502,
+                  "PROVIDER_RESPONSE_TOO_LARGE",
+                  "رد المزوّد تجاوز الحد المسموح",
+                ),
+              );
+              req.destroy();
+            } else chunks.push(chunk);
+          });
+          res.once("end", () => {
+            if (!settled) buildResponse();
           });
         },
       );
       request.signal.addEventListener("abort", () => req.destroy(), {
         once: true,
       });
-      req.once("error", () =>
-        reject(
+      req.on("error", () =>
+        settleReject(
           connectError(
             502,
             "PROVIDER_UNAVAILABLE",

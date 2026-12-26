@@ -56,6 +56,7 @@ import {
   subscribeBusiness,
 } from "../lib/business";
 import { approximate, insightView, marketPulse, type PulseMode } from "../lib/market-pulse";
+import { adsDaysIn } from "./task-session/ads-conversation-intent.ts";
 import { needCoverage, needTokens } from "../lib/demand-normalization";
 import { listMarketplaceCategories } from "../lib/marketplace-categories";
 import { publishedListingCities } from "../lib/marketplace-listings";
@@ -386,6 +387,13 @@ function parseState(set: StoredSet | undefined, actorId: string) {
   if (!set) return undefined;
   const parsed = CommerceQuery.safeParse(set.query);
   return parsed.success && parsed.data.ownerId === actorId ? parsed.data : undefined;
+}
+
+/** What a short sentence asks of an open review of one listing: its other options, or a number of days. */
+function reviewFollowUp(latest: ReturnType<typeof parseState>, message: string, text: string): "OPTIONS" | number | null {
+  if (latest?.action?.type !== "PURCHASE" || !latest.listingId || (latest.status ?? "PENDING") !== "PENDING") return null;
+  if (/^اعرض\s+(?:خيارات\s+)?الترويج$/u.test(text)) return "OPTIONS";
+  return text.split(" ").length <= 4 ? adsDaysIn(message) : null;
 }
 
 async function conversationSets(conversationId: string, marketId: string) {
@@ -910,6 +918,7 @@ export async function executeCommerceTurn(input: CommerceTurnInput): Promise<Tur
   const claimed =
     isCommerceCommand(input.message) ||
     (P.unsatisfied.test(text) && Boolean(latestSet && !(latestSet.query as { kind?: unknown })?.kind)) ||
+    Boolean(reviewFollowUp(latest, input.message, text)) ||
     Boolean(latest && ((latest.action && (latest.status ?? "PENDING") === "PENDING" && (CONFIRM.test(text) || CANCEL.test(text))) || latest.step || latest.view === "MARKET_PULSE" || latest.view === "COMMERCIAL_PRODUCTS")) ||
     Boolean(latest && PLAN_VIEWS.includes(String(latest.view)) && KEEP_PLAN.test(text));
   if (!claimed) return null;
@@ -1031,6 +1040,17 @@ async function commerceTurn(
       const insight = await pulseInsightAt(latest, index ?? 0, actorId, market);
       if (insight) return startProduct("DEMAND_CAPTURE", input.message, actorId, market, sets, insight.title);
     }
+  }
+
+  // On an open review of one listing: «اعرض خيارات الترويج» lists that listing's own options, and
+  // «اجعلها أسبوعًا» opens the same product's row for that duration. Nothing is bought by either.
+  const followUp = reviewFollowUp(latest, input.message, text);
+  if (followUp && latest?.listingId) {
+    if (followUp === "OPTIONS") return promotionOptionsForListing(latest.listingId, actorId, market);
+    const days = followUp;
+    const listing = latest.productType ? (await promotableListings(actorId, market)).find((item) => item.id === latest.listingId) : undefined;
+    const row = listing && (await commercialProducts(market, { productTypes: [latest.productType!], categoryId: listing.categoryId })).find((item) => item.durationDays === days);
+    if (row) return productPicked(row.id, latest.listingId, actorId, market);
   }
 
   // Seller products.
@@ -1178,6 +1198,32 @@ export async function connectCardPromotionTurn(actorId: string, market: Market, 
     actorId,
     market,
   );
+}
+
+/** The listing products a plain «روّج هذا المنتج» opens ready to pay, in order. */
+const READY_TYPES = ["FEATURED_LISTING", "VIP_LISTING"] as const;
+
+/**
+ * «روّج لهذا المنتج» in a market whose campaign placements are not on sale: one ready offer, the
+ * shortest featured period, already priced for this listing and one confirmation from the payment
+ * form. Null when nothing here can be paid with the provider, so the caller keeps its own answer.
+ */
+export async function readyPromotionTurn(input: { actorId: string; market: Market; listingId: string }): Promise<Turn | null> {
+  if (!(await promotionPaymentAvailability(input.market)).available) return null;
+  const listing = (await promotableListings(input.actorId, input.market)).find((item) => item.id === input.listingId);
+  if (!listing) return null;
+  const products = (await commercialProducts(input.market, { productTypes: [...READY_TYPES], categoryId: listing.categoryId })).filter((item) => item.chargingMode === "FIXED");
+  const ready = READY_TYPES.flatMap((type) => products.filter((item) => item.productType === type).sort((a, b) => a.durationDays - b.durationDays))[0];
+  return ready ? purchaseReview(ready.id, listing.id, input.actorId, input.market) : null;
+}
+
+/** «روّج منتجي بإعلان مميز» / VIP / «روح بيع لي»: the named product, when this market sells it. */
+export async function namedPromotionTurn(input: { conversationId: string; message: string; actorId: string; market: Market }): Promise<Turn | null> {
+  const named = promotionIntent(input.message);
+  if (named?.kind !== "ACTION" || !["FEATURED_LISTING", "VIP_LISTING", "DEMAND_CAPTURE"].includes(named.productType ?? "")) return null;
+  if (!(await promotionPaymentAvailability(input.market)).available) return null;
+  if (!(await commercialProducts(input.market, { productTypes: [named.productType!] })).length) return null;
+  return startProduct(named.productType!, input.message, input.actorId, input.market, await conversationSets(input.conversationId, input.market.id));
 }
 
 async function promotionOptionsForListing(listingId: string | undefined, actorId: string, market: Market, goal?: "SELL_STOCK" | "VISIBILITY", quantity?: number): Promise<Turn> {
