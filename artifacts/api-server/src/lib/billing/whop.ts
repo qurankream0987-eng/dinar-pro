@@ -204,13 +204,25 @@ export type WhopPromotionEvent = {
 const PAYMENT_METHODS = { enabled: ["card", "apple_pay", "google_pay", "paypal", "paypal_express"], disabled: [], include_platform_defaults: false };
 
 export function createWhopAdapter(config: WhopConfig, transport: WhopTransport = fetchWhopTransport(config)) {
+  /** Why the provider refused a checkout, in its own words: never our key, the request or a person's data. */
+  function noteRefusal(response: { status: number; json: unknown }, currency: unknown, methodsListed: boolean) {
+    if (response.status < 400) return;
+    const error = (response.json as { error?: { code?: unknown; type?: unknown; param?: unknown; message?: unknown } | string } | null)?.error;
+    const text = (value: unknown) => (typeof value === "string" ? value.replace(/\S+@\S+/gu, "[email]").slice(0, 200) : undefined);
+    const reason = typeof error === "object" && error ? { code: text(error.code) ?? text(error.type), param: text(error.param), message: text(error.message) } : { message: text(error) };
+    logger.warn({ event: "whop_checkout_refused", status: response.status, currency, methodsListed, ...reason }, "Checkout refused by the payment provider");
+  }
+
   /** Opens a checkout with our short list of methods. If the provider refuses the list, buying still works without it. */
   async function openCheckout(idempotencyKey: string, body: Record<string, unknown>) {
     const request = { method: "POST" as const, path: "/checkout_configurations" };
+    const currency = (body.plan as { currency?: string } | undefined)?.currency;
     const response = await transport({ ...request, idempotencyKey, body: { ...body, payment_method_configuration: PAYMENT_METHODS } });
+    noteRefusal(response, currency, true);
     if (response.status !== 400 && response.status !== 422) return response;
-    logger.warn({ event: "whop_payment_methods_refused", status: response.status }, "Payment method list refused; checkout opened without it");
-    return transport({ ...request, idempotencyKey: `${idempotencyKey}-any`, body });
+    const plain = await transport({ ...request, idempotencyKey: `${idempotencyKey}-any`, body });
+    noteRefusal(plain, currency, false);
+    return plain;
   }
 
   async function get<T>(path: string): Promise<T> {
