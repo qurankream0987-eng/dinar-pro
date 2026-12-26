@@ -7,7 +7,7 @@
  * checkout, the place from lib/delivery, the payment steps from lib/deal-payments and the handover
  * from lib/order-closure. Jassim takes no money: cash on handover, or the seller's own CliQ.
  */
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { checkoutRequests, db, offers, orders, orderFulfillments, transactionLocations, users } from "@workspace/db";
 import { acceptedPaymentsOf } from "./accepted-payments";
 import { attachTransactionLocation, selectDeliveryMethod, transitionDelivery } from "./delivery";
@@ -16,10 +16,12 @@ import { directOrdersEnabled } from "./commerce-mode";
 import { consentedSellerContact } from "./listing-contact-consent";
 import { listingImages, listingPublicPhones, publicListingCompliant, publicPhoneOf } from "./publication-requirements";
 import { inactiveBusinessListingIds } from "./marketplace-listings";
-import { contactBlock } from "./merchant-policies/enforcement";
+import { contactBlock, minimumQuantity } from "./merchant-policies/enforcement";
 import { listingOptionsOf, offeredGroups } from "./product-options";
 import { directPurchaseAllowed, priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { savedPlace } from "./my-place";
+import { acceptedAgreementsByListing } from "./negotiations";
+import { autoAcceptOn, savedOrderDetails } from "./order-preferences";
 import type { marketFor } from "./markets";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -43,18 +45,29 @@ function paymentsFor(data: unknown, countryCode: string): DirectPayment[] {
   return possible.filter((method) => declared.includes(method === "CLIQ" ? "CLIQ" : "CASH"));
 }
 
-/** A listing this buyer can order now; `null` when it is reached by contacting the seller instead. */
-export async function orderableListing(listingId: string, market: Market) {
+export type DirectFulfilment = "PICKUP" | "DELIVERY" | "SERVICE" | "DIGITAL";
+const FULFILMENTS: DirectFulfilment[] = ["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"];
+/** A delivery or a service comes to the buyer, so it needs their address. */
+export const needsAddress = (fulfilment: DirectFulfilment) => fulfilment === "DELIVERY" || fulfilment === "SERVICE";
+
+/** A listing this buyer can order now, at its price or at the price they agreed with the seller; `null` when it is reached by contacting the seller instead. */
+export async function orderableListing(listingId: string, market: Market, buyerId: string) {
   const [row] = await db.select({ offer: offers, seller: users }).from(offers).innerJoin(users, eq(users.id, offers.sellerId)).where(and(eq(offers.id, listingId), eq(offers.marketId, market.id))).limit(1);
   if (!row || row.offer.status !== "PUBLISHED" || row.seller.status !== "ACTIVE" || !publicListingCompliant(row.offer, row.seller)) return null;
   const data = row.offer.data as Record<string, any>;
-  if (data.fulfilmentType !== "PICKUP" && data.fulfilmentType !== "DELIVERY") return null;
-  if (row.offer.unitPriceMinor === null || !directPurchaseAllowed(priceRepresentationOf(row.offer), row.offer.unitPriceMinor)) return null;
+  if (!FULFILMENTS.includes(data.fulfilmentType)) return null;
+  const agreed = (await acceptedAgreementsByListing(buyerId, market.id, [row.offer.id])).get(row.offer.id);
+  if (!agreed && (row.offer.unitPriceMinor === null || !directPurchaseAllowed(priceRepresentationOf(row.offer), row.offer.unitPriceMinor))) return null;
   const payments = paymentsFor(data, market.countryCode);
   if (!payments.length || (await inactiveBusinessListingIds(market.id)).has(row.offer.id) || (await contactBlock(row.offer))) return null;
   const available = row.offer.inventoryMode === "LIMITED" ? Math.max(0, (row.offer.availableQuantity ?? 0) - row.offer.reservedQuantity) : null;
   if (available === 0) return null;
-  return { ...row, data, payments, available, fulfilment: data.fulfilmentType as "PICKUP" | "DELIVERY" };
+  return {
+    ...row, data, payments, available, fulfilment: data.fulfilmentType as DirectFulfilment,
+    unitPriceMinor: agreed?.agreedAmountMinor ?? row.offer.unitPriceMinor!,
+    agreedQuantity: agreed ? agreed.quantity : null,
+    minQuantity: agreed ? 1 : await minimumQuantity(row.offer),
+  };
 }
 
 /** One card places one order: a reload or a repeated tap finds the order it already created. */
@@ -66,11 +79,13 @@ export async function orderOfCard(actorId: string, ref: string): Promise<string 
 export async function directOrderForm(input: { actorId: string; listingId: string; ref: string; market: Market }) {
   const orderId = await orderOfCard(input.actorId, input.ref);
   if (orderId) return { kind: "ORDER" as const, orderId };
-  const found = await orderableListing(input.listingId, input.market);
+  const found = await orderableListing(input.listingId, input.market, input.actorId);
   if (!found) throw fail(409, "لا يمكن طلب هذا المنتج الآن. تواصل مع البائع من بطاقة المنتج.", "NOT_ORDERABLE");
   if (found.offer.sellerId === input.actorId) throw fail(409, "هذا عرضك؛ لا يمكنك طلبه من نفسك.", "OWN_LISTING");
   const [me] = await db.select({ phone: users.normalizedPhone }).from(users).where(eq(users.id, input.actorId));
-  const place = found.fulfilment === "DELIVERY" ? await savedPlace(input.actorId) : undefined;
+  const saved = await savedOrderDetails(input.actorId);
+  const place = needsAddress(found.fulfilment) && !saved?.city ? await savedPlace(input.actorId) : undefined;
+  const limits = [found.available, found.agreedQuantity].filter((limit): limit is number => limit !== null);
   return {
     kind: "FORM" as const,
     listing: {
@@ -78,17 +93,21 @@ export async function directOrderForm(input: { actorId: string; listingId: strin
       title: String(found.data.title ?? ""),
       imageUrl: listingImages(found.data)[0] ?? null,
       sellerName: found.seller.displayName,
-      unitPriceMinor: found.offer.unitPriceMinor!,
+      unitPriceMinor: found.unitPriceMinor,
+      agreedPrice: found.agreedQuantity !== null,
       scale: input.market.minorUnitScale,
       currency: input.market.currencyCode,
-      available: found.available,
+      available: limits.length ? Math.min(...limits) : null,
+      minQuantity: found.minQuantity,
       fulfilment: found.fulfilment,
       pickupPlace: [found.data.area, found.data.city].filter((part) => typeof part === "string" && part).join("، ") || null,
-      options: offeredGroups(listingOptionsOf(found.data)),
+      options: found.agreedQuantity !== null ? [] : offeredGroups(listingOptionsOf(found.data)),
     },
     payments: found.payments.map((code) => ({ code, label: DIRECT_PAYMENT_LABEL[code] })),
-    phone: me?.phone ?? null,
-    place: place ? { city: place.city, area: place.area } : null,
+    phone: saved?.phone ?? me?.phone ?? null,
+    place: saved?.city ? { city: saved.city, area: saved.area ?? "", details: saved.details ?? "" } : place ? { city: place.city, area: place.area, details: "" } : null,
+    method: found.payments.find((code) => code === saved?.method) ?? null,
+    saved: Boolean(saved),
   };
 }
 
@@ -100,11 +119,12 @@ export function buyerPhoneOf(raw: string, market: Market): string {
 }
 
 /** The buyer's place, written in the same transaction as the order; cleared when the order ends. */
-export function arrangeDelivery(input: { actorId: string; market: Market; fulfilment: "PICKUP" | "DELIVERY"; address?: { city: string; area: string; details: string } }) {
+export function arrangeDelivery(input: { actorId: string; market: Market; fulfilment: DirectFulfilment; address?: { city: string; area: string; details: string }; when?: string }) {
   return async (tx: any, order: OrderRow) => {
-    await selectDeliveryMethod({ actorId: input.actorId, orderId: order.id, method: input.fulfilment === "PICKUP" ? "PICKUP" : "SELLER_DELIVERY", market: input.market }, tx);
-    if (input.fulfilment === "DELIVERY")
-      await attachTransactionLocation({ actorId: input.actorId, orderId: order.id, purpose: "DELIVERY_DESTINATION", location: { source: "MANUAL", city: input.address!.city, area: input.address!.area, addressText: input.address!.details }, market: input.market }, tx);
+    if (input.fulfilment === "PICKUP" || input.fulfilment === "DELIVERY")
+      await selectDeliveryMethod({ actorId: input.actorId, orderId: order.id, method: input.fulfilment === "PICKUP" ? "PICKUP" : "SELLER_DELIVERY", market: input.market }, tx);
+    if (needsAddress(input.fulfilment))
+      await attachTransactionLocation({ actorId: input.actorId, orderId: order.id, purpose: input.fulfilment === "SERVICE" ? "SERVICE_APPOINTMENT" : "DELIVERY_DESTINATION", location: { source: "MANUAL", city: input.address!.city, area: input.address!.area, addressText: input.address!.details, ...(input.when ? { note: input.when } : {}) }, market: input.market }, tx);
   };
 }
 
@@ -145,6 +165,24 @@ export async function afterAcceptance(input: { actorId: string; orderId: string;
   });
 }
 
+/**
+ * Whether this order needs no answer from the seller: they agreed this price with this buyer, or they
+ * chose to accept orders automatically. The stock is already reserved for it.
+ */
+export async function standingAcceptance(orderId: string): Promise<{ reason: "SETTING" | "AGREED"; sellerId: string } | null> {
+  const [order] = await db.select().from(orders).where(eq(orders.id, orderId));
+  if (order?.status !== "CREATED" || !order.data.direct) return null;
+  if (Array.isArray(order.data.negotiationIds) && order.data.negotiationIds.length) return { reason: "AGREED", sellerId: order.sellerId };
+  return (await autoAcceptOn(order.sellerId)) ? { reason: "SETTING", sellerId: order.sellerId } : null;
+}
+
+/** The same follow-up as a tap on «اقبل», with the CliQ the seller already stored (asked for later when none). */
+export async function afterStandingAcceptance(input: { orderId: string; market: Market; reason: "SETTING" | "AGREED"; sellerId: string }) {
+  await db.update(orders).set({ data: sql`jsonb_set(${orders.data}, '{direct,accepted}', ${JSON.stringify(input.reason)}::jsonb)` }).where(eq(orders.id, input.orderId));
+  const alias = (await sellerMethodsView(input.sellerId, input.market)).accepted.find((method) => method.code === "CLIQ")?.instructions?.alias;
+  await afterAcceptance({ actorId: input.sellerId, orderId: input.orderId, market: input.market, ...(alias ? { alias } : {}) });
+}
+
 export async function shareCliq(input: { actorId: string; orderId: string; market: Market; alias: string }) {
   await applyDealAction({ actorId: input.actorId, orderId: input.orderId, market: input.market, action: { type: "PROVIDE_INSTRUCTIONS", instructions: { alias: cliqAliasOf(input.alias) } } });
 }
@@ -175,10 +213,12 @@ export async function directOrderCard(input: { actorId: string; orderId: string;
   const live = LIVE.includes(order.status);
   if (live) await recordPaymentAgreement(order, input.market);
   const data = order.data as Record<string, any>;
+  if (role === "SELLER" && data.direct.accepted && !data.direct.seenAt)
+    await db.update(orders).set({ data: sql`jsonb_set(${orders.data}, '{direct,seenAt}', ${JSON.stringify(new Date().toISOString())}::jsonb)` }).where(eq(orders.id, order.id));
   const item = (Array.isArray(data.items) ? data.items[0] : undefined) as Record<string, any> | undefined;
   const [[fulfilment], [place], [listing], [seller]] = await Promise.all([
     db.select({ method: orderFulfillments.method, status: orderFulfillments.status }).from(orderFulfillments).where(eq(orderFulfillments.orderId, order.id)),
-    db.select().from(transactionLocations).where(and(eq(transactionLocations.orderId, order.id), eq(transactionLocations.purpose, "DELIVERY_DESTINATION"))),
+    db.select().from(transactionLocations).where(and(eq(transactionLocations.orderId, order.id), inArray(transactionLocations.purpose, ["DELIVERY_DESTINATION", "SERVICE_APPOINTMENT"]))),
     db.select().from(offers).where(eq(offers.id, String(data.listingId ?? ""))),
     db.select().from(users).where(eq(users.id, order.sellerId)),
   ]);
@@ -191,6 +231,7 @@ export async function directOrderCard(input: { actorId: string; orderId: string;
   const sellerPhones = role === "BUYER" && live && listing && seller && consentedSellerContact({ data: listing.data, sellerId: listing.sellerId, seller, viewerId: input.actorId, countryCode: listing.marketId })
     ? listingPublicPhones(listing.data, seller, listing.marketId)
     : [];
+  const kind: DirectFulfilment = FULFILMENTS.includes(data.fulfilmentType) ? data.fulfilmentType : "PICKUP";
   const buyerPhone = role === "SELLER" && live && data.direct?.buyerPhone ? publicPhoneOf(String(data.direct.buyerPhone), input.market.id) : undefined;
   return {
     kind: "DIRECT_ORDER" as const,
@@ -205,28 +246,36 @@ export async function directOrderCard(input: { actorId: string; orderId: string;
     total: money(order.subtotalMinor, order.minorUnitScale),
     currency: order.currencyCode,
     otherName: String((role === "BUYER" ? data.sellerName : data.buyerName) ?? ""),
+    automatic: data.direct?.accepted === "SETTING" || data.direct?.accepted === "AGREED" ? data.direct.accepted as "SETTING" | "AGREED" : null,
+    autoAccept: role === "SELLER" ? await autoAcceptOn(order.sellerId) : null,
     answerBy: order.status === "CREATED" ? order.reservationExpiresAt?.toISOString() ?? null : null,
     closedReason: order.status === "CANCELLED" && typeof data.issue === "string" ? data.issue : null,
     payment: { method: order.method, label: DIRECT_PAYMENT_LABEL[order.method], state: card?.status ?? null, cliqReady, storedCliq },
     delivery: {
-      method: fulfilment?.method === "SELLER_DELIVERY" ? "DELIVERY" : "PICKUP",
+      method: kind,
       status: fulfilment?.status ?? null,
       // Before accepting, the seller sees the area only; the written address needs their acceptance.
-      place: fulfilment?.method === "SELLER_DELIVERY"
+      place: needsAddress(kind)
         ? place ? { city: place.city, area: place.area, details: role === "BUYER" || live ? place.addressText : null } : null
-        : { city: String((listing?.data as any)?.city ?? ""), area: String((listing?.data as any)?.area ?? ""), details: null },
+        : kind === "PICKUP" ? { city: String((listing?.data as any)?.city ?? ""), area: String((listing?.data as any)?.area ?? ""), details: null } : null,
+      when: place?.note ?? null,
     },
     phones: role === "BUYER" ? sellerPhones : buyerPhone ? [buyerPhone] : [],
   };
 }
 
-/** New orders waiting for this seller's answer; the strip above the conversation reads it. */
-export async function ordersAwaitingSeller(sellerId: string, marketId: string): Promise<{ count: number; latest: { id: string; title: string } | null }> {
+/** New orders this seller has to answer or, when accepted for them, has not opened yet. */
+export async function ordersAwaitingSeller(sellerId: string, marketId: string): Promise<{ count: number; accepted: boolean; latest: { id: string; title: string } | null }> {
   const rows = await db
-    .select({ id: orders.id, title: sql<string>`${orders.data} ->> 'listingTitle'`, count: sql<number>`count(*) over ()::int` })
+    .select({ id: orders.id, status: orders.status, title: sql<string>`${orders.data} ->> 'listingTitle'`, count: sql<number>`count(*) over (partition by ${orders.status})::int` })
     .from(orders)
-    .where(and(eq(orders.sellerId, sellerId), eq(orders.marketId, marketId), eq(orders.status, "CREATED"), sql`${orders.data} ? 'direct'`, sql`${orders.reservationExpiresAt} > now()`))
-    .orderBy(sql`${orders.createdAt} desc`)
+    .where(and(
+      eq(orders.sellerId, sellerId), eq(orders.marketId, marketId), sql`${orders.data} ? 'direct'`,
+      sql`((${orders.status} = 'CREATED' AND ${orders.reservationExpiresAt} > now()) OR (${orders.status} = 'ACCEPTED' AND ${orders.data} #> '{direct,accepted}' IS NOT NULL AND ${orders.data} #> '{direct,seenAt}' IS NULL))`,
+    ))
+    // An order that needs an answer comes before one that only needs preparing.
+    .orderBy(sql`(${orders.status} = 'CREATED') desc, ${orders.createdAt} desc`)
     .limit(1);
-  return { count: rows[0]?.count ?? 0, latest: rows[0] ? { id: rows[0].id, title: rows[0].title } : null };
+  const [first] = rows;
+  return { count: first?.count ?? 0, accepted: first?.status === "ACCEPTED", latest: first ? { id: first.id, title: first.title } : null };
 }

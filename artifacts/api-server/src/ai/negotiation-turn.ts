@@ -8,6 +8,8 @@
  * an ordinal of the persisted result set, the negotiation in view), never from text
  * IDs. Parties see only their own negotiations; DINAR never bargains on its own.
  */
+import { directOrdersEnabled } from "../lib/commerce-mode";
+import { directOrderTurn } from "./direct-order-turn";
 import { and, desc, eq } from "drizzle-orm";
 import { CONVERSATION_SURFACE_FAMILIES } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, aiUiBlocks, db, offers } from "@workspace/db";
@@ -756,6 +758,8 @@ export async function executeNegotiationTurn(input: {
       const row = await negotiationForParty(actorId, negotiationId);
       if (!row || roleOf(row, actorId) !== "BUYER") return null;
       if (effectiveStatus(row) !== "ACCEPTED" || row.orderId) return notice("لا يوجد سعر متفق عليه صالح لهذا العرض الآن. لم يُنشأ أي طلب.");
+      // Direct orders: the agreed price goes straight to the one order card.
+      if (directOrdersEnabled()) return directOrderTurn({ conversationId: input.conversationId, market: input.market, actorId, listingId: row.listingId });
       const review = await guarded(() =>
         createPendingAction({ ...context, proposal: proposeAction({ action: "PLACE_ORDER", targetResource: row.listingId, facts: { quantity: [{ value: row.quantity, source: "SERVER_FACT" }] } }) }),
       );

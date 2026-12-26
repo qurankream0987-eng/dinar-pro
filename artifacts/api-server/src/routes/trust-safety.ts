@@ -6,6 +6,7 @@ import { forgetCard } from "../lib/saved-card";
 import { and, asc, desc, eq, gte, ilike, or, sql } from "drizzle-orm";
 import {
   accountMediaUsageDaily,
+  accountOrderPreferences,
   accountPlaces,
   accountVoicePreferences,
   db,
@@ -357,6 +358,7 @@ router.post("/account/deletion", requireAuth, deletionLimit, async (req, res) =>
     await deletePlanAdvisorStateForUser(tx, req.actor!.id);
     await deleteUnpaidExtras(tx, req.actor!.id);
     await tx.delete(accountMediaUsageDaily).where(eq(accountMediaUsageDaily.userId, req.actor!.id));
+    await tx.delete(accountOrderPreferences).where(eq(accountOrderPreferences.userId, req.actor!.id));
     await tx.delete(accountPlaces).where(eq(accountPlaces.userId, req.actor!.id));
     await tx.delete(accountVoicePreferences).where(eq(accountVoicePreferences.userId, req.actor!.id));
     // Tracked like every privacy right; required records are kept per DATA_RETENTION_POLICY.

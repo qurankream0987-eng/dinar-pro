@@ -2,8 +2,12 @@
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
+import { eq } from "drizzle-orm";
+import { db, users } from "@workspace/db";
+import { logger } from "../lib/logger";
+import { forgetOrderDetails, saveOrderDetails, setAutoAccept } from "../lib/order-preferences";
 import { marketFor } from "../lib/markets";
-import { DIRECT_STEPS, afterAcceptance, arrangeDelivery, assertDirectOrders, buyerPhoneOf, cliqAliasOf, directKey, directOrderCard, directOrderForm, directOrderStep, orderOfCard, orderableListing, ordersAwaitingSeller, sellerCliq, shareCliq } from "../lib/direct-orders";
+import { DIRECT_STEPS, afterAcceptance, afterStandingAcceptance, arrangeDelivery, assertDirectOrders, buyerPhoneOf, cliqAliasOf, directKey, directOrderCard, directOrderForm, directOrderStep, needsAddress, orderOfCard, orderableListing, ordersAwaitingSeller, sellerCliq, shareCliq, standingAcceptance } from "../lib/direct-orders";
 import { placeDirectOrder, runOrderAction } from "./marketplace";
 
 const router = Router();
@@ -24,6 +28,9 @@ const PlaceBody = z
     method: z.enum(["CASH_IN_PERSON", "CLIQ"]),
     phone: text(32).min(6),
     address: z.object({ city: text(100).min(2), area: text(100).min(2), details: text(300).min(3) }).strict().optional(),
+    when: text(120).optional(),
+    // «احفظ بياناتي للطلب القادم»: the buyer's own choice; false forgets what was saved.
+    remember: z.boolean().optional(),
     expectedSubtotalMinor: z.number().int().min(0),
   })
   .strict();
@@ -38,17 +45,36 @@ router.get("/direct-orders/awaiting", open, requireAuth, async (req, res) => {
   res.json(await ordersAwaitingSeller(req.actor!.id, (await marketFor(req)).id));
 });
 
+/** A failure here leaves the order waiting for the seller, exactly as without automatic acceptance. */
+async function acceptWithoutAsking(orderId: string, market: Awaited<ReturnType<typeof marketFor>>) {
+  const standing = await standingAcceptance(orderId);
+  if (!standing) return;
+  try {
+    const [seller] = await db.select().from(users).where(eq(users.id, standing.sellerId));
+    const result = await runOrderAction({ actor: seller, params: { id: orderId, action: "accept" }, body: {} });
+    if (!result.expired) await afterStandingAcceptance({ orderId, market, ...standing });
+  } catch (error) {
+    logger.warn({ err: error, orderId }, "automatic order acceptance failed");
+  }
+}
+
+router.put("/direct-orders/auto-accept", open, requireAuth, async (req, res) => {
+  const { on } = z.object({ on: z.boolean() }).strict().parse(req.body);
+  await setAutoAccept(req.actor!.id, on);
+  res.json({ on });
+});
+
 router.post("/direct-orders", open, requireAuth, async (req, res) => {
   const body = PlaceBody.parse(req.body);
   const actorId = req.actor!.id;
   const market = await marketFor(req);
   let orderId = await orderOfCard(actorId, body.ref);
   if (!orderId) {
-    const listing = await orderableListing(body.listingId, market);
+    const listing = await orderableListing(body.listingId, market, actorId);
     if (!listing) throw fail(409, "لا يمكن طلب هذا المنتج الآن. تواصل مع البائع من بطاقة المنتج.", "NOT_ORDERABLE");
     if (listing.offer.sellerId === actorId) throw fail(409, "هذا عرضك؛ لا يمكنك طلبه من نفسك.", "OWN_LISTING");
     if (!listing.payments.includes(body.method)) throw fail(409, "البائع لا يقبل طريقة الدفع هذه.", "PAYMENT_NOT_ACCEPTED");
-    if (listing.fulfilment === "DELIVERY" && !body.address) throw fail(400, "اكتب عنوان التوصيل.", "ADDRESS_REQUIRED");
+    if (needsAddress(listing.fulfilment) && !body.address) throw fail(400, "اكتب العنوان.", "ADDRESS_REQUIRED");
     orderId = await placeDirectOrder({
       actorId,
       line: { listingId: body.listingId, quantity: body.quantity, fulfilmentType: listing.fulfilment, ...(body.selection?.length ? { selection: body.selection } : {}) },
@@ -58,10 +84,13 @@ router.post("/direct-orders", open, requireAuth, async (req, res) => {
         method: body.method,
         buyerPhone: buyerPhoneOf(body.phone, market),
         consentAt: new Date().toISOString(),
-        arrange: arrangeDelivery({ actorId, market, fulfilment: listing.fulfilment, ...(body.address ? { address: body.address } : {}) }),
+        arrange: arrangeDelivery({ actorId, market, fulfilment: listing.fulfilment, ...(body.address ? { address: body.address } : {}), ...(body.when ? { when: body.when } : {}) }),
       },
     });
   }
+  if (body.remember === true) await saveOrderDetails(actorId, { phone: buyerPhoneOf(body.phone, market), method: body.method, ...(body.address ?? {}) });
+  if (body.remember === false) await forgetOrderDetails(actorId);
+  await acceptWithoutAsking(orderId, market);
   res.status(201).json(await directOrderCard({ actorId, orderId, market }));
 });
 

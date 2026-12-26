@@ -841,7 +841,9 @@ export async function recordOrderHandoff(tx: any, order: OrderRow, actorId: stri
     if (assignment?.driverId !== actorId)
       throw fail(403, "يسجّل مندوب التوصيل المسند تسليم هذا الطلب.", "ROLE_FORBIDDEN");
   }
+  // A direct order needs no separate «ready» or «on the way» step: the handover itself records it.
   const ready =
+    (Boolean((order.data as { direct?: unknown }).direct) && fulfillment.method !== "COURIER") ||
     ((fulfillment.method === "SELLER_DELIVERY" || fulfillment.method === "COURIER") && fulfillment.status === "OUT_FOR_DELIVERY") ||
     (fulfillment.method === "PICKUP" && fulfillment.status === "READY_FOR_PICKUP");
   if (!ready)

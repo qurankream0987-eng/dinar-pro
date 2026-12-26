@@ -28,6 +28,7 @@ import {
   messages,
   offers,
   orders,
+  accountOrderPreferences,
   accountPlaces,
   accountSavedCards,
   accountVoicePreferences,
@@ -497,7 +498,7 @@ const bounded = <T>(rows: T[]) => ({ items: rows.slice(0, EXPORT_LIMIT), truncat
 export async function buildPersonalDataExport(userId: string) {
   const summary = await personalDataSummary(userId);
   const take = EXPORT_LIMIT + 1;
-  const [listingRows, orderRows, messageRows, conversationRows, memoryRows, summaryRows, reportRows, acceptanceRows, locationRows, usageRows, memoryControlRows, importRows, voiceRows, placeRows, cardRows] = await Promise.all([
+  const [listingRows, orderRows, messageRows, conversationRows, memoryRows, summaryRows, reportRows, acceptanceRows, locationRows, usageRows, memoryControlRows, importRows, voiceRows, placeRows, cardRows, orderPreferenceRows] = await Promise.all([
     db.select({ id: offers.id, status: offers.status, marketId: offers.marketId, unitPriceMinor: offers.unitPriceMinor, data: offers.data, createdAt: offers.createdAt }).from(offers).where(eq(offers.sellerId, userId)).orderBy(desc(offers.createdAt)).limit(take),
     db.select().from(orders).where(or(eq(orders.buyerId, userId), eq(orders.sellerId, userId))).orderBy(desc(orders.createdAt)).limit(take),
     db.select({ id: messages.id, conversationId: messages.conversationId, body: messages.body, createdAt: messages.createdAt }).from(messages).where(eq(messages.senderId, userId)).orderBy(desc(messages.createdAt)).limit(take),
@@ -514,6 +515,7 @@ export async function buildPersonalDataExport(userId: string) {
     db.select({ voice: accountVoicePreferences.voice, autoAdapt: accountVoicePreferences.autoAdapt }).from(accountVoicePreferences).where(eq(accountVoicePreferences.userId, userId)),
     db.select({ lat: accountPlaces.lat, lng: accountPlaces.lng, area: accountPlaces.area, city: accountPlaces.city, updatedAt: accountPlaces.updatedAt }).from(accountPlaces).where(eq(accountPlaces.userId, userId)),
     db.select({ brand: accountSavedCards.brand, last4: accountSavedCards.last4, savedAt: accountSavedCards.savedAt }).from(accountSavedCards).where(eq(accountSavedCards.userId, userId)),
+    db.select({ city: accountOrderPreferences.city, area: accountOrderPreferences.area, details: accountOrderPreferences.details, phone: accountOrderPreferences.phone, paymentMethod: accountOrderPreferences.paymentMethod, savedAt: accountOrderPreferences.buyerSavedAt, autoAccept: accountOrderPreferences.autoAccept }).from(accountOrderPreferences).where(eq(accountOrderPreferences.userId, userId)),
   ]);
   const ownAiConversationIds = conversationRows.filter((row) => row.kind === "AI").map((row) => row.id).slice(0, 100);
   const assistantRows = ownAiConversationIds.length
@@ -539,6 +541,7 @@ export async function buildPersonalDataExport(userId: string) {
     voicePreference: voiceRows[0] ?? null,
     savedPlace: placeRows[0] ?? null,
     savedCard: cardRows[0]?.savedAt ? cardRows[0] : null,
+    orderPreferences: orderPreferenceRows[0] ?? null,
     listings: bounded(listingRows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }))),
     orders: bounded(
       orderRows.map((row) => ({

@@ -11,6 +11,7 @@
  *   - A store without an order tool, or an unverified one, keeps its own checkout: the card's link
  *     (and the buy-window basket when DINAR_CONNECT_BUY_WINDOW is on).
  */
+import { savedOrderDetails, type SavedOrderDetails } from "../lib/order-preferences";
 import { and, desc, eq, gt, isNull, or } from "drizzle-orm";
 import { aiResultSets, businessProfiles, connectIntegrations, connectOffers, connectPartners, db } from "@workspace/db";
 import { UniversalCardsPayloadSchema, type UniversalCard } from "@workspace/api-zod/connect";
@@ -139,6 +140,23 @@ export function offerArguments(properties: Record<string, unknown>, offer: { ext
   return known;
 }
 
+/** Pure: the store's required contact and address arguments, from what the person saved for their orders. */
+export function savedArguments(schema: { properties?: Record<string, { type?: string; enum?: unknown[] }>; required?: string[] }, saved: SavedOrderDetails | null): Record<string, string> {
+  const known: Record<string, string> = {};
+  if (!saved) return known;
+  for (const name of schema.required ?? []) {
+    const spec = schema.properties?.[name];
+    if (spec?.enum || (spec?.type && spec.type !== "string")) continue;
+    const slot = slotOf(name);
+    const value = /phone|mobile/i.test(name) ? saved.phone
+      : slot === "CONTACT" && /name/i.test(name) ? saved.name
+        : slot === "DESTINATION" || slot === "LOCATION" ? (/city/i.test(name) ? saved.city : /area|district/i.test(name) ? saved.area : /lat|lng|lon/i.test(name) ? null : [saved.city, saved.area, saved.details].filter(Boolean).join("، "))
+          : null;
+    if (value) known[name] = value;
+  }
+  return known;
+}
+
 type PickItem = { offerId: string; quantity: number; choices?: Record<string, string> };
 /** A single pick is one item; P4 (DINAR_CONNECT_MULTI_ITEM) carries several of one store. */
 const itemsOf = (state: PickState): PickItem[] => (state.items?.length ? state.items : [{ offerId: state.offerId, quantity: state.quantity, choices: state.choices }]);
@@ -188,7 +206,9 @@ async function proceed(actorId: string, market: ConnectMarket, state: PickState)
     if (entries.some((entry) => list.required.some((name) => entry[name] === undefined))) return { status: "ONE_PER_ORDER", businessName: first.businessName };
     known[list.name] = entries;
   } else withChoices(properties, Object.assign(known, offerArguments(properties, first.offer, items[0]!.quantity)), 0);
-  Object.assign(known, state.answers);
+  // What the person saved for their orders answers the store's required questions; the confirmation
+  // card still shows every value before anything reaches the store.
+  Object.assign(known, savedArguments(write.schema, await savedOrderDetails(actorId)), state.answers);
   const lines: SummaryLine[] = items.map((item, index) => {
     const offer = lives[index]!.offer;
     const chosen = choicesLine(item.choices ?? {});
