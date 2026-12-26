@@ -19,6 +19,7 @@
  *
  * Nothing here creates an order, a payment or an approval, and nothing carries an amount.
  */
+import { deliveryOfLink, linkAnswered } from "../lib/order-delivery";
 import { announceConnectRequest } from "../lib/order-events";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
@@ -255,6 +256,8 @@ export async function storeOf(partnerId: string) {
 /** What the link shows: this request only, never who asked. */
 export async function viewManualRequest(token: string) {
   const row = await byToken(db, token);
+  // A delivery of a direct order: the address and numbers come with the acceptance, and the buyer's code ends it.
+  const delivery = row.purpose === "REQUEST" ? await deliveryOfLink(row.id) : null;
   return {
     purpose: row.purpose,
     store: await storeOf(row.partnerId),
@@ -263,12 +266,13 @@ export async function viewManualRequest(token: string) {
     next: NEXT[row.status as ManualStatus],
     // G7 only: the link of a Jassim driver asks for the handover code.
     ...(jassimFieldsOf(row.details) ? { handoverRequired: true as const } : {}),
+    ...(delivery ? { handoverRequired: true as const, codeLength: 4, delivery: { pickup: delivery.view.pickup, dropoff: delivery.view.dropoff, collect: delivery.view.collect, payer: delivery.view.payer } } : {}),
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.linkExpiresAt.toISOString(),
   };
 }
 
-export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES), handoverCode: z.string().regex(/^\d{6}$/u).optional() }).strict();
+export const ManualStatusInput = z.object({ status: z.enum(MANUAL_STATUSES), handoverCode: z.string().regex(/^(?:\d{4}|\d{6})$/u).optional() }).strict();
 export const ManualLocationInput = z.object({ latitude: z.number().min(-90).max(90), longitude: z.number().min(-180).max(180) }).strict();
 
 function safeHexEqual(a: string, b: string): boolean {
@@ -279,6 +283,15 @@ function safeHexEqual(a: string, b: string): boolean {
 /** The business answers through the link. A verification link only accepts or declines. */
 export async function answerManualRequest(token: string, raw: unknown) {
   const { status, handoverCode } = ManualStatusInput.parse(raw);
+  // A direct order's delivery ends with the buyer's own code, which also closes this link.
+  const own = await byToken(db, token);
+  const delivery = own.purpose === "REQUEST" ? await deliveryOfLink(own.id) : null;
+  if (delivery && status === "DELIVERED") {
+    if (!NEXT[own.status as ManualStatus].includes("DELIVERED")) throw connectError(409, "STATUS_NOT_ALLOWED", "لا يمكن الانتقال إلى هذه الحالة الآن");
+    if (!handoverCode) throw connectError(409, "HANDOVER_CODE_REQUIRED", "اطلب رمز التسليم من المشتري واكتبه");
+    await linkAnswered(delivery.row, status, handoverCode);
+    return { status, closed: true };
+  }
   // G7: a Jassim driver closes only with the requester's handover code (a wrong try is kept).
   const tried = await db.transaction(async (tx) => {
     const row = await byToken(tx, token, true);
@@ -338,7 +351,8 @@ export async function answerManualRequest(token: string, raw: unknown) {
     if (row.purpose === "REQUEST") answered = { id: row.id, requesterId: row.requesterId };
     return { status, closed: closes };
   });
-  if (answered) announceConnectRequest(answered, status);
+  if (delivery) await linkAnswered(delivery.row, status);
+  else if (answered) announceConnectRequest(answered, status);
   return result;
 }
 

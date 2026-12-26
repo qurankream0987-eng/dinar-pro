@@ -15,6 +15,9 @@ type ManualView = {
   next: string[];
   /** G7: a Jassim driver closes the request only with the requester's handover code. */
   handoverRequired?: boolean;
+  codeLength?: number;
+  /** A delivery of a direct order: the address and numbers arrive once the company accepts. */
+  delivery?: Record<"pickup" | "dropoff", { city: string; area: string; details: string | null; phone: { e164: string; display: string } | null }> & { collect: string | null; payer: "BUYER" | "SELLER" };
   createdAt: string;
   expiresAt: string;
 };
@@ -63,7 +66,8 @@ export default function ConnectManualLinkPage() {
     setError(null);
     try {
       const needsCode = status === "DELIVERED" && view.data?.handoverRequired;
-      if (needsCode && !/^\d{6}$/u.test(handoverCode)) return setError("اكتب رمز التسليم المكوّن من 6 أرقام كما يعطيك إياه صاحب الطلب");
+      const digits = view.data?.codeLength ?? 6;
+      if (needsCode && handoverCode.length !== digits) return setError(`اكتب رمز التسليم المكوّن من ${digits} أرقام كما يعطيك إياه صاحب الطلب`);
       await api(`${path}/status`, "POST", needsCode ? { status, handoverCode } : { status });
       await view.refetch();
     } catch (cause) {
@@ -105,12 +109,21 @@ export default function ConnectManualLinkPage() {
         {data.details.dropoff ? <p>إلى: {data.details.dropoff}</p> : null}
         {data.details.time ? <p>الوقت: {data.details.time}</p> : null}
         {data.details.partySize ? <p>العدد: {data.details.partySize}</p> : null}
+        {data.delivery ? (
+          <>
+            {(["pickup", "dropoff"] as const).map((side) => data.delivery![side].details || data.delivery![side].phone ? (
+              <p key={side}>{side === "pickup" ? "البائع" : "المشتري"}: {data.delivery![side].details} {data.delivery![side].phone ? <a className="underline" dir="ltr" href={`tel:${data.delivery![side].phone!.e164}`}>{data.delivery![side].phone!.display}</a> : null}</p>
+            ) : null)}
+            {data.delivery.collect ? <p>استلم من المشتري {data.delivery.collect} وسلّمها للبائع.</p> : null}
+            <p>أجرة التوصيل يدفعها {data.delivery.payer === "BUYER" ? "المشتري" : "البائع"} لك مباشرة.</p>
+          </>
+        ) : null}
         <p className="text-sm opacity-70">الحالة: {LABEL[data.status] ?? data.status}</p>
       </Card>
       {data.handoverRequired && data.next.includes("DELIVERED") ? (
         <div className="flex items-center gap-2">
           <label htmlFor="handover-code">رمز التسليم</label>
-          <input id="handover-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} className="w-28 rounded-md border px-2 py-1" value={handoverCode} onChange={(event) => setHandoverCode(event.target.value.replace(/\D/g, ""))} />
+          <input id="handover-code" inputMode="numeric" autoComplete="one-time-code" maxLength={data.codeLength ?? 6} className="w-28 rounded-md border px-2 py-1" value={handoverCode} onChange={(event) => setHandoverCode(event.target.value.replace(/\D/g, ""))} />
         </div>
       ) : null}
       {error ? <InlineAlert tone="danger">{error}</InlineAlert> : null}

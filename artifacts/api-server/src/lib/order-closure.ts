@@ -196,8 +196,10 @@ export type CodeOutcome =
  * Seller enters the buyer's code. A wrong entry is counted and committed (the caller must not roll
  * it back), so the limit cannot be bypassed by retrying. The caller holds the order row lock.
  */
-export async function enterHandoverCode(tx: any, order: OrderRow, actorId: string, entered: string, now: Date): Promise<CodeOutcome> {
-  if (roleOf(order, actorId) !== "SELLER") throw fail(403, "يُدخل البائع رمز التسليم الذي يعطيه له المشتري");
+export async function enterHandoverCode(tx: any, order: OrderRow, actorId: string, entered: string, now: Date, carrier?: { sellerPaid: boolean }): Promise<CodeOutcome> {
+  // A carrier of a direct order (lib/order-delivery) proves the buyer's receipt with the same code.
+  const actor = carrier ? null : { id: actorId, role: "SELLER" as const };
+  if (!carrier && roleOf(order, actorId) !== "SELLER") throw fail(403, "يُدخل البائع رمز التسليم الذي يعطيه له المشتري");
   if (!/^\d{4}$/.test(entered)) throw fail(400, "رمز التسليم أربعة أرقام");
   const code = await codeRow(tx, order, true);
   if (order.status === "COMPLETED" && code?.consumedAt) return { outcome: "ALREADY_CLOSED", order };
@@ -213,7 +215,7 @@ export async function enterHandoverCode(tx: any, order: OrderRow, actorId: strin
       .update(orderHandoverCodes)
       .set({ failedAttempts: attempts, lockedAt: locked ? now : null, updatedAt: now })
       .where(eq(orderHandoverCodes.orderId, order.id));
-    await audit(tx, order, locked ? "CODE_LOCKED" : "CODE_REJECTED", { id: actorId, role: "SELLER" });
+    await audit(tx, order, locked ? "CODE_LOCKED" : "CODE_REJECTED", actor);
     if (locked) {
       await systemMessage(tx, order.id, "قُفل رمز التسليم بعد خمس محاولات خاطئة. يستطيع البائع اختيار «تم البيع بدون رمز» ليُسأل المشتري، أو يؤكد المشتري الاستلام بنفسه.");
       return { outcome: "LOCKED" };
@@ -223,10 +225,17 @@ export async function enterHandoverCode(tx: any, order: OrderRow, actorId: strin
   await tx.update(orderHandoverCodes).set({ consumedAt: now, updatedAt: now }).where(eq(orderHandoverCodes.orderId, order.id));
   if (order.status !== "SELLER_MARKED_DELIVERED") await recordOrderHandoff(tx, order, actorId, now);
   await buyerReceived(tx, order, order.buyerId);
-  await audit(tx, order, "CODE_ACCEPTED", { id: actorId, role: "SELLER" });
+  await audit(tx, order, "CODE_ACCEPTED", actor);
   // Both parties: the buyer handed over their own secret code, the seller entered it.
   const at = now.toISOString();
   const confirmed = confirmationsOf(order);
+  if (carrier && !carrier.sellerPaid && !confirmed.SELLER) {
+    // The buyer has it; the seller still has to say the money reached them.
+    const closure = { ...(order.data?.closure ?? {}), confirmations: { ...confirmed, BUYER: confirmed.BUYER ?? at }, followUpAt: new Date(now.getTime() + FOLLOW_UP_AFTER_MS).toISOString() };
+    const [updated] = await tx.update(orders).set({ status: "SELLER_MARKED_DELIVERED", data: { ...order.data, deliveryProof: "CARRIER_CODE", closure }, updatedAt: now }).where(eq(orders.id, order.id)).returning();
+    await systemMessage(tx, order.id, "سلّم الموصّل الطلب برمز المشتري. تكتمل الصفقة عندما يؤكد البائع أن ثمن الطلب وصله.");
+    return { outcome: "ACCEPTED", order: updated as OrderRow };
+  }
   const data = { ...order.data, closure: { ...(order.data?.closure ?? {}), method: "CODE", closedAt: at, confirmations: { BUYER: confirmed.BUYER ?? at, SELLER: confirmed.SELLER ?? at } } };
   return { outcome: "ACCEPTED", order: await complete(tx, order, data, "أُغلقت الصفقة برمز التسليم الصحيح من المشتري.", now) };
 }

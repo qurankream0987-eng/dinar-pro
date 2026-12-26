@@ -125,17 +125,22 @@ export type ConnectRouting =
 export async function routeConnectIntent(input: { marketId: string; message: string }): Promise<ConnectRouting | undefined> {
   const intent = connectIntentOf(input.message);
   if (!intent) return undefined;
-  const profiles = await marketCapabilityProfiles(input.marketId, 200, "CUSTOMER");
+  const matches = matchProfiles(intent, await openConnectProfiles(input.marketId));
+  return matches.length ? { status: "MATCHED", intent, matches } : { status: "NO_MATCH", intent };
+}
+
+/** The market's connected businesses a customer may be offered now. */
+export async function openConnectProfiles(marketId: string): Promise<ConnectCapabilityProfile[]> {
+  const profiles = await marketCapabilityProfiles(marketId, 200, "CUSTOMER");
   const open: ConnectCapabilityProfile[] = [];
   const pausedByOwner = new Map<string, boolean>();
   for (const profile of profiles) {
     // G7: Jassim's own drivers are the last route, offered after the connected businesses.
     if (isJassimDriversPartner(profile.partnerId)) continue;
-    if (!pausedByOwner.has(profile.ownerUserId)) pausedByOwner.set(profile.ownerUserId, !(await connectAccess(profile.ownerUserId, { id: input.marketId })).allowed);
+    if (!pausedByOwner.has(profile.ownerUserId)) pausedByOwner.set(profile.ownerUserId, !(await connectAccess(profile.ownerUserId, { id: marketId })).allowed);
     if (!pausedByOwner.get(profile.ownerUserId)) open.push(profile);
   }
-  const matches = matchProfiles(intent, open);
-  return matches.length ? { status: "MATCHED", intent, matches } : { status: "NO_MATCH", intent };
+  return open;
 }
 
 /**

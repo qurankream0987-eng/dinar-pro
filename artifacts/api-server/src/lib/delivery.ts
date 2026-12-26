@@ -11,6 +11,7 @@
  * Every function re-reads the order inside the caller's transaction, authorizes the
  * authenticated actor against it, and never trusts a client-supplied role or owner.
  */
+import { endOrderDeliveries } from "./order-delivery-end";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
@@ -894,6 +895,7 @@ export async function orderHandoff(
 export async function settleOrderFulfillment(tx: any, orderId: string, terminal: "COMPLETED" | "CANCELLED", now: Date) {
   // A finished order never keeps a live driver position.
   await endLocationSharingForOrder(tx, orderId, "DELIVERY_ENDED", now);
+  await endOrderDeliveries(tx, orderId, terminal, now);
   await tx
     .update(transactionLocations)
     .set({ latitude: null, longitude: null, accuracyMeters: null, addressText: null, note: null, redactedAt: now, updatedAt: now })
