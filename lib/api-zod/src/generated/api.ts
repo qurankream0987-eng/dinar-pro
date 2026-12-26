@@ -10672,6 +10672,18 @@ export const ChangeConnectParticipationModeResponse = zod.record(zod.string(), z
 
 
 /**
+ * OWNER only. What the business does (delivery, food, bookings). Display and routing only; it grants nothing.
+ */
+export const SetConnectPartnerKindParams = zod.object({
+  "id": zod.uuid()
+})
+
+export const SetConnectPartnerKindBody = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+export const SetConnectPartnerKindResponse = zod.record(zod.string(), zod.unknown()).describe('W07–W10 request/response object. Each route validates its body with a strict server-side schema (unknown keys, owners, amounts and statuses from the client are refused); the response is the server\'s own view.')
+
+
+/**
  * Access: AUTHENTICATED. Server checks current ownership, market legal gates and approval. External catalog only; no internal order, payment or automatic registration. Credentials returned only at issue time. Live financial activation is unsupported.
  */
 export const SubmitConnectPartnerParams = zod.object({
