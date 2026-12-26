@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CircleCheck } from "lucide-react";
 import { api } from "@/account/Account";
 import { Button } from "@/ui/Button";
+import { ConfirmEmail } from "./ConfirmEmail";
 import { type CardForm, CardFields } from "./CardFields";
 import { paymentReturn, returnAddress } from "./pay-words";
 import { PayWithSavedCard, type Price, SAVED_CARD_CHANGED, SaveCard } from "./SavedCard";
@@ -42,10 +43,12 @@ export function loadProvider(): Promise<void> {
   }));
 }
 
-type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string; email?: string; price?: Price; savedCard?: { label?: string }; charge?: "SENT" | "DECLINED"; form?: CardForm };
+type Status = { state: "PENDING" | "PAID" | "FAILED" | "REFUNDED" | "ENDED"; title: string; until?: string; email?: string; price?: Price; savedCard?: { label?: string }; charge?: "SENT" | "DECLINED"; form?: CardForm; confirmEmail?: boolean };
 const CHECK_EVERY_MS = 4_000;
 /** Fired when any part of the app learns of a confirmed payment, so open cards ask the server again. */
 export const PAYMENT_CONFIRMED = "jassim-payment-confirmed";
+/** Fired when the account's email was confirmed in a card: every open card then asks again and shows its own form. */
+const EMAIL_CONFIRMED = "jassim-email-confirmed";
 
 /** A checkout opened from a card that is not stored with it; the card finds its payment again after a reload. */
 const memory = (key: string) => `jassim-pay:${key}`;
@@ -135,9 +138,10 @@ export function EmbeddedPayment({ url, start = false, active = true, words = tru
     const again = () => { if (document.visibilityState === "visible") void check(); };
     void check();
     window.addEventListener(PAYMENT_CONFIRMED, again);
+    window.addEventListener(EMAIL_CONFIRMED, again);
     window.addEventListener(SAVED_CARD_CHANGED, again);
     document.addEventListener("visibilitychange", again);
-    return () => { gone = true; window.clearTimeout(timer); window.removeEventListener(PAYMENT_CONFIRMED, again); window.removeEventListener(SAVED_CARD_CHANGED, again); document.removeEventListener("visibilitychange", again); };
+    return () => { gone = true; window.clearTimeout(timer); window.removeEventListener(PAYMENT_CONFIRMED, again); window.removeEventListener(EMAIL_CONFIRMED, again); window.removeEventListener(SAVED_CARD_CHANGED, again); document.removeEventListener("visibilitychange", again); };
   }, [id, settled, paying, active]);
 
   if (status?.state === "PAID")
@@ -160,12 +164,13 @@ export function EmbeddedPayment({ url, start = false, active = true, words = tru
   if (state === "PAGE")
     return <>{children}{declined}<a onClick={() => setLeft(true)} className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={url} target="_blank" rel="noopener noreferrer" data-testid={testId}>افتح صفحة الدفع الآمنة</a></>;
   const own = !readyForm && status?.price && status.email ? status.form : undefined;
+  const askEmail = !own && !readyForm && Boolean(status?.confirmEmail);
   const useReadyForm = () => { setReadyForm(true); setState("LOADING"); };
   return (
     <div className="space-y-2" data-testid="embedded-payment">
       {children}
       {declined}
-      {state === "LOADING" && <p role="status" className="text-sm text-muted-foreground">جارٍ تجهيز نموذج الدفع الآمن…</p>}
+      {state === "LOADING" && !askEmail && <p role="status" className="text-sm text-muted-foreground">جارٍ تجهيز نموذج الدفع الآمن…</p>}
       {state === "PAID" && <p role="status" className="text-sm text-muted-foreground">أُرسل الدفع، وننتظر تأكيده…</p>}
       {/* The first answer brings the account's email; without an answer the form still opens, with an empty field. */}
       {asked && own && state !== "PAID" && <>
@@ -173,7 +178,8 @@ export function EmbeddedPayment({ url, start = false, active = true, words = tru
           send={(confirmationToken) => api(`/account/payments/${id}/confirm`, "POST", { confirmationToken, priceMinor: status!.price!.minor, currencyCode: status!.price!.currencyCode })} />
         {state === "READY" && <><p className="text-xs text-muted-foreground">قد تُضاف ضريبة بلدك إن وُجدت.</p><Button size="sm" variant="ghost" onClick={useReadyForm} data-testid="ready-form">طرق دفع أخرى</Button></>}
       </>}
-      {asked && !own && <ProviderForm id={id!} environment={environment!} email={status?.email} onReady={() => setState((now) => (now === "LOADING" ? "READY" : now))} onComplete={() => setState("PAID")} onFail={() => setState((now) => (now === "LOADING" ? "PAGE" : now))} />}
+      {askEmail && <ConfirmEmail onDone={() => { setState("LOADING"); window.dispatchEvent(new Event(EMAIL_CONFIRMED)); }} onOther={useReadyForm} />}
+      {asked && !own && !askEmail && <ProviderForm id={id!} environment={environment!} email={status?.email} onReady={() => setState((now) => (now === "LOADING" ? "READY" : now))} onComplete={() => setState("PAID")} onFail={() => setState((now) => (now === "LOADING" ? "PAGE" : now))} />}
     </div>
   );
 }

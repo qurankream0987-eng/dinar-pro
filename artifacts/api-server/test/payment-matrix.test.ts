@@ -389,6 +389,23 @@ test("PM-10 a card typed in the secure fields: off by default, our email and pri
     assert.equal((await view()).form, undefined);
     assert.equal((await confirm(1)).status, 404);
     process.env.DINAR_PAY_FORM = "true";
+    // Without a confirmed email the card asks for it once, only where a code can be sent; the ready form stays possible.
+    await db.update(users).set({ email: null, emailVerifiedAt: null }).where(eq(users.id, subscriber.id));
+    const setup = (body: object) => request("/account/saved-card/setup", "POST", body, subscriber.cookie);
+    assert.deepEqual([(await view()).form, (await view()).confirmEmail], [undefined, undefined]);
+    const mail = { DINAR_DEPLOYMENT_ENV: "staging", RESEND_API_KEY: "re_test", RESEND_FROM_EMAIL: "no-reply@example.test", DINAR_EMAIL_STAGING_ALLOWLIST: email };
+    const was = Object.fromEntries(Object.keys(mail).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, mail);
+    try {
+      assert.deepEqual([(await view()).form, (await view()).confirmEmail], [undefined, true]);
+      await request("/account/saved-card", "DELETE", {}, subscriber.cookie);
+      assert.deepEqual((await setup({ consent: true })).data, { confirmEmail: true });
+      assert.ok((await setup({ consent: true, hosted: true })).data.checkoutUrl);
+      await db.update(users).set({ email, emailVerifiedAt: new Date() }).where(eq(users.id, subscriber.id));
+      assert.equal((await view()).confirmEmail, undefined);
+    } finally {
+      for (const [key, value] of Object.entries(was)) if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
     assert.deepEqual((await view()).form, { accountId: ACCOUNT, environment: "sandbox", currency: "usd", amountMinor: 500 });
     const sent = charges.length;
     assert.equal((await confirm(1, { priceMinor: 400 })).data.code, "PRICE_CHANGED");

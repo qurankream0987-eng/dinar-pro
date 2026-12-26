@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
+import { ConfirmEmail } from "./ConfirmEmail";
 import { type CardForm, CardFields } from "./CardFields";
 import { embeddedCheckout, ProviderForm } from "./EmbeddedPayment";
 import { askToPay, LastMessageContext, paymentReturn } from "./pay-words";
@@ -53,7 +54,7 @@ export function PayWithSavedCard({ words: allowed, checkoutId, title, price, car
 /** Saving a card: an explicit yes, then the provider's own form. Nothing is charged. */
 export function SaveCard() {
   const [form, setForm] = useState<{ url?: string; fields?: CardForm; email?: string }>();
-  const [state, setState] = useState<"ASK" | "OPENING" | "FORM" | "CHECKING" | "SAVED">(paymentReturn.cardSaved ? "CHECKING" : "ASK");
+  const [state, setState] = useState<"ASK" | "OPENING" | "EMAIL" | "FORM" | "CHECKING" | "SAVED">(paymentReturn.cardSaved ? "CHECKING" : "ASK");
   const [label, setLabel] = useState("");
   const [error, setError] = useState("");
   const gone = useRef(false);
@@ -63,6 +64,7 @@ export function SaveCard() {
     setError("");
     try {
       const started = await api("/account/saved-card/setup", "POST", { consent: true, ...(hosted ? { hosted } : {}) });
+      if (started.confirmEmail) return setState("EMAIL");
       if (!(started.form && started.email) && !embeddedCheckout(started.checkoutUrl ?? "")) throw new Error();
       setForm({ url: started.checkoutUrl, fields: started.form, email: started.email });
       setState("FORM");
@@ -101,6 +103,7 @@ export function SaveCard() {
         <Button size="sm" variant="secondary" disabled={state === "OPENING"} onClick={() => void open()} data-testid="save-card-open">{state === "OPENING" ? "جارٍ الفتح…" : "أوافق، احفظ بطاقتي"}</Button>
       </>}
       {state === "CHECKING" && <p role="status" className="text-sm text-muted-foreground">نتأكد من حفظ البطاقة…</p>}
+      {state === "EMAIL" && <ConfirmEmail onDone={() => void open()} onOther={() => void open(true)} />}
       {state === "FORM" && form?.fields && form.email && <CardFields form={form.fields} email={form.email} label="احفظ البطاقة" send={(confirmationToken) => api("/account/saved-card/confirm", "POST", { confirmationToken })} onComplete={() => void confirm()} onFail={() => void open(true)} />}
       {state === "FORM" && checkout && <ProviderForm id={checkout.id} environment={checkout.environment} email={form?.email} onComplete={() => void confirm()} onFail={() => { setError("تعذر إظهار نموذج حفظ البطاقة."); setState("ASK"); }} />}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
