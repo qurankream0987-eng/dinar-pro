@@ -77,7 +77,6 @@ const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard
 const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
 const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
 import { workflowCardVisible } from "./connect-visibility";
-const ConnectStoreCard = lazy(() => import("./ConnectStoreCard").then((m) => ({ default: m.ConnectStoreCard })));
 const ConnectServicesCard = lazy(() => import("./ConnectServicesCard").then((m) => ({ default: m.ConnectServicesCard })));
 const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));
 const MessageSmartStoreCard = lazy(() => import("./smart-store/MessageSmartStoreCard").then((m) => ({ default: m.MessageSmartStoreCard })));
@@ -88,6 +87,7 @@ const ListingManagementPreviewCard = lazy(() => import("./ListingManagementPrevi
 const ListingTable = lazy(() => import("./surface/ListingTable").then((m) => ({ default: m.ListingTable })));
 const SellerDraftHelper = lazy(() => import("./SellerDraftHelper").then((m) => ({ default: m.SellerDraftHelper })));
 const DealCardPanel = lazy(() => import("./DealCardPanel").then((m) => ({ default: m.DealCardPanel })));
+const ConnectStoreCard = lazy(() => import("./ConnectStoreCard").then((m) => ({ default: m.ConnectStoreCard })));
 const CatalogImportCard = lazy(() => import("./catalog-import/CatalogImportCard").then((m) => ({ default: m.CatalogImportCard })));
 
 class BlockBoundary extends Component<
@@ -1236,6 +1236,9 @@ function ResultBlock({
             ))}
           </div>
         )}
+        {storeSection && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectStoreCard section={storeSection[0]} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «{storeSection[2]}».</p>)}
         {isVoiceSettings((block.payload.advice as { voiceSettings?: unknown } | undefined)?.voiceSettings) && (
           <VoiceSettingsCard card={(block.payload.advice as { voiceSettings: VoiceSettings }).voiceSettings} />
         )}
@@ -1245,9 +1248,6 @@ function ResultBlock({
         {(block.payload.advice as { connectServices?: unknown } | undefined)?.connectServices === true && (activeWorkflow
           ? <Suspense fallback={<SurfaceLoading />}><ConnectServicesCard onSend={onSend} /></Suspense>
           : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «خدمات شركتي».</p>)}
-        {storeSection && (activeWorkflow
-          ? <Suspense fallback={<SurfaceLoading />}><ConnectStoreCard section={storeSection[0]} /></Suspense>
-          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «{storeSection[2]}».</p>)}
         {isAdvice(block.payload.advice) && <AdvicePanel advice={block.payload.advice} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
