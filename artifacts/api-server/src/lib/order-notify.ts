@@ -137,6 +137,11 @@ export async function notifyOrderStatus(
   }
 }
 
+/** One delivery event for one person: the carrier who is asked, or the party who asked. Never throws. */
+export async function notifyCarrierEvent(event: "delivery.requested" | "delivery.assigned" | "delivery.declined", recipientId: string, orderId: string, deps?: NotifyDeps): Promise<RecipientNotifyResult[]> {
+  return notify(event, [recipientId], { orderId }, await resolveDeps(deps));
+}
+
 /** Triggers a Connect lifecycle notification for a business owner. Never throws. */
 export async function notifyConnectEvent(
   event: ConnectNotifyEvent,

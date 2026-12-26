@@ -8,7 +8,7 @@ import { eq } from "drizzle-orm";
 import { businessProfiles, connectIntegrations, connectPartners, db, orders } from "@workspace/db";
 import { directOrdersEnabled } from "./commerce-mode";
 import { logger, serializeSafeError } from "./logger";
-import { notifyConnectEvent, notifyOrderStatus, type UnifiedOrderStatus } from "./order-notify";
+import { notifyCarrierEvent, notifyConnectEvent, notifyOrderStatus, type UnifiedOrderStatus } from "./order-notify";
 import type { NotifyDeps } from "./notify";
 import { pushEnabled } from "./push";
 
@@ -69,6 +69,23 @@ export function announceConnectRequest(request: { id: string; requesterId: strin
   const event = REQUEST_EVENT[status];
   if (!event || !request.requesterId || !orderNotificationsOn(deps?.env)) return;
   background(() => notifyOrderStatus({ id: request.id, customerId: request.requesterId, isManualNoAccount: true }, null, event, deps));
+}
+
+/** A delivery request reaches whoever carries it: the driver, or the owner of the company's account. */
+export function announceCarrierAsked(orderId: string, to: { userId: string } | { partnerId: string }, deps?: NotifyDeps): void {
+  if (!orderNotificationsOn(deps?.env)) return;
+  background(async () => {
+    const [owner] = "userId" in to
+      ? [{ id: to.userId }]
+      : await db.select({ id: businessProfiles.ownerUserId }).from(connectPartners).innerJoin(businessProfiles, eq(businessProfiles.id, connectPartners.businessId)).where(eq(connectPartners.id, to.partnerId));
+    if (owner?.id) await notifyCarrierEvent("delivery.requested", owner.id, orderId, deps);
+  });
+}
+
+/** The driver's answer, to the party who asked. */
+export function announceCarrierAnswer(orderId: string, requesterId: string, answer: "ACCEPTED" | "DECLINED", deps?: NotifyDeps): void {
+  if (!orderNotificationsOn(deps?.env)) return;
+  background(() => notifyCarrierEvent(answer === "ACCEPTED" ? "delivery.assigned" : "delivery.declined", requesterId, orderId, deps));
 }
 
 /** The store's authorization could not be renewed: its owner has to connect the account again. */

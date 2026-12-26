@@ -192,7 +192,8 @@ async function measure(label, width, visible) {
     }).length;
     const dock = document.querySelector(".dinar-chat-dock")?.getBoundingClientRect();
     const buttons = [...element.querySelectorAll("button")]
-      .filter((node) => !inCarousel(node) && node.getClientRects().length && getComputedStyle(node).visibility !== "hidden")
+      // What a closed editor holds is not on screen until the person opens it.
+      .filter((node) => !inCarousel(node) && node.checkVisibility() && node.getClientRects().length && getComputedStyle(node).visibility !== "hidden")
       .map((node) => {
         node.scrollIntoView({ block: "center", behavior: "instant" });
         const rect = node.getBoundingClientRect();
@@ -505,16 +506,16 @@ try {
       const closeMarket = staleChoicePatchCount > 0;
       const markets = (await response.json()).map((market) =>
         closeMarket && market.id === "JO"
-          ? { ...market, isActive: false, status: "COMING_SOON", priceConfigured: false }
+          ? { ...market, isActive: false, status: "COMING_SOON", priceConfigured: false, marketOpen: false, operationMode: undefined }
           : market,
       );
       refreshedAvailableIds = markets
         .filter(
+          // The server's own decision, as the card reads it.
           (market) =>
-            market.isActive &&
-            ["ACTIVE", "LIMITED"].includes(market.status) &&
-            market.priceConfigured &&
-            market.unitPriceMinor >= 1,
+            typeof market.marketOpen === "boolean"
+              ? market.marketOpen
+              : market.isActive && ["ACTIVE", "LIMITED"].includes(market.status) && market.priceConfigured && market.unitPriceMinor >= 1,
         )
         .map((market) => market.id)
         .sort();
@@ -636,7 +637,7 @@ try {
       const observer = new MutationObserver(() => {
         const texts = [...document.querySelectorAll('[role="status"]')].map((node) => node.textContent ?? "").filter(Boolean);
         for (const text of texts) if (!window.__g3Seen.statuses.includes(text)) window.__g3Seen.statuses.push(text);
-        const status = texts.find((text) => /أجهز ردك|أبحث داخل جاسم/.test(text));
+        const status = texts.find((text) => /يفهم طلبك ويجهّز الرد|يبحث في المصادر/.test(text));
         if (status) window.__g3Seen.status = status;
         if (document.querySelector('[data-testid="button-send-ai-message"][aria-label="جاسم يعمل الآن"]')) window.__g3Seen.busy = true;
       });
@@ -649,7 +650,7 @@ try {
       return window.__g3Seen;
     });
     assert.ok(seen.busy, "the send button showed a busy state");
-    assert.match(seen.status, /أجهز ردك|أبحث داخل جاسم/, `a neutral processing status was shown; saw ${JSON.stringify(seen.statuses)}`);
+    assert.match(seen.status, /يفهم طلبك ويجهّز الرد|يبحث في المصادر/, `a neutral processing status was shown; saw ${JSON.stringify(seen.statuses)}`);
     // Every status shown while processing stays neutral, not only the one that matched.
     for (const status of seen.statuses) assert.doesNotMatch(status, /الذكاء|أفكر|يفكّ?ر|AI/, "no claimed AI reasoning");
     // A failed turn: friendly Arabic, no internals, retryable, not duplicated.
@@ -841,12 +842,14 @@ try {
     nestedPassed("G3-05", "G3-06");
   });
 
-  async function publishUnpricedSellerJourney({ id, start, category, detail, desktop }) {
+  const PRICE = "35";
+  async function publishSellerJourney({ id, start, category, detail, desktop }) {
     await newConversation();
     await sendTurn(start);
     const initial = latestAssistant().getByTestId("draft-review");
     await initial.waitFor();
-    for (let index = 0; index < 12; index++) {
+    let priceRefused = false;
+    for (let index = 0; index < 14; index++) {
       const missing = latestAssistant().getByTestId("draft-missing");
       if (!(await missing.count())) break;
       const text = await textOf(missing);
@@ -855,12 +858,18 @@ try {
       if (/التصنيف/.test(first)) answer = category;
       else if (/الكمية/.test(first)) answer = id === "service" ? "حسب الطلب" : "قطعة واحدة";
       else if (/العنوان|الوصف/.test(first)) answer = detail;
-      else if (/السعر/.test(first)) answer = "بدون سعر";
+      else if (/السعر/.test(first)) answer = PRICE;
       else if (/التسليم|طريقة التنفيذ/.test(first)) answer = id === "service" ? "تقديم الخدمة" : "استلام";
       else if (/الحالة/.test(first)) answer = "مستعمل";
+      if (answer === PRICE && !priceRefused) {
+        // Every published listing has a definite price (owner decision): «بدون سعر» is answered, not taken.
+        assert.match(await textOf(await sendTurn("بدون سعر")), /سعرًا محددًا/);
+        priceRefused = true;
+        continue;
+      }
       await sendTurn(answer);
     }
-    await sendTurn("خله بدون سعر، يستقبل عروض");
+    assert.ok(priceRefused, "the price was asked for");
     // Contact-first release: a public listing needs a real photo and a number the seller chose.
     await page.locator('form[aria-label="إرسال رسالة"] input[type="file"]').setInputFiles([{ name: `${id}.png`, mimeType: "image/png", buffer: PNG }]);
     await page.getByRole("img", { name: "معاينة صورة الإعلان 1" }).waitFor();
@@ -872,8 +881,7 @@ try {
     const savedDrafts = conversation.body.messages.flatMap((message) => message.blocks)
       .map((block) => block.payload?.draft).filter(Boolean);
     const savedDraft = savedDrafts.at(-1);
-    assert.equal(savedDraft?.pricingMode, "OPEN_TO_OFFERS");
-    assert.equal(savedDraft?.unitPrice ?? null, null);
+    assert.equal(Number(savedDraft?.unitPrice), Number(PRICE));
     assert.doesNotMatch(await textOf(draft), /500|1,000|مجاني/);
     if (desktop) await measure(`${id} seller draft`, 1280, draft);
     else await mobile(`${id} seller draft`, draft);
@@ -891,8 +899,8 @@ try {
     const listing = own.find((row) => !beforeIds.has(row.id));
     assert.ok(listing, "the seller published one new listing through the conversation");
     uiSellerListingIds[id] = listing.id;
-    assert.equal(listing.pricingMode, "OPEN_TO_OFFERS", `pricingMode ${listing.pricingMode}`);
-    assert.equal(listing.unitPrice, null, `unitPrice ${listing.unitPrice}`);
+    assert.equal(listing.pricingMode, "FIXED", `pricingMode ${listing.pricingMode}`);
+    assert.equal(Number(listing.unitPrice), Number(PRICE), `unitPrice ${listing.unitPrice}`);
     assert.deepEqual(listing.paymentMethods, ["CASH_DIRECT"]);
     assert.equal(listing.city, city, `city ${listing.city}`);
     // Contact-first release: the seller chose «استخدم رقم حسابي المسجل», so the owner's own view shows
@@ -905,8 +913,8 @@ try {
     assert.equal(new URL(page.url()).pathname, "/");
   }
 
-  await record("UI-SG-IPHONE", "browser seller publishes unpriced iPhone on desktop", async () => {
-    await publishUnpricedSellerJourney({
+  await record("UI-SG-IPHONE", "browser seller publishes an iPhone at a definite price on desktop", async () => {
+    await publishSellerJourney({
       id: "iphone",
       start: `أبي أبيع آيفون 16 برو ماكس مستعمل ${TOKEN}`,
       category: "إلكترونيات",
@@ -914,8 +922,8 @@ try {
       desktop: true,
     });
   });
-  await record("UI-SG-TABLE", "browser seller publishes unpriced non-phone product on mobile", async () => {
-    await publishUnpricedSellerJourney({
+  await record("UI-SG-TABLE", "browser seller publishes a non-phone product at a definite price on mobile", async () => {
+    await publishSellerJourney({
       id: "table",
       start: `أبي أبيع طاولة مكتب مستعملة ${TOKEN}`,
       category: "أخرى",
@@ -923,8 +931,8 @@ try {
       desktop: false,
     });
   });
-  await record("UI-SG-SERVICE", "browser seller publishes an unpriced service on mobile", async () => {
-    await publishUnpricedSellerJourney({
+  await record("UI-SG-SERVICE", "browser seller publishes a service at a definite price on mobile", async () => {
+    await publishSellerJourney({
       id: "service",
       start: `أقدم خدمة تنظيف منازل ${TOKEN}`,
       category: "خدمات",
@@ -932,31 +940,29 @@ try {
       desktop: false,
     });
   });
-  await record("UI-N04", "buyer search renders the seller-published unpriced iPhone as an offer, not a free item", async () => {
+  await record("UI-N04", "buyer search renders the seller-published iPhone at its price", async () => {
     page = await openSession(cookies.buyer);
     await newConversation();
     const search = await sendTurn(`ابحث عن آيفون 16 برو ماكس ${TOKEN}`);
     const card = page.getByTestId(`card-ai-result-${uiSellerListingIds.iphone}`);
     await card.waitFor();
-    await card.getByText("قدّم عرضك", { exact: true }).waitFor();
-    assert.doesNotMatch(await textOf(card), /مجاني|0\.000|0 دينار/);
-    await mobile("unpriced iPhone search card", card);
+    assert.match(await textOf(card), /35\.000/);
+    assert.doesNotMatch(await textOf(card), /مجاني/);
+    await mobile("iPhone search card", card);
     page = await openSession(cookies.seller);
     await newConversation();
   });
-  await record("UI-N36", "an older unpriced listing with a paid promotion shows its truthful offer price and is not placed as an ad", async () => {
+  await record("UI-N36", "an older unpriced listing with a paid promotion is neither found nor placed as an ad", async () => {
     page = await openSession(cookies.buyer);
     await newConversation();
-    const search = await sendTurn(`ابحث عن تيشرت بلا سعر ${TOKEN}`);
-    const card = page.getByTestId(`card-ai-result-${ids.sponsoredUnpriced}`);
-    await card.waitFor();
-    await card.getByText("قدّم عرضك", { exact: true }).waitFor();
-    assert.equal(await card.getByTestId(`label-sponsored-${ids.sponsoredUnpriced}`).count(), 0, "paid ads need a set price");
-    assert.doesNotMatch(await textOf(card), /مجاني|0\.000|0 دينار/);
-    await mobile("sponsored unpriced card", card);
-    page = await openSession(cookies.seller);
-    await newConversation();
+    await sendTurn(`ابحث عن تيشرت بلا سعر ${TOKEN}`);
+    await settle();
+    assert.equal(await page.getByTestId(`card-ai-result-${ids.sponsoredUnpriced}`).count(), 0, "a public listing needs a definite price");
+    assert.equal(await page.getByTestId(`label-sponsored-${ids.sponsoredUnpriced}`).count(), 0, "paid ads need a set price");
   });
+  // Later seller steps keep the seller's own page even when a buyer step above fails.
+  page = await openSession(cookies.seller);
+  await newConversation();
 
   await record("G3-07", "MY_LISTINGS compact rows inside the conversation", async () => {
     const listings = await sendTurn("اعرض لي إعلاناتي");
@@ -1007,21 +1013,12 @@ try {
     assert.equal(user.trim(), "الأول", "the chip sent the ordinal a user would type");
   });
 
-  await record("G3-20", "promotion review and canonical sponsored state", async () => {
+  await record("G3-20", "promotion with Jassim Ads off: said plainly, nothing changed", async () => {
+    // The campaign card itself is covered by jassim-ads-surface-browser-journey with Ads on.
     await newConversation();
-    await sendTurn("روّج إعلاني");
-    const options = latestAssistant().getByTestId("promotion-surface-promotion_options");
-    await options.waitFor();
-    const row = options.locator('[data-testid^="promotion-listing-"]').filter({ hasText: "جاكيت جلد" });
-    await clickTurn(row.first().getByRole("button").first());
-    const plans = latestAssistant().getByTestId("promotion-surface-promotion_options");
-    await plans.getByTestId("promotion-plans").waitFor();
-    await clickTurn(plans.getByTestId("promotion-plan-1").getByRole("button"));
-    const review = latestAssistant().getByTestId("promotion-surface-promotion_review");
-    await review.getByTestId("pending-notice").waitFor();
-    assert.match(await textOf(review), /JOD/);
-    await mobile("PROMOTION_REVIEW", review);
-    await sendTurn("إلغاء");
+    const answer = await sendTurn("روّج إعلاني");
+    assert.match(await textOf(answer), /الترويج المدفوع غير مفعّل/);
+    assert.match(await textOf(answer), /لم يتغير شيء/);
   });
 
   // ════ Buyer ════
@@ -1415,6 +1412,8 @@ try {
 } finally {
   for (const context of contexts) {
     for (const opened of context.pages()) await opened.waitForLoadState("networkidle").catch(() => undefined);
+    // Pages keep refreshing their cards: leave them before the API route goes away with the context.
+    for (const opened of context.pages()) await opened.goto("about:blank").catch(() => undefined);
     await context.unrouteAll({ behavior: "ignoreErrors" }).catch(() => undefined);
   }
   await browser?.close();
