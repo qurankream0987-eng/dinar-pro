@@ -15,7 +15,6 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db, marketAudit, markets, promotionProducts, users } from "@workspace/db";
 import { canConfigurePromotionCatalog } from "../promotion-policy";
-import { sandboxPaymentsEnabled } from "../sandbox-payments";
 import { formatMoneyLabel } from "./bird-fx";
 import { APPROVED_AD_CELLS, type AdCatalogCell } from "./catalog-cells.ts";
 
@@ -176,24 +175,4 @@ export async function syncApprovedAdCatalog(
     return { marketId: market.id, currencyCode: market.currencyCode, applied: input.apply && items.length > 0, cells: APPROVED_AD_CELLS.length, present, toAdd: items.length, items };
   };
   return input.apply ? db.transaction(run) : run(db);
-}
-
-/**
- * Acceptance only (lib/sandbox-payments.ts): the approved prices a JOD market lacks, so ad campaigns can
- * be tried with Whop's Sandbox. Insert-only like the admin command, whose row ids it shares; there is no
- * acting admin, so the start log records it instead of market_audit. Pay-per-click stays disabled.
- */
-export async function ensureSandboxAdPrices(marketId: string, env: NodeJS.ProcessEnv = process.env): Promise<number> {
-  if (!sandboxPaymentsEnabled(env)) return 0;
-  return db.transaction(async (tx) => {
-    const [market] = await tx.select().from(markets).where(eq(markets.id, marketId)).for("update");
-    if (!market || market.currencyCode !== "JOD") return 0;
-    let added = 0;
-    for (const cell of APPROVED_AD_CELLS) {
-      if (await existingRowFor(tx, market.id, cell)) continue;
-      await tx.insert(promotionProducts).values({ ...valuesFor(cell, market.id, market.currencyCode, 10 ** market.minorUnitScale, "approved"), enabled: cell.kind === "FIXED" });
-      added += 1;
-    }
-    return added;
-  });
 }

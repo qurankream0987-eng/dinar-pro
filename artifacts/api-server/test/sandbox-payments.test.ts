@@ -11,7 +11,8 @@ import { businessPlans } from "../src/lib/business";
 import { extrasView, quotaOfferView, startExtraCheckout } from "../src/lib/paid-extras";
 import { promotionPaymentAvailability } from "../src/lib/promotion-payments";
 import { isPaidAdsPaymentsEnabled } from "../src/lib/promotion-policy";
-import { APPROVED_AD_CELLS, ensureSandboxAdPrices } from "../src/lib/ads/approved-catalog";
+import { ensureSandboxAdPrices, SANDBOX_AD_PRICES } from "../src/lib/ads/sandbox-ad-prices";
+import { assertPremiumAdProductAllowed, premiumAdsGateEnabled, subscriberDiscountPolicyBps, subscriberPromotionPrice } from "../src/lib/premium-ads-gate";
 import { ensureSandboxPlans, sandboxPaymentsEnabled } from "../src/lib/sandbox-payments";
 import { startSubscriptionCheckout } from "../src/lib/subscription-checkout";
 import { normalizeCommercial } from "../../dinar/src/features/ai/commercial-types";
@@ -85,20 +86,31 @@ test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all re
 
   assert.equal((await promotionPaymentAvailability(market)).available, true);
 
-  // Ad prices: only what the market lacks, at the approved amounts, never per click, once.
-  const ads = () => db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), like(promotionProducts.id, "approved-%")));
-  const before = new Set((await ads()).map((row) => row.id));
+  // The table approved on 2026-12-21, added once.
   const added = await ensureSandboxAdPrices("JO");
-  const rows = (await ads()).filter((row) => !before.has(row.id));
+  const rows = await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), like(promotionProducts.id, "sandbox-ad-%")));
   addedAds.push(...rows.map((row) => row.id));
   assert.equal(rows.length, added);
   assert.equal(await ensureSandboxAdPrices("JO"), 0, "added once");
-  for (const row of rows) {
-    const cell = APPROVED_AD_CELLS.find((item) => row.id === `approved-${item.key}-JO`)!;
-    assert.equal(row.enabled, cell.kind === "FIXED", row.id);
-    if (cell.kind === "FIXED") assert.equal(row.priceMinor, Math.round(cell.jod * 1000), row.id);
-  }
-  assert.ok(added + before.size > 0);
+  const price = (type: string, days: number) => [...new Set(rows.filter((row) => row.productType === type && row.durationDays === days && row.enabled).map((row) => row.priceMinor))];
+  assert.deepEqual([price("FEATURED_LISTING", 3), price("FEATURED_LISTING", 7), price("FEATURED_LISTING", 30)], [[1_500], [3_000], [9_000]]);
+  assert.deepEqual([price("VIP_LISTING", 3), price("VIP_LISTING", 7), price("REFRESH_LISTING", 1)], [[3_000], [6_000], [500]]);
+  assert.deepEqual(SANDBOX_AD_PRICES.filter((row) => row.type === "DEMAND_CAPTURE").map((row) => [row.days, row.jod]), [[7, 4], [30, 12]]);
+  assert.deepEqual(rows.filter((row) => !row.enabled).map((row) => row.priceMinor).sort((x, y) => x - y), [1_000, 2_000, 15_000]);
+
+  // Go pays 20% less, a non-subscriber the table price, and «روح بِع لي» is not discounted twice.
+  assert.equal(premiumAdsGateEnabled(), true);
+  assert.equal(subscriberDiscountPolicyBps(0), 2_000);
+  const featured = rows.find((row) => row.id === "sandbox-ad-featured-7d-jo")!;
+  const demand = { ...featured, productType: "DEMAND_CAPTURE", priceMinor: 12_000 };
+  const pays = async (product: typeof featured) => (await subscriberPromotionPrice(product, userId, market, 0)).priceMinor;
+  assert.equal(await pays(featured), 3_000);
+  await assert.rejects(assertPremiumAdProductAllowed(userId, market, "DEMAND_CAPTURE"), { code: "PREMIUM_ADS_PLAN_REQUIRED" });
+  const subscriptionId = randomUUID();
+  await db.insert(businessSubscriptions).values({ id: subscriptionId, userId, marketId: "JO", planId: go.id, planNameSnapshot: "Go", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "USD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1, entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "ACTIVE", idempotencyKey: `sp-${subscriptionId}`, currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 86_400_000) });
+  assert.deepEqual([await pays(featured), await pays(demand)], [2_400, 12_000]);
+  await assertPremiumAdProductAllowed(userId, market, "DEMAND_CAPTURE");
+  await db.delete(businessSubscriptions).where(eq(businessSubscriptions.id, subscriptionId));
 });
 
 test("SP-4 «اشترك في Go» with the provider connected opens the review with its confirm button, and the cards carry no quota numbers", async () => {
