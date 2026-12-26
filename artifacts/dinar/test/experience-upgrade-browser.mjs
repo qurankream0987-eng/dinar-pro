@@ -1267,7 +1267,8 @@ try {
         await page.getByTestId(`link-profile-${shortcut}`).click();
         if (target === "listings") await expect(page.locator('[data-testid^="chat-seller-listing-"]').first()).toBeVisible({ timeout: 5_000 });
         if (target === "listings") {
-          const edit = page.locator('[data-testid^="chat-edit-listing-"]').first();
+          // The newest listing comes first; the one the concurrent-edit journey owns is left alone.
+          const edit = page.locator(`[data-testid^="chat-edit-listing-"]:not([data-testid="chat-edit-listing-${process.env.XP_CONCURRENT_EDIT_LISTING}"])`).first();
           const listingId = (await edit.getAttribute("data-testid")).replace("chat-edit-listing-", "");
           const routeBefore = page.url();
           const updates = [];
