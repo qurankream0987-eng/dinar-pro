@@ -36,7 +36,7 @@ export function ConnectServices({ partnerId, sites, busy, run }: { partnerId: st
     <section className="space-y-3 rounded-2xl border border-border/85 bg-card/95 p-4 md:p-5" data-testid="connect-services">
       <h2 className="font-bold">خدمات شركتك داخل جاسم</h2>
       <p>لشركات التوصيل والحجوزات والخدمات: يقترح جاسم خدمتك في المحادثة، ويرسل لك الطلب بعد تأكيد الزبون. الدفع يبقى بينك وبين الزبون.</p>
-      {!verified.length ? <p role="status">أثبت ملكية موقعك أولًا في القسم أعلاه، ثم أضف خدماتك هنا.</p> : (
+      {!verified.length ? <p role="status">أثبت ملكية موقعك أولًا، ثم أضف خدماتك هنا.</p> : (
         <form className="space-y-3" onSubmit={(event) => {
           event.preventDefault();
           void run(() => api(`/connect/partners/${partnerId}/integrations`, "POST", {
@@ -44,7 +44,7 @@ export function ConnectServices({ partnerId, sites, busy, run }: { partnerId: st
             // A connector with no address of its own is accepted only when it may receive data.
             capabilities: hasSystem ? ["EXTERNAL_REFERRAL"] : ["CATALOG_IMPORT", "EXTERNAL_REFERRAL"],
             ...(hasSystem ? { endpointUrl: endpoint.trim() } : {}),
-          }), "أُرسلت خدمتك لمراجعة جاسم. بعد الاعتماد تكمل الربط من القائمة أدناه.");
+          }), "أُرسلت خدمتك لمراجعة جاسم. بعد الاعتماد تكمل الربط من هذه البطاقة.");
         }}>
           <fieldset className="space-y-2"><legend className="mb-1">كيف تستقبل الطلبات؟</legend>
             <label className="flex min-h-11 items-center gap-2"><input type="radio" name="connect-system" checked={hasSystem} onChange={() => setHasSystem(true)} />لدينا نظام له واجهة API</label>

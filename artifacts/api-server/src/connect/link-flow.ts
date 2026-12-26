@@ -48,21 +48,22 @@ export function linkIntroSurface(): ComposedSurface {
   });
 }
 
-/** A company that serves others (delivery, transport): what registering gives, and the way there. */
-export function serviceIntroSurface(): ComposedSurface {
+/** A company that serves others (delivery, transport): what registering gives, and its first step here in the chat. */
+export function serviceIntroSurface(inChat = linkFlowReady()): ComposedSurface {
   return ComposedSurfaceSchema.parse({
     version: 1, label: "اربط شركتك بجاسم", size: "MEDIUM", state: "READY", testId: "connect-service-intro",
     sections: [
       { type: "header", title: "اربط شركتك بجاسم", subtitle: "جاسم كونيكت", badge: { label: "خدمات", tone: "INFO" } },
       { type: "text", text: "بعد الربط يقترح جاسم شركتك في بطاقة الطلب، فيرى الزبون الأجرة والمدة ويرسل طلبه إلى نظامك ويتابعه من المحادثة." },
+      ...(inChat ? [{ type: "linkInput", label: "رابط موقع شركتك", placeholder: "https://mycompany.com", submitLabel: "اربط", messagePrefix: "اربط متجري", testId: "connect-service-link" }] : []),
       { type: "facts", rows: [
         { label: "1. نشاطك", value: "سجّله وأثبت ملكية موقعك" },
-        { label: "2. خدماتك", value: "اربط نظامك، أو استقبل الطلبات برابط بلا نظام" },
+        { label: "2. خدماتك", value: "اكتب «خدمات شركتي» لتربط نظامك، أو استقبل الطلبات برابط بلا نظام" },
         { label: "3. موافقتك", value: "تختار أنت كل خدمة تفتحها للزبائن" },
       ] },
       { type: "notice", tone: "INFO", text: "لا يصل طلب إلى شركتك إلا بعد تأكيد الزبون. لم يُنشأ شيء بعد." },
       { type: "actions", items: [
-        { kind: "NAVIGATE", label: "افتح صفحة كونكت", path: "/connect", emphasis: "PRIMARY" },
+        ...(inChat ? [] : [{ kind: "NAVIGATE", label: "وثّق موقعك في كونكت", path: "/connect", emphasis: "PRIMARY" }]),
         { kind: "SEND", label: "شركة توصيل بلا موقع", message: "سجّل شركة توصيل", emphasis: "QUIET" },
       ] },
     ],

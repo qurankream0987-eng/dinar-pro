@@ -76,6 +76,7 @@ const GuestSmartStoreCard = lazy(() => import("./smart-store/GuestSmartStoreCard
 const AuthPage = lazy(() => import("@/pages/Auth").then((m) => ({ default: m.AuthPage })));
 const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) => ({ default: m.WorkflowCard })));
 import { workflowCardVisible } from "./connect-visibility";
+const ConnectServicesCard = lazy(() => import("./ConnectServicesCard").then((m) => ({ default: m.ConnectServicesCard })));
 const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));
 const MessageSmartStoreCard = lazy(() => import("./smart-store/MessageSmartStoreCard").then((m) => ({ default: m.MessageSmartStoreCard })));
 const UniversalCards = lazy(() => import("./UniversalCards").then((m) => ({ default: m.UniversalCards })));
@@ -1238,6 +1239,9 @@ function ResultBlock({
         {isStoreLink((block.payload.advice as { storeLink?: unknown } | undefined)?.storeLink) && (
           <StoreLinkCard card={(block.payload.advice as { storeLink: Parameters<typeof StoreLinkCard>[0]["card"] }).storeLink} />
         )}
+        {(block.payload.advice as { connectServices?: unknown } | undefined)?.connectServices === true && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectServicesCard onSend={onSend} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «خدمات شركتي».</p>)}
         {isAdvice(block.payload.advice) && <AdvicePanel advice={block.payload.advice} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />

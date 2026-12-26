@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { chromium } from "@playwright/test";
 import { createRecorder, openUser } from "./sc-ui-session.mjs";
 
-/** The owner's own taps on the Connect page: a company with a system, then an office without one. */
+/** The owner's own taps, all in the conversation: a company with a system, then an office without one. */
 const env = process.env;
 const [webBase, apiOrigin] = [env.CS_WEB_BASE, env.CS_API_ORIGIN];
 const recorder = createRecorder(webBase, apiOrigin);
@@ -30,12 +30,21 @@ try {
   const page = (pages.company = owner.page);
   const shot = (target, name) => target.screenshot({ path: `${env.CS_SHOTS}/${name}.png` });
 
-  // The chat is where a company starts.
+  // Before a site is proven, the first step is its link, here in the chat and not on a page.
+  const starter = await openUser(browser, { webBase, apiOrigin, cookie: env.CS_STARTER, label: "starter", recorder });
+  pages.starter = starter.page;
+  await starter.newConversation();
+  await starter.say("عندي شركة توصيل وأريد أربطها بجاسم");
+  const intro = starter.page.getByTestId("connect-service-intro").last();
+  await intro.waitFor();
+  await intro.getByTestId("connect-service-link").waitFor();
+  assert.equal(await starter.page.locator('a[href*="/connect"]').count(), 0, "no way out to a page");
+  await starter.widths("the company's first step", intro, [320, 390]);
+  await shot(starter.page, "1-chat");
+
+  // A company with a proven site gets its services card with the same words.
   await owner.newConversation();
   await owner.say("عندي شركة توصيل وأريد أربطها بجاسم");
-  await page.getByTestId("connect-service-intro").last().waitFor();
-  await shot(page, "1-chat");
-  await page.getByText("افتح صفحة كونكت").last().click();
   const add = page.getByTestId("connect-services");
   await add.waitFor({ timeout: 45_000 });
   await owner.widths("add a service", add, [320, 390, 1280]);
@@ -46,7 +55,7 @@ try {
   await page.getByText("بانتظار مراجعة جاسم.").waitFor();
   steps.push("the company sent its service for review");
   await approve(env.CS_ADMIN);
-  await page.reload();
+  await page.getByTestId("connect-services-refresh").click();
   const panel = page.getByTestId("connect-service-tools");
   await panel.waitFor({ timeout: 45_000 });
   const ready = () => panel.getByTestId("connect-service-state").getAttribute("data-ready");
@@ -81,12 +90,14 @@ try {
   await panel.getByText("نجح الاتصال بنظامك.").waitFor();
   assert.equal(await ready(), "true");
   await shot(panel, "4-ready");
+  assert.equal(new URL(page.url()).pathname.includes("connect"), false, "the company never left the conversation");
   steps.push("the company connected its system, consented and tried it");
 
   // No system: requests arrive by link.
   const office = await openUser(browser, { webBase, apiOrigin, cookie: env.CS_KIOSK, label: "office", recorder });
   const desk = (pages.office = office.page);
-  await desk.goto("/connect");
+  await office.newConversation();
+  await office.say("خدمات شركتي");
   await desk.getByTestId("connect-service-no-system").check();
   await desk.getByTestId("connect-service-name").fill("توصيل بالدراجة");
   await desk.getByTestId("connect-service-submit").click();
@@ -109,6 +120,10 @@ try {
   await office.widths("an office without a system", desk.getByTestId("connect-service-tools"), [320, 390]);
   await shot(desk.getByTestId("connect-service-tools"), "5-office");
   steps.push("an office without a system takes requests by link");
+  // The old page only points back to the conversation.
+  await desk.goto("/connect");
+  await desk.getByTestId("connect-services-in-chat").waitFor({ timeout: 45_000 });
+  assert.equal(await desk.getByTestId("connect-service-submit").count() + await desk.getByTestId("connect-service-tools").count(), 0);
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);
   for (const [label, target] of Object.entries(pages)) await target.screenshot({ path: `${env.CS_SHOTS}/failure-${label}.png` }).catch(() => {});
