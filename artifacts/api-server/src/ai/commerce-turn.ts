@@ -612,7 +612,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
       case "BUSINESS_PLAN_REVIEW": {
         if (state.action?.type === "SUBSCRIBE" && subscriptionBillingStatus().connected) {
           payload.review = await reviewProviderSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId, providerName: subscriptionProviderName() });
-          payload.providerPayment = { providerKey: subscriptionBillingStatus().providers[0] ?? "provider", displayName: subscriptionProviderName(), note: `${subscriptionTaxNote()} الدفع في صفحة ${subscriptionProviderName()}، ولا يرى جاسم بيانات بطاقتك.` };
+          payload.providerPayment = { providerKey: subscriptionBillingStatus().providers[0] ?? "provider", displayName: subscriptionProviderName(), note: `${subscriptionTaxNote()} تدفع في نموذج آمن داخل البطاقة، ولا يرى جاسم بيانات بطاقتك.` };
         } else if (state.action?.type === "SUBSCRIBE") payload.review = await reviewBusinessSubscription({ actorId, market, planId: state.action.planId, businessId: state.action.businessId });
         else payload.plans = await businessPlans(market);
         // The provider review states its own renewal; the free account's status would contradict it.
@@ -768,7 +768,7 @@ export async function applyCommerceAction(input: { actionId: string; actorId: st
         view: "CAMPAIGN_STATUS",
         promotionId: started.promotion.id,
         promotionCheckout: { promotionId: started.promotion.id, url: started.checkoutUrl, amountLabel: started.amountLabel, note: started.note, providerName: started.providerName },
-        message: `صفحة الدفع الآمنة لـ«${started.promotion.productTypeLabel}» على إعلان «${started.promotion.listingTitle}» جاهزة عبر ${started.providerName} (${started.amountLabel}). لم يُخصم شيء بعد، ولا يبدأ الترويج قبل التأكيد الموقّع للدفع.`,
+        message: `صفحة الدفع الآمنة لـ«${started.promotion.productTypeLabel}» على إعلان «${started.promotion.listingTitle}» جاهزة (${started.amountLabel}). لم يُخصم شيء بعد، ولا يبدأ الترويج قبل التأكيد الموقّع للدفع.`,
       };
     } else if (action.type === "PURCHASE") {
       const purchase = await purchaseCommercialProduct({
@@ -1316,7 +1316,7 @@ async function purchaseReview(productId: string, listingId: string | undefined, 
   // A direct fixed-price product is paid through the collection provider, never from the test balance.
   const paid = await promotionPaymentAvailability(market);
   if (paid.available && (await providerDirectApplies({ market, productId, paymentSource: review.paymentSource }))) {
-    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}، يُدفع عبر صفحة ${paid.displayName} الآمنة. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل التأكيد الموقّع للدفع. اكتب «تأكيد» أو «إلغاء».`;
+    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل التأكيد الموقّع للدفع. اكتب «تأكيد» أو «إلغاء».`;
     return turnFor(state, listingId ? [listingId] : [productId], providerPrompt, actorId, market);
   }
   const pay = review.paymentSource === "BUNDLE_ENTITLEMENT" ? "باستخدام وحدة من باقتك (دون خصم من الرصيد)" : review.budgetLabel ? `بحجز ميزانية ${review.budgetLabel} من رصيدك` : `بسعر ${review.amountLabel} من رصيدك`;

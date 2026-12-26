@@ -420,7 +420,7 @@ await test("WH-13 checkout from a conversation: owner-only conversation, return 
   delete process.env.APP_ORIGIN;
   assert.equal(r.status, 201, r.raw);
   assert.equal(r.data.status, "PENDING");
-  assert.match(r.data.taxNote, /Whop/);
+  assert.match(r.data.taxNote, /البائع المسجّل/);
   assert.equal(r.data.returnPath, `/?checkout=${r.data.subscriptionId}&conversation=${conversationId}`);
   assert.equal(checkouts.at(-1)!.body.redirect_url, `https://app.example.test/?checkout=${r.data.subscriptionId}&conversation=${conversationId}`);
   const id = r.data.subscriptionId as string;
@@ -497,7 +497,7 @@ await test("WH-16 Iraq/Syria (owner decision 2026-11-25): Jassim stays open; onl
   await db.update(users).set({ accountCountry: "IQ" }).where(eq(users.id, user.id));
   const refused = await request("/business/subscription-checkout", "POST", { planId: goPlan, idempotencyKey: `wh-${randomUUID()}` }, user.cookie);
   assert.equal(refused.status, 403, refused.raw);
-  assert.match(refused.data.error, /Whop/);
+  assert.match(refused.data.error, /الدفع/);
   assert.equal((await db.select().from(businessSubscriptions).where(eq(businessSubscriptions.userId, user.id))).length, 0, "no subscription row is created");
   assert.equal((await request("/business/subscription", "GET", undefined, user.cookie)).status, 200, "the account itself keeps working");
 });

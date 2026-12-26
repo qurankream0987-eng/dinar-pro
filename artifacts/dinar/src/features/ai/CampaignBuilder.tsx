@@ -1,3 +1,4 @@
+import { EmbeddedPayment } from "./EmbeddedPayment";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
@@ -177,15 +178,15 @@ export function CampaignBuilder({ plan, copy, active }: { plan: CampaignPlan; co
       {error && <p role="alert" className="text-sm text-destructive" data-testid="campaign-error">{error}</p>}
       {active && !checkout && (
         <Button size="sm" disabled={!quote || !quote.ok || quoting || confirming || !items.length} onClick={confirm} data-testid="campaign-confirm">
-          {confirming ? "جارٍ فتح صفحة الدفع…" : `تأكيد والمتابعة إلى الدفع عبر ${plan.providerName ?? "مزود الدفع"}`}
+          {confirming ? "جارٍ فتح صفحة الدفع…" : "تأكيد والمتابعة إلى الدفع"}
         </Button>
       )}
       {checkout && (
         <div className="space-y-2 rounded-lg border border-primary/40 p-3" data-testid="campaign-checkout">
-          <p className="font-medium">صفحة دفع الحملة جاهزة عبر {checkout.providerName}</p>
+          <p className="font-medium">دفع الحملة جاهز</p>
           <p className="flex justify-between"><span>المبلغ</span><bdi className="tabular-nums">{checkout.amountLabel}</bdi></p>
           <p className="text-xs leading-6 text-muted-foreground">{checkout.note}</p>
-          <a className="inline-flex h-9 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={checkout.checkoutUrl} rel="noopener noreferrer" data-testid="campaign-checkout-link">الدفع عبر {checkout.providerName}</a>
+          <EmbeddedPayment url={checkout.checkoutUrl} testId="campaign-checkout-link" />
         </div>
       )}
     </div>

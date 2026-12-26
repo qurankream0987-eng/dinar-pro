@@ -3,13 +3,14 @@ import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
 import type { CommercialPayload } from "./commercial-types";
+import { EmbeddedPayment } from "./EmbeddedPayment";
 
 type Extras = NonNullable<NonNullable<CommercialPayload["usage"]>["extras"]>;
 
 /** Published listings left this month, what remains of a top-up, and what can be bought. Prices come from the server. */
 export function PaidExtras({ extras, active, onSend }: { extras: Extras; active: boolean; onSend?: (text: string) => void }) {
   const [busy, setBusy] = useState<string>();
-  const [page, setPage] = useState<{ product: string; url: string; provider: string }>();
+  const [page, setPage] = useState<{ product: string; url: string }>();
   const [error, setError] = useState("");
   const open = async (product: string) => {
     setBusy(product);
@@ -17,7 +18,7 @@ export function PaidExtras({ extras, active, onSend }: { extras: Extras; active:
     try {
       const started = await api("/account/extras/checkout", "POST", { product });
       if (!String(started.checkoutUrl).startsWith("https://")) throw new Error("تعذر فتح صفحة الدفع الآن.");
-      setPage({ product, url: started.checkoutUrl, provider: started.providerName });
+      setPage({ product, url: started.checkoutUrl });
     } catch (cause) {
       setError(friendlyError(cause, "تعذر فتح صفحة الدفع الآن."));
     } finally {
@@ -33,7 +34,7 @@ export function PaidExtras({ extras, active, onSend }: { extras: Extras; active:
           <p className="font-semibold">{offer.title}: {offer.priceLabel}</p>
           <p className="text-sm text-muted-foreground">{offer.includes}. {offer.validity}. دفعة واحدة لا تتجدد.</p>
           {page?.product === offer.product
-            ? <a className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={page.url} target="_blank" rel="noopener noreferrer">أكمل الدفع عبر {page.provider}</a>
+            ? <EmbeddedPayment key={page.url} url={page.url} start />
             : active && <Button size="sm" variant="gold" disabled={Boolean(busy)} onClick={() => void open(offer.product)}>{busy === offer.product ? "جارٍ فتح الدفع…" : offer.product === "VOICE_TOPUP" ? "اشترِ الباقة" : "اشترِ الآن"}</Button>}
         </div>
       ))}
