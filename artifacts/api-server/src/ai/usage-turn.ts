@@ -4,7 +4,7 @@
  * explain usage, and ordinary marketplace actions never depend on an AI allowance.
  */
 import { subscriptionBillingStatus } from "../lib/subscription-billing";
-import { extrasView, type ExtraProduct } from "../lib/paid-extras";
+import { extrasView, type QuotaProduct } from "../lib/paid-extras";
 import { savedCardView } from "../lib/saved-card";
 import { subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
@@ -104,7 +104,7 @@ async function providerStatus(market: CardMarket): Promise<"AVAILABLE" | "NOT_CO
   }
 }
 
-export async function usageCardView(actorId: string, market: CardMarket, payFocus?: ExtraProduct) {
+export async function usageCardView(actorId: string, market: CardMarket, payFocus?: QuotaProduct) {
   const owner = { kind: "USER" as const, userId: actorId, market };
   const [summary, guardOpen, provider, subscription, ownExtras, card] = await Promise.all([
     aiUsageSummary(owner),

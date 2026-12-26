@@ -3,6 +3,7 @@ import { ShoppingBag } from "lucide-react";
 import { api } from "@/account/Account";
 import { Button } from "@/ui/Button";
 import { SmartImage } from "@/ui/Media";
+import { EmbeddedPayment, forgetCheckout, rememberCheckout, rememberedCheckout } from "./EmbeddedPayment";
 
 /**
  * «جاسم روح بِع لي» for the seller: each product's service, the marketer's report and the limits Jassim
@@ -13,6 +14,10 @@ type Rules = { active: boolean; acceptOrders: boolean; lowestPrice: string; bulk
 type Report = { views: number; shownToSearchers: number; questionsAnswered: number; questionLimit: number; questionsOpen: number; offersCountered: number; offersAccepted: number; orders: number; advice: string[] };
 type Item = { listingId: string; title: string; imageUrl: string | null; price: string | null; until: string | null; rules: Rules | null; report: Report | null };
 
+type Store = { limit: number; until?: string; covered?: number; offers?: { product: string; title: string; priceLabel: string; basePriceLabel?: string; includes: string }[] };
+type Desk = { currency: string; items: Item[]; store?: Store };
+
+const day = (value: string) => new Date(value).toLocaleDateString("ar-u-nu-latn", { day: "numeric", month: "long" });
 const EMPTY: Rules = { active: true, acceptOrders: true, lowestPrice: "", bulkQuantity: null, bulkPercent: null, deliveryNote: "", notes: "" };
 const FIELD = "min-h-11 w-full rounded-lg border bg-background px-3 py-2 text-foreground";
 const latin = (value: string) => value.replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace(/٫/g, ".").trim();
@@ -91,10 +96,45 @@ function ReportView({ report }: { report: Report }) {
   );
 }
 
+/** One payment for the seller's products together: what it covers now, or its two lengths to buy. */
+function StorePackage({ store, onPaid }: { store: Store; onPaid: () => void }) {
+  const [page, setPage] = useState(() => (store.offers ?? []).flatMap(({ product }) => { const url = rememberedCheckout(`store:${product}`); return url ? [{ product, url, start: false }] : []; })[0]);
+  const [busy, setBusy] = useState(""), [error, setError] = useState("");
+  const buy = async (product: string) => {
+    setBusy(product); setError("");
+    try {
+      const started = await api("/account/extras/checkout", "POST", { product });
+      if (!String(started.checkoutUrl).startsWith("https://")) throw new Error("تعذر فتح صفحة الدفع الآن.");
+      rememberCheckout(`store:${product}`, started.checkoutUrl);
+      setPage({ product, url: started.checkoutUrl, start: true });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "تعذر فتح صفحة الدفع الآن."); } finally { setBusy(""); }
+  };
+  if (store.until)
+    return <p className="rounded-lg border border-border p-3" data-testid="sales-store-active">باقة المتجر تعمل على {store.covered} من {store.limit} منتجًا حتى {day(store.until)}. ما تنشره بعدها يدخل فيها تلقائيًا ما دام فيها مكان.</p>;
+  return (
+    <section className="space-y-3 rounded-lg border border-border p-3" aria-label="باقة المتجر" data-testid="sales-store-offers">
+      <div>
+        <h4 className="font-bold">لكل منتجاتك بدفعة واحدة</h4>
+        <p className="text-muted-foreground">يعمل البائع والمسوّق على كل منتجاتك المنشورة، حتى {store.limit} منتجًا. توفّر من المنتج الثالث، ولا تتجدد تلقائيًا.</p>
+      </div>
+      {store.offers?.map((offer) => (
+        <div key={offer.product} className="space-y-2 border-t border-border pt-3">
+          <p className="font-semibold">{offer.title}: {offer.priceLabel}</p>
+          {offer.basePriceLabel && <p className="text-xs text-muted-foreground">بعد خصم المشترك من {offer.basePriceLabel}</p>}
+          {page?.product === offer.product
+            ? <EmbeddedPayment key={page.url} url={page.url} start={page.start} onPaid={() => { forgetCheckout(`store:${offer.product}`); onPaid(); }} />
+            : <Button size="sm" variant="gold" disabled={Boolean(busy)} onClick={() => void buy(offer.product)} data-testid={`sales-store-buy-${offer.product}`}>{busy === offer.product ? "جارٍ فتح الدفع…" : "اشترِ الباقة"}</Button>}
+        </div>
+      ))}
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+    </section>
+  );
+}
+
 export function SalesAgentCard({ onSend }: { onSend?: (message: string) => void }) {
-  const [desk, setDesk] = useState<{ currency: string; items: Item[] }>();
+  const [desk, setDesk] = useState<Desk>();
   const [chosen, setChosen] = useState(""), [error, setError] = useState("");
-  const load = useCallback(async () => setDesk(await api("/sales-agent") as { currency: string; items: Item[] }), []);
+  const load = useCallback(async () => setDesk(await api("/sales-agent") as Desk), []);
   useEffect(() => { void load().catch((cause) => setError(cause instanceof Error ? cause.message : "تعذر تحميل البطاقة")); }, [load]);
   const item = desk?.items.find((row) => row.listingId === chosen) ?? desk?.items[0];
   return (
@@ -102,6 +142,7 @@ export function SalesAgentCard({ onSend }: { onSend?: (message: string) => void 
       {error && <p role="alert" className="text-destructive">{error}</p>}
       {!desk && !error && <p role="status">جارٍ تحميل منتجاتك…</p>}
       {desk && !item && <p data-testid="sales-agent-empty">لا يوجد لديك منتج منشور بعد. أرسل صورة منتجك لأجهز إعلانه.</p>}
+      {desk && item && desk.store && <StorePackage key={desk.store.until ?? "offers"} store={desk.store} onPaid={() => void load().catch(() => undefined)} />}
       {desk && item && <>
         {desk.items.length > 1 && (
           <label className="block">المنتج
@@ -115,7 +156,7 @@ export function SalesAgentCard({ onSend }: { onSend?: (message: string) => void 
           <div className="min-w-0">
             <h3 className="truncate font-bold">{item.title}</h3>
             <p className="text-muted-foreground" data-testid="sales-agent-state">{item.until
-              ? `${item.rules?.active ? "جاسم يبيع عنك" : item.rules ? "أوقفت ردّ جاسم" : "ضع حدودك ليبدأ جاسم"} حتى ${new Date(item.until).toLocaleDateString("ar-u-nu-latn", { day: "numeric", month: "long" })}`
+              ? `${item.rules?.active ? "جاسم يبيع عنك" : item.rules ? "أوقفت ردّ جاسم" : "ضع حدودك ليبدأ جاسم"} حتى ${day(item.until)}`
               : "الخدمة غير مفعّلة لهذا المنتج"}</p>
           </div>
         </div>

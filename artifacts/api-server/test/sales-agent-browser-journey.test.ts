@@ -21,12 +21,17 @@ delete process.env.BDINAR_COMMERCE_MODE;
 process.env.DINAR_DIRECT_ORDERS = "true";
 process.env.DINAR_JASSIM_ADS = "true";
 process.env.DINAR_SALES_AGENT = "true";
+process.env.DINAR_SALES_STORE_PACKAGE = "true";
+process.env.DINAR_PAID_EXTRAS = "true";
 const { default: app } = await import("../src/app");
 app.locals.conversationModelGateway = {
   async proposeToolCall() {
     return { id: "c", name: "dinarConversationTurn", arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: "إجابة عامة." }) };
   },
 };
+const { installWhopBilling } = await import("../src/lib/billing/whop");
+// A mock provider: no network, no money.
+installWhopBilling({ environment: "sandbox", apiKey: "test-key-not-real", webhookSecret: `ws_${"ab12".repeat(16)}`, accountId: "biz_JassimTest", plans: {} }, async () => ({ status: 404, json: null }));
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((resolve) => server.once("listening", resolve));
 const base = `http://127.0.0.1:${(server.address() as any).port}/api`;
@@ -65,6 +70,7 @@ async function publish(title: string, extra: object = {}) {
 }
 const DAY = 86_400_000;
 await db.insert(promotionProducts).values({ id: "sa-demand-7d", marketId: "JO", name: "روح بِع لي", priceMinor: 4_000, currencyCode: "JOD", durationDays: 7, placement: "DEMAND", productType: "DEMAND_CAPTURE", subjectKinds: ["LISTING"] } as any).onConflictDoNothing();
+await db.insert(promotionProducts).values({ id: "sa-demand-30d", marketId: "JO", name: "روح بِع لي", priceMinor: 12_000, currencyCode: "JOD", durationDays: 30, placement: "DEMAND", productType: "DEMAND_CAPTURE", subjectKinds: ["LISTING"] } as any).onConflictDoNothing();
 /** The paid service, as a finished payment leaves it. */
 async function serve(listingId: string) {
   await db.insert(listingPromotions).values({ id: randomUUID(), listingId, sellerId: seller!.id, marketId: "JO", productId: "sa-demand-7d", productNameSnapshot: "روح بِع لي", categoryIdSnapshot: "other", priceMinorSnapshot: 4_000, currencyCodeSnapshot: "JOD", placementSnapshot: "DEMAND", productTypeSnapshot: "DEMAND_CAPTURE", durationDaysSnapshot: 7, status: "ACTIVE", paymentStatus: "SIMULATION_CAPTURED", startsAt: new Date(Date.now() - 1000), expiresAt: new Date(Date.now() + 7 * DAY) } as any);

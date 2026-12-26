@@ -234,7 +234,7 @@ export const accountExtraPurchases = pgTable(
   },
   (t) => [
     index("account_extra_purchases_user_idx").on(t.userId, t.product, t.status),
-    check("account_extra_purchases_product_valid", sql`${t.product} IN ('VOICE_TOPUP','EXTRA_LISTINGS')`),
+    check("account_extra_purchases_product_valid", sql`${t.product} IN ('VOICE_TOPUP','EXTRA_LISTINGS','SALES_STORE_WEEK','SALES_STORE_MONTH')`),
     check("account_extra_purchases_status_valid", sql`${t.status} IN ('PENDING','PAID','REFUNDED','DISPUTED')`),
     check("account_extra_purchases_price_valid", sql`${t.priceMinor} > 0 AND ${t.minorUnitScale} BETWEEN 0 AND 3`),
   ],

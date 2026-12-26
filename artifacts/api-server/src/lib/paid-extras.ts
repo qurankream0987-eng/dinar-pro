@@ -1,8 +1,10 @@
 /**
  * What an account may buy on top of its plan, once, at the owner's prices (2026-12-24):
  *  - VOICE_TOPUP: $5, Go and Pro only: 15 call minutes, 50 voice messages, 10 readings, 25 web searches;
- *  - EXTRA_LISTINGS: 1 JOD for 3 more published listings.
- * Both last to the end of the next month (UTC) and are used after the plan's own allowance.
+ *  - EXTRA_LISTINGS: 1 JOD for 3 more published listings;
+ *  - SALES_STORE_WEEK / SALES_STORE_MONTH: «روح بِع لي» on a store's products (lib/sales-store-package.ts), 10
+ *    or 30 JOD less the subscriber discount; it lasts its own days.
+ * The first two last to the end of the next month (UTC) and are used after the plan's own allowance.
  *
  * DINAR_LISTING_LIMITS=true counts published listings (Free 10, Go 30, Pro 100 a month). Products of a
  * connected store and products imported from a PDF are never counted, however many.
@@ -12,11 +14,15 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
-import { accountExtraGrants, accountExtraPurchases, billingWebhookEvents, db, users } from "@workspace/db";
+import { accountExtraGrants, accountExtraPurchases, billingWebhookEvents, db, markets, users } from "@workspace/db";
 import type { AiPlanTier } from "./ai-usage-policy";
 import { aiPlanFor } from "./business";
+import { getCommercialPolicy } from "./commercial-policy";
 import { logger } from "./logger";
+import { assertPremiumAdProductAllowed, discountedMinor, subscriberDiscountBps } from "./premium-ads-gate";
+import { coverStoreProductsQuietly, currentPackage, demandProduct, endStorePackage, isStorePackage, STORE_PACKAGE_DAYS, STORE_PACKAGE_LIMIT, storePackageOpen, type StorePackage } from "./sales-store-package";
 import { paymentsClosedBeforeLegal } from "./sandbox-payments";
+import { resolveMarket } from "./markets";
 import { READING_CHARS, mediaLeft, returnMedia, takeMedia, voiceSavingsEnabled, type CountedKind } from "./media-usage";
 import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
 import { getSubscriptionBillingProvider } from "./subscription-billing";
@@ -28,7 +34,9 @@ export const listingLimitsEnabled = (env: Env = process.env) => on(env.DINAR_LIS
 export const paidExtrasEnabled = (env: Env = process.env) => on(env.DINAR_PAID_EXTRAS);
 
 const LISTINGS_PER_MONTH: Record<AiPlanTier, number> = { GUEST: 0, FREE: 10, BUSINESS_GO: 30, BUSINESS_PRO: 100 };
-export type ExtraProduct = "VOICE_TOPUP" | "EXTRA_LISTINGS";
+export type QuotaProduct = "VOICE_TOPUP" | "EXTRA_LISTINGS";
+export type ExtraProduct = QuotaProduct | StorePackage;
+const STORE_INCLUDES = `البائع والمسوّق على كل منتجاتك المنشورة، حتى ${STORE_PACKAGE_LIMIT} منتجًا`;
 const PRODUCTS: Record<ExtraProduct, { title: string; priceMinor: number; currencyCode: string; scale: number; priceLabel: string; includes: string; tiers?: AiPlanTier[]; gives: Partial<Record<CountedKind, number>> }> = {
   VOICE_TOPUP: {
     title: "باقة الشحن", priceMinor: 500, currencyCode: "USD", scale: 2, priceLabel: "5 دولار", tiers: ["BUSINESS_GO", "BUSINESS_PRO"],
@@ -36,7 +44,10 @@ const PRODUCTS: Record<ExtraProduct, { title: string; priceMinor: number; curren
     gives: { CALL_SECONDS: 15 * 60, VOICE_MESSAGES: 50, READ_ALOUD_CHARS: 10 * READING_CHARS, WEB_SEARCHES: 25 },
   },
   EXTRA_LISTINGS: { title: "3 إعلانات إضافية", priceMinor: 1000, currencyCode: "JOD", scale: 3, priceLabel: "1 دينار أردني", includes: "3 إعلانات منشورة فوق حد باقتك", gives: { LISTINGS: 3 } },
+  SALES_STORE_WEEK: { title: "باقة المتجر — 7 أيام", priceMinor: 10_000, currencyCode: "JOD", scale: 3, priceLabel: "10 دنانير أردنية", includes: STORE_INCLUDES, gives: {} },
+  SALES_STORE_MONTH: { title: "باقة المتجر — 30 يومًا", priceMinor: 30_000, currencyCode: "JOD", scale: 3, priceLabel: "30 دينارًا أردنيًا", includes: STORE_INCLUDES, gives: {} },
 };
+const QUOTA_PRODUCTS: QuotaProduct[] = ["VOICE_TOPUP", "EXTRA_LISTINGS"];
 export const extraTitle = (product: string) => PRODUCTS[product as ExtraProduct]?.title ?? "إضافة إلى حسابك";
 const VALIDITY = "صالحة حتى نهاية الشهر القادم";
 const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
@@ -76,7 +87,7 @@ function provider() {
 /** The price, and what is really charged when the provider cannot charge in its currency. */
 const labelOf = (product: ExtraProduct) => { const { priceLabel, priceMinor, currencyCode, scale } = PRODUCTS[product]; return priceLabel + chargeNote(provider()?.payments.key, { minor: priceMinor, currencyCode, scale }); };
 /** Each extra is sold only while the limit it raises is on: nobody pays for what is already unlimited. */
-const offered = (product: ExtraProduct, tier: AiPlanTier, market: Market) =>
+const offered = (product: QuotaProduct, tier: AiPlanTier, market: Market) =>
   paidExtrasEnabled() && !paymentsClosedBeforeLegal(market) && Boolean(provider()?.payments.currencies.has(PRODUCTS[product].currencyCode) || (product === "VOICE_TOPUP" && provider())) &&
   (product === "VOICE_TOPUP" ? voiceSavingsEnabled() && PRODUCTS.VOICE_TOPUP.tiers!.includes(tier) : listingLimitsEnabled() && market.currencyCode === PRODUCTS.EXTRA_LISTINGS.currencyCode);
 
@@ -94,7 +105,7 @@ export async function extrasView(userId: string, market: Market, now = new Date(
   return {
     ...(listingLimitsEnabled() ? { listings: { limit: LISTINGS_PER_MONTH[tier], left: await mediaLeft(userId, "LISTINGS", listingLimits(tier), now) } } : {}),
     ...(remaining.length ? { topupLeft: remaining.join("، ") } : {}),
-    offers: (Object.keys(PRODUCTS) as ExtraProduct[]).filter((product) => offered(product, tier, market))
+    offers: QUOTA_PRODUCTS.filter((product) => offered(product, tier, market))
       .map((product) => ({ product, title: PRODUCTS[product].title, priceLabel: labelOf(product), includes: PRODUCTS[product].includes, validity: VALIDITY })),
     ...(tier === "BUSINESS_GO" && (await toppedUpTwoMonths(userId, now)) ? { suggestion: "شحنت شهرين متتاليين. باقة Pro قد تناسبك أكثر: حصتها أكبر كل شهر." } : {}),
   };
@@ -122,12 +133,40 @@ async function toppedUpTwoMonths(userId: string, now: Date) {
   return rows.some((row) => row.paidAt! >= monthStart(now)) && rows.some((row) => row.paidAt! < monthStart(now));
 }
 
+/** What this account pays for a store package: the owner's price less the subscriber discount (2026-12-26). */
+async function storePrice(product: StorePackage, userId: string, market: Market) {
+  const { priceMinor, currencyCode, scale } = PRODUCTS[product];
+  const minor = discountedMinor(priceMinor, await subscriberDiscountBps(userId, market, (await getCommercialPolicy(market.id)).subscriberPromotionDiscountBps));
+  return { minor, label: `${minor / 10 ** scale} دينار أردني${chargeNote(provider()?.payments.key, { minor, currencyCode, scale })}`, ...(minor < priceMinor ? { basePriceLabel: PRODUCTS[product].priceLabel } : {}) };
+}
+
+/** Why this account cannot buy a store package now, or nothing when it can. */
+async function storeRefusal(product: StorePackage, userId: string, market: Market): Promise<Error | undefined> {
+  if (!storePackageOpen() || market.currencyCode !== PRODUCTS[product].currencyCode || !provider()?.payments.currencies.has(PRODUCTS[product].currencyCode) || paymentsClosedBeforeLegal(market) || !(await demandProduct(market.id, STORE_PACKAGE_DAYS[product])))
+    return fail(409, "باقة المتجر غير متاحة في سوقك الآن.", "EXTRA_NOT_OFFERED");
+  const refused = await assertPremiumAdProductAllowed(userId, market, "DEMAND_CAPTURE").then(() => undefined, (error: Error) => error);
+  if (refused) return refused;
+  if (await currentPackage(userId, market.id)) return fail(409, "باقة المتجر تعمل لديك الآن؛ تستطيع شراءها ثانية بعد انتهائها.", "STORE_PACKAGE_ACTIVE");
+  return undefined;
+}
+
+/** The store packages this seller can buy now, for the «روح بِع لي» card. */
+export async function storePackageOffers(userId: string, market: Market) {
+  if (!paidExtrasEnabled() || !storePackageOpen()) return [];
+  const offers = await Promise.all((Object.keys(STORE_PACKAGE_DAYS) as StorePackage[]).map(async (product) => {
+    if (await storeRefusal(product, userId, market)) return undefined;
+    const { label, basePriceLabel } = await storePrice(product, userId, market);
+    return { product, title: PRODUCTS[product].title, priceLabel: label, basePriceLabel, includes: PRODUCTS[product].includes };
+  }));
+  return offers.filter((offer) => offer !== undefined);
+}
+
 /** The extra this account opened in the last day and did not pay. */
-export async function lastUnpaidExtra(userId: string): Promise<ExtraProduct | undefined> {
+export async function lastUnpaidExtra(userId: string): Promise<QuotaProduct | undefined> {
   const [row] = await db.select({ product: accountExtraPurchases.product }).from(accountExtraPurchases)
-    .where(and(eq(accountExtraPurchases.userId, userId), eq(accountExtraPurchases.status, "PENDING"), gte(accountExtraPurchases.createdAt, new Date(Date.now() - 86_400_000))))
+    .where(and(eq(accountExtraPurchases.userId, userId), eq(accountExtraPurchases.status, "PENDING"), inArray(accountExtraPurchases.product, QUOTA_PRODUCTS), gte(accountExtraPurchases.createdAt, new Date(Date.now() - 86_400_000))))
     .orderBy(desc(accountExtraPurchases.createdAt)).limit(1);
-  return row?.product as ExtraProduct | undefined;
+  return row?.product as QuotaProduct | undefined;
 }
 
 /** Opens the provider's payment page at our price. Nothing is given until the provider's signed event. */
@@ -141,25 +180,30 @@ export async function startExtraCheckout(input: { userId: string; market: Market
   if (buyer?.country && !billing.subscriptions.supportsBuyerCountry(buyer.country)) throw fail(403, "الدفع غير متاح في بلدك حاليًا.", "PAYMENT_PROVIDER_COUNTRY_UNSUPPORTED");
   const { tier } = await aiPlanFor(input.userId, input.market);
   if (item.tiers && !item.tiers.includes(tier)) throw fail(403, "باقة الشحن لمشتركي Go وPro.", "PLAN_REQUIRED");
-  if (!offered(input.product, tier, input.market)) throw fail(409, "هذه الإضافة غير متاحة في سوقك الآن.", "EXTRA_NOT_OFFERED");
-  const answer = (checkoutUrl: string) => ({ checkoutUrl, priceLabel: labelOf(input.product), providerName: billing.payments.displayName });
+  const store = isStorePackage(input.product) ? input.product : undefined;
+  const refused = store && (await storeRefusal(store, input.userId, input.market));
+  if (refused) throw refused;
+  const price = store ? await storePrice(store, input.userId, input.market) : { minor: item.priceMinor, label: labelOf(input.product) };
+  if (!store && !offered(input.product as QuotaProduct, tier, input.market)) throw fail(409, "هذه الإضافة غير متاحة في سوقك الآن.", "EXTRA_NOT_OFFERED");
+  const answer = (checkoutUrl: string) => ({ checkoutUrl, priceLabel: price.label, providerName: billing.payments.displayName });
   return db.transaction(async (tx) => {
     // Two taps show one payment page, not two purchases.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`extra:${input.userId}:${input.product}`}, 0))`);
     const [open] = await tx.select().from(accountExtraPurchases)
-      .where(and(eq(accountExtraPurchases.userId, input.userId), eq(accountExtraPurchases.product, input.product), eq(accountExtraPurchases.status, "PENDING"), eq(accountExtraPurchases.priceMinor, item.priceMinor), eq(accountExtraPurchases.providerKey, billing.payments.key), gte(accountExtraPurchases.createdAt, new Date(Date.now() - 60 * 60_000))))
+      .where(and(eq(accountExtraPurchases.userId, input.userId), eq(accountExtraPurchases.product, input.product), eq(accountExtraPurchases.status, "PENDING"), eq(accountExtraPurchases.priceMinor, price.minor), eq(accountExtraPurchases.providerKey, billing.payments.key), gte(accountExtraPurchases.createdAt, new Date(Date.now() - 60 * 60_000))))
       .orderBy(desc(accountExtraPurchases.createdAt)).limit(1);
     if (open?.providerCheckoutId) return answer(await billing.payments.checkoutUrl(open.providerCheckoutId));
     const id = randomUUID();
-    const checkout = await billing.open({ promotionId: id, userId: input.userId, currencyCode: item.currencyCode, priceMinor: item.priceMinor, scale: item.scale, productRef: input.product.toLowerCase(), title: item.title });
-    await tx.insert(accountExtraPurchases).values({ id, userId: input.userId, marketId: input.market.id, product: input.product, priceMinor: item.priceMinor, currencyCode: item.currencyCode, minorUnitScale: item.scale, providerKey: billing.payments.key, providerCheckoutId: checkout.checkoutId });
+    const checkout = await billing.open({ promotionId: id, userId: input.userId, currencyCode: item.currencyCode, priceMinor: price.minor, scale: item.scale, productRef: input.product.toLowerCase(), title: item.title });
+    await tx.insert(accountExtraPurchases).values({ id, userId: input.userId, marketId: input.market.id, product: input.product, priceMinor: price.minor, currencyCode: item.currencyCode, minorUnitScale: item.scale, providerKey: billing.payments.key, providerCheckoutId: checkout.checkoutId });
     return answer(checkout.checkoutUrl);
   });
 }
 
 /** One verified provider event for one purchase (`promotionId` carries the purchase id). */
 export async function applyExtraProviderEvent(event: PromotionProviderEvent) {
-  return db.transaction(async (tx) => {
+  const paidStores: { userId: string; marketId: string }[] = [];
+  const result = await db.transaction(async (tx) => {
     const done = async (status: "APPLIED" | "IGNORED" | "REJECTED", failureCode: string | null, apply?: () => Promise<unknown>) => {
       const [inserted] = await tx.insert(billingWebhookEvents)
         .values({ id: randomUUID(), providerKey: event.providerKey, providerEventId: event.eventId, eventType: event.eventType.slice(0, 80), payloadDigest: event.digest, status, failureCode, processedAt: new Date() })
@@ -182,6 +226,7 @@ export async function applyExtraProviderEvent(event: PromotionProviderEvent) {
       if (row.status !== "PENDING") return done("IGNORED", row.status === "PAID" ? "ALREADY_PAID_SECOND_PAYMENT_REVIEW" : "ALREADY_SETTLED_PAYMENT_REVIEW");
       return done("APPLIED", null, async () => {
         await tx.update(accountExtraPurchases).set({ status: "PAID", paidAt: now, updatedAt: now }).where(eq(accountExtraPurchases.id, row.id));
+        if (isStorePackage(row.product)) { paidStores.push(row); return; }
         await tx.insert(accountExtraGrants).values(Object.entries(PRODUCTS[row.product as ExtraProduct].gives).map(([kind, units]) => ({ purchaseId: row.id, kind, userId: row.userId, units: units!, validUntil: extraValidUntil(now) })));
       });
     }
@@ -197,8 +242,14 @@ export async function applyExtraProviderEvent(event: PromotionProviderEvent) {
     return done("APPLIED", null, async () => {
       await tx.update(accountExtraPurchases).set({ status: ended, updatedAt: now }).where(eq(accountExtraPurchases.id, row.id));
       await tx.update(accountExtraGrants).set({ validUntil: now }).where(and(eq(accountExtraGrants.purchaseId, row.id), sql`${accountExtraGrants.validUntil} > ${now}`));
+      if (isStorePackage(row.product)) await endStorePackage(tx, row, ended === "REFUNDED" ? "PROVIDER_REFUNDED" : "PROVIDER_DISPUTED", now);
     });
   });
+  for (const { userId, marketId } of paidStores) {
+    const [market] = await db.select().from(markets).where(eq(markets.id, marketId));
+    if (market) await coverStoreProductsQuietly(userId, await resolveMarket(market));
+  }
+  return result;
 }
 
 /** For the extras of an account that is being deleted; paid ones stay as records of money. */
