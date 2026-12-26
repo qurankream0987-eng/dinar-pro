@@ -154,18 +154,20 @@ const ads = (await db.select().from(promotionProducts).where(and(eq(promotionPro
   .filter((product) => !product.categoryId || product.categoryId === "electronics");
 
 test("PM-1 every approved ad, for a free account and a Go one: price, refusals, payment once, refund", async () => {
-  assert.deepEqual(ads.map((ad) => `${ad.productType}:${ad.durationDays}:${ad.priceMinor}`).sort(), ["DEMAND_CAPTURE:30:12000", "DEMAND_CAPTURE:7:4000", "FEATURED_LISTING:30:9000", "FEATURED_LISTING:3:1500", "FEATURED_LISTING:7:3000", "REFRESH_LISTING:1:500", "VIP_LISTING:3:3000", "VIP_LISTING:7:6000"]);
+  assert.deepEqual(ads.map((ad) => `${ad.productType}:${ad.durationDays}:${ad.priceMinor}`).sort(), ["DEMAND_CAPTURE:30:12000", "DEMAND_CAPTURE:7:4000", "FEATURED_LISTING:30:9000", "FEATURED_LISTING:3:1500", "FEATURED_LISTING:7:3000", "REFRESH_LISTING:1:1000", "VIP_LISTING:3:3000", "VIP_LISTING:7:6000"]);
   for (const buyer of [seller, subscriber]) {
     const listing = await publish(buyer, `سماعة ${run}`, "40.000");
+    // Anything under one dollar is refused before a page opens (the old half-dinar refresh was).
+    const cheap = ads.find((ad) => ad.productType === "REFRESH_LISTING")!;
+    await db.update(promotionProducts).set({ priceMinor: 500 }).where(eq(promotionProducts.id, cheap.id));
+    const below = await request("/commercial/promotion-payments/checkouts", "POST", { productId: cheap.id, listingId: listing, idempotencyKey: `k-${randomUUID()}` }, buyer.cookie);
+    assert.deepEqual([below.status, below.data.code], [409, "BELOW_PROVIDER_MINIMUM"]);
+    await db.update(promotionProducts).set({ priceMinor: cheap.priceMinor }).where(eq(promotionProducts.id, cheap.id));
     for (const ad of ads) {
       const label = `${buyer === subscriber ? "Go" : "FREE"} ${ad.id}`;
       const opened = await request("/commercial/promotion-payments/checkouts", "POST", { productId: ad.id, listingId: listing, idempotencyKey: `k-${randomUUID()}` }, buyer.cookie);
       if (buyer === seller && ad.productType === "DEMAND_CAPTURE") {
         assert.equal(opened.data.code, "PREMIUM_ADS_PLAN_REQUIRED", label);
-        continue;
-      }
-      if (ad.productType === "REFRESH_LISTING") {
-        assert.deepEqual([opened.status, opened.data.code], [409, "BELOW_PROVIDER_MINIMUM"], `${label}: under one dollar`);
         continue;
       }
       assert.equal(opened.status, 201, `${label} ${opened.raw}`);

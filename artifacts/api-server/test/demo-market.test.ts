@@ -114,6 +114,8 @@ test("DEMO-02 every ad is served, labelled as a demo; an admin removes and resto
   try {
     await ensureSandboxAdPrices("JO");
     await ensureDemoMarket();
+    // Rows of the first version: the advertised ones newer than the plain ones. A start puts them behind.
+    await db.update(offers).set({ createdAt: new Date() }).where(eq(offers.id, "demo-market-vip"));
     await ensureDemoMarket();
     assert.equal(await published(), DEMO_COUNT);
     const market = (await allMarkets()).find((row) => row.id === "JO")! as any;

@@ -16,7 +16,7 @@
 import { assertPremiumAdProductAllowed, subscriberPromotionPrice } from "./premium-ads-gate";
 import { paidAdsExclusion } from "./publication-requirements";
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, notInArray, sql } from "drizzle-orm";
 import {
   commercialAccounts,
   commercialEntitlements,
@@ -1083,7 +1083,9 @@ export async function refreshLimitBreach(listingId: string, policy: CommercialPo
   const recent: PromotionRow[] = await tx
     .select()
     .from(listingPromotions)
-    .where(and(eq(listingPromotions.listingId, listingId), eq(listingPromotions.placementSnapshot, "REFRESH"), inArray(listingPromotions.status, ["ACTIVE", "PAUSED", "EXPIRED", "CANCELLED"])))
+    .where(and(eq(listingPromotions.listingId, listingId), eq(listingPromotions.placementSnapshot, "REFRESH"), inArray(listingPromotions.status, ["ACTIVE", "PAUSED", "EXPIRED", "CANCELLED"]),
+      // A payment page opened and left, or a payment that failed, refreshed nothing.
+      notInArray(listingPromotions.paymentStatus, ["PROVIDER_PENDING", "SIMULATION_PENDING", "SIMULATION_FAILED"])))
     .orderBy(desc(listingPromotions.startsAt))
     .limit(20);
   if (recent.filter((row) => row.startsAt.getTime() >= since.getTime()).length >= policy.refreshMaxPerDay)

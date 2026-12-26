@@ -47,7 +47,9 @@ export async function openUser(browser, { webBase, apiOrigin, cookie, label, rec
     headers.origin = apiOrigin;
     headers.referer = `${apiOrigin}/`;
     if (basicAuth) headers.authorization = `Basic ${Buffer.from(`${basicAuth.username}:${basicAuth.password}`).toString("base64")}`;
-    await route.fulfill({ response: await route.fetch({ url: `${apiOrigin}${url.pathname}${url.search}`, headers }) });
+    try {
+      await route.fulfill({ response: await route.fetch({ url: `${apiOrigin}${url.pathname}${url.search}`, headers }) });
+    } catch { /* context closed or transient reset mid-navigation */ }
   });
   const page = await context.newPage();
   page.on("pageerror", (error) => recorder.pageErrors.push(`${label}: ${error.message}`));

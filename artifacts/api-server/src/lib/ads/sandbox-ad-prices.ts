@@ -7,7 +7,7 @@
  * Whop collects fixed-price listing ads only. The two bundles are paid from the commercial balance and
  * the per-click budget is deferred (2026-12-22), so those three are recorded disabled.
  */
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, like } from "drizzle-orm";
 import { db, markets, promotionProducts } from "@workspace/db";
 import { categoryIsRestricted, listMarketplaceCategories } from "../marketplace-categories";
 import { sandboxPaymentsEnabled } from "../sandbox-payments";
@@ -21,8 +21,9 @@ export const SANDBOX_AD_PRICES: readonly Row[] = [
   { key: "featured-30d", type: "FEATURED_LISTING", placement: "FEATURED", days: 30, jod: 9, name: "إعلان مميز — 30 يومًا" },
   { key: "vip-3d", type: "VIP_LISTING", placement: "VIP", days: 3, jod: 3, name: "VIP أول النتائج — 3 أيام" },
   { key: "vip-7d", type: "VIP_LISTING", placement: "VIP", days: 7, jod: 6, name: "VIP أول النتائج — 7 أيام" },
+  // One dinar since 2026-12-26 (it was half, below the smallest amount the provider takes).
   // The table prices one refresh, not a duration: one day matches the policy's 24 hours between refreshes.
-  { key: "refresh", type: "REFRESH_LISTING", placement: "REFRESH", days: 1, jod: 0.5, name: "إعادة نشر — مرة واحدة" },
+  { key: "refresh", type: "REFRESH_LISTING", placement: "REFRESH", days: 1, jod: 1, name: "إعادة نشر — مرة واحدة" },
   { key: "demand-7d", type: "DEMAND_CAPTURE", placement: "DEMAND", days: 7, jod: 4, name: "جاسم روح بِع لي — 7 أيام" },
   { key: "demand-30d", type: "DEMAND_CAPTURE", placement: "DEMAND", days: 30, jod: 12, name: "جاسم روح بِع لي — 30 يومًا" },
   { key: "refresh-x5", type: "PROMOTION_BUNDLE", placement: "NONE", days: 30, jod: 2, name: "إعادة نشر — 5 مرات", enabled: false, bundleItems: [refreshUnits(5)] },
@@ -39,6 +40,11 @@ export async function ensureSandboxAdPrices(marketId: string, env: NodeJS.Proces
     const scale = 10 ** market.minorUnitScale;
     const categories = (await listMarketplaceCategories(false, tx)).filter((row) => !categoryIsRestricted(market, row));
     let added = 0;
+    // The rows this table itself wrote at the old half dinar follow the owner's new price; an operator's own row does not.
+    await tx.update(promotionProducts).set({ priceMinor: scale, updatedAt: new Date() }).where(and(
+      eq(promotionProducts.marketId, marketId), eq(promotionProducts.productType, "REFRESH_LISTING"), eq(promotionProducts.priceMinor, scale / 2),
+      like(promotionProducts.id, "sandbox-ad-refresh-%"),
+    ));
     for (const { key, type, placement, days, jod, unitChargeMinor, ...rest } of SANDBOX_AD_PRICES)
       for (const categoryId of placement === "VIP" || placement === "REFRESH" ? categories.map((row) => row.id) : [null]) {
         const id = `sandbox-ad-${key}-${marketId.toLowerCase()}${categoryId ? `-${categoryId}` : ""}`;

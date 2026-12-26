@@ -35,7 +35,7 @@ type Demo = { key: string; photo: keyof typeof DEMO_PHOTOS; title: string; about
 export const DEMO_PRODUCTS: readonly Demo[] = [
   { key: "featured", photo: "headphones", title: "سماعات رياضية", about: "خفيفة وثابتة أثناء الحركة.", category: "electronics", jod: 35, ads: [FEATURED] },
   { key: "vip", photo: "headphones", title: "سماعات لاسلكية", about: "عزل للضجيج وبطارية طويلة.", category: "electronics", jod: 25, ads: [{ type: "VIP_LISTING", placement: "VIP", label: "VIP أول النتائج", jod: 6 }] },
-  { key: "sofa", photo: "sofa", title: "كنبة ثلاثية", about: "قماش مريح بلون هادئ.", category: "furniture", jod: 180, ads: [{ type: "REFRESH_LISTING", placement: "REFRESH", label: "إعادة نشر", jod: 0.5 }] },
+  { key: "sofa", photo: "sofa", title: "كنبة ثلاثية", about: "قماش مريح بلون هادئ.", category: "furniture", jod: 180, ads: [{ type: "REFRESH_LISTING", placement: "REFRESH", label: "إعادة نشر", jod: 1 }] },
   { key: "bike", photo: "bike", title: "دراجة هوائية", about: "هيكل خفيف وسبع سرعات.", category: "sports", jod: 95, ads: [HERO, SIDEBAR] },
   { key: "camera", photo: "camera", title: "كاميرا تصوير", about: "مع عدسة وحقيبة.", category: "electronics", jod: 240, ads: [{ type: "TOP_BAR_AD", placement: "TOP_BAR", label: "شريط المنتجات المروّجة", jod: 1 }] },
   { key: "perfume", photo: "perfume", title: "عطر يومي", about: "رائحة خفيفة تدوم.", category: "beauty", jod: 15, ads: [], bird: true },
@@ -116,8 +116,8 @@ export async function addDemoMarket(marketId = "JO", now = new Date(), env: Node
     const expiresAt = new Date(now.getTime() + DAYS * 86_400_000);
     const paid = () => ({ paymentProviderKey: PROVIDER_KEY, paymentReference: `demo-${randomUUID()}`, paymentStatus: "PROVIDER_PAID" as const });
     for (const demo of LISTINGS) {
-      // The ordinary order starts with the oldest, so the plain ones come first.
-      const createdAt = demo.key.startsWith("plain-") ? new Date(now.getTime() - 86_400_000) : now;
+      // The ordinary order starts with the newest, so the plain ones come first and the ads show as ads.
+      const createdAt = demo.key.startsWith("plain-") ? now : new Date(now.getTime() - 86_400_000);
       const category = categories.find((row) => row.id === demo.category) ?? fallback;
       const listingId = idOf(demo.key);
       const values = await demoListing(tx, market, { id: listingId, photo: demo.photo, title: demo.title, category: demo.category, jod: demo.jod, fulfilment: "PICKUP", sellerId: DEMO_SELLER_ID, sellerName: "متجر تجريبي", about: `${demo.about} منتج تجريبي لعرض شكل الإعلانات فقط، وليس للبيع.` }, now, createdAt, categories);
@@ -177,7 +177,13 @@ export async function ensureDemoMarket(env: NodeJS.ProcessEnv = process.env) {
   if (!sandboxPaymentsEnabled(env)) return;
   try {
     const [seller] = await db.select({ id: users.id }).from(users).where(eq(users.id, DEMO_SELLER_ID));
-    if (seller) return;
+    if (seller) {
+      // Rows added while the ordinary order began with the oldest: the advertised ones move behind the plain ones.
+      await db.execute(sql`UPDATE ${offers} o SET created_at = p.first - interval '1 day'
+        FROM (SELECT min(created_at) AS first FROM ${offers} WHERE seller_id = ${DEMO_SELLER_ID} AND id LIKE 'demo-market-plain-%') p
+        WHERE o.seller_id = ${DEMO_SELLER_ID} AND o.id LIKE 'demo-market-%' AND o.id NOT LIKE 'demo-market-plain-%' AND o.created_at >= p.first`);
+      return;
+    }
     logger.info({ event: "demo_market_added", products: await addDemoMarket("JO", new Date(), env) }, "Demo products added");
   } catch (error) {
     logger.warn({ event: "demo_market_failed", reason: error instanceof Error ? error.message.slice(0, 200) : "unknown" }, "Demo products were not added");
