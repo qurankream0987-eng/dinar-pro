@@ -71,7 +71,7 @@ const arrayOfObjects = (value: unknown) =>
   value === undefined || (Array.isArray(value) && value.every((item) => isObject(item) && typeof item.id === "string"));
 
 /** Shape check of a server promotion payload; anything unexpected is not rendered. */
-const BIRD_CARD_KINDS = ["MERCHANT", "PICK_LISTING", "MERCHANT_LIST", "MANUAL_LIST", "PLAY", "REWARDS", "VERIFY", "NOTICE"];
+const BIRD_CARD_KINDS = ["MERCHANT", "PICK_LISTING", "MERCHANT_LIST", "MANUAL_LIST", "PLAY", "REWARDS", "VERIFY", "STAFF_STATS", "NOTICE"];
 
 export function normalizePromotion(value: unknown, surface: string): PromotionPayload | null {
   if (isObject(value) && value.view === "JASSIM_BIRD")

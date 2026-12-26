@@ -447,7 +447,7 @@ async function recentListingResultSets(context: TurnContext): Promise<StoredResu
       sets
         .filter((set) => {
           const kind = (set.query as { kind?: unknown } | null)?.kind;
-          return kind !== "SELLER_CONTEXT" && kind !== "LISTING_PREVIEW" && kind !== "ACTION" && kind !== "ORDERS" && !SMART_STATE_KINDS.includes(String(kind)) && !isEmploymentQuery(set.query) && !isDeliveryQuery(set.query) && !isPromotionQuery(set.query) && !isDriverQuery(set.query);
+          return kind !== "SELLER_CONTEXT" && kind !== "LISTING_PREVIEW" && kind !== "ACTION" && kind !== "ORDERS" && kind !== "ADS_CAMPAIGN" && kind !== "ADS_PREFERENCES" && kind !== "ADS_ADVICE" && kind !== "ADS_SHELF" && kind !== "ADS_GO_SELL" && !SMART_STATE_KINDS.includes(String(kind)) && !isEmploymentQuery(set.query) && !isDeliveryQuery(set.query) && !isPromotionQuery(set.query) && !isDriverQuery(set.query);
         })
         .slice(0, 3),
     );

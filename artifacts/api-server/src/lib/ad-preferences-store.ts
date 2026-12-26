@@ -47,5 +47,5 @@ export async function placementAllowedForViewer(userId: string | undefined, plac
     .from(adPlacementPreferences)
     .where(and(eq(adPlacementPreferences.userId, userId), eq(adPlacementPreferences.placement, placement)));
   if (!row) return true;
-  return placementVisible(adPreferencesFromRows([{ placement, visible: row.visible }]), placement);
+  return row.visible === true;
 }

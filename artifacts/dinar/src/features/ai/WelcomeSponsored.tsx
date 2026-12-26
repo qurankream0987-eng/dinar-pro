@@ -21,6 +21,7 @@ type Card = {
   label: string;
   path: string;
   whyShown?: string;
+  sponsoredToken?: string;
   /** PR-A7: the listing's own wholesale price or running discount, from the server. */
   offer?: { kind: "WHOLESALE" | "DISCOUNT"; label: string };
 };
@@ -105,6 +106,17 @@ export const WelcomeSponsored = memo(function WelcomeSponsored({ conversationId 
             data-testid="welcome-sponsored-card"
             data-listing-id={card.listingId}
             data-vip={index === 0 ? "true" : undefined}
+            onClick={() => {
+              if (card.sponsoredToken) {
+                void fetch("/api/commercial/attribution", {
+                  method: "POST",
+                  credentials: "include",
+                  keepalive: true,
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ token: card.sponsoredToken, event: "DETAIL_OPENED" }),
+                }).catch(() => undefined);
+              }
+            }}
           >
             <span className="welcome-sponsored-media">
               {card.imagePath ? (

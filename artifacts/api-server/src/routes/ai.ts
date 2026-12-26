@@ -392,6 +392,7 @@ const SurfaceBlock = z.object({
     promotion: z.record(z.string(), z.unknown()).optional(),
     // Jassim Ads: the conversational campaign card (draft, price from the catalog, honesty state).
     adsCampaign: z.record(z.string(), z.unknown()).optional(),
+    adsCard: z.record(z.string(), z.unknown()).optional(),
     driver: z.record(z.string(), z.unknown()).optional(),
     provider: z.record(z.string(), z.unknown()).optional(),
     advice: z.record(z.string(), z.unknown()).optional(),
@@ -667,6 +668,29 @@ async function freshBlocksForConversation(
         resourceIds: set?.resourceIds,
         expiresAt: set?.expiresAt,
       });
+    }
+  }
+  // Jassim Ads cards stored in ai_result_sets: refresh viewer preferences from live account rows.
+  const adsBlocks = surfaceBlocks.filter((item) => item.block.payload.adsCard || item.block.payload.adsCampaign);
+  if (adsBlocks.length) {
+    const sets = await db
+      .select()
+      .from(aiResultSets)
+      .where(
+        and(
+          eq(aiResultSets.conversationId, conversationId),
+          eq(aiResultSets.marketId, market.id),
+          inArray(aiResultSets.id, adsBlocks.map((item) => item.block.payload.resultSetId)),
+        ),
+      );
+    const byId = new Map(sets.map((set) => [set.id, set]));
+    for (const item of adsBlocks) {
+      const q = (byId.get(item.block.payload.resultSetId)?.query ?? null) as { kind?: string; ownerId?: string } | null;
+      if (q?.kind === "ADS_PREFERENCES" && q.ownerId === actorId) {
+        const { readAdPreferences } = await import("../lib/ad-preferences-store");
+        const { preferenceCard } = await import("../lib/ads/ad-preferences");
+        item.block.payload.adsCard = preferenceCard(await readAdPreferences(actorId)) as unknown as Record<string, unknown>;
+      }
     }
   }
   // Commercial blocks (balance, reviews, campaigns, Market Pulse) are rebuilt from live state.
@@ -2942,6 +2966,12 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           (toolResult.query as { kind?: unknown; card?: unknown } | null)?.kind === "ADS_CAMPAIGN"
             ? (toolResult.query as { card?: unknown }).card
             : undefined,
+        adsCard:
+          ["ADS_PREFERENCES", "ADS_ADVICE", "ADS_SHELF", "ADS_GO_SELL"].includes(
+            String((toolResult.query as { kind?: unknown } | null)?.kind ?? ""),
+          )
+            ? (toolResult.query as { card?: unknown }).card
+            : undefined,
         commerce: toolResult.commerce,
         tutorial: toolResult.tutorial,
         driver: toolResult.driver,
@@ -3075,6 +3105,11 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
             toolResult.query?.kind === "INQUIRY" ||
             toolResult.query?.kind === "DEAL_RECALL" ||
             toolResult.query?.kind === "CONTROL" ||
+            toolResult.query?.kind === "ADS_CAMPAIGN" ||
+            toolResult.query?.kind === "ADS_PREFERENCES" ||
+            toolResult.query?.kind === "ADS_ADVICE" ||
+            toolResult.query?.kind === "ADS_SHELF" ||
+            toolResult.query?.kind === "ADS_GO_SELL" ||
             SMART_STATE_KINDS.includes(String(toolResult.query?.kind))) &&
           toolResult.resultSetId &&
           // An answer that only discusses a pending action never becomes a newer step.
