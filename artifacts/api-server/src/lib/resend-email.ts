@@ -36,6 +36,9 @@ export function isStagingEmailRecipientAllowed(to: string, env: NodeJS.ProcessEn
   return stagingEmailAllowlist(env).includes(to.trim().toLowerCase());
 }
 
+/** True where a confirmation code can really be sent: the same conditions as `sendResendEmail`, before an address is known. */
+export const canSendEmail = (env: NodeJS.ProcessEnv = process.env) => Boolean(resendEmailConfiguration(env) && stagingEmailAllowlist(env).length);
+
 export function jassimaiPublicUrl(env: NodeJS.ProcessEnv = process.env) {
   const configured = env.JASSIMAI_PUBLIC_URL?.trim();
   if (!configured) return undefined;

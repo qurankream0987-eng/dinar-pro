@@ -4,6 +4,7 @@
  * as connected unless an adapter is actually registered, and nothing simulates a payment.
  */
 import { paymentStatus } from "../lib/payment-status";
+import { canSendEmail } from "../lib/resend-email";
 import { randomUUID } from "node:crypto";
 import { recentWebSearchUsage } from "../ai/search-providers";
 import { embeddingUsageReport, recentEmbeddingUsage } from "../ai/semantic-embeddings";
@@ -24,7 +25,7 @@ import { getCommercialPolicy } from "../lib/commercial-policy";
 import { planChangeKind, planCodeOfProduct } from "../lib/subscription-plans";
 import { subscriptionEconomics } from "../lib/subscription-economics";
 import { quotaOfferView, startExtraCheckout } from "../lib/paid-extras";
-import { cardChargeState, cardFields, chargeSavedCard, confirmCardSetup, forgetCard, savedCardView, saveTypedCard, startCardSetup } from "../lib/saved-card";
+import { cardChargeState, cardFields, chargeSavedCard, confirmCardSetup, forgetCard, jassimPayEnabled, savedCardView, saveTypedCard, startCardSetup } from "../lib/saved-card";
 import { configuredAppOrigin, startSubscriptionCheckout, subscriptionCheckoutStatus } from "../lib/subscription-checkout";
 import { getSubscriptionBillingProvider, planChangePreview, receiveBillingWebhook, subscriptionBillingStatus, tierOfEntitlements } from "../lib/subscription-billing";
 import { retentionPolicy } from "../lib/privacy-rights";
@@ -163,9 +164,12 @@ router.get("/account/payments/:checkoutId", requireAuth, async (req, res) => {
   const { email, emailVerifiedAt } = req.actor!;
   const pending = status.state === "PENDING";
   const savedCard = await savedCardView(req.actor!.id);
-  const form = pending && status.price && email && emailVerifiedAt ? cardFields(status.price) : undefined;
+  const fields = pending && status.price ? cardFields(status.price) : undefined;
+  const form = email && emailVerifiedAt ? fields : undefined;
+  // The secure fields need the account's confirmed email: the card asks for it once, where a code can be sent.
+  const confirmEmail = fields && !form && canSendEmail();
   const charge = pending && savedCard ? await cardChargeState(checkoutId) : undefined;
-  res.set("Cache-Control", "no-store").json({ ...status, ...(pending && email && emailVerifiedAt ? { email } : {}), ...(savedCard ? { savedCard } : {}), ...(charge ? { charge } : {}), ...(form ? { form } : {}) });
+  res.set("Cache-Control", "no-store").json({ ...status, ...(pending && email && emailVerifiedAt ? { email } : {}), ...(savedCard ? { savedCard } : {}), ...(charge ? { charge } : {}), ...(form ? { form } : {}), ...(confirmEmail ? { confirmEmail } : {}) });
 });
 /** «نعم» to the price on the card: charges the saved card for this checkout only, at that price only. */
 router.post("/account/payments/:checkoutId/charge", requireAuth, async (req, res) => {
@@ -187,6 +191,7 @@ router.post("/account/payments/:checkoutId/confirm", requireAuth, async (req, re
 router.post("/account/saved-card/setup", requireAuth, async (req, res) => {
   const { email, emailVerifiedAt } = req.actor!;
   const { hosted } = z.object({ consent: z.literal(true), hosted: z.literal(true).optional() }).strict().parse(req.body);
+  if (!hosted && !(email && emailVerifiedAt) && jassimPayEnabled() && cardFields() && canSendEmail()) return void res.set("Cache-Control", "no-store").json({ confirmEmail: true });
   res.status(201).set("Cache-Control", "no-store").json({ ...(await startCardSetup(req.actor!.id, Boolean(!hosted && email && emailVerifiedAt))), ...(email && emailVerifiedAt ? { email } : {}) });
 });
 router.post("/account/saved-card/confirm", requireAuth, async (req, res) => {
