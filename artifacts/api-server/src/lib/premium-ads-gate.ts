@@ -9,6 +9,7 @@
  * The tier comes only from the server's live subscription (aiPlanFor). Switch the flag on together
  * with activating Go and Pro; while they are only proposed it would refuse every seller.
  */
+import { sandboxPaymentsEnabled } from "./sandbox-payments";
 import { aiPlanFor } from "./business";
 
 export const PREMIUM_AD_PRODUCT_TYPES: ReadonlySet<string> = new Set(["DEMAND_CAPTURE"]);
@@ -20,7 +21,8 @@ export const PREMIUM_ADS_REFUSAL: Record<PremiumAdFeature, string> = {
 };
 
 export function premiumAdsGateEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.DINAR_PREMIUM_ADS_GATE?.trim().toLowerCase() === "true";
+  // The Sandbox payments test runs with the approved rules, so what is tried is what will be sold.
+  return env.DINAR_PREMIUM_ADS_GATE?.trim().toLowerCase() === "true" || sandboxPaymentsEnabled(env);
 }
 
 /** True when this account may use the premium ad feature now (always true with the gate off). */
@@ -45,6 +47,13 @@ export async function assertPremiumAdProductAllowed(actorId: string, market: { i
   if (!(await premiumAdsAllowed(actorId, market))) throw new PremiumAdsPlanRequired("GO_SELL_PAID");
 }
 
+/** The market policy's discount; a Sandbox payments test whose policy sets none uses the approved 20%. */
+export const subscriberDiscountPolicyBps = (policyBps: number, env: NodeJS.ProcessEnv = process.env) =>
+  policyBps > 0 ? policyBps : sandboxPaymentsEnabled(env) ? 2_000 : 0;
+
+/** With the gate on, a subscriber-only product is priced for subscribers already: no second discount. */
+export const alreadySubscriberPrice = (productType: string) => premiumAdsGateEnabled() && PREMIUM_AD_PRODUCT_TYPES.has(productType);
+
 /**
  * Subscriber promotion price (owner decision 2026-12-21): a live Go/Pro subscription pays the
  * market policy's `subscriberPromotionDiscountBps` less on fixed-price promotion; everyone else the
@@ -53,6 +62,7 @@ export async function assertPremiumAdProductAllowed(actorId: string, market: { i
  * charges and plan subscriptions are not discounted (a budget is the seller's own spend).
  */
 export async function subscriberDiscountBps(actorId: string, market: { id: string }, policyBps: number): Promise<number> {
+  policyBps = subscriberDiscountPolicyBps(policyBps);
   if (policyBps <= 0) return 0;
   const { tier } = await aiPlanFor(actorId, market);
   return tier === "BUSINESS_GO" || tier === "BUSINESS_PRO" ? policyBps : 0;
@@ -68,7 +78,7 @@ export async function subscriberPromotionPrice<P extends { priceMinor: number; c
   market: { id: string },
   policyBps: number,
 ): Promise<P & { basePriceMinor?: number; subscriberDiscountBps?: number }> {
-  if (policyBps <= 0 || product.chargingMode !== "FIXED" || product.productType === "DINAR_BUSINESS" || product.priceMinor <= 0) return product;
+  if (alreadySubscriberPrice(product.productType) || product.chargingMode !== "FIXED" || product.productType === "DINAR_BUSINESS" || product.priceMinor <= 0) return product;
   const bps = await subscriberDiscountBps(actorId, market, policyBps);
   if (!bps) return product;
   return { ...product, priceMinor: discountedMinor(product.priceMinor, bps), basePriceMinor: product.priceMinor, subscriberDiscountBps: bps };

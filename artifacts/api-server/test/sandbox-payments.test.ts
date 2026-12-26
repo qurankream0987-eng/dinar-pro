@@ -2,7 +2,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
 import { accountExtraPurchases, businessSubscriptions, conversations, db, markets, pool, promotionProducts, users } from "@workspace/db";
 import { executeCommerceTurn } from "../src/ai/commerce-turn";
 import { plansCardPrompt, plansCardView } from "../src/ai/usage-turn";
@@ -11,6 +11,8 @@ import { businessPlans } from "../src/lib/business";
 import { extrasView, quotaOfferView, startExtraCheckout } from "../src/lib/paid-extras";
 import { promotionPaymentAvailability } from "../src/lib/promotion-payments";
 import { isPaidAdsPaymentsEnabled } from "../src/lib/promotion-policy";
+import { ensureSandboxAdPrices, SANDBOX_AD_PRICES } from "../src/lib/ads/sandbox-ad-prices";
+import { assertPremiumAdProductAllowed, premiumAdsGateEnabled, subscriberDiscountPolicyBps, subscriberPromotionPrice } from "../src/lib/premium-ads-gate";
 import { ensureSandboxPlans, sandboxPaymentsEnabled } from "../src/lib/sandbox-payments";
 import { startSubscriptionCheckout } from "../src/lib/subscription-checkout";
 import { normalizeCommercial } from "../../dinar/src/features/ai/commercial-types";
@@ -25,12 +27,14 @@ await db.insert(users).values({ id: userId, displayName: "مشترٍ تجريب�
 const plansBefore = await db.select({ id: promotionProducts.id, enabled: promotionProducts.enabled }).from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.productType, "DINAR_BUSINESS")));
 await db.update(promotionProducts).set({ enabled: false }).where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.productType, "DINAR_BUSINESS")));
 const sent: any[] = [];
+const addedAds: string[] = [];
 const transport: WhopTransport = async ({ body }) => { sent.push(body); return { status: 201, json: { id: `ch_${sent.length}`, purchase_url: `https://sandbox.whop.com/checkout/ch_${sent.length}` } }; };
 const uninstall = installWhopBilling({ environment: "sandbox", apiKey: "test-key-not-real", webhookSecret: `ws_${"ab12".repeat(16)}`, accountId: "biz_JassimTest", plans: { DINAR_GO: "plan_Go1", DINAR_PRO: "plan_Pro1" } }, transport);
 Object.assign(process.env, { DINAR_LISTING_LIMITS: "true", DINAR_PAID_EXTRAS: "true", DINAR_VOICE_SAVINGS: "true", BDINAR_PROMOTIONS_ENABLED: "true" });
 beforeEach(() => { for (const key of Object.keys(SANDBOX)) delete process.env[key]; });
 after(async () => {
   uninstall();
+  for (const id of addedAds) await db.delete(promotionProducts).where(eq(promotionProducts.id, id));
   await db.delete(accountExtraPurchases).where(eq(accountExtraPurchases.userId, userId));
   await db.delete(businessSubscriptions).where(eq(businessSubscriptions.userId, userId));
   await db.delete(conversations).where(eq(conversations.ownerUserId, userId));
@@ -49,6 +53,7 @@ test("SP-1 only a staging deployment on Whop's Sandbox opens test payments", () 
 
 test("SP-2 without it every payment stays refused before legal approval and no plan is added", async () => {
   assert.deepEqual(await ensureSandboxPlans("JO"), []);
+  assert.equal(await ensureSandboxAdPrices("JO"), 0);
   assert.deepEqual((await extrasView(userId, market))!.offers, []);
   await assert.rejects(startExtraCheckout({ userId, market, product: "EXTRA_LISTINGS" }), { code: "LEGAL_APPROVAL_REQUIRED_FOR_PAYMENTS" });
   assert.equal(isPaidAdsPaymentsEnabled(), false);
@@ -80,6 +85,32 @@ test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all re
   await db.delete(businessSubscriptions).where(eq(businessSubscriptions.userId, userId));
 
   assert.equal((await promotionPaymentAvailability(market)).available, true);
+
+  // The table approved on 2026-12-21, added once.
+  const added = await ensureSandboxAdPrices("JO");
+  const rows = await db.select().from(promotionProducts).where(and(eq(promotionProducts.marketId, "JO"), like(promotionProducts.id, "sandbox-ad-%")));
+  addedAds.push(...rows.map((row) => row.id));
+  assert.equal(rows.length, added);
+  assert.equal(await ensureSandboxAdPrices("JO"), 0, "added once");
+  const price = (type: string, days: number) => [...new Set(rows.filter((row) => row.productType === type && row.durationDays === days && row.enabled).map((row) => row.priceMinor))];
+  assert.deepEqual([price("FEATURED_LISTING", 3), price("FEATURED_LISTING", 7), price("FEATURED_LISTING", 30)], [[1_500], [3_000], [9_000]]);
+  assert.deepEqual([price("VIP_LISTING", 3), price("VIP_LISTING", 7), price("REFRESH_LISTING", 1)], [[3_000], [6_000], [500]]);
+  assert.deepEqual(SANDBOX_AD_PRICES.filter((row) => row.type === "DEMAND_CAPTURE").map((row) => [row.days, row.jod]), [[7, 4], [30, 12]]);
+  assert.deepEqual(rows.filter((row) => !row.enabled).map((row) => row.priceMinor).sort((x, y) => x - y), [1_000, 2_000, 15_000]);
+
+  // Go pays 20% less, a non-subscriber the table price, and «روح بِع لي» is not discounted twice.
+  assert.equal(premiumAdsGateEnabled(), true);
+  assert.equal(subscriberDiscountPolicyBps(0), 2_000);
+  const featured = rows.find((row) => row.id === "sandbox-ad-featured-7d-jo")!;
+  const demand = { ...featured, productType: "DEMAND_CAPTURE", priceMinor: 12_000 };
+  const pays = async (product: typeof featured) => (await subscriberPromotionPrice(product, userId, market, 0)).priceMinor;
+  assert.equal(await pays(featured), 3_000);
+  await assert.rejects(assertPremiumAdProductAllowed(userId, market, "DEMAND_CAPTURE"), { code: "PREMIUM_ADS_PLAN_REQUIRED" });
+  const subscriptionId = randomUUID();
+  await db.insert(businessSubscriptions).values({ id: subscriptionId, userId, marketId: "JO", planId: go.id, planNameSnapshot: "Go", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "USD", periodDaysSnapshot: 30, pricingVersionSnapshot: 1, entitlementsSnapshot: ["AI_USAGE_BUSINESS_GO"], status: "ACTIVE", idempotencyKey: `sp-${subscriptionId}`, currentPeriodStart: new Date(), currentPeriodEnd: new Date(Date.now() + 86_400_000) });
+  assert.deepEqual([await pays(featured), await pays(demand)], [2_400, 12_000]);
+  await assertPremiumAdProductAllowed(userId, market, "DEMAND_CAPTURE");
+  await db.delete(businessSubscriptions).where(eq(businessSubscriptions.id, subscriptionId));
 });
 
 test("SP-4 «اشترك في Go» with the provider connected opens the review with its confirm button, and the cards carry no quota numbers", async () => {

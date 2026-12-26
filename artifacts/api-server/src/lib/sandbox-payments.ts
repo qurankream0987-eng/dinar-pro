@@ -44,17 +44,19 @@ export async function ensureSandboxPlans(marketId: string, env: Env = process.en
 /** One line at start: what each paid path lacks. Settings and counts only; no secrets, no accounts. */
 export async function reportPaymentReadiness(marketId = "JO") {
   try {
-    const [{ allMarkets }, { businessPlans }, { promotionPaymentAvailability }, { paidExtrasEnabled }, { subscriptionBillingStatus }, { commercialProducts }] = await Promise.all([
-      import("./markets"), import("./business"), import("./promotion-payments"), import("./paid-extras"), import("./subscription-billing"), import("./promotions"),
+    const [{ allMarkets }, { businessPlans }, { promotionPaymentAvailability }, { paidExtrasEnabled }, { subscriptionBillingStatus }, { commercialProducts }, { ensureSandboxAdPrices }, { getCommercialPolicy }, { subscriberDiscountPolicyBps, premiumAdsGateEnabled }] = await Promise.all([
+      import("./markets"), import("./business"), import("./promotion-payments"), import("./paid-extras"), import("./subscription-billing"), import("./promotions"), import("./ads/sandbox-ad-prices"), import("./commercial-policy"), import("./premium-ads-gate"),
     ]);
     const market = (await allMarkets()).find((row) => row.id === marketId);
     if (!market || !subscriptionBillingStatus().connected) return;
     const added = await ensureSandboxPlans(market.id);
+    const adPricesAdded = await ensureSandboxAdPrices(market.id);
     const [plans, ads, products] = await Promise.all([businessPlans(market as any), promotionPaymentAvailability(market as any), commercialProducts(market as any)]);
     logger.info({
       event: "payment_readiness", marketId, sandbox: sandboxPaymentsEnabled(), closedBeforeLegal: paymentsClosedBeforeLegal(market as any),
       plans: plans.map((plan) => `${plan.planCode ?? "LEGACY"}:${plan.priceLabel}`), plansAdded: added,
-      extras: paidExtrasEnabled(), ads: ads.available ? "OPEN" : ads.code, adProducts: products.filter((product) => product.productType !== "DINAR_BUSINESS").length,
+      extras: paidExtrasEnabled(), ads: ads.available ? "OPEN" : ads.code, adProducts: products.filter((product) => product.productType !== "DINAR_BUSINESS").length, adPricesAdded,
+      subscriberAdDiscountPercent: subscriberDiscountPolicyBps((await getCommercialPolicy(market.id)).subscriberPromotionDiscountBps) / 100, subscriberOnlyAds: premiumAdsGateEnabled(),
     }, "Payment readiness");
   } catch (error) {
     logger.warn({ event: "payment_readiness_failed", reason: error instanceof Error ? error.name : "unknown" }, "Payment readiness was not read");

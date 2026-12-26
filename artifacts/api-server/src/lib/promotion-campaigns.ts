@@ -19,7 +19,7 @@
  * each checked again at that moment. A placement that can no longer run is recorded as paid and
  * flagged for refund review; the others run. Nothing is marked refunded without a signed refund.
  */
-import { assertPremiumAdProductAllowed, discountedMinor, subscriberDiscountBps } from "./premium-ads-gate";
+import { alreadySubscriberPrice, assertPremiumAdProductAllowed, discountedMinor, subscriberDiscountBps } from "./premium-ads-gate";
 import { createHash, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
 import {
@@ -378,7 +378,7 @@ export async function quoteCampaign(input: { actorId: string; market: Market; su
     if (!day && days !== product.durationDays) throw fail(400, `مدة «${product.name}» ثابتة: ${daysLabel(product.durationDays)}`, "DAYS_FIXED");
     if (day && (days < product.minDays! || days > product.maxDays!)) throw fail(400, `مدة «${product.name}» بين ${product.minDays} و${product.maxDays} يومًا`, "DAYS_OUT_OF_RANGE");
     const reason = await placementAvailability(product, subject, tx);
-    const priceMinor = discountedMinor(priceFor(product, days), discountBps);
+    const priceMinor = discountedMinor(priceFor(product, days), alreadySubscriberPrice(product.productType) ? 0 : discountBps);
     lines.push({
       productId: product.id,
       placement: product.placement,
