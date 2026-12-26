@@ -178,6 +178,12 @@ test("DEMO-03 VIP stands ahead of any other ad by what was sold, never by weight
   ], 2);
   assert.deepEqual(ranked.map((row) => row.id), ["vip", "featured"]);
   assert.equal(placementTier("SIDEBAR"), placementTier("VIP"));
+  // On its own surface the ad that bought it comes before a visiting VIP, whatever the score.
+  const hero = rankSponsored([
+    { id: "vip", tier: placementTier("VIP", "HERO"), score: 9 },
+    { id: "hero", tier: placementTier("HERO", "HERO"), score: 0.1 },
+  ], 2);
+  assert.deepEqual(hero.map((row) => row.id), ["hero", "vip"]);
 });
 
 test("DEMO-03 trial accounts: an admin's one-time links on the staging Sandbox only, and an order between them", async () => {

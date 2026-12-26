@@ -1,5 +1,5 @@
 /**
- * Acceptance only (lib/sandbox-payments.ts): the ad price table the owner approved on 2026-12-21, written
+ * Acceptance only (lib/sandbox-payments.ts): the ad price table the owner approved on 2026-12-21 and 2026-12-26, written
  * into a JOD market so every row can be tried with Whop's Sandbox. Prices are the registered,
  * non-subscriber ones; Go and Pro pay 20% less (lib/premium-ads-gate.ts), except «روح بِع لي», which only
  * they can buy and whose price here is already theirs. Insert-only: a row an operator set is kept.
@@ -7,7 +7,7 @@
  * Whop collects fixed-price listing ads only. The two bundles are paid from the commercial balance and
  * the per-click budget is deferred (2026-12-22), so those three are recorded disabled.
  */
-import { and, eq, isNull, like } from "drizzle-orm";
+import { and, eq, isNull, like, notLike } from "drizzle-orm";
 import { db, markets, promotionProducts } from "@workspace/db";
 import { categoryIsRestricted, listMarketplaceCategories } from "../marketplace-categories";
 import { sandboxPaymentsEnabled } from "../sandbox-payments";
@@ -26,6 +26,16 @@ export const SANDBOX_AD_PRICES: readonly Row[] = [
   { key: "refresh", type: "REFRESH_LISTING", placement: "REFRESH", days: 1, jod: 1, name: "إعادة نشر — مرة واحدة" },
   { key: "demand-7d", type: "DEMAND_CAPTURE", placement: "DEMAND", days: 7, jod: 4, name: "جاسم روح بِع لي — 7 أيام" },
   { key: "demand-30d", type: "DEMAND_CAPTURE", placement: "DEMAND", days: 30, jod: 12, name: "جاسم روح بِع لي — 30 يومًا" },
+  // Spots approved on 2026-12-26. HERO and SIDEBAR show a product or a store; the last two show a store.
+  { key: "hero-3d", type: "HERO_BANNER", placement: "HERO", days: 3, jod: 5, name: "الواجهة الرئيسية — 3 أيام", subjectKinds: ["LISTING", "STORE"] },
+  { key: "hero-7d", type: "HERO_BANNER", placement: "HERO", days: 7, jod: 10, name: "الواجهة الرئيسية — 7 أيام", subjectKinds: ["LISTING", "STORE"] },
+  { key: "hero-14d", type: "HERO_BANNER", placement: "HERO", days: 14, jod: 18, name: "الواجهة الرئيسية — 14 يومًا", subjectKinds: ["LISTING", "STORE"] },
+  { key: "sidebar-7d", type: "SIDEBAR_AD", placement: "SIDEBAR", days: 7, jod: 4, name: "الشريط الجانبي — 7 أيام", subjectKinds: ["LISTING", "STORE"] },
+  { key: "sidebar-30d", type: "SIDEBAR_AD", placement: "SIDEBAR", days: 30, jod: 12, name: "الشريط الجانبي — 30 يومًا", subjectKinds: ["LISTING", "STORE"] },
+  { key: "store-boost-7d", type: "STORE_BOOST", placement: "STORE_BOOST", days: 7, jod: 6, name: "تعزيز المتجر — 7 أيام", subjectKinds: ["STORE"] },
+  { key: "store-boost-30d", type: "STORE_BOOST", placement: "STORE_BOOST", days: 30, jod: 20, name: "تعزيز المتجر — 30 يومًا", subjectKinds: ["STORE"] },
+  { key: "featured-store-7d", type: "FEATURED_STORE", placement: "FEATURED_STORE", days: 7, jod: 10, name: "المتجر المميز — 7 أيام", subjectKinds: ["STORE"] },
+  { key: "featured-store-30d", type: "FEATURED_STORE", placement: "FEATURED_STORE", days: 30, jod: 30, name: "المتجر المميز — 30 يومًا", subjectKinds: ["STORE"] },
   { key: "refresh-x5", type: "PROMOTION_BUNDLE", placement: "NONE", days: 30, jod: 2, name: "إعادة نشر — 5 مرات", enabled: false, bundleItems: [refreshUnits(5)] },
   { key: "bundle-5-10", type: "PROMOTION_BUNDLE", placement: "NONE", days: 30, jod: 15, name: "5 إعلانات مميزة و10 إعادة نشر", enabled: false, bundleItems: [{ productType: "FEATURED_LISTING", units: 5, durationDays: 7 }, refreshUnits(10)] },
   { key: "search-cpc", type: "SPONSORED_SEARCH", placement: "SPONSORED_SEARCH", days: 1, jod: 1, name: "بحث مموّل — لكل نقرة", enabled: false, chargingMode: "PREPAID_BUDGET", unitChargeMinor: 0.05 },
@@ -50,6 +60,8 @@ export async function ensureSandboxAdPrices(marketId: string, env: NodeJS.Proces
         const id = `sandbox-ad-${key}-${marketId.toLowerCase()}${categoryId ? `-${categoryId}` : ""}`;
         const [sold] = type === "PROMOTION_BUNDLE" ? [] : await tx.select({ id: promotionProducts.id }).from(promotionProducts).where(and(
           eq(promotionProducts.marketId, marketId), eq(promotionProducts.productType, type), eq(promotionProducts.durationDays, days),
+          // The demo market's own rows are never on sale (lib/demo-market.ts), so they do not count as a price.
+          notLike(promotionProducts.id, "demo-ad-%"),
           categoryId ? eq(promotionProducts.categoryId, categoryId) : isNull(promotionProducts.categoryId),
         )).limit(1);
         if (sold) continue;

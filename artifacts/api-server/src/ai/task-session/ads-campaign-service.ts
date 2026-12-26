@@ -26,7 +26,7 @@ import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
 import { listingPromotedOffer, missingOfferMessage, promotedOfferIntent } from "../../lib/ads/promoted-offer.ts";
 import { aiResultSets, aiUiBlocks, businessProfiles, db, listingPromotions, messages, offers, promotionCampaigns, promotionProducts } from "@workspace/db";
 import { AD_PLACEMENT_LABELS } from "../../lib/ads/catalog-cells.ts";
-import { parseListingReference, resolveListingReference } from "../../lib/ads/listing-reference.ts";
+import { parseListingReference, resolveListingReference, stripListingReferenceText } from "../../lib/ads/listing-reference.ts";
 import {
   SLOT_CATALOG_PLACEMENT,
   applyDraftChoice,
@@ -59,7 +59,7 @@ import { changePromotion } from "../../lib/promotions.ts";
 import { promotionPaymentAvailability } from "../../lib/promotion-payments.ts";
 import type { marketFor } from "../../lib/markets.ts";
 import { adsSellerCard, applyAdsCampaignTurn, restoreAdsTurn, type AdsSellerCard } from "./ads-campaign-turn.ts";
-import { adsCampaignAction, normalizeAdsSentence, type AdsConversationAction } from "./ads-conversation-intent.ts";
+import { adsCampaignAction, adsDaysIn, adsSlotIn, normalizeAdsSentence, type AdsConversationAction } from "./ads-conversation-intent.ts";
 import { serializeTaskSession, type TaskActor, type TaskSessionState } from "./task-session.ts";
 import type { ConversationMessageRow } from "./task-session-store.ts";
 import { notBirdCampaign } from "../../lib/ads/bird-exclusion.ts";
@@ -88,6 +88,8 @@ export type AdsTurnOutcome = {
   pendingStop: AdsPendingStop | null;
   card: AdsSellerCard | null;
   refusal: string | null;
+  /** The slot on the card is this turn's own default, not the seller's choice. */
+  slotSuggested?: boolean;
 };
 
 /**
@@ -1383,6 +1385,15 @@ export async function adsCampaignConversationTurn(input: {
   if (resolved.kind === "OPEN") {
     // A named shelf shape already set the type and the subject kind; it is not overwritten here.
     if (!shelfNamed) draft = applyDraftChoice(draft, { kind: "TYPE", campaignType: resolved.campaignType }).draft;
+    // «روّج لهذا المنتج في الواجهة الرئيسية لمدة أسبوع»: the spot and the time said with the product count.
+    const said = stripListingReferenceText(normalizeAdsSentence(input.message));
+    const slotSaid = shelfNamed ? null : adsSlotIn(said);
+    const daysSaid = slotSaid ? adsDaysIn(said) : null;
+    const placementSaid = slotSaid && SLOT_CATALOG_PLACEMENT[slotSaid];
+    if (slotSaid && placementSaid && subjectMayUsePlacement(placementSaid, resolved.campaignType === "STORE" ? "STORE" : "LISTING")) {
+      draft = applyDraftChoice(draft, { kind: "SLOT", slot: slotSaid }).draft;
+      if (daysSaid) draft = applyDraftChoice(draft, { kind: "DAYS", days: daysSaid }).draft;
+    }
     const kind = shelfNamed ? SHELF_PROFILES[shelfNamed].subject : resolved.campaignType === "STORE" ? "STORE" : "LISTING";
     let subjectId = input.subjectId ?? pickedSubjectId ?? null;
     if (!subjectId && kind === "LISTING") {
@@ -1482,6 +1493,8 @@ export async function adsCampaignConversationTurn(input: {
 
   if (resolved.kind === "SLOT") {
     draft = applyDraftChoice(draft, { kind: "SLOT", slot: resolved.slot }).draft;
+    const days = adsDaysIn(stripListingReferenceText(normalizeAdsSentence(input.message)));
+    if (days) draft = applyDraftChoice(draft, { kind: "DAYS", days }).draft;
   }
   if (resolved.kind === "DAYS") {
     draft = applyDraftChoice(draft, { kind: "DAYS", days: resolved.days }).draft;
@@ -1517,6 +1530,7 @@ export async function adsCampaignConversationTurn(input: {
       };
     }
   }
+  const slotSuggested = !draft.slot;
   if (!draft.slot) {
     const preferred: AdSlot[] = ["MAIN", "SIDEBAR", "TOP_BAR"];
     const subjectKind = draft.campaignType === "STORE" ? "STORE" : "LISTING";
@@ -1531,12 +1545,16 @@ export async function adsCampaignConversationTurn(input: {
   // PR-A1c (gap G1): a ready plan on the first turn. With a slot and no duration yet, the shortest
   // duration the approved catalog sells for that slot is preset, said as a suggestion the seller can
   // change. The price still comes from the catalog row for that duration; nothing is bought here.
-  if (draft.slot && draft.days === null && draft.subjectId) {
-    const placement = SLOT_CATALOG_PLACEMENT[draft.slot];
+  // The same when the seller moves to a spot that does not sell the duration they had.
+  const daysNamed = adsDaysIn(stripListingReferenceText(normalizeAdsSentence(input.message))) !== null;
+  if (draft.slot && draft.subjectId && (draft.days === null || (resolved.kind === "SLOT" && !daysNamed))) {
+    const placement = draft.slot === "SHELF" ? (draft.shelfPlacement ?? null) : SLOT_CATALOG_PLACEMENT[draft.slot];
     const rows = catalog.filter((row) => row.placement === placement && row.available);
     const periods = rows.filter((row) => row.pricingUnit === "PERIOD" && !row.perClickMinor).map((row) => row.durationDays);
     const byDay = rows.find((row) => row.pricingUnit === "DAY" || Boolean(row.perClickMinor));
-    const suggested = periods.length
+    const suggested = draft.days !== null && (byDay || !periods.length || periods.includes(draft.days))
+      ? null
+      : periods.length
       ? Math.min(...periods)
       : byDay
         ? Math.min(Math.max(7, byDay.minDays ?? 1), byDay.maxDays ?? 7)
@@ -1864,6 +1882,7 @@ export async function adsCampaignConversationTurn(input: {
     taskSession: serializeTaskSession(turn.state),
     pendingStop: null,
     card,
+    slotSuggested,
     refusal: null,
   };
 }

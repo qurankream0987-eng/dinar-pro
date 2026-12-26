@@ -381,14 +381,14 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
       // Hero and sidebar show the product image: a listing without a photo is not shown there.
       if (!listingImage(row.offer.data as { imageUrl?: unknown; imageUrls?: unknown })) continue;
-      const campaign = representativeCampaign(campaigns, row.offer.id);
+      const campaign = representativeCampaign(campaigns, row.offer.id, input.placement);
       if (!campaign) continue;
       scored.push({
         id: `l:${row.offer.id}`,
         kind: "LISTING",
         listingId: row.offer.id,
         promotionId: campaign.id,
-        tier: placementTier(campaign.placementSnapshot),
+        tier: placementTier(campaign.placementSnapshot, input.placement),
         score: sponsoredScore({
           organicIndex: 0,
           priorityWeight: campaign.priorityWeightSnapshot,
@@ -408,7 +408,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       kind: "STORE",
       listingId: row.businessId,
       promotionId: row.id,
-      tier: placementTier(row.placementSnapshot),
+      tier: placementTier(row.placementSnapshot, input.placement),
       score: sponsoredScore({ organicIndex: 0, priorityWeight: row.priorityWeightSnapshot, unitChargeMinor: null, minorUnitScale: input.market.minorUnitScale, hasImage: false, descriptionLength: profile.description.length }),
     });
   if (!scored.length) return { cards: [], context: contextCategory ? "CONVERSATION" : "MARKET", reason: "NO_ELIGIBLE" };
