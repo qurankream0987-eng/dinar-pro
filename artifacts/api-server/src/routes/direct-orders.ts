@@ -8,7 +8,7 @@ import { logger } from "../lib/logger";
 import { forgetOrderDetails, saveOrderDetails, setAutoAccept } from "../lib/order-preferences";
 import { marketFor } from "../lib/markets";
 import { DIRECT_STEPS, afterAcceptance, afterStandingAcceptance, arrangeDelivery, assertDirectOrders, buyerPhoneOf, cliqAliasOf, directKey, directOrderCard, directOrderForm, directOrderStep, needsAddress, orderOfCard, orderableListing, ordersAwaitingSeller, sellerCliq, shareCliq, standingAcceptance } from "../lib/direct-orders";
-import { DRIVER_ACTIONS, answerJob, cancelCarrier, carrierOptions, driverJobs, requestCarrier } from "../lib/order-delivery";
+import { DRIVER_ACTIONS, answerJob, cancelCarrier, carrierOptions, carrierQuote, driverJobs, requestCarrier } from "../lib/order-delivery";
 import { placeDirectOrder, runOrderAction } from "./marketplace";
 
 const router = Router();
@@ -129,13 +129,20 @@ router.post("/direct-orders/:id/cliq", open, requireAuth, async (req, res) => {
 // ─── Delivery inside the order (lib/order-delivery) ─────────────────────────
 const AddressBody = z.object({ city: text(100).min(2), area: text(100).min(2), details: text(300).min(3) }).strict();
 
+const Answers = z.record(z.string().max(120), text(200)).refine((answers) => Object.keys(answers).length <= 6);
+
+router.post("/direct-orders/:id/carriers/quote", open, requireAuth, async (req, res) => {
+  const body = z.object({ option: z.string().regex(/^c:[A-Za-z0-9-]{8,80}$/), answers: Answers, city: text(100).optional(), area: text(100).optional() }).strict().parse(req.body);
+  res.json(await carrierQuote({ ...(await target(req)), ...body }));
+});
+
 router.get("/direct-orders/:id/carriers", open, requireAuth, async (req, res) => {
   const { city, area } = z.object({ city: text(100).optional(), area: text(100).optional() }).strict().parse(req.query);
   res.json(await carrierOptions({ ...(await target(req)), ...(city && area ? { city, area } : {}) }));
 });
 
 router.post("/direct-orders/:id/carrier", open, requireAuth, async (req, res) => {
-  const body = z.object({ option: z.string().regex(/^[cd]:[A-Za-z0-9-]{8,80}$/), address: AddressBody.optional() }).strict().parse(req.body);
+  const body = z.object({ option: z.string().regex(/^[cd]:[A-Za-z0-9-]{8,80}$/), address: AddressBody.optional(), answers: Answers.optional() }).strict().parse(req.body);
   const order = await target(req);
   await requestCarrier({ ...order, ...body });
   res.status(201).json(await directOrderCard(order));

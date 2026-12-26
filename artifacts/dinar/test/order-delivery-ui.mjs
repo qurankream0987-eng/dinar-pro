@@ -70,6 +70,7 @@ try {
   await buyer.page.getByTestId("direct-order-area").last().fill("الجبيهة");
   await buyer.page.getByTestId("direct-order-details").last().fill("شارع الاختبار 5");
   await buyer.page.getByTestId("direct-order-phone").last().fill("0790000555");
+  await buyer.page.getByTestId("direct-order-remember").last().click();
   await shot(buyer, "1-buyer-form");
   await tap(buyer, "direct-order-submit");
   await see(buyer, /بانتظار (?:قبول )?البائع/u);
@@ -77,13 +78,13 @@ try {
   await home(seller);
   await tap(seller, "new-order-open");
   await tap(seller, "direct-order-accept");
-  await tap(seller, "order-carrier-open");
-  const option = seller.page.getByTestId("order-carrier-option").last();
-  await option.waitFor({ timeout: 30_000 });
-  await option.click();
-  await seller.widths("seller picks a driver", seller.page.getByTestId("order-carrier-send").last(), [320, 390]);
+  // Jassim suggests the driver with a known fee by itself; one tap asks him.
+  const suggested = seller.page.getByTestId("order-carrier-suggested").last();
+  await suggested.waitFor({ timeout: 30_000 });
+  assert.match(await suggested.innerText(), /يقترح جاسم: سائق التوصيل/u);
+  await seller.widths("a suggested driver", seller.page.getByTestId("order-carrier-suggested-send").last(), [320, 390]);
   await shot(seller, "2-seller-carriers");
-  await tap(seller, "order-carrier-send");
+  await tap(seller, "order-carrier-suggested-send");
   await see(seller, /بانتظار رده/u);
   steps.push("seller accepted and asked a driver");
   await carry("3-delivered");
@@ -107,14 +108,13 @@ try {
   await tap(seller, "direct-order-accept");
   await seller.page.getByTestId("direct-order-accept").waitFor({ state: "detached" });
   await buyer.page.reload();
-  await tap(buyer, "order-carrier-open");
-  await buyer.page.getByTestId("carrier-city").fill("عمان");
-  await buyer.page.getByTestId("carrier-area").fill("الجبيهة");
+  await see(buyer, /يصلك إلى: عمان، الجبيهة/u);
+  await tap(buyer, "carrier-place-change");
   await buyer.page.getByTestId("carrier-details").fill("شارع الاختبار 5");
   await tap(buyer, "carrier-place-next");
-  await tap(buyer, "order-carrier-option");
+  await buyer.page.getByTestId("order-carrier-suggested").last().waitFor({ timeout: 30_000 });
   await shot(buyer, "5-buyer-carriers");
-  await tap(buyer, "order-carrier-send");
+  await tap(buyer, "order-carrier-suggested-send");
   await see(buyer, /بانتظار رده/u);
   await carry("6-collected");
   await home(seller);
@@ -123,6 +123,29 @@ try {
   await tap(seller, "direct-order-money");
   await see(seller, /اكتمل|تمت الصفقة/u);
   steps.push("a collected order brought by the buyer's driver: completed");
+
+  // 3. A delivery company connected through Connect: it asks for the weight, prices it, and is followed.
+  await buyer.newConversation();
+  await buyer.say(`ابحث عن طقم فناجين ${env.OD_TOKEN}`);
+  await buyer.say("اشتري الأول");
+  await tap(buyer, "direct-order-submit");
+  await see(buyer, /بانتظار (?:قبول )?البائع/u);
+  await home(seller);
+  await tap(seller, "new-order-open");
+  await tap(seller, "direct-order-accept");
+  await tap(seller, "order-carrier-open");
+  await seller.page.getByTestId("order-carrier-option").filter({ hasText: "شركة السهم للشحن" }).last().click();
+  assert.equal(await seller.page.getByTestId("order-carrier-send").last().isDisabled(), true, "the weight is needed first");
+  await seller.page.getByTestId("order-carrier-ask").last().fill("3");
+  await tap(seller, "order-carrier-quote-ask");
+  await see(seller, /السعر 1\.500 JOD، المدة 40 دقيقة/u);
+  await seller.widths("a company's questions", seller.page.getByTestId("order-carrier-send").last(), [320, 390]);
+  await shot(seller, "7-company-questions");
+  await tap(seller, "order-carrier-send");
+  await see(seller, "TRK-77");
+  await see(seller, /وصل الطلب إلى الشركة/u);
+  await shot(seller, "8-company-tracking");
+  steps.push("a connected company priced, received and is followed");
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);
   for (const [label, page] of Object.entries(pages)) await page.screenshot({ path: `${env.OD_SHOTS}/failure-${label}.png` }).catch(() => {});

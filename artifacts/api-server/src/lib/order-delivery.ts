@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { connectTools, db, dealPaymentAgreements, driverProfiles, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
-import { slotOf, type ConnectCapabilityProfile } from "../connect/capability-profile";
+import { SLOT_LABELS, slotOf, type ConnectCapabilityProfile } from "../connect/capability-profile";
 import { openConnectProfiles } from "../connect/intent-router";
 import { customerToolsOf, quoteLine } from "../connect/request-flow";
 import type { ConnectNetwork } from "../connect/network";
@@ -23,7 +23,8 @@ import { listingPublicPhones, publicPhoneOf } from "./publication-requirements";
 import { logger } from "./logger";
 import type { marketFor } from "./markets";
 import { enterHandoverCode, type CodeOutcome } from "./order-closure";
-import { announceOrder, announceOrderChange } from "./order-events";
+import { announceCarrierAnswer, announceCarrierAsked, announceOrder, announceOrderChange } from "./order-events";
+import { savedOrderDetails } from "./order-preferences";
 import { OPEN_DELIVERY, closeDeliveryLink } from "./order-delivery-end";
 import { driverProfileFor, driverWorkBlock, VEHICLE_LABELS, type VehicleType } from "./driver";
 
@@ -36,13 +37,16 @@ export const ANSWER_MS = 30 * 60_000;
 const SYNC_MS = 60_000;
 const MAX_COMPANIES = 5;
 const MAX_DRIVERS = 6;
+const MAX_ASKS = 6;
 
 /** Tests hand in a stubbed network; the server uses the guarded one. */
 let testNetwork: ConnectNetwork | undefined;
 export const setOrderDeliveryNetworkForTests = (network: ConnectNetwork | undefined) => { testNetwork = network; };
 const connect = () => (testNetwork ? { network: testNetwork, live: true } : {});
 
-export type CarrierOption = { id: string; kind: "DRIVER" | "LINK" | "SYSTEM"; name: string; note: string | null; fee: string | null };
+export type CarrierOption = { id: string; kind: "DRIVER" | "LINK" | "SYSTEM"; name: string; note: string | null; fee: string | null; asks: CarrierAsk[]; quotes?: boolean };
+/** One thing a company needs that the order does not hold; the person writes it in the card. */
+export type CarrierAsk = { key: string; label: string; type: "text" | "number"; choices: string[] | null };
 
 type Trip = { order: Order; role: "BUYER" | "SELLER"; title: string; pickup: DeliveryPlace; dropoff: DeliveryPlace | null; collect: string | null; buyerName: string };
 
@@ -79,28 +83,32 @@ const lineOf = (place: DeliveryPlace) => [place.city, place.area, place.details]
  * Pure: one company's arguments from the order. `full` adds the written address, the numbers and the
  * buyer's name, sent only when the person chose this company; a quote is asked with the areas alone.
  */
-type ArgumentSchema = { type?: string; enum?: unknown[]; properties?: Record<string, ArgumentSchema>; required?: string[] };
+type ArgumentSchema = { type?: string | string[]; title?: string; description?: string; enum?: unknown[]; properties?: Record<string, ArgumentSchema>; required?: string[] };
 export function carrierArguments(
   schema: ArgumentSchema,
   trip: { title: string; quantity: number; pickup: DeliveryPlace; dropoff: DeliveryPlace; collect: string | null; buyerName: string },
   full: boolean,
-): { args: Record<string, unknown>; missing: string[] } {
+  /** What the person wrote for a company's own questions; read only where the order holds nothing. */
+  answers: Record<string, string> = {},
+  path = "",
+): { args: Record<string, unknown>; missing: string[]; asks: (CarrierAsk | null)[] } {
   const area = (place: DeliveryPlace) => [place.city, place.area].filter(Boolean).join("، ");
   const where = (place: DeliveryPlace) => (full ? lineOf(place) : area(place));
   const args: Record<string, unknown> = {};
   const missing: string[] = [];
+  const asks: (CarrierAsk | null)[] = [];
   for (const [name, spec] of Object.entries(schema.properties ?? {})) {
     // An API's request body is one object argument: its own fields are filled the same way.
     if (spec?.properties) {
-      const inner = carrierArguments(spec, trip, full);
+      const inner = carrierArguments(spec, trip, full, answers, `${path}${name}.`);
       if (Object.keys(inner.args).length) args[name] = inner.args;
-      if (schema.required?.includes(name)) missing.push(...inner.missing);
+      if (schema.required?.includes(name)) { missing.push(...inner.missing); asks.push(...inner.asks); }
       continue;
     }
     const slot = slotOf(name);
     const from = /pick_?up|origin|sender|from|seller/i.test(name);
     const place = from ? trip.pickup : trip.dropoff;
-    const value = /phone|mobile/i.test(name) ? (full ? place.phone : null)
+    const value = SECRET.test(name) ? null : /phone|mobile/i.test(name) ? (full ? place.phone : null)
       : /(?:cod|collect|cash)/i.test(name) ? (full && trip.collect ? trip.collect.split(" ")[0] : null)
         : /lat|lng|lon(?:g|$)/i.test(name) ? null
           : /city/i.test(name) ? place.city
@@ -111,12 +119,48 @@ export function carrierArguments(
                     : slot === "QUANTITY" ? trip.quantity
                       : slot === "ITEM" || slot === "DETAILS" ? `${trip.title}${trip.quantity > 1 ? ` × ${trip.quantity}` : ""}`
                         : null;
-    if (value === null || value === undefined || value === "") continue;
-    if (spec?.enum && !spec.enum.includes(value)) continue;
-    if (spec?.type === "number" || spec?.type === "integer") { if (Number.isFinite(Number(value))) args[name] = Number(value); }
-    else if (!spec?.type || spec.type === "string") args[name] = String(value);
+    let typed = typedValue(spec, value);
+    if (typed === undefined && schema.required?.includes(name)) {
+      const ask = askFor(name, `${path}${name}`, spec);
+      typed = ask ? typedValue(spec, answers[ask.key] ?? answers[name]) : undefined;
+      if (typed === undefined) asks.push(ask);
+    }
+    if (typed !== undefined) args[name] = typed;
   }
-  return { args, missing: [...missing, ...(schema.required ?? []).filter((name) => args[name] === undefined && !schema.properties?.[name]?.properties)] };
+  return { args, asks, missing: [...missing, ...(schema.required ?? []).filter((name) => args[name] === undefined && !schema.properties?.[name]?.properties)] };
+}
+
+const typeOf = (spec: ArgumentSchema | undefined) => (Array.isArray(spec?.type) ? spec.type.find((type) => type !== "null") : spec?.type);
+function typedValue(spec: ArgumentSchema | undefined, value: unknown): string | number | undefined {
+  if (value === null || value === undefined || value === "") return undefined;
+  if (spec?.enum) return spec.enum.find((item): item is string | number => (typeof item === "string" || typeof item === "number") && String(item) === String(value));
+  const type = typeOf(spec);
+  if (type === "number" || type === "integer") {
+    const number = Number(String(value).trim().replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace("٫", "."));
+    return Number.isFinite(number) && (type === "number" || Number.isInteger(number)) ? number : undefined;
+  }
+  return !type || type === "string" ? String(value) : undefined;
+}
+
+const ASK_LABELS: [RegExp, string][] = [
+  [/weight/i, "وزن الطرد بالكيلوغرام"], [/dimension|size|volume/i, "حجم الطرد"], [/length/i, "الطول"], [/width/i, "العرض"], [/height/i, "الارتفاع"],
+  [/vehicle/i, "نوع المركبة"], [/package|parcel/i, "نوع الطرد"], [/e?mail/i, "البريد الإلكتروني"], [/value|price|amount/i, "قيمة الطرد"], [/fragile/i, "هل الطرد قابل للكسر؟"],
+  [/date|time|schedule/i, "الموعد"], [/floor/i, "الطابق"], [/building/i, "رقم البناية"], [/street/i, "الشارع"], [/post|zip/i, "الرمز البريدي"], [/service/i, "نوع الخدمة"], [/note|instruction|comment/i, "ملاحظة للموصّل"],
+];
+/** Never asked: a secret is not the customer's to give, and nobody writes coordinates by hand. */
+const SECRET = /pass(?:word|code)|secret|token|api_?key|\bpin\b|cvv|card|iban|account/i;
+const COORDINATE = /latitude|longitude|(?:^|_|pickup|dropoff|origin|destination)(?:lat|lng|lon|long)$/i;
+/** Pure: the question for one required field, or null when a person cannot answer it. */
+function askFor(name: string, key: string, spec: ArgumentSchema | undefined): CarrierAsk | null {
+  const type = typeOf(spec);
+  if (SECRET.test(name) || COORDINATE.test(name) || (type && !["string", "number", "integer"].includes(type))) return null;
+  const choices = spec?.enum?.filter((item) => typeof item === "string" || typeof item === "number").map((item) => String(item).slice(0, 80)) ?? null;
+  if (choices && (!choices.length || choices.length > 50)) return null;
+  // The company's own words are shown as plain text, flattened and short.
+  const own = String(spec?.title ?? spec?.description ?? "").replace(/https?:\S+/giu, "").replace(/\s+/gu, " ").trim().slice(0, 80);
+  const slot = slotOf(name);
+  const label = (/[\u0600-\u06ff]/u.test(own) && own) || ASK_LABELS.find(([pattern]) => pattern.test(name))?.[1] || (slot && SLOT_LABELS[slot]) || own || name.replace(/[_-]+/g, " ");
+  return { key, label, type: type === "number" || type === "integer" ? "number" : "text", choices };
 }
 
 const ASKS = ["CREATE", "BOOK", "SCHEDULE"] as const;
@@ -128,25 +172,31 @@ async function companyTools(partnerId: string) {
   return { tools, write, manual: (row?.operation as { protocol?: string } | null)?.protocol === "MANUAL" };
 }
 
+/** The company's own price and time for this trip, when everything its quote needs is known. */
+async function quoteOf(company: NonNullable<Awaited<ReturnType<typeof companyTools>>>, trip: Trip, actorId: string, market: Market, dropoff: DeliveryPlace, answers: Record<string, string> = {}): Promise<string | null> {
+  const reader = company.tools.find((tool) => tool.capability === "READ" && tool.integrationId === company.write.integrationId);
+  if (!reader) return null;
+  const read = carrierArguments(reader.schema, { title: trip.title, quantity: trip.order.quantity, buyerName: "", collect: null, pickup: trip.pickup, dropoff }, false, answersByName(answers));
+  if (read.missing.length) return null;
+  const result = await callConnectTool({ actorId, market, integrationId: reader.integrationId, toolName: reader.name, arguments: read.args, ...connect() }).catch(() => null);
+  return result?.status === "EXECUTED" ? quoteLine(result.result.data) : null;
+}
+/** The quote may name a field of the request without the object around it («body.weight» → «weight»). */
+const answersByName = (answers: Record<string, string>) => ({ ...Object.fromEntries(Object.entries(answers).map(([key, value]) => [key.split(".").at(-1)!, value])), ...answers });
+
 async function companyOptions(profiles: ConnectCapabilityProfile[], trip: Trip, actorId: string, market: Market, dropoff: DeliveryPlace | null): Promise<CarrierOption[]> {
   const options = await Promise.all(profiles.slice(0, MAX_COMPANIES).map(async (profile): Promise<CarrierOption | null> => {
     const company = await companyTools(profile.partnerId);
     if (!company) return null;
     const { tools, write, manual } = company;
-    if (manual) return { id: `c:${profile.partnerId}`, kind: "LINK", name: profile.businessName, note: null, fee: null };
-    // Judged with every value present: a company that needs something Jassim does not hold is not offered.
+    if (manual) return { id: `c:${profile.partnerId}`, kind: "LINK", name: profile.businessName, note: null, fee: null, asks: [] };
+    // Judged with every value present: what is still missing is asked for in the card. A company that
+    // needs something a person cannot write there is not offered.
     const whole = { title: trip.title, quantity: trip.order.quantity, buyerName: trip.buyerName || "-", collect: trip.collect ?? "0", pickup: trip.pickup, dropoff: { city: "-", area: "-", details: "-", ...dropoff, phone: "-" } };
-    if (carrierArguments(write.schema, whole, true).missing.length) return null;
-    let fee: string | null = null;
-    const reader = tools.find((tool) => tool.capability === "READ" && tool.integrationId === write.integrationId);
-    if (reader && dropoff) {
-      const read = carrierArguments(reader.schema, { ...whole, dropoff }, false);
-      if (!read.missing.length) {
-        const result = await callConnectTool({ actorId, market, integrationId: reader.integrationId, toolName: reader.name, arguments: read.args, ...connect() }).catch(() => null);
-        if (result?.status === "EXECUTED") fee = quoteLine(result.result.data);
-      }
-    }
-    return { id: `c:${profile.partnerId}`, kind: "SYSTEM", name: profile.businessName, note: null, fee };
+    const { missing, asks } = carrierArguments(write.schema, whole, true);
+    if (asks.length < missing.length || asks.length > MAX_ASKS || asks.includes(null)) return null;
+    const fee = dropoff ? await quoteOf(company, trip, actorId, market, dropoff) : null;
+    return { id: `c:${profile.partnerId}`, kind: "SYSTEM", name: profile.businessName, note: null, fee, asks: asks as CarrierAsk[], ...(!fee && asks.length && tools.some((tool) => tool.capability === "READ" && tool.integrationId === write.integrationId) ? { quotes: true } : {}) };
   }));
   return options.filter((option): option is CarrierOption => option !== null);
 }
@@ -169,7 +219,23 @@ async function driverOptions(trip: Trip, declined: string[]): Promise<CarrierOpt
       id: `d:${profile.id}`, kind: "DRIVER" as const, name: profile.companyName ?? name,
       note: [profile.companyName ? "شركة توصيل" : profile.vehicleType ? VEHICLE_LABELS[profile.vehicleType as VehicleType] : null, profile.workingHoursNote].filter(Boolean).join(" · ") || null,
       fee: profile.deliveryPriceNote,
+      asks: [],
     }));
+}
+
+/** Pure: the first number of a written fee, for ordering only («السعر 3.000 JOD» → 3). */
+const feeNumber = (fee: string | null) => {
+  const found = /\d+(?:[.,]\d+)?/.exec(String(fee ?? "").replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit))).replace("٫", "."));
+  return found ? Number(found[0].replace(",", ".")) : null;
+};
+/** Pure: who can be asked now at a known fee first, the lowest first; the rest keep their order. */
+export function suggestCarrier(options: CarrierOption[]): { options: CarrierOption[]; suggested: { id: string; reason: string } | null } {
+  const rank = (option: CarrierOption) => (option.asks.length ? null : feeNumber(option.fee));
+  const sorted = [...options].sort((a, b) => (rank(a) ?? Infinity) === (rank(b) ?? Infinity) ? 0 : (rank(a) ?? Infinity) - (rank(b) ?? Infinity));
+  const [first] = sorted;
+  if (!first) return { options: sorted, suggested: null };
+  const priced = sorted.filter((option) => rank(option) !== null).length;
+  return { options: sorted, suggested: { id: first.id, reason: priced > 1 ? "أقل أجرة معلنة بين المتاحين" : priced === 1 ? "أجرته معلنة" : first.kind === "DRIVER" ? "متاح ويخدم مكان الاستلام" : "شركة تستقبل الطلب الآن" } };
 }
 
 /** An unanswered request frees the order for another carrier after half an hour. */
@@ -191,17 +257,26 @@ async function ownOrder(actorId: string, orderId: string, market: Market): Promi
 
 const deliveriesOf = (orderId: string) => db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, orderId)).orderBy(desc(orderDeliveries.createdAt)).limit(20);
 
-export async function carrierOptions(input: { actorId: string; orderId: string; market: Market; city?: string; area?: string }) {
+export async function carrierOptions(input: { actorId: string; orderId: string; market: Market; city?: string; area?: string; only?: string }) {
   const trip = await tripOf(await ownOrder(input.actorId, input.orderId, input.market), input.actorId, input.market);
   if (!trip) throw fail(409, "لا يحتاج هذا الطلب موصّلًا الآن.", "NO_DELIVERY_NEEDED");
   const past = await deliveriesOf(input.orderId);
   const dropoff = trip.dropoff ?? (input.city && input.area ? { city: input.city, area: input.area } : null);
-  const profiles = (await openConnectProfiles(input.market.id).catch((): ConnectCapabilityProfile[] => [])).filter((profile) => profile.kindHint.kind === "DELIVERY" && !past.some((row) => row.partnerId === profile.partnerId && row.status !== "CANCELLED"));
+  const profiles = (await openConnectProfiles(input.market.id).catch((): ConnectCapabilityProfile[] => [])).filter((profile) => profile.kindHint.kind === "DELIVERY" && (!input.only || input.only === `c:${profile.partnerId}`) && !past.some((row) => row.partnerId === profile.partnerId && row.status !== "CANCELLED"));
   const [companies, drivers] = await Promise.all([
     companyOptions(profiles, trip, input.actorId, input.market, dropoff),
     driverOptions(trip, past.filter((row) => ["DECLINED", "EXPIRED"].includes(row.status)).map((row) => row.driverId ?? "")),
   ]);
-  return { payer: trip.role, collect: trip.collect, options: [...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers] };
+  return { payer: trip.role, collect: trip.collect, ...suggestCarrier([...companies.filter((option) => option.kind === "SYSTEM"), ...companies.filter((option) => option.kind === "LINK"), ...drivers]) };
+}
+
+/** The company's price once the person has answered what it asks; nothing is ordered. */
+export async function carrierQuote(input: { actorId: string; orderId: string; market: Market; option: string; answers: Record<string, string>; city?: string; area?: string }) {
+  const trip = await tripOf(await ownOrder(input.actorId, input.orderId, input.market), input.actorId, input.market);
+  const dropoff = trip?.dropoff ?? (input.city && input.area ? { city: input.city, area: input.area } : null);
+  const open = (await openConnectProfiles(input.market.id)).some((profile) => profile.kindHint.kind === "DELIVERY" && input.option === `c:${profile.partnerId}`);
+  const company = trip && dropoff && open ? await companyTools(input.option.slice(2)) : null;
+  return { fee: company && !company.manual ? await quoteOf(company, trip!, input.actorId, input.market, dropoff!, input.answers) : null };
 }
 
 /** The company's own references, for asking it about the status later; nothing else of its answer is kept. */
@@ -211,18 +286,19 @@ export function receiptOf(data: unknown): Record<string, string | number> {
 }
 
 /** The person's own tap: this carrier, this order, everything read again on the server. */
-export async function requestCarrier(input: { actorId: string; orderId: string; market: Market; option: string; address?: { city: string; area: string; details: string } }) {
+export async function requestCarrier(input: { actorId: string; orderId: string; market: Market; option: string; address?: { city: string; area: string; details: string }; answers?: Record<string, string> }) {
   await expireStale(input.orderId);
   const trip = await tripOf(await ownOrder(input.actorId, input.orderId, input.market), input.actorId, input.market);
   if (!trip) throw fail(409, "لا يمكن طلب التوصيل في حالة الطلب الحالية.", "NO_DELIVERY_NEEDED");
   const buyerPhone = publicPhoneOf(String((trip.order.data as any).direct.buyerPhone ?? ""), input.market.id)?.e164 ?? null;
   const dropoff = trip.dropoff ?? (input.address ? { ...input.address, phone: buyerPhone } : null);
   if (!dropoff) throw fail(400, "اكتب عنوان التوصيل.", "ADDRESS_REQUIRED");
-  const { options } = await carrierOptions({ ...input, city: dropoff.city, area: dropoff.area });
+  const { options } = await carrierOptions({ ...input, city: dropoff.city, area: dropoff.area, only: input.option });
   const chosen = options.find((option) => option.id === input.option);
   if (!chosen) throw fail(409, "لم يعد هذا الموصّل متاحًا. اختر غيره.", "CARRIER_UNAVAILABLE");
   const target = input.option.slice(2);
   const id = randomUUID();
+  const answers = input.answers ?? {};
   const base = { id, orderId: trip.order.id, marketId: input.market.id, kind: chosen.kind, carrierName: chosen.name, requestedBy: input.actorId, payer: trip.role, feeNote: chosen.fee, pickup: trip.pickup, dropoff };
   const insert = async (values: Partial<typeof orderDeliveries.$inferInsert>) => {
     try {
@@ -240,15 +316,18 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
   if (chosen.kind === "DRIVER") {
     const [profile] = await db.select({ userId: driverProfiles.userId }).from(driverProfiles).where(eq(driverProfiles.id, target));
     await insert({ driverId: profile!.userId });
+    announceCarrierAsked(trip.order.id, { userId: profile!.userId });
     return;
   }
   const company = await companyTools(target);
   if (!company) throw fail(409, "لم تعد الشركة متاحة. اختر غيرها.", "CARRIER_UNAVAILABLE");
   // A link shows the areas until the company accepts; the address then comes from this row.
   const facts = { title: trip.title, quantity: trip.order.quantity, pickup: trip.pickup, dropoff, collect: trip.collect, buyerName: trip.buyerName };
-  const { args } = company.manual
-    ? { args: { details: `توصيل: ${trip.title}`, ...(company.write.schema.properties?.quantity ? { quantity: Math.min(trip.order.quantity, 99) } : {}), pickup: lineOf({ ...trip.pickup, details: null }), dropoff: lineOf({ ...dropoff, details: null }) } as Record<string, unknown> }
-    : carrierArguments(company.write.schema, facts, true);
+  const { args, asks } = company.manual
+    ? { args: { details: `توصيل: ${trip.title}`, ...(company.write.schema.properties?.quantity ? { quantity: Math.min(trip.order.quantity, 99) } : {}), pickup: lineOf({ ...trip.pickup, details: null }), dropoff: lineOf({ ...dropoff, details: null }) } as Record<string, unknown>, asks: [] }
+    : carrierArguments(company.write.schema, facts, true, answers);
+  if (asks.length) throw fail(400, `تحتاج ${chosen.name}: ${asks.map((ask) => ask?.label ?? "بيانات لا نملكها").join("، ")}.`, "CARRIER_NEEDS");
+  if (!base.feeNote && !company.manual && Object.keys(answers).length) base.feeNote = await quoteOf(company, trip, input.actorId, input.market, dropoff, answers);
   await insert({ partnerId: target, integrationId: company.write.integrationId });
   try {
     const call = await callConnectTool({ actorId: input.actorId, market: input.market, integrationId: company.write.integrationId, toolName: company.write.name, arguments: args, ...connect() });
@@ -257,8 +336,9 @@ export async function requestCarrier(input: { actorId: string; orderId: string; 
     if (done.status !== "EXECUTED") throw fail(502, "لم تستقبل الشركة الطلب. اختر غيرها.", "CARRIER_REFUSED");
     const data = done.result.data as { requestId?: string } | null;
     await db.update(orderDeliveries)
-      .set(company.manual ? { manualRequestId: data?.requestId ?? null } : { receipt: receiptOf(data), syncedAt: new Date() })
+      .set(company.manual ? { manualRequestId: data?.requestId ?? null } : { receipt: receiptOf(data), syncedAt: new Date(), ...(base.feeNote ? {} : { feeNote: quoteLine(data) }) })
       .where(eq(orderDeliveries.id, id));
+    announceCarrierAsked(trip.order.id, { partnerId: target });
   } catch (error) {
     await db.update(orderDeliveries).set({ status: "DECLINED", updatedAt: new Date() }).where(eq(orderDeliveries.id, id));
     if ((error as { expose?: boolean }).expose && (error as { code?: string }).code === "CARRIER_REFUSED") throw error;
@@ -312,6 +392,11 @@ async function syncSystem(row: Row, market: Market): Promise<Row> {
   return updated ?? row;
 }
 
+const trackingOf = (receipt: Row["receipt"]) => {
+  const found = Object.entries(receipt ?? {}).find(([key]) => /track.*(?:number|id|code|no)$|awb|^tracking$/i.test(key));
+  return found ? String(found[1]).slice(0, 60) : null;
+};
+
 /** What both parties see about the carrier in the order card. */
 export async function carrierView(input: { actorId: string; order: Order; market: Market }) {
   if (!["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED", "COMPLETED"].includes(input.order.status)) return null;
@@ -320,6 +405,7 @@ export async function carrierView(input: { actorId: string; order: Order; market
   const row = latest ? await syncSystem(latest, input.market) : undefined;
   const current = row && [...OPEN_DELIVERY, "DELIVERED"].includes(row.status) ? row : null;
   const trip = current ? null : await tripOf(input.order, input.actorId, input.market);
+  const saved = trip && !trip.dropoff ? await savedOrderDetails(input.actorId) : null;
   let phone = null;
   if (current?.driverId && ["ACCEPTED", "ON_THE_WAY"].includes(current.status)) {
     const profile = await driverProfileFor(current.driverId, input.market.id);
@@ -328,10 +414,12 @@ export async function carrierView(input: { actorId: string; order: Order; market
   return {
     canRequest: Boolean(trip),
     needsAddress: Boolean(trip && !trip.dropoff),
+    /** The buyer's own saved address, so a carrier can be suggested without typing. */
+    place: saved?.city && saved.area && saved.details ? { city: saved.city, area: saved.area, details: saved.details } : null,
     /** Why the last one did not work out, so the person knows to choose again. */
     missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status } : null,
     current: current
-      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, phone, canCancel: current.requestedBy === input.actorId && ["REQUESTED", "ACCEPTED"].includes(current.status) }
+      ? { name: current.carrierName, kind: current.kind, status: current.status, fee: current.feeNote, payer: current.payer, tracking: trackingOf(current.receipt), phone, canCancel: current.requestedBy === input.actorId && ["REQUESTED", "ACCEPTED"].includes(current.status) }
       : null,
   };
 }
@@ -376,6 +464,8 @@ async function move(row: Row, to: "ACCEPTED" | "DECLINED" | "ON_THE_WAY" | "CANC
   const [updated] = await db.update(orderDeliveries).set({ status: to, updatedAt: new Date() }).where(and(eq(orderDeliveries.id, row.id), inArray(orderDeliveries.status, FROM[to]!))).returning();
   if (!updated) throw fail(409, "تغيّرت حالة التوصيل. حدّث البطاقة.", "DELIVERY_CHANGED");
   if (to === "ON_THE_WAY") announceOrder(row.orderId, "picked_up", actorId);
+  // A company's link already tells whoever asked; the driver's answer is told here.
+  else if (row.kind === "DRIVER" && to !== "CANCELLED") announceCarrierAnswer(row.orderId, row.requestedBy, to);
 }
 
 /** The buyer's code, entered by whoever carried the order. A wrong try is kept, as for the seller. */

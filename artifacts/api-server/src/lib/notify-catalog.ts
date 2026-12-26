@@ -16,6 +16,7 @@ import {
   connectSurfaceLink,
   dealThreadLink,
   orderSurfaceLink,
+  PUSH_FALLBACK_LINK,
   planSurfaceLink,
   safeDeepLink,
 } from "@workspace/global";
@@ -47,6 +48,8 @@ export type NotifyEventKey =
   | "order.rejected"
   | "order.payment_failed"
   | "order.paid"
+  | "delivery.requested"
+  | "delivery.declined"
   | "delivery.assigned"
   | "delivery.picked_up"
   | "delivery.delayed"
@@ -393,6 +396,29 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "orderId",
     title: () => "تم الدفع",
     body: () => "وصل تأكيد الدفع لطلب جديد",
+    link: (d) => orderSurfaceLink(d.orderId),
+  },
+  "delivery.requested": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "طلب توصيل جديد",
+    body: () => "افتح جاسم لتقبله أو تعتذر خلال نصف ساعة",
+    // The carrier is not a party to the order: their own home shows the request.
+    link: () => PUSH_FALLBACK_LINK,
+  },
+  "delivery.declined": {
+    category: "orders",
+    legacyPushCategory: "DEALS",
+    channels: ["P", "B"],
+    priority: "urgent",
+    requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
+    entityField: "orderId",
+    title: () => "اعتذر الموصّل",
+    body: () => "افتح الطلب لتختار غيره",
     link: (d) => orderSurfaceLink(d.orderId),
   },
   "delivery.assigned": {
