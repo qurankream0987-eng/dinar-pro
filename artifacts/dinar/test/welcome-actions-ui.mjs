@@ -88,6 +88,8 @@ export async function verifyCartNavigation({ browser, contextFor, openConversati
       const chooseOriginal = async () => {
         if (width < 1024) await page.getByTestId('button-toggle-conversation-history').first().click();
         const item = page.getByTestId('conversation-' + original);
+        // The list arrives after the page: the conversation itself, or the button that shows the rest.
+        await item.or(page.getByTestId('button-toggle-all-conversations')).first().waitFor();
         if (!await item.isVisible()) await page.getByTestId('button-toggle-all-conversations').click();
         await item.click();
         await page.waitForFunction(id => Object.entries(localStorage).some(([key,value]) => key.startsWith('dinar-conversation:') && value === id), original);

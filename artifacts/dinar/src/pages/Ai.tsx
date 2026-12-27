@@ -7,7 +7,7 @@ import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
 import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn } from "@/features/ai/stream-ux";
-import { evaluateConversationScroll } from "@/features/ai/conversation-scroll";
+import { createConversationFollower, evaluateConversationScroll } from "@/features/ai/conversation-scroll";
 import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
 import { StreamStatusBanner } from "@/features/ai/StreamStatusBanner";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -320,6 +320,13 @@ export default function AiPage() {
   const threadContentRef = useRef<HTMLDivElement>(null);
   const shouldAutoFollow = useRef(true);
   const previousScrollHeight = useRef<number | null>(null);
+  const [follower] = useState(() => createConversationFollower(() => {
+    shouldAutoFollow.current = false;
+    setShowJumpToBottom(true);
+  }));
+  useEffect(() => follower.stop, [follower]);
+  /** While a reply is written, and just after for its last lines and cards, the thread glides. */
+  const glideUntil = useRef(0);
   const userScrollUntil = useRef(0);
   /** The viewport geometry at the previous scroll event (W02-ULTRA scroll stability). */
   const lastScrollGeometry = useRef<{ top: number; height: number; client: number } | null>(null);
@@ -939,8 +946,9 @@ export default function AiPage() {
       previousScrollHeight.current = null;
       return;
     }
+    if (streaming) glideUntil.current = Date.now() + 1500;
     if (shouldAutoFollow.current) {
-      viewport.scrollTop = viewport.scrollHeight;
+      follower.follow(viewport, Date.now() < glideUntil.current);
       setShowJumpToBottom(false);
     }
     setCanScrollUp(viewport.scrollTop > 72);
@@ -962,7 +970,7 @@ export default function AiPage() {
       const distanceFromBottom =
         viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
       if (shouldAutoFollow.current) {
-        viewport.scrollTop = viewport.scrollHeight;
+        follower.follow(viewport, Date.now() < glideUntil.current);
         setShowJumpToBottom(false);
       } else {
         setShowJumpToBottom(distanceFromBottom >= 96);
@@ -1950,6 +1958,7 @@ export default function AiPage() {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
     shouldAutoFollow.current = false;
+    follower.stop();
     userScrollUntil.current = Date.now() + 3000;
     const assistantEls = viewport.querySelectorAll<HTMLElement>('[data-testid^="message-assistant-"]');
     const latestAssistant = assistantEls.length ? assistantEls[assistantEls.length - 1] : null;
@@ -1977,12 +1986,7 @@ export default function AiPage() {
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
     setCanScrollUp(false);
-    viewport.scrollTo({
-      top: viewport.scrollHeight,
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
+    follower.follow(viewport, true);
   };
 
   const handleConversationScroll = (event: UIEvent<HTMLDivElement>) => {
@@ -2001,6 +2005,7 @@ export default function AiPage() {
       userScrolledRecently: Date.now() < userScrollUntil.current,
     });
     shouldAutoFollow.current = decision.autoFollow;
+    if (!decision.autoFollow) follower.stop();
     setShowJumpToBottom(decision.showJumpToLatest);
     setCanScrollUp(current.top > 72);
   };
@@ -2133,6 +2138,7 @@ export default function AiPage() {
   const openAdProduct = useStableCallback((id: string, label: string) => {
     setSidebarOpen(false);
     shouldAutoFollow.current = false;
+    follower.stop();
     setAdProduct({ id, label });
   });
   // It belongs to the conversation it was opened in, and to the newest thing on screen.
