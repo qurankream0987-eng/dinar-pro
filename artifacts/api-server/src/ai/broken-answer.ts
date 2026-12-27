@@ -38,3 +38,23 @@ export function mendedReply(reply: string): { text: string; mended: boolean } {
   const arabic = spoken.some((piece) => ARABIC.test(piece));
   return { text: spoken.filter((piece) => !arabic || ARABIC.test(piece)).join("\n\n"), mended: true };
 }
+
+const HAN = /[\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/u;
+const HAN_RUN = /[^\S\n]*[(（]?[\u3000-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]+(?:[\s\dA-Za-z.,:/%+-]*[\u3000-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]+)*[)）]?/gu;
+
+/** East Asian text that slipped into an Arabic answer nobody asked for in that language is the model's own noise. */
+export function withoutStrayScript(reply: string, message: string): string {
+  if (!HAN.test(reply) || !ARABIC.test(reply) || HAN.test(message) || /صين|يابان|كوري|chinese|japanese|korean/iu.test(message) || reply.includes("```")) return reply;
+  return reply.replace(HAN_RUN, "").replace(/[^\S\n]+\n/gu, "\n").replace(/\n{3,}/gu, "\n\n").trim();
+}
+
+/** «1. … 2. … 3. …» on one line reads as a list only when each item has its own line. */
+export function withListLines(reply: string): string {
+  if (reply.includes("```")) return reply;
+  return reply.split("\n").map((line) => {
+    if (line.includes("|")) return line;
+    const marks = [...line.matchAll(/(?:^|\s)(\d{1,2})[.)]\s+(?=[\p{L}*«])/gu)];
+    if (marks.length < 3 || marks.some((mark, index) => Number(mark[1]) !== index + 1)) return line;
+    return line.replace(/\s+(?=(?:[1-9]|1\d)[.)]\s+[\p{L}*«])/gu, "\n");
+  }).join("\n");
+}

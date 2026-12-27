@@ -1,7 +1,7 @@
 /** A model that falls into a loop: stopped early, answered by the next model, mended before the user (fake streams; no network). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endsInLoop, mendedReply } from "../src/ai/broken-answer";
+import { endsInLoop, mendedReply, withListLines, withoutStrayScript } from "../src/ai/broken-answer";
 import { OpenAICompatibleChatGateway } from "../src/ai/model-gateway";
 import { conversationHistory, interpretWithModel, MODEL_TOOL } from "../src/ai/model-turn";
 import { withReplyDraftSink } from "../src/ai/reply-draft-stream";
@@ -61,4 +61,16 @@ test("an unstreamed loop is mended, and one without words is a failure", async (
 test("a looping answer saved earlier does not go back to the model", () => {
   const { recent } = conversationHistory({ history: [{ actor: "USER", body: "من أنت؟" }, { actor: "ASSISTANT", body: SEEN }] } as any, "شكرًا");
   assert.deepEqual(recent.map((item) => item.content), ["من أنت؟", ANSWER]);
+});
+
+test("East Asian text nobody asked for leaves an Arabic answer; asked for, it stays", () => {
+  const advice = "اختر لابتوب بذاكرة 16.\nالشاشة 14 بوصة مريحة.\n\n如果您需要更多帮助，请告诉我。";
+  assert.equal(withoutStrayScript(advice, "شو أفضل لابتوب؟"), "اختر لابتوب بذاكرة 16.\nالشاشة 14 بوصة مريحة.");
+  assert.equal(withoutStrayScript("الترجمة: 你好", "ترجم مرحبا للصينية"), "الترجمة: 你好");
+  assert.equal(withoutStrayScript("你好", "مرحبا"), "你好");
+});
+
+test("a numbered list written on one line gets its lines; prices and dates do not", () => {
+  assert.equal(withListLines("خياراتك: 1. لابتوب خفيف 2. لابتوب ألعاب 3. جهاز لوحي"), "خياراتك:\n1. لابتوب خفيف\n2. لابتوب ألعاب\n3. جهاز لوحي");
+  for (const text of ["السعر 1. ثم 2. فقط", "| 1. أ | 2. ب | 3. ج |", "وصل في 3. يناير و 4. فبراير و 5. مارس"]) assert.equal(withListLines(text), text);
 });

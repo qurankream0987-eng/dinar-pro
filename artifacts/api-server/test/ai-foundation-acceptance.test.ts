@@ -518,6 +518,17 @@ test("AI-F07 the call limit stops a fourth read and returns the verified compari
   assert.equal((await resultSetsFor(clientMessageId)).length, 1, "the refused fourth call created no result set");
 });
 
+test("AI-F07c a question for advice with nothing listed is answered with the advice, not an empty search", async () => {
+  const user = await fresh();
+  const text = `شو بتنصحني أشتري لابتوب ${run} للدراسة وميزانيتي 300؟`;
+  const advice = "للدراسة تكفي ذاكرة 8 ومعالج حديث وشاشة 14 بوصة؛ اختبر البطارية قبل الشراء.";
+  script.unshift({ key: text, toolSequence: [{ name: "searchListings", arguments: { query: `حاسوب نادر ${run}` } }], reply: advice });
+  toolSequenceCalls.delete(text);
+  const reply = await say(user.cookie, user.conv, text, randomUUID());
+  assert.match(reply.body, /ذاكرة 8/u);
+  assert.match(reply.body, /لا توجد الآن في جاسم عروض مطابقة/u);
+});
+
 test("AI-F07b a read outside the compared listings replaces the comparison (same rule as search)", async () => {
   const user = await fresh();
   const tag = `تابلت ${run}`;
