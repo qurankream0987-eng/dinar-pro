@@ -41,7 +41,12 @@ try {
   await buyer.say(`ابحث عن ${env.SA_TITLE}`);
   await buyer.say("هل عليها ضمان؟");
   await shop.getByText("ضمان سنة من المحل").first().waitFor();
-  await buyer.say("اعرض على البائع 10");
+  // «قدّم عرض سعر» draws the amount field in the page, and its button opens the offer's review.
+  await buyer.say("قدّم عرض سعر");
+  await shop.getByTestId("offer-amount-field").fill("١٠");
+  await shot(shop, "2a-offer-field");
+  await shop.getByTestId("offer-amount-review").click();
+  await shop.getByText("إرسال العرض", { exact: true }).last().waitFor({ timeout: 45_000 });
   await buyer.say("إرسال العرض");
   await shop.getByText(/نيابةً عن البائع/u).first().waitFor();
   assert.doesNotMatch(await shop.locator("main").innerText(), /15 JOD|15\.000/u, "the lowest price is not shown");
