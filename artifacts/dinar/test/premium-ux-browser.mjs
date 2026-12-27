@@ -145,6 +145,7 @@ try {
     await page.setViewportSize({ width: 1280, height: 900 });
     const search = page.getByTestId("input-conversation-search");
     // At this width the sidebar is always open; it appears a moment after the resize.
+    await page.getByTestId("button-sidebar-search").click({ timeout: 15_000 });
     await search.waitFor({ state: "visible", timeout: 15_000 });
     await search.fill(historyTitleWord);
     await page.locator(`[data-testid="conversation-${longConversation}"]`).waitFor({ state: "visible", timeout: 15_000 });

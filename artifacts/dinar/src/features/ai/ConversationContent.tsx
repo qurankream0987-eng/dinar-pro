@@ -1938,3 +1938,21 @@ const MessageTurn = memo(function MessageTurn({
 });
 
 export const MessageBubble = memo(MessageTurn);
+
+/**
+ * The product of an ad tapped in the sidebar, opened inside the conversation: the listing's own card with
+ * its buttons, labelled as the ad was. Nothing is sent and Jassim answers nothing; closing it leaves no trace.
+ */
+export function SponsoredProduct({ listingId, label, onClose }: { listingId: string; label: string; onClose: () => void }) {
+  const place = useRef<HTMLElement>(null);
+  useEffect(() => { void place.current?.scrollIntoView({ block: "start" }); }, []);
+  return (
+    <section ref={place} className="ai-ad-product w-full rounded-2xl border border-amber-300/60 bg-card p-3" aria-label="المنتج المعلن عنه" data-testid="sponsored-product" data-listing-id={listingId}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">{label}</span>
+        <button type="button" className={buttonClass("ghost", "sm")} onClick={onClose} data-testid="button-close-sponsored-product">إغلاق</button>
+      </div>
+      <Workflow surface="LISTING" resourceId={listingId} onBack={onClose} />
+    </section>
+  );
+}

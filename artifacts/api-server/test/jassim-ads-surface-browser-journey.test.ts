@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { readFile, unlink } from "node:fs/promises";
 import { and, eq } from "drizzle-orm";
-import { adCreativeReviews, businessOperatingProfiles, businessProfiles, db, listingPromotions, markets, offers, pool, promotionProducts, users } from "@workspace/db";
+import { adCreativeReviews, businessOperatingProfiles, businessProfiles, conversations, db, listingPromotions, markets, messages, offers, pool, promotionProducts, users } from "@workspace/db";
 import "./local-object-storage";
 import app from "../src/app";
 import { startDinarBrowserTestWeb } from "./browser-test-web-server";
@@ -166,6 +166,31 @@ test("ADS-SURFACE-BROWSER: HeroSponsored, PromotionSurface (ADS_*), Bird STAFF_S
     expiresAt: new Date(now.getTime() + 3 * 86_400_000),
   } as any);
 
+  // The sidebar's product, and a person whose conversations go back weeks.
+  const side = await account("sidebar");
+  const sideTitle = `ساعة شريط ${randomUUID().slice(0, 4)}`;
+  const sideListingId = await publish(seller, sideTitle);
+  const [sideProd] = await db
+    .select()
+    .from(promotionProducts)
+    .where(and(eq(promotionProducts.marketId, "JO"), eq(promotionProducts.placement, "SIDEBAR")));
+  assert.ok(sideProd);
+  await db.insert(listingPromotions).values({
+    id: randomUUID(), listingId: sideListingId, sellerId: seller.id, marketId: "JO", productId: sideProd.id,
+    productNameSnapshot: sideProd.name, categoryIdSnapshot: "electronics", priceMinorSnapshot: sideProd.priceMinor,
+    currencyCodeSnapshot: "JOD", placementSnapshot: "SIDEBAR", productTypeSnapshot: sideProd.productType,
+    durationDaysSnapshot: 7, status: "ACTIVE", paymentStatus: "SIMULATION_CAPTURED",
+    startsAt: new Date(now.getTime() - 60_000), expiresAt: new Date(now.getTime() + 7 * 86_400_000),
+  } as any);
+  const sideChats: Record<string, string> = {};
+  for (const [name, days] of [["اليوم", 0], ["أمس", 1], ["قبل أيام", 4], ["قديمة", 20]] as const) {
+    const id = (await request("/ai/conversations", "POST", {}, side.cookie)).data.id as string;
+    sideChats[name] = id;
+    const at = new Date(now.getTime() - days * 86_400_000);
+    await db.insert(messages).values({ id: randomUUID(), conversationId: id, senderId: side.id, actor: "USER", contentType: "TEXT", body: `محادثة ${name}`, createdAt: at });
+    await db.update(conversations).set({ title: `محادثة ${name}`, updatedAt: at, lastMessageAt: at } as any).where(eq(conversations.id, id));
+  }
+
   // 2. Submit a creative review for reviewListingId
   const submitted = applyAdReviewEvent(emptyAdReview(reviewListingId), {
     type: "SUBMIT",
@@ -238,6 +263,10 @@ test("ADS-SURFACE-BROWSER: HeroSponsored, PromotionSurface (ADS_*), Bird STAFF_S
           admin,
           heroTitle,
           reviewListingId,
+          side,
+          sideTitle,
+          sideListingId,
+          sideChats,
         }),
       },
       timeout: 600_000,
