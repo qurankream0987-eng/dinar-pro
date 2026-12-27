@@ -49,11 +49,14 @@ export async function allMarkets() {
 }
 /**
  * Guest default market. Staging only: guests start in the owner-approved JO test market so the
- * assistant works without a manual market choice. Production and development keep DEFAULT_MARKET.
+ * assistant works without a manual market choice. DINAR_GUEST_MARKET names the owner's choice elsewhere;
+ * without it production and development keep DEFAULT_MARKET.
  */
 export function guestDefaultMarket(env: NodeJS.ProcessEnv = process.env) {
-  return env.DINAR_DEPLOYMENT_ENV === 'staging' ? 'JO' : DEFAULT_MARKET;
+  return env.DINAR_GUEST_MARKET || (env.DINAR_DEPLOYMENT_ENV === 'staging' ? 'JO' : DEFAULT_MARKET);
 }
+/** The visitor's default is the owner's choice (not merely the code's fallback): requests are answered in it. */
+export const guestDefaultIsOwnerSet = (env: NodeJS.ProcessEnv = process.env) => Boolean(env.DINAR_GUEST_MARKET) || env.DINAR_DEPLOYMENT_ENV === 'staging';
 export async function marketFor(req: any, tx: any = db, lock = false) {
   const guestDefault = guestDefaultMarket();
   const cookieMarketId = req.cookies?.[GUEST_MARKET_COOKIE];

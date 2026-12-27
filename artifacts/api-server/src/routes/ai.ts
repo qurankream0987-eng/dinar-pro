@@ -156,6 +156,7 @@ import {
 import {
   GUEST_MARKET_COOKIE,
   allMarkets,
+  guestDefaultIsOwnerSet,
   isMarketAvailable,
   marketFor,
 } from "../lib/markets";
@@ -1310,8 +1311,11 @@ router.post("/ai/preview", async (req, res) => {
     surface === "CHECKOUT" ||
     hasExplicitMarketplaceSearchIntent(message) ||
     GUEST_BUY_INTENT.test(normalizeSearch(message)));
-  // One open market leaves nothing to choose: the visitor is already in it.
-  if (!req.actor && !req.cookies?.[GUEST_MARKET_COOKIE] && marketBoundIntent && (!marketAvailable || (await allMarkets()).filter(isMarketAvailable).length > 1))
+  // One open market leaves nothing to choose, and an owner-set default that is open answers at once
+  // (its name is on the results); otherwise the visitor picks one.
+  const marketUnchosen = !req.actor && !req.cookies?.[GUEST_MARKET_COOKIE];
+  const answersInDefault = marketAvailable && guestDefaultIsOwnerSet();
+  if (marketUnchosen && marketBoundIntent && !answersInDefault && (!marketAvailable || (await allMarkets()).filter(isMarketAvailable).length > 1))
     return sendGuestPreview(res, marketSelectionPreview(market, true));
   if (!marketAvailable && marketBoundIntent)
     return sendGuestPreview(res, marketSelectionPreview(market));
@@ -1720,7 +1724,7 @@ router.post("/ai/preview", async (req, res) => {
     body: dropped
       ? `لم أجد ما يذكر «${dropped.join(" ")}»، وهذه أقرب العروض لبقية طلبك.`
       : listings.length
-      ? `وجدت ${countAr(listings.filter((listing) => !listing.isSponsored).length || listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في سوقك.`
+      ? `وجدت ${countAr(listings.filter((listing) => !listing.isSponsored).length || listings.length, { one: "نتيجة واحدة", two: "نتيجتين", few: "نتائج", many: "نتيجة" })} في ${marketUnchosen ? `سوق ${market.countryNameAr}. لدولة أخرى غيّر السوق من القائمة الجانبية` : "سوقك"}.`
       : `${activeSearchState.search ? `لا يوجد «${activeSearchState.search}» معروض` : "لا توجد عروض مطابقة"} في سوق ${market.countryNameAr} الآن. جرّب اسمًا آخر أو وصفًا أقصر. سجّل الدخول لحفظ المحادثة ومتابعة البحث بسياقه.`,
     blocks: [
       {

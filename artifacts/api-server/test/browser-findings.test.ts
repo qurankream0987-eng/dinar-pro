@@ -120,3 +120,15 @@ test("BF-06 a model without a per-call effort is not sent one", () => {
   assert.equal(effortFor(gateway("OPENROUTER"), "high"), undefined);
   assert.equal(effortFor(gateway("OPENROUTER", true), "high"), "high");
 });
+
+test("BF-07 a visitor who chose no market is answered in the open default one; only a closed one asks", async () => {
+  await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "KW"));
+  const say = async (message: string) => (await request("/ai/preview", "POST", { message, marketId: "JO" })).data;
+  const found = await say("ابحث عن سماعات");
+  assert.equal(found.blocks[0].type, "LISTING_RESULTS", JSON.stringify(found).slice(0, 400));
+  assert.match(found.body, /سوق الأردن/u);
+  assert.doesNotMatch(JSON.stringify(await say("بدي أبيع كاميرا")), /MARKET_SELECTOR/u);
+  await db.update(markets).set({ isActive: false, status: "COMING_SOON" }).where(eq(markets.id, "JO"));
+  assert.equal((await say("ابحث عن سماعات")).blocks[0].payload.surface, "MARKET_SELECTOR");
+  await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
+});
