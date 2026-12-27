@@ -53,6 +53,7 @@ import { setOrderContactConsent } from "../lib/order-contact-consent";
 import { requireAuth } from "../lib/auth";
 import { applyTerminalOrderAccounting } from "../lib/order-terminal-accounting";
 import { expireOrderReservation } from "../lib/order-expiry";
+import { openDirectOrder } from "../lib/open-direct-order";
 import { recordCourierCommissionAccrual } from "../lib/courier-economics";
 import { EXECUTABLE_ORDER, getDeliveryView, orderHandoff, settleOrderFulfillment } from "../lib/delivery";
 import {
@@ -796,6 +797,8 @@ export type DirectOrderTerms = {
   buyerPhone: string | null;
   consentAt: string;
   arrange: (tx: any, order: typeof orders.$inferSelect) => Promise<void>;
+  /** The buyer asked for one more while their first order of this product is still open. */
+  another?: boolean;
 };
 /** The seller answers within a day; the stock stays reserved for that long. */
 export const DIRECT_ORDER_ANSWER_MS = 24 * 60 * 60 * 1000;
@@ -871,6 +874,14 @@ async function checkout(
           (order) => currentById.get(order.id) ?? order,
         ),
       };
+    }
+    // The same product sent again from another card while its order is still open is the same order
+    // (the buyer's row is locked above, so two sends at once cannot both pass).
+    const open = direct && !direct.another ? await openDirectOrder(actor.id, lines[0].listingId, tx) : null;
+    if (open) {
+      const response = { orders: await orderViews([open], tx), total: money(open.subtotalMinor, open.minorUnitScale), currency: open.currencyCode };
+      await tx.insert(checkoutRequests).values({ userId: actor.id, idempotencyKey, requestHash, response });
+      return response;
     }
     // Deferred phone verification (no SMS): a buyer whose phone is not verified may hold only a
     // few open orders at once, so a mistyped or false number cannot tie up many sellers.

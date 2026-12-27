@@ -417,6 +417,10 @@ export default function AiPage() {
     const recent = filteredConversations.filter((item) => new Date(item.updatedAt).getTime() >= since);
     return recent.length ? recent.slice(0, 30) : filteredConversations.slice(0, 5);
   }, [filteredConversations, historyQuery, showAllConversations]);
+  const repeatedTitles = useMemo(() => {
+    const seen = new Set<string>();
+    return new Set((conversations.data ?? []).map((item) => item.title).filter((title) => seen.has(title) || !seen.add(title)));
+  }, [conversations.data]);
   const conversationGroups = useMemo(() => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -2174,6 +2178,8 @@ export default function AiPage() {
   );
   // «هل استلمت طلبك؟» and every other order notice name their order: it opens at once, and no message is sent.
   const [openedOrder, setOpenedOrder] = useState("");
+  // «طلب توصيل جديد» opens the driver's deliveries the same way.
+  const [deliveriesOpen, setDeliveriesOpen] = useState(false);
   // An update opened while the conversation is already on screen arrives as an event: the page does not load again.
   const [surfaceRequest, setSurfaceRequest] = useState(0);
   useEffect(() => {
@@ -2203,6 +2209,13 @@ export default function AiPage() {
       ordersEntryHandled.current = true;
       window.history.replaceState(null, "", window.location.pathname);
       setOpenedOrder(orderId);
+      return;
+    }
+    if (user && surface === "deliveries") {
+      ordersEntryHandled.current = true;
+      window.history.replaceState(null, "", window.location.pathname);
+      setDeliveriesOpen(true);
+      void queryClient.invalidateQueries({ queryKey: ["delivery-jobs"] });
       return;
     }
     const command = params.get("openOrders") === "1"
@@ -3030,6 +3043,7 @@ export default function AiPage() {
                         <ConversationItem
                           key={conversation.id}
                           conversation={conversation}
+                          repeated={repeatedTitles.has(conversation.title)}
                           active={activeId === conversation.id}
                           deleteDisabled={streaming || deleteConversation.isPending || copyConversation.isPending}
                           copyDisabled={streaming || copyConversation.isPending}
@@ -3148,7 +3162,7 @@ export default function AiPage() {
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
                     {user && <OfferStrip onOpen={runCommand} busy={streaming || !online} />}
-                    {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs /></>}
+                    {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs open={deliveriesOpen} onOpenChange={setDeliveriesOpen} /></>}
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                     {user && !activeId && (
@@ -3177,7 +3191,7 @@ export default function AiPage() {
               <div className="ai-thread-region">
                 {/* Jassim Bird: signed-in users only, in the page flow so it never covers the composer. */}
                 {user && <OfferStrip onOpen={runCommand} busy={streaming || !online} />}
-                    {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs /></>}
+                    {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs open={deliveriesOpen} onOpenChange={setDeliveriesOpen} /></>}
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                 {/* One paid strip at most: the top bar or one shape of the shelf. It waits while the bird is out. */}
@@ -3429,7 +3443,7 @@ export default function AiPage() {
           )}
         </div>
       </div>
-      <Sheet open={Boolean(openedOrder)} onOpenChange={(open) => { if (!open) setOpenedOrder(""); }} title="طلبك" testId="notice-order-sheet">
+      <Sheet open={Boolean(openedOrder)} onOpenChange={(open) => { if (!open) setOpenedOrder(""); }} title="الطلب" testId="notice-order-sheet">
         {openedOrder && <Suspense fallback={<Skeleton className="m-4 h-40 rounded-xl" />}><NoticeOrder orderId={openedOrder} /></Suspense>}
       </Sheet>
       <ConfirmDialog

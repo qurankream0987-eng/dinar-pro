@@ -41,7 +41,7 @@ export const DEMO_PRODUCTS: readonly Demo[] = [
   { key: "perfume", photo: "perfume", title: "عطر يومي", about: "رائحة خفيفة تدوم.", category: "beauty", jod: 15, ads: [], bird: true },
   { key: "shoes", photo: "shoes", title: "حذاء رياضي", about: "مناسب للمشي اليومي.", category: "fashion", jod: 28, ads: [{ type: "DEMAND_CAPTURE", placement: "DEMAND", label: "جاسم روح بِع لي", jod: 12 }] },
   { key: "laptop", photo: "laptop", title: "لابتوب للدراسة", about: "ذاكرة 16 وشاشة 14 بوصة.", category: "electronics", jod: 320, ads: [{ type: "PRODUCT_BOOST", placement: "PRODUCT_BOOST", label: "ترويج منتج", jod: 1 }] },
-  { key: "chair", photo: "table", title: "كرسي خشبي", about: "بلا إعلان، للمقارنة بالنتائج العادية.", category: "home", jod: 22, ads: [] },
+  { key: "chair", photo: "chair", title: "كرسي خشبي", about: "بلا إعلان، للمقارنة بالنتائج العادية.", category: "home", jod: 22, ads: [] },
 ];
 /** Enough plain headphones to fill a page of results, so the advertised ones show in the labelled ad unit. */
 const PLAIN = 36;

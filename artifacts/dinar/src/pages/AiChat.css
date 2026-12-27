@@ -1784,6 +1784,8 @@ body:has(.dinar-chatgpt) {
   text-align: start;
 }
 .ai-history-item-open span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-history-item-open:has(time) { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-history-item-open time { flex: none; color: var(--chat-ink-3); font-size: 11.5px; font-weight: 400; }
 .ai-history-item[data-active] .ai-history-item-open { color: var(--chat-ink); font-weight: 600; }
 .ai-history-item-more {
   display: inline-grid;

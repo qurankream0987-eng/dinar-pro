@@ -236,7 +236,10 @@ test("DEMO-03 trial accounts: an admin's one-time links on the staging Sandbox o
     assert.equal((await open(buyerLink, viewer.cookie)).status, 409, "nobody is signed out of their own account");
     const [buyer, seller, driver] = [await open(buyerLink), await open(sellerLink), await open(driverLink)];
     assert.deepEqual([buyer, seller, driver].map((row) => row.status), [303, 303, 303]);
-    assert.equal((await open(buyerLink)).status, 410, "once");
+    await request("/auth/logout", "POST", {}, buyer.cookie);
+    assert.equal((await request("/auth/me", "GET", undefined, buyer.cookie)).data.user, null);
+    Object.assign(buyer, await open(buyerLink));
+    assert.equal(buyer.status, 303, "the same link signs in again after signing out, until it ends");
     const token = buyerLink.split("/").pop()!;
     assert.equal((await request("/auth/me", "GET", undefined, `bdinar_session=${(await links())[0]!.split("/").pop()}`)).data.user, null, "a link is not a session");
     assert.ok(token.length > 40);

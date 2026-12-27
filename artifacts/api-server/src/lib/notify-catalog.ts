@@ -17,6 +17,7 @@ import {
   dealThreadLink,
   OFFERS_SURFACE_LINK,
   orderSurfaceLink,
+  DELIVERIES_SURFACE_LINK,
   PUSH_FALLBACK_LINK,
   planSurfaceLink,
   safeDeepLink,
@@ -408,8 +409,8 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     entityField: "orderId",
     title: () => "طلب توصيل جديد",
     body: () => "افتح جاسم لتقبله أو تعتذر خلال نصف ساعة",
-    // The carrier is not a party to the order: their own home shows the request.
-    link: () => PUSH_FALLBACK_LINK,
+    // The carrier is not a party to the order: their own deliveries open.
+    link: () => DELIVERIES_SURFACE_LINK,
   },
   "delivery.declined": {
     category: "orders",
@@ -430,7 +431,7 @@ export const NOTIFY_CATALOG: Record<NotifyEventKey, NotifyEventSpec> = {
     requiredFlags: ["DINAR_CONNECT_ENABLED", "DINAR_PUSH_ORDERS"],
     entityField: "orderId",
     title: () => "تم تعيين سائق",
-    body: () => "سائق استلم طلبك",
+    body: () => "سائق قبل توصيل الطلب",
     link: (d) => orderSurfaceLink(d.orderId),
   },
   "delivery.picked_up": {

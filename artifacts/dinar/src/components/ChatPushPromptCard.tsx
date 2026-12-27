@@ -51,7 +51,9 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
     return () => window.removeEventListener("dinar:open-notification-settings", onOpenSettings);
   }, []);
 
-  // Read again when the person comes back to the page, so an order that ended does not keep its line.
+  // The line above the conversation already says a new order waits: it is not told twice.
+  const waiting = useQuery<{ latest: { id: string } | null }>({ queryKey: ["direct-orders-awaiting"], queryFn: () => api("/direct-orders/awaiting"), enabled: false });
+  // Read again when what waits for the seller changes, and when the person comes back to the page, so an order that ended does not keep its line.
   useEffect(() => {
     let active = true;
     const read = () => {
@@ -70,9 +72,7 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
       active = false;
       document.removeEventListener("visibilitychange", read);
     };
-  }, [userId]);
-  // The line above the conversation already says a new order waits: it is not told twice.
-  const waiting = useQuery<{ latest: { id: string } | null }>({ queryKey: ["direct-orders-awaiting"], queryFn: () => api("/direct-orders/awaiting"), enabled: false });
+  }, [userId, waiting.data]);
   const shown = waiting.data?.latest ? updates.items.filter((item) => item.event !== "order.created") : updates.items;
   const shownCount = updates.count - (updates.items.length - shown.length);
 

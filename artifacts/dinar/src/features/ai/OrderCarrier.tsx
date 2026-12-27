@@ -191,10 +191,9 @@ type Job = { id: string; status: "REQUESTED" | "ACCEPTED" | "ON_THE_WAY"; title:
 const line = (place: Place) => [place.city, place.area, place.details].filter(Boolean).join("، ");
 
 /** One line above the driver's conversation while they have deliveries, and the deliveries themselves. */
-export function DeliveryJobs() {
+export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
   const query = useQuery<{ jobs: Job[] }>({ queryKey: ["delivery-jobs"], queryFn: () => api("/delivery-jobs"), staleTime: 20_000, refetchInterval: 60_000, retry: false });
-  const [open, setOpen] = useState(false);
   const [codes, setCodes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -220,7 +219,7 @@ export function DeliveryJobs() {
         <aside aria-label="طلبات التوصيل" data-testid="delivery-jobs-strip" className="mx-auto mb-2 flex w-[calc(100%-1.5rem)] max-w-3xl items-center gap-3 rounded-2xl border border-border bg-card p-3 text-start text-card-foreground">
           <Truck size={20} className="shrink-0 text-primary" aria-hidden />
           <div className="min-w-0 flex-1">
-            <p className="text-sm font-semibold">{fresh ? (fresh === 1 ? "طلب توصيل ينتظر ردك" : `${fresh} طلبات توصيل تنتظر ردك`) : "توصيل لم يكتمل"}</p>
+            <p className="text-sm font-semibold">{fresh ? (fresh === 1 ? "طلب توصيل ينتظر ردك" : `${fresh} طلبات توصيل تنتظر ردك`) : jobs.some((job) => job.status === "ACCEPTED") ? "توصيل قبلته، استلمه من البائع" : "أنت في الطريق إلى المشتري"}</p>
             <p className="truncate text-xs leading-5 text-muted-foreground">من {jobs[0]!.pickup.area || jobs[0]!.pickup.city} إلى {jobs[0]!.dropoff.area || jobs[0]!.dropoff.city}</p>
           </div>
           <button type="button" onClick={() => setOpen(true)} data-testid="delivery-jobs-open" className="min-h-11 shrink-0 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground">افتحه</button>
@@ -239,6 +238,11 @@ export function DeliveryJobs() {
                 <b>الأجرة:</b> {job.fee ?? "اتفقا عليها"}، {job.payer === "BUYER" ? "من المشتري" : "من البائع"}
                 {job.collect && <><br /><b>استلم من المشتري:</b> <span className="num">{job.collect}</span> وسلّمها للبائع</>}
               </p>
+              {job.status !== "REQUESTED" && (
+                <InlineAlert tone="info" testId="delivery-job-status" title={job.status === "ACCEPTED" ? "قبلت التوصيل" : "أنت في الطريق إلى المشتري"}>
+                  {job.status === "ACCEPTED" ? "استلمه من البائع، ثم أخبرنا أنك في الطريق." : "عند التسليم خذ الرمز من المشتري وأدخله هنا."}
+                </InlineAlert>
+              )}
               {job.status === "REQUESTED" ? (
                 <div className="flex gap-2">
                   <Button loading={busy === `${job.id}ACCEPT`} disabled={!!busy} onClick={() => void act(job, "ACCEPT")} data-testid="delivery-job-accept">اقبل التوصيل</Button>

@@ -45,8 +45,13 @@ try {
   };
   /** The driver's own side, start to finish. */
   const carry = async (name) => {
-    await home(driver);
-    await tap(driver, "delivery-jobs-open");
+    if (name === "3-delivered") {
+      // The notice opens the deliveries themselves.
+      await driver.page.goto("/ai?openSurface=deliveries");
+    } else {
+      await home(driver);
+      await tap(driver, "delivery-jobs-open");
+    }
     const job = driver.page.getByTestId("delivery-job").last();
     await job.waitFor();
     assert.doesNotMatch(await job.innerText(), /شارع الاختبار/u, "no address before accepting");
@@ -57,6 +62,8 @@ try {
     await shot(driver, `${name}-driver-accepted`);
     await tap(driver, "delivery-job-way");
     await driver.page.getByTestId("delivery-job-way").waitFor({ state: "detached" });
+    assert.match(await driver.page.getByTestId("delivery-job-status").last().innerText(), /في الطريق إلى المشتري/u);
+    await shot(driver, `${name}-driver-on-the-way`);
     await driver.page.getByTestId("delivery-job-code").last().fill(await code());
     await tap(driver, "delivery-job-done");
     await see(driver, "لا توجد طلبات توصيل الآن.");
@@ -75,6 +82,19 @@ try {
   await shot(buyer, "1-buyer-form");
   await tap(buyer, "direct-order-submit");
   await see(buyer, /بانتظار (?:قبول )?البائع/u);
+  // Another conversation and back, without loading the page: the card still shows the order it sent.
+  const history = async (target) => {
+    const row = buyer.page.locator(target).first();
+    if (!(await row.isVisible())) await buyer.page.locator('[data-testid="button-toggle-conversation-history"]:visible').first().click();
+    await row.waitFor({ state: "visible" });
+    await row.click();
+  };
+  const [{ id: conversation }] = await buyer.page.evaluate(async () => (await fetch("/api/ai/conversations")).json());
+  await history('[data-testid="button-new-conversation"]:visible');
+  await buyer.page.getByTestId("direct-order-card").waitFor({ state: "detached" });
+  await history(`[data-testid="conversation-${conversation}"]:visible`);
+  await buyer.page.getByTestId("direct-order-card").last().waitFor({ timeout: 30_000 });
+  assert.equal(await buyer.page.getByTestId("direct-order-submit").count(), 0, "no empty form that could send it twice");
   steps.push("buyer ordered");
   await home(seller);
   await tap(seller, "new-order-open");
@@ -174,6 +194,30 @@ try {
   await see(seller, /وصل الطلب إلى الشركة/u);
   await shot(seller, "8-company-tracking");
   steps.push("a connected company priced, received and is followed");
+
+  // 4. Two conversations with one name show when each was used.
+  for (let i = 0; i < 2; i += 1) { await buyer.newConversation(); await buyer.say("طلباتي"); }
+  const toggle = buyer.page.locator('[data-testid="button-toggle-conversation-history"]:visible').first();
+  if (await toggle.isVisible()) await toggle.click();
+  const same = buyer.page.locator('[data-testid^="conversation-"]:visible', { hasText: "طلباتي" });
+  await same.nth(1).locator("time").waitFor({ timeout: 30_000 });
+  assert.equal(await same.locator("time").count(), 2);
+  await buyer.page.waitForTimeout(500);
+  await shot(buyer, "9-same-names");
+  steps.push("conversations with one name are told apart");
+
+  // 5. An order ended by a lower agreed price is sent again from its own card (the server's part is DO-12).
+  await buyer.page.route(`**/api/direct-orders/${orderId}`, async (route) => {
+    const response = await route.fetch();
+    const order = await response.json();
+    await route.fulfill({ response, json: { ...order, status: "CANCELLED", closedReason: "اتفقتما على سعر أقل، فأُلغي هذا الطلب لأنه بالسعر السابق.", reorder: { listingId: env.OD_LISTING, price: "8.000" } } });
+  });
+  await buyer.page.goto(`/ai?openSurface=orders&orderId=${orderId}`);
+  await buyer.page.getByTestId("direct-order-reorder").waitFor({ timeout: 30_000 });
+  await shot(buyer, "10-reorder");
+  await tap(buyer, "direct-order-reorder");
+  await buyer.page.getByTestId("notice-order-sheet").getByTestId("direct-order-submit").waitFor({ timeout: 30_000 });
+  steps.push("the agreed price is ordered from the ended order");
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);
   for (const [label, page] of Object.entries(pages)) await page.screenshot({ path: `${env.OD_SHOTS}/failure-${label}.png` }).catch(() => {});

@@ -84,7 +84,7 @@ await test("ODB-01 buy, accept, deliver and close: every step by the person's ow
   try {
     await promisify(execFile)(process.execPath, [`${process.cwd()}/../dinar/test/order-delivery-ui.mjs`], {
       cwd: `${process.cwd()}/../dinar`,
-      env: { ...process.env, OD_WEB_BASE: web.baseUrl, OD_API_ORIGIN: base.slice(0, -4), OD_BUYER: buyer!.cookie, OD_SELLER: seller!.cookie, OD_DRIVER: driver!.cookie, OD_TOKEN: TOKEN, OD_SHOTS: shots },
+      env: { ...process.env, OD_WEB_BASE: web.baseUrl, OD_API_ORIGIN: base.slice(0, -4), OD_BUYER: buyer!.cookie, OD_SELLER: seller!.cookie, OD_DRIVER: driver!.cookie, OD_TOKEN: TOKEN, OD_LISTING: delivered, OD_SHOTS: shots },
       timeout: 600_000, maxBuffer: 20 * 1024 * 1024,
     });
   } catch (error) {
