@@ -1571,6 +1571,23 @@ function isGeneralQuestion(message: string): boolean {
   return isGeneralRequest(message) && !hasExplicitMarketplaceSearchIntent(message) && !inventory;
 }
 
+/** Anything Jassim keeps a record of: an answer about it needs a read, however general it sounds. */
+const RECORD_WORDS =
+  /(?:طلب|سل[ةهت]|اعلان|رصيد|محفظ|اشتراك|باق|دفع|دفعت|فاتور|متجر|محل|عرض|عروض|سعر|اسعار|بائع|بايع|مشتري|منتج|توصيل|شحن|سائق|حساب|حجز|موعد|رسال|تقييم|كوبون|خصم|جاسم|order|cart|listing|balance|wallet|subscription|plan|price|seller|store|payment|invoice|account)/iu;
+/**
+ * «اشرح لي كيف أرتب مكتبة…»: general advice, for which the model asked for a read nobody needed and was
+ * refused before anything was read. Its answer relies on no record, so it is shown, unless it states an
+ * amount or claims an action.
+ */
+export function adviceNeedsNoRead(message: string, reply: string | undefined, feedback: NonNullable<ModelContext["toolFeedback"]>): boolean {
+  return Boolean(reply?.trim())
+    && isGeneralQuestion(message)
+    && !RECORD_WORDS.test(normalizeSearch(message))
+    && feedback.every((item) => item.status === "REJECTED" && (item.code === "CANONICAL_TOOL_REJECTED" || item.code === "TOOL_NOT_ALLOWED") && item.tool !== SEARCH_WEB_TOOL.name && item.tool !== FIND_PLACES_TOOL.name)
+    && !claimsCompletedAction(reply!)
+    && !unrecordedAmounts(reply!, new Set()).length;
+}
+
 const ORDINAL_WORDS = ["", "الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
 
 function boundedPositiveInteger(value: string | undefined, fallback: number, maximum: number) {
@@ -2741,7 +2758,8 @@ export async function executeModelFallback(
   }
   // Reads were attempted and every one was refused: the model has no verified DINAR data for
   // this turn, so its prose is withheld rather than shown as if it had read anything.
-  if (toolFeedback.length && !toolFeedback.some((item) => item.status === "SUCCEEDED"))
+  if (toolFeedback.length && !toolFeedback.some((item) => item.status === "SUCCEEDED") &&
+    (outcome.replyFiltered || !adviceNeedsNoRead(input.message, outcome.turn.conversationalReply, toolFeedback)))
     return adviceTurn(
       "لم أستطع التحقق من البيانات المطلوبة داخل جاسم، فلم أعرض أي معلومات ولم أعتمد على تخمين. لم يتغير شيء؛ أعد صياغة طلبك أو ابدأ بحثًا جديدًا.",
       { kind: "CLARIFICATION_REQUIRED", scope: "DINAR_INTERNAL", topic: "MODEL_READ_UNVERIFIED" },
