@@ -214,6 +214,17 @@ test("CMP-05 one payment for a multi-placement campaign: nothing starts on confi
   const pending = await items(c.data.campaignId);
   assert.equal(pending.length, 3);
   assert.ok(pending.every((row) => row.status === "PENDING_PAYMENT"), "returning from the provider page starts nothing");
+  // Left without paying: found again with the same page and price; nobody else sees or cancels it.
+  const { unpaidPromotions, resumeUnpaid, cancelUnpaid } = await import("../src/lib/unpaid-promotions");
+  const [left] = await unpaidPromotions(seller.id, JO);
+  assert.deepEqual([left!.kind, left!.id, left!.amountLabel], ["CAMPAIGN", c.data.campaignId, q.totalLabel]);
+  assert.equal((await resumeUnpaid(seller.id, JO, left!)).url, c.data.checkoutUrl);
+  await assert.rejects(cancelUnpaid("someone-else", JO, left!), /لم تعد بانتظار الدفع/);
+  const spareListing = await publish(seller, `تابلت ${run}`);
+  const spare = await checkout(seller, subjectL(spareListing), [{ productId: search.id }]);
+  assert.equal(spare.checkout.status, 201, spare.checkout.raw);
+  await cancelUnpaid(seller.id, JO, (await unpaidPromotions(seller.id, JO)).find((item) => item.id === spare.checkout.data.campaignId)!);
+  assert.ok((await items(spare.checkout.data.campaignId)).every((row) => row.status === "CANCELLED"), "a cancelled unpaid campaign frees its places");
   // Same idempotency key → same campaign and same page.
   const [campaign] = await db.select().from(promotionCampaigns).where(eq(promotionCampaigns.id, c.data.campaignId));
   assert.equal(campaign!.adCopy, "آيفون 15 جديد بسعر ممتاز في عمان");

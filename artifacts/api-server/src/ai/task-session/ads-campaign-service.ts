@@ -18,6 +18,7 @@
  *    confirmation before it changes any row.
  */
 
+import { singlePromotions } from "../../lib/unpaid-promotions";
 import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet, walletCopy } from "../../lib/ads/ad-wallet.ts";
 import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "../../lib/ads/unused-days-refund.ts";
 import { seasonForRun, upcomingSeasons } from "../../lib/ads/seasons.ts";
@@ -538,11 +539,28 @@ async function lifecycleTurn(input: {
       const live = lifecycleOfCampaign(campaign) === "ACTIVE";
       return action.scope === "ALL" ? true : action.scope === "ACTIVE" ? live : !live;
     });
-    const prompt = wanted.length
+    // Promotions bought one by one («إعلان مميز», «VIP») are the seller's campaigns too.
+    const singles = (await singlePromotions(actorId, market).catch((): Awaited<ReturnType<typeof singlePromotions>> => [])).filter((item) => {
+      const live = ["ACTIVE", "PAUSED", "SCHEDULED", "PENDING_PAYMENT"].includes(item.effectiveStatus);
+      return action.scope === "ALL" ? true : action.scope === "ACTIVE" ? live : !live;
+    });
+    const unpaid = singles.some((item) => item.effectiveStatus === "PENDING_PAYMENT") || wanted.some((campaign) => campaign.status === "PENDING_PAYMENT");
+    const singleLines = singles.slice(0, 10).map((item) => {
+      const state = { ACTIVE: "نشط", PAUSED: "موقوف مؤقتًا", SCHEDULED: "مجدول", PENDING_PAYMENT: "بانتظار الدفع، لم يُخصم شيء", CANCELLED: "ملغى" }[item.effectiveStatus as string] ?? "انتهى";
+      return `• «${item.listingTitle}» — ${item.productTypeLabel} — ${state}${["ACTIVE", "PAUSED"].includes(item.effectiveStatus) ? ` حتى ${item.expiresAt.slice(0, 10)}` : ""} — ${item.priceLabel}`;
+    });
+    const singleText = [
+      ...(singleLines.length ? [wanted.length ? "ترويج إعلاناتك المفردة:" : action.scope === "PAST" ? "ترويجك السابق:" : "ترويج إعلاناتك:", ...singleLines, ""] : []),
+      ...(unpaid ? ["لإكمال ما لم يُدفع قل «أكمل دفع الترويج»، ولإزالته قل «ألغِ الترويج غير المدفوع»."] : []),
+    ];
+    const prompt = !wanted.length && singleLines.length
+      ? singleText.join("\n").trim()
+      : wanted.length
       ? [
           action.scope === "ACTIVE" ? "هذه حملاتك النشطة الآن:" : action.scope === "PAST" ? "هذه حملاتك السابقة:" : "هذه حملاتك:",
           ...wanted.map((campaign, index) => campaignLine(campaign, index)),
           "",
+          ...singleText,
           "لإيقاف حملة قل «أوقف الحملة الأولى». لتفاصيل حملة قل «تفاصيل الحملة الأولى».",
         ].join("\n")
       : action.scope === "PAST"
