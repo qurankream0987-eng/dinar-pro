@@ -1515,6 +1515,21 @@ export async function exposureViewFor(input: { userId: string; exposureId: strin
   return viewOf(db, exposure as typeof birdExposures.$inferSelect, campaign as CampaignRow, participation ?? null, now);
 }
 
+/**
+ * An answer written after its round's time ran out (within ten minutes): the person is told so instead of
+ * having it read as a new request. Any other sentence is left to the conversation.
+ */
+export async function birdAnswerCameLate(input: { userId: string; exposureId: string; answer: string; now?: Date }): Promise<boolean> {
+  const now = (input.now ?? new Date()).getTime();
+  const [exposure] = await db.select().from(birdExposures).where(and(eq(birdExposures.id, input.exposureId), eq(birdExposures.userId, input.userId)));
+  if (!exposure || (exposure.endedAt && exposure.endReason !== "EXPIRED")) return false;
+  const since = now - exposure.expiresAt.getTime();
+  if (since < 0 || since > 10 * 60_000) return false;
+  const [campaign] = await db.select({ rules: birdCampaigns.rules }).from(birdCampaigns).where(eq(birdCampaigns.id, exposure.birdCampaignId));
+  const answer = normalizeBirdAnswer(input.answer);
+  return (((campaign?.rules ?? {}) as BirdRules).stages ?? []).some((stage) => (stage.answers ?? []).includes(answer));
+}
+
 /** The round this person opened from the listed campaigns and has not finished, if it still runs. */
 export async function openManualRound(input: { userId: string; campaignIds: string[]; now?: Date }): Promise<string | undefined> {
   const [row] = await db.select({ id: birdExposures.id }).from(birdExposures)

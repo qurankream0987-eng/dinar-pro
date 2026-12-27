@@ -282,3 +282,27 @@ test("BR-06 the phrases follow the switch: a player gets a bird, a seller a camp
     on(false);
   }
 });
+
+test("BR-07 a Free seller who asks for a campaign gets the plan's words, and a late answer is told so", async () => {
+  on(true);
+  const gate = process.env.DINAR_PREMIUM_ADS_GATE;
+  process.env.DINAR_PREMIUM_ADS_GATE = "true";
+  try {
+    const free = await account("free-seller");
+    await publish(free, "كرسي مكتب");
+    for (const said of ["روّج بالطائر لإعلاني «كرسي مكتب»", "سوي مسابقة على منتجي"]) {
+      const refused = await turn(free, await chat(free), said);
+      assert.match(refused.body, /متاح لمشتركي جاسم جو وجاسم برو/u, `${said}: ${refused.raw.slice(0, 500)}`);
+      assert.ok(!refused.bird, "no draft is opened");
+    }
+    const late = await account("late");
+    const room = await chat(late);
+    const asked = await turn(late, room, "بدي أربح");
+    assert.equal(asked.bird?.kind, "PLAY", asked.raw.slice(0, 500));
+    await db.update(birdExposures).set({ shownAt: new Date(Date.now() - 120_000), expiresAt: new Date(Date.now() - 30_000) }).where(eq(birdExposures.id, asked.bird.exposureId));
+    assert.match((await turn(late, room, "أزرق")).body, /انتهى وقت هذه الجولة/u);
+  } finally {
+    if (gate === undefined) delete process.env.DINAR_PREMIUM_ADS_GATE; else process.env.DINAR_PREMIUM_ADS_GATE = gate;
+    on(false);
+  }
+});
