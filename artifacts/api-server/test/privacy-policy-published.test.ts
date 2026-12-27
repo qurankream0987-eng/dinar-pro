@@ -40,6 +40,12 @@ test("PP-4 sign-up accepts the terms, the refund policy and the privacy notice, 
     assert.doesNotMatch(text, /[[\]]|للمراجعة|للتأكيد|@|\*\*/u, policy.key);
     assert.equal(new Set(policy.sections.map((section) => section.heading)).size, policy.sections.length);
   }
+  // Owner decisions 2026-12-27: no refund as a rule, conversations improve the models, a month's notice at most.
+  const body = (key: string, heading: string) => currentPolicy(key)!.sections.find((section) => section.heading === heading)!.body;
+  assert.match(body("disputes-refunds", "القاعدة العامة"), /لا يُسترد، إلا[\s\S]*قواعد مزوّد الدفع[\s\S]*بالخطأ/u);
+  assert.doesNotMatch(required.flatMap((policy) => policy.sections.map((section) => section.body)).join(" "), /48 ساعة|7 أيام عمل/u);
+  assert.match(body("privacy", "محادثات الذكاء الاصطناعي"), /لتحسين ردود جاسم والنماذج/u);
+  for (const [key, heading] of [["terms", "من نحن وقبول الشروط"], ["privacy", "التعديل"]] as const) assert.match(body(key, heading), /أقصاها شهر/u);
   assert.match(currentPolicy("fees")!.sections[0]!.body, /0%/u);
 });
 
