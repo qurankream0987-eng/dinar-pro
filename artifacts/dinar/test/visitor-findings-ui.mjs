@@ -35,6 +35,11 @@ try {
     page.on("request", (request) => {
       if (/^https?:/u.test(request.url()) && !allowed.has(new URL(request.url()).host)) report.externalRequests.push(new URL(request.url()).host);
     });
+    // Every market name the page ever shows while it loads.
+    await page.addInitScript(() => {
+      window.__markets = new Set();
+      new MutationObserver(() => document.querySelectorAll(".market-name").forEach((node) => window.__markets.add(node.textContent))).observe(document, { childList: true, subtree: true, characterData: true });
+    });
     await page.goto("/");
     const composer = page.getByTestId("input-ai-composer");
     await composer.waitFor({ timeout: 60_000 });
@@ -74,6 +79,9 @@ try {
     check(`${width}: no arrow covers a card`, !covered);
     await page.screenshot({ path: `${SHOTS}/${width}-results.png` });
 
+    if (width !== 390) check(`${width}: no other market's name flashes first`, await page.evaluate(() => ![...window.__markets].includes("الكويت")), await page.evaluate(() => [...window.__markets]));
+    const panel = page.getByTestId("search-context-panel");
+    const panels = await panel.count();
     // Buying result 3: the sign-in card, and the same again.
     for (const press of [1, 2]) {
       const before = await assistant(page).count();
@@ -82,6 +90,7 @@ try {
       const reply = await assistant(page).last().innerText();
       check(`${width}: press ${press} asks to sign in, no new search`, /دخول|حساب/u.test(reply) && (await assistant(page).last().locator('[data-testid^="card-listing-"]').count()) === 0, reply.slice(0, 160));
     }
+    check(`${width}: the results beside the conversation stay while the sign-in card asks`, (await panel.count()) === panels, panels);
     // The form is the sign-up, on Jordan whatever the device's clock says.
     const form = assistant(page).last();
     await form.getByRole("heading", { name: "أنشئ حسابك" }).waitFor({ timeout: 20_000 });
@@ -132,6 +141,15 @@ try {
     await page.waitForTimeout(1_000);
     check(`${width}: the conversation stays after changing market`, said > 0 && (await page.locator('[data-testid^="message-user-"]').count()) === said, said);
     await page.screenshot({ path: `${SHOTS}/${width}-market.png` });
+
+    // A policy: its own name on the tab, and a page to read without the earlier site menu.
+    await page.goto("/policies/disputes-refunds");
+    const heading = page.locator("article h1");
+    await heading.waitFor({ timeout: 20_000 });
+    const named = (await heading.innerText()).trim();
+    check(`${width}: the tab names the policy`, (await page.title()).startsWith(named), await page.title());
+    check(`${width}: a policy page has no site menu`, !/استكشف/u.test(await page.locator("body").innerText()));
+    await page.screenshot({ path: `${SHOTS}/${width}-policy.png` });
     await context.close();
   }
 } catch (error) {

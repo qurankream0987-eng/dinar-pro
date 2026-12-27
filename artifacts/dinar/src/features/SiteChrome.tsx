@@ -356,7 +356,7 @@ export function TopBar({ location, minimal }: { location: string; minimal: boole
           href="/"
           data-testid="link-brand"
           aria-label="JassimAI — الرئيسية"
-          className="shrink-0 rounded-md lg:hidden"
+          className={cn("shrink-0 rounded-md", !minimal && "lg:hidden")}
         >
           <BrandMark
             size={34}

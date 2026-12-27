@@ -399,9 +399,6 @@ await test("OD-12 pure: cancelling uses the company's own reference or nothing",
   assert.equal(cancelArguments(schema("reason"), { trackingNumber: "T" }), null);
 });
 
-server.close();
-await pool.end();
-
 await test("OD-99 «استلمت الطرد»: the buyer's own order opens and only its button records the receipt", async () => {
   const id = await live("PICKUP");
   const said = async (message: string, who = buyer!) => {
@@ -419,3 +416,6 @@ await test("OD-99 «استلمت الطرد»: the buyer's own order opens and o
     assert.doesNotMatch((await said(other)).body, /في البطاقة؛ لم أسجّل|اختر الطلب الذي وصلك/u, other);
   assert.doesNotMatch((await said("استلمت الطرد", driver!)).body, /لم أسجّل شيئًا من نص الرسالة/u, "someone with no such order is told nothing about one");
 });
+
+server.close();
+await pool.end();
