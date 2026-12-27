@@ -246,6 +246,8 @@ export type AiStreamEvent =
   | { type: "delta"; content: string }
   /** `text` replaces the draft from character `at` on. */
   | { type: "draft"; seq: number; at: number; text: string }
+  /** The offers an advice question found, shown while the advice is written; "complete" replaces them. */
+  | { type: "cards"; block: AiUiBlock }
   | {
       type: "complete";
       conversation: AiConversationSummary;
@@ -824,6 +826,10 @@ function normalizeStreamEvent(value: unknown): AiStreamEvent | null {
     return { type: "status", stage: event.stage };
   if (event.type === "draft" && typeof event.text === "string" && typeof event.seq === "number" && Number.isFinite(event.seq))
     return { type: "draft", seq: event.seq, at: Number.isInteger(event.at) ? (event.at as number) : 0, text: event.text };
+  if (event.type === "cards") {
+    const block = normalizeBlock(event.block);
+    return block ? { type: "cards", block } : null;
+  }
   if (event.type === "delta" && typeof event.content === "string")
     return { type: "delta", content: event.content };
   if (event.type === "error" && typeof event.message === "string")
@@ -861,6 +867,55 @@ function normalizeStreamEvent(value: unknown): AiStreamEvent | null {
     }
   }
   return null;
+}
+
+/** A visitor's turn: the words as they are written, then the server's answer (plain JSON when it had none to write). */
+export async function sendGuestTurn(body: unknown, onDraft: (text: string) => void): Promise<any> {
+  const failed = (status: number, data: any) => Object.assign(
+    new Error(typeof data?.error === "string" && /[؀-ۿ]/.test(data.error) ? data.error : "تعذر إتمام العملية. حاول مرة أخرى."),
+    { status, data },
+  );
+  let response: Response;
+  let result: any;
+  try {
+    response = await fetch("/api/ai/preview", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(body),
+    });
+    if (!response.headers.get("content-type")?.includes("text/event-stream") || !response.body) {
+      result = await response.json().catch(() => null);
+      if (!response.ok) throw failed(response.status, result);
+      return result;
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let draft = "";
+    let seq = 0;
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      buffer += decoder.decode(chunk.value, { stream: true });
+      const events = buffer.split("\n\n");
+      buffer = events.pop() ?? "";
+      for (const raw of events) {
+        if (!raw.startsWith("data:")) continue;
+        const event = JSON.parse(raw.slice(5));
+        if (event.type === "result") {
+          if (event.status >= 400) throw failed(event.status, event.result);
+          return event.result;
+        }
+        if (event.type === "draft" && event.seq > seq) {
+          seq = event.seq;
+          onDraft((draft = draft.slice(0, event.at) + event.text));
+        }
+      }
+    }
+  } catch (cause) {
+    if (cause instanceof Error && "status" in cause) throw cause;
+    throw new Error("تعذر الاتصال. تحقق من الإنترنت وحاول مرة أخرى.");
+  }
+  throw new Error("انقطع الاتصال قبل اكتمال الرد. حاول مرة أخرى.");
 }
 
 export function aiQueryKeys() {

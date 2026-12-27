@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { aiModelPrices, aiCostEvents, aiResultSets, aiUsageReservations, businessSubscriptions, commercialPolicies, db, pool, users } from "@workspace/db";
+import { currentReplyDraftSink } from "../src/ai/reply-draft-stream";
 import app from "../src/app";
 import { AIProviderError, catalogEndpointConfigured, endpointSlotEnv, isApprovedFreeEndpointModel, useCatalogGatewayFactory, type ConversationModelGateway, type ModelMessage } from "../src/ai/model-gateway";
 import { classOrder, isSimpleSocialTurn, planModelRoute, NO_CAPACITY_MESSAGE, type ModelPreference } from "../src/ai/model-routing";
@@ -229,7 +230,7 @@ for (const [e, input, output] of [[FREE_A, 0, 0], [FREE_B, 0, 0], [ECO, 100_000,
   await db.insert(aiModelPrices).values(priceRow(e, input, output));
 process.env.DINAR_APPROVED_FREE_OPENROUTER_MODELS = [FREE_A.model, FREE_B.model].join(",");
 
-type Behaviour = "OK" | "QUOTA" | "DOWN" | "WRONG_IDENTITY";
+type Behaviour = "OK" | "CUT" | "QUOTA" | "DOWN" | "WRONG_IDENTITY";
 const behaviour = new Map<string, Behaviour>();
 const calls: string[] = [];
 const prompts: Array<{ model: string; messages: ModelMessage[] }> = [];
@@ -241,7 +242,8 @@ const scripted = (e: { provider: string; model: string }, fallback?: Conversatio
     prompts.push({ model: e.model, messages: messages.map(({ role, content }) => ({ role, content })) });
     const mode = behaviour.get(e.model) ?? "OK";
     if (mode === "QUOTA") throw new AIProviderError(e.provider as never, "QUOTA_LIMITED", e.model, 5, 429);
-    if (mode === "DOWN") throw new AIProviderError(e.provider as never, "UNAVAILABLE", e.model, 5, 503);
+    if (mode === "OK" || mode === "CUT") for (const text of ["جواب", "جواب من"]) currentReplyDraftSink()?.(text);
+    if (mode === "DOWN" || mode === "CUT") throw new AIProviderError(e.provider as never, "UNAVAILABLE", e.model, 5, 503);
     return {
       id: "c", name: "dinarConversationTurn",
       arguments: JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", confidence: 0.9, conversationalReply: `جواب من ${e.model}` }),
@@ -436,6 +438,25 @@ test("J7 guests: own audience (free only here), honest capacity message when fre
   const out = await request("/ai/preview", "POST", { message: "ما أطول نهر في العالم؟", marketId: "JO" }, "bdinar_guest_market=JO", "198.18.0.10");
   assert.match(out.raw, new RegExp(NO_CAPACITY_MESSAGE.slice(0, 20), "u"));
   assert.deepEqual(calls, [], "no anonymous paid usage when the guest paid fallback is off");
+});
+
+test("J7b a visitor whose app asks for it reads the answer as it is written; the last event is the same answer", async () => {
+  const guests = { audiences: { ...routing().audiences, GUEST: { classes: ["FREE" as const, "ECONOMY" as const], paidFallback: false, perTurnMaxMicros: 2_000 } } };
+  reset(); await setRouting(guests);
+  const ask = async (ip: string) => {
+    const response = await fetch(`${base}/ai/preview`, { method: "POST", headers: { "content-type": "application/json", accept: "text/event-stream", "X-Forwarded-For": ip, cookie: "bdinar_guest_market=JO" }, body: JSON.stringify({ message: "ما أطول نهر في العالم؟", marketId: "JO" }) });
+    assert.match(response.headers.get("content-type") ?? "", /event-stream/u);
+    return (await response.text()).split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)));
+  };
+  const events = await ask("198.18.0.12");
+  assert.deepEqual([events[0].type, events[0].text, events.at(-1).type, events.at(-1).status], ["draft", "جواب", "result", 200]);
+  assert.match(events.at(-1).result.body, new RegExp(`^جواب من ${FREE_A.model}`, "u"));
+  // Cut after the first words: the refusal is the last event, on the same stream.
+  reset(); await setRouting(guests); behaviour.set(FREE_A.model, "CUT"); behaviour.set(FREE_B.model, "CUT");
+  const cut = await ask("198.18.0.13");
+  assert.equal(cut.at(-1).type, "result");
+  assert.doesNotMatch(cut.at(-1).result.body, /^جواب/u);
+  reset();
 });
 
 test("J8 duplicate retry of one message runs once; accounts never share usage", async () => {

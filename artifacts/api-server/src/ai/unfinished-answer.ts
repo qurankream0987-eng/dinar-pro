@@ -29,7 +29,9 @@ export function wholeSentences(text: string): string {
 export function unfinishedAnswer(partialArguments: string | undefined): string | undefined {
   const draft = partialArguments && extractReplyDraft(partialArguments);
   if (!draft) return undefined;
-  const text = wholeSentences(draft);
+  // The words were all written and only the end of the call never came: that is a whole answer.
+  const whole = /"conversationalReply"\s*:\s*"(?:[^"\\]|\\.)*"[\s,}]*$/u.test(partialArguments);
+  const text = whole ? draft.trim() : wholeSentences(draft);
   if (text.length < MIN_KEPT) return undefined;
   let head: Record<string, unknown>;
   try {
@@ -40,5 +42,5 @@ export function unfinishedAnswer(partialArguments: string | undefined): string |
   if (["suggestedAction", "sellerEmployeeAction", "sellerEmployeeReply", "capability", "canonicalRequest", "plannedSteps"].some((field) => head[field] != null)) return undefined;
   const kind = head.responseKind === "GROUNDED_ADVICE" ? "GROUNDED_ADVICE" : head.responseKind === undefined || head.responseKind === "CONVERSATIONAL_RESPONSE" ? "CONVERSATIONAL_RESPONSE" : undefined;
   if (!kind) return undefined;
-  return JSON.stringify({ responseKind: kind, confidence: 0.5, conversationalReply: `${text}\n\n${CONTINUE_NOTE}` });
+  return JSON.stringify({ responseKind: kind, confidence: 0.5, conversationalReply: whole ? text : `${text}\n\n${CONTINUE_NOTE}` });
 }

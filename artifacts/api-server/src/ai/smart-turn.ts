@@ -124,6 +124,8 @@ type Input = {
   market: Market;
   actorId?: string;
   onToolSelected?: (name: string) => void;
+  /** The offers an advice question found, before the advice itself is written. */
+  onAdviceResults?: (result: ToolResult) => void;
   modelToolContinuation?: unknown;
   onModelToolProgress?: (state: ModelToolContinuation) => Promise<void>;
   requestKey?: string;
@@ -2531,6 +2533,7 @@ export async function executeModelFallback(
           lastSearchResult = result;
           lastResourceResult = undefined;
           lastComparisonResult = undefined;
+          if (ASKS_ADVICE.test(input.message) && result.listings.length && answersNeed(input.message, result.listings)) input.onAdviceResults?.(result);
         }
         if (result.kind === "RESOURCE") {
           lastResourceResult = result;
