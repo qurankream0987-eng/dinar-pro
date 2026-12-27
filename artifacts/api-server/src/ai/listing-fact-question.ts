@@ -360,6 +360,18 @@ export function sellerWordsFor(question: string, rules: Pick<SalesRules, "delive
   return best?.sentence;
 }
 
+/** «و» that belongs to the word, not a joining one («وزن», «واي فاي»). */
+const OWN_WAW = /^(?:وزن|واي|وارد|وقت|ورق|وصل|وقود|وسط|وضع|وحد|ورش|وكال|واجه|واقي|وصف|وسائد|واسع|وثيق|وثائق)/u;
+/** «فيه ضمان وتوصيل؟» asks two things: each is answered, or named as not mentioned. */
+export function questionParts(question: string): string[] {
+  const parts: string[][] = [[]];
+  for (const word of wordsOf(question.replace(/[؟?،,]/gu, " ")))
+    if (word.length > 3 && word.startsWith("و") && !OWN_WAW.test(word) && parts.at(-1)!.some((item) => subjectOf(item).length)) parts.push([word.slice(1)]);
+    else if (word === "و" && parts.at(-1)!.length) parts.push([]);
+    else parts.at(-1)!.push(word);
+  return parts.map((part) => part.join(" ")).filter((part) => subjectOf(part).length || DELIVERY_ASKED.test(part) || BULK_ASKED.test(part));
+}
+
 /** The answer Jassim gives for a seller whose «روح بِع لي» serves this listing; null keeps the ordinary path. */
 async function sellerAnswer(input: FactInput, listingId: string, last: boolean): Promise<Turn | null> {
   const active = await activeSalesRules(listingId);
@@ -368,7 +380,13 @@ async function sellerAnswer(input: FactInput, listingId: string, last: boolean):
   if (!row) return null;
   const title = String(row.data.title ?? "الإعلان");
   const scale = input.market.minorUnitScale;
-  const words = sellerWordsFor(input.message, active.rules, { title, description: String(row.data.description ?? ""), unitPriceMinor: row.price }, (minor) => `${Number((minor / 10 ** scale).toFixed(scale))} ${input.market.currencyCode}`);
+  const said = (question: string) => sellerWordsFor(question, active.rules, { title, description: String(row.data.description ?? ""), unitPriceMinor: row.price }, (minor) => `${Number((minor / 10 ** scale).toFixed(scale))} ${input.market.currencyCode}`)?.replace(/[.\s]+$/u, "");
+  const parts = questionParts(input.message);
+  const answers = parts.length > 1 ? parts.map((part) => ({ part, words: said(part) })) : [{ part: input.message, words: said(input.message) }];
+  const words = [...new Set(answers.flatMap((answer) => answer.words ?? []))].join("، و");
+  const open = words ? answers.filter((answer) => !answer.words).map((answer) => `«${subjectOf(answer.part).join(" ")}»`) : [];
+  // The description may be Jassim's own draft: only what the seller wrote in the terms is quoted as theirs.
+  const own = answers.every((answer) => !answer.words || !String(row.data.description ?? "").includes(answer.words));
   const ref = randomUUID();
   if (!words || !(await questionsLeft(listingId, active.since))) {
     if (!words && last) await recordSalesEvent(listingId, "QUESTION_OPEN", ref);
@@ -377,7 +395,7 @@ async function sellerAnswer(input: FactInput, listingId: string, last: boolean):
   await recordSalesEvent(listingId, "QUESTION_ANSWERED", ref);
   return {
     tool: "listingFactQuestion", version: 1,
-    result: { kind: "SURFACE", surface: "CLARIFY", query: {}, listings: [], resourceIds: [listingId], resourceId: listingId, prompt: `البائع يقول عن «${title}»: ${words.replace(/[.\s]+$/u, "")}. تريد أن تطلبه أو تعرض سعرًا؟` },
+    result: { kind: "SURFACE", surface: "CLARIFY", query: {}, listings: [], resourceIds: [listingId], resourceId: listingId, prompt: `${own ? "البائع يقول عن" : "مذكور في إعلان"} «${title}»: ${words}.${open.length ? ` ولم يذكر شيئًا عن ${open.join(" و")}، فلا أؤكده.` : ""} تريد أن تطلبه أو تعرض سعرًا؟` },
   };
 }
 

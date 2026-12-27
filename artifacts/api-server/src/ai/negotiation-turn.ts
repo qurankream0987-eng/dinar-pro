@@ -164,7 +164,8 @@ async function latestSet(conversationId: string, marketId: string) {
 
 // A conversational reply (an answer, a clarification) does not move the listing in focus.
 const NON_FOCUS_SURFACES = new Set(["ADVICE", "CLARIFY"]);
-const FOCUS_LOOKBACK = 4;
+// Several questions about the open listing in a row still leave it in focus for the offer that follows.
+const FOCUS_LOOKBACK = 12;
 
 async function focusBlockPayload(conversationId: string) {
   const blocks = await db

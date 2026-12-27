@@ -1187,6 +1187,12 @@ async function preparePurchase(input: PurchaseInput, tx: any = db, lock = false)
   return { product, listing, listingCategoryId, budgetMinor, entitlement, paymentSource, amountMinor };
 }
 
+/** «سعر المشترك: خصم 20% من 1.500 JOD», when this product was priced for a Go/Pro subscriber. */
+export const subscriberDiscountNote = (product: { basePriceMinor?: number; subscriberDiscountBps?: number }, market: Market) =>
+  product.basePriceMinor !== undefined && product.subscriberDiscountBps
+    ? `سعر المشترك: خصم ${product.subscriberDiscountBps / 100}% من ${formatMinor(product.basePriceMinor, market.minorUnitScale)} ${market.currencyCode}`
+    : undefined;
+
 /** What the seller is about to accept, from server state only. Changes nothing. */
 export async function reviewCommercialPurchase(input: PurchaseInput): Promise<CommercialPurchaseReview> {
   assertPromotionsAvailable();
@@ -1242,9 +1248,7 @@ export async function reviewCommercialPurchase(input: PurchaseInput): Promise<Co
         ? product.entitlementExpiryDays ? `تنتهي الوحدات غير المستخدمة بعد ${product.entitlementExpiryDays} يومًا` : "لا تاريخ انتهاء للوحدات"
         : `ينتهي بعد ${durationDays} ${durationDays === 1 ? "يوم" : "أيام"} دون تجديد تلقائي`,
     ...(product.productType === "DEMAND_CAPTURE" ? { privacyNote: DEMAND_PRIVACY_NOTE, pitch: DEMAND_CAPTURE_PITCH } : {}),
-    ...("basePriceMinor" in product && product.basePriceMinor !== undefined && product.subscriberDiscountBps
-      ? { subscriberDiscountNote: `سعر المشترك: خصم ${product.subscriberDiscountBps / 100}% من ${f(product.basePriceMinor)}` }
-      : {}),
+    ...(subscriberDiscountNote(product, input.market) ? { subscriberDiscountNote: subscriberDiscountNote(product, input.market) } : {}),
     paymentMode: "TEST_NO_TRANSFER",
     autoRenew: false,
   };

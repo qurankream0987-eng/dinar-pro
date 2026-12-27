@@ -142,6 +142,16 @@ async function storeRefusal(product: StorePackage, userId: string, market: Marke
   return undefined;
 }
 
+/** «7 أيام: 10 دنانير أردنية» for each package this market sells to subscribers; empty when it sells none. */
+export async function storePackagePrices(userId: string, market: Market): Promise<string[]> {
+  if (!paidExtrasEnabled()) return [];
+  const rows = await Promise.all((Object.keys(STORE_PACKAGE_DAYS) as StorePackage[]).map(async (product) => {
+    const refused = (await storeRefusal(product, userId, market)) as { code?: string } | undefined;
+    return !refused || refused.code === "PREMIUM_ADS_PLAN_REQUIRED" ? [`${STORE_PACKAGE_DAYS[product]} ${STORE_PACKAGE_DAYS[product] > 10 ? "يومًا" : "أيام"}: ${labelOf(product)}`] : [];
+  }));
+  return rows.flat();
+}
+
 /** The store packages this seller can buy now, for the «روح بِع لي» card. */
 export async function storePackageOffers(userId: string, market: Market) {
   if (!paidExtrasEnabled() || !storePackageOpen()) return [];
