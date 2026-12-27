@@ -1726,6 +1726,33 @@ const MessageTurn = memo(function MessageTurn({
         ? "interrupted"
         : "streaming"
       : "complete";
+  // Offers with a written-out advice lead it, as they did while it was being written: the card stays put
+  // and the words grow under it. A short line («هذه العروض…») keeps introducing its cards.
+  const cardsFirst = assistant && (message.id.startsWith("local-assistant") || message.body.length > 280) &&
+    message.blocks?.some((block) => block.type === "LISTING_RESULTS" && block.payload.presentation === "RESULTS" && (block.payload.listings as unknown[] | undefined)?.length);
+  const words = message.body &&
+      !(assistant && controlOnly(message.blocks)) &&
+      (assistant ? (
+        <div className="ai-assistant-text">
+          <AssistantBody body={message.body} withoutRows={hasDetailCard(message.blocks)} />
+        </div>
+      ) : (
+        <div className="ai-user-bubble">
+          {editing ? (
+            <textarea
+              value={editText}
+              onChange={(event) => setEditText(event.target.value)}
+              disabled={editPending}
+              maxLength={4000}
+              aria-label="تعديل رسالتك"
+              data-testid={`textarea-edit-message-${message.id}`}
+              className="w-full min-h-24 resize-y rounded-xl border border-border bg-background p-3 text-foreground"
+            />
+          ) : (
+            <MessageBody body={message.body} />
+          )}
+        </div>
+      ));
   return (
     <article
       dir="rtl"
@@ -1746,29 +1773,7 @@ const MessageTurn = memo(function MessageTurn({
         )}
       >
         {assistant && <span className="sr-only">JassimAI</span>}
-        {message.body &&
-          !(assistant && controlOnly(message.blocks)) &&
-          (assistant ? (
-            <div className="ai-assistant-text">
-              <AssistantBody body={message.body} withoutRows={hasDetailCard(message.blocks)} />
-            </div>
-          ) : (
-            <div className="ai-user-bubble">
-              {editing ? (
-                <textarea
-                  value={editText}
-                  onChange={(event) => setEditText(event.target.value)}
-                  disabled={editPending}
-                  maxLength={4000}
-                  aria-label="تعديل رسالتك"
-                  data-testid={`textarea-edit-message-${message.id}`}
-                  className="w-full min-h-24 resize-y rounded-xl border border-border bg-background p-3 text-foreground"
-                />
-              ) : (
-                <MessageBody body={message.body} />
-              )}
-            </div>
-          ))}
+        {!cardsFirst && words}
         {assistant &&
           message.blocks?.map((block, index) => {
             if (index === chipIndex) return null;
@@ -1834,6 +1839,7 @@ const MessageTurn = memo(function MessageTurn({
               </fieldset>
             );
           })}
+        {cardsFirst && words}
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
             <Suspense fallback={<SurfaceLoading />}>

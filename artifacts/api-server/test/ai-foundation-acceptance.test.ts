@@ -534,6 +534,24 @@ test("AI-F07c a question for advice with nothing listed is answered with the adv
   assert.match((await say(user.cookie, user.conv, again, randomUUID())).body, /تكبير 8.*لا توجد الآن في جاسم عروض مطابقة/su);
 });
 
+test("AI-F07d advice about offers sends the offers before the advice is written; other questions do not", async () => {
+  const user = await fresh();
+  await publish("fast-a", `كاميرا ${run} للسفر`, "120");
+  const events = async (text: string) => {
+    script.unshift({ key: text, toolSequence: [{ name: "searchListings", arguments: { query: `كاميرا ${run}` } }], reply: "كاميرا السفر الخفيفة أريح للحمل طوال اليوم؛ جرّب العدسة والبطارية قبل الشراء." });
+    toolSequenceCalls.delete(text);
+    const response = await fetch(`${origin}/api/ai/conversations/${user.conv}/turns`, { method: "POST", headers: { "content-type": "application/json", cookie: user.cookie, origin }, body: JSON.stringify({ message: text, clientMessageId: randomUUID() }) });
+    return (await response.text()).split("\n").filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5)));
+  };
+  const seen = await events(`شو بتنصحني أشتري كاميرا ${run}؟`);
+  const cards = seen.findIndex((event) => event.type === "cards");
+  assert.ok(cards >= 0 && cards < seen.findIndex((event) => event.type === "delta"), JSON.stringify(seen.map((event) => event.type)));
+  assert.deepEqual(seen[cards].block.payload.listings.map((listing: any) => listing.title), [`كاميرا ${run} للسفر`]);
+  const final = seen.find((event) => event.type === "complete").assistantMessage.blocks[0].payload;
+  assert.equal(final.resultSetId, seen[cards].block.payload.resultSetId, "the same card, completed in place");
+  assert.ok(!(await events(`هل عندكم كاميرا ${run} رمادية؟`)).some((event) => event.type === "cards"));
+});
+
 test("AI-F07b a read outside the compared listings replaces the comparison (same rule as search)", async () => {
   const user = await fresh();
   const tag = `تابلت ${run}`;

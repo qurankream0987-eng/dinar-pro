@@ -127,6 +127,7 @@ import {
   addAiListingToCartAction,
   normalizeDetail,
   sendAiConversationTurn,
+  sendGuestTurn,
   cancelAiConversationTurn,
   aiQueryKeys,
   useCreateAiConversation,
@@ -1077,6 +1078,8 @@ export default function AiPage() {
             createdAt: now,
             blocks: [],
           };
+    // The answer while it is being written; the server's final one takes its place.
+    const writtenId = `local-assistant-${crypto.randomUUID()}`;
     const historyMessages = resume
       ? transcript.slice(0, resumeIndex)
       : transcript;
@@ -1096,7 +1099,7 @@ export default function AiPage() {
         entry,
       ]);
     try {
-      const response = await api("/ai/preview", "POST", {
+      const response = await sendGuestTurn({
         message: text,
         marketId: targetMarketId,
         reasoningEffort,
@@ -1109,6 +1112,16 @@ export default function AiPage() {
         earlierUserTopics: earlierGuestTopics(historyMessages),
         ...requestContext,
         ...(openGuestDraft(historyMessages) ? { sellDraft: openGuestDraft(historyMessages) } : {}),
+      }, (body) => {
+        if (epoch !== requestEpoch.current) return;
+        setStage(null);
+        const written: AiMessage = { id: writtenId, role: "ASSISTANT", body, createdAt: now, blocks: [] };
+        setLocalMessages((prior) => {
+          const current = prior ?? [];
+          return current.some((message) => message.id === writtenId)
+            ? current.map((message) => (message.id === writtenId ? written : message))
+            : [...current, written];
+        });
       });
       if (epoch !== requestEpoch.current) return;
       // «سجلني» after «أضف للسلة» opens the sign-in card for that same pending action: the
@@ -1190,7 +1203,7 @@ export default function AiPage() {
         guestContext.current = requestContext;
       else guestContext.current = {};
       setLocalMessages((prior) => {
-        const current = prior ?? [];
+        const current = (prior ?? []).filter((message) => message.id !== writtenId);
         const withoutResumedSelector = resume
           ? current.map((message) => ({
               ...message,
@@ -1217,6 +1230,7 @@ export default function AiPage() {
       });
     } catch (cause) {
       if (epoch !== requestEpoch.current) return;
+      setLocalMessages((prior) => prior?.filter((message) => message.id !== writtenId) ?? prior);
       setError(friendlyError(cause));
       setDraft((current) => current || text);
       setFailedTurn({ text, messageId: entry.id });
@@ -1513,6 +1527,12 @@ export default function AiPage() {
               ),
             );
           }
+          if (event.type === "cards")
+            setLocalMessages((current) =>
+              (current ?? []).map((message) =>
+                message.id === assistantId ? { ...message, blocks: [event.block] } : message,
+              ),
+            );
           if (event.type === "delta") {
             setStage(null);
             const replaceDraft = lastDraftSeq > 0;

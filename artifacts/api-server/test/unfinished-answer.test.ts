@@ -16,8 +16,8 @@ const stuck = (pieces: string[]) => ({ chat: { completions: { create: async (_: 
     yield { id: "c", model: "m", choices: [{ index: 0, finish_reason: null, delta: { tool_calls: [{ index: 0, ...(index ? {} : { id: "t", }), function: { ...(index ? {} : { name: MODEL_TOOL.name }), arguments: piece } }] } }] };
   await new Promise((_, reject) => options.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
 })() } } }) as any;
-const run = (pieces: string[]) => withReplyDraftSink(() => {}, () =>
-  interpretWithModel(new OpenAICompatibleChatGateway(stuck(pieces), { provider: "OPENROUTER" as any, requestedModel: "google/gemma-4-31b-it" }), "جمّع لي كمبيوتر", {} as any, 300));
+const run = (pieces: string[], deadlineMs = 300) => withReplyDraftSink(() => {}, () =>
+  interpretWithModel(new OpenAICompatibleChatGateway(stuck(pieces), { provider: "OPENROUTER" as any, requestedModel: "google/gemma-4-31b-it" }), "جمّع لي كمبيوتر", {} as any, deadlineMs));
 
 test("only whole sentences are kept, and never half a card", () => {
   assert.equal(wholeSentences("أول جملة. ثاني جم"), "أول جملة.");
@@ -49,5 +49,18 @@ test("switched off the turn times out as before; switched on it keeps what the u
     assert.equal(kept.modelCall.calls.at(-1).outcome, "TIMEOUT");
     const silent = await run([]);
     assert.deepEqual([silent.ok, (silent as any).reason], [false, "TIMEOUT"]);
+  } finally { delete process.env.DINAR_KEEP_WRITTEN_ANSWER; }
+});
+
+test("an answer that stops growing is finished with what was written, long before the deadline", async () => {
+  process.env.DINAR_KEEP_WRITTEN_ANSWER = "true";
+  try {
+    const args = JSON.stringify({ responseKind: "CONVERSATIONAL_RESPONSE", conversationalReply: LONG.trim() }).slice(0, -1);
+    const startedAt = Date.now();
+    const kept = await run([args], 40_000) as any;
+    const waited = Date.now() - startedAt;
+    assert.ok(waited >= 8_000 && waited < 12_000, `${waited} ms`);
+    // Every word was there; only the call's own end never came: no «انتهى وقت الإجابة».
+    assert.deepEqual([kept.ok, kept.turn.conversationalReply], [true, LONG.trim()]);
   } finally { delete process.env.DINAR_KEEP_WRITTEN_ANSWER; }
 });

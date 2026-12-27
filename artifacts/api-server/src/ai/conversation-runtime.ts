@@ -782,6 +782,7 @@ export async function executeAiConversationTurn(
     modelGateway?: ConversationModelGateway;
     domainSearchProviders?: DomainSearchProvider[];
     onToolSelected?: (name: string) => void;
+    onAdviceResults?: (result: ToolResult) => void;
     onModelToolProgress?: (state: import("./smart-turn").ModelToolContinuation) => Promise<void>;
     onRouteDecision?: (decision: ConversationRouteDecision) => void;
     photoSuggestionProvider?: ListingPhotoSuggestionProvider;
@@ -1378,6 +1379,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
         market: context.market,
         actorId: context.actorId,
         onToolSelected: options.onToolSelected,
+        onAdviceResults: options.onAdviceResults,
         onModelToolProgress: options.onModelToolProgress,
         requestKey: `turn:${context.currentMessageId}`,
         reasoningEffort: context.reasoningEffort,

@@ -451,6 +451,8 @@ export const MAX_OPERATION_STATE_CHARS = 700;
 const CONTEXT_FRAMING = 200;
 const MAX_TOOL_ARGUMENTS = 24000;
 const MIN_RETRY_BUDGET_MS = 3000;
+/** The model writes a word every few dozen milliseconds; a silence this long mid-answer does not end. */
+const STALLED_ANSWER_MS = 8000;
 
 /**
  * Removes what must never reach a model: provider keys, phone/payment-like digit runs,
@@ -1034,6 +1036,7 @@ export async function interpretWithModel(
     if (turnSignal?.aborted) throw new TurnCancelledError();
     const controller = new AbortController();
     let timer: NodeJS.Timeout | undefined;
+    let stall: NodeJS.Timeout | undefined;
     const stopAttempt = () => controller.abort();
     turnSignal?.addEventListener("abort", stopAttempt, { once: true });
     const kind: AiCallRecord["kind"] = onFallback ? "FALLBACK" : issuedCalls === 0 ? "PRIMARY" : "RETRY";
@@ -1051,6 +1054,16 @@ export async function interpretWithModel(
         }),
         new Promise<"TIMEOUT">((resolve) => {
           timer = setTimeout(() => resolve("TIMEOUT"), Math.max(1, deadline - Date.now()));
+          // An answer that stopped growing is finished with what was written, not waited for until the deadline.
+          if (!inCall && keepWrittenAnswer()) {
+            let seen = 0;
+            let grewAt = Date.now();
+            stall = setInterval(() => {
+              const visible = extractReplyDraft(progress.arguments ?? "")?.length ?? 0;
+              if (visible > seen) { seen = visible; grewAt = Date.now(); }
+              else if (seen && Date.now() - grewAt >= STALLED_ANSWER_MS && unfinishedAnswer(progress.arguments)) resolve("TIMEOUT");
+            }, 500);
+          }
         }),
         // A gateway that ignores its signal still releases the turn the moment the user stops.
         new Promise<never>((_, reject) => {
@@ -1149,6 +1162,7 @@ export async function interpretWithModel(
       };
     } finally {
       if (timer) clearTimeout(timer);
+      if (stall) clearInterval(stall);
       turnSignal?.removeEventListener("abort", stopAttempt);
     }
   }

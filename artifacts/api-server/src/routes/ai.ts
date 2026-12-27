@@ -960,6 +960,28 @@ async function attributeEngagement(req: any, conversationId: string, market: Awa
   }
 }
 
+/**
+ * The first words of a visitor's answer turn the reply into an event stream; whatever the route then
+ * answers (the reply, a refusal, an error) is its last event. Before the first word it stays plain JSON.
+ */
+function guestDraftSink(res: any): (text: string) => void {
+  const sendDraft = replyDraftSender((event) => send(res, event));
+  let open = false;
+  return (text) => {
+    if (res.writableEnded || res.destroyed) return;
+    if (!open) {
+      open = true;
+      res.set({ "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no" });
+      res.flushHeaders();
+      res.json = (result: unknown) => {
+        send(res, { type: "result", status: res.statusCode, result });
+        return res.end();
+      };
+    }
+    sendDraft(text);
+  };
+}
+
 function sendGuestPreview(res: any, value: unknown) {
   return res.json(GuestAiPreviewResponse.parse(value));
 }
@@ -1545,10 +1567,9 @@ router.post("/ai/preview", async (req, res) => {
     }
     let outcome: Awaited<ReturnType<typeof executeGuestModelTurn>>;
     try {
-      outcome = await executeGuestModelTurn(
-        { market, message, history, earlierUserTopics, reasoningEffort },
-        prepared,
-      );
+      const answer = () => executeGuestModelTurn({ market, message, history, earlierUserTopics, reasoningEffort }, prepared);
+      // The model's writing is nearly all of the wait: a visitor whose app asks for it reads it as it comes.
+      outcome = await (String(req.headers.accept ?? "").includes("text/event-stream") ? withReplyDraftSink(guestDraftSink(res), answer) : answer());
     } catch (error) {
       await settleAiUsage(reserved.reservation.id, { outcome: "PROVIDER_FAILED", providerCalls: 1 }).catch(() => undefined);
       throw error;
@@ -2941,6 +2962,15 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
         onToolSelected(name) {
           toolName = name;
           send(res, { type: "status", stage: name === SEARCH_WEB_TOOL.name ? "searchingWeb" : ["searchListings", "getResource", "compareListings"].includes(name) ? "searching" : "understanding" });
+        },
+        // Advice about these offers takes seconds to write: the offers show now, the words come under them.
+        onAdviceResults(result) {
+          const block = ListingBlock.safeParse({
+            type: "LISTING_RESULTS",
+            version: 1,
+            payload: { resultSetId: result.resultSetId ?? randomUUID(), resourceIds: result.listings.map((listing) => listing.id), presentation: "RESULTS", listings: result.listings },
+          });
+          if (block.success) send(res, { type: "cards", block: block.data });
         },
         async onModelToolProgress(state) {
           const resumeCount =
