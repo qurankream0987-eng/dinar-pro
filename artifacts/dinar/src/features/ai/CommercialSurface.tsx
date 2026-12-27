@@ -8,6 +8,7 @@ import { plansSurface, usageSurface } from "./surface/adapters";
 import { FactList, UsageMeter, factRows } from "./surface/primitives";
 import { BusinessCardSurface } from "./BusinessCardSurface";
 import { PaidExtras } from "./PaidExtras";
+import { BirdPromoteButton } from "./JassimBird";
 import { CampaignBuilder, PlacementCampaignResults } from "./CampaignBuilder";
 
 export { COMMERCIAL_SURFACES, normalizeCommercial, type CommercialPayload } from "./commercial-types";
@@ -51,6 +52,7 @@ export function CommercialSurface({commerce,active,onSend,cardId}:{commerce:Comm
       <p className="text-xs text-muted-foreground">{commerce.promotionPlan.note}</p>
     </div>}
     {campaignPlan?.available && campaignPlan.subject && <CampaignBuilder plan={campaignPlan} copy={commerce.promotionPlan?.copy ?? []} active={active} cardId={cardId}/>}
+    {campaignPlan?.available && campaignPlan.subject?.kind === "LISTING" && active && <BirdPromoteButton title={campaignPlan.subject.title} onSend={send} />}
     {campaignPlan && !campaignPlan.available && !products?.length && <p role="status" className="text-sm" data-testid="campaign-unavailable">{campaignPlan.reason ?? "لا توجد مواضع إعلانية متاحة الآن."}</p>}
     {commerce.placementCampaigns?.length ? <PlacementCampaignResults campaigns={commerce.placementCampaigns}/> : null}
     {products && <ol className="space-y-3">{products.map((product,index) => <li className={`space-y-3 rounded-lg border p-3 ${commerce.promotionPlan?.suggestedProductId === product.id ? "border-primary" : "border-border"}`} key={index} data-testid="promotion-option" data-suggested={commerce.promotionPlan?.suggestedProductId === product.id ? "true" : undefined}>{commerce.promotionPlan?.suggestedProductId === product.id && <span className="inline-block rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">مقترح</span>}<ProductFacts product={product}/>{send && <Button variant="secondary" size="sm" onClick={() => send(`الخيار ${index+1}`)} aria-label={`اختيار ${product.name}`}>مراجعة الخيار {index+1}</Button>}</li>)}{!products.length && <li role="status">لا توجد خيارات مفعّلة في سوقك حاليًا.</li>}</ol>}

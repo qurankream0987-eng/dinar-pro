@@ -16,6 +16,8 @@ import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-l
 import { marketFor } from "../src/lib/markets";
 import { birdExposures, birdParticipations } from "@workspace/db";
 import { approveBirdCampaign, createBirdDraft, updateBirdCampaign } from "../src/lib/ads/jassim-bird";
+import { birdIntent } from "../src/ai/bird-phrases";
+import { isGuestJassimBirdMessage, normalizeBirdText } from "../src/ai/jassim-bird-turn";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
 process.env.DINAR_JASSIM_ADS = "true";
@@ -233,4 +235,50 @@ test("BR-04 after sign-up the same campaign opens", async () => {
   const opened = await request(`/jassim-bird/campaigns/${campaignId}/play`, "POST", {}, fresh.cookie);
   assert.equal(opened.status, 200, opened.raw);
   assert.equal(opened.data.bird.campaign.id, campaignId);
+});
+
+const CALLS: Record<string, string[]> = {
+  PLAY: ["بدي أربح", "العب واربح", "بدي ألعب وأربح", "كيف أربح جائزة؟", "كيف أربح معك؟", "في جوائز؟", "شو المسابقات اليوم؟", "بدي مسابقة", "عندك تحديات؟", "وين الطائر؟", "نادي الطائر", "طيّر الطائر", "استدعي الطائر", "هات الطائر", "خلي الطائر يطير", "الطائر", "أريد جاسم الطائر", "بدي ألعب مع الطائر", "جاسم طير", "أريد أن أربح", "ابعثلي الطائر", "بدي أربح هدية"],
+  PROMOTE: ["روّج لي بالطائر", "روّج لمنتجي بالطائر", "روّج بالطائر لإعلاني «ساعة ذكية»", "أعلن عن منتجي مع جاسم الطائر", "سوي مسابقة على منتجي", "اعمل تحدي لمنتجي", "بدي أعطي جوائز للزباين", "بدي أوزع هدايا لزبائني", "حملة جوائز", "اعمل لي حملة جوائز لمتجري", "خلي الطائر يروج لمنتجي", "بدي الطائر يعلن عن بضاعتي", "كيف أروج لبضاعتي بالطائر؟", "بدي أروج بضاعتي بجاسم الطائر", "أنشئ مسابقة لمتجري", "بدي أبيع بضاعتي بالطائر"],
+  HUB: ["شو جاسم الطائر؟", "ما هو جاسم الطائر", "كيف أستخدم الطائر؟", "شو أقدر أعمل مع جاسم الطائر؟", "احكيلي عن جاسم الطائر"],
+  NONE: ["بدي أبيع طائر", "طائر كناري", "بدي طائر", "قفص طائر للبيع", "كيف أربح من التجارة؟", "بدي أربح مصاري", "ابحث عن هدايا", "بدي هدية لأمي", "روّج لمنتجي", "اعمل إعلان لمنتجي", "جوائزي", "بدي أشتري هدايا للأطفال", "كم سرعة الطائر؟", "مسابقة شعر", "أوقف حملة الطائر", "اكتب لي قصة عن الطائر", "بدي ألعاب", "بيع لي طائر حسون", "عندك هدايا للأطفال", "كيف أكسب زبائن", "أعلن عن وظيفة", "بدي أبيع قفص طائر", "روّج إعلاني عن طائر الكناري", "ارسل الطائر للمشتري"]};
+
+test("BR-05 many ways to call the bird, and a pet bird or a gift is none of them", () => {
+  for (const [intent, sentences] of Object.entries(CALLS))
+    for (const said of sentences) assert.equal(birdIntent(normalizeBirdText(said)) ?? "NONE", intent, said);
+});
+
+test("BR-06 the phrases follow the switch: a player gets a bird, a seller a campaign on the named product", async () => {
+  on(false);
+  assert.equal(isGuestJassimBirdMessage("بدي أربح"), false);
+  assert.equal((await request("/auth/me")).data.birdOnRequest, false);
+  on(true);
+  try {
+    assert.equal(isGuestJassimBirdMessage("بدي أربح"), true);
+    assert.equal((await request("/auth/me")).data.birdOnRequest, true);
+    const winner = await account("caller");
+    const room = await chat(winner);
+    const hub = await turn(winner, room, "شو أقدر أعمل مع جاسم الطائر؟");
+    assert.equal(hub.bird?.kind, "HUB", hub.raw.slice(0, 600));
+    const asked = await turn(winner, room, "بدي أربح");
+    assert.equal(asked.bird?.kind, "PLAY", asked.raw.slice(0, 600));
+    // While the question is open, calling the bird again is not an answer: no attempt is spent.
+    const again = await turn(winner, room, "وين الطائر؟");
+    assert.notEqual(again.bird?.outcome?.outcome, "WRONG", again.raw.slice(0, 600));
+    assert.equal((await turn(winner, room, "أزرق")).bird?.outcome?.outcome, "WON");
+
+    await publish(seller, "ساعة ذكية 2 ساعة");
+    const shop = await chat(seller);
+    const picked = await turn(seller, shop, "سوي مسابقة على منتجي");
+    assert.equal(picked.bird?.kind, "PICK_LISTING", picked.raw.slice(0, 600));
+    const made = await turn(seller, await chat(seller), "روّج بالطائر لإعلاني «ساعة ذكية 2 ساعة»");
+    assert.equal(made.bird?.kind, "MERCHANT", made.raw.slice(0, 600));
+    assert.equal(made.bird.card.productTitle, "ساعة ذكية 2 ساعة");
+    assert.equal(made.bird.card.status, "DRAFT", "nothing is paid or started");
+    assert.doesNotMatch(made.body, /حدّثت/u, "the title is not read as a duration");
+    // A seller with nothing published is told what to do first.
+    assert.match((await turn(winner, await chat(winner), "روّج لي بالطائر")).body, /انشر منتجك أولًا/u);
+  } finally {
+    on(false);
+  }
 });

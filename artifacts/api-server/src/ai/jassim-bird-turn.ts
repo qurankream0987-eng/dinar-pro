@@ -17,6 +17,7 @@
  * on history reload (refreshBirdPayload), never from what the chat stored.
  */
 import { randomUUID } from "node:crypto";
+import { birdIntent as readBirdIntent, type BirdIntent } from "./bird-phrases";
 import { premiumAdsRefusalTurn } from "./premium-ads-turn";
 import { desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
@@ -70,7 +71,7 @@ type Market = Awaited<ReturnType<typeof marketFor>>;
 export type BirdQuery = {
   kind: "JASSIM_BIRD";
   ownerId: string;
-  view: "MERCHANT" | "PICK_LISTING" | "MERCHANT_LIST" | "MANUAL_LIST" | "PLAY" | "REWARDS" | "VERIFY" | "STAFF_STATS" | "NOTICE";
+  view: "MERCHANT" | "PICK_LISTING" | "MERCHANT_LIST" | "MANUAL_LIST" | "PLAY" | "REWARDS" | "VERIFY" | "STAFF_STATS" | "HUB" | "NOTICE";
   birdCampaignId?: string;
   listingIds?: string[];
   campaignIds?: string[];
@@ -86,6 +87,7 @@ export type BirdCardPayload =
   | { kind: "REWARDS"; rewards: { id: string; kindLabel: string; label: string; valueLabel: string | null; statusLabel: string; status: string; advertiser: string; expiresAt: string }[] }
   | { kind: "VERIFY"; result?: { status?: string; statusLabel: string; label: string; kindLabel: string; valueLabel: string | null; canRedeem?: boolean; verifiedCode?: string; redeemed?: boolean; message?: string } }
   | { kind: "STAFF_STATS"; campaigns: BirdStaffCampaign[] }
+  | { kind: "HUB" }
   | { kind: "NOTICE"; text: string };
 
 // ─── Phrases (on normalized text: أ/إ/آ → ا, ة → ه, digits folded) ────────────
@@ -512,8 +514,12 @@ async function playAnswer(actorId: string, exposureId: string, answer: string) {
 
 /** A visitor's message about Jassim Bird (flag on): answered with the sign-up card, never with content. */
 export function isGuestJassimBirdMessage(message: string): boolean {
-  return jassimBirdEnabled() && BIRD_NAME.test(normalizeBirdText(message));
+  const t = normalizeBirdText(message);
+  return jassimBirdEnabled() && (BIRD_NAME.test(t) || birdIntentOf(t) !== undefined);
 }
+
+/** The bird called without its name («بدي أربح», «سوي مسابقة على منتجي»): only with DINAR_BIRD_ON_REQUEST. */
+const birdIntentOf = (t: string): BirdIntent | undefined => (birdOnRequestEnabled() ? readBirdIntent(t) : undefined);
 
 /** «حملات الطائر» / «قائمة» / «كل»: the player asked for the list, not for a bird now. */
 const BIRD_LIST_WORDS = /حملات|قائم[ةه]|كل\s|اعرض\s+(?:ال)?حملات|ايش\s+الحملات/u;
@@ -521,13 +527,44 @@ const BIRD_LIST_WORDS = /حملات|قائم[ةه]|كل\s|اعرض\s+(?:ال)?ح
 export const GUEST_BIRD_SIGNUP_MESSAGE =
   "جاسم الطائر متاح بعد التسجيل: أنشئ حسابًا مجانيًا من البطاقة أدناه لتلعب التحديات وتربح الجوائز، أو لتطلق حملة لمنتجك. لم أبدأ أي تحدٍّ ولم أعرض أي حملة.";
 
+/** What the bird offers, as three buttons: play, promote, my prizes. */
+function hubTurn(actorId: string) {
+  return birdTurn(
+    { kind: "JASSIM_BIRD", ownerId: actorId, view: "HUB" },
+    { kind: "HUB" },
+    "جاسم الطائر يحمل تحديات من المتاجر: تجيب عن سؤال قصير وتربح جائزة يسلّمها لك المتجر. وإن كنت تبيع، يحمل منتجك إلى المشترين بسؤال وجائزة من عندك.",
+  );
+}
+
+/**
+ * PR-A9: asking for the bird gets one now, inside the cooldown too, and the cooldown starts again when
+ * it ends. Asking for the list («حملات الطائر»), or with no bird to serve, shows the cards.
+ */
+async function birdNowTurn(actorId: string, market: Market, list = false) {
+  if (birdOnRequestEnabled() && !list) {
+    const served = await serveAutomaticBird({ userId: actorId, market, onRequest: true });
+    if (served.status === "SHOW")
+      return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: served.bird.exposureId }, { kind: "PLAY", exposureId: served.bird.exposureId, bird: served.bird }, playPrompt(served.bird));
+  }
+  const campaigns = await listManualBirdCampaigns({ userId: actorId, market });
+  if (!campaigns.length) return notice(actorId, "لا توجد حملات جاسم الطائر متاحة لك الآن. سأخبرك حين يظهر الطائر.");
+  return birdTurn(
+    { kind: "JASSIM_BIRD", ownerId: actorId, view: "MANUAL_LIST", campaignIds: campaigns.map((item) => item.id) },
+    { kind: "MANUAL_LIST", campaigns },
+    `هذه حملات جاسم الطائر المتاحة لك الآن. اختر واحدة، مثلًا «الأولى».\n${campaigns.map((item) => `${item.position}. ${item.advertiser} — «${item.productTitle}»: ${item.rewardLabel}`).join("\n")}`,
+    campaigns.map((item) => item.listingId),
+  );
+}
+
 // ─── The turn ────────────────────────────────────────────────────────────────
 
 export async function executeJassimBirdTurn(input: { conversationId: string; message: string; market: Market; actorId?: string }) {
   if (!jassimBirdEnabled() || !input.actorId) return null;
   const actorId = input.actorId;
   const t = normalizeBirdText(input.message);
-  const mentions = BIRD_NAME.test(t);
+  const intent = birdIntentOf(t);
+  // One word («الطائر») may be the answer to the open question; a sentence that calls the bird is not.
+  let mentions = BIRD_NAME.test(t) || (intent !== undefined && t.includes(" "));
   const latest = await latestBirdQuery(input.conversationId, actorId);
   try {
     // The owner grants or removes a Bird employee (redeem and aggregate statistics only).
@@ -568,6 +605,10 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
       if (open) return playAnswer(actorId, open, input.message);
     }
 
+    if (intent === "HUB") return hubTurn(actorId);
+    if (intent === "PLAY") return birdNowTurn(actorId, input.market);
+    if (intent) mentions = true;
+
     // The user picked one of the listed campaigns.
     if (latest?.view === "MANUAL_LIST" && latest.campaignIds?.length) {
       const index = ordinalOf(t);
@@ -599,11 +640,15 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     }
 
     const draft = mentions || latest || FIELD_LABEL.test(t) || CANCEL_DRAFT.test(t) ? await openBirdDraftFor(actorId, input.conversationId) : null;
-    const creating = mentions && CREATE_VERB.test(t);
+    const creating = intent === "PROMOTE" || (mentions && CREATE_VERB.test(t));
     if (creating) {
       if (draft) return applyEdits(actorId, input, draft.id, "لديك مسودة حملة جاسم الطائر مفتوحة في هذه المحادثة؛ أكملها أو قل «ألغِ المسودة».");
       const listings = await sellerAdsListings(actorId, input.market);
       if (!listings.length) return notice(actorId, "لا توجد لديك منتجات منشورة في هذا السوق. انشر منتجك أولًا، ثم أنشئ له حملة جاسم الطائر.");
+      // «روّج بالطائر لإعلاني «ساعة ذكية»» (the button on a listing) names it by its title.
+      const named = listings.filter((item) => ` ${t} `.includes(` ${normalizeBirdText(item.title)} `)).sort((a, b) => b.title.length - a.title.length)[0];
+      // The title is the product's name, not a field: «ساعة» in it is no duration.
+      if (named) return createFor(actorId, { ...input, message: input.message.replace(named.title, " ") }, named.id);
       const index = ordinalOf(t);
       const target = listings.length === 1 ? listings[0] : index !== undefined ? listings[index] : undefined;
       if (target) return createFor(actorId, input, target.id);
@@ -717,21 +762,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
           return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: bird.exposureId }, { kind: "PLAY", exposureId: bird.exposureId, bird }, playPrompt(bird));
         }
       }
-      // PR-A9: «أبي الطائر» gets a bird now, inside the cooldown too, and the cooldown starts again
-      // when it ends. Asking for the list («حملات الطائر») still shows the cards.
-      if (birdOnRequestEnabled() && !BIRD_LIST_WORDS.test(t)) {
-        const served = await serveAutomaticBird({ userId: actorId, market: input.market, onRequest: true });
-        if (served.status === "SHOW")
-          return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: served.bird.exposureId }, { kind: "PLAY", exposureId: served.bird.exposureId, bird: served.bird }, playPrompt(served.bird));
-      }
-      const campaigns = await listManualBirdCampaigns({ userId: actorId, market: input.market });
-      if (!campaigns.length) return notice(actorId, "لا توجد حملات جاسم الطائر متاحة لك الآن. سأخبرك حين يظهر الطائر.");
-      return birdTurn(
-        { kind: "JASSIM_BIRD", ownerId: actorId, view: "MANUAL_LIST", campaignIds: campaigns.map((item) => item.id) },
-        { kind: "MANUAL_LIST", campaigns },
-        `هذه حملات جاسم الطائر المتاحة لك الآن. اختر واحدة، مثلًا «الأولى».\n${campaigns.map((item) => `${item.position}. ${item.advertiser} — «${item.productTitle}»: ${item.rewardLabel}`).join("\n")}`,
-        campaigns.map((item) => item.listingId),
-      );
+      return birdNowTurn(actorId, input.market, BIRD_LIST_WORDS.test(t));
     }
     return null;
   } catch (error) {
@@ -791,6 +822,8 @@ export async function refreshBirdPayload(
       if (!bird && !outcome) return stale("انتهت هذه الجولة من جاسم الطائر.");
       return { view: "JASSIM_BIRD", jassimBird: { kind: "PLAY", exposureId: query.exposureId!, bird, outcome } satisfies BirdCardPayload, birdQuery: query };
     }
+    case "HUB":
+      return hubTurn(context.actorId).result.promotion;
     case "REWARDS": {
       const turn = await rewardsTurn(context.actorId);
       return turn.result.promotion;

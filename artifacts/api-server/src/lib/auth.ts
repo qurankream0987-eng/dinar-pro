@@ -68,6 +68,7 @@ import { newEmailVerificationCode, sendResendEmail } from "./resend-email";
 import { renderVerificationEmail } from "./resend-notifications";
 import { catalogImportEnabled } from "./catalog-import/flag";
 import { commerceMode, directOrdersEnabled } from "./commerce-mode";
+import { birdOnRequestEnabled } from "./ads/jassim-bird";
 import {
   EMAIL_CODE_TTL_MS,
   EMAIL_VERIFIED_TTL_MS,
@@ -301,6 +302,8 @@ router.get("/auth/me", async (req, res): Promise<void> => {
     commerceMode: commerceMode(),
     // Whether «شراء» opens an order card paid directly to the seller (DINAR_DIRECT_ORDERS).
     directOrders: directOrdersEnabled(),
+    // Whether the page offers the ways to call Jassim Bird (DINAR_BIRD_ON_REQUEST, off by default).
+    birdOnRequest: birdOnRequestEnabled(),
     // Whether the page may offer «شارك موقعي» (DINAR_MY_PLACE, off by default).
     placeSharing: myPlaceEnabled(),
     // G-10: email signup (deferred-phone launch mode) and password reset by email code.

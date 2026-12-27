@@ -23,8 +23,10 @@ import {
   Trash2,
   ArrowLeft,
   Plug,
+  Gift,
   type LucideIcon,
 } from "lucide-react";
+import { useAccount } from "@/account/Account";
 import { InstallAppButton } from "@/components/InstallAppCard";
 import { homeConnectCard, neonLook } from "@/lib/look";
 import { DinarMark } from "@/ui/DinarMark";
@@ -52,7 +54,8 @@ export type WelcomeAction = {
     | "learn"
     | "solve"
     | "advertise"
-    | "analyze";
+    | "analyze"
+    | "bird";
   label: string;
   icon: LucideIcon;
   description?: string;
@@ -125,6 +128,9 @@ export const STARTERS: readonly WelcomeAction[] = [
     prefill: "حلّل هذا المنتج بناءً على معلوماته الفعلية: ",
   },
 ];
+
+/** Shown while the page offers the ways to call Jassim Bird; a first message like the others. */
+const BIRD_STARTER: WelcomeAction = { id: "bird", label: "العب واربح", icon: Gift, prompt: "بدي أربح" };
 
 /**
  * The DINAR mark alone, alive: it tilts toward the pointer, glows on hover and focus, and a tap
@@ -360,6 +366,7 @@ export const Welcome = memo(function Welcome({
   /** Secondary content after the starters (the sponsored row); scrolls with the welcome, never above the composer. */
   footer?: React.ReactNode;
 }) {
+  const { birdOnRequest } = useAccount();
   const activate = (action: WelcomeAction) => {
     if (busy) return;
     if (action.attachment) onImage();
@@ -407,7 +414,7 @@ export const Welcome = memo(function Welcome({
         ))}
       </div>
       <div className="ai-starters" role="group" aria-label="أمثلة للبدء">
-        {STARTERS.map((action) => (
+        {(birdOnRequest ? [BIRD_STARTER, ...STARTERS] : STARTERS).map((action) => (
           <button
             key={action.id}
             type="button"
