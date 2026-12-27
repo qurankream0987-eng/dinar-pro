@@ -167,7 +167,7 @@ export function EmbeddedPayment({ url, start = false, active = true, words = tru
   if (state === "PAGE")
     return <>{children}{declined}<a onClick={() => setLeft(true)} className="inline-flex min-h-11 items-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground" href={url} target="_blank" rel="noopener noreferrer" data-testid={testId}>افتح صفحة الدفع الآمنة</a></>;
   const own = !readyForm && status?.price && status.email ? status.form : undefined;
-  const askEmail = !own && !readyForm && Boolean(status?.confirmEmail);
+  const askEmail = !own && Boolean(status?.confirmEmail);
   const useReadyForm = () => { setReadyForm(true); setState("LOADING"); };
   return (
     <div className="space-y-2" data-testid="embedded-payment">
@@ -181,7 +181,7 @@ export function EmbeddedPayment({ url, start = false, active = true, words = tru
           send={(confirmationToken) => api(`/account/payments/${id}/confirm`, "POST", { confirmationToken, priceMinor: status!.price!.minor, currencyCode: status!.price!.currencyCode })} />
         {state === "READY" && <><p className="text-xs text-muted-foreground">قد تُضاف ضريبة بلدك إن وُجدت.</p><Button size="sm" variant="ghost" onClick={useReadyForm} data-testid="ready-form">طرق دفع أخرى</Button></>}
       </>}
-      {askEmail && <ConfirmEmail onDone={() => { setState("LOADING"); window.dispatchEvent(new Event(EMAIL_CONFIRMED)); }} onOther={useReadyForm} />}
+      {askEmail && <ConfirmEmail onDone={() => { setState("LOADING"); window.dispatchEvent(new Event(EMAIL_CONFIRMED)); }} />}
       {asked && !own && !askEmail && <ProviderForm id={id!} environment={environment!} email={status?.email} onReady={() => setState((now) => (now === "LOADING" ? "READY" : now))} onComplete={() => setState("PAID")} onFail={() => setState((now) => (now === "LOADING" ? "PAGE" : now))} />}
     </div>
   );

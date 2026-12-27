@@ -103,7 +103,7 @@ export function SaveCard() {
         <Button size="sm" variant="secondary" disabled={state === "OPENING"} onClick={() => void open()} data-testid="save-card-open">{state === "OPENING" ? "جارٍ الفتح…" : "أوافق، احفظ بطاقتي"}</Button>
       </>}
       {state === "CHECKING" && <p role="status" className="text-sm text-muted-foreground">نتأكد من حفظ البطاقة…</p>}
-      {state === "EMAIL" && <ConfirmEmail onDone={() => void open()} onOther={() => void open(true)} />}
+      {state === "EMAIL" && <ConfirmEmail onDone={() => void open()} />}
       {state === "FORM" && form?.fields && form.email && <CardFields form={form.fields} email={form.email} label="احفظ البطاقة" send={(confirmationToken) => api("/account/saved-card/confirm", "POST", { confirmationToken })} onComplete={() => void confirm()} onFail={() => void open(true)} />}
       {state === "FORM" && checkout && <ProviderForm id={checkout.id} environment={checkout.environment} email={form?.email} onComplete={() => void confirm()} onFail={() => { setError("تعذر إظهار نموذج حفظ البطاقة."); setState("ASK"); }} />}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

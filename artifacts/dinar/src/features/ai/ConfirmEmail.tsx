@@ -4,8 +4,8 @@ import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
 import { Field, Input } from "@/ui/Field";
 
-/** The account's email, confirmed once inside the payment card: the provider gets it from our server, so paying needs no sign-in elsewhere. */
-export function ConfirmEmail({ onDone, onOther }: { onDone: () => void; onOther: () => void }) {
+/** The account's email, confirmed once inside the payment card: the provider gets it from our server, so paying needs no sign-in elsewhere. The same step comes before every way to pay. */
+export function ConfirmEmail({ onDone }: { onDone: () => void }) {
   const [email, setEmail] = useState("");
   const [challengeId, setChallengeId] = useState("");
   const [code, setCode] = useState("");
@@ -23,7 +23,7 @@ export function ConfirmEmail({ onDone, onOther }: { onDone: () => void; onOther:
     <div className="space-y-3" data-testid="confirm-email">
       {!challengeId
         ? <form onSubmit={(event) => void send(event)} className="space-y-3">
-            <p className="text-sm text-muted-foreground">أكّد بريدك مرة واحدة، ثم اكتب بطاقتك هنا. نرسله إلى مزوّد الدفع مع عمليتك.</p>
+            <p className="text-sm text-muted-foreground">أكّد بريدك مرة واحدة، ثم اختر طريقة الدفع التي تريدها. نرسله إلى مزوّد الدفع مع عمليتك.</p>
             <Field label="البريد الإلكتروني"><Input type="email" dir="ltr" autoComplete="email" maxLength={320} required value={email} onChange={(event) => setEmail(event.target.value)} data-testid="confirm-email-address" /></Field>
             <Button type="submit" size="sm" variant="gold" disabled={busy || !email.trim()} data-testid="confirm-email-send">{busy ? "جارٍ الإرسال…" : "أرسل الرمز"}</Button>
           </form>
@@ -36,7 +36,6 @@ export function ConfirmEmail({ onDone, onOther }: { onDone: () => void; onOther:
             </div>
           </form>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-      <Button size="sm" variant="ghost" onClick={onOther} data-testid="confirm-email-other">طرق دفع أخرى</Button>
     </div>
   );
 }

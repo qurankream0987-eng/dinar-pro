@@ -166,8 +166,9 @@ router.get("/account/payments/:checkoutId", requireAuth, async (req, res) => {
   const savedCard = await savedCardView(req.actor!.id);
   const fields = pending && status.price ? cardFields(status.price) : undefined;
   const form = email && emailVerifiedAt ? fields : undefined;
-  // The secure fields need the account's confirmed email: the card asks for it once, where a code can be sent.
-  const confirmEmail = fields && !form && canSendEmail();
+  // One rule for every way to pay (secure fields, the ready form, a subscription): the account's email is
+  // confirmed once first, where a code can be sent.
+  const confirmEmail = pending && !(email && emailVerifiedAt) && Boolean(cardFields()) && canSendEmail();
   const charge = pending && savedCard ? await cardChargeState(checkoutId) : undefined;
   res.set("Cache-Control", "no-store").json({ ...status, ...(pending && email && emailVerifiedAt ? { email } : {}), ...(savedCard ? { savedCard } : {}), ...(charge ? { charge } : {}), ...(form ? { form } : {}), ...(confirmEmail ? { confirmEmail } : {}) });
 });
@@ -191,7 +192,7 @@ router.post("/account/payments/:checkoutId/confirm", requireAuth, async (req, re
 router.post("/account/saved-card/setup", requireAuth, async (req, res) => {
   const { email, emailVerifiedAt } = req.actor!;
   const { hosted } = z.object({ consent: z.literal(true), hosted: z.literal(true).optional() }).strict().parse(req.body);
-  if (!hosted && !(email && emailVerifiedAt) && jassimPayEnabled() && cardFields() && canSendEmail()) return void res.set("Cache-Control", "no-store").json({ confirmEmail: true });
+  if (!(email && emailVerifiedAt) && jassimPayEnabled() && cardFields() && canSendEmail()) return void res.set("Cache-Control", "no-store").json({ confirmEmail: true });
   res.status(201).set("Cache-Control", "no-store").json({ ...(await startCardSetup(req.actor!.id, Boolean(!hosted && email && emailVerifiedAt))), ...(email && emailVerifiedAt ? { email } : {}) });
 });
 router.post("/account/saved-card/confirm", requireAuth, async (req, res) => {
