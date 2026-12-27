@@ -63,3 +63,31 @@ export function evaluateConversationScroll(input: {
     showJumpToLatest: !autoFollow && !pinnedToBottom,
   };
 }
+
+/**
+ * How far a new answer may pull the thread. "answer": down to its first line and no further, so a long
+ * answer is read from its start; "end": to the last line, for a reader who went there or opened a thread.
+ */
+export type FollowMode = "answer" | "end";
+const ANSWER_MARGIN_PX = 20;
+
+/** Where the answer to the last question starts, in scroll coordinates; undefined before it exists. */
+function answerStart(viewport: HTMLElement): number | undefined {
+  const turns = [...viewport.querySelectorAll<HTMLElement>('[data-testid^="message-user-"], [data-testid^="message-assistant-"]')];
+  const asked = turns.findLastIndex((turn) => turn.dataset.testid?.startsWith("message-user-"));
+  const answer = asked < 0 ? undefined : turns[asked + 1];
+  if (!answer) return undefined;
+  return Math.max(0, viewport.scrollTop + answer.getBoundingClientRect().top - viewport.getBoundingClientRect().top - ANSWER_MARGIN_PX);
+}
+
+export function followConversation(viewport: HTMLElement, mode: FollowMode): void {
+  const end = viewport.scrollHeight - viewport.clientHeight;
+  const start = mode === "answer" ? answerStart(viewport) : undefined;
+  viewport.scrollTop = start === undefined ? end : Math.min(end, start);
+}
+
+/** The reader moved below the answer's first line by hand: from there the end is what they follow. */
+export function readerPassedAnswerStart(viewport: HTMLElement): boolean {
+  const start = answerStart(viewport);
+  return start !== undefined && viewport.scrollTop > start + 8;
+}
