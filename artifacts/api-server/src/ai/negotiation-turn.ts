@@ -37,6 +37,7 @@ import { namesPrice, priceEdit, quoteRequest, statusQuestion } from "./context-i
 import { reviewListingPriceChange } from "./seller-management";
 import { findOrdinalMention, normalizeNumberWords } from "./arabic-normalization";
 import type { ToolResult } from "./tool-registry";
+import { formatMinorAmount } from "../lib/commercial-policy";
 import { randomUUID } from "node:crypto";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -195,6 +196,9 @@ async function latestBlockPayload(conversationId: string) {
 export async function focusedListing(input: { conversationId: string; market: Market; actorId: string; message: string }): Promise<string | undefined> {
   const reference = await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message: input.message });
   if (reference) return reference.resourceId;
+  // The amount was just asked for this listing, wherever it was in the results.
+  const asked = (await latestBlockPayload(input.conversationId))?.payload as { resourceId?: unknown; advice?: { offerAmount?: unknown } } | undefined;
+  if (asked?.advice?.offerAmount && typeof asked.resourceId === "string") return asked.resourceId;
   const block = await focusBlockPayload(input.conversationId);
   const payload = (block?.payload ?? {}) as Record<string, unknown>;
   if (block?.blockType === "LISTING_RESULTS") {
@@ -1009,10 +1013,12 @@ export async function executeNegotiationTurn(input: {
     if (priceRepresentationOf(listing) === "QUOTE_REQUIRED")
       return bestPriceReview(context, listingId, parseCommandNumbers(input.message).quantity ?? 1);
     const asked = notice(
-      `يمكنك التفاوض على «${String(listing.data.title ?? "")}»: اكتب المبلغ الذي تعرضه، مثل «اعرض على البائع 85»، أو «اطلب تسعيرة». القرار للبائع، ولن يُرسل شيء قبل تأكيدك.`,
+      `يمكنك التفاوض على «${String(listing.data.title ?? "")}»: اكتب المبلغ الذي تعرضه في البطاقة، أو قل مثل «اعرض على البائع 85»، أو «اطلب تسعيرة». القرار للبائع، ولن يُرسل شيء قبل تأكيدك.`,
     );
-    // The listing the amount is asked for: «240 دينار» next is an offer on it.
-    return { ...asked, result: { ...asked.result, resourceId: listingId } };
+    // The listing the amount is asked for: «240 دينار» next, or the card's field, is an offer on it.
+    const { currencyCode, minorUnitScale } = input.market;
+    const price = listing.unitPriceMinor === null ? undefined : formatMinorAmount(listing.unitPriceMinor, minorUnitScale, currencyCode);
+    return { ...asked, result: { ...asked.result, resourceId: listingId, advice: { kind: "CLARIFICATION_REQUIRED", offerAmount: { currencyCode, ...(price ? { price } : {}) } } } as ToolResult };
   }
 
   // ── A buyer naming a price on the listing in view.
