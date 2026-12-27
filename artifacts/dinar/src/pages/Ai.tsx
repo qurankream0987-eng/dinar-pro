@@ -2873,7 +2873,7 @@ export default function AiPage() {
                 <TooltipTrigger asChild>
                   <button
                     type="button"
-                    aria-label={user ? `حسابي، ${user.displayName}` : "تسجيل الدخول"}
+                    aria-label={user ? `حسابي، ${user.displayName}` : accountLoading ? "حسابي" : "تسجيل الدخول"}
                     data-testid="button-rail-account"
                     className="ai-rail-profile pressable"
                     onClick={() => window.dispatchEvent(new Event("dinar:account"))}
@@ -2885,7 +2885,7 @@ export default function AiPage() {
                     )}
                   </button>
                 </TooltipTrigger>
-                {tip(user ? "حسابي" : "تسجيل الدخول")}
+                {tip(user ? "حسابي" : accountLoading ? "حسابي" : "تسجيل الدخول")}
               </Tooltip>
             </TooltipProvider>
           </nav>
@@ -3065,7 +3065,7 @@ export default function AiPage() {
                   window.dispatchEvent(new Event("dinar:account"));
                 }}
                 className="ai-sidebar-account"
-                aria-label={user ? `حسابي: ${user.displayName}` : "تسجيل الدخول"}
+                aria-label={user ? `حسابي: ${user.displayName}` : accountLoading ? "حسابي" : "تسجيل الدخول"}
                 data-testid="link-history-account"
               >
                 {user ? (
@@ -3073,7 +3073,7 @@ export default function AiPage() {
                 ) : (
                   <span className="ai-sidebar-account-guest" aria-hidden><UserRound size={17} /></span>
                 )}
-                <strong dir="auto">{user ? user.displayName : "تسجيل الدخول"}</strong>
+                <strong dir="auto">{user ? user.displayName : accountLoading ? "حسابي" : "تسجيل الدخول"}</strong>
               </button>
               {user && (
                 <Suspense fallback={null}>

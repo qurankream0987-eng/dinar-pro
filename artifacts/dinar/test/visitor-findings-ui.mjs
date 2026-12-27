@@ -82,6 +82,16 @@ try {
     if (width !== 390) check(`${width}: no other market's name flashes first`, await page.evaluate(() => ![...window.__markets].includes("الكويت")), await page.evaluate(() => [...window.__markets]));
     const panel = page.getByTestId("search-context-panel");
     const panels = await panel.count();
+    /** The newest answer is on screen without a scroll of the person's own. */
+    const followed = async (name) => {
+      await page.waitForTimeout(1_500);
+      const seen = await page.evaluate(() => {
+        const log = document.querySelector('[role="log"]').getBoundingClientRect();
+        const last = [...document.querySelectorAll('[data-testid^="message-assistant-"]')].at(-1).getBoundingClientRect();
+        return { shown: Math.round(Math.min(last.bottom, log.bottom) - Math.max(last.top, log.top)), needed: Math.min(120, Math.round(last.height)) };
+      });
+      check(`${width}: ${name}: the new answer is on screen`, seen.shown >= seen.needed, seen);
+    };
     // Buying result 3: the sign-in card, and the same again.
     for (const press of [1, 2]) {
       const before = await assistant(page).count();
@@ -91,6 +101,7 @@ try {
       check(`${width}: press ${press} asks to sign in, no new search`, /دخول|حساب/u.test(reply) && (await assistant(page).last().locator('[data-testid^="card-listing-"]').count()) === 0, reply.slice(0, 160));
     }
     check(`${width}: the results beside the conversation stay while the sign-in card asks`, (await panel.count()) === panels, panels);
+    await followed("sign-in card");
     // The form is the sign-up, on Jordan whatever the device's clock says.
     const form = assistant(page).last();
     await form.getByRole("heading", { name: "أنشئ حسابك" }).waitFor({ timeout: 20_000 });
@@ -113,6 +124,7 @@ try {
     const beforeOld = await assistant(page).count();
     await old.click();
     await answered(page, beforeOld);
+    await followed("buying from an earlier card");
     const answer = await assistant(page).last().innerText();
     check(`${width}: it buys its own product`, answer.includes(wanted), { wanted, answer: answer.slice(0, 200) });
     // Details of an earlier card: buying and offering are there, and nothing says no payment was set.
@@ -122,6 +134,7 @@ try {
     const beforeOffer = await assistant(page).count();
     await firstCards.getByTestId("button-make-offer").click();
     await answered(page, beforeOffer);
+    await followed("an offer from the details");
     const offered = await assistant(page).last().innerText();
     check(`${width}: «قدّم عرض سعر» is an offer, not a search`, /عرض السعر/u.test(offered) && (await assistant(page).last().locator('[data-testid^="card-listing-"]').count()) === 0, offered.slice(0, 200));
     const spaces = await page.locator('[data-testid="hero-sponsored"], [data-testid="top-bar-sponsored"], [data-testid="conversation-ad-shelf"]').count();
