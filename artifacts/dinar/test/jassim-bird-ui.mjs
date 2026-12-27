@@ -206,6 +206,12 @@ try {
     await list.getByTestId("jassim-bird-play-1").click();
     const play = list.getByTestId("jassim-bird-manual-play");
     await play.waitFor({ timeout: 15_000 });
+    const phone = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const submitBox = await play.getByTestId("jassim-bird-submit").boundingBox();
+    const cardBox = await play.boundingBox();
+    check("manual: at 390 px the send button is whole inside its card", submitBox.x >= cardBox.x && submitBox.x + submitBox.width <= cardBox.x + cardBox.width, { submitBox, cardBox });
+    if (phone) await page.setViewportSize(phone);
     check("manual: round labelled sponsored", ((await play.getByTestId("jassim-bird-sponsored").innerText()).trim()) === "مُموَّل");
     await play.getByTestId("jassim-bird-answer").fill(F.wrongAnswer);
     await play.getByTestId("jassim-bird-submit").click();

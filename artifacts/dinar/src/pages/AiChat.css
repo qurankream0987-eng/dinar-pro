@@ -2602,7 +2602,8 @@ body:has(.dinar-chatgpt) {
 .ds-link-input { display: grid; gap: var(--ds-1); }
 .ds-link-input label { font-size: 13px; font-weight: 650; }
 .ds-link-input > div { display: flex; gap: var(--ds-2); }
-.ds-link-input input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--ds-gold-line); border-radius: 12px; background: transparent; color: inherit; font-size: 16px; }
+/* width 0: the field takes what the button leaves; its own default width pushed the button off a phone card. */
+.ds-link-input input { flex: 1 1 0; width: 0; min-width: 0; min-height: 44px; padding: 0 12px; border: 1px solid var(--ds-gold-line); border-radius: 12px; background: transparent; color: inherit; font-size: 16px; }
 .ds-link-input input:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .ds-link-input .dinar-button { flex: 0 0 auto; min-height: 44px; }
 .ds-link-input p { margin: 0; font-size: 13px; }
