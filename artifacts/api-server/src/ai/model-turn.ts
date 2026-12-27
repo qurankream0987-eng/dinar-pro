@@ -45,7 +45,7 @@ import {
 } from "./model-gateway";
 import { logger } from "../lib/logger";
 import { withoutModelCardFences } from "./model-card-fences";
-import { mendedReply, withListLines, withoutStrayScript } from "./broken-answer";
+import { mendedReply, withListLines, withoutStrayScript, withoutStrayTags } from "./broken-answer";
 import type { AiCallRecord } from "../lib/ai-spend";
 import {
   providerDeploymentEnvironment,
@@ -1171,7 +1171,7 @@ export async function interpretWithModel(
     const kept = !inCall && keepWrittenAnswer() ? ModelTurnOutput.safeParse(JSON.parse(unfinishedAnswer(progress.arguments) ?? "null")) : undefined;
     if (kept?.success) {
       const turn = kept.data;
-      turn.conversationalReply = withoutModelCardFences(withoutPlacesFence(mendedReply(turn.conversationalReply).text)).text;
+      turn.conversationalReply = withoutModelCardFences(withoutPlacesFence(withoutStrayTags(mendedReply(turn.conversationalReply).text))).text;
       return { ok: true, turn, replyFiltered: UNSUPPORTED_CLAIMS.test(turn.conversationalReply), modelCall: getCallMetadata() };
     }
     return { ok: false, reason: "TIMEOUT", modelCall: getCallMetadata() };
@@ -1236,7 +1236,7 @@ export async function interpretWithModel(
     }
     turn.conversationalReply = mended.text;
   }
-  turn.conversationalReply = withListLines(withoutStrayScript(turn.conversationalReply, message));
+  turn.conversationalReply = withListLines(withoutStrayScript(withoutStrayTags(turn.conversationalReply), message));
   // Model text never becomes a commercial card (card engine 1A-3): such blocks become plain code here.
   turn.conversationalReply = withoutPlacesFence(turn.conversationalReply);
   const cards = withoutModelCardFences(turn.conversationalReply);

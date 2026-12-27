@@ -50,49 +50,19 @@ export const UsageSidebarCard = memo(function UsageSidebarCard({
     },
   });
 
-  if (!user) {
-    return (
-      <section
-        className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs leading-5 text-muted-foreground"
-        data-testid="sidebar-account-usage"
-      >
-        سجّل الدخول لعرض باقتك واستخدامك.
-      </section>
-    );
-  }
-
-  if (!market) {
-    return (
-      <div
-        className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs leading-5 text-muted-foreground"
-        data-testid="sidebar-account-usage-no-market"
-      >
-        اختر سوقًا لعرض استخدامك.
-      </div>
-    );
-  }
-
-  if (query.isPending) {
-    return (
-      <div
-        className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
-        aria-busy="true"
-        data-testid="sidebar-account-usage-loading"
-      >
-        جارٍ تحميل استخدامك…
-      </div>
-    );
-  }
+  // One item of the sidebar's bottom row: nothing to say yet means nothing drawn.
+  if (!user || !market || query.isPending) return null;
 
   if (query.isError || !query.data) {
     return (
       <button
         type="button"
-        className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-start text-xs leading-5 text-muted-foreground hover:bg-muted"
+        className="ai-sidebar-plan-label"
+        title="تعذر تحميل استخدامك. اضغط للمحاولة مجددًا."
         onClick={() => void query.refetch()}
         data-testid="sidebar-account-usage-error"
       >
-        تعذر تحميل استخدامك. اضغط للمحاولة مجددًا.
+        أعد المحاولة
       </button>
     );
   }
@@ -103,16 +73,20 @@ export const UsageSidebarCard = memo(function UsageSidebarCard({
 
   return (
     <details
-      className="mx-3 my-2 rounded-xl border border-border bg-card text-sm"
+      className="ai-sidebar-plan"
       data-testid="sidebar-account-usage"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" || !event.currentTarget.open) return;
+        event.stopPropagation();
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector("summary")?.focus();
+      }}
     >
-      <summary className="cursor-pointer list-inside px-3 py-2.5 font-semibold">
-        <span>{overview.currentPlanLabel}</span>
-        <span className="ms-1 text-xs font-normal text-muted-foreground">
-          · استخدامك
-        </span>
+      <summary className="ai-sidebar-plan-label" title="باقتك واستخدامك">
+        <span>{overview.currentPlanLabel.replace(/^الحساب /u, "")}</span>
+        <span className="sr-only"> · استخدامك</span>
       </summary>
-      <div className="space-y-3 border-t border-border px-3 py-3">
+      <div className="ai-sidebar-plan-panel space-y-3">
         <p className="text-xs leading-5 text-muted-foreground">
           تتجدد الحصة{" "}
           {renewalLabel(overview.usage.renewsAt, overview.usage.timeZone)}

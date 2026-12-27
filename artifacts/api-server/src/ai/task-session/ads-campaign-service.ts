@@ -65,6 +65,7 @@ import { adsCampaignAction, adsDaysIn, adsSlotIn, normalizeAdsSentence, type Ads
 import { serializeTaskSession, type TaskActor, type TaskSessionState } from "./task-session.ts";
 import type { ConversationMessageRow } from "./task-session-store.ts";
 import { notBirdCampaign } from "../../lib/ads/bird-exclusion.ts";
+import { promotableListings, promotionRefusalLine } from "../../lib/promotions.ts";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
 
@@ -1546,6 +1547,32 @@ export async function adsCampaignConversationTurn(input: {
         pendingStop: null,
         card: null,
         refusal: null,
+      };
+    }
+  }
+  // The rule VIP and featured use: a listing that cannot be promoted now gets the reason and what to
+  // do, before any placement, price or payment is prepared for it.
+  if (draft.subjectId && draft.campaignType !== "STORE") {
+    const refused = await promotionRefusalLine(input.actorId, input.market, draft.subjectId).catch(() => null);
+    if (refused) {
+      const others = (await promotableListings(input.actorId, input.market).catch(() => [])).slice(0, 8);
+      const ids = others.map((item) => item.id);
+      return {
+        turn: surfaceTurn({
+          resultSetId: randomUUID(),
+          resourceIds: ids,
+          prompt: others.length ? `${refused}\nلم أختر غيره. إن أردت منتجًا آخر:\n${others.map((item, index) => `${index + 1}. «${item.title}»`).join("\n")}\nقل مثلًا «الأول».` : refused,
+          query: {
+            kind: "ADS_CAMPAIGN",
+            ownerId: input.actorId,
+            view: others.length ? "SUBJECT_PICK" : "NO_SUBJECT",
+            ...(others.length ? { subjectIds: ids, campaignType: "PRODUCT", adsSubjectPick: subjectPickRecord({ conversationId: input.conversationId, actorId: input.actorId, ids, campaignType: "PRODUCT" }) } : {}),
+          },
+        }),
+        taskSession: null,
+        pendingStop: null,
+        card: null,
+        refusal: "NO_SUBJECT",
       };
     }
   }

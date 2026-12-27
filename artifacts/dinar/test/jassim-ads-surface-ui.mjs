@@ -92,6 +92,60 @@ try {
   checks.push("STAFF_STATS renders in BirdSurface for delegated employee without budget leakage");
   await staff.context.close();
 
+  // 3b. The sidebar on a phone and a desktop: conversations take the room; the ad opens in the conversation.
+  for (const [name, width, height] of [["phone", 390, 844], ["desktop", 1280, 900]]) {
+    const { page, context } = await openUser(browser, { webBase, apiOrigin, cookie: F.side.cookie, label: `sidebar-${name}`, recorder });
+    await page.setViewportSize({ width, height });
+    await page.goto("/", { waitUntil: "domcontentloaded", timeout: 60_000 });
+    await page.getByTestId("input-ai-composer").waitFor({ timeout: 60_000 });
+    if (name === "phone") {
+      assert.equal(await page.getByTestId("sidebar-sponsored").count(), 0, "a closed drawer asks for no ad");
+      await page.getByTestId("button-toggle-conversation-history").click();
+    }
+    const card = page.getByTestId("sidebar-sponsored-card");
+    await card.waitFor({ state: "visible", timeout: 30_000 });
+    await page.getByTestId("sidebar-account-usage").waitFor({ state: "visible", timeout: 30_000 });
+    const text = await card.innerText();
+    for (const part of [F.sideTitle, "إعلان ممول", "45.000", "عمان"]) assert.ok(text.includes(part), `${name}: the card says ${part}`);
+    assert.deepEqual(await page.locator(".ai-history-group h3").allInnerTexts(), ["اليوم", "أمس", "آخر 7 أيام"]);
+    await page.screenshot({ path: `${resultPath.replace(/\.json$/, "")}-sidebar-${name}.png` });
+    const box = async (locator) => { const b = await locator.boundingBox(); assert.ok(b); return b; };
+    const row = ["link-history-account", "sidebar-account-usage", "button-market", "link-history-settings"];
+    const middles = await Promise.all(row.map(async (id) => { const b = await box(page.locator(`#ai-conversation-history [data-testid="${id}"]`)); return b.y + b.height / 2; }));
+    assert.ok(Math.max(...middles) - Math.min(...middles) < 6, `${name}: one bottom row`);
+    const tops = await Promise.all(["nav-my-listings", "nav-my-store"].map(async (id) => (await box(page.getByTestId(id))).y));
+    assert.equal(tops[0], tops[1], `${name}: one row of shortcuts`);
+    const list = await box(page.locator("#conversation-history-list"));
+    assert.ok(list.height > height * 0.38, `${name}: the conversations take the biggest space (${list.height})`);
+    const old = page.getByTestId(`conversation-${F.sideChats["قديمة"]}`);
+    assert.equal(await old.count(), 0);
+    await page.getByTestId("button-toggle-all-conversations").click();
+    await old.waitFor({ state: "visible" });
+    await page.getByTestId("button-sidebar-search").click();
+    await page.getByTestId("input-conversation-search").fill("أمس");
+    await page.waitForFunction(() => document.querySelectorAll(".ai-history-item").length === 1);
+    await page.getByTestId("button-sidebar-search").click();
+    await page.getByTestId("sidebar-account-usage").locator("summary").click();
+    const panel = await box(page.locator(".ai-sidebar-plan-panel"));
+    assert.ok(panel.x >= 0 && panel.x + panel.width <= width && panel.y >= 0, `${name}: the usage panel is on the screen`);
+    await page.screenshot({ path: `${resultPath.replace(/\.json$/, "")}-sidebar-${name}-plan.png` });
+    await page.getByTestId("sidebar-account-usage").locator("summary").click();
+    // From the empty start on the phone, from an open conversation on the desktop.
+    if (name === "desktop") await page.getByTestId(`conversation-${F.sideChats["اليوم"]}`).click();
+    await card.click();
+    const product = page.getByTestId("sponsored-product");
+    await product.getByRole("heading", { name: F.sideTitle }).first().waitFor({ state: "visible", timeout: 30_000 });
+    assert.equal(await product.getAttribute("data-listing-id"), F.sideListingId);
+    assert.ok(!page.url().includes("/listings/"), "it opens inside the conversation");
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: `${resultPath.replace(/\.json$/, "")}-sidebar-${name}-product.png` });
+    assert.ok((await box(product)).y < height * 0.6, `${name}: the product is in view`);
+    await page.getByTestId("button-close-sponsored-product").click();
+    assert.equal(await product.count(), 0);
+    checks.push(`sidebar ${name}: rows, groups, search, usage and the ad's product inside the conversation`);
+    await context.close();
+  }
+
   // 4. Admin: CreativeReviewQueue in /admin/promotions
   const admin = await openUser(browser, { webBase, apiOrigin, cookie: F.admin.cookie, label: "admin", recorder });
   await admin.page.setViewportSize({ width: 1280, height: 900 });

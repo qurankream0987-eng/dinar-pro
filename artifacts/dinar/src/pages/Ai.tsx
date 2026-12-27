@@ -76,6 +76,11 @@ const MessageBubble = lazy(() =>
     default: m.MessageBubble,
   })),
 );
+const SponsoredProduct = lazy(() =>
+  import("@/features/ai/ConversationContent").then((m) => ({
+    default: m.SponsoredProduct,
+  })),
+);
 const SearchRefinements = lazy(() =>
   import("@/features/ai/ConversationContent").then((m) => ({
     default: m.SearchRefinements,
@@ -97,6 +102,7 @@ import {
   Search,
   ShoppingBag,
   ShoppingCart,
+  Store,
   Settings,
   SquarePen,
   SlidersHorizontal,
@@ -255,6 +261,9 @@ export default function AiPage() {
   const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
   const uploadedPhotoPaths = useRef(new Map<File, string>());
   const [historyQuery, setHistoryQuery] = useState("");
+  const [historySearchOpen, setHistorySearchOpen] = useState(false);
+  // An advertised product opened from the sidebar: its card shows in the conversation, nothing is sent.
+  const [adProduct, setAdProduct] = useState<{ id: string; label: string }>();
   useEffect(() => {
     try {
       window.localStorage.setItem("dinar-ai-sidebar-collapsed", String(sidebarCollapsed));
@@ -390,13 +399,14 @@ export default function AiPage() {
       item.title.toLocaleLowerCase().includes(query),
     );
   }, [conversationList, historyQuery]);
-  const visibleConversations = useMemo(
-    () =>
-      !showAllConversations && !historyQuery.trim()
-        ? filteredConversations.slice(0, 5)
-        : filteredConversations,
-    [filteredConversations, historyQuery, showAllConversations],
-  );
+  // The list opens on the last seven days; «عرض الكل» brings the rest. With nothing recent, the newest five.
+  const visibleConversations = useMemo(() => {
+    if (showAllConversations || historyQuery.trim()) return filteredConversations;
+    const now = new Date();
+    const since = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7).getTime();
+    const recent = filteredConversations.filter((item) => new Date(item.updatedAt).getTime() >= since);
+    return recent.length ? recent.slice(0, 30) : filteredConversations.slice(0, 5);
+  }, [filteredConversations, historyQuery, showAllConversations]);
   const conversationGroups = useMemo(() => {
     const now = new Date();
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -436,12 +446,12 @@ export default function AiPage() {
   const visibleMessages = messages.slice(-visibleMessageCount);
   const hasOlderMessages = messages.length > visibleMessages.length;
   useLayoutEffect(() => {
-    if (!focusConversationSearchOnOpen.current || !showAllConversations) return;
+    if (!focusConversationSearchOnOpen.current || !historySearchOpen) return;
     const compactLayout = window.matchMedia("(max-width: 1023px)").matches;
     if (compactLayout && !sidebarOpen) return;
     focusConversationSearchOnOpen.current = false;
     conversationSearchRef.current?.focus();
-  }, [showAllConversations, sidebarOpen]);
+  }, [historySearchOpen, sidebarOpen]);
 
   useEffect(() => {
     if (accountLoading || !market) return;
@@ -2122,6 +2132,18 @@ export default function AiPage() {
     if (commandTarget({ activeId, loadFailed: detail.isError }) === "CURRENT") void sendMessage(activeId!, value).finally(restore);
     else void startConversation(value, []).finally(restore);
   };
+  const openAdProduct = useStableCallback((id: string, label: string) => {
+    setSidebarOpen(false);
+    shouldAutoFollow.current = false;
+    setAdProduct({ id, label });
+  });
+  // It belongs to the conversation it was opened in, and to the newest thing on screen.
+  useEffect(() => setAdProduct(undefined), [activeId, market?.id, messages.length]);
+  const adProductCard = adProduct && (
+    <Suspense fallback={<Skeleton className="h-40 w-full rounded-2xl" />}>
+      <SponsoredProduct key={adProduct.id} listingId={adProduct.id} label={adProduct.label} onClose={() => setAdProduct(undefined)} />
+    </Suspense>
+  );
   // An update opened while the conversation is already on screen arrives as an event: the page does not load again.
   const [surfaceRequest, setSurfaceRequest] = useState(0);
   useEffect(() => {
@@ -2199,12 +2221,18 @@ export default function AiPage() {
               onSelect: () => runCommand("طلباتي"),
             }]
           : []),
+        {
+          label: "متجري",
+          icon: Store,
+          testId: "nav-my-store",
+          onSelect: () => runCommand("متجري"),
+        },
       ]
     : [];
   const openConversationSearch = () => {
     focusConversationSearchOnOpen.current = true;
     setSidebarCollapsed(false);
-    setShowAllConversations(true);
+    setHistorySearchOpen(true);
     if (window.matchMedia("(max-width: 1023px)").matches) setSidebarOpen(true);
     window.requestAnimationFrame(() => conversationSearchRef.current?.focus());
   };
@@ -2847,78 +2875,85 @@ export default function AiPage() {
                 <X size={19} aria-hidden />
               </button>
             </div>
-            <button
-              type="button"
-              className="ai-sidebar-new pressable"
-              disabled={streaming || createConversation.isPending}
-              aria-busy={createConversation.isPending || undefined}
-              aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
-              onClick={() => void startConversation()}
-              data-testid="button-new-conversation"
-            >
-              <SquarePen size={17} aria-hidden />
-              <span>محادثة جديدة</span>
-              <kbd dir="ltr" className="max-[1023px]:hidden">Ctrl ⇧ O</kbd>
-            </button>
-            {user ? (
-              <Suspense
-                fallback={
-                  <div
-                    className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
-                    aria-busy="true"
-                  >
-                    جارٍ تحميل الاستخدام…
-                  </div>
-                }
+            <div className="ai-sidebar-top">
+              <button
+                type="button"
+                className="ai-sidebar-new pressable"
+                disabled={streaming || createConversation.isPending}
+                aria-busy={createConversation.isPending || undefined}
+                aria-keyshortcuts="Control+Shift+O Meta+Shift+O"
+                title="محادثة جديدة (Ctrl ⇧ O)"
+                onClick={() => void startConversation()}
+                data-testid="button-new-conversation"
               >
-                <UsageSidebarCard
-                  disabled={streaming}
-                  premiumTrialSelected={modelPreference === "PREMIUM_TRIAL"}
-                  onUsePremiumTrial={handleUsePremiumTrial}
-                  onOpenInChat={handleOpenUsageInChat}
-                />
-              </Suspense>
-            ) : (
-              <section
-                className="mx-3 my-2 rounded-xl border border-border bg-card px-3 py-2 text-xs leading-5 text-muted-foreground"
-                data-testid="sidebar-account-usage"
-              >
-                سجّل الدخول لعرض باقتك واستخدامك.
-              </section>
-            )}
-            <label className="ai-history-search">
-              <Search size={16} aria-hidden />
-              <input
-                ref={conversationSearchRef}
-                id="input-conversation-search"
-                type="search"
-                value={historyQuery}
-                onChange={(event) => setHistoryQuery(event.target.value)}
-                placeholder="ابحث في محادثاتك"
+                <SquarePen size={17} aria-hidden />
+                <span>محادثة جديدة</span>
+              </button>
+              <button
+                type="button"
+                className="ai-sidebar-search-toggle"
                 aria-label="البحث في المحادثات"
-                data-testid="input-conversation-search"
-              />
-            </label>
-            <div className="ai-history-heading">
-              <p>
-                {showAllConversations ? "كل المحادثات" : "المحادثات الأخيرة"}
-              </p>
-              {conversations.data && conversations.data.length > 5 && (
-                <button
-                  type="button"
-                  className="ai-history-toggle"
-                  aria-controls="conversation-history-list"
-                  aria-expanded={showAllConversations}
-                  data-testid="button-toggle-all-conversations"
-                  onClick={() => {
-                    setShowAllConversations((showAll) => !showAll);
-                    setHistoryQuery("");
-                  }}
-                >
-                  {showAllConversations ? "عرض الأحدث" : "عرض الكل"}
-                </button>
-              )}
+                title="البحث في المحادثات"
+                aria-expanded={historySearchOpen}
+                aria-controls="ai-history-search"
+                data-testid="button-sidebar-search"
+                onClick={() => {
+                  if (historySearchOpen) { setHistorySearchOpen(false); setHistoryQuery(""); }
+                  else openConversationSearch();
+                }}
+              >
+                {historySearchOpen ? <X size={18} aria-hidden /> : <Search size={18} aria-hidden />}
+              </button>
             </div>
+            {historySearchOpen && (
+              <label className="ai-history-search" id="ai-history-search">
+                <Search size={16} aria-hidden />
+                <input
+                  ref={conversationSearchRef}
+                  id="input-conversation-search"
+                  type="search"
+                  value={historyQuery}
+                  onChange={(event) => setHistoryQuery(event.target.value)}
+                  placeholder="ابحث في محادثاتك"
+                  aria-label="البحث في المحادثات"
+                  data-testid="input-conversation-search"
+                />
+              </label>
+            )}
+            {(navItems.length > 0 || checkoutMode) && (
+              <nav className="ai-sidebar-shortcuts" aria-label="إدارة جاسم">
+                {navItems.map(({ label, icon: Icon, testId, onSelect }) => (
+                  <button
+                    key={testId}
+                    type="button"
+                    className="ai-sidebar-shortcut"
+                    data-testid={testId}
+                    disabled={streaming}
+                    onClick={onSelect}
+                  >
+                    <Icon size={18} aria-hidden />
+                    <span>{label}</span>
+                  </button>
+                ))}
+                {checkoutMode && (
+                  <Link
+                    href="/cart"
+                    onClick={stashDraft}
+                    className="ai-sidebar-shortcut"
+                    data-testid="footer-cart"
+                    aria-label={unitCount ? `السلة، ${unitCount} وحدة` : "السلة"}
+                  >
+                    <ShoppingCart size={18} aria-hidden />
+                    <span>السلة</span>
+                    {unitCount > 0 && (
+                      <span className="ai-sidebar-cart-count num" data-testid="badge-cart-units">
+                        {unitCount > 99 ? "99+" : unitCount}
+                      </span>
+                    )}
+                  </Link>
+                )}
+              </nav>
+            )}
             <div id="conversation-history-list" className="ai-history-list">
               {accountLoading ? (
                 <div className="space-y-2 px-2" aria-busy="true">
@@ -2963,81 +2998,62 @@ export default function AiPage() {
                   ))}
                 </div>
               )}
-            </div>
-            <SidebarSponsored conversationId={activeId} onScreen={onScreen} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />
-            <div className="ai-sidebar-footer">
-              {navItems.length > 0 && (
-                <nav className="ai-sidebar-management" aria-label="إدارة جاسم">
-                  {navItems.map(({ label, icon: Icon, testId, onSelect }) => (
-                    <button
-                      key={testId}
-                      type="button"
-                      className="ai-sidebar-management-link"
-                      data-testid={testId}
-                      disabled={streaming}
-                      onClick={onSelect}
-                    >
-                      <Icon size={16} aria-hidden />
-                      <span>{label}</span>
-                    </button>
-                  ))}
-                </nav>
+              {user && !historyQuery.trim() && (showAllConversations || visibleConversations.length < conversationList.length) && (
+                <button
+                  type="button"
+                  className="ai-history-toggle"
+                  aria-controls="conversation-history-list"
+                  aria-expanded={showAllConversations}
+                  data-testid="button-toggle-all-conversations"
+                  onClick={() => setShowAllConversations((showAll) => !showAll)}
+                >
+                  {showAllConversations ? "عرض الأحدث" : "عرض الكل"}
+                </button>
               )}
-{checkoutMode && (
-              <Link
-                href="/cart"
-        onClick={stashDraft}
-                className="ai-sidebar-cart pressable"
-                data-testid="footer-cart"
-                aria-label={unitCount ? `السلة، ${unitCount} وحدة` : "السلة"}
+            </div>
+            <SidebarSponsored collapsed={sidebarCollapsed} onOpenListing={openAdProduct} conversationId={activeId} onScreen={onScreen} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />
+            <div className="ai-sidebar-footer">
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  window.dispatchEvent(new Event("dinar:account"));
+                }}
+                className="ai-sidebar-account"
+                aria-label={user ? `حسابي: ${user.displayName}` : "تسجيل الدخول"}
+                data-testid="link-history-account"
               >
-                <ShoppingCart size={16} aria-hidden />
-                <span>السلة</span>
-                {unitCount > 0 && (
-                  <span
-                    className="ai-sidebar-cart-count num"
-                    data-testid="badge-cart-units"
-                  >
-                    {unitCount > 99 ? "99+" : unitCount}
-                  </span>
+                {user ? (
+                  <Avatar name={user.displayName} src={user.avatarObjectPath ? `/api/storage${user.avatarObjectPath}` : undefined} size={32} />
+                ) : (
+                  <span className="ai-sidebar-account-guest" aria-hidden><UserRound size={17} /></span>
                 )}
-              </Link>
-)}
-              <MarketChip className="ai-sidebar-market w-full justify-between" />
-              <div className="ai-sidebar-account-row">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    window.dispatchEvent(new Event("dinar:account"));
-                  }}
-                  className="ai-sidebar-account"
-                  data-testid="link-history-account"
-                >
-                  {user ? (
-                    <Avatar name={user.displayName} src={user.avatarObjectPath ? `/api/storage${user.avatarObjectPath}` : undefined} size={32} />
-                  ) : (
-                    <span className="ai-sidebar-account-guest" aria-hidden><UserRound size={17} /></span>
-                  )}
-                  <span className="min-w-0 flex-1 text-start">
-                    <strong>{user ? user.displayName : "تسجيل الدخول"}</strong>
-                    <span className="block truncate">{user ? "حسابي" : "احفظ محادثاتك وأدِر أعمالك"}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSidebarOpen(false);
-                    window.dispatchEvent(new Event("dinar:settings"));
-                  }}
-                  className="ai-sidebar-settings"
-                  aria-label="الإعدادات"
-                  title="الإعدادات"
-                  data-testid="link-history-settings"
-                >
-                  <Settings size={18} aria-hidden />
-                </button>
-              </div>
+                <strong dir="auto">{user ? user.displayName : "تسجيل الدخول"}</strong>
+              </button>
+              {user && (
+                <Suspense fallback={null}>
+                  <UsageSidebarCard
+                    disabled={streaming}
+                    premiumTrialSelected={modelPreference === "PREMIUM_TRIAL"}
+                    onUsePremiumTrial={handleUsePremiumTrial}
+                    onOpenInChat={handleOpenUsageInChat}
+                  />
+                </Suspense>
+              )}
+              <MarketChip compact className="ai-sidebar-market" />
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarOpen(false);
+                  window.dispatchEvent(new Event("dinar:settings"));
+                }}
+                className="ai-sidebar-settings"
+                aria-label="الإعدادات"
+                title="الإعدادات"
+                data-testid="link-history-settings"
+              >
+                <Settings size={18} aria-hidden />
+              </button>
             </div>
           </ConversationSidebar>
 
@@ -3102,6 +3118,7 @@ export default function AiPage() {
                         }}
                       />
                     )}
+                    {adProductCard}
                     <Welcome
                       onStarter={handleWelcomeStarter}
                       onCompose={composeStarter}
@@ -3252,6 +3269,7 @@ export default function AiPage() {
                           );
                         })}
                     </Suspense>
+                    {adProductCard}
                     {/* In a call the ball shows the work, as in any talk. */}
                     {stage && !calling && (
                       <div

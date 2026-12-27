@@ -44,6 +44,7 @@ import {
   listEntitlements,
   listSellerPromotions,
   promotableListings,
+  promotionRefusalLine,
   purchaseCommercialProduct,
   reviewCommercialPurchase,
   type CommercialPaymentSource,
@@ -1230,9 +1231,15 @@ export async function namedPromotionTurn(input: { conversationId: string; messag
   return startProduct(named.productType!, input.message, input.actorId, input.market, await conversationSets(input.conversationId, input.market.id));
 }
 
+/** The seller's own listing that may not be promoted now: the shared reason and what to do. */
+async function refusedListing(listingId: string | undefined, actorId: string, market: Market): Promise<Turn> {
+  const line = listingId ? await promotionRefusalLine(actorId, market, listingId).catch(() => null) : null;
+  return notice(actorId, line ?? "هذا الإعلان ليس من إعلاناتك في هذا السوق. لم يتغير شيء.", market);
+}
+
 async function promotionOptionsForListing(listingId: string | undefined, actorId: string, market: Market, goal?: "SELL_STOCK" | "VISIBILITY", quantity?: number): Promise<Turn> {
   const listing = listingId && (await promotableListings(actorId, market)).find((item) => item.id === listingId);
-  if (!listing) return notice(actorId, "هذا الإعلان غير مؤهل أو ليس لك. لم يتغير شيء.", market);
+  if (!listing) return refusedListing(listingId, actorId, market);
   const products = await commercialProducts(market, { productTypes: [...LISTING_PROMOTION_TYPES], categoryId: listing.categoryId });
   return turnFor(
     { kind: "COMMERCE", ownerId: actorId, view: "PROMOTION_TYPE_OPTIONS", step: "PRODUCT", listingId: listing.id, ...(goal ? { goal } : {}), ...(quantity ? { quantity } : {}) },
@@ -1302,6 +1309,11 @@ async function startProduct(productType: string, message: string, actorId: strin
     const named = normalize(message).replace(P.demand, " ").replace(/(?:^|\s)(?:جاسم|دينار|لي|هذا|هذي|هذه|هاد|اياه|اياها|الحين|الان|بسرعه)(?=\s|$)/gu, " ").trim();
     if (named.length >= 2) return null;
   }
+  if (!listings.length) {
+    // One published listing: say what holds it back, not that there is nothing.
+    const only = await db.select({ id: offers.id }).from(offers).where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"))).limit(2);
+    if (only.length === 1) return refusedListing(only[0]!.id, actorId, market);
+  }
   if (!listings.length) return notice(actorId, "لا توجد لديك إعلانات منشورة مؤهلة في سوقك الحالي. أنشئ إعلانًا أولًا (مثل «أريد أبيع …»).", market);
   const text = normalize(message);
   const unmeasured = text.replace(/\d+(?:\.\d+)?\s*(?:دينار|دنانير|jod|kwd)/u, "").replace(/(?:لمده\s+)?\d*\s*(?:ايام|يوم|يوما|يومين|اسبوع|اسبوعين|شهر)(?=\s|$)/gu, " ");
@@ -1326,7 +1338,7 @@ async function startProduct(productType: string, message: string, actorId: strin
     const eligible = new Set(listings.map((item) => item.id));
     const own = await db.select({ id: offers.id, data: offers.data }).from(offers).where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"))).orderBy(desc(offers.createdAt)).limit(24);
     const named = own.find((row) => !eligible.has(row.id) && needCoverage(wanted, String((row.data as { title?: unknown }).title ?? "")) >= 0.5);
-    if (named) return listingPicker(productType, listings.map((item) => item.id), actorId, market, `لا يمكن ترويج «${String((named.data as { title?: unknown }).title)}» الآن، فهو غير متاح للبيع أو لا يستوفي شروط الترويج. لم أختر غيره؛ إن أردت إعلانًا آخر فاختره (مثل «الأول»).`);
+    if (named) return listingPicker(productType, listings.map((item) => item.id), actorId, market, `${await promotionRefusalLine(actorId, market, named.id)} لم أختر غيره؛ إن أردت إعلانًا آخر فاختره (مثل «الأول»).`);
   }
   if (!listingId && listings.length === 1) listingId = listings[0]!.id;
   if (!listingId) return listingPicker(productType, listings.map((item) => item.id), actorId, market);
@@ -1348,7 +1360,7 @@ function listingPicker(productType: string, ids: string[], actorId: string, mark
 async function chooseProduct(productType: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number): Promise<Turn> {
   if (!listingId) return notice(actorId, "اختر رقمًا ظاهرًا في قائمة إعلاناتك.", market);
   const owned = (await promotableListings(actorId, market)).find((item) => item.id === listingId);
-  if (!owned) return notice(actorId, "هذا الإعلان غير مؤهل أو ليس لك. لم يتغير شيء.", market);
+  if (!owned) return refusedListing(listingId, actorId, market);
   const products = await commercialProducts(market, { productTypes: [productType], categoryId: owned.categoryId });
   const label = { FEATURED_LISTING: "الإعلان المميز", VIP_LISTING: "VIP", REFRESH_LISTING: "تجديد الإعلان", DEMAND_CAPTURE: "جاسم روح بيع لي", SPONSORED_SEARCH: "الظهور الممول في البحث", SPONSORED_RECOMMENDATION: "الاقتراح الممول" }[productType] ?? productType;
   if (!products.length) return notice(actorId, `لا يوجد منتج «${label}» مفعّل لفئة «${owned.title}» في سوقك حاليًا.`, market);
