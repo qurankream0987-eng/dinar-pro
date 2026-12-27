@@ -15,10 +15,13 @@
  */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { promisify } from "node:util";
+import { and, desc, eq } from "drizzle-orm";
 import { birdCampaigns, commercialLedger, db, markets, offers, pool, promotionCampaigns, users } from "@workspace/db";
 import { account, publish, request, server } from "./ads-harness";
+import { startDinarBrowserTestWeb } from "./browser-test-web-server";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
@@ -34,6 +37,7 @@ process.env.DINAR_JASSIM_ADS_PAYMENTS = "true";
 delete process.env.DINAR_PREMIUM_ADS_GATE;
 delete process.env.DINAR_ADS_WALLET_PROVIDER;
 
+const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 const opened: string[] = [];
 registerPromotionBillingProvider({
   key: "test-gateway",
@@ -135,6 +139,21 @@ test("BP-01b the payment opened by «موافق» stays on the card when the con
   await say("السؤال: ما لون الكرسي؟ الجواب: أسود. الجائزة خصم 10% وعدد الفائزين 5 لمدة 3 أيام");
   await say("موافق");
   assert.match(String((await cardOf()).at(-1)), /^https:\/\/pay\.test-gateway\.example\//u, "the seller can pay from the card");
+  // In the browser the card reads its campaign again by itself; the way to pay is still there after that.
+  const [own] = await db.select().from(birdCampaigns).where(eq(birdCampaigns.sellerId, mine.seller.id)).orderBy(desc(birdCampaigns.createdAt)).limit(1);
+  const web = await startDinarBrowserTestWeb(origin);
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, [`${process.cwd()}/../dinar/test/jassim-bird-pay-ui.mjs`], {
+      cwd: `${process.cwd()}/../dinar`,
+      env: { ...process.env, BP_WEB: web.baseUrl, BP_API: origin, BP_COOKIE: mine.seller.cookie, BP_USER: mine.seller.id, BP_CONVERSATION: conversationId, BP_BIRD: own!.id },
+      timeout: 180_000,
+    });
+    const shown = JSON.parse(stdout.split("REPORT ")[1]!) as { link: string | null; approve: number; status: string };
+    assert.match(String(shown.link), /^https:\/\/pay\.test-gateway\.example\//u, "the seller can still pay");
+    assert.deepEqual([shown.approve, shown.status], [0, "DRAFT"], "one way to pay, and nothing started");
+  } finally {
+    await web.stop();
+  }
   await say("عدد الفائزين 7");
   assert.deepEqual((await cardOf()).filter(Boolean), [], "new terms need a new page: the old one is offered nowhere");
 });

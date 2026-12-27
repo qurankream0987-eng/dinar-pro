@@ -778,6 +778,7 @@ function Shell({ title, children, testId }: { title: string; children: ReactNode
 function MerchantCardView({ initial, stats: initialStats, send }: { initial: MerchantCard; stats: Stats | null; send?: Send }) {
   const [card, setCard] = useState(initial);
   const [stats, setStats] = useState(initialStats);
+  const [paid, setPaid] = useState(false);
   useEffect(() => setCard(initial), [initial]);
   // Newer figures from the conversation replace the ones shown; a card without figures keeps them.
   useEffect(() => {
@@ -790,7 +791,10 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       api(`/jassim-bird/merchant/campaigns/${initial.id}`)
         .then((data: { card: MerchantCard; stats: Stats | null }) => {
           if (!alive) return;
-          setCard(data.card);
+          // This read carries no payment page. While the same draft waits for its payment, the page the
+          // conversation gave stays; a page no longer payable says so itself.
+          const page = data.card.status === "DRAFT" && data.card.payment?.pending ? initial.payment?.checkoutUrl : null;
+          setCard(page && data.card.payment ? { ...data.card, payment: { ...data.card.payment, checkoutUrl: page } } : data.card);
           if (data.stats) setStats(data.stats);
         })
         .catch(() => undefined);
@@ -802,7 +806,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       alive = false;
       window.clearInterval(timer);
     };
-  }, [initial.id, card.status]);
+  }, [initial.id, initial.payment?.checkoutUrl, card.status, paid]);
   // Winners who chose to share a number (physical prizes). The owner only; the server refuses others.
   const [contacts, setContacts] = useState<WinnerContact[]>([]);
   useEffect(() => {
@@ -892,7 +896,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       )}
       <p className="jb-note">{card.sandboxNote}</p>
       {card.status === "DRAFT" && card.payment?.checkoutUrl && (
-        <div className="mt-2"><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" words={false} /></div>
+        <div className="mt-2"><EmbeddedPayment url={card.payment.checkoutUrl} testId="bird-checkout-link" words={false} active={Boolean(send)} onPaid={() => setPaid(true)} /></div>
       )}
       {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام؛ يبدأ الطائر بعد تأكيده.</p>}
       {send && (
