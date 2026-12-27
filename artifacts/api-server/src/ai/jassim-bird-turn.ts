@@ -18,7 +18,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { birdIntent as readBirdIntent, type BirdIntent } from "./bird-phrases";
-import { premiumAdsRefusalTurn } from "./premium-ads-turn";
+import { premiumPlansTurn } from "./commerce-turn";
 import { desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
@@ -773,7 +773,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     return null;
   } catch (error) {
     if (error instanceof BirdError && error.code === "PREMIUM_ADS_PLAN_REQUIRED")
-      return premiumAdsRefusalTurn("JASSIM_BIRD_CAMPAIGN", "sellerListingManagement", actorId, input.market);
+      return await premiumPlansTurn(error.message, actorId, input.market);
     if (error instanceof BirdError) return notice(actorId, error.message);
     throw error;
   }
