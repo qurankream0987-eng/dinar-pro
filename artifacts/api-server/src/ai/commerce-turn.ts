@@ -1389,7 +1389,7 @@ export async function executeUnpaidPromotionTurn(input: { conversationId: string
     if (bare || (cancel && !cancel[1])) return null;
     return notice(actorId, "لا يوجد ترويج بانتظار الدفع. قل «حملاتي» لترى حملاتك، أو «روّج إعلاني» لترويج جديد.", market);
   }
-  if (cancel && !cancel[1] && ((await singlePromotions(actorId, market)).some((item) => ["ACTIVE", "PAUSED", "SCHEDULED"].includes(item.effectiveStatus)) || (await campaignResults(actorId, market).catch(() => [])).some((item) => ["ACTIVE", "PARTIAL"].includes(item.status))))
+  if (cancel && !cancel[1] && ((await singlePromotions(actorId, market)).some((item) => ["ACTIVE", "PAUSED", "SCHEDULED"].includes(item.effectiveStatus)) || (await campaignResults(actorId, market).catch((): Awaited<ReturnType<typeof campaignResults>> => [])).some((item) => ["ACTIVE", "PARTIAL"].includes(item.status))))
     return null;
   const mention = findOrdinalMention(input.message);
   const index = mention?.kind === "INDEX" ? mention.index : Number(/(\d{1,2})$/u.exec(text)?.[1] ?? NaN) - 1;
@@ -1821,12 +1821,12 @@ async function publicPlansTurn(text: string, actorId: string, market: Market): P
 
 async function analytics(actorId: string, market: Market, latest: CommerceQuery | undefined, latestSet: StoredSet | undefined): Promise<Turn> {
   const all = await listSellerPromotions(actorId, market);
-  if (!all.length && !(await campaignResults(actorId, market).catch(() => [])).length) return notice(actorId, "لا توجد لديك حملات بعد. قل «روح بع لي هذا» أو «خل الإعلان مميز».", market);
+  if (!all.length && !(await campaignResults(actorId, market).catch((): Awaited<ReturnType<typeof campaignResults>> => [])).length) return notice(actorId, "لا توجد لديك حملات بعد. قل «روح بع لي هذا» أو «خل الإعلان مميز».", market);
   // The campaign in context (status card) or all of the seller's campaigns.
   const focus = latest?.promotionId ? [latest.promotionId] : latestSet && (latestSet.query as { kind?: unknown; view?: unknown }).kind === "PROMOTION" && (latestSet.query as { promotionId?: unknown }).promotionId ? [String((latestSet.query as { promotionId: string }).promotionId)] : all.map((item) => item.id);
   const rows = await campaignAnalytics(actorId, market, focus);
   const campaignRowIds = new Set((await db.select({ id: listingPromotions.id }).from(listingPromotions).where(and(eq(listingPromotions.sellerId, actorId), isNotNull(listingPromotions.campaignId)))).map((row) => row.id));
-  const placementCount = (await campaignResults(actorId, market).catch(() => [])).length;
+  const placementCount = (await campaignResults(actorId, market).catch((): Awaited<ReturnType<typeof campaignResults>> => [])).length;
   const budgeted = rows.filter((row) => row.budgetLabel);
   const summary = budgeted.length
     ? budgeted.map((row) => `«${row.listingTitle}»: صُرف ${row.spentLabel} من ${row.budgetLabel} وبقي ${row.remainingLabel}`).join("؛ ")

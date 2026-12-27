@@ -223,7 +223,7 @@ export default function SellerListingsSurface({
                   {offer.category} · {offer.unitPrice}
                 </p>
                 <Badge className="mt-1">
-                  {STATUS_LABEL[offer.status] ?? offer.status}
+                  {offer.status === "PUBLISHED" && offer.inventoryMode === "LIMITED" && (offer.availableQuantity ?? 0) <= 0 ? "مباع" : STATUS_LABEL[offer.status] ?? offer.status}
                 </Badge>
               </div>
               <div className="flex flex-wrap gap-2">

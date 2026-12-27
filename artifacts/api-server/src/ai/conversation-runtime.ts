@@ -28,6 +28,7 @@ import {
   isListingPhotoTitleCorrection,
   listingDraft,
 } from "./listing-draft";
+import { spokenCommand } from "./spoken-commands";
 import { orderContext } from "./order-context";
 import { contextualQuery, hasCategoryAlias } from "./search-context";
 import { addToCartIntent, backIntent, statedCartQuantity, refusesCommercialAction, requestCore, searchTerms, stripCorrectionPrefix, surfaceIntent } from "./intent";
@@ -802,6 +803,11 @@ export async function executeAiConversationTurn(
   // services, not an address followed by a request.
   const addressed = context.message.replace(/^\s*(?:يا\s+)?جاسم\s*[،,:!]?\s+(?=\S)(?!(?:بزنس|بيزنس|business|جو|go|برو|pro|كونكت|كونيكت|connect)(?:\s|[؟?!.،,]|$))/iu, "");
   if (addressed !== context.message) context = { ...context, message: addressed };
+  // «وين الطلبات اللي عندي؟», «متجري على شوبيفاي»: the everyday wording of a command Jassim has.
+  if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
+    const spoken = spokenCommand(context.message);
+    if (spoken !== context.message) context = { ...context, message: spoken };
+  }
   if (context.imageUnderstanding) {
     const documentCard = context.imageUnderstanding.status === "ANALYZED" && context.imageUnderstanding.document ? imageDocumentSurface(context.imageUnderstanding.document) : undefined;
     const prompt = claimsCompletedAction(context.imageUnderstanding.answer)
@@ -1515,6 +1521,12 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       const { executeConnectMerchantTurn } = await import("./connect-merchant-turn");
       const connect = await executeConnectMerchantTurn({ actorId: context.actorId, market: context.market, message: context.message });
       if (connect) return connect as never;
+    }
+    // «بدي حدا يوصل الطاولة لبيتي بالجبيهة»: a carrier for what this person just bought.
+    if (isMarketAvailable(context.market)) {
+      const { orderCarrierTurn } = await import("./order-carrier-turn");
+      const carrier = await orderCarrierTurn({ market: context.market, actorId: context.actorId, message: context.message });
+      if (carrier) return carrier as never;
     }
     // Jassim Connect G2: a request a connected business can serve («وصّلني من … إلى …»، «احجز موعد»).
     {

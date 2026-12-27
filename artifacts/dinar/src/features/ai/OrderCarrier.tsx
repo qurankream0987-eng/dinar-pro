@@ -39,7 +39,7 @@ export function CarrierSection({ orderId, carrier, onOrder }: { orderId: string;
   const [city, setCity] = useState(carrier.place?.city ?? "");
   const [area, setArea] = useState(carrier.place?.area ?? "");
   const [details, setDetails] = useState(carrier.place?.details ?? "");
-  const [placed, setPlaced] = useState(!carrier.needsAddress || !!carrier.place);
+  const [placed, setPlaced] = useState(!carrier.needsAddress || !!carrier.place?.details);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [quoted, setQuoted] = useState<{ id: string; fee: string | null } | null>(null);
   const [busy, setBusy] = useState("");

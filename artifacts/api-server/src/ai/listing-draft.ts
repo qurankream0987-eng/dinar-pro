@@ -1,3 +1,4 @@
+import { areaIn } from "./places";
 import { isDeepStrictEqual } from "node:util";
 import { isGreetingOrThanks } from "./model-routing";
 import { PROHIBITED_ITEM_REFUSAL, publishedProhibitedItem } from "../lib/publication-policy";
@@ -225,8 +226,10 @@ function extractInitialQuantity(message: string): number | undefined {
   // «عندي جهاز واحد», «قطعة وحدة»: one unit written as a word.
   if (!match && /(?:(?:عندي|لدي)\s+\S+|(?:^|\s)(?:قطعه|قطعة|حبه|حبة))\s+(?:واحد|واحده|واحدة|وحده|وحدة|1)(?=\s|$|[،,.])/u.test(normalized))
     return 1;
-  if (!match) return undefined;
-  const quantity = Number(match[1]);
+  // «طاولة خشب … 4 قطع»: a count of pieces without «عندي».
+  const counted = match ?? /(?:^|\s)(\d{1,5})\s+(?:قطع|قطعه|قطعة|حبات|حبه|حبة|وحدات)(?=\s|$|[،,.])/u.exec(normalized);
+  if (!counted) return undefined;
+  const quantity = Number(counted[1]);
   return Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 1_000_000
     ? quantity
     : undefined;
@@ -334,8 +337,21 @@ function initialDescription(
     .trim();
   // A leftover with no words (a bare number from «السعر 95») describes nothing.
   if (!/\p{L}/u.test(description)) return "";
+  // «بدي أبيع … 4 قطع»: the wish, the count and «عندي للبيع» frame the item and describe nothing.
+  description = description
+    .replace(/(?:^|\s)(?:و)?(?:بدي|ودي|حاب(?:ب)?|أريد|اريد|أبي|ابي)(?:\s+(?:أن|ان))?\s+(?:أ|ا)?بيع(?:ه|ها)?(?=\s|$)/gu, " ")
+    .replace(/^\s*(?:عندي|لدي|معي)?\s*(?:للبيع|بيع)(?=\s|$)/u, " ")
+    .replace(/(?:^|\s)(?:\d{1,7}\s+)?(?:قطع|قطعه|قطعة|حبات|حبه|حبة|وحدات)$/u, " ")
+    .replace(/^\s*(?:عندي|لدي|معي)(?=\s|$)/u, " ")
+    .replace(/\s+/gu, " ").trim();
+  // A leftover place («بخلدا», «مكانها صويلح») is the listing's area, not its description.
+  if (/^(?:مكان(?:ه|ها)\s+|في\s+|ب)[^\s]{3,}$/u.test(description)) return "";
   // Short details ("نظيف") stay with the item they describe, in the seller's own words.
-  if (description && description.length < 10 && title) description = `${title} — ${description}`;
+  if (description && title && (description.length < 10 || description.split(" ").length < 4)) {
+    // «كرسي مكتب مستعمل» already states the condition; it is not said twice.
+    const rest = description.split(" ").filter((word) => !title.split(" ").includes(word)).join(" ");
+    description = `${title} — ${rest || description}`;
+  }
   return description.slice(0, 4000);
 }
 
@@ -1544,6 +1560,7 @@ export function createInitialSaleDraft(
   rawMessage: string,
   configured?: readonly MarketplaceCategorySchema[],
   imageObjectPaths: readonly string[] = [],
+  marketId?: string,
 ): {
   draft: z.infer<typeof ConversationDraft>;
   step: string;
@@ -1577,12 +1594,14 @@ export function createInitialSaleDraft(
     )
       attributes[filter.field] = filter.value;
   }
-  const parsedArea = initialArea(saleText);
+  // «عندي طاولة للبيع بخلدا»: the area the seller names wins over the one saved in the account.
+  const namedPlace = marketId ? areaIn(marketId, saleText) : undefined;
+  const parsedArea = initialArea(saleText) ?? (namedPlace?.area ? [namedPlace.area, namedPlace.city].filter(Boolean).join("، ") : undefined);
   const cityFilter = structured?.filters.find(
     (filter) => filter.field === "city" && typeof filter.value === "string",
   );
-  const city =
-    typeof cityFilter?.value === "string" ? cityFilter.value.slice(0, 100) : "";
+  const city = namedPlace?.city ||
+    (typeof cityFilter?.value === "string" ? cityFilter.value.slice(0, 100) : "");
   // «أريد أن أبيع شيئًا» names no item, so what is left of it («شيئًا») describes nothing.
   const leftover = initialDescription(saleText, initialPrice, title);
   const description = title || (leftover ?? "").length >= 10 ? leftover : "";
@@ -2322,11 +2341,13 @@ export async function listingDraft(
       ? saleBatch.items[0]!.text
       // «جاسم روح بيع لي تلفوني»: the item is what follows the request, not the request itself.
       : message.replace(/^\s*(?:(?:جاسم|دينار)\s+)?روح\s+بيع(?:ه|ها)?\s*لي\s+/u, "أبي أبيع ");
-    let initial = createInitialSaleDraft(saleText, configured, activeImages);
+    const marketId = guest || !conversationId ? undefined
+      : (await db.select({ marketId: conversations.marketId }).from(conversations).where(eq(conversations.id, conversationId)))[0]?.marketId ?? undefined;
+    let initial = createInitialSaleDraft(saleText, configured, activeImages, marketId);
     // «طاولة بـ 60 دينار مع توصيل بـ 3»: the delivery words describe the delivery, never the item or its price.
     const said = takeDelivery(saleText);
     if (said.delivery && initial.draft.fulfilmentType !== "SERVICE" && /\p{L}/u.test(said.rest)) {
-      const item = createInitialSaleDraft(said.rest, configured, activeImages);
+      const item = createInitialSaleDraft(said.rest, configured, activeImages, marketId);
       if (applyDelivery(item.draft, said.delivery)) {
         item.draft.sources = { ...(item.draft.sources ?? {}), fulfilmentType: "USER_DECLARED" };
         initial = item;

@@ -12,7 +12,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
-import { connectTools, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
+import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
 import { SLOT_LABELS, slotOf, type ConnectCapabilityProfile } from "../connect/capability-profile";
 import { openConnectProfiles } from "../connect/intent-router";
@@ -475,6 +475,16 @@ const trackingOf = (receipt: Row["receipt"]) => {
 };
 
 /** What both parties see about the carrier in the order card. */
+/** The area the buyer named for this order in the conversation («لبيتي بالجبيهة»), theirs to complete. */
+async function namedDestination(orderId: string, actorId: string): Promise<{ city: string; area: string } | null> {
+  const [set] = await db.select({ query: aiResultSets.query }).from(aiResultSets)
+    .innerJoin(conversations, eq(conversations.id, aiResultSets.conversationId))
+    .where(and(eq(conversations.ownerUserId, actorId), sql`${aiResultSets.query} ->> 'orderId' = ${orderId}`, sql`${aiResultSets.query} ? 'deliverTo'`, sql`${aiResultSets.createdAt} > now() - interval '2 days'`))
+    .orderBy(desc(aiResultSets.createdAt)).limit(1);
+  const to = (set?.query as { deliverTo?: { city?: unknown; area?: unknown } } | undefined)?.deliverTo;
+  return to ? { city: String(to.city ?? ""), area: String(to.area ?? "") } : null;
+}
+
 export async function carrierView(input: { actorId: string; order: Order; market: Market }) {
   if (input.order.status === "CANCELLED" && carrierCancelSyncOn()) {
     await tellCompaniesCancelled(input.order.id);
@@ -488,6 +498,7 @@ export async function carrierView(input: { actorId: string; order: Order; market
   const current = row && [...OPEN_DELIVERY, "DELIVERED"].includes(row.status) ? row : null;
   const trip = current ? null : await tripOf(input.order, input.actorId, input.market);
   const saved = trip && !trip.dropoff ? await savedOrderDetails(input.actorId) : null;
+  const named = trip && !trip.dropoff ? await namedDestination(input.order.id, input.actorId) : null;
   let phone = null;
   if (current?.driverId && ["ACCEPTED", "ON_THE_WAY"].includes(current.status)) {
     const profile = await driverProfileFor(current.driverId, input.market.id);
@@ -500,7 +511,8 @@ export async function carrierView(input: { actorId: string; order: Order; market
     dropped: current ? null : droppedOf(row, input.actorId),
     needsAddress: Boolean(trip && !trip.dropoff),
     /** The buyer's own saved address, so a carrier can be suggested without typing. */
-    place: saved?.city && saved.area && saved.details ? { city: saved.city, area: saved.area, details: saved.details } : null,
+    place: named && !(saved?.details && saved.area === named.area && saved.city === named.city) ? { ...named, details: "" }
+      : saved?.city && saved.area && saved.details ? { city: saved.city, area: saved.area, details: saved.details } : null,
     /** Why the last one did not work out, so the person knows to choose again. */
     missed: !current && row && ["DECLINED", "EXPIRED"].includes(row.status) && trip ? { name: row.carrierName, status: row.status } : null,
     current: current

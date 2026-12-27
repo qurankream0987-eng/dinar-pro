@@ -130,6 +130,18 @@ await test("OD-01 the seller's independent driver: areas first, address after ac
   assert.equal((await get("/delivery-jobs", driver!)).data.jobs.length, 0);
 });
 
+await test("OD-01b «بدي حدا يوصل الطرد لبيتي بصويلح»: the order's card opens with the pickup known and the place named", async () => {
+  const id = await live("PICKUP");
+  const chat = (await post("/ai/conversations", {}, buyer!)).data.id;
+  const turn = await post(`/ai/conversations/${chat}/turns`, { message: "بدي حدا يوصل الطرد لبيتي بصويلح", idempotencyKey: randomUUID() }, buyer!);
+  const payload = JSON.parse(/^data: (\{"type":"complete".+)$/mu.exec(turn.raw)?.[1] ?? "{}").assistantMessage?.blocks?.[0]?.payload ?? {};
+  assert.deepEqual([payload.surface, payload.resourceId], ["ORDER_STATUS", id], turn.raw.slice(0, 600));
+  assert.match(turn.raw, /مكان استلامه من البائع مسجل فيه، ووضعت الوجهة: عمان، صويلح/u);
+  const { carrier } = (await get(`/direct-orders/${id}`, buyer!)).data;
+  assert.deepEqual([carrier.canRequest, carrier.place], [true, { city: "عمان", area: "صويلح", details: "" }]);
+  assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id))).length, 0, "nobody is asked by words alone");
+});
+
 await test("OD-02 already paid by CliQ: the driver's code completes it with no further tap", async () => {
   const id = await live("DELIVERY", "CLIQ");
   await get(`/direct-orders/${id}/cliq`, buyer!);
