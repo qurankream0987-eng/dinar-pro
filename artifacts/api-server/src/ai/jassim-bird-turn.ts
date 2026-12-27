@@ -77,6 +77,8 @@ export type BirdQuery = {
   listingIds?: string[];
   campaignIds?: string[];
   exposureId?: string;
+  /** The payment page opened for this draft, kept so a re-read card can still be paid. Used only while that payment is the open one. */
+  checkout?: { paymentId: string; url: string };
 };
 
 export type BirdCardPayload =
@@ -395,7 +397,7 @@ async function merchantTurn(actorId: string, market: Market, campaignId: string,
   const card = await birdMerchantCard(campaign, market, new Date(), checkoutUrl);
   const stats = withStats && campaign.status !== "DRAFT" ? await birdCampaignStats(actorId, campaign.id) : null;
   return birdTurn(
-    { kind: "JASSIM_BIRD", ownerId: actorId, view: "MERCHANT", birdCampaignId: campaign.id },
+    { kind: "JASSIM_BIRD", ownerId: actorId, view: "MERCHANT", birdCampaignId: campaign.id, ...(checkoutUrl && campaign.campaignId ? { checkout: { paymentId: campaign.campaignId, url: checkoutUrl } } : {}) },
     { kind: "MERCHANT", card, stats },
     merchantPrompt(card, lead),
     [campaign.listingId],
@@ -816,7 +818,7 @@ export async function refreshBirdPayload(
     case "MERCHANT": {
       const campaign = query.birdCampaignId ? await loadOwnBirdCampaign(context.actorId, query.birdCampaignId) : null;
       if (!campaign) return stale("لم تعد هذه الحملة موجودة.");
-      const card = await birdMerchantCard(campaign, context.market);
+      const card = await birdMerchantCard(campaign, context.market, new Date(), query.checkout && query.checkout.paymentId === campaign.campaignId ? query.checkout.url : null);
       const stats = campaign.status !== "DRAFT" ? await birdCampaignStats(context.actorId, campaign.id) : null;
       return { view: "JASSIM_BIRD", jassimBird: { kind: "MERCHANT", card, stats } satisfies BirdCardPayload, birdQuery: query };
     }

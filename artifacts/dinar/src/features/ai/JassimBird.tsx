@@ -897,7 +897,7 @@ function MerchantCardView({ initial, stats: initialStats, send }: { initial: Mer
       {card.status === "DRAFT" && card.payment?.pending && !card.payment.checkoutUrl && <p className="jb-note">الدفع قيد الإتمام؛ يبدأ الطائر بعد تأكيده.</p>}
       {send && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {card.canApprove && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : "موافق والدفع") : "موافق واعتماد"}</Button>}
+          {card.canApprove && !(card.status === "DRAFT" && card.payment?.checkoutUrl) && <Button size="sm" icon={<Check size={16} aria-hidden />} onClick={() => send("موافق")} data-testid="jassim-bird-approve">{card.payment?.mode === "PROVIDER" ? (card.payment.pending ? "فتح صفحة الدفع" : "موافق والدفع") : "موافق واعتماد"}</Button>}
           {card.canPause && <Button size="sm" variant="secondary" icon={<Pause size={16} aria-hidden />} onClick={() => send("أوقف حملة جاسم الطائر")}>إيقاف مؤقت</Button>}
           {card.canResume && <Button size="sm" variant="secondary" icon={<Play size={16} aria-hidden />} onClick={() => send("استأنف حملة جاسم الطائر")}>استئناف</Button>}
           {card.status !== "DRAFT" && <Button size="sm" variant="ghost" onClick={() => send("إحصائيات حملة جاسم الطائر")}>الإحصائيات</Button>}

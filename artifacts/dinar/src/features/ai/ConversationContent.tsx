@@ -1843,7 +1843,7 @@ const MessageTurn = memo(function MessageTurn({
         {assistant && !message.id.startsWith("local-") && message.blocks?.some((block) => block.type === "LISTING_RESULTS" && (block.payload.resourceIds?.length ?? 0) > 0) && (
           <BlockBoundary>
             <Suspense fallback={<SurfaceLoading />}>
-              {guestCardSource ? <GuestSmartStoreCard source={guestCardSource} /> : <MessageSmartStoreCard messageId={message.id} />}
+              {guestCardSource ? <GuestSmartStoreCard source={guestCardSource} /> : signedIn ? <MessageSmartStoreCard messageId={message.id} /> : null}
             </Suspense>
           </BlockBoundary>
         )}

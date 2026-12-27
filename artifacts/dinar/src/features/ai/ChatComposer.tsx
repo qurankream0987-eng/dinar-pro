@@ -423,7 +423,7 @@ export const ChatComposer = memo(function ChatComposer({
           {previews.map(({ file, url }, index) => (
             <div
               key={`${file.name}-${file.lastModified}-${index}`}
-              className="relative h-16 w-16 shrink-0 overflow-hidden rounded-lg border border-border bg-muted"
+              className="relative h-20 w-20 shrink-0 overflow-hidden rounded-lg border border-border bg-muted"
             >
               {isCatalogPdf(file) ? (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-0.5 p-1 text-center" data-testid="composer-pdf-preview" title={file.name}>
@@ -452,9 +452,10 @@ export const ChatComposer = memo(function ChatComposer({
                 aria-label={`إزالة الصورة ${index + 1}`}
                 disabled={busy}
                 onClick={() => onPhotosChange(photos.filter((_, i) => i !== index))}
-                className={`${iconButtonClass("outline")} !absolute end-0.5 top-0.5`}
+                // A 44px target whose visible mark is small, so the photo under it stays in view.
+                className="absolute end-0 top-0 flex h-11 w-11 items-start justify-end p-1"
               >
-                <X size={14} aria-hidden />
+                <span className="grid h-6 w-6 place-items-center rounded-full border border-border bg-card text-foreground"><X size={14} aria-hidden /></span>
               </button>
             </div>
           ))}

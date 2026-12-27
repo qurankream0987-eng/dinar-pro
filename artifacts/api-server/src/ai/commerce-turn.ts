@@ -228,7 +228,7 @@ const P = {
   pulseCompare: /قارن\s+الطلب|الاسبوع\s+الماضي|مقارنه\s+الطلب/u,
   tutorialContinue: /^(?:فهمت|تمام\s+فهمت|تخطي|تجاوز|كمل)$/u,
   business: /(?:دينار|dinar|جاسم|jassim)\s*(?:بزنس|business)|اشترك\s+.*بزنس|اشتراك\s+(?:(?:دينار|جاسم)\s+)?بزنس/u,
-  businessStatus: /^(?:حاله|وضع|اعرض)\s+اشتراكي$|^اشتراكي$|^هل\s+انا\s+مشترك|(?:متي|امتي|ايمتي|وقت\s+ما)\s+(?:ينتهي|يخلص|ينتهى)\s+(?:ال)?اشتراك/u,
+  businessStatus: /^(?:حاله|وضع|اعرض)\s+اشتراكي$|^اشتراكي$|^(?:(?:اعرض|ورجيني|وريني|شوف|شو|وش|ايش|ما|ما\s+هي|ما\s+هو|اي|تفاصيل|معلومات|حاله|وضع)\s+)?(?:هي\s+|هو\s+)?(?:باقتي|خطتي|اشتراكي)(?:\s+(?:الحاليه|الحالي|الان|هلا|حاليا))?$|^(?:انا\s+)?(?:علي|في|ب|مشترك\s+(?:ب|في|علي))\s*(?:اي|شو|ايش)\s+(?:باقه|خطه|اشتراك)(?:\s+انا)?(?:\s+(?:الان|هلا|حاليا|مشترك))?$|^هل\s+انا\s+مشترك|(?:متي|امتي|ايمتي|وقت\s+ما)\s+(?:ينتهي|يخلص|ينتهى)\s+(?:ال)?اشتراك/u,
   businessCancel: /^(?:الغ|الغي|الغاء|اوقف)\s+(?:ال)?اشتراك(?:ي)?(?:\s+(?:في\s+)?(?:(?:دينار|جاسم)\s+)?بزنس)?$|(?:^|\s)(?:الغ|الغي|الغاء|اوقف|وقف)\s+(?:ال)?تجديد(?:\s+(?:ال)?(?:تلقائي|اشتراك|اشتراكي))?$/u,
   // G1: AI usage and plans. Questions about the user's own AI allowance, never ad bundles.
   aiUsage: AI_USAGE_QUESTION,
@@ -985,7 +985,11 @@ async function commerceTurn(
     if (status.status !== "ACTIVE" && status.status !== "PAST_DUE") return notice(actorId, status.status === "CANCEL_AT_PERIOD_END" ? "التجديد متوقف أصلًا؛ لن يُخصم منك شيء، وتبقى باقتك حتى نهاية فترتها." : "لا يوجد اشتراك نشط لإلغائه.", market, "BUSINESS_STATUS");
     return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS", action: { type: "CANCEL_SUBSCRIPTION" }, status: "PENDING" }, [], "هل تريد إيقاف تجديد اشتراكك؟ تبقى مزاياه حتى نهاية الفترة المدفوعة. اكتب «نعم» أو «لا».", actorId, market);
   }
-  if (P.businessStatus.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], "حالة اشتراكك في جاسم.", actorId, market);
+  if (P.businessStatus.test(text)) {
+    const plan = await getBusinessStatus(actorId, market);
+    const words = plan.status === "FREE" ? "أنت على الباقة المجانية." : `باقتك: ${plan.planName} (${plan.statusLabel}).`;
+    return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], words, actorId, market);
+  }
   if (P.business.test(text)) return businessReview(actorId, market);
 
   if (P.history.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "COMMERCIAL_LEDGER_SUMMARY" }, [], "سجل مدفوعاتك لخدمات جاسم التجارية (تجريبي، دون أموال حقيقية).", actorId, market);
