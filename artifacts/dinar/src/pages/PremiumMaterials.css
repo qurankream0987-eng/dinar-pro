@@ -1166,7 +1166,7 @@
 @media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
   .dinar-chatgpt .dinar-button:not(.dinar-icon-button) { min-height: var(--chat-tap); padding-block: 6px; }
   .dinar-chatgpt .dinar-icon-button { width: var(--chat-tap); height: var(--chat-tap); min-height: var(--chat-tap); }
-  .dinar-chatgpt :where(button):not(.dinar-button):not(.ai-rail-action):not(.ai-rail-profile) { min-height: var(--chat-tap); }
+  .dinar-chatgpt :where(button):not(.dinar-button):not(.ai-rail-action):not(.ai-rail-profile):not(.ai-sidebar-shortcut) { min-height: var(--chat-tap); }
   .dinar-chatgpt .ai-composer-box { min-height: 54px; padding: 6px 10px; }
   .dinar-chatgpt .dinar-composer-wave-pill { height: 38px; }
 }

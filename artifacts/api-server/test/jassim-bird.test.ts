@@ -13,6 +13,7 @@
  *  JB-04 a wrong answer gets the fixed message, ends the bird and starts the 3-hour cooldown,
  *        which holds across a new request (refresh, another device); after 3 hours a bird may fly again.
  *  JB-05 an ignored bird expires after 60 seconds and the cooldown counts from that moment.
+ *  JB-05b the tap opens the round with its own 60 seconds, once.
  *  JB-06 the manual exception: listing campaigns starts nothing; playing one neither bypasses nor resets
  *        the cooldown; an ad-free subscriber also gets the automatic bird (owner decision, Bird only).
  *  JB-07 a win is told only after the reward is committed; the Reward Pass carries a QR token and a
@@ -70,6 +71,7 @@ import {
   createBirdDraft,
   rewardCode,
   rewardToken,
+  openBird,
   serveAutomaticBird,
   setBirdCampaignPaused,
   updateBirdCampaign,
@@ -307,6 +309,31 @@ test("JB-05 an ignored bird expires after 60 seconds; the cooldown counts from t
   assert.equal(nearlyThere.status, "NONE");
   const freed = await serveAutomaticBird({ userId: player.id, market, now: new Date(expiresAt + BIRD_COOLDOWN_MS + 1000) });
   assert.equal(freed.status, "SHOW");
+});
+
+test("JB-05b the tap opens the flying bird with a full 60 seconds, once; a late or foreign tap opens nothing", async () => {
+  const player = await account("tap");
+  const other = await account("tap-other");
+  await liveCampaign(seller, { rules: question("سؤال؟", "نعم"), rewardKind: "DIGITAL", rewardLabel: "بطاقة رقمية", inventoryTotal: 3 });
+  const t0 = new Date();
+  const at = (seconds: number) => new Date(t0.getTime() + seconds * 1000);
+  const { bird } = (await serveAutomaticBird({ userId: player.id, market, now: t0 })) as any;
+  assert.equal(bird.opened, false);
+  assert.equal(bird.invite, `${bird.campaign.advertiser} يحضّر لك مفاجأة!`);
+  await assert.rejects(openBird({ userId: other.id, exposureId: bird.exposureId, now: at(10) }), (error: any) => error.status === 404);
+  const opened = await openBird({ userId: player.id, exposureId: bird.exposureId, now: at(50) });
+  assert.equal(opened!.opened, true);
+  assert.equal(opened!.msLeft, 60_000);
+  const again = await openBird({ userId: player.id, exposureId: bird.exposureId, now: at(80) });
+  assert.equal(again!.msLeft, 30_000, "a second tap adds no time");
+  const reloaded = (await serveAutomaticBird({ userId: player.id, market, now: at(100) })) as any;
+  assert.equal(reloaded.bird.opened, true, "a reload shows the open round");
+  assert.equal(await openBird({ userId: player.id, exposureId: bird.exposureId, now: at(111) }), null);
+  const after = (await serveAutomaticBird({ userId: player.id, market, now: at(112) })) as any;
+  assert.equal(new Date(after.cooldownUntil).getTime(), at(110).getTime() + BIRD_COOLDOWN_MS);
+  // A tap in the very moment the bird appears still opens it.
+  const quick = (await serveAutomaticBird({ userId: other.id, market, now: t0 })) as any;
+  assert.equal((await openBird({ userId: other.id, exposureId: quick.bird.exposureId, now: t0 }))!.opened, true);
 });
 
 test("JB-06 manual discovery lists, starts nothing, keeps the cooldown; subscribers get the bird too", async () => {

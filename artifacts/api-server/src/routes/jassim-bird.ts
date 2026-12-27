@@ -27,6 +27,7 @@ import {
   listManualBirdCampaigns,
   loadOwnBirdCampaign,
   myBirdRewards,
+  openBird,
   redeemBirdReward,
   serveAutomaticBird,
   serveGuestBird,
@@ -79,6 +80,16 @@ router.get("/jassim-bird/exposures/:exposureId", requireAuth, async (req, res) =
   const bird = await exposureViewFor({ userId: req.actor!.id, exposureId: id.parse(req.params.exposureId) });
   if (!bird) {
     res.status(404).json({ error: "انتهت هذه الجولة من جاسم الطائر.", code: "EXPOSURE_ENDED" });
+    return;
+  }
+  res.json({ bird });
+});
+
+/** The tap on the flying bird: opens its round and starts the time to answer, once. */
+router.post("/jassim-bird/exposures/:exposureId/open", requireAuth, async (req, res) => {
+  const bird = await openBird({ userId: req.actor!.id, exposureId: id.parse(req.params.exposureId) });
+  if (!bird) {
+    res.status(404).json({ error: "طار جاسم الطائر قبل أن تفتحه.", code: "EXPOSURE_ENDED" });
     return;
   }
   res.json({ bird });
