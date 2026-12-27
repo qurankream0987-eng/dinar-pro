@@ -87,7 +87,6 @@
 .dinar-chatgpt :is(button, a, textarea, input):focus-visible, .ai-history-drawer :is(button, a, input):focus-visible { outline: 2px solid rgb(var(--chat-blue)); outline-offset: 3px; }
 @media (min-width: 1024px) {
   .dinar-chatgpt .ai-history { margin: 12px 10px; border-radius: 26px; }
-  .dinar-chatgpt .ai-thread > div { max-width: 1060px; }
   .dinar-chatgpt .ai-home-stack { max-width: 900px; }
 }
 @media (max-width: 767px) {
@@ -1139,3 +1138,46 @@
 .home-install svg { width: 20px; height: 20px; }
 .home-install p { max-width: 230px; margin: 0; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: 14px; background: hsl(var(--card)); font-size: 13px; line-height: 1.7; text-align: start; }
 @media (min-width: 768px) { .home-install { display: none; } }
+
+/* ── Room to breathe ──────────────────────────────────────────────────────────────────
+   One place for how close everything stands (owner decision 2026-12-27: the interface looked zoomed in
+   and crowded). The answers, the strips and the composer share one column; what is around the
+   conversation gives its height back to it. A finger keeps its 44px target on phones and tablets; only a
+   mouse on a wide screen gets the smaller one. */
+.dinar-chatgpt {
+  --chat-column: 780px;
+  --chat-gutter: 24px;
+  --chat-turn-gap: 32px;
+  --chat-leading: 1.75;
+  --chat-tap: 44px;
+  --chat-card-shadow: 0 1px 2px rgb(20 39 74 / .05), 0 8px 20px -14px rgb(20 39 74 / .22);
+}
+@media (max-width: 767px) { .dinar-chatgpt { --chat-gutter: 16px; --chat-turn-gap: 28px; } }
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) { .dinar-chatgpt { --chat-tap: 36px; } }
+
+.dinar-chatgpt .ai-thread { padding: 20px var(--chat-gutter) 28px; }
+.dinar-chatgpt .ai-thread > div { max-width: var(--chat-column); gap: var(--chat-turn-gap); }
+.dinar-chatgpt :is(.ai-assistant-text, .ai-message-text) { font-size: 15px; line-height: var(--chat-leading); }
+.dinar-chatgpt .dinar-action-group .ds-size > .ai-surface.ds-card { box-shadow: var(--chat-card-shadow); }
+.dinar-chatgpt .ds-title { font-size: 15px; }
+.dinar-chatgpt .ds-fact { padding-block: 6px; }
+.dinar-chatgpt .ai-thread-region > aside.flex { margin-block: 4px 0; padding: 6px 12px; }
+.dinar-chatgpt [data-testid="chat-push-container"] { padding-bottom: 6px; }
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .dinar-chatgpt .dinar-button:not(.dinar-icon-button) { min-height: var(--chat-tap); padding-block: 6px; }
+  .dinar-chatgpt .dinar-icon-button { width: var(--chat-tap); height: var(--chat-tap); min-height: var(--chat-tap); }
+  .dinar-chatgpt :where(button):not(.dinar-button):not(.ai-rail-action):not(.ai-rail-profile) { min-height: var(--chat-tap); }
+  .dinar-chatgpt .ai-composer-box { min-height: 54px; padding: 6px 10px; }
+  .dinar-chatgpt .dinar-composer-wave-pill { height: 38px; }
+}
+@media (max-width: 767px) {
+  /* The search chip stands beside the logo instead of taking a row of its own. */
+  .dinar-chatgpt .dinar-chat-conversation { overflow: visible; }
+  .dinar-chatgpt .dinar-chat-conversation[data-has-context="true"] { z-index: 5; }
+  .dinar-chatgpt .dinar-chat-conversation[data-has-context="true"] > .ai-context-launch { position: absolute; z-index: 45; inset-block-start: -56px; inset-inline-end: 12px; margin: 0; }
+  .dinar-chatgpt:has(.ai-mobile-cart-trigger) .dinar-chat-conversation[data-has-context="true"] > .ai-context-launch { inset-inline-end: 62px; }
+  /* An empty composer is one line; the first letter gives the text a line of its own. */
+  .dinar-chatgpt .dinar-chat-conversation:not(.dinar-chat-empty) .ai-composer-box:not(.is-recording-voice):has(> textarea:placeholder-shown) { grid-template-columns: auto auto minmax(0, 1fr) auto; min-height: 56px; align-items: center; }
+  .dinar-chatgpt .dinar-chat-conversation:not(.dinar-chat-empty) .ai-composer-box:not(.is-recording-voice):has(> textarea:placeholder-shown) > textarea { grid-column: 3; grid-row: 1; }
+  .dinar-chatgpt .dinar-chat-conversation:not(.dinar-chat-empty) .ai-composer-box:not(.is-recording-voice):has(> textarea:placeholder-shown) > :is(.dinar-composer-attachment, div) { grid-row: 1; }
+}
