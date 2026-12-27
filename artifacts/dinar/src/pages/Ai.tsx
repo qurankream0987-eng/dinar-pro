@@ -7,7 +7,7 @@ import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
 import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn } from "@/features/ai/stream-ux";
-import { evaluateConversationScroll, followConversation, isPinnedToBottom, readerPassedAnswerStart, type FollowMode } from "@/features/ai/conversation-scroll";
+import { evaluateConversationScroll } from "@/features/ai/conversation-scroll";
 import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
 import { StreamStatusBanner } from "@/features/ai/StreamStatusBanner";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -321,7 +321,6 @@ export default function AiPage() {
   const shouldAutoFollow = useRef(true);
   const previousScrollHeight = useRef<number | null>(null);
   const userScrollUntil = useRef(0);
-  const followMode = useRef<FollowMode>("end");
   /** The viewport geometry at the previous scroll event (W02-ULTRA scroll stability). */
   const lastScrollGeometry = useRef<{ top: number; height: number; client: number } | null>(null);
   const touchOrigin = useRef<{ x: number; y: number } | null>(null);
@@ -941,8 +940,8 @@ export default function AiPage() {
       return;
     }
     if (shouldAutoFollow.current) {
-      followConversation(viewport, followMode.current);
-      setShowJumpToBottom(!isPinnedToBottom({ top: viewport.scrollTop, height: viewport.scrollHeight, client: viewport.clientHeight }));
+      viewport.scrollTop = viewport.scrollHeight;
+      setShowJumpToBottom(false);
     }
     setCanScrollUp(viewport.scrollTop > 72);
   }, [
@@ -960,8 +959,14 @@ export default function AiPage() {
     const content = threadContentRef.current;
     if (!viewport || !content) return;
     const observer = new ResizeObserver(() => {
-      if (shouldAutoFollow.current) followConversation(viewport, followMode.current);
-      setShowJumpToBottom(!isPinnedToBottom({ top: viewport.scrollTop, height: viewport.scrollHeight, client: viewport.clientHeight }));
+      const distanceFromBottom =
+        viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      if (shouldAutoFollow.current) {
+        viewport.scrollTop = viewport.scrollHeight;
+        setShowJumpToBottom(false);
+      } else {
+        setShowJumpToBottom(distanceFromBottom >= 96);
+      }
       setCanScrollUp(viewport.scrollTop > 72);
     });
     observer.observe(content);
@@ -1066,7 +1071,6 @@ export default function AiPage() {
     const now = new Date().toISOString();
     setDraft((current) => (retryId && current !== text ? current : ""));
     shouldAutoFollow.current = true;
-    followMode.current = "answer";
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
     setCanScrollUp(false);
@@ -1309,7 +1313,6 @@ export default function AiPage() {
       setFailedTurn(null);
     }
     shouldAutoFollow.current = true;
-    followMode.current = "answer";
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
     setCanScrollUp(false);
@@ -1483,7 +1486,6 @@ export default function AiPage() {
     };
     setDraft((current) => (retryId && current !== text ? current : ""));
     shouldAutoFollow.current = true;
-    followMode.current = "answer";
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
     setCanScrollUp(false);
@@ -1678,7 +1680,6 @@ export default function AiPage() {
     const asked: AiMessage = { id: crypto.randomUUID(), role: "USER", body: request, createdAt: now, blocks: [] };
     authIntent.current = { messageId: asked.id, marketId: market.id, message: request, listingId };
     shouldAutoFollow.current = true;
-    followMode.current = "answer";
     setLocalMessages((prior) => [
       ...(prior ?? []),
       asked,
@@ -1973,7 +1974,6 @@ export default function AiPage() {
     const viewport = conversationViewportRef.current;
     if (!viewport) return;
     shouldAutoFollow.current = true;
-    followMode.current = "end";
     userScrollUntil.current = 0;
     setShowJumpToBottom(false);
     setCanScrollUp(false);
@@ -2000,10 +2000,8 @@ export default function AiPage() {
       wasAutoFollowing: shouldAutoFollow.current,
       userScrolledRecently: Date.now() < userScrollUntil.current,
     });
-    // Back down by hand, or below the answer's first line: the reader is at the end and follows it.
-    if (decision.autoFollow && Date.now() < userScrollUntil.current && (!shouldAutoFollow.current || readerPassedAnswerStart(viewport))) followMode.current = "end";
     shouldAutoFollow.current = decision.autoFollow;
-    setShowJumpToBottom(decision.showJumpToLatest || (followMode.current === "answer" && !decision.pinnedToBottom));
+    setShowJumpToBottom(decision.showJumpToLatest);
     setCanScrollUp(current.top > 72);
   };
 
@@ -2260,7 +2258,6 @@ export default function AiPage() {
     if (streaming) return;
     void import("@/features/ai/ConversationContent");
     shouldAutoFollow.current = true;
-    followMode.current = "end";
     setShowJumpToBottom(false);
     setActiveId(id);
     setSidebarOpen(false);
@@ -3112,7 +3109,6 @@ export default function AiPage() {
                         onOpen={(conversationId) => {
                           if (streaming) return;
                           shouldAutoFollow.current = true;
-                          followMode.current = "end";
                           setShowJumpToBottom(false);
                           setActiveId(conversationId);
                         }}
