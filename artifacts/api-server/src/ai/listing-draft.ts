@@ -45,7 +45,7 @@ import { ASK_FOR_PHOTO, ASK_GUEST_FOR_PHOTO, quickSellEnabled } from "./quick-se
 import { priceProposal } from "./price-proposal";
 import { priceEdit } from "./context-intent";
 
-import { titleCorrection as correctedDraftTitle, applyDraftFieldEdit, draftFieldEdit, statedQuantity } from "./draft-field-edit";
+import { titleCorrection as correctedDraftTitle, applyDelivery, applyDraftFieldEdit, draftFieldEdit, statedQuantity, takeDelivery } from "./draft-field-edit";
 import { applyWholesaleEdit, describeWholesale, wholesaleEdit } from "./draft-wholesale";
 
 export const ConversationDraft = z.object({
@@ -90,6 +90,8 @@ export const ConversationDraft = z.object({
   contactPhoneConfirmed: z.boolean().optional(),
   attributes: z.record(z.string(), z.union([z.string().max(160), z.number().finite()])).optional(),
   fulfilmentType: z.enum(["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"]).optional(),
+  /** The seller's own words on where they deliver and for how much («داخل عمان بـ 3 دنانير»). */
+  deliveryNote: z.string().max(160).optional(),
   /** G2: the seller accepts price offers («قابل للمساومة»). */
   negotiable: z.boolean().optional(),
   /** Seller-stated quantity tiers and minimum order (draft-wholesale.ts). */
@@ -105,7 +107,7 @@ const prompts: Record<string, string> = {
   price: "ما السعر المطلوب بعملة السوق؟",
   quantity: "هل هي قطعة واحدة، كمية محدودة، أم خدمة/منتج متاح دون حد؟",
   area: "ما المدينة أو المنطقة العامة؟ لا ترسل عنوانًا دقيقًا أو إحداثيات.",
-  fulfilment: "كيف يحصل المشتري على العرض؟ استلام، خدمة، أو منتج رقمي.",
+  fulfilment: "كيف يحصل المشتري على العرض؟ استلام من عندك، توصيل، خدمة، أو منتج رقمي.",
   contact:
     "كيف تحب المشتري يتواصل معك؟ اختر محادثة جاسم فقط، أرسل رقمًا مخصصًا لهذا الإعلان، أو قل «استخدم رقم حسابي المسجل» للموافقة صراحةً على مشاركته.",
   contact_account_confirmation:
@@ -371,7 +373,8 @@ function explicitConfiguredCategory(
   message: string,
   configured?: readonly MarketplaceCategorySchema[],
 ): MarketplaceCategorySchema | undefined {
-  if (!configured?.length) return undefined;
+  // «استخدم رقمي» is the seller's phone, never the category «خدمات رقمية».
+  if (!configured?.length || explicitAccountPhoneConsent(message)) return undefined;
   // A reply that is exactly a category's label (as offered in «اختر تصنيف العرض») names that
   // category, even when another category lists the same word as an alias («منزل»).
   const whole = normalizeSearch(message).trim();
@@ -663,6 +666,9 @@ export function buildDraftReview(
   const images = [draft.imageUrl, ...(draft.imageUrls ?? [])].filter(Boolean).length;
   push("images", "الصور", [{ value: images || null, source: sourceOf("images") }]);
   push("area", "المنطقة (عامة)", [{ value: draft.area ?? null, source: sourceOf("area") }]);
+  // Pickup is the default and stays unsaid; a seller who delivers sees what buyers will be told.
+  if (draft.fulfilmentType === "DELIVERY")
+    push("fulfilmentType", "التوصيل", [{ value: draft.deliveryNote ? `يوصله البائع: ${draft.deliveryNote}` : "يوصله البائع", source: sourceOf("fulfilmentType") }]);
   if (draft.contactPreference) {
     const contactLabel =
       draft.contactPreference === "ACCOUNT_PHONE"
@@ -965,6 +971,8 @@ function consumeDraftAnswer(
   if (step === "fulfilment") {
     const method = /استلام/u.test(text)
       ? "PICKUP"
+      : /توصيل/u.test(text)
+        ? "DELIVERY"
       : /رقمي/u.test(text)
         ? "DIGITAL"
         : /خدمة/u.test(text)
@@ -1044,7 +1052,7 @@ export function isDraftContactChoice(message: string): boolean {
 
 function explicitAccountPhoneConsent(message: string) {
   const normalized = normalizeSearch(message);
-  return /(?:استخدم|استخدمي|اعتمد|اعتمدي|حط|حطي|خل|خلي)\s+(?:لي\s+)?(?:رقم\s+)?(?:حسابي|رقمي\s+المسجل|رقم\s+حسابي|رقم\s+الدخول)|(?:رقم\s+حسابي|رقمي\s+المسجل)\s+(?:للتواصل|للاعلان|للإعلان)/u.test(normalized);
+  return /(?:استخدم|استخدمي|اعتمد|اعتمدي|حط|حطي|خل|خلي)\s+(?:لي\s+)?(?:رقم\s+)?(?:حسابي|رقمي\s+المسجل|رقمي(?=\s*$)|رقم\s+حسابي|رقم\s+الدخول)|(?:رقم\s+حسابي|رقمي\s+المسجل)\s+(?:للتواصل|للاعلان|للإعلان)/u.test(normalized);
 }
 
 function hasPersonalNumberIntent(message: string) {
@@ -1219,6 +1227,7 @@ export function structuredDraftUpdates(
     }
     if (selectedCategory.resourceType === "SERVICE")
       draft.fulfilmentType = "SERVICE";
+    else if (draft.fulfilmentType === "DELIVERY") { /* the seller said they deliver; a new category keeps it */ }
     else if (previousSchema) delete draft.fulfilmentType;
     else draft.fulfilmentType = "PICKUP";
     changed = true;
@@ -2309,22 +2318,30 @@ export async function listingDraft(
   if (startNewDraft && !guest && !fromBatch && !restatesItem) saleBatch = splitMultiProductSale(message, imageObjectPaths);
   if (saleBatch) activeImages = saleBatch.items[0]!.images;
   if (startNewDraft) {
-    const initial = createInitialSaleDraft(
-      saleBatch
-        ? saleBatch.items[0]!.text
-        // «جاسم روح بيع لي تلفوني»: the item is what follows the request, not the request itself.
-        : message.replace(/^\s*(?:(?:جاسم|دينار)\s+)?روح\s+بيع(?:ه|ها)?\s*لي\s+/u, "أبي أبيع "),
-      configured,
-      activeImages,
-    );
+    const saleText = saleBatch
+      ? saleBatch.items[0]!.text
+      // «جاسم روح بيع لي تلفوني»: the item is what follows the request, not the request itself.
+      : message.replace(/^\s*(?:(?:جاسم|دينار)\s+)?روح\s+بيع(?:ه|ها)?\s*لي\s+/u, "أبي أبيع ");
+    let initial = createInitialSaleDraft(saleText, configured, activeImages);
+    // «طاولة بـ 60 دينار مع توصيل بـ 3»: the delivery words describe the delivery, never the item or its price.
+    const said = takeDelivery(saleText);
+    if (said.delivery && initial.draft.fulfilmentType !== "SERVICE" && /\p{L}/u.test(said.rest)) {
+      const item = createInitialSaleDraft(said.rest, configured, activeImages);
+      if (applyDelivery(item.draft, said.delivery)) {
+        item.draft.sources = { ...(item.draft.sources ?? {}), fulfilmentType: "USER_DECLARED" };
+        initial = item;
+      }
+    }
     draft = initial.draft;
     step = initial.step;
     // A restatement refines the same sale: it keeps the draft's identity instead of opening a second one.
     const previousId = (previous?.draft as { draftId?: string } | undefined)?.draftId;
     if (restatesItem && previousId) draft = { ...draft, draftId: previousId };
   } else {
-    const text = message.trim();
     const before = structuredClone(draft);
+    const said = takeDelivery(message.trim());
+    // «مستعمل، 120 دينار مع توصيل»: the delivery part goes to delivery, the rest answers the draft.
+    const text = said.delivery && !explicitEdit && applyDelivery(draft, said.delivery) ? said.rest : message.trim();
     if (deicticPrice) {
       draft.unitPrice = String(deicticPrice.value);
       if (isUnpricedMode(draft.pricingMode)) draft.pricingMode = "FIXED";
