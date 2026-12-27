@@ -971,6 +971,21 @@ await test("R3D: a receipt view states the ledger's status and only what the led
   for (const item of [pending, sent, agreed, executing, rejected]) assert.deepEqual(Object.keys(item).filter((key) => !["action", "lifecycle", "outcome", "title", "resource", "amount", "orderId", "paymentState", "nextStep", "requiresConfirmation", "failure"].includes(key)), []);
 });
 
+await test("R3E: general advice survives a needless refused read; an answer about a record, an amount or an action does not", async () => {
+  const { adviceNeedsNoRead } = await import("../src/ai/smart-turn");
+  const refused = [{ tool: "reviewCheckout", status: "REJECTED" as const, code: "CANONICAL_TOOL_REJECTED" }];
+  const ask = "اشرح لي كيف أرتب مكتبة صغيرة في البيت، في 8 خطوات مفصلة";
+  const reply = "ابدأ بفرز الكتب حسب الموضوع، ثم اختر رفًا قريبًا من الضوء.";
+  assert.equal(adviceNeedsNoRead(ask, reply, refused), true);
+  for (const message of ["كيف حال طلبي؟", "اشرح لي سلتي", "كيف أدفع؟", "ليش إعلاني ما ظهر؟", "كم سعر الذهب اليوم؟", "ابي طاولة"])
+    assert.equal(adviceNeedsNoRead(message, reply, refused), false, message);
+  assert.equal(adviceNeedsNoRead(ask, "الرف سعره 25 دينار في الأردن.", refused), false, "an amount nobody read");
+  assert.equal(adviceNeedsNoRead(ask, "تم الدفع بنجاح.", refused), false, "a claimed action");
+  assert.equal(adviceNeedsNoRead(ask, "", refused), false);
+  assert.equal(adviceNeedsNoRead(ask, reply, [{ tool: "searchListings", status: "FAILED", code: "READ_FAILED" }]), false, "a read that failed");
+  assert.equal(adviceNeedsNoRead(ask, reply, [{ tool: "getResource", status: "REJECTED", code: "TARGET_UNAVAILABLE" }]), false);
+});
+
 await test("R3D: a claim about the user's own order is withheld whatever the model classified; teaching, quotes and questions are not", () => {
   const enforce = (actionReceipts as any).enforceModelAuthority as (result: any, ledger: any[]) => any;
   const general = (prompt: string) => ({ kind: "SURFACE", surface: "ADVICE", prompt, advice: { authority: "MODEL", commercial: false } });
