@@ -90,6 +90,10 @@ test("NS-01 a buyer's offer in everyday words becomes the offer review, and noth
   await open(say, "كنبة");
   assert.match((await say("فاوض البائع")).body, /اكتب المبلغ الذي تعرضه/u);
   assert.equal((await say("طيب 238 دينار")).n.offerAmount, "238.000");
+  // «قدّم عرض سعر»: the card asks for the amount in a field, and the field's sentence opens the review of that listing.
+  const asked = await say("قدّم عرض سعر");
+  assert.deepEqual((asked.payload.advice as { offerAmount?: unknown })?.offerAmount, { currencyCode: "JOD", price: "260.000 JOD" });
+  assert.equal((await say("اعرض على البائع 237")).n.offerAmount, "237.000");
   assert.equal((await send("/negotiations/awaiting", "GET", undefined, seller.cookie)).data.count, 0);
 });
 

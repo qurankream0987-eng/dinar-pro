@@ -54,6 +54,7 @@ import { ComparisonPanel, isComparison, isPurchaseReview, PurchaseReviewPanel } 
 import type { DealCard } from "./DealCardPanel";
 import { isDriverPayload } from "./driver-types";
 import { isProviderPayload } from "./provider-types";
+import { OfferAmountForm, isOfferAmount, type OfferAmount } from "./OfferAmountForm";
 import { AdvicePanel, ClarificationOptions, NegotiationPanel, adviceChipLabel, isAdvice, isNegotiation } from "./SmartSurfaces";
 import { PlanRecommendationCard, isPlanRecommendation } from "./PlanRecommendationCard";
 import { connectStoreSection } from "./connect-store-section";
@@ -1252,6 +1253,9 @@ function ResultBlock({
         {(block.payload.advice as { salesAgent?: unknown } | undefined)?.salesAgent === true && (activeWorkflow
           ? <Suspense fallback={<SurfaceLoading />}><SalesAgentCard onSend={onSend} /></Suspense>
           : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «البائع والمسوّق».</p>)}
+        {isOfferAmount((block.payload.advice as { offerAmount?: unknown } | undefined)?.offerAmount) && activeWorkflow && onSend && (
+          <OfferAmountForm ask={(block.payload.advice as { offerAmount: OfferAmount }).offerAmount} onSend={onSend} />
+        )}
         {isAdvice(block.payload.advice) && <AdvicePanel advice={block.payload.advice} active={Boolean(activeWorkflow)} onSend={onSend} />}
         {isPlanRecommendation((block.payload.advice as { planRecommendation?: unknown } | undefined)?.planRecommendation) && (
           <PlanRecommendationCard card={(block.payload.advice as { planRecommendation: Parameters<typeof PlanRecommendationCard>[0]["card"] }).planRecommendation} active={Boolean(activeWorkflow)} onSend={onSend} />
