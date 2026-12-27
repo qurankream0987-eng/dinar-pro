@@ -185,3 +185,74 @@ test("NS-06 the live test's words: an amount beside a position, a title as it is
   await (await chat(asker.cookie))("شو صار على عرضي؟");
   assert.deepEqual(await unread(asker.id), []);
 });
+
+test("NS-07 «أؤكد» sends the reviewed offer, and an offer the conversation moved past is reviewed again, never stuck", async () => {
+  const owner = await account("بائع الخزانة");
+  const asker = await account("مشتري الخزانة");
+  await listing(owner.cookie, "خزانة ملابس", "120.000");
+  const awaiting = async () => (await send("/negotiations/awaiting", "GET", undefined, owner.cookie)).data.count;
+
+  const buy = await chat(asker.cookie);
+  await open(buy, "خزانة ملابس");
+  const review = await buy("بعطيك 100 دينار بالخزانة");
+  assert.equal(review.n.view, "REVIEW", review.body);
+  // The conversation moves on: a bare yes sends nothing, and says how to go on.
+  await buy(`ابحث عن خزانة ملابس ${TOKEN}`);
+  const late = await buy("أؤكد");
+  assert.doesNotMatch(late.body, /أُرسل عرضك/u);
+  assert.equal(await awaiting(), 0);
+  // Naming the offer reviews the same offer again; only the new review is confirmed.
+  const again = await buy("إرسال العرض");
+  assert.deepEqual([again.n.view, again.n.action, again.n.offerAmount], ["REVIEW", "SEND_NEGOTIATION_OFFER", "100.000"], again.body);
+  assert.notEqual(again.n.actionId, review.n.actionId);
+  assert.equal(await awaiting(), 0);
+  const sent = await buy("أؤكد");
+  assert.match(sent.body, /أُرسل عرضك للبائع/u);
+  assert.equal(await awaiting(), 1);
+  // Already sent: the same words do not open it again.
+  assert.notEqual((await buy("إرسال العرض")).n.view, "REVIEW");
+  assert.equal(await awaiting(), 1);
+});
+
+test("NS-08 the notice of an answer opens on the answer, for an acceptance and a refusal, and the earlier step no longer waits", async () => {
+  const owner = await account("بائع المكتبة");
+  const asker = await account("مشتري المكتبة");
+  await listing(owner.cookie, "مكتبة خشبية", "80.000");
+  const buy = await chat(asker.cookie);
+  await open(buy, "مكتبة خشبية");
+  await buy("بعطيك 70 دينار بالمكتبة");
+  const sent = await buy("نعم");
+  assert.match(sent.raw, /لم يُتفق على سعر بعد/u);
+  const sell = await chat(owner.cookie);
+  await sell("شو في جديد عندي؟");
+  await sell("اقبل السعر");
+  assert.equal((await sell("نعم")).n.status, "ACCEPTED");
+  await settle();
+  assert.deepEqual(await unread(asker.id), ["deal.offer_answered"]);
+  const news = await chat(asker.cookie);
+  const answer = await news("شو في جديد عندي؟");
+  assert.deepEqual([answer.n.view, answer.n.status, answer.n.agreedAmount], ["STATUS", "ACCEPTED", "70.000"], answer.body);
+  assert.match(answer.body, /قبل البائع عرضك/u);
+  assert.deepEqual(await unread(asker.id), []);
+  assert.doesNotMatch((await news("اطلبه")).body, /لا يوجد سعر/u);
+  // The seller decided it, so it is no news to them.
+  assert.match((await (await chat(owner.cookie))("شو في جديد عندي؟")).body, /لا جديد الآن/u);
+  // The buyer's first conversation, read again.
+  const list = (await send("/ai/conversations", "GET", undefined, asker.cookie)).data;
+  const ids = (list.conversations ?? list.items ?? list).map((row: { id: string }) => row.id);
+  const texts = await Promise.all(ids.map(async (id: string) => (await send(`/ai/conversations/${id}`, "GET", undefined, asker.cookie)).text));
+  assert.ok(texts.some((text) => /تم الاتفاق على السعر بعد هذه الخطوة/u.test(text)));
+  assert.ok(texts.every((text) => !/لم يُتفق على سعر بعد/u.test(text)));
+
+  await listing(owner.cookie, "رف حائط", "20.000");
+  const other = await account("مشتري الرف");
+  const shelf = await chat(other.cookie);
+  await open(shelf, "رف حائط");
+  await shelf("بعطيك 9 دينار بالرف");
+  await shelf("أؤكد");
+  const refuse = await chat(owner.cookie);
+  await refuse("شو في جديد عندي؟");
+  await refuse("ارفض العرض");
+  await refuse("نعم");
+  assert.match((await (await chat(other.cookie))("شو في جديد عندي؟")).body, /رفض البائع عرضك/u);
+});

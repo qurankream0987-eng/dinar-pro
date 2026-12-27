@@ -81,6 +81,38 @@ try {
   assert.equal(await store.getByRole("button").count(), 2, "both lengths");
   await shot(card, "6-report");
   steps.push("the whole-store package is offered with its price");
+
+  // An ordinary listing: the review the conversation moved past is opened again from its card, then sent.
+  await buyer.newConversation();
+  await buyer.say(`ابحث عن ${env.SA_PLAIN}`);
+  await buyer.say("بدي أقدم عرض 90 دينار على الأول");
+  await shop.getByTestId("negotiation-send").waitFor({ timeout: 45_000 });
+  await buyer.say(`ابحث عن ${env.SA_PLAIN}`);
+  await shop.getByTestId("negotiation-reopen").waitFor({ timeout: 45_000 });
+  await shot(shop, "4a-passed");
+  await shop.getByTestId("negotiation-reopen").click();
+  await shop.getByTestId("negotiation-send").waitFor({ timeout: 45_000 });
+  assert.equal(await shop.getByTestId("negotiation-reopen").count(), 0, "only the newest review can be acted on");
+  await buyer.say("أؤكد");
+  await shop.getByText("أُرسل عرضك للبائع").first().waitFor();
+  await shop.getByText("لم يُتفق على سعر بعد").first().waitFor();
+  assert.equal(await shop.getByTestId("negotiation-send").count(), 0, "a sent offer has no send button");
+  await seller.newConversation();
+  await seller.say("شو في جديد عندي؟");
+  await seller.say("اقبل السعر");
+  await seller.say("نعم");
+  const strips = page.getByTestId("commercial-clarity-strip");
+  await strips.first().waitFor({ timeout: 45_000 });
+  assert.doesNotMatch(await strips.last().innerText(), /صاحب العرض الحالي/u);
+  await shot(page, "4b-seller-agreed");
+  await shop.reload();
+  await shop.getByText("تم الاتفاق على السعر بعد هذه الخطوة.").first().waitFor({ timeout: 45_000 });
+  assert.equal(await shop.getByText("لم يُتفق على سعر بعد").count(), 0, "the earlier step does not contradict the agreement");
+  // The notice «ردّ على عرضك».
+  await shop.goto(`${webBase}/ai?openSurface=offers`);
+  await shop.getByText(/قبل البائع عرضك/u).first().waitFor({ timeout: 45_000 });
+  await shot(shop, "4c-notice");
+  steps.push("a passed offer was reviewed again and sent, and the notice opened on the seller's answer");
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);
   for (const [label, target] of Object.entries(pages)) await target.screenshot({ path: `${env.SA_SHOTS}/failure-${label}.png` }).catch(() => {});

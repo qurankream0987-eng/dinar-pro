@@ -2086,6 +2086,17 @@ export default function AiPage() {
           (block.payload.purchaseReview as { status?: unknown } | undefined)?.status === "PENDING",
       ),
     )?.id;
+  // The same for a price offer: its newest card keeps its buttons after a side question, and once the
+  // server marks it EXPIRED it offers the review again. A card confirmed or cancelled is only history.
+  const newestNegotiation = messages.findLast((item) =>
+    item.blocks.some((block) => block.type === "SURFACE" && Boolean(block.payload.negotiation)),
+  );
+  const openOfferMessageId = newestNegotiation?.blocks.some((block) => {
+    const review = block.type === "SURFACE" ? (block.payload.negotiation as { view?: unknown; status?: unknown } | undefined) : undefined;
+    return review?.view === "REVIEW" && (review.status === "PENDING" || review.status === "EXPIRED");
+  })
+    ? newestNegotiation.id
+    : undefined;
   const latestContextBlock = [...messages]
     .reverse()
     .flatMap((message) => [...message.blocks].reverse())
@@ -3307,6 +3318,7 @@ export default function AiPage() {
                                 message.id === latestWorkflowMessageId ||
                                 message.id === openDraftMessageId ||
                                 message.id === openReviewMessageId ||
+                                message.id === openOfferMessageId ||
                                 (Boolean(reopenRequest) && message.id === newestReview?.id)
                               }
                               resumeRequest={message.id === newestReview?.id ? reopenRequest : undefined}

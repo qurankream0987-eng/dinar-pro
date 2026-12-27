@@ -8,7 +8,7 @@ import { db, notificationLog } from "@workspace/db";
 import { getDefaultPushTransport } from "./push";
 import { logger, serializeSafeError } from "./logger";
 import type { marketFor } from "./markets";
-import { negotiationView, negotiationsFor } from "./negotiations";
+import { effectiveStatus, negotiationView, negotiationsFor } from "./negotiations";
 import { notify } from "./notify";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -34,4 +34,18 @@ export async function offersAwaiting(actorId: string, market: Market) {
   const rows = [...(await negotiationsFor(actorId, "SELLER", market, ["OPEN"])), ...(await negotiationsFor(actorId, "BUYER", market, ["COUNTERED"]))];
   const views = await Promise.all(rows.map((row) => negotiationView(row, actorId)));
   return views.filter((view): view is NonNullable<typeof view> => Boolean(view?.yourTurn));
+}
+
+/** Answers this person got in the last day that no order has used yet, newest first: accepted or refused by the other side. */
+export async function offersAnswered(actorId: string, market: Market) {
+  const since = Date.now() - 24 * 60 * 60 * 1000;
+  const answers = async (role: "BUYER" | "SELLER") =>
+    (await negotiationsFor(actorId, role, market, ["ACCEPTED", "REJECTED"])).filter(
+      (row) => row.lastActor !== role && !row.orderId && row.updatedAt.getTime() > since,
+    );
+  const rows = [...(await answers("BUYER")), ...(await answers("SELLER"))]
+    // An agreement still to be used comes before a refusal.
+    .sort((a, b) => Number(effectiveStatus(b) === "ACCEPTED") - Number(effectiveStatus(a) === "ACCEPTED") || b.updatedAt.getTime() - a.updatedAt.getTime());
+  const views = await Promise.all(rows.map((row) => negotiationView(row, actorId)));
+  return views.filter((view): view is NonNullable<typeof view> => Boolean(view));
 }

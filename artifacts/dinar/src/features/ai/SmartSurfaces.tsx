@@ -148,11 +148,18 @@ export function isNegotiation(value: unknown): value is Negotiation {
 
 /** Price negotiation (review, status, list) composed from the shared surface primitives. */
 export function NegotiationPanel({ negotiation, active, onSend }: { negotiation: Negotiation; active: boolean; onSend?: (text: string) => void }) {
+  // The conversation moved past this offer before it was sent: the same offer can be reviewed again.
+  const reopen = active && onSend && negotiation.view === "REVIEW" && negotiation.action === "SEND_NEGOTIATION_OFFER" && negotiation.status === "EXPIRED";
   return (
     <div>
       {/* The card already says the amounts, the state and the next step; the strip adds something only to an agreed price. */}
       {negotiation.view !== "REVIEW" && negotiation.status === "ACCEPTED" && <CommercialClarityStrip negotiation={negotiation} />}
       <ComposedSurfaceView surface={negotiationSurface(negotiation)} active={active} onSend={onSend} />
+      {reopen && (
+        <Button size="sm" variant="secondary" className="mt-2" onClick={() => onSend("إرسال العرض")} data-testid="negotiation-reopen">
+          راجع العرض من جديد
+        </Button>
+      )}
     </div>
   );
 }

@@ -25,11 +25,11 @@ import {
   roleOf,
 } from "../lib/negotiations";
 import { priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
-import { confirmPendingAction, createPendingAction, parseCommandNumbers, proposeAction, resolveReference, type ActionReview } from "./action-foundation";
+import { confirmPendingAction, createPendingAction, pendingActionLapsed, parseCommandNumbers, proposeAction, resolveReference, type ActionReview } from "./action-foundation";
 import { normalizeBuyerText, notice, purchaseReviewTurn } from "./buyer-turn";
 import { ordersAwaitingSeller } from "../lib/direct-orders";
 import { listInquiries } from "../lib/inquiries";
-import { offersAwaiting, readOfferNotices } from "../lib/offer-notices";
+import { offersAnswered, offersAwaiting, readOfferNotices } from "../lib/offer-notices";
 import { hasActiveListingDraft } from "./listing-draft";
 import { directResultIds } from "../lib/complements";
 import { isBareShowNumber, priceProposal } from "./price-proposal";
@@ -106,7 +106,9 @@ const REJECT = /^(?:ارفض|ارفضه|ارفضها|رفض|لا اقبل|ما �
 const SELLER_LIST = /(?:^|\s)(?:حد|حدا|احد|واحد|مين|شخص|مشتري)\s+(?:عرض|قدم|بعت|بعث|ارسل|حط)\s+(?:(?:لي|الي|علي)\s+)?(?:عرض\s+)?(?:سعر|سعرا|عرض)(?:\s|$)|(?:^|\s)(?:هل\s+)?(?:عندي|وصلني|وصلتني|جاني|جاتني)\s+(?:اي\s+)?عروض(?:\s+(?:اسعار|سعر|جديده|علي اعلاناتي|على اعلاناتي))?(?:\s|$)|(?:^|\s)عروض (?:الاسعار|اسعار) (?:اللي|الي) (?:وصلت|جات|جاتني)|^(?:اعرض|وريني|شوف)\s+عروض\s+(?:السعر|الاسعار|المشترين)$/u;
 const BUYER_LIST = /^(?:اعرض|وريني|شوف)\s+(?:عروضي|عروض اسعاري)$|(?:وش|شو|ايش|شنو|ماذا) صار (?:علي|على|ب|في|مع) (?:عرضي|عروضي)|(?:^|\s)رد البائع(?:\s|$)|حاله عرضي|(?:^|\s)عروضي على الاسعار|(?:^|\s)عروض اسعاري|(?:^|\s)(?:البائع|البايع) (?:رد|وافق|رفض)/u;
 // «قدّم العرض», «ابعث العرض»: submitting the open review, as the review card says «إرسال العرض».
-const CONFIRM = /^(?:نعم|اكيد|اكد|تاكيد|ارسل|ارسله|ارسلها|ارسل العرض|ارسال العرض|قدم العرض|قدمه|قدمها|ابعث العرض|ابعثه|ابعثها|موافق|اوافق|تمام|اوكي|نفذ|اقبل|قبول|ok|yes)(?:\s+(?:علي|على)\s*\d+(?:\.\d+)?)?$/u;
+const CONFIRM = /^(?:نعم|(?:نعم\s+)?ا[ؤو]كد(?:\s+(?:الارسال|ارسال العرض))?|نعم\s+ارسل(?:\s+العرض)?|اكيد|اكد|تاكيد|ارسل|ارسله|ارسلها|ارسل العرض|ارسال العرض|قدم العرض|قدمه|قدمها|ابعث العرض|ابعثه|ابعثها|موافق|اوافق|تمام|اوكي|نفذ|اقبل|قبول|ok|yes)(?:\s+(?:علي|على)\s*\d+(?:\.\d+)?)?$/u;
+/** Words that name sending the offer itself: after the conversation moved on they reopen its review; a bare «نعم» does not. */
+const SEND_THE_OFFER = /^(?:(?:نعم|طيب|تمام|اوكي)\s+)?(?:(?:ا[ؤو]كد\s+)?ارسال|ارسل|قدم|ابعث)\s+(?:العرض|عرضي)$/u;
 const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا ترسل|الغاء العرض)$/u;
 const WITHDRAW_REQUEST = /^(?:اسحب عرضي|اسحب العرض|اسحب عرضي المقابل|اسحب العرض المقابل|سحب العرض|الغي عرضي|الغ عرضي|تراجع عن عرضي)$/u;
 const EDIT = /^(?:تعديل|عدل|عدله|غير المبلغ|عدل المبلغ)$/u;
@@ -344,6 +346,35 @@ async function offerReview(input: { conversationId: string; market: Market; acto
   );
 }
 
+/**
+ * «إرسال العرض» after the conversation moved past the review: the old confirmation stays void, and
+ * the same offer is reviewed again with the listing as it is now. Null when there is no such offer.
+ */
+async function reopenedOfferReview(context: { conversationId: string; market: Market; actorId: string }): Promise<Turn | null> {
+  const [last] = await db
+    .select()
+    .from(aiResultSets)
+    .where(and(
+      eq(aiResultSets.conversationId, context.conversationId),
+      eq(aiResultSets.marketId, context.market.id),
+      sql`${aiResultSets.query} ->> 'kind' = 'ACTION'`,
+      sql`${aiResultSets.query} ->> 'ownerId' = ${context.actorId}`,
+      sql`${aiResultSets.createdAt} > now() - interval '24 hours'`,
+    ))
+    .orderBy(desc(aiResultSets.createdAt))
+    .limit(1);
+  const query = last?.query as { status?: unknown; action?: unknown; targetResource?: unknown; structuredInput?: Record<string, { value?: unknown }> } | undefined;
+  if (!last || query?.action !== "SEND_NEGOTIATION_OFFER") return null;
+  if (query.status !== "EXPIRED" && !(query.status === "PENDING" && (await pendingActionLapsed(last)))) return null;
+  // A calculated price shown since is the offer «العرض» would mean now.
+  const shown = (await latestBlockPayload(context.conversationId))?.payload as { negotiation?: { view?: unknown } } | undefined;
+  if (shown?.negotiation?.view === "HYPOTHETICAL") return null;
+  const amountMinor = Number(query.structuredInput?.amountMinor?.value);
+  const quantity = Number(query.structuredInput?.quantity?.value ?? 1);
+  if (!Number.isInteger(amountMinor) || amountMinor <= 0) return null;
+  return offerReview(context, String(query.targetResource), amountMinor / 10 ** context.market.minorUnitScale, quantity, "عرضك السابق لم يُرسل لأن المحادثة تابعت بعده. ");
+}
+
 async function bestPriceReview(
   input: { conversationId: string; market: Market; actorId: string },
   listingId: string,
@@ -458,6 +489,19 @@ async function whatsNewTurn(input: { conversationId: string; market: Market; act
     ...(orders ? [`${orders === 1 ? "طلب شراء ينتظرك" : `${orders} طلبات شراء تنتظرك`}: اكتب «طلباتي»`] : []),
     ...(messages ? [`${messages === 1 ? "رسالة تنتظر ردك" : `${messages} رسائل تنتظر ردك`}: اكتب «صندوق الصفقات»`] : []),
   ].join("، و");
+  // What the other side decided while this person was away: the notice «ردّ على عرضك» opens here.
+  const answered = await offersAnswered(input.actorId, input.market);
+  if (!waiting.length && answered.length) {
+    const [view] = answered;
+    const said = view!.status === "ACCEPTED"
+      ? view!.role === "BUYER"
+        ? `قبل البائع عرضك على «${view!.title}» بسعر ${view!.agreedAmount} ${view!.currency}. اكتب «اطلبه» لإرسال طلبك بهذا السعر.`
+        : `قبل المشتري سعرك ${view!.agreedAmount} ${view!.currency} على «${view!.title}». ننتظر أن يرسل طلبه بهذا السعر.`
+      : view!.role === "BUYER" ? `رفض البائع عرضك على «${view!.title}». لم يُنشأ أي طلب.` : `رفض المشتري عرضك على «${view!.title}». لم يُنشأ أي طلب.`;
+    const more = answered.length > 1 ? [`${answered.length === 2 ? "ردّ آخر على عروضك" : `${answered.length - 1} ردود أخرى على عروضك`}: اكتب «عروضي»`] : [];
+    const rest = [...more, ...(other ? [other] : [])].join("، و");
+    return statusTurn(view!.negotiationId, input.actorId, rest ? `${said} وعندك أيضًا ${rest}.` : said);
+  }
   if (!waiting.length) return notice(other ? `عندك ${other}. لا توجد عروض أسعار تنتظر ردك.` : "لا جديد الآن: لا عروض أسعار ولا طلبات ولا رسائل تنتظر ردك.");
   const turn = await listTurn(input, waiting.some((view) => view.role === "SELLER") ? "SELLER" : "BUYER");
   return other ? { ...turn, result: { ...turn.result, prompt: `${turn.result.prompt ?? ""} وعندك أيضًا ${other}.` } } : turn;
@@ -725,6 +769,11 @@ export async function executeNegotiationTurn(input: {
     pending?.kind === "ACTION" && pending.ownerId === actorId && pending.status === "PENDING" &&
     (NEGOTIATION_ACTIONS as readonly unknown[]).includes(pending.action) && (!set!.expiresAt || set!.expiresAt.getTime() > Date.now());
 
+  if (SEND_THE_OFFER.test(text)) {
+    const reopened = await reopenedOfferReview(context);
+    if (reopened) return reopened;
+  }
+
   // ── Decisions on the actor's own negotiation review.
   if (reviewOpen) {
     const action = pending!.action as NegotiationAction;
@@ -782,6 +831,7 @@ export async function executeNegotiationTurn(input: {
       }
       const outcome = await confirmPendingAction({ actionId: set!.id, actorId, market: input.market, decision: "CONFIRM" });
       if (outcome.status === "REVIEW_REQUIRED") return notice(`${outcome.message} لم يُنفذ التأكيد القديم.`);
+      if (outcome.status === "EXPIRED" && action === "SEND_NEGOTIATION_OFFER") return notice(`${outcome.message} اكتب «إرسال العرض» لمراجعته من جديد.`);
       if (outcome.status !== "CONFIRMED" || typeof outcome.result?.negotiationId !== "string") return notice(outcome.message);
       const negotiationId = outcome.result.negotiationId;
       const confirmedRow = await negotiationForParty(actorId, negotiationId);
@@ -1096,11 +1146,11 @@ export async function executeNegotiationTurn(input: {
 /** History reload: negotiation views are rebuilt for this party; reviews show their action's status. */
 export async function refreshNegotiationPayload(payload: Record<string, unknown>, actorId: string): Promise<Record<string, unknown>> {
   if (payload.view === "REVIEW" && typeof payload.actionId === "string") {
-    const [set] = await db.select({ query: aiResultSets.query, expiresAt: aiResultSets.expiresAt }).from(aiResultSets).where(eq(aiResultSets.id, payload.actionId));
+    const [set] = await db.select().from(aiResultSets).where(eq(aiResultSets.id, payload.actionId));
     const query = set?.query as { ownerId?: unknown; status?: unknown } | undefined;
     if (!set || query?.ownerId !== actorId) return { view: "REVIEW", status: "EXPIRED" };
     let status = typeof query.status === "string" ? query.status : "EXPIRED";
-    if (status === "PENDING" && set.expiresAt && set.expiresAt.getTime() <= Date.now()) status = "EXPIRED";
+    if (status === "PENDING" && (await pendingActionLapsed(set))) status = "EXPIRED";
     return { ...payload, status: status === "SUPERSEDED" ? "EXPIRED" : status };
   }
   if (payload.view === "HYPOTHETICAL") {
