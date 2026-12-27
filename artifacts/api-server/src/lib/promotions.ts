@@ -1197,7 +1197,9 @@ export async function reviewCommercialPurchase(input: PurchaseInput): Promise<Co
   let failureCode: string | undefined;
   if (listing) {
     const live = await liveCampaignAt(listing.offer.id, product.placement);
-    if (live && effectivePromotionStatus(live, new Date()) !== "EXPIRED") {
+    // A payment page abandoned for an hour no longer holds the place (startPromotionCheckout releases it).
+    const abandoned = live?.status === "PENDING_PAYMENT" && live.paymentSource === "PROVIDER_DIRECT" && live.createdAt.getTime() <= Date.now() - 60 * 60_000;
+    if (live && !abandoned && effectivePromotionStatus(live, new Date()) !== "EXPIRED") {
       failure = "لدى الإعلان حملة قائمة من النوع نفسه";
       failureCode = "ALREADY_LIVE";
     }

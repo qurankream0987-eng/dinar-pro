@@ -311,6 +311,40 @@ test("AP-07 conversation: the review says real payment via Whop and «نعم» r
   assert.deepEqual([created.status, created.paymentSource, created.listingId], ["PENDING_PAYMENT", "PROVIDER_DIRECT", laptop]);
   const balance = await request("/commercial/balance", "GET", undefined, seller.cookie);
   assert.equal(balance.data.spentMinor ?? 0, 0, "the test balance is never charged for a Whop promotion");
+
+  // Left without paying: every way back reaches the same payment, and nothing new is created.
+  const reopened = async (message: string) => {
+    const again = await turn(message);
+    assert.equal(again.commerce.promotionCheckout?.promotionId, created.id, `${message}: ${again.body}`);
+    assert.equal(again.commerce.promotionCheckout.url, confirmed.commerce.promotionCheckout.url, message);
+    assert.match(again.body, /لم يُخصم شيء/);
+  };
+  await turn("مرحبا");
+  await reopened("أكمل دفع الترويج");
+  await reopened("كمّل دفع الاعلان المميز");
+  await reopened("أكمل الدفع");
+  await turn("مرحبا");
+  t = await turn("أريد إعلان مميز");
+  for (let i = 0; i < 4 && !t.commerce.review && !t.commerce.promotionCheckout; i++) {
+    const titles = (t.commerce.listings ?? []).map((l: any) => l.title as string);
+    t = await turn(titles.length ? `الإعلان رقم ${titles.findIndex((title: string) => title.includes("ماك بوك")) + 1}` : "الخيار 1");
+  }
+  assert.equal(t.commerce.promotionCheckout?.promotionId, created.id, `asking again continues the same payment: ${t.body}`);
+  const listed = await turn("حملاتي");
+  assert.match(listed.body, /ماك بوك/);
+  assert.match(listed.body, /بانتظار الدفع/);
+  assert.match(listed.body, /أكمل دفع الترويج/);
+
+  // Another seller sees none of it.
+  const other = await account("بائع آخر");
+  const { unpaidPromotions } = await import("../src/lib/unpaid-promotions");
+  assert.deepEqual(await unpaidPromotions(other.id, JO), []);
+  assert.equal((await unpaidPromotions(seller.id, JO)).filter((item) => item.id === created.id).length, 1);
+
+  const cancelled = await turn("ألغِ الترويج غير المدفوع");
+  assert.match(cancelled.body, /ألغيت الترويج غير المدفوع/);
+  assert.equal((await row(created.id)).status, "CANCELLED");
+  assert.match((await turn("أكمل دفع الترويج")).body, /لا يوجد ترويج بانتظار الدفع/);
 });
 
 test("AP-08 fail-closed configuration: missing or malformed variables keep every real-payment gate shut", async () => {

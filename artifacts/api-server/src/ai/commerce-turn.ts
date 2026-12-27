@@ -12,6 +12,7 @@ import { cancelSubscriptionEverywhere, configuredAppOrigin, startSubscriptionChe
 import { sellingInsights, adCopyDrafts, sellerAdsListings } from "../lib/jassim-ads";
 import { promotionPaymentAvailability, promotionReviewNote, providerDirectApplies, startPromotionCheckout } from "../lib/promotion-payments";
 import { campaignResults, placementCatalog, sellerStore, suggestPlacementSets, type CampaignSubject } from "../lib/promotion-campaigns";
+import { cancelUnpaid, resumeUnpaid, singlePromotions, unpaidOnListing, unpaidPromotions, type UnpaidPromotion } from "../lib/unpaid-promotions";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gt, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -171,7 +172,7 @@ const CommerceQuery = z
       .optional(),
     /** Jassim Ads: the provider page for one promotion (it starts only after a signed confirmation). */
     promotionCheckout: z
-      .object({ promotionId: z.string().uuid(), url: z.string().max(600).regex(/^https:\/\/[^\s]+$/), amountLabel: z.string().max(60), note: z.string().max(400), providerName: z.string().max(60).optional() })
+      .object({ promotionId: z.string().uuid(), url: z.string().max(600).regex(/^https:\/\/[^\s]+$/), amountLabel: z.string().max(60), note: z.string().max(400), providerName: z.string().max(60).optional(), /** promotionId names a multi-placement campaign. */ campaign: z.literal(true).optional() })
       .strict()
       .optional(),
     status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED", "REJECTED"]).optional(),
@@ -569,6 +570,8 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
         if (state.promotionId) payload.promotion = await getSellerPromotion(actorId, market, state.promotionId);
         // The payment link is shown only while that campaign still waits for its payment.
         if (state.promotionCheckout && (payload.promotion as { effectiveStatus?: string } | undefined)?.effectiveStatus === "PENDING_PAYMENT")
+          payload.promotionCheckout = state.promotionCheckout;
+        if (state.promotionCheckout?.campaign && (await unpaidPromotions(actorId, market)).some((item) => item.id === state.promotionCheckout!.promotionId))
           payload.promotionCheckout = state.promotionCheckout;
         payload.balance = await getCommercialBalance(actorId, market);
         break;
@@ -1343,6 +1346,60 @@ async function productPicked(productId: string, listingId: string | undefined, a
   return purchaseReview(productId, listingId, actorId, market, budgetMinor);
 }
 
+const PROMOTION_WORD = "(?:ال)?(?:ترويج|حمله|اعلان المميز|اعلان الممول|vip)";
+/** «أكمل دفع الترويج», «ادفع الترويج», «كمل الترويج». */
+const PAY_UNPAID = new RegExp(`^(?:(?:اريد|ابي|بدي|ابغي)\\s+)?(?:(?:اكمل|كمل|اكمال|تابع|نكمل|استكمل|اتمم)\\s+(?:(?:ال)?(?:دفع|سداد)\\s+(?:ثمن\\s+)?${PROMOTION_WORD}|(?:ال)?ترويج)|(?:ادفع|دفع|اسدد)\\s+(?:ثمن\\s+)?${PROMOTION_WORD})(?:\\s+(?:غير المدفوع|غير المدفوعه|المعلق|المعلقه))?(?:\\s+(?:رقم\\s+)?\\S+)?$`, "u");
+const PAY_BARE = /^(?:(?:اريد|ابي|بدي|ابغي)\s+)?(?:اكمل|كمل|تابع|نكمل)\s+(?:ال)?دفع$/u;
+/** «ألغِ الترويج غير المدفوع»; without «غير المدفوع» it means the unpaid one only when nothing is running. */
+const CANCEL_UNPAID = new RegExp(`^(?:(?:اريد|ابي|بدي|ابغي)\\s+)?(?:الغ|الغي|الغاء|احذف|اترك)\\s+(?:(?:ال)?(?:دفع|سداد)\\s+)?${PROMOTION_WORD}(\\s+(?:غير المدفوع|غير المدفوعه|المعلق|المعلقه))?(?:\\s+(?:رقم\\s+)?\\S+)?$`, "u");
+
+const unpaidLines = (items: UnpaidPromotion[]) => items.map((item, index) => `${index + 1}. «${item.title}» — ${item.what} — ${item.amountLabel}`).join("، ");
+
+async function resumeTurn(actorId: string, market: Market, item: UnpaidPromotion): Promise<Turn> {
+  let page: Awaited<ReturnType<typeof resumeUnpaid>>;
+  try {
+    page = await resumeUnpaid(actorId, market, item);
+  } catch (error) {
+    if (error instanceof PremiumAdsPlanRequired) return premiumAdsRefusalTurn(error.feature, "commerce", actorId, market);
+    const status = (error as { status?: unknown }).status;
+    if (!(typeof status === "number" && status < 500 && error instanceof Error)) throw error;
+    return notice(actorId, `${error.message}. لم يُخصم شيء. لإزالته قل «ألغِ الترويج غير المدفوع».`, market);
+  }
+  return turnFor(
+    { kind: "COMMERCE", ownerId: actorId, view: "CAMPAIGN_STATUS", ...(item.kind === "PROMOTION" ? { promotionId: item.id } : {}), promotionCheckout: { promotionId: item.id, ...page, ...(item.kind === "CAMPAIGN" ? { campaign: true as const } : {}) } },
+    [],
+    `طلبت هذا الترويج ولم تدفعه بعد: ${item.what} لإعلان «${item.title}» بسعر ${page.amountLabel}. لم يُخصم شيء، ويمكنك إكمال الدفع هنا. لاختيار نوع أو مدة أخرى قل «ألغِ الترويج غير المدفوع» ثم اطلب ما تريد.`,
+    actorId,
+    market,
+  );
+}
+
+/** A payment page left without paying is found again, continued or cancelled from the chat. */
+export async function executeUnpaidPromotionTurn(input: { conversationId: string; message: string; market: Market; actorId: string }): Promise<Turn | null> {
+  const text = normalize(input.message);
+  const bare = PAY_BARE.test(text);
+  const cancel = CANCEL_UNPAID.exec(text);
+  if (!bare && !cancel && !PAY_UNPAID.test(text)) return null;
+  if (!isPromotionFeatureEnabled()) return null;
+  const { actorId, market } = input;
+  // «أكمل الدفع» alone means the promotion only while its payment is what this conversation last showed.
+  if (bare && !parseState((await conversationSets(input.conversationId, market.id))[0], actorId)?.promotionCheckout) return null;
+  const items = await unpaidPromotions(actorId, market);
+  if (!items.length) {
+    if (bare || (cancel && !cancel[1])) return null;
+    return notice(actorId, "لا يوجد ترويج بانتظار الدفع. قل «حملاتي» لترى حملاتك، أو «روّج إعلاني» لترويج جديد.", market);
+  }
+  if (cancel && !cancel[1] && ((await singlePromotions(actorId, market)).some((item) => ["ACTIVE", "PAUSED", "SCHEDULED"].includes(item.effectiveStatus)) || (await campaignResults(actorId, market).catch(() => [])).some((item) => ["ACTIVE", "PARTIAL"].includes(item.status))))
+    return null;
+  const mention = findOrdinalMention(input.message);
+  const index = mention?.kind === "INDEX" ? mention.index : Number(/(\d{1,2})$/u.exec(text)?.[1] ?? NaN) - 1;
+  const item = Number.isInteger(index) ? items[index] : items.length === 1 ? items[0] : undefined;
+  if (!item) return notice(actorId, `لديك ${items.length} ترويجات بانتظار الدفع: ${unpaidLines(items)}. ${cancel ? "أيها ألغي؟ قل «ألغِ الترويج غير المدفوع الأول»." : "أيها تدفع؟ قل «أكمل دفع الترويج الأول»."}`, market);
+  if (!cancel) return resumeTurn(actorId, market, item);
+  await cancelUnpaid(actorId, market, item);
+  return notice(actorId, `ألغيت الترويج غير المدفوع: ${item.what} لإعلان «${item.title}». لم يُخصم شيء، ويمكنك طلب ترويج آخر للإعلان الآن.`, market);
+}
+
 async function purchaseReview(productId: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number): Promise<Turn> {
   let review: Awaited<ReturnType<typeof reviewCommercialPurchase>>;
   try {
@@ -1352,6 +1409,9 @@ async function purchaseReview(productId: string, listingId: string | undefined, 
     throw error;
   }
   const view = REVIEW_SURFACE[review.product.productType] ?? "COMMERCIAL_PRODUCT_REVIEW";
+  // Reviewed before and left without paying: the same payment continues instead of a refusal.
+  const unpaid = review.failureCode === "ALREADY_LIVE" && listingId ? await unpaidOnListing(actorId, market, listingId, review.product.placement) : undefined;
+  if (unpaid) return resumeTurn(actorId, market, unpaid);
   if (review.failureCode && review.failureCode !== "INSUFFICIENT_BALANCE")
     return notice(actorId, `${review.failure}. لم يتغير شيء.`, market);
   const state: CommerceQuery = {

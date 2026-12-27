@@ -112,7 +112,7 @@ import {
   sellerEmployeeFactResponse,
   type SellerEmployeeActionHandler,
 } from "./smart-turn";
-import { executeBusinessOnboardingTurn, executeCommerceTurn } from "./commerce-turn";
+import { executeBusinessOnboardingTurn, executeCommerceTurn, executeUnpaidPromotionTurn } from "./commerce-turn";
 import { executeInquiryTurn } from "./inquiry-turn";
 import { executePolicyTurn } from "./policy-turn";
 import { aiRoutingMode, isDecisionUtterance } from "./routing-mode";
@@ -1341,6 +1341,14 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
     if (bird) {
       options.onToolSelected?.(bird.tool);
       return bird;
+    }
+  }
+  // «أكمل دفع الترويج», «ألغِ الترويج غير المدفوع»: before the cart and the campaign card read «أكمل» or «ألغِ» as theirs.
+  if (!modelStage && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    const unpaid = await executeUnpaidPromotionTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId });
+    if (unpaid) {
+      options.onToolSelected?.(unpaid.tool);
+      return unpaid;
     }
   }
   // Jassim Ads closure: an explicit promotion request («أريد ترويج متجري», «أريد زبائن أكثر لهذا

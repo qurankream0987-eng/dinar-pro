@@ -285,7 +285,7 @@ async function placementAvailability(product: ProductRow, subject: ResolvedSubje
   if (subject.kind === "LISTING" && product.categoryId && product.categoryId !== subject.categoryId) return "هذا الموضع لا يخص فئة إعلانك";
   if ((product.placement === "HERO" || product.placement === "SIDEBAR" || product.placement === "TOP_BAR") && !subject.imagePath)
     return subject.kind === "STORE" ? "أضف صورة لمنتج واحد على الأقل في متجرك؛ هذا الموضع يعرض صورة" : "أضف صورة للمنتج أولًا؛ هذا الموضع يعرض صورة المنتج";
-  if (await subjectHolds(subject, product.placement, tx)) return "لديك حملة قائمة أو دفع قيد الإتمام على هذا الموضع";
+  if (await subjectHolds(subject, product.placement, tx)) return "لديك حملة قائمة أو دفع قيد الإتمام على هذا الموضع؛ قل «حملاتي» لتراها";
   if (product.capacity != null && (await usedCapacity(product.id, tx)) >= product.capacity) return "هذا الموضع ممتلئ حاليًا في سوقك";
   return undefined;
 }
@@ -583,6 +583,26 @@ async function cancelPending(campaignId: string, code: string) {
     await tx.update(storePromotions).set({ status: "CANCELLED", endedAt: now, updatedAt: now }).where(and(eq(storePromotions.campaignId, campaignId), eq(storePromotions.status, "PENDING_PAYMENT")));
     await tx.update(promotionCampaigns).set({ status: "CANCELLED", failureCode: code, updatedAt: now }).where(and(eq(promotionCampaigns.id, campaignId), eq(promotionCampaigns.status, "PENDING_PAYMENT")));
   });
+}
+
+/** The page of a campaign this seller reviewed and has not paid. */
+export async function unpaidCampaignCheckout(actorId: string, market: Market, campaignId: string) {
+  const [campaign] = await db.select().from(promotionCampaigns).where(and(eq(promotionCampaigns.id, campaignId), eq(promotionCampaigns.sellerId, actorId)));
+  if (!campaign || campaign.status !== "PENDING_PAYMENT") throw fail(409, "هذه الحملة لم تعد بانتظار الدفع", "CAMPAIGN_NOT_PENDING");
+  const provider = campaign.paymentProviderKey ? promotionBillingProvider(campaign.paymentProviderKey) : undefined;
+  if (!provider || !campaign.paymentReference) throw fail(409, "لا توجد صفحة دفع صالحة لهذه الحملة؛ ألغها واطلبها من جديد", "CAMPAIGN_CHECKOUT_MISSING");
+  return {
+    url: await provider.checkoutUrl(campaign.paymentReference),
+    amountLabel: money(campaign.totalMinor, market) + chargeNote(provider.key, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale: market.minorUnitScale }),
+    note: "الدفع مرة واحدة لكل المواضع. يبدأ كل موضع فقط بعد التأكيد الموقّع للدفع، وينتهي بعد مدته دون تجديد تلقائي.",
+    providerName: provider.displayName,
+  };
+}
+
+export async function cancelUnpaidCampaign(actorId: string, campaignId: string): Promise<void> {
+  const [campaign] = await db.select({ status: promotionCampaigns.status }).from(promotionCampaigns).where(and(eq(promotionCampaigns.id, campaignId), eq(promotionCampaigns.sellerId, actorId)));
+  if (campaign?.status !== "PENDING_PAYMENT") throw fail(409, "هذه الحملة لم تعد بانتظار الدفع", "CAMPAIGN_NOT_PENDING");
+  await cancelPending(campaignId, "CANCELLED_BY_SELLER");
 }
 
 async function campaignItems(campaignId: string, tx: any = db): Promise<{ listing: ListingItem[]; store: StoreItem[] }> {
