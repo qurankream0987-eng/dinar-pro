@@ -420,7 +420,7 @@ function StandardOrderView({ order }: { order: Detail }) {
       <ActionCard
         tone="accent"
         icon={<Truck size={20} />}
-        title="سلّم الطلب ثم أضف إثبات التسليم"
+        title="سلّم الطلب ثم أكّد تسليمه"
         testId="panel-next-action"
       >
         <p>{how.seller}</p>

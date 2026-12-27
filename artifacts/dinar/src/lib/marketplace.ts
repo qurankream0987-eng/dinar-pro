@@ -189,7 +189,7 @@ export function orderStatus(status: string, role: Role): { label: string; tone: 
 export function nextAction(status: string, role: Role): string | null {
   if (role === "seller") {
     if (OPEN.includes(status)) return "راجع الطلب واقبله";
-    if (WORKING.includes(status)) return "سلّم الطلب وأضف إثبات التسليم";
+    if (WORKING.includes(status)) return "سلّم الطلب ثم أكّد تسليمه";
   } else {
     if (status === "SELLER_MARKED_DELIVERED") return "أكد الاستلام أو أبلغ عن مشكلة";
   }

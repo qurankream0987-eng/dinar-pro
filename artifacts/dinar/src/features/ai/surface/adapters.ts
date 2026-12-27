@@ -196,7 +196,7 @@ export function usageSurface(usage: Usage): ComposedSurfaceInput {
       ...usage.resources
         .filter((item) => item.included)
         .map((item) => ({ type: "meter" as const, label: item.label, used: item.used, limit: item.limit, testId: "usage-meter" })),
-      { type: "meter", label: "معالجة الذكاء (الرموز)", used: usage.tokens.used, limit: usage.tokens.limit, testId: "usage-meter" },
+      { type: "meter", label: "استخدام الذكاء", used: usage.tokens.used, limit: usage.tokens.limit, testId: "usage-meter" },
       ...notices.map((notice) => ({ type: "notice" as const, ...notice })),
       { type: "text", muted: true, text: usage.costNote },
       { type: "text", muted: true, text: usage.essentials },

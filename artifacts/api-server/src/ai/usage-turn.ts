@@ -66,7 +66,7 @@ export function usageLimitMessage(
         ? `«${label}» تحتاج إلى حساب. سجّل الدخول لتحصل على حصة الحساب المجاني؛ لم يُنفّذ شيء.`
         : `«${label}» غير مشمولة في حصتك الحالية. لم يُنفّذ شيء. ${ESSENTIALS_STILL_AVAILABLE}`;
     default: {
-      const which = refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED" ? "حد معالجة الذكاء الاصطناعي (الرموز)" : `حد «${label}»`;
+      const which = refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED" ? "حد استخدام الذكاء" : `حد «${label}»`;
       const tier = AI_TIER_LABELS[refusal.tier];
       const others = (summary?.resources ?? [])
         .filter((item) => item.resource !== refusal.resource && item.included && item.remaining > 0 && refusal.reason !== "TOKEN_ALLOWANCE_EXHAUSTED")
@@ -132,7 +132,7 @@ export async function usageCardView(actorId: string, market: CardMarket, payFocu
     platformPaused: !guardOpen,
     providerStatus: provider,
     subscription: { statusLabel: subscription.statusLabel, ...("planName" in subscription ? { planName: subscription.planName, currentPeriodEnd: subscription.currentPeriodEnd } : {}) },
-    costNote: "لا تُحتسب عليك تكلفة مالية لكل طلب؛ الاستخدام يُقاس بعدد الطلبات والرموز ضمن حصة باقتك.",
+    costNote: "لا تُحتسب عليك تكلفة مالية لكل طلب؛ الاستخدام يُحسب ضمن حصة باقتك.",
     essentials: ESSENTIALS_STILL_AVAILABLE,
     // The plans above this one, as buttons beside what can be bought; a two-month top-up suggestion brings its own.
     ...(extras ? { extras: { ...extras, ...(!extras.suggestion && summary.tier !== "BUSINESS_PRO" ? { upgrades: summary.tier === "FREE" ? ["Go", "Pro"] : ["Pro"] } : {}) } } : {}),
@@ -148,7 +148,7 @@ export function usageCardPrompt(view: UsageCardView, question: "SUMMARY" | "RENE
     ...(view.premiumTrial.eligible
       ? [`التجربة المميزة: متبقٍ ${view.premiumTrial.remaining} من ${view.premiumTrial.limit} رسالة${view.premiumTrial.inProgress ? ` (${view.premiumTrial.inProgress} قيد المعالجة)` : ""}${view.premiumTrial.status === "DISABLED" ? "؛ غير مفعّلة حاليًا." : view.premiumTrial.status === "EXHAUSTED" ? "؛ انتهت." : "."}`]
       : []),
-    `معالجة الذكاء (الرموز): ${view.tokens.used.toLocaleString("en-US")} من ${view.tokens.limit.toLocaleString("en-US")}${view.tokens.percent !== null ? ` (${view.tokens.percent}%)` : ""}.`,
+    `استخدام الذكاء: ${view.tokens.used.toLocaleString("en-US")} من ${view.tokens.limit.toLocaleString("en-US")}${view.tokens.percent !== null ? ` (${view.tokens.percent}%)` : ""}.`,
     `تتجدد الحصة في ${view.renewsAtLabel}.`,
     ...(view.extras?.listings ? [`إعلاناتك هذا الشهر: متبقٍ ${view.extras.listings.left} (حد باقتك ${view.extras.listings.limit}). منتجات Connect والمستوردة من PDF لا تُحسب.`] : []),
     ...(view.extras?.topupLeft ? [`متبقٍ من الشحن: ${view.extras.topupLeft}.`] : []),
@@ -158,7 +158,7 @@ export function usageCardPrompt(view: UsageCardView, question: "SUMMARY" | "RENE
   if (question === "WHY_STOPPED") {
     const reasons = [
       ...(view.exhaustedLabels.length ? [`نفدت حصة: ${view.exhaustedLabels.join("، ")}. تتجدد في ${view.renewsAtLabel}.`] : []),
-      ...(view.tokens.remaining === 0 ? ["نفد حد معالجة الذكاء (الرموز) لهذه الفترة."] : []),
+      ...(view.tokens.remaining === 0 ? ["نفد حد استخدام الذكاء لهذه الفترة."] : []),
       ...(view.platformPaused ? ["المساعد الذكي متوقف مؤقتًا على مستوى المنصة لضبط تكلفة التشغيل؛ لم يُخصم ذلك من حصتك."] : []),
       ...(view.providerStatus === "NOT_CONFIGURED" ? ["مزود الذكاء الاصطناعي غير متاح أو غير مهيأ في هذه البيئة الآن."] : []),
     ];

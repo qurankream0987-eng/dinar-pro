@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardBoundModelProse } from "../src/ai/smart-turn";
+import { cardBoundModelProse, overBudgetNote } from "../src/ai/smart-turn";
 
 const pixel = { id: "p", title: "جوال بكسل 7 مستعمل", unitPrice: "180.000" };
 const redmi = { id: "r", title: "جوال ريدمي نوت 12", unitPrice: "120.000" };
@@ -33,4 +33,17 @@ test("amounts, actions and empty references are refused", () => {
   assert.equal(cardBoundModelProse("تمت إضافة بكسل 7 إلى السلة", read(pixel), [pixel]), undefined, "a completed action");
   assert.equal(cardBoundModelProse("كلام عن منتج غير موثق", read(pixel), [pixel]), undefined, "names nothing in the card");
   assert.equal(cardBoundModelProse(undefined, read(pixel), [pixel]), undefined);
+});
+
+test("advice asked for is kept with its general figures, never with an amount of its own", () => {
+  const asked = "شو بتنصحني أشتري جوال بحدود 150 دينار؟";
+  const prose = "اختر ذاكرة 8 غيغابايت وبطارية 5000 مللي أمبير على الأقل، وضمن 150 دينار ابحث عن تحديثات طويلة.";
+  assert.equal(cardBoundModelProse(prose, read(pixel), [pixel]), undefined);
+  assert.equal(cardBoundModelProse(prose, read(pixel), [pixel], asked), prose);
+  assert.equal(cardBoundModelProse("خذه بسعر 90 دينار", read(pixel), [pixel], asked), undefined, "an amount nobody stated");
+  assert.equal(cardBoundModelProse("الكنبة أنسب لك", read(sofa, pixel), [pixel], asked), undefined);
+  assert.match(overBudgetNote(asked, [pixel]) ?? "", /فوق 150 التي ذكرتها/u);
+  assert.match(overBudgetNote(asked, [pixel, redmi]) ?? "", /بعضها فوق 150/u);
+  assert.equal(overBudgetNote(asked, [redmi]), undefined);
+  assert.equal(overBudgetNote("بدي جوال", [pixel]), undefined);
 });

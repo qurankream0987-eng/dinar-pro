@@ -382,4 +382,4 @@ export async function providerDirectApplies(input: { market: Market; productId: 
 }
 
 export const promotionReviewNote = (providerName: string) =>
-  `دفع حقيقي عبر صفحة ${providerName} الآمنة بعملة سوقك. لا يُخصم شيء عند «تأكيد»؛ يبدأ الترويج فقط بعد التأكيد الموقّع للدفع من مزود الدفع، دون تجديد تلقائي. قد يضيف المزود الضريبة المطبقة.`;
+  `دفع حقيقي عبر صفحة ${providerName} الآمنة بعملة سوقك. لا يُخصم شيء عند «تأكيد»؛ يبدأ الترويج فقط بعد وصول تأكيد الدفع، دون تجديد تلقائي. قد يضيف المزود الضريبة المطبقة.`;

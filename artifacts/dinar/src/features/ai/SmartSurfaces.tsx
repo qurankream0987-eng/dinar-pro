@@ -83,8 +83,10 @@ export function ClarificationOptions({ options, active, onSend }: { options: Opt
   );
 }
 
+/** «من عروض جاسم الحالية» describes advice taken from listings; a service card or a refusal is not one. */
+const fromListings = (advice: Advice) => Boolean(advice.stats || advice.recommendation || advice.reasons?.length);
 const adviceScope = (advice: Advice) =>
-  advice.topic === "MARKETING_COPY" ? "مبني على بيانات إعلانك في جاسم" : advice.scope ? SCOPE_LABEL[advice.scope] : undefined;
+  advice.scope === "DINAR_INTERNAL" && advice.topic !== "MARKETING_COPY" && !fromListings(advice) ? undefined : advice.topic === "MARKETING_COPY" ? "مبني على بيانات إعلانك في جاسم" : advice.scope ? SCOPE_LABEL[advice.scope] : undefined;
 
 /** The provenance label when that is all the advice says; the message shows it with its actions. */
 export function adviceChipLabel(value: unknown): string | undefined {

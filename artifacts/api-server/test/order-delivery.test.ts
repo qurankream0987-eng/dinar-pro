@@ -142,6 +142,42 @@ await test("OD-01b «بدي حدا يوصل الطرد لبيتي بصويلح»
   assert.equal((await db.select().from(orderDeliveries).where(eq(orderDeliveries.orderId, id))).length, 0, "nobody is asked by words alone");
 });
 
+await test("OD-01c delivery asked in words: one waiting order opens its card, two are asked about, a trip is not an order", async () => {
+  const { orderCarrierTurn } = await import("../src/ai/order-carrier-turn");
+  const market = (await db.select().from(markets).where(eq(markets.id, "JO")))[0] as never;
+  const ask = async (message: string) => (await orderCarrierTurn({ market, actorId: buyer!.id, message }))?.result as { surface?: string; advice?: { options?: { message: string }[] } } | undefined;
+  assert.equal((await ask("بدي توصيل لهذا الطلب"))?.surface, "ORDER_STATUS");
+  assert.equal((await ask("وصلولي طلبي"))?.surface, "ORDER_STATUS");
+  assert.equal((await ask("بدي توصيل للطرد"))?.surface, "ORDER_STATUS");
+  for (const other of ["بدي توصيل من عمان إلى الزرقاء", "وين وصل طلبي؟", "بدي طاولة مع توصيل"]) assert.equal(await ask(other), undefined, other);
+  const extra = await live("PICKUP");
+  const which = await ask("بدي توصيل لهذا الطلب");
+  assert.deepEqual([which?.surface, which?.advice?.options?.length], ["ADVICE", 2], "never guessed");
+  assert.equal((await ask(which!.advice!.options![0]!.message))?.surface, "ORDER_STATUS", "the choice is understood");
+  await db.update(orders).set({ status: "CANCELLED" }).where(eq(orders.id, extra));
+});
+
+await test("the updates card: one line per order with its product, gone once answered or ended", async () => {
+  const { getUnreadUpdates, markUpdatesRead } = await import("../src/lib/notify-store");
+  const { notificationLog } = await import("@workspace/db");
+  const id = await live("PICKUP");
+  const userId = (await register("قارئ التحديثات")).id;
+  const tell = (event: string, minutes: number) => db.insert(notificationLog).values({ id: randomUUID(), userId, event, category: "orders", channel: "P", outcome: "sent", entityId: id, createdAt: new Date(Date.now() - minutes * 60_000) });
+  await tell("order.created", 9);
+  assert.equal((await getUnreadUpdates(userId)).count, 0, "the order was answered");
+  await tell("order.accepted", 5);
+  const told = await getUnreadUpdates(userId);
+  assert.equal(told.count, 1);
+  assert.equal(told.items[0]!.title, `قُبل طلبك: طرد ${TOKEN}`);
+  await db.update(orders).set({ status: "COMPLETED" }).where(eq(orders.id, id));
+  assert.equal((await getUnreadUpdates(userId)).count, 0, "«قُبل طلبك» is over with the order");
+  await tell("delivery.delivered", 1);
+  const [last] = (await getUnreadUpdates(userId)).items;
+  assert.match(last!.title, /^تم التسليم: طرد/u);
+  await markUpdatesRead(userId, [last!.id]);
+  assert.equal((await db.select().from(notificationLog).where(eq(notificationLog.userId, userId))).filter((row) => !row.readAt).length, 0, "reading an order's line reads all of it");
+});
+
 await test("OD-02 already paid by CliQ: the driver's code completes it with no further tap", async () => {
   const id = await live("DELIVERY", "CLIQ");
   await get(`/direct-orders/${id}/cliq`, buyer!);

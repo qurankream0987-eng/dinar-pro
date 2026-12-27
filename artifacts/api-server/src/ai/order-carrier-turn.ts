@@ -14,23 +14,39 @@ import { areaIn } from "./places";
 import type { Turn } from "./contact-first-turns";
 
 const CARRY = /(?:^|\s)(?:حدا|حد|احد|واحد|سائق|سواق|مندوب|شركه|شركه توصيل|مين|من)\s+(?:توصيل\s+)?(?:(?:ممكن|يقدر|ي?قدر)\s+)?(?:يوصل|يوصلي|يوصللي|يوصلها|يوصله|يجيب|يجيبها|يجيبه|يجيبلي|توصل|توصلي)(?=\s|$)/u;
-const MINE = /(?:^|\s)(?:طلبي|طلبيتي|الطلب|الطلبيه|مشترياتي|اللي (?:اشتريته|اشتريتها|طلبته|طلبتها)|يوصلها|يوصله|يجيبها|يجيبه)(?=\s|$)/u;
-const words = (text: string) => contextText(text).split(" ").map((word) => word.replace(/^ال(?=\S{3})/u, "")).filter((word) => word.length > 2);
+/** «بدي توصيل لهذا الطلب», «وصلولي طلبي»: the same request without naming who carries it. */
+const DELIVER = /(?:^|\s)(?:بدي|اريد|ابي|ابغي|احتاج|محتاج|اطلب|ممكن)\s+(?:خدمه\s+)?توصيل(?=\s|$)|(?:^|\s)(?:وصلي|وصللي|وصلولي|وصلوا لي)(?=\s|$)/u;
+/** «توصيل من عمان إلى الزرقاء» is a trip of its own, not an order's. */
+const TRIP = /(?:^|\s)من\s+\S+(?:\s+\S+)?\s+(?:الي|ل)(?=\s|\S)/u;
+const MINE = /(?:^|\s)(?:طلبي|لطلبي|للطلب|هالطلب|لهالطلب|طلبيتي|الطلب|الطلبيه|مشترياتي|اللي (?:اشتريته|اشتريتها|طلبته|طلبتها)|يوصلها|يوصله|يجيبها|يجيبه)(?=\s|$)/u;
+const words = (text: string) => contextText(text).split(" ").map((word) => word.replace(/^(?:ال|لل)(?=\S{3})/u, "")).filter((word) => word.length > 2);
 
 export async function orderCarrierTurn(input: { market: Awaited<ReturnType<typeof marketFor>>; actorId: string; message: string }): Promise<Turn | null> {
   if (!directOrdersEnabled()) return null;
   const text = contextText(input.message);
-  if (!CARRY.test(text)) return null;
+  if (!CARRY.test(text) && !(DELIVER.test(text) && !TRIP.test(text))) return null;
   const rows = await db.select().from(orders)
     .where(and(eq(orders.buyerId, input.actorId), eq(orders.marketId, input.market.id), inArray(orders.status, ["ACCEPTED", "IN_PROGRESS"])))
     .orderBy(desc(orders.createdAt)).limit(10);
   const said = new Set(words(text));
   const titleOf = (order: (typeof rows)[number]) => String((order.data as { listingTitle?: unknown }).listingTitle ?? "").replace(/\s*×\s*\d+$/u, "");
   const named = rows.filter((row) => words(titleOf(row)).some((word) => said.has(word)));
-  let order: (typeof rows)[number] | undefined;
+  const open: typeof rows = [];
   for (const row of named.length ? named : MINE.test(text) ? rows : [])
-    if ((await carrierView({ actorId: input.actorId, order: row, market: input.market }))?.canRequest) { order = row; break; }
+    if ((await carrierView({ actorId: input.actorId, order: row, market: input.market }))?.canRequest) open.push(row);
+  const [order] = open;
   if (!order) return null;
+  // «لهذا الطلب» with two of them waiting: which one is asked, never guessed.
+  if (!named.length && open.length > 1)
+    return {
+      tool: "openSurface",
+      version: 1,
+      result: {
+        kind: "SURFACE", surface: "ADVICE", resultSetId: randomUUID(), listings: [], query: {},
+        prompt: "أي طلب تريد توصيله؟",
+        advice: { kind: "CLARIFICATION_REQUIRED", scope: "CONVERSATION", options: open.slice(0, 4).map((row) => ({ label: titleOf(row), message: `بدي توصيل لطلبي ${titleOf(row)}` })) },
+      },
+    };
   const to = areaIn(input.market.id, input.message);
   return {
     tool: "openSurface",

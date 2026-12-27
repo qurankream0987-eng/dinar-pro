@@ -40,7 +40,13 @@ const fail = (status: number, message: string, code: string) => Object.assign(ne
 
 router.get("/direct-orders/form", open, requireAuth, async (req, res) => {
   const query = FormQuery.parse(req.query);
-  res.json(await directOrderForm({ actorId: req.actor!.id, market: await marketFor(req), ...query }));
+  try {
+    res.json(await directOrderForm({ actorId: req.actor!.id, market: await marketFor(req), ...query }));
+  } catch (error) {
+    // An older card opened after the item was sold: an ordinary answer for the card, not a failed request.
+    if ((error as { code?: string }).code !== "NOT_ORDERABLE") throw error;
+    res.json({ kind: "UNAVAILABLE", message: (error as Error).message });
+  }
 });
 
 /** Price offers this person must answer, for the line above the conversation. */

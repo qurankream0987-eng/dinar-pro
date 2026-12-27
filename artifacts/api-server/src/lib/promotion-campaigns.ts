@@ -100,7 +100,7 @@ export const PLACEMENT_WHERE: Record<string, string> = {
 };
 
 const money = (minor: number, market: Market, currency = market.currencyCode) => `${formatMinor(minor, market.minorUnitScale)} ${currency}`;
-const daysLabel = (days: number) => (days === 1 ? "يوم واحد" : days === 2 ? "يومان" : days <= 10 ? `${days} أيام` : `${days} يومًا`);
+export const daysLabel = (days: number) => (days === 1 ? "يوم واحد" : days === 2 ? "يومان" : days <= 10 ? `${days} أيام` : `${days} يومًا`);
 
 // ─── Subject (the listing or the store being promoted; owner-checked, 404 for strangers) ─────────
 
@@ -571,7 +571,7 @@ export async function startCampaignCheckout(input: {
     checkoutUrl,
     amountLabel: money(campaign.totalMinor, input.market) + chargeNote(provider.key, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale: input.market.minorUnitScale }),
     providerName: provider.displayName,
-    note: `الدفع مرة واحدة لكل المواضع في صفحة ${provider.displayName} الآمنة. لم يُخصم شيء بعد. يبدأ كل موضع فقط بعد التأكيد الموقّع للدفع، وينتهي تلقائيًا بعد مدته، دون تجديد تلقائي.`,
+    note: `الدفع مرة واحدة لكل المواضع في صفحة ${provider.displayName} الآمنة. لم يُخصم شيء بعد. يبدأ كل موضع فقط بعد وصول تأكيد الدفع، وينتهي تلقائيًا بعد مدته، دون تجديد تلقائي.`,
     quote,
   };
 }
@@ -594,7 +594,7 @@ export async function unpaidCampaignCheckout(actorId: string, market: Market, ca
   return {
     url: await provider.checkoutUrl(campaign.paymentReference),
     amountLabel: money(campaign.totalMinor, market) + chargeNote(provider.key, { minor: campaign.totalMinor, currencyCode: campaign.currencyCode, scale: market.minorUnitScale }),
-    note: "الدفع مرة واحدة لكل المواضع. يبدأ كل موضع فقط بعد التأكيد الموقّع للدفع، وينتهي بعد مدته دون تجديد تلقائي.",
+    note: "الدفع مرة واحدة لكل المواضع. يبدأ كل موضع فقط بعد وصول تأكيد الدفع، وينتهي بعد مدته دون تجديد تلقائي.",
     providerName: provider.displayName,
   };
 }
