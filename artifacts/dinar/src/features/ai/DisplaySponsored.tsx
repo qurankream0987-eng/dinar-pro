@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { useAccount } from "@/account/Account";
-import { useIsMobile } from "@/hooks/use-mobile";
 import { commerceV2Ui } from "@/lib/commerce-mode";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -48,7 +47,7 @@ function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string, 
   useEffect(() => {
     let alive = true;
     // The sidebar follows the open conversation: the server reads its context (owner-checked).
-    const params = new URLSearchParams({ slot, ...(conversationId ? { conversationId } : {}), ...(onScreen?.search ? { q: onScreen.search.slice(0, 200) } : {}) });
+    const params = new URLSearchParams({ slot, ...(conversationId ? { conversationId } : {}), ...(onScreen?.search ? { q: onScreen.search.slice(0, 200) } : {}), ...(onScreen?.listingIds.length ? { results: "1" } : {}) });
     const elsewhere = [...advertised].flatMap(([other, ids]) => (other === slot ? [] : ids));
     const shown = [...new Set([...(onScreen?.listingIds ?? []), ...elsewhere])].slice(0, 48);
     if (shown.length) params.set("shown", shown.join(",").slice(0, 2400));
@@ -116,28 +115,28 @@ export function HeroSponsored({ onScreen, onEmpty }: { onScreen?: OnScreen; onEm
 }
 
 /**
- * A phone has room for one paid space: the main ad or the strip, by turns between conversations. When
- * the one whose turn it is has nothing, the other is asked instead. Wider screens keep both.
+ * A conversation has room for one paid space: the main ad or the strip, by turns between conversations.
+ * When the one whose turn it is has nothing, the other is asked instead. A wide screen adds the sidebar's.
  */
-export function useAdTurn(conversationId?: string) {
-  const phone = useIsMobile();
+export function useAdTurn(conversationId?: string, resultsKey = "") {
   const [visitor] = useState(() => Math.floor(Math.random() * 2));
   const [emptyFor, setEmptyFor] = useState<Record<string, string>>({});
-  const key = conversationId ?? "guest";
+  const key = `${conversationId ?? "guest"}:${resultsKey}`;
   const first = (conversationId ? conversationId.charCodeAt(conversationId.length - 1) : visitor) % 2 ? "HERO" : "STRIP";
   const empty = emptyFor.key === key ? emptyFor.space : undefined;
   const turn = empty === first ? (first === "HERO" ? "STRIP" : "HERO") : first;
   return {
-    hero: !phone || turn === "HERO",
-    strip: !phone || turn === "STRIP",
-    onEmpty: (space: "HERO" | "STRIP") => { if (phone && space === first) setEmptyFor({ key, space }); },
+    hero: turn === "HERO",
+    strip: turn === "STRIP",
+    onEmpty: (space: "HERO" | "STRIP") => { if (space === first) setEmptyFor({ key, space }); },
   };
 }
 
 function HeroCarousel({ onScreen, onEmpty }: { onScreen?: OnScreen; onEmpty?: () => void }) {
-  const placement = usePlacement("HERO");
+  // Results on screen: the main ad is about them, or the space is empty.
+  const placement = usePlacement("HERO", undefined, undefined, onScreen);
   useEmpty(placement.settled && !placement.cards.length, () => onEmpty?.());
-  // Asked for once; a product that has since appeared in the results leaves the main space.
+  // A product that is in the results already leaves the main space at once.
   const cards = slides(placement.cards.filter((card) => !onScreen?.listingIds.includes(card.listingId)));
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);

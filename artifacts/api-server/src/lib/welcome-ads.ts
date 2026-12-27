@@ -317,16 +317,22 @@ async function shownCategory(marketId: string, ids: string[] = []): Promise<stri
  * viewer is searching or asking about) only ads of that category are shown — none rather than an
  * unrelated one — and stores (which have no single category) are left out.
  */
-export async function displayPlacementCards(input: { placement: DisplayPlacement; market: Market; viewerId?: string; categoryId?: string; conversationId?: string; search?: string; shownIds?: string[]; now?: Date }): Promise<WelcomeAds> {
+export async function displayPlacementCards(input: { placement: DisplayPlacement; market: Market; viewerId?: string; categoryId?: string; conversationId?: string; search?: string; shownIds?: string[]; resultsOnScreen?: boolean; now?: Date }): Promise<WelcomeAds> {
   const now = input.now ?? new Date();
   const shownIds = new Set(input.shownIds ?? []);
   // The strip above the conversation follows the words of the current search, or shows nothing.
-  const words = input.placement === "TOP_BAR" && input.search ? itemTokens(normalizeSearch(input.search).split(/\s+/u).filter(Boolean)) : [];
+  const words = input.search ? itemTokens(normalizeSearch(input.search).split(/\s+/u).filter(Boolean)) : [];
   // The sidebar follows what the viewer is looking at in their own conversation (when there is one).
   const contextCategory =
     input.categoryId ??
     (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? (await conversationAdContext(input.viewerId, input.conversationId)) ?? (await shownCategory(input.market.id, input.shownIds)) : undefined);
-  input = { ...input, categoryId: contextCategory };
+  // With results on screen every space is about them: the thing searched for, or its category. «أخرى» is
+  // no category at all (a bicycle is not beside an office chair), so there only the words count.
+  const looking = words.length > 0 || Boolean(input.resultsOnScreen);
+  const resultsCategory = looking && !(words.length && input.placement === "TOP_BAR") ? contextCategory ?? (await shownCategory(input.market.id, input.shownIds)) : undefined;
+  const related = (categoryId: string | undefined, title: string) =>
+    (Boolean(resultsCategory) && resultsCategory !== "other" && categoryId === resultsCategory) || (words.length > 0 && titleRole(normalizeSearch(title), words) === "ITEM");
+  input = { ...input, categoryId: looking && input.placement !== "CATEGORY_SPONSORSHIP" ? undefined : contextCategory };
   if (!jassimAdsEnabled() || !isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
   // A category sponsor is shown only to a viewer who is in that category; with no category in view
   // there is nothing to sponsor, so nothing is shown (never an unrelated category's sponsor).
@@ -377,7 +383,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       if (stopped.has(row.offer.id)) continue;
       // Already in the results on screen: the same product is never shown a second time as an ad.
       if (shownIds.has(row.offer.id)) continue;
-      if (words.length && titleRole(normalizeSearch(String(row.offer.data.title ?? "")), words) !== "ITEM") continue;
+      if (looking && !related(eligible.categoryId, String(row.offer.data.title ?? ""))) continue;
       if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
       // Hero and sidebar show the product image: a listing without a photo is not shown there.
       if (!listingImage(row.offer.data as { imageUrl?: unknown; imageUrls?: unknown })) continue;
@@ -401,7 +407,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
     }
   }
   const { servingStoreItems, recordStoreEvent } = await import("./promotion-campaigns");
-  const stores = input.categoryId || words.length ? [] : await servingStoreItems(input.market.id, input.placement, now, input.viewerId);
+  const stores = input.categoryId || looking ? [] : await servingStoreItems(input.market.id, input.placement, now, input.viewerId);
   for (const { row, profile } of stores)
     scored.push({
       id: `s:${row.businessId}`,

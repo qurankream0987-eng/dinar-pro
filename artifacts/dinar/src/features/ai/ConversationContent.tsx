@@ -1,4 +1,6 @@
+import { Sheet } from "@/ui/Sheet";
 import { DirectOrderForm } from "@/features/ai/DirectOrderCard";
+import { requestListing } from "@/lib/listing-request";
 import { isVoiceSettings, type VoiceSettings, VoiceSettingsCard } from "./VoiceSettingsCard";
 import type { PolicyReview } from "./PolicyReviewPanel";
 import { normalizeMemory } from "./memory-types";
@@ -1041,7 +1043,8 @@ function ResultBlock({
   );
   const [marketSelectionBusy, setMarketSelectionBusy] = useState(false);
   const [marketSelectionError, setMarketSelectionError] = useState("");
-  const { market, markets, directOrders } = useAccount();
+  const { user, market, markets, directOrders } = useAccount();
+  const [ordering, setOrdering] = useState<{ id: string; ref: string }>();
   const selectMarket = async (marketId: string, resumeMessageId: string) => {
     if (!onSelectMarket || marketSelectionBusy) return;
     setMarketSelectionBusy(true);
@@ -1502,6 +1505,19 @@ function ResultBlock({
                     {buyLabel}
                   </Button>
                 )}
+                {/* An earlier card keeps its action. Its number now counts in newer results, so it acts on the listing itself. */}
+                {!checkoutMode && !activeResults && (
+                  <Button
+                    className="min-w-0"
+                    variant="gold"
+                    onClick={() => (!ordersHere ? setSelected(listing.id) : user ? setOrdering({ id: listing.id, ref: crypto.randomUUID() }) : requestListing({ action: "BUY", listingId: listing.id, title: listing.title }))}
+                    data-testid={`button-contact-seller-${listing.id}`}
+                    aria-label={ordersHere ? `شراء ${listing.title}` : `${buyLabel}: ${listing.title}، تواصل مع البائع`}
+                  >
+                    <ShoppingBag size={18} aria-hidden />
+                    {buyLabel}
+                  </Button>
+                )}
                 {/* Dormant checkout module (VITE_BDINAR_COMMERCE_MODE=CHECKOUT): the cart action. */}
                 {cartMode && activeResults && offerDirectPurchase(listing) && (
                   <Button
@@ -1615,6 +1631,9 @@ function ResultBlock({
       )}
       </>
       )}
+      <Sheet open={Boolean(ordering)} onOpenChange={(open) => { if (!open) setOrdering(undefined); }} title="طلب الشراء">
+        {ordering && <DirectOrderForm listingId={ordering.id} cardRef={ordering.ref} />}
+      </Sheet>
       {selected && (
         <div>
           <button

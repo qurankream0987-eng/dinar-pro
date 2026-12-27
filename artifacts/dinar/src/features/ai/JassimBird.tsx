@@ -707,25 +707,37 @@ type GuestTeaser = { campaignId: string; advertiser: string; productTitle: strin
  * server gives the campaign's public face, never a question; tapping opens the sign-up card and no
  * attempt is counted. After sign-up the same campaign opens (JassimBirdStrip reads the stored id).
  */
+const GUEST_BIRD_MS = 60_000;
+/** The visitor's bird keeps flying when the home screen becomes a conversation (the strip is mounted again there). */
+let guestFlight: { teaser: GuestTeaser; until: number; asked: boolean } | null = null;
 export function JassimBirdGuestStrip() {
-  const [teaser, setTeaser] = useState<GuestTeaser | null>(null);
-  const [asked, setAsked] = useState(false);
+  const [flight, setFlight] = useState(() => (guestFlight && (guestFlight.asked || guestFlight.until > Date.now()) ? guestFlight : null));
+  const keep = (next: typeof guestFlight) => { guestFlight = next; setFlight(next); };
+  const teaser = flight?.teaser ?? null;
+  const asked = flight?.asked ?? false;
   useEffect(() => {
+    // One bird at a time; the next is asked for when the server says its three hours are over.
+    if (flight) return;
     let live = true;
-    void (api("/jassim-bird/guest") as Promise<{ status: string; teaser?: GuestTeaser }>)
+    let timer: number | undefined;
+    const ask = () => void (api("/jassim-bird/guest") as Promise<{ status: string; reason?: string; cooldownMsLeft?: number; teaser?: GuestTeaser }>)
       .then((serve) => {
-        if (live && serve.status === "SHOW" && serve.teaser) setTeaser(serve.teaser);
+        if (!live) return;
+        if (serve.status === "SHOW" && serve.teaser) keep({ teaser: serve.teaser, until: Date.now() + GUEST_BIRD_MS, asked: false });
+        else if (serve.reason === "COOLDOWN" && serve.cooldownMsLeft) timer = window.setTimeout(ask, Math.min(MAX_TIMER, serve.cooldownMsLeft + 1000));
       })
       .catch(() => undefined);
+    ask();
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
-  }, []);
+  }, [!flight]);
   useEffect(() => {
-    if (!teaser || asked) return;
-    const timer = window.setTimeout(() => setTeaser(null), 60_000);
+    if (!flight || flight.asked) return;
+    const timer = window.setTimeout(() => keep(null), Math.max(0, flight.until - Date.now()));
     return () => window.clearTimeout(timer);
-  }, [teaser, asked]);
+  }, [flight]);
   if (!teaser) return null;
   const tap = () => {
     try {
@@ -733,10 +745,10 @@ export function JassimBirdGuestStrip() {
     } catch {
       // Without storage the visitor still signs up; the bird simply does not reopen by itself.
     }
-    setAsked(true);
+    keep(flight && { ...flight, asked: true });
   };
   if (!asked) {
-    return <FlyingBird invite={teaser.invite} sponsoredLabel={teaser.sponsoredLabel} advertiser={teaser.advertiser} onOpen={tap} onHide={() => setTeaser(null)} testId="jassim-bird-guest" openTestId="jassim-bird-guest-play" hideTestId="jassim-bird-guest-dismiss" />;
+    return <FlyingBird invite={teaser.invite} sponsoredLabel={teaser.sponsoredLabel} advertiser={teaser.advertiser} onOpen={tap} onHide={() => keep(null)} testId="jassim-bird-guest" openTestId="jassim-bird-guest-play" hideTestId="jassim-bird-guest-dismiss" />;
   }
   return (
     <aside className="jb-strip" aria-label={`جاسم الطائر — إعلان ${teaser.sponsoredLabel} من ${teaser.advertiser}`} data-testid="jassim-bird-guest" data-mode="GUEST">
@@ -750,7 +762,7 @@ export function JassimBirdGuestStrip() {
           <a href="/register" className="font-semibold underline" data-testid="jassim-bird-guest-register">إنشاء حساب مجاني</a>
         </p>
       </div>
-      <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={() => setTeaser(null)} data-testid="jassim-bird-guest-dismiss">
+      <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={() => keep(null)} data-testid="jassim-bird-guest-dismiss">
         <X size={16} aria-hidden />
       </button>
     </aside>

@@ -5,9 +5,10 @@
 import "./listing-photo-shim";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { lookingFor } from "../src/ai/spoken-commands";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
-import { db, markets, pool, users } from "@workspace/db";
+import { db, markets, pool, users, offers } from "@workspace/db";
 import app from "../src/app";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { addDemoMarket } from "../src/lib/demo-market";
@@ -173,4 +174,52 @@ test("BF-07 a visitor who chose no market is answered in the open default one; o
   await db.update(markets).set({ isActive: false, status: "COMING_SOON" }).where(eq(markets.id, "JO"));
   assert.equal((await say("ابحث عن سماعات")).blocks[0].payload.surface, "MARKET_SELECTOR");
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
+});
+
+test("BF-11 «بدور على …» and «أرخص …» find what the bare words find; other sentences keep their route", async () => {
+  const bare = (await guest("سماعات")).titles;
+  assert.ok(bare.length > 1);
+  for (const said of ["بدور على سماعات", "عم بدوّر على سماعات", "ادور على سماعات", "أنا بدور عن سماعات؟"]) assert.deepEqual((await guest(said)).titles, bare, said);
+  const cheapest = (await guest("أرخص سماعات")).listings.map((row: any) => Number(row.unitPrice));
+  assert.ok(cheapest.length > 1 && cheapest[0] === Math.min(...cheapest), String(cheapest));
+  for (const said of ["أرخص واحد", "الأرخص", "أرخص من 100", "ارخص اعلان عندكم", "بدور", "كرسي مكتب"]) assert.equal(lookingFor(said), undefined, said);
+});
+
+test("BF-12 with results on screen every ad space is about them; «أخرى» is no category", async () => {
+  const ads = async (slot: string, query = "") => (await request(`/ads/placements?slot=${slot}${query}`, "GET", undefined, JO)).data.cards.map((card: any) => card.listingId);
+  const q = (words: string, shown: string) => `&results=1&q=${encodeURIComponent(words)}&shown=${shown}`;
+  assert.ok((await ads("HERO")).includes("demo-market-bike"), "before any search the market's own ads");
+  for (const slot of ["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE"]) {
+    const shown = await ads(slot, q("كنبة", "demo-market-sofa"));
+    assert.ok(!shown.some((id: string) => ["demo-market-bike", "demo-market-camera"].includes(id)), `${slot}: ${shown}`);
+  }
+  assert.ok((await ads("HERO", q("دراجة", "demo-market-sofa"))).includes("demo-market-bike"), "the thing searched for");
+  // An office chair and a bicycle both filed under «أخرى» are still unrelated.
+  const [bike] = await db.select().from(offers).where(eq(offers.id, "demo-market-bike"));
+  const [chair] = await db.select().from(offers).where(eq(offers.id, "demo-market-chair"));
+  for (const row of [bike!, chair!]) await db.update(offers).set({ data: { ...(row.data as object), categoryId: "other" } as never }).where(eq(offers.id, row.id));
+  try {
+    assert.deepEqual(await ads("SIDEBAR", q("كرسي", "demo-market-chair")), []);
+    assert.deepEqual(await ads("HERO", q("كرسي", "demo-market-chair")), []);
+  } finally {
+    for (const row of [bike!, chair!]) await db.update(offers).set({ data: row.data }).where(eq(offers.id, row.id));
+  }
+});
+
+test("BF-13 an offer on a card further up names its own listing, and a visitor who buys gets the sign-up form", async () => {
+  const buyer = await newBuyer();
+  const opened = await request("/ai/conversations", "POST", {}, buyer.cookie);
+  const id = opened.data.conversation?.id ?? opened.data.id;
+  const [camera] = await db.select().from(offers).where(eq(offers.id, "demo-market-camera"));
+  const title = (camera!.data as { title: string }).title;
+  await request(`/ai/conversations/${id}/turns`, "POST", { message: "ابحث عن سماعات" }, buyer.cookie);
+  const asked = await request(`/ai/conversations/${id}/turns`, "POST", { message: `قدّم عرض سعر على «${title}»` }, buyer.cookie);
+  assert.match(asked.raw, /"resourceId":"demo-market-camera"/u, asked.raw.slice(0, 900));
+  assert.match(asked.raw, /"offerAmount":\{"currencyCode":"JOD"/u);
+  const unknown = await request(`/ai/conversations/${id}/turns`, "POST", { message: "قدّم عرض سعر على «شيء غير موجود»" }, buyer.cookie);
+  assert.doesNotMatch(unknown.raw, /"offerAmount"/u);
+  const alone = await guest("اشتري هذا", { resourceIds: ["demo-market-camera"] });
+  assert.deepEqual([alone.card?.surface, alone.card?.authMode, alone.card?.resourceIds], ["AUTH", "REGISTER", ["demo-market-camera"]]);
+  const offer = await guest("قدّم عرض سعر", { resourceIds: ["demo-market-camera"] });
+  assert.deepEqual([offer.card?.surface, offer.card?.resourceIds], ["AUTH", ["demo-market-camera"]]);
 });

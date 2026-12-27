@@ -8,6 +8,8 @@ import { countries } from "@workspace/global";
  *   2. the device time zone (Asia/Amman → JO), which follows where the phone actually is,
  *   3. the browser language region (ar-JO → JO),
  *   4. Jordan, the launch market.
+ * Only the countries Jassim is for are guessed: a device set to New York or to American English is no
+ * sign that the person's phone is American, so it starts from Jordan like any other.
  */
 const TIME_ZONE_COUNTRY: Record<string, string> = {
   "Asia/Amman": "JO",
@@ -34,14 +36,9 @@ const TIME_ZONE_COUNTRY: Record<string, string> = {
   "Africa/Djibouti": "DJ",
   "Africa/Mogadishu": "SO",
   "Indian/Comoro": "KM",
-  "Europe/Istanbul": "TR",
-  "Europe/London": "GB",
-  "Europe/Berlin": "DE",
-  "Europe/Paris": "FR",
-  "America/New_York": "US",
-  "America/Chicago": "US",
-  "America/Los_Angeles": "US",
 };
+
+const SERVED = new Set(Object.values(TIME_ZONE_COUNTRY));
 
 export const LAUNCH_COUNTRY = "JO";
 
@@ -64,7 +61,7 @@ export function detectCountry(hint?: string | null) {
   const languages = typeof navigator === "undefined" ? [] : [...(navigator.languages ?? []), navigator.language];
   for (const tag of languages) {
     const region = /^[a-z]{2,3}-([A-Za-z]{2})\b/.exec(tag ?? "")?.[1];
-    const fromLanguage = selectable(region);
+    const fromLanguage = region && SERVED.has(region.toUpperCase()) ? selectable(region) : undefined;
     if (fromLanguage) return fromLanguage;
   }
   return selectable(LAUNCH_COUNTRY)!;

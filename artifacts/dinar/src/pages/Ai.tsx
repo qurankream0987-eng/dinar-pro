@@ -41,6 +41,7 @@ import {
 } from "@/features/ai/ConversationHistory";
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
+import { LISTING_REQUEST, type ListingRequest } from "@/lib/listing-request";
 import { HeroSponsored, SidebarSponsored, SponsoredStrip, useAdTurn } from "@/features/ai/DisplaySponsored";
 import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
 import { NewOrderStrip, OfferStrip } from "@/features/ai/DirectOrderCard";
@@ -435,7 +436,6 @@ export default function AiPage() {
   const activeConversation = detail.data;
   const messages = localMessages ?? activeConversation?.messages ?? [];
   // What the ads read: the newest results on screen (their words, their listings, and whether an ad is among them).
-  const adTurn = useAdTurn(activeId ?? undefined);
   const onScreen = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1)
       for (const block of messages[index]!.blocks ?? []) {
@@ -450,6 +450,7 @@ export default function AiPage() {
       }
     return undefined;
   }, [messages]);
+  const adTurn = useAdTurn(activeId ?? undefined, onScreen?.key);
   const showWelcome =
     messages.length === 0 && !detail.isLoading && !detail.isError;
   const visibleMessages = messages.slice(-visibleMessageCount);
@@ -1867,6 +1868,23 @@ export default function AiPage() {
     },
     [],
   );
+
+  // A card further up the conversation, or its details: the request names its own listing, never a number
+  // that now counts in newer results. A visitor's goes with that listing alone, and the numbering stays.
+  useEffect(() => {
+    const act = (event: Event) => {
+      const { action, listingId, title } = (event as CustomEvent<ListingRequest>).detail;
+      event.preventDefault();
+      const current = quickReplyState.current;
+      if (user || current.activeId) return sendQuickReply(`قدّم عرض سعر على «${title}»`); // buying opens the order card in place
+      if (current.streaming || current.creating || sending.current) return;
+      const numbered = guestContext.current;
+      guestContext.current = { resourceIds: [listingId] };
+      void current.startConversation(action === "OFFER" ? "قدّم عرض سعر" : "اشتري هذا").finally(() => { guestContext.current = numbered; });
+    };
+    window.addEventListener(LISTING_REQUEST, act);
+    return () => window.removeEventListener(LISTING_REQUEST, act);
+  }, [user?.id, sendQuickReply]);
 
   const retryTurn = async () => {
     if (!failedTurn || sending.current || streaming || !online) return;
