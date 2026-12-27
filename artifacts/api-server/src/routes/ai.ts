@@ -1,3 +1,4 @@
+import { trialEntryTurn } from "../ai/demo-market-turn";
 import { recordListingView } from "../lib/listing-views";
 import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
 import { countAr } from "../lib/arabic-count";
@@ -1323,6 +1324,9 @@ router.post("/ai/preview", async (req, res) => {
     explicitGuestSell && OPEN_GUEST_SELLER_QUESTION.test(message);
   const guestSurface =
     surface ?? (explicitGuestSell && !sellerAdviceQuestion ? "SELL" : undefined);
+  // «أعطني حسابات التجربة» while a live test's entry is open, on Acceptance only (lib/trial-accounts.ts).
+  const trialEntry = !req.actor && message.length < 60 ? await trialEntryTurn(message) : null;
+  if (trialEntry) return sendGuestPreview(res, { body: String((trialEntry.result as { prompt?: unknown }).prompt ?? ""), blocks: [] });
   // Jassim Bird is for accounts only (owner decision 2026-12-21): a visitor gets the free sign-up
   // card and no challenge, campaign or reward content before signing up.
   if (!req.actor && isGuestJassimBirdMessage(message))

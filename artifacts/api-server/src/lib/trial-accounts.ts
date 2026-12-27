@@ -6,6 +6,8 @@
  *     password for these accounts, and none of them has a role.
  *   - A link signs in once, within an hour, and only as a trial account. It is checked again on use, so a
  *     link means nothing on any deployment that is not staging with Whop's Sandbox.
+ *   - For a live test nobody has to hand links over: while `trialEntryUntil` is open, a visitor (or a trial
+ *     person) who asks gets the same links. It ends by itself and takes every trial session with it.
  *   - Whoever is already signed in as themself is not signed out: the link asks for a private window.
  *   - The seller has two demo products, one delivered and one collected; the driver is approved here only
  *     because the account is ours. A real driver still waits for an admin.
@@ -31,10 +33,25 @@ const PRODUCTS = [
   { id: "trial-listing-pickup", photo: "bike", title: "دراجة تُستلم من البائع", category: "sports", jod: 20, fulfilment: "PICKUP" },
 ] as const;
 
+const ENTRY_MAX_MS = 24 * 60 * 60_000;
+/**
+ * DINAR_TRIAL_ENTRY_UNTIL is an end time, never on/off: absent means closed, and so does one that has passed or
+ * is more than a day ahead. The environment is checked three more ways (staging with the provider's Sandbox, the
+ * host's own environment name, the site's address), so a value copied to production opens nothing there.
+ */
+export function trialEntryUntil(now = new Date(), env: Env = process.env): Date | undefined {
+  if (!sandboxPaymentsEnabled(env) || env.RAILWAY_ENVIRONMENT_NAME?.trim().toLowerCase() === "production") return undefined;
+  if (/^https?:\/\/([^/]+\.)?jassimai\.com(:\d+)?(\/|$)/iu.test(env.APP_ORIGIN?.trim() ?? "")) return undefined;
+  const said = env.DINAR_TRIAL_ENTRY_UNTIL?.trim() ?? "";
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?Z$/u.test(said)) return undefined;
+  const left = Date.parse(said) - now.getTime();
+  return left > 0 && left <= ENTRY_MAX_MS ? new Date(said) : undefined;
+}
+
 /** A link's row in `sessions` until it is used. The prefix keeps it apart from every signed-in session. */
 const linkId = (token: string) => createHash("sha256").update(`trial-link:${token}`).digest("hex");
 
-export async function trialSignInLinks(origin: string, now = new Date(), env: Env = process.env): Promise<{ role: string; url: string }[]> {
+export async function trialSignInLinks(origin: string, now = new Date(), env: Env = process.env, until?: Date): Promise<{ role: string; url: string }[]> {
   if (!sandboxPaymentsEnabled(env)) return [];
   await storePhotos();
   return db.transaction(async (tx) => {
@@ -63,7 +80,7 @@ export async function trialSignInLinks(origin: string, now = new Date(), env: En
     const links = [];
     for (const person of TRIAL_PEOPLE) {
       const token = randomBytes(32).toString("base64url");
-      await tx.insert(sessions).values({ id: linkId(token), userId: person.id, expiresAt: new Date(now.getTime() + LINK_MS) });
+      await tx.insert(sessions).values({ id: linkId(token), userId: person.id, expiresAt: new Date(Math.min(now.getTime() + LINK_MS, until?.getTime() ?? Infinity)) });
       links.push({ role: person.role, url: `${origin}/api/auth/trial/${token}` });
     }
     return links;
@@ -77,6 +94,11 @@ export async function spendTrialLink(token: string, now = new Date(), env: Env =
   if (!spent) return undefined;
   const [user] = await db.select().from(users).where(eq(users.id, spent.userId));
   return user;
+}
+/** While the live test's window is open, a trial session ends when it does. */
+export async function endWithTrialEntry(userId: string) {
+  const until = trialEntryUntil();
+  if (until) await db.update(sessions).set({ expiresAt: until }).where(and(eq(sessions.userId, userId), gt(sessions.expiresAt, until)));
 }
 export const isTrialPerson = (userId: string) => IDS.includes(userId);
 
