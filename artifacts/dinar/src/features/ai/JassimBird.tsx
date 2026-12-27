@@ -12,8 +12,9 @@ import "./JassimBird.css";
  * Jassim Bird («جاسم الطائر»): a Jassim Ads campaign format. The server decides everything — who
  * sees a bird, when (one automatic bird per account every 3 hours, counted from when it left), the
  * question, whether an answer is right, and every reward. This file only draws what it is given:
- *   - JassimBirdStrip: the automatic bird for signed-in users, in the page flow above the thread, so
- *     it never covers the composer, the messages or any control; reduced motion stops the flight.
+ *   - JassimBirdStrip: the automatic bird for signed-in users. It flies in its own band above the
+ *     thread with a line in a small cloud, so it never covers a message or a control; a tap opens the
+ *     round in its place. Reduced motion stops the flight.
  *   - BirdSurface: the conversation cards (merchant campaign, product pick, manual list, a round,
  *     Reward Passes, merchant verification).
  */
@@ -25,6 +26,8 @@ export type BirdView = {
   expiresAt: string;
   /** Milliseconds left as the server counted them when it answered; the device clock may differ. */
   msLeft?: number;
+  opened: boolean;
+  invite: string;
   sponsoredLabel: string;
   campaign: { id: string; advertiser: string; productTitle: string; listingId: string };
   message: string;
@@ -481,6 +484,43 @@ export function RewardPassSheet({ rewardId, onClose }: { rewardId: string | null
   );
 }
 
+/**
+ * The bird in flight: the falcon and the cloud from its beak are one button. The band takes its own
+ * height, so nothing under it is covered; the hide button stays still while the bird moves.
+ */
+function FlyingBird({ invite, sponsoredLabel, advertiser, leaving, busy, onOpen, onHide, testId, openTestId, hideTestId }: {
+  invite: string;
+  sponsoredLabel: string;
+  advertiser: string;
+  leaving?: boolean;
+  busy?: boolean;
+  onOpen: () => void;
+  onHide: () => void;
+  testId: string;
+  openTestId: string;
+  hideTestId: string;
+}) {
+  return (
+    <aside className={leaving ? "jb-sky is-leaving" : "jb-sky"} aria-label={`جاسم الطائر — إعلان ${sponsoredLabel} من ${advertiser}`} data-testid={testId} data-state="flying">
+      <div className="jb-path">
+        <button type="button" className="jb-flyer" disabled={busy || leaving} onClick={onOpen} data-testid={openTestId}>
+          <span className="jb-flight" aria-hidden>
+            <JassimFalcon size={84} still={reducedMotion()} />
+          </span>
+          <span className="jb-breath" aria-hidden><i /><i /><i /></span>
+          <span className="jb-cloud">
+            <span className="jb-invite" data-testid="jassim-bird-invite">{invite}</span>
+            <span className="jb-tap"><span className="jb-badge" data-testid="jassim-bird-sponsored">{sponsoredLabel}</span> اضغط على الطائر</span>
+          </span>
+        </button>
+      </div>
+      <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={onHide} data-testid={hideTestId}>
+        <X size={16} aria-hidden />
+      </button>
+    </aside>
+  );
+}
+
 // ─── The automatic bird ──────────────────────────────────────────────────────
 
 type Serve = { status: "SHOW"; bird: BirdView } | { status: "NONE"; reason: string; cooldownUntil?: string; cooldownMsLeft?: number };
@@ -492,6 +532,7 @@ export function JassimBirdStrip() {
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [rewardId, setRewardId] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [opening, setOpening] = useState(false);
   const nextCheck = useRef<number>(0);
   const disabled = useRef(false);
   const timer = useRef<number | undefined>(undefined);
@@ -562,12 +603,18 @@ export function JassimBirdStrip() {
   const left = useCountdown(bird?.expiresAt, bird?.msLeft);
   // An ignored bird leaves when its 60 seconds are over; the server counts the cooldown from then.
   useEffect(() => {
-    if (bird && !outcome && left <= 0) {
+    if (!bird || outcome || opening || left > 0) return;
+    // Never at once: the next check waits at least a second, so no answer can make a tight loop.
+    const gone = () => {
       setBird(null);
-      // Never at once: the next check waits at least a second, so no answer can make a tight loop.
+      setLeaving(false);
       schedule(Date.now(), () => void check());
-    }
-  }, [bird, outcome, left, check, schedule]);
+    };
+    if (bird.opened || reducedMotion()) return gone();
+    setLeaving(true);
+    window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = window.setTimeout(gone, 1100);
+  }, [bird, outcome, opening, left <= 0, check, schedule]);
 
   const leave = (after: number) => {
     setLeaving(true);
@@ -587,6 +634,19 @@ export function JassimBirdStrip() {
     setOutcome(result);
     if (result.outcome !== "WON") leave(reducedMotion() ? 5000 : 4000);
   };
+  const open = async () => {
+    if (!bird || opening) return;
+    setOpening(true);
+    try {
+      setBird(((await api(`/jassim-bird/exposures/${bird.exposureId}/open`, "POST", {})) as { bird: BirdView }).bird);
+    } catch {
+      // It left before the tap arrived, or the network failed: ask again what flies now.
+      setBird(null);
+      schedule(Date.now(), () => void check());
+    } finally {
+      setOpening(false);
+    }
+  };
   const dismiss = async () => {
     if (!bird) return;
     const id = bird.exposureId;
@@ -603,7 +663,10 @@ export function JassimBirdStrip() {
   if (!bird && !rewardId) return null;
   return (
     <>
-      {bird && (
+      {bird && !bird.opened && (
+        <FlyingBird invite={bird.invite} sponsoredLabel={bird.sponsoredLabel} advertiser={bird.campaign.advertiser} leaving={leaving} busy={opening} onOpen={() => void open()} onHide={() => void dismiss()} testId="jassim-bird-sky" openTestId="jassim-bird-open" hideTestId="jassim-bird-dismiss" />
+      )}
+      {bird?.opened && (
         <aside className={leaving ? "jb-strip is-leaving" : "jb-strip"} aria-label={`جاسم الطائر — إعلان ${bird.sponsoredLabel} من ${bird.campaign.advertiser}`} data-testid="jassim-bird-strip" data-mode={bird.mode}>
           <div className="jb-flight" aria-hidden>
             <JassimFalcon size={64} still={reducedMotion()} />
@@ -635,7 +698,7 @@ function takeBirdResume(): string | null {
   }
 }
 
-type GuestTeaser = { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; message: string; signupMessage: string };
+type GuestTeaser = { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; invite: string; message: string; signupMessage: string };
 
 /**
  * Mounted only for a visitor, and only answered when the owner turned DINAR_BIRD_ON_REQUEST on. The
@@ -670,24 +733,20 @@ export function JassimBirdGuestStrip() {
     }
     setAsked(true);
   };
+  if (!asked) {
+    return <FlyingBird invite={teaser.invite} sponsoredLabel={teaser.sponsoredLabel} advertiser={teaser.advertiser} onOpen={tap} onHide={() => setTeaser(null)} testId="jassim-bird-guest" openTestId="jassim-bird-guest-play" hideTestId="jassim-bird-guest-dismiss" />;
+  }
   return (
     <aside className="jb-strip" aria-label={`جاسم الطائر — إعلان ${teaser.sponsoredLabel} من ${teaser.advertiser}`} data-testid="jassim-bird-guest" data-mode="GUEST">
       <div className="jb-flight" aria-hidden>
         <JassimFalcon size={64} still={reducedMotion()} />
       </div>
       <div className="jb-body">
-        {asked ? (
-          <p className="text-sm" data-testid="jassim-bird-guest-signup">
-            {teaser.signupMessage}{" "}
-            <a href="/register" className="font-semibold underline" data-testid="jassim-bird-guest-register">إنشاء حساب مجاني</a>
-          </p>
-        ) : (
-          <button type="button" className="text-start text-sm" onClick={tap} data-testid="jassim-bird-guest-play">
-            <span className="block font-semibold">{teaser.advertiser} — «{teaser.productTitle}»</span>
-            <span className="block">{teaser.rewardLabel}</span>
-            <span className="block text-xs opacity-80">{teaser.sponsoredLabel} · اضغط لتلعب</span>
-          </button>
-        )}
+        <p className="text-sm font-semibold">{teaser.advertiser} — «{teaser.productTitle}»{teaser.rewardLabel ? `: ${teaser.rewardLabel}` : ""}</p>
+        <p className="text-sm" data-testid="jassim-bird-guest-signup">
+          {teaser.signupMessage}{" "}
+          <a href="/register" className="font-semibold underline" data-testid="jassim-bird-guest-register">إنشاء حساب مجاني</a>
+        </p>
       </div>
       <button type="button" className="jb-close" aria-label="إخفاء جاسم الطائر" onClick={() => setTeaser(null)} data-testid="jassim-bird-guest-dismiss">
         <X size={16} aria-hidden />

@@ -128,6 +128,7 @@ try {
     await page.setViewportSize({ width: 1440, height: 900 });
     const [column, composer] = [await box(".ai-thread > div"), await box(".ai-composer-box")];
     assert.ok(column.width <= 781 && Math.abs(column.left + column.width / 2 - composer.left - composer.width / 2) < 12, `one column on a wide screen: ${JSON.stringify({ column, composer })}`);
+    assert.ok((await box(".ai-sidebar-shortcut")).height >= 54, "a sidebar shortcut holds its icon and its name");
     await page.setViewportSize({ width: 390, height: 844 });
     assert.ok((await box(".ai-composer-box")).height < 70, "an empty composer is one line on a phone");
     assert.ok((await box('[data-testid="conversation-thread"]')).height > 844 * 0.66, "two thirds of a phone are for reading");

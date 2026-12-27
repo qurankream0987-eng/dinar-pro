@@ -194,6 +194,7 @@ export type BirdEventType =
   | "MANUAL_LIST"
   | "MANUAL_START"
   | "DISMISS"
+  | "OPEN"
   | "EXPIRE"
   | "ANSWER_WRONG"
   | "ANSWER_CORRECT"
@@ -309,6 +310,11 @@ export function birdMessage(
     parts.push(`الجوائز محدودة: بقي ${remaining} من ${campaign.inventoryTotal}، وتُمنح لأول من يجيب إجابة صحيحة.`);
   }
   return parts.join(" ");
+}
+
+/** What the flying bird says before it is tapped: the advertiser and a surprise, never the prize or its terms. */
+export function birdInvite(facts: { advertiser: string }): string {
+  return `${facts.advertiser} يحضّر لك مفاجأة!`;
 }
 
 // ─── Merchant: drafts, approval, lifecycle ──────────────────────────────────
@@ -1146,6 +1152,9 @@ export type BirdView = {
   expiresAt: string;
   /** Milliseconds left by the server's clock when this view was built; the page counts down from it. */
   msLeft: number;
+  /** False while the bird still flies: its round opens, and its time to answer starts, at the tap. */
+  opened: boolean;
+  invite: string;
   sponsoredLabel: string;
   campaign: { id: string; advertiser: string; productTitle: string; listingId: string };
   message: string;
@@ -1163,6 +1172,10 @@ function questionView(campaign: CampaignRow, stage: number): BirdQuestionView {
   return { stage: clamped, totalStages: stages.length, prompt: current.prompt, hint: current.hint ?? null, claim: false };
 }
 
+/** An automatic bird keeps its first 60 seconds exactly until it is tapped; a tap moves the deadline. */
+const exposureOpened = (exposure: Pick<typeof birdExposures.$inferSelect, "mode" | "shownAt" | "expiresAt">) =>
+  exposure.mode !== "AUTO" || exposure.expiresAt.getTime() - exposure.shownAt.getTime() !== BIRD_AUTO_VISIBLE_MS;
+
 async function viewOf(tx: Tx, exposure: typeof birdExposures.$inferSelect, campaign: CampaignRow, participation: { attemptsUsed: number; stage: number } | null, now: Date): Promise<BirdView> {
   const facts = await subjectFacts(tx, campaign);
   return {
@@ -1170,6 +1183,8 @@ async function viewOf(tx: Tx, exposure: typeof birdExposures.$inferSelect, campa
     mode: exposure.mode as "AUTO" | "MANUAL",
     expiresAt: exposure.expiresAt.toISOString(),
     msLeft: Math.max(0, exposure.expiresAt.getTime() - now.getTime()),
+    opened: exposureOpened(exposure),
+    invite: birdInvite(facts),
     sponsoredLabel: BIRD_SPONSORED_LABEL,
     campaign: { id: campaign.id, advertiser: facts.advertiser, productTitle: facts.productTitle, listingId: campaign.listingId },
     message: birdMessage(campaign, facts),
@@ -1352,7 +1367,7 @@ export async function serveAutomaticBird(input: { userId: string; market: Market
 }
 
 export type BirdGuestServe =
-  | { status: "SHOW"; teaser: { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; message: string; signupMessage: string } }
+  | { status: "SHOW"; teaser: { campaignId: string; advertiser: string; productTitle: string; rewardLabel: string; sponsoredLabel: string; invite: string; message: string; signupMessage: string } }
   | { status: "NONE"; reason: "DISABLED" | "COOLDOWN" | "NO_CAMPAIGN"; cooldownMsLeft?: number };
 
 export const GUEST_BIRD_TAP_MESSAGE = "سجّل مجانًا لتلعب هذا التحدي وتربح جائزته. لن تُحسب عليك أي محاولة، وبعد التسجيل يفتح لك التحدي نفسه.";
@@ -1381,6 +1396,7 @@ export async function serveGuestBird(input: { guestKey: string; market: Market; 
       productTitle: facts.productTitle,
       rewardLabel: rewardLine(campaign),
       sponsoredLabel: BIRD_SPONSORED_LABEL,
+      invite: birdInvite(facts),
       message: birdMessage(campaign, facts),
       signupMessage: GUEST_BIRD_TAP_MESSAGE,
     },
@@ -1505,6 +1521,22 @@ export async function openManualRound(input: { userId: string; campaignIds: stri
     .where(and(eq(birdExposures.userId, input.userId), eq(birdExposures.mode, "MANUAL"), inArray(birdExposures.birdCampaignId, input.campaignIds), isNull(birdExposures.endedAt), gt(birdExposures.expiresAt, input.now ?? new Date())))
     .orderBy(desc(birdExposures.shownAt)).limit(1);
   return row && (await exposureViewFor({ userId: input.userId, exposureId: row.id })) ? row.id : undefined;
+}
+
+/**
+ * The person tapped the flying bird: its round opens with a full 60 seconds to answer. Once per bird:
+ * a second tap, or a repeated request, reads the same round and adds no time.
+ */
+export async function openBird(input: { userId: string; exposureId: string; now?: Date }): Promise<BirdView | null> {
+  const now = input.now ?? new Date();
+  await db.transaction(async (tx: Tx) => {
+    const exposure = await lockedOpenExposure(tx, input.userId, input.exposureId, now);
+    if (exposure.endedAt || exposureOpened(exposure)) return;
+    const expiresAt = new Date(Math.max(now.getTime(), exposure.shownAt.getTime() + 1) + BIRD_AUTO_VISIBLE_MS);
+    await tx.update(birdExposures).set({ expiresAt }).where(eq(birdExposures.id, exposure.id));
+    await recordEvent(tx, { type: "OPEN", birdCampaignId: exposure.birdCampaignId, viewerId: input.userId, dedupKey: exposure.id });
+  });
+  return exposureViewFor(input);
 }
 
 export async function dismissBird(input: { userId: string; exposureId: string; now?: Date }) {
