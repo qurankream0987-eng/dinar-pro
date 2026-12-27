@@ -1574,6 +1574,9 @@ function boundedPositiveInteger(value: string | undefined, fallback: number, max
   return Number.isInteger(parsed) ? Math.max(1, Math.min(maximum, parsed)) : fallback;
 }
 
+/** A question for advice, not a search: «بتنصحني», «شو الأفضل», «أيهم أحسن». */
+const ASKS_ADVICE = /(?:نصح|نصيح|رأيك|رايك|ترشح|بترشح)|(?:شو|ايش|وش|ما|اي|أي|أيهم|ايهم)\s+(?:هو\s+|هي\s+)?(?:ال)?(?:أفضل|افضل|أحسن|احسن|أنسب|انسب)/u;
+
 function modelToolLoopLimits(agentLoop = false) {
   return {
     // G-08: the read-only agent loop may chain up to MAX_AGENT_HOPS reads; otherwise unchanged.
@@ -2422,6 +2425,8 @@ export async function executeModelFallback(
       }
       seenToolCalls.add(signature);
       toolCallCount += 1;
+      // The round after the last allowed read is for the answer: asking for one more read would end without any.
+      if (toolCallCount >= limits.maxToolCalls) loopContext.modelTools = [];
       // Open data about places: names in it are other people's text, so no tool follows it either.
       if (request.name === FIND_PLACES_TOOL.name && placesEnabled(input.market.id)) {
         input.onToolSelected?.(request.name);
@@ -2633,6 +2638,9 @@ export async function executeModelFallback(
     if (partialRead) {
       const note = outcome.reason === "TIMEOUT"
         ? "انتهى وقت الرد قبل اكتماله؛ هذه النتائج التي تحققت منها، ولم أغيّر شيئًا."
+        // A model that still asks for a read in the answer round, where none is offered.
+        : ["MALFORMED", "UNKNOWN_ACTION"].includes(outcome.reason) && toolCallCount >= limits.maxToolCalls
+        ? "توقفت بعد الحد الآمن لخطوات القراءة؛ هذه هي النتائج التي تحققت منها."
         : `${modelFailureMessage(outcome.reason)} وهذه النتائج التي تحققت منها، ولم أغيّر شيئًا.`;
       return {
         tool: readResultTool(partialRead),
@@ -2748,6 +2756,13 @@ export async function executeModelFallback(
     const redisplayed = await redisplayLatestResults(input, directive, outcome.turn.conversationalReply, outcome.replyFiltered);
     if (redisplayed) return redisplayed;
   }
+  // «شو بتنصحني أشتري لابتوب للدراسة؟» with nothing listed: the advice was the question, so it is the answer.
+  if (lastSearchResult && !lastSearchResult.listings.length && ASKS_ADVICE.test(input.message) && outcome.turn.conversationalReply && !outcome.replyFiltered)
+    return adviceTurn(
+      `${outcome.turn.conversationalReply}\n\nلا توجد الآن في جاسم عروض مطابقة لهذا الطلب.${usageNote ? `\n\n${usageNote}` : ""}`,
+      { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "MODEL" },
+      { ownerId: input.actorId },
+    );
   if (lastSearchResult || lastResourceResult) {
     let result = lastSearchResult ?? lastResourceResult!;
     // C12: a model sentence is not a proof that it describes these rows. Identity and money

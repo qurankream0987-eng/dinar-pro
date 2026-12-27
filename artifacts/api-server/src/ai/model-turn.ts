@@ -45,7 +45,7 @@ import {
 } from "./model-gateway";
 import { logger } from "../lib/logger";
 import { withoutModelCardFences } from "./model-card-fences";
-import { mendedReply } from "./broken-answer";
+import { mendedReply, withListLines, withoutStrayScript } from "./broken-answer";
 import type { AiCallRecord } from "../lib/ai-spend";
 import {
   providerDeploymentEnvironment,
@@ -1222,6 +1222,7 @@ export async function interpretWithModel(
     }
     turn.conversationalReply = mended.text;
   }
+  turn.conversationalReply = withListLines(withoutStrayScript(turn.conversationalReply, message));
   // Model text never becomes a commercial card (card engine 1A-3): such blocks become plain code here.
   turn.conversationalReply = withoutPlacesFence(turn.conversationalReply);
   const cards = withoutModelCardFences(turn.conversationalReply);
