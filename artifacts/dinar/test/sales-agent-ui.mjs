@@ -93,6 +93,10 @@ try {
   await shop.getByTestId("negotiation-reopen").click();
   await shop.getByTestId("negotiation-send").waitFor({ timeout: 45_000 });
   assert.equal(await shop.getByTestId("negotiation-reopen").count(), 0, "only the newest review can be acted on");
+  await shop.getByTestId("negotiation-cancel").click();
+  await shop.getByText("أُلغي العرض؛ لم يُرسل شيء للبائع.").first().waitFor();
+  await shop.getByTestId("negotiation-send").waitFor({ state: "detached", timeout: 15_000 });
+  await buyer.say("بدي أقدم عرض 90 دينار على الأول");
   await buyer.say("أؤكد");
   await shop.getByText("أُرسل عرضك للبائع").first().waitFor();
   await shop.getByText("لم يُتفق على سعر بعد").first().waitFor();

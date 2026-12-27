@@ -94,6 +94,33 @@ export function reconcileCompletedTurn(
 }
 
 /**
+ * The page keeps its own copy of the messages while people talk; the server's re-read after each turn
+ * says where an earlier price offer stands now. Only that card's state is taken from it: a cancelled,
+ * sent or passed review never keeps a live button, and nothing else on screen moves.
+ */
+export function withOfferStates(local: AiMessage[], server: AiMessage[] | undefined): AiMessage[] {
+  if (!server?.length) return local;
+  const read = new Map(server.map((message) => [message.id, message]));
+  let changed = false;
+  const next = local.map((message) => {
+    const now = read.get(message.id);
+    if (!now || now === message || now.blocks.length !== message.blocks.length) return message;
+    let moved = false;
+    const blocks = message.blocks.map((block, index) => {
+      const fresh = now.blocks[index];
+      if (block.type !== "SURFACE" || fresh?.type !== "SURFACE" || !block.payload.negotiation || !fresh.payload.negotiation) return block;
+      if (JSON.stringify(block.payload.negotiation) === JSON.stringify(fresh.payload.negotiation)) return block;
+      moved = true;
+      return { ...block, payload: { ...block.payload, negotiation: fresh.payload.negotiation } } as AiUiBlock;
+    });
+    if (!moved) return message;
+    changed = true;
+    return { ...message, blocks };
+  });
+  return changed ? next : local;
+}
+
+/**
  * On stream interruption or error: preserves any valid partial assistant text already streamed
  * instead of silently discarding it; removes only an empty placeholder bubble.
  */
