@@ -1847,7 +1847,7 @@ const MessageTurn = memo(function MessageTurn({
             </Suspense>
           </BlockBoundary>
         )}
-        {assistant && message.receipts?.length ? <ActionReceiptList receipts={message.receipts} /> : null}
+        {assistant && message.receipts?.length ? <ActionReceiptList receipts={message.receipts} onSend={onSend ? (text) => onSend(text) : undefined} /> : null}
         {assistant &&
           (message.body || chip) &&
           !message.id.startsWith("local-assistant") && (

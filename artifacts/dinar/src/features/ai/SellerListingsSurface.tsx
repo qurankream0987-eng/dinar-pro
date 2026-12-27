@@ -15,6 +15,7 @@ import {
 } from "@workspace/api-client-react";
 import { formatMoney } from "@workspace/global";
 import { useAccount } from "@/account/Account";
+import { BirdPromoteButton } from "./JassimBird";
 import { OWN_LISTINGS, type Offer } from "@/lib/marketplace";
 import { Button, buttonClass } from "@/ui/Button";
 import { conversationActionMessage } from "@workspace/api-zod/conversation-runtime";
@@ -297,6 +298,7 @@ export default function SellerListingsSurface({
                     ترويج
                   </Button>
                 )}
+                {offer.status === "PUBLISHED" && <BirdPromoteButton title={offer.title} onSend={onSend} />}
                 {offer.status !== "ARCHIVED" && !MODERATED.has(offer.status) && (
                   <Button
                     size="sm"

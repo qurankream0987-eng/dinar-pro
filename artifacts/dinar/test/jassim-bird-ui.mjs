@@ -169,7 +169,46 @@ async function checkStrip(page, label) {
   return strip;
 }
 
+/** The ways in, with DINAR_BIRD_ON_REQUEST on: the home chip, the sidebar, the hub card and a listing's own button. */
+async function ways() {
+  for (const [name, viewport] of [["phone", MOBILE], ["desktop", DESKTOP]]) {
+    const { context, page } = await open(F.player[name], viewport);
+    const chip = page.getByTestId('button-prompt-العب واربح');
+    await chip.waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(3_000); // the opening splash
+    await shot(page, `bird-ways-home-${name}`);
+    check(`${name}: the home screen offers the bird and fits`, await noOverflow(page));
+    if (viewport.width < 600) await page.getByRole("button", { name: "فتح الشريط الجانبي" }).first().click();
+    const entry = page.getByTestId("nav-jassim-bird");
+    await entry.waitFor({ timeout: 15_000 });
+    await shot(page, `bird-ways-sidebar-${name}`);
+    await entry.click();
+    const hub = page.getByTestId("jassim-bird-hub");
+    await hub.waitFor({ timeout: 30_000 });
+    check(`${name}: the hub has three ways`, (await hub.getByRole("button").count()) === 3);
+    await shot(page, `bird-ways-hub-${name}`);
+    const round = await click(page, hub.getByTestId("jassim-bird-hub-play"));
+    await round.getByTestId("jassim-bird-card-play").waitFor({ timeout: 15_000 });
+    check(`${name}: «العب واربح» opens a round`, true);
+    await context.close();
+  }
+  const { context, page } = await open(F.seller, MOBILE);
+  const mine = await send(page, "اعرض إعلاناتي");
+  const promote = mine.getByTestId("jassim-bird-promote").first();
+  await promote.waitFor({ timeout: 30_000 });
+  await promote.scrollIntoViewIfNeeded();
+  check("seller: my listings fit with the bird's button", await noOverflow(page));
+  await shot(page, "bird-ways-my-listings-phone");
+  const card = await click(page, promote);
+  const merchant = card.getByTestId("jassim-bird-merchant-card");
+  await merchant.waitFor({ timeout: 15_000 });
+  check("seller: one press prepares the campaign, unpaid", (await merchant.getByTestId("jassim-bird-status").getAttribute("data-status")) === "DRAFT");
+  await context.close();
+}
+
 try {
+  if (F.ways) await ways();
+  else {
   // 1. A visitor asks once whether a guest teaser is on (DINAR_BIRD_ON_REQUEST, off here) and sees no bird.
   {
     const { context, page } = await open(null, MOBILE, { visitor: true });
@@ -368,6 +407,7 @@ try {
     check("merchant: no horizontal overflow", await noOverflow(page));
     await shot(page, "bird-merchant-draft-desktop");
     await context.close();
+  }
   }
 } catch (error) {
   report.failure = error instanceof Error ? error.message : String(error);

@@ -2,6 +2,7 @@ import { EmbeddedPayment } from "./EmbeddedPayment";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { Camera, Check, Download, Gift, Pause, Phone, Play, ScanLine, X } from "lucide-react";
+import { useAccount } from "@/account/Account";
 import { Button } from "@/ui/Button";
 import { Sheet } from "@/ui/Sheet";
 import { api } from "@/account/Account";
@@ -75,6 +76,7 @@ export type BirdCardPayload =
   | { kind: "REWARDS"; rewards: RewardRow[] }
   | { kind: "VERIFY"; result?: Check_ }
   | { kind: "STAFF_STATS"; campaigns: StaffCampaign[] }
+  | { kind: "HUB" }
   | { kind: "NOTICE"; text: string };
 
 const reducedMotion = () => typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
@@ -1165,10 +1167,45 @@ function VerifyCard({ initial }: { initial?: Check_ }) {
   );
 }
 
+/** The three ways in, each a sentence the person could have typed. */
+const HUB_WAYS = [
+  { id: "play", label: "العب واربح", hint: "سؤال قصير وجائزة من المتجر", message: "بدي أربح" },
+  { id: "promote", label: "روّج منتجي بالطائر", hint: "سؤال وجائزة من عندك لمن يشاهد منتجك", message: "روّج لمنتجي بالطائر" },
+  { id: "rewards", label: "جوائزي", hint: "جوائزك ورموز استلامها", message: "جوائزي" },
+] as const;
+function BirdHub({ onSend }: { onSend?: Send }) {
+  return (
+    <Shell title="جاسم الطائر" testId="jassim-bird-hub">
+      <ul className="jb-list">
+        {HUB_WAYS.map((way) => (
+          <li key={way.id} className="jb-list-item jb-row">
+            <span className="min-w-0">{way.hint}</span>
+            {onSend && <Button size="sm" variant={way.id === "play" ? "primary" : "secondary"} onClick={() => onSend(way.message)} data-testid={`jassim-bird-hub-${way.id}`}>{way.label}</Button>}
+          </li>
+        ))}
+      </ul>
+    </Shell>
+  );
+}
+
+/** On a seller's own published listing: the bird carries this one. Absent while the switch is off. */
+export function BirdPromoteButton({ title, onSend }: { title: string; onSend?: Send }) {
+  const { birdOnRequest } = useAccount();
+  if (!birdOnRequest || !onSend || !title.trim()) return null;
+  return (
+    <Button size="sm" variant="secondary" onClick={() => onSend(`روّج بالطائر لإعلاني «${title.trim()}»`)} aria-label={`روّج «${title}» بجاسم الطائر`} data-testid="jassim-bird-promote">
+      <JassimFalcon size={18} still />
+      روّج بالطائر
+    </Button>
+  );
+}
+
 export function BirdSurface({ card, onSend }: { card: BirdCardPayload; onSend?: Send }) {
   switch (card.kind) {
     case "MERCHANT":
       return <MerchantCardView initial={card.card} stats={card.stats} send={onSend} />;
+    case "HUB":
+      return <BirdHub onSend={onSend} />;
     case "PICK_LISTING":
       return (
         <Shell title="اختر المنتج لحملة جاسم الطائر" testId="jassim-bird-pick-listing">

@@ -100,6 +100,7 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   Search,
+  Gift,
   ShoppingBag,
   ShoppingCart,
   Store,
@@ -221,6 +222,7 @@ export default function AiPage() {
     marketChosen,
     checkoutEnabled,
     directOrders,
+    birdOnRequest,
     refresh,
     refreshMarkets,
     loading: accountLoading,
@@ -2232,6 +2234,14 @@ export default function AiPage() {
           testId: "nav-my-store",
           onSelect: () => runCommand("متجري"),
         },
+        ...(birdOnRequest
+          ? [{
+              label: "العب واربح",
+              icon: Gift,
+              testId: "nav-jassim-bird",
+              onSelect: () => runCommand("شو أقدر أعمل مع جاسم الطائر؟"),
+            }]
+          : []),
       ]
     : [];
   const openConversationSearch = () => {
