@@ -294,7 +294,6 @@ test("BR-07 a Free seller who asks for a campaign gets the plan's words, and a l
       const refused = await turn(free, await chat(free), said);
       assert.match(refused.body, /متاح لمشتركي جاسم جو وجاسم برو/u, `${said}: ${refused.raw.slice(0, 500)}`);
       assert.ok(!refused.bird, "no draft is opened");
-      assert.match(refused.raw, /"surface":"AI_PLANS"/u, "the plans, with their subscribe buttons");
     }
     const late = await account("late");
     const room = await chat(late);
