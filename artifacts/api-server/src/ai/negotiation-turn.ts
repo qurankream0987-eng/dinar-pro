@@ -27,6 +27,9 @@ import {
 import { priceRepresentationOf } from "@workspace/api-zod/listing-pricing";
 import { confirmPendingAction, createPendingAction, parseCommandNumbers, proposeAction, resolveReference, type ActionReview } from "./action-foundation";
 import { normalizeBuyerText, notice, purchaseReviewTurn } from "./buyer-turn";
+import { ordersAwaitingSeller } from "../lib/direct-orders";
+import { listInquiries } from "../lib/inquiries";
+import { offersAwaiting, readOfferNotices } from "../lib/offer-notices";
 import { hasActiveListingDraft } from "./listing-draft";
 import { directResultIds } from "../lib/complements";
 import { isBareShowNumber, priceProposal } from "./price-proposal";
@@ -50,6 +53,14 @@ const BUYER_OFFER = new RegExp(
   `(?:^|\\s)(?:(?:قدم عرض سعر|قدم عرضا|قدم عرض|اعطيه|اعطيها|عطيه|عطيها|اعطه|عطه|اعرض عليه|اعرض عليها|اعرض علي البائع|اعرض علي البايع|اعرض للبائع|اعرض للبايع|ادفع فيه|تسويه|تسويها|تسويهم|تبيعه|تبيعها|تبيعني|تبيعنيه|تبيعنيها|تخليه|تخليها|يبيعه|يبيعها|يسويها|ينزل|تنزل|بعرض)(?:\\s+(?:لي|له|لها|علي|عليه))?\\s*(?:ب\\s*)?|(?:اخذه|اخذها|اشتريه|اشتريها|ادفع|ادفعله|ادفعلها)(?:\\s+(?:لي|له|لها))?\\s*ب\\s*)${NUMBER}(?=\\s|$)`,
   "u",
 );
+/**
+ * The same offer as people say it: «احكي مع البائع وشوف إذا بينزل لـ 240», «فاوض البائع على 240»,
+ * «بعطيك 30 دينار بالكرسي», «بتبيعها بـ 40؟». «باخذها» and «بدفع» need «بـ» or «فيها», as above.
+ */
+const SPOKEN_OFFER = new RegExp(
+  `(?:^|\\s)و?(?:(?:ب|بي|بت|ي|ت)?(?:نزل|نزلها|نزله|نزلي|نزللي)|(?:ب|با|ا)?عطيك|(?:ب|با)عطيه|(?:ب|با)عطيها|(?:بي|بت)(?:بيع|عطي|خلي|سوي|عمل)(?:ها|ه|ني|لي|لنا|نيها|نيه)?|(?:فاوض|ساوم|كاسر)(?:ه|ها|لي|لك)?|تفاوض)(?:\\s+(?:لي|له|لك|لها|فيه|فيها|عنها|عنه|السعر|سعرها|سعره|معه|معها|مع|البائع|البايع))*\\s+(?:(?:ل|لل|الي|حتي|لحد|علي|ب)\\s*)?${NUMBER}(?=\\s|$)|(?:^|\\s)(?:(?:با|ب)(?:خذ|خد|شتري)(?:ها|ه)|(?:با|ب)دفع(?:لك|له)?)(?:\\s+(?:فيه|فيها|لك|له))?\\s+(?:ب\\s*)${NUMBER}(?=\\s|$)|(?:^|\\s)(?:با|ب)دفع(?:لك|له)?\\s+(?:فيه|فيها)\\s+(?:ب\\s*)?${NUMBER}(?=\\s|$)`,
+  "u",
+);
 /** «اسأل البائع إذا يوافق على 17»: a proposal phrased as a question to the seller. */
 const BUYER_ASK_AT = new RegExp(
   `(?:^|\\s)(?:اسال|اساله|اسالي)(?:\\s+(?:البائع|البايع))?\\s+(?:اذا|لو|هل)\\s+(?:يوافق|يقبل|يرضي|يبيعه|يبيعها|يبيع)\\s+(?:علي|ب)\\s*(?:ب\\s*)?${NUMBER}(?=\\s|$)`,
@@ -71,6 +82,16 @@ const PRICE_UNSUITABLE = /(?:^|\s)(?:السعر|العرض|المبلغ)\s+(?:ل
 const COUNTER_PROMPT = /^(?:(?:اريد|ابي|بدي|ابغي)\s+)?(?:ارسال|ارسل|اعطي|اعطه)?\s*(?:عرض|عرضا)\s+(?:مقابل|مقابلا|مضاد|مضادا)$/u;
 /** «أريد أتفاوض على …», «قدّم عرض سعر», «تفاوض مع البائع»: an intent to negotiate without an amount. */
 const NEGOTIATE_INTENT = /(?:^|\s)(?:اريد|ابي|ابغي|بدي|حاب|ودي)\s+(?:ا|ن)?تفاوض(?:\s|$)|^(?:قدم|قدم لي)\s+عرض\s+سعر(?:\s+علي\s+(?:ال)?(?:اعلان|عرض)\s+رقم\s+\d{1,2})?$|^تفاوض\s+مع\s+(?:البائع|البايع)$/u;
+/** «فاوض البائع», «احكي مع البائع على السعر», «شوف إذا بينزل»: an intent without an amount. */
+const SPOKEN_INTENT = /^(?:(?:ممكن|بدي|اريد|ابي)\s+)?(?:ت|ا)?(?:فاوض|ساوم|كاسر)(?:لي|ه|ها)?(?:\s+(?:لي|مع|البائع|البايع|علي|السعر|سعره|سعرها))*$|(?:^|\s)(?:احكي|كلم|تكلم|حاكي|اسال|شوف)(?:لي)?(?:\s|$).*(?:ينزل|ينزله|ينزلها|علي السعر|بالسعر)(?:\s+(?:شوي|شويه|السعر|سعره|سعرها|لي|اكثر))*$/u;
+/** Agreeing to what is on the table, in the words people use: «اقبل العرض», «موافق على السعر». */
+const ACCEPT_THIS = /^(?:(?:نعم|طيب|تمام|اوكي|خلص|خلاص)\s+)?(?:اقبل|اقبله|بقبل|قبلت|موافق|موافقه|اوافق|بوافق|وافق)\s+(?:(?:علي|ب)\s+)?(?:ال|هال|هذا ال)?(?:عرض|عرضه|عرضها|سعر|سعره|سعرها|مبلغ)(?:\s+(?:هذا|البائع|البايع|المشتري))?$/u;
+const REJECT_THIS = /^(?:(?:لا|طيب)\s+)?(?:ارفض|برفض|رفضت|ما بقبل|لا اقبل|ما اقبل|مش موافق|مو موافق|غير موافق)\s+(?:علي\s+)?(?:ال|هال|هذا ال)?(?:عرض|عرضه|عرضها|سعر|سعره|سعرها|مبلغ)(?:\s+(?:هذا|البائع|البايع|المشتري))?$/u;
+/** «شو في جديد عندي؟», «في جديد؟»: what waits for this person now. */
+const WHATS_NEW = /^(?:(?:شو|وش|ايش|شنو|هل|ما)\s+)?(?:(?:في|فيه|صار)\s+(?:اي\s+)?(?:شي\s+|اشي\s+|شيء\s+)?(?:جديد|تحديثات)(?:\s+(?:عندي|لي|الي|علي\s+(?:اعلاناتي|حسابي|عروضي)))?|(?:هو\s+)?(?:ال)?(?:جديد|تحديثات)\s+(?:عندي|لي|الي|علي\s+(?:اعلاناتي|حسابي|عروضي)))$/u;
+/** «طيب 39 دينار», «40 آخر كلام»: an amount alone, once the opening word and the currency are set aside. */
+const amountAlone = (text: string) =>
+  amountIn(text.replace(/^(?:(?:طيب|اوكي|تمام|لا|خلص|خلاص|يلا|ماشي)\s+)+/u, "").replace(/\s+(?:اخر كلام|اخر شي|اخر سعر|نهائي)$/u, "").replace(/\s*(?:دينار|دنانير|ريال|درهم|جنيه|ليره|jod|kwd)$/u, ""), AMOUNT_ONLY);
 const PRICE_COMPLAINT = new RegExp(`(?:^|\\s)(?:غالي|غاليه|كثير|مبالغ)(?:\\s|$).*?(?:ب\\s*)?${NUMBER}(?=\\s|$)`, "u");
 /** The seller's counter: «قله 8 آخر سعر», «عرض مضاد 8», «8 آخر سعر». */
 const SELLER_COUNTER = new RegExp(
@@ -79,7 +100,7 @@ const SELLER_COUNTER = new RegExp(
 );
 const ACCEPT = /^(?:نعم\s+)?(?:اقبل|اقبله|اقبلها|قبول|موافق|اوافق|قبلت|وافق)(?:\s+(?:علي|على|العرض|عرضه|عرضها|السعر))*(?:\s+\S+)?$/u;
 const REJECT = /^(?:ارفض|ارفضه|ارفضها|رفض|لا اقبل|ما اقبل|ما ابي اقبل)(?:\s+(?:العرض|عرضه|عرضها))*(?:\s+\S+)?$/u;
-const SELLER_LIST = /(?:^|\s)(?:هل\s+)?(?:عندي|وصلني|وصلتني|جاني|جاتني)\s+(?:اي\s+)?عروض(?:\s+(?:اسعار|سعر|جديده|علي اعلاناتي|على اعلاناتي))?(?:\s|$)|(?:^|\s)عروض (?:الاسعار|اسعار) (?:اللي|الي) (?:وصلت|جات|جاتني)|^(?:اعرض|وريني|شوف)\s+عروض\s+(?:السعر|الاسعار|المشترين)$/u;
+const SELLER_LIST = /(?:^|\s)(?:حد|حدا|احد|واحد|مين|شخص|مشتري)\s+(?:عرض|قدم|بعت|بعث|ارسل|حط)\s+(?:(?:لي|الي|علي)\s+)?(?:عرض\s+)?(?:سعر|سعرا|عرض)(?:\s|$)|(?:^|\s)(?:هل\s+)?(?:عندي|وصلني|وصلتني|جاني|جاتني)\s+(?:اي\s+)?عروض(?:\s+(?:اسعار|سعر|جديده|علي اعلاناتي|على اعلاناتي))?(?:\s|$)|(?:^|\s)عروض (?:الاسعار|اسعار) (?:اللي|الي) (?:وصلت|جات|جاتني)|^(?:اعرض|وريني|شوف)\s+عروض\s+(?:السعر|الاسعار|المشترين)$/u;
 const BUYER_LIST = /^(?:اعرض|وريني|شوف)\s+(?:عروضي|عروض اسعاري)$|(?:وش|شو|ايش|شنو|ماذا) صار (?:علي|على|ب|في|مع) (?:عرضي|عروضي)|(?:^|\s)رد البائع(?:\s|$)|حاله عرضي|(?:^|\s)عروضي على الاسعار|(?:^|\s)عروض اسعاري|(?:^|\s)(?:البائع|البايع) (?:رد|وافق|رفض)/u;
 // «قدّم العرض», «ابعث العرض»: submitting the open review, as the review card says «إرسال العرض».
 const CONFIRM = /^(?:نعم|اكيد|اكد|تاكيد|ارسل|ارسله|ارسلها|ارسل العرض|ارسال العرض|قدم العرض|قدمه|قدمها|ابعث العرض|ابعثه|ابعثها|موافق|اوافق|تمام|اوكي|نفذ|اقبل|قبول|ok|yes)(?:\s+(?:علي|على)\s*\d+(?:\.\d+)?)?$/u;
@@ -376,6 +397,7 @@ async function listTurn(input: { conversationId: string; market: Market; actorId
   const views = (await Promise.all(rows.map((row) => negotiationView(row, input.actorId)))).filter((view): view is NonNullable<typeof view> => Boolean(view));
   // A single counter awaiting this buyer is shown as its acceptance review directly.
   if (role === "BUYER" && views.length === 1 && views[0]!.yourTurn) return decisionReview(input, views[0]!.negotiationId, "ACCEPT_NEGOTIATION");
+  if (views.length) await readOfferNotices(input.actorId);
   const prompt = !views.length
     ? role === "SELLER"
       ? "لا توجد عروض أسعار جديدة على إعلاناتك حاليًا."
@@ -397,6 +419,20 @@ async function listTurn(input: { conversationId: string; market: Market; actorId
       prompt,
     },
   };
+}
+
+/** Offers, orders and messages waiting for this person; the offers come as their card. */
+async function whatsNewTurn(input: { conversationId: string; market: Market; actorId: string }): Promise<Turn> {
+  const waiting = await offersAwaiting(input.actorId, input.market);
+  const orders = directOrdersEnabled() ? (await ordersAwaitingSeller(input.actorId, input.market.id)).count : 0;
+  const messages = (await listInquiries(input.actorId, input.market, 50)).filter((row) => row.status === (row.sellerId === input.actorId ? "AWAITING_SELLER" : "AWAITING_BUYER")).length;
+  const other = [
+    ...(orders ? [`${orders === 1 ? "طلب شراء ينتظرك" : `${orders} طلبات شراء تنتظرك`}: اكتب «طلباتي»`] : []),
+    ...(messages ? [`${messages === 1 ? "رسالة تنتظر ردك" : `${messages} رسائل تنتظر ردك`}: اكتب «صندوق الصفقات»`] : []),
+  ].join("، و");
+  if (!waiting.length) return notice(other ? `عندك ${other}. لا توجد عروض أسعار تنتظر ردك.` : "لا جديد الآن: لا عروض أسعار ولا طلبات ولا رسائل تنتظر ردك.");
+  const turn = await listTurn(input, waiting.some((view) => view.role === "SELLER") ? "SELLER" : "BUYER");
+  return other ? { ...turn, result: { ...turn.result, prompt: `${turn.result.prompt ?? ""} وعندك أيضًا ${other}.` } } : turn;
 }
 
 /** Build an owner decision list only from IDs returned by the live D5 business-scope query. */
@@ -687,7 +723,7 @@ export async function executeNegotiationTurn(input: {
         : "لم يُنفَّذ هذا الإجراء بعد؛ ما زال بانتظار تأكيدك («نعم» أو «إلغاء»).");
     if (sendsAmount && (EDIT.test(text) || (edit && edit.amount === undefined)))
       return discussing(set!.id, "اكتب المبلغ الجديد، مثل «خليه 15». العرض الحالي لم يُرسل.");
-    const newAmount = amountIn(text, AMOUNT_ONLY) ?? amountIn(text, SELLER_COUNTER) ?? amountIn(text, AGREE_AT) ?? edit?.amount ?? proposed;
+    const newAmount = amountAlone(text) ?? amountIn(text, SELLER_COUNTER) ?? amountIn(text, AGREE_AT) ?? edit?.amount ?? proposed;
     if (newAmount !== undefined && (action === "SEND_NEGOTIATION_OFFER" || action === "COUNTER_NEGOTIATION")) {
       await db.update(aiResultSets).set({ query: { ...pending, status: "SUPERSEDED", notice: "استُبدل بمبلغ أحدث." } }).where(eq(aiResultSets.id, set!.id));
       if (action === "SEND_NEGOTIATION_OFFER") {
@@ -705,7 +741,7 @@ export async function executeNegotiationTurn(input: {
         return decisionReview(context, target, "COUNTER_NEGOTIATION", newAmount);
       }
     }
-    if (CONFIRM.test(text)) {
+    if (CONFIRM.test(text) || (action === "ACCEPT_NEGOTIATION" && ACCEPT_THIS.test(text))) {
       // «موافق على 8» must name the amount actually on the table.
       const named = text.match(/(?:علي|على)\s*(\d+(?:\.\d+)?)$/u)?.[1];
       if (named !== undefined && action === "ACCEPT_NEGOTIATION") {
@@ -773,6 +809,7 @@ export async function executeNegotiationTurn(input: {
   if (COUNTER_PROMPT.test(text))
     return notice("اكتب المبلغ الذي تعرضه، مثل «عرض مقابل 90». لن يُرسل شيء قبل تأكيدك.");
 
+  if (WHATS_NEW.test(text)) return whatsNewTurn(context);
   if (SELLER_LIST.test(text)) return listTurn(context, "SELLER");
   if (BUYER_LIST.test(text)) return listTurn(context, "BUYER");
 
@@ -871,7 +908,7 @@ export async function executeNegotiationTurn(input: {
     if (edit && edit.amount === undefined && sellerContext !== "AMBIGUOUS")
       return notice("اكتب مبلغ العرض المضاد، مثل «خليه 55». لم يُرسل شيء.");
     const withTerms = text.match(AMOUNT_WITH_TERMS);
-    const counter = amountIn(text, SELLER_COUNTER) ?? amountIn(text, AMOUNT_ONLY) ?? edit?.amount ?? proposed ?? (withTerms ? Number(withTerms[1]) : undefined);
+    const counter = amountIn(text, SELLER_COUNTER) ?? amountAlone(text) ?? edit?.amount ?? proposed ?? (withTerms ? Number(withTerms[1]) : undefined);
     const decision = counter !== undefined ? "COUNTER" : ACCEPT.test(text) ? "ACCEPT" : REJECT.test(text) ? "REJECT" : undefined;
     if (!decision && parseCommandNumbers(text).ordinal !== undefined && sellerContext !== "AMBIGUOUS") {
       const selected = await negotiationForParty(actorId, sellerContext);
@@ -889,13 +926,35 @@ export async function executeNegotiationTurn(input: {
   if (inView && roleOf(inView, actorId) === "BUYER" && effectiveStatus(inView) === "COUNTERED") {
     if (PRICE_UNSUITABLE.test(text)) return notice(UNSUITABLE_PROMPT);
     if (edit && edit.amount === undefined) return notice("اكتب المبلغ الذي تعرضه مقابل عرض البائع، مثل «خليه 45». لم يُرسل شيء.");
-    const named = amountIn(text, AGREE_AT) ?? amountIn(text, ACCEPT_AT) ?? amountIn(text, SELLER_COUNTER) ?? amountIn(text, AMOUNT_ONLY) ?? edit?.amount ?? proposed;
+    const named = amountIn(text, AGREE_AT) ?? amountIn(text, ACCEPT_AT) ?? amountIn(text, SELLER_COUNTER) ?? amountAlone(text) ?? edit?.amount ?? proposed;
     if (named !== undefined)
       return minorOf(named, input.market) === inView.counterAmountMinor
         ? decisionReview(context, inView.id, "ACCEPT_NEGOTIATION")
         : decisionReview(context, inView.id, "COUNTER_NEGOTIATION", named);
     if (ACCEPT.test(text)) return decisionReview(context, inView.id, "ACCEPT_NEGOTIATION");
     if (REJECT.test(text)) return decisionReview(context, inView.id, "REJECT_NEGOTIATION");
+  }
+
+  // «اقبل العرض», «موافق على السعر» with no offer card in view: the one offer waiting for this person.
+  const agrees = ACCEPT_THIS.test(text);
+  if (agrees || REJECT_THIS.test(text)) {
+    const latest = await latestBlockPayload(input.conversationId);
+    // On a message thread or an agreement card the words answer that card.
+    if (!/^(?:INQUIRY|DEAL)_/u.test(String((latest?.payload as { surface?: unknown } | undefined)?.surface ?? ""))) {
+      if (inView && roleOf(inView, actorId) === "BUYER" && effectiveStatus(inView) === "ACCEPTED")
+        return statusTurn(inView.id, actorId, "السعر متفق عليه بالفعل. اكتب «اطلبه» لمراجعة الطلب بهذا السعر.");
+      const waiting = await offersAwaiting(actorId, input.market);
+      if (waiting.length === 1) return decisionReview(context, waiting[0]!.negotiationId, agrees ? "ACCEPT_NEGOTIATION" : "REJECT_NEGOTIATION");
+      if (waiting.length > 1) {
+        const role = waiting.some((view) => view.role === "SELLER") ? "SELLER" : "BUYER";
+        const listed = await listTurn(context, role);
+        return { ...listed, result: { ...listed.result, prompt: `أي عرض تقصد؟ ${listed.result.prompt ?? ""}`.trim() } };
+      }
+      const listingId = /سعر/u.test(text) ? input.focusListingId ?? await focusedListing({ ...context, message: input.message }) : undefined;
+      const listing = listingId ? await marketListing(listingId, input.market) : undefined;
+      if (agrees && listing?.status === "PUBLISHED" && listing.sellerId !== actorId && listing.unitPriceMinor !== null)
+        return notice(`السعر المعلن لـ«${String(listing.data.title ?? "")}» هو ${money(listing.unitPriceMinor, input.market)}. لشرائه بهذا السعر اكتب «اطلبه». لم يُرسل شيء.`);
+    }
   }
 
   if (QUOTE_COST.test(text) && !BEST_PRICE_REQUEST.test(text)) {
@@ -940,7 +999,7 @@ export async function executeNegotiationTurn(input: {
   }
 
   // ── «أريد أتفاوض على …», «قدّم عرض سعر»: guidance, or a quotation request where the listing has no price.
-  if (NEGOTIATE_INTENT.test(text) && amountIn(text, BUYER_OFFER) === undefined) {
+  if ((NEGOTIATE_INTENT.test(text) || SPOKEN_INTENT.test(text)) && amountIn(text, BUYER_OFFER) === undefined && amountIn(text, SPOKEN_OFFER) === undefined) {
     const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
     if (!listingId)
       return notice("على أي إعلان تريد التفاوض؟ ابحث عن المنتج أو الخدمة ثم افتح الإعلان، واكتب «اعرض على البائع …» بالمبلغ أو «اطلب تسعيرة». لم يُرسل شيء.");
@@ -949,13 +1008,20 @@ export async function executeNegotiationTurn(input: {
     if (listing.sellerId === actorId) return notice("هذا إعلانك؛ لا يمكنك التفاوض عليه.");
     if (priceRepresentationOf(listing) === "QUOTE_REQUIRED")
       return bestPriceReview(context, listingId, parseCommandNumbers(input.message).quantity ?? 1);
-    return notice(
+    const asked = notice(
       `يمكنك التفاوض على «${String(listing.data.title ?? "")}»: اكتب المبلغ الذي تعرضه، مثل «اعرض على البائع 85»، أو «اطلب تسعيرة». القرار للبائع، ولن يُرسل شيء قبل تأكيدك.`,
     );
+    // The listing the amount is asked for: «240 دينار» next is an offer on it.
+    return { ...asked, result: { ...asked.result, resourceId: listingId } };
   }
 
   // ── A buyer naming a price on the listing in view.
-  const named = amountIn(text, BUYER_OFFER) ?? amountIn(text, BUYER_ASK_AT) ?? amountIn(text, AGREE_AT) ?? amountIn(text, PRICE_COMPLAINT);
+  const shownNow = await latestBlockPayload(input.conversationId);
+  const shownPayload = (shownNow?.payload ?? {}) as { surface?: unknown; presentation?: unknown; resourceId?: unknown };
+  // «240 دينار» alone is an offer only right after the opened listing, an offer card or the question for its amount.
+  const amountExpected = /(?:دينار|دنانير|ريال|درهم|جنيه|ليره|jod|kwd)$/u.test(text) &&
+    (shownPayload.presentation === "DETAILS" || String(shownPayload.surface).startsWith("NEGOTIATION_") || (shownPayload.surface === "CLARIFY" && typeof shownPayload.resourceId === "string"));
+  const named = amountIn(text, BUYER_OFFER) ?? amountIn(text, SPOKEN_OFFER) ?? (amountExpected && !(await hasActiveListingDraft(input.conversationId)) ? amountAlone(text) : undefined) ?? amountIn(text, BUYER_ASK_AT) ?? amountIn(text, AGREE_AT) ?? amountIn(text, PRICE_COMPLAINT);
   // An amount with no target in a draft in progress is the draft's asking price (listing-draft.ts).
   if (named === undefined && (proposed !== undefined || bareNumber !== undefined) && (await hasActiveListingDraft(input.conversationId)))
     return null;

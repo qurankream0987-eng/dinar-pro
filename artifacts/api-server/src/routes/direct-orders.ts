@@ -1,4 +1,5 @@
 /** The one-card direct order (lib/direct-orders.ts). Every route needs an account and the switch. */
+import { offersAwaiting } from "../lib/offer-notices";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { requireAuth } from "../lib/auth";
@@ -40,6 +41,14 @@ const fail = (status: number, message: string, code: string) => Object.assign(ne
 router.get("/direct-orders/form", open, requireAuth, async (req, res) => {
   const query = FormQuery.parse(req.query);
   res.json(await directOrderForm({ actorId: req.actor!.id, market: await marketFor(req), ...query }));
+});
+
+/** Price offers this person must answer, for the line above the conversation. */
+router.get("/negotiations/awaiting", requireAuth, async (req, res) => {
+  const waiting = await offersAwaiting(req.actor!.id, await marketFor(req));
+  const [latest] = waiting;
+  const amount = latest && (latest.role === "SELLER" ? latest.offerAmount : latest.counterAmount);
+  res.json({ count: waiting.length, latest: latest ? { title: latest.title, role: latest.role, amount: amount ? `${amount} ${latest.currency}` : null } : null });
 });
 
 router.get("/direct-orders/awaiting", open, requireAuth, async (req, res) => {

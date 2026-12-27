@@ -1,0 +1,148 @@
+/**
+ * Bargaining the way people say it, from both sides: the offer, the seller's notice, the counter and the
+ * agreement. Every step still waits for its own confirmation. No model or provider is contacted.
+ */
+import "./listing-photo-shim";
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { db, markets, notificationLog, pool } from "@workspace/db";
+import app from "../src/app";
+import { uploadListingPhoto } from "./listing-photo-fixture";
+import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
+requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
+Object.assign(process.env, { DINAR_DIRECT_ORDERS: "true", DINAR_PUSH: "true" });
+delete process.env.BDINAR_COMMERCE_MODE;
+delete process.env.DINAR_SALES_AGENT;
+
+const server = app.listen(0, "127.0.0.1");
+await new Promise<void>((resolve) => server.once("listening", resolve));
+const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+after(async () => { server.close(); await pool.end(); });
+let ip = 0;
+async function send(path: string, method = "GET", body?: unknown, cookie = "") {
+  const r = await fetch(`${origin}/api${path}`, { method, headers: { "content-type": "application/json", origin, cookie, "X-Forwarded-For": `198.51.8.${(ip++ % 250) + 1}` }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+  const text = await r.text();
+  let data: any;
+  try { data = JSON.parse(text); } catch { /* an event stream */ }
+  return { status: r.status, data, raw: text, text, headers: r.headers, cookie: r.headers.getSetCookie().find((v) => v.startsWith("bdinar_session="))?.split(";")[0] ?? "" };
+}
+async function account(name: string) {
+  await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
+  const phoneNumber = `79${String((Date.now() * 3 + 7907 * ip++) % 10_000_000).padStart(7, "0")}`;
+  const made = await send("/auth/register", "POST", { displayName: name, phoneCountryCode: "+962", phoneNumber, accountCountry: "JO", password: "probe-password-1", confirmPassword: "probe-password-1", acceptTerms: true });
+  assert.equal(made.status, 201, made.text);
+  await send("/account/market", "PATCH", { marketId: "JO" }, made.cookie);
+  return { cookie: made.cookie, id: (made.data.user?.id ?? made.data.id) as string };
+}
+async function chat(cookie: string) {
+  const made = (await send("/ai/conversations", "POST", {}, cookie)).data;
+  const conv = made.id ?? made.conversation?.id;
+  return async (message: string) => {
+    const r = await send(`/ai/conversations/${conv}/turns`, "POST", { message, clientMessageId: randomUUID() }, cookie);
+    const done = r.text.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => { try { return JSON.parse(l.slice(5)); } catch { return {}; } }).find((e: any) => e.type === "complete");
+    const payload = (done?.assistantMessage?.blocks ?? [])[0]?.payload ?? {};
+    return { body: String(done?.assistantMessage?.body ?? ""), n: payload.negotiation ?? {}, payload, raw: r.text };
+  };
+}
+const TOKEN = [...randomUUID().slice(0, 6)].map((char) => "قمزدلفنسعرطبكهوج"[parseInt(char, 16)] ?? "ق").join("");
+async function listing(cookie: string, title: string, unitPrice: string) {
+  const photo = await uploadListingPhoto(`${origin}/api`, cookie);
+  const body = { title: `${title} ${TOKEN}`, description: "منتج للاختبار فقط", category: "أخرى", categoryId: "other", area: "خلدا", city: "عمان", attributes: {}, unitPrice, inventoryMode: "LIMITED", availableQuantity: 5, fulfilmentType: "PICKUP", imageUrl: photo, imageUrls: [], contactSharing: { phone: true, whatsapp: false }, contactPhone: "+962790000321" };
+  const made = await send("/listings", "POST", body, cookie);
+  assert.equal(made.status, 201, made.text);
+  return made.data.id as string;
+}
+/** The buyer opens the listing the way the web card does. */
+async function open(say: Awaited<ReturnType<typeof chat>>, title: string) {
+  const found = await say(`ابحث عن ${title} ${TOKEN}`);
+  const shown = await say("افتح الأول");
+  assert.ok(shown.payload.presentation === "DETAILS" || found.payload.resourceIds?.length === 1, `${found.body} | ${shown.body}`);
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 150));
+const unread = async (id: string) => (await db.select().from(notificationLog).where(eq(notificationLog.userId, id))).filter((row) => !row.readAt).map((row) => row.event);
+
+const seller = await account("بائع الكراسي");
+const buyer = await account("مشتري الكراسي");
+
+test("NS-01 a buyer's offer in everyday words becomes the offer review, and nothing is sent before it", async () => {
+  await listing(seller.cookie, "كنبة", "260.000");
+  const cases: [string, string][] = [
+    ["احكي مع البائع وشوف إذا بينزل لـ 240", "240.000"],
+    ["فاوض البائع على 240", "240.000"],
+    ["بعطيك 230 دينار بالكنبة", "230.000"],
+    ["بتبيعها بـ 235؟", "235.000"],
+    ["باخذها بـ 225.5 دينار", "225.500"],
+    ["240 دينار", "240.000"],
+  ];
+  const wrong: string[] = [];
+  for (const [said, amount] of cases) {
+    const say = await chat(buyer.cookie);
+    await open(say, "كنبة");
+    const answer = await say(said);
+    if (answer.n.action !== "SEND_NEGOTIATION_OFFER" || answer.n.offerAmount !== amount) wrong.push(`${said} → ${answer.n.action} ${answer.n.offerAmount} ${answer.body.slice(0, 160)}`);
+  }
+  assert.deepEqual(wrong, []);
+  const say = await chat(buyer.cookie);
+  await open(say, "كنبة");
+  assert.match((await say("فاوض البائع")).body, /اكتب المبلغ الذي تعرضه/u);
+  assert.equal((await say("طيب 238 دينار")).n.offerAmount, "238.000");
+  assert.equal((await send("/negotiations/awaiting", "GET", undefined, seller.cookie)).data.count, 0);
+});
+
+test("NS-02 the seller hears about the offer, answers in their words, and the buyer agrees", async () => {
+  await listing(seller.cookie, "كرسي مكتب", "45.000");
+  const buy = await chat(buyer.cookie);
+  await open(buy, "كرسي مكتب");
+  assert.match((await (await chat(seller.cookie))("شو في جديد عندي؟")).body, /لا جديد الآن/u);
+  await buy("بعطيك 30 دينار بالكرسي");
+  assert.match((await buy("نعم")).body, /أُرسل عرضك للبائع/u);
+  await settle();
+  assert.deepEqual(await unread(seller.id), ["deal.offer_new"]);
+  const waiting = await send("/negotiations/awaiting", "GET", undefined, seller.cookie);
+  assert.deepEqual([waiting.data.count, waiting.data.latest.role, waiting.data.latest.amount], [1, "SELLER", "30.000 JOD"]);
+
+  for (const said of ["شو في جديد عندي؟", "في حدا عرض علي سعر؟", "في جديد؟"]) {
+    const sell = await chat(seller.cookie);
+    const answer = await sell(said);
+    assert.equal(answer.n.view, "LIST", `${said} → ${answer.body}`);
+    assert.match(answer.body, /30\.000/u);
+  }
+  assert.deepEqual(await unread(seller.id), []);
+  const fresh = await chat(seller.cookie);
+  assert.equal((await fresh("اقبل العرض")).n.action, "ACCEPT_NEGOTIATION");
+  await fresh("إلغاء");
+  const sell = await chat(seller.cookie);
+  await sell("عندي عروض اسعار؟");
+  const counter = await sell("طيب 40 دينار");
+  assert.deepEqual([counter.n.action, counter.n.view], ["COUNTER_NEGOTIATION", "REVIEW"], counter.body);
+  await sell("نعم");
+  await settle();
+  assert.deepEqual(await unread(buyer.id), ["deal.offer_answered"]);
+  assert.equal((await send("/negotiations/awaiting", "GET", undefined, buyer.cookie)).data.latest.role, "BUYER");
+
+  // The buyer comes back later, in another conversation.
+  const later = await chat(buyer.cookie);
+  const agree = await later("موافق على السعر");
+  assert.equal(agree.n.action, "ACCEPT_NEGOTIATION", agree.body);
+  assert.equal((await later("طيب 39 دينار")).n.action, "COUNTER_NEGOTIATION");
+  await later("نعم");
+  const last = await chat(seller.cookie);
+  await last("شو في جديد عندي؟");
+  assert.equal((await last("موافق على السعر")).n.action, "ACCEPT_NEGOTIATION");
+  const agreed = await last("موافق على السعر");
+  assert.equal(agreed.n.status, "ACCEPTED", agreed.body);
+  assert.equal(agreed.n.agreedAmount, "39.000");
+  await settle();
+  const order = await chat(buyer.cookie);
+  await order("وش صار على عرضي؟");
+  assert.doesNotMatch((await order("اطلبه")).body, /لا يوجد سعر/u);
+});
+
+test("NS-03 the same words elsewhere keep their meaning", async () => {
+  const say = await chat(buyer.cookie);
+  assert.notEqual((await say("بدي كرسي بـ 30 دينار")).payload.surface, "NEGOTIATION_REVIEW");
+  const other = await chat((await account("بلا عروض")).cookie);
+  assert.notEqual((await other("اقبل العرض")).payload.surface, "NEGOTIATION_REVIEW");
+});

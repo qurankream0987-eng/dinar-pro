@@ -43,7 +43,7 @@ import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
 import { HeroSponsored, SidebarSponsored, SponsoredStrip } from "@/features/ai/DisplaySponsored";
 import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
-import { NewOrderStrip } from "@/features/ai/DirectOrderCard";
+import { NewOrderStrip, OfferStrip } from "@/features/ai/DirectOrderCard";
 import { DeliveryJobs } from "@/features/ai/OrderCarrier";
 import { JassimBirdGuestStrip, JassimBirdStrip } from "@/features/ai/JassimBird";
 import {
@@ -964,6 +964,7 @@ export default function AiPage() {
   }, [messages.length, visibleMessages.length]);
 
   const refreshConversationData = (conversationId: string) => {
+    void queryClient.invalidateQueries({ queryKey: ["offers-awaiting"] });
     void queryClient.invalidateQueries({
       queryKey: aiQueryKeys().conversations,
     });
@@ -2099,6 +2100,13 @@ export default function AiPage() {
     if (commandTarget({ activeId, loadFailed: detail.isError }) === "CURRENT") void sendMessage(activeId!, value).finally(restore);
     else void startConversation(value, []).finally(restore);
   };
+  // An update opened while the conversation is already on screen arrives as an event: the page does not load again.
+  const [surfaceRequest, setSurfaceRequest] = useState(0);
+  useEffect(() => {
+    const onRequest = () => { ordersEntryHandled.current = false; setSurfaceRequest((n) => n + 1); };
+    window.addEventListener("dinar:open-surface", onRequest);
+    return () => window.removeEventListener("dinar:open-surface", onRequest);
+  }, []);
   useEffect(() => {
     if (ordersEntryHandled.current || accountLoading || identityVerifying || !market || detail.isLoading)
       return;
@@ -2111,6 +2119,8 @@ export default function AiPage() {
       ["sales", "جاسم، أعطني إحصائيات مبيعاتي"],
       ["dues", "اعرض مستحقاتي"],
       ["deals", "اعرض صندوق الصفقات"],
+      ["offers", "شو في جديد عندي؟"],
+      ["orders", "طلباتي"],
     ]);
     const surface = params.get("openSurface") ?? "";
     const inquiryId = params.get("inquiryId")?.trim() ?? "";
@@ -2123,7 +2133,7 @@ export default function AiPage() {
     ordersEntryHandled.current = true;
     if (params.has("openSurface")) window.history.replaceState(null, "", window.location.pathname);
     runCommand(command);
-  }, [accountLoading, identityVerifying, market?.id, detail.isLoading, runCommand]);
+  }, [accountLoading, identityVerifying, market?.id, detail.isLoading, runCommand, surfaceRequest]);
   useEffect(() => {
     if (sellEntryHandled.current || accountLoading || !market || detail.isLoading)
       return;
@@ -3053,6 +3063,7 @@ export default function AiPage() {
                       // Login and registration inside the conversation (approved interface): same ground, sidebar, composer.
                       <AuthPage register={authRoute === "register"} frame="chat" />
                     ) : (<>
+                    {user && <OfferStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs /></>}
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
@@ -3080,7 +3091,8 @@ export default function AiPage() {
             ) : (
               <div className="ai-thread-region">
                 {/* Jassim Bird: signed-in users only, in the page flow so it never covers the composer. */}
-                {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs /></>}
+                {user && <OfferStrip onOpen={runCommand} busy={streaming || !online} />}
+                    {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs /></>}
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                 {/* One paid strip at most: the top bar or one shape of the shelf. */}
