@@ -1848,7 +1848,9 @@ const availableText = (row: OwnedRow) =>
   row.inventoryMode === "UNLIMITED"
     ? "غير محدود"
     : `${Math.max(0, (row.availableQuantity ?? 0) - row.reservedQuantity)} متاح${row.reservedQuantity ? ` (و${row.reservedQuantity} محجوز لطلبات)` : ""}`;
-const STATUS_TEXT: Record<string, string> = { PUBLISHED: "منشور", PAUSED: "موقوف", DRAFT: "مسودة", ARCHIVED: "مؤرشف" };
+const STATUS_TEXT: Record<string, string> = { PUBLISHED: "منشور", PAUSED: "موقوف", DRAFT: "مسودة", ARCHIVED: "مؤرشف", SOLD: "مباع" };
+/** A published listing whose whole stock went is sold: buyers no longer find it. */
+const shownStatus = (row: OwnedRow) => (row.status === "PUBLISHED" && row.inventoryMode === "LIMITED" && (row.availableQuantity ?? 0) <= 0 ? "SOLD" : row.status);
 
 async function ownedRows(market: Market, actorId: string): Promise<OwnedRow[]> {
   return db.select().from(offers).where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), ne(offers.status, "ARCHIVED"))).orderBy(desc(offers.updatedAt)).limit(24);
@@ -1865,16 +1867,16 @@ async function inventoryTurn(input: { conversationId: string; message: string; m
   const prompt = !rows.length
     ? "لا توجد لديك إعلانات في هذا السوق بعد. قل «أبي أبيع …» لتبدأ إعلانًا."
     : target
-      ? `«${String(target.data.title ?? "")}»: ${availableText(target)}. الحالة: ${STATUS_TEXT[target.status] ?? target.status}. الكمية من سجل جاسم؛ لتعديلها قل «عندي 5 قطع».`
+      ? `«${String(target.data.title ?? "")}»: ${availableText(target)}. الحالة: ${STATUS_TEXT[shownStatus(target)] ?? target.status}. الكمية من سجل جاسم؛ لتعديلها قل «عندي 5 قطع».`
       : asksOne && rows.length > 1
         ? `أي منتج تقصد؟ هذه كميات إعلاناتك:\n${rows.map((row, index) => `${index + 1}. «${String(row.data.title ?? "")}» — ${availableText(row)}`).join("\n")}`
-        : `بضاعتك في هذا السوق (${rows.length}):\n${rows.map((row, index) => `${index + 1}. «${String(row.data.title ?? "")}» — ${availableText(row)} — ${STATUS_TEXT[row.status] ?? row.status}`).join("\n")}`;
+        : `بضاعتك في هذا السوق (${rows.length}):\n${rows.map((row, index) => `${index + 1}. «${String(row.data.title ?? "")}» — ${availableText(row)} — ${STATUS_TEXT[shownStatus(row)] ?? row.status}`).join("\n")}`;
   const result = await makeSellerContextResult(context, listings, prompt, target?.id);
   result.result.sellerInsight = SellerBusinessInsight.parse({
     kind: "BUSINESS_SUMMARY",
     topic: "INVENTORY",
     source: "DINAR_ONLY",
-    metrics: shown.map((row) => ({ listingId: row.id, label: String(row.data.title ?? "").slice(0, 250), value: availableText(row), status: row.status })),
+    metrics: shown.map((row) => ({ listingId: row.id, label: String(row.data.title ?? "").slice(0, 250), value: availableText(row), status: shownStatus(row) })),
   });
   return result;
 }

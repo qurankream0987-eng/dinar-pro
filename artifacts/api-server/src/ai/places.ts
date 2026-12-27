@@ -96,6 +96,15 @@ const NEIGHBOURHOODS: Record<string, string[]> = {
 };
 /** Names a user can pick when their device gives no point: the towns, then the capital's neighbourhoods. */
 export const areaChoices = (marketId: string): string[] => [...new Set([...townsOf(marketId), ...(marketId in FILES ? NEIGHBOURHOODS[marketId] ?? [] : [])])].filter((name) => areaCentre(marketId, name)).sort((a, b) => a.localeCompare(b, "ar"));
+/** The area a sentence names («لبيتي بالجبيهة», «موجود بخلدا»); undefined when none is known by name. */
+export function areaIn(marketId: string, message: string): { area: string; city: string } | undefined {
+  const text = ` ${fold(message).replace(/[^\p{L}\p{N}]+/gu, " ")} `;
+  const name = areaChoices(marketId)
+    .filter((choice) => new RegExp(`\\s(?:و|في )?(?:ب|ل|ع|بال|لل|عال|ال)?${fold(choice).replace(/^ال(?=\S{3})/u, "")}\\s`, "u").test(text))
+    .sort((a, b) => Number(townsOf(marketId).includes(a)) - Number(townsOf(marketId).includes(b)) || b.length - a.length)[0];
+  const place = name && placeOfChoice(marketId, name);
+  return place ? { area: place.area, city: place.city } : undefined;
+}
 /** A picked name as a place: the middle of that area. The list offered may be of another market than the account's. */
 export function placeOfChoice(wanted: string, name: string): (Point & { area: string; city: string }) | undefined {
   const marketId = [wanted, ...Object.keys(FILES)].find((id) => areaChoices(id).includes(name));

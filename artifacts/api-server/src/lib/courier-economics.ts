@@ -600,7 +600,7 @@ export async function getCourierCommissionAccount(input: { courierId: string }, 
   };
   const earningsHistory = (historyRows as HistoryRow[]).map(({ receivable, settledAt, settlementMode }) => ({
     orderId: receivable.orderId,
-    orderReference: receivable.orderId.slice(-8).toUpperCase(),
+    orderReference: receivable.orderId.replace(/-/g, "").slice(0, 8).toUpperCase(),
     completedAt: receivable.accruedAt.toISOString(),
     marketId: receivable.marketId,
     agreedFareMinor: receivable.fareMinor,
@@ -640,7 +640,7 @@ export async function getCourierCommissionAccount(input: { courierId: string }, 
   for (const { agreement, completedAt } of zeroRows as { agreement: typeof courierFareAgreements.$inferSelect; completedAt: Date }[])
     earningsHistory.push({
       orderId: agreement.orderId,
-      orderReference: agreement.orderId.slice(-8).toUpperCase(),
+      orderReference: agreement.orderId.replace(/-/g, "").slice(0, 8).toUpperCase(),
       completedAt: completedAt.toISOString(),
       marketId: agreement.marketId,
       agreedFareMinor: agreement.fareMinor,

@@ -91,7 +91,7 @@ export function salesSurface(insight: SellerSalesInsight): ComposedSurfaceInput 
   };
 }
 
-const INVENTORY_STATUS: Record<string, string> = { PUBLISHED: "منشور", PAUSED: "موقوف", DRAFT: "مسودة", ARCHIVED: "مؤرشف" };
+const INVENTORY_STATUS: Record<string, string> = { PUBLISHED: "منشور", PAUSED: "موقوف", DRAFT: "مسودة", ARCHIVED: "مؤرشف", SOLD: "مباع" };
 const BUSINESS_TITLES: Record<SellerBusinessInsight["topic"], string> = {
   INVENTORY: "بضاعتك",
   ORDERS: "طلبات إعلاناتك",

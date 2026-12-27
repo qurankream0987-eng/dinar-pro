@@ -2,6 +2,7 @@ import { Check, PackageCheck, MapPin, X } from "lucide-react";
 import { Button } from "@/ui/Button";
 import { PendingNotice } from "./SmartSurfaces";
 import { CourierCommissionPanel, CourierFareCard } from "./CourierEconomicsSurfaces";
+import { useAccount } from "@/account/Account";
 import { DriverLocationSharingControl } from "./DriverLocationSharingControl";
 
 export { DRIVER_SURFACES, isDriverPayload, type DriverPayload, type DriverSurface } from "./driver-types";
@@ -17,6 +18,7 @@ const REVIEW_STATUS: Record<string, string> = {
 };
 
 export function DriverPanel({ driver, active, activeMarketId, onSend }: { driver: DriverPayload; active: boolean; activeMarketId?: string; onSend?: (text: string) => void }) {
+  const { directOrders } = useAccount();
   const canAct = active && Boolean(onSend);
   return (
     <section className="ai-surface mt-3 max-w-xl rounded-xl border border-border bg-card p-3 text-sm" aria-label="مهام السائق" data-testid="driver-panel" data-view={driver.view}>
@@ -115,7 +117,9 @@ export function DriverPanel({ driver, active, activeMarketId, onSend }: { driver
           ))}
         </ul>
       )}
-      <CourierCommissionPanel active={active} activeMarketId={activeMarketId} />
+      {directOrders
+        ? <p className="mt-3 text-sm text-muted-foreground" data-testid="driver-independent">أنت سائق مستقل: تتفق على أجرتك مع صاحب الطلب وتستلمها منه مباشرة، ولا يأخذ جاسم عمولة.</p>
+        : <CourierCommissionPanel active={active} activeMarketId={activeMarketId} />}
       {driver.actionId && driver.status === "PENDING" && <PendingNotice />}
       {driver.actionId &&
         (driver.status === "PENDING" && canAct ? (
