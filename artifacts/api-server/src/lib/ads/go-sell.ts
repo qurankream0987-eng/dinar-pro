@@ -10,6 +10,7 @@
  * conversation uses when the seller asks for more customers, not a second engine.
  */
 import { and, count, eq, gte, inArray, ne } from "drizzle-orm";
+import { promotableListings } from "../promotions.ts";
 import { db, offers, orderItems, orders, saleReports } from "@workspace/db";
 import {
   DEMAND_PRIVACY_THRESHOLD,
@@ -88,7 +89,9 @@ export async function goSellPlanFor(input: { sellerId: string; market: Market; n
     requireConfirmationForNewSpend: true,
   });
 
-  const scored = scoreGoSellOpportunities(metrics, mandate).slice(0, 3);
+  // Only what the promotion rule accepts now is suggested; null when promotions are off here.
+  const promotable = await promotableListings(input.sellerId, input.market).then((items) => new Set(items.map((item) => item.id)), () => null);
+  const scored = scoreGoSellOpportunities(promotable ? metrics.filter((item) => promotable.has(item.listingId)) : metrics, mandate).slice(0, 3);
   return {
     threshold: DEMAND_PRIVACY_THRESHOLD,
     items: scored.map((item) => ({ ...item, waitingBuyers: waitingByListing.get(item.listingId) ?? null })),

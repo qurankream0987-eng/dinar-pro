@@ -420,7 +420,7 @@ test("TGT-01..05 contextual targeting: relevance first, labelled, organic when n
 test("GSFM-01 Jassim Go Sell for Me in the conversation: honest limits, one campaign card for the listing in view, results per placement", async () => {
   const seller = await account("gsfm");
   const title = `مكنسة دايسون ${run}`;
-  const listingId = await publish(seller, title, "electronics", "إلكترونيات", false);
+  const listingId = await publish(seller, title);
   const buyers = [await account("g1"), await account("g2"), await account("g3")];
   for (const b of buyers) await saveDemandRequest({ buyerId: b.id, market: JO, needText: title, consent: true });
   const created = await request("/ai/conversations", "POST", {}, seller.cookie);
@@ -442,8 +442,8 @@ test("GSFM-01 Jassim Go Sell for Me in the conversation: honest limits, one camp
   // No store yet: honest answer, nothing invented.
   const store = await turn("روّج لمتجري");
   assert.match(store.body, /لا يوجد لديك متجر/);
-  // Results card per placement after a paid campaign. This listing was published without a photo
-  // (for the photo tip above); the sidebar shows one, so the seller adds a photo stored by Jassim first.
+  // Results card per placement after a paid campaign. The sidebar shows the
+  // photo stored by Jassim, here a second one the seller added.
   const added = await uploadListingPhoto(base, seller.cookie);
   const [own] = await db.select({ data: offers.data }).from(offers).where(eq(offers.id, listingId));
   await db.update(offers).set({ data: { ...(own!.data as Record<string, unknown>), imageUrl: added, imageUrls: [added] } }).where(eq(offers.id, listingId));

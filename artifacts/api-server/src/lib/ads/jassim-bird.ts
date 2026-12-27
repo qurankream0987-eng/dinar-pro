@@ -356,6 +356,8 @@ export async function createBirdDraft(input: { actorId: string; market: Market; 
   return db.transaction(async (tx: Tx) => {
     const row = await ownedListing(tx, input.actorId, input.market, input.listingId);
     if (!row) throw new BirdError(404, "NOT_OWNER", "هذا المنتج ليس من منتجاتك في هذا السوق.");
+    const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market as any, tx);
+    if (!eligible.ok) throw new BirdError(409, "NOT_ELIGIBLE", `${eligible.reason}.${eligible.fix ? ` ${eligible.fix}.` : ""}`);
     const id = randomUUID();
     await tx.insert(birdCampaigns).values({
       id,
