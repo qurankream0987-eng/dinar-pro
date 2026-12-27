@@ -1501,7 +1501,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
       if (alert) return alert as never;
       // «روح بِع لي»: the seller's limits and report.
       const { executeSalesAgentTurn } = await import("./sales-agent-turn");
-      const desk = executeSalesAgentTurn({ actorId: context.actorId, message: context.message });
+      const desk = await executeSalesAgentTurn({ actorId: context.actorId, message: context.message, market: context.market });
       if (desk) return desk as never;
       const { executeSellerAnswerTurn } = await import("./listing-fact-question");
       const answered = await executeSellerAnswerTurn({ conversationId: context.conversationId, actorId: context.actorId, market: context.market, message: context.message });

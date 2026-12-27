@@ -46,6 +46,7 @@ import {
   purchaseCommercialProduct,
   reviewCommercialPurchase,
   type CommercialPaymentSource,
+  subscriberDiscountNote,
 } from "../lib/promotions";
 import { isPromotionFeatureEnabled } from "../lib/promotion-policy";
 import {
@@ -68,8 +69,7 @@ import { findOrdinalMention, foldArabicLetters, normalizeDigits, parseResultRefe
 import { accountNeed, savedCardWish, wantsJassimPlan, promotionIntent, type AccountNeed } from "./intent";
 import { aiUsageSummary } from "../lib/ai-usage";
 import { planAdvisorEnabled, planCardForFeature } from "../lib/plan-advisor";
-import { PremiumAdsPlanRequired } from "../lib/premium-ads-gate";
-import { premiumAdsRefusalTurn } from "./premium-ads-turn";
+import { PREMIUM_AD_PRODUCT_TYPES, PREMIUM_ADS_REFUSAL, PremiumAdsPlanRequired, premiumAdsAllowed, subscriberPromotionPrice } from "../lib/premium-ads-gate";
 import { plansCardPrompt, plansCardView, usageCardPrompt, usageCardView, usageProjection } from "./usage-turn";
 import { AI_USAGE_QUESTION, EXTRAS_QUESTION } from "./usage-intent";
 import { listingLimitsEnabled, paidExtrasEnabled, lastUnpaidExtra } from "../lib/paid-extras";
@@ -493,7 +493,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
           ...(state.productType ? { productTypes: [state.productType] } : {}),
         });
         const byId = new Map(products.map((product) => [product.id, product]));
-        payload.products = resourceIds.flatMap((id) => (byId.has(id) ? [commercialProductView(byId.get(id)!, market)] : []));
+        payload.products = await offeredViews(resourceIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), actorId, market);
         if (state.listingId) payload.listing = await listingRef(state.listingId, actorId);
         break;
       }
@@ -508,7 +508,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
             const products = await commercialProducts(market, { productTypes: [...LISTING_PROMOTION_TYPES], categoryId: listing.categoryId });
             const byId = new Map(products.map((product) => [product.id, product]));
             payload.listing = await listingRef(state.listingId, actorId);
-            payload.products = resourceIds.flatMap((id) => byId.has(id) ? [commercialProductView(byId.get(id)!, market)] : []);
+            payload.products = await offeredViews(resourceIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), actorId, market);
             payload.promotionPlan = await promotionPlan(state.listingId, actorId, market, resourceIds.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])), state.goal ?? "VISIBILITY", state.quantity);
           }
         } else if (state.step === "STORE_PLAN" && state.businessId) {
@@ -1275,8 +1275,26 @@ async function unsatisfied(set: StoredSet, actorId: string, market: Market): Pro
 
 // ─── Seller product flows ────────────────────────────────────────────────────
 
+/** The list shows the price this person pays: a subscriber's discount is said where the choice is made, not first in the review. */
+async function offeredViews(products: Awaited<ReturnType<typeof commercialProducts>>, actorId: string, market: Market) {
+  const { subscriberPromotionDiscountBps } = await getCommercialPolicy(market.id);
+  return Promise.all(products.map(async (product) => {
+    const own = await subscriberPromotionPrice(product, actorId, market, subscriberPromotionDiscountBps);
+    const note = subscriberDiscountNote(own, market);
+    return { ...commercialProductView(own, market), ...(note ? { subscriberDiscountNote: note } : {}) };
+  }));
+}
+
+/** A paid service for Go and Pro: the reason and the plans with their subscribe buttons. */
+export function premiumPlansTurn(reason: string, actorId: string, market: Market): Promise<Turn> {
+  return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "AI_PLANS" }, [], `${reason} اشترك من البطاقة ثم أكمل من هنا.`, actorId, market);
+}
+
 async function startProduct(productType: string, message: string, actorId: string, market: Market, sets: StoredSet[], needTitle?: string): Promise<Turn | null> {
   const listings = (await promotableListings(actorId, market));
+  // A subscriber-only product says so at once, with the plans, not after a listing and a price were chosen.
+  if (listings.length && PREMIUM_AD_PRODUCT_TYPES.has(productType) && !(await premiumAdsAllowed(actorId, market)))
+    return premiumPlansTurn(PREMIUM_ADS_REFUSAL.GO_SELL_PAID, actorId, market);
   // «جاسم روح بيع لي تلفوني» from a seller with nothing published yet names a new item: that is a
   // sale to start (the listing draft takes it), not the paid «روح بيع لي» product, which needs a listing.
   if (!listings.length && productType === "DEMAND_CAPTURE" && !needTitle) {
@@ -1360,7 +1378,7 @@ async function resumeTurn(actorId: string, market: Market, item: UnpaidPromotion
   try {
     page = await resumeUnpaid(actorId, market, item);
   } catch (error) {
-    if (error instanceof PremiumAdsPlanRequired) return premiumAdsRefusalTurn(error.feature, "commerce", actorId, market);
+    if (error instanceof PremiumAdsPlanRequired) return premiumPlansTurn(PREMIUM_ADS_REFUSAL[error.feature], actorId, market);
     const status = (error as { status?: unknown }).status;
     if (!(typeof status === "number" && status < 500 && error instanceof Error)) throw error;
     return notice(actorId, `${error.message}. لم يُخصم شيء. لإزالته قل «ألغِ الترويج غير المدفوع».`, market);
@@ -1405,7 +1423,7 @@ async function purchaseReview(productId: string, listingId: string | undefined, 
   try {
     review = await reviewCommercialPurchase({ actorId, market, productId, listingId, budgetMinor });
   } catch (error) {
-    if (error instanceof PremiumAdsPlanRequired) return premiumAdsRefusalTurn(error.feature, "commerce", actorId, market);
+    if (error instanceof PremiumAdsPlanRequired) return premiumPlansTurn(PREMIUM_ADS_REFUSAL[error.feature], actorId, market);
     throw error;
   }
   const view = REVIEW_SURFACE[review.product.productType] ?? "COMMERCIAL_PRODUCT_REVIEW";
@@ -1424,13 +1442,14 @@ async function purchaseReview(productId: string, listingId: string | undefined, 
     status: "PENDING",
   };
   const what = `${review.product.productTypeLabel}${review.listing ? ` لإعلان «${review.listing.title}»` : ""}`;
+  const saving = review.subscriberDiscountNote ? ` (${review.subscriberDiscountNote})` : "";
   // A direct fixed-price product is paid through the collection provider, never from the test balance.
   const paid = await promotionPaymentAvailability(market);
   if (paid.available && (await providerDirectApplies({ market, productId, paymentSource: review.paymentSource }))) {
-    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل التأكيد الموقّع للدفع. اكتب «تأكيد» أو «إلغاء».`;
+    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}${saving}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل التأكيد الموقّع للدفع. اكتب «تأكيد» أو «إلغاء».`;
     return turnFor(state, listingId ? [listingId] : [productId], providerPrompt, actorId, market);
   }
-  const pay = review.paymentSource === "BUNDLE_ENTITLEMENT" ? "باستخدام وحدة من باقتك (دون خصم من الرصيد)" : review.budgetLabel ? `بحجز ميزانية ${review.budgetLabel} من رصيدك` : `بسعر ${review.amountLabel} من رصيدك`;
+  const pay = review.paymentSource === "BUNDLE_ENTITLEMENT" ? "باستخدام وحدة من باقتك (دون خصم من الرصيد)" : review.budgetLabel ? `بحجز ميزانية ${review.budgetLabel} من رصيدك` : `بسعر ${review.amountLabel}${saving} من رصيدك`;
   const prompt = review.sufficient
     ? `راجع ${what} ${pay}. رصيدك بعد التأكيد ${review.balanceAfterLabel}. لن يُفعّل شيء قبل تأكيدك؛ اكتب «تأكيد» أو «إلغاء».`
     : `رصيدك التجاري غير كافٍ لـ${what}: تحتاج إلى شحن ${review.missingLabel} إضافية. قل «اشحن ${review.missingLabel?.split(" ")[0]}» ثم أعد الطلب. لم يتغير شيء.`;

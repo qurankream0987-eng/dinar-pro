@@ -165,6 +165,12 @@ await test("SP-06 Go and Pro only when the gate is on, and closed with its switc
   try {
     assert.equal((await buy("SALES_STORE_WEEK")).data.code, "PREMIUM_ADS_PLAN_REQUIRED");
     assert.equal((await desk()).store, undefined);
+    const conversation = await request("/ai/conversations", "POST", {}, seller!.cookie);
+    for (const [message, says] of [["باقة المتجر", /10 دنانير.*30 دينار.*لمشتركي جاسم جو/u], ["جاسم روح بيع لي", /لمشتركي جاسم جو وجاسم برو/u]] as const) {
+      const turn = await request(`/ai/conversations/${conversation.data.id}/turns`, "POST", { message }, seller!.cookie);
+      assert.match(turn.raw, says, message);
+      assert.match(turn.raw, /"aiPlans"/u, `${message}: the plans, with their buttons`);
+    }
     // A Go subscriber pays the approved price: the general subscriber discount is not taken off it.
     const plan = { id: randomUUID(), pricingVersion: 1 };
     await db.insert(promotionProducts).values({ ...plan, marketId: "JO", name: `Go ${plan.id.slice(0, 8)}`, productType: "DINAR_BUSINESS", placement: "NONE", chargingMode: "SUBSCRIPTION", priceMinor: 7_000, currencyCode: "JOD", durationDays: 30, businessEntitlements: ["AI_USAGE_BUSINESS_GO"], enabled: false } as any);

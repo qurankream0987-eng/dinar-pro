@@ -19,7 +19,7 @@ process.env.DINAR_JASSIM_ADS = "true";
 process.env.DINAR_SALES_AGENT = "true";
 const { default: app } = await import("../src/app");
 const { sellerReply, unitPriceFor } = await import("../src/lib/sales-agent");
-const { sellerWordsFor } = await import("../src/ai/listing-fact-question");
+const { questionParts, sellerWordsFor } = await import("../src/ai/listing-fact-question");
 const { salesAgentIntent } = await import("../src/ai/sales-agent-turn");
 app.locals.conversationModelGateway = {
   async proposeToolCall() {
@@ -109,6 +109,8 @@ await test("SA-01 pure: answers are the seller's own words, or nothing", () => {
   assert.equal(say("هل معها غطاء؟"), "تأتي مع غطاء زجاجي");
   assert.match(say("كم السعر لو أخذت كمية؟")!, /3 قطع.*16 JOD/u);
   for (const question of ["هل هي مقاومة للماء؟", "هل هذه ماكينة؟", "ما عاصمة الأردن؟"]) assert.equal(say(question), undefined, question);
+  assert.deepEqual(questionParts("فيه ضمان وتوصيل؟"), ["فيه ضمان", "توصيل"]);
+  for (const one of ["كم الوزن وزنها كامل؟", "هل فيها واي فاي؟", "هل عليها ضمان؟"]) assert.equal(questionParts(one).length, 1, one);
 });
 
 await test("SA-02 pure: the seller's words open the card; other words do not", () => {
@@ -140,6 +142,8 @@ await test("SA-04 Jassim answers, negotiates down to the limit, and the agreemen
   const warranty = await say("هل عليها ضمان؟");
   assert.match(warranty.body, /ضمان سنة من المحل/u);
   assert.match((await say("هل يوجد توصيل؟")).body, /بدينارين/u);
+  assert.match((await say("فيه ضمان وتوصيل؟")).body, /البائع يقول عن .*ضمان سنة من المحل.*بدينارين/u, "both halves");
+  assert.match((await say("هل معها غطاء ورخصة؟")).body, /مذكور في إعلان .*غطاء زجاجي.*لم يذكر شيئًا عن «رخصه»/u, "the listing's words are not called the seller's, and the open half is named");
   await say("اعرض على البائع 10");
   const first = await say("إرسال العرض");
   assert.deepEqual([negotiationOf(first)?.status, negotiationOf(first)?.counterAmount], ["COUNTERED", "17.500"], first.body);
@@ -211,7 +215,7 @@ await test("SA-08 the seller's card: the report counts what happened, with advic
   assert.equal(opened.blocks.some((block) => block.payload?.advice?.salesAgent === true), true, JSON.stringify(opened).slice(0, 400));
   const desk = await request("/sales-agent", "GET", undefined, seller!.cookie);
   const item = desk.data.items.find((row: any) => row.listingId === id);
-  assert.deepEqual([item.report.questionsAnswered, item.report.questionsOpen, item.report.offersCountered, item.report.offersAccepted, item.report.orders], [2, 1, 2, 1, 2], desk.raw);
+  assert.deepEqual([item.report.questionsAnswered, item.report.questionsOpen, item.report.offersCountered, item.report.offersAccepted, item.report.orders], [4, 1, 2, 1, 2], desk.raw);
   assert.ok(item.report.advice.some((line: string) => line.includes("صور")) && item.report.advice.some((line: string) => line.includes("لم أجد جوابه")));
   for (const person of [buyer!, second!, stranger!]) assert.ok(!desk.raw.includes(person.id));
   // Bounded: after 200 answers the question goes to the seller as before.

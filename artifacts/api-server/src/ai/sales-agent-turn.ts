@@ -4,9 +4,14 @@
  */
 import { randomUUID } from "node:crypto";
 import { normalizeSearch } from "./search-context";
+import type { marketFor } from "../lib/markets";
+import { storePackagePrices } from "../lib/paid-extras";
+import { premiumAdsAllowed } from "../lib/premium-ads-gate";
 import { salesAgentEnabled } from "../lib/sales-agent";
+import { STORE_PACKAGE_LIMIT } from "../lib/sales-store-package";
 import type { ToolResult } from "./tool-registry";
 
+type Market = Awaited<ReturnType<typeof marketFor>>;
 type Turn = { tool: string; version: 1; result: ToolResult };
 /** The buttons on the other «روح بِع لي» cards send exactly this. */
 export const SALES_AGENT_OPEN = "البائع والمسوّق";
@@ -19,8 +24,22 @@ export function salesAgentIntent(message: string): boolean {
   return OPEN.test(text) || PROGRESS.test(text);
 }
 
-export function executeSalesAgentTurn(input: { actorId?: string; message: string }): Turn | null {
+/** «باقة المتجر»: the whole-store package, asked for by its name. */
+const STORE_PACKAGE = /باق[هة]\s+(?:ال)?متجر|(?:لكل|لجميع|كل|جميع)\s+منتجاتي|لمتجري/u;
+
+/** A free account asking for the package: what it is, its two prices and the plans to subscribe, never a form that cannot sell it. */
+async function storePackagePlans(actorId: string, message: string, market: Market): Promise<Turn | null> {
+  if (!STORE_PACKAGE.test(normalizeSearch(message)) || (await premiumAdsAllowed(actorId, market))) return null;
+  const prices = await storePackagePrices(actorId, market);
+  if (!prices.length) return null;
+  const { premiumPlansTurn } = await import("./commerce-turn");
+  return (await premiumPlansTurn(`باقة المتجر: «جاسم روح بِع لي» يعمل على كل منتجاتك المنشورة، حتى ${STORE_PACKAGE_LIMIT} منتجًا، بدفعة واحدة (${prices.join("، أو ")}). وهي لمشتركي جاسم جو وجاسم برو.`, actorId, market)) as Turn;
+}
+
+export async function executeSalesAgentTurn(input: { actorId?: string; message: string; market?: Market }): Promise<Turn | null> {
   if (!salesAgentEnabled() || !salesAgentIntent(input.message)) return null;
+  const plans = input.actorId && input.market ? await storePackagePlans(input.actorId, input.message, input.market) : null;
+  if (plans) return plans;
   return {
     tool: "salesAgent",
     version: 1,
