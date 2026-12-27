@@ -173,13 +173,24 @@ function HeroCarousel({ onScreen }: { onScreen?: OnScreen }) {
   );
 }
 
+type SidebarProps = {
+  conversationId?: string;
+  refreshKey?: string;
+  onScreen?: OnScreen;
+  /** The wide layout's sidebar is folded away. */
+  collapsed?: boolean;
+  /** Opens the product inside the conversation; a store keeps its own page. */
+  onOpenListing?: (listingId: string, label: string) => void;
+};
+
 /**
- * Sidebar ad space (owner design, 2026-11-27): one card at a time with the product photo, the price and
- * a call to action, rotating through up to three ranked ads (dots). The server ranks; the first card
- * is always the most relevant one. With an open conversation the server shows only ads related to it.
+ * Sidebar ad space (owner design, 2026-12-27): one fixed card above the account with the product photo,
+ * the price and the city, rotating through up to three ranked ads (dots). The server ranks; the first
+ * card is always the most relevant one. With an open conversation it shows only ads related to it.
  */
-export function SidebarSponsored(props: { conversationId?: string; refreshKey?: string; onScreen?: OnScreen } = {}) {
-  // Asked for (and so counted as shown) only on a screen wide enough to show it: `xl` below.
+export function SidebarSponsored({ collapsed, ...props }: SidebarProps = {}) {
+  // Asked for (and so counted as shown) only while the sidebar is on the screen: the phone's drawer
+  // mounts it when opened, and the wide sidebar can be folded.
   const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(WIDE).matches);
   useEffect(() => {
     const screen = window.matchMedia(WIDE);
@@ -187,11 +198,11 @@ export function SidebarSponsored(props: { conversationId?: string; refreshKey?: 
     screen.addEventListener("change", changed);
     return () => screen.removeEventListener("change", changed);
   }, []);
-  return wide ? <SidebarCarousel {...props} /> : null;
+  return wide && collapsed ? null : <SidebarCarousel {...props} />;
 }
-const WIDE = "(min-width: 1280px)";
+const WIDE = "(min-width: 1024px)";
 
-function SidebarCarousel({ conversationId, refreshKey, onScreen }: { conversationId?: string; refreshKey?: string; onScreen?: OnScreen }) {
+function SidebarCarousel({ conversationId, refreshKey, onScreen, onOpenListing }: SidebarProps) {
   const placement = usePlacement("SIDEBAR", conversationId, refreshKey, onScreen);
   const { context } = placement;
   const cards = slides(placement.cards);
@@ -207,24 +218,27 @@ function SidebarCarousel({ conversationId, refreshKey, onScreen }: { conversatio
   if (!cards.length) return null;
   const card = cards[index % cards.length]!;
   return (
-    <aside className={`mx-3 mb-3 hidden rounded-xl border border-amber-300/60 p-3 xl:block ${commerceV2Ui ? "glass-card" : "bg-card"}`} aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context} {...touch}
+    <aside className={`mt-2 shrink-0 rounded-2xl border border-amber-300/60 p-2.5 ${commerceV2Ui ? "glass-card" : "bg-card"}`} aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context} {...touch}
       onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)} onFocus={() => setPaused(true)} onBlur={() => setPaused(false)}>
-      <Link href={card.path} className="block space-y-2" data-testid="sidebar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} data-slot={card.slot} onClick={() => recordClick("SIDEBAR", card)}>
-        <span className="flex items-start justify-between gap-2">
+      <Link href={card.path} className="flex items-center gap-3" data-testid="sidebar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} data-slot={card.slot} onClick={(event) => {
+        recordClick("SIDEBAR", card);
+        if (card.kind === "STORE" || !onOpenListing || event.ctrlKey || event.metaKey || event.shiftKey) return;
+        event.preventDefault();
+        onOpenListing(card.listingId, card.label);
+      }}>
+        <span className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-muted" data-testid="sidebar-sponsored-image">{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
+        <span className="min-w-0 flex-1 space-y-0.5">
           <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{card.label}</span>
-        </span>
-        <span className="flex items-center gap-3">
-          <span className="h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-muted" data-testid="sidebar-sponsored-image">{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
-          <span className="min-w-0 space-y-1">
-            <strong className="block truncate text-sm">{card.title}</strong>
-            {card.kind === "STORE" ? <span className="block text-xs text-muted-foreground">متجر على جاسم</span> : card.price && <span dir="ltr" className="num block text-sm font-semibold text-amber-700">{card.price} {card.currency}</span>}
-            {card.kind !== "STORE" ? <OfferLine offer={card.offer} /> : null}
-            <span className="inline-flex h-7 items-center rounded-full bg-amber-400 px-2.5 text-[11px] font-semibold text-amber-950">{card.kind === "STORE" ? "زيارة المتجر" : "عرض التفاصيل"}</span>
+          <strong className="block truncate text-sm">{card.title}</strong>
+          <span className="block truncate text-xs text-muted-foreground">
+            {card.kind === "STORE" ? "متجر على جاسم" : card.price ? <span dir="ltr" className="num font-semibold text-amber-700">{card.price} {card.currency}</span> : "السعر بالاتفاق"}
+            {card.city ? ` · ${card.city}` : ""}
           </span>
+          {card.kind !== "STORE" ? <OfferLine offer={card.offer} className="truncate" /> : null}
         </span>
       </Link>
       {cards.length > 1 && (
-        <div className="-mb-2 flex items-center justify-center" data-testid="sidebar-sponsored-dots">
+        <div className="-mb-2.5 flex items-center justify-center" data-testid="sidebar-sponsored-dots">
           {cards.map((item, i) => (
             <button key={`${item.kind}-${item.listingId}`} type="button" className="grid w-6 place-items-center" aria-label={`الإعلان ${i + 1} من ${cards.length}`} aria-current={i === index % cards.length} onClick={() => setIndex(i)}>
               <span aria-hidden className={`h-2 w-2 rounded-full ${i === index % cards.length ? "bg-amber-500" : "bg-muted-foreground/30"}`} />

@@ -83,7 +83,7 @@ export type CampaignItemRequest = { productId: string; days?: number };
 /** Where each placement appears, in the seller's words (shown in the card). */
 export const PLACEMENT_WHERE: Record<string, string> = {
   HERO: "الشريط الإعلاني الرئيسي أعلى الصفحة",
-  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي (على الشاشات العريضة فقط، لا على الهاتف)",
+  SIDEBAR: "المساحة الإعلانية في الشريط الجانبي (على الكمبيوتر، وعلى الهاتف عند فتح القائمة)",
   TOP_BAR: "الشريط الإعلاني فوق المحادثة",
   FEATURED: "بطاقات المنتجات المميزة في قسم الإعلانات",
   VIP: "أولوية في الخانات الممولة (الرئيسي والجانبي والبحث)",
