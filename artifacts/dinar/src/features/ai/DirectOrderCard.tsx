@@ -7,7 +7,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Copy, Minus, Phone, Plus, ShoppingBag, X } from "lucide-react";
+import { Copy, HandCoins, Minus, Phone, Plus, ShoppingBag, X } from "lucide-react";
 import { toast } from "sonner";
 import { getGetOrderQueryKey, getGetOrdersQueryKey } from "@workspace/api-client-react";
 import { api } from "@/account/Account";
@@ -402,6 +402,25 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
       ))}
       <p className="text-xs text-muted-foreground">رقم الطلب <span dir="ltr" className="num">{order.reference}</span> · الدفع بين المشتري والبائع مباشرة.</p>
     </Frame>
+  );
+}
+
+/** One line above the conversation while a price offer waits for this person's answer. */
+export function OfferStrip({ onOpen, busy }: { onOpen: (message: string) => void; busy: boolean }) {
+  const waiting = useQuery<{ count: number; latest: { title: string; role: "BUYER" | "SELLER"; amount: string | null } | null }>({ queryKey: ["offers-awaiting"], queryFn: () => api("/negotiations/awaiting"), staleTime: 20_000, refetchInterval: 60_000, retry: false });
+  const latest = waiting.data?.latest;
+  if (!latest) return null;
+  const { count } = waiting.data!;
+  const heading = count > 1 ? `${count} عروض أسعار تنتظر ردك` : latest.role === "BUYER" ? "البائع ردّ على عرضك" : latest.amount ? "وصلك عرض سعر" : "مشترٍ يسأل عن أفضل سعر";
+  return (
+    <aside aria-label="عرض سعر ينتظر ردك" data-testid="offer-strip" className="mx-auto mb-2 flex w-[calc(100%-1.5rem)] max-w-3xl items-center gap-3 rounded-2xl border border-border bg-card p-3 text-start text-card-foreground">
+      <HandCoins size={20} className="shrink-0 text-primary" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-semibold">{heading}</p>
+        <p className="truncate text-xs leading-5 text-muted-foreground">{latest.title}{count === 1 && latest.amount ? <> · <span className="num">{latest.amount}</span></> : null}</p>
+      </div>
+      <button type="button" disabled={busy} onClick={() => onOpen("شو في جديد عندي؟")} data-testid="offer-strip-open" className="min-h-11 shrink-0 rounded-xl bg-primary px-4 text-sm font-semibold text-primary-foreground disabled:opacity-60">افتحه</button>
+    </aside>
   );
 }
 

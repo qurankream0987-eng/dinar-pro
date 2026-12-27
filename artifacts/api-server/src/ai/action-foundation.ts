@@ -66,6 +66,7 @@ import {
   resolveCommercialUnitPrice,
   roleOf,
 } from "../lib/negotiations";
+import { notifyOfferParty } from "../lib/offer-notices";
 import { answerForSeller } from "../lib/sales-agent";
 import {
   directPurchaseAllowed,
@@ -783,6 +784,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     execute: async ({ actorId, market, resourceId, values }) => {
       const negotiation = await openNegotiation({ buyerId: actorId, listingId: resourceId, amountMinor: Number(values.amountMinor), quantity: Number(values.quantity), market });
       const sellerReply = await answerForSeller(negotiation.id, market);
+      if (!sellerReply) notifyOfferParty("deal.offer_new", negotiation.sellerId);
       return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
@@ -815,6 +817,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
         market,
       });
       const sellerReply = await answerForSeller(negotiation.id, market);
+      if (!sellerReply) notifyOfferParty("deal.offer_new", negotiation.sellerId);
       return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
@@ -834,6 +837,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     execute: async ({ actorId, market, resourceId, values, expected }) => {
       const negotiation = await decideNegotiation({ actorId, negotiationId: resourceId, decision: "COUNTER", amountMinor: Number(values.amountMinor), market, expectedVersion: Number(expected.version) });
       const sellerReply = negotiation.buyerId === actorId ? await answerForSeller(negotiation.id, market) : null;
+      if (!sellerReply) notifyOfferParty(negotiation.buyerId === actorId ? "deal.offer_new" : "deal.offer_answered", otherParty(negotiation, actorId));
       return { negotiationId: negotiation.id, status: negotiation.status, ...(sellerReply ? { sellerReply } : {}) };
     },
   },
@@ -850,6 +854,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     ],
     execute: async ({ actorId, market, resourceId, expected }) => {
       const negotiation = await decideNegotiation({ actorId, negotiationId: resourceId, decision: "ACCEPT", market, expectedVersion: Number(expected.version) });
+      notifyOfferParty("deal.offer_answered", otherParty(negotiation, actorId));
       return { negotiationId: negotiation.id, status: negotiation.status };
     },
   },
@@ -862,6 +867,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
     reviewLines: (snapshot, _input, market) => [`المبلغ المعروض: ${money(snapshot.unitPriceMinor, market)}`, "يُغلق عرض السعر دون أي طلب"],
     execute: async ({ actorId, market, resourceId, expected }) => {
       const negotiation = await decideNegotiation({ actorId, negotiationId: resourceId, decision: "REJECT", market, expectedVersion: Number(expected.version) });
+      notifyOfferParty("deal.offer_answered", otherParty(negotiation, actorId));
       return { negotiationId: negotiation.id, status: negotiation.status };
     },
   },
@@ -981,6 +987,8 @@ async function readNegotiationSnapshot(actorId: string, negotiationId: string, t
     negotiationRole: role,
   };
 }
+
+const otherParty = (row: { buyerId: string; sellerId: string }, actorId: string) => (row.buyerId === actorId ? row.sellerId : row.buyerId);
 
 function negotiationTurnAllowed(role?: "BUYER" | "SELLER") {
   return (snapshot: ServerSnapshot) => {

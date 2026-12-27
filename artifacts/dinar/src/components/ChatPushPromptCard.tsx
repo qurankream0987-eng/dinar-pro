@@ -119,11 +119,16 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
     setVisible(false);
   }
 
+  function openLink(link: string) {
+    setLocation(link);
+    if (link.startsWith("/ai")) window.dispatchEvent(new Event("dinar:open-surface"));
+  }
+
   function handleOpenNotice() {
     const link = notice?.link;
     setNotice(null);
     if (link) {
-      setLocation(safeDeepLink(link));
+      openLink(safeDeepLink(link));
     }
   }
 
@@ -133,7 +138,7 @@ export function ChatPushPromptCard({ userId }: { userId: string }) {
       return { count: Math.max(0, prev.count - 1), items: nextItems };
     });
     void api("/push/updates/read", "POST", { ids: [item.id] }).catch(() => {});
-    setLocation(safeLink);
+    openLink(safeLink);
   }
 
   async function handleDismissAllUpdates() {
