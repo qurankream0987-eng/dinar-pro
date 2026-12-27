@@ -68,8 +68,10 @@
 .jb-answer { display: flex; gap: 8px; align-items: center; }
 .jb-answer.is-compact .jb-input { min-height: 36px; }
 .jb-input {
+  /* The field takes what the button leaves; its own default width pushed «إرسال» off a phone card. */
+  width: 0;
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 40px;
   border: 1px solid hsl(var(--border));
   border-radius: 10px;
