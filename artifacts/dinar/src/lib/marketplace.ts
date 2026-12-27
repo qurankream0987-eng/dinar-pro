@@ -158,7 +158,8 @@ export function stockOf(o: Pick<Listing, "inventoryMode" | "availableQuantity" |
 }
 
 export const placeOf = (o: { city?: string; area?: string }) =>
-  [o.city, o.area].filter((p) => p && p.trim()).filter((p, i, all) => all.indexOf(p) === i).join("، ");
+  // An area may already name its city («خلدا، عمان»); each name is shown once.
+  [...new Set([o.city, o.area].flatMap((p) => (p ?? "").split(/[،,]/u)).map((p) => p.trim()).filter(Boolean))].join("، ");
 
 /* ---------------- Orders -------------------------------------------------------------- */
 

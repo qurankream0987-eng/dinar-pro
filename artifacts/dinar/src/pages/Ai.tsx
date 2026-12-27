@@ -41,7 +41,7 @@ import {
 } from "@/features/ai/ConversationHistory";
 import { retireWelcomeKey } from "@/features/ai/WelcomeSponsored";
 import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
-import { HeroSponsored, SidebarSponsored, SponsoredStrip } from "@/features/ai/DisplaySponsored";
+import { HeroSponsored, SidebarSponsored, SponsoredStrip, useAdTurn } from "@/features/ai/DisplaySponsored";
 import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
 import { NewOrderStrip, OfferStrip } from "@/features/ai/DirectOrderCard";
 import { DeliveryJobs } from "@/features/ai/OrderCarrier";
@@ -433,6 +433,7 @@ export default function AiPage() {
   const activeConversation = detail.data;
   const messages = localMessages ?? activeConversation?.messages ?? [];
   // What the ads read: the newest results on screen (their words, their listings, and whether an ad is among them).
+  const adTurn = useAdTurn(activeId ?? undefined);
   const onScreen = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1)
       for (const block of messages[index]!.blocks ?? []) {
@@ -3138,8 +3139,8 @@ export default function AiPage() {
                     {user && directOrders && <><NewOrderStrip onOpen={runCommand} busy={streaming || !online} /><DeliveryJobs /></>}
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
-                {/* One paid strip at most: the top bar or one shape of the shelf. */}
-                <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} />
+                {/* One paid strip at most: the top bar or one shape of the shelf. It waits while the bird is out. */}
+                {adTurn.strip && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onNone={() => adTurn.onEmpty("STRIP")} />}
                 <div
                   ref={conversationViewportRef}
                   role="log"
@@ -3201,7 +3202,7 @@ export default function AiPage() {
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
                   >
-                    <HeroSponsored onScreen={onScreen} />
+                    {adTurn.hero && <HeroSponsored onScreen={onScreen} onEmpty={() => adTurn.onEmpty("HERO")} />}
                     {hasOlderMessages && (
                       <button
                         type="button"

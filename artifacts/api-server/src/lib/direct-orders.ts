@@ -7,6 +7,7 @@
  * checkout, the place from lib/delivery, the payment steps from lib/deal-payments and the handover
  * from lib/order-closure. Jassim takes no money: cash on handover, or the seller's own CliQ.
  */
+import { placeLine } from "../ai/places";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { checkoutRequests, db, offers, orders, orderFulfillments, transactionLocations, users } from "@workspace/db";
 import { acceptedPaymentsOf } from "./accepted-payments";
@@ -104,7 +105,7 @@ export async function directOrderForm(input: { actorId: string; listingId: strin
       fulfilment: found.fulfilment,
       // The seller's own words on area and fee (the description's delivery line); never part of the total.
       deliveryNote: found.fulfilment === "DELIVERY" ? /^التوصيل: (.{1,160})$/mu.exec(String(found.data.description ?? ""))?.[1] ?? null : null,
-      pickupPlace: [found.data.area, found.data.city].filter((part) => typeof part === "string" && part).join("، ") || null,
+      pickupPlace: placeLine(found.data.area, found.data.city) || null,
       options: found.agreedQuantity !== null ? [] : offeredGroups(listingOptionsOf(found.data)),
     },
     payments: found.payments.map((code) => ({ code, label: DIRECT_PAYMENT_LABEL[code] })),
