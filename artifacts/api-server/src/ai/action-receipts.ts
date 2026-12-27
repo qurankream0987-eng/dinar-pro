@@ -9,6 +9,7 @@
  */
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { aiResultSets, db, markets, negotiations, offers, orders, paymentIntents } from "@workspace/db";
+import { effectiveStatus } from "../lib/negotiations";
 import { pendingActionLapsed } from "./action-foundation";
 
 /** PROPOSED: suggested, nothing opened. The rest are read from the ledger, never from a claim. */
@@ -136,6 +137,13 @@ const ACTION_NOUNS: Record<string, string> = {
 };
 const FAILED_OUTCOMES: Record<string, NonNullable<ActionReceiptView["outcome"]>> = { REJECTED: "REJECTED", CANCELLED: "CANCELLED", EXPIRED: "EXPIRED", SUPERSEDED: "SUPERSEDED" };
 const AWAITS_OTHER_PARTY = new Set(["SEND_NEGOTIATION_OFFER", "REQUEST_BEST_PRICE", "COUNTER_NEGOTIATION"]);
+/** After the other side decided, the step no longer says the decision is awaited. */
+const NEGOTIATION_SETTLED: Record<string, string> = {
+  ACCEPTED: "تم الاتفاق على السعر بعد هذه الخطوة.",
+  REJECTED: "انتهى التفاوض بالرفض؛ لم يُتفق على سعر.",
+  WITHDRAWN: "سُحب العرض؛ لم يُتفق على سعر.",
+  EXPIRED: "انتهت صلاحية التفاوض.",
+};
 const MAX_FAILURE = 240;
 
 export type ReceiptFacts = {
@@ -153,6 +161,8 @@ export type ReceiptFacts = {
   orderId?: string;
   /** «روح بِع لي»: Jassim answered this offer for the seller in the same step. */
   sellerReply?: unknown;
+  /** Where the negotiation this step belongs to stands now; the step itself is history. */
+  negotiationStatus?: string;
   resource?: string;
   currency?: { code: string; scale: number };
   now: Date;
@@ -200,6 +210,7 @@ export function describeReceipt(facts: ReceiptFacts): ActionReceiptView {
         paymentState === "AWAITING_CONFIRMATION" ? "الدفع بانتظار التأكيد؛ لم يُستلم أي مبلغ بعد."
           : paymentState === "SIMULATED_CAPTURED" ? "هذه محاكاة؛ لم تُحصَّل أموال حقيقية."
             : facts.sellerReply === "ACCEPT" ? "تم الاتفاق على هذا السعر؛ راجع الطلب من البطاقة."
+            : AWAITS_OTHER_PARTY.has(facts.action) && facts.negotiationStatus && NEGOTIATION_SETTLED[facts.negotiationStatus] ? NEGOTIATION_SETTLED[facts.negotiationStatus]
             : facts.sellerReply === "COUNTER" ? "ردّ البائع بسعر مقابل؛ القرار لك."
             : AWAITS_OTHER_PARTY.has(facts.action) ? "القرار للطرف الآخر؛ لم يُتفق على سعر بعد."
               : facts.action === "ACCEPT_NEGOTIATION" ? "يمكن للمشتري مراجعة الطلب بالسعر المتفق عليه."
@@ -271,7 +282,7 @@ async function loadReceiptRecords(rows: ReceiptRow[], actorId: string): Promise<
   // its party checked, so the listing ids come from two rounds: the ledger's own, then the negotiation's.
   const negotiationIds = [
     ...rows.filter((row) => NEGOTIATION_TARGETS.has(action(row))).map(targetOf),
-    ...rows.filter((row) => action(row) === "ACCEPT_NEGOTIATION").map((row) => queryOf(row).result?.negotiationId),
+    ...rows.filter((row) => action(row) === "ACCEPT_NEGOTIATION" || AWAITS_OTHER_PARTY.has(action(row))).map((row) => queryOf(row).result?.negotiationId),
   ].filter(isUuid);
   const directListingIds = rows.filter((row) => LISTING_TARGETS.has(action(row))).map(targetOf).filter(isUuid);
   // An empty id list is skipped rather than sent: `inArray(col, [])` is not valid SQL.
@@ -325,8 +336,10 @@ function receiptViewOf(row: ReceiptRow, records: ReceiptRecords, lapsed?: boolea
   const acceptedId =
     action !== "ACCEPT_NEGOTIATION" ? undefined : isUuid(target) && records.negotiations.has(target) ? target : result.negotiationId;
   const accepted = isUuid(acceptedId) ? records.negotiations.get(acceptedId) : undefined;
+  const step = AWAITS_OTHER_PARTY.has(action) ? (negotiation ?? (isUuid(result.negotiationId) ? records.negotiations.get(result.negotiationId) : undefined)) : undefined;
   return describeReceipt({
     action,
+    ...(step ? { negotiationStatus: effectiveStatus(step) } : {}),
     status: query.status,
     expiresAt: row.expiresAt,
     ...(query.status === "PENDING" ? { lapsed: lapsed === true } : {}),

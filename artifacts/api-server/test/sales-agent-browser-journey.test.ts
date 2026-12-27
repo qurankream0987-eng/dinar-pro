@@ -78,6 +78,7 @@ async function serve(listingId: string) {
 await test("SAB-01 the seller's card, the buyer's bargain and the searcher's strip", async () => {
   const id = await publish(`ماكينة قهوة ${TOKEN}`);
   await serve(id);
+  await publish(`خزانة كتب ${TOKEN}`, { unitPrice: "120.000" });
   const started = await request("/ai/conversations", "POST", {}, second!.cookie);
   await request(`/ai/conversations/${started.data.id}/turns`, "POST", { message: `ابحث عن طابعة ${TOKEN}ية` }, second!.cookie);
   await publish(`طابعة ${TOKEN}ية مكتبية`);
@@ -88,7 +89,7 @@ await test("SAB-01 the seller's card, the buyer's bargain and the searcher's str
   try {
     await promisify(execFile)(process.execPath, [`${process.cwd()}/../dinar/test/sales-agent-ui.mjs`], {
       cwd: `${process.cwd()}/../dinar`,
-      env: { ...process.env, SA_WEB_BASE: web.baseUrl, SA_API_ORIGIN: base.slice(0, -4), SA_SELLER: seller!.cookie, SA_BUYER: buyer!.cookie, SA_SEARCHER: second!.cookie, SA_TITLE: `ماكينة قهوة ${TOKEN}`, SA_SHOTS: shots },
+      env: { ...process.env, SA_WEB_BASE: web.baseUrl, SA_API_ORIGIN: base.slice(0, -4), SA_SELLER: seller!.cookie, SA_BUYER: buyer!.cookie, SA_SEARCHER: second!.cookie, SA_TITLE: `ماكينة قهوة ${TOKEN}`, SA_PLAIN: `خزانة كتب ${TOKEN}`, SA_SHOTS: shots },
       timeout: 400_000, maxBuffer: 20 * 1024 * 1024,
     });
   } catch (error) { browserError = error; } finally { await web.stop(); }

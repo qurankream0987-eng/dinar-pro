@@ -174,9 +174,12 @@ export const CommercialClarityStrip = memo(function CommercialClarityStrip({
           )}
           {isEn ? model.agreementBadgeEn : model.agreementBadgeAr}
         </span>
-        <span className="text-[11px] text-muted-foreground">
-          صاحب العرض الحالي: <strong className="text-foreground">{model.offerOwnerAr}</strong>
-        </span>
+        {/* Once agreed there is no current offer, so it has no owner. */}
+        {!model.acceptedConfirmed && (
+          <span className="text-[11px] text-muted-foreground">
+            صاحب العرض الحالي: <strong className="text-foreground">{model.offerOwnerAr}</strong>
+          </span>
+        )}
       </div>
 
       <dl className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
@@ -185,7 +188,7 @@ export const CommercialClarityStrip = memo(function CommercialClarityStrip({
           <dd className="font-semibold text-foreground">{model.buyerRequestAr}</dd>
         </div>
         <div>
-          <dt className="text-[11px] text-muted-foreground">العرض الحالي</dt>
+          <dt className="text-[11px] text-muted-foreground">{model.acceptedConfirmed ? "الاتفاق" : "العرض الحالي"}</dt>
           <dd className="font-semibold text-foreground">{model.currentOfferAr}</dd>
         </div>
       </dl>
