@@ -527,6 +527,11 @@ test("AI-F07c a question for advice with nothing listed is answered with the adv
   const reply = await say(user.cookie, user.conv, text, randomUUID());
   assert.match(reply.body, /ذاكرة 8/u);
   assert.match(reply.body, /لا توجد الآن في جاسم عروض مطابقة/u);
+  // The model read by budget alone: what came back is not what was asked about, so the advice still answers.
+  const again = `شو بتنصحني أشتري منظار للرحلات وميزانيتي 9000؟`;
+  script.unshift({ key: again, toolSequence: [{ name: "searchListings", arguments: { filters: [{ field: "price", operator: "lte", value: 9000 }] } }], reply: "للرحلات يكفي تكبير 8 مع عدسة 42؛ جرّبه قبل الشراء." });
+  toolSequenceCalls.delete(again);
+  assert.match((await say(user.cookie, user.conv, again, randomUUID())).body, /تكبير 8.*لا توجد الآن في جاسم عروض مطابقة/su);
 });
 
 test("AI-F07b a read outside the compared listings replaces the comparison (same rule as search)", async () => {

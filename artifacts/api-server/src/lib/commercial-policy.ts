@@ -186,6 +186,10 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
     .limit(1);
   const row = rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === marketId) ?? rows.find((item: typeof commercialPolicies.$inferSelect) => item.marketId === null);
   if (!row) return DEFAULT_COMMERCIAL_POLICY;
+  return storedPolicy(row);
+}
+
+function storedPolicy(row: typeof commercialPolicies.$inferSelect): CommercialPolicy {
   // A stored version carries only the exchange rates it sets itself: the v0 rates are unconfirmed
   // sandbox references, and a charge locked at version N must name a rate version N really holds.
   // A version that sets none has none, so a foreign wallet is refused (NO_RATE) until rates are set.
@@ -201,8 +205,13 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
  * assistant. Undefined while no market has one (development, tests): nothing is told apart then.
  */
 export async function startedMarkets(marketIds: string[]): Promise<Set<string> | undefined> {
-  const policies = await Promise.all(marketIds.map((id) => getCommercialPolicy(id)));
-  const started = new Set(marketIds.filter((_, index) => policies[index]!.aiUsage.spend.global.limitMicros !== null));
+  // One read for the whole list: the newest effective version of each scope.
+  const rows = await db.selectDistinctOn([commercialPolicies.marketId]).from(commercialPolicies)
+    .where(lte(commercialPolicies.effectiveFrom, new Date()))
+    .orderBy(commercialPolicies.marketId, desc(commercialPolicies.version));
+  const limited = new Map(rows.map((row) => [row.marketId, storedPolicy(row).aiUsage.spend.global.limitMicros !== null]));
+  const shared = limited.get(null) ?? DEFAULT_COMMERCIAL_POLICY.aiUsage.spend.global.limitMicros !== null;
+  const started = new Set(marketIds.filter((id) => limited.get(id) ?? shared));
   return started.size ? started : undefined;
 }
 

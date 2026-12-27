@@ -10,6 +10,7 @@
  *   - The buyer's own code ends it. A carrier with the code records the buyer's receipt; the deal is
  *     complete once the seller has the money too (both parties confirm, decision of 4 December).
  */
+import { areaIn } from "../ai/places";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
@@ -63,13 +64,15 @@ async function tripOf(order: Order, actorId: string, market: Market): Promise<Tr
     db.select({ status: dealPaymentAgreements.status }).from(dealPaymentAgreements).where(eq(dealPaymentAgreements.orderId, order.id)).limit(1),
   ]);
   const listing = (row?.listing.data ?? {}) as Record<string, any>;
-  if (!listing.city) return null;
+  // A listing saved with its neighbourhood alone («خلدا») still has a pickup: the town is known from it.
+  const city = String(listing.city || (listing.area ? areaIn(market.id, String(listing.area))?.city ?? "" : ""));
+  if (!city) return null;
   const phone = row ? listingPublicPhones(row.listing.data, row.seller, order.marketId)[0]?.e164 ?? null : null;
   const paid = agreement?.status === "SELLER_CONFIRMED_RECEIPT" || agreement?.status === "COMPLETED";
   return {
     order, role,
     title: titleOf(data),
-    pickup: { city: String(listing.city), area: String(listing.area ?? ""), phone },
+    pickup: { city, area: String(listing.area ?? ""), phone },
     dropoff: place && !place.redactedAt ? { city: place.city, area: place.area, details: place.addressText, phone: publicPhoneOf(String(data.direct.buyerPhone ?? ""), market.id)?.e164 ?? null } : null,
     collect: data.direct.method === "CASH_IN_PERSON" && !paid ? `${(order.subtotalMinor / 10 ** order.minorUnitScale).toFixed(order.minorUnitScale)} ${order.currencyCode}` : null,
     buyerName: String(data.buyerName ?? ""),

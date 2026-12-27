@@ -2658,7 +2658,10 @@ export async function listingDraft(
             ? "وصلتني الصورة، لكن لم أتعرف منها على المنتج. ما اسمه؟ اكتبه وأكمل البطاقة."
             : step === "category" && !quick
               ? categoryPrompt
-              : promptForDraftStep(step, draft, configured),
+              // The item was described already: asking for its description again reads as not having listened.
+              : step === "category" && quick && draft.title
+                ? `وصلتني تفاصيل «${draft.title}» وحفظتها. ${draft.imageUrl || uploadedImages.length ? "اكتب" : "أرسل صورته لأجهز البطاقة، أو اكتب"} نوعه، مثل أثاث أو إلكترونيات أو ملابس.`
+                : promptForDraftStep(step, draft, configured),
       offerPlace ? "أو قل «شارك موقعي» فأملأ منطقتك تلقائيًا هنا وفي كل مرة." : "",
       askPayments ? OPTIONAL_PAYMENT_QUESTION : "",
       filledFromPhoto || (quick && !(imageUsage && !imageUsage.ok)) ? "" : photoNote,

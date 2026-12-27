@@ -79,6 +79,8 @@ import { premiumTrialDeploymentAuthorized } from "../lib/ai-premium-trial";
 import { freeRoutingEnforced, isApprovedFreeOpenRouterModel } from "./free-model-policy";
 import { type AnswerImage, withAnswerImages } from "./answer-images";
 import { myPlaceEnabled, savedPlace } from "../lib/my-place";
+import { ASKS_ADVICE } from "./marketplace-intent";
+import { needCoverage, needTokens } from "../lib/demand-normalization";
 import { asksForPlace, FIND_PLACES_TOOL, findPlaces, type FoundPlace, placesEnabled, placesFeedback, withPlaces } from "./places";
 import { researchFeedback, researchSourcesLine, runWebResearch, SEARCH_WEB_TOOL, webSearchEnabled } from "./web-research";
 import { linkedUrl, readWebPage, webReadEnabled, WEB_READ_FAILURE_TEXT, type WebPage } from "./web-reader";
@@ -1574,8 +1576,11 @@ function boundedPositiveInteger(value: string | undefined, fallback: number, max
   return Number.isInteger(parsed) ? Math.max(1, Math.min(maximum, parsed)) : fallback;
 }
 
-/** A question for advice, not a search: «بتنصحني», «شو الأفضل», «أيهم أحسن». */
-const ASKS_ADVICE = /(?:نصح|نصيح|رأيك|رايك|ترشح|بترشح)|(?:شو|ايش|وش|ما|اي|أي|أيهم|ايهم)\s+(?:هو\s+|هي\s+)?(?:ال)?(?:أفضل|افضل|أحسن|احسن|أنسب|انسب)/u;
+/** Whether any listing carries a word the person asked about. */
+function answersNeed(message: string, listings: readonly { title: string; category?: string | null }[]) {
+  const wanted = needTokens(message.replace(/[\d٠-٩]+/gu, " ")).filter((word) => word.length > 2 && !word.startsWith("لل"));
+  return listings.some((listing) => wanted.some((word) => needCoverage([word], `${listing.title} ${listing.category ?? ""}`) > 0));
+}
 
 function modelToolLoopLimits(agentLoop = false) {
   return {
@@ -2757,9 +2762,10 @@ export async function executeModelFallback(
     if (redisplayed) return redisplayed;
   }
   // «شو بتنصحني أشتري لابتوب للدراسة؟» with nothing listed: the advice was the question, so it is the answer.
-  if (lastSearchResult && !lastSearchResult.listings.length && ASKS_ADVICE.test(input.message) && outcome.turn.conversationalReply && !outcome.replyFiltered)
+  // A read by budget alone also returns a chair and a camera: none of them is what was asked about.
+  if (lastSearchResult && !answersNeed(input.message, lastSearchResult.listings) && !lastSearchResult.listings.some((listing) => outcome.turn.conversationalReply?.includes(listing.title)) && ASKS_ADVICE.test(input.message) && outcome.turn.conversationalReply && !outcome.replyFiltered)
     return adviceTurn(
-      `${outcome.turn.conversationalReply}\n\nلا توجد الآن في جاسم عروض مطابقة لهذا الطلب.${usageNote ? `\n\n${usageNote}` : ""}`,
+      `${outcome.turn.conversationalReply}\n\n${typeof lastSearchResult.query.aboveBudget === "string" ? `لا يوجد في جاسم الآن ما يطابق ضمن ميزانيتك؛ الأقرب ${lastSearchResult.query.aboveBudget}.` : "لا توجد الآن في جاسم عروض مطابقة لهذا الطلب."}${usageNote ? `\n\n${usageNote}` : ""}`,
       { kind: "GROUNDED_ADVICE", scope: "CONVERSATION", authority: "MODEL" },
       { ownerId: input.actorId },
     );
