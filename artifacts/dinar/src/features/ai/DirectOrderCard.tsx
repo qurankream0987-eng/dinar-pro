@@ -27,7 +27,7 @@ type Fulfilment = "PICKUP" | "DELIVERY" | "SERVICE" | "DIGITAL";
 type OptionGroup = { id: string; label: string; selection: "SINGLE" | "MULTI"; min: number; max: number; values: { id: string; label: string; deltaMinor: number; available: boolean }[] };
 type FormData = {
   kind: "FORM";
-  listing: { id: string; title: string; imageUrl: string | null; sellerName: string; unitPriceMinor: number; agreedPrice: boolean; minQuantity: number; scale: number; currency: string; available: number | null; fulfilment: Fulfilment; pickupPlace: string | null; options: OptionGroup[] };
+  listing: { id: string; title: string; imageUrl: string | null; sellerName: string; unitPriceMinor: number; agreedPrice: boolean; minQuantity: number; scale: number; currency: string; available: number | null; fulfilment: Fulfilment; pickupPlace: string | null; deliveryNote?: string | null; options: OptionGroup[] };
   payments: { code: Payment; label: string }[];
   phone: string | null;
   place: { city: string; area: string; details: string } | null;
@@ -217,6 +217,11 @@ function OrderForm({ data, cardRef, onPlaced }: { data: FormData; cardRef: strin
         <span className="text-sm text-muted-foreground">المجموع</span>
         <span className="num text-lg font-bold" data-testid="direct-order-total">{formatMoney(total, listing.currency)}</span>
       </div>
+      {listing.fulfilment === "DELIVERY" && (
+        <p className="text-sm text-muted-foreground" data-testid="direct-order-delivery-note">
+          {listing.deliveryNote && <>التوصيل كما كتبه البائع: {listing.deliveryNote}. </>}أجرة التوصيل، إن وُجدت، ليست ضمن المجموع؛ تتفق عليها مع البائع.
+        </p>
+      )}
       {error && <InlineAlert tone="danger" testId="direct-order-error">{error}</InlineAlert>}
       <Button block size="lg" variant="gold" loading={busy} onClick={() => void submit()} data-testid="direct-order-submit">أرسل الطلب إلى البائع</Button>
       <p className="text-xs leading-5 text-muted-foreground">لا تدفع الآن. تدفع للبائع مباشرة بعد قبول الطلب. جاسم لا يستلم المبلغ. يصل عنوانك ورقمك إلى البائع ومن يوصل الطلب فقط.</p>

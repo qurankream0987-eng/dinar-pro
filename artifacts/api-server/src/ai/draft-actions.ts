@@ -47,6 +47,9 @@ const CANCEL = /^(?:لا|كلا|الغاء|الغ|الغي|تراجع|لا تن�
 /** «إلغاء المسودة» on the review: the publish is cancelled and the draft itself is discarded. */
 const DISCARD = /^(?:(?:اريد|بدي|ابي|ابغي|ابغى)\s+)?(?:الغاء|الغي|الغ|احذف|امسح|كنسل)\s+(?:المسودة|المسوده|مسودة الاعلان|مسوده الاعلان|الاعلان المسودة|الاعلان المسوده)$|^تراجع\s+عن\s+(?:المسودة|المسوده)$/u;
 const REQUEST_CHANGES = /^(?:احتاج\s+تعديل(?:ات)?|تحتاج\s+تعديل(?:ات)?|خلني\s+اعدل(?:ها)?|دعني\s+اعدل(?:ها)?|عدل(?:ها)?\s+قبل\s+النشر|راجعها\s+بعد\s+التعديل)$/u;
+/** The draft card's «تعديل المسودة» button, and its spoken forms: which change comes next, in the seller's words. */
+const EDIT_DRAFT = /^(?:(?:اريد|بدي|ابي|ابغي|ابغى|ودي|حاب)\s+(?:ان\s+)?)?(?:اعدل|عدل|تعديل|اغير|غير)\s+(?:علي\s+|على\s+)?(?:ال)?(?:مسوده|مسودة|مسودتي)$/u;
+const EDIT_HINT = "ماذا تريد أن تغيّر؟ اكتبه كما تقوله، مثل: «خليه 50»، «الكمية 2»، «المنطقة خلدا»، «مع توصيل داخل عمان بـ 3 دنانير». يبقى الباقي كما هو ولا يُنشر شيء.";
 const CLOSED_STEPS = ["published", "cancelled", "choose_draft"];
 const ORDINAL_WORDS = ["الأول", "الثاني", "الثالث", "الرابع"];
 
@@ -96,6 +99,14 @@ async function conversationDrafts(conversationId: string) {
 
 const open = (drafts: Awaited<ReturnType<typeof conversationDrafts>>) => drafts.filter((item) => !CLOSED_STEPS.includes(item.step));
 
+/** Buyers and the salesperson read the delivery area and fee as the description's last line. */
+function withDeliveryNote(draft: Draft): string {
+  const description = draft.description ?? "";
+  return draft.fulfilmentType === "DELIVERY" && draft.deliveryNote
+    ? `${description.slice(0, 4800).trimEnd()}\nالتوصيل: ${draft.deliveryNote}`
+    : description;
+}
+
 /** The canonical create body for a draft: the same fields the seller form sends. */
 export function draftCreateBody(draft: Draft, accountPhone?: string) {
   const inventoryMode = draft.inventoryMode ?? (draft.availableQuantity ? "LIMITED" : "UNLIMITED");
@@ -103,7 +114,7 @@ export function draftCreateBody(draft: Draft, accountPhone?: string) {
     title: draft.title ?? "",
     category: draft.category ?? "",
     ...(draft.categoryId ? { categoryId: draft.categoryId } : {}),
-    description: draft.description ?? "",
+    description: withDeliveryNote(draft),
     unitPrice: draft.unitPrice ?? null,
     pricingMode: draft.pricingMode === "FIXED" && draft.priceRepresentation === "STARTING_FROM"
       ? "OPEN_TO_OFFERS"
@@ -220,6 +231,12 @@ function sellTurn(draft: Draft, step: string, prompt: string, extra: Partial<Too
   return { tool: "openSurface", version: 1, result: { kind: "SURFACE", surface: "SELL", query: {}, listings: [], draft, draftStep: step, prompt, ...extra } };
 }
 
+const chooseDraft = (drafts: { draft: Draft }[]) =>
+  sellTurn({}, "choose_draft", `لديك ${drafts.length} مسودات غير مكتملة: ${drafts.map((item, index) => `${index + 1}. «${item.draft.title ?? "بدون عنوان"}»`).join("، ")}. أي واحدة تكمل؟`, {
+    resourceIds: drafts.map((item) => item.draft.draftId!),
+    ...draftChoices(drafts),
+  });
+
 /** Resume the exact seller draft interrupted by a tutorial, after rechecking its owner and market. */
 export async function resumeConversationDraftById(input: {
   conversationId: string;
@@ -266,6 +283,8 @@ export async function executeDraftActionTurn(input: {
   if (!input.actorId) return null;
   const actorId = input.actorId;
   const said = text(input.message);
+  const editAsked = EDIT_DRAFT.test(said);
+  const changesAsked = editAsked || REQUEST_CHANGES.test(said);
   const [latestSet] = await db
     .select()
     .from(aiResultSets)
@@ -300,7 +319,7 @@ export async function executeDraftActionTurn(input: {
     pending.ownerId === actorId &&
     pending.status === "PENDING" &&
     pending.action === "PUBLISH_LISTING" &&
-    (CONFIRM.test(said) || CANCEL.test(said) || REQUEST_CHANGES.test(said))
+    (CONFIRM.test(said) || CANCEL.test(said) || changesAsked)
   ) {
     const draftId = String(pending.targetResource);
     const read = await readDraftSnapshot(actorId, draftId);
@@ -308,7 +327,7 @@ export async function executeDraftActionTurn(input: {
       actionId: pendingSet!.id,
       actorId,
       market: input.market,
-      decision: CANCEL.test(said) || REQUEST_CHANGES.test(said) ? "CANCEL" : "CONFIRM",
+      decision: CANCEL.test(said) || changesAsked ? "CANCEL" : "CONFIRM",
     });
     if (outcome.status === "REVIEW_REQUIRED" && read?.draft)
       return reviewTurn(input, read.draft, outcome.review.actionId, "تغيّرت المسودة منذ المراجعة السابقة. ");
@@ -335,10 +354,10 @@ export async function executeDraftActionTurn(input: {
     return { tool: "openSurface", version: 1, result: { kind: "SURFACE", surface: "SELL", query: {}, listings: [], draftStep: "cancelled", cancelledDraftId: draftId, prompt: `أُلغيت مسودة الإعلان ولم يُنشر شيء. ابدأ من جديد عندما تكون مستعدًا.${await saleBatchRemainingNote(input.conversationId)}` } satisfies ToolResult };
   }
 
-  if (reviewOpen && (CONFIRM.test(said) || CANCEL.test(said) || REQUEST_CHANGES.test(said))) {
+  if (reviewOpen && (CONFIRM.test(said) || CANCEL.test(said) || changesAsked)) {
     const draftId = String(pending!.targetResource);
     const read = await readDraftSnapshot(actorId, draftId);
-    const changeRequested = REQUEST_CHANGES.test(said);
+    const changeRequested = changesAsked;
     const outcome = await confirmPendingAction({
       actionId: pendingSet!.id,
       actorId,
@@ -355,7 +374,7 @@ export async function executeDraftActionTurn(input: {
         read!.draft!,
         "review",
         changeRequested
-          ? "أعدت المسودة للتعديل؛ لم يُنشر الإعلان. عدّلها ثم اطلب مراجعة جديدة."
+          ? editAsked ? EDIT_HINT : "أعدت المسودة للتعديل؛ لم يُنشر الإعلان. عدّلها ثم اطلب مراجعة جديدة."
           : "لم يُنشر الإعلان؛ بقيت المسودة كما هي. عدّلها أو اطلب مراجعة جديدة عندما تكون جاهزًا.",
       );
     if (outcome.status === "REVIEW_REQUIRED") return reviewTurn(input, read!.draft!, outcome.review.actionId, "تغيّرت المسودة منذ المراجعة. ");
@@ -373,14 +392,23 @@ export async function executeDraftActionTurn(input: {
     });
   }
 
-  // ── «انشره» on the draft in focus.
-  const focused =latestBlock?.payload.surface === "SELL" && !CLOSED_STEPS.includes(String(latestBlock.payload.draftStep ?? "")) ? ConversationDraft.safeParse(latestBlock.payload.draft) : undefined;
-  if (PUBLISH.test(said) && focused?.success && focused.data.draftId) {
-    const draft = focused.data;
+  // ── «انشره» or «تعديل المسودة»: the draft in focus, or the only open one when another reply came in between.
+  const inFocus = latestBlock?.payload.surface === "SELL" && !CLOSED_STEPS.includes(String(latestBlock.payload.draftStep ?? "")) ? ConversationDraft.safeParse(latestBlock.payload.draft) : undefined;
+  let target = inFocus?.success && inFocus.data.draftId ? { draft: inFocus.data, step: String(latestBlock!.payload.draftStep ?? "review") } : undefined;
+  if (!target && (PUBLISH.test(said) || editAsked)) {
+    const drafts = open(await conversationDrafts(input.conversationId));
+    if (drafts.length === 1) target = { draft: drafts[0]!.draft, step: drafts[0]!.step || "review" };
+    else if (drafts.length > 1) return chooseDraft(drafts);
+    else if (editAsked) return sellTurn({}, "cancelled", "لا توجد مسودة إعلان مفتوحة لتعديلها. قل «أريد أبيع …» لبدء واحدة.");
+  }
+  if (editAsked && target)
+    return sellTurn(target.draft, target.step === "publish_review" ? "review" : target.step, EDIT_HINT, { draftReview: buildDraftReview(target.draft, await configured()) });
+  if (PUBLISH.test(said) && target) {
+    const { draft } = target;
     const categories = await configured();
     const review = buildDraftReview(draft, categories);
     if (review.missingFields.length) {
-      const step = String(latestBlock!.payload.draftStep ?? "review");
+      const { step } = target;
       return sellTurn(draft, step, `لا يمكن النشر بعد؛ ينقص: ${review.missingFields.map((field) => field.label).join("، ")}. ${promptForDraftStep(step, draft, categories)}`, { draftReview: review });
     }
     const action = await createPendingAction({
@@ -401,10 +429,7 @@ export async function executeDraftActionTurn(input: {
     if (reviewRequest && !drafts.length) return null;
     if (!drafts.length) return sellTurn({}, "cancelled", "لا توجد مسودة إعلان غير مكتملة في هذه المحادثة. قل «أريد أبيع …» لبدء واحدة.");
     if (drafts.length === 1) return resumed(drafts[0]!);
-    return sellTurn({}, "choose_draft", `لديك ${drafts.length} مسودات غير مكتملة: ${drafts.map((item, index) => `${index + 1}. «${item.draft.title ?? "بدون عنوان"}»`).join("، ")}. أي واحدة تكمل؟`, {
-      resourceIds: drafts.map((item) => item.draft.draftId!),
-      ...draftChoices(drafts),
-    });
+    return chooseDraft(drafts);
   }
   if (latestBlock?.payload.surface === "SELL" && latestBlock.payload.draftStep === "choose_draft") {
     const reference = parseResultReference(input.message) ?? findOrdinalMention(input.message);

@@ -102,6 +102,8 @@ export async function directOrderForm(input: { actorId: string; listingId: strin
       available: limits.length ? Math.min(...limits) : null,
       minQuantity: found.minQuantity,
       fulfilment: found.fulfilment,
+      // The seller's own words on area and fee (the description's delivery line); never part of the total.
+      deliveryNote: found.fulfilment === "DELIVERY" ? /^التوصيل: (.{1,160})$/mu.exec(String(found.data.description ?? ""))?.[1] ?? null : null,
       pickupPlace: [found.data.area, found.data.city].filter((part) => typeof part === "string" && part).join("، ") || null,
       options: found.agreedQuantity !== null ? [] : offeredGroups(listingOptionsOf(found.data)),
     },
