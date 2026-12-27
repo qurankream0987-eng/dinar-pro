@@ -6,7 +6,7 @@ import "./AiChat.css";
 import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
-import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn } from "@/features/ai/stream-ux";
+import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn, withOfferStates } from "@/features/ai/stream-ux";
 import { createConversationFollower, evaluateConversationScroll } from "@/features/ai/conversation-scroll";
 import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
 import { StreamStatusBanner } from "@/features/ai/StreamStatusBanner";
@@ -439,7 +439,10 @@ export default function AiPage() {
     return [...grouped].filter(([, conversations]) => conversations.length > 0);
   }, [visibleConversations]);
   const activeConversation = detail.data;
-  const messages = localMessages ?? activeConversation?.messages ?? [];
+  const messages = useMemo(
+    () => (localMessages ? withOfferStates(localMessages, activeConversation?.messages) : (activeConversation?.messages ?? [])),
+    [localMessages, activeConversation?.messages],
+  );
   // What the ads read: the newest results on screen (their words, their listings, and whether an ad is among them).
   const onScreen = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index -= 1)
