@@ -1,4 +1,5 @@
 /** The one-card direct order (lib/direct-orders.ts). Every route needs an account and the switch. */
+import { openDirectOrder } from "../lib/open-direct-order";
 import { offersAwaiting } from "../lib/offer-notices";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
@@ -19,7 +20,7 @@ const open: RequestHandler = (_req, res, next) => {
   next();
 };
 const Ref = z.string().regex(/^[A-Za-z0-9-]{8,80}$/);
-const FormQuery = z.object({ listingId: z.string().min(1).max(120), ref: Ref }).strict();
+const FormQuery = z.object({ listingId: z.string().min(1).max(120), ref: Ref, another: z.literal("1").optional() }).strict();
 const text = (max: number) => z.string().trim().max(max);
 const PlaceBody = z
   .object({
@@ -34,6 +35,8 @@ const PlaceBody = z
     // «احفظ بياناتي للطلب القادم»: the buyer's own choice; false forgets what was saved.
     remember: z.boolean().optional(),
     expectedSubtotalMinor: z.number().int().min(0),
+    // Without it, a product whose order is still open returns that order.
+    another: z.literal(true).optional(),
   })
   .strict();
 const fail = (status: number, message: string, code: string) => Object.assign(new Error(message), { status, code, expose: true });
@@ -84,7 +87,7 @@ router.post("/direct-orders", open, requireAuth, async (req, res) => {
   const body = PlaceBody.parse(req.body);
   const actorId = req.actor!.id;
   const market = await marketFor(req);
-  let orderId = await orderOfCard(actorId, body.ref);
+  let orderId = (await orderOfCard(actorId, body.ref)) ?? (body.another ? null : (await openDirectOrder(actorId, body.listingId))?.id ?? null);
   if (!orderId) {
     const listing = await orderableListing(body.listingId, market, actorId);
     if (!listing) throw fail(409, "لا يمكن طلب هذا المنتج الآن. تواصل مع البائع من بطاقة المنتج.", "NOT_ORDERABLE");
@@ -100,6 +103,7 @@ router.post("/direct-orders", open, requireAuth, async (req, res) => {
         method: body.method,
         buyerPhone: buyerPhoneOf(body.phone, market),
         consentAt: new Date().toISOString(),
+        ...(body.another ? { another: true } : {}),
         arrange: arrangeDelivery({ actorId, market, fulfilment: listing.fulfilment, ...(body.address ? { address: body.address } : {}), ...(body.when ? { when: body.when } : {}) }),
       },
     });

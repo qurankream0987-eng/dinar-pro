@@ -113,6 +113,11 @@ await test("OD-01 the seller's independent driver: areas first, address after ac
   assert.equal((await post(job, { action: "ACCEPT" }, other!)).status, 404);
   const taken = await post(job, { action: "ACCEPT" }, driver!);
   assert.deepEqual(await told(logged), [["delivery.requested", driver!.id], ["delivery.assigned", seller!.id]], "the driver hears of the request, the seller of the answer");
+  const { notificationLog } = await import("@workspace/db");
+  const { renderNotification } = await import("../src/lib/notify-catalog");
+  const requests = (await db.select().from(notificationLog).where(eq(notificationLog.userId, driver!.id))).filter((row) => row.event === "delivery.requested" && row.entityId === id);
+  assert.ok(requests.every((row) => row.readAt), "an answered request is no longer news");
+  assert.equal(renderNotification("delivery.requested", { orderId: id }).link, "/ai?openSurface=deliveries");
   assert.equal(taken.data.jobs[0].dropoff.details, ADDRESS.details, taken.raw);
   assert.equal(taken.data.jobs[0].dropoff.phone.e164, "+962790000555");
   assert.equal((await get(`/direct-orders/${id}`, buyer!)).data.carrier.current.phone.e164, "+962790000777");
@@ -165,6 +170,12 @@ await test("the updates card: one line per order with its product, gone once ans
   const tell = (event: string, minutes: number) => db.insert(notificationLog).values({ id: randomUUID(), userId, event, category: "orders", channel: "P", outcome: "sent", entityId: id, createdAt: new Date(Date.now() - minutes * 60_000) });
   await tell("order.created", 9);
   assert.equal((await getUnreadUpdates(userId)).count, 0, "the order was answered");
+  await tell("delivery.picked_up", 7);
+  await db.update(orders).set({ status: "ACCEPTED" }).where(eq(orders.id, id));
+  assert.equal((await getUnreadUpdates(userId)).count, 1);
+  await db.update(orders).set({ status: "SELLER_MARKED_DELIVERED" }).where(eq(orders.id, id));
+  assert.equal((await getUnreadUpdates(userId)).count, 0, "«استُلم الغرض منك» is over once it was delivered");
+  await db.update(orders).set({ status: "ACCEPTED" }).where(eq(orders.id, id));
   await tell("order.accepted", 5);
   const told = await getUnreadUpdates(userId);
   assert.equal(told.count, 1);

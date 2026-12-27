@@ -7,6 +7,7 @@
  * checkout, the place from lib/delivery, the payment steps from lib/deal-payments and the handover
  * from lib/order-closure. Jassim takes no money: cash on handover, or the seller's own CliQ.
  */
+import { openDirectOrder } from "./open-direct-order";
 import { placeLine } from "../ai/places";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { checkoutRequests, db, offers, orders, orderFulfillments, transactionLocations, users } from "@workspace/db";
@@ -79,9 +80,11 @@ export async function orderOfCard(actorId: string, ref: string): Promise<string 
   return (done?.response as { orders?: { id: string }[] } | undefined)?.orders?.[0]?.id ?? null;
 }
 
-export async function directOrderForm(input: { actorId: string; listingId: string; ref: string; market: Market }) {
+export async function directOrderForm(input: { actorId: string; listingId: string; ref: string; market: Market; another?: unknown }) {
   const orderId = await orderOfCard(input.actorId, input.ref);
   if (orderId) return { kind: "ORDER" as const, orderId };
+  const already = input.another ? null : await openDirectOrder(input.actorId, input.listingId);
+  if (already) return { kind: "ORDER" as const, orderId: already.id, another: true };
   const found = await orderableListing(input.listingId, input.market, input.actorId);
   if (!found) throw fail(409, "لا يمكن طلب هذا المنتج الآن. تواصل مع البائع من بطاقة المنتج.", "NOT_ORDERABLE");
   if (found.offer.sellerId === input.actorId) throw fail(409, "هذا عرضك؛ لا يمكنك طلبه من نفسك.", "OWN_LISTING");
@@ -242,6 +245,9 @@ export async function directOrderCard(input: { actorId: string; orderId: string;
     ? listingPublicPhones(listing.data, seller, listing.marketId)
     : [];
   const kind: DirectFulfilment = FULFILMENTS.includes(data.fulfilmentType) ? data.fulfilmentType : "PICKUP";
+  const agreed = role === "BUYER" && order.status === "CANCELLED" && data.direct.repriced
+    ? (await acceptedAgreementsByListing(order.buyerId, order.marketId, [String(data.listingId)])).get(String(data.listingId))
+    : undefined;
   const buyerPhone = role === "SELLER" && live && data.direct?.buyerPhone ? publicPhoneOf(String(data.direct.buyerPhone), input.market.id) : undefined;
   return {
     kind: "DIRECT_ORDER" as const,
@@ -259,6 +265,8 @@ export async function directOrderCard(input: { actorId: string; orderId: string;
     automatic: data.direct?.accepted === "SETTING" || data.direct?.accepted === "AGREED" ? data.direct.accepted as "SETTING" | "AGREED" : null,
     autoAccept: role === "SELLER" ? await autoAcceptOn(order.sellerId) : null,
     answerBy: order.status === "CREATED" ? order.reservationExpiresAt?.toISOString() ?? null : null,
+    // Closed for a lower agreed price: the buyer sends it again at that price with one tap.
+    reorder: agreed ? { listingId: agreed.listingId, price: money(agreed.agreedAmountMinor!, order.minorUnitScale) } : null,
     closedReason: order.status === "CANCELLED" && typeof data.issue === "string" ? data.issue : null,
     payment: { method: order.method, label: DIRECT_PAYMENT_LABEL[order.method], state: card?.status ?? null, cliqReady, storedCliq },
     delivery: {

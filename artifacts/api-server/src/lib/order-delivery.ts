@@ -28,6 +28,7 @@ import { announceCarrierAnswer, announceCarrierAsked, announceOrder, announceOrd
 import { savedOrderDetails } from "./order-preferences";
 import { CANCEL_MARK, OPEN_DELIVERY, carrierCancelSyncOn, closeDeliveryLink, markCancelled } from "./order-delivery-end";
 import { resolveMarket } from "./markets";
+import { readDeliveryRequest } from "./notify-store";
 import { driverProfileFor, driverWorkBlock, VEHICLE_LABELS, type VehicleType } from "./driver";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -556,6 +557,7 @@ export async function answerJob(input: { actorId: string; id: string; market: Ma
     if (Date.now() - row.createdAt.getTime() > ANSWER_MS) throw fail(409, "انتهت مهلة هذا الطلب.", "DELIVERY_EXPIRED");
   }
   await move(row, input.action === "ACCEPT" ? "ACCEPTED" : input.action === "DECLINE" ? "DECLINED" : "ON_THE_WAY", input.actorId);
+  await readDeliveryRequest(input.actorId, row.orderId);
 }
 
 const FROM: Record<string, string[]> = { ACCEPTED: ["REQUESTED"], DECLINED: ["REQUESTED"], ON_THE_WAY: ["ACCEPTED"], CANCELLED: ["REQUESTED", "ACCEPTED", "ON_THE_WAY"] };

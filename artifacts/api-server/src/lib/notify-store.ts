@@ -187,6 +187,9 @@ export async function recordNotificationLogDb(entry: NotifyLogEntry): Promise<vo
 
 const ENDED_ORDER = new Set(["COMPLETED", "CANCELLED", "RESOLVED", "BUYER_CONFIRMED"]);
 const ENDING_EVENTS = new Set(["order.rejected", "order.cancelled", "order.refunded", "order.disputed", "delivery.delivered", "delivery.failed", "delivery.returned"]);
+/** News of the way there, over once the order arrived: the seller's next step is asked for above the conversation. */
+const ON_THE_WAY_EVENTS = new Set(["delivery.requested", "delivery.assigned", "delivery.picked_up", "delivery.delayed", "delivery.arriving"]);
+const ARRIVED = new Set(["SELLER_MARKED_DELIVERED", "DISPUTED"]);
 const UPDATES_OUTCOMES = ["sent", "muted", "deferred", "throttled", "no_devices"] as const;
 
 /** Reads unread updates for the single in-chat "عندك N تحديثات" card. Strictly owner-scoped. */
@@ -223,6 +226,7 @@ export async function getUnreadUpdates(
     if (told.has(order.id)) return false;
     told.add(order.id);
     if (row.event === "order.created") return order.status === "CREATED";
+    if (ARRIVED.has(order.status) && ON_THE_WAY_EVENTS.has(row.event)) return false;
     return !ENDED_ORDER.has(order.status) || ENDING_EVENTS.has(row.event);
   });
   const rows = current.slice(0, safeLimit);
@@ -258,6 +262,11 @@ export async function getUnreadUpdates(
   }
 
   return { count: current.length, items };
+}
+
+/** The driver answered the delivery, so its request is no longer news. */
+export async function readDeliveryRequest(userId: string, orderId: string): Promise<void> {
+  await db.update(notificationLog).set({ readAt: sql`now()` }).where(and(eq(notificationLog.userId, userId), eq(notificationLog.event, "delivery.requested"), eq(notificationLog.entityId, orderId), isNull(notificationLog.readAt)));
 }
 
 export async function markUpdatesRead(userId: string, ids?: string[]): Promise<{ updated: number }> {

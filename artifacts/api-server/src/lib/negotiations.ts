@@ -21,6 +21,8 @@ import {
   priceRepresentationOf,
   proposalCeilingMinor,
 } from "@workspace/api-zod/listing-pricing";
+import { closeDearerOrders } from "./open-direct-order";
+import { announceOrder } from "./order-events";
 import { salesNoteFor } from "./sales-agent";
 import type { marketFor } from "./markets";
 
@@ -291,6 +293,7 @@ export async function decideNegotiation(input: {
   amountMinor?: number;
   expectedVersion?: number;
 }): Promise<Negotiation> {
+  let closed: string[] = [];
   const outcome = await db.transaction(async (tx): Promise<Negotiation | "EXPIRED"> => {
     await activeActor(input.actorId, input.market, tx);
     const [row] = await tx
@@ -325,6 +328,9 @@ export async function decideNegotiation(input: {
       await recordEvent(tx, updated!, { actorId: input.actorId, actorRole: role, eventType: "REJECT", amountMinor: currentAmountMinor(row) });
       return updated!;
     }
+    // The buyer's order still waiting at the earlier price ends first, so its stock is free for the agreed one.
+    const onTable = status === "COUNTERED" ? row.counterAmountMinor : row.offerAmountMinor;
+    if (input.decision === "ACCEPT" && onTable !== null) closed = await closeDearerOrders(tx, row, onTable, now);
     const [listing] = await tx.select().from(offers).where(eq(offers.id, row.listingId)).for("update");
     const problem = listingProblem(listing, input.market, row.buyerId, row.quantity);
     if (problem) throw fail(409, problem);
@@ -388,6 +394,7 @@ export async function decideNegotiation(input: {
     return updated!;
   });
   if (outcome === "EXPIRED") throw fail(409, "انتهت صلاحية عرض السعر");
+  for (const id of closed) announceOrder(id, "cancelled", input.actorId);
   return outcome;
 }
 

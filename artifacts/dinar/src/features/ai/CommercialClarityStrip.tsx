@@ -98,11 +98,13 @@ export function deriveCommercialClarity(neg: Negotiation): CommercialClarityMode
   } else if (neg.view === "HYPOTHETICAL") {
     nextStepAr = "هذه حسبة توضيحية فقط؛ لم يُرسَل أي عرض بعد.";
   } else if (isAccepted) {
-    nextStepAr = neg.ordered
+    nextStepAr = neg.role === "SELLER"
+      ? neg.ordered ? "وصل طلب المشتري بهذا السعر؛ تابعه من بطاقة الطلب." : "قُبل العرض. ننتظر أن يرسل المشتري طلبه بهذا السعر."
+      : neg.ordered
       ? "تم استخدام هذا الاتفاق في طلب فعلي؛ تابع حالة الطلب والتوصيل."
       : "تم قبول العرض رسمياً؛ يمكنك المتابعة لإتمام الطلب وفق شروط البائع.";
   } else if (isClosed) {
-    nextStepAr = "انتهت جولة التفاوض هذه دون التزام؛ يمكنك بدء عرض جديد إذا كان الإعلان متاحاً.";
+    nextStepAr = neg.role === "SELLER" ? "انتهت جولة التفاوض هذه دون التزام." : "انتهت جولة التفاوض هذه دون التزام؛ يمكنك بدء عرض جديد إذا كان الإعلان متاحاً.";
   } else if (availableOptionsAr.length > 0) {
     nextStepAr = `دورك الآن: يمكنك (${availableOptionsAr.join("، ")}).`;
   } else {

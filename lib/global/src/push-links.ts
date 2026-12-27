@@ -10,6 +10,7 @@ export const DEAL_INBOX_LINK = "/ai?openSurface=deals";
 export const OFFERS_SURFACE_LINK = "/ai?openSurface=offers";
 export const ORDERS_SURFACE_LINK = "/ai?openSurface=orders";
 export const ADS_SURFACE_LINK = "/ai?openSurface=ads";
+export const DELIVERIES_SURFACE_LINK = "/ai?openSurface=deliveries";
 export const PLAN_SURFACE_LINK = "/ai?openSurface=plan";
 export const CONNECT_SURFACE_LINK = "/ai?openSurface=connect";
 export const ADMIN_SURFACE_LINK = "/ai?openSurface=admin";
@@ -20,6 +21,7 @@ export const SAFE_PUSH_LINK_PATTERNS: readonly RegExp[] = [
   new RegExp(`^\\/ai\\?openSurface=orders(?:&orderId=${UUID_PATTERN})?$`),
   new RegExp(`^\\/ai\\?openSurface=ads(?:&adId=${UUID_PATTERN})?$`),
   /^\/ai\?openSurface=offers$/,
+  /^\/ai\?openSurface=deliveries$/,
   /^\/ai\?openSurface=plan$/,
   new RegExp(`^\\/ai\\?openSurface=connect(?:&integrationId=${UUID_PATTERN})?$`),
   /^\/ai\?openSurface=admin$/,

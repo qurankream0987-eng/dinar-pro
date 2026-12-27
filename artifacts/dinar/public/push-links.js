@@ -7,6 +7,7 @@
     new RegExp("^\\/ai\\?openSurface=orders(?:&orderId=" + UUID + ")?$"),
     new RegExp("^\\/ai\\?openSurface=ads(?:&adId=" + UUID + ")?$"),
     new RegExp("^\\/ai\\?openSurface=offers$"),
+    new RegExp("^\\/ai\\?openSurface=deliveries$"),
     new RegExp("^\\/ai\\?openSurface=plan$"),
     new RegExp("^\\/ai\\?openSurface=connect(?:&integrationId=" + UUID + ")?$"),
     new RegExp("^\\/ai\\?openSurface=admin$"),

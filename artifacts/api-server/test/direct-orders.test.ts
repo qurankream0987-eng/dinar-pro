@@ -152,7 +152,7 @@ await test("DO-03 CliQ: the seller must give it, only the buyer of an accepted o
   assert.equal((await request(`/direct-orders/${orderId}/steps`, "POST", { step: "RECEIVED" }, seller!.cookie)).data.payment.state, "SELLER_CONFIRMED_RECEIPT");
   assert.equal((await request(`/direct-orders/${orderId}/steps`, "POST", { step: "READY" }, seller!.cookie)).data.delivery.status, "READY_FOR_PICKUP");
   // The next CliQ order offers the seller their own stored name, never the buyer.
-  const next = await request("/direct-orders", "POST", place(id, { method: "CLIQ" }), buyer!.cookie);
+  const next = await request("/direct-orders", "POST", place(id, { method: "CLIQ", another: true }), buyer!.cookie);
   assert.equal(next.status, 201, next.raw);
   assert.equal(next.data.payment.storedCliq, null);
   assert.equal((await request(`/direct-orders/${next.data.orderId}`, "GET", undefined, seller!.cookie)).data.payment.storedCliq, "SELLER1");
@@ -165,7 +165,7 @@ await test("DO-03 CliQ: the seller must give it, only the buyer of an accepted o
 
 await test("DO-06 fewer steps: saved details, automatic acceptance, a code without a delivery step", async () => {
   const id = await publish("مروحة", "DELIVERY");
-  const form = () => request(`/direct-orders/form?listingId=${id}&ref=${randomUUID()}`, "GET", undefined, buyer!.cookie);
+  const form = (more = "") => request(`/direct-orders/form?listingId=${id}&ref=${randomUUID()}${more}`, "GET", undefined, buyer!.cookie);
   assert.equal((await form()).data.saved, false, "nothing is kept without the buyer's choice");
   // CliQ was given once in DO-03; the seller now accepts automatically.
   assert.equal((await request("/direct-orders/auto-accept", "PUT", { on: true }, seller!.cookie)).data.on, true);
@@ -173,7 +173,7 @@ await test("DO-06 fewer steps: saved details, automatic acceptance, a code witho
   assert.equal(placed.data.status, "ACCEPTED", placed.raw);
   assert.equal(placed.data.automatic, "SETTING");
   assert.equal(placed.data.payment.cliqReady, true, "the stored CliQ is shared without another tap");
-  const saved = (await form()).data;
+  const saved = (await form("&another=1")).data;
   assert.deepEqual([saved.saved, saved.phone, saved.method, saved.place.details], [true, "+962790000555", "CLIQ", ADDRESS.details]);
   const strip = () => request("/direct-orders/awaiting", "GET", undefined, seller!.cookie);
   assert.equal((await strip()).data.accepted, true);
@@ -184,7 +184,7 @@ await test("DO-06 fewer steps: saved details, automatic acceptance, a code witho
   assert.equal((await request("/direct-orders/auto-accept", "PUT", { on: false }, seller!.cookie)).data.on, false);
   const asked = await request("/direct-orders", "POST", place(id, { address: ADDRESS, remember: false }), buyer!.cookie);
   assert.equal(asked.data.status, "CREATED");
-  assert.equal((await form()).data.saved, false, "the buyer can forget what was saved");
+  assert.equal((await form("&another=1")).data.saved, false, "the buyer can forget what was saved");
 });
 
 await test("DO-07 a service and a digital product use the same card", async () => {
@@ -211,6 +211,45 @@ await test("DO-08 a price both agreed on is ordered at that price and needs no s
   assert.deepEqual([form.data.listing.unitPriceMinor, form.data.listing.agreedPrice, form.data.listing.available], [8_000, true, 2], form.raw);
   const placed = await request("/direct-orders", "POST", place(id, { expectedSubtotalMinor: 16_000 }), buyer!.cookie);
   assert.deepEqual([placed.data.status, placed.data.automatic, placed.data.total], ["ACCEPTED", "AGREED", "16.000"], placed.raw);
+});
+
+await test("DO-11 the same product sent again from another card is the same order, until the buyer asks for one more", async () => {
+  const id = await publish("مزهرية", "PICKUP");
+  const mine = async () => (await db.select().from(orders).where(eq(orders.buyerId, buyer!.id))).filter((row) => row.data.listingId === id);
+  const both = await Promise.all([1, 2].map(() => request("/direct-orders", "POST", place(id), buyer!.cookie)));
+  assert.deepEqual(both.map((row) => row.status), [201, 201], both.map((row) => row.raw).join("\n"));
+  assert.equal(both[0]!.data.orderId, both[1]!.data.orderId, "two cards at once");
+  const first = both[0]!.data.orderId;
+  const form = async (cookie: string, more = "") => (await request(`/direct-orders/form?listingId=${id}&ref=${randomUUID()}${more}`, "GET", undefined, cookie)).data;
+  assert.deepEqual(await form(buyer!.cookie), { kind: "ORDER", orderId: first, another: true }, "a new card shows the order");
+  assert.equal((await form(stranger!.cookie)).kind, "FORM", "another buyer orders as usual");
+  assert.equal((await request(`/direct-orders/${first}/accept`, "POST", {}, seller!.cookie)).data.status, "ACCEPTED");
+  assert.equal((await request("/direct-orders", "POST", place(id), buyer!.cookie)).data.orderId, first, "still open once accepted");
+  assert.deepEqual([(await mine()).length, await reserved(id)], [1, 2]);
+  assert.equal((await form(buyer!.cookie, "&another=1")).kind, "FORM");
+  const second = await request("/direct-orders", "POST", place(id, { another: true }), buyer!.cookie);
+  assert.notEqual(second.data.orderId, first, second.raw);
+  assert.deepEqual([(await mine()).length, await reserved(id)], [2, 4]);
+});
+
+await test("DO-12 a lower price agreed while the order waits: the dearer order ends and is sent again at the agreed price", async () => {
+  const { decideNegotiation, openNegotiation } = await import("../src/lib/negotiations");
+  const [market] = await db.select().from(markets).where(eq(markets.id, "JO"));
+  const id = await publish("مكتبة", "PICKUP");
+  await db.update(offers).set({ availableQuantity: 2 }).where(eq(offers.id, id));
+  const offer = await openNegotiation({ buyerId: buyer!.id, listingId: id, amountMinor: 8_000, quantity: 2, market: market as any });
+  const waiting = await request("/direct-orders", "POST", place(id), buyer!.cookie);
+  assert.deepEqual([waiting.data.status, waiting.data.total, waiting.data.reorder], ["CREATED", "20.000", null], waiting.raw);
+  await decideNegotiation({ actorId: seller!.id, negotiationId: offer.id, decision: "ACCEPT", market: market as any });
+  const card = (cookie: string) => request(`/direct-orders/${waiting.data.orderId}`, "GET", undefined, cookie);
+  const ended = (await card(buyer!.cookie)).data;
+  assert.deepEqual([ended.status, ended.reorder, await reserved(id)], ["CANCELLED", { listingId: id, price: "8.000" }, 0]);
+  assert.match(ended.closedReason, /اتفقتما على سعر أقل/u);
+  assert.equal((await card(seller!.cookie)).data.reorder, null, "the buyer's step only");
+  assert.equal((await request(`/direct-orders/${waiting.data.orderId}/accept`, "POST", {}, seller!.cookie)).data.status, "CANCELLED", "the old price cannot be accepted");
+  const again = await request("/direct-orders", "POST", place(id, { ref: `re-${waiting.data.orderId}`, expectedSubtotalMinor: 16_000 }), buyer!.cookie);
+  assert.deepEqual([again.data.status, again.data.total], ["ACCEPTED", "16.000"], again.raw);
+  assert.equal((await card(buyer!.cookie)).data.reorder, null, "used once");
 });
 
 await test("DO-09 a connected store's required questions are answered from the saved details only", async () => {

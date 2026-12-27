@@ -171,6 +171,13 @@ function InteractiveLogo() {
   );
 }
 
+/** Today's hour, or the day and the hour. */
+function lastUsed(at: string): string {
+  const date = new Date(at);
+  const today = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString("ar-JO-u-nu-latn", { ...(today ? {} : { day: "numeric", month: "numeric" }), hour: "numeric", minute: "2-digit" });
+}
+
 export const ConversationItem = memo(function ConversationItem({
   conversation,
   active,
@@ -184,8 +191,11 @@ export const ConversationItem = memo(function ConversationItem({
   onCopyId,
   deleteDisabled,
   copyDisabled,
+  repeated = false,
 }: {
   conversation: { id: string; title: string; updatedAt: string };
+  /** Another conversation has the same name: its time tells them apart. */
+  repeated?: boolean;
   active: boolean;
   onClick?: () => void;
   onDelete?: () => void;
@@ -276,6 +286,7 @@ export const ConversationItem = memo(function ConversationItem({
           className="ai-history-item-open pressable"
         >
           <span dir="auto">{title}</span>
+          {repeated && <time dateTime={conversation.updatedAt}>{lastUsed(conversation.updatedAt)}</time>}
         </button>
       )}
       {!editing && (

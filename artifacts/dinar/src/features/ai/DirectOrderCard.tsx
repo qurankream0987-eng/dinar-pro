@@ -52,6 +52,7 @@ export type DirectOrder = {
   autoAccept: boolean | null;
   answerBy: string | null;
   closedReason: string | null;
+  reorder?: { listingId: string; price: string } | null;
   payment: { method: Payment; label: string; state: string | null; cliqReady: boolean; storedCliq: string | null };
   delivery: { method: Fulfilment; when: string | null; status: string | null; place: { city: string; area: string; details: string | null } | null };
   phones: Phone[];
@@ -78,22 +79,32 @@ function ProductLine({ title, imageUrl, detail }: { title: string; imageUrl: str
 
 /** «شراء»: one form, one confirmation. `cardRef` ties the card to at most one order. */
 export function DirectOrderForm({ listingId, cardRef }: { listingId: string; cardRef: string }) {
-  const [placed, setPlaced] = useState<string>();
-  const form = useQuery<FormData | { kind: "ORDER"; orderId: string } | { kind: "UNAVAILABLE"; message: string }>({
-    queryKey: ["direct-order-form", listingId, cardRef],
-    queryFn: () => api(`/direct-orders/form?listingId=${encodeURIComponent(listingId)}&ref=${encodeURIComponent(cardRef)}`),
+  const qc = useQueryClient();
+  const [another, setAnother] = useState(false);
+  const key = ["direct-order-form", listingId, cardRef];
+  const form = useQuery<FormData | { kind: "ORDER"; orderId: string; another?: boolean } | { kind: "UNAVAILABLE"; message: string }>({
+    queryKey: another ? [...key, "another"] : key,
+    queryFn: () => api(`/direct-orders/form?listingId=${encodeURIComponent(listingId)}&ref=${encodeURIComponent(cardRef)}${another ? "&another=1" : ""}`),
     staleTime: Infinity,
+    // A card left and opened again asks the server: its order may have been sent meanwhile.
+    refetchOnMount: "always",
     retry: false,
   });
-  const orderId = placed ?? (form.data?.kind === "ORDER" ? form.data.orderId : undefined);
-  if (orderId) return <DirectOrderCard orderId={orderId} />;
+  if (form.data?.kind === "ORDER")
+    return (
+      <>
+        <DirectOrderCard orderId={form.data.orderId} />
+        {form.data.another && <div className="px-4 pb-4"><Button block variant="ghost" onClick={() => setAnother(true)} data-testid="direct-order-another">أريد طلبًا آخر من هذا المنتج</Button></div>}
+      </>
+    );
   if (form.isLoading) return <Loading />;
   if (form.isError || form.data?.kind !== "FORM")
     return <Frame testId="direct-order-unavailable"><InlineAlert tone="warning">{form.data?.kind === "UNAVAILABLE" ? form.data.message : friendlyError(form.error)}</InlineAlert></Frame>;
-  return <OrderForm data={form.data} cardRef={cardRef} onPlaced={setPlaced} />;
+  // Kept with the card and not in it, so a card opened again shows the order it sent.
+  return <OrderForm data={form.data} cardRef={cardRef} another={another} onPlaced={(orderId) => { qc.setQueryData(key, { kind: "ORDER", orderId }); setAnother(false); }} />;
 }
 
-function OrderForm({ data, cardRef, onPlaced }: { data: FormData; cardRef: string; onPlaced: (id: string) => void }) {
+function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardRef: string; another: boolean; onPlaced: (id: string) => void }) {
   const { listing } = data;
   const qc = useQueryClient();
   const [quantity, setQuantity] = useState(listing.minQuantity);
@@ -137,6 +148,7 @@ function OrderForm({ data, cardRef, onPlaced }: { data: FormData; cardRef: strin
         ...(remember || data.saved ? { remember } : {}),
         ...(when.trim() ? { when: when.trim() } : {}),
         expectedSubtotalMinor: total,
+        ...(another ? { another } : {}),
         ...(picked.length ? { selection: picked } : {}),
         ...(delivery ? { address: { city: city.trim(), area: area.trim(), details: details.trim() } } : {}),
       });
@@ -264,9 +276,11 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
   const [declining, setDeclining] = useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [reordering, setReordering] = useState(false);
   const order = query.data;
   if (query.isLoading) return <Loading />;
   if (!order) return <div className="p-4"><ErrorState onRetry={() => query.refetch()} /></div>;
+  if (reordering && order.reorder) return <DirectOrderForm listingId={order.reorder.listingId} cardRef={`re-${orderId}`} />;
   const seller = order.role === "SELLER";
   const live = ["ACCEPTED", "IN_PROGRESS", "SELLER_MARKED_DELIVERED"].includes(order.status);
   const run = async (name: string, path: string, body: object = {}) => {
@@ -326,6 +340,9 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
       <InlineAlert tone={headline.tone} title={headline.title} testId="direct-order-status">
         {order.closedReason ?? (order.answerBy ? `مهلة القبول حتى ${new Date(order.answerBy).toLocaleString("ar-JO-u-nu-latn", { weekday: "long", hour: "numeric", minute: "2-digit" })}.` : null)}
       </InlineAlert>
+      {order.reorder && (
+        <Button block onClick={() => setReordering(true)} data-testid="direct-order-reorder">أرسله بالسعر المتفق عليه ({money(order.reorder.price, order.currency)})</Button>
+      )}
       {moneyAsked && (
         <Button block loading={busy === "MONEY"} disabled={!!busy} onClick={() => void run("MONEY", `/orders/${encodeURIComponent(orderId)}/sold-without-code`)} data-testid="direct-order-money">وصلني ثمن الطلب، أكمل الصفقة</Button>
       )}

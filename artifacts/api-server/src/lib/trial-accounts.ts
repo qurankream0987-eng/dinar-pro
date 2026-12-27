@@ -4,7 +4,8 @@
  *
  *   - An admin asks for them in the conversation. Each request returns new sign-in links; nobody has a
  *     password for these accounts, and none of them has a role.
- *   - A link signs in once, within an hour, and only as a trial account. It is checked again on use, so a
+ *   - A link signs in for an hour at most, only as a trial account, and may be opened again after signing
+ *     out. The trial's end or its removal ends the link too. It is checked again on use, so a
  *     link means nothing on any deployment that is not staging with Whop's Sandbox.
  *   - For a live test nobody has to hand links over: while `trialEntryUntil` is open, a visitor (or a trial
  *     person) who asks gets the same links. It ends by itself and takes every trial session with it.
@@ -29,7 +30,7 @@ const IDS = TRIAL_PEOPLE.map((person) => person.id as string);
 const LINK_MS = 60 * 60_000;
 const SELLER_ID = "trial-seller";
 const PRODUCTS = [
-  { id: "trial-listing-delivery", photo: "table", title: "طاولة يوصلها البائع", category: "home", jod: 12, fulfilment: "DELIVERY" },
+  { id: "trial-listing-delivery", photo: "woodTable", title: "طاولة يوصلها البائع", category: "home", jod: 12, fulfilment: "DELIVERY" },
   { id: "trial-listing-pickup", photo: "bike", title: "دراجة تُستلم من البائع", category: "sports", jod: 20, fulfilment: "PICKUP" },
 ] as const;
 
@@ -48,7 +49,7 @@ export function trialEntryUntil(now = new Date(), env: Env = process.env): Date 
   return left > 0 && left <= ENTRY_MAX_MS ? new Date(said) : undefined;
 }
 
-/** A link's row in `sessions` until it is used. The prefix keeps it apart from every signed-in session. */
+/** A link's row in `sessions` until it ends. The prefix keeps it apart from every signed-in session. */
 const linkId = (token: string) => createHash("sha256").update(`trial-link:${token}`).digest("hex");
 
 export async function trialSignInLinks(origin: string, now = new Date(), env: Env = process.env, until?: Date): Promise<{ role: string; url: string }[]> {
@@ -87,12 +88,12 @@ export async function trialSignInLinks(origin: string, now = new Date(), env: En
   });
 }
 
-/** Spends the link and returns whose it was, or nothing when it is unknown, used or old. */
-export async function spendTrialLink(token: string, now = new Date(), env: Env = process.env): Promise<typeof users.$inferSelect | undefined> {
+/** Whose link this is, or nothing when it is unknown or has ended. */
+export async function trialLinkPerson(token: string, now = new Date(), env: Env = process.env): Promise<typeof users.$inferSelect | undefined> {
   if (!sandboxPaymentsEnabled(env)) return undefined;
-  const [spent] = await db.delete(sessions).where(and(eq(sessions.id, linkId(token)), inArray(sessions.userId, IDS), gt(sessions.expiresAt, now))).returning({ userId: sessions.userId });
-  if (!spent) return undefined;
-  const [user] = await db.select().from(users).where(eq(users.id, spent.userId));
+  const [link] = await db.select({ userId: sessions.userId }).from(sessions).where(and(eq(sessions.id, linkId(token)), inArray(sessions.userId, IDS), gt(sessions.expiresAt, now)));
+  if (!link) return undefined;
+  const [user] = await db.select().from(users).where(eq(users.id, link.userId));
   return user;
 }
 /** While the live test's window is open, a trial session ends when it does. */
