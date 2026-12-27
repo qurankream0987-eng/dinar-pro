@@ -56,6 +56,7 @@ import {
 import { ConversationDraft, guestDraftBlockPayload, guestDraftPayload, isGeneralRequest, listingDraft, resumableDraftPayload } from "../ai/listing-draft";
 import { draftFieldEdit } from "../ai/draft-field-edit";
 import { isPublishDraftRequest } from "../ai/draft-actions";
+import { lookingFor } from "../ai/spoken-commands";
 import { tellAboutResult } from "../ai/arabic-normalization";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
 import { accountNeed, addToCartIntent, authIntentMode, wantsJassimPlan, surfaceIntent } from "../ai/intent";
@@ -1306,7 +1307,7 @@ router.post("/ai/preview", async (req, res) => {
     req.body,
   );
   // «احكيلي أكثر عن الأول» after a search is «تفاصيل الأول»: the result shown, never a name to look for.
-  const message = (resourceIds && tellAboutResult(said)) || said;
+  const message = (resourceIds && tellAboutResult(said)) || lookingFor(said) || said;
   const market = await marketFor(req);
   if (market.id !== marketId)
     throw fail(409, "تغيّر السوق؛ لم أستخدم سياق المحادثة السابق.");
@@ -1367,7 +1368,7 @@ router.post("/ai/preview", async (req, res) => {
       ? {
           body: `لطلب «${chosen.title}» أنشئ حسابك المجاني أو سجّل دخولك من البطاقة. بعدها أفتح لك بطاقة الطلب نفسه لتراجعه وتؤكده؛ لم يُرسل شيء بعد.`,
           requiresAuth: true,
-          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", ...chosenContext } }],
+          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER", ...chosenContext } }],
         }
       : {
           body: resourceIds?.length ? `أي عرض تريد؟ اكتب رقمه من 1 إلى ${resourceIds.length}، مثل «اشتري العرض 1».` : "لا أرى نتائج أمامك لأختار منها. ابحث عن المنتج أولًا، ثم اضغط زر الطلب على بطاقته.",
@@ -1394,6 +1395,7 @@ router.post("/ai/preview", async (req, res) => {
             resultSetId: randomUUID(),
             listings: [],
             surface: "AUTH",
+            authMode: "REGISTER",
             ...chosenContext,
           },
         },
@@ -1481,7 +1483,7 @@ router.post("/ai/preview", async (req, res) => {
         return sendGuestPreview(res, {
           body: prompt,
           requiresAuth: true,
-          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH" } }],
+          blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
         });
       return sendGuestPreview(res, {
         body: prompt,

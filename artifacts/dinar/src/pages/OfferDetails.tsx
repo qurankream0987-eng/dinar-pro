@@ -1,3 +1,4 @@
+import { requestListing } from "@/lib/listing-request";
 import { Sheet } from "@/ui/Sheet";
 import { DirectOrderForm } from "@/features/ai/DirectOrderCard";
 import { ReportButton } from "@/features/ReportButton";
@@ -135,6 +136,17 @@ function OfferView({
         parseAmountToMinor(offer.unitPrice!, offer.currency) * quantity,
         offer.currency,
       );
+
+  // Ordered in Jassim at its price; a visitor sees the same button and is asked for an account when they press it.
+  const ordersHere = directOrders && !requiresAgreement && !own && !out && ["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"].includes(offer.fulfilmentType);
+  const buyHere = () => {
+    if (onSend) onSend("اشتري هذا");
+    else if (user) setOrdering(true);
+    else if (!requestListing({ action: "BUY", listingId: offer.id, title: offer.title })) navigate(`/register?next=${encodeURIComponent(`/listings/${offer.id}`)}`);
+  };
+  const offerHere = () => {
+    if (!requestListing({ action: "OFFER", listingId: offer.id, title: offer.title })) navigate(`/ai?ask=${encodeURIComponent(`قدّم عرض سعر على «${offer.title}»`.slice(0, 200))}`);
+  };
 
   const addToCart = () => {
     if (requiresAgreement) {
@@ -466,14 +478,9 @@ function OfferView({
                     </div>
                   )}
                   {!own && !onSend && (
-                    <ButtonLink
-                      href={`/ai?ask=${encodeURIComponent(`ابحث عن ${offer.title}`.slice(0, 160))}`}
-                      variant="secondary"
-                      className="mt-3"
-                      data-testid="button-negotiate-in-chat"
-                    >
+                    <Button variant="secondary" className="mt-3" onClick={offerHere} data-testid="button-negotiate-in-chat">
                       افتحه في المحادثة لتتفاوض
-                    </ButtonLink>
+                    </Button>
                   )}
                 </div>
               ) : (
@@ -529,8 +536,8 @@ function OfferView({
                       </Button>
                     </div>
                   ) : (<>
-                    {directOrders && user && !own && !out && ["PICKUP", "DELIVERY", "SERVICE", "DIGITAL"].includes(offer.fulfilmentType) && (
-                      <Button block size="lg" variant="gold" className="mb-2" onClick={() => (onSend ? onSend("اشتري هذا") : setOrdering(true))} data-testid="button-direct-order">
+                    {ordersHere && (
+                      <Button block size="lg" variant="gold" className="mb-2" onClick={buyHere} data-testid="button-direct-order">
                         {offer.fulfilmentType === "SERVICE" ? "احجز" : "شراء"}
                       </Button>
                     )}
@@ -541,6 +548,7 @@ function OfferView({
                       listingId={offer.id}
                       sellerName={offer.sellerName}
                       signedIn={!!user}
+                      ordersHere={ordersHere}
                       {...(offer.acceptedPayments ? { acceptedPayments: offer.acceptedPayments } : {})}
                       {...(onSend ? { onMessage: () => onSend("اسأل البائع هل ما زال متوفرًا") } : {})}
                     />
@@ -558,15 +566,9 @@ function OfferView({
                         قدّم عرض سعر
                       </Button>
                     ) : (
-                      <ButtonLink
-                        href={`/ai?ask=${encodeURIComponent(`ابحث عن ${offer.title}`.slice(0, 160))}`}
-                        variant="ghost"
-                        block
-                        className="mt-2"
-                        data-testid="button-make-offer"
-                      >
-                        افتحه في المحادثة لتقدّم عرضك
-                      </ButtonLink>
+                      <Button block variant="ghost" className="mt-2" onClick={offerHere} data-testid="button-make-offer">
+                        قدّم عرض سعر
+                      </Button>
                     )
                   )}
                 </div>

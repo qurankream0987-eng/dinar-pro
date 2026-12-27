@@ -47,6 +47,20 @@ const OFFERS_ON = /^(?:(?:شو|وش|ايش|هل)\s+)?(?:(?:في|فيه|عندك�
 /** Asked as a shelf, listed as one piece: «العطور» → «عطر». */
 const BROKEN_PLURAL: Record<string, string> = { عطور: "عطر", كراسي: "كرسي", فساتين: "فستان", احذيه: "حذاء", كتب: "كتاب", قمصان: "قميص", هواتف: "هاتف", مكاتب: "مكتب" };
 
+/** «بدور على كرسي مكتب», «عم بدوّر عن لابتوب», «ادور على سماعات»: looking for a thing, said as people say it. */
+const LOOKING_FOR = /^(?:(?:انا|لسه|هلا|والله)\s+)*(?:(?:عم|قاعد|قاعده|جالس|جالسه)\s+)?(?:بدور|بدوّر|ادور|ندور|بندور|دايره?|مدور|بفتش|افتش|عم\s+دور)\s+(?:لي\s+)?(?:علي|على|عن)\s+(.{2,80})$/u;
+/** «أرخص كرسي مكتب»: a product with an order, not a question about the results shown («أرخص واحد», «الأرخص»). */
+const CHEAPEST_OF = /^(?:(?:شو|وين|اعطني|اعطيني|هات)\s+)?ارخص\s+(?!(?:من|شي|شيء|اشي|واحد|واحده|سعر|عرض|عروض|منتج|نتيجه|خيار|اعلان|فيهم|منهم|باقه|اشتراك|ترويج|توصيل|شحن|\d)(?:\s|$))([^\d].{2,60})$/u;
+
+/** A plain request to look for something, in the one form every search path reads; undefined when it is not one. */
+export function lookingFor(message: string): string | undefined {
+  const text = contextText(message).replace(/[؟?!.،,]+$/u, "").trim();
+  const item = LOOKING_FOR.exec(text)?.[1];
+  if (item) return `ابحث عن ${item}`;
+  const cheapest = CHEAPEST_OF.exec(text)?.[1];
+  return cheapest ? `ابحث عن ارخص ${cheapest}` : undefined;
+}
+
 export function spokenCommand(message: string): string {
   const text = contextText(message);
   if (!text || text.length > 160) return message;
@@ -54,6 +68,8 @@ export function spokenCommand(message: string): string {
     const match = pattern.exec(text);
     if (match) return typeof command === "string" ? command : command(match);
   }
+  const looking = lookingFor(message);
+  if (looking) return looking;
   const offers = OFFERS_ON.exec(text);
   if (offers) {
     const topic = offers[1]!.replace(/^ال/u, "");

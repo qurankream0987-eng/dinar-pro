@@ -799,7 +799,7 @@ export function FulfilmentFields({ form, set, errors }: Props) {
           طرق الدفع التي تقبلها (اختياري)
         </legend>
         <p className="text-xs text-muted-foreground">
-          يدفع المشتري لك مباشرة خارج جاسم. إن لم تختر شيئًا سيظهر للمشترين: «لم يحدد البائع طريقة الدفع — اتفق معه مباشرة».
+          يدفع المشتري لك مباشرة خارج جاسم. إن لم تختر شيئًا اختار المشتري الطريقة عند الشراء، ولك أن تقبلها أو ترفض الطلب.
         </p>
         <div className="flex flex-wrap gap-2">
           {ACCEPTED_METHOD_OPTIONS.map((option) => {

@@ -10,7 +10,7 @@
  */
 import { directOrdersEnabled } from "../lib/commerce-mode";
 import { directOrderTurn } from "./direct-order-turn";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { CONVERSATION_SURFACE_FAMILIES } from "@workspace/api-zod/conversation-runtime";
 import { aiResultSets, aiUiBlocks, db, offers } from "@workspace/db";
 import type { marketFor } from "../lib/markets";
@@ -192,6 +192,15 @@ async function latestBlockPayload(conversationId: string) {
     .limit(1);
   return block;
 }
+
+/** «قدّم عرض سعر على «كرسي مكتب أسود»»: the published listing with exactly that title, when there is only one. */
+async function quotedListing(message: string, market: Market): Promise<string | undefined> {
+  const title = /«([^«»]{2,200})»/u.exec(message)?.[1]?.trim();
+  if (!title) return undefined;
+  const rows = await db.select({ id: offers.id }).from(offers).where(and(eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"), sql`${offers.data}->>'title' = ${title}`)).limit(2);
+  return rows.length === 1 ? rows[0]!.id : undefined;
+}
+const OFFER_ON_TITLE = /^\s*قد[ّ]?م\s+عرض\s+سعر\s+على\s+«[^«»]{2,200}»\s*$/u;
 
 /** The listing the buyer is looking at: a named position, «هذا», an opened result or a review in view. */
 export async function focusedListing(input: { conversationId: string; market: Market; actorId: string; message: string }): Promise<string | undefined> {
@@ -1011,8 +1020,9 @@ export async function executeNegotiationTurn(input: {
   }
 
   // ── «أريد أتفاوض على …», «قدّم عرض سعر»: guidance, or a quotation request where the listing has no price.
-  if ((NEGOTIATE_INTENT.test(text) || SPOKEN_INTENT.test(text)) && amountIn(text, BUYER_OFFER) === undefined && amountIn(text, SPOKEN_OFFER) === undefined) {
-    const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
+  const onTitle = OFFER_ON_TITLE.test(input.message);
+  if (onTitle || ((NEGOTIATE_INTENT.test(text) || SPOKEN_INTENT.test(text)) && amountIn(text, BUYER_OFFER) === undefined && amountIn(text, SPOKEN_OFFER) === undefined)) {
+    const listingId = onTitle ? await quotedListing(input.message, input.market) : (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
     if (!listingId)
       return notice("على أي إعلان تريد التفاوض؟ ابحث عن المنتج أو الخدمة ثم افتح الإعلان، واكتب «اعرض على البائع …» بالمبلغ أو «اطلب تسعيرة». لم يُرسل شيء.");
     const listing = await marketListing(listingId, input.market);

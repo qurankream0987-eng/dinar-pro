@@ -100,6 +100,18 @@ try {
   // 2. Collected; the buyer asks for the driver.
   await buyer.newConversation();
   await buyer.say(`ابحث عن كرسي مكتب ${env.OD_TOKEN}`);
+  // After a newer search the first card still sells its own product, in the order form itself.
+  await buyer.say(`ابحث عن طقم فناجين ${env.OD_TOKEN}`);
+  await buyer.page.getByRole("button", { name: `شراء كرسي مكتب ${env.OD_TOKEN}` }).first().click();
+  const sheet = buyer.page.getByRole("dialog").filter({ has: buyer.page.getByTestId("direct-order-submit") });
+  await sheet.waitFor({ timeout: 30_000 });
+  assert.match(await sheet.innerText(), /كرسي مكتب/u);
+  assert.doesNotMatch(await sheet.innerText(), /فناجين/u);
+  await shot(buyer, "4-earlier-card");
+  await buyer.page.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached" });
+  await buyer.say(`ابحث عن كرسي مكتب ${env.OD_TOKEN}`);
+  steps.push("an earlier card opens the order of its own product");
   await buyer.say("اشتري الأول");
   await tap(buyer, "direct-order-submit");
   await see(buyer, /بانتظار (?:قبول )?البائع/u);

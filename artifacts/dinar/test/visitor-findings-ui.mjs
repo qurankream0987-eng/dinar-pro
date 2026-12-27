@@ -19,13 +19,14 @@ const answered = (page, before) => page.waitForFunction((count) => document.quer
 try {
   for (const width of [390, 320, 1366]) {
     const touch = width < 600;
-    const context = await browser.newContext({ baseURL: WEB, viewport: { width, height: 844 }, isMobile: touch, hasTouch: touch, locale: "ar", deviceScaleFactor: 1 });
+    const context = await browser.newContext({ baseURL: WEB, viewport: { width, height: 844 }, isMobile: touch, hasTouch: touch, locale: "ar", timezoneId: "America/New_York", deviceScaleFactor: 1 });
     await context.addCookies([{ name: "bdinar_guest_market", value: width === 390 ? "IQ" : "JO", domain: new URL(WEB).hostname, path: "/" }]);
     await context.route("**/api/**", async (route) => {
       const url = new URL(route.request().url());
       const headers = await route.request().allHeaders();
       for (const header of ["host", "origin", "referer", "content-length", "sec-fetch-site"]) delete headers[header];
       headers.origin = API;
+      headers["x-forwarded-for"] = `198.51.77.${width % 250}`; // each width is its own visitor
       headers.referer = `${API}/`;
       try { await route.fulfill({ response: await route.fetch({ url: `${API}${url.pathname}${url.search}`, headers }) }); } catch { /* context closed */ }
     });
@@ -81,6 +82,44 @@ try {
       const reply = await assistant(page).last().innerText();
       check(`${width}: press ${press} asks to sign in, no new search`, /دخول|حساب/u.test(reply) && (await assistant(page).last().locator('[data-testid^="card-listing-"]').count()) === 0, reply.slice(0, 160));
     }
+    // The form is the sign-up, on Jordan whatever the device's clock says.
+    const form = assistant(page).last();
+    await form.getByRole("heading", { name: "أنشئ حسابك" }).waitFor({ timeout: 20_000 });
+    check(`${width}: sign-up starts from Jordan`, (await form.innerText()).includes("+962"));
+    check(`${width}: no «welcome back» to a visitor`, !(await page.locator("body").innerText()).includes("بعودتك"));
+
+    // A newer search: the first cards keep their buy button, and it buys their own product.
+    const say = async (text) => {
+      const before = await assistant(page).count();
+      await composer.fill(text);
+      await page.waitForFunction(() => document.querySelector('[data-testid="button-send-ai-message"]')?.getAttribute("data-ready") === "true");
+      await page.getByTestId("button-send-ai-message").click();
+      await answered(page, before);
+    };
+    const firstCards = page.locator('[data-testid^="ai-results-"], [data-testid^="message-assistant-"]').first();
+    const wanted = (await page.locator('[data-result-index="1"]').first().getAttribute("aria-label")).replace(/^النتيجة \d+: /u, "");
+    await say("بدور على كاميرا");
+    const old = firstCards.locator('[data-result-index="1"] [data-testid^="button-contact-seller-"]').first();
+    check(`${width}: an earlier card keeps its buy button`, (await old.count()) === 1);
+    const beforeOld = await assistant(page).count();
+    await old.click();
+    await answered(page, beforeOld);
+    const answer = await assistant(page).last().innerText();
+    check(`${width}: it buys its own product`, answer.includes(wanted), { wanted, answer: answer.slice(0, 200) });
+    // Details of an earlier card: buying and offering are there, and nothing says no payment was set.
+    await firstCards.locator('[data-result-index="1"] [data-testid^="button-open-result-"]').first().click();
+    await firstCards.getByTestId("button-direct-order").waitFor({ timeout: 20_000 });
+    check(`${width}: details say how paying works`, !(await firstCards.innerText()).includes("لم يحدد البائع طريقة الدفع"));
+    const beforeOffer = await assistant(page).count();
+    await firstCards.getByTestId("button-make-offer").click();
+    await answered(page, beforeOffer);
+    const offered = await assistant(page).last().innerText();
+    check(`${width}: «قدّم عرض سعر» is an offer, not a search`, /عرض السعر/u.test(offered) && (await assistant(page).last().locator('[data-testid^="card-listing-"]').count()) === 0, offered.slice(0, 200));
+    const spaces = await page.locator('[data-testid="hero-sponsored"], [data-testid="top-bar-sponsored"], [data-testid="conversation-ad-shelf"]').count();
+    check(`${width}: one paid space in the conversation`, spaces <= 1, spaces);
+    await page.waitForTimeout(600); // the picture's own fade-in
+    const blank = await page.locator('.ai-result-item img').evaluateAll((nodes) => nodes.filter((node) => node.complete && node.naturalWidth && getComputedStyle(node).opacity === "0").length);
+    check(`${width}: a loaded picture is visible`, blank === 0, blank);
     check(`${width}: no horizontal scroll`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1));
 
     // Another market: open the list, tap the market; the conversation stays.

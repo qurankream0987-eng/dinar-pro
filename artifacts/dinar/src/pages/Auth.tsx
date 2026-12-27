@@ -359,7 +359,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
           <div className={embedded ? "ai-auth-inline-mark mb-2 flex justify-center" : frame === "chat" ? "mb-3 flex justify-center md:hidden" : "mb-3 flex justify-center lg:hidden"}>
             <BrandMark size={embedded ? 40 : 44} wordmark={false} />
           </div>
-          <h1 className="text-xl font-bold sm:text-2xl">{register ? "أنشئ حسابك" : "مرحبًا بعودتك"}</h1>
+          <h1 className="text-xl font-bold sm:text-2xl">{register ? "أنشئ حسابك" : "تسجيل الدخول"}</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {embedded
               ? register
