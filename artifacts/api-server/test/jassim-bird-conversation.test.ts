@@ -280,7 +280,8 @@ test("JBC-03 a user asks Jassim for Bird campaigns, picks one and plays", async 
 
   const convB = await conversation(playerB);
   assert.equal((await turn(playerB, convB, "هل يوجد حملات جاسم الطائر؟")).bird?.kind, "MANUAL_LIST");
-  await turn(playerB, convB, "اختار الأولى");
+  // «العب» on the card starts the round outside the chat; the typed answer still belongs to it.
+  assert.equal((await request(`/jassim-bird/campaigns/${campaignId}/play`, "POST", {}, playerB.cookie)).status, 200);
   const won = await turn(playerB, convB, "أسود");
   assert.equal(won.bird?.outcome?.outcome, "WON", won.raw);
   const [reward] = await db.select().from(birdRewards).where(eq(birdRewards.userId, playerB.id));

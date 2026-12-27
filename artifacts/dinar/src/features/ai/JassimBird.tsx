@@ -861,12 +861,22 @@ function ManualList({ campaigns }: { campaigns: ManualCard[] }) {
   const [rewardId, setRewardId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  // A finished round leaves the list: no second «العب», no count from before the win.
+  const [current, setCurrent] = useState("");
+  const [finished, setFinished] = useState<string[]>([]);
+  const left = campaigns.filter((item) => !finished.includes(item.id));
+  const settle = (result: Outcome) => {
+    if (result.outcome === "NEXT_QUESTION" && result.bird) return setPlaying(result.bird);
+    setOutcome(result);
+    if (result.outcome !== "WRONG") setFinished((all) => [...all, current]);
+  };
   const play = async (id: string) => {
     setBusy(id);
     setError("");
     try {
       const data = (await api(`/jassim-bird/campaigns/${id}/play`, "POST", {})) as { bird: BirdView };
       setOutcome(null);
+      setCurrent(id);
       setPlaying(data.bird);
     } catch (err) {
       setError(err instanceof Error ? err.message : "تعذر بدء الحملة.");
@@ -876,12 +886,12 @@ function ManualList({ campaigns }: { campaigns: ManualCard[] }) {
   };
   return (
     <Shell title="حملات جاسم الطائر" testId="jassim-bird-manual-list">
-      {playing && !outcome && <PlayPanel bird={playing} testId="jassim-bird-manual-play" onOutcome={(result) => (result.outcome === "NEXT_QUESTION" && result.bird ? setPlaying(result.bird) : setOutcome(result))} />}
+      {playing && !outcome && <PlayPanel bird={playing} testId="jassim-bird-manual-play" onOutcome={settle} />}
       {outcome && <OutcomeLine outcome={outcome} onShowReward={setRewardId} />}
       {/* After a round's outcome the list comes back, so another campaign can be played. */}
-      {(!playing || outcome) && (
+      {(!playing || outcome) && left.length > 0 && (
         <ul className="jb-list">
-          {campaigns.map((item) => (
+          {left.map((item) => (
             <li key={item.id} className="jb-list-item" data-testid={`jassim-bird-campaign-${item.position}`}>
               <p className="jb-sponsor">
                 <span className="jb-badge">مُموَّل</span>

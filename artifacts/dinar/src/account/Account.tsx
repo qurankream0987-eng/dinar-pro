@@ -25,12 +25,15 @@ export type Market = {
   minorUnitScale: number;
   /** Server decision: open fully, or on technical readiness before legal approval. */
   marketOpen?: boolean;
+  /** false: open in the records, but Jassim has not started there yet. */
+  started?: boolean;
   operationMode?: "FULL" | "PRE_LEGAL" | "LEGAL_GATED" | "CLOSED";
   technicalStatus?: "READY" | "NOT_READY" | "NOT_VERIFIED";
   legalApprovalStatus?: "APPROVED" | "PENDING" | "SUSPENDED";
 };
 /** Follows the server's decision (marketOpen); the legacy unit price never opens or closes a market. */
 export function isMarketAvailable(market?: Market) {
+  if (market?.started === false) return false;
   if (typeof market?.marketOpen === "boolean") return market.marketOpen;
   if (market?.operationMode === "PRE_LEGAL") return true;
   return Boolean(

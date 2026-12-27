@@ -155,7 +155,8 @@ import {
 } from "../lib/auth-rate-limiter";
 import {
   GUEST_MARKET_COOKIE,
-  allMarkets,
+  marketStarted,
+  publicMarkets,
   guestDefaultIsOwnerSet,
   isMarketAvailable,
   marketFor,
@@ -1282,7 +1283,8 @@ router.post("/ai/preview", async (req, res) => {
   const market = await marketFor(req);
   if (market.id !== marketId)
     throw fail(409, "تغيّر السوق؛ لم أستخدم سياق المحادثة السابق.");
-  const marketAvailable = isMarketAvailable(market);
+  // A visitor in a market Jassim has not started in picks a started one, as in a closed market.
+  const marketAvailable = isMarketAvailable(market) && (await marketStarted(market.id));
   // A visitor who asks to subscribe signs up first; the plans belong to an account.
   const wantsPlan = wantsJassimPlan(message);
   // «رصيد إعلاناتي انتهى»: what is left belongs to an account, so a visitor signs in.
@@ -1315,7 +1317,7 @@ router.post("/ai/preview", async (req, res) => {
   // (its name is on the results); otherwise the visitor picks one.
   const marketUnchosen = !req.actor && !req.cookies?.[GUEST_MARKET_COOKIE];
   const answersInDefault = marketAvailable && guestDefaultIsOwnerSet();
-  if (marketUnchosen && marketBoundIntent && !answersInDefault && (!marketAvailable || (await allMarkets()).filter(isMarketAvailable).length > 1))
+  if (marketUnchosen && marketBoundIntent && !answersInDefault && (!marketAvailable || (await publicMarkets()).filter((row) => isMarketAvailable(row) && row.started !== false).length > 1))
     return sendGuestPreview(res, marketSelectionPreview(market, true));
   if (!marketAvailable && marketBoundIntent)
     return sendGuestPreview(res, marketSelectionPreview(market));
