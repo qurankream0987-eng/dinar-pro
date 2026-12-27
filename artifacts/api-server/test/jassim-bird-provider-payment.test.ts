@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { birdCampaigns, commercialLedger, db, markets, offers, pool, promotionCampaigns, users } from "@workspace/db";
-import { account, publish, server } from "./ads-harness";
+import { account, publish, request, server } from "./ads-harness";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
@@ -120,6 +120,23 @@ test("BP-01 «موافق» opens the provider page for the server price; the Bir
 
   const player = await account("bp-player-a");
   assert.equal((await serveAutomaticBird({ userId: player.id, market: JO })).status, "NONE", "an unpaid Bird is never shown");
+});
+
+test("BP-01b the payment opened by «موافق» stays on the card when the conversation is read again, until the draft changes", async () => {
+  const mine = await readyDraft("card");
+  const conversationId = (await request("/ai/conversations", "POST", {}, mine.seller.cookie)).data.id as string;
+  const cardOf = async () => {
+    const read = await request(`/ai/conversations/${conversationId}`, "GET", undefined, mine.seller.cookie);
+    const cards = JSON.stringify(read.data).match(/"checkoutUrl":("[^"]*"|null)/gu) ?? [];
+    return cards.map((text) => JSON.parse(text.slice(14)) as string | null);
+  };
+  const say = (message: string) => request(`/ai/conversations/${conversationId}/turns`, "POST", { message, idempotencyKey: randomUUID() }, mine.seller.cookie);
+  await say("أنشئ حملة جاسم الطائر لمنتجي");
+  await say("السؤال: ما لون الكرسي؟ الجواب: أسود. الجائزة خصم 10% وعدد الفائزين 5 لمدة 3 أيام");
+  await say("موافق");
+  assert.match(String((await cardOf()).at(-1)), /^https:\/\/pay\.test-gateway\.example\//u, "the seller can pay from the card");
+  await say("عدد الفائزين 7");
+  assert.deepEqual((await cardOf()).filter(Boolean), [], "new terms need a new page: the old one is offered nowhere");
 });
 
 test("BP-02 forged or different payments start nothing; the exact signed payment starts the Bird once", async () => {

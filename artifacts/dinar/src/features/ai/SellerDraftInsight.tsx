@@ -92,7 +92,7 @@ export function DraftReviewPanel({ review, step, active = false, onSend, photos 
   const showImage = image !== "HIDDEN";
   const priceLine = price && (
     <p className="draft-card-price" data-testid="draft-field-unitPrice" data-source={price.source}>
-      <span className="num">{String(price.value)}</span>
+      <span className="num">{String(price.value)}</span>{/^[\d.,]+$/u.test(String(price.value)) && account?.market ? ` ${account.market.currencyCode}` : ""}
       {!preview && !compact && <span className="draft-card-source">{SOURCE_LABELS[price.source] ?? price.source}</span>}
     </p>
   );
