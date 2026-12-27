@@ -30,6 +30,7 @@ import {
   BIRD_WRONG_MESSAGE,
   BirdError,
   answerBird,
+  birdAnswerCameLate,
   approveBirdCampaign,
   lockBirdDraftPrice,
   birdCampaignStats,
@@ -566,6 +567,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
   // One word («الطائر») may be the answer to the open question; a sentence that calls the bird is not.
   let mentions = BIRD_NAME.test(t) || (intent !== undefined && t.includes(" "));
   const latest = await latestBirdQuery(input.conversationId, actorId);
+  // Every branch is awaited here: a refusal thrown inside one must reach the catch below.
   try {
     // The owner grants or removes a Bird employee (redeem and aggregate statistics only).
     if (mentions && STAFF_WORD.test(t) && (STAFF_GRANT.test(t) || STAFF_REVOKE.test(t))) {
@@ -588,25 +590,27 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     const rewardCodeInText = REWARD_CODE.test(normalizeDigits(input.message).toUpperCase());
     const verifyContext = mentions || rewardCodeInText || latest?.view === "VERIFY";
     if ((REDEEM.test(t) && verifyContext) || (latest?.view === "VERIFY" && rewardCodeInText && /(?:استرد|سلم|تسليم|صرف)/u.test(t)))
-      return verifyTurn(actorId, t, input.message, true);
+      return await verifyTurn(actorId, t, input.message, true);
     if ((VERIFY.test(t) && verifyContext) || (latest?.view === "VERIFY" && REWARD_CODE.test(normalizeDigits(input.message).toUpperCase())))
-      return verifyTurn(actorId, t, input.message, false);
-    if (REWARDS.test(t)) return rewardsTurn(actorId);
+      return await verifyTurn(actorId, t, input.message, false);
+    if (REWARDS.test(t)) return await rewardsTurn(actorId);
 
     // A round in play: while its card is the latest, the sentence is the answer.
     if (latest?.view === "PLAY" && latest.exposureId && !mentions) {
       const open = await exposureViewFor({ userId: actorId, exposureId: latest.exposureId });
-      if (open) return playAnswer(actorId, latest.exposureId, input.message);
+      if (open) return await playAnswer(actorId, latest.exposureId, input.message);
+      if (await birdAnswerCameLate({ userId: actorId, exposureId: latest.exposureId, answer: input.message }))
+        return notice(actorId, `انتهى وقت هذه الجولة قبل وصول إجابتك، ولم تُحسب عليك محاولة.${birdOnRequestEnabled() ? " قل «العب واربح» لجولة جديدة." : ""}`);
     }
 
     // «العب» on the listed card opened a round there: a short sentence answers it, it is not a search.
     if (latest?.view === "MANUAL_LIST" && latest.campaignIds?.length && !mentions && !PLAY_VERB.test(t) && t.split(" ").length <= 6) {
       const open = await openManualRound({ userId: actorId, campaignIds: latest.campaignIds });
-      if (open) return playAnswer(actorId, open, input.message);
+      if (open) return await playAnswer(actorId, open, input.message);
     }
 
     if (intent === "HUB") return hubTurn(actorId);
-    if (intent === "PLAY") return birdNowTurn(actorId, input.market);
+    if (intent === "PLAY") return await birdNowTurn(actorId, input.market);
     if (intent) mentions = true;
 
     // The user picked one of the listed campaigns.
@@ -626,7 +630,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
       if (index !== undefined) {
         const listingId = latest.listingIds[index];
         if (!listingId) return notice(actorId, `اختر رقمًا من 1 إلى ${latest.listingIds.length}.`);
-        return createFor(actorId, input, listingId);
+        return await createFor(actorId, input, listingId);
       }
     }
 
@@ -635,23 +639,23 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
       const index = ordinalOf(t);
       if (index !== undefined && t.split(" ").length <= 4) {
         const id = latest.campaignIds[index];
-        if (id) return merchantTurn(actorId, input.market, id, "حملة جاسم الطائر:", true);
+        if (id) return await merchantTurn(actorId, input.market, id, "حملة جاسم الطائر:", true);
       }
     }
 
     const draft = mentions || latest || FIELD_LABEL.test(t) || CANCEL_DRAFT.test(t) ? await openBirdDraftFor(actorId, input.conversationId) : null;
     const creating = intent === "PROMOTE" || (mentions && CREATE_VERB.test(t));
     if (creating) {
-      if (draft) return applyEdits(actorId, input, draft.id, "لديك مسودة حملة جاسم الطائر مفتوحة في هذه المحادثة؛ أكملها أو قل «ألغِ المسودة».");
+      if (draft) return await applyEdits(actorId, input, draft.id, "لديك مسودة حملة جاسم الطائر مفتوحة في هذه المحادثة؛ أكملها أو قل «ألغِ المسودة».");
       const listings = await sellerAdsListings(actorId, input.market);
       if (!listings.length) return notice(actorId, "لا توجد لديك منتجات منشورة في هذا السوق. انشر منتجك أولًا، ثم أنشئ له حملة جاسم الطائر.");
       // «روّج بالطائر لإعلاني «ساعة ذكية»» (the button on a listing) names it by its title.
       const named = listings.filter((item) => ` ${t} `.includes(` ${normalizeBirdText(item.title)} `)).sort((a, b) => b.title.length - a.title.length)[0];
       // The title is the product's name, not a field: «ساعة» in it is no duration.
-      if (named) return createFor(actorId, { ...input, message: input.message.replace(named.title, " ") }, named.id);
+      if (named) return await createFor(actorId, { ...input, message: input.message.replace(named.title, " ") }, named.id);
       const index = ordinalOf(t);
       const target = listings.length === 1 ? listings[0] : index !== undefined ? listings[index] : undefined;
-      if (target) return createFor(actorId, input, target.id);
+      if (target) return await createFor(actorId, input, target.id);
       const picks = listings.slice(0, 6).map((item, i) => ({ position: i + 1, id: item.id, title: item.title }));
       return birdTurn(
         { kind: "JASSIM_BIRD", ownerId: actorId, view: "PICK_LISTING", listingIds: picks.map((item) => item.id) },
@@ -672,9 +676,9 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
 
     if (inView && APPROVE.test(t)) {
       const outcome = await approveBirdCampaign({ actorId, market: input.market, id: inView });
-      if (outcome.status === "REFUSED") return merchantTurn(actorId, input.market, inView, `لم أعتمد الحملة: ${outcome.message}`);
+      if (outcome.status === "REFUSED") return await merchantTurn(actorId, input.market, inView, `لم أعتمد الحملة: ${outcome.message}`);
       if (outcome.status === "AWAITING_PAYMENT")
-        return merchantTurn(
+        return await merchantTurn(
           actorId,
           input.market,
           inView,
@@ -682,8 +686,8 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
           false,
           outcome.checkoutUrl,
         );
-      if (!outcome.created) return merchantTurn(actorId, input.market, inView, "هذه الحملة معتمدة من قبل، ولم يُخصم أي مبلغ جديد.");
-      return merchantTurn(
+      if (!outcome.created) return await merchantTurn(actorId, input.market, inView, "هذه الحملة معتمدة من قبل، ولم يُخصم أي مبلغ جديد.");
+      return await merchantTurn(
         actorId,
         input.market,
         inView,
@@ -700,7 +704,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
       const fields = parseBirdFields(input.message, input.market.minorUnitScale);
       // An open draft away from its card takes only an explicitly labelled field («الجائزة: …»).
       const labelled = inView || mentions ? FIELD_CUE.test(t) : FIELD_LABEL.test(t);
-      if (targetId && hasPatch(fields) && labelled) return applyEdits(actorId, input, targetId, "", fields);
+      if (targetId && hasPatch(fields) && labelled) return await applyEdits(actorId, input, targetId, "", fields);
     }
 
     if (merchantContext) {
@@ -727,17 +731,17 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
       if (id) {
         if (PAUSE.test(t) && !RESUME.test(t)) {
           await setBirdCampaignPaused({ actorId, id, paused: true });
-          return merchantTurn(actorId, input.market, id, "أوقفت حملة جاسم الطائر مؤقتًا. لا يظهر الطائر حتى تستأنفها، ولا تتمدد مدتها المدفوعة.");
+          return await merchantTurn(actorId, input.market, id, "أوقفت حملة جاسم الطائر مؤقتًا. لا يظهر الطائر حتى تستأنفها، ولا تتمدد مدتها المدفوعة.");
         }
         if (RESUME.test(t)) {
           await setBirdCampaignPaused({ actorId, id, paused: false });
-          return merchantTurn(actorId, input.market, id, "استأنفت حملة جاسم الطائر.");
+          return await merchantTurn(actorId, input.market, id, "استأنفت حملة جاسم الطائر.");
         }
         if (STATS.test(t)) {
           const stats = await statsOrNone(birdCampaignStats(actorId, id));
-          return merchantTurn(actorId, input.market, id, stats ? statsAnswer(t, stats) : "لا توجد نتائج بعد لهذه الحملة.", true);
+          return await merchantTurn(actorId, input.market, id, stats ? statsAnswer(t, stats) : "لا توجد نتائج بعد لهذه الحملة.", true);
         }
-        if (MERCHANT_OWN.test(t)) return merchantTurn(actorId, input.market, id, "حملة جاسم الطائر:", true);
+        if (MERCHANT_OWN.test(t)) return await merchantTurn(actorId, input.market, id, "حملة جاسم الطائر:", true);
       }
       // An employee the merchant allowed to read statistics: aggregate numbers only, never winners.
       if (!id && mentions && STATS.test(t)) {
@@ -762,7 +766,7 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
           return birdTurn({ kind: "JASSIM_BIRD", ownerId: actorId, view: "PLAY", exposureId: bird.exposureId }, { kind: "PLAY", exposureId: bird.exposureId, bird }, playPrompt(bird));
         }
       }
-      return birdNowTurn(actorId, input.market, BIRD_LIST_WORDS.test(t));
+      return await birdNowTurn(actorId, input.market, BIRD_LIST_WORDS.test(t));
     }
     return null;
   } catch (error) {
