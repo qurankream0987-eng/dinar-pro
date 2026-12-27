@@ -1110,7 +1110,7 @@ function LegalSettings() {
         testId="link-settings-policies"
       />
       <ListRow href="/policies/account-deletion" icon={<Info size={19} />} title="بياناتك وحذف الحساب" description="ما نحفظه، وكيف تطلب نسخة منه أو حذفه. الذاكرة بين المحادثات معطّلة ما لم تفعّلها." testId="link-settings-data" />
-      <ListRow href="/orders" icon={<LifeBuoy size={19} />} title="الدعم والشكاوى" description="للطلبات: افتح الطلب واستخدم «الإبلاغ عن مشكلة». بريد التواصل الرسمي للخصوصية يُضاف بعد اعتماد الجهة القانونية." testId="link-settings-support" />
+      <ListRow href="/orders" icon={<LifeBuoy size={19} />} title="الدعم والشكاوى" description="للطلبات: افتح الطلب واستخدم «الإبلاغ عن مشكلة». ولغيرها راسلنا من صفحة شروط الاستخدام." testId="link-settings-support" />
     </ListGroup>
   );
 }

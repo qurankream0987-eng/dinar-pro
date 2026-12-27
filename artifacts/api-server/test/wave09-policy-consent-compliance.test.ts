@@ -184,7 +184,7 @@ await test("a consent decision is explicit, idempotent and never derived from an
   const idempotencyKey = key("consent");
   const body = {
     key: "sponsored-listings",
-    version: "2026-10-02",
+    version: currentPolicy("sponsored-listings")!.version,
     decision: "ACCEPTED",
     idempotencyKey,
   };
@@ -233,7 +233,7 @@ await test("a required policy cannot be declined and an optional decline stores 
     "POST",
     {
       key: "terms",
-      version: "2026-10-02",
+      version: currentPolicy("terms")!.version,
       decision: "DECLINED",
       idempotencyKey: key("decline-required"),
     },
@@ -245,7 +245,7 @@ await test("a required policy cannot be declined and an optional decline stores 
     "POST",
     {
       key: "fees",
-      version: "2026-10-02",
+      version: currentPolicy("fees")!.version,
       decision: "DECLINED",
       idempotencyKey: key("decline-optional"),
     },
@@ -305,7 +305,7 @@ await test("only an administrator can register a policy version and the wording 
   const forbidden = await request(
     "/admin/compliance/policies",
     "POST",
-    { key: "terms", version: "2026-10-02" },
+    { key: "terms", version: currentPolicy("terms")!.version },
     seller,
   );
   assert.equal(forbidden.status, 403, forbidden.text);
@@ -319,7 +319,7 @@ await test("only an administrator can register a policy version and the wording 
   const created = await request(
     "/admin/compliance/policies",
     "POST",
-    { key: "terms", version: "2026-10-02" },
+    { key: "terms", version: currentPolicy("terms")!.version },
     admin,
   );
   assert.equal(created.status, 201, created.text);
@@ -332,7 +332,7 @@ await test("only an administrator can register a policy version and the wording 
   const repeated = await request(
     "/admin/compliance/policies",
     "POST",
-    { key: "terms", version: "2026-10-02" },
+    { key: "terms", version: currentPolicy("terms")!.version },
     admin,
   );
   assert.equal(repeated.status, 200, repeated.text);

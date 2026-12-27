@@ -203,7 +203,7 @@ await test("actors register with recorded policy acceptance", async () => {
     const acceptances = await request("/account/policy-acceptances", "GET", undefined, actor("BUYER").cookie);
     assert.equal(acceptances.status, 200);
     const keys = acceptances.data.map((row: any) => row.key).sort();
-    assert.deepEqual(keys, ["privacy", "terms"]);
+    assert.deepEqual(keys, ["disputes-refunds", "privacy", "terms"]);
     assert.ok(acceptances.data.every((row: any) => row.acceptedAt && row.version));
   });
 });
