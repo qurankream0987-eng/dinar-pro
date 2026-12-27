@@ -1064,7 +1064,7 @@ function ResultBlock({
         data-testid="card-market-selector"
       >
         <p className="font-semibold text-foreground">
-          سوق {market?.countryNameAr ?? "السوق الحالي"} غير متاح حاليًا.
+          {market && isMarketAvailable(market) ? "في أي دولة تتسوق؟" : `سوق ${market?.countryNameAr ?? "السوق الحالي"} غير متاح حاليًا.`}
         </p>
         <p className="text-sm text-muted-foreground">
           اختر سوقًا متاحًا للمتابعة. لا تحتاج إلى تسجيل الدخول لاختيار السوق أو تصفح العروض العامة.
