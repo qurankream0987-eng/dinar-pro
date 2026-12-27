@@ -55,6 +55,7 @@ import {
 import { ConversationDraft, guestDraftBlockPayload, guestDraftPayload, isGeneralRequest, listingDraft, resumableDraftPayload } from "../ai/listing-draft";
 import { draftFieldEdit } from "../ai/draft-field-edit";
 import { isPublishDraftRequest } from "../ai/draft-actions";
+import { tellAboutResult } from "../ai/arabic-normalization";
 import { contextualQuery, normalizeSearch, resultPosition } from "../ai/search-context";
 import { accountNeed, addToCartIntent, authIntentMode, wantsJassimPlan, surfaceIntent } from "../ai/intent";
 import { parseStructuredSearch } from "../ai/search-query";
@@ -74,7 +75,7 @@ import {
   refreshDeliveryPayload,
   storableDeliveryPayload,
 } from "../ai/delivery-turn";
-import { guestComparison, refreshPurchaseReview } from "../ai/buyer-turn";
+import { guestComparison, normalizeBuyerText, PRONOUN_PURCHASE, refreshPurchaseReview } from "../ai/buyer-turn";
 import {
   applyPromotionAction,
   promotionStateExpiry,
@@ -1266,7 +1267,7 @@ router.post("/ai/preview", async (req, res) => {
   }
 
   const {
-    message,
+    message: said,
     marketId,
     reasoningEffort,
     history = [],
@@ -1303,6 +1304,8 @@ router.post("/ai/preview", async (req, res) => {
       .strict(),
     req.body,
   );
+  // «احكيلي أكثر عن الأول» after a search is «تفاصيل الأول»: the result shown, never a name to look for.
+  const message = (resourceIds && tellAboutResult(said)) || said;
   const market = await marketFor(req);
   if (market.id !== marketId)
     throw fail(409, "تغيّر السوق؛ لم أستخدم سياق المحادثة السابق.");
@@ -1348,12 +1351,14 @@ router.post("/ai/preview", async (req, res) => {
   // the sign-in card, so the same request continues on the same listing after signing in.
   const chosenOrdinal = parseCommandNumbers(message).ordinal;
   const chosenId = resourceIds?.length ? (chosenOrdinal !== undefined ? resourceIds[chosenOrdinal - 1] : resourceIds.length === 1 ? resourceIds[0] : undefined) : undefined;
-  const buysShown = !req.actor && marketAvailable && buysShownItem(message);
+  // «بدي أشتريها»: the thing on screen, whatever the wording; «ها» is never a word to search for.
+  const buysThatOne = PRONOUN_PURCHASE.test(normalizeBuyerText(message));
+  const buysShown = !req.actor && marketAvailable && (buysThatOne || buysShownItem(message));
   const [chosen] = chosenId && (buysShown || GUEST_NEGOTIATION_OFFER_INTENT.test(normalizeSearch(message)))
     ? await searchMarketplaceListings(market, { allowedIds: [chosenId], limit: 1 })
     : [];
   const chosenContext = chosen ? { resourceIds: [chosen.id] } : {};
-  if (buysShown && (resourceIds?.length || chosenOrdinal !== undefined))
+  if (buysShown && (resourceIds?.length || chosenOrdinal !== undefined || buysThatOne))
     return sendGuestPreview(res, chosen
       ? {
           body: `لطلب «${chosen.title}» أنشئ حسابك المجاني أو سجّل دخولك من البطاقة. بعدها أفتح لك بطاقة الطلب نفسه لتراجعه وتؤكده؛ لم يُرسل شيء بعد.`,
@@ -1699,6 +1704,11 @@ router.post("/ai/preview", async (req, res) => {
   }
   const reference =
     position === undefined ? undefined : resourceIds?.[position];
+  if (position !== undefined && resourceIds && !reference)
+    return sendGuestPreview(res, {
+      body: resourceIds.length ? `لا يوجد عرض رقم ${position + 1} في النتائج الظاهرة؛ اختر من 1 إلى ${resourceIds.length}.` : "لا توجد نتائج ظاهرة الآن لأفتح لك واحدة منها. اكتب ما تبحث عنه وأعرضه لك.",
+      blocks: [],
+    });
   const keepPrevious = Boolean(
     previousState && (query === previous || reference !== undefined),
   );

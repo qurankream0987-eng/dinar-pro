@@ -11,7 +11,7 @@ import { forgetPlace, myPlaceEnabled, savedPlace } from "../lib/my-place";
 import type { marketFor } from "../lib/markets";
 import { driverDirectoryTurn } from "./contact-first-turns";
 import { PLACE_FENCE } from "./my-place-instruction";
-import { areaCentre, distanceKm } from "./places";
+import { areaCentre, distanceKm, placeLine } from "./places";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
 
@@ -50,8 +50,7 @@ async function driverForListingTurn(input: Input & { actorId: string; listingId:
   const [row] = await db.select({ data: offers.data }).from(offers).where(and(eq(offers.id, input.listingId), eq(offers.marketId, input.market.id), eq(offers.status, "PUBLISHED")));
   if (!row) return null;
   const listing = row.data as { title?: unknown; area?: unknown; city?: unknown };
-  const from = [listing.area, listing.city].filter((part): part is string => typeof part === "string" && Boolean(part.trim()));
-  const pickup = [...new Set(from)].join("، ").slice(0, 80);
+  const pickup = placeLine(listing.area, listing.city).slice(0, 80);
   const at = areaCentre(input.market.id, pickup);
   const home = await savedPlace(input.actorId);
   const found = await driverDirectoryTurn({ conversationId: input.conversationId, market: input.market, near: at, exclude: input.actorId });

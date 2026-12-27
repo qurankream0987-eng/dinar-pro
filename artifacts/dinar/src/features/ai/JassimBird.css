@@ -5,6 +5,11 @@
 
 .ai-thread-region:has(> :is(.jb-strip, .jb-sky)) { display: flex; flex-direction: column; }
 .ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
+/* One paid thing at a time above the chat: the other ads come back when the bird leaves. */
+.ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > :is(.ai-top-bar-ad, .ai-shelf) { display: none; }
+@media (max-width: 767px) {
+  .ai-thread-region:has(> :is(.jb-strip, .jb-sky)) [data-testid="hero-sponsored"] { display: none; }
+}
 
 .jb-strip {
   --jb-gold: #c9971f;

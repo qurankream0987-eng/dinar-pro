@@ -54,6 +54,10 @@ try {
     // Ads: at most one strip, and no product in two places on one screen.
     const strips = await page.locator('[data-testid="top-bar-sponsored"], [data-testid="conversation-ad-shelf"]').count();
     check(`${width}: one strip at most`, strips <= 1, strips);
+    if (touch) {
+      const main = await page.getByTestId("hero-sponsored").count();
+      check(`${width}: a phone shows one paid space, the main ad or the strip`, strips + main <= 1, { strips, main });
+    }
     const ads = await page.locator('[data-testid$="sponsored-card"], [data-testid="conversation-ad-shelf-card"]').evaluateAll((nodes) => nodes.filter((node) => node.getClientRects().length).map((node) => node.getAttribute("data-listing-id")).filter(Boolean));
     const results = await page.locator('[data-testid^="card-listing-"]').evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid").replace("card-listing-", "")));
     check(`${width}: no product is advertised twice or beside its own result`, new Set([...ads, ...results]).size === ads.length + results.length, { ads });

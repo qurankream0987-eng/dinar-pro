@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useAccount } from "@/account/Account";
+import { useIsMobile } from "@/hooks/use-mobile";
 import { commerceV2Ui } from "@/lib/commerce-mode";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -101,7 +102,7 @@ const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.
  * The main ad sits above the first message. It is asked for (and so counted as shown) only once its
  * place is on the screen: opening a long conversation at its end counts no view for the seller.
  */
-export function HeroSponsored({ onScreen }: { onScreen?: OnScreen } = {}) {
+export function HeroSponsored({ onScreen, onEmpty }: { onScreen?: OnScreen; onEmpty?: () => void } = {}) {
   const place = useRef<HTMLDivElement>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -111,11 +112,31 @@ export function HeroSponsored({ onScreen }: { onScreen?: OnScreen } = {}) {
     watch.observe(place.current);
     return () => watch.disconnect();
   }, [seen]);
-  return seen ? <HeroCarousel onScreen={onScreen} /> : <div ref={place} className="h-px" aria-hidden />;
+  return seen ? <HeroCarousel onScreen={onScreen} onEmpty={onEmpty} /> : <div ref={place} className="h-px" aria-hidden />;
 }
 
-function HeroCarousel({ onScreen }: { onScreen?: OnScreen }) {
+/**
+ * A phone has room for one paid space: the main ad or the strip, by turns between conversations. When
+ * the one whose turn it is has nothing, the other is asked instead. Wider screens keep both.
+ */
+export function useAdTurn(conversationId?: string) {
+  const phone = useIsMobile();
+  const [visitor] = useState(() => Math.floor(Math.random() * 2));
+  const [emptyFor, setEmptyFor] = useState<Record<string, string>>({});
+  const key = conversationId ?? "guest";
+  const first = (conversationId ? conversationId.charCodeAt(conversationId.length - 1) : visitor) % 2 ? "HERO" : "STRIP";
+  const empty = emptyFor.key === key ? emptyFor.space : undefined;
+  const turn = empty === first ? (first === "HERO" ? "STRIP" : "HERO") : first;
+  return {
+    hero: !phone || turn === "HERO",
+    strip: !phone || turn === "STRIP",
+    onEmpty: (space: "HERO" | "STRIP") => { if (phone && space === first) setEmptyFor({ key, space }); },
+  };
+}
+
+function HeroCarousel({ onScreen, onEmpty }: { onScreen?: OnScreen; onEmpty?: () => void }) {
   const placement = usePlacement("HERO");
+  useEmpty(placement.settled && !placement.cards.length, () => onEmpty?.());
   // Asked for once; a product that has since appeared in the results leaves the main space.
   const cards = slides(placement.cards.filter((card) => !onScreen?.listingIds.includes(card.listingId)));
   const [index, setIndex] = useState(0);
@@ -333,13 +354,14 @@ const STRIP_SLOTS = ["TOP_BAR", ...SHELF_SLOTS] as const;
  * for each conversation, so every space that was sold is seen; an empty one passes to the next.
  * Results that already carry a labelled ad need no strip above them.
  */
-export function SponsoredStrip({ conversationId, onScreen, resultsHaveAd }: { conversationId?: string; onScreen?: OnScreen; resultsHaveAd?: boolean }) {
-  return resultsHaveAd ? null : <StripTurn key={onScreen?.key ?? ""} conversationId={conversationId} onScreen={onScreen} />;
+export function SponsoredStrip({ conversationId, onScreen, resultsHaveAd, onNone }: { conversationId?: string; onScreen?: OnScreen; resultsHaveAd?: boolean; onNone?: () => void }) {
+  return resultsHaveAd ? null : <StripTurn key={onScreen?.key ?? ""} conversationId={conversationId} onScreen={onScreen} onNone={onNone} />;
 }
 
-function StripTurn({ conversationId, onScreen }: { conversationId?: string; onScreen?: OnScreen }) {
+function StripTurn({ conversationId, onScreen, onNone }: { conversationId?: string; onScreen?: OnScreen; onNone?: () => void }) {
   const [start] = useState(() => (conversationId ? [...conversationId].reduce((sum, char) => sum + char.charCodeAt(0), 0) : Math.floor(Math.random() * STRIP_SLOTS.length)) % STRIP_SLOTS.length);
   const [passed, setPassed] = useState(0);
+  useEmpty(passed >= STRIP_SLOTS.length, () => onNone?.());
   if (passed >= STRIP_SLOTS.length) return null;
   const slot = STRIP_SLOTS[(start + passed) % STRIP_SLOTS.length]!;
   const props = { conversationId, onScreen, onEmpty: () => setPassed((value) => value + 1) };

@@ -33,10 +33,17 @@ try {
   assert.equal(await prefCard.locator('[data-testid^="ads-pref-toggle-"]').count(), 12, "all 12 ad placement switches rendered");
 
   const hero = viewer.page.getByTestId("hero-sponsored");
+  // A phone has room for one paid thing at a time: while the bird is out, the other ads wait.
+  const phone = viewer.page.viewportSize();
+  if (await viewer.page.getByTestId("jassim-bird-sky").isVisible())
+    for (const other of ["hero-sponsored", "top-bar-sponsored", "conversation-ad-shelf"])
+      assert.equal(await viewer.page.locator(`[data-testid="${other}"]:visible`).count(), 0, `${other} waits while the bird is out`);
+  await viewer.page.setViewportSize({ width: 1280, height: 900 });
   await hero.waitFor({ state: "visible", timeout: 30_000 });
   assert.equal((await hero.getByTestId("hero-sponsored-label").innerText()).trim(), "إعلان ممول");
   assert.ok((await hero.innerText()).includes(F.heroTitle));
   checks.push("HeroSponsored renders in active conversation thread with sponsored label");
+  await viewer.page.setViewportSize(phone);
 
   await viewer.widths("ads preferences card", prefCard, [320, 390, 1280]);
 

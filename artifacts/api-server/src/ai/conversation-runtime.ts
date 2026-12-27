@@ -39,6 +39,7 @@ import {
   foldArabicLetters,
   parseContextualReference,
   parseResultReference,
+  tellAboutResult,
   normalizeMarketplaceText,
 } from "./arabic-normalization";
 import {
@@ -605,6 +606,22 @@ function categoryMention(
 const CANONICAL_ORDINALS = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس"];
 const REFERENCE_WANT = /^(?:انا\s+)?(?:ابي|ابغي|بدي|اريد|خذ|اخذ)$/u;
 
+/** Results are on screen and Jassim has not since written a numbered list of its own («الأول» would mean that list). */
+async function resultsAreTheTopic(conversationId: string): Promise<boolean> {
+  const recent = await db
+    .select({ body: messages.body, blockType: aiUiBlocks.blockType })
+    .from(messages)
+    .leftJoin(aiUiBlocks, eq(aiUiBlocks.messageId, messages.id))
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.actor, "ASSISTANT")))
+    .orderBy(desc(messages.createdAt))
+    .limit(10);
+  for (const { body, blockType } of recent) {
+    if (blockType === "LISTING_RESULTS") return true;
+    if (/^\s*(?:\*\*)?(?:[1-9١-٩][.)\-]|[-•*])\s*\S/mu.test(body ?? "")) return false;
+  }
+  return false;
+}
+
 /**
  * «لا قصدي الثانية», «لا قصدي الطاولة الثالثة», «الطاولة الثانية» right after a result list or a
  * purchase review: the user names a position in the list they are looking at. Rewritten to
@@ -616,6 +633,8 @@ async function resultReferenceCorrection(conversationId: string, message: string
   // «ضيف الأول», «حط الثاني»: the verb is the request. Rewriting to the bare ordinal would drop it
   // and open the listing instead; the cart path resolves the position with its own checks.
   if (addToCartIntent(message)) return undefined;
+  const told = tellAboutResult(message);
+  if (told) return (await resultsAreTheTopic(conversationId)) ? told : undefined;
   const stripped = stripCorrectionPrefix(message);
   const corrected = stripped !== message.trim();
   const reference = findOrdinalMention(stripped);

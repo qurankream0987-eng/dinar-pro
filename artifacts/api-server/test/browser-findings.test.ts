@@ -13,6 +13,7 @@ import { requireSafeReplitDevelopmentDatabase } from "./safe-development-databas
 import { addDemoMarket } from "../src/lib/demo-market";
 import { titleRole } from "../src/lib/arabic-search-terms";
 import { connectJoinIntent, connectStoreSection } from "../src/ai/connect-merchant-turn";
+import { placeLine } from "../src/ai/places";
 import { effortFor } from "../src/ai/model-tier";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -41,6 +42,17 @@ const guest = async (message: string, context: object = {}) => {
 };
 await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(markets.id, "JO"));
 await addDemoMarket();
+let buyers = 0;
+async function newBuyer() {
+  const phoneNumber = String(56_600_000 + ((Date.now() + 7_919 * buyers++) % 90_000));
+  const challenge = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
+  const verified = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: challenge.data.challengeId, code: challenge.data.developmentCode });
+  const password = `Bf-${randomUUID().slice(0, 12)}!`;
+  const buyer = await request("/auth/register", "POST", { displayName: "مشتري", accountCountry: "KW", phoneCountryCode: "+965", phoneNumber, password, confirmPassword: password, acceptTerms: true, verificationToken: verified.data.verificationToken, city: "عمان", area: "الجبيهة" });
+  assert.equal(buyer.status, 201, buyer.raw);
+  await db.update(users).set({ activeMarketId: "JO" }).where(eq(users.id, buyer.data.user.id));
+  return buyer;
+}
 test.after(async () => { server.close(); await pool.end(); });
 
 test("BF-01 buying or offering on result 3 keeps result 3 through sign-in, however often it is pressed", async () => {
@@ -53,18 +65,48 @@ test("BF-01 buying or offering on result 3 keeps result 3 through sign-in, howev
   assert.match((await guest("اشتري العرض 90", found.context)).body, /اكتب رقمه/u);
 
   // Signing in continues the same words on the same listing.
-  const phoneNumber = String(56_600_000 + (Date.now() % 90_000));
-  const challenge = await request("/auth/phone-verification/challenges", "POST", { phoneCountryCode: "+965", phoneNumber });
-  const verified = await request("/auth/phone-verification/challenges/verify", "POST", { challengeId: challenge.data.challengeId, code: challenge.data.developmentCode });
-  const password = `Bf-${randomUUID().slice(0, 12)}!`;
-  const buyer = await request("/auth/register", "POST", { displayName: "مشتري", accountCountry: "KW", phoneCountryCode: "+965", phoneNumber, password, confirmPassword: password, acceptTerms: true, verificationToken: verified.data.verificationToken, city: "عمان", area: "الجبيهة" });
-  assert.equal(buyer.status, 201, buyer.raw);
-  await db.update(users).set({ activeMarketId: "JO" }).where(eq(users.id, buyer.data.user.id));
+  const buyer = await newBuyer();
   const messageId = randomUUID();
   const handoff = await request("/ai/conversations/guest-handoff", "POST", { handoffId: randomUUID(), userId: buyer.data.user.id, marketId: "JO", messages: [{ id: randomUUID(), actor: "USER", body: "ابحث عن سماعات" }], continuation: { messageId, body: "اشتري العرض 3", listingId: third } }, buyer.cookie);
   assert.ok(handoff.status < 300, handoff.raw);
   const turn = await request(`/ai/conversations/${handoff.data.conversation?.id ?? handoff.data.conversationId ?? handoff.data.id}/turns`, "POST", { message: "اشتري العرض 3" }, buyer.cookie);
   assert.match(turn.raw, new RegExp(`"resourceId":"${third}"`, "u"), turn.raw.slice(0, 900));
+});
+
+test("BF-08 «بدي أشتريها» is the thing on screen and «احكيلي أكثر عن الأول» its details: neither is a name to look for", async () => {
+  const found = await guest("ابحث عن سماعات");
+  const [first, second] = found.context.resourceIds;
+  assert.ok(second, "two results at least");
+  for (const [said, id] of [["احكيلي أكثر عن الأول", first], ["خبرني عن الثانية", second], ["بدي أعرف أكثر عن العرض الثاني", second]] as const) {
+    const told = await guest(said, found.context);
+    assert.deepEqual(told.context.resourceIds, [id], said);
+    const bought = await guest("بدي أشتريها", told.context);
+    assert.deepEqual([bought.requiresAuth, bought.card?.surface, bought.card?.resourceIds], [true, "AUTH", [id]], bought.body);
+  }
+  assert.match((await guest("احكيلي أكثر عن العاشر", { ...found.context, resourceIds: [first, second] })).body, /لا يوجد عرض رقم 10/u);
+  for (const said of ["بدي أشتريها", "أريد أن أشتريها", "بدي إياها"]) {
+    assert.match((await guest(said, found.context)).body, /أي عرض تريد/u, said);
+    const nothing = await guest(said);
+    assert.match(nothing.body, /لا أرى نتائج/u, said);
+    assert.deepEqual(nothing.blocks, [], said);
+  }
+
+  const buyer = await newBuyer();
+  const conversation = (await request("/ai/conversations", "POST", { title: "شراء" }, buyer.cookie)).data;
+  const say = async (message: string) => (await request(`/ai/conversations/${conversation.id ?? conversation.conversation.id}/turns`, "POST", { message }, buyer.cookie)).raw;
+  await say("ابحث عن سماعات");
+  assert.match(await say("بدي أشتريها"), /أي عرض تقصد/u);
+  const told = await say("احكيلي أكثر عن الأول");
+  assert.match(told, /"presentation":"DETAILS"/u, told.slice(0, 900));
+  const bought = await say("بدي أشتريها");
+  assert.match(bought, /هذه بطاقة طلبك/u, bought.slice(0, 900));
+  assert.doesNotMatch(bought, /لا يوجد «/u);
+});
+
+test("BF-09 a place names its city once", () => {
+  assert.equal(placeLine("خلدا، عمان", "عمان"), "خلدا، عمان");
+  assert.equal(placeLine("عمان", "عمان"), "عمان");
+  assert.equal(placeLine(undefined, " إربد "), "إربد");
 });
 
 test("BF-02 a product that is not on sale is said so; the thing asked for comes before what it comes with", async () => {

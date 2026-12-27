@@ -94,6 +94,9 @@ export function townsOf(marketId: string): string[] {
 const NEIGHBOURHOODS: Record<string, string[]> = {
   JO: ["عبدون", "الصويفية", "خلدا", "تلاع العلي", "الجبيهة", "صويلح", "الرابية", "أم أذينة", "الشميساني", "العبدلي", "اللويبدة", "جبل عمان", "جبل الحسين", "دير غبار", "مرج الحمام", "طبربور", "ماركا", "الهاشمي", "الوحدات", "القويسمة", "أبو علندا", "أبو نصير", "شفا بدران", "وادي السير", "البيادر", "الدوار السابع", "المدينة الرياضية", "ضاحية الرشيد", "الياسمين", "خريبة السوق", "سحاب", "ناعور", "النزهة", "الأشرفية", "الجندويل", "وسط البلد", "الحي الشرقي", "الزرقاء الجديدة"],
 };
+/** One line for a place whose area may already name its city («خلدا، عمان» in «عمان»): each name once. */
+export const placeLine = (...parts: unknown[]): string =>
+  [...new Set(parts.flatMap((part) => (typeof part === "string" ? part.split(/[،,]/u) : [])).map((part) => part.trim()).filter(Boolean))].join("، ");
 /** Names a user can pick when their device gives no point: the towns, then the capital's neighbourhoods. */
 export const areaChoices = (marketId: string): string[] => [...new Set([...townsOf(marketId), ...(marketId in FILES ? NEIGHBOURHOODS[marketId] ?? [] : [])])].filter((name) => areaCentre(marketId, name)).sort((a, b) => a.localeCompare(b, "ar"));
 /** The area a sentence names («لبيتي بالجبيهة», «موجود بخلدا»); undefined when none is known by name. */
