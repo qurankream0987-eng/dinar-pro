@@ -127,6 +127,16 @@ export function planAiTier(entitlements: readonly string[] | null | undefined): 
   return keys.includes("AI_USAGE_BUSINESS_PRO") ? "BUSINESS_PRO" : keys.includes("AI_USAGE_BUSINESS_GO") ? "BUSINESS_GO" : null;
 }
 
+/** A membership held at the payment provider renews there until it is cancelled; a wallet-paid one never does. */
+export function subscriptionRenewalNote(row: Pick<SubscriptionRow, "status" | "providerKey" | "currentPeriodEnd">): string {
+  const day = row.currentPeriodEnd?.toISOString().slice(0, 10);
+  if (["CANCELLED", "EXPIRED", "PAYMENT_FAILED"].includes(row.status)) return "لا تجديد؛ هذا الاشتراك منتهٍ.";
+  if (row.status === "CANCEL_AT_PERIOD_END") return `أُوقف التجديد؛ تبقى الباقة${day ? ` حتى ${day}` : " حتى نهاية الفترة المدفوعة"} ثم تعود إلى المجاني.`;
+  if (!row.providerKey) return "لا تجديد تلقائي؛ ينتهي الاشتراك بنهاية الفترة ما لم تجدده بنفسك.";
+  if (row.status === "PENDING") return "بعد الدفع يتجدد الاشتراك تلقائيًا في نهاية كل فترة حتى تلغيه.";
+  return `يتجدد تلقائيًا${day ? ` في ${day}` : " في نهاية كل فترة"} حتى تلغيه بقول «ألغِ الاشتراك».`;
+}
+
 export function subscriptionView(row: SubscriptionRow | undefined, market: Market) {
   if (!row) return { status: "FREE" as const, statusLabel: "الحساب المجاني", note: BUSINESS_RANK_NOTE };
   const labels: Record<string, string> = {
@@ -150,8 +160,8 @@ export function subscriptionView(row: SubscriptionRow | undefined, market: Marke
     currentPeriodEnd: row.currentPeriodEnd?.toISOString() ?? null,
     entitlements: row.entitlementsSnapshot,
     entitlementLabels: row.entitlementsSnapshot.map((key) => BUSINESS_ENTITLEMENT_LABELS[key] ?? key),
-    autoRenew: false as const,
-    renewalNote: "لا تجديد تلقائي؛ ينتهي الاشتراك بنهاية الفترة ما لم تجدده بنفسك.",
+    autoRenew: Boolean(row.providerKey) && ["ACTIVE", "PAST_DUE"].includes(row.status),
+    renewalNote: subscriptionRenewalNote(row),
     paymentMode: "TEST_NO_TRANSFER" as const,
     note: BUSINESS_RANK_NOTE,
   };
