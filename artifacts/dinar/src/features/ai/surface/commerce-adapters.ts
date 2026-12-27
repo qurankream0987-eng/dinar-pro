@@ -262,7 +262,7 @@ export function negotiationSurface(negotiation: Negotiation): ComposedSurfaceInp
               })),
             }]
           : [{ type: "text" as const, text: "لا توجد عروض أسعار حاليًا.", muted: true, testId: "negotiation-empty" }]),
-        ...(sellerOpen ? [{ type: "text" as const, muted: true, text: "للعرض المضاد اكتب مثلًا «عرض مضاد 8». لا يتغير السعر المعلن." }] : []),
+        ...(sellerOpen ? [{ type: "text" as const, muted: true, text: "للعرض المضاد اكتب «عرض مضاد» ثم المبلغ. لا يتغير السعر المعلن." }] : []),
       ],
     };
   }

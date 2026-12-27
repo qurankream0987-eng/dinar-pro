@@ -87,7 +87,7 @@ function card(
   const limits = policy.approved
     ? [
         ...resources.map((resource) => ({ label: AI_RESOURCE_LABELS[resource], value: `${allowance.requests[resource].toLocaleString("en-US")} ${period}` })),
-        ...(refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED" ? [{ label: "معالجة الذكاء (الرموز)", value: `${allowance.tokens.toLocaleString("en-US")} ${period}` }] : []),
+        ...(refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED" ? [{ label: "استخدام الذكاء", value: `${allowance.tokens.toLocaleString("en-US")} ${period}` }] : []),
       ]
     : [];
   const what = refusal.reason === "TOKEN_ALLOWANCE_EXHAUSTED" ? "حد معالجة الذكاء" : `حصة «${AI_RESOURCE_LABELS[refusal.resource]}»`;

@@ -224,9 +224,11 @@ function SidebarCarousel({ conversationId, refreshKey, onScreen }: { conversatio
         </span>
       </Link>
       {cards.length > 1 && (
-        <div className="mt-2 flex items-center justify-center gap-1.5" data-testid="sidebar-sponsored-dots">
+        <div className="-mb-2 flex items-center justify-center" data-testid="sidebar-sponsored-dots">
           {cards.map((item, i) => (
-            <button key={`${item.kind}-${item.listingId}`} type="button" className={`h-2 w-2 rounded-full ${i === index % cards.length ? "bg-amber-500" : "bg-muted-foreground/30"}`} aria-label={`الإعلان ${i + 1} من ${cards.length}`} aria-current={i === index % cards.length} onClick={() => setIndex(i)} />
+            <button key={`${item.kind}-${item.listingId}`} type="button" className="grid w-6 place-items-center" aria-label={`الإعلان ${i + 1} من ${cards.length}`} aria-current={i === index % cards.length} onClick={() => setIndex(i)}>
+              <span aria-hidden className={`h-2 w-2 rounded-full ${i === index % cards.length ? "bg-amber-500" : "bg-muted-foreground/30"}`} />
+            </button>
           ))}
         </div>
       )}

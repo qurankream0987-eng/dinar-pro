@@ -79,7 +79,7 @@ function ProductLine({ title, imageUrl, detail }: { title: string; imageUrl: str
 /** «شراء»: one form, one confirmation. `cardRef` ties the card to at most one order. */
 export function DirectOrderForm({ listingId, cardRef }: { listingId: string; cardRef: string }) {
   const [placed, setPlaced] = useState<string>();
-  const form = useQuery<FormData | { kind: "ORDER"; orderId: string }>({
+  const form = useQuery<FormData | { kind: "ORDER"; orderId: string } | { kind: "UNAVAILABLE"; message: string }>({
     queryKey: ["direct-order-form", listingId, cardRef],
     queryFn: () => api(`/direct-orders/form?listingId=${encodeURIComponent(listingId)}&ref=${encodeURIComponent(cardRef)}`),
     staleTime: Infinity,
@@ -89,7 +89,7 @@ export function DirectOrderForm({ listingId, cardRef }: { listingId: string; car
   if (orderId) return <DirectOrderCard orderId={orderId} />;
   if (form.isLoading) return <Loading />;
   if (form.isError || form.data?.kind !== "FORM")
-    return <Frame testId="direct-order-unavailable"><InlineAlert tone="warning">{friendlyError(form.error)}</InlineAlert></Frame>;
+    return <Frame testId="direct-order-unavailable"><InlineAlert tone="warning">{form.data?.kind === "UNAVAILABLE" ? form.data.message : friendlyError(form.error)}</InlineAlert></Frame>;
   return <OrderForm data={form.data} cardRef={cardRef} onPlaced={setPlaced} />;
 }
 
@@ -431,7 +431,7 @@ export function NewOrderStrip({ onOpen, busy }: { onOpen: (message: string) => v
   const [opened, setOpened] = useState("");
   const latest = waiting.data?.latest;
   const sheet = (
-    <Sheet open={!!opened} onOpenChange={(open) => { if (!open) setOpened(""); }} title="طلب شراء">
+    <Sheet open={!!opened} onOpenChange={(open) => { if (!open) setOpened(""); }} title="طلب شراء" testId="order-sheet">
       {opened && <DirectOrderCard orderId={opened} />}
     </Sheet>
   );

@@ -8,6 +8,7 @@
  * business). Payloads are rebuilt from live server state; the client only renders them.
  * No model output can credit, charge, grant, activate or change any number here.
  */
+import { daysLabel } from "../lib/promotion-campaigns";
 import { cancelSubscriptionEverywhere, configuredAppOrigin, startSubscriptionCheckout, subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { sellingInsights, adCopyDrafts, sellerAdsListings } from "../lib/jassim-ads";
 import { promotionPaymentAvailability, promotionReviewNote, providerDirectApplies, startPromotionCheckout } from "../lib/promotion-payments";
@@ -784,7 +785,7 @@ export async function applyCommerceAction(input: { actionId: string; actorId: st
         view: "CAMPAIGN_STATUS",
         promotionId: started.promotion.id,
         promotionCheckout: { promotionId: started.promotion.id, url: started.checkoutUrl, amountLabel: started.amountLabel, note: started.note, providerName: started.providerName },
-        message: `صفحة الدفع الآمنة لـ«${started.promotion.productTypeLabel}» على إعلان «${started.promotion.listingTitle}» جاهزة (${started.amountLabel}). لم يُخصم شيء بعد، ولا يبدأ الترويج قبل التأكيد الموقّع للدفع.`,
+        message: `صفحة الدفع الآمنة لـ«${started.promotion.productTypeLabel}» على إعلان «${started.promotion.listingTitle}» جاهزة (${started.amountLabel}). لم يُخصم شيء بعد، ولا يبدأ الترويج قبل وصول تأكيد الدفع.`,
       };
     } else if (action.type === "PURCHASE") {
       const purchase = await purchaseCommercialProduct({
@@ -1454,7 +1455,7 @@ async function purchaseReview(productId: string, listingId: string | undefined, 
   // A direct fixed-price product is paid through the collection provider, never from the test balance.
   const paid = await promotionPaymentAvailability(market);
   if (paid.available && (await providerDirectApplies({ market, productId, paymentSource: review.paymentSource }))) {
-    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}${saving}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل التأكيد الموقّع للدفع. اكتب «تأكيد» أو «إلغاء».`;
+    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}${saving}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل وصول تأكيد الدفع. اكتب «تأكيد» أو «إلغاء».`;
     return turnFor(state, listingId ? [listingId] : [productId], providerPrompt, actorId, market);
   }
   const pay = review.paymentSource === "BUNDLE_ENTITLEMENT" ? "باستخدام وحدة من باقتك (دون خصم من الرصيد)" : review.budgetLabel ? `بحجز ميزانية ${review.budgetLabel} من رصيدك` : `بسعر ${review.amountLabel}${saving} من رصيدك`;
@@ -1486,7 +1487,7 @@ async function businessReview(actorId: string, market: Market, planId?: string, 
   return turnFor(
     { kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_PLAN_REVIEW", action: { type: "SUBSCRIBE", planId: plan.id }, status: "PENDING" },
     [plan.id],
-    `راجع «${plan.name}»: ${plan.priceLabel} لمدة ${plan.durationDays} يومًا من رصيدك التجاري، دون تجديد تلقائي. يضيف أدوات أو سعة استخدام فقط ولا يغيّر ترتيب نتائج البحث.${billingNote ? ` ${billingNote}` : ""} اكتب «تأكيد» أو «إلغاء».`,
+    `راجع «${plan.name}»: ${plan.priceLabel} لمدة ${daysLabel(plan.durationDays)} من رصيدك التجاري، دون تجديد تلقائي. يضيف أدوات أو سعة استخدام فقط ولا يغيّر ترتيب نتائج البحث.${billingNote ? ` ${billingNote}` : ""} اكتب «تأكيد» أو «إلغاء».`,
     actorId,
     market,
   );

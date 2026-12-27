@@ -167,7 +167,7 @@ export const UsageSidebarCard = memo(function UsageSidebarCard({
         )}
         <div className="space-y-1">
           <UsageMeter
-            label="معالجة الذكاء (الرموز)"
+            label="استخدام الذكاء"
             used={overview.usage.tokens.used}
             limit={overview.usage.tokens.limit}
             testId="sidebar-usage-tokens"

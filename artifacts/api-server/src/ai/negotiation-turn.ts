@@ -397,6 +397,13 @@ async function decisionReview(
   return reviewTurn(review, { ...view }, `${prompts[action]}${terms}`, action);
 }
 
+/** An amount this seller could really answer with: between the offer and the asking price. */
+function counterExample(view: { offerAmount: string | null; listedPrice: string | null } | undefined): number {
+  const [offer, listed] = [view?.offerAmount, view?.listedPrice].map((value) => Number.parseFloat(String(value ?? "").replace(/,/gu, "")) || 0);
+  const middle = offer && listed ? (offer + listed) / 2 : offer || listed || 8;
+  return middle >= 10 ? Math.round(middle) : Math.round(middle * 2) / 2 || middle;
+}
+
 async function listTurn(input: { conversationId: string; market: Market; actorId: string }, role: "BUYER" | "SELLER"): Promise<Turn> {
   const rows = await negotiationsFor(input.actorId, role, input.market, role === "SELLER" ? ["OPEN"] : ["OPEN", "COUNTERED", "ACCEPTED"]);
   const views = (await Promise.all(rows.map((row) => negotiationView(row, input.actorId)))).filter((view): view is NonNullable<typeof view> => Boolean(view));
@@ -408,7 +415,7 @@ async function listTurn(input: { conversationId: string; market: Market; actorId
       ? "لا توجد عروض أسعار جديدة على إعلاناتك حاليًا."
       : "لا توجد عروض أسعار نشطة لك حاليًا."
     : role === "SELLER"
-       ? `لديك ${views.length} ${views.length === 1 ? "عرض سعر" : "عروض أسعار"} بانتظار ردك. ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.offerAmount === null ? (view.priceRepresentation === "QUOTE_REQUIRED" || view.priceRepresentation === "STARTING_FROM" ? "طلب تسعيرة" : "طلب معرفة أفضل سعر") : `عرض ${view.offerAmount} ${view.currency}`} (المعلن ${view.listedPrice ?? "غير معلن"})`).join("، ")}. اكتب «قبول» أو «رفض» أو «عرض مضاد 8»${views.length > 1 ? " مع رقم العرض" : ""}.`
+       ? `لديك ${views.length} ${views.length === 1 ? "عرض سعر" : "عروض أسعار"} بانتظار ردك. ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.offerAmount === null ? (view.priceRepresentation === "QUOTE_REQUIRED" || view.priceRepresentation === "STARTING_FROM" ? "طلب تسعيرة" : "طلب معرفة أفضل سعر") : `عرض ${view.offerAmount} ${view.currency}`} (المعلن ${view.listedPrice ?? "غير معلن"})`).join("، ")}. اكتب «قبول» أو «رفض» أو «عرض مضاد ${counterExample(views[0])}»${views.length > 1 ? " مع رقم العرض" : ""}.`
       : `عروض أسعارك: ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.statusLabel}${view.agreedAmount ? ` بسعر ${view.agreedAmount} ${view.currency}` : ""}`).join("، ")}.`;
   return {
     tool: "negotiation",
@@ -452,7 +459,7 @@ export async function sellerEmployeeNegotiationReviewTurn(
     .filter((view): view is NonNullable<typeof view> => Boolean(view))
     .filter((view) => view.role === "SELLER" && view.yourTurn);
   const prompt = views.length
-    ? `لديك ${views.length} ${views.length === 1 ? "عرض سعر" : "عروض أسعار"} بانتظار ردك. ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.offerAmount === null ? "طلب معرفة أفضل سعر" : `عرض ${view.offerAmount} ${view.currency}`} (المعلن ${view.listedPrice ?? "غير معلن"})`).join("، ")}. اكتب «قبول» أو «رفض» أو «عرض مضاد 8»${views.length > 1 ? " مع رقم العرض" : ""}.`
+    ? `لديك ${views.length} ${views.length === 1 ? "عرض سعر" : "عروض أسعار"} بانتظار ردك. ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.offerAmount === null ? "طلب معرفة أفضل سعر" : `عرض ${view.offerAmount} ${view.currency}`} (المعلن ${view.listedPrice ?? "غير معلن"})`).join("، ")}. اكتب «قبول» أو «رفض» أو «عرض مضاد ${counterExample(views[0])}»${views.length > 1 ? " مع رقم العرض" : ""}.`
     : "لا توجد عروض أسعار جديدة بانتظار ردك ضمن نطاق التفويض.";
   return {
     tool: "negotiation",

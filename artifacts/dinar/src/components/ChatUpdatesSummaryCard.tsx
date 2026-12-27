@@ -1,4 +1,5 @@
-import { BellRing, Check } from "lucide-react";
+import { useState } from "react";
+import { BellRing, Check, ChevronDown } from "lucide-react";
 import { safeDeepLink } from "@workspace/global";
 
 export type UnreadUpdateItem = {
@@ -19,7 +20,8 @@ function updatesHeading(count: number): string {
 }
 
 /**
- * Single in-chat summary card: "عندك N تحديثات" with quick buttons per update (PR N-3).
+ * Single in-chat summary card: one line with the newest update and what it is about; «عندك N تحديثات»
+ * opens the others. It takes one row, so the conversation keeps the screen.
  */
 export function ChatUpdatesSummaryCard({
   count,
@@ -32,41 +34,38 @@ export function ChatUpdatesSummaryCard({
   onOpen: (item: UnreadUpdateItem, safeLink: string) => void;
   onDismissAll: () => void;
 }) {
-  if (!count || !items.length) return null;
+  const [expanded, setExpanded] = useState(false);
+  const [latest, ...others] = items;
+  if (!count || !latest) return null;
+  const row = "min-h-11 min-w-0 rounded-xl px-2.5 text-start text-xs font-medium text-foreground hover:bg-muted";
   return (
     <div
       dir="rtl"
       role="region"
       aria-label="ملخص التحديثات"
       data-testid="chat-updates-summary-card"
-      className="rounded-2xl border border-primary/25 bg-card/95 p-3 shadow-sm backdrop-blur space-y-2"
+      className="mx-auto w-full max-w-3xl rounded-2xl border border-primary/25 bg-card/95 px-2 shadow-sm backdrop-blur"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <BellRing className="h-4 w-4 text-primary" aria-hidden="true" />
-          <p className="text-sm font-semibold text-foreground">{updatesHeading(count)}</p>
-        </div>
-        <button
-          type="button"
-          onClick={onDismissAll}
-          className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-border/70 px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted"
-        >
-          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-          تم الاطلاع
+      <div className="flex items-center gap-1">
+        <BellRing className="ms-1 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+        <button type="button" className={`${row} flex-1 truncate`} onClick={() => onOpen(latest, safeDeepLink(latest.link))}>{latest.title}</button>
+        {others.length > 0 && (
+          <button type="button" className={`${row} inline-flex shrink-0 items-center gap-1 text-muted-foreground`} aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
+            {updatesHeading(count)}
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} aria-hidden="true" />
+          </button>
+        )}
+        <button type="button" onClick={onDismissAll} aria-label="تم الاطلاع" title="تم الاطلاع" className="grid h-11 w-9 shrink-0 place-items-center rounded-xl text-muted-foreground hover:bg-muted">
+          <Check className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
-      <div className="flex flex-wrap gap-1.5">
-        {items.slice(0, 5).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onOpen(item, safeDeepLink(item.link))}
-            className="min-h-[38px] rounded-xl border border-border/80 bg-background/80 px-2.5 py-1 text-right text-xs hover:bg-muted"
-          >
-            <span className="font-medium text-foreground">{item.title}</span>
-          </button>
-        ))}
-      </div>
+      {expanded && (
+        <div className="flex max-h-44 flex-col overflow-y-auto border-t border-border/60 py-1">
+          {others.slice(0, 4).map((item) => (
+            <button key={item.id} type="button" className={`${row} truncate`} onClick={() => onOpen(item, safeDeepLink(item.link))}>{item.title}</button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

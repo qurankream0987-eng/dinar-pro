@@ -18,6 +18,7 @@
  *    confirmation before it changes any row.
  */
 
+import { daysLabel } from "../../lib/promotion-campaigns";
 import { singlePromotions } from "../../lib/unpaid-promotions";
 import { campaignDaysLeft, categorySponsorshipHolder, paidCampaignForDraft, payCampaignFromWallet, payStoreCampaignFromWallet, raiseCampaignBudgetFromWallet, readAdWallet, walletCopy } from "../../lib/ads/ad-wallet.ts";
 import { soldRefundPolicy, stopReturnPreview, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "../../lib/ads/unused-days-refund.ts";
@@ -1024,7 +1025,7 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
   if (wallet?.status !== "AVAILABLE")
     return noticeOutcome(
       input.actorId,
-      `تجديد حملة «${campaign.title}» لمدة ${period.durationDays} يومًا بسعر ${money(period.priceMinor)}، لكني لا أستطيع قراءة رصيد محفظة الإعلانات الآن، فلا أطلب موافقتك على الخصم. لم يُخصم شيء، وجرّب لاحقًا.`,
+      `تجديد حملة «${campaign.title}» لمدة ${daysLabel(period.durationDays)} بسعر ${money(period.priceMinor)}، لكني لا أستطيع قراءة رصيد محفظة الإعلانات الآن، فلا أطلب موافقتك على الخصم. لم يُخصم شيء، وجرّب لاحقًا.`,
       "EXTEND_REFUSED",
       { promotionId: campaign.promotionId },
       "WALLET_UNAVAILABLE",
@@ -1033,7 +1034,7 @@ async function extensionQuoteTurn(input: { conversationId: string; actorId: stri
   const enough = available >= period.priceMinor;
   const key = `renew-${campaign.promotionId}-${randomUUID()}`;
   const prompt = [
-    `تجديد حملة «${campaign.title}» على ${where(campaign.placement)} لمدة ${period.durationDays} يومًا، تبدأ عند موافقتك.`,
+    `تجديد حملة «${campaign.title}» على ${where(campaign.placement)} لمدة ${daysLabel(period.durationDays)}، تبدأ عند موافقتك.`,
     `السعر من كتالوج السوق: ${money(period.priceMinor)}. المنتج والموضع كما في الحملة السابقة، دون إعادة أي اختيار.`,
     ...[await walletRefundTerm(period.productId)].filter((line): line is string => !!line),
     enough ? walletCopy(`رصيد المحفظة التجريبي يكفي (المتاح ${money(available)}). قل «موافق» لأخصم المبلغ وأبدأ الحملة.`) : `الرصيد لا يكفي: ينقص ${money(period.priceMinor - available)}. لم يُخصم شيء.`,
@@ -1756,7 +1757,7 @@ export async function adsCampaignConversationTurn(input: {
   }
   if (quote.status === "QUOTED") {
     lines.push(
-      `حملة ${card.title}${draft.subjectTitle ? ` لـ«${draft.subjectTitle}»` : ""}: ${card.slot.label ?? "موضع غير محدد"} لمدة ${draft.days} يومًا.`,
+      `حملة ${card.title}${draft.subjectTitle ? ` لـ«${draft.subjectTitle}»` : ""}: ${card.slot.label ?? "موضع غير محدد"} لمدة ${daysLabel(draft.days!)}.`,
       ...(card.offer ? [`يظهر في الإعلان الممول العرض المحفوظ على منتجك: ${card.offer.label}.${card.offer.kind === "DISCOUNT" ? " يختفي العرض من الإعلان عند انتهاء الخصم." : ""}`] : []),
       ...(quote.lines[0]?.perClickMinor
         ? [
@@ -1824,7 +1825,7 @@ export async function adsCampaignConversationTurn(input: {
             ? walletCopy(`بموافقتك حجزتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي ميزانيةً للنقرات (لا تنتقل أموال حقيقية). يُخصم منها ${amount(walletPayment.perClickMinor)} لكل نقرة مؤهلة فقط. المتاح الآن ${amount(walletPayment.availableMinor)}.`)
             : walletCopy(`بموافقتك خصمتُ ${amount(walletPayment.amountMinor)} من رصيدك التجريبي (لا تنتقل أموال حقيقية). المتاح الآن ${amount(walletPayment.availableMinor)}.${walletPayment.season ? ` الحملة تغطي موسم «${walletPayment.season.labelAr}».` : ""}`)
           : "هذه الحملة مدفوعة من قبل بالموافقة نفسها؛ لم أخصم مرة ثانية.",
-        `حملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا مسجّلة على الخادم.`,
+        `حملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${daysLabel(draft.days!)} مسجّلة على الخادم.`,
         (!walletPayment.created && replayStateNote(walletPayment.campaignStatus)) ||
           (review && !review.servable ? "تبدأ بالظهور بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط."),
       );
@@ -1841,7 +1842,7 @@ export async function adsCampaignConversationTurn(input: {
       checkoutUrl: providerCheckout.url,
     };
     lines.push(
-      `نموذج الدفع عبر ${providerCheckout.providerName} في البطاقة لحملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${draft.days} يومًا. المبلغ: ${providerCheckout.amountLabel}.`,
+      `نموذج الدفع عبر ${providerCheckout.providerName} في البطاقة لحملة «${draft.subjectTitle ?? (storeDraft ? "متجرك" : "منتجك")}» على ${card.slot.label ?? "الموضع المختار"} لمدة ${daysLabel(draft.days!)}. المبلغ: ${providerCheckout.amountLabel}.`,
       "لم يُخصم شيء بعد. تبدأ الحملة فقط بعد أن يؤكد مزود الدفع الدفع، ولا تُجدّد تلقائيًا.",
       review && !review.servable ? "وتظهر بعد موافقة المراجع على الإعلان." : "تظهر بشارة «ممول» في موضعها فقط.",
     );

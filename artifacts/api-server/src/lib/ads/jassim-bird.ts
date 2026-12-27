@@ -1081,7 +1081,7 @@ export async function birdMerchantCard(campaign: CampaignRow, market: Market, no
     canPause: campaign.status === "ACTIVE",
     canResume: campaign.status === "PAUSED",
     sandboxNote: provider
-      ? `الدفع في صفحة ${provider.displayName} الآمنة بسعر الخادم. لا يبدأ الطائر إلا بعد التأكيد الموقّع للدفع، دون تجديد تلقائي. الجوائز يسلّمها المتجر عند الاسترداد ولا تمر بجاسم.`
+      ? `الدفع في صفحة ${provider.displayName} الآمنة بسعر الخادم. لا يبدأ الطائر إلا بعد وصول تأكيد الدفع، دون تجديد تلقائي. الجوائز يسلّمها المتجر عند الاسترداد ولا تمر بجاسم.`
       : walletCopy("دفع تجريبي من محفظة إعلانات جاسم (Sandbox): لا تُحوّل أموال حقيقية. الجوائز يسلّمها المتجر عند الاسترداد ولا تُموَّل من أي محفظة."),
     payment: { mode: provider ? "PROVIDER" : "WALLET", providerName: provider?.displayName ?? null, pending: draftState && Boolean(campaign.campaignId), checkoutUrl: draftState ? checkoutUrl : null },
     updatedAt: campaign.updatedAt.toISOString(),

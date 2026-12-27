@@ -695,7 +695,7 @@ export const ACTION_REGISTRY: Record<string, ActionDefinition> = {
             : snapshot.resourceStatus !== "COMPLETE"
               ? "المسودة ناقصة"
               : undefined,
-    reviewLines: () => ["يُنشر عبر نموذج النشر نفسه بعد التحقق من البيانات الحالية"],
+    reviewLines: () => ["يُنشر إعلانك بهذه البيانات فور موافقتك"],
     execute: async ({ actionId, actorId, resourceId }) => publishDraft({ actionId, actorId, draftId: resourceId }),
   },
   /** Block F4: a driver sends a complete DRAFT profile for administrator review. */

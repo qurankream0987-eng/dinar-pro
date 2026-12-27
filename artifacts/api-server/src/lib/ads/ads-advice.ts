@@ -12,6 +12,7 @@
  *
  * Pure and deterministic: no database, no clock, no model.
  */
+import { daysLabel } from "../promotion-campaigns";
 import { AD_PLACEMENT_LABELS, placementIsServed, type AdPlacement } from "./catalog-cells.ts";
 import type { CatalogRow } from "./conversational-campaign.ts";
 
@@ -237,7 +238,7 @@ export function answerCatalogQuestion(message: string, input: AdviceInput): Advi
     if (chosen)
       return {
         kind: "DURATION",
-        text: `لمدة ${days} يومًا في ${AD_PLACEMENT_LABELS[durationPlacement]}: ${chosen.label}. يمكنك تغيير المدة لاحقًا قبل الاعتماد، وسيُعاد حساب السعر من الكتالوج.`,
+        text: `لمدة ${daysLabel(days)} في ${AD_PLACEMENT_LABELS[durationPlacement]}: ${chosen.label}. يمكنك تغيير المدة لاحقًا قبل الاعتماد، وسيُعاد حساب السعر من الكتالوج.`,
       };
     return {
       kind: "DURATION",

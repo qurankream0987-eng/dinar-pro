@@ -175,7 +175,7 @@ export function CampaignBuilder({ plan, copy, active, cardId }: { plan: Campaign
               ))}
             </ul>
             <p className="flex justify-between border-t border-border pt-2 font-semibold"><span>الإجمالي</span><bdi className="tabular-nums" data-testid="campaign-total">{quote.totalLabel}</bdi></p>
-            <p className="text-xs text-muted-foreground">لا يُدفع شيء الآن. كل موضع يبدأ بعد التأكيد الموقّع للدفع فقط وينتهي تلقائيًا، دون تجديد تلقائي. الإعلان يظهر بشارة «ممول» ولا يضمن البيع.</p>
+            <p className="text-xs text-muted-foreground">لا يُدفع شيء الآن. كل موضع يبدأ بعد وصول تأكيد الدفع فقط وينتهي تلقائيًا، دون تجديد تلقائي. الإعلان يظهر بشارة «ممول» ولا يضمن البيع.</p>
           </>
         )}
       </div>

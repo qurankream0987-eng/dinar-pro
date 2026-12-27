@@ -365,7 +365,7 @@ export async function executeDraftActionTurn(input: {
       decision: CANCEL.test(said) || changeRequested ? "CANCEL" : "CONFIRM",
     });
     if (outcome.status === "CONFIRMED" && outcome.result?.listingId)
-      return sellTurn(read!.draft!, "published", `تم نشر الإعلان «${String(outcome.result.title)}» عبر نموذج النشر نفسه بعد التحقق من البيانات الحالية. يظهر الآن في «إعلاناتي».${await saleBatchRemainingNote(input.conversationId)}`, {
+      return sellTurn(read!.draft!, "published", `تم نشر الإعلان «${String(outcome.result.title)}». يظهر الآن في «إعلاناتي».${await saleBatchRemainingNote(input.conversationId)}`, {
         resourceId: String(outcome.result.listingId),
         resourceIds: [String(outcome.result.listingId)],
       });
@@ -496,7 +496,7 @@ async function reviewTurn(input: { market: Market }, draft: Draft, actionId: str
   return sellTurn(
     draft,
     "publish_review",
-    `${lead}هل تريد نشر الإعلان «${draft.title}» بسعر ${price}؟${contactLine(draft)}${paymentLine(draft)} سأتحقق من البيانات الحالية ثم أنشره عبر نموذج النشر نفسه. اكتب «نعم» للنشر أو «لا».`,
+    `${lead}هل تريد نشر الإعلان «${draft.title}» بسعر ${price}؟${contactLine(draft)}${paymentLine(draft)} اكتب «نعم» للنشر أو «لا».`,
     { resultSetId: actionId, draftReview: review },
   );
 }

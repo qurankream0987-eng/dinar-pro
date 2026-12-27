@@ -1577,6 +1577,15 @@ function boundedPositiveInteger(value: string | undefined, fallback: number, max
 }
 
 /** Whether any listing carries a word the person asked about. */
+/** «بحدود 300» answered with a 320 item: said, not left for the person to notice. */
+export function overBudgetNote(message: string, listings: readonly { unitPrice?: string | null }[]): string | undefined {
+  const said = /(?:بحدود|حدود|تحت|اقل من|لحد|ميزانيتي|ميزانيه|بميزانيه)\s+(?:ال)?(\d+(?:\.\d+)?)/u.exec(normalizeMarketplaceText(foldCurrencyDigits(message)));
+  const limit = Number(said?.[1]);
+  const prices = listings.map((listing) => Number(listing.unitPrice ?? Number.NaN)).filter(Number.isFinite);
+  if (!limit || !prices.length || !prices.some((price) => price > limit)) return undefined;
+  return prices.every((price) => price > limit) ? `المعروض الآن فوق ${limit} التي ذكرتها.` : `بعضها فوق ${limit} التي ذكرتها؛ راجع السعر في كل بطاقة.`;
+}
+
 function answersNeed(message: string, listings: readonly { title: string; category?: string | null }[]) {
   const wanted = needTokens(message.replace(/[\d٠-٩]+/gu, " ")).filter((word) => word.length > 2 && !word.startsWith("لل"));
   return listings.some((listing) => wanted.some((word) => needCoverage([word], `${listing.title} ${listing.category ?? ""}`) > 0));
@@ -1947,6 +1956,8 @@ export function cardBoundModelProse(
   text: string | undefined,
   feedback: NonNullable<ModelContext["toolFeedback"]>,
   card: readonly { title: string; unitPrice: string | null }[] | readonly object[],
+  /** The person asked for advice: «8 غيغابايت» in it is guidance; only money must come from the card or their own words. */
+  advice?: string,
 ): string | undefined {
   const prose = text?.trim();
   if (!prose || prose === GROUNDED_READ_ANSWER || claimsCompletedAction(prose)) return undefined;
@@ -1960,12 +1971,15 @@ export function cardBoundModelProse(
     if (typeof node === "object") for (const value of Object.values(node as Record<string, unknown>)) collect(value, depth + 1);
   };
   for (const listing of card) collect(listing);
-  for (const m of foldCurrencyDigits(prose).replace(/(\d),(\d{3})(?!\d)/gu, "$1$2").matchAll(/\d+(?:[.,]\d+)?/gu))
+  if (advice !== undefined) {
+    collect(advice);
+    if (unrecordedAmounts(prose, known).length) return undefined;
+  } else for (const m of foldCurrencyDigits(prose).replace(/(\d),(\d{3})(?!\d)/gu, "$1$2").matchAll(/\d+(?:[.,]\d+)?/gu))
     if (!known.has(Number(m[0].replace(",", ".")))) return undefined;
   const said = proseTokens(prose);
   const cardTokens = new Set((card as { title?: unknown }[]).flatMap((listing) => typeof listing.title === "string" ? [...proseTokens(listing.title)] : []));
   // It must be about this card: at least one word that names a listing in it.
-  if (![...cardTokens].some((token) => said.has(token))) return undefined;
+  if (advice === undefined && ![...cardTokens].some((token) => said.has(token))) return undefined;
   const read = new Set<string>();
   for (const item of feedback) if (item.status === "SUCCEEDED") readListingTitles(item.result, read);
   for (const title of read)
@@ -2782,9 +2796,14 @@ export async function executeModelFallback(
     const bound = result.listings.length && !outcome.replyFiltered
       ? cardBoundModelProse(outcome.turn.conversationalReply, toolFeedback, result.listings)
       : undefined;
-    if (!bound && outcome.turn.conversationalReply && result.listings.length)
+    const guidance = !bound && result.listings.length && !outcome.replyFiltered && ASKS_ADVICE.test(input.message)
+      ? cardBoundModelProse(outcome.turn.conversationalReply, toolFeedback, result.listings, input.message)
+      : undefined;
+    if (!bound && !guidance && outcome.turn.conversationalReply && result.listings.length)
       logger.info({ event: "dinar_model_prose_unbound", conversationId: input.conversationId }, "model prose replaced by card facts");
-    let answer = bound ?? facts;
+    let answer = bound ?? (guidance ? `${guidance}\n\n${facts} المواصفات في النصيحة عامة؛ تأكد منها في الإعلان نفسه.` : facts);
+    const budget = overBudgetNote(input.message, result.listings);
+    if (budget) answer = `${answer}\n\n${budget}`;
     // Generative UI: the model may propose how this turn's verified results are shown. Every
     // position is resolved against the listings DINAR itself returned; anything unresolvable
     // rejects the whole proposal and the typed card stays as it was.

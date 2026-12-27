@@ -941,7 +941,7 @@ export const PRODUCT_TYPE_LABELS: Record<string, string> = {
   SPONSORED_RECOMMENDATION: "إعلان داخل المحادثة",
   DEMAND_CAPTURE: "جاسم روح بيع لي",
   PROMOTION_BUNDLE: "باقة إعلانات",
-  DINAR_BUSINESS: "جاسم بزنس",
+  DINAR_BUSINESS: "اشتراك في جاسم",
   HERO_BANNER: "الشريط الإعلاني الرئيسي",
   SIDEBAR_AD: "مساحة الشريط الجانبي",
 };

@@ -38,7 +38,7 @@ export async function directOrderTurn(input: { conversationId: string; market: M
       resourceIds: [input.listingId],
       query: { kind: "DIRECT_ORDER", listingId: input.listingId },
       listings: [],
-      prompt: `راجع طلبك لـ«${String(found.data.title ?? "")}» ثم أكّده من البطاقة. تدفع للبائع مباشرة، ولا يستلم جاسم أي مبلغ.`,
+      prompt: `هذه بطاقة طلبك لـ«${String(found.data.title ?? "")}»: تؤكده منها وتتابع فيها حالته حتى يكتمل. تدفع للبائع مباشرة، ولا يستلم جاسم أي مبلغ.`,
     },
   };
 }
