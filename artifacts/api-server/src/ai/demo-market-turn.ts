@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { db, users } from "@workspace/db";
 import { addDemoMarket, removeDemoMarket } from "../lib/demo-market";
 import { configuredAppOrigin } from "../lib/subscription-checkout";
-import { isTrialPerson, removeTrialAccounts, trialEntryUntil, trialSignInLinks } from "../lib/trial-accounts";
+import { removeTrialAccounts, trialEntryUntil, trialSignInLinks } from "../lib/trial-accounts";
 import { sandboxPaymentsEnabled } from "../lib/sandbox-payments";
 import { normalizeSearch } from "./search-context";
 import type { ToolResult } from "./tool-registry";
@@ -40,7 +40,7 @@ async function trialLinks(until?: Date) {
   ].join("\n"));
 }
 
-/** A live test's open window (lib/trial-accounts.ts): links only, for a visitor or a trial person, never someone's own account. */
+/** A live test's open window (lib/trial-accounts.ts): links only, and only for a visitor: no signed-in account, trial ones included. */
 export async function trialEntryTurn(message: string) {
   const until = trialAccountsIntent(message) === "LINKS" ? trialEntryUntil() : undefined;
   return until ? trialLinks(until) : null;
@@ -50,10 +50,6 @@ export async function executeDemoMarketTurn(input: { actorId?: string; message: 
   const intent = demoMarketIntent(input.message);
   const trial = trialAccountsIntent(input.message);
   if ((!intent && !trial) || !input.actorId || !sandboxPaymentsEnabled()) return null;
-  if (isTrialPerson(input.actorId)) {
-    const entry = await trialEntryTurn(input.message);
-    if (entry) return entry;
-  }
   const [actor] = await db.select({ role: users.role, status: users.status }).from(users).where(eq(users.id, input.actorId));
   if (actor?.status !== "ACTIVE") return null;
   // The owner's account may carry its authority in OWNER_IDS instead of the ADMIN role.

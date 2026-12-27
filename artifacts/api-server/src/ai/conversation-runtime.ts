@@ -29,6 +29,7 @@ import {
   listingDraft,
 } from "./listing-draft";
 import { spokenCommand } from "./spoken-commands";
+import { namesListingTitle } from "../lib/listing-title";
 import { orderContext } from "./order-context";
 import { contextualQuery, hasCategoryAlias } from "./search-context";
 import { addToCartIntent, backIntent, statedCartQuantity, refusesCommercialAction, requestCore, searchTerms, stripCorrectionPrefix, surfaceIntent } from "./intent";
@@ -827,6 +828,9 @@ export async function executeAiConversationTurn(
   if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
     const spoken = spokenCommand(context.message);
     if (spoken !== context.message) context = { ...context, message: spoken };
+    // A listing's own title, typed or tapped as it is written, is a search for it: no model has to guess.
+    else if (context.actorId && (await namesListingTitle(context.message, context.market.id)) && !(await hasActiveListingDraft(context.conversationId)))
+      context = { ...context, message: `ابحث عن ${context.message}` };
   }
   if (context.imageUnderstanding) {
     const documentCard = context.imageUnderstanding.status === "ANALYZED" && context.imageUnderstanding.document ? imageDocumentSurface(context.imageUnderstanding.document) : undefined;
@@ -1920,6 +1924,7 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
         message: context.message,
         market: context.market,
         actorId: context.actorId,
+        ownWords: !options.planStep,
         ...(repair ? { repair } : {}),
       });
   if (negotiation) {

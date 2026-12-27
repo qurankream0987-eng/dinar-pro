@@ -35,13 +35,13 @@ type Demo = { key: string; photo: keyof typeof DEMO_PHOTOS; title: string; about
 export const DEMO_PRODUCTS: readonly Demo[] = [
   { key: "featured", photo: "headphones", title: "سماعات رياضية", about: "خفيفة وثابتة أثناء الحركة.", category: "electronics", jod: 35, ads: [FEATURED] },
   { key: "vip", photo: "headphones", title: "سماعات لاسلكية", about: "عزل للضجيج وبطارية طويلة.", category: "electronics", jod: 25, ads: [{ type: "VIP_LISTING", placement: "VIP", label: "VIP أول النتائج", jod: 6 }] },
-  { key: "sofa", photo: "sofa", title: "كنبة ثلاثية", about: "قماش مريح بلون هادئ.", category: "furniture", jod: 180, ads: [{ type: "REFRESH_LISTING", placement: "REFRESH", label: "إعادة نشر", jod: 1 }] },
+  { key: "sofa", photo: "sofa", title: "كنبة ثلاثية", about: "قماش مريح بلون هادئ.", category: "home", jod: 180, ads: [{ type: "REFRESH_LISTING", placement: "REFRESH", label: "إعادة نشر", jod: 1 }] },
   { key: "bike", photo: "bike", title: "دراجة هوائية", about: "هيكل خفيف وسبع سرعات.", category: "sports", jod: 95, ads: [HERO, SIDEBAR] },
   { key: "camera", photo: "camera", title: "كاميرا تصوير", about: "مع عدسة وحقيبة.", category: "electronics", jod: 240, ads: [{ type: "TOP_BAR_AD", placement: "TOP_BAR", label: "شريط المنتجات المروّجة", jod: 1 }] },
   { key: "perfume", photo: "perfume", title: "عطر يومي", about: "رائحة خفيفة تدوم.", category: "beauty", jod: 15, ads: [], bird: true },
   { key: "shoes", photo: "shoes", title: "حذاء رياضي", about: "مناسب للمشي اليومي.", category: "fashion", jod: 28, ads: [{ type: "DEMAND_CAPTURE", placement: "DEMAND", label: "جاسم روح بِع لي", jod: 12 }] },
   { key: "laptop", photo: "laptop", title: "لابتوب للدراسة", about: "ذاكرة 16 وشاشة 14 بوصة.", category: "electronics", jod: 320, ads: [{ type: "PRODUCT_BOOST", placement: "PRODUCT_BOOST", label: "ترويج منتج", jod: 1 }] },
-  { key: "chair", photo: "table", title: "كرسي خشبي", about: "بلا إعلان، للمقارنة بالنتائج العادية.", category: "furniture", jod: 22, ads: [] },
+  { key: "chair", photo: "table", title: "كرسي خشبي", about: "بلا إعلان، للمقارنة بالنتائج العادية.", category: "home", jod: 22, ads: [] },
 ];
 /** Enough plain headphones to fill a page of results, so the advertised ones show in the labelled ad unit. */
 const PLAIN = 36;
@@ -121,7 +121,7 @@ export async function addDemoMarket(marketId = "JO", now = new Date(), env: Node
       const createdAt = demo.key.startsWith("plain-") ? now : new Date(now.getTime() - 86_400_000);
       const category = categories.find((row) => row.id === demo.category) ?? fallback;
       const listingId = idOf(demo.key);
-      const values = await demoListing(tx, market, { id: listingId, photo: demo.photo, title: demo.title, category: demo.category, jod: demo.jod, fulfilment: "PICKUP", sellerId: DEMO_SELLER_ID, sellerName: "متجر تجريبي", about: `${demo.about} منتج تجريبي لعرض شكل الإعلانات فقط، وليس للبيع.` }, now, createdAt, categories);
+      const values = await demoListing(tx, market, { id: listingId, photo: demo.photo, title: demo.title, category: demo.category, jod: demo.jod, fulfilment: "PICKUP", sellerId: DEMO_SELLER_ID, sellerName: "متجر تجريبي", about: `${demo.about} منتج تجريبي: يمكنك تجربة شرائه، ولا يصلك منتج حقيقي.` }, now, createdAt, categories);
       await tx.insert(offers).values({ id: listingId, sellerId: DEMO_SELLER_ID, marketId, ...values }).onConflictDoUpdate({ target: offers.id, set: values });
 
       for (const ad of demo.ads) {

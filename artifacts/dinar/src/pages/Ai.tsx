@@ -44,7 +44,7 @@ import { InteractiveCircuitBg } from "@/features/ai/InteractiveCircuitBg";
 import { LISTING_REQUEST, type ListingRequest } from "@/lib/listing-request";
 import { HeroSponsored, SidebarSponsored, SponsoredStrip, useAdTurn } from "@/features/ai/DisplaySponsored";
 import { DemandAlertStrip } from "@/features/ai/DemandAlertStrip";
-import { NewOrderStrip, OfferStrip } from "@/features/ai/DirectOrderCard";
+import { NewOrderStrip, OfferStrip, useStripWaiting } from "@/features/ai/DirectOrderCard";
 import { DeliveryJobs } from "@/features/ai/OrderCarrier";
 import { JassimBirdGuestStrip, JassimBirdStrip } from "@/features/ai/JassimBird";
 import {
@@ -77,6 +77,7 @@ const MessageBubble = lazy(() =>
     default: m.MessageBubble,
   })),
 );
+const NoticeOrder = lazy(() => import("./OrderDetails").then((m) => ({ default: m.OrderInlineSurface })));
 const SponsoredProduct = lazy(() =>
   import("@/features/ai/ConversationContent").then((m) => ({
     default: m.SponsoredProduct,
@@ -121,7 +122,7 @@ import { friendlyError } from "@/lib/errors";
 import { iconButtonClass, buttonClass } from "@/ui/Button";
 import { liveAvailable, type LiveChat } from "@/features/ai/live-call";
 import { ErrorState, Skeleton } from "@/ui/Feedback";
-import { ConfirmDialog } from "@/ui/Sheet";
+import { ConfirmDialog, Sheet } from "@/ui/Sheet";
 import { MarketChip } from "@/features/MarketSelector";
 import { Avatar, SmartImage } from "@/ui/Media";
 import { DinarMark, DinarWordmark } from "@/ui/DinarMark";
@@ -451,6 +452,7 @@ export default function AiPage() {
     return undefined;
   }, [messages]);
   const adTurn = useAdTurn(activeId ?? undefined, onScreen?.key);
+  const stripWaiting = useStripWaiting();
   const showWelcome =
     messages.length === 0 && !detail.isLoading && !detail.isError;
   const visibleMessages = messages.slice(-visibleMessageCount);
@@ -2085,7 +2087,8 @@ export default function AiPage() {
     .flatMap((message) => [...message.blocks].reverse())
     .find(
       (block) =>
-        block.type === "LISTING_RESULTS" || block.type === "SURFACE",
+        // The sign-in card asks something about the results on screen; it does not replace them.
+        block.type === "LISTING_RESULTS" || (block.type === "SURFACE" && block.payload.surface !== "AUTH"),
     );
   const currentSearchState =
     latestContextBlock?.type === "LISTING_RESULTS"
@@ -2148,12 +2151,12 @@ export default function AiPage() {
     window.addEventListener(COMPOSE_EVENT, onCompose);
     return () => window.removeEventListener(COMPOSE_EVENT, onCompose);
   });
-  const runCommand = (value: string) => {
+  const runCommand = (value: string, fresh = false) => {
     setSidebarOpen(false);
     const unsent = draft || takeStashedDraft();
     const restore = () => { if (unsent.trim()) setDraft((current) => current || unsent); };
     // Owner rule: stay in the open conversation; never open a new one for a called-up surface.
-    if (commandTarget({ activeId, loadFailed: detail.isError }) === "CURRENT") void sendMessage(activeId!, value).finally(restore);
+    if (!fresh && commandTarget({ activeId, loadFailed: detail.isError }) === "CURRENT") void sendMessage(activeId!, value).finally(restore);
     else void startConversation(value, []).finally(restore);
   };
   const openAdProduct = useStableCallback((id: string, label: string) => {
@@ -2169,6 +2172,8 @@ export default function AiPage() {
       <SponsoredProduct key={adProduct.id} listingId={adProduct.id} label={adProduct.label} onClose={() => setAdProduct(undefined)} />
     </Suspense>
   );
+  // «هل استلمت طلبك؟» and every other order notice name their order: it opens at once, and no message is sent.
+  const [openedOrder, setOpenedOrder] = useState("");
   // An update opened while the conversation is already on screen arrives as an event: the page does not load again.
   const [surfaceRequest, setSurfaceRequest] = useState(0);
   useEffect(() => {
@@ -2193,6 +2198,13 @@ export default function AiPage() {
     ]);
     const surface = params.get("openSurface") ?? "";
     const inquiryId = params.get("inquiryId")?.trim() ?? "";
+    const orderId = params.get("orderId")?.trim() ?? "";
+    if (user && surface === "orders" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orderId)) {
+      ordersEntryHandled.current = true;
+      window.history.replaceState(null, "", window.location.pathname);
+      setOpenedOrder(orderId);
+      return;
+    }
     const command = params.get("openOrders") === "1"
       ? "طلباتي"
       : surface === "deals" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(inquiryId)
@@ -2257,7 +2269,8 @@ export default function AiPage() {
               label: "العب واربح",
               icon: Gift,
               testId: "nav-jassim-bird",
-              onSelect: () => runCommand("شو أقدر أعمل مع جاسم الطائر؟"),
+              // Playing is its own conversation: it does not land in the middle of a purchase.
+              onSelect: () => runCommand("شو أقدر أعمل مع جاسم الطائر؟", true),
             }]
           : []),
       ]
@@ -2353,7 +2366,7 @@ export default function AiPage() {
             نصائح من جاسم
           </h3>
           <p>رأي مبني على نتائج هذا البحث داخل جاسم فقط، مع ذكر ما لا نعرفه.</p>
-          <button type="button" className="ai-context-link" disabled={streaming} onClick={() => sendQuickReply("وش تنصحني؟")} data-testid="button-context-advice">
+          <button type="button" className="ai-context-link" disabled={streaming} onClick={() => sendQuickReply("شو تنصحني؟")} data-testid="button-context-advice">
             اطلب نصيحة جاسم
             <ChevronLeft size={16} aria-hidden />
           </button>
@@ -3168,7 +3181,7 @@ export default function AiPage() {
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                 {/* One paid strip at most: the top bar or one shape of the shelf. It waits while the bird is out. */}
-                {adTurn.strip && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onNone={() => adTurn.onEmpty("STRIP")} />}
+                {adTurn.strip && !(user && stripWaiting) && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onNone={() => adTurn.onEmpty("STRIP")} />}
                 <div
                   ref={conversationViewportRef}
                   role="log"
@@ -3416,6 +3429,9 @@ export default function AiPage() {
           )}
         </div>
       </div>
+      <Sheet open={Boolean(openedOrder)} onOpenChange={(open) => { if (!open) setOpenedOrder(""); }} title="طلبك" testId="notice-order-sheet">
+        {openedOrder && <Suspense fallback={<Skeleton className="m-4 h-40 rounded-xl" />}><NoticeOrder orderId={openedOrder} /></Suspense>}
+      </Sheet>
       <ConfirmDialog
         open={Boolean(conversationToDelete)}
         onOpenChange={(open) => {

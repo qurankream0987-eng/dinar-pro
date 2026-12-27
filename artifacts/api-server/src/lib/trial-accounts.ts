@@ -29,7 +29,7 @@ const IDS = TRIAL_PEOPLE.map((person) => person.id as string);
 const LINK_MS = 60 * 60_000;
 const SELLER_ID = "trial-seller";
 const PRODUCTS = [
-  { id: "trial-listing-delivery", photo: "sofa", title: "طاولة يوصلها البائع", category: "furniture", jod: 12, fulfilment: "DELIVERY" },
+  { id: "trial-listing-delivery", photo: "table", title: "طاولة يوصلها البائع", category: "home", jod: 12, fulfilment: "DELIVERY" },
   { id: "trial-listing-pickup", photo: "bike", title: "دراجة تُستلم من البائع", category: "sports", jod: 20, fulfilment: "PICKUP" },
 ] as const;
 
@@ -71,7 +71,7 @@ export async function trialSignInLinks(origin: string, now = new Date(), env: En
       if (fresh.length) await tx.insert(policyConsentEvents).values(fresh);
     }
     for (const product of PRODUCTS) {
-      const values = await demoListing(tx, market, { ...product, sellerId: SELLER_ID, sellerName: "بائع تجريبي", about: "منتج تجريبي لتجربة الطلب والتوصيل فقط، وليس للبيع." }, now);
+      const values = await demoListing(tx, market, { ...product, sellerId: SELLER_ID, sellerName: "بائع تجريبي", about: "منتج تجريبي: اطلبه لتجربة الشراء والتوصيل، ولا يصلك منتج حقيقي." }, now);
       await tx.insert(offers).values({ id: product.id, sellerId: SELLER_ID, marketId: market.id, ...values }).onConflictDoUpdate({ target: offers.id, set: values });
     }
     const driver = { status: "APPROVED", availability: "AVAILABLE", serviceCity: DEMO_CITY.city, vehicleType: "CAR", deliveryPriceNote: "2 دينار داخل عمان (تجريبي)", publicPhone: "+96280000003", publicPhoneConsentAt: now, updatedAt: now } as const;

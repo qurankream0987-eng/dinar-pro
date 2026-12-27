@@ -954,7 +954,9 @@ router.get("/auth/trial/:token", async (req, res): Promise<void> => {
   // Opening the link where someone is signed in as themself would sign them out: the link stays unused.
   if (req.actor && !isTrialPerson(req.actor.id)) return page(409, "أنت داخل بحسابك هنا. انسخ الرابط وافتحه في نافذة خاصة أو متصفح آخر. الرابط ما زال صالحًا.");
   const user = await spendTrialLink(String(req.params.token).slice(0, 100));
-  if (!user || user.status !== "ACTIVE") return page(410, "انتهى هذا الرابط أو استُعمل. اكتب لجاسم من حساب الإدارة: «أعطني حسابات التجربة».");
+  // The same press twice, or the link opened again where it already signed this person in: they are in.
+  if (!user && req.actor) return void res.set("Cache-Control", "no-store").redirect(303, "/");
+  if (!user || user.status !== "ACTIVE") return page(410, "انتهى هذا الرابط أو استُعمل. اطلب رابطًا جديدًا من جاسم: «أعطني حسابات التجربة».");
   await startSession(res, user);
   await endWithTrialEntry(user.id);
   res.set("Cache-Control", "no-store").set("Referrer-Policy", "no-referrer").redirect(303, "/");

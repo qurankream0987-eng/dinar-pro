@@ -150,7 +150,8 @@ export function isNegotiation(value: unknown): value is Negotiation {
 export function NegotiationPanel({ negotiation, active, onSend }: { negotiation: Negotiation; active: boolean; onSend?: (text: string) => void }) {
   return (
     <div>
-      <CommercialClarityStrip negotiation={negotiation} />
+      {/* The card already says the amounts, the state and the next step; the strip adds something only to an agreed price. */}
+      {negotiation.view !== "REVIEW" && negotiation.status === "ACCEPTED" && <CommercialClarityStrip negotiation={negotiation} />}
       <ComposedSurfaceView surface={negotiationSurface(negotiation)} active={active} onSend={onSend} />
     </div>
   );

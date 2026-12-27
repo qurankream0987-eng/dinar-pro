@@ -210,7 +210,7 @@ export async function getUnreadUpdates(
   const orderIds = [...new Set(unread.flatMap((row) => (row.category === "orders" && row.entityId && !row.event.startsWith("connect.") ? [row.entityId] : [])))];
   const about = new Map(
     (orderIds.length
-      ? await db.select({ id: orders.id, status: orders.status, title: sql<string | null>`${orders.data} ->> 'listingTitle'` }).from(orders).where(inArray(orders.id, orderIds))
+      ? await db.select({ id: orders.id, status: orders.status, sellerId: orders.sellerId, title: sql<string | null>`${orders.data} ->> 'listingTitle'` }).from(orders).where(inArray(orders.id, orderIds))
       : []
     ).map((order) => [order.id, order]),
   );
@@ -237,7 +237,7 @@ export async function getUnreadUpdates(
           : row.category === "orders" && row.entityId
             ? row.event.startsWith("connect.")
               ? { integrationId: row.entityId }
-              : { orderId: row.entityId }
+              : { orderId: row.entityId, recipientRole: about.get(row.entityId)?.sellerId === userId ? ("seller" as const) : ("buyer" as const) }
             : row.category === "ads" && row.entityId
               ? { adId: row.entityId }
               : {};

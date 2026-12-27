@@ -265,7 +265,7 @@ test("DEMO-03 trial accounts: an admin's one-time links on the staging Sandbox o
   }
 });
 
-test("DEMO-04 a live test's entry: closed by default, a day at most, never in production, trial people only, and it ends by itself", async () => {
+test("DEMO-04 a live test's entry: closed by default, a day at most, never in production, no signed-in account, and it ends by itself", async () => {
   const now = new Date("2026-12-27T10:00:00Z");
   const env = { ...staging, DINAR_TRIAL_ENTRY_UNTIL: "2026-12-28T09:00:00Z", APP_ORIGIN: "https://trial.example" } as NodeJS.ProcessEnv;
   assert.equal(trialEntryUntil(now, env)?.toISOString(), "2026-12-28T09:00:00.000Z");
@@ -295,7 +295,9 @@ test("DEMO-04 a live test's entry: closed by default, a day at most, never in pr
     const held = await db.select().from(sessions).where(eq(sessions.userId, "trial-buyer"));
     assert.ok(held.length && held.every((row) => row.expiresAt <= until), "every session ends with the window");
     const again = (await (await conversation({ cookie: buyer } as never))("أعطني حسابات التجربة")).body;
-    assert.match(again, /auth\/trial/u, "from one trial person to another");
+    assert.doesNotMatch(again, /auth\/trial/u, "a signed-in account gets none, a trial one included");
+    const twice = await fetch(base + links[0], { redirect: "manual", headers: { cookie: buyer } });
+    assert.deepEqual([twice.status, twice.headers.get("location")], [303, "/"], "the same press again: they are already in");
     const before = await db.select({ id: offers.id }).from(offers).where(and(eq(offers.sellerId, "trial-seller"), eq(offers.status, "PUBLISHED")));
     await guest("احذف حسابات التجربة");
     assert.equal((await db.select({ id: offers.id }).from(offers).where(and(eq(offers.sellerId, "trial-seller"), eq(offers.status, "PUBLISHED")))).length, before.length, "a visitor removes nothing");

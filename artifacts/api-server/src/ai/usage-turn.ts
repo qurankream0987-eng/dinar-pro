@@ -10,6 +10,7 @@ import { subscriptionProviderName, subscriptionTaxNote } from "../lib/subscripti
 import { subscriptionPlansOverview } from "../lib/subscription-overview";
 import { aiUsagePolicyFor, aiUsageSummary, globalGuardOpen, periodForTier, type AiUsageRefusal, type AiUsageSummary } from "../lib/ai-usage";
 import { AI_RESOURCE_LABELS, AI_TIER_LABELS, AI_USAGE_RESOURCES, type AiUsageResource } from "../lib/ai-usage-policy";
+import { USD_PER_JOD } from "../lib/billing/whop";
 import { businessPlans, getBusinessStatus, planAiTier } from "../lib/business";
 import { isPromotionSimulationEnabled } from "../lib/promotion-policy";
 import { modelGatewayFor } from "./model-turn";
@@ -177,6 +178,10 @@ export const PLAN_BENEFITS = {
   BUSINESS_PRO: ["أعلى سعة لجاسم في كل شيء", "أطول وقت للمكالمات الصوتية", "أكبر عدد من الإعلانات لمتجرك", "مهام ذكية متعددة الخطوات", "نبض السوق وتحليل حملاتك"],
 } as const;
 
+/** A dollar price read in Jordan also says about how much that is in dinars, at the same rate the payment uses. */
+const inDinars = (plan: { currencyCode: string; priceMinor: number }, marketId: string) =>
+  marketId === "JO" && plan.currencyCode === "USD" ? ` (نحو ${(plan.priceMinor / 100 / USD_PER_JOD).toFixed(2)} دينار)` : "";
+
 export async function plansCardView(actorId: string, market: CardMarket) {
   const [policy, plans, summary, overview] = await Promise.all([
     aiUsagePolicyFor(market),
@@ -191,7 +196,7 @@ export async function plansCardView(actorId: string, market: CardMarket) {
       tier,
       label: AI_TIER_LABELS[tier],
       current: summary.tier === tier,
-      priceLabel: tier === "FREE" ? "مجانًا" : plan ? `${plan.priceLabel} لكل ${plan.durationDays} يومًا` : null,
+      priceLabel: tier === "FREE" ? "مجانًا" : plan ? `${plan.priceLabel}${inDinars(plan, market.id)} لكل ${plan.durationDays} يومًا` : null,
       priceConfigured: tier === "FREE" || Boolean(plan),
       benefits: [...PLAN_BENEFITS[tier]],
       planId: plan?.id,
