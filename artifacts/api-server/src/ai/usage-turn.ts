@@ -55,7 +55,7 @@ export function usageLimitMessage(
       return `المساعد الذكي متوقف مؤقتًا على مستوى جاسم لضبط تكلفة التشغيل حتى ${renewalLabel(refusal.renewsAt)}. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;
     case "SPEND_BUDGET_UNCONFIGURED":
     case "MODEL_UNPRICED":
-      return `المساعد الذكي غير مفعّل في هذه البيئة بعد: لم يُعتمد حد إنفاق أو سعر للنموذج، فلا أرسل أي طلب مدفوع. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;
+      return `لم يبدأ جاسم الذكي في هذا السوق بعد، فلا أجيب عن الأسئلة العامة هنا. يمكنك تغيير السوق من القائمة. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;
     case "GLOBAL_SPEND_EXHAUSTED":
     case "PLAN_SPEND_EXHAUSTED":
       return `المساعد الذكي متوقف مؤقتًا لأن سقف الإنفاق المعتمد لهذه الفترة بلغ حده، حتى ${renewalLabel(refusal.renewsAt)}. لم يُخصم شيء من حصتك. ${ESSENTIALS_STILL_AVAILABLE}`;

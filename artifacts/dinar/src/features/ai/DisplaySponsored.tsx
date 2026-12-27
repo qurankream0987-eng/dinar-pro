@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useAccount } from "@/account/Account";
 import { commerceV2Ui } from "@/lib/commerce-mode";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -24,10 +25,25 @@ export type OnScreen = { key: string; search?: string; listingIds: string[] };
 /** Products already shown by another ad space, so one product is never advertised twice on a screen. */
 const advertised = new Map<Slot, string[]>();
 
+/** Counts changes from one market to another; the first market known is not a change (the ads are asked for once). */
+function useMarketChanges() {
+  const id = useAccount().market?.id;
+  const last = useRef(id);
+  const changes = useRef(0);
+  if (id && id !== last.current) {
+    if (last.current) changes.current++;
+    last.current = id;
+  }
+  return changes.current;
+}
+
 function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string, onScreen?: OnScreen) {
   const [settledFor, setSettledFor] = useState<string>();
   const [cards, setCards] = useState<Card[]>([]);
   const [context, setContext] = useState<"CONVERSATION" | "MARKET">("MARKET");
+  const marketChanges = useMarketChanges();
+  // The ad of the market just left goes at once, not when the next answer arrives.
+  useEffect(() => { if (marketChanges) setCards([]); }, [marketChanges]);
   useEffect(() => {
     let alive = true;
     // The sidebar follows the open conversation: the server reads its context (owner-checked).
@@ -51,7 +67,7 @@ function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string, 
       advertised.delete(slot);
     };
     // onScreen is read through its key: the same results are asked about once.
-  }, [slot, conversationId, refreshKey, onScreen?.key]);
+  }, [slot, conversationId, refreshKey, onScreen?.key, marketChanges]);
   return { cards, context, settled: settledFor === (onScreen?.key ?? "") };
 }
 

@@ -47,7 +47,7 @@ import {
 } from "./google-identity";
 import { countries, countryByCode } from "@workspace/global";
 import {
-  allMarkets,
+  publicMarkets,
   GUEST_MARKET_COOKIE,
   isMarketAvailable,
   marketFor,
@@ -964,7 +964,7 @@ router.post("/auth/logout", async (req, res) => {
   res.json({ ok: true });
 });
 router.get("/countries", (_req, res) => res.json(countries));
-router.get("/markets", async (_req, res) => res.json(await allMarkets()));
+router.get("/markets", async (_req, res) => res.json(await publicMarkets()));
 router.patch("/account/market", async (req, res): Promise<void> => {
   const marketId =
     typeof req.body?.marketId === "string" ? req.body.marketId.trim() : "";

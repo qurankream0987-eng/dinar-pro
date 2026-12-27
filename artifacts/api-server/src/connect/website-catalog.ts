@@ -27,6 +27,19 @@ function availability(value: unknown): "AVAILABLE" | "UNAVAILABLE" | "UNKNOWN" {
   if (term(value, "OutOfStock") || term(value, "SoldOut")) return "UNAVAILABLE";
   return "UNKNOWN";
 }
+/** One offer per variant (as Shopify themes print them): one shared price is the product's price, else it stays unknown. */
+function sharedOffer(list: unknown[]): Record<string, unknown> | null {
+  const offers = list.slice(0, 250).map(object);
+  const first = offers[0];
+  if (offers.length === 1) return first ?? null;
+  if (!first || list.length > 250 || !offers.every((offer) => offer && offer.price !== undefined && String(offer.price) === String(first.price) && offer.priceCurrency === first.priceCurrency && offer["@type"] === first["@type"])) return null;
+  return offers.find((offer) => availability(offer!.availability) === "AVAILABLE") ?? first;
+}
+/** A price range whose two ends are equal is one price. */
+function oneOffer(offer: Record<string, unknown> | null): Record<string, unknown> | null {
+  if (!offer || !term(offer["@type"], "AggregateOffer") || offer.lowPrice === undefined || String(offer.lowPrice) !== String(offer.highPrice)) return offer;
+  return { ...offer, "@type": "Offer", price: offer.lowPrice };
+}
 /** Pure HTML/JSON-LD inspection: parse5 never fetches resources or executes JS. */
 export function inspectWebsiteCatalog(html: string, policy: { hostname: string; allowedPathPrefixes: string[]; categoryId: string }): Pick<WebsiteObservation, "items" | "skipped"> {
   if (Buffer.byteLength(html, "utf8") > 131072) throw connectError(502, "WEBSITE_TOO_LARGE", "صفحة المصدر تتجاوز حد الفحص");
@@ -64,7 +77,7 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
     let root: unknown;
     try {
       root = parseBoundedConnectProviderJson(script, (key, value, primitive) =>
-        key === "price" && typeof value === "number" ? primitive?.source ?? null : value);
+        ["price", "lowPrice", "highPrice"].includes(key) && typeof value === "number" ? primitive?.source ?? null : value);
     } catch { skipped++; continue; }
     const pending: { value: unknown; knownContext: boolean }[] = [{ value: root, knownContext: false }];
     while (pending.length) {
@@ -85,7 +98,7 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
       const product = !!group || types.some(type => term(type, "Product")), service = !group && types.some(type => term(type, "Service"));
       if (product || service) {
         const title = text(node.name, 180);
-        const rawOffer = group ? groupOffer : Array.isArray(node.offers) ? (node.offers.length === 1 ? object(node.offers[0]) : null) : object(node.offers);
+        const rawOffer = group ? groupOffer : Array.isArray(node.offers) ? sharedOffer(node.offers) : oneOffer(object(node.offers));
         const offer = rawOffer && (rawOffer["@type"] === undefined || term(rawOffer["@type"], "Offer")) ? rawOffer : null;
         const targetPath = safePath(node.url) ?? safePath(offer?.url) ?? (group ? safePath(variants[0]?.url)?.split("?")[0] : undefined);
         if (!knownContext || product === service || !title || title.length < 2 || !targetPath) { skipped++; }

@@ -1497,6 +1497,14 @@ export async function exposureViewFor(input: { userId: string; exposureId: strin
   return viewOf(db, exposure as typeof birdExposures.$inferSelect, campaign as CampaignRow, participation ?? null, now);
 }
 
+/** The round this person opened from the listed campaigns and has not finished, if it still runs. */
+export async function openManualRound(input: { userId: string; campaignIds: string[]; now?: Date }): Promise<string | undefined> {
+  const [row] = await db.select({ id: birdExposures.id }).from(birdExposures)
+    .where(and(eq(birdExposures.userId, input.userId), eq(birdExposures.mode, "MANUAL"), inArray(birdExposures.birdCampaignId, input.campaignIds), isNull(birdExposures.endedAt), gt(birdExposures.expiresAt, input.now ?? new Date())))
+    .orderBy(desc(birdExposures.shownAt)).limit(1);
+  return row && (await exposureViewFor({ userId: input.userId, exposureId: row.id })) ? row.id : undefined;
+}
+
 export async function dismissBird(input: { userId: string; exposureId: string; now?: Date }) {
   const now = input.now ?? new Date();
   return db.transaction(async (tx: Tx) => {

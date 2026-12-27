@@ -5,6 +5,7 @@ import { marketAllowsFulfilment } from './market-capability-registry';
 import { assertMinorProtection, assertSellerVerification, requireCommercialCapability } from './compliance';
 import { assertMarketLegalCapability } from './d16-readiness';
 import { marketTechnicalReadiness, marketLegalIntakes } from '@workspace/db';
+import { startedMarkets } from './commercial-policy';
 import { preLegalOperationEnabled } from './market-technical-readiness';
 export const marketError = (status: number, message: string) => Object.assign(new Error(message), { status });
 export const GUEST_MARKET_COOKIE = 'bdinar_guest_market';
@@ -46,6 +47,17 @@ export async function allMarkets() {
   const techById = new Map(tech.map(t => [t.marketId, t.status]));
   const intakeById = new Map(intakes.map(i => [i.marketId, i]));
   return rows.map(row => marketView(row, byId.get(row.id), techById.get(row.id), intakeById.get(row.id)));
+}
+/** The public list says which markets Jassim has started in; the others are shown as coming soon. */
+export async function publicMarkets() {
+  const rows = await allMarkets();
+  const started = await startedMarkets(rows.filter(isMarketAvailable).map((row) => row.id));
+  return rows.map((row) => ({ ...row, ...(started && !started.has(row.id) ? { started: false } : {}) } as typeof row & { started?: false }));
+}
+/** Whether Jassim has started in this market. The usual answer needs one read. */
+export async function marketStarted(marketId: string) {
+  if ((await startedMarkets([marketId]))?.has(marketId)) return true;
+  return (await publicMarkets()).find((row) => row.id === marketId)?.started !== false;
 }
 /**
  * Guest default market. Staging only: guests start in the owner-approved JO test market so the

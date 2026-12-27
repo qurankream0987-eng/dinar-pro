@@ -50,6 +50,7 @@ import {
   openBirdDraftFor,
   redeemBirdReward,
   setBirdCampaignPaused,
+  openManualRound,
   startManualBird,
   updateBirdCampaign,
   verifyBirdReward,
@@ -559,6 +560,12 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     if (latest?.view === "PLAY" && latest.exposureId && !mentions) {
       const open = await exposureViewFor({ userId: actorId, exposureId: latest.exposureId });
       if (open) return playAnswer(actorId, latest.exposureId, input.message);
+    }
+
+    // «العب» on the listed card opened a round there: a short sentence answers it, it is not a search.
+    if (latest?.view === "MANUAL_LIST" && latest.campaignIds?.length && !mentions && !PLAY_VERB.test(t) && t.split(" ").length <= 6) {
+      const open = await openManualRound({ userId: actorId, campaignIds: latest.campaignIds });
+      if (open) return playAnswer(actorId, open, input.message);
     }
 
     // The user picked one of the listed campaigns.

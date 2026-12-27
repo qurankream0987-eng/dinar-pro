@@ -196,6 +196,16 @@ export async function getCommercialPolicy(marketId: string, tx: any = db, now = 
   return { ...DEFAULT_COMMERCIAL_POLICY, birdExchangeRates: [] };
 }
 
+/**
+ * The markets Jassim has started in: those whose own (or the shared) policy approves a spend limit for the
+ * assistant. Undefined while no market has one (development, tests): nothing is told apart then.
+ */
+export async function startedMarkets(marketIds: string[]): Promise<Set<string> | undefined> {
+  const policies = await Promise.all(marketIds.map((id) => getCommercialPolicy(id)));
+  const started = new Set(marketIds.filter((_, index) => policies[index]!.aiUsage.spend.global.limitMicros !== null));
+  return started.size ? started : undefined;
+}
+
 function withoutVersion(policy: CommercialPolicy) {
   const { version: _version, ...rest } = policy;
   return rest;

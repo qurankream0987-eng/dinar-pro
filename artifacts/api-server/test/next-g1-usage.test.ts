@@ -734,7 +734,7 @@ await test("guest preflight refuses an unknown model price before calling the pr
   };
   await withGuestGateway(unknownPriceGateway, async () => {
     const reply = await guestPreview(`اشرح لي موضوعًا بلا سعر ${runId}`, ip);
-    assert.match(reply.data.body, /لم يُعتمد حد إنفاق أو سعر للنموذج/u);
+    assert.match(reply.data.body, /لم يبدأ جاسم الذكي في هذا السوق بعد/u);
   });
   assert.equal(calls, 0);
   assert.deepEqual(await guestReservations(ip), [], "the refused price check rolls back allowance and money holds");
