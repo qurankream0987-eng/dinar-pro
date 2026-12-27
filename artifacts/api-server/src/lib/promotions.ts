@@ -229,7 +229,7 @@ export function representativeCampaign(campaigns: PromotionRow[], listingId: str
 
 export type PromotionEligibility =
   | { ok: true; categoryId: string }
-  | { ok: false; reason: string };
+  | { ok: false; reason: string; fix?: string };
 
 /** Same public-visibility gates as organic search: payment never bypasses any of them. */
 export async function listingPromotionEligibility(
@@ -238,17 +238,19 @@ export async function listingPromotionEligibility(
   market: Market,
   tx: any = db,
 ): Promise<PromotionEligibility> {
-  if (offer.marketId !== market.id) return { ok: false, reason: "العرض ليس في سوقك الحالي" };
+  if (offer.marketId !== market.id) return { ok: false, reason: "العرض ليس في سوقك الحالي", fix: "بدّل السوق إلى سوقه ثم اطلب الترويج" };
   if (sellerStatus !== "ACTIVE") return { ok: false, reason: "حساب البائع غير نشط حاليًا" };
   if (offer.status !== "PUBLISHED")
-    return { ok: false, reason: "يجب أن يكون العرض منشورًا للترويج له" };
+    return { ok: false, reason: "يجب أن يكون العرض منشورًا للترويج له", fix: "انشره من «إعلاناتي» ثم اطلب ترويجه" };
   const adsExclusion = paidAdsExclusion(offer.data, offer);
   if (adsExclusion) return { ok: false, reason: adsExclusion };
   if (
     offer.inventoryMode === "LIMITED" &&
     (offer.availableQuantity ?? 0) - offer.reservedQuantity <= 0
   )
-    return { ok: false, reason: "العرض غير متوفر حاليًا" };
+    return offer.reservedQuantity > 0 && (offer.availableQuantity ?? 0) > 0
+      ? { ok: false, reason: "الكمية المعروضة كلها محجوزة في طلبات قائمة", fix: "زد الكمية من «إعلاناتي»، أو انتظر حتى يُلغى طلب منها" }
+      : { ok: false, reason: "العرض غير متوفر حاليًا", fix: "زد الكمية من «إعلاناتي» ثم اطلب ترويجه" };
   const category = await resolveMarketplaceCategory(
     typeof offer.data.categoryId === "string" ? offer.data.categoryId : undefined,
     typeof offer.data.category === "string" ? offer.data.category : undefined,
@@ -261,7 +263,7 @@ export async function listingPromotionEligibility(
     listMarketplaceCategories(true),
   ]);
   if (offerPolicyViolation(rules, offer, new Map(categories.map((row) => [row.id, row]))))
-    return { ok: false, reason: "العرض لا يطابق سياسات السوق الحالية" };
+    return { ok: false, reason: "العرض لا يطابق سياسات السوق الحالية", fix: "عدّل نص الإعلان أو صوره من «إعلاناتي» ثم اطلب ترويجه" };
   return { ok: true, categoryId: category.id };
 }
 
@@ -522,6 +524,18 @@ export async function promotableListings(actorId: string, market: Market) {
     });
   }
   return result;
+}
+
+/**
+ * The one answer of every promotion path (campaign, VIP, featured, Bird) for a seller's own listing
+ * that may not be promoted now: why, and what to do about it. Null when it may be promoted.
+ */
+export async function promotionRefusalLine(actorId: string, market: Market, listingId: string): Promise<string | null> {
+  const { offer, sellerStatus } = await ownedOffer(actorId, market, listingId);
+  const eligible = await listingPromotionEligibility(offer, sellerStatus, market);
+  if (eligible.ok) return null;
+  const title = typeof offer.data.title === "string" ? offer.data.title : "إعلانك";
+  return `لا يمكن ترويج «${title}» الآن: ${eligible.reason}.${eligible.fix ? ` ${eligible.fix}.` : ""}`;
 }
 
 export async function promotionPlansForListing(actorId: string, market: Market, listingId: string) {

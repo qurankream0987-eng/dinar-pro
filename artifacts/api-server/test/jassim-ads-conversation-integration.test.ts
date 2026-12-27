@@ -341,3 +341,24 @@ test("JC-17 a creative that breaks the content rules is refused and nothing is p
   const after = await storedSnapshot(fresh);
   assert.equal(after.count, before.count, "the refusal stored no new campaign state");
 });
+
+test("one eligibility rule: campaign, VIP and featured refuse a reserved listing with the reason and the way out", async () => {
+  const owner = await account("reserved");
+  const table = await publish(owner, `طاولة خشب ${run}`, "60.000");
+  const chair = await publish(owner, `كرسي مكتب ${run}`, "25.000");
+  await db.update(offers).set({ reservedQuantity: 2 }).where(eq(offers.id, table));
+  for (const said of ["ترويج للطاولة", "روّج الطاولة", "بدي VIP للطاولة", "روّج الطاولة بإعلان مميز"]) {
+    const answer = await turn(owner, await conversation(owner), said);
+    assert.match(answer.body, /لا يمكن ترويج «طاولة خشب [^»]*» الآن: الكمية المعروضة كلها محجوزة في طلبات قائمة\. زد الكمية من «إعلاناتي»/u, `${said}: ${answer.body}`);
+    assert.equal(answer.card, null, `${said}: no campaign is prepared`);
+  }
+  // The other listing stays the seller's own choice, one word away.
+  const conv = await conversation(owner);
+  await turn(owner, conv, "ترويج للطاولة");
+  const picked = await turn(owner, conv, "الأول");
+  assert.match(picked.body, /كرسي مكتب/u);
+  assert.equal(picked.card?.subject?.id ?? picked.card?.subjectId ?? chair, chair);
+  // Stock added: the same sentence prepares the campaign.
+  await db.update(offers).set({ availableQuantity: 5 }).where(eq(offers.id, table));
+  assert.ok((await turn(owner, await conversation(owner), "ترويج للطاولة")).card);
+});

@@ -122,7 +122,6 @@ async function publish(seller: Actor, title: string, price: string) {
     seller.cookie,
   );
   assert.equal(created.status, 201, created.raw);
-  await db.update(offers).set({ data: { ...(created.data as Record<string, unknown>), imageUrl: photo, imageUrls: [photo] } }).where(eq(offers.id, created.data.id));
   return created.data.id as string;
 }
 async function conversation(actor: Actor) {
