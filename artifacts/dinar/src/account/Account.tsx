@@ -233,7 +233,8 @@ export function AccountProvider({ children }: { children: ReactNode }) {
     retry: 3,
   });
   const user = me.data?.user ?? null;
-  const currentMarketId = user?.activeMarketId ?? me.data?.marketId ?? DEFAULT_MARKET;
+  // Until the server says who this is, no market is shown: the default one flashed before the real one.
+  const currentMarketId = user?.activeMarketId ?? me.data?.marketId ?? (me.isError ? DEFAULT_MARKET : undefined);
   /** Re-read the session, then reset every session/market-scoped query so views refetch. */
   const refresh = useCallback(async () => {
     await qc.cancelQueries();

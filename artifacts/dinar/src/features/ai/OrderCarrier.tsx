@@ -7,6 +7,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Phone as PhoneIcon, Truck } from "lucide-react";
+import { toast } from "sonner";
 import { api } from "@/account/Account";
 import { friendlyError } from "@/lib/errors";
 import { Button } from "@/ui/Button";
@@ -204,6 +205,7 @@ export function DeliveryJobs() {
     setError("");
     try {
       qc.setQueryData(["delivery-jobs"], await api(`/delivery-jobs/${encodeURIComponent(job.id)}`, "POST", { action, ...(action === "DELIVERED" ? { code: codes[job.id] } : {}) }));
+      if (action === "DELIVERED") toast.success(`تم التسليم: «${job.title}». أبلغت البائع والمشتري.`);
     } catch (e) {
       setError(friendlyError(e));
       void query.refetch();

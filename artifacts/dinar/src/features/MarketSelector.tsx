@@ -65,10 +65,11 @@ export const MarketChip = memo(function MarketChip({
   testId?: string;
   compact?: boolean;
 }) {
-  const { market } = useAccount();
+  const { market, markets, marketsFailed, loading } = useAccount();
   const { open } = useMarketSheet();
+  const reading = loading || (!markets.length && !marketsFailed);
   const marketName =
-    market?.countryNameAr ?? DEFAULT_MARKET_NAME_AR[DEFAULT_MARKET] ?? DEFAULT_MARKET;
+    market?.countryNameAr ?? (reading ? "السوق" : undefined) ?? DEFAULT_MARKET_NAME_AR[DEFAULT_MARKET] ?? DEFAULT_MARKET;
   return (
     <button
       type="button"

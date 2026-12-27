@@ -37,11 +37,14 @@ export type NegotiationView = {
  * negotiation runtime resolves again against this party's own negotiation in view, so a button
  * can never decide for the other party.
  */
+/** The seller presses «قبول» under the amount: the words carry that amount, so no second confirmation is asked. */
+const acceptWords = (item: NegotiationView) =>
+  item.role === "SELLER" && item.status === "OPEN" && item.offerAmount ? `نعم، أقبل العرض بـ ${Number(item.offerAmount)}` : "اقبل العرض";
 function negotiationDecisionActions(item: NegotiationView): SurfaceAction[] {
   const decisions = item.decisions ?? [];
   const actions: SurfaceAction[] = [];
   if (decisions.includes("ACCEPT"))
-    actions.push({ kind: "SEND", actionId: "ACCEPT", label: "قبول العرض", message: "اقبل العرض", emphasis: "PRIMARY", icon: "CHECK", testId: "negotiation-status-accept" });
+    actions.push({ kind: "SEND", actionId: "ACCEPT", label: "قبول العرض", message: acceptWords(item), emphasis: "PRIMARY", icon: "CHECK", testId: "negotiation-status-accept" });
   if (decisions.includes("COUNTER"))
     actions.push({ kind: "SEND", actionId: "COUNTER", label: "عرض مقابل", message: "أريد إرسال عرض مقابل", emphasis: "SECONDARY", icon: "EDIT", testId: "negotiation-status-counter" });
   if (decisions.includes("REJECT"))
@@ -254,7 +257,7 @@ export function negotiationSurface(negotiation: Negotiation): ComposedSurfaceInp
                 actions:
                   item.role === "SELLER" && item.status === "OPEN"
                     ? [
-                        { kind: "SEND" as const, actionId: "ACCEPT" as const, label: "قبول", message: `اقبل ${ORDINALS[index] ?? `رقم ${index + 1}`}`, emphasis: "SECONDARY" as const, icon: "CHECK" as const, testId: `negotiation-accept-${index + 1}` },
+                        { kind: "SEND" as const, actionId: "ACCEPT" as const, label: "قبول", message: items.length === 1 ? acceptWords(item) : `اقبل ${ORDINALS[index] ?? `رقم ${index + 1}`}`, emphasis: "SECONDARY" as const, icon: "CHECK" as const, testId: `negotiation-accept-${index + 1}` },
                         { kind: "SEND" as const, actionId: "REJECT" as const, label: "رفض", message: `ارفض ${ORDINALS[index] ?? `رقم ${index + 1}`}`, emphasis: "DANGER" as const, testId: `negotiation-reject-${index + 1}` },
                       ]
                     : undefined,

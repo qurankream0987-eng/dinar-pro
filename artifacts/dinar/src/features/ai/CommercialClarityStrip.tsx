@@ -91,7 +91,10 @@ export function deriveCommercialClarity(neg: Negotiation): CommercialClarityMode
 
   let nextStepAr = "راجع تفاصيل العرض أدناه.";
   if (neg.view === "REVIEW") {
-    nextStepAr = "أكّد إرسال العرض من أزرار البطاقة ليُسجَّل رسمياً.";
+    nextStepAr = neg.action === "ACCEPT_NEGOTIATION" ? "أكّد قبول السعر من البطاقة."
+      : neg.action === "REJECT_NEGOTIATION" ? "أكّد رفض العرض من البطاقة."
+        : neg.action === "WITHDRAW_NEGOTIATION" ? "أكّد سحب العرض من البطاقة."
+          : "أكّد إرسال العرض من أزرار البطاقة ليُسجَّل رسمياً.";
   } else if (neg.view === "HYPOTHETICAL") {
     nextStepAr = "هذه حسبة توضيحية فقط؛ لم يُرسَل أي عرض بعد.";
   } else if (isAccepted) {

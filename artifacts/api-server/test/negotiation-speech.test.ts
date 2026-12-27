@@ -152,3 +152,36 @@ test("NS-03 the same words elsewhere keep their meaning", async () => {
   const other = await chat((await account("بلا عروض")).cookie);
   assert.notEqual((await other("اقبل العرض")).payload.surface, "NEGOTIATION_REVIEW");
 });
+
+test("NS-06 the live test's words: an amount beside a position, a title as it is written, and an accept that asks once", async () => {
+  const owner = await account("بائع الطاولات");
+  const asker = await account("مشتري الطاولات");
+  await listing(owner.cookie, "طاولة سفرة خشب", "12.000");
+  await listing(owner.cookie, "طاولة سفرة زجاج", "14.000");
+  // The title alone, exactly as the card writes it.
+  const titled = await (await chat(asker.cookie))(`طاولة سفرة زجاج ${TOKEN}`);
+  assert.equal(titled.payload.resourceIds?.length ?? titled.payload.listings?.length, 1, titled.body);
+
+  const buy = await chat(asker.cookie);
+  const found = await buy(`ابحث عن طاولة سفرة ${TOKEN}`);
+  const second = found.payload.resourceIds?.[1];
+  assert.ok(second, found.body);
+  const offer = await buy("بدي أقدم عرض 10 دنانير على الطاولة الثانية");
+  assert.deepEqual([offer.n.view, Number(offer.n.offerAmount), offer.n.listingId], ["REVIEW", 10, second], offer.body);
+  assert.match((await buy("نعم")).body, /أُرسل عرضك للبائع/u);
+
+  // Typed, «اقبل العرض» is reviewed; the card's button names the amount, and another amount is never accepted.
+  const typed = await chat(owner.cookie);
+  assert.equal((await typed("اقبل العرض")).n.view, "REVIEW");
+  await typed("إلغاء");
+  const card = await chat(owner.cookie);
+  await card("عندي عروض اسعار؟");
+  const wrong = await card("نعم، أقبل العرض بـ 9");
+  assert.notEqual(wrong.n.status, "ACCEPTED", wrong.body);
+  const pressed = await card("نعم، أقبل العرض بـ 10");
+  assert.deepEqual([pressed.n.status, pressed.n.agreedAmount], ["ACCEPTED", "10.000"], pressed.body);
+  // «شو صار على عرضي؟» once answered leaves no notice behind.
+  await settle();
+  await (await chat(asker.cookie))("شو صار على عرضي؟");
+  assert.deepEqual(await unread(asker.id), []);
+});

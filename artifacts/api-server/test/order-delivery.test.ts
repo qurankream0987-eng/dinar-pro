@@ -399,5 +399,23 @@ await test("OD-12 pure: cancelling uses the company's own reference or nothing",
   assert.equal(cancelArguments(schema("reason"), { trackingNumber: "T" }), null);
 });
 
+await test("OD-99 «استلمت الطرد»: the buyer's own order opens and only its button records the receipt", async () => {
+  const id = await live("PICKUP");
+  const said = async (message: string, who = buyer!) => {
+    const chat = (await post("/ai/conversations", {}, who)).data.id;
+    const turn = await post(`/ai/conversations/${chat}/turns`, { message, idempotencyKey: randomUUID() }, who);
+    const done = JSON.parse(/^data: (\{"type":"complete".+)$/mu.exec(turn.raw)?.[1] ?? "{}").assistantMessage;
+    return { surface: done?.blocks?.[0]?.payload?.surface as string | undefined, body: String(done?.body ?? "") };
+  };
+  const before = (await get(`/orders/${id}`, buyer!)).data;
+  const opened = await said("استلمت الطرد");
+  assert.match(String(opened.surface), /^ORDER_(?:STATUS|SELECTOR)$/u, opened.body);
+  assert.match(opened.body, /استلمت» في البطاقة|اختر الطلب الذي وصلك/u);
+  assert.equal((await get(`/orders/${id}`, buyer!)).data.status, before.status, "words record nothing");
+  for (const other of ["استلمت المبلغ", "وصلني الرمز", "ما استلمت الطرد"])
+    assert.doesNotMatch((await said(other)).body, /في البطاقة؛ لم أسجّل|اختر الطلب الذي وصلك/u, other);
+  assert.doesNotMatch((await said("استلمت الطرد", driver!)).body, /لم أسجّل شيئًا من نص الرسالة/u, "someone with no such order is told nothing about one");
+});
+
 server.close();
 await pool.end();

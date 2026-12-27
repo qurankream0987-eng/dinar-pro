@@ -51,7 +51,7 @@ const NUMBER = "(\\d+(?:\\.\\d+)?)";
 /** A buyer naming a price for a listing: «أعطيه 7», «تسويها بـ15؟», «غالي، أعطيه 7». */
 // «اخذه 2» or «ادفع 50» alone are a quantity or a payment, so those verbs need «بـ».
 const BUYER_OFFER = new RegExp(
-  `(?:^|\\s)(?:(?:قدم عرض سعر|قدم عرضا|قدم عرض|اعطيه|اعطيها|عطيه|عطيها|اعطه|عطه|اعرض عليه|اعرض عليها|اعرض علي البائع|اعرض علي البايع|اعرض للبائع|اعرض للبايع|ادفع فيه|تسويه|تسويها|تسويهم|تبيعه|تبيعها|تبيعني|تبيعنيه|تبيعنيها|تخليه|تخليها|يبيعه|يبيعها|يسويها|ينزل|تنزل|بعرض)(?:\\s+(?:لي|له|لها|علي|عليه))?\\s*(?:ب\\s*)?|(?:اخذه|اخذها|اشتريه|اشتريها|ادفع|ادفعله|ادفعلها)(?:\\s+(?:لي|له|لها))?\\s*ب\\s*)${NUMBER}(?=\\s|$)`,
+  `(?:^|\\s)(?:(?:(?:ا|ب|ن|بن|با)?قدم(?:له|لها)?(?:\\s+(?:له|لها|للبائع|للبايع))?\\s+(?:عرض سعر|عرضا|عرض)|اعطيه|اعطيها|عطيه|عطيها|اعطه|عطه|اعرض عليه|اعرض عليها|اعرض علي البائع|اعرض علي البايع|اعرض للبائع|اعرض للبايع|ادفع فيه|تسويه|تسويها|تسويهم|تبيعه|تبيعها|تبيعني|تبيعنيه|تبيعنيها|تخليه|تخليها|يبيعه|يبيعها|يسويها|ينزل|تنزل|بعرض)(?:\\s+(?:لي|له|لها|علي|عليه))?\\s*(?:ب\\s*)?|(?:اخذه|اخذها|اشتريه|اشتريها|ادفع|ادفعله|ادفعلها)(?:\\s+(?:لي|له|لها))?\\s*ب\\s*)${NUMBER}(?=\\s|$)`,
   "u",
 );
 /**
@@ -77,6 +77,8 @@ const ACCEPT_AT = new RegExp(
   `^(?:نعم\\s+)?(?:اقبل|وافق|موافق|اوافق)\\s+(?:علي\\s+)?(?:العرض|عرض|عرضه|عرضها)(?:\\s+(?:المشتري|البائع|البايع))?\\s*(?:ب\\s*)?${NUMBER}$`,
   "u",
 );
+/** «نعم، أقبل العرض بـ 10»: what the seller's accept button sends. */
+const YES_AT = /^نعم\s+(?:اقبل|اوافق)\s/u;
 /** «هذا السعر لا يناسبني»: dissatisfaction, which is neither a rejection nor a counter on its own. */
 const PRICE_UNSUITABLE = /(?:^|\s)(?:السعر|العرض|المبلغ)\s+(?:لا|ما|مو|مش)\s+(?:يناسبني|يناسب|ينفعني|ينفع)(?:\s|$)|(?:^|\s)(?:السعر|العرض)\s+غير\s+مناسب(?:\s|$)/u;
 /** «عرض مقابل» without an amount (the status-card button): ask for the amount, change nothing. */
@@ -183,6 +185,10 @@ async function focusBlockPayload(conversationId: string) {
   });
 }
 
+/** The amount said with «عرض» is no position: «عرض 10 دنانير على الطاولة الثانية» is about the second result, not the tenth. */
+const withoutOfferAmount = (message: string) =>
+  message.replace(/(عرض(?:ا|اً|ًا)?(?:\s+سعر)?)\s+(?:ب\s*)?[0-9٠-٩۰-۹]+(?:[.٫][0-9٠-٩۰-۹]+)?/u, "$1");
+
 async function latestBlockPayload(conversationId: string) {
   const [block] = await db
     .select({ payload: aiUiBlocks.payload, blockType: aiUiBlocks.blockType })
@@ -267,6 +273,7 @@ export function reviewTurn(review: ActionReview, view: Record<string, unknown>, 
 async function statusTurn(negotiationId: string, actorId: string, prompt: string): Promise<Turn> {
   const row = await negotiationForParty(actorId, negotiationId);
   const view = row ? await negotiationView(row, actorId) : null;
+  await readOfferNotices(actorId);
   return {
     tool: "negotiation",
     version: 1,
@@ -417,8 +424,8 @@ async function listTurn(input: { conversationId: string; market: Market; actorId
   const rows = await negotiationsFor(input.actorId, role, input.market, role === "SELLER" ? ["OPEN"] : ["OPEN", "COUNTERED", "ACCEPTED"]);
   const views = (await Promise.all(rows.map((row) => negotiationView(row, input.actorId)))).filter((view): view is NonNullable<typeof view> => Boolean(view));
   // A single counter awaiting this buyer is shown as its acceptance review directly.
-  if (role === "BUYER" && views.length === 1 && views[0]!.yourTurn) return decisionReview(input, views[0]!.negotiationId, "ACCEPT_NEGOTIATION");
   if (views.length) await readOfferNotices(input.actorId);
+  if (role === "BUYER" && views.length === 1 && views[0]!.yourTurn) return decisionReview(input, views[0]!.negotiationId, "ACCEPT_NEGOTIATION");
   const prompt = !views.length
     ? role === "SELLER"
       ? "لا توجد عروض أسعار جديدة على إعلاناتك حاليًا."
@@ -694,6 +701,8 @@ export async function executeNegotiationTurn(input: {
   actorId?: string;
   /** The message is the clause a correction meant (conversation-runtime.ts): resolve it in context. */
   repair?: { back?: boolean; meant?: string };
+  /** The person's own message this turn, never a step Jassim or the model wrote. */
+  ownWords?: boolean;
   /** Deal thread: the listing of the buyer–seller thread the command named (server-resolved, the actor's own thread). */
   focusListingId?: string;
 }): Promise<Turn | null> {
@@ -778,7 +787,7 @@ export async function executeNegotiationTurn(input: {
       const confirmedRow = await negotiationForParty(actorId, negotiationId);
       const actorRole = confirmedRow ? roleOf(confirmedRow, actorId) : undefined;
       const prompts: Record<NegotiationAction, string> = {
-        SEND_NEGOTIATION_OFFER: "أُرسل عرضك للبائع. السعر المعلن لم يتغير، وسأعرض لك رده عندما تسأل «وش صار على عرضي؟».",
+        SEND_NEGOTIATION_OFFER: "أُرسل عرضك للبائع. السعر المعلن لم يتغير، وسأعرض لك رده عندما تسأل «شو صار على عرضي؟».",
         REQUEST_BEST_PRICE: "أُرسل طلب معرفة أفضل سعر للبائع. لم يحدد جاسم سعرًا نيابةً عنه.",
         COUNTER_NEGOTIATION:
           actorRole === "BUYER"
@@ -919,8 +928,15 @@ export async function executeNegotiationTurn(input: {
       // An acceptance that names an amount must name the buyer's actual offer; otherwise it is a counter.
       const row = await negotiationForParty(actorId, sellerContext);
       const onTable = row ? onTableMinor(row) : null;
-      if (onTable !== null && minorOf(namedAccept, input.market) === onTable)
-        return decisionReview(context, sellerContext, "ACCEPT_NEGOTIATION");
+      if (onTable !== null && minorOf(namedAccept, input.market) === onTable) {
+        const review = await decisionReview(context, sellerContext, "ACCEPT_NEGOTIATION");
+        // The card's button says «نعم» with the exact amount: that is the confirmation, not a request for one.
+        const actionId = (review.result.negotiation as { actionId?: unknown } | undefined)?.actionId;
+        if (!input.ownWords || !YES_AT.test(text) || typeof actionId !== "string") return review;
+        const outcome = await confirmPendingAction({ actionId, actorId, market: input.market, decision: "CONFIRM" });
+        if (outcome.status !== "CONFIRMED" || typeof outcome.result?.negotiationId !== "string") return notice(outcome.message);
+        return statusTurn(outcome.result.negotiationId, actorId, "تم الاتفاق على السعر بعد التحقق من حالة الإعلان والتوفر. السعر المعلن لم يتغير.");
+      }
       if (ACCEPT_AT.test(text))
         return notice(`عرض المشتري المعروض ليس ${namedAccept}. لم يتغير شيء؛ لإرسال مبلغ آخر اكتب «عرض مقابل ${namedAccept}».`);
       return decisionReview(context, sellerContext, "COUNTER_NEGOTIATION", namedAccept);
@@ -1060,7 +1076,7 @@ export async function executeNegotiationTurn(input: {
   }
   const offered = named ?? proposed;
   if (offered === undefined) return null;
-  const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: input.message }));
+  const listingId = (input.focusListingId ?? await focusedListing({ ...context, message: withoutOfferAmount(input.message) }));
   if (!listingId)
     return notice(
       named === undefined

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 import { ChevronLeft, FileText } from "lucide-react";
@@ -37,6 +38,16 @@ export function commissionPercentLabel(bps: number | undefined) {
     : `${(bps / 100).toLocaleString("ar", { maximumFractionDigits: 2 })}٪`;
 }
 
+/** The tab names the text being read, and gets its own name back afterwards. */
+function usePageTitle(title: string | undefined) {
+  useEffect(() => {
+    if (!title) return;
+    const before = window.document.title;
+    window.document.title = `${title} — JassimAI`;
+    return () => { window.document.title = before; };
+  }, [title]);
+}
+
 function LegalReviewBadge({ status }: { status: PolicySummary["legalReviewStatus"] }) {
   return status === "APPROVED" ? null : (
     <Badge tone="warning" testId="badge-legal-review">
@@ -47,6 +58,7 @@ function LegalReviewBadge({ status }: { status: PolicySummary["legalReviewStatus
 
 export function PoliciesIndexPage() {
   const policies = usePolicyIndex();
+  usePageTitle("الشروط والسياسات");
   return (
     <div className="container-app max-w-2xl">
       <PageHeader
@@ -101,6 +113,7 @@ function PolicyDocument({ policyKey }: { policyKey: string }) {
     queryFn: async () => (await api(`/policies/${encodeURIComponent(key)}`)) as PolicyDocument,
     staleTime: 300_000,
   });
+  usePageTitle(policy.data?.titleAr);
   if (policy.isLoading)
     return (
       <div className="container-app max-w-2xl pt-6">

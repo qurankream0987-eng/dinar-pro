@@ -308,6 +308,8 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
       setBusy("");
     }
   };
+  // The carrier delivered: the seller's one remaining step is to say the money arrived.
+  const moneyAsked = seller && order.status === "SELLER_MARKED_DELIVERED" && order.carrier?.current?.status === "DELIVERED";
   const headline = directOrderHeadline(order);
   const alias = cliq ?? order.payment.storedCliq ?? "";
   const needsCliq = seller && order.payment.method === "CLIQ" && !order.payment.cliqReady && (order.status === "CREATED" || (live && [null, "AWAITING_PAYMENT"].includes(order.payment.state)));
@@ -324,7 +326,7 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
       <InlineAlert tone={headline.tone} title={headline.title} testId="direct-order-status">
         {order.closedReason ?? (order.answerBy ? `مهلة القبول حتى ${new Date(order.answerBy).toLocaleString("ar-JO-u-nu-latn", { weekday: "long", hour: "numeric", minute: "2-digit" })}.` : null)}
       </InlineAlert>
-      {seller && order.status === "SELLER_MARKED_DELIVERED" && order.carrier?.current?.status === "DELIVERED" && (
+      {moneyAsked && (
         <Button block loading={busy === "MONEY"} disabled={!!busy} onClick={() => void run("MONEY", `/orders/${encodeURIComponent(orderId)}/sold-without-code`)} data-testid="direct-order-money">وصلني ثمن الطلب، أكمل الصفقة</Button>
       )}
       <ProductLine
@@ -385,7 +387,7 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
         </div>
       )}
       {error && <InlineAlert tone="danger" testId="direct-order-error">{error}</InlineAlert>}
-      {live || order.status === "DISPUTED" ? <DealClosurePanel orderId={orderId} status={order.status} /> : null}
+      {live || order.status === "DISPUTED" ? <DealClosurePanel orderId={orderId} status={order.status} moneyAsked={moneyAsked} carried={!!order.carrier?.current && order.carrier.current.status !== "DELIVERED"} /> : null}
       {seller && order.autoAccept !== null && (
         <Checkbox checked={order.autoAccept} onChange={(on) => void setAuto(on)} testId="direct-order-auto">اقبل الطلبات القادمة تلقائيًا ما دامت الكمية متوفرة</Checkbox>
       )}
@@ -403,6 +405,13 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
       <p className="text-xs text-muted-foreground">رقم الطلب <span dir="ltr" className="num">{order.reference}</span> · الدفع بين المشتري والبائع مباشرة.</p>
     </Frame>
   );
+}
+
+/** An offer or an order waits above the conversation: it is read alone, with no paid strip under it. */
+export function useStripWaiting(): boolean {
+  const offer = useQuery<{ latest: unknown }>({ queryKey: ["offers-awaiting"], queryFn: () => api("/negotiations/awaiting"), enabled: false });
+  const order = useQuery<{ latest: unknown }>({ queryKey: ["direct-orders-awaiting"], queryFn: () => api("/direct-orders/awaiting"), enabled: false });
+  return Boolean(offer.data?.latest || order.data?.latest);
 }
 
 /** One line above the conversation while a price offer waits for this person's answer. */

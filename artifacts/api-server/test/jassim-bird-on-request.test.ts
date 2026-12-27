@@ -290,7 +290,9 @@ test("BR-07 a Free seller who asks for a campaign gets the plan's words, and a l
   try {
     const free = await account("free-seller");
     await publish(free, "كرسي مكتب");
-    for (const said of ["روّج بالطائر لإعلاني «كرسي مكتب»", "سوي مسابقة على منتجي"]) {
+    await publish(free, "طاولة مكتب");
+    // Two products and none named: the plan is said first, not after one was chosen.
+    for (const said of ["روّج بالطائر لإعلاني «كرسي مكتب»", "سوي مسابقة على منتجي", "أنشئ حملة جاسم الطائر"]) {
       const refused = await turn(free, await chat(free), said);
       assert.match(refused.body, /متاح لمشتركي جاسم جو وجاسم برو/u, `${said}: ${refused.raw.slice(0, 500)}`);
       assert.ok(!refused.bird, "no draft is opened");

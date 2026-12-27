@@ -19,6 +19,7 @@
 import { randomUUID } from "node:crypto";
 import { birdIntent as readBirdIntent, type BirdIntent } from "./bird-phrases";
 import { premiumPlansTurn } from "./commerce-turn";
+import { PREMIUM_ADS_REFUSAL, premiumAdsAllowed } from "../lib/premium-ads-gate";
 import { desc, eq } from "drizzle-orm";
 import { aiUiBlocks, db } from "@workspace/db";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
@@ -649,6 +650,8 @@ export async function executeJassimBirdTurn(input: { conversationId: string; mes
     const creating = intent === "PROMOTE" || (mentions && CREATE_VERB.test(t));
     if (creating) {
       if (draft) return await applyEdits(actorId, input, draft.id, "لديك مسودة حملة جاسم الطائر مفتوحة في هذه المحادثة؛ أكملها أو قل «ألغِ المسودة».");
+      // Go/Pro only: said before a product is chosen, not after.
+      if (!(await premiumAdsAllowed(actorId, input.market))) return await premiumPlansTurn(PREMIUM_ADS_REFUSAL.JASSIM_BIRD_CAMPAIGN, actorId, input.market);
       const listings = await sellerAdsListings(actorId, input.market);
       if (!listings.length) return notice(actorId, "لا توجد لديك منتجات منشورة في هذا السوق. انشر منتجك أولًا، ثم أنشئ له حملة جاسم الطائر.");
       // «روّج بالطائر لإعلاني «ساعة ذكية»» (the button on a listing) names it by its title.

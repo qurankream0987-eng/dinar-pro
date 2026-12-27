@@ -60,6 +60,7 @@ try {
     await driver.page.getByTestId("delivery-job-code").last().fill(await code());
     await tap(driver, "delivery-job-done");
     await see(driver, "لا توجد طلبات توصيل الآن.");
+    await see(driver, /تم التسليم: «/u);
   };
 
   // 1. Delivered, cash.
@@ -92,7 +93,22 @@ try {
   await home(seller);
   await tap(seller, "new-order-open");
   await see(seller, /أكّد عندما يصلك ثمنه/u);
+  await seller.page.getByTestId("direct-order-money").last().waitFor({ timeout: 30_000 });
+  await seller.page.waitForTimeout(1_500); // the closing panel under it has read the order too
+  assert.equal(await seller.page.getByTestId("button-sold-without-code").count(), 0, "one button says the money arrived");
   await shot(seller, "4-seller-confirm");
+  // The buyer's notice opens that very order; nothing is sent into the conversation.
+  const orderId = await seller.page.evaluate(async () => (await (await fetch("/api/direct-orders/awaiting")).json()).latest.id);
+  await buyer.newConversation();
+  const sentBefore = await buyer.page.locator('[data-testid^="message-user-"]').count();
+  await buyer.page.goto(`/ai?openSurface=orders&orderId=${orderId}`);
+  const notice = buyer.page.getByTestId("notice-order-sheet");
+  await notice.getByTestId("direct-order-card").waitFor({ timeout: 30_000 });
+  assert.match(await notice.innerText(), /طرد هدايا/u);
+  assert.equal(await buyer.page.locator('[data-testid^="message-user-"]').count(), sentBefore, "no message was sent");
+  await shot(buyer, "4-notice-order");
+  await buyer.page.keyboard.press("Escape");
+  await notice.waitFor({ state: "detached" });
   await tap(seller, "direct-order-money");
   await see(seller, /اكتمل|تمت الصفقة/u);
   steps.push("seller confirmed the money: completed");
