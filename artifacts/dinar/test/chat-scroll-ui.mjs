@@ -34,26 +34,39 @@ try {
     const state = () => newest.getAttribute("data-stream-state");
     const settled = () => page.waitForFunction(() => { const all = document.querySelectorAll('[data-testid^="message-assistant-"]'); return all[all.length - 1]?.getAttribute("data-stream-state") === "complete"; }, undefined, { timeout: 60_000 });
 
-    // A long answer, left alone: its first line stays in view under the sponsored strip.
+    // Left alone, the newest words stay in view all the way, and the thread glides: no frame is a jump.
+    const watch = () => page.evaluate(() => {
+      const thread = document.querySelector('[data-testid="conversation-thread"]');
+      const seen = window.__seen = { behind: 0, step: 0, back: 0, frames: 0, on: true };
+      let top = thread.scrollTop;
+      const look = () => {
+        if (!seen.on) return;
+        seen.behind = Math.max(seen.behind, thread.scrollHeight - thread.clientHeight - thread.scrollTop);
+        seen.step = Math.max(seen.step, thread.scrollTop - top); seen.back = Math.max(seen.back, top - thread.scrollTop);
+        top = thread.scrollTop; seen.frames++; requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    });
+    const watched = () => page.evaluate(() => { window.__seen.on = false; return window.__seen; });
     await send("كيف أبدأ مكتبة في البيت؟");
-    await wrote("الفقرة 24:"); await settled(); await page.waitForTimeout(400);
+    await wrote("الفقرة 6:"); await watch(); await wrote("الفقرة 20:");
+    const seen = await watched();
+    assert.equal(await state(), "streaming");
+    assert.ok(seen.behind < 200, `${name}: the words stay in view (${JSON.stringify(seen)})`);
+    assert.ok(seen.step < 90 && seen.back < 3, `${name}: it glides down (${JSON.stringify(seen)})`);
+    await wrote("الفقرة 24:"); await settled(); await page.waitForTimeout(700);
     let at = await place(page);
-    assert.ok(at.answerTop >= 0 && at.answerTop < 60, `${name}: first line at ${at.answerTop}`);
-    assert.ok(at.left > 200, `${name}: the rest is below`);
+    assert.ok(at.left < 4, `${name}: the answer ends in view (${at.left})`);
     assert.ok(at.stripEnds !== null && at.stripEnds >= 0, `${name}: the strip ends above the thread (${at.stripEnds})`);
-    await page.getByTestId("button-return-to-latest").waitFor();
     if (shots) await page.screenshot({ path: `${shots}/scroll-${name}.png` });
 
-    // The next answer starts in view too, and a reader who goes to the end follows it.
+    // A tap or a focus in the thread while it is written is not a wish to stay behind.
     await send("وكيف أرتب الكتب؟");
-    await wrote("الفقرة 14:");
-    at = await place(page);
-    assert.equal(await state(), "streaming");
-    // A tall screen may still hold the whole of what is written: then the end is in view with the start.
-    assert.ok(at.answerTop >= 0 && (at.answerTop < 60 || at.left < 4), `${name}: second answer at ${at.answerTop}`);
-    await page.getByTestId("button-return-to-latest").click();
-    await wrote("الفقرة 24:"); await settled(); await page.waitForTimeout(400);
-    assert.ok((await place(page)).left < 96, `${name}: the end is followed after «latest»`);
+    await wrote("الفقرة 8:");
+    await page.getByTestId("conversation-thread").focus();
+    await wrote("الفقرة 14:"); await page.waitForTimeout(300);
+    assert.ok((await place(page)).left < 200, `${name}: still followed after a focus`);
+    await settled();
 
     // By hand: up stays where it was put; down to the end is followed.
     await send("وماذا عن الإضاءة؟");
@@ -64,7 +77,7 @@ try {
     const held = (await place(page)).top;
     await wrote("الفقرة 15:");
     assert.ok(Math.abs((await place(page)).top - held) < 3, `${name}: a reader above is not moved`);
-    await wrote("الفقرة 20:"); // Longer than the tallest of the three screens by now.
+    await page.getByTestId("button-return-to-latest").waitFor();
     await page.mouse.wheel(0, 20_000); await page.waitForTimeout(200);
     await wrote("الفقرة 24:"); await settled(); await page.waitForTimeout(400);
     assert.ok((await place(page)).left < 96, `${name}: a reader at the end is kept there`);

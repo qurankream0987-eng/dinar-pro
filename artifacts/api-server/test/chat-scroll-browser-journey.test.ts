@@ -1,5 +1,5 @@
 /**
- * Where the reader stands while a long answer is written, in a real browser over the real API. Scripted: the
+ * The thread follows the text while a long answer is written, in a real browser over the real API. Scripted: the
  * model gateway (it writes slowly, as a provider does) and the sponsored card the browser is given.
  */
 import { test, after } from "node:test";
@@ -31,7 +31,7 @@ await new Promise<void>((resolve) => server.once("listening", resolve));
 const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 after(async () => { server.close(); await pool.end(); });
 
-test("a long answer is read from its start; the end is followed only by a reader who is there", { timeout: 300_000 }, async () => {
+test("the thread goes down with the text as it is written, and leaves a reader who moved up where they are", { timeout: 300_000 }, async () => {
   const password = "scrolling-password-1";
   const response = await fetch(`${origin}/api/auth/register`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ displayName: "قارئ الرد", phoneCountryCode: "+962", phoneNumber: `79${(Date.now() % 10_000_000).toString().padStart(7, "0")}`, accountCountry: "JO", password, confirmPassword: password, acceptTerms: true }) });
   assert.equal(response.status, 201, await response.text());
