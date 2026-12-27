@@ -1179,5 +1179,6 @@
   /* An empty composer is one line; the first letter gives the text a line of its own. */
   .dinar-chatgpt .dinar-chat-conversation:not(.dinar-chat-empty) .ai-composer-box:not(.is-recording-voice):has(> textarea:placeholder-shown) { grid-template-columns: auto auto minmax(0, 1fr) auto; min-height: 56px; align-items: center; }
   .dinar-chatgpt .dinar-chat-conversation:not(.dinar-chat-empty) .ai-composer-box:not(.is-recording-voice):has(> textarea:placeholder-shown) > textarea { grid-column: 3; grid-row: 1; }
+  .dinar-chatgpt .ai-composer-box > textarea::placeholder { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .dinar-chatgpt .dinar-chat-conversation:not(.dinar-chat-empty) .ai-composer-box:not(.is-recording-voice):has(> textarea:placeholder-shown) > :is(.dinar-composer-attachment, div) { grid-row: 1; }
 }

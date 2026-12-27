@@ -80,7 +80,7 @@
 .jb-flyer:focus-visible { outline: 2px solid hsl(var(--ring, var(--primary))); outline-offset: 2px; border-radius: 20px; }
 .jb-sky .jb-flight, .jb-sky .jb-falcon { width: 84px; height: 84px; }
 /* Three puffs from the beak, over the wing, to the cloud. */
-.jb-breath { position: relative; flex: none; width: 10px; height: 60px; }
+.jb-breath { position: relative; flex: none; width: 10px; height: 60px; animation: jb-puff 0.4s ease-out 2.2s both; }
 .jb-breath i { position: absolute; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px rgb(20 39 74 / 0.22); }
 .jb-breath i:nth-child(1) { inset-block-start: 31px; inset-inline-start: -38px; width: 6px; height: 6px; }
 .jb-breath i:nth-child(2) { inset-block-start: 26px; inset-inline-start: -24px; width: 9px; height: 9px; }
@@ -204,7 +204,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .jb-strip, .jb-strip.is-leaving, .jb-flight, .jb-wing, .jb-eye, .jb-path, .jb-sky.is-leaving .jb-path, .jb-flyer, .jb-cloud { animation: none !important; }
+  .jb-strip, .jb-strip.is-leaving, .jb-flight, .jb-wing, .jb-eye, .jb-path, .jb-sky.is-leaving .jb-path, .jb-flyer, .jb-breath, .jb-cloud { animation: none !important; }
 }
 
 @media (max-width: 480px) {
