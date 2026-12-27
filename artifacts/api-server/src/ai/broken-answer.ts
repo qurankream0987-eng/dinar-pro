@@ -58,3 +58,19 @@ export function withListLines(reply: string): string {
     return line.replace(/\s+(?=(?:[1-9]|1\d)[.)]\s+[\p{L}*«])/gu, "\n");
   }).join("\n");
 }
+
+const STRAY_TAG = /[^\S\n]*<\/(body|html|p|div|br|a|span)\s*>[^\S\n]*/giu;
+
+/**
+ * A model sometimes ends its lines with a page's closing tag («…الأساسية. </body>للأداء…»). One that
+ * nothing opened becomes the line break it stood for; HTML in code, or opened in the text, is left alone.
+ */
+export function withoutStrayTags(reply: string): string {
+  if (!reply.includes("</") && !/<\/?[a-z]*$/iu.test(reply)) return reply;
+  if (reply.includes("`")) return reply;
+  return reply
+    .replace(STRAY_TAG, (whole, tag: string) => new RegExp(`<${tag}[\\s>]`, "iu").test(reply) ? whole : /^(?:a|span)$/iu.test(tag) ? " " : "\n")
+    .replace(/<\/[a-z]*$/iu, "")
+    .replace(/\n{3,}/gu, "\n\n")
+    .trimEnd();
+}

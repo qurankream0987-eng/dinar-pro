@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import {resolveModelProfile, type AIModelProfile} from "./model-profiles";
 import OpenAI from "openai";
 import { fastCall, writtenStreaming } from "./fast-call";
-import { endsInLoop, withoutOpenRun } from "./broken-answer";
+import { endsInLoop, withoutOpenRun, withoutStrayTags } from "./broken-answer";
 import type { AnswerProgress } from "./unfinished-answer";
 import { currentReplyDraftSink, extractReplyDraft, type ReplyDraftSink } from "./reply-draft-stream";
 import { toFile } from "openai/uploads";
@@ -979,7 +979,7 @@ export class OpenAICompatibleChatGateway implements ConversationModelGateway {
             throw error;
           }
           const draft = extractReplyDraft(slot.args);
-          if (draft !== undefined) emit(withoutOpenRun(draft));
+          if (draft !== undefined) emit(withoutStrayTags(withoutOpenRun(draft)));
         }
       }
     }

@@ -1,7 +1,7 @@
 /** A model that falls into a loop: stopped early, answered by the next model, mended before the user (fake streams; no network). */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { endsInLoop, mendedReply, withListLines, withoutStrayScript } from "../src/ai/broken-answer";
+import { endsInLoop, mendedReply, withListLines, withoutStrayScript, withoutStrayTags } from "../src/ai/broken-answer";
 import { OpenAICompatibleChatGateway } from "../src/ai/model-gateway";
 import { conversationHistory, interpretWithModel, MODEL_TOOL } from "../src/ai/model-turn";
 import { withReplyDraftSink } from "../src/ai/reply-draft-stream";
@@ -73,4 +73,13 @@ test("East Asian text nobody asked for leaves an Arabic answer; asked for, it st
 test("a numbered list written on one line gets its lines; prices and dates do not", () => {
   assert.equal(withListLines("خياراتك: 1. لابتوب خفيف 2. لابتوب ألعاب 3. جهاز لوحي"), "خياراتك:\n1. لابتوب خفيف\n2. لابتوب ألعاب\n3. جهاز لوحي");
   for (const text of ["السعر 1. ثم 2. فقط", "| 1. أ | 2. ب | 3. ج |", "وصل في 3. يناير و 4. فبراير و 5. مارس"]) assert.equal(withListLines(text), text);
+});
+
+test("a closing tag nothing opened becomes the line break it stood for; real HTML stays", async () => {
+  const seen = "صعب تلبي احتياجاتك. </body>للأداء العملي: </body>### المواصفات </body>- المعالج i5 </body>- الذاكرة 8GB؟</a>";
+  const clean = "صعب تلبي احتياجاتك.\nللأداء العملي:\n### المواصفات\n- المعالج i5\n- الذاكرة 8GB؟";
+  assert.equal(withoutStrayTags(seen), clean);
+  assert.equal(((await interpretWithModel(gateway(args(seen)), "بدي لابتوب", {} as any, 5000)) as any).turn.conversationalReply, clean);
+  assert.equal(withoutStrayTags("المعالج i5 </bo"), "المعالج i5", "a draft cut inside the tag");
+  for (const text of ["اكتب `</body>` في النهاية", "```html\n<p>أ</p>\n</body>\n```", "الوسم <p>نص</p> فقرة", "5 < 7 و 9 > 3", "سعر أقل"]) assert.equal(withoutStrayTags(text), text);
 });
