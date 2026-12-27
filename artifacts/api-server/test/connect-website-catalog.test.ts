@@ -47,6 +47,10 @@ await test("one offer per variant: a shared price is the product's price, differ
   assert.deepEqual(read([offer("29.99"), offer("35.00")]), [null, "UNKNOWN"]);
   assert.deepEqual(read([offer("29.99"), { ...offer("29.99"), priceCurrency: "EUR" }]), [null, "UNKNOWN"]);
   assert.deepEqual(read({ "@type": "AggregateOffer", lowPrice: 12.5, highPrice: 12.5, priceCurrency: "USD", availability: "https://schema.org/InStock" }), [1250, "AVAILABLE"]);
+  // Each variant's own link carries its choice («?Size=M»); a link to another page is not this product's price.
+  const linked = (size: string, path = "/products/one") => ({ ...offer(749.95), url: `https://${host}${path}?Size=${size}&Color=Red` });
+  assert.deepEqual(read([linked("154cm"), linked("158cm")]), [74995, "AVAILABLE"]);
+  assert.deepEqual(read([linked("154cm", "/products/two"), linked("158cm", "/products/two")]), [null, "UNKNOWN"]);
   assert.equal(read({ "@type": "AggregateOffer", lowPrice: "10", highPrice: "20", priceCurrency: "USD" })[0], null);
 });
 await test("HTML, tree and structured-document work stay bounded", () => {

@@ -72,6 +72,10 @@ test("the everyday sentence reaches the command it means", async () => {
   await expect(buyer, "ألغي التجديد التلقائي لاشتراكي", /لا يوجد اشتراك نشط/u);
   await expect(buyer, "بدي أقيّم البائع", /تقييم البائع غير متاح بعد/u);
   for (const said of ["أسعار الإعلانات", "شو أنواع الإعلانات وأسعارها؟", "بدي أعمل ترويج للطاولة"]) await expect(seller, said, /موضع|مواضع|الترويج/u, "PROMOTION");
+  await expect(buyer, "بدي جاسم برو", /جاسم برو/u, "AI_PLANS");
+  assert.equal((await import("../src/ai/spoken-commands")).spokenCommand("بدي أعمل ترويج للطاولة"), "روج الطاوله");
+  const dear = await expect(buyer, "ابحث عن غسالة تحت 50 دينار", /لا يوجد ما يطابق طلبك ضمن هذا السعر. الأقرب «غسالة» بسعر 120/u);
+  assert.deepEqual(dear.payload.listings, []);
   await expect(seller, "بدي جاسم الطائر لمنتجي", /لأي منتج تريد حملة جاسم الطائر/u);
   await expect(seller, "عندي شركة توصيل وبدي أسجلها في كونيكت", /رابط موقع شركتك/u);
   for (const said of ["متجري على شوبيفاي", "بدي أربط متجري", "عندي صالون حلاقة وبدي أربطه بجاسم"]) await expect(seller, said, /رابط متجرك/u);
@@ -87,6 +91,8 @@ test("a spoken sale keeps the named area and a clean description", async () => {
   const draftOf = async (said: string) => (await (await chat(seller.cookie))(said)).payload.draft ?? {};
   const table = await draftOf("عندي طاولة سفرة للبيع بخلدا بـ 80 دينار");
   assert.deepEqual([table.area, table.city, table.description], ["خلدا، عمان", "عمان", undefined]);
+  const asked = await (await chat(seller.cookie))("بدي أبيع كرسي مكتب مستعمل نظيف بـ 25 دينار بخلدا عندي 5 قطع");
+  assert.doesNotMatch(asked.body, /صف المنتج/u);
   const chair = await draftOf("بدي أبيع كرسي مكتب مستعمل نظيف بـ 25 دينار 3 قطع");
   assert.deepEqual([chair.title, chair.description, chair.availableQuantity], ["كرسي مكتب مستعمل", "كرسي مكتب مستعمل — نظيف", "3"]);
 });

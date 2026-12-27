@@ -85,6 +85,8 @@ export function wantsJassimPlan(message: string): boolean {
   const known = words.every((word) => SUBSCRIBE_WORD.test(word) || PLAN_WORD.test(word) || SUBSCRIBE_WISH.test(word) || SUBSCRIBE_FILLER.test(word));
   // «ما بدي اشترك»، «لا أريد»: a refusal; «ما هي الباقات» has its own route.
   if (!known || /(?:^| )(?:ما|مش|مو|لا) (?:بدي|اريد|ابي|ابغي|ابغى|ودي)/u.test(words.join(" "))) return false;
+  // «بدي جاسم برو»: the plan's own name with a wish is the plan, not a product to look for.
+  if (words.some((word) => /^(?:ب|لل|ل)?(?:جو|برو|go|pro)$/u.test(word)) && words.some((word) => SUBSCRIBE_WISH.test(word)) && words.some((word) => /^(?:ب|ل)?(?:جاسم|jassim)$/u.test(word))) return true;
   return words.some((word) => SUBSCRIBE_WORD.test(word)) && words.some((word) => SUBSCRIBE_WISH.test(word) || PLAN_WORD.test(word));
 }
 

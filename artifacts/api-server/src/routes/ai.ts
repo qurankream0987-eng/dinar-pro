@@ -61,6 +61,7 @@ import { parseStructuredSearch } from "../ai/search-query";
 import {
   hasExplicitMarketplaceSearchIntent,
   isVagueRequest,
+  ASKS_ADVICE,
 } from "../ai/marketplace-intent";
 import { SearchStateInput } from "../ai/search-state";
 import {
@@ -1391,6 +1392,8 @@ router.post("/ai/preview", async (req, res) => {
       !hasExplicitMarketplaceSearchIntent(message) &&
       (!hasSearchContext ||
         GUEST_SELLER_INTENT.test(normalizeSearch(message)) ||
+        // «شو بتنصحني لابتوب للدراسة»: advice, not words to look for; «شو أفضل واحد فيهم» is about the results.
+        (ASKS_ADVICE.test(message) && !/(?:فيهم|منهم|بينهم|هدول|هذول|هؤلاء)/u.test(message)) ||
         (isGeneralRequest(message) && !refinesSearch)));
   let modelSearchQuery: string | undefined;
 
@@ -3357,6 +3360,8 @@ router.post("/ai/conversations/:id/turns", requireAuth, async (req, res) => {
           : toolResult.listings.length
             // P2: the count is the organic results; the labelled ad unit is not one of them.
             ? `وجدت ${countAr(toolResult.listings.filter((listing) => !listing.isSponsored).length, { one: "عرضًا منشورًا واحدًا يطابق", two: "عرضين منشورين يطابقان", few: "عروض منشورة تطابق", many: "عرضًا منشورًا تطابق" })} طلبك. راجع التفاصيل الحالية من بطاقات العرض.`
+            : typeof toolResult.query.aboveBudget === "string"
+              ? `لا يوجد ما يطابق طلبك ضمن هذا السعر. الأقرب ${toolResult.query.aboveBudget}، وهو فوق الحد الذي ذكرته.`
             : searchState?.filters.length
               ? "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب إزالة أحد الشروط، مثل السعر أو المدينة، أو اكتب «امسح الفلاتر»."
               : "لم أجد عروضًا منشورة مطابقة في سوقك الحالي. جرّب كلمات أخرى أو تصنيفًا أوسع."

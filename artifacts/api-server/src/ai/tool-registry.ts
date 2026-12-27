@@ -540,7 +540,19 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
       // Nothing matches the words at all: the nearest listings by meaning, under the same hard
       // filters and without paid placement, reported as close rather than matching.
       let nearMeaning = false;
-      if (!listings.length && input.query && !namedProductMissing) {
+      // The words match a listing above the stated ceiling: it is named in the reply, never shown as a result.
+      const ceiling = (input.filters ?? []).some((filter) => filter.field === "price" && ["lt", "lte"].includes(filter.operator));
+      const [above] = !listings.length && input.query && ceiling
+        ? await searchMarketplaceListings(context.market, {
+            search: input.query,
+            conversational: true,
+            filters: (input.filters as SearchFilter[]).filter((filter) => !(filter.field === "price" && ["lt", "lte"].includes(filter.operator))),
+            sponsoredPlacement: false,
+            sort: "PRICE_ASC",
+            limit: 1,
+          })
+        : [];
+      if (!listings.length && input.query && !namedProductMissing && !above) {
         const ids = await nearestByMeaning(context.market.id, input.query);
         if (ids.length) {
           listings = await searchMarketplaceListings(context.market, {
@@ -577,6 +589,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
           ...(broadenedFrom ? { broadenedFrom } : {}),
           ...(widenedFromCategory ? { widenedFromCategory } : {}),
           ...(nearMeaning ? { nearMeaning: true } : {}),
+          ...(above?.unitPrice ? { aboveBudget: `«${above.title}» بسعر ${above.unitPrice} ${above.currency}` } : {}),
           // Which positions were paid, so a restored result keeps the same labels.
           ...(sponsoredIds.length ? { sponsoredIds } : {}),
         },

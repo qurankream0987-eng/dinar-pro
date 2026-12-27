@@ -73,6 +73,8 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
       return url.pathname;
     } catch { return null; }
   };
+  // A variant's own address is its product's page with the choice in the query («?Size=M»): the price is this product's.
+  const variantOf = (raw: unknown, targetPath: string) => typeof raw === "string" && /^[^?#]+\?[^#]*$/u.test(raw) && safePath(raw.split("?")[0]) === targetPath;
   for (const script of scripts) {
     let root: unknown;
     try {
@@ -105,7 +107,7 @@ export function inspectWebsiteCatalog(html: string, policy: { hostname: string; 
         else {
           const externalId = "web." + createHash("sha256").update(`https://${policy.hostname}${targetPath}`).digest("hex");
           if (ambiguous.has(externalId)) { skipped++; continue; }
-          const sourceOffer = offer && (!Object.hasOwn(offer, "@context") || context(offer["@context"])) && (!Object.hasOwn(offer, "url") || safePath(offer.url)) ? offer : null;
+          const sourceOffer = offer && (!Object.hasOwn(offer, "@context") || context(offer["@context"])) && (!Object.hasOwn(offer, "url") || safePath(offer.url) || variantOf(offer.url, targetPath)) ? offer : null;
           const brandObject = object(node.brand);
           const brand = text(node.brand, 300) ?? (brandObject && (!Object.hasOwn(brandObject, "@context") || context(brandObject["@context"])) ? text(brandObject.name, 300) : null);
           const candidate = WebsiteCatalogCandidate.safeParse({ externalId, kind: product ? "PRODUCT" : "SERVICE", title,

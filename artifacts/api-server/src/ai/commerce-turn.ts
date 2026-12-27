@@ -980,7 +980,7 @@ async function commerceTurn(
 
   if (P.businessCancel.test(text)) {
     const status = await getBusinessStatus(actorId, market);
-    if (status.status !== "ACTIVE" && status.status !== "PAST_DUE") return notice(actorId, "لا يوجد اشتراك نشط لإلغائه.", market, "BUSINESS_STATUS");
+    if (status.status !== "ACTIVE" && status.status !== "PAST_DUE") return notice(actorId, status.status === "CANCEL_AT_PERIOD_END" ? "التجديد متوقف أصلًا؛ لن يُخصم منك شيء، وتبقى باقتك حتى نهاية فترتها." : "لا يوجد اشتراك نشط لإلغائه.", market, "BUSINESS_STATUS");
     return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS", action: { type: "CANCEL_SUBSCRIPTION" }, status: "PENDING" }, [], "هل تريد إيقاف تجديد اشتراكك؟ تبقى مزاياه حتى نهاية الفترة المدفوعة. اكتب «نعم» أو «لا».", actorId, market);
   }
   if (P.businessStatus.test(text)) return turnFor({ kind: "COMMERCE", ownerId: actorId, view: "BUSINESS_STATUS" }, [], "حالة اشتراكك في جاسم.", actorId, market);
@@ -1303,7 +1303,8 @@ async function startProduct(productType: string, message: string, actorId: strin
   }
   if (!listings.length) return notice(actorId, "لا توجد لديك إعلانات منشورة مؤهلة في سوقك الحالي. أنشئ إعلانًا أولًا (مثل «أريد أبيع …»).", market);
   const text = normalize(message);
-  const index = ordinalIn(text.replace(/\d+(?:\.\d+)?\s*(?:دينار|دنانير|jod|kwd)/u, ""));
+  const unmeasured = text.replace(/\d+(?:\.\d+)?\s*(?:دينار|دنانير|jod|kwd)/u, "").replace(/(?:لمده\s+)?\d*\s*(?:ايام|يوم|يوما|يومين|اسبوع|اسبوعين|شهر)(?=\s|$)/gu, " ");
+  const index = ordinalIn(unmeasured);
   // Ordinals and «هذا» refer to the seller's own latest listing list; names to own titles.
   const context = sets.find((set) => {
     const kind = (set.query as { kind?: unknown })?.kind;
@@ -1313,11 +1314,18 @@ async function startProduct(productType: string, message: string, actorId: strin
   let listingId: string | undefined;
   if (index !== undefined && context) listingId = context.resourceIds[index];
   else if (/(?:^|\s)(?:هذا|هذه|هذي|هاد)(?:\s|$)/u.test(text) && context?.resourceIds.length === 1) listingId = context.resourceIds[0];
-  const wanted = needTitle ? needTokens(needTitle) : needTokens(text.replace(P.demand, " ").replace(P.vip, " ").replace(/(?:خل|خلي|اجعل|ارفع|جدد|ميز|اعلان|الاعلان|مميز|ممول|في البحث)/gu, " "));
+  const wanted = needTitle ? needTokens(needTitle) : needTokens(unmeasured.replace(P.demand, " ").replace(P.vip, " ").replace(/(^|\s)لل(?=\S{3})/gu, "$1ال").replace(/(?:خل|خلي|اجعل|ارفع|جدد|ميز|اعلان|الاعلان|مميز|ممول|في البحث)/gu, " "));
   if (!listingId && wanted.length) {
     const matches = listings.filter((item) => needCoverage(wanted, item.title) >= 0.5);
     if (matches.length === 1) listingId = matches[0]!.id;
     else if (matches.length > 1) return listingPicker(productType, matches.map((item) => item.id), actorId, market, `لديك ${matches.length} إعلانات تطابق. اختر الإعلان (مثل «الثاني»).`);
+  }
+  if (!listingId && wanted.length) {
+    // They named another item of theirs, one that cannot take a promotion now: never promote a different one in its place.
+    const eligible = new Set(listings.map((item) => item.id));
+    const own = await db.select({ id: offers.id, data: offers.data }).from(offers).where(and(eq(offers.sellerId, actorId), eq(offers.marketId, market.id), eq(offers.status, "PUBLISHED"))).orderBy(desc(offers.createdAt)).limit(24);
+    const named = own.find((row) => !eligible.has(row.id) && needCoverage(wanted, String((row.data as { title?: unknown }).title ?? "")) >= 0.5);
+    if (named) return listingPicker(productType, listings.map((item) => item.id), actorId, market, `لا يمكن ترويج «${String((named.data as { title?: unknown }).title)}» الآن، فهو غير متاح للبيع أو لا يستوفي شروط الترويج. لم أختر غيره؛ إن أردت إعلانًا آخر فاختره (مثل «الأول»).`);
   }
   if (!listingId && listings.length === 1) listingId = listings[0]!.id;
   if (!listingId) return listingPicker(productType, listings.map((item) => item.id), actorId, market);
