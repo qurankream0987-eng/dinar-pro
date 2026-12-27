@@ -4,12 +4,13 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { birdCampaigns, db, listingPromotions, markets, offers, pool, users } from "@workspace/db";
+import { birdCampaigns, db, listingPromotions, markets, offers, pool, sessions, users } from "@workspace/db";
 import app from "../src/app";
 import { appendCommercialPolicy } from "../src/lib/commercial-policy-append";
 import { registerPromotionBillingProvider, unregisterPromotionBillingProvider } from "../src/lib/promotion-billing";
 import { ensureSandboxAdPrices } from "../src/lib/ads/sandbox-ad-prices";
 import { addDemoMarket, DEMO_COUNT, DEMO_SELLER_ID, ensureDemoMarket } from "../src/lib/demo-market";
+import { trialEntryUntil } from "../src/lib/trial-accounts";
 import { trialAccountsIntent, demoMarketIntent } from "../src/ai/demo-market-turn";
 import { displayPlacementCards } from "../src/lib/welcome-ads";
 import { listManualBirdCampaigns } from "../src/lib/ads/jassim-bird";
@@ -261,5 +262,44 @@ test("DEMO-03 trial accounts: an admin's one-time links on the staging Sandbox o
     assert.equal((await open(unused)).status, 404);
   } finally {
     for (const key of [...Object.keys(staging), "APP_ORIGIN", "DINAR_DIRECT_ORDERS"]) delete process.env[key];
+  }
+});
+
+test("DEMO-04 a live test's entry: closed by default, a day at most, never in production, trial people only, and it ends by itself", async () => {
+  const now = new Date("2026-12-27T10:00:00Z");
+  const env = { ...staging, DINAR_TRIAL_ENTRY_UNTIL: "2026-12-28T09:00:00Z", APP_ORIGIN: "https://trial.example" } as NodeJS.ProcessEnv;
+  assert.equal(trialEntryUntil(now, env)?.toISOString(), "2026-12-28T09:00:00.000Z");
+  for (const [why, change] of [
+    ["no value", { DINAR_TRIAL_ENTRY_UNTIL: undefined }], ["on is not a time", { DINAR_TRIAL_ENTRY_UNTIL: "true" }],
+    ["passed", { DINAR_TRIAL_ENTRY_UNTIL: "2026-12-27T09:59:00Z" }], ["over a day", { DINAR_TRIAL_ENTRY_UNTIL: "2026-12-28T10:01:00Z" }],
+    ["not staging", { DINAR_DEPLOYMENT_ENV: "production" }], ["real payments", { DINAR_WHOP_ENVIRONMENT: "production" }],
+    ["the host says production", { RAILWAY_ENVIRONMENT_NAME: "production" }], ["the real site", { APP_ORIGIN: "https://jassimai.com" }], ["its subdomain", { APP_ORIGIN: "https://www.jassimai.com/" }],
+  ] as const) assert.equal(trialEntryUntil(now, { ...env, ...change } as NodeJS.ProcessEnv), undefined, why);
+
+  // A visitor talks to Jassim through the preview route, as the page does.
+  const guest = async (message: string) => (await request("/ai/preview", "POST", { message, marketId: "JO" })).raw as string;
+  const linksIn = (raw: string) => [...new Set([...raw.matchAll(/https:\/\/trial\.example\/api(\/auth\/trial\/[\w-]+)/gu)].map((match) => match[1]!))];
+  Object.assign(process.env, staging, { APP_ORIGIN: "https://trial.example" });
+  try {
+    assert.equal(linksIn(await guest("أعطني حسابات التجربة")).length, 0, "closed by default");
+    const until = new Date(Math.floor(Date.now() / 1000) * 1000 + 60 * 60_000 * 3);
+    process.env.DINAR_TRIAL_ENTRY_UNTIL = until.toISOString().replace(".000Z", "Z");
+    const links = linksIn(await guest("أعطني حسابات التجربة"));
+    assert.equal(links.length, 3, "a visitor gets the three");
+    assert.doesNotMatch((await (await conversation(viewer))("أعطني حسابات التجربة")).body, /auth\/trial/u, "someone's own account still does not");
+    const opened = await fetch(base + links[0], { redirect: "manual" });
+    assert.equal(opened.status, 303);
+    const buyer = opened.headers.get("set-cookie")!.match(/bdinar_session=[^;]+/u)![0];
+    const me = (await request("/auth/me", "GET", undefined, buyer)).data.user;
+    assert.deepEqual([me.id, me.role === "ADMIN"], ["trial-buyer", false]);
+    const held = await db.select().from(sessions).where(eq(sessions.userId, "trial-buyer"));
+    assert.ok(held.length && held.every((row) => row.expiresAt <= until), "every session ends with the window");
+    const again = (await (await conversation({ cookie: buyer } as never))("أعطني حسابات التجربة")).body;
+    assert.match(again, /auth\/trial/u, "from one trial person to another");
+    const before = await db.select({ id: offers.id }).from(offers).where(and(eq(offers.sellerId, "trial-seller"), eq(offers.status, "PUBLISHED")));
+    await guest("احذف حسابات التجربة");
+    assert.equal((await db.select({ id: offers.id }).from(offers).where(and(eq(offers.sellerId, "trial-seller"), eq(offers.status, "PUBLISHED")))).length, before.length, "a visitor removes nothing");
+  } finally {
+    for (const key of [...Object.keys(staging), "APP_ORIGIN", "DINAR_TRIAL_ENTRY_UNTIL"]) delete process.env[key];
   }
 });
