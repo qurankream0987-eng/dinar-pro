@@ -34,7 +34,7 @@ import {
 import {
   currentPolicies,
   currentPolicy,
-  withPrivacyContact,
+  withPolicyContact,
   DATA_RETENTION_POLICY,
 } from "../lib/policies";
 import {
@@ -44,6 +44,7 @@ import {
   recordPolicyDecision,
 } from "../lib/policy-lifecycle";
 import { PLATFORM_FEE_BASIS_POINTS } from "../lib/market-pricing";
+import { commerceMode } from "../lib/commerce-mode";
 import { ObjectStorageService } from "../lib/objectStorage";
 import { deleteVisualSearchImagesForOwner } from "../lib/visual-search-images";
 import { deleteDealPhotosForOwner } from "../lib/deal-photos";
@@ -81,7 +82,8 @@ router.get("/policies", async (_req, res) => {
   res.json({
     policies,
     fees: {
-      commissionRateBps: PLATFORM_FEE_BASIS_POINTS,
+      // Direct orders carry no commission; only the dormant checkout records one.
+      commissionRateBps: commerceMode() === "CHECKOUT" ? PLATFORM_FEE_BASIS_POINTS : 0,
       payer: "SELLER",
       buyerFeeBps: 0,
     },
@@ -93,7 +95,7 @@ router.get("/policies/:key", async (req, res) => {
   if (!policy) throw fail(404, "السياسة غير موجودة");
   const registered = await policyLifecycleFor(policy.key, policy.version);
   res.json({
-    ...withPrivacyContact(policy),
+    ...withPolicyContact(policy),
     contentSha256: policyContentSha256(policy),
     lifecycle: registered?.lifecycle ?? "NOT_REGISTERED",
   });

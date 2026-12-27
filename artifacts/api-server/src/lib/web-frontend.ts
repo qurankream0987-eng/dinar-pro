@@ -1,6 +1,6 @@
 import express, { type Router } from "express";
 import { existsSync, readFileSync } from "node:fs";
-import { currentPolicy, withPrivacyContact } from "./policies";
+import { currentPolicy, withPolicyContact } from "./policies";
 import path from "node:path";
 
 /**
@@ -132,7 +132,7 @@ export function publicPage(pathname: string): { title: string; body: string } | 
   const key = pathname === "/privacy" ? "privacy" : pathname === "/terms" ? "terms" : undefined;
   const current = key ? currentPolicy(key) : undefined;
   if (!current) return undefined;
-  const policy = withPrivacyContact(current);
+  const policy = withPolicyContact(current);
   return {
     title: `${policy.titleAr} — JassimAI`,
     body: [
