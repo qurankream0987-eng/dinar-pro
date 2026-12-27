@@ -96,7 +96,9 @@ export async function subscriptionPlansOverview(actorId: string, market: Market)
           : "الفوترة غير متصلة بعد؛ لا يمكن تفعيل خطة مدفوعة الآن، ولن يُخصم أي مبلغ.",
     },
     businesses: businesses.map((item) => ({ id: item.id, displayName: item.displayName, verificationStatus: item.verificationStatus, statusLabel: item.statusLabel })),
-    renewalNote: "لا تجديد تلقائي؛ تنتهي الخطة المدفوعة بنهاية فترتها وتعود إلى المجاني ما لم تجددها بنفسك.",
+    renewalNote: billing.connected
+      ? "يتجدد الاشتراك تلقائيًا في نهاية كل فترة حتى تلغيه، وتبقى الباقة حتى نهاية الفترة المدفوعة."
+      : "لا تجديد تلقائي؛ تنتهي الخطة المدفوعة بنهاية فترتها وتعود إلى المجاني ما لم تجددها بنفسك.",
     rankNote: "الاشتراك يضيف أدوات وسعة فقط؛ لا يغيّر ترتيب نتائج البحث العادية ولا شروط الظهور.",
     cancellation: { available: status.status === "ACTIVE", note: "الإلغاء يوقف التجديد فقط وتبقى المزايا حتى نهاية الفترة المدفوعة." },
   };

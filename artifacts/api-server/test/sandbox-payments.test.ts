@@ -124,6 +124,22 @@ test("SP-3 with it: plans at the owner's prices, listings, top-up and ads all re
   await db.delete(businessSubscriptions).where(eq(businessSubscriptions.id, subscriptionId));
 });
 
+test("SP-3b the active card says the same about renewal as the review the buyer paid from", async () => {
+  const { subscriptionView } = await import("../src/lib/business");
+  const end = new Date(Date.now() + 20 * 86_400_000);
+  const row = (status: string, providerKey: string | null) =>
+    ({ id: "s", status, providerKey, currentPeriodEnd: end, planId: "p", planNameSnapshot: "Go", priceMinorSnapshot: 1_000, currencyCodeSnapshot: "USD", periodDaysSnapshot: 30, entitlementsSnapshot: [], planCodeSnapshot: "DINAR_GO" }) as never;
+  const view = (status: string, providerKey: string | null) => subscriptionView(row(status, providerKey), market) as { renewalNote: string; autoRenew: boolean };
+  const live = view("ACTIVE", "whop");
+  assert.match(live.renewalNote, /^يتجدد تلقائيًا في \d{4}-\d{2}-\d{2} حتى تلغيه/u);
+  assert.equal(live.autoRenew, true);
+  const stopped = view("CANCEL_AT_PERIOD_END", "whop");
+  assert.match(stopped.renewalNote, /أُوقف التجديد/u);
+  assert.equal(stopped.autoRenew, false);
+  assert.match(view("PENDING", "whop").renewalNote, /بعد الدفع يتجدد/u);
+  assert.match(view("ACTIVE", null).renewalNote, /^لا تجديد تلقائي/u, "a wallet-paid test plan never renews");
+});
+
 test("SP-4 «اشترك في Go» with the provider connected opens the review with its confirm button, and the cards carry no quota numbers", async () => {
   Object.assign(process.env, SANDBOX);
   await ensureSandboxPlans("JO");
