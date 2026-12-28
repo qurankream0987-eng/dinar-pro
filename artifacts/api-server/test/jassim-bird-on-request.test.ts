@@ -275,7 +275,7 @@ test("BR-08 a general request lists the campaigns and offers to promote; a named
     assert.match((await turn(asker, room, "نعم")).body, /انشر منتجك أولًا/u);
     await turn(asker, room, "أريد جاسم الطائر");
     assert.equal((await turn(asker, room, "الأولى")).bird?.kind, "PLAY");
-    for (const said of ["جااسم الطاءر", "أعطني جاسم الطاءر", "أطلب منك جاسم الطائر"])
+    for (const said of ["جاسم الطائر", "جاسم الطاءر", "جاسم الطير", "يا جاسم الطائر", "جااسم الطاءر", "أعطني جاسم الطاءر", "أطلب منك جاسم الطائر"])
       assert.equal((await turn(asker, await chat(asker), said)).bird?.kind, "MANUAL_LIST", said);
   } finally {
     await db.update(birdCampaigns).set({ status: "PAUSED" }).where(eq(birdCampaigns.id, palmId));

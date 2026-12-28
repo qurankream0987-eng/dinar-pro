@@ -824,7 +824,7 @@ export async function executeAiConversationTurn(
   // a phone, not for «جاسم». The stored message is unchanged.
   // Product names keep their name: «جاسم بزنس», «جاسم جو», «جاسم برو», «جاسم كونكت» are plans and
   // services, not an address followed by a request.
-  const addressed = context.message.replace(/^\s*(?:يا\s+)?جاسم\s*[،,:!]?\s+(?=\S)(?!(?:بزنس|بيزنس|business|جو|go|برو|pro|كونكت|كونيكت|connect)(?:\s|[؟?!.،,]|$))/iu, "");
+  const addressed = context.message.replace(/^\s*(?:يا\s+)?جاسم\s*[،,:!]?\s+(?=\S)(?!(?:بزنس|بيزنس|business|جو|go|برو|pro|كونكت|كونيكت|connect|(?:ال)?طا*[ئءؤيا]+ر|بيرد)(?:\s|[؟?!.،,]|$))/iu, "");
   if (addressed !== context.message) context = { ...context, message: addressed };
   // «وين الطلبات اللي عندي؟», «متجري على شوبيفاي»: the everyday wording of a command Jassim has.
   if (!options.planStep && !context.imageObjectPaths?.length && context.location === undefined) {
