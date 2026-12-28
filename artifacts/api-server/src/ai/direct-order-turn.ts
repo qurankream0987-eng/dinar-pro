@@ -6,12 +6,13 @@
 import { randomUUID } from "node:crypto";
 import { aiResultSets, db } from "@workspace/db";
 import { directOrdersEnabled } from "../lib/commerce-mode";
+import { openDirectOrder } from "../lib/open-direct-order";
 import { orderableListing } from "../lib/direct-orders";
 import { setAutoAccept } from "../lib/order-preferences";
 import type { marketFor } from "../lib/markets";
 import { sellerContactTurn, type Turn } from "./contact-first-turns";
 import { resolveReference } from "./action-foundation";
-import { cardAnswer, openOrderCard, quantitySaid, quickBuyEnabled, withoutQuantity } from "./quick-buy";
+import { PRESS_TO_SEND, cardAnswer, openOrderCard, quantitySaid, quickBuyEnabled, withoutQuantity } from "./quick-buy";
 import { normalizeSearch } from "./search-context";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
@@ -26,6 +27,8 @@ const say = (prompt: string, surface: "CLARIFY" | "AUTH" = "CLARIFY"): Turn => (
 export async function directOrderTurn(input: { conversationId: string; market: Market; actorId: string; listingId: string; quantity?: number }): Promise<Turn> {
   const found = await orderableListing(input.listingId, input.market, input.actorId);
   if (!found || found.offer.sellerId === input.actorId) return sellerContactTurn(input);
+  // The card shows the order already open for this product, so the words say that and not «press send».
+  const already = quickBuyEnabled() ? await openDirectOrder(input.actorId, input.listingId) : null;
   const id = randomUUID();
   const query = { kind: "DIRECT_ORDER", listingId: input.listingId, ...(input.quantity ? { quantity: input.quantity } : {}) };
   await db.insert(aiResultSets).values({ id, conversationId: input.conversationId, marketId: input.market.id, query, resourceIds: [input.listingId], expiresAt: new Date(Date.now() + 86_400_000) });
@@ -40,7 +43,9 @@ export async function directOrderTurn(input: { conversationId: string; market: M
       resourceIds: [input.listingId],
       query,
       listings: [],
-      prompt: quickBuyEnabled()
+      prompt: already
+        ? `لديك طلب مفتوح لـ«${String(found.data.title ?? "")}»، وهذه حالته الآن. إن أردت طلبًا آخر منه فاضغط «أريد طلبًا آخر من هذا المنتج».`
+        : quickBuyEnabled()
         ? `جهّزت طلبك لـ«${String(found.data.title ?? "")}». راجعه واضغط «أرسل الطلب إلى البائع». لا تدفع الآن؛ تدفع للبائع مباشرة بعد قبوله.`
         : `هذه بطاقة طلبك لـ«${String(found.data.title ?? "")}»: تؤكده منها وتتابع فيها حالته حتى يكتمل. تدفع للبائع مباشرة، ولا يستلم جاسم أي مبلغ.`,
     },
@@ -67,7 +72,7 @@ export async function directOrderRequestTurn(input: { conversationId: string; ma
     const listingId = answer && (await openOrderCard(input.conversationId));
     if (!answer || !listingId) return null;
     if (answer.kind === "QUANTITY") return directOrderTurn({ ...input, actorId: input.actorId, listingId, quantity: answer.quantity });
-    return say(answer.kind === "YES" ? "بقيت ضغطة واحدة: اضغط «أرسل الطلب إلى البائع» في بطاقة الطلب أعلاه. لا أرسله من الكلام حتى لا يُرسل بالخطأ." : "حسنًا، لم أرسل أي طلب.");
+    return say(answer.kind === "YES" ? PRESS_TO_SEND : "حسنًا، لم أرسل أي طلب.");
   }
   if (!buys) return null;
   const reference = input.actorId ? await resolveReference({ conversationId: input.conversationId, marketId: input.market.id, actorId: input.actorId, message }) : undefined;
