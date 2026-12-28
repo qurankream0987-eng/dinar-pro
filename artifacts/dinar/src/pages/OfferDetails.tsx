@@ -6,6 +6,7 @@ import { SellerContactPanel } from "@/features/listing/SellerContactPanel";
 import { ContactSellerAction } from "@/features/listing/ContactSellerAction";
 import { checkoutMode } from "@/lib/commerce-mode";
 import { useState } from "react";
+import { usePageTitle } from "@/lib/use-page-title";
 import { Link, useLocation, useParams } from "wouter";
 import { toast } from "sonner";
 import {
@@ -56,6 +57,8 @@ export default function OfferDetails({
   const listing = useGetListing(id, {
     query: { queryKey: getGetListingQueryKey(id), enabled: Boolean(id) },
   });
+  // Inside a conversation the tab keeps the conversation's name.
+  usePageTitle(listingId ? undefined : (listing.data as Offer | undefined)?.title);
   if (listing.isLoading) return <OfferDetailsSkeleton />;
   if (listing.isError || !listing.data) {
     const status = (listing.error as { status?: number } | null)?.status;
@@ -531,12 +534,13 @@ function OfferView({
                   )}
                 </div>
               ) : (
-                /* Mobile: fixed thumb-reach bar. Desktop: inline in this card. */
+                /* The cart's two buttons are a thumb-reach bar on a phone. The contact card is taller
+                   than half a phone screen, so it stays in the page, under the price. */
                 <div
-                  className="fixed inset-x-0 bottom-0 z-[var(--z-action-bar)] border-t border-border bg-card/95 px-[var(--gutter)] pt-3 backdrop-blur-xl md:static md:mt-4 md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none"
-                  style={{ paddingBottom: "max(12px, var(--safe-bottom))" }}
+                  className={checkoutMode ? "fixed inset-x-0 bottom-0 z-[var(--z-action-bar)] border-t border-border bg-card/95 px-[var(--gutter)] pt-3 backdrop-blur-xl md:static md:mt-4 md:border-0 md:bg-transparent md:p-0 md:backdrop-blur-none" : "mt-4"}
+                  style={checkoutMode ? { paddingBottom: "max(12px, var(--safe-bottom))" } : undefined}
                 >
-                  <div className="mb-2 flex items-center justify-between text-sm md:hidden">
+                  <div className={checkoutMode ? "mb-2 flex items-center justify-between text-sm md:hidden" : "hidden"}>
                     <span className="text-muted-foreground">
                       {unitsLabel(quantity)}
                     </span>

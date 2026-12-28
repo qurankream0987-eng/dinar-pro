@@ -3,6 +3,7 @@ import { coverStoreProductsQuietly } from "../lib/sales-store-package";
 import { consentedSellerContact, storedContactSharing } from "../lib/listing-contact-consent";
 import { cartDealsTurnText, openCartDeals } from "../lib/cart-deals";
 import { recordListingView } from "../lib/listing-views";
+import { listingPublic, listingReachable } from "../lib/public-listing";
 import { sellerDuesView } from "../lib/seller-dues";
 import {
   validateCategoryAttributesAgainstSchema,
@@ -355,34 +356,8 @@ router.get("/listings/:id", async (req, res) => {
   await assertMarketLegalCapability(market.id, "BROWSING");
   assertMarketActive(market);
   const rows = await offerRowsByIds(market.id, [req.params.id]);
-  const row = rows.find(
-    ({ offer, seller }: any) =>
-      offer.id === req.params.id &&
-      seller.status === "ACTIVE" &&
-      !market.restrictedCategories.includes(offer.data.category) &&
-      !market.restrictedCategories.includes(offer.data.categoryId ?? "") &&
-      (offer.status === "PUBLISHED" || offer.sellerId === req.actor?.id),
-  );
-  if (!row) throw fail(404, "العرض غير موجود");
-  if (row.offer.sellerId !== req.actor?.id) {
-    // A suspended or closed business's listings are not public, even by direct id.
-    if ((await inactiveBusinessListingIds(market.id)).has(row.offer.id))
-      throw fail(404, "العرض غير موجود");
-    // Published before the contact-first rule without a photo or a consented phone: not public.
-    if (!publicListingCompliant(row.offer, row.seller))
-      throw fail(404, "العرض غير موجود");
-    const categoriesById = new Map(
-      (await listMarketplaceCategories(true)).map((item) => [item.id, item]),
-    );
-    if (
-      offerPolicyViolation(
-        await activePolicyRules(market.id),
-        row.offer,
-        categoriesById,
-      )
-    )
-      throw fail(404, "العرض غير موجود");
-  }
+  const row = rows.find((found) => found.offer.id === req.params.id && listingReachable(found, market));
+  if (!row || (row.offer.sellerId !== req.actor?.id && !(await listingPublic(row, market)))) throw fail(404, "العرض غير موجود");
   // P2: contact details only with the seller's explicit consent, only to a signed-in buyer.
   // G-12: a paused store or an out-of-stock listing with the merchant's policy shows that message instead.
   const contactBlocked = row.offer.sellerId === req.actor?.id ? null : await contactBlock(row.offer);
