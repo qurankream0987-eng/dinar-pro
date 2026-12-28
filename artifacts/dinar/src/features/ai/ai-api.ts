@@ -189,6 +189,8 @@ export type AiMessage = {
   blocks: AiUiBlock[];
   turnStatus?: "pending" | "completed" | "failed" | "uncertain";
   replyToMessageId?: string;
+  /** A user message sent by a card's button: the id of the message that holds the card. */
+  fromCard?: string;
   /** Present only when the server attached receipts. */
   receipts?: AiActionReceipt[];
 };
@@ -507,6 +509,7 @@ export function normalizeMessage(value: unknown): AiMessage {
       .filter((block): block is AiUiBlock => Boolean(block)),
     ...(role === "USER" && ["pending", "completed", "failed", "uncertain"].includes(String(item.turnStatus))
       ? { turnStatus: item.turnStatus } : {}),
+    ...(role === "USER" && typeof item.fromCard === "string" ? { fromCard: item.fromCard } : {}),
     ...(role === "ASSISTANT" && typeof item.replyToMessageId === "string"
       ? { replyToMessageId: item.replyToMessageId } : {}),
     ...(Array.isArray(item.actionReceipts)
@@ -705,6 +708,8 @@ export async function sendAiConversationTurn(
   surfaceRef?: string,
   /** The answer will be read aloud in a call. */
   spoken = false,
+  /** The message whose card button sent these words. */
+  fromCard?: string,
 ) {
   // No transport was attempted in this case, so it is not an unknown delivery.
   signal?.throwIfAborted();
@@ -720,7 +725,7 @@ export async function sendAiConversationTurn(
           Accept: "text/event-stream",
         },
         // An explicit location travels only in the POST body, never in a URL.
-        body: JSON.stringify({ message, clientMessageId, imageObjectPaths, reasoningEffort, modelPreference, ...(location ?? {}), ...(surfaceRef ? { surfaceRef } : {}), ...(spoken ? { spoken } : {}) }),
+        body: JSON.stringify({ message, clientMessageId, imageObjectPaths, reasoningEffort, modelPreference, ...(location ?? {}), ...(surfaceRef ? { surfaceRef } : {}), ...(spoken ? { spoken } : {}), ...(fromCard ? { fromCard } : {}) }),
         signal,
       },
     );

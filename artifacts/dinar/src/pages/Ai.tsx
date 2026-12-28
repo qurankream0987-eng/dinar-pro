@@ -6,6 +6,7 @@ import "./AiChat.css";
 import "./PremiumMaterials.css";
 import { useStableCallback } from "@/hooks/use-stable-callback";
 import { VERIFICATION_BLOCK_MS, replyForTurn, unfinishedTurn, verificationPollInterval } from "@/features/ai/turn-recovery";
+import { replacedTurns } from "@/features/ai/card-turns";
 import { mergeStreamDelta, preserveInterruptedTurn, reconcileCompletedTurn, withOfferStates } from "@/features/ai/stream-ux";
 import { createConversationFollower, evaluateConversationScroll } from "@/features/ai/conversation-scroll";
 import { ConversationStageSteps } from "@/features/ai/ConversationStageSteps";
@@ -474,6 +475,8 @@ export default function AiPage() {
   const showWelcome =
     messages.length === 0 && !detail.isLoading && !detail.isError;
   const visibleMessages = messages.slice(-visibleMessageCount);
+  // A card whose button was pressed gives its place to the card that answers it.
+  const replaced = useMemo(() => replacedTurns(messages, streaming), [messages, streaming]);
   const hasOlderMessages = messages.length > visibleMessages.length;
   useLayoutEffect(() => {
     if (!focusConversationSearchOnOpen.current || !historySearchOpen) return;
@@ -1126,6 +1129,7 @@ export default function AiPage() {
     value: string,
     retryId?: string,
     resume?: { marketId: string; messageId: string },
+    fromCard?: string,
   ) => {
     const targetMarketId = resume?.marketId ?? market?.id;
     if (!targetMarketId) {
@@ -1166,6 +1170,7 @@ export default function AiPage() {
             body: text,
             createdAt: now,
             blocks: [],
+            ...(fromCard ? { fromCard } : {}),
           };
     // The answer while it is being written; the server's final one takes its place.
     const writtenId = `local-assistant-${crypto.randomUUID()}`;
@@ -1377,6 +1382,7 @@ export default function AiPage() {
   const startConversation = async (
     firstMessage?: string,
     photos: File[] = selectedPhotos,
+    fromCard?: string,
   ) => {
     if (
       streaming ||
@@ -1400,7 +1406,7 @@ export default function AiPage() {
         setError(photos.some(isSearchPhoto) ? "سجّل الدخول للبحث بصورة." : "سجّل الدخول لرفع صور الإعلان.");
         return;
       }
-      if (firstMessage) await guestTurn(firstMessage);
+      if (firstMessage) await guestTurn(firstMessage, undefined, undefined, fromCard);
       else {
         setLocalMessages([]);
         guestContext.current = {};
@@ -1536,6 +1542,7 @@ export default function AiPage() {
     photos: File[] = selectedPhotos,
     retryImageObjectPaths?: string[],
     location?: LocationSubmission,
+    fromCard?: string,
   ) => {
     const text = value.trim();
     if (!text || streaming || createConversation.isPending || sending.current || verifyingTurn?.conversationId === conversationId)
@@ -1554,6 +1561,7 @@ export default function AiPage() {
       body: text,
       createdAt: now,
       blocks: [],
+      ...(fromCard ? { fromCard } : {}),
     };
     const assistantId = `local-assistant-${now}`;
     const assistantMessage: AiMessage = {
@@ -1696,6 +1704,7 @@ export default function AiPage() {
         // The card the user has in view when they wrote; the server checks it before using it.
         latestCardReference(prior),
         calling,
+        fromCard,
       );
     } catch (cause) {
       if (epoch !== requestEpoch.current) return;
@@ -1913,13 +1922,13 @@ export default function AiPage() {
     creating: createConversation.isPending,
   };
   const sendQuickReply = useCallback(
-    (text: string, location?: LocationSubmission) => {
+    (text: string, location?: LocationSubmission, fromCard?: string) => {
       const current = quickReplyState.current;
       if (current.streaming || current.creating || sending.current) return;
       if (!current.activeId) {
         // Guest choices follow the same preview path as typing. Location submissions
         // still require an authenticated conversation and its server-owned request.
-        if (!location) void current.startConversation(text);
+        if (!location) void current.startConversation(text, undefined, fromCard);
         return;
       }
       // Quick replies keep the existing photo behaviour; a location turn never carries photos.
@@ -1931,6 +1940,7 @@ export default function AiPage() {
         location ? [] : undefined,
         undefined,
         location,
+        fromCard,
       );
     },
     [],
@@ -3377,6 +3387,8 @@ export default function AiPage() {
                           (message) => message.body || message.blocks.length,
                         )
                         .map((message) => {
+                          // Its place is still marked, so what follows the conversation's messages counts them all.
+                          if (replaced.get(message.id) === "GONE") return <article key={message.id} hidden data-testid={`message-${message.role.toLowerCase()}-${message.id}`} />;
                           const turnBusy =
                             streaming ||
                             createConversation.isPending ||
@@ -3398,6 +3410,7 @@ export default function AiPage() {
                             <LastMessageContext.Provider key={message.id} value={message.id === messages.at(-1)?.id}>
                             <MessageBubble
                               message={message}
+                              wordsOnly={replaced.has(message.id)}
                               onEdit={user && activeId ? editOwnMessage : undefined}
                               activeWorkflow={
                                 message.id === latestWorkflowMessageId ||

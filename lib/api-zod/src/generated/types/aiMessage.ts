@@ -19,6 +19,8 @@ export interface AiMessage {
   turnStatus?: AiMessageTurnStatus;
   /** The user message answered by this server-persisted assistant message. */
   replyToMessageId?: string;
+  /** The message whose card button sent this user message. Display only. */
+  fromCard?: string;
   blocks: AiUiBlock[];
   /**
      * The commercial actions this turn opened or moved, as recorded by DINAR's action ledger and re-read on every response: the status is the ledger's current one, never the assistant's text. Only the viewer's own actions in this conversation appear.

@@ -5028,6 +5028,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),
@@ -5476,6 +5477,7 @@ export const GetAiConversationResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),
@@ -5962,6 +5964,7 @@ export const CopyAiConversationResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),
@@ -6211,6 +6214,8 @@ export const SendAiConversationTurnParams = zod.object({
 
 export const sendAiConversationTurnBodyMessageMax = 4000;
 
+export const sendAiConversationTurnBodyFromCardMax = 64;
+
 export const sendAiConversationTurnBodyImageObjectPathsItemMax = 500;
 
 export const sendAiConversationTurnBodyImageObjectPathsMax = 4;
@@ -6241,6 +6246,7 @@ export const SendAiConversationTurnBody = zod.object({
   "modelPreference": zod.enum(['DEFAULT', 'PREMIUM_TRIAL', 'AUTO', 'ECONOMY', 'CORE', 'ADVANCED']).optional().describe('Model class the user asks for. DEFAULT and AUTO let Jassim choose the best authorized model; ECONOMY, CORE and ADVANCED are honoured only when the account is eligible; PREMIUM_TRIAL uses one complimentary premium message when available.'),
   "clientMessageId": zod.uuid().optional().describe('Stable identifier for safe turn retries.'),
   "spoken": zod.boolean().optional().describe('The answer will be read aloud in a call. It changes the wording only.'),
+  "fromCard": zod.string().min(1).max(sendAiConversationTurnBodyFromCardMax).optional().describe('Id of the message whose card button sent these words. Display only: the answer\'s card is drawn in its place.'),
   "imageObjectPaths": zod.array(zod.string().min(1).max(sendAiConversationTurnBodyImageObjectPathsItemMax)).max(sendAiConversationTurnBodyImageObjectPathsMax).optional(),
   "locationRequestId": zod.uuid().optional().describe('The delivery location request or preview this explicit submission answers.'),
   "location": zod.object({
@@ -6467,6 +6473,7 @@ export const AddAiListingToCartResponse = zod.object({
   "createdAt": zod.string(),
   "turnStatus": zod.enum(['pending', 'completed', 'failed', 'uncertain']).optional().describe('Owner-visible server execution state of a user turn; never supplied by the client.'),
   "replyToMessageId": zod.string().optional().describe('The user message answered by this server-persisted assistant message.'),
+  "fromCard": zod.string().optional().describe('The message whose card button sent this user message. Display only.'),
   "blocks": zod.array(zod.object({
   "type": zod.enum(['LISTING_RESULTS', 'SURFACE']),
   "version": zod.literal(1),

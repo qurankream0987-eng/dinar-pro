@@ -6153,6 +6153,7 @@ components:
         modelPreference: { type: string, enum: [DEFAULT, PREMIUM_TRIAL, AUTO, ECONOMY, CORE, ADVANCED], description: "Model class the user asks for. DEFAULT and AUTO let Jassim choose the best authorized model; ECONOMY, CORE and ADVANCED are honoured only when the account is eligible; PREMIUM_TRIAL uses one complimentary premium message when available." }
         clientMessageId: { type: string, format: uuid, description: Stable identifier for safe turn retries. }
         spoken: { type: boolean, description: The answer will be read aloud in a call. It changes the wording only. }
+        fromCard: { type: string, minLength: 1, maxLength: 64, description: "Id of the message whose card button sent these words. Display only: the answer's card is drawn in its place." }
         imageObjectPaths:
           type: array
           maxItems: 4
@@ -6811,6 +6812,9 @@ components:
         replyToMessageId:
           type: string
           description: The user message answered by this server-persisted assistant message.
+        fromCard:
+          type: string
+          description: The message whose card button sent this user message. Display only.
         blocks:
           type: array
           items: { $ref: "#/components/schemas/AiUiBlock" }

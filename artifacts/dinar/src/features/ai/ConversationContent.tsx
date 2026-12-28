@@ -1709,7 +1709,10 @@ const MessageTurn = memo(function MessageTurn({
   activeResults,
   busy,
   newest,
+  wordsOnly,
 }: {
+  /** Its card gave its place to a newer one. */
+  wordsOnly?: boolean;
   busy?: boolean;
   /** The conversation's last message: the reply that is read aloud after a spoken message. */
   newest?: boolean;
@@ -1721,9 +1724,11 @@ const MessageTurn = memo(function MessageTurn({
   message: AiMessage;
   onEdit?: (messageId: string, body: string) => Promise<void>;
   onAdd?: (listing: Listing, resultSetId: string) => Promise<boolean> | boolean;
-  onSend?: (text: string, location?: LocationSubmission) => void;
+  onSend?: (text: string, location?: LocationSubmission, fromCard?: string) => void;
   onSelectMarket?: (marketId: string, resumeMessageId: string) => Promise<void>;
 }) {
+  // A card's button says which card it was pressed in, so the answer takes that card's place.
+  const sendFromCard = onSend && ((text: string, location?: LocationSubmission) => onSend(text, location, message.id));
   const assistant = message.role === "ASSISTANT";
   // Guest-first (G3): a guest's results carry the store their card shows; an account's card is
   // fetched by message as before.
@@ -1818,7 +1823,7 @@ const MessageTurn = memo(function MessageTurn({
         {!cardsFirst && words}
         {assistant &&
           message.blocks?.map((block, index) => {
-            if (index === chipIndex) return null;
+            if (index === chipIndex || wordsOnly) return null;
             const envelopeCard = block.payload?.card as { surfaceId?: string; status?: { lifecycle?: string } } | undefined;
             const displaySurface = block.payload?.displaySurface as { label?: string } | undefined;
             const continuityKey = resolveCardContinuityKey({
@@ -1871,7 +1876,7 @@ const MessageTurn = memo(function MessageTurn({
                         activeResults={activeResults}
                         onAdd={onAdd}
                         addingListingId={addingListingId}
-                        onSend={onSend}
+                        onSend={sendFromCard}
                         onSelectMarket={onSelectMarket}
                         key={`${block.type}-${block.payload?.resultSetId}`}
                       />
