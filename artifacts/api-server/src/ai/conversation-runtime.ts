@@ -89,6 +89,7 @@ import {
 } from "./seller-management";
 import { executeEmploymentTurn, isEmploymentQuery } from "./employment-turn";
 import { deliveryIntent, normalizeDeliveryText, executeDeliveryTurn, isDeliveryQuery } from "./delivery-turn";
+import { executeQuickPromoteTurn } from "./quick-promote";
 import { executePromotionTurn, explainSponsoredPlacement, isPromotionQuery } from "./promotion-turn";
 import { adsIntent, executeAdsAssistantTurn } from "./ads-assistant-turn";
 import { executeJassimBirdTurn } from "./jassim-bird-turn";
@@ -1483,6 +1484,11 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   }
   // «أكمل دفع الترويج», «ألغِ الترويج غير المدفوع»: before the cart and the campaign card read «أكمل» or «ألغِ» as theirs.
   if (!modelStage && context.actorId && !context.imageObjectPaths?.length && context.location === undefined) {
+    const quickPromote = await executeQuickPromoteTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId });
+    if (quickPromote) {
+      options.onToolSelected?.(quickPromote.tool);
+      return quickPromote;
+    }
     const unpaid = await executeUnpaidPromotionTurn({ conversationId: context.conversationId, message: context.message, market: context.market, actorId: context.actorId });
     if (unpaid) {
       options.onToolSelected?.(unpaid.tool);

@@ -93,6 +93,8 @@ export type AdsTurnOutcome = {
   refusal: string | null;
   /** The slot on the card is this turn's own default, not the seller's choice. */
   slotSuggested?: boolean;
+  /** The list of products was asked only because none was named (no spot, period or price question either). */
+  unnamedSubject?: boolean;
 };
 
 /**
@@ -1490,6 +1492,7 @@ export async function adsCampaignConversationTurn(input: {
         pendingStop: null,
         card: null,
         refusal: null,
+        unnamedSubject: kind === "LISTING" && !startingAt && !shelfNamed && !draft.slot && !promotedOfferIntent(input.message),
       };
     }
     draft = applyDraftChoice(draft, { kind: "SUBJECT", subjectId: owned.subject.id, subjectTitle: owned.subject.title }).draft;

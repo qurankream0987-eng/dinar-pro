@@ -144,6 +144,36 @@ test("ARO-01 «روّج لهذا المنتج» opens the priced offer; another 
   assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, listing))).length, 0, "nothing is bought by looking");
 });
 
+test("ARO-05 quick promote: «روّج منتجي» proposes one product with its price; «غيّر» and «منتج آخر» change it, and nothing is bought", async () => {
+  const seller = await account("quick");
+  const older = await publish(seller, `مكنسة ${run}`);
+  const newest = await publish(seller, `غسالة ${run}`);
+  const plain = await (await conversation(seller))("روّج منتجي");
+  assert.match(plain.body, /أي إعلان تريد ترويجه/u, "without the switch the list is asked as before");
+  process.env.DINAR_QUICK_PROMOTE = "true";
+  try {
+    const turn = await conversation(seller);
+    const offer = await turn("روّج منتجي");
+    assert.equal(offer.commerce.view, "FEATURED_REVIEW", offer.body);
+    assert.deepEqual([offer.commerce.review.listing.id, offer.commerce.review.amountLabel, offer.commerce.quickPromote], [newest, "1.500 JOD", { chosen: true }]);
+    assert.match(offer.body, /اقتراحي.*لمدة 3 أيام بسعر 1\.500 JOD.*«روّج».*«غيّر»/u);
+    const listed = await turn("منتج آخر");
+    assert.match(listed.body, /مكنسة/u, listed.body);
+    const second = await turn("الثاني");
+    assert.equal(second.commerce.review?.listing?.id, older, second.body);
+    assert.deepEqual(second.commerce.quickPromote, { chosen: false });
+    assert.equal((await turn("غيّر")).commerce.view, "PROMOTION_TYPE_OPTIONS");
+    // Another wording of the same request opens the same offer, not a spot nobody asked for.
+    const worded = await (await conversation(seller))(`بدي اعمل دعاية ل${"مكنسة"} ${run}`);
+    assert.equal(worded.commerce.review?.listing?.id, older, worded.body);
+    // A spot that was named keeps its own card.
+    assert.equal((await (await conversation(seller))("روّج لهذا المنتج في الواجهة الرئيسية")).commerce.view, undefined);
+  } finally {
+    delete process.env.DINAR_QUICK_PROMOTE;
+  }
+  for (const id of [older, newest]) assert.equal((await db.select().from(listingPromotions).where(eq(listingPromotions.listingId, id))).length, 0);
+});
+
 test("ARO-02 a product named by its name opens its own prices, and «روح بيع لي» quotes the market's", async () => {
   const seller = await account("named");
   await publish(seller, `حقيبة ${run}`);

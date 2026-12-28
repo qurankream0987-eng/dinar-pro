@@ -50,6 +50,8 @@ const schema = z.object({
   checkout:z.object({subscriptionId:text,url:z.string().regex(/^https:\/\/[^\s]+$/).max(600),expiresAt:text,taxNote:text.optional()}).optional(),
   /** Jassim Ads Phase 2: a real promotion payment through Whop (server decides; never computed here). */
   providerPayment:z.object({providerKey:z.string().max(40),displayName:text,note:text}).optional(),
+  /** One ready proposal: «روّج» or «غيّر»; `chosen` when Jassim picked the product. */
+  quickPromote:z.object({chosen:z.boolean()}).optional(),
   promotionCheckout:z.object({promotionId:text,url:z.string().regex(/^https:\/\/[^\s]+$/).max(600),amountLabel:text,note:text,providerName:text.optional()}).optional(),
   /** Jassim Ads plan: copy from the listing's own facts, waiting buyers (cohort-safe), a suggested option. */
   promotionPlan:z.object({copy:z.array(text).max(5),interestedBuyers:count.nullable(),suggestedProductId:text.nullable(),note:text,insights:z.array(z.object({kind:z.enum(["REAL","TIP","LIMIT"]),text})).max(8).optional(),campaign:CampaignPlanSchema.optional()}).optional(),
