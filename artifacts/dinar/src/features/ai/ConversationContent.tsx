@@ -83,6 +83,7 @@ const WorkflowCard = lazy(() => import("./smart-store/WorkflowCard").then((m) =>
 import { workflowCardVisible } from "./connect-visibility";
 const SalesAgentCard = lazy(() => import("./SalesAgentCard").then((m) => ({ default: m.SalesAgentCard })));
 const ConnectServicesCard = lazy(() => import("./ConnectServicesCard").then((m) => ({ default: m.ConnectServicesCard })));
+const ConnectKeyCard = lazy(() => import("./ConnectKeyCard").then((m) => ({ default: m.ConnectKeyCard })));
 const ConnectActionCard = lazy(() => import("./smart-store/ConnectActionCard").then((m) => ({ default: m.ConnectActionCard })));
 const MessageSmartStoreCard = lazy(() => import("./smart-store/MessageSmartStoreCard").then((m) => ({ default: m.MessageSmartStoreCard })));
 const UniversalCards = lazy(() => import("./UniversalCards").then((m) => ({ default: m.UniversalCards })));
@@ -1259,6 +1260,9 @@ function ResultBlock({
         {(block.payload.advice as { connectServices?: unknown } | undefined)?.connectServices === true && (activeWorkflow
           ? <Suspense fallback={<SurfaceLoading />}><ConnectServicesCard onSend={onSend} /></Suspense>
           : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «خدمات شركتي».</p>)}
+        {(block.payload.advice as { connectKey?: unknown } | undefined)?.connectKey === true && (activeWorkflow
+          ? <Suspense fallback={<SurfaceLoading />}><ConnectKeyCard onSend={onSend} /></Suspense>
+          : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «اربط متجري بمفتاح».</p>)}
         {(block.payload.advice as { salesAgent?: unknown } | undefined)?.salesAgent === true && (activeWorkflow
           ? <Suspense fallback={<SurfaceLoading />}><SalesAgentCard onSend={onSend} /></Suspense>
           : <p className="mt-2 text-xs text-muted-foreground">لفتح البطاقة من جديد اكتب «البائع والمسوّق».</p>)}

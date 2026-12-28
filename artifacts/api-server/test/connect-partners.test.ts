@@ -4002,6 +4002,113 @@ await test("fewer steps: link, one «تابع», the code and «تحقق»; the 
     names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
   }
 });
+await test("easy link: a pasted store is in the search at once, unverified; rejected stays out; the owner can take it out; the key card tests and stores nothing", async () => {
+  const { setStoreLinkNetworkForTests, apiKeyLinkIntent } = await import("../src/ai/connect-store-link-turn");
+  for (const said of ["اربط متجري بمفتاح", "رابط الاي بي اي وين الصقه في جاسم؟", "عندي رابط API ومفتاح"]) assert.equal(apiKeyLinkIntent(said), true, said);
+  for (const said of ["أريد مفتاح API", "اربط متجري", "بدل المفتاح", "ما هو api؟"]) assert.equal(apiKeyLinkIntent(said), false, said);
+  const chat = async (actor: Actor) => {
+    const conversation = await call("/ai/conversations", actor, {});
+    return async (message: string) => {
+      const turn = await call(`/ai/conversations/${conversation.data.id}/turns`, actor, { message, clientMessageId: randomUUID() });
+      const done = turn.text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => JSON.parse(line.slice(6))).find((event) => event.type === "complete");
+      const blocks = (done?.assistantMessage?.blocks ?? []) as any[];
+      return { body: String(done?.assistantMessage?.body ?? turn.text.slice(0, 300)), surface: blocks.map((b) => b.payload?.displaySurface).find(Boolean), advice: blocks.map((b) => b.payload?.advice).find(Boolean), cards: (blocks.find((b) => b.payload?.universalCards)?.payload?.universalCards?.cards ?? []) as any[] };
+    };
+  };
+  const word = `معطف${randomUUID().slice(0, 4).replace(/[0-9]/g, "")}`;
+  const hostname = `easy-${randomUUID().slice(0, 8)}.shop.example`;
+  let price = "20.000";
+  const page = () => `<!doctype html><link rel="preconnect" href="https://cdn.shopify.com"><script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@type": "Product", name: `${word} شتوي`, url: `https://${hostname}/p/coat`, offers: { "@type": "Offer", price, priceCurrency: "JOD", availability: "https://schema.org/InStock" } })}</script>`;
+  const keys = ["DINAR_CONNECT_STORE_LINK", "DINAR_CONNECT_PUBLIC_PREVIEW", "DINAR_CONNECT_LINK_FLOW", "DINAR_CONNECT_EASY_LINK", "DINAR_CONNECT_VAULT_KEY"] as const;
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const network = app.locals.connectNetwork;
+  try {
+    for (const key of keys) process.env[key] = "true";
+    process.env.DINAR_CONNECT_VAULT_KEY = Buffer.alloc(32, 7).toString("base64");
+    setStoreLinkNetworkForTests({ dns: app.locals.connectDns, network: new ConnectNetwork({ dns: app.locals.connectDns, transport: async () => new Response(page(), { headers: { "content-type": "text/html" } }) }) });
+    const ownerSay = await chat(owner), buyerSay = await chat(other);
+    const find = async () => (await buyerSay(`ابحث لدى الشركاء عن ${word}`)).cards.find((c) => c.title.includes(word));
+
+    const linked = await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.equal(linked.surface?.testId, "connect-easy", linked.body);
+    assert.match(linked.body, /ظاهرة الآن.*غير موثّق/su);
+    const card = await find();
+    assert.ok(card, "a buyer finds it at once");
+    assert.match(card.sourceLabel, /غير موثّق/u);
+    const row = async () => (await pool.query("select id, status, snapshot_digest, review_reason from connect_public_catalogs where hostname=$1", [hostname])).rows[0];
+    assert.equal((await row()).status, "PENDING_REVIEW", "never recorded as reviewed");
+
+    const coded = await ownerSay(`تابع ربط ${hostname}`);
+    assert.equal(coded.advice?.storeLink?.view, "CODE", coded.body);
+    assert.equal(coded.advice.storeLink.platform, "SHOPIFY", "read from the page, not the address");
+    assert.equal(coded.advice.storeLink.easy, true);
+    const early = await ownerSay(`تحقق من ${hostname}`);
+    assert.equal(early.advice?.storeLink?.view, "NOT_YET");
+    assert.match(early.body, /لم أجد الرمز/u);
+
+    // Taken out by its owner only, then shown again.
+    assert.match((await buyerSay(`أخفِ متجري ${hostname}`)).body, /غير ظاهر/u);
+    assert.ok(await find(), "a stranger cannot take it out");
+    assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /أوقفت ظهور/u);
+    assert.equal(await find(), undefined);
+    await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.ok(await find());
+
+    // Rejected by the admin: out at once, and a changed page or a second link does not bring it back.
+    const now = await row();
+    assert.equal((await call(`/admin/connect/public-catalogs/${now.id}/review`, admin, { decision: "REJECT", expectedDigest: now.snapshot_digest })).response.status, 200);
+    assert.equal(await find(), undefined);
+    price = "25.000";
+    const again = await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.doesNotMatch(again.body, /ظاهرة الآن/u);
+    assert.equal((await row()).review_reason, "WAS_REJECTED");
+    await ownerSay(`اربط متجري https://${hostname}/shop`);
+    assert.equal(await find(), undefined);
+    assert.match((await ownerSay(`أخفِ متجري ${hostname}`)).body, /غير ظاهر/u, "taking it out cannot erase the rejection");
+    assert.ok(await row());
+
+    // The API card.
+    assert.equal((await ownerSay("اربط متجري بمفتاح")).advice?.connectKey, true);
+    const seen: (string | null)[] = [];
+    app.locals.connectNetwork = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+      seen.push(request.headers.get("authorization"));
+      return request.headers.get("authorization") === "Bearer good-key" ? Response.json({ products: [] }) : new Response("{}", { status: 401 });
+    } });
+    const check = (token: string, endpointUrl = `https://${hostname}/api/products`) => call("/connect/api-check", owner, { endpointUrl, credential: { method: "BEARER", token } });
+    const secrets = async () => (await pool.query("select count(*)::int n from connect_secrets")).rows[0].n;
+    const before = await secrets();
+    const good = await check("good-key");
+    assert.deepEqual([good.data.ok, good.data.keyProven], [true, true], good.text);
+    assert.deepEqual(seen, ["Bearer good-key", null]);
+    const bad = await check("bad-key");
+    assert.equal(bad.data.ok, false);
+    assert.match(bad.data.message, /رفض المفتاح/u);
+    assert.doesNotMatch(bad.text + good.text, /good-key|bad-key/u);
+    const calls = seen.length;
+    assert.equal((await check("good-key", "https://127.0.0.1/api")).data.ok, false);
+    assert.equal(seen.length, calls, "a private address is never called");
+    assert.equal(await secrets(), before, "a test stores nothing");
+    // Saved with the request: sealed while it waits for the review, and unusable until then.
+    const site = (await pool.query("select s.id, s.hostname, s.partner_id, b.owner_user_id from connect_sites s join connect_partners p on p.id=s.partner_id join business_profiles b on b.id=p.business_id where b.owner_user_id = any($1) and s.status='VERIFIED' and s.valid_until > now() limit 1", [[owner.id, other.id]])).rows[0];
+    const seller = site.owner_user_id === owner.id ? owner : other;
+    const request = () => call(`/connect/partners/${site.partner_id}/integrations`, seller, { siteId: site.id, kind: "API", name: `نظام ${site.hostname}`, mode: "LIVE", allowedPathPrefixes: ["/"], capabilities: ["EXTERNAL_REFERRAL"], endpointUrl: `https://${site.hostname}/api` });
+    const made = await request();
+    assert.equal(made.response.status, 201, made.text);
+    const sealed = await call(`/connect/integrations/${made.data.id}/credential`, seller, { method: "BEARER", token: "good-key" });
+    assert.equal(sealed.response.status, 201, sealed.text);
+    assert.doesNotMatch(sealed.text, /good-key/u);
+    assert.equal((await pool.query("select status from connect_integrations where id=$1", [made.data.id])).rows[0].status, "PENDING_REVIEW");
+    assert.equal((await call(`/connect/integrations/${made.data.id}/verify`, seller, { toolId: randomUUID() })).response.status, 409);
+    delete process.env.DINAR_CONNECT_EASY_LINK;
+    assert.equal((await check("good-key")).response.status, 404);
+    const plain = await request();
+    assert.equal((await call(`/connect/integrations/${plain.data.id}/credential`, seller, { method: "BEARER", token: "good-key" })).response.status, 409, "off: after the approval only, as before");
+  } finally {
+    for (const key of keys) if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    app.locals.connectNetwork = network;
+    setStoreLinkNetworkForTests({});
+  }
+});
 after(async () => {
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await localObjectStorage?.close();

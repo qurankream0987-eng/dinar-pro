@@ -27,6 +27,7 @@ import * as partners from "../connect/partners";
 import * as agreements from "../connect/agreements";
 import * as apiConnector from "../connect/api-connector";
 import * as binding from "../connect/binding";
+import { connectEasyLinkEnabled } from "../connect/public-catalog";
 import * as vault from "../connect/credential-vault";
 import * as manual from "../connect/manual-link";
 import { latestWebhookEvents } from "../connect/webhook-receiver";
@@ -861,6 +862,12 @@ router.post("/connect/integrations/:id/api-tools/call", requireAuth, async (req,
   const body = z.object({ toolName: z.string().min(1).max(64), arguments: toolArguments }).strict().parse(req.body);
   const result = await apiConnector.callConnectTool({ actorId: req.actor!.id, market: await marketFor(req), integrationId: idParam(req.params.id), toolName: body.toolName, arguments: body.arguments, network: connectNetworkFor(req) });
   res.set("Cache-Control", "no-store").status(result.status === "CONFIRMATION_REQUIRED" ? 202 : result.status === "REFUSED" ? 409 : 200).json(result);
+});
+// DINAR_CONNECT_EASY_LINK: «اختبار» before anything is saved.
+router.post("/connect/api-check", requireAuth, async (req, res) => {
+  if (!connectEasyLinkEnabled()) return void res.status(404).json({ error: "Not found" });
+  await assertConnectPlan(req.actor!.id, await marketFor(req));
+  res.set("Cache-Control", "no-store").json(await vault.checkApiLink(req.actor!.id, req.body, connectNetworkFor(req) ?? new ConnectNetwork()));
 });
 // Stage 5a: the owner seals their system's key (never returned) and verifies with one read tool.
 router.post("/connect/integrations/:id/credential", requireAuth, async (req, res) => {
