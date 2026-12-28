@@ -57,6 +57,7 @@ export function createWebFrontend(directory: string, sharePage?: (kind: "listing
         "Allow: /policies",
         "Allow: /assets/",
         "Allow: /brand/",
+        "Allow: /sitemap.xml$",
         ...(productIndexing(req) ? INDEXED_PATHS.map((path) => `Allow: ${path}`) : []),
         "Disallow: /",
         "",
