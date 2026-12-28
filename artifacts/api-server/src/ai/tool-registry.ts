@@ -2,7 +2,7 @@ import { nearestByMeaning } from "./semantic-recall";
 import type { UniversalCardsPayload } from "@workspace/api-zod/connect";
 import { complementListings, complementNote } from "../lib/complements";
 import { recordAdInterest } from "../lib/ad-interests";
-import { and, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { DinarCapabilityCatalog } from "./dinar-capabilities";
 import { randomUUID } from "node:crypto";
@@ -676,7 +676,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
     modelDefinition: {
       name: "compareListings",
       description:
-        "Compare two to six positions (1-based) from a result set returned by searchListings in this conversation. Values come from DINAR's live records; unknown seller values are never inferred.",
+        "Compare two to six positions (1-based) from a result set returned by searchListings in this conversation. Values come from DINAR's live records; unknown seller values are never inferred. Leave resultSetId out for the latest results.",
       parameters: {
         type: "object",
         properties: {
@@ -688,7 +688,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
             items: { type: "integer", minimum: 1, maximum: 50 },
           },
         },
-        required: ["resultSetId", "positions"],
+        required: ["positions"],
         additionalProperties: false,
       },
     },
@@ -1339,6 +1339,23 @@ export function modelToolDefinitions(
   ].filter((definition) => definition.name !== CONNECT_WORKFLOW_TOOL || connectWorkflowCardEnabled());
 }
 
+/** A model that leaves the set out, or writes something that is no set, means the latest results of this conversation. */
+async function comparisonArguments(raw: string, context: ToolContext): Promise<string> {
+  const args = z.object({ resultSetId: z.unknown(), positions: z.unknown() }).partial().safeParse(JSON.parse(raw || "{}"));
+  if (!args.success) return raw;
+  const positions = Array.isArray(args.data.positions) ? [...new Set(args.data.positions)] : args.data.positions;
+  if (z.string().uuid().safeParse(args.data.resultSetId).success) return JSON.stringify({ ...args.data, positions });
+  const sets = await db
+    .select({ id: aiResultSets.id, resourceIds: aiResultSets.resourceIds, expiresAt: aiResultSets.expiresAt })
+    .from(aiResultSets)
+    .where(and(eq(aiResultSets.conversationId, context.conversationId), eq(aiResultSets.marketId, context.market.id), sql`coalesce(${aiResultSets.query} ->> 'kind', 'SEARCH') = 'SEARCH'`))
+    .orderBy(desc(aiResultSets.createdAt))
+    .limit(8);
+  const latest = sets.find((set) => set.resourceIds.length > 1);
+  if (!latest || (latest.expiresAt && latest.expiresAt.getTime() <= Date.now())) throw new ToolRejectedError("There are no results in this conversation to compare.");
+  return JSON.stringify({ resultSetId: latest.id, positions });
+}
+
 /**
  * The model's allowlist is checked again at execution time, against roles read from server
  * rows in this call. This wrapper is the only model entry point to the registry; ordinary
@@ -1371,6 +1388,7 @@ export async function executeModelTool(
       "TOOL_NOT_ALLOWED",
     );
   }
+  if (name === "compareListings") rawArguments = await comparisonArguments(rawArguments, context);
   // C02: model arguments may narrow a search, never erase the user's explicit price bounds.
   if (name === "searchListings" && context.userMessage) {
     const priceFilters = parseStructuredSearch(context.userMessage)?.filters.filter((filter) => filter.field === "price") ?? [];

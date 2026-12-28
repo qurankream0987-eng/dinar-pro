@@ -13,7 +13,7 @@
 import { currentTurnSignal, TurnCancelledError } from "./turn-cancel";
 import { extractReplyDraft } from "./reply-draft-stream";
 import { keepWrittenAnswer, unfinishedAnswer, type AnswerProgress } from "./unfinished-answer";
-import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, heardOnly } from "./fast-call";
+import { CALL_ANSWER_MS, callInstructions, callTool, fastCall, FIRST_WORD_MS, WRITTEN_FIRST_WORD_MS, heardOnly } from "./fast-call";
 import { leanAnswerTool, leanInstructions, leanPrompt } from "./lean-prompt";
 import { SEARCH_WEB_INSTRUCTION, SEARCH_WEB_TOOL } from "./web-research";
 import { compressConversationWindow } from "./context-compressor";
@@ -1047,7 +1047,7 @@ export async function interpretWithModel(
       issuedCalls += 1;
       call = await Promise.race([
         proposeThroughGateway(active, messages, [...(context.modelTools ?? []), answerTool], {
-          ...(inCall || (partnered && !onFallback) ? { firstWordMs: FIRST_WORD_MS } : {}),
+          ...(inCall || (partnered && !onFallback) ? { firstWordMs: inCall ? FIRST_WORD_MS : WRITTEN_FIRST_WORD_MS } : {}),
           signal: controller.signal,
           progress,
           reasoningEffort: context.reasoningEffort,
@@ -1133,6 +1133,12 @@ export async function interpretWithModel(
           : "UNAVAILABLE";
       if (error instanceof AIProviderError && error.detail === "REPETITION")
         logger.info({ event: "dinar_ai_answer_loop", kind, model: attemptModel.model, attemptMs: Date.now() - attemptStartedAt, writtenChars: progress.arguments?.length ?? 0 }, "model call stopped in a loop");
+      // Every attempt that did not answer is on record with its time: silence before the second model was invisible.
+      logger.info({
+        event: "dinar_ai_attempt_failed", kind, model: attemptModel.model, reason, attemptMs: Date.now() - attemptStartedAt,
+        ...(error instanceof AIProviderError ? { code: error.code, ...(error.detail ? { detail: error.detail } : {}) } : {}),
+        ...(progress.firstChunkAt ? { firstChunkMs: progress.firstChunkAt - attemptStartedAt } : {}),
+      }, "model attempt failed");
       const budgetLeft = deadline - Date.now() > MIN_RETRY_BUDGET_MS;
       // The same request would hit the same output ceiling, refusal or abort again: never re-billed.
       const repeatable = !notSent && !(error instanceof AIProviderError && (error.detail === "OUTPUT_LIMIT" || error.detail === "REFUSAL" || error.detail === "INCOMPLETE" || error.detail === "MODEL_IDENTITY_MISMATCH"));

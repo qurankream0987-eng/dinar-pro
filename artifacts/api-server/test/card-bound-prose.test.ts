@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardBoundModelProse, overBudgetNote } from "../src/ai/smart-turn";
+import { askedByModel, cardBoundModelProse, keptModelProse, overBudgetNote, resultFacts } from "../src/ai/smart-turn";
 
 const pixel = { id: "p", title: "جوال بكسل 7 مستعمل", unitPrice: "180.000" };
 const redmi = { id: "r", title: "جوال ريدمي نوت 12", unitPrice: "120.000" };
@@ -46,4 +46,29 @@ test("advice asked for is kept with its general figures, never with an amount of
   assert.match(overBudgetNote(asked, [pixel, redmi]) ?? "", /بعضها فوق 150/u);
   assert.equal(overBudgetNote(asked, [redmi]), undefined);
   assert.equal(overBudgetNote("بدي جوال", [pixel]), undefined);
+});
+
+test("one sentence with a number of its own does not cost the whole answer", () => {
+  const card = [pixel, redmi];
+  const answer = "وجدت 2 خيارات تناسبك. بكسل 7 أقوى بالكاميرا بسعر 180 دينار. الفرق بينهما 60 دينار. وريدمي نوت أوفر للبطارية.\n1. بكسل للتصوير\n2. ريدمي للاستخدام الطويل";
+  const kept = keptModelProse(answer, read(...card), card);
+  assert.match(kept ?? "", /^وجدت 2 خيارات تناسبك\. بكسل 7 أقوى بالكاميرا بسعر 180 دينار\. وريدمي نوت أوفر/u);
+  assert.match(kept ?? "", /1\. بكسل للتصوير\n2\. ريدمي/u);
+  assert.doesNotMatch(kept ?? "", /60/u, "a derived amount is never shown");
+  assert.equal(keptModelProse("بكسل ممتاز. خذه بسعر 2 دينار.", read(...card), card), "بكسل ممتاز.", "the count of results is no price");
+  // The safety rules hold for the whole text.
+  assert.equal(keptModelProse("بكسل ممتاز. الكنبة أجمل بسعر 99.", read(sofa, pixel), [pixel]), undefined);
+  assert.equal(keptModelProse("بكسل ممتاز بسعر 99. تمت إضافة بكسل إلى السلة", read(pixel), [pixel]), undefined);
+  assert.equal(keptModelProse("بسعر 99 فقط", read(pixel), [pixel]), undefined);
+});
+
+test("what the model asked follows the facts, and the facts name the nearest five", () => {
+  assert.equal(askedByModel("الخيارات كثيرة جدًا. ما ميزانيتك التقريبية؟", read(pixel), [pixel]), "ما ميزانيتك التقريبية؟");
+  assert.equal(askedByModel("هل تناسبك الكنبة؟", read(sofa, pixel), [pixel]), undefined);
+  assert.equal(askedByModel("هل يناسبك 90 دينار؟", read(pixel), [pixel]), undefined);
+  const many = Array.from({ length: 24 }, (_, i) => ({ title: `سماعة ${i}`, unitPrice: "10.000", currency: "JOD", isSponsored: i === 0 }));
+  const facts = resultFacts(many);
+  assert.match(facts, /^وجدت 23 من العروض/u);
+  assert.equal(facts.match(/«/gu)?.length, 5);
+  assert.ok(!facts.includes("«سماعة 0»"), "an ad is not named as a nearest result");
 });

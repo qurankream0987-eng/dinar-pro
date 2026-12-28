@@ -298,6 +298,21 @@ await test("MS-01 «ماذا تستطيع أن تفعل لي؟» is answered fro
   assert.ok(sellerCatalog.available.some((row: any) => row.name === "readSellerDues"), "a seller is offered seller dues");
 });
 
+await test("MS-01b a comparison is offered once there is something to compare, and finds the latest results by itself", async () => {
+  const user = await conversationFor(5);
+  script.unshift({ key: "قارن لي بكسل وريدمي", reply: "بكسل 7 أقوى بالكاميرا.", toolSequence: [
+    { name: "searchListings", arguments: { query: `جوال ${run}` } },
+    { name: "compareListings", arguments: { resultSetId: "latest", positions: [1, 2, 2] } },
+  ] });
+  await say(user.cookie, user.conv, "قارن لي بكسل وريدمي");
+  assert.deepEqual(succeeded(lastFeedback), ["searchListings", "compareListings"], lastFeedbackRaw.slice(0, 600));
+  const empty = await conversationFor(6);
+  script.unshift({ key: "قارن لي شيئين", reply: "MODEL_PROSE", toolSequence: [] });
+  await say(empty.cookie, empty.conv, "قارن لي شيئين");
+  assert.equal(observedToolNames.includes("compareListings"), false, "nothing to compare yet");
+  assert.ok(observedToolNames.includes("searchListings"));
+});
+
 await test("MS-02 a coffee-business project: name, domain, then designer, as a bounded plan with honest external results", async () => {
   const user = await conversationFor(1);
   const text = "أريد أفتح مشروع قهوة. ساعدني أختار اسمًا، وابحث عن دومين، وبعدها شوف لي مصمم شعار";

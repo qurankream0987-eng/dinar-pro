@@ -340,3 +340,9 @@ test("BR-07 a Free seller who asks for a campaign gets the plan's words, and a l
     on(false);
   }
 });
+
+test("BR-09 an open round takes an answer, never a request or a question said to Jassim", async () => {
+  const { readsAsAnswer } = await import("../src/ai/jassim-bird-turn");
+  for (const said of ["أزرق", "الأزرق", "لونها أزرق", "في عمان", "خمس", "اثنين وعشرين", "ساعة ذكية سوداء"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), true, said);
+  for (const said of ["كيف حالك؟", "شو هذا", "بدي سماعات", "أريد أن أبيع سيارتي", "قارن بين اللابتوبات", "لماذا لم تفهمني؟", "اعرض السماعات", "شكرا", "مرحبا", "كم سعر التوصيل؟", "أنا قلت لك قبل قليل إن الذي أحتاجه شيء آخر تمامًا"]) assert.equal(readsAsAnswer(normalizeBirdText(said)), false, said);
+});

@@ -14,6 +14,8 @@ export const writtenStreaming = (env: NodeJS.ProcessEnv = process.env) => !isSpo
 
 /** An answer usually begins well within this; a request still silent then is asked again. */
 export const FIRST_WORD_MS = 8_000;
+/** In a written turn a second model stands ready, so it is asked sooner: the first usually begins within three seconds. */
+export const WRITTEN_FIRST_WORD_MS = 5_000;
 /** The caller hears that it did not work by then, instead of after the 25 seconds a written turn has. */
 export const CALL_ANSWER_MS = 18_000;
 

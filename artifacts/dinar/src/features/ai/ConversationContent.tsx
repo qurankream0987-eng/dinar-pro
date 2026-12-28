@@ -1042,6 +1042,7 @@ function ResultBlock({
       ? (block.payload.listings?.[0] as Listing | undefined)?.id
       : undefined,
   );
+  const [allResults, setAllResults] = useState(false);
   const [marketSelectionBusy, setMarketSelectionBusy] = useState(false);
   const [marketSelectionError, setMarketSelectionError] = useState("");
   const { user, market, markets, directOrders } = useAccount();
@@ -1382,6 +1383,11 @@ function ResultBlock({
   const selectedPosition = selected ? (resourceIds as string[]).indexOf(selected) + 1 : 0;
   const organicListings = listings.filter((listing) => !listing.isSponsored);
   const adListings = listings.filter((listing) => listing.isSponsored);
+  // The nearest few first; the rest wait behind one button, in the same order and with the same numbers.
+  const highlighted = organicListings.findIndex((listing) => listing.id === block.payload.composition?.highlightId);
+  const firstResults = !allResults && organicListings.length > FIRST_RESULTS + 1 && highlighted < FIRST_RESULTS && !block.payload.composition?.layout
+    ? organicListings.slice(0, FIRST_RESULTS)
+    : organicListings;
   const renderResult = (listing: Listing, index: number) => {
           const storedIndex = resourceIds.indexOf(listing.id);
           const resultIndex = storedIndex >= 0 ? storedIndex : index;
@@ -1618,8 +1624,13 @@ function ResultBlock({
       )}
       {/* P2: organic results and the paid ad unit are two separate, labelled groups. */}
       <ResultLayout resultSetId={block.payload.resultSetId} layout={block.payload.composition?.layout === "TABLE" ? undefined : block.payload.composition?.layout}>
-        {organicListings.map((listing, index) => renderResult(listing, index))}
+        {firstResults.map((listing, index) => renderResult(listing, index))}
       </ResultLayout>
+      {firstResults.length < organicListings.length && (
+        <Button className="mt-3" variant="secondary" onClick={() => setAllResults(true)} data-testid="button-all-results">
+          عرض بقية النتائج ({organicListings.length - firstResults.length})
+        </Button>
+      )}
       {neonLook && activeResults && onSend && block.payload.presentation !== "DETAILS" && organicListings.length >= 2 && organicListings.length <= 4 && adListings.length === 0 && (
         <Button className="mt-3" variant="secondary" onClick={() => onSend("قارن بينهم")} data-testid="button-compare-results">
           <Scale size={18} aria-hidden /> مقارنة النتائج
@@ -1677,6 +1688,8 @@ function aboutResult(message: string, position: number): string {
   if (message === "اطلب تسعيرة" || message === "اطلب آخر سعر") return conversationActionMessage("REQUEST_BEST_PRICE", { position });
   return `تواصل مع بائع العرض ${position}`;
 }
+
+const FIRST_RESULTS = 5;
 
 const MessageTurn = memo(function MessageTurn({
   message,
