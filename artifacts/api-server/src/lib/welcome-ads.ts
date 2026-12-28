@@ -9,7 +9,8 @@
  *     never on an existing conversation, never stored as a message;
  *   - at most `welcomeSponsoredSlots` (≤ 2) cards, chosen once per conversation and returned
  *     unchanged on every later read (typing or refreshing never rotates them);
- *   - at most `welcomeSponsoredDailyConversations` conversations per viewer per 24 h show any;
+ *   - the daily cap is per viewer and per ad (ads/ad-audience.ts), never a total of ads per day
+ *     (owner decision 2026-12-28);
  *   - market eligibility first; only then, for a viewer who turned interest-based ads ON
  *     (lib/ad-interests.ts), eligible cards are re-ordered by the viewer's own interests and the
  *     matching interest is stored as the card's truthful «why am I seeing this» reason. Interests
@@ -67,7 +68,6 @@ export async function conversationAdContext(viewerId: string | undefined, conver
   return undefined;
 }
 export const WELCOME_SOURCE_PLACEMENT = "SPONSORED_RECOMMENDATION" as const;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export type WelcomeCard = {
   slot: number;
@@ -96,7 +96,7 @@ export type WelcomeCard = {
 export type WelcomeAds = {
   cards: WelcomeCard[];
   context?: "CONVERSATION" | "MARKET";
-  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "DAILY_CAP" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN" | "NO_CATEGORY_CONTEXT" | "OUT_OF_SEASON" | "SUBSCRIBER";
+  reason?: "NOT_EMPTY" | "NOT_OWNER" | "DISMISSED" | "NO_ELIGIBLE" | "DISABLED" | "HIDDEN" | "NO_CATEGORY_CONTEXT" | "OUT_OF_SEASON" | "SUBSCRIBER";
 };
 
 async function whyShownText(reason: string | null | undefined): Promise<string> {
@@ -189,11 +189,6 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
   // Owner decision 2026-11-27: up to three cards («إعلانات مميزة لك»); the policy sets the number.
   const slots = Math.min(3, policy.welcomeSponsoredSlots);
   if (slots <= 0) return { cards: [], reason: "DISABLED" };
-  const recent = await db
-    .selectDistinct({ welcomeKey: welcomeAdExposures.welcomeKey })
-    .from(welcomeAdExposures)
-    .where(and(eq(welcomeAdExposures.userId, input.actorId), gt(welcomeAdExposures.shownAt, new Date(now.getTime() - DAY_MS))));
-  if (recent.length >= policy.welcomeSponsoredDailyConversations) return { cards: [], reason: "DAILY_CAP" };
 
   const campaigns = (await db
     .select()

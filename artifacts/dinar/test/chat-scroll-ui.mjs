@@ -151,7 +151,8 @@ try {
       assert.equal(await page.getByTestId("sponsored-product").count(), 0, "a swipe opens nothing");
       // Chromium itself makes no click of a touch that lands about 150 ms after a swipe.
       await page.waitForTimeout(500);
-      await page.getByTestId("hero-sponsored-card").tap();
+      // A click with no touch before it, as a mouse or a screen reader makes.
+      await page.getByTestId("hero-sponsored-card").click();
       await page.getByTestId("sponsored-product").waitFor({ timeout: 10_000 });
     } else {
       for (const id of ["p3", "p4", "p5", "p1"]) { await page.getByLabel("الإعلان التالي").click(); await turned(id); }
