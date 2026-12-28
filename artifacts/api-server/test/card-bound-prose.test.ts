@@ -77,3 +77,8 @@ test("digits of an id, a time or an address are not the listing's numbers", () =
   const known = numbersIn([{ ...pixel, id: "0b61d9aa-61ab-4c61-9961-61aa61bb61cc", createdAt: "2026-12-28T13:47:59.061Z", imageUrl: "/api/storage/61/x61.jpg", photo: "https://cdn.example/61.png", note: "مستعمل 3 أشهر، 1/2 السعر" }]);
   assert.deepEqual([...known].sort((a, b) => a - b), [1, 2, 3, 7, 180]);
 });
+
+test("a heading whose lines were all left out goes with them", () => {
+  const prose = "جوال بكسل 7 مستعمل مناسب للتصوير.\n1. **الكاميرا**:\n   - العدسة 64 ميجابكسل.\n2. **البطارية**:\n   - تدوم يومًا كاملًا.\n   - سعتها 5000.";
+  assert.equal(keptModelProse(prose, read(pixel), [pixel]), "جوال بكسل 7 مستعمل مناسب للتصوير.\n2. **البطارية**:\n   - تدوم يومًا كاملًا.");
+});
