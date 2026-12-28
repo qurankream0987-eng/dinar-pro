@@ -59,6 +59,6 @@ test("a failed model is not asked twice: its partner answers, and the log can na
   });
   const result = await interpretWithModel(gateway(GEMMA, true, gateway(DEEPSEEK, false)), "مرحبا", {} as any);
   assert.equal(result.ok, true);
-  assert.deepEqual(asked, [`${GEMMA}:5000`, `${DEEPSEEK}:-`]);
+  assert.deepEqual(asked, [`${GEMMA}:4000`, `${DEEPSEEK}:-`]);
   assert.equal(result.modelCall.actualModel, DEEPSEEK);
 });

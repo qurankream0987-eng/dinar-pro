@@ -96,8 +96,14 @@ export type BirdCardPayload =
 
 // ─── Phrases (on normalized text: أ/إ/آ → ا, ة → ه, digits folded) ────────────
 
+/** «الطاءر», «الطاير», «الطائير», «الطااائر» → «الطائر»; after the name also «الطار», «الطئر», «الطير». «جااسم» → «جاسم». */
+const spelledBird = (text: string) => text
+  .replace(/(?<=^|\s)((?:يا)?)جاا+سم(?=\s|$)/gu, "$1جاسم")
+  .replace(/(?<=^|\s)((?:و|ف)?(?:ال|بال|عال|لل|ب|ل)?)طا+(?:[ئءؤ]+ي?|ي+[ئءؤ]?)ر(?=\s|$)/gu, "$1طائر")
+  .replace(/(?<=(?:^|\s)جاسم\s)الط(?:ا+|ئ|ء|ي)ر(?=\s|$)/gu, "الطائر");
+
 export function normalizeBirdText(message: string) {
-  return foldArabicLetters(normalizeDigits(message)).replace(/ة/g, "ه").replace(/[؟?!،,؛;:.()«»"'\-]+/g, " ").replace(/\s+/g, " ").trim();
+  return spelledBird(foldArabicLetters(normalizeDigits(message)).replace(/ة/g, "ه").replace(/[؟?!،,؛;:.()«»"'\-]+/g, " ").replace(/\s+/g, " ").trim());
 }
 
 /** «جاسم الطائر», «جاسم بيرد», «حملة الطائر», «حملات الطائر», «الطائر» as a campaign name. */
