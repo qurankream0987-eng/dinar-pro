@@ -72,6 +72,8 @@ export type AiListingManagementPreview = {
   beforeValue: string;
   afterValue: string;
   status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+  /** A temporary offer Jassim filled: its length is changed on the card. */
+  offer?: { durationMs: number; note?: string };
 };
 
 export type AiConversationSummary = {

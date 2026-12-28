@@ -1292,6 +1292,18 @@ export function BirdPromoteButton({ title, onSend }: { title: string; onSend?: S
   );
 }
 
+/** After an offer starts: the bird carries that listing, for a seller who wants people to hear of it. */
+export function BirdCallButton({ title, onSend }: { title: string; onSend?: (message: string) => unknown }) {
+  const { birdOnRequest } = useAccount();
+  if (!birdOnRequest || !onSend || !title.trim()) return null;
+  return (
+    <button type="button" className="jb-call mt-3" onClick={() => void onSend(`روّج بالطائر لإعلاني «${title.trim()}»`)} aria-label={`روّج «${title}» بجاسم الطائر`} data-testid="offer-bird-button">
+      <JassimFalcon size={24} still />
+      جاسم الطائر
+    </button>
+  );
+}
+
 const EXPLAINS_PROMOTING = /روّ?ج|ترويج/u;
 const NAMES_BIRD = /جاسم\s+(?:ال)?طا[ئيء]ر|بالطا[ئيء]ر/u;
 /** The bird's own cards that already carry the way to promote. */

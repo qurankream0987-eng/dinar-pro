@@ -335,6 +335,7 @@ const SurfaceBlock = z.object({
           beforeValue: z.string(),
           afterValue: z.string(),
           status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED"]),
+          offer: z.object({ durationMs: z.number().int().positive(), note: z.string().max(300).optional() }).strict().optional(),
         })
         .strict()
         .optional(),

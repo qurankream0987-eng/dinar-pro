@@ -108,6 +108,8 @@ export type ToolResult = {
     beforeValue: string;
     afterValue: string;
     status: "PENDING" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+    /** A temporary offer from quick-offer.ts: its length can be changed on the card. */
+    offer?: { durationMs: number; note?: string };
   };
   draft?: Record<string, unknown>;
   draftStep?: string;

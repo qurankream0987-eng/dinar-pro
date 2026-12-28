@@ -1331,6 +1331,7 @@ function ResultBlock({
           <Suspense fallback={<SurfaceLoading />}>
             <ListingManagementPreviewCard
               preview={block.payload.managementPreview}
+              onSend={activeWorkflow ? onSend : undefined}
             />
           </Suspense>
         )}

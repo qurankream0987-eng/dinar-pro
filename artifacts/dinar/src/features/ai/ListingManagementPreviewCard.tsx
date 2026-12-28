@@ -7,6 +7,7 @@ import {
 } from "@workspace/api-client-react";
 import { OWN_LISTINGS } from "@/lib/marketplace";
 import { Button } from "@/ui/Button";
+import { BirdCallButton } from "./JassimBird";
 import type { AiListingManagementPreview } from "./ai-api";
 
 const ACTION_LABEL: Record<AiListingManagementPreview["action"], string> = {
@@ -23,10 +24,16 @@ const STATUS_LABEL: Record<AiListingManagementPreview["status"], string> = {
   EXPIRED: "انتهت صلاحية المعاينة. لم يتغير الإعلان.",
 };
 
+const DAY = 86_400_000;
+const OFFER_DAYS = [3, 7, 14, 30];
+const daysLabel = (days: number) => (days <= 10 ? `${days} أيام` : `${days} يومًا`);
+
 export function ListingManagementPreviewCard({
   preview,
+  onSend,
 }: {
   preview: AiListingManagementPreview;
+  onSend?: (message: string) => unknown;
 }) {
   const queryClient = useQueryClient();
   const action = useApplyAiListingManagementPreview();
@@ -91,6 +98,20 @@ export function ListingManagementPreviewCard({
           سيختفي الإعلان من الاكتشاف. تبقى الطلبات والمراجع المالية التاريخية محفوظة.
         </p>
       )}
+      {status === "PENDING" && preview.offer?.note && <p className="mt-3 text-sm" data-testid="offer-note">{preview.offer.note}</p>}
+      {preview.offer && status === "PENDING" && onSend && (
+        <div className="mt-3 flex flex-wrap items-center gap-2" role="group" aria-label="مدة العرض">
+          <span className="text-sm text-muted-foreground">المدة</span>
+          {OFFER_DAYS.map((days) => {
+            const chosen = preview.offer!.durationMs === days * DAY;
+            return (
+              <Button key={days} size="sm" variant={chosen ? "secondary" : "ghost"} aria-pressed={chosen} disabled={action.isPending} onClick={() => !chosen && void onSend(`المدة ${daysLabel(days)}`)} data-testid={`offer-days-${days}`}>
+                {daysLabel(days)}
+              </Button>
+            );
+          })}
+        </div>
+      )}
       {error && (
         <p role="alert" className="mt-3 text-sm text-destructive">
           {error}
@@ -107,7 +128,7 @@ export function ListingManagementPreviewCard({
             onClick={() => void apply("CONFIRM")}
             data-testid={`button-confirm-listing-preview-${preview.previewId}`}
           >
-            {ACTION_LABEL[preview.action]}
+            {preview.offer ? "فعّل العرض" : ACTION_LABEL[preview.action]}
           </Button>
           <Button
             size="sm"
@@ -125,9 +146,10 @@ export function ListingManagementPreviewCard({
           className="mt-3 text-sm font-medium"
           data-testid={`status-listing-preview-${preview.previewId}`}
         >
-          {STATUS_LABEL[status]}
+          {preview.offer && status === "CONFIRMED" ? "العرض مفعّل الآن." : STATUS_LABEL[status]}
         </p>
       )}
+      {preview.offer && status === "CONFIRMED" && <BirdCallButton title={preview.listingTitle} onSend={onSend} />}
     </section>
   );
 }

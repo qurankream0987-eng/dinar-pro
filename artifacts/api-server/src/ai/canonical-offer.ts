@@ -101,3 +101,75 @@ export function canonicalOfferQuestion(canonical: string, sellerWords: readonly 
 
 /** The command names an offer: its answer is the seller's review card or a question, never a search. */
 export const isCanonicalOffer = (canonical: string) => isOffer(fold(canonical));
+
+/** Every length of time in these words, in milliseconds. */
+export const durationsSaid = (texts: readonly string[]): number[] => [...said(texts).durations];
+
+/** The number starting at this word: «25», «عشرة», «خمسة وعشرين», «دينارين». */
+function numberAt(words: readonly string[], index: number): { value: number; next: number } | undefined {
+  const value = words[index] === undefined ? undefined : wordNumber(words[index]!);
+  if (value === undefined) return undefined;
+  const tens = words[index + 1]?.startsWith("و") ? wordNumber(words[index + 1]!) : undefined;
+  return tens !== undefined && value < 10 && tens >= 20 && tens < 100 ? { value: value + tens, next: index + 2 } : { value, next: index + 1 };
+}
+
+/** «بدل 25 صار 20»: the price the seller says it had. */
+export function oldPriceSaid(text: string): number | undefined {
+  const words = fold(text).split(" ");
+  const index = words.findIndex((word) => word === "بدل" || word === "بدال");
+  return index < 0 ? undefined : numberAt(words, index + 1)?.value;
+}
+
+const BECOMES = /^(?:ب|بسعر|صار|صارت|يصير|تصير|خليه|خليها|خله|خلها|اجعله|اجعلها|الي|ل)$/u;
+/** «عرض بـ20», «بدل 25 صار 20», «بدل عشرة ستة», «خصم 20%»: the one new price or percentage said, or nothing when it is not plain. */
+export function newAmountSaid(text: string): { price?: string; percent?: number } {
+  const words = fold(text.replace(/%|٪/gu, " بالميه ")).split(" ").filter(Boolean);
+  const prices = new Set<number>();
+  const percents = new Set<number>();
+  let afterOld = -1;
+  for (let index = 0; index < words.length;) {
+    // «بستة», «لعشرين»: the letter belongs to the number.
+    const read = numberAt(words, index) ?? (/^ب(?:دينار|ريال|درهم|جنيه)$/u.test(words[index]!) ? { value: 1, next: index + 1 } : undefined);
+    if (!read) { index += 1; continue; }
+    const before = words[index - 1] ?? "";
+    const after = words[read.next] ?? "";
+    if (/^بالمي?ه$/u.test(after)) percents.add(read.value);
+    else if (UNITS.some(([pattern]) => pattern.test(after))) { /* a length of time */ }
+    else if (before === "بدل" || before === "بدال") {
+      afterOld = /^(?:دينار|دنانير|ريال|درهم|جنيه)$/u.test(after) ? read.next + 1 : read.next;
+    } else if (BECOMES.test(before) || index === afterOld || (/^[بل]/u.test(words[index]!) && !/^\d/u.test(words[index]!))) prices.add(read.value);
+    index = read.next;
+  }
+  if (prices.size === 1 && !percents.size) return { price: String([...prices][0]) };
+  if (percents.size === 1 && !prices.size) return { percent: [...percents][0]! };
+  return {};
+}
+
+const FILLER = /^(?:لمده|المده|مده|خليه|خليها|خله|خلها|اجعلها|اجعله|بس|يعني|السعر|سعره|سعرها|بسعر|خصم|ب|دينار|دنانير|ريال|درهم|جنيه|فقط)$/u;
+/** A message that is nothing but the missing part of an offer: a length, a price or a percentage. */
+export function offerAnswer(message: string): { price?: string; percent?: number; durationMs?: number } | undefined {
+  if (message.length > 40) return undefined;
+  const words = fold(message.replace(/%|٪/gu, " بالميه ")).split(" ").filter(Boolean);
+  const answer: { price?: string; percent?: number; durationMs?: number } = {};
+  for (let index = 0; index < words.length;) {
+    const read = numberAt(words, index);
+    const after = words[read?.next ?? index];
+    const unit = after === undefined ? undefined : UNITS.find(([pattern]) => pattern.test(after));
+    if (unit && !(read && unit[2])) {
+      if (answer.durationMs !== undefined) return undefined;
+      answer.durationMs = unit[2] ? unit[1] : (read?.value ?? 1) * unit[1];
+      index = (read?.next ?? index) + 1;
+    } else if (read) {
+      if (answer.price !== undefined || answer.percent !== undefined) return undefined;
+      if (/^بالمي?ه$/u.test(after ?? "")) {
+        answer.percent = read.value;
+        index = read.next + 1;
+      } else {
+        answer.price = String(read.value);
+        index = read.next;
+      }
+    } else if (FILLER.test(words[index]!)) index += 1;
+    else return undefined;
+  }
+  return Object.keys(answer).length ? answer : undefined;
+}

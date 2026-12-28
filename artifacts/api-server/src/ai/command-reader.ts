@@ -13,9 +13,9 @@ import { normalizeSearch } from "./search-context";
 import { OFFER_QUESTIONS } from "./canonical-offer";
 
 const COMMANDS = ["NONE", "BIRD_CAMPAIGNS", "BIRD_PLAY", "BIRD_ABOUT", "BIRD_PROMOTE", "OFFER", "PROMOTE_ITEM", "PROMOTE_STORE", "LINK_STORE", "CONNECT"] as const;
-const READ_WITHIN_MS = 3_500;
-/** A failure this quick was refused, not slow: it is asked once more. */
-const REFUSED_WITHIN_MS = 1_000;
+const READ_WITHIN_MS = 4_500;
+/** A usual read takes about a second. After this wait, or at a refusal, the partner model is asked beside it. */
+const PARTNER_AFTER_MS = 1_800;
 const MAX_CHARS = 300;
 
 const COMMAND_TOOL: ModelToolDefinition = {
@@ -71,18 +71,22 @@ export function mayBeCommand(message: string, lastReply?: string): boolean {
   return CUE.test(text) && !NOT_A_COMMAND.test(text);
 }
 
+/** Null: it named no command. "FAILED": no model answered in time. The first readable answer of the two models is taken. */
 export async function readCommand(
   gateway: ConversationModelGateway,
   input: { message: string; recent: ReadonlyArray<{ actor: string; body: string }>; listings: readonly string[] },
-): Promise<ReadCommand | null> {
+  /** The second model; without one the same model is asked again. */
+  partner?: () => Promise<ConversationModelGateway | undefined>,
+  /** After the answer, once both calls have ended and their cost is known. */
+  ended?: () => void,
+): Promise<ReadCommand | null | "FAILED"> {
   const started = Date.now();
-  const signal = AbortSignal.timeout(READ_WITHIN_MS);
-  let outcome = "SUCCESS";
+  const stop = new AbortController();
+  const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(READ_WITHIN_MS)]);
   let code: string | undefined;
-  let command: string | undefined;
-  const ask = () =>
-    proposeThroughGateway(
-      gateway,
+  const ask = async (model: ConversationModelGateway): Promise<ReadCommand> => {
+    const call = await proposeThroughGateway(
+      model,
       [
         { role: "system", content: INSTRUCTIONS },
         {
@@ -97,24 +101,30 @@ export async function readCommand(
       [COMMAND_TOOL],
       { signal },
     );
+    if (call.name !== COMMAND_TOOL.name || call.arguments.length >= 1_000) throw new Error("UNREADABLE");
+    return Read.parse(JSON.parse(call.arguments));
+  };
+  const first = ask(gateway);
+  const second = (async () => {
+    let timer: NodeJS.Timeout | undefined;
+    const wait = new Promise<void>((resolve) => { timer = setTimeout(resolve, PARTNER_AFTER_MS); });
+    const answered = await Promise.race([first.then(() => true, () => false), wait.then(() => false)]).finally(() => clearTimeout(timer));
+    return answered ? first : ask((await partner?.()) ?? gateway);
+  })();
+  // Whatever a model does with the signal, the person never waits past the limit.
+  const late = new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error("TIMEOUT")), { once: true }));
   try {
-    const call = await ask().catch((error: unknown) => {
-      if (signal.aborted || Date.now() - started > REFUSED_WITHIN_MS) throw error;
-      return ask();
-    });
-    const read = call.name === COMMAND_TOOL.name && call.arguments.length < 1_000 ? Read.safeParse(JSON.parse(call.arguments)) : undefined;
-    if (!read?.success) {
-      outcome = "UNREADABLE";
-      return null;
-    }
-    command = read.data.command;
-    return command === "NONE" ? null : read.data;
+    const read = await Promise.race([Promise.any([first, second]), late]);
+    logger.info({ event: "jassim_command_read", outcome: "SUCCESS", command: read.command, latencyMs: Date.now() - started }, "Command read");
+    return read.command === "NONE" ? null : read;
   } catch (error) {
-    outcome = signal.aborted ? "TIMEOUT" : "FAILED";
-    code = error instanceof AIProviderError ? error.code : error instanceof Error ? error.name : undefined;
-    return null;
+    const cause = error instanceof AggregateError ? error.errors.at(-1) : error;
+    code = cause instanceof AIProviderError ? cause.code : cause instanceof Error ? cause.name : undefined;
+    logger.info({ event: "jassim_command_read", outcome: Date.now() - started >= READ_WITHIN_MS ? "TIMEOUT" : "FAILED", ...(code ? { code } : {}), latencyMs: Date.now() - started }, "Command read");
+    return "FAILED";
   } finally {
-    logger.info({ event: "jassim_command_read", outcome, ...(code ? { code } : {}), ...(command ? { command } : {}), latencyMs: Date.now() - started }, "Command read");
+    stop.abort();
+    void Promise.allSettled([first, second]).then(() => ended?.());
   }
 }
 
