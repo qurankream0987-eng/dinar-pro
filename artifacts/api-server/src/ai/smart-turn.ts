@@ -1464,7 +1464,7 @@ type TierTrace = { tier: ModelTier; reason: TierReason; escalated: boolean; heav
  * primary was already checked by the usage hold. Pricing is read once per turn; any lookup error
  * removes the extra model (fails toward fewer, priced models).
  */
-async function withinSpendPolicy(gateway: ConversationModelGateway, market: AiUsageOwner["market"]): Promise<ConversationModelGateway> {
+export async function withinSpendPolicy(gateway: ConversationModelGateway, market: AiUsageOwner["market"]): Promise<ConversationModelGateway> {
   if (!gateway.heavy && !gateway.fallback) return gateway;
   const policy = await aiUsagePolicyFor(market);
   const allowed = async (candidate?: ConversationModelGateway) => {

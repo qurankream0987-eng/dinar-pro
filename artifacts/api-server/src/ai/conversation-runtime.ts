@@ -117,6 +117,7 @@ import {
   isExplicitSellerEmployeeInvocation,
   sellerEmployeeFactResponse,
   type SellerEmployeeActionHandler,
+  withinSpendPolicy,
 } from "./smart-turn";
 import { executeBusinessOnboardingTurn, executeCommerceTurn, executeUnpaidPromotionTurn } from "./commerce-turn";
 import { executeInquiryTurn } from "./inquiry-turn";
@@ -148,6 +149,7 @@ import { executePersonalMemoryTurn, memoryAcknowledgement } from "./personal-mem
 import { draftFieldEdit } from "./draft-field-edit";
 import { modelGatewayFor } from "./model-turn";
 import { commandText, mayBeCommand, readCommand } from "./command-reader";
+import { answerOffer, quickOfferEnabled, readOffer } from "./quick-offer";
 import { OFFER_QUESTIONS, canonicalOfferQuestion } from "./canonical-offer";
 import { modelListingEditExtractor, type ListingEditExtractor } from "./listing-edit-extraction";
 import { resolveConversationRoute } from "./conversation-router";
@@ -822,6 +824,8 @@ export async function executeAiConversationTurn(
     modelStage?: "ONLY";
     /** command-reader.ts (HYBRID): the command this message means, read by the model at most once a turn. */
     commandReader?: () => Promise<{ tool: string; version: number; result: ToolResult } | null>;
+    /** No model answered that read in time. */
+    commandReadFailed?: () => boolean;
     /** Called when the conversation's own model is asked in this turn. */
     onModelAsked?: () => void;
   } = {},
@@ -1367,13 +1371,24 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
   // Only the conversation's own model counts as asked: a small read that failed (a listing edit, a
   // memory) must not take the second look away.
   let consulted = false;
+  // The missing part of an offer Jassim is preparing, or a change on its open review: no model is needed.
+  if (quickOfferEnabled() && mode === "HYBRID" && context.actorId) {
+    const offer = await answerOffer({ conversationId: context.conversationId, market: context.market, actorId: context.actorId }, context.message);
+    if (offer) {
+      options.onToolSelected?.(offer.tool);
+      return offer;
+    }
+  }
   let read: Promise<RuntimeTurn | null> | undefined;
-  const commandReader = () => (read ??= mode === "HYBRID" ? readCommandTurn(context, options) : Promise.resolve(null));
-  const legacy = await executeRuntime(context, { ...options, commandReader, onModelAsked: () => { consulted = true; } });
+  let readFailed = false;
+  const commandReader = () => (read ??= mode === "HYBRID" ? readCommandTurn(context, options, () => { readFailed = true; }) : Promise.resolve(null));
+  const legacy = await executeRuntime(context, { ...options, commandReader, commandReadFailed: () => readFailed, onModelAsked: () => { consulted = true; } });
   const wrongSearch = readAsWrongSearch(legacy, context.message);
   if (mode === "HYBRID" && !consulted && (isSoftMiss(legacy) || wrongSearch)) {
     const command = await commandReader();
     if (command) return command;
+    // No model answered in time: say so rather than show the seller's offer as an empty search.
+    if (readFailed && wrongSearch) return clarify("تأخر عليّ فهم طلبك الآن. أعد إرساله بعد لحظات. لم يتغير شيء.");
     // One model consultation; only a DINAR re-entry that found something replaces the empty reading.
     const second = await executeRuntime(context, { ...options, modelStage: "ONLY" });
     if (second !== NO_MODEL_RESULT && !isModelAnswer(second) && !isSoftMiss(second)) return second;
@@ -1386,7 +1401,7 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
  * been typed, with the model disabled. Null when it reads none, when a decision or an open review is
  * waiting for the person's own words, or when no model may be asked.
  */
-async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions): Promise<RuntimeTurn | null> {
+async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions, onFailed: () => void): Promise<RuntimeTurn | null> {
   const actorId = context.actorId;
   if (!actorId || options.noModel || options.planStep || isDecisionUtterance(context.message)) return null;
   const rows = await db.select({ id: messages.id, actor: messages.actor, body: messages.body, metadata: messages.metadata }).from(messages)
@@ -1397,12 +1412,28 @@ async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions)
   const lastReply = [...recent].reverse().find((row) => row.actor === "ASSISTANT")?.body;
   if (!mayBeCommand(context.message, lastReply) || (await hasOpenReview(context.conversationId, context.market.id, actorId))) return null;
   const owned = (await resolveCurrentOwnedListings(context.market, actorId)).filter((listing) => String(listing.status) === "PUBLISHED").slice(0, 24);
-  const gateway = options.modelGateway ?? (await modelGatewayFor(undefined, { marketId: context.market.id, countryCode: context.market.countryCode, currencyCode: context.market.currencyCode }));
-  if (!gateway) return null;
+  const configured = options.modelGateway ?? (await modelGatewayFor(undefined, { marketId: context.market.id, countryCode: context.market.countryCode, currencyCode: context.market.currencyCode }));
+  if (!configured) return null;
   if (!(await hasAiAllowance({ kind: "USER", userId: actorId, market: context.market }, "TEXT_REQUEST").catch(() => false)) || !(await globalGuardOpen(context.market).catch(() => false))) return null;
-  const metered = await meteredPlatformGateway(gateway, { purpose: "PLATFORM_COMMAND_READING", resource: "TEXT_REQUEST", policy: await aiUsagePolicyFor(context.market) });
-  if (!metered.gateway) return null;
-  const read = await readCommand(metered.gateway, { message: context.message, recent, listings: owned.map((listing) => String(listing.title ?? "")) }).finally(() => metered.settle());
+  const policy = await aiUsagePolicyFor(context.market);
+  const spend: Array<() => Promise<void>> = [];
+  const metered = async (model: ConversationModelGateway) => {
+    const opened = await meteredPlatformGateway(model, { purpose: "PLATFORM_COMMAND_READING", resource: "TEXT_REQUEST", policy });
+    spend.push(opened.settle);
+    return opened.gateway;
+  };
+  const gateway = await metered(configured);
+  if (!gateway) return null;
+  const partner = async () => {
+    const { fallback } = await withinSpendPolicy(configured, context.market);
+    return fallback ? metered(fallback) : undefined;
+  };
+  const read = await readCommand(gateway, { message: context.message, recent, listings: owned.map((listing) => String(listing.title ?? "")) }, partner,
+    () => void Promise.all(spend.map((settle) => settle())));
+  if (read === "FAILED") {
+    onFailed();
+    return null;
+  }
   if (!read) return null;
   const listing = read.listing ? owned[read.listing - 1] : owned.length === 1 ? owned[0] : undefined;
   const text = commandText(read, listing ? String(listing.title ?? "") : undefined);
@@ -1424,7 +1455,9 @@ async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions)
   } });
   // Someone with nothing published has no offer to make: the conversation answers them.
   if (!owned.length) return null;
-  const question = canonicalOfferQuestion(text, [context.message, ...recent.filter((row) => row.actor === "USER").slice(-3).map((row) => row.body)]);
+  const sellerWords = [context.message, ...recent.filter((row) => row.actor === "USER").slice(-3).map((row) => row.body)];
+  if (quickOfferEnabled()) return done(await readOffer({ conversationId: context.conversationId, market: context.market, actorId }, read, context.message, sellerWords, listing?.id));
+  const question = canonicalOfferQuestion(text, sellerWords);
   if (question) return ask(question.ask);
   const review = await executeSellerListingManagementTurn({
     conversationId: context.conversationId, currentMessageId: context.currentMessageId, message: text, market: context.market, actorId,
@@ -2297,7 +2330,8 @@ async function executeRuntime(context: RuntimeContext, incoming: RuntimeOptions)
   if (!hasListingPhotos && context.actorId && !options.noModel && !options.planStep) {
     const offer = OFFER_WORDS.test(normalizeMarketplaceText(context.message)) ? await options.commandReader?.() : null;
     if (offer) return offer;
-    const modelEdit = await executeModelListingEditTurn({
+    // The same model that just gave no answer is not waited for again.
+    const modelEdit = options.commandReadFailed?.() ? null : await executeModelListingEditTurn({
       conversationId: context.conversationId,
       message: context.message,
       market: context.market,

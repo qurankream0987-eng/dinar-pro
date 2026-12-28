@@ -13,7 +13,7 @@ import { aiModelPrices, db, offers, pool } from "@workspace/db";
 import app from "../src/app";
 import { AIProviderError, type ConversationModelGateway } from "../src/ai/model-gateway";
 import { CANONICAL_REQUEST_INSTRUCTION, canonicalRequestProblem } from "../src/ai/routing-mode";
-import { canonicalOfferQuestion } from "../src/ai/canonical-offer";
+import { canonicalOfferQuestion, newAmountSaid, offerAnswer, oldPriceSaid } from "../src/ai/canonical-offer";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { uploadListingPhoto } from "./listing-photo-fixture";
 
@@ -56,6 +56,7 @@ let calls = 0;
 const commands: Array<{ key: string; command: string; listing?: number; newPrice?: number; percent?: number; days?: number }> = [];
 const reads: Array<{ sellerListings: string[]; earlier: string[]; latestMessage: string }> = [];
 let refuseReads = 0;
+let silentReads = 0;
 let sawInstruction = false;
 let sawToolFeedback = false;
 let sawUntrustedToolFeedbackRule = false;
@@ -64,10 +65,11 @@ let matchedScriptKey = "";
 let unavailable = false;
 const gateway: ConversationModelGateway = {
   providerInfo: { provider: FREE_MODEL_PROVIDER, requestedModel: FREE_MODEL },
-  async proposeToolCall(messages, tools) {
+  async proposeToolCall(messages, tools, options) {
     // The small command read (command-reader.ts) is scripted and counted on its own.
     if (tools[0]?.name === "jassimCommand") {
       reads.push(JSON.parse(String(messages.at(-1)!.content)));
+      if (silentReads-- > 0) await new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new AIProviderError(FREE_MODEL_PROVIDER, "TIMEOUT", FREE_MODEL)), { once: true }));
       if (refuseReads-- > 0) throw new AIProviderError(FREE_MODEL_PROVIDER, "UNAVAILABLE", FREE_MODEL);
       const command = commands.find((item) => reads.at(-1)!.latestMessage.includes(item.key));
       return { id: "read", name: "jassimCommand", arguments: JSON.stringify(command ? { ...command, key: undefined } : { command: "NONE" }), provider: FREE_MODEL_PROVIDER, requestedModel: FREE_MODEL, actualModel: FREE_MODEL };
@@ -329,6 +331,93 @@ test("MU-08 a refused read is asked once more; a second refusal, a search and a 
   commands.unshift({ key: "بدي عرض حلو على خزانة خشب", command: "OFFER", newPrice: 5, days: 7 });
   const other = await withMode("HYBRID", async () => say(buyer.cookie, buyer.conv, "بدي عرض حلو على خزانة خشب"));
   assert.doesNotMatch(other.body, /على أي إعلان|كم السعر الجديد/u, "someone who sells nothing is not asked about an offer");
+});
+
+test("MU-09 a slow read is asked again beside it; when nothing answers, the seller is told and nothing is waited for twice", async () => {
+  silentReads = 1;
+  let started = Date.now();
+  const slow = await read("السماعة بدي عليها عرض بدل دينارين صار بدينار أسبوع واحد", { command: "OFFER", listing: headphones, newPrice: 1, days: 7 });
+  assert.match(slow.payload.managementPreview?.afterValue ?? "", /1\.000 بدل 2\.000/u, slow.body);
+  assert.equal(reads.length, 2);
+  assert.ok(Date.now() - started < 4_000);
+  silentReads = 2;
+  started = Date.now();
+  const none = await read("السماعة بدي عليها عرض بدل دينارين صار بدينار لأسبوع كامل", { command: "OFFER", listing: headphones, newPrice: 1, days: 7 });
+  assert.match(none.body, /تأخر عليّ فهم طلبك/u);
+  assert.deepEqual([reads.length, calls], [2, 0]);
+  assert.ok(Date.now() - started < 6_500, "one limit, not one after another");
+  silentReads = 0;
+});
+
+test("QO-01 with DINAR_QUICK_OFFER Jassim suggests the length, tells of another price, and the review is edited in place", async () => {
+  process.env.DINAR_QUICK_OFFER = "true";
+  const conv = await sellerConversation();
+  const next = (message: string) => { reads.length = 0; return withMode("HYBRID", async () => say(seller.cookie, conv, message)); };
+  const ready = await read("الدشداشة بدي عليها عرض بدل 9 صار 6", { command: "OFFER", listing: dishdasha, newPrice: 6 }, conv);
+  assert.match(ready.payload.managementPreview?.afterValue ?? "", /6\.000 بدل 10\.000 \(خصم 40%\)/u, ready.body);
+  assert.equal(ready.payload.managementPreview.offer.durationMs, 7 * 86_400_000);
+  assert.match(ready.payload.managementPreview.offer.note, /ذكرت السعر القديم 9، وسعر إعلانك الآن 10\.000 JOD.*مدة 7 أيام/u);
+  const shorter = await next("المدة 3 أيام");
+  assert.equal(shorter.payload.managementPreview?.offer.durationMs, 3 * 86_400_000, shorter.body);
+  assert.match(shorter.payload.managementPreview.afterValue, /6\.000 بدل/u, "the price is kept");
+  const price = await next("خليها 7");
+  assert.match(price.payload.managementPreview?.afterValue ?? "", /7\.000 بدل/u, price.body);
+  assert.equal(price.payload.managementPreview.offer.durationMs, 3 * 86_400_000);
+  const tooLong = await next("المدة 40 يوم");
+  assert.match(tooLong.body, /بين ساعة و30 يومًا/u);
+  assert.equal(reads.length + calls, 0, "no model for any edit");
+  const apply = (id: string, who = seller.cookie) => request(`/ai/listing-management-previews/${id}/action`, "POST", { action: "CONFIRM" }, who);
+  assert.equal(await offerOf(ids.dishdasha!), null, "nothing changed yet");
+  const old = await apply(ready.payload.managementPreview.previewId);
+  assert.equal(old.data?.status, "CANCELLED", old.text);
+  assert.equal(await offerOf(ids.dishdasha!), null);
+  assert.equal((await apply(price.payload.managementPreview.previewId, (await fresh()).cookie)).status, 404);
+  const done = await apply(price.payload.managementPreview.previewId);
+  assert.equal(done.data?.status, "CONFIRMED", done.text);
+  assert.equal((await offerOf(ids.dishdasha!) as { priceMinor?: number } | null)?.priceMinor, 7_000);
+});
+
+test("QO-02 what was said is kept until the price is given; a number elsewhere is not an offer", async () => {
+  const conv = await sellerConversation();
+  const vague = await read("بدي اعمل عرض حلو على السماعة لمدة يومين", { command: "OFFER", listing: headphones, percent: 30, days: 2 }, conv);
+  assert.match(vague.body, /كم السعر الجديد/u);
+  reads.length = 0;
+  const priced = await withMode("HYBRID", async () => say(seller.cookie, conv, "دينار ونص"));
+  assert.equal(priced.payload.managementPreview, undefined, "a price it cannot read exactly is never rounded");
+  const again = await read("السماعة خليها عليها خصم 50% لمدة يومين", { command: "OFFER", listing: headphones, percent: 50, days: 2 }, await sellerConversation());
+  assert.match(again.payload.managementPreview?.afterValue ?? "", /1\.000 بدل 2\.000/u, again.body);
+  assert.equal(again.payload.managementPreview.offer.durationMs, 2 * 86_400_000);
+  assert.equal(again.payload.managementPreview.offer.note, undefined);
+  const kept = await sellerConversation();
+  await read("السماعة بدي عليها تخفيض حلو لمدة يومين", { command: "OFFER", listing: headphones }, kept);
+  reads.length = 0;
+  const half = await withMode("HYBRID", async () => say(seller.cookie, kept, "خصم 50%"));
+  assert.match(half.payload.managementPreview?.afterValue ?? "", /1\.000 بدل 2\.000/u, half.body);
+  assert.equal(half.payload.managementPreview.offer.durationMs, 2 * 86_400_000);
+  assert.equal(reads.length, 0);
+  const forgot = await read("الدشداشة بدي عليها عرض بدل 10 خليها بخمسة لمدة أسبوعين", { command: "OFFER", listing: dishdasha }, await sellerConversation());
+  assert.match(forgot.payload.managementPreview?.afterValue ?? "", /5\.000 بدل 10\.000/u, forgot.body);
+  assert.equal(forgot.payload.managementPreview.offer.durationMs, 14 * 86_400_000);
+  const alone = await withMode("HYBRID", async () => say(seller.cookie, await sellerConversation(), "سبع أيام"));
+  assert.equal(alone.payload.managementPreview, undefined, alone.body);
+  delete process.env.DINAR_QUICK_OFFER;
+});
+
+test("QO-03 which short answers are read", () => {
+  const DAY = 86_400_000;
+  assert.deepEqual(offerAnswer("سبع أيام"), { durationMs: 7 * DAY });
+  assert.deepEqual(offerAnswer("لمدة أسبوعين"), { durationMs: 14 * DAY });
+  assert.deepEqual(offerAnswer("خليها ٢٥ دينار"), { price: "25" });
+  assert.deepEqual(offerAnswer("خمسة وعشرين"), { price: "25" });
+  assert.deepEqual(offerAnswer("20% أسبوع"), { percent: 20, durationMs: 7 * DAY });
+  for (const other of ["نعم", "بدي كرسي 20", "الأول", "10 20", "شو رأيك"]) assert.equal(offerAnswer(other), undefined, other);
+  for (const [words, amount] of [
+    ["عرض بـ20 لمدة 7 أيام", { price: "20" }], ["بدل خمسة وعشرين صار عشرين لمدة أسبوع", { price: "20" }], ["خليه بدل عشرة ستة سبع أيام", { price: "6" }],
+    ["بدل دينارين صار بدينار", { price: "1" }], ["ايفون 13 خليه بخمسة وعشرين", { price: "25" }], ["ايفون 13 خصم 20% أسبوعين", { percent: 20 }],
+    ["نزل سعر ايفون 13 شوي", {}], ["بين 10 و 20", {}], ["بعشرة أو بعشرين", {}],
+  ] as const) assert.deepEqual(newAmountSaid(words), amount, words);
+  assert.equal(oldPriceSaid("بدل خمسة وعشرين صار عشرين"), 25);
+  assert.equal(oldPriceSaid("خليه 6 بدل عشرة"), 10);
 });
 
 after(async () => {
