@@ -190,6 +190,22 @@ async function ways() {
     const round = await click(page, hub.getByTestId("jassim-bird-hub-play"));
     await round.getByTestId("jassim-bird-card-play").waitFor({ timeout: 15_000 });
     check(`${name}: «العب واربح» opens a round`, true);
+    // A reply that explains promoting carries the bird's button: blue by day, gold by night; one tap starts it.
+    check(`${name}: no button under a round`, (await round.getByTestId("jassim-bird-reply-button").count()) === 0);
+    const explained = await send(page, "أريد جاسم الطائر");
+    const call = explained.getByTestId("jassim-bird-reply-button");
+    await call.waitFor({ timeout: 15_000 });
+    const colours = {};
+    for (const look of ["light", "dark"]) {
+      await page.evaluate((dark) => document.documentElement.classList.toggle("dark", dark), look === "dark");
+      await call.scrollIntoViewIfNeeded();
+      colours[look] = await call.evaluate((el) => getComputedStyle(el).backgroundImage);
+      await shot(page, `bird-reply-button-${look}-${name}`);
+    }
+    check(`${name}: the reply's button is blue by day and gold by night`, colours.light.includes("rgb(28, 116, 232)") && colours.dark.includes("rgb(255, 217, 119)"), colours);
+    check(`${name}: the reply's button fits`, (await call.boundingBox()).height >= 44 && (await noOverflow(page)));
+    const started = await click(page, call);
+    check(`${name}: one tap starts promoting`, /انشر منتجك أولًا/u.test(await started.innerText()), await started.innerText());
     await context.close();
   }
   const { context, page } = await open(F.seller, MOBILE);
