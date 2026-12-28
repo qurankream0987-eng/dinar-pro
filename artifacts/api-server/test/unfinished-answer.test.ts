@@ -16,8 +16,8 @@ const stuck = (pieces: string[]) => ({ chat: { completions: { create: async (_: 
     yield { id: "c", model: "m", choices: [{ index: 0, finish_reason: null, delta: { tool_calls: [{ index: 0, ...(index ? {} : { id: "t", }), function: { ...(index ? {} : { name: MODEL_TOOL.name }), arguments: piece } }] } }] };
   await new Promise((_, reject) => options.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
 })() } } }) as any;
-const run = (pieces: string[], deadlineMs = 300) => withReplyDraftSink(() => {}, () =>
-  interpretWithModel(new OpenAICompatibleChatGateway(stuck(pieces), { provider: "OPENROUTER" as any, requestedModel: "google/gemma-4-31b-it" }), "جمّع لي كمبيوتر", {} as any, deadlineMs));
+const run = (pieces: string[], deadlineMs = 300, context = {}) => withReplyDraftSink(() => {}, () =>
+  interpretWithModel(new OpenAICompatibleChatGateway(stuck(pieces), { provider: "OPENROUTER" as any, requestedModel: "google/gemma-4-31b-it" }), "جمّع لي كمبيوتر", context as any, deadlineMs));
 
 test("only whole sentences are kept, and never half a card", () => {
   assert.equal(wholeSentences("أول جملة. ثاني جم"), "أول جملة.");
@@ -61,6 +61,16 @@ test("an answer that stops growing is finished with what was written, long befor
     const waited = Date.now() - startedAt;
     assert.ok(waited >= 8_000 && waited < 12_000, `${waited} ms`);
     // Every word was there; only the call's own end never came: no «انتهى وقت الإجابة».
+    assert.deepEqual([kept.ok, kept.turn.conversationalReply], [true, LONG.trim()]);
+  } finally { delete process.env.DINAR_KEEP_WRITTEN_ANSWER; }
+});
+
+test("an answer past the length it may have ends at a whole sentence, at once and with nothing to continue", async () => {
+  process.env.DINAR_KEEP_WRITTEN_ANSWER = "true";
+  try {
+    const startedAt = Date.now();
+    const kept = await run([OPEN], 40_000, { maxReplyChars: 200 }) as any;
+    assert.ok(Date.now() - startedAt < 3_000);
     assert.deepEqual([kept.ok, kept.turn.conversationalReply], [true, LONG.trim()]);
   } finally { delete process.env.DINAR_KEEP_WRITTEN_ANSWER; }
 });

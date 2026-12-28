@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { askedByModel, cardBoundModelProse, keptModelProse, numbersIn, overBudgetNote, resultFacts } from "../src/ai/smart-turn";
+import { askedByModel, cardBoundModelProse, keptAdvice, keptModelProse, numbersIn, overBudgetNote, resultFacts } from "../src/ai/smart-turn";
 
 const pixel = { id: "p", title: "جوال بكسل 7 مستعمل", unitPrice: "180.000" };
 const redmi = { id: "r", title: "جوال ريدمي نوت 12", unitPrice: "120.000" };
@@ -81,4 +81,9 @@ test("digits of an id, a time or an address are not the listing's numbers", () =
 test("a heading whose lines were all left out goes with them", () => {
   const prose = "جوال بكسل 7 مستعمل مناسب للتصوير.\n1. **الكاميرا**:\n   - العدسة 64 ميجابكسل.\n2. **البطارية**:\n   - تدوم يومًا كاملًا.\n   - سعتها 5000.";
   assert.equal(keptModelProse(prose, read(pixel), [pixel]), "جوال بكسل 7 مستعمل مناسب للتصوير.\n2. **البطارية**:\n   - تدوم يومًا كاملًا.");
+});
+
+test("advice loses the sentence with a price nobody recorded, not the whole of it", () => {
+  const advice = "ركّز على البطارية ومعيار IPX4. سعرها عادة 99 دينار. وجرّب الثبات قبل الشراء.";
+  assert.equal(keptAdvice(advice, read(pixel), [pixel], "شو الأنسب؟"), "ركّز على البطارية ومعيار IPX4. وجرّب الثبات قبل الشراء.");
 });

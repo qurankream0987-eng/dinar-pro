@@ -322,7 +322,7 @@ await test("MS-01c a request for advice is the model's to answer, with the searc
   const user = await conversationFor(7);
   const texts = ["أنا محتار أبي أشتري جوال", `بدي جوال ${run}، شو الأنسب للتصوير؟`, "انصحني", "قارن لي بين أول عرضين وقل لي أيهما أفضل ولماذا"];
   for (const text of texts) {
-    script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر. لا تقبل أقل من 48 ميجابكسل.", toolSequence: [{ name: "searchListings", arguments: { query: `جوال ${run}` } }] });
+    script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر. لا تقبل أقل من 48 ميجابكسل.", ...(advisedSearches(text).length ? {} : { toolSequence: [{ name: "searchListings", arguments: { query: `جوال ${run}` } }] }) });
     toolSequenceCalls.delete(text);
     const told = await say(user.cookie, user.conv, text);
     assert.match(told.body, /للتصوير بكسل 7 أقوى/u, `${text}: ${told.body}`);
@@ -338,6 +338,7 @@ await test("MS-01c a request for advice is the model's to answer, with the searc
   assert.equal(calls, 1);
   assert.equal(shown.listingIds.length, 2, shown.body);
   assert.match(shown.body, /5000 مللي أمبير[\s\S]*المواصفات في النصيحة عامة/u);
+  assert.ok(!observedToolNames.includes("searchListings") && observedToolNames.includes("compareListings"), observedToolNames.join());
   // A question about no item in the market gets its answer alone.
   const time = "شو أفضل وقت للرياضة؟";
   script.unshift({ key: time, reply: "الصباح الباكر أو قبل المغرب." });
@@ -351,7 +352,7 @@ await test("MS-01c a request for advice is the model's to answer, with the searc
   const again = { name: "searchListings", arguments: { query: `جوال ${run}` } };
   for (const [slot, times] of [[10, 2], [11, 6]] as const) {
     const repeats = await conversationFor(slot);
-    const text = `انصحني بجوال ${run} ${slot}`;
+    const text = slot === 10 ? "انصحني" : "أيهم أفضل برأيك؟";
     script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر.", toolSequence: Array.from({ length: times }, () => again) });
     toolSequenceCalls.delete(text);
     calls = 0;
