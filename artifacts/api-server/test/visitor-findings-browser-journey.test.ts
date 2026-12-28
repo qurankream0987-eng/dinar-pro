@@ -32,13 +32,17 @@ test("a visitor buys result 3, sees no repeated ad, and changes market without l
   await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(inArray(markets.id, ["JO", "KW"]));
   await db.update(markets).set({ isActive: false, status: "DISABLED" }).where(eq(markets.id, "IQ"));
   await addDemoMarket();
+  const phoneNumber = `79${String(Date.now() % 10_000_000).padStart(7, "0")}`;
+  const made = await fetch(`${origin}/api/auth/register`, { method: "POST", headers: { "content-type": "application/json", origin }, body: JSON.stringify({ displayName: "زائر صار مشتريًا", phoneCountryCode: "+962", phoneNumber, accountCountry: "JO", password: "probe-password-1", confirmPassword: "probe-password-1", acceptTerms: true, city: "عمان", area: "خلدا" }) });
+  assert.equal(made.status, 201, await made.clone().text());
+  const account = made.headers.getSetCookie().find((value) => value.startsWith("bdinar_session="))!.split(";")[0]!;
   const web = await startDinarBrowserTestWeb(origin);
   const reportPath = `/tmp/dinar-visitor-${randomUUID()}.json`;
   let runError: unknown;
   try {
     await promisify(execFile)(process.execPath, [`${process.cwd()}/../dinar/test/visitor-findings-ui.mjs`], {
       cwd: `${process.cwd()}/../dinar`,
-      env: { ...process.env, VF_WEB: web.baseUrl, VF_API: origin, VF_REPORT: reportPath, VF_SHOTS: `${process.env.DINAR_BROWSER_EVIDENCE_DIR ?? `${process.cwd()}/.test-build/browser-evidence`}/visitor-findings` },
+      env: { ...process.env, VF_WEB: web.baseUrl, VF_API: origin, VF_ACCOUNT: account, VF_REPORT: reportPath, VF_SHOTS: `${process.env.DINAR_BROWSER_EVIDENCE_DIR ?? `${process.cwd()}/.test-build/browser-evidence`}/visitor-findings` },
       timeout: 600_000, maxBuffer: 20 * 1024 * 1024,
     });
   } catch (error) { runError = error; } finally { await web.stop(); }

@@ -163,6 +163,33 @@ try {
     check(`${width}: the tab names the policy`, (await page.title()).startsWith(named), await page.title());
     check(`${width}: a policy page has no site menu`, !/استكشف/u.test(await page.locator("body").innerText()));
     await page.screenshot({ path: `${SHOTS}/${width}-policy.png` });
+    await page.goto("/policies");
+    await page.getByText("ما لا يُسمح بعرضه في جاسم").first().waitFor({ timeout: 20_000 });
+    check(`${width}: the policies say the site's name`, !/في بدينار/u.test(await page.locator("body").innerText()));
+
+    if (width === 1366) {
+      // Signing in keeps the visitor's search card, after a reload too.
+      await context.clearCookies();
+      await page.evaluate(() => sessionStorage.clear());
+      await context.addCookies([{ name: "bdinar_guest_market", value: "JO", domain: new URL(WEB).hostname, path: "/" }]);
+      await page.goto("/");
+      await composer.waitFor({ timeout: 60_000 });
+      await composer.fill("ابحث عن سماعات");
+      await page.waitForFunction(() => document.querySelector('[data-testid="button-send-ai-message"]')?.getAttribute("data-ready") === "true");
+      await page.getByTestId("button-send-ai-message").click();
+      await page.locator('[data-result-index="1"]').first().waitFor({ timeout: 60_000 });
+      const [name, value] = env.VF_ACCOUNT.split("=");
+      await context.addCookies([{ name, value, domain: new URL(WEB).hostname, path: "/" }]);
+      for (const step of ["signing in", "a reload"]) {
+        await page.goto("/");
+        await page.getByText("ابحث عن سماعات").first().waitFor({ timeout: 60_000 });
+        await page.waitForTimeout(3_000);
+        if (step === "a reload" && !(await page.locator('[data-testid^="message-user-"]').count())) await page.getByText("ابحث عن سماعات").first().click();
+        const card = await page.locator('[data-result-index="0"]').first().waitFor({ timeout: 20_000 }).then(() => true, () => false);
+        await page.screenshot({ path: `${SHOTS}/${width}-${step.replace(/ /gu, "-")}.png` });
+        check(`${width}: the search card is there after ${step}`, card);
+      }
+    }
     await context.close();
   }
 } catch (error) {

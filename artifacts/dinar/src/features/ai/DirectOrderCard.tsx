@@ -68,7 +68,7 @@ const Loading = () => <div className="space-y-3 p-4" aria-busy="true" aria-label
 function ProductLine({ title, imageUrl, detail }: { title: string; imageUrl: string | null; detail: ReactNode }) {
   return (
     <div className="flex items-center gap-3">
-      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg"><SmartImage src={imageUrl ?? undefined} alt="" fallbackIcon={ShoppingBag} /></div>
+      <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg"><SmartImage src={imageUrl ?? undefined} alt="" eager fallbackIcon={ShoppingBag} /></div>
       <div className="min-w-0 flex-1">
         <h3 className="line-clamp-2 text-md font-semibold">{title}</h3>
         <p className="mt-0.5 text-sm text-muted-foreground">{detail}</p>

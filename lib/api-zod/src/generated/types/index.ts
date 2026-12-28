@@ -39,6 +39,7 @@ export * from './aiEmploymentActionResult';
 export * from './aiEmploymentActionResultStatus';
 export * from './aiGuestHandoffContinuation';
 export * from './aiGuestHandoffInput';
+export * from './aiGuestHandoffInputCardsItem';
 export * from './aiGuestHandoffInputDraft';
 export * from './aiGuestHandoffInputDraftDraft';
 export * from './aiGuestHandoffMessage';

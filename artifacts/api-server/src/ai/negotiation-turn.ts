@@ -74,7 +74,7 @@ const AGREE_AT = new RegExp(
 );
 /** «وافق على عرض المشتري بـ80»: an acceptance that names its amount, which must be the one on the table. */
 const ACCEPT_AT = new RegExp(
-  `^(?:نعم\\s+)?(?:اقبل|وافق|موافق|اوافق)\\s+(?:علي\\s+)?(?:العرض|عرض|عرضه|عرضها)(?:\\s+(?:المشتري|البائع|البايع))?\\s*(?:ب\\s*)?${NUMBER}$`,
+  `^(?:نعم\\s+)?(?:اقبل|وافق|موافق|اوافق)\\s+(?:علي\\s+)?(?:العرض|عرض|عرضه|عرضها|السعر|سعر|سعره|سعرها)(?:\\s+(?:المشتري|البائع|البايع|المضاد|المقابل|مضاد|مقابل)){0,2}\\s*(?:ب\\s*)?${NUMBER}(?:\\s*(?:دينار|دنانير|ريال|درهم|جنيه|ليره|jod|kwd))?$`,
   "u",
 );
 /** «نعم، أقبل العرض بـ 10»: what the seller's accept button sends. */
@@ -88,8 +88,8 @@ const NEGOTIATE_INTENT = /(?:^|\s)(?:اريد|ابي|ابغي|بدي|حاب|ود
 /** «فاوض البائع», «احكي مع البائع على السعر», «شوف إذا بينزل»: an intent without an amount. */
 const SPOKEN_INTENT = /^(?:(?:ممكن|بدي|اريد|ابي)\s+)?(?:ت|ا)?(?:فاوض|ساوم|كاسر)(?:لي|ه|ها)?(?:\s+(?:لي|مع|البائع|البايع|علي|السعر|سعره|سعرها))*$|(?:^|\s)(?:احكي|كلم|تكلم|حاكي|اسال|شوف)(?:لي)?(?:\s|$).*(?:ينزل|ينزله|ينزلها|علي السعر|بالسعر)(?:\s+(?:شوي|شويه|السعر|سعره|سعرها|لي|اكثر))*$/u;
 /** Agreeing to what is on the table, in the words people use: «اقبل العرض», «موافق على السعر». */
-const ACCEPT_THIS = /^(?:(?:نعم|طيب|تمام|اوكي|خلص|خلاص)\s+)?(?:اقبل|اقبله|بقبل|قبلت|موافق|موافقه|اوافق|بوافق|وافق)\s+(?:(?:علي|ب)\s+)?(?:ال|هال|هذا ال)?(?:عرض|عرضه|عرضها|سعر|سعره|سعرها|مبلغ)(?:\s+(?:هذا|البائع|البايع|المشتري))?$/u;
-const REJECT_THIS = /^(?:(?:لا|طيب)\s+)?(?:ارفض|برفض|رفضت|ما بقبل|لا اقبل|ما اقبل|مش موافق|مو موافق|غير موافق)\s+(?:علي\s+)?(?:ال|هال|هذا ال)?(?:عرض|عرضه|عرضها|سعر|سعره|سعرها|مبلغ)(?:\s+(?:هذا|البائع|البايع|المشتري))?$/u;
+const ACCEPT_THIS = /^(?:(?:نعم|طيب|تمام|اوكي|خلص|خلاص)\s+)?(?:اقبل|اقبله|بقبل|قبلت|موافق|موافقه|اوافق|بوافق|وافق)\s+(?:(?:علي|ب)\s+)?(?:ال|هال|هذا ال)?(?:عرض|عرضه|عرضها|سعر|سعره|سعرها|مبلغ)(?:\s+(?:هذا|البائع|البايع|المشتري|المضاد|المقابل|مضاد|مقابل)){0,2}$/u;
+const REJECT_THIS = /^(?:(?:لا|طيب)\s+)?(?:ارفض|برفض|رفضت|ما بقبل|لا اقبل|ما اقبل|مش موافق|مو موافق|غير موافق)\s+(?:علي\s+)?(?:ال|هال|هذا ال)?(?:عرض|عرضه|عرضها|سعر|سعره|سعرها|مبلغ)(?:\s+(?:هذا|البائع|البايع|المشتري|المضاد|المقابل|مضاد|مقابل)){0,2}$/u;
 /** «شو في جديد عندي؟», «في جديد؟»: what waits for this person now. */
 const WHATS_NEW = /^(?:(?:شو|وش|ايش|شنو|هل|ما)\s+)?(?:(?:في|فيه|صار)\s+(?:اي\s+)?(?:شي\s+|اشي\s+|شيء\s+)?(?:جديد|تحديثات)(?:\s+(?:عندي|لي|الي|علي\s+(?:اعلاناتي|حسابي|عروضي)))?|(?:هو\s+)?(?:ال)?(?:جديد|تحديثات)\s+(?:عندي|لي|الي|علي\s+(?:اعلاناتي|حسابي|عروضي)))$/u;
 /** «طيب 39 دينار», «40 آخر كلام»: an amount alone, once the opening word and the currency are set aside. */
@@ -103,8 +103,10 @@ const SELLER_COUNTER = new RegExp(
 );
 const ACCEPT = /^(?:نعم\s+)?(?:اقبل|اقبله|اقبلها|قبول|موافق|اوافق|قبلت|وافق)(?:\s+(?:علي|على|العرض|عرضه|عرضها|السعر))*(?:\s+\S+)?$/u;
 const REJECT = /^(?:ارفض|ارفضه|ارفضها|رفض|لا اقبل|ما اقبل|ما ابي اقبل)(?:\s+(?:العرض|عرضه|عرضها))*(?:\s+\S+)?$/u;
+const BARE_ACCEPT = /^(?:نعم\s+)?(?:قبول|اقبل|اقبله|قبلت|موافق|موافقه|اوافق)$/u;
+const BARE_REJECT = /^(?:رفض|ارفض|ارفضه|لا اقبل|ما اقبل)$/u;
 const SELLER_LIST = /(?:^|\s)(?:حد|حدا|احد|واحد|مين|شخص|مشتري)\s+(?:عرض|قدم|بعت|بعث|ارسل|حط)\s+(?:(?:لي|الي|علي)\s+)?(?:عرض\s+)?(?:سعر|سعرا|عرض)(?:\s|$)|(?:^|\s)(?:هل\s+)?(?:عندي|وصلني|وصلتني|جاني|جاتني)\s+(?:اي\s+)?عروض(?:\s+(?:اسعار|سعر|جديده|علي اعلاناتي|على اعلاناتي))?(?:\s|$)|(?:^|\s)عروض (?:الاسعار|اسعار) (?:اللي|الي) (?:وصلت|جات|جاتني)|^(?:اعرض|وريني|شوف)\s+عروض\s+(?:السعر|الاسعار|المشترين)$/u;
-const BUYER_LIST = /^(?:اعرض|وريني|شوف)\s+(?:عروضي|عروض اسعاري)$|(?:وش|شو|ايش|شنو|ماذا) صار (?:علي|على|ب|في|مع) (?:عرضي|عروضي)|(?:^|\s)رد البائع(?:\s|$)|حاله عرضي|(?:^|\s)عروضي على الاسعار|(?:^|\s)عروض اسعاري|(?:^|\s)(?:البائع|البايع) (?:رد|وافق|رفض)/u;
+const BUYER_LIST = /^(?:اعرض|وريني|شوف)\s+(?:عروضي|عروض اسعاري)$|(?:وش|شو|ايش|شنو|ماذا) صار (?:علي|على|ب|في|مع) (?:عرضي|عروضي)|(?:^|\s)رد البائع(?:\s|$)|حاله عرضي|(?:^|\s)عروضي عل[يى] الاسعار|(?:^|\s)عروض اسعاري|(?:^|\s)(?:البائع|البايع) (?:رد|وافق|رفض)/u;
 // «قدّم العرض», «ابعث العرض»: submitting the open review, as the review card says «إرسال العرض».
 const CONFIRM = /^(?:نعم|(?:نعم\s+)?ا[ؤو]كد(?:\s+(?:الارسال|ارسال العرض))?|نعم\s+ارسل(?:\s+العرض)?|اكيد|اكد|تاكيد|ارسل|ارسله|ارسلها|ارسل العرض|ارسال العرض|قدم العرض|قدمه|قدمها|ابعث العرض|ابعثه|ابعثها|موافق|اوافق|تمام|اوكي|نفذ|اقبل|قبول|ok|yes)(?:\s+(?:علي|على)\s*\d+(?:\.\d+)?)?$/u;
 /** Words that name sending the offer itself: after the conversation moved on they reopen its review; a bare «نعم» does not. */
@@ -441,7 +443,7 @@ async function decisionReview(
   const terms = unrecordedTerms
     ? ` الشرط «${unrecordedTerms}» لا يُسجَّل في عرض السعر (يحفظ جاسم المبلغ فقط)؛ اكتبه للطرف الآخر في رسالة الطلب إن أردت.`
     : "";
-  return reviewTurn(review, { ...view }, `${prompts[action]}${terms}`, action);
+  return reviewTurn(review, { ...view, ...(amountMinor !== undefined ? { proposedAmount: major(amountMinor, input.market) } : {}) }, `${prompts[action]}${terms}`, action);
 }
 
 /** An amount this seller could really answer with: between the offer and the asking price. */
@@ -463,7 +465,7 @@ async function listTurn(input: { conversationId: string; market: Market; actorId
       : "لا توجد عروض أسعار نشطة لك حاليًا."
     : role === "SELLER"
        ? `لديك ${views.length} ${views.length === 1 ? "عرض سعر" : "عروض أسعار"} بانتظار ردك. ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.offerAmount === null ? (view.priceRepresentation === "QUOTE_REQUIRED" || view.priceRepresentation === "STARTING_FROM" ? "طلب تسعيرة" : "طلب معرفة أفضل سعر") : `عرض ${view.offerAmount} ${view.currency}`} (المعلن ${view.listedPrice ?? "غير معلن"})`).join("، ")}. اكتب «قبول» أو «رفض» أو «عرض مضاد ${counterExample(views[0])}»${views.length > 1 ? " مع رقم العرض" : ""}.`
-      : `عروض أسعارك: ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.statusLabel}${view.agreedAmount ? ` بسعر ${view.agreedAmount} ${view.currency}` : ""}`).join("، ")}.`;
+      : `عروض أسعارك: ${views.map((view, index) => `${index + 1}. «${view.title}» — ${view.statusLabel}${view.yourTurn && view.counterAmount ? ` ${view.counterAmount} ${view.currency}` : ""}${view.agreedAmount ? ` بسعر ${view.agreedAmount} ${view.currency}` : ""}`).join("، ")}.`;
   return {
     tool: "negotiation",
     version: 1,
@@ -498,12 +500,16 @@ async function whatsNewTurn(input: { conversationId: string; market: Market; act
         ? `قبل البائع عرضك على «${view!.title}» بسعر ${view!.agreedAmount} ${view!.currency}. اكتب «اطلبه» لإرسال طلبك بهذا السعر.`
         : `قبل المشتري سعرك ${view!.agreedAmount} ${view!.currency} على «${view!.title}». ننتظر أن يرسل طلبه بهذا السعر.`
       : view!.role === "BUYER" ? `رفض البائع عرضك على «${view!.title}». لم يُنشأ أي طلب.` : `رفض المشتري عرضك على «${view!.title}». لم يُنشأ أي طلب.`;
-    const more = answered.length > 1 ? [`${answered.length === 2 ? "ردّ آخر على عروضك" : `${answered.length - 1} ردود أخرى على عروضك`}: اكتب «عروضي»`] : [];
+    const more = answered.length > 1 ? [`${answered.length === 2 ? "ردّ آخر على عروضك" : `${answered.length - 1} ردود أخرى على عروضك`}: اكتب «عروض أسعاري»`] : [];
     const rest = [...more, ...(other ? [other] : [])].join("، و");
     return statusTurn(view!.negotiationId, input.actorId, rest ? `${said} وعندك أيضًا ${rest}.` : said);
   }
   if (!waiting.length) return notice(other ? `عندك ${other}. لا توجد عروض أسعار تنتظر ردك.` : "لا جديد الآن: لا عروض أسعار ولا طلبات ولا رسائل تنتظر ردك.");
-  const turn = await listTurn(input, waiting.some((view) => view.role === "SELLER") ? "SELLER" : "BUYER");
+  // One answer waits: it opens as its own card with its buttons, whatever else this person has offered on.
+  const turn = waiting.length === 1 && waiting[0]!.role === "BUYER"
+    ? await decisionReview(input, waiting[0]!.negotiationId, "ACCEPT_NEGOTIATION")
+    : await listTurn(input, waiting.some((view) => view.role === "SELLER") ? "SELLER" : "BUYER");
+  if (waiting.length) await readOfferNotices(input.actorId);
   return other ? { ...turn, result: { ...turn.result, prompt: `${turn.result.prompt ?? ""} وعندك أيضًا ${other}.` } } : turn;
 }
 
@@ -582,7 +588,7 @@ const minorOf = (amount: number, market: Market) => {
 };
 
 const UNSUITABLE_PROMPT =
-  "هل تريد رفض العرض، أم إرسال عرض مقابل بمبلغ آخر (مثل «عرض مقابل 90»)؟ لم يتغير شيء.";
+  "هل تريد رفض العرض، أم إرسال عرض مقابل؟ للعرض المقابل اكتب «عرض مقابل» ثم المبلغ. لم يتغير شيء.";
 
 // ─── Hypothetical prices ─────────────────────────────────────────────────────
 
@@ -887,7 +893,7 @@ export async function executeNegotiationTurn(input: {
   }
 
   if (COUNTER_PROMPT.test(text))
-    return notice("اكتب المبلغ الذي تعرضه، مثل «عرض مقابل 90». لن يُرسل شيء قبل تأكيدك.");
+    return notice("اكتب المبلغ الذي تعرضه، بعد كلمة «عرض مقابل». لن يُرسل شيء قبل تأكيدك.");
 
   if (WHATS_NEW.test(text)) return whatsNewTurn(context);
   if (SELLER_LIST.test(text)) return listTurn(context, "SELLER");
@@ -915,7 +921,7 @@ export async function executeNegotiationTurn(input: {
       return { ...listed, result: { ...listed.result, prompt: `أي عرض تقصد؟ ${listed.result.prompt ?? ""}`.trim() } };
     }
     if (status) return notice("لا يوجد لك عرض سعر نشط حاليًا في سوقك. لم يُرسل أي عرض باسمك.");
-    return notice("أي عرض تقصد؟ افتح العرض أو الإعلان الذي تعنيه، أو اكتب «عروضي». لم أنفّذ شيئًا.");
+    return notice("أي عرض تقصد؟ افتح العرض أو الإعلان الذي تعنيه، أو اكتب «عروض أسعاري». لم أنفّذ شيئًا.");
   }
 
 
@@ -932,7 +938,7 @@ export async function executeNegotiationTurn(input: {
     if (!selected || roleOf(selected, actorId) !== "BUYER")
       return notice("لم أجد عرض السعر بهذا الرقم في قائمتك الحالية.");
     if (effectiveStatus(selected) === "COUNTERED")
-      return decisionReview(context, selected.id, "ACCEPT_NEGOTIATION");
+      return decisionReview(context, selected.id, REJECT.test(text) ? "REJECT_NEGOTIATION" : "ACCEPT_NEGOTIATION");
     return statusTurn(selected.id, actorId, `هذا عرضك رقم ${buyerOrdinal} على «${String((await negotiationView(selected, actorId))?.title ?? "")}».`);
   }
 
@@ -1023,14 +1029,24 @@ export async function executeNegotiationTurn(input: {
   }
 
   // «اقبل العرض», «موافق على السعر» with no offer card in view: the one offer waiting for this person.
-  const agrees = ACCEPT_THIS.test(text);
-  if (agrees || REJECT_THIS.test(text)) {
-    const latest = await latestBlockPayload(input.conversationId);
+  const latest = await latestBlockPayload(input.conversationId);
+  // «قبول» or «رفض» alone decides an offer only when an offer card is what they answer.
+  const onOffers = String((latest?.payload as { surface?: unknown } | undefined)?.surface ?? "").startsWith("NEGOTIATION_");
+  const agreedAmount = amountIn(text, ACCEPT_AT);
+  const agrees = ACCEPT_THIS.test(text) || agreedAmount !== undefined || (onOffers && BARE_ACCEPT.test(text));
+  if (agrees || REJECT_THIS.test(text) || (onOffers && BARE_REJECT.test(text))) {
     // On a message thread or an agreement card the words answer that card.
     if (!/^(?:INQUIRY|DEAL)_/u.test(String((latest?.payload as { surface?: unknown } | undefined)?.surface ?? ""))) {
       if (inView && roleOf(inView, actorId) === "BUYER" && effectiveStatus(inView) === "ACCEPTED")
         return statusTurn(inView.id, actorId, "السعر متفق عليه بالفعل. اكتب «اطلبه» لمراجعة الطلب بهذا السعر.");
-      const waiting = await offersAwaiting(actorId, input.market);
+      const all = await offersAwaiting(actorId, input.market);
+      // A named amount picks the offer that says exactly that; another amount is never accepted.
+      const onTable = (view: (typeof all)[number]) => (view.role === "SELLER" ? view.offerAmount : view.counterAmount);
+      const waiting = agreedAmount === undefined ? all : all.filter((view) => Number(onTable(view)) === agreedAmount);
+      if (all.length && !waiting.length)
+        return notice(all.length === 1
+          ? `المبلغ المعروض على «${all[0]!.title}» ${onTable(all[0]!) ?? ""} ${all[0]!.currency} وليس ${agreedAmount}. لم يتغير شيء؛ لإرسال مبلغ آخر اكتب «عرض مقابل ${agreedAmount}».`
+          : `لا يوجد عرض ينتظر ردك بمبلغ ${agreedAmount}. اكتب «شو في جديد عندي؟» لعرضها. لم يتغير شيء.`);
       if (waiting.length === 1) return decisionReview(context, waiting[0]!.negotiationId, agrees ? "ACCEPT_NEGOTIATION" : "REJECT_NEGOTIATION");
       if (waiting.length > 1) {
         const role = waiting.some((view) => view.role === "SELLER") ? "SELLER" : "BUYER";
@@ -1096,12 +1112,15 @@ export async function executeNegotiationTurn(input: {
     if (listing.sellerId === actorId) return notice("هذا إعلانك؛ لا يمكنك التفاوض عليه.");
     if (priceRepresentationOf(listing) === "QUOTE_REQUIRED")
       return bestPriceReview(context, listingId, parseCommandNumbers(input.message).quantity ?? 1);
-    const asked = notice(
-      `يمكنك التفاوض على «${String(listing.data.title ?? "")}»: اكتب المبلغ الذي تعرضه في البطاقة، أو قل مثل «اعرض على البائع 85»، أو «اطلب تسعيرة». القرار للبائع، ولن يُرسل شيء قبل تأكيدك.`,
-    );
-    // The listing the amount is asked for: «240 دينار» next, or the card's field, is an offer on it.
     const { currencyCode, minorUnitScale } = input.market;
     const price = listing.unitPriceMinor === null ? undefined : formatMinorAmount(listing.unitPriceMinor, minorUnitScale, currencyCode);
+    // An example this listing could really get: a little under its own price.
+    const near = listing.unitPriceMinor === null ? 0 : (listing.unitPriceMinor / 10 ** minorUnitScale) * 0.9;
+    const example = near >= 10 ? Math.floor(near) : Math.floor(near * 2) / 2;
+    const asked = notice(
+      `يمكنك التفاوض على «${String(listing.data.title ?? "")}»: اكتب المبلغ الذي تعرضه في البطاقة، أو قل ${example ? `مثل «اعرض على البائع ${example}»` : "«اعرض على البائع» ثم المبلغ"}، أو «اطلب تسعيرة». القرار للبائع، ولن يُرسل شيء قبل تأكيدك.`,
+    );
+    // The listing the amount is asked for: «240 دينار» next, or the card's field, is an offer on it.
     return { ...asked, result: { ...asked.result, resourceId: listingId, advice: { kind: "CLARIFICATION_REQUIRED", offerAmount: { currencyCode, ...(price ? { price } : {}) } } } as ToolResult };
   }
 

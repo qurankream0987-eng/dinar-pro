@@ -29,7 +29,7 @@ export function OrderCard({ order, userId, href }: { order: OrderView; userId?: 
     >
       <div className="flex gap-3">
         <div className="h-[68px] w-[68px] shrink-0 overflow-hidden rounded-md">
-          <SmartImage src={order.listingImageUrl} alt="" fallbackIcon={ShoppingBag} />
+          <SmartImage src={order.listingImageUrl} alt="" eager fallbackIcon={ShoppingBag} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">

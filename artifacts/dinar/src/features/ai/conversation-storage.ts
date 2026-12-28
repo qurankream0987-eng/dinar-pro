@@ -85,6 +85,29 @@ export function guestHandoffMessages(
     });
 }
 
+/** The search cards of the replies that move, newest first within the server's limit. An ad stays behind with its label. */
+export function guestHandoffCards(messages: AiMessage[], movedIds: readonly string[]): { messageId: string; resourceIds: string[]; searchState?: GuestSearchState }[] {
+  return messages
+    .filter((message) => message.role === "ASSISTANT" && movedIds.includes(message.id))
+    .flatMap((message) => {
+      const block = message.blocks?.find((item) => item.type === "LISTING_RESULTS");
+      if (block?.type !== "LISTING_RESULTS") return [];
+      const listings = (block.payload.listings ?? []) as { id: string; isSponsored?: boolean }[];
+      const resourceIds = listings.filter((listing) => !listing.isSponsored).map((listing) => listing.id).slice(0, 24);
+      const searchState = restoreSearchState(block.payload.searchState);
+      return resourceIds.length ? [{ messageId: message.id, resourceIds, ...(searchState ? { searchState } : {}) }] : [];
+    })
+    .slice(-6);
+}
+
+/** The trial sign-in links and the request for them belong to the page that asked, never to the account a link opens. */
+const TRIAL_LINK = "/api/auth/trial/";
+function withoutTrialLinks(messages: AiMessage[]): AiMessage[] {
+  return messages.filter((message, index) =>
+    !(message.role === "ASSISTANT" && message.body.includes(TRIAL_LINK)) &&
+    !(message.role === "USER" && messages[index + 1]?.role === "ASSISTANT" && messages[index + 1]!.body.includes(TRIAL_LINK)));
+}
+
 function restoreSearchState(value: unknown): GuestSearchState | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const state = value as Record<string, unknown>;
@@ -299,11 +322,15 @@ export function decideGuestHandoff(input: {
   const foreign = Boolean(owner?.targetUserId && owner.targetUserId !== input.userId);
   const saved = foreign ? null : restoreGuestConversation(input.raw, input.marketId);
   const guestOnScreen = input.cameFromGuest && input.localMessages?.length ? input.localMessages : null;
-  const messages = guestOnScreen ?? (saved?.messages.length ? saved.messages : null);
+  const found = guestOnScreen ?? (saved?.messages.length ? saved.messages : null);
+  const messages = found && withoutTrialLinks(found);
+  if (messages && !messages.length) return { kind: "NONE", clearStored: true };
   if (messages) return { kind: "CAPTURE", messages, saved };
   if (owner && !foreign && owner.messages > 0 && owner.marketId && owner.marketId !== input.marketId) {
     const earlier = restoreGuestConversation(input.raw, owner.marketId);
     if (!earlier?.messages.length) return { kind: "MARKET_CHANGED" };
+    earlier.messages = withoutTrialLinks(earlier.messages);
+    if (!earlier.messages.length) return { kind: "NONE", clearStored: true };
     const pending = earlier.authIntent
       ? earlier.messages.find((message) => message.id === earlier.authIntent!.messageId && message.role === "USER")?.body
       : undefined;

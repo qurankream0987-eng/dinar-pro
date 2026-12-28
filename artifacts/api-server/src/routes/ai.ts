@@ -1,4 +1,5 @@
 import { trialEntryTurn } from "../ai/demo-market-turn";
+import { withoutEndedTrialLinks } from "../lib/trial-accounts";
 import { recordListingView } from "../lib/listing-views";
 import { quickSellEnabled, sellerBrand } from "../ai/quick-sell";
 import { countAr } from "../lib/arabic-count";
@@ -2053,6 +2054,19 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
     throw fail(400, "رسائل المحادثة غير صالحة");
 
   const safeMessages = sanitizeGuestHandoffMessages(input.messages);
+  // The visitor's search cards: ids only, read again from this market before anything is stored.
+  const replies = new Set(safeMessages.filter((message) => message.actor === "ASSISTANT").map((message) => message.id));
+  const handedCards = (input.cards ?? []).filter((card, index, all) => replies.has(card.messageId) && all.findIndex((other) => other.messageId === card.messageId) === index);
+  const liveIds = new Set(
+    handedCards.length
+      ? (await searchMarketplaceListings(market, { search: "", allowedIds: [...new Set(handedCards.flatMap((card) => card.resourceIds))], viewerId: req.actor!.id, limit: 144 })).map((listing) => listing.id)
+      : [],
+  );
+  const cards = handedCards.flatMap((card) => {
+    const resourceIds = [...new Set(card.resourceIds)].filter((id) => liveIds.has(id));
+    const searchState = SearchStateSchema.safeParse(card.searchState);
+    return resourceIds.length ? [{ messageId: card.messageId, resourceIds, ...(searchState.success ? { searchState: searchState.data } : {}) }] : [];
+  });
   const result = await db.transaction(async (tx) => {
     const [newConversation] = await tx
       .insert(conversations)
@@ -2138,6 +2152,32 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
         if (inserted.length !== safeMessages.length)
           throw fail(409, "تعذر نقل الرسائل دون تكرار");
         importedRows = inserted;
+
+        for (const card of cards) {
+          const resultSetId = randomUUID();
+          // Earlier than anything this handoff adds after them: «الأول» means the listing the visitor chose, when there is one.
+          const createdAt = new Date(baseTime - 60_000 + inserted.findIndex((row) => row.id === card.messageId));
+          await tx.insert(aiResultSets).values({
+            id: resultSetId,
+            conversationId: conversation.id,
+            marketId: market.id,
+            messageId: card.messageId,
+            query: card.searchState ?? { search: "", filters: [] },
+            resourceIds: card.resourceIds,
+            expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            createdAt,
+          });
+          await tx.insert(aiUiBlocks).values({
+            id: randomUUID(),
+            conversationId: conversation.id,
+            messageId: card.messageId,
+            blockType: "LISTING_RESULTS",
+            version: 1,
+            payload: { resultSetId, resourceIds: card.resourceIds, ...(card.searchState ? { searchState: card.searchState } : {}) },
+            ordinal: 0,
+            createdAt,
+          });
+        }
 
         const firstUserMessage = safeMessages.find(
           (message) => message.actor === "USER",
@@ -2283,6 +2323,14 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
       continuationStatus: handoffContinuationStatus(continuationRow),
     };
   });
+  const blocksByMessage = cards.length
+    ? await freshBlocksForConversation(
+        result.conversation.id,
+        market,
+        await db.select().from(aiUiBlocks).where(eq(aiUiBlocks.conversationId, result.conversation.id)).orderBy(aiUiBlocks.ordinal),
+        req.actor!.id,
+      )
+    : new Map<string, any[]>();
 
   res
     .status(result.created ? 201 : 200)
@@ -2294,7 +2342,7 @@ router.post("/ai/conversations/guest-handoff", requireAuth, async (req, res): Pr
           actor: row.actor,
           body: row.body,
           createdAt: row.createdAt.toISOString(),
-          blocks: [],
+          blocks: blocksByMessage.get(row.id) ?? [],
         })),
         continuationStatus: result.continuationStatus,
       }),
@@ -2405,7 +2453,7 @@ router.get("/ai/conversations/:id", requireAuth, async (req, res) => {
         return {
           id: row.id,
           actor: row.actor,
-          body: row.body,
+          body: row.actor === "ASSISTANT" ? withoutEndedTrialLinks(row.body, row.createdAt) : row.body,
           createdAt: row.createdAt.toISOString(),
           blocks: blocksByMessage.get(row.id) ?? [],
           ...(row.actor === "USER" && ["pending", "completed", "failed", "uncertain"].includes(String(row.metadata.turnStatus))

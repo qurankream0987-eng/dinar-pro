@@ -305,6 +305,8 @@ test("negotiation: every view composes; amounts carry their own test ids; gold m
   const list = render(negotiationSurface(views[7] as never));
   assert.equal(count(list, 'data-testid="negotiation-item"'), 2);
   assert.ok(list.includes("negotiation-accept-1") && list.includes("negotiation-reject-1") && !list.includes("negotiation-accept-2"));
+  const waiting = render(negotiationSurface({ view: "LIST", role: "BUYER", items: [{ negotiationId: "n", title: "كرسي", role: "BUYER", status: "COUNTERED", currency: "JOD", listedPrice: "12", offerAmount: "8", counterAmount: "10" }] } as never));
+  assert.ok(waiting.includes("negotiation-accept-1") && waiting.includes("negotiation-reject-1"), "a counter to the buyer is answered from the list");
   assert.equal(count(render(negotiationSurface(views[5] as never), false), "<button"), 0, "an older card offers nothing");
 });
 

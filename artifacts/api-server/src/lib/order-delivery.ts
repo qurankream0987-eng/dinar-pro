@@ -12,7 +12,7 @@
  */
 import { areaIn } from "../ai/places";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, notInArray, sql } from "drizzle-orm";
 import { aiResultSets, connectTools, conversations, db, dealPaymentAgreements, driverProfiles, markets, offers, orderDeliveries, orders, transactionLocations, users, type DeliveryPlace } from "@workspace/db";
 import { callConnectTool, confirmToolCall } from "../connect/api-connector";
 import { SLOT_LABELS, slotOf, type ConnectCapabilityProfile } from "../connect/capability-profile";
@@ -538,9 +538,15 @@ function jobView(row: Row, order: Order) {
   };
 }
 
+/**
+ * Nothing is left for the driver, whoever ended it. The seller's own word («تم البيع بدون رمز») is not here: the
+ * driver may still be on the way and needs the address.
+ */
+const NOTHING_TO_CARRY = ["BUYER_CONFIRMED", "COMPLETED", "CANCELLED", "RESOLVED"];
+
 export async function driverJobs(driverId: string, marketId: string) {
   const rows = await db.select({ row: orderDeliveries, order: orders }).from(orderDeliveries).innerJoin(orders, eq(orders.id, orderDeliveries.orderId))
-    .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, marketId), sql`(${orderDeliveries.status} IN ('ACCEPTED','ON_THE_WAY') OR (${orderDeliveries.status} = 'REQUESTED' AND ${orderDeliveries.createdAt} > now() - interval '30 minutes'))`))
+    .where(and(eq(orderDeliveries.driverId, driverId), eq(orderDeliveries.marketId, marketId), notInArray(orders.status, NOTHING_TO_CARRY), sql`(${orderDeliveries.status} IN ('ACCEPTED','ON_THE_WAY') OR (${orderDeliveries.status} = 'REQUESTED' AND ${orderDeliveries.createdAt} > now() - interval '30 minutes'))`))
     .orderBy(sql`(${orderDeliveries.status} = 'REQUESTED') desc, ${orderDeliveries.createdAt}`).limit(20);
   return { jobs: rows.map(({ row, order }) => jobView(row, order)) };
 }

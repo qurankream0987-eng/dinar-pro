@@ -201,6 +201,19 @@ await test("OD-02 already paid by CliQ: the driver's code completes it with no f
   assert.equal((await get(`/direct-orders/${id}`, buyer!)).data.status, "COMPLETED");
 });
 
+await test("OD-02b the driver's list: kept on the seller's word alone, gone once the order is over", async () => {
+  const id = await live("DELIVERY");
+  await post(`/direct-orders/${id}/carrier`, { option: `d:${first}` }, seller!);
+  const jobs = async () => (await get("/delivery-jobs", driver!)).data.jobs as { id: string; status: string; dropoff: { details: string | null } }[];
+  const job = `/delivery-jobs/${(await jobs())[0]!.id}`;
+  await post(job, { action: "ACCEPT" }, driver!);
+  await post(job, { action: "ON_THE_WAY" }, driver!);
+  assert.equal((await post(`/orders/${id}/sold-without-code`, {}, seller!)).data.status, "SELLER_MARKED_DELIVERED");
+  assert.deepEqual((await jobs()).map((item) => [item.status, item.dropoff.details]), [["ON_THE_WAY", ADDRESS.details]], "still on the way, with the address");
+  await db.update(orders).set({ status: "RESOLVED" }).where(eq(orders.id, id));
+  assert.equal((await jobs()).length, 0, "an order that ended leaves nothing on the driver's screen");
+});
+
 await test("OD-03 a refusal or silence frees the order; a collected listing is brought to the buyer at their cost", async () => {
   const id = await live("PICKUP");
   assert.equal((await get(`/direct-orders/${id}/carriers`, seller!)).status, 409);

@@ -20,6 +20,7 @@ import {
   openGuestDraft,
   earlierGuestTopics,
   GUEST_HANDOFF_KEY,
+  guestHandoffCards,
   guestHandoffMessages,
   isFinalHandoffRejection,
   isSafeGuestHandoffText,
@@ -448,7 +449,8 @@ export default function AiPage() {
     for (let index = messages.length - 1; index >= 0; index -= 1)
       for (const block of messages[index]!.blocks ?? []) {
         const listings = block.type === "LISTING_RESULTS" ? ((block.payload.listings ?? []) as Listing[]) : [];
-        if (listings.length)
+        const searched = block.type === "LISTING_RESULTS" ? (block.payload.searchState as { search?: string } | undefined)?.search : undefined;
+        if (listings.length || searched)
           return {
             key: String(block.payload.resultSetId ?? messages[index]!.id),
             search: (block.payload.searchState as { search?: string } | undefined)?.search || undefined,
@@ -2450,14 +2452,14 @@ export default function AiPage() {
     const epoch = requestEpoch.current;
     void (async () => {
       try {
+        const moved = guestHandoffMessages(handoff.messages, handoff.authIntent?.messageId);
+        const cards = guestHandoffCards(handoff.messages, moved.map((message) => message.id));
         const result = await createAiGuestHandoff({
           handoffId: handoff.handoffId,
           userId: handoff.targetUserId,
           marketId: handoff.marketId,
-          messages: guestHandoffMessages(
-            handoff.messages,
-            handoff.authIntent?.messageId,
-          ),
+          messages: moved,
+          ...(cards.length ? { cards } : {}),
           ...(openGuestDraft(handoff.messages) ? { draft: openGuestDraft(handoff.messages) } : {}),
           ...(handoff.authIntent
             ? {
@@ -3209,7 +3211,7 @@ export default function AiPage() {
                     {user && <DemandAlertStrip onOpen={runCommand} busy={streaming || !online} />}
                     {user ? <JassimBirdStrip /> : <JassimBirdGuestStrip />}
                 {/* One paid strip at most: the top bar or one shape of the shelf. It waits while the bird is out. */}
-                {adTurn.strip && !(user && stripWaiting) && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onNone={() => adTurn.onEmpty("STRIP")} />}
+                {adTurn.strip && (onScreen || !streaming) && !(user && stripWaiting) && <SponsoredStrip key={activeId ?? "guest"} conversationId={activeId ?? undefined} onScreen={onScreen} resultsHaveAd={onScreen?.hasAd} onNone={() => adTurn.onEmpty("STRIP")} />}
                 <div
                   ref={conversationViewportRef}
                   role="log"
@@ -3271,7 +3273,8 @@ export default function AiPage() {
                     ref={threadContentRef}
                     className="mx-auto flex w-full max-w-[960px] flex-col gap-6"
                   >
-                    {adTurn.hero && <HeroSponsored onScreen={onScreen} onEmpty={() => adTurn.onEmpty("HERO")} />}
+                    {/* The first answer decides what an ad may be about; until it arrives there is none. */}
+                    {adTurn.hero && (onScreen || !streaming) && <HeroSponsored onScreen={onScreen} onEmpty={() => adTurn.onEmpty("HERO")} />}
                     {hasOlderMessages && (
                       <button
                         type="button"

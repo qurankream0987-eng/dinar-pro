@@ -256,3 +256,70 @@ test("NS-08 the notice of an answer opens on the answer, for an acceptance and a
   await refuse("نعم");
   assert.match((await (await chat(other.cookie))("شو في جديد عندي؟")).body, /رفض البائع عرضك/u);
 });
+
+test("NS-09 a counter waiting among the buyer's other offers opens as its card, and every way of answering it works", async () => {
+  const owner = await account("بائع المكاتب");
+  const asker = await account("مشتري المكاتب");
+  await listing(owner.cookie, "مكتب دراسي", "12.000");
+  await listing(owner.cookie, "مصباح قراءة", "20.000");
+  const buy = await chat(asker.cookie);
+  await open(buy, "مصباح قراءة");
+  await buy("بعطيك 15 دينار بالمصباح");
+  await buy("نعم");
+  const offerAndCounter = async (offer: number, counter: number) => {
+    const say = await chat(asker.cookie);
+    await open(say, "مكتب دراسي");
+    await say(`بعطيك ${offer} دينار بالمكتب`);
+    await say("نعم");
+    const sell = await chat(owner.cookie);
+    const offers = await sell("شو في جديد عندي؟");
+    const at = (offers.n.items as any[]).findIndex((item) => String(item.title).startsWith("مكتب")) + 1;
+    await sell(`عرض مضاد ${counter}${at ? ` على رقم ${at}` : ""}`).then(async (review) => { if (review.n.view !== "REVIEW") { await sell(at === 1 ? "الأول" : "الثاني"); await sell(`عرض مضاد ${counter}`); } });
+    const written = await sell(`عرض مضاد ${counter}`);
+    assert.deepEqual([written.n.view, Number(written.n.proposedAmount)], ["REVIEW", counter], written.body);
+    assert.equal((await sell("نعم")).n.status, "COUNTERED");
+  };
+  const waiting = async () => (await send("/negotiations/awaiting", "GET", undefined, asker.cookie)).data;
+
+  await offerAndCounter(8, 10);
+  assert.deepEqual([(await waiting()).count, (await waiting()).latest.role], [1, "BUYER"]);
+  // The strip's button: the counter itself, with its amount, though another offer of theirs is open too.
+  const say = await chat(asker.cookie);
+  const card = await say("شو في جديد عندي؟");
+  assert.deepEqual([card.n.view, card.n.action, card.n.status, card.n.counterAmount], ["REVIEW", "ACCEPT_NEGOTIATION", "PENDING", "10.000"], card.body);
+  // The buyer's own list names the amount and keeps the decision on the row.
+  const mine = await say("عروض أسعاري");
+  assert.equal(mine.n.view, "LIST", mine.body);
+  assert.match(mine.body, /10\.000/u);
+  const row = (mine.n.items as any[]).findIndex((item) => item.status === "COUNTERED");
+  assert.deepEqual(mine.n.items[row].decisions.includes("ACCEPT"), true);
+  const refused = await say(row === 0 ? "ارفض الأول" : "ارفض الثاني");
+  assert.equal(refused.n.action, "REJECT_NEGOTIATION", refused.body);
+  await say("إلغاء");
+  // A named amount is accepted only when it is the one on the table; nothing starts a search.
+  const wrong = await say("أقبل العرض المضاد بـ9");
+  assert.match(wrong.body, /10\.000/u);
+  assert.equal((await waiting()).count, 1);
+  for (const words of ["أقبل العرض المضاد بـ10", "اقبل العرض المقابل", "أقبل العرض بـ10 دنانير"]) {
+    const review = await (await chat(asker.cookie))(words);
+    assert.deepEqual([review.n.view, review.n.action], ["REVIEW", "ACCEPT_NEGOTIATION"], `${words}: ${review.body}`);
+  }
+  // «قبول» answers the card, also after the conversation asked something in between.
+  const plain = await chat(asker.cookie);
+  await plain("عروض أسعاري");
+  const review = await plain("قبول");
+  assert.deepEqual([review.n.view, review.n.action], ["REVIEW", "ACCEPT_NEGOTIATION"], review.body);
+  assert.equal((await waiting()).count, 1);
+  const agreed = await plain("قبول");
+  assert.deepEqual([agreed.n.status, agreed.n.agreedAmount], ["ACCEPTED", "10.000"], agreed.body);
+  assert.equal((await waiting()).count, 0);
+});
+
+test("NS-10 the example amount fits the listing's own price", async () => {
+  const asker = await account("مشتري الكتب");
+  const buy = await chat(asker.cookie);
+  await open(buy, "مصباح قراءة");
+  const asked = await buy("بدي أتفاوض على السعر");
+  assert.match(asked.body, /اعرض على البائع 18/u);
+  assert.doesNotMatch(asked.body, /85/u);
+});

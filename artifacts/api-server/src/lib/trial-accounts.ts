@@ -88,6 +88,12 @@ export async function trialSignInLinks(origin: string, now = new Date(), env: En
   });
 }
 
+/** A stored reply keeps no sign-in link that has ended: it says how to get new ones. */
+export const withoutEndedTrialLinks = (body: string, sentAt: Date, now = new Date()) =>
+  body.includes("/api/auth/trial/") && now.getTime() - sentAt.getTime() >= LINK_MS
+    ? "انتهت روابط حسابات التجربة هذه. لروابط جديدة اكتب «أعطني حسابات التجربة»."
+    : body;
+
 /** Whose link this is, or nothing when it is unknown or has ended. */
 export async function trialLinkPerson(token: string, now = new Date(), env: Env = process.env): Promise<typeof users.$inferSelect | undefined> {
   if (!sandboxPaymentsEnabled(env)) return undefined;

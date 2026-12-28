@@ -159,4 +159,8 @@ test("an earlier price offer takes its state from the server's re-read, and noth
   assert.equal(read[2], local[2]);
   assert.equal(withOfferStates(local, [makeMsg({ id: "a", blocks: offer("PENDING") })]), local);
   assert.equal(withOfferStates(local, undefined), local);
+  // The receipt under the card is the same step: read again with it.
+  const receipt = (lifecycle: string) => [{ action: "SEND_NEGOTIATION_OFFER", lifecycle, title: lifecycle }] as never;
+  const waiting = [makeMsg({ id: "a", receipts: receipt("REQUIRES_CONFIRMATION") })];
+  assert.equal(withOfferStates(waiting, [makeMsg({ id: "a", receipts: receipt("SUCCEEDED") })])[0]!.receipts![0]!.lifecycle, "SUCCEEDED");
 });

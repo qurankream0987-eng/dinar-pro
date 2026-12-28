@@ -326,12 +326,12 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
   const contextCategory =
     input.categoryId ??
     (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? (await conversationAdContext(input.viewerId, input.conversationId)) ?? (await shownCategory(input.market.id, input.shownIds)) : undefined);
-  // With results on screen every space is about them: the thing searched for, or its category. «أخرى» is
-  // no category at all (a bicycle is not beside an office chair), so there only the words count.
+  // With words searched for, every space is about that thing (headphones are no answer to a laptop). Results
+  // with no words follow their category; «أخرى» is no category at all, so nothing is shown there.
   const looking = words.length > 0 || Boolean(input.resultsOnScreen);
-  const resultsCategory = looking && !(words.length && input.placement === "TOP_BAR") ? contextCategory ?? (await shownCategory(input.market.id, input.shownIds)) : undefined;
+  const resultsCategory = looking && !words.length ? contextCategory ?? (await shownCategory(input.market.id, input.shownIds)) : undefined;
   const related = (categoryId: string | undefined, title: string) =>
-    (Boolean(resultsCategory) && resultsCategory !== "other" && categoryId === resultsCategory) || (words.length > 0 && titleRole(normalizeSearch(title), words) === "ITEM");
+    words.length ? titleRole(normalizeSearch(title), words) === "ITEM" : Boolean(resultsCategory) && resultsCategory !== "other" && categoryId === resultsCategory;
   input = { ...input, categoryId: looking && input.placement !== "CATEGORY_SPONSORSHIP" ? undefined : contextCategory };
   if (!jassimAdsEnabled() || !isSponsoredServingEnabled()) return { cards: [], reason: "DISABLED" };
   // A category sponsor is shown only to a viewer who is in that category; with no category in view

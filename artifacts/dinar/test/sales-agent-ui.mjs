@@ -117,6 +117,33 @@ try {
   await shop.getByText(/قبل البائع عرضك/u).first().waitFor({ timeout: 45_000 });
   await shot(shop, "4c-notice");
   steps.push("a passed offer was reviewed again and sent, and the notice opened on the seller's answer");
+
+  // A counter: the seller sees the amount before sending, the buyer opens the notice and answers with a button.
+  const other = searcher.page;
+  await searcher.newConversation();
+  await searcher.say(`ابحث عن ${env.SA_PLAIN}`);
+  await searcher.say("بدي أقدم عرض 80 دينار على الأول");
+  await other.getByText("عرض السعر بانتظار تأكيدك").first().waitFor({ timeout: 45_000 }).catch(() => {});
+  await searcher.say("أؤكد");
+  await other.getByText("أُرسل عرضك للبائع").first().waitFor();
+  await other.locator('[data-testid="action-receipt"][data-lifecycle="REQUIRES_CONFIRMATION"]').first().waitFor({ state: "detached", timeout: 15_000 });
+  await seller.newConversation();
+  await seller.say("شو في جديد عندي؟");
+  await seller.say("عرض مضاد 85");
+  assert.match(await page.getByTestId("negotiation-proposed").last().innerText(), /85/u);
+  await shot(page, "4d-counter-review");
+  await seller.say("نعم");
+  await other.goto(`${webBase}/ai?openSurface=offers`);
+  await other.getByTestId("negotiation-confirm").waitFor({ timeout: 45_000 });
+  assert.match(await other.getByTestId("negotiation-counter").last().innerText(), /85/u);
+  assert.equal(await other.getByTestId("negotiation-decline").count(), 1);
+  await shot(other, "4e-counter-card");
+  await searcher.say("عروض أسعاري");
+  // The only offer: its card opens straight away.
+  await other.getByTestId("negotiation-confirm").last().waitFor({ timeout: 45_000 });
+  await other.getByTestId("negotiation-confirm").last().click();
+  await other.getByText("تم الاتفاق على السعر بعد التحقق").first().waitFor({ timeout: 45_000 });
+  steps.push("a counter was answered with a button, from its own card");
 } catch (error) {
   failure = String(error?.stack ?? error).slice(0, 2000);
   for (const [label, target] of Object.entries(pages)) await target.screenshot({ path: `${env.SA_SHOTS}/failure-${label}.png` }).catch(() => {});

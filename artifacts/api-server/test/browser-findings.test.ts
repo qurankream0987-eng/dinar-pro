@@ -15,6 +15,7 @@ import { addDemoMarket } from "../src/lib/demo-market";
 import { titleRole } from "../src/lib/arabic-search-terms";
 import { connectJoinIntent, connectStoreSection } from "../src/ai/connect-merchant-turn";
 import { placeLine } from "../src/ai/places";
+import { withoutEndedTrialLinks } from "../src/lib/trial-accounts";
 import { effortFor } from "../src/ai/model-tier";
 
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
@@ -102,6 +103,36 @@ test("BF-08 «بدي أشتريها» is the thing on screen and «احكيلي 
   const bought = await say("بدي أشتريها");
   assert.match(bought, /هذه بطاقة طلبك/u, bought.slice(0, 900));
   assert.doesNotMatch(bought, /لا يوجد «/u);
+});
+
+test("BF-13 a visitor's search card enters the account with the conversation, from live listings only, once", async () => {
+  const found = await guest("ابحث عن سماعات");
+  const buyer = await newBuyer();
+  const [asked, reply] = [randomUUID(), randomUUID()];
+  const [real] = found.context.resourceIds;
+  const body = {
+    handoffId: randomUUID(), userId: buyer.data.user.id, marketId: "JO",
+    messages: [{ id: asked, actor: "USER", body: "ابحث عن سماعات" }, { id: reply, actor: "ASSISTANT", body: "وجدت نتائج" }],
+    cards: [{ messageId: reply, resourceIds: [real, "no-such-listing"], searchState: { search: "سماعات", filters: [] } }, { messageId: asked, resourceIds: [real] }],
+  };
+  const moved = await request("/ai/conversations/guest-handoff", "POST", body, buyer.cookie);
+  assert.equal(moved.status, 201, moved.raw);
+  const shown = (messages: any[]) => messages.map((row) => (row.blocks ?? []).map((block: any) => block.payload.listings.map((item: any) => item.id)));
+  assert.deepEqual(shown(moved.data.messages), [[], [[real]]]);
+  assert.equal((await request("/ai/conversations/guest-handoff", "POST", body, buyer.cookie)).status, 200);
+  const read = await request(`/ai/conversations/${moved.data.conversation.id}`, "GET", undefined, buyer.cookie);
+  assert.deepEqual(shown(read.data.messages), [[], [[real]]]);
+  // The card is the conversation's own result: «الأول» is the listing it shows.
+  const opened = await request(`/ai/conversations/${moved.data.conversation.id}/turns`, "POST", { message: "احكيلي أكثر عن الأول" }, buyer.cookie);
+  assert.match(opened.raw, new RegExp(`"resourceIds":\\["${real}"\\]`, "u"), opened.raw.slice(0, 600));
+});
+
+test("BF-14 a stored reply keeps no sign-in link that has ended", () => {
+  const body = "- [ادخل كمشترٍ](https://example.test/api/auth/trial/abc)";
+  const at = new Date("2026-12-28T06:00:00Z");
+  assert.equal(withoutEndedTrialLinks(body, at, new Date("2026-12-28T06:30:00Z")), body);
+  assert.doesNotMatch(withoutEndedTrialLinks(body, at, new Date("2026-12-28T07:00:00Z")), /auth\/trial/u);
+  assert.equal(withoutEndedTrialLinks("مرحبا", at, new Date("2027-12-28T07:00:00Z")), "مرحبا");
 });
 
 test("BF-09 a place names its city once", () => {
@@ -194,6 +225,15 @@ test("BF-12 with results on screen every ad space is about them; «أخرى» is
     assert.ok(!shown.some((id: string) => ["demo-market-bike", "demo-market-camera"].includes(id)), `${slot}: ${shown}`);
   }
   assert.ok((await ads("HERO", q("دراجة", "demo-market-sofa"))).includes("demo-market-bike"), "the thing searched for");
+  // The same category is not the same thing: an ad for another kind of goods is no answer to the words.
+  const [camera] = await db.select().from(offers).where(eq(offers.id, "demo-market-camera"));
+  const category = (camera!.data as { categoryId?: string }).categoryId;
+  const [sofa] = await db.select().from(offers).where(eq(offers.id, "demo-market-sofa"));
+  await db.update(offers).set({ data: { ...(sofa!.data as object), categoryId: category } as never }).where(eq(offers.id, sofa!.id));
+  for (const slot of ["HERO", "SIDEBAR"]) assert.deepEqual(await ads(slot, q("كنبة", "demo-market-sofa")), [], slot);
+  await db.update(offers).set({ data: sofa!.data }).where(eq(offers.id, sofa!.id));
+  // A search that found nothing gets no unrelated ad either.
+  assert.deepEqual(await ads("HERO", `&q=${encodeURIComponent("طيارة ورقية")}`), []);
   // An office chair and a bicycle both filed under «أخرى» are still unrelated.
   const [bike] = await db.select().from(offers).where(eq(offers.id, "demo-market-bike"));
   const [chair] = await db.select().from(offers).where(eq(offers.id, "demo-market-chair"));
