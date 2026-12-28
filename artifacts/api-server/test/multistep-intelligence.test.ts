@@ -24,6 +24,7 @@ import {
   LIVE_PROVIDER_STATUS,
   MODEL_TOOL_CAPABILITIES,
 } from "../src/ai/capability-registry";
+import { comparisonRequest } from "../src/ai/buyer-turn";
 import { marketFor } from "../src/lib/markets";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 
@@ -318,7 +319,7 @@ await test("MS-01b a comparison finds the latest results by itself, and with non
 
 await test("MS-01c a request for advice is the model's to answer, with the search as its tool; without the model the fixed help stands", async () => {
   const user = await conversationFor(7);
-  const texts = ["أنا محتار أبي أشتري جوال", `بدي جوال ${run}، شو الأنسب للتصوير؟`, "انصحني"];
+  const texts = ["أنا محتار أبي أشتري جوال", `بدي جوال ${run}، شو الأنسب للتصوير؟`, "انصحني", "قارن لي بين أول عرضين وقل لي أيهما أفضل ولماذا"];
   for (const text of texts) {
     script.unshift({ key: text, reply: "للتصوير بكسل 7 أقوى، وريدمي نوت أوفر.", toolSequence: [{ name: "searchListings", arguments: { query: `جوال ${run}` } }] });
     toolSequenceCalls.delete(text);
@@ -330,6 +331,8 @@ await test("MS-01c a request for advice is the model's to answer, with the searc
   try {
     const quiet = await conversationFor(8);
     const fixed = await say(quiet.cookie, quiet.conv, "أنا محتار أبي أشتري جوال");
+    assert.deepEqual(comparisonRequest("قارن لي بين أول عرضين", 24), [1, 2]);
+    assert.deepEqual(comparisonRequest("قارن بين الأول والثاني", 24), [1, 2]);
     assert.equal(calls, 0);
     assert.match(fixed.body, /وش أهم شيء عندك/u);
   } finally { delete process.env.DINAR_ADVICE_BY_MODEL; }

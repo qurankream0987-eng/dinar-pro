@@ -1610,7 +1610,7 @@ export function overBudgetNote(message: string, listings: readonly { unitPrice?:
   return prices.every((price) => price > limit) ? `المعروض الآن فوق ${limit} التي ذكرتها.` : `بعضها فوق ${limit} التي ذكرتها؛ راجع السعر في كل بطاقة.`;
 }
 
-const ADVICE_WORD = /نصح|نصيح|ترشح|تختار|راي|رأي|^(?:شو|ايش|وش|ماذا|ايهم|ايهما|اي|واحد|واحده|وحده|ال)?(?:افضل|احسن|انسب)?$|^(?:طيب|برايك|فيهم|منهم|بينهم|فيها|منها)$/u;
+const ADVICE_WORD = /نصح|قارن|نصيح|ترشح|تختار|راي|رأي|^و?(?:شو|ايش|وش|ماذا|ايهم|ايهما|اي|واحد|واحده|وحده|ال)?(?:افضل|احسن|انسب)?$|^و?(?:طيب|برايك|فيهم|منهم|بينهم|فيها|منها|بين|اول|ثاني|عرضين|منتجين|خيارين|اثنين|قل|قلي|لماذا|ليش|ليه)$/u;
 function answersNeed(message: string, listings: readonly { title: string; category?: string | null }[]) {
   const wanted = needTokens(message.replace(/[\d٠-٩]+/gu, " ")).filter((word) => word.length > 2 && !word.startsWith("لل"));
   // «انصحني», «أيهم أفضل؟»: no item is named, so what the conversation is about stands.
