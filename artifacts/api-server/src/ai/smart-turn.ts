@@ -2027,15 +2027,16 @@ const LIST_NUMBER = /^(\s*)\d{1,2}(?=[.)\-]\s)/u;
  * The model's answer to a search is not thrown away for one sentence: a sentence with a number the card does not
  * carry is left out, and the rest is kept under the same rules as before. How many results there are may be said.
  */
-export function keptModelProse(text: string | undefined, feedback: NonNullable<ModelContext["toolFeedback"]>, card: readonly { title: string; unitPrice: string | null }[]): string | undefined {
-  const whole = cardBoundModelProse(text, feedback, card);
+export function keptModelProse(text: string | undefined, feedback: NonNullable<ModelContext["toolFeedback"]>, card: readonly object[], /** What else the card shows, such as a comparison's rows. */ shown?: object): string | undefined {
+  const facts = shown ? [...card, shown] : card;
+  const whole = cardBoundModelProse(text, feedback, facts);
   if (whole || !text?.trim() || text.trim() === GROUNDED_READ_ANSWER || claimsCompletedAction(text)) return whole;
   // A sentence about something that is not in the card spoils its neighbours too: «وهو أفضل» would point elsewhere.
   if (!boundToTitles(text, feedback, card, true)) return undefined;
   const count = new RegExp(`(?<![\\d.,])${card.length}(?![\\d.,])(?!\\s*(?:دينار|دنانير|ريال|درهم|jod|usd|\\$))`, "iu");
   const kept = sentencesOf(text.trim()).filter((sentence) => {
     const plain = foldCurrencyDigits(sentence).replace(LIST_NUMBER, "$1").replace(count, " ");
-    return !/\d/u.test(plain) || numbersOnCard(plain, card);
+    return !/\d/u.test(plain) || numbersOnCard(plain, facts);
   }).join("").replace(/\n{3,}/gu, "\n\n").trim();
   return kept && !claimsCompletedAction(kept) ? boundToTitles(kept, feedback, card, true)?.slice(0, 1600) : undefined;
 }
@@ -2459,9 +2460,6 @@ export async function executeModelFallback(
             modelToolDefinitions(toolContext, toolRoles).filter((tool) => isSafeReadOnlyTool(tool.name))
           : [...relevantTools(modelToolDefinitions(toolContext, toolRoles), input.message, context.history), ...(webSearchEnabled() && input.actorId ? [SEARCH_WEB_TOOL] : []), ...(placesEnabled(input.market.id) && asksForPlace(input.message) ? [FIND_PLACES_TOOL] : [])]
         : [];
-    // Nothing found yet in this conversation: there is nothing to compare until a search returns something.
-    const compareTool = availableTools.find((tool) => tool.name === COMPARE_TOOL);
-    const comparable = Boolean(context.results?.length);
     if (agentLoop)
       logger.info({ event: "dinar_ai_agent_loop", conversationId: input.conversationId, tools: availableTools.map((tool) => tool.name) }, "read-only agent loop active");
     const loopContext: ModelContext = {
@@ -2469,7 +2467,7 @@ export async function executeModelFallback(
       reasoningEffort: input.reasoningEffort,
       // Outside LEGACY the model may restate a DINAR request in DINAR's own words (routing-mode.ts).
       canonicalRequests: aiRoutingMode() !== "LEGACY",
-      modelTools: comparable ? availableTools : availableTools.filter((tool) => tool !== compareTool),
+      modelTools: availableTools,
       ...(bareGreeting ? { conversationMemory: undefined } : {}),
       toolFeedback,
     };
@@ -2604,7 +2602,6 @@ export async function executeModelFallback(
         if (result.kind === "SURFACE" && result.surface === "COMPARISON")
           lastComparisonResult = result;
         if (result.kind === "SEARCH") {
-          if (result.listings.length > 1 && compareTool && loopContext.modelTools?.length && !loopContext.modelTools.includes(compareTool)) loopContext.modelTools = [...loopContext.modelTools, compareTool];
           lastSearchResult = result;
           lastResourceResult = undefined;
           lastComparisonResult = undefined;
@@ -2790,12 +2787,21 @@ export async function executeModelFallback(
       version: 1,
       result: usageNote ? withModelToolNote(lastPreparedResult, usageNote) : lastPreparedResult,
     };
-  if (lastComparisonResult)
+  if (lastComparisonResult) {
+    // «أيهما أفضل ولماذا؟»: the table is DINAR's own; what the model says about it stands above it under the
+    // same rules as an answer to a search. The fixed sentence is for when nothing of it can stand.
+    const compared = lastComparisonResult.comparison as { listings?: object[]; rows?: unknown; highlights?: unknown } | undefined;
+    const said = outcome.replyFiltered || !compared?.listings?.length
+      ? undefined
+      : keptModelProse(outcome.turn.conversationalReply, toolFeedback, compared.listings, { rows: compared.rows, highlights: compared.highlights });
+    logger.info({ event: "dinar_comparison_prose", conversationId: input.conversationId, kept: Boolean(said) }, "comparison prose resolved");
+    const answered = said ? { ...lastComparisonResult, prompt: said } : lastComparisonResult;
     return {
       tool: "compareListings",
       version: 1,
-      result: usageNote ? withModelToolNote(lastComparisonResult, usageNote) : lastComparisonResult,
+      result: usageNote ? withModelToolNote(answered, usageNote) : answered,
     };
+  }
   // A read was refused because its target is gone: never let the model answer from the
   // earlier snapshot or a guess, even when an earlier read in the same turn succeeded.
   if (lastRejectedReadCode === "TARGET_UNAVAILABLE") {

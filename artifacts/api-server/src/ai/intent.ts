@@ -211,8 +211,13 @@ export function surfaceIntent(message: string): string | undefined {
   // what others sell; «للبيع» there describes the listings, never the user's own item.
   const leadingDiscoveryVerb =
     /^(?:(?:يا\s+)?(?:جاسم|دينار)\s+)?(?:راويني|وريني|ورني|ورجيني|فرجيني|شوفلي|شوف\s+لي|ابحث(?:\s+لي)?|دور(?:\s+لي)?|دورلي|هاتلي|جيبلي)\s+/u.test(folded);
+  // «اعرض السماعات», «اعرض الجوالات المتوفرة»: the things by name, no price and no «للبيع», asks to see them.
+  const showsKind =
+    /^(?:(?:يا\s+)?(?:جاسم|دينار)\s+)?اعرض\s+ال\S{3,}/u.test(folded) &&
+    !/[0-9٠-٩]|للبيع|للايجار|للاجار|(?:^|\s)(?:بسعر|سعره|سعرها|سعرهم|عندي|تبعي|تبعتي|خاصتي)(?:\s|$)/u.test(folded);
   if (
     !showsWhatIsOnScreen &&
+    !showsKind &&
     !leadingDiscoveryVerb &&
     // «اعرض المستعمل فقط», «اعرض الأرخص»: showing the current results, not offering something.
     /ابيع|للبيع|انشر.*عرض|اعرض(?!\s+(?:لي\s+)?(?:ال)?(?:مستعمل[ةه]?|مستخدم[ةه]?|جديد[ةه]?|ارخص|أرخص|اغلى|اغلي|أغلى|نتائج|الكل|كل\s+النتائج|موقع|طلب|طلبي|طلباتي|حال[ةه]|سل[ةه]|سلتي|تفاصيل|معلومات|فاتور[ةه]|مسار|تتبع|متابع[ةه])(?:\s|$))|(?:عندي|لدي|املك).*(?:للايجار|للاجار)|(?:^|\s)(?:اريد\s+)?(?:اقدم|اوفر)\s+(?:خدمة|خدمتي)(?=\s|$)/.test(

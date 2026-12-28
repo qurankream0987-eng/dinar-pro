@@ -676,7 +676,7 @@ export const aiToolRegistry: Record<string, ToolDefinition> = {
     modelDefinition: {
       name: "compareListings",
       description:
-        "Compare two to six positions (1-based) from a result set returned by searchListings in this conversation. Values come from DINAR's live records; unknown seller values are never inferred. Leave resultSetId out for the latest results.",
+        "Compare two to six positions (1-based) from a result set returned by searchListings in this conversation. Values come from DINAR's live records; unknown seller values are never inferred. Leave resultSetId out for the latest results; with no results yet, search first.",
       parameters: {
         type: "object",
         properties: {

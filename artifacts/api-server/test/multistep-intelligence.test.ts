@@ -298,19 +298,22 @@ await test("MS-01 «ماذا تستطيع أن تفعل لي؟» is answered fro
   assert.ok(sellerCatalog.available.some((row: any) => row.name === "readSellerDues"), "a seller is offered seller dues");
 });
 
-await test("MS-01b a comparison is offered once there is something to compare, and finds the latest results by itself", async () => {
+await test("MS-01b a comparison finds the latest results by itself, and with none it says what it needs", async () => {
   const user = await conversationFor(5);
-  script.unshift({ key: "قارن لي بكسل وريدمي", reply: "بكسل 7 أقوى بالكاميرا.", toolSequence: [
+  script.unshift({ key: "قارن لي بكسل وريدمي", reply: "بكسل 7 أقوى بالكاميرا بسعر 180. ريدمي نوت أوفر بسعر 120. الفرق بينهما 61 دينار.", toolSequence: [
     { name: "searchListings", arguments: { query: `جوال ${run}` } },
     { name: "compareListings", arguments: { resultSetId: "latest", positions: [1, 2, 2] } },
   ] });
-  await say(user.cookie, user.conv, "قارن لي بكسل وريدمي");
+  const compared = await say(user.cookie, user.conv, "قارن لي بكسل وريدمي");
+  assert.equal(compared.payload.surface, "COMPARISON");
+  assert.equal(compared.body.trim(), "بكسل 7 أقوى بالكاميرا بسعر 180. ريدمي نوت أوفر بسعر 120.", "the model's answer stands above the table; a number of its own does not");
   assert.deepEqual(succeeded(lastFeedback), ["searchListings", "compareListings"], lastFeedbackRaw.slice(0, 600));
   const empty = await conversationFor(6);
-  script.unshift({ key: "قارن لي شيئين", reply: "MODEL_PROSE", toolSequence: [] });
+  script.unshift({ key: "قارن لي شيئين", reply: "MODEL_PROSE", toolSequence: [{ name: "compareListings", arguments: { positions: [1, 2] } }] });
   await say(empty.cookie, empty.conv, "قارن لي شيئين");
-  assert.equal(observedToolNames.includes("compareListings"), false, "nothing to compare yet");
-  assert.ok(observedToolNames.includes("searchListings"));
+  const refused = lastFeedback.find((item) => item.tool === "compareListings");
+  assert.equal(refused?.status, "REJECTED");
+  assert.match(JSON.stringify(refused?.result), /Search first/u);
 });
 
 await test("MS-02 a coffee-business project: name, domain, then designer, as a bounded plan with honest external results", async () => {
