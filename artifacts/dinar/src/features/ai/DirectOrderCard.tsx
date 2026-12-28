@@ -27,6 +27,9 @@ type Fulfilment = "PICKUP" | "DELIVERY" | "SERVICE" | "DIGITAL";
 type OptionGroup = { id: string; label: string; selection: "SINGLE" | "MULTI"; min: number; max: number; values: { id: string; label: string; deltaMinor: number; available: boolean }[] };
 type FormData = {
   kind: "FORM";
+  /** One review: what the account knows is a line to check, and only what is missing is a field. */
+  quick?: boolean;
+  quantity?: number;
   listing: { id: string; title: string; imageUrl: string | null; sellerName: string; unitPriceMinor: number; agreedPrice: boolean; minQuantity: number; scale: number; currency: string; available: number | null; fulfilment: Fulfilment; pickupPlace: string | null; deliveryNote?: string | null; options: OptionGroup[] };
   payments: { code: Payment; label: string }[];
   phone: string | null;
@@ -107,7 +110,7 @@ export function DirectOrderForm({ listingId, cardRef }: { listingId: string; car
 function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardRef: string; another: boolean; onPlaced: (id: string) => void }) {
   const { listing } = data;
   const qc = useQueryClient();
-  const [quantity, setQuantity] = useState(listing.minQuantity);
+  const [quantity, setQuantity] = useState(data.quantity ?? listing.minQuantity);
   const [picked, setPicked] = useState<string[]>([]);
   const [method, setMethod] = useState<Payment>(data.method ?? data.payments[0]!.code);
   const [phone, setPhone] = useState(data.phone ?? "");
@@ -121,7 +124,9 @@ function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardR
   const service = listing.fulfilment === "SERVICE";
   const delivery = listing.fulfilment === "DELIVERY" || service;
   // Everything was saved from an earlier order: one line to check instead of a form to fill.
-  const [editing, setEditing] = useState(!(data.saved && data.phone && data.method && (!delivery || (data.place?.city && data.place.area && data.place.details))));
+  // With `quick` the account's own number and place are enough for that, and only the street is asked.
+  const streetOnly = Boolean(data.quick && delivery && data.place?.city && data.place.area && !data.place.details);
+  const [editing, setEditing] = useState(data.quick ? !(data.phone && (!delivery || (data.place?.city && data.place.area))) : !(data.saved && data.phone && data.method && (!delivery || (data.place?.city && data.place.area && data.place.details))));
   const max = listing.available ?? 1000;
   const extra = listing.options.flatMap((group) => group.values).reduce((sum, value) => sum + (picked.includes(value.id) ? value.deltaMinor : 0), 0);
   const total = (listing.unitPriceMinor + extra) * quantity;
@@ -134,7 +139,11 @@ function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardR
     });
   const submit = async () => {
     if (missing) return setError(`اختر من «${missing.label}» أولًا.`);
-    if (delivery && (city.trim().length < 2 || area.trim().length < 2 || details.trim().length < 3)) { setEditing(true); return setError("أكمل العنوان: المدينة والمنطقة والشارع."); };
+    if (delivery && (city.trim().length < 2 || area.trim().length < 2 || details.trim().length < 3)) {
+      if (streetOnly && !editing) return setError("اكتب الشارع والبناية.");
+      setEditing(true);
+      return setError("أكمل العنوان: المدينة والمنطقة والشارع.");
+    }
     if (phone.trim().length < 6) return setError("اكتب رقم هاتفك ليتواصل معك البائع.");
     setBusy(true);
     setError("");
@@ -215,16 +224,18 @@ function OrderForm({ data, cardRef, another, onPlaced }: { data: FormData; cardR
         ))}
       </fieldset>
       <Checkbox checked={remember} onChange={setRemember} testId="direct-order-remember">احفظ بياناتي لأطلب بضغطة واحدة في المرة القادمة</Checkbox>
-      </>) : (
+      </>) : (<>
         <div className="flex items-start justify-between gap-3 rounded-xl border border-border p-3 text-sm" data-testid="direct-order-saved">
           <p className="min-w-0 leading-6">
-            {delivery ? <>{[city, area, details].join("، ")}<br /></> : listing.fulfilment === "PICKUP" ? <>الاستلام من البائع{listing.pickupPlace ? `: ${listing.pickupPlace}` : ""}<br /></> : null}
+            {delivery ? <>{[city, area, ...(streetOnly ? [] : [details])].join("، ")}<br /></> : listing.fulfilment === "PICKUP" ? <>الاستلام من البائع{listing.pickupPlace ? `: ${listing.pickupPlace}` : ""}<br /></> : null}
             <span dir="ltr">{phone}</span><br />
             {data.payments.find((payment) => payment.code === method)?.label}
           </p>
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)} data-testid="direct-order-edit">تغيير</Button>
         </div>
-      )}
+        {streetOnly && <Field label="الشارع والبناية"><Input value={details} maxLength={300} autoComplete="street-address" onChange={(e) => setDetails(e.target.value)} data-testid="direct-order-details" /></Field>}
+        {data.quick && !data.saved && <Checkbox checked={remember} onChange={setRemember} testId="direct-order-remember">احفظ بياناتي لأطلب بضغطة واحدة في المرة القادمة</Checkbox>}
+      </>)}
       <div className="flex items-center justify-between border-t border-border pt-3">
         <span className="text-sm text-muted-foreground">المجموع</span>
         <span className="num text-lg font-bold" data-testid="direct-order-total">{formatMoney(total, listing.currency)}</span>

@@ -83,6 +83,42 @@ await test("DO-01 «شراء» in the chat opens the order card; words alone ord
   assert.equal((await request("/auth/me", "GET", undefined, buyer!.cookie)).data.directOrders, true);
 });
 
+await test("DO-13 quick buy: the card opens filled with the number said; «نعم» orders nothing", async () => {
+  process.env.DINAR_QUICK_BUY = "true";
+  try {
+    const id = await publish("مروحة", "PICKUP");
+    const started = await request("/ai/conversations", "POST", {}, buyer!.cookie);
+    const say = async (message: string) => {
+      const turn = await request(`/ai/conversations/${started.data.id}/turns`, "POST", { message }, buyer!.cookie);
+      const reply = turn.raw.split(/\r?\n/).filter((line) => line.startsWith("data:")).map((line) => JSON.parse(line.slice(5))).find((event) => event.type === "complete")?.assistantMessage;
+      assert.ok(reply, turn.raw.slice(0, 400));
+      return { body: reply.body as string, payload: reply.blocks.find((item: any) => item.type === "SURFACE")?.payload };
+    };
+    const count = async () => (await db.select().from(orders).where(eq(orders.buyerId, buyer!.id))).length;
+    const form = async (ref: string, who = buyer!) => (await request(`/direct-orders/form?listingId=${id}&ref=${ref}`, "GET", undefined, who.cookie)).data;
+    const before = await count();
+    await say(`ابحث عن مروحة ${TOKEN}`);
+    const card = await say("اشتري حبتين من الأول");
+    assert.equal(card.payload.surface, "CHECKOUT", card.body);
+    assert.equal(card.payload.resourceId, id);
+    const filled = await form(card.payload.resultSetId);
+    assert.equal(filled.quick, true);
+    assert.equal(filled.quantity, 2);
+    assert.ok(filled.phone, "the account's own number");
+    assert.equal((await form(card.payload.resultSetId, stranger!)).quantity, 1, "another account reads nothing of this card");
+    const more = await say("خليهم 3");
+    assert.equal(more.payload.surface, "CHECKOUT", more.body);
+    assert.equal((await form(more.payload.resultSetId)).quantity, 3);
+    assert.match((await say("نعم")).body, /أرسل الطلب إلى البائع/u);
+    assert.equal(await count(), before, "words order nothing");
+  } finally {
+    delete process.env.DINAR_QUICK_BUY;
+  }
+  const off = await publish("سجادة", "PICKUP");
+  const plain = await request(`/direct-orders/form?listingId=${off}&ref=${randomUUID()}`, "GET", undefined, buyer!.cookie);
+  assert.equal(plain.data.quick, undefined);
+});
+
 await test("DO-02 cash with the seller's delivery: private until accepted, no commission, both follow, code closes", async () => {
   const id = await publish("مصباح", "DELIVERY");
   const body = place(id, { address: ADDRESS });

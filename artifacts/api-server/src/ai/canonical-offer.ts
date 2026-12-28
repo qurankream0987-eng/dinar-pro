@@ -31,7 +31,7 @@ const fold = (text: string) =>
     .trim();
 
 /** «عشرة», «بعشرة», «وعشرين», «دينارين»: the number a word says, alone or behind an attached letter. */
-function wordNumber(word: string): number | undefined {
+export function wordNumber(word: string): number | undefined {
   if (/^\d+(?:\.\d+)?$/u.test(word)) return Number(word);
   const bare = [word, word.replace(/^[بلو]/u, "")];
   for (const item of bare) {
