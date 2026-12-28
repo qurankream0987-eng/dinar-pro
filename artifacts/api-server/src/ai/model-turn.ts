@@ -537,6 +537,8 @@ export type ModelContext = {
   operationState?: Record<string, unknown>;
   /** Server-resolved, permission-filtered registry definitions; never client supplied. */
   modelTools?: ModelToolDefinition[];
+  /** Longest answer in characters; a longer one is ended at its last whole sentence. */
+  maxReplyChars?: number;
   /** Bounded, sanitized results from canonical tools already executed in this turn. */
   toolFeedback?: Array<{ tool: string; status: string; result?: unknown; code?: string }>;
   /** Outside LEGACY: ask the model for a canonicalRequest (routing-mode.ts). */
@@ -1031,6 +1033,7 @@ export async function interpretWithModel(
   let retriesLeft = maxRetries;
   let call: ProposedToolCall | "TIMEOUT" | undefined;
   let progress: AnswerProgress = {};
+  let longEnough = false;
   const turnSignal = currentTurnSignal();
   while (call === undefined) {
     if (turnSignal?.aborted) throw new TurnCancelledError();
@@ -1060,7 +1063,8 @@ export async function interpretWithModel(
             let grewAt = Date.now();
             stall = setInterval(() => {
               const visible = extractReplyDraft(progress.arguments ?? "")?.length ?? 0;
-              if (visible > seen) { seen = visible; grewAt = Date.now(); }
+              if (context.maxReplyChars && visible > context.maxReplyChars && unfinishedAnswer(progress.arguments, true)) { longEnough = true; resolve("TIMEOUT"); }
+              else if (visible > seen) { seen = visible; grewAt = Date.now(); }
               else if (seen && Date.now() - grewAt >= STALLED_ANSWER_MS && unfinishedAnswer(progress.arguments)) resolve("TIMEOUT");
             }, 500);
           }
@@ -1080,6 +1084,7 @@ export async function interpretWithModel(
           ...(progress.firstTextAt ? { firstTokenMs: progress.firstTextAt - attemptStartedAt } : {}),
           writtenChars: progress.arguments?.length ?? 0,
           visibleChars: extractReplyDraft(progress.arguments ?? "")?.length ?? 0,
+          ...(longEnough ? { longEnough } : {}),
         }, "model call cut at the deadline");
       } else
         attempts.push({
@@ -1174,7 +1179,7 @@ export async function interpretWithModel(
   }
   if (call === "TIMEOUT") {
     recordResult(false, "TIMEOUT");
-    const kept = !inCall && keepWrittenAnswer() ? ModelTurnOutput.safeParse(JSON.parse(unfinishedAnswer(progress.arguments) ?? "null")) : undefined;
+    const kept = !inCall && keepWrittenAnswer() ? ModelTurnOutput.safeParse(JSON.parse(unfinishedAnswer(progress.arguments, longEnough) ?? "null")) : undefined;
     if (kept?.success) {
       const turn = kept.data;
       turn.conversationalReply = withoutModelCardFences(withoutPlacesFence(withoutStrayTags(mendedReply(turn.conversationalReply).text))).text;

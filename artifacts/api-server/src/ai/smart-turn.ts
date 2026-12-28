@@ -1624,6 +1624,8 @@ export function advisedSearches(message: string): string[] {
   return [...new Set([whole, words[0]!])];
 }
 
+/** Beside cards, longer than this is no longer read; the text kept with a card ends at 1600 anyway. */
+const MAX_ADVICE_CHARS = 1500;
 const NO_BETTER_ANSWER = "هذه النتائج التي تحققت منها، ولم أصل إلى جواب أدق من بياناتها.";
 const ADVICE_WORD = /نصح|قارن|نصيح|ترشح|تختار|راي|رأي|^و?(?:شو|ايش|وش|ماذا|ايهم|ايهما|اي|واحد|واحده|وحده|ال)?(?:افضل|احسن|انسب)?$|^و?(?:طيب|برايك|فيهم|منهم|بينهم|فيها|منها|بين|اول|ثاني|عرضين|منتجين|خيارين|اثنين|قل|قلي|لماذا|ليش|ليه)$/u;
 function answersNeed(message: string, listings: readonly { title: string; category?: string | null }[]) {
@@ -2048,6 +2050,27 @@ function boundToTitles(prose: string, feedback: NonNullable<ModelContext["toolFe
 const sentencesOf = (prose: string) => prose.split(/(?<=(?<!(?:^|\n)\s*\d{1,2})[.!؟?]\s|\n)/u);
 const LIST_NUMBER = /^(\s*)\d{1,2}(?=[.)\-]\s)/u;
 
+/** The sentences that stand. «مقاومة الماء:» whose every line was left out goes with them. */
+function onlySentences(text: string, stands: (sentence: string) => boolean): string {
+  const sentences = sentencesOf(text.trim());
+  const kept = sentences.map(stands);
+  const heads = (sentence: string) => /:\**\s*$/u.test(sentence);
+  return sentences.filter((sentence, index) => {
+    if (!kept[index] || !heads(sentence)) return kept[index];
+    const next = sentences.findIndex((other, at) => at > index && heads(other));
+    const under = sentences.map((other, at) => ({ other, at })).slice(index + 1, next < 0 ? undefined : next).filter(({ other }) => other.trim());
+    return !under.length || under.some(({ at }) => kept[at]);
+  }).join("").replace(/\n{3,}/gu, "\n\n").trim();
+}
+
+/** Advice that was asked for: general figures stay, and a sentence with a price that nobody recorded is left out. */
+export function keptAdvice(text: string | undefined, feedback: NonNullable<ModelContext["toolFeedback"]>, card: readonly object[], asked: string): string | undefined {
+  if (!text?.trim()) return undefined;
+  const known = numbersIn([...card, asked]);
+  return cardBoundModelProse(text, feedback, card, asked)
+    ?? cardBoundModelProse(onlySentences(text, (sentence) => !unrecordedAmounts(sentence, known).length), feedback, card, asked);
+}
+
 /**
  * The model's answer to a search is not thrown away for one sentence: a sentence with a number the card does not
  * carry is left out, and the rest is kept under the same rules as before. How many results there are may be said.
@@ -2059,19 +2082,10 @@ export function keptModelProse(text: string | undefined, feedback: NonNullable<M
   // A sentence about something that is not in the card spoils its neighbours too: «وهو أفضل» would point elsewhere.
   if (!boundToTitles(text, feedback, card, true)) return undefined;
   const count = new RegExp(`(?<![\\d.,])${card.length}(?![\\d.,])(?!\\s*(?:دينار|دنانير|ريال|درهم|jod|usd|\\$))`, "iu");
-  const sentences = sentencesOf(text.trim());
-  const stands = sentences.map((sentence) => {
+  const kept = onlySentences(text, (sentence) => {
     const plain = foldCurrencyDigits(sentence).replace(LIST_NUMBER, "$1").replace(count, " ");
     return !/\d/u.test(plain) || numbersOnCard(plain, facts);
   });
-  const heads = (sentence: string) => /:\**\s*$/u.test(sentence);
-  // «مقاومة الماء:» whose every line was left out goes with them.
-  const kept = sentences.filter((sentence, index) => {
-    if (!stands[index] || !heads(sentence)) return stands[index];
-    const next = sentences.findIndex((other, at) => at > index && heads(other));
-    const under = sentences.map((other, at) => ({ other, at })).slice(index + 1, next < 0 ? undefined : next).filter(({ other }) => other.trim());
-    return !under.length || under.some(({ at }) => stands[at]);
-  }).join("").replace(/\n{3,}/gu, "\n\n").trim();
   return kept && !claimsCompletedAction(kept) ? boundToTitles(kept, feedback, card, true)?.slice(0, 1600) : undefined;
 }
 
@@ -2536,6 +2550,10 @@ export async function executeModelFallback(
           lastSearchResult = searchedFirst = read.result;
           toolFeedback.push({ tool: read.tool, status: "SUCCEEDED", result: compactModelToolResult(read.result) });
           input.onAdviceResults?.(read.result);
+          // What was found is in front of the model. Offered the same search, it asked for it twice more and the advice
+          // came late or not at all; the other reads, a comparison among them, stay.
+          loopContext.modelTools = availableTools.filter((tool) => tool.name !== "searchListings");
+          loopContext.maxReplyChars = MAX_ADVICE_CHARS;
           break;
         }
       } catch (error) {
@@ -2953,7 +2971,7 @@ export async function executeModelFallback(
     const prose = result.listings.length && !outcome.replyFiltered ? outcome.turn.conversationalReply : undefined;
     const whole = cardBoundModelProse(prose, toolFeedback, result.listings);
     const guidance = !whole && asksAdvice(input.message)
-      ? cardBoundModelProse(prose, toolFeedback, result.listings, input.message)
+      ? keptAdvice(prose, toolFeedback, result.listings, input.message)
       : undefined;
     const bound = whole ?? (guidance ? undefined : keptModelProse(prose, toolFeedback, result.listings));
     if (!bound && !guidance && outcome.turn.conversationalReply && result.listings.length)

@@ -26,7 +26,7 @@ export function wholeSentences(text: string): string {
  * The answer tool's arguments rebuilt from a cut stream, for the ordinary validation. Undefined when
  * too little was written, or when the turn had started to propose anything besides words.
  */
-export function unfinishedAnswer(partialArguments: string | undefined): string | undefined {
+export function unfinishedAnswer(partialArguments: string | undefined, /** Stopped for its length: what is there is the answer, with nothing to continue. */ longEnough = false): string | undefined {
   const draft = partialArguments && extractReplyDraft(partialArguments);
   if (!draft) return undefined;
   // The words were all written and only the end of the call never came: that is a whole answer.
@@ -42,5 +42,5 @@ export function unfinishedAnswer(partialArguments: string | undefined): string |
   if (["suggestedAction", "sellerEmployeeAction", "sellerEmployeeReply", "capability", "canonicalRequest", "plannedSteps"].some((field) => head[field] != null)) return undefined;
   const kind = head.responseKind === "GROUNDED_ADVICE" ? "GROUNDED_ADVICE" : head.responseKind === undefined || head.responseKind === "CONVERSATIONAL_RESPONSE" ? "CONVERSATIONAL_RESPONSE" : undefined;
   if (!kind) return undefined;
-  return JSON.stringify({ responseKind: kind, confidence: 0.5, conversationalReply: whole ? text : `${text}\n\n${CONTINUE_NOTE}` });
+  return JSON.stringify({ responseKind: kind, confidence: 0.5, conversationalReply: whole || longEnough ? text : `${text}\n\n${CONTINUE_NOTE}` });
 }
