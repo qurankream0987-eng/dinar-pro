@@ -63,7 +63,7 @@ export const CommercialPolicySchema = z
      */
     subscriberPromotionDiscountBps: z.number().int().min(0).max(5_000),
     welcomeSponsoredSlots: z.number().int().min(0).max(3),
-    /** Newly created conversations per viewer per 24 h that may show welcome cards at all. */
+    /** Retired 2026-12-28 (the cap is per viewer and per ad, never a total): kept so stored policies still parse. */
     welcomeSponsoredDailyConversations: z.number().int().min(0).max(20),
     /** How long a buyer's saved, authorised request («نبّهني إذا توفر») stays matchable. */
     demandRequestRetentionDays: z.number().int().min(1).max(90),

@@ -162,6 +162,8 @@ export function HomeBanner({ onOpenListing, onState }: Opens & { onState?: (stat
         const across = end.clientX - start.x;
         if (Math.abs(across) < 40 || Math.abs(across) < Math.abs(end.clientY - start.y) * 1.5) return;
         swiped.current = true;
+        // Only the click of this same touch is dropped; a later one (a mouse, a screen reader) opens the ad.
+        window.setTimeout(() => { swiped.current = false; }, 400);
         // Right to left reading: the next ad waits on the left and is pulled in to the right.
         go(across > 0 ? 1 : -1);
       }}
