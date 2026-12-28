@@ -63,7 +63,7 @@ import { DEFAULT_COMMERCIAL_POLICY } from "./commercial-policy";
 import { refundUnusedDays, soldRefundPolicy, UNUSED_DAYS_LABEL, UNUSED_DAYS_TO_CREDIT } from "./ads/unused-days-refund";
 
 type Market = Awaited<ReturnType<typeof marketFor>>;
-type PromotionRow = typeof listingPromotions.$inferSelect;
+export type PromotionRow = typeof listingPromotions.$inferSelect;
 type OfferRowData = typeof offers.$inferSelect;
 type ProductRow = typeof promotionProducts.$inferSelect;
 
@@ -203,18 +203,23 @@ export function placementTier(placement: string, surface?: string): number {
 /** Equal ads trade places this often; within it a reload or the next page shows the same order. */
 const ROTATION_MS = 10 * 60_000;
 /** DINAR_AD_FAIR_ROTATION (off by default): off, the same ad always wins a tie by its id. */
-const rotationOf = (id: string, now: Date) => createHash("sha256").update(`${Math.floor(now.getTime() / ROTATION_MS)}:${id}`).digest("hex");
+/** The turn now, for a database order that has to pick among equals the same way for a while. */
+export const rotationTurn = (now: Date) => Math.floor(now.getTime() / ROTATION_MS);
+const rotationOf = (id: string, now: Date) => createHash("sha256").update(`${rotationTurn(now)}:${id}`).digest("hex");
 
 /**
  * Orders eligible candidates by tier, then score; caps to `slots`. Ads equal in both take turns, so two
  * sellers who paid for the same thing are both seen (2026-12-26). A better match or a higher tier is
  * never moved by the turn.
+ *
+ * `sold` is what the campaign paid for (its priority and bid) and `fit` how well the ad suits the viewer:
+ * fit decides only between ads sold the same, so it never moves one ahead of a stronger campaign.
  */
-export function rankSponsored<T extends { id: string; score: number; tier?: number }>(candidates: T[], slots: number, now = new Date()): T[] {
+export function rankSponsored<T extends { id: string; score: number; tier?: number; sold?: number; fit?: number }>(candidates: T[], slots: number, now = new Date()): T[] {
   const rotate = process.env.DINAR_AD_FAIR_ROTATION?.trim().toLowerCase() === "true";
   const turn = new Map(rotate ? candidates.map((item) => [item.id, rotationOf(item.id, now)]) : []);
   return [...candidates]
-    .sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || b.score - a.score || (turn.get(a.id) ?? "").localeCompare(turn.get(b.id) ?? "") || a.id.localeCompare(b.id))
+    .sort((a, b) => (b.tier ?? 0) - (a.tier ?? 0) || (b.sold ?? 0) - (a.sold ?? 0) || (b.fit ?? 0) - (a.fit ?? 0) || b.score - a.score || (turn.get(a.id) ?? "").localeCompare(turn.get(b.id) ?? "") || a.id.localeCompare(b.id))
     .slice(0, Math.max(0, slots));
 }
 

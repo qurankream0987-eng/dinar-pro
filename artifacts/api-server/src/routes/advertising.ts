@@ -33,7 +33,7 @@ router.get("/ai/welcome-sponsored", requireAuth, async (req, res) => {
 });
 
 // Jassim Ads Phase 1: hero carousel and sidebar card (P5: and the strip above the conversation, TOP_BAR). Signed-out visitors allowed (owner decision);
-// selection is non-personal and returns nothing unless DINAR_JASSIM_ADS is on.
+// only a signed-in viewer who turned interest-based ads on gets a personal order, and only between equal ads. Nothing unless DINAR_JASSIM_ADS is on.
 router.get("/ads/placements", async (req, res) => {
   const query = z
     .object({
