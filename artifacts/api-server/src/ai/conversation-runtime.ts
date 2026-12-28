@@ -150,7 +150,7 @@ import { draftFieldEdit } from "./draft-field-edit";
 import { modelGatewayFor } from "./model-turn";
 import { commandText, mayBeCommand, readCommand } from "./command-reader";
 import { answerOffer, quickOfferEnabled, readOffer } from "./quick-offer";
-import { OFFER_QUESTIONS, canonicalOfferQuestion } from "./canonical-offer";
+import { OFFER_QUESTIONS, canonicalOfferQuestion, listingSaid } from "./canonical-offer";
 import { modelListingEditExtractor, type ListingEditExtractor } from "./listing-edit-extraction";
 import { resolveConversationRoute } from "./conversation-router";
 import { isDraftResumeRequest } from "./draft-actions";
@@ -1456,7 +1456,7 @@ async function readCommandTurn(context: RuntimeContext, options: RuntimeOptions,
   // Someone with nothing published has no offer to make: the conversation answers them.
   if (!owned.length) return null;
   const sellerWords = [context.message, ...recent.filter((row) => row.actor === "USER").slice(-3).map((row) => row.body)];
-  if (quickOfferEnabled()) return done(await readOffer({ conversationId: context.conversationId, market: context.market, actorId }, read, context.message, sellerWords, listing?.id));
+  if (quickOfferEnabled()) return done(await readOffer({ conversationId: context.conversationId, market: context.market, actorId }, read, context.message, sellerWords, (listing ?? listingSaid(context.message, owned))?.id));
   const question = canonicalOfferQuestion(text, sellerWords);
   if (question) return ask(question.ask);
   const review = await executeSellerListingManagementTurn({

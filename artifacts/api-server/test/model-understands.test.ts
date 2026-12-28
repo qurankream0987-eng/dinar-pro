@@ -13,7 +13,7 @@ import { aiModelPrices, db, offers, pool } from "@workspace/db";
 import app from "../src/app";
 import { AIProviderError, type ConversationModelGateway } from "../src/ai/model-gateway";
 import { CANONICAL_REQUEST_INSTRUCTION, canonicalRequestProblem } from "../src/ai/routing-mode";
-import { canonicalOfferQuestion, newAmountSaid, offerAnswer, oldPriceSaid } from "../src/ai/canonical-offer";
+import { canonicalOfferQuestion, durationsSaid, listingSaid, newAmountSaid, offerAnswer, oldPriceSaid } from "../src/ai/canonical-offer";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
 import { uploadListingPhoto } from "./listing-photo-fixture";
 
@@ -398,6 +398,13 @@ test("QO-02 what was said is kept until the price is given; a number elsewhere i
   const forgot = await read("الدشداشة بدي عليها عرض بدل 10 خليها بخمسة لمدة أسبوعين", { command: "OFFER", listing: dishdasha }, await sellerConversation());
   assert.match(forgot.payload.managementPreview?.afterValue ?? "", /5\.000 بدل 10\.000/u, forgot.body);
   assert.equal(forgot.payload.managementPreview.offer.durationMs, 14 * 86_400_000);
+  // The model names the offer but not the listing, and «كام يوم» is no length: both are read here.
+  const unnamedConv = await sellerConversation();
+  const unnamed = await read("الدشداشة بدي عليها عرض بدل 10 خليها بستة كام يوم", { command: "OFFER" }, unnamedConv);
+  assert.match(unnamed.payload.managementPreview?.afterValue ?? "", /6\.000 بدل 10\.000/u, unnamed.body);
+  assert.equal(unnamed.payload.managementPreview.offer.durationMs, 7 * 86_400_000);
+  const cancelled = await withMode("HYBRID", async () => say(seller.cookie, unnamedConv, "ألغِ"));
+  assert.match(cancelled.body, /أُلغيت المعاينة/u);
   const alone = await withMode("HYBRID", async () => say(seller.cookie, await sellerConversation(), "سبع أيام"));
   assert.equal(alone.payload.managementPreview, undefined, alone.body);
   delete process.env.DINAR_QUICK_OFFER;
@@ -416,6 +423,12 @@ test("QO-03 which short answers are read", () => {
     ["بدل دينارين صار بدينار", { price: "1" }], ["ايفون 13 خليه بخمسة وعشرين", { price: "25" }], ["ايفون 13 خصم 20% أسبوعين", { percent: 20 }],
     ["نزل سعر ايفون 13 شوي", {}], ["بين 10 و 20", {}], ["بعشرة أو بعشرين", {}],
   ] as const) assert.deepEqual(newAmountSaid(words), amount, words);
+  assert.deepEqual(durationsSaid(["نزله كام يوم"]), []);
+  assert.deepEqual(durationsSaid(["عرض ليوم"]), [DAY]);
+  const shop = [{ title: "كرسي مكتب أسود مستعمل" }, { title: "طاولة خشب" }, { title: "لابتوب ديل مستعمل" }];
+  assert.equal(listingSaid("الكرسي بدي عليه عرض", shop), shop[0]);
+  assert.equal(listingSaid("بدي عرض على المستعمل", shop), undefined, "two could be meant");
+  assert.equal(listingSaid("بدي عرض", shop), undefined);
   assert.equal(oldPriceSaid("بدل خمسة وعشرين صار عشرين"), 25);
   assert.equal(oldPriceSaid("خليه 6 بدل عشرة"), 10);
 });
