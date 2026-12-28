@@ -150,13 +150,16 @@ try {
     assert.ok(panel.x >= 0 && panel.x + panel.width <= width && panel.y >= 0, `${name}: the usage panel is on the screen`);
     await page.screenshot({ path: `${resultPath.replace(/\.json$/, "")}-sidebar-${name}-plan.png` });
     await page.getByTestId("sidebar-account-usage").locator("summary").click();
-    // From the empty start on the phone; in an open conversation the line above it is the only ad.
+    // From the empty start on the phone; on the desktop from the line above an open conversation, beside
+    // which the sidebar keeps its own card with another product.
     let opened = card;
     if (name === "desktop") {
       await page.getByTestId(`conversation-${F.sideChats["اليوم"]}`).click();
       opened = page.getByTestId("top-bar-sponsored-card");
       await opened.waitFor({ state: "visible", timeout: 30_000 });
-      await card.waitFor({ state: "detached", timeout: 10_000 });
+      await page.waitForTimeout(1_000);
+      await card.waitFor({ state: "visible", timeout: 10_000 });
+      assert.notEqual(await card.getAttribute("data-listing-id"), await opened.getAttribute("data-listing-id"), "two spaces, two products");
     }
     const [listingId, title] = [await opened.getAttribute("data-listing-id"), name === "desktop" ? F.heroTitle : F.sideTitle];
     await opened.click();

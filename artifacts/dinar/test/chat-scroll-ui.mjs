@@ -121,5 +121,44 @@ try {
     checks.push("one line at a time");
     await context.close();
   }
+
+  // The banner turns by itself, by its arrows on a desktop, and by a swipe on a phone; a swipe opens nothing.
+  for (const [name, width, height] of [["phone", 390, 844], ["desktop", 1440, 900]]) {
+    const context = await browser.newContext({ viewport: { width, height }, isMobile: name === "phone", hasTouch: name === "phone", locale: "ar" });
+    const page = await context.newPage();
+    const cards = [1, 2, 3, 4, 5].map((n) => ({ slot: n, kind: "LISTING", listingId: `p${n}`, title: `منتج ${n}`, price: "20.000", currency: "JOD", city: "عمان", imagePath: null, sellerName: "متجر", label: "إعلان ممول", path: `/listings/p${n}` }));
+    await page.route("**/api/ads/placements?*", (route) => route.fulfill({ json: { cards: new URL(route.request().url()).searchParams.get("slot") === "HERO" ? cards : [] } }));
+    await page.route("**/api/jassim-bird/guest", (route) => route.fulfill({ json: { status: "NONE", reason: "NO_CAMPAIGN" } }));
+    await page.goto(web, { waitUntil: "domcontentloaded" });
+    const banner = page.getByTestId("hero-sponsored");
+    await banner.waitFor({ timeout: 60_000 });
+    const now = () => page.getByTestId("hero-sponsored-card").getAttribute("data-listing-id");
+    const turned = (id) => page.waitForFunction((want) => document.querySelector('[data-testid="hero-sponsored-card"]')?.getAttribute("data-listing-id") === want, id, { timeout: 9_000 });
+    assert.equal(await now(), "p1");
+    await turned("p2");
+    const box = await banner.boundingBox();
+    assert.ok(box.height <= height * (name === "phone" ? 0.14 : 0.17), `${name}: a low banner (${box.height})`);
+    if (shots) await page.screenshot({ path: `${shots}/banner-${name}.png` });
+    if (name === "phone") {
+      const touch = await context.newCDPSession(page);
+      const swipe = async (dx) => {
+        const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+        await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        for (const part of [0.4, 0.8, 1]) await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + dx * part, y }] });
+        await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      };
+      await swipe(120); await turned("p3"); await swipe(120); await turned("p4"); await swipe(-120); await turned("p3");
+      assert.equal(await page.getByTestId("sponsored-product").count(), 0, "a swipe opens nothing");
+      // Chromium itself makes no click of a touch that lands about 150 ms after a swipe.
+      await page.waitForTimeout(500);
+      await page.getByTestId("hero-sponsored-card").tap();
+      await page.getByTestId("sponsored-product").waitFor({ timeout: 10_000 });
+    } else {
+      for (const id of ["p3", "p4", "p5", "p1"]) { await page.getByLabel("الإعلان التالي").click(); await turned(id); }
+      await page.getByLabel("الإعلان السابق").click(); await turned("p5");
+    }
+    checks.push(`banner ${name}`);
+    await context.close();
+  }
   console.log(JSON.stringify(checks));
 } finally { await browser.close(); }
