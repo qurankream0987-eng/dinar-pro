@@ -1296,6 +1296,12 @@ function isSoftMiss(turn: RuntimeTurn): boolean {
   if (turn.result.kind === "SEARCH") return turn.result.listings.length === 0;
   return turn.tool === "openSurface" && turn.result.kind === "SURFACE" && turn.result.surface === "CLARIFY" && !turn.result.policyReview;
 }
+/**
+ * «بدي عليها عرض بدل دينارين صار بدينار», «خليه بستة بدل عشرة»: a seller changing the price of what is
+ * theirs. Read as a buyer's search it finds the listing itself, so results are no answer either.
+ */
+const OFFER_ON_OWN_LISTING = /(?:^|\s)علي(?:ه|ها|هم)\s+(?:عرض|خصم|تخفيض)(?=\s|$)|(?:^|\s)بدل\s+(?:\S+\s+){1,3}(?:صار|يصير|تصير|خلي(?:ه|ها)?|خل(?:ه|ها))(?=\s|$)|(?:^|\s)(?:خلي(?:ه|ها)|خل(?:ه|ها)|سوي(?:ه|ها)|نزل(?:ه|ها))\s+(?:\S+\s+){0,2}بدل(?=\s|$)/u;
+const readAsWrongSearch = (turn: RuntimeTurn, message: string) => turn.result.kind === "SEARCH" && OFFER_ON_OWN_LISTING.test(normalizeMarketplaceText(message));
 const isModelAnswer = (turn: RuntimeTurn) => turn.tool === "smartConversation";
 /** Phase 2: a server-composed display of a verified read is DINAR's own data, not model text. */
 const hasGroundedDisplay = (turn: RuntimeTurn) => Boolean((turn.result as { displaySurface?: unknown } | undefined)?.displaySurface);
@@ -1352,7 +1358,7 @@ async function executeWithRoutingMode(context: RuntimeContext, options: RuntimeO
   const before = getModelGatewayCallCount();
   const legacy = await executeRuntime(context, options);
   const consulted = getModelGatewayCallCount() > before;
-  if (mode === "HYBRID" && !consulted && isSoftMiss(legacy)) {
+  if (mode === "HYBRID" && !consulted && (isSoftMiss(legacy) || readAsWrongSearch(legacy, context.message))) {
     // One model consultation; only a DINAR re-entry that found something replaces the empty reading.
     const second = await executeRuntime(context, { ...options, modelStage: "ONLY" });
     if (second !== NO_MODEL_RESULT && !isModelAnswer(second) && !isSoftMiss(second)) return second;

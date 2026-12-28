@@ -46,6 +46,9 @@ const fold = (value: string) =>
 const DECISION =
   /(?:^|\s)(?:نعم|ايوه|اكيد|اكد|تاكيد|موافق|اوافق|اقبل|قبلت|وافق|وافقت|نفذ|ارسل|ارسله|ارسلها|ابعث|ادفع|الدفع|اشتر|اشتري الان|اطلبه الان|انشر|انشره|انشرها|اعتمد|ثبت|confirm|yes|send|pay|accept|publish|approve)(?:\s|$)/u;
 
+/** «روّج», «أطلقها»: on an open campaign card these approve it, so they stay the seller's own words. */
+const LAUNCH = /^(?:(?:روج|اطلق|فعل|شغل|استانف)(?:ها|ه)?(?:\s+(?:ال)?(?:حمله|عرض|خصم))?|(?:استرد|سلم|اصرف)(?:\s.*)?)$/u;
+
 export type CanonicalProblem = "EMPTY" | "TOO_LONG" | "DECISION" | "CONTACT" | "SAME_AS_MESSAGE";
 
 /** Why a canonical request may not re-enter the runtime, or undefined when it may. */
@@ -53,7 +56,7 @@ export function canonicalRequestProblem(canonical: string | undefined, original:
   const text = canonical?.trim() ?? "";
   if (text.length < 2) return "EMPTY";
   if (text.length > 160) return "TOO_LONG";
-  if (DECISION.test(fold(text))) return "DECISION";
+  if (DECISION.test(fold(text)) || LAUNCH.test(fold(text))) return "DECISION";
   if (findListingContactText(text, marketId) || /\d{8,}/u.test(text.replace(/[\s-]/gu, ""))) return "CONTACT";
   // Restating the message unchanged adds nothing: the runtime already read it that way.
   if (fold(text) === fold(original)) return "SAME_AS_MESSAGE";
@@ -78,4 +81,5 @@ export function isDecisionUtterance(message: string): boolean {
 
 /** The instruction added to the model's system prompt outside LEGACY. */
 export const CANONICAL_REQUEST_INSTRUCTION =
-  "When the user asks جاسم to do something جاسم itself does — find or browse listings, refine or sort the shown results, open or compare shown results, ask about a shown listing's recorded facts, start a seller listing draft, or open a purchase, price-offer or seller-question review — also set canonicalRequest to ONE short Arabic request in جاسم's plain command words that says exactly that, resolving references from the conversation (for example «ابحث عن جوال مستعمل بأقل من 100 دينار», «قارن الأول بالثاني», «الثاني كم سعره؟», «اسأل البائع عن البطارية»). canonicalRequest is never a confirmation, a send, a payment, an approval, an acceptance of terms or a publication, and never contains a phone number, email or link; leave it out for general questions. Name the item with the plain standard Arabic word a seller would put in a listing title — a dialect, slang or foreign-loan word becomes its common standard Arabic noun (for example «جزمة» → «حذاء», «تليفون» → «هاتف») — keep brand and model names, and write numbers as digits; never add a detail the user did not say.";
+  "When the user asks جاسم to do something جاسم itself does — find or browse listings, refine or sort the shown results, open or compare shown results, ask about a shown listing's recorded facts, start a seller listing draft, open a purchase, price-offer or seller-question review, call Jassim Bird (جاسم الطائر), put a temporary offer on the seller's own listing, promote a listing or store, or link a store through Jassim Connect — also set canonicalRequest to ONE short Arabic request in جاسم's plain command words that says exactly that, resolving references from the conversation (for example «ابحث عن جوال مستعمل بأقل من 100 دينار», «قارن الأول بالثاني», «الثاني كم سعره؟», «اسأل البائع عن البطارية»). canonicalRequest is never a confirmation, a send, a payment, an approval, an acceptance of terms or a publication, and never contains a phone number, email or link; leave it out for general questions. Name the item with the plain standard Arabic word a seller would put in a listing title — a dialect, slang or foreign-loan word becomes its common standard Arabic noun (for example «جزمة» → «حذاء», «تليفون» → «هاتف») — keep brand and model names, and write numbers as digits; never add a detail the user did not say. " +
+  "For these requests use exactly these forms, whatever the dialect or spelling: the running bird campaigns «جاسم الطائر»; play with it «العب مع جاسم الطائر»; what it is «كيف يعمل جاسم الطائر»; promote with it «روّج لي بجاسم الطائر»; a temporary offer «عرض بـ6 على الدشداشة لمدة 7 أيام» when the user gives the new price, or «خصم 40% على الدشداشة لمدة 7 أيام» when the user gives a percentage («بدل 10 صار 6» and «خليه بدل عشرة 6» mean the new price is 6), with the item's name as the user or the conversation names it; promote the item «روّج لهذا المنتج»; promote the store «روّج لمتجري»; link the store «اربط متجري»; ask for Connect «أريد جاسم كونكت». Copy the price, percentage and duration from the user's words only: when one was not said, leave it out of the command and never fill it in.";
