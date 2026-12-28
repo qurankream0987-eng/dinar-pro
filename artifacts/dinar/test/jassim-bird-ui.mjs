@@ -219,6 +219,15 @@ async function ways() {
   const merchant = card.getByTestId("jassim-bird-merchant-card");
   await merchant.waitFor({ timeout: 15_000 });
   check("seller: one press prepares the campaign, unpaid", (await merchant.getByTestId("jassim-bird-status").getAttribute("data-status")) === "DRAFT");
+  check("seller: nothing is left to ask", (await merchant.getByTestId("jassim-bird-missing").count()) === 0);
+  await shot(page, "bird-ready-card-phone");
+  await merchant.getByTestId("jassim-bird-edit-winners").click();
+  await merchant.getByTestId("jassim-bird-edit-value").fill("9");
+  await shot(page, "bird-ready-card-edit-phone");
+  const changed = (await click(page, merchant.getByTestId("jassim-bird-edit-save"))).getByTestId("jassim-bird-merchant-card");
+  await changed.waitFor({ timeout: 15_000 });
+  check("seller: one term changes from the card", (await changed.innerText()).includes("0 من 9"), await changed.innerText());
+  check("seller: the ready card fits", await noOverflow(page));
   await context.close();
 }
 
