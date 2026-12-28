@@ -4520,11 +4520,15 @@ export const storePromotionEvents = pgTable(
     dedupKey: text("dedup_key").notNull(),
     trafficClass: text("traffic_class").default("TEST").notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    /** 0138: the order a CONVERSION names; never its price or its buyer. */
+    orderId: text("order_id"),
   },
   (t) => [
     uniqueIndex("store_promotion_events_dedup_unique").on(t.dedupKey),
     index("store_promotion_events_promotion_idx").on(t.storePromotionId, t.eventType),
-    check("store_promotion_events_event_valid", sql`${t.eventType} IN ('IMPRESSION', 'ENGAGEMENT')`),
+    // IDENTIFIED: a visitor's own earlier click, tied to the account they then opened; never counted.
+    check("store_promotion_events_event_valid", sql`${t.eventType} IN ('IMPRESSION', 'ENGAGEMENT', 'IDENTIFIED', 'CONVERSION')`),
+    check("store_promotion_events_order_valid", sql`(${t.eventType} = 'CONVERSION') = (${t.orderId} IS NOT NULL)`),
     check("store_promotion_events_traffic_valid", sql`${t.trafficClass} IN ('LIVE', 'TEST')`),
   ],
 );

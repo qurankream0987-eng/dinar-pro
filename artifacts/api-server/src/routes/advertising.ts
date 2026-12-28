@@ -73,11 +73,13 @@ router.post("/ads/placements/engagement", async (req, res) => {
       slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
       promotionId: z.string().uuid(),
       kind: z.enum(["LISTING", "STORE"]),
+      resumed: z.literal(true).optional(),
     })
     .strict()
     .parse(req.body);
   res.json(
     await displayPlacementEngagement({
+      ...(body.resumed ? { resumed: true } : {}),
       placement: body.slot,
       promotionId: body.promotionId,
       kind: body.kind,

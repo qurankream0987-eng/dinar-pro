@@ -254,7 +254,7 @@ export function PlacementCampaignResults({ campaigns }: { campaigns: PlacementCa
             <span>الإجمالي — ظهور: {campaign.totals.impressions}</span><span>نقرات: {campaign.totals.clicks}</span><span>تفاعل: {campaign.totals.engagements}</span><span data-testid="placement-campaign-orders">طلبات: {campaign.placements.every((item) => item.orders === null) ? "غير متاح" : `${campaign.totals.orders}${campaign.totals.ordersPartial ? " (من المواضع القابلة للإسناد فقط)" : ""}`}</span>
           </p>
           {campaign.report && <CampaignDailyReport report={campaign.report} />}
-          {campaign.placements.some((item) => item.orders === null) && <p className="text-xs text-muted-foreground" data-testid="placement-orders-note">الطلبات المنسوبة لإعلانات المتجر غير متاحة حتى يُبنى ربط موثوق؛ لا يُنسب بيع دون دليل.</p>}
+          {campaign.placements.some((item) => item.orders === null) && <p className="text-xs text-muted-foreground" data-testid="placement-orders-note">طلبات منتجات Connect تتم في نظام متجرك، فلا يراها جاسم ولا يعدّها هنا.</p>}
           {campaign.previous && <p className="text-xs text-muted-foreground">الحملة السابقة: ظهور {campaign.previous.impressions}، نقرات {campaign.previous.clicks}، طلبات {campaign.previous.orders}.</p>}
           {campaign.advice.length > 0 && <ul className="list-inside list-disc text-xs">{campaign.advice.map((line, index) => <li key={index}>{line}</li>)}</ul>}
         </div>

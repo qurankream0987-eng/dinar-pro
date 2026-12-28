@@ -1,3 +1,4 @@
+import { resumeVisitorAds } from "@/lib/visitor-ad";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { detectCountry } from "@/lib/detect-country";
 import { TermsAcknowledgementText } from "@/features/legal/TermsAcknowledgement";
@@ -393,7 +394,7 @@ export function AuthPage({ register = false, next, embedded = false, frame = "pa
             onDone={() => { setResetting(false); toast.success("تم تغيير كلمة المرور. سجّل الدخول بالكلمة الجديدة."); }}
           />
         ) : register && phoneSignup === false && emailAuth.signup ? (
-          <EmailSignupPanel onSignedIn={() => { toast.success("أهلًا بك في JassimAI"); window.location.assign(target); }} />
+          <EmailSignupPanel onSignedIn={() => { toast.success("أهلًا بك في JassimAI"); resumeVisitorAds(); window.location.assign(target); }} />
         ) : register && phoneSignup === false ? (
           <InlineAlert tone="info" title="أنشئ حسابك عبر Google">
             التسجيل برقم الهاتف غير متاح حاليًا. اضغط زر «المتابعة بحساب Google» أعلاه، ثم اكتب رقم هاتفك مرتين.

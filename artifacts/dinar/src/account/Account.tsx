@@ -1,3 +1,4 @@
+import { resumeVisitorAds } from "@/lib/visitor-ad";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createPortal } from "react-dom";
@@ -164,6 +165,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (userId === shownFor) return;
     setShownFor(userId);
+    if (shownFor === null && userId) resumeVisitorAds();
     if (shownFor !== undefined && userId !== undefined) void qc.refetchQueries({ ...sessionScoped, type: "active" });
   }, [userId, shownFor, qc]);
   const [verifying, setVerifying] = useState(false);

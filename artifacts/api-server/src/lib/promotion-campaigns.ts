@@ -42,7 +42,7 @@ import {
 } from "@workspace/db";
 import { actorKey, getCommercialPolicy, trafficClass } from "./commercial-policy";
 import { frequencyCapFromEnv } from "./ads/ad-audience";
-import { recordAdClick } from "./ads/ad-click-store";
+import { recordAdClick, visitorClicked } from "./ads/ad-click-store";
 import { aggregateCampaignReport, type AdDayRow } from "./ads/reporting";
 import { logger } from "./logger";
 import { chargeNote, paysPrice, promotionBillingProvider, providerMoneyToMinor, type PromotionProviderEvent } from "./promotion-billing";
@@ -929,7 +929,7 @@ async function frequencyCappedStores(viewerId: string | undefined, storePromotio
  * counted once per impression window of the market's policy, as a listing impression is (2026-12-18;
  * it was once a day, which left nothing for a frequency cap to count); an engagement once a day.
  */
-export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT", now = new Date(), marketId?: string) {
+export async function recordStoreEvent(storePromotionId: string, placement: string, viewerId: string | undefined, eventType: "IMPRESSION" | "ENGAGEMENT" | "IDENTIFIED", now = new Date(), marketId?: string) {
   const viewerKey = viewerId ? actorKey(viewerId) : "anonymous";
   let window = now.toISOString().slice(0, 10);
   if (viewerId && eventType === "IMPRESSION" && marketId) {
@@ -964,9 +964,14 @@ export async function storeEngagement(
   viewerId: string | undefined,
   scope?: { marketId: string; placement: string },
   click?: { ip?: string | null; userAgent?: string | null },
+  /** Not a new click: the visitor who clicked this card has now signed in. */
+  resumed?: boolean,
 ) {
   const row = await shownStoreItem(storePromotionId, scope);
-  if (row.sellerId !== viewerId) {
+  if (resumed) {
+    // The visitor's click is already counted; this only lets an order be traced to it.
+    if (viewerId && row.sellerId !== viewerId && (await visitorClicked(row.id, click))) await recordStoreEvent(row.id, row.placementSnapshot, viewerId, "IDENTIFIED");
+  } else if (row.sellerId !== viewerId) {
     // Every click on a store card is recorded with its facts and checked for invalid traffic first
     // (2026-12-18), as a click on a listing ad is. A rejected click is stored and never counted.
     const verdict = await recordAdClick({
@@ -1011,7 +1016,7 @@ export type CampaignPlacementResult = {
   impressions: number;
   clicks: number;
   engagements: number;
-  /** null: no reliable attribution exists for this placement (store cards); never shown as 0. */
+  /** null: the purchase happens outside Jassim (a Connect product); never shown as 0. */
   orders: number | null;
   ordersNote?: string;
 };
@@ -1160,7 +1165,7 @@ async function countsFor(listingIds: string[], storeIds: string[]) {
       clicks: sum(l.filter((row) => row.eventType === "ENGAGEMENT" && row.kind === "DETAIL_OPENED")) + sum(s.filter((row) => row.eventType === "ENGAGEMENT")),
       engagements: sum(l.filter((row) => row.eventType === "ENGAGEMENT")) + sum(s.filter((row) => row.eventType === "ENGAGEMENT")),
       // Orders only where the attribution recorded a conversion for this exact placement.
-      orders: sum(l.filter((row) => row.eventType === "CONVERSION")),
+      orders: sum(l.filter((row) => row.eventType === "CONVERSION")) + sum(s.filter((row) => row.eventType === "CONVERSION")),
     };
   };
 }
@@ -1224,7 +1229,8 @@ export async function campaignResults(actorId: string, market: Market, campaignI
         expiresAt: started && status !== "CANCELLED" ? row.expiresAt.toISOString() : null,
         remainingDays: running ? Math.max(0, Math.ceil((row.expiresAt.getTime() - now.getTime()) / DAY_MS)) : null,
         ...c,
-        ...("businessId" in row ? { orders: null, ordersNote: "غير متاح: لا توجد بعد آلية موثوقة تربط طلبًا بإعلان المتجر" } : {}),
+        // A Connect product is bought in the store's own system, which Jassim does not see.
+        ...("connectOfferId" in row && row.connectOfferId ? { orders: null, ordersNote: "غير متاح: الشراء يتم في نظام متجرك، فلا يرى جاسم الطلب" } : {}),
       };
     });
     const totals = placements.reduce((t, p) => ({ impressions: t.impressions + p.impressions, clicks: t.clicks + p.clicks, engagements: t.engagements + p.engagements, orders: t.orders + (p.orders ?? 0), ordersPartial: t.ordersPartial || p.orders === null }), { impressions: 0, clicks: 0, engagements: 0, orders: 0, ordersPartial: false });

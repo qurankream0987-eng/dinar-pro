@@ -22,16 +22,17 @@ export function clickSignalHash(value: string | null | undefined, env: NodeJS.Pr
   return createHmac("sha256", salt).update(trimmed).digest("hex");
 }
 
+const ANONYMOUS = "anonymous";
 /** The viewer key used for counting: an opaque key, never a user id in clear text. */
 export function clickViewerKey(viewerId: string | undefined): string {
-  if (!viewerId) return "anonymous";
+  if (!viewerId) return ANONYMOUS;
   return createHash("sha256").update(`viewer:${viewerId}`).digest("hex").slice(0, 32);
 }
 
 const toFacts = (row: typeof adClickEvents.$inferSelect): AdClickFacts => ({
   clickId: row.id,
   campaignId: row.promotionId,
-  visitorId: row.viewerKey,
+  visitorId: row.viewerKey === ANONYMOUS ? null : row.viewerKey,
   ipHash: row.ipHash,
   userAgentHash: row.userAgentHash,
   at: row.clickedAt,
@@ -64,7 +65,9 @@ export async function recordAdClick(input: {
     const facts: AdClickFacts = {
       clickId: randomUUID(),
       campaignId: input.promotionId,
-      visitorId: clickViewerKey(input.viewerId),
+      // Visitors share no identity: they are not one person clicking many times. Their address and
+      // agent still are judged.
+      visitorId: input.viewerId ? clickViewerKey(input.viewerId) : null,
       ipHash: clickSignalHash(input.ip),
       userAgentHash: clickSignalHash(input.userAgent),
       at: now,
@@ -84,7 +87,7 @@ export async function recordAdClick(input: {
       listingId: input.listingId ?? null,
       businessId: input.businessId ?? null,
       marketId: input.marketId,
-      viewerKey: facts.visitorId!,
+      viewerKey: facts.visitorId ?? ANONYMOUS,
       ipHash: facts.ipHash ?? null,
       userAgentHash: facts.userAgentHash ?? null,
       impressionAt: facts.impressionAt ?? null,
@@ -95,6 +98,21 @@ export async function recordAdClick(input: {
     });
     return { qualified: !verdict.invalid, flags: verdict.flags };
   });
+}
+
+/**
+ * Whether this same browser clicked this ad as a visitor within the last day. The page says which ad it was
+ * after the visitor signs in; the recorded click is the evidence, so the page cannot invent one.
+ */
+export async function visitorClicked(promotionId: string, click: { ip?: string | null; userAgent?: string | null } | undefined, now = new Date()): Promise<boolean> {
+  const [ipHash, userAgentHash] = [clickSignalHash(click?.ip), clickSignalHash(click?.userAgent)];
+  if (!ipHash || !userAgentHash) return false;
+  const [row] = await db
+    .select({ id: adClickEvents.id })
+    .from(adClickEvents)
+    .where(and(eq(adClickEvents.promotionId, promotionId), eq(adClickEvents.viewerKey, ANONYMOUS), eq(adClickEvents.qualified, true), eq(adClickEvents.ipHash, ipHash), eq(adClickEvents.userAgentHash, userAgentHash), gte(adClickEvents.clickedAt, new Date(now.getTime() - 24 * 60 * 60 * 1000))))
+    .limit(1);
+  return Boolean(row);
 }
 
 /** The seller's own click totals for one campaign, from recorded rows only. */
