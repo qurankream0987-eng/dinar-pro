@@ -4002,6 +4002,41 @@ await test("fewer steps: link, one «تابع», the code and «تحقق»; the 
     names.forEach((name, index) => { if (previous[index] === undefined) delete process.env[name]; else process.env[name] = previous[index]; });
   }
 });
+await test("a store drawn by JavaScript: its own public list is read, private addresses never are, and doubtful prices stay out", async () => {
+  const { drawnByScript, jsonProductItems, readScriptDrawnStore, scriptCatalogHints } = await import("../src/connect/public-readers");
+  const host = "spa.shop.example";
+  const shell = `<!doctype html><html><head><title>متجر</title><script type="module" src="/assets/index-1.js"></script><script src="https://cdn.other.example/x.js"></script></head><body><div id="root"></div></body></html>`;
+  assert.equal(drawnByScript(shell), true);
+  assert.equal(drawnByScript(`<body><p>${"منتج جميل ".repeat(40)}</p><script src="/a.js"></script></body>`), false);
+  const js = 'const a="/api/admin/products",b="/api/storefront/cart/items",c=`/api/storefront/products?${q}`,d="/shop/products",e=`/product/${p.handle}`,f="/api/me/listings";';
+  assert.deepEqual(scriptCatalogHints(js), { lists: ["/api/storefront/products"], page: { prefix: "/product/", field: "handle" } });
+  const list = { items: [
+    { title: "شماغ أحمر", handle: "شماغ-أحمر", description: "<b>قطن</b>", price: "7.500", currencyCode: "KWD", availableForSale: true, status: "active" },
+    { title: "مسودة", handle: "draft", price: "1.000", currencyCode: "KWD", status: "draft" },
+    { title: "نفد", handle: "sold", price: 3.25, currencyCode: "KWD", availableForSale: false },
+    { title: "خارج", url: "https://evil.example/p/1", price: "1.000", currencyCode: "KWD" },
+  ], pageInfo: {} };
+  const seen: string[] = [];
+  const network = new ConnectNetwork({ dns: app.locals.connectDns, transport: async (request) => {
+    const url = new URL(request.url);
+    seen.push(`${request.method} ${url.hostname}${url.pathname}`);
+    return url.pathname === "/assets/index-1.js" ? new Response(js, { headers: { "content-type": "text/javascript" } }) : url.pathname === "/api/storefront/products" ? Response.json(list) : new Response("no", { status: 404 });
+  } });
+  const items = await readScriptDrawnStore(network, host, shell);
+  assert.deepEqual(seen, [`GET ${host}/assets/index-1.js`, `GET ${host}/api/storefront/products`]);
+  assert.deepEqual(items.map((item) => [item.title, item.targetPath, item.price?.amountMinor ?? null, item.availability]), [
+    ["شماغ أحمر", `/product/${encodeURIComponent("شماغ-أحمر")}`, 7500, "AVAILABLE"],
+    ["نفد", "/product/sold", 3250, "UNAVAILABLE"],
+  ]);
+  assert.equal(items[0]!.description, "قطن");
+  const page = { prefix: "/product/", field: "id" as const };
+  assert.equal(jsonProductItems([{ id: 1, name: "كرسي", price: 2500, currency: "JOD" }], host, page)[0]?.price, null, "2500 may be 25.00: no price is shown");
+  assert.deepEqual(jsonProductItems([{ id: 1, name: "كرسي", price: "9.000", currency: "JOD" }], host), [], "no known page, no item");
+  assert.deepEqual(jsonProductItems({ categories: [{ id: 1, name: "رجالي" }] }, host, page), [], "a category is not a product");
+  // Next.js and similar: the list is inside the page.
+  const next = `<body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { products: [{ name: "حقيبة", url: "/products/bag", price: { amount: "12.500", currency: "JOD" } }] } } })}</script></body>`;
+  assert.deepEqual((await readScriptDrawnStore(network, host, next)).map((item) => [item.targetPath, item.price?.amountMinor]), [["/products/bag", 12500]]);
+});
 await test("easy link: a pasted store is in the search at once, unverified; rejected stays out; the owner can take it out; the key card tests and stores nothing", async () => {
   const { setStoreLinkNetworkForTests, apiKeyLinkIntent } = await import("../src/ai/connect-store-link-turn");
   for (const said of ["اربط متجري بمفتاح", "رابط الاي بي اي وين الصقه في جاسم؟", "عندي رابط API ومفتاح"]) assert.equal(apiKeyLinkIntent(said), true, said);

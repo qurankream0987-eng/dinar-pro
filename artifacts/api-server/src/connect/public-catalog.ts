@@ -19,7 +19,7 @@ import { ConnectNetwork } from "./network";
 import { connectError } from "./provider-registry";
 import { connectWooCartEnabled, readWebsiteCatalog, shopifyCartRefs, wooCartRefs } from "./website-catalog";
 import { detectStoreFromUrlAndSignals } from "./url-auto-connect";
-import { PAGE_MAX_BYTES, connectCatalogReadersEnabled, readFailureReason, readShopifyProductsJson, readSitemapProducts, shopifyCurrency } from "./public-readers";
+import { PAGE_MAX_BYTES, connectCatalogReadersEnabled, drawnByScript, readFailureReason, readScriptDrawnStore, readShopifyProductsJson, readSitemapProducts, shopifyCurrency } from "./public-readers";
 import { connectUcpEnabled, createUcpCart, discoverUcp, readUcpCatalog, ucpPermalink, type UcpProfile } from "./ucp";
 import { assertConnectAdmin, foldSearchText, matchesTokenForms, searchTokenForms, type ConnectActor, type ConnectMarket } from "./partners";
 
@@ -111,6 +111,7 @@ async function readPublicStore(input: { hostname: string; pageUrl: string; netwo
     .filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null)
     .slice(0, 100);
   const tried: string[] = [];
+  let scriptDrawn = false;
   if (readers && !pageItems.length) {
     const network = input.network ?? new ConnectNetwork();
     const shopify = await readShopifyProductsJson(network, input.hostname, shopifyCurrency(pageHtml));
@@ -121,6 +122,9 @@ async function readPublicStore(input: { hostname: string; pageUrl: string; netwo
       tried.push("sitemap.xml");
       pageItems = (await readSitemapProducts(network, input.hostname)).filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null).slice(0, 100);
     }
+    scriptDrawn = pageHtml !== "" && drawnByScript(pageHtml);
+    if (!pageItems.length && pageHtml)
+      pageItems = (await readScriptDrawnStore(network, input.hostname, pageHtml)).filter((item) => publicItemUrl(input.hostname, item.targetPath) !== null);
   }
   const ucp = connectUcpEnabled() ? await discoverUcp(input.network ?? new ConnectNetwork(), input.hostname) : undefined;
   // DINAR_CONNECT_UCP_AGENT: the store's own UCP catalog (exact variant ids and prices) replaces what the page showed.
@@ -129,7 +133,9 @@ async function readPublicStore(input: { hostname: string; pageUrl: string; netwo
   if (!items.length)
     return {
       items, signals, ucpRead: false,
-      reason: readers
+      reason: scriptDrawn
+        ? "متجرك يعرض منتجاته بالجافاسكربت، ولم أجد فيه قائمة منتجات عامة أقرؤها. اطلب من مطوّرك إضافة بيانات schema.org Product إلى صفحات المنتجات، أو اكتب «اربط متجري بمفتاح»."
+        : readers
         ? `${readError ? readFailureReason(readError) : "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product)."}${tried.length ? ` وجرّبت أيضًا ${tried.join(" و")} دون منتجات.` : ""} جرّب رابط صفحة منتج أو تصنيف.`
         : "لم أجد في الصفحة منتجات بصيغة قابلة للقراءة (schema.org Product). جرّب رابط صفحة المنتجات أو التصنيف.",
     };
