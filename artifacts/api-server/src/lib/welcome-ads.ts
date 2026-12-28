@@ -21,13 +21,14 @@
  */
 import { seasonAt } from "./ads/seasons";
 import { normalizeSearch } from "../ai/search-context";
-import { itemTokens, titleRole } from "./arabic-search-terms";
+import { itemTokens, textMatchesToken, titleRole } from "./arabic-search-terms";
+import { areaIn } from "../ai/places";
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, gt, inArray, isNull, lte, ne } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import { aiResultSets, conversations, db, listingPromotions, marketplaceCategories, messages, offers, users, welcomeAdExposures } from "@workspace/db";
 import { getCommercialPolicy } from "./commercial-policy";
 import { isSponsoredServingEnabled } from "./promotion-policy";
-import { formatMinor, isServingCampaign, listingPromotionEligibility, placementTier, rankSponsored, representativeCampaign, sponsoredScore, SPONSORED_LABEL, SERVING_PAYMENT_STATUSES } from "./promotions";
+import { formatMinor, isServingCampaign, listingPromotionEligibility, placementTier, rankSponsored, representativeCampaign, rotationTurn, sponsoredScore, type PromotionRow, SPONSORED_LABEL, SERVING_PAYMENT_STATUSES } from "./promotions";
 import { jassimAdsEnabled } from "./jassim-ads";
 import { mintAttributionToken, recordAttributionEvent } from "./promotion-attribution";
 import { interestMatch, interestProfile } from "./ad-interests";
@@ -36,6 +37,18 @@ import { listingsStoppedByReview } from "./ads/ad-review-store";
 import type { marketFor } from "./markets";
 import { listingPromotedOffer, type PromotedOffer } from "./ads/promoted-offer";
 type Market = Awaited<ReturnType<typeof marketFor>>;
+
+/** Campaigns one request weighs. A bound on work, far above any market today; see `soldFirst`. */
+const MAX_CANDIDATES = 500;
+/**
+ * The order in which campaigns are read. Should a market ever run more than the bound, what is left out is
+ * what was sold with the least priority, and equals take turns: never simply the older campaign.
+ */
+const soldFirst = (surface: string, now: Date) => [
+  desc(sql`CASE WHEN ${listingPromotions.placementSnapshot} = ${surface} THEN 2 WHEN ${listingPromotions.placementSnapshot} = 'VIP' THEN 1 ELSE 0 END`),
+  desc(listingPromotions.priorityWeightSnapshot),
+  sql`md5(${`${rotationTurn(now)}:`}::text || ${listingPromotions.id})`,
+];
 
 export const WELCOME_PLACEMENT = "WELCOME" as const;
 
@@ -204,8 +217,8 @@ export async function welcomeSponsoredCards(input: { actorId: string; welcomeKey
       ne(listingPromotions.sellerId, input.actorId),
       notFrequencyCapped(input.actorId, now),
     ))
-    .orderBy(desc(listingPromotions.createdAt))
-    .limit(50)).filter((row) => isServingCampaign(row, now) && row.sellerId !== input.actorId);
+    .orderBy(...soldFirst(WELCOME_SOURCE_PLACEMENT, now))
+    .limit(MAX_CANDIDATES)).filter((row) => isServingCampaign(row, now) && row.sellerId !== input.actorId);
   // Frequency cap: a campaign already shown to this viewer enough times today waits for tomorrow.
   const welcomeCapped = await frequencyCappedPromotions(input.actorId, campaigns.map((row) => row.id), now);
   campaigns.splice(0, campaigns.length, ...campaigns.filter((row) => !welcomeCapped.has(row.id)));
@@ -274,9 +287,9 @@ export async function dismissWelcomeCards(input: { actorId: string; welcomeKey: 
 /**
  * Jassim Ads Phase 1 (behind DINAR_JASSIM_ADS): display placements around the conversation —
  * the welcome hero carousel (paid VIP campaigns) and the desktop sidebar card (paid FEATURED or
- * VIP campaigns). Owner decision 2026-11-27: visible to signed-out visitors too, so selection is
- * non-personal (market + the same public-visibility gates as search); the viewer's own listings
- * are excluded when signed in. Nothing is persisted or charged here (no exposure rows, no
+ * VIP campaigns). Owner decision 2026-11-27: visible to signed-out visitors too, so selection is by
+ * market and the same public-visibility gates as search; interests only order equal ads, and only for a
+ * viewer who turned them on. The viewer's own listings are excluded when signed in. Nothing is persisted or charged here (no exposure rows, no
  * billable events); every card carries the sponsored label. Served only where sponsored
  * placements serve at all (`isSponsoredServingEnabled`: simulation in development/test, or Whop when live).
  */
@@ -308,7 +321,10 @@ async function shownCategory(marketId: string, ids: string[] = []): Promise<stri
 
 /**
  * Hero carousel and sidebar card. Eligibility (published, active seller, policy, stock) and a
- * deterministic score decide; payment alone never shows an ad. With a context category (what the
+ * deterministic score decide; payment alone never shows an ad. Between ads sold the same, the one that
+ * suits the viewer better is first: the words of the search (its brand and model), the city named in the
+ * search, then the interests of a viewer who turned interest-based ads on. The place saved in the account
+ * is never read here: its notice promises that it is not used for ads. With a context category (what the
  * viewer is searching or asking about) only ads of that category are shown — none rather than an
  * unrelated one — and stores (which have no single category) are left out.
  */
@@ -358,50 +374,59 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       ne(listingPromotions.productTypeSnapshot, "PRODUCT_BOOST"),
       notFrequencyCapped(input.viewerId, now),
     ))
-    .orderBy(desc(listingPromotions.createdAt))
-    .limit(50)).filter((row) =>
+    .orderBy(...soldFirst(input.placement, now))
+    .limit(MAX_CANDIDATES)).filter((row) =>
       isServingCampaign(row, now) && row.sellerId !== input.viewerId &&
       // Product Boost is served only in the labelled search and recommendation slots. A legacy row
       // stored on FEATURED before 0101 is never shown on a display placement (the sidebar).
       row.productTypeSnapshot !== "PRODUCT_BOOST");
   const displayCapped = await frequencyCappedPromotions(input.viewerId, campaigns.map((row) => row.id), now);
   campaigns.splice(0, campaigns.length, ...campaigns.filter((row) => !displayCapped.has(row.id)));
-  const scored: { id: string; kind: "LISTING" | "STORE"; listingId: string; promotionId: string; tier: number; score: number }[] = [];
-  if (campaigns.length) {
-    const listings = await db
-      .select({ offer: offers, sellerStatus: users.status })
-      .from(offers)
-      .innerJoin(users, eq(users.id, offers.sellerId))
-      .where(inArray(offers.id, [...new Set(campaigns.map((row) => row.listingId))]));
-    const stopped = await listingsStoppedByReview(listings.map((row) => row.offer.id));
-    for (const row of listings) {
-      const eligible = await listingPromotionEligibility(row.offer, row.sellerStatus, input.market);
-      if (!eligible.ok) continue;
-      if (stopped.has(row.offer.id)) continue;
-      // Already in the results on screen: the same product is never shown a second time as an ad.
-      if (shownIds.has(row.offer.id)) continue;
-      if (looking && !related(eligible.categoryId, String(row.offer.data.title ?? ""))) continue;
-      if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
-      // Hero and sidebar show the product image: a listing without a photo is not shown there.
-      if (!listingImage(row.offer.data as { imageUrl?: unknown; imageUrls?: unknown })) continue;
-      const campaign = representativeCampaign(campaigns, row.offer.id, input.placement);
-      if (!campaign) continue;
-      scored.push({
-        id: `l:${row.offer.id}`,
-        kind: "LISTING",
-        listingId: row.offer.id,
-        promotionId: campaign.id,
-        tier: placementTier(campaign.placementSnapshot, input.placement),
-        score: sponsoredScore({
-          organicIndex: 0,
-          priorityWeight: campaign.priorityWeightSnapshot,
-          unitChargeMinor: campaign.unitChargeMinorSnapshot,
-          minorUnitScale: input.market.minorUnitScale,
-          hasImage: Boolean((row.offer.data as { imageUrl?: string }).imageUrl),
-          descriptionLength: String((row.offer.data as { description?: string }).description ?? "").length,
-        }),
-      });
-    }
+  // Empty for a visitor and for anyone who has not turned interest-based ads on.
+  const interests = input.viewerId ? await interestProfile(input.viewerId, now) : undefined;
+  const city = input.search ? areaIn(input.market.id, input.search)?.city : undefined;
+  const suits = (title: string, text: string, listing?: { categoryId?: string; city?: string }) => {
+    const named = normalizeSearch(title);
+    const interest = interests ? interestMatch(interests, { categoryId: listing?.categoryId ?? null, text }) : { boost: 0, reason: null };
+    // In whole steps, so ads that suit about the same still take turns.
+    const fit = 10 * words.filter((word) => textMatchesToken(named, word)).length + (city && listing?.city && normalizeSearch(listing.city) === normalizeSearch(city) ? 5 : 0) + Math.ceil(interest.boost * 2);
+    return { fit, reason: interest.reason };
+  };
+  const soldAs = (campaign: Pick<PromotionRow, "placementSnapshot" | "priorityWeightSnapshot">, unitChargeMinor: number | null, hasImage: boolean, descriptionLength: number) => {
+    const paid = { organicIndex: 0, priorityWeight: campaign.priorityWeightSnapshot, unitChargeMinor, minorUnitScale: input.market.minorUnitScale };
+    return {
+      tier: placementTier(campaign.placementSnapshot, input.placement),
+      sold: sponsoredScore({ ...paid, hasImage: false, descriptionLength: 0 }),
+      score: sponsoredScore({ ...paid, hasImage, descriptionLength }),
+    };
+  };
+  const scored: { id: string; kind: "LISTING" | "STORE"; listingId: string; promotionId: string; tier: number; sold: number; fit: number; score: number; reason: string | null }[] = [];
+  const listings = campaigns.length
+    ? await db
+        .select({ offer: offers, sellerStatus: users.status })
+        .from(offers)
+        .innerJoin(users, eq(users.id, offers.sellerId))
+        .where(inArray(offers.id, [...new Set(campaigns.map((row) => row.listingId))]))
+    : [];
+  const stopped = await listingsStoppedByReview(listings.map((row) => row.offer.id));
+  for (const { offer } of listings) {
+    if (stopped.has(offer.id)) continue;
+    // Already in the results on screen: the same product is never shown a second time as an ad.
+    if (shownIds.has(offer.id)) continue;
+    const data = offer.data as { title?: string; description?: string; categoryId?: string; city?: string; imageUrl?: string; imageUrls?: unknown };
+    if (words.length && !related(undefined, String(data.title ?? ""))) continue;
+    // Hero and sidebar show the product image: a listing without a photo is not shown there.
+    if (!listingImage(data)) continue;
+    const campaign = representativeCampaign(campaigns, offer.id, input.placement);
+    if (!campaign) continue;
+    scored.push({
+      id: `l:${offer.id}`,
+      kind: "LISTING",
+      listingId: offer.id,
+      promotionId: campaign.id,
+      ...soldAs(campaign, campaign.unitChargeMinorSnapshot, Boolean(data.imageUrl), String(data.description ?? "").length),
+      ...suits(String(data.title ?? ""), [data.title, data.description].filter(Boolean).join(" "), data),
+    });
   }
   const { servingStoreItems } = await import("./promotion-campaigns");
   const stores = input.categoryId || looking ? [] : await servingStoreItems(input.market.id, input.placement, now, input.viewerId);
@@ -411,13 +436,25 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       kind: "STORE",
       listingId: row.businessId,
       promotionId: row.id,
-      tier: placementTier(row.placementSnapshot, input.placement),
-      score: sponsoredScore({ organicIndex: 0, priorityWeight: row.priorityWeightSnapshot, unitChargeMinor: null, minorUnitScale: input.market.minorUnitScale, hasImage: false, descriptionLength: profile.description.length }),
+      ...soldAs(row, null, false, profile.description.length),
+      ...suits("", profile.description),
     });
   if (!scored.length) return { cards: [], context: contextCategory ? "CONVERSATION" : "MARKET", reason: "NO_ELIGIBLE" };
-  const chosen = rankSponsored(scored, spec.max);
+  // In order, until the space is full: only the ads about to be shown pay for the full eligibility check.
+  const chosen: typeof scored = [];
+  for (const item of rankSponsored(scored, scored.length, now)) {
+    if (chosen.length === spec.max) break;
+    if (item.kind === "LISTING") {
+      const { offer, sellerStatus } = listings.find((row) => row.offer.id === item.listingId)!;
+      const eligible = await listingPromotionEligibility(offer, sellerStatus, input.market);
+      if (!eligible.ok) continue;
+      if (looking && !related(eligible.categoryId, String(offer.data.title ?? ""))) continue;
+      if (input.categoryId && eligible.categoryId !== input.categoryId) continue;
+    }
+    chosen.push(item);
+  }
   if (!chosen.length) return { cards: [], reason: "NO_ELIGIBLE" };
-  const listingCards = await cardsFor(input.market, chosen.flatMap((item, index) => (item.kind === "LISTING" ? [{ slot: index + 1, listingId: item.listingId, promotionId: item.promotionId }] : [])));
+  const listingCards = await cardsFor(input.market, chosen.flatMap((item, index) => (item.kind === "LISTING" ? [{ slot: index + 1, listingId: item.listingId, promotionId: item.promotionId, personalizationReason: item.reason }] : [])));
   const cards: WelcomeCard[] = [];
   for (const [index, item] of chosen.entries()) {
     if (item.kind === "LISTING") {
@@ -435,7 +472,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
         businessId: store.profile.id,
         listingId: store.profile.id,
         promotionId: store.row.id,
-        whyShown: "إعلان عام في سوقك",
+        whyShown: await whyShownText(item.reason),
         title: (connect?.title ?? store.profile.displayName).slice(0, 120),
         price: connect ? formatMinor(connect.priceMinor, input.market.minorUnitScale) : null,
         currency: connect?.currencyCode ?? input.market.currencyCode,

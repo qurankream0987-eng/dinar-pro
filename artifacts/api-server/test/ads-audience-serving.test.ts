@@ -27,7 +27,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { users } from "@workspace/db";
-import { aiResultSets, businessSubscriptions, conversations, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
+import { adInterestSignals, adPersonalizationSettings, aiResultSets, businessSubscriptions, conversations, db, listingPromotions, offers, pool, promotionAttributions, promotionProducts } from "@workspace/db";
 import { account, request, run, server } from "./ads-harness";
 import { idOf, SELLERS, seedSearchFixture } from "./search-fixture";
 import { requireSafeReplitDevelopmentDatabase } from "./safe-development-database";
@@ -71,12 +71,12 @@ await db.insert(promotionProducts).values([
   { id: `au-tb-${run}`, marketId: "JO", categoryId: null, name: "AU top bar", priceMinor: 6_000, currencyCode: "JOD", durationDays: 7, placement: "TOP_BAR", productType: "TOP_BAR_AD", subjectKinds: ["LISTING"] },
   { id: `au-pro-${run}`, marketId: "JO", name: `AU Pro ${run}`, placement: "NONE", productType: "DINAR_BUSINESS", planCode: "DINAR_PRO", priceMinor: 9_000, currencyCode: "JOD", durationDays: 30, chargingMode: "SUBSCRIPTION", businessEntitlements: ["AI_USAGE_BUSINESS_PRO"], enabled: false },
 ] as any);
-async function campaign(id: string, listingId: string, productId: string, placement: string, productType: string) {
+async function campaign(id: string, listingId: string, productId: string, placement: string, productType: string, sold: { priorityWeightSnapshot?: number; createdAt?: Date } = {}) {
   const [offer] = await db.select({ sellerId: offers.sellerId }).from(offers).where(eq(offers.id, listingId));
   await db.insert(listingPromotions).values({
     id, listingId, sellerId: offer!.sellerId, marketId: "JO", productId, productNameSnapshot: "AU fixture",
     categoryIdSnapshot: "electronics", priceMinorSnapshot: 4_000, currencyCodeSnapshot: "JOD", placementSnapshot: placement,
-    productTypeSnapshot: productType, durationDaysSnapshot: 7, status: "ACTIVE", paymentStatus: "SIMULATION_CAPTURED", ...running(),
+    productTypeSnapshot: productType, durationDaysSnapshot: 7, status: "ACTIVE", paymentStatus: "SIMULATION_CAPTURED", ...running(), ...sold,
   } as any);
 }
 const topBarId = `au-topbar-${run}`;
@@ -280,4 +280,50 @@ test("AU-10 «أوقف كل الإعلانات»: one switch for a subscriber, r
   assert.equal((await put(subscriber.cookie)).data.card.allAds.visible, true);
   assert.equal((await preferenceCardFor(ended.id, "JO")).allAds, undefined, "the switch leaves with the plan");
   for (const own of ["أوقف إعلاناتي", "إعلاناتي", "احذف إعلاني", "أوقف الإعلان"]) assert.equal(parseAllAdsCommand(own), null, own);
+});
+
+/** A copy of the fixture phone with its own words and city, and a campaign on the top bar. */
+async function rival(id: string, data: Record<string, unknown>, sold: Parameters<typeof campaign>[5] = {}) {
+  const [phone] = await db.select().from(offers).where(eq(offers.id, A55));
+  await db.insert(offers).values({ ...phone!, id, data: { ...(phone!.data as object), id, ...data } } as any);
+  await campaign(`c-${id}`, id, `au-tb-${run}`, "TOP_BAR", "TOP_BAR_AD", sold);
+}
+const first = async (options: Partial<Parameters<typeof displayPlacementCards>[0]>) => (await displayPlacementCards({ placement: "TOP_BAR", market, ...options })).cards[0];
+
+test("AU-TIE equal ads: the brand searched, the city named, then interests of who turned them on; what was sold stays first", async () => {
+  await db.update(listingPromotions).set({ status: "PAUSED" }).where(eq(listingPromotions.placementSnapshot, "TOP_BAR"));
+  const [amman, irbid] = [`tie-a-${run}`, `tie-b-${run}`];
+  await rival(amman, { title: "هاتف هواوي نظيف", description: "هاتف للبيع بحالة ممتازة", city: "عمان" });
+  await rival(irbid, { title: "هاتف شاومي نظيف", description: "هاتف للبيع بحالة ممتازة", city: "إربد" });
+  // Each of the two wins when asked for, so neither result is an accident of the ids.
+  assert.equal((await first({ search: "هاتف هواوي" }))?.listingId, amman);
+  assert.equal((await first({ search: "هاتف شاومي" }))?.listingId, irbid);
+  assert.equal((await first({ search: "هاتف في عمان" }))?.listingId, amman);
+  assert.equal((await first({ search: "هاتف في اربد" }))?.listingId, irbid);
+
+  const viewer = await account("au-tie");
+  const usual = (await first({ viewerId: viewer.id }))!.listingId;
+  const other = usual === amman ? irbid : amman;
+  await db.insert(adInterestSignals).values({ userId: viewer.id, kind: "TERM", key: other === amman ? "هواوي" : "شاومي", score: 3, lastSeenAt: new Date() } as any);
+  assert.equal((await first({ viewerId: viewer.id }))?.listingId, usual, "interests are never used while the viewer's switch is off");
+  await db.insert(adPersonalizationSettings).values({ userId: viewer.id, status: "ON" } as any);
+  const personal = await first({ viewerId: viewer.id });
+  assert.equal(personal?.listingId, other);
+  assert.match(personal!.whyShown, /هواوي|شاومي/u, "the reason is told");
+  assert.equal((await first({}))?.listingId, usual, "a visitor's order is not personal");
+
+  // Sold with more priority: ahead of a better match.
+  const stronger = `tie-c-${run}`;
+  await rival(stronger, { title: "هاتف نوكيا", description: "هاتف", city: "الزرقاء" }, { priorityWeightSnapshot: 200 });
+  assert.equal((await first({ viewerId: viewer.id }))?.listingId, stronger);
+  assert.equal((await first({ search: "هاتف هواوي في عمان" }))?.listingId, stronger);
+});
+
+test("AU-50 an older campaign still competes when more than fifty newer ones run", async () => {
+  await db.update(listingPromotions).set({ status: "PAUSED" }).where(eq(listingPromotions.placementSnapshot, "TOP_BAR"));
+  const old = `old-${run}`;
+  await rival(old, { title: "كاميرا كانون قديمة" }, { priorityWeightSnapshot: 200, createdAt: new Date(Date.now() - 30 * DAY) });
+  await Promise.all(Array.from({ length: 55 }, (_, index) => rival(`new-${index}-${run}`, { title: `هاتف جديد ${index}` })));
+  assert.equal((await first({ search: "كاميرا كانون" }))?.listingId, old, "found among them");
+  assert.equal((await first({}))?.listingId, old, "sold with more priority, so first");
 });

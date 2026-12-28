@@ -55,6 +55,7 @@ import {
   effectiveProduct,
   formatMinor,
   listingPromotionEligibility,
+  rotationTurn,
 } from "./promotions";
 import { storePlacementMayServe, subjectMayUsePlacement } from "./ads/placement-policy";
 import { placementIsServed } from "./ads/catalog-cells";
@@ -870,14 +871,16 @@ export async function servingStoreItems(marketId: string, placement: string, now
   const rows: StoreItem[] = await db
     .select()
     .from(storePromotions)
-    .where(and(eq(storePromotions.marketId, marketId), eq(storePromotions.placementSnapshot, placement), eq(storePromotions.status, "ACTIVE"), eq(storePromotions.paymentStatus, "PROVIDER_PAID")))
-    .limit(50);
+    .where(and(eq(storePromotions.marketId, marketId), eq(storePromotions.placementSnapshot, placement), eq(storePromotions.status, "ACTIVE"), eq(storePromotions.paymentStatus, "PROVIDER_PAID"), lte(storePromotions.startsAt, now), gt(storePromotions.expiresAt, now), viewerId ? ne(storePromotions.sellerId, viewerId) : undefined))
+    // Bounded work: the strongest sold first and equals in turn, so no store is always left out.
+    .orderBy(desc(storePromotions.priorityWeightSnapshot), sql`md5(${`${rotationTurn(now)}:`}::text || ${storePromotions.id})`)
+    .limit(500);
   // The same daily frequency cap as listing ads (2026-12-18): a store card this viewer has already
   // seen the capped number of times in the last day is not shown to them again.
   const capped = await frequencyCappedStores(viewerId, rows.map((row) => row.id), now);
   const live = rows.filter(
     (row) => storePlacementMayServe(row.placementSnapshot) && storeItemServes(row, now) && row.sellerId !== viewerId && !capped.has(row.id),
-  );
+  ).slice(0, 50);
   if (!live.length) return [];
   const stores = await db
     .select({ profile: businessProfiles, ownerStatus: users.status })
