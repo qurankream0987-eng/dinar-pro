@@ -109,7 +109,7 @@ function useRotation(count: number, every: number) {
     if (count < 2 || paused || reducedMotion()) return;
     const timer = window.setInterval(() => setIndex((value) => (value + 1) % count), every);
     return () => window.clearInterval(timer);
-  }, [count, paused, every]);
+  }, [count, paused, every, index]);
   const hold = { ...touch, onMouseEnter: () => setPaused(true), onMouseLeave: () => setPaused(false), onFocus: () => setPaused(true), onBlur: () => setPaused(false) };
   return { index: count ? index % count : 0, setIndex, go: (step: number) => setIndex((value) => (value + step + count) % count), hold };
 }
@@ -135,8 +135,11 @@ function useReport(settled: boolean, shown: boolean, onState?: (state: AdPlace) 
  */
 export function HomeBanner({ onOpenListing, onState }: Opens & { onState?: (state: AdPlace) => void }) {
   const placement = usePlacement("HERO");
-  const cards = slides(placement.cards);
+  // Every campaign the server serves here takes its turn: by itself, by the arrows, or by a swipe.
+  const cards = placement.cards;
   const { index, setIndex, go, hold } = useRotation(cards.length, 6000);
+  const from = useRef<{ x: number; y: number } | null>(null);
+  const swiped = useRef(false);
   useReport(placement.settled, cards.length > 0, onState);
   const card = cards[index];
   if (!card) return null;
@@ -146,14 +149,38 @@ export function HomeBanner({ onOpenListing, onState }: Opens & { onState?: (stat
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") go(1);
         if (event.key === "ArrowRight") go(-1);
+      }}
+      onTouchStart={(event) => {
+        swiped.current = false;
+        from.current = event.touches.length === 1 ? { x: event.touches[0]!.clientX, y: event.touches[0]!.clientY } : null;
+      }}
+      onTouchEnd={(event) => {
+        const start = from.current;
+        const end = event.changedTouches[0];
+        from.current = null;
+        if (!start || !end || cards.length < 2) return;
+        const across = end.clientX - start.x;
+        if (Math.abs(across) < 40 || Math.abs(across) < Math.abs(end.clientY - start.y) * 1.5) return;
+        swiped.current = true;
+        // Right to left reading: the next ad waits on the left and is pulled in to the right.
+        go(across > 0 ? 1 : -1);
+      }}
+      onClickCapture={(event) => {
+        if (!swiped.current) return;
+        swiped.current = false;
+        event.preventDefault();
+        event.stopPropagation();
       }}>
       <Link href={card.path} className="ad-banner__card" data-testid="hero-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} onClick={(event) => openCard("HERO", card, event, onOpenListing)}>
-        <span className="ad-banner__image" data-testid="hero-sponsored-image">{card.imagePath ? <SmartImage key={card.listingId} src={card.imagePath} alt="" eager /> : null}</span>
+        <span className="ad-banner__image" data-testid="hero-sponsored-image">
+          {/* All of them are loaded, so a turn never shows an empty frame. */}
+          {cards.map((item, i) => item.imagePath ? <span key={item.listingId} hidden={i !== index}><SmartImage src={item.imagePath} alt="" eager /></span> : null)}
+        </span>
         <span className="ad-banner__ribbon" aria-hidden><Crown size={16} />عرض مميز</span>
-        <span className="ad-banner__label" data-testid="hero-sponsored-label">{card.label}</span>
-        <span className="ad-banner__body">
+        <span key={card.listingId} className="ad-banner__body">
           <strong className="ad-banner__title">{card.title}</strong>
           <span className="ad-banner__facts">
+            <span className="ad-banner__label" data-testid="hero-sponsored-label">{card.label}</span>
             {card.city ? <span><MapPin size={15} aria-hidden />{card.city}</span> : null}
             {store ? <span><Store size={15} aria-hidden />متجر على جاسم</span> : card.sellerName ? <span><Store size={15} aria-hidden />{card.sellerName}</span> : null}
             {!store && card.offer ? <span data-testid="sponsored-offer"><Tag size={15} aria-hidden />{card.offer.label}</span> : null}

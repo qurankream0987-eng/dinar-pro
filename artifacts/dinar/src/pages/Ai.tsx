@@ -464,6 +464,11 @@ export default function AiPage() {
   // Above a conversation there is one thing at a time: what waits for this person, else the bird, else one ad.
   const [topAd, setTopAd] = useState<AdPlace>("PENDING");
   const [notices, setNotices] = useState(0);
+  // The sidebar's ad is asked for after the main one is known, so the two are never the same product;
+  // while a new one is being chosen above, the card already in the sidebar stays.
+  const sidebarAd = useRef<{ onScreen: typeof onScreen; refreshKey: string } | null>(null);
+  if (topAd !== "PENDING" || (messages.length > 0 && notices > 0))
+    sidebarAd.current = { onScreen, refreshKey: `${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}` };
   const [allNotices, setAllNotices] = useState(false);
   const [updateLines, setUpdateLines] = useState(0);
   const showWelcome =
@@ -3153,7 +3158,7 @@ export default function AiPage() {
                 </button>
               )}
             </div>
-            {(messages.length === 0 ? topAd !== "PENDING" : notices > 0 ? !onScreen?.hasAd : topAd === "NONE") && <SidebarSponsored collapsed={sidebarCollapsed} onOpenListing={openAdProduct} conversationId={activeId} onScreen={onScreen} refreshKey={`${messages.length}:${String((messages.at(-1) as { id?: unknown } | undefined)?.id ?? "")}`} />}
+            {sidebarAd.current && <SidebarSponsored collapsed={sidebarCollapsed} onOpenListing={openAdProduct} conversationId={activeId} {...sidebarAd.current} />}
             <div className="ai-sidebar-footer">
               <button
                 type="button"
