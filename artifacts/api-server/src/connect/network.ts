@@ -476,6 +476,16 @@ function vaultKey(raw: string | undefined): Buffer {
     );
   return Buffer.from(raw, "base64");
 }
+/** The key's short fingerprint, the same one written in front of every stored secret; never the key. */
+const vaultKeyId = (key: Buffer) => createHash("sha256").update(key).digest("hex").slice(0, 12);
+/** For the start-up log: tells the owner that a new deployment still opens what the last one stored. */
+export function connectVaultKeyId(keyText = process.env.DINAR_CONNECT_VAULT_KEY): string | undefined {
+  try {
+    return vaultKeyId(vaultKey(keyText));
+  } catch {
+    return undefined;
+  }
+}
 export function encryptConnectSecret(
   secret: string,
   integrationId: string,
@@ -488,7 +498,7 @@ export function encryptConnectSecret(
   const body = Buffer.concat([cipher.update(secret, "utf8"), cipher.final()]);
   return [
     "v1",
-    createHash("sha256").update(key).digest("hex").slice(0, 12),
+    vaultKeyId(key),
     iv.toString("base64url"),
     cipher.getAuthTag().toString("base64url"),
     body.toString("base64url"),
@@ -505,7 +515,7 @@ export function decryptConnectSecret(
     if (
       version !== "v1" ||
       extra.length ||
-      id !== createHash("sha256").update(key).digest("hex").slice(0, 12) ||
+      id !== vaultKeyId(key) ||
       !iv ||
       !tag ||
       !body
