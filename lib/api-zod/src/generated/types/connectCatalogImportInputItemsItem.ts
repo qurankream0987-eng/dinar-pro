@@ -45,5 +45,10 @@ export type ConnectCatalogImportInputItemsItem = {
   attributes: ConnectCatalogImportInputItemsItemAttributesItem[];
   /** @maxItems 4 */
   options?: ConnectCatalogImportInputItemsItemOptionsItem[];
+  /**
+     * @maxLength 1000
+     * @pattern ^https:\/\/[^\s"'<>\\]+$
+     */
+  imageUrl?: string;
   deal?: ConnectCatalogImportInputItemsItemDeal;
 };

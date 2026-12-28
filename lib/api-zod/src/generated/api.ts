@@ -4287,6 +4287,7 @@ export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsIt
 
 export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -4509,6 +4510,7 @@ export const PreviewAiConversationResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(previewAiConversationResponseBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -4868,6 +4870,7 @@ export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalC
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -5109,6 +5112,7 @@ export const CreateAiGuestHandoffResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(createAiGuestHandoffResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -5317,6 +5321,7 @@ export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCard
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -5558,6 +5563,7 @@ export const GetAiConversationResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(getAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -5804,6 +5810,7 @@ export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCar
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -6045,6 +6052,7 @@ export const CopyAiConversationResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(copyAiConversationResponseMessagesItemBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -6321,6 +6329,7 @@ export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversa
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemDescriptionMax = 700;
 
+export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax = 200;
 
 export const addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemProviderIdMax = 80;
@@ -6554,6 +6563,7 @@ export const AddAiListingToCartResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemTitleMax),
   "description": zod.string().max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(addAiListingToCartResponseAssistantMessageBlocksItemPayloadUniversalCardsCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
@@ -10933,6 +10943,10 @@ export const importConnectOwnerCatalogBodyItemsItemOptionsItemValuesMax = 20;
 
 export const importConnectOwnerCatalogBodyItemsItemOptionsMax = 4;
 
+export const importConnectOwnerCatalogBodyItemsItemImageUrlMax = 1000;
+
+
+export const importConnectOwnerCatalogBodyItemsItemImageUrlRegExp = new RegExp('^https:\\/\\/[^\\s"\'<>\\\\]+$');
 export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
 export const importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
 
@@ -10971,6 +10985,7 @@ export const ImportConnectOwnerCatalogBody = zod.object({
   "name": zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemNameMax),
   "values": zod.array(zod.string().min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectOwnerCatalogBodyItemsItemOptionsItemValuesMax)
 })).max(importConnectOwnerCatalogBodyItemsItemOptionsMax).optional(),
+  "imageUrl": zod.string().max(importConnectOwnerCatalogBodyItemsItemImageUrlMax).regex(importConnectOwnerCatalogBodyItemsItemImageUrlRegExp).optional(),
   "deal": zod.union([zod.object({
   "regularPrice": zod.object({
   "amountMinor": zod.int().min(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectOwnerCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
@@ -11044,6 +11059,10 @@ export const importConnectProviderCatalogBodyItemsItemOptionsItemValuesMax = 20;
 
 export const importConnectProviderCatalogBodyItemsItemOptionsMax = 4;
 
+export const importConnectProviderCatalogBodyItemsItemImageUrlMax = 1000;
+
+
+export const importConnectProviderCatalogBodyItemsItemImageUrlRegExp = new RegExp('^https:\\/\\/[^\\s"\'<>\\\\]+$');
 export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin = 0;
 export const importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax = 9007199254740991;
 
@@ -11082,6 +11101,7 @@ export const ImportConnectProviderCatalogBody = zod.object({
   "name": zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemNameMax),
   "values": zod.array(zod.string().min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesItemMax)).min(1).max(importConnectProviderCatalogBodyItemsItemOptionsItemValuesMax)
 })).max(importConnectProviderCatalogBodyItemsItemOptionsMax).optional(),
+  "imageUrl": zod.string().max(importConnectProviderCatalogBodyItemsItemImageUrlMax).regex(importConnectProviderCatalogBodyItemsItemImageUrlRegExp).optional(),
   "deal": zod.union([zod.object({
   "regularPrice": zod.object({
   "amountMinor": zod.int().min(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMin).max(importConnectProviderCatalogBodyItemsItemDealOneRegularPriceAmountMinorMax),
@@ -11134,6 +11154,7 @@ export const searchConnectCatalogResponseCardsItemTitleMax = 180;
 
 export const searchConnectCatalogResponseCardsItemDescriptionMax = 700;
 
+export const searchConnectCatalogResponseCardsItemPhotoRegExp = new RegExp('^\\/api\\/connect\\/store-photo\\/(?:public|offer)\\/[A-Za-z0-9_-]{1,80}\\/[0-9a-f]{24}$');
 export const searchConnectCatalogResponseCardsItemInternalResourceIdMax = 200;
 
 export const searchConnectCatalogResponseCardsItemProviderIdMax = 80;
@@ -11215,6 +11236,7 @@ export const SearchConnectCatalogResponse = zod.object({
   "commerceMode": zod.enum(['INTERNAL_DINAR', 'EXTERNAL_REFERRAL', 'EXTERNAL_AUTHORIZED_ACTION']),
   "title": zod.string().min(1).max(searchConnectCatalogResponseCardsItemTitleMax),
   "description": zod.string().max(searchConnectCatalogResponseCardsItemDescriptionMax).optional(),
+  "photo": zod.string().regex(searchConnectCatalogResponseCardsItemPhotoRegExp).optional(),
   "internalResourceId": zod.string().min(1).max(searchConnectCatalogResponseCardsItemInternalResourceIdMax).optional(),
   "providerId": zod.string().min(1).max(searchConnectCatalogResponseCardsItemProviderIdMax).optional(),
   "facts": zod.array(zod.object({
