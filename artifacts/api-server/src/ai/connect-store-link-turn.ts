@@ -287,7 +287,10 @@ export async function executeStoreLinkTurn(input: { actorId?: string; market: Ma
   if (easy && input.actorId && DOMAIN.test(input.message) && HIDE_WORDS.test(words(input.message))) {
     const store = platformOf(DOMAIN.exec(input.message)![0]);
     if (!store.ok) return card(store.reason, undefined);
-    return await withdrawPublicCatalog(input.actorId, input.market, store.hostname)
+    const hidden = await withdrawPublicCatalog(input.actorId, input.market, store.hostname);
+    if (hidden.stillShown)
+      return card(`${hidden.removed ? `أوقفت ظهور ${store.hostname} من حسابك، لكنه ما زال يظهر` : `${store.hostname} ليس مربوطًا من حسابك، ويظهر`} في البحث لأن حسابًا آخر أضاف رابطه. إن كان المتجر لك فأثبت ذلك ليصبح تحت إدارتك.`, undefined, [{ label: "أثبت أن المتجر لي", message: `تابع ربط ${store.hostname}` }]);
+    return hidden.removed
       ? card(`أوقفت ظهور ${store.hostname} في بحث جاسم. متجرك نفسه لم يتغير.`, undefined, [{ label: "أظهره من جديد", message: `اربط متجري ${store.hostname}` }])
       : card(`${store.hostname} غير ظاهر في بحث جاسم من حسابك. لم يتغير شيء.`, undefined);
   }

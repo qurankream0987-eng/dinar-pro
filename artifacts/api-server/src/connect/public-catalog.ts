@@ -11,7 +11,7 @@
  * link, CliQ or cash on delivery: those stay behind site verification and partner approval.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { and, asc, desc, eq, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { connectPublicCatalogs, db, users, type PublicCatalogItem } from "@workspace/db";
 import type { UniversalCard } from "@workspace/api-zod/connect";
 import { consumeRateLimit } from "../lib/auth-rate-limiter";
@@ -219,9 +219,15 @@ export async function previewPublicCatalog(input: { actorId: string; market: Con
         ? await tx.select({ id: connectPublicCatalogs.id }).from(connectPublicCatalogs)
           .where(and(eq(connectPublicCatalogs.ownerUserId, input.actorId), eq(connectPublicCatalogs.status, "PENDING_REVIEW"), ne(connectPublicCatalogs.hostname, input.hostname))).limit(UNREVIEWED_STORES_PER_OWNER)
         : [];
+      // Rejected or hidden once, by whichever account linked it: another account cannot bring it back before a review.
+      const [refused] = connectEasyLinkEnabled()
+        ? await tx.select({ id: connectPublicCatalogs.id }).from(connectPublicCatalogs)
+          .where(and(eq(connectPublicCatalogs.marketId, input.market.id), eq(connectPublicCatalogs.hostname, input.hostname), or(inArray(connectPublicCatalogs.status, ["REJECTED", "HIDDEN"]), eq(connectPublicCatalogs.reviewReason, "WAS_REJECTED")))).limit(1)
+        : [];
+      const reviewReason = refused ? "WAS_REJECTED" : waiting.length >= UNREVIEWED_STORES_PER_OWNER ? "MANY_UNREVIEWED" : null;
       const [created] = await tx
         .insert(connectPublicCatalogs)
-        .values({ id: randomUUID(), ownerUserId: input.actorId, marketId: input.market.id, hostname: input.hostname, pageUrl: input.pageUrl, status: "PENDING_REVIEW", items, itemCount: items.length, snapshotDigest: digest, observedAt: now, ...(waiting.length >= UNREVIEWED_STORES_PER_OWNER ? { reviewReason: "MANY_UNREVIEWED" } : {}) })
+        .values({ id: randomUUID(), ownerUserId: input.actorId, marketId: input.market.id, hostname: input.hostname, pageUrl: input.pageUrl, status: "PENDING_REVIEW", items, itemCount: items.length, snapshotDigest: digest, observedAt: now, reviewReason })
         .returning();
       return created!;
     }
@@ -317,6 +323,10 @@ export async function reviewPublicCatalog(actor: ConnectActor, market: ConnectMa
       .set({ status, reviewedBy: actor.id, reviewedAt: now, reviewReason: input.reason?.trim().slice(0, 300) || null, updatedAt: now })
       .where(eq(connectPublicCatalogs.id, catalogId))
       .returning();
+    // The same store waiting under another account goes out too, and stays in the queue.
+    if (connectEasyLinkEnabled() && status !== "LISTED")
+      await tx.update(connectPublicCatalogs).set({ reviewReason: "WAS_REJECTED", updatedAt: now })
+        .where(and(eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.hostname, updated!.hostname), eq(connectPublicCatalogs.status, "PENDING_REVIEW")));
     return { catalogId, hostname: updated!.hostname, status };
   });
 }
@@ -326,7 +336,10 @@ export async function withdrawPublicCatalog(actorId: string, market: ConnectMark
   const rows = await db.delete(connectPublicCatalogs)
     .where(and(eq(connectPublicCatalogs.ownerUserId, actorId), eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.hostname, hostname), liveRows()))
     .returning({ id: connectPublicCatalogs.id });
-  return rows.length > 0;
+  // Another account may have linked the same public page; that one is not this account's to take out.
+  const [other] = await db.select({ id: connectPublicCatalogs.id }).from(connectPublicCatalogs)
+    .where(and(eq(connectPublicCatalogs.marketId, market.id), eq(connectPublicCatalogs.hostname, hostname), liveRows())).limit(1);
+  return { removed: rows.length > 0, stillShown: Boolean(other) };
 }
 
 const PUBLIC_PREFIX = "public:";
