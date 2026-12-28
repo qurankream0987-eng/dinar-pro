@@ -85,6 +85,7 @@ import {
 } from "../ai/promotion-turn";
 import { driverStateExpiry, refreshDriverPayload } from "../ai/driver-turn";
 import { parseCommandNumbers, pendingActionLapsed } from "../ai/action-foundation";
+import { guestStoreLinkMessage } from "../ai/connect-store-link-turn";
 import { connectJoinIntent, connectJoinTurn } from "../ai/connect-merchant-turn";
 import { connectEnabled } from "../connect/access-gate";
 import { buysShownItem } from "../ai/direct-order-turn";
@@ -1372,6 +1373,14 @@ router.post("/ai/preview", async (req, res) => {
           body: resourceIds?.length ? `أي عرض تريد؟ اكتب رقمه من 1 إلى ${resourceIds.length}، مثل «اشتري العرض 1».` : "لا أرى نتائج أمامك لأختار منها. ابحث عن المنتج أولًا، ثم اضغط زر الطلب على بطاقته.",
           blocks: [],
         });
+  // «اربط متجري https://…» from a visitor: the sign-up card with its button, and the link continues after it.
+  const storeLink = req.actor ? undefined : guestStoreLinkMessage(message, history.filter((entry) => entry.actor === "USER").map((entry) => entry.body));
+  if (storeLink)
+    return sendGuestPreview(res, {
+      body: storeLink,
+      requiresAuth: true,
+      blocks: [{ type: "SURFACE", version: 1, payload: { resultSetId: randomUUID(), listings: [], surface: "AUTH", authMode: "REGISTER" } }],
+    });
   // «اربط متجري», «أريد جاسم كونكت»: the owner's store, never a product to search for.
   if (!req.actor && connectEnabled() && connectJoinIntent(message)) {
     const joined = (await connectJoinTurn({ market, message })).result as { prompt?: unknown };
