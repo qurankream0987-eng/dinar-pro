@@ -5,11 +5,12 @@
 
 .ai-thread-region:has(> :is(.jb-strip, .jb-sky)) { display: flex; flex-direction: column; }
 .ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > .ai-thread { flex: 1 1 auto; height: auto; min-height: 0; }
-/* One paid thing at a time above the chat: the other ads come back when the bird leaves. */
-.ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > :is(.ai-top-bar-ad, .ai-shelf) { display: none; }
-@media (max-width: 767px) {
-  .ai-thread-region:has(> :is(.jb-strip, .jb-sky)) [data-testid="hero-sponsored"] { display: none; }
-}
+/* One thing at a time above the chat: the ad comes back when the bird leaves, and what waits for this
+   person comes before both. At home the bird flies where the banner stands, so nothing below it moves. */
+.ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > .ai-top-bar-ad { display: none; }
+.ai-notices:not([hidden]) ~ .jb-sky, .ai-notices:not([hidden]) ~ .ai-home-top .jb-sky { display: none; }
+.ai-home-stack > .ai-home-top:has(> .jb-strip), .ai-home-stack > .ai-notices[hidden] ~ .ai-home-top:has(> .jb-sky), .ai-home-stack > .ai-home-top:first-child:has(> .jb-sky) { align-content: center; }
+.ai-home-top:has(> .jb-strip) > .ad-banner, .ai-notices[hidden] ~ .ai-home-top:has(> .jb-sky) > .ad-banner, .ai-home-top:first-child:has(> .jb-sky) > .ad-banner { display: none; }
 
 .jb-strip {
   --jb-gold: #c9971f;
@@ -34,7 +35,7 @@
   animation: jb-enter 1.2s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 [dir="rtl"] .jb-strip, .jb-strip:dir(rtl) { padding: 8px 10px 8px 40px; }
-.ai-home-stack > .jb-strip { width: 100%; margin: 0 0 12px; }
+.ai-home-top > .jb-strip { width: 100%; margin: 0; }
 .jb-strip.is-leaving { animation: jb-leave 0.9s ease-in both; }
 
 .jb-flight { flex: none; display: grid; place-items: center; width: 64px; height: 64px; animation: jb-drift 4.8s ease-in-out 1.2s infinite; }
@@ -63,7 +64,7 @@
   margin: 4px auto 0;
 }
 .jb-sky:dir(rtl) { --jb-out: -100vw; }
-.ai-home-stack > .jb-sky { width: 100%; }
+.ai-home-top > .jb-sky { width: 100%; margin: 0; }
 .jb-path { position: absolute; inset-block: 0; inset-inline: 0 40px; animation: jb-fly-in 2.8s cubic-bezier(0.22, 0.8, 0.3, 1) both; }
 .jb-sky.is-leaving .jb-path { animation: jb-fly-out 1.1s ease-in both; }
 .jb-flyer {

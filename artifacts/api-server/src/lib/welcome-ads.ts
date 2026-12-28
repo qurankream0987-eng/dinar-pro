@@ -325,7 +325,9 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
   // The sidebar follows what the viewer is looking at in their own conversation (when there is one).
   const contextCategory =
     input.categoryId ??
-    (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? (await conversationAdContext(input.viewerId, input.conversationId)) ?? (await shownCategory(input.market.id, input.shownIds)) : undefined);
+    (input.placement === "SIDEBAR" || input.placement === "CATEGORY_SPONSORSHIP" ? (await conversationAdContext(input.viewerId, input.conversationId)) ??
+        // Products shown by other ads are no sign of what the viewer looks at; only results are.
+        (input.resultsOnScreen ? await shownCategory(input.market.id, input.shownIds) : undefined) : undefined);
   // With words searched for, every space is about that thing (headphones are no answer to a laptop). Results
   // with no words follow their category; «أخرى» is no category at all, so nothing is shown there.
   const looking = words.length > 0 || Boolean(input.resultsOnScreen);

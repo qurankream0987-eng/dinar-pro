@@ -424,13 +424,6 @@ export function DirectOrderCard({ orderId }: { orderId: string }) {
   );
 }
 
-/** An offer or an order waits above the conversation: it is read alone, with no paid strip under it. */
-export function useStripWaiting(): boolean {
-  const offer = useQuery<{ latest: unknown }>({ queryKey: ["offers-awaiting"], queryFn: () => api("/negotiations/awaiting"), enabled: false });
-  const order = useQuery<{ latest: unknown }>({ queryKey: ["direct-orders-awaiting"], queryFn: () => api("/direct-orders/awaiting"), enabled: false });
-  return Boolean(offer.data?.latest || order.data?.latest);
-}
-
 /** One line above the conversation while a price offer waits for this person's answer. */
 export function OfferStrip({ onOpen, busy }: { onOpen: (message: string) => void; busy: boolean }) {
   const waiting = useQuery<{ count: number; latest: { title: string; role: "BUYER" | "SELLER"; amount: string | null } | null }>({ queryKey: ["offers-awaiting"], queryFn: () => api("/negotiations/awaiting"), staleTime: 20_000, refetchInterval: 60_000, retry: false });

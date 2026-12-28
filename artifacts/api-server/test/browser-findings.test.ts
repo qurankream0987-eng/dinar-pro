@@ -187,6 +187,9 @@ test("BF-05 an ad never repeats a result on screen, and the strip follows the se
     assert.ok(all.length, slot);
     assert.ok(!(await ads(slot, `&shown=${all[0]}`)).includes(all[0]), slot);
   }
+  // What the home banner advertises is no search: the sidebar still shows the market's other ads.
+  const [banner, sidebar] = [await ads("HERO"), await ads("SIDEBAR")];
+  assert.deepEqual(await ads("SIDEBAR", `&shown=${banner.join(",")}`), sidebar.filter((id: string) => !banner.includes(id)));
 });
 
 test("BF-06 a model without a per-call effort is not sent one", () => {

@@ -88,5 +88,38 @@ try {
     checks.push(name);
     await context.close();
   }
+
+  // Everything waits at once on a phone: one line, no ad under it, the rest behind «+N», most of the screen for the thread.
+  {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "ar" });
+    const [key, ...value] = cookie.split("=");
+    await context.addCookies([{ name: key, value: value.join("="), url: web }]);
+    const page = await context.newPage();
+    const answer = (path, json) => page.route(path, (route) => route.fulfill({ json }));
+    await answer("**/api/negotiations/awaiting", { count: 1, latest: { title: "دراجة", role: "SELLER", amount: "80 JOD" } });
+    await answer("**/api/direct-orders/awaiting", { count: 1, accepted: false, confirm: false, latest: { id: "o1", title: "طاولة" } });
+    await answer("**/api/push/updates*", { count: 2, items: [{ id: "u1", title: "ردّ على عرضك", link: "/ai" }, { id: "u2", title: "رسالة", link: "/ai" }] });
+    await answer("**/api/ads/placements?*", { cards: [{ campaignId: "c1", listingId: "l1", title: "طاولة", price: "20.000", currency: "JOD", city: null, imagePath: null, sellerName: "متجر", label: "إعلان ممول", path: "/listings/l1" }] });
+    await page.goto(web, { waitUntil: "domcontentloaded" });
+    const composer = page.getByTestId("input-ai-composer");
+    await composer.waitFor({ timeout: 60_000 });
+    await composer.fill("باختصار؟"); await page.getByTestId("button-send-ai-message").click();
+    await page.locator('[data-testid^="message-assistant-"]').getByText("يكفيان").first().waitFor({ timeout: 60_000 });
+    const shown = (id) => page.locator(`[data-testid="${id}"]:visible`).count();
+    await page.getByTestId("notice-more").waitFor({ timeout: 20_000 });
+    assert.equal(await shown("offer-strip"), 1);
+    const orders = await page.getByTestId("new-order-strip").count();
+    for (const id of ["new-order-strip", "chat-updates-summary-card", "chat-push-prompt-card", "top-bar-sponsored", "conversation-ad-shelf", "jassim-bird-sky"]) assert.equal(await shown(id), 0, `${id} waits its turn`);
+    const thread = await page.getByTestId("conversation-thread").boundingBox();
+    assert.ok(thread.height > 844 * 0.6, `the thread keeps the screen (${thread.height})`);
+    if (shots) await page.screenshot({ path: `${shots}/crowded.png` });
+    await page.getByTestId("notice-more").click();
+    assert.equal(await shown("new-order-strip"), orders, "«+N» opens the rest");
+    if (shots) await page.screenshot({ path: `${shots}/crowded-open.png` });
+    await page.getByTestId("notice-more").click();
+    assert.equal(await shown("new-order-strip"), 0);
+    checks.push("one line at a time");
+    await context.close();
+  }
   console.log(JSON.stringify(checks));
 } finally { await browser.close(); }

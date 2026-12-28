@@ -1465,6 +1465,7 @@ function ResultBlock({
                   onClick={() =>
                     setSelected(selected === listing.id ? undefined : listing.id)
                   }
+                  data-opens-details
                   data-testid={`button-open-result-${listing.id}`}
                 >
                   {detailLabel}
@@ -1635,7 +1636,7 @@ function ResultBlock({
         {ordering && <DirectOrderForm listingId={ordering.id} cardRef={ordering.ref} />}
       </Sheet>
       {selected && (
-        <div>
+        <div data-shown-details>
           <button
             type="button"
             className={buttonClass("ghost", "sm", false, "mt-2")}

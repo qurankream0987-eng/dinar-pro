@@ -1,9 +1,9 @@
 /**
  * Jassim Ads + Admin Review Queue + Bird Staff Stats — Real Browser Journey (Playwright Chromium).
  * Exercises the newly wired UI surfaces end-to-end against Vite + real Express API + disposable PostgreSQL:
- *  1. Empty start screen stays ad-free; active conversation mounts <HeroSponsored /> with «مُموَّل» label.
+ *  1. The home screen shows one banner; an active conversation shows the campaign above the thread with «مُموَّل» label.
  *  2. Viewer opens «إعدادات إعلاناتي» -> ADS_PREFERENCES card renders all 12 placement toggles in RTL;
- *     toggling HERO hides HeroSponsored and persists across page reload (live refresh on GET /ai/conversations/:id).
+ *     toggling HERO hides both and persists across page reload (live refresh on GET /ai/conversations/:id).
  *  3. Seller asks «ما خيارات الترويج المتاحة؟» -> ADS_OPTIONS card; «جاسم روح بيع لي» -> ADS_GO_SELL card;
  *     «روّج منتجي» -> ADS_CAMPAIGN card inside PromotionSurface (RTL, overflow-free at 320/390/1280px).
  *  4. Delegated store employee («business.bird.stats») asks «إحصاءات حملات جاسم الطائر» -> STAFF_STATS card
@@ -129,7 +129,7 @@ await db.update(markets).set({ isActive: true, status: "ACTIVE" }).where(eq(mark
 await seedApprovedAdCatalog({ marketCode: "JO" });
 const market = await marketFor({ actor: { activeMarketId: "JO" } });
 
-test("ADS-SURFACE-BROWSER: HeroSponsored, PromotionSurface (ADS_*), Bird STAFF_STATS, and Admin CreativeReviewQueue", async () => {
+test("ADS-SURFACE-BROWSER: home banner, PromotionSurface (ADS_*), Bird STAFF_STATS, and Admin CreativeReviewQueue", async () => {
   const seller = await account("seller");
   const viewer = await account("viewer");
   const staff = await account("staff");
