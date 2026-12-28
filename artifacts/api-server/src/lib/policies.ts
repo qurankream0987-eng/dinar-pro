@@ -291,7 +291,7 @@ function documents(): PolicyDocument[] {
       effectiveDate,
       titleAr: "المنتجات والخدمات المحظورة",
       titleEn: "Prohibited Items",
-      summaryAr: "ما لا يُسمح بعرضه في بدينار، وكيف نطبق ذلك.",
+      summaryAr: "ما لا يُسمح بعرضه في جاسم، وكيف نطبق ذلك.",
       legalReviewStatus: pending,
       requiresAcceptance: false,
       sections: [

@@ -4774,6 +4774,22 @@ export const createAiGuestHandoffBodyContinuationBodyMax = 2000;
 
 export const createAiGuestHandoffBodyContinuationListingIdMax = 200;
 
+export const createAiGuestHandoffBodyCardsItemResourceIdsItemMax = 200;
+
+export const createAiGuestHandoffBodyCardsItemResourceIdsMax = 24;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateSearchMax = 200;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateCategoryIdMax = 80;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateFiltersItemFieldMax = 80;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateFiltersItemValueOneMax = 200;
+
+export const createAiGuestHandoffBodyCardsItemSearchStateFiltersMax = 12;
+
+export const createAiGuestHandoffBodyCardsMax = 6;
+
 export const createAiGuestHandoffBodyDraftDraftStepMax = 40;
 
 
@@ -4792,6 +4808,20 @@ export const CreateAiGuestHandoffBody = zod.object({
   "body": zod.string().min(1).max(createAiGuestHandoffBodyContinuationBodyMax),
   "listingId": zod.string().min(1).max(createAiGuestHandoffBodyContinuationListingIdMax).optional()
 }).optional(),
+  "cards": zod.array(zod.object({
+  "messageId": zod.uuid(),
+  "resourceIds": zod.array(zod.string().min(1).max(createAiGuestHandoffBodyCardsItemResourceIdsItemMax)).min(1).max(createAiGuestHandoffBodyCardsItemResourceIdsMax),
+  "searchState": zod.object({
+  "search": zod.string().max(createAiGuestHandoffBodyCardsItemSearchStateSearchMax),
+  "categoryId": zod.string().max(createAiGuestHandoffBodyCardsItemSearchStateCategoryIdMax).optional(),
+  "filters": zod.array(zod.object({
+  "field": zod.string().min(1).max(createAiGuestHandoffBodyCardsItemSearchStateFiltersItemFieldMax),
+  "operator": zod.enum(['eq', 'ne', 'contains', 'gt', 'gte', 'lt', 'lte']),
+  "value": zod.union([zod.string().max(createAiGuestHandoffBodyCardsItemSearchStateFiltersItemValueOneMax),zod.number()])
+})).max(createAiGuestHandoffBodyCardsItemSearchStateFiltersMax),
+  "sort": zod.enum(['RELEVANCE', 'PRICE_ASC', 'PRICE_DESC', 'NEWEST', 'YEAR_ASC', 'YEAR_DESC', 'MILEAGE_ASC', 'MILEAGE_DESC', 'PROPERTY_SIZE_ASC', 'PROPERTY_SIZE_DESC']).optional()
+}).optional()
+})).max(createAiGuestHandoffBodyCardsMax).optional().describe('The search cards of the transferred replies. Only listing ids move: every listing is read again from the account\'s market, and a card with nothing left there is not restored.\n'),
   "draft": zod.object({
   "draft": zod.record(zod.string(), zod.unknown()),
   "draftStep": zod.string().max(createAiGuestHandoffBodyDraftDraftStepMax)

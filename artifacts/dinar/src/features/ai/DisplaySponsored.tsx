@@ -68,7 +68,9 @@ function usePlacement(slot: Slot, conversationId?: string, refreshKey?: string, 
     };
     // onScreen is read through its key: the same results are asked about once.
   }, [slot, conversationId, refreshKey, onScreen?.key, marketChanges]);
-  return { cards, context, settled: settledFor === (onScreen?.key ?? "") };
+  // Until the answer for this search arrives, an ad chosen before it is not shown beside it.
+  const settled = settledFor === (onScreen?.key ?? "");
+  return { cards: settled || !onScreen ? cards : [], context, settled };
 }
 
 /** A click on a paid card is recorded by the server (never who clicked, only a keyed count). */

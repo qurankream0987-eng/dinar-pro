@@ -193,7 +193,7 @@ const line = (place: Place) => [place.city, place.area, place.details].filter(Bo
 /** One line above the driver's conversation while they have deliveries, and the deliveries themselves. */
 export function DeliveryJobs({ open, onOpenChange: setOpen }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const qc = useQueryClient();
-  const query = useQuery<{ jobs: Job[] }>({ queryKey: ["delivery-jobs"], queryFn: () => api("/delivery-jobs"), staleTime: 20_000, refetchInterval: 60_000, retry: false });
+  const query = useQuery<{ jobs: Job[] }>({ queryKey: ["delivery-jobs"], queryFn: () => api("/delivery-jobs"), staleTime: 20_000, refetchInterval: (running) => (running.state.data?.jobs.length ? 20_000 : 60_000), refetchOnWindowFocus: "always", retry: false });
   const [codes, setCodes] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");

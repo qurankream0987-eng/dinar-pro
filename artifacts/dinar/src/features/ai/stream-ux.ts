@@ -113,9 +113,11 @@ export function withOfferStates(local: AiMessage[], server: AiMessage[] | undefi
       moved = true;
       return { ...block, payload: { ...block.payload, negotiation: fresh.payload.negotiation } } as AiUiBlock;
     });
-    if (!moved) return message;
+    // The line under the card is the same step's receipt: it says what became of it, not that it still waits.
+    const receipts = now.receipts?.length && message.receipts?.length && JSON.stringify(now.receipts) !== JSON.stringify(message.receipts) ? now.receipts : undefined;
+    if (!moved && !receipts) return message;
     changed = true;
-    return { ...message, blocks };
+    return { ...message, blocks, ...(receipts ? { receipts } : {}) };
   });
   return changed ? next : local;
 }
