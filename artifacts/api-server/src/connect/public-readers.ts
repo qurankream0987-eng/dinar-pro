@@ -6,6 +6,8 @@
  *   1. The page itself, up to 1.5 MiB (store pages are often larger than the 128 KiB API limit).
  *   2. Shopify's public /products.json (title, handle, variant ids, prices, availability).
  *   3. /sitemap.xml: up to 5 product pages, each read for its own schema.org Product.
+ *   4. A page drawn by JavaScript: the product list inside the page (Next.js and similar), or the public
+ *      product address its own script asks for on the same host. No path is guessed and no script is run.
  */
 import { currencyScale, decimalToMinor } from "@workspace/global";
 import type { PublicCatalogItem } from "@workspace/db";
@@ -130,4 +132,147 @@ export async function readSitemapProducts(network: ConnectNetwork, hostname: str
   } catch {
     return [];
   }
+}
+
+// ─── 4. Pages drawn by JavaScript ─────────────────────────────────────────────────────────────────
+
+const LIST_MAX = 100;
+const firstText = (row: Record<string, unknown>, keys: string[]) => {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
+  }
+  return undefined;
+};
+
+/** A page whose body has no text of its own: what the visitor sees is drawn by its script. */
+export function drawnByScript(html: string): boolean {
+  if (!/<script\b[^>]*\bsrc\s*=/iu.test(html)) return false;
+  const body = /<body\b[^>]*>([\s\S]*)/iu.exec(html)?.[1] ?? "";
+  return body.replace(/<(script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/giu, " ").replace(/<[^>]*>/gu, " ").replace(/\s+/gu, " ").trim().length < 200;
+}
+
+/** Pure: what the page's own script says about its products: the list address, and each product's page. */
+export function scriptCatalogHints(js: string): { lists: string[]; page?: { prefix: string; field: "handle" | "slug" | "id" } } {
+  const lists = new Set<string>();
+  for (const match of js.matchAll(/["'`](\/[A-Za-z0-9_\-/.]{0,120}\/(?:products|items|menu|listings|services))\/?(?=["'`?])/gu)) {
+    const path = match[1]!;
+    // Only an address that serves data, and never one that belongs to the owner or to one visitor.
+    if (!/(?:^|\/)(?:api|graphql|rest|v\d+|storefront)(?:\/|$)/iu.test(path) || /(?:^|\/)(?:admin|manage|manager|dashboard|internal|private|me|my|account|users?|auth|cart|orders?|checkout|seller|vendor|staff)(?:\/|$)/iu.test(path) || path.includes("//") || path.includes("..")) continue;
+    lists.add(path);
+    if (lists.size >= 3) break;
+  }
+  const route = /`(\/(?:[a-z]{2}\/)?(?:products?|items?|p|shop|store|listings?|services?)\/)\$\{(?:encodeURIComponent\()?[\w$.]{1,60}\.(handle|slug|id)\)?\}`/u.exec(js);
+  return { lists: [...lists], ...(route ? { page: { prefix: route[1]!, field: route[2] as "handle" | "slug" | "id" } } : {}) };
+}
+
+/** Pure: the first list of products in a JSON answer (at most 4 levels down), as snapshot items. */
+export function jsonProductItems(json: unknown, hostname: string, page?: { prefix: string; field: "handle" | "slug" | "id" }): PublicCatalogItem[] {
+  let level: unknown[] = [json];
+  for (let depth = 0; depth < 5 && level.length; depth++) {
+    for (const value of level) {
+      if (!Array.isArray(value)) continue;
+      const items = listItems(value.filter(record).slice(0, LIST_MAX), hostname, page);
+      if (items.length) return items;
+    }
+    level = level.flatMap((value) => (Array.isArray(value) ? value.slice(0, 5) : record(value) ? Object.values(value) : [])).filter((value) => typeof value === "object" && value !== null).slice(0, 200);
+  }
+  return [];
+}
+
+function listItems(rows: Record<string, unknown>[], hostname: string, page?: { prefix: string; field: "handle" | "slug" | "id" }): PublicCatalogItem[] {
+  const priceOf = (row: Record<string, unknown>) => {
+    const raw = record(row.price) ? row.price.amount ?? row.price.value : row.price;
+    const text = typeof raw === "number" || typeof raw === "string" ? String(raw).trim() : "";
+    const currency = firstText(row, ["currencyCode", "currency", "priceCurrency"]) ?? (record(row.price) ? firstText(row.price, ["currencyCode", "currency"]) : undefined);
+    return /^\d{1,12}(?:\.\d{1,6})?$/u.test(text) ? { text, currency: currency?.toUpperCase() } : undefined;
+  };
+  // «2500» alone may mean 2500 or 25.00: whole numbers are a price only where the same list also shows decimals.
+  const decimals = rows.some((row) => priceOf(row)?.text.includes("."));
+  const items: PublicCatalogItem[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    const title = firstText(row, ["title", "name"]);
+    const price = priceOf(row);
+    // A product has a name and a price field; a category or a banner does not.
+    if (!title || title.length < 2 || !("price" in row)) continue;
+    if (typeof row.status === "string" && !/^(?:active|published|available|in_?stock|out_?of_?stock|live)$/iu.test(row.status)) continue;
+    if (["active", "published", "isActive", "isPublished", "visible"].some((key) => row[key] === false)) continue;
+    const targetPath = pathOf(row, hostname, page);
+    if (!targetPath || seen.has(targetPath)) continue;
+    seen.add(targetPath);
+    const stock = ["availableForSale", "available", "inStock", "in_stock", "isAvailable"].map((key) => row[key]).find((value) => typeof value === "boolean");
+    const description = (firstText(row, ["description", "shortDescription", "summary"]) ?? "").replace(/<[^>]*>/gu, " ").replace(/\s+/gu, " ").trim();
+    items.push({
+      title: title.slice(0, 200), description: description.slice(0, 300), kind: "PRODUCT", targetPath,
+      price: price?.currency && decimals ? exactPrice(price.text, price.currency) : null,
+      availability: stock === undefined ? "UNKNOWN" : stock ? "AVAILABLE" : "UNAVAILABLE",
+    });
+  }
+  return items;
+}
+
+function exactPrice(text: string, currency: string): PublicCatalogItem["price"] {
+  try {
+    const scale = currencyScale(currency);
+    const [whole, fraction = ""] = text.split(".");
+    if (/[1-9]/u.test(fraction.slice(scale))) return null;
+    const amountMinor = decimalToMinor(whole + (scale ? "." + fraction.slice(0, scale).padEnd(scale, "0") : ""), currency);
+    return amountMinor > 0 ? { amountMinor, currency, minorUnitScale: scale } : null;
+  } catch { return null; }
+}
+
+/** The product's own page: the address the store gives, else the one its script builds. Never a guess. */
+function pathOf(row: Record<string, unknown>, hostname: string, page?: { prefix: string; field: "handle" | "slug" | "id" }): string | undefined {
+  const given = firstText(row, ["url", "permalink", "link", "href"]);
+  const key = page && firstText(row, [page.field]);
+  const raw = given && /^(?:https:\/\/|\/(?!\/))/u.test(given) ? given : page && key && key.length <= 300 && !/[/\\?#]/u.test(key) && !/^\.+$/u.test(key) ? `${page.prefix}${encodeURIComponent(key)}` : undefined;
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw, `https://${hostname}`);
+    return url.protocol === "https:" && url.hostname === hostname && !url.username && !url.password && url.pathname !== "/" ? url.pathname : undefined;
+  } catch { return undefined; }
+}
+
+/** The products of a page drawn by JavaScript: at most 3 scripts and 3 public lists, all on the store's own host. */
+export async function readScriptDrawnStore(network: ConnectNetwork, hostname: string, html: string): Promise<PublicCatalogItem[]> {
+  const scripts: string[] = [];
+  const embedded: unknown[] = [];
+  for (const match of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/giu)) {
+    const src = /\bsrc\s*=\s*["']([^"']{1,500})["']/iu.exec(match[1]!)?.[1];
+    if (src) {
+      try {
+        const url = new URL(src.replace(/&amp;/gu, "&"), `https://${hostname}/`);
+        if (url.protocol === "https:" && url.hostname === hostname && !url.search && /\.m?js$/iu.test(url.pathname) && scripts.length < 3) scripts.push(url.toString());
+      } catch { /* not an address */ }
+    } else if (/\btype\s*=\s*["']?application\/json/iu.test(match[1]!) && match[2]!.length < 400_000 && embedded.length < 5) {
+      try { embedded.push(JSON.parse(match[2]!)); } catch { /* not JSON */ }
+    }
+  }
+  for (const json of embedded) {
+    const items = jsonProductItems(json, hostname);
+    if (items.length) return items;
+  }
+  const hints = { lists: [] as string[], page: undefined as ReturnType<typeof scriptCatalogHints>["page"] };
+  for (const script of scripts) {
+    try {
+      const found = scriptCatalogHints((await getText(network, script, hostname, "text/javascript")).text);
+      hints.lists.push(...found.lists);
+      hints.page ??= found.page;
+    } catch { /* the next script may still say */ }
+  }
+  if (hints.page) for (const json of embedded) {
+    const items = jsonProductItems(json, hostname, hints.page);
+    if (items.length) return items;
+  }
+  for (const list of [...new Set(hints.lists)].slice(0, 3)) {
+    try {
+      const response = await getText(network, `https://${hostname}${list}`, hostname, "application/json");
+      if (!/json/i.test(response.contentType)) continue;
+      const items = jsonProductItems(JSON.parse(response.text), hostname, hints.page);
+      if (items.length) return items;
+    } catch { /* the next list */ }
+  }
+  return [];
 }
