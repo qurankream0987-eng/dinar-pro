@@ -89,6 +89,8 @@ try {
     check(`${name}: one strip only`, (await page.locator('[data-testid^="sponsored-shelf-"]').count()) === 0);
     await page.getByTestId("top-bar-sponsored").scrollIntoViewIfNeeded();
     await shot(page, `${name}-top-bar`);
+    // Seen for a second: the page reports it (the server's rows are read after the run).
+    await page.waitForTimeout(1_500);
 
     // P2 — organic results, then the separate ad unit; the strip above steps aside for it.
     const reply = await send(page, "أبحث عن هاتف");
@@ -109,6 +111,10 @@ try {
       check(`${name}: the ad unit comes after the organic results`, Boolean(lastOrganic && unitBox) && (unitBox.y >= lastOrganic.y || unitBox.x !== lastOrganic.x), { lastOrganic, unitBox });
       await unit.scrollIntoViewIfNeeded();
       await shot(page, `${name}-ad-unit`);
+      // The answer may still move the conversation; once it rests, the reader brings the paid result into view.
+      await page.waitForTimeout(1_000);
+      await unit.locator(".ai-result-item").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(1_800);
     } else {
       check(`${name}: no empty ad unit without a sponsored listing`, (await unit.count()) === 0);
     }

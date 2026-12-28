@@ -403,7 +403,7 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       });
     }
   }
-  const { servingStoreItems, recordStoreEvent } = await import("./promotion-campaigns");
+  const { servingStoreItems } = await import("./promotion-campaigns");
   const stores = input.categoryId || looking ? [] : await servingStoreItems(input.market.id, input.placement, now, input.viewerId);
   for (const { row, profile } of stores)
     scored.push({
@@ -424,8 +424,6 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
       const card = listingCards.find((c) => c.slot === index + 1);
       if (!card) continue;
       cards.push({ ...card, kind: "LISTING" });
-      if (input.viewerId)
-        await recordAttributionEvent({ promotionId: item.promotionId, listingId: item.listingId, placement: campaigns.find((c) => c.id === item.promotionId)!.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "IMPRESSION", resultSetId: `display:${input.placement}` }).catch(() => undefined);
     } else {
       const store = stores.find((s) => s.row.id === item.promotionId)!;
       // A Connect card: the business's external product, its verified price from the business's own
@@ -448,11 +446,41 @@ export async function displayPlacementCards(input: { placement: DisplayPlacement
         label: SPONSORED_LABEL,
         path: `/business/${encodeURIComponent(store.profile.id)}`,
       });
-      await recordStoreEvent(store.row.id, input.placement, input.viewerId, "IMPRESSION", now, input.market.id).catch(() => undefined);
     }
   }
   const context = contextCategory ? "CONVERSATION" as const : "MARKET" as const;
   return cards.length ? { cards: cards.map((card, index) => ({ ...card, slot: index + 1 })), context } : { cards: [], context, reason: "NO_ELIGIBLE" };
+}
+
+/** The live campaign a display card names, in this market and on a space it was sold for; otherwise 404. */
+async function displayedCampaign(input: { placement: DisplayPlacement; promotionId: string; market: Market }) {
+  const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
+  if (
+    !campaign ||
+    campaign.marketId !== input.market.id ||
+    campaign.productTypeSnapshot === "PRODUCT_BOOST" ||
+    !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot) ||
+    !isServingCampaign(campaign, new Date())
+  )
+    throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
+  return campaign;
+}
+
+/**
+ * A display card was really seen (owner decision 2026-12-28): the page reports it when the ad's turn has
+ * come and it is on the screen, never when it is only served. Counted once per viewer, space and window,
+ * and never charged. A visitor's view of a product ad has no viewer to count, as before.
+ */
+export async function displayPlacementImpression(input: { placement: DisplayPlacement; promotionId: string; kind: "LISTING" | "STORE"; market: Market; viewerId?: string }) {
+  if (input.kind === "STORE") {
+    const { storeImpression } = await import("./promotion-campaigns");
+    await storeImpression(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement });
+    return { ok: true };
+  }
+  const campaign = await displayedCampaign(input);
+  if (input.viewerId && campaign.sellerId !== input.viewerId)
+    await recordAttributionEvent({ promotionId: campaign.id, listingId: campaign.listingId, placement: campaign.placementSnapshot, recordedPlacement: input.placement, market: input.market, viewerUserId: input.viewerId, eventType: "IMPRESSION" });
+  return { ok: true };
 }
 
 /** A click on a display card: an opened ad, recorded once per viewer and window. */
@@ -469,16 +497,7 @@ export async function displayPlacementEngagement(input: {
     const { storeEngagement } = await import("./promotion-campaigns");
     return storeEngagement(input.promotionId, input.viewerId, { marketId: input.market.id, placement: input.placement }, input.click);
   }
-  const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, input.promotionId));
-  const now = new Date();
-  if (
-    !campaign ||
-    campaign.marketId !== input.market.id ||
-    campaign.productTypeSnapshot === "PRODUCT_BOOST" ||
-    !(DISPLAY_PLACEMENTS[input.placement].sources as readonly string[]).includes(campaign.placementSnapshot) ||
-    !isServingCampaign(campaign, now)
-  )
-    throw Object.assign(new Error("الإعلان غير موجود"), { status: 404, expose: true });
+  const campaign = await displayedCampaign(input);
   const path = `/listings/${encodeURIComponent(campaign.listingId)}`;
   if (input.viewerId && campaign.sellerId === input.viewerId) return { path };
   // Every click is recorded with its facts and a verdict first. A rejected click is stored, not

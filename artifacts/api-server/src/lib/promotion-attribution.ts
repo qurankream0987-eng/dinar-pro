@@ -192,6 +192,13 @@ export async function recordTokenEvent(input: {
 }): Promise<AttributionOutcome> {
   const value = verifyAttributionToken(input.token, { viewerUserId: input.viewerUserId, marketId: input.market.id });
   if (!value) throw Object.assign(new Error("رمز الإسناد غير صالح أو منتهي"), { status: 400, code: "ATTRIBUTION_INVALID" });
+  // The page reports a paid result once it is seen; an old conversation still shows results of campaigns
+  // that have ended, and the seller sees their own: neither is a view of the campaign.
+  if (input.event === "IMPRESSION") {
+    const [campaign] = await db.select().from(listingPromotions).where(eq(listingPromotions.id, value.p));
+    if (campaign && (campaign.sellerId === input.viewerUserId || !isServingCampaign(campaign, new Date())))
+      return { recorded: false, duplicate: false, chargeStatus: "NOT_BILLABLE", chargeMinor: 0 };
+  }
   // A click is judged before it can be charged: the invalid-traffic rule runs first, and a click it
   // rejects is stored with its reasons and never billed.
   let invalidTraffic = false;

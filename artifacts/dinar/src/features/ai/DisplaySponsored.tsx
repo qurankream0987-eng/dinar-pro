@@ -4,6 +4,7 @@ import { commerceV2Ui } from "@/lib/commerce-mode";
 import { Link } from "wouter";
 import { ChevronLeft, ChevronRight, Crown, MapPin, ShoppingCart, Store, Tag } from "lucide-react";
 import { SmartImage } from "@/ui/Media";
+import { reportAdSeen, useAdSeen } from "./ad-seen";
 import "./DisplaySponsored.css";
 
 /**
@@ -123,6 +124,12 @@ function openCard(slot: Slot, card: Card, event: MouseEvent, onOpenListing: Open
   onOpenListing(card.listingId, card.label);
 }
 
+/** Counts the ad now in this place once it has been seen; the viewer is in the key, so another account counts anew. */
+function useSeenCard(slot: Slot, card?: Card) {
+  const viewer = useAccount().user?.id ?? "guest";
+  return useAdSeen(card?.promotionId ? `${viewer}:${slot}:${card.promotionId}` : undefined, () => card && reportAdSeen(slot, card));
+}
+
 export type AdPlace = "PENDING" | "SHOWN" | "NONE";
 /** Tells the page whether this space holds an ad, so that the screen never carries two. */
 function useReport(settled: boolean, shown: boolean, onState?: (state: AdPlace) => void) {
@@ -142,10 +149,11 @@ export function HomeBanner({ onOpenListing, onState }: Opens & { onState?: (stat
   const swiped = useRef(false);
   useReport(placement.settled, cards.length > 0, onState);
   const card = cards[index];
+  const seen = useSeenCard("HERO", card);
   if (!card) return null;
   const store = card.kind === "STORE";
   return (
-    <section className="ad-banner" {...hold} aria-roledescription="carousel" aria-label="إعلان ممول" data-testid="hero-sponsored"
+    <section ref={seen} className="ad-banner" {...hold} aria-roledescription="carousel" aria-label="إعلان ممول" data-testid="hero-sponsored"
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft") go(1);
         if (event.key === "ArrowRight") go(-1);
@@ -218,7 +226,7 @@ type SidebarProps = Opens & {
  * card is always the most relevant one. With an open conversation it shows only ads related to it.
  */
 export function SidebarSponsored({ collapsed, ...props }: SidebarProps = {}) {
-  // Asked for (and so counted as shown) only while the sidebar is on the screen: the phone's drawer
+  // Asked for only while the sidebar is on the screen: the phone's drawer
   // mounts it when opened, and the wide sidebar can be folded.
   const [wide, setWide] = useState(() => typeof window !== "undefined" && window.matchMedia(WIDE).matches);
   useEffect(() => {
@@ -237,10 +245,11 @@ function SidebarCarousel({ conversationId, refreshKey, onScreen, onOpenListing }
   const cards = slides(placement.cards);
   const { index, setIndex, hold } = useRotation(cards.length, 7000);
   useEffect(() => setIndex(0), [placement.cards]);
+  const seen = useSeenCard("SIDEBAR", cards[index]);
   if (!cards.length) return null;
   const card = cards[index]!;
   return (
-    <aside className={`mt-2 shrink-0 rounded-2xl border border-amber-300/60 p-2.5 ${commerceV2Ui ? "glass-card" : "bg-card"}`} aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context}
+    <aside ref={seen} className={`mt-2 shrink-0 rounded-2xl border border-amber-300/60 p-2.5 ${commerceV2Ui ? "glass-card" : "bg-card"}`} aria-label="إعلان ممول" aria-roledescription="carousel" data-testid="sidebar-sponsored" data-count={cards.length} data-context={context}
       {...hold}>
       <Link href={card.path} className="flex items-center gap-3" data-testid="sidebar-sponsored-card" data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} data-slot={card.slot} onClick={(event) => openCard("SIDEBAR", card, event, onOpenListing)}>
         <span className="h-16 w-16 shrink-0 overflow-hidden rounded-xl bg-muted" data-testid="sidebar-sponsored-image">{card.imagePath ? <SmartImage src={card.imagePath} alt="" /> : null}</span>
@@ -302,11 +311,12 @@ function PromotedLine({ slot, conversationId, onScreen, onOpenListing, onState }
   const { index, hold } = useRotation(cards.length, 7000);
   useReport(placement.settled, cards.length > 0, onState);
   const card = cards[index];
+  const seen = useSeenCard(slot, card);
   if (!card) return null;
   const heading = HEADINGS[slot];
   const id = heading ? "conversation-ad-shelf" : "top-bar-sponsored";
   return (
-    <aside className="ai-top-bar-ad" aria-label={heading ? `${heading} — إعلان ممول` : "إعلان ممول"} data-testid={id} data-placement={slot} {...hold}>
+    <aside ref={seen} className="ai-top-bar-ad" aria-label={heading ? `${heading} — إعلان ممول` : "إعلان ممول"} data-testid={id} data-placement={slot} {...hold}>
       <Link href={card.path} className="ai-top-bar-ad__link" data-testid={`${id}-card`} data-kind={card.kind ?? "LISTING"} data-listing-id={card.listingId} onClick={(event) => openCard(slot, card, event, onOpenListing)}>
         <span className="ai-top-bar-ad__image" aria-hidden>{card.imagePath ? <SmartImage key={card.listingId} src={card.imagePath} alt="" eager /> : null}</span>
         <span className="ai-top-bar-ad__body">

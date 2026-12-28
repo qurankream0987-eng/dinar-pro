@@ -4491,6 +4491,23 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+  /ads/placements/impression:
+    post:
+      operationId: recordAdPlacementImpression
+      tags: [jassim-ads]
+      summary: "Jassim Ads: a paid card was really seen on the screen; checked and counted server-side, never charged"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommercialJsonObject" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CommercialJsonObject" }
   /account/ad-personalization:
     get:
       operationId: getAdPersonalization

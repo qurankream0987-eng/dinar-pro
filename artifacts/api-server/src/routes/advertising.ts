@@ -8,7 +8,7 @@ import { requireAuth } from "../lib/auth";
 import { hasPaidPlan } from "../lib/business";
 import { marketFor } from "../lib/markets";
 import { majorToMinor } from "../lib/commercial-policy";
-import { dismissWelcomeCards, displayPlacementCards, displayPlacementEngagement, welcomeSponsoredCards } from "../lib/welcome-ads";
+import { dismissWelcomeCards, displayPlacementCards, displayPlacementEngagement, displayPlacementImpression, welcomeSponsoredCards } from "../lib/welcome-ads";
 import { clearAdInterests, getAdPersonalization, hasDecidedAdPersonalization, listAdInterests, RETENTION_DAYS, setAdPersonalization } from "../lib/ad-interests";
 import { AD_PREFERENCE_PLACEMENTS, ALL_ADS } from "../lib/ads/ad-preferences";
 import { preferenceCardFor, readAdPreferences, setAdPreferenceFor, setAllAdsFor } from "../lib/ad-preferences-store";
@@ -51,6 +51,19 @@ router.get("/ads/placements", async (req, res) => {
   // conversationId: the viewer's own open conversation; its context is read server-side, owner-checked.
   const result = await displayPlacementCards({ placement: query.slot, market: await marketFor(req), viewerId: req.actor?.id, categoryId: query.categoryId, conversationId: query.conversationId, search: query.q || undefined, resultsOnScreen: query.results === "1", shownIds: query.shown?.split(",").filter(Boolean).slice(0, 48) });
   res.set("Cache-Control", "no-store").json(result);
+});
+
+// An ad really seen on the screen (2026-12-28); the page reports it, the server checks and counts it.
+router.post("/ads/placements/impression", async (req, res) => {
+  const body = z
+    .object({
+      slot: z.enum(["HERO", "SIDEBAR", "TOP_BAR", "STORE_BOOST", "FEATURED_STORE", "CATEGORY_SPONSORSHIP", "SEASONAL"]),
+      promotionId: z.string().uuid(),
+      kind: z.enum(["LISTING", "STORE"]),
+    })
+    .strict()
+    .parse(req.body);
+  res.json(await displayPlacementImpression({ placement: body.slot, promotionId: body.promotionId, kind: body.kind, market: await marketFor(req), viewerId: req.actor?.id }));
 });
 
 // 0084: a click on a hero/sidebar card (listing or store), recorded server-side; returns where to go.
