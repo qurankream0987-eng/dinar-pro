@@ -327,6 +327,7 @@ await test("DO-13 quick buy: the card opens filled with the number said; «نع�
     assert.equal((await request("/direct-orders", "POST", { ...place(id), ref }, buyer!.cookie)).status, 201);
     await say(`ابحث عن مروحة ${TOKEN}`);
     assert.match((await say("اشتري الأول")).body, /لديك طلب مفتوح/u);
+    assert.match((await say("نعم")).body, /مرسل من قبل/u);
   } finally {
     delete process.env.DINAR_QUICK_BUY;
   }

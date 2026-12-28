@@ -49,7 +49,9 @@ export async function executeQuickPromoteTurn(input: Input) {
   if (!start && !other && !/^(?:غير|غيره|غيرها)$/u.test(words)) return null;
   const [latest] = await db.select({ query: aiResultSets.query }).from(aiResultSets).where(and(eq(aiResultSets.conversationId, input.conversationId), eq(aiResultSets.marketId, input.market.id))).orderBy(desc(aiResultSets.createdAt)).limit(1);
   const query = latest?.query as { kind?: string; ownerId?: string; listingId?: string; status?: string; action?: { type?: string } } | undefined;
-  if (query?.kind !== "COMMERCE" || query.ownerId !== input.actorId || query.action?.type !== "PURCHASE" || !query.listingId || (query.status ?? "PENDING") !== "PENDING") return null;
+  if (query?.kind !== "COMMERCE" || query.ownerId !== input.actorId || !query.listingId || (query.status ?? "PENDING") !== "PENDING") return null;
+  // «منتج آخر» is also said from the list of periods and types that «غيّر» opened.
+  if (!other && query.action?.type !== "PURCHASE") return null;
   if (other) return (await adsCampaignConversationTurn({ ...input, message: "روّج منتجي", forced: { kind: "OPEN", campaignType: "PRODUCT" } }))?.turn ?? null;
   return (await import("./commerce-turn")).executeCommerceTurn({ ...input, message: start ? "نعم" : "اعرض خيارات الترويج" });
 }
