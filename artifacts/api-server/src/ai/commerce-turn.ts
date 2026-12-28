@@ -8,6 +8,7 @@
  * business). Payloads are rebuilt from live server state; the client only renders them.
  * No model output can credit, charge, grant, activate or change any number here.
  */
+import { quickPromoteEnabled } from "./quick-promote";
 import { daysLabel } from "../lib/promotion-campaigns";
 import { cancelSubscriptionEverywhere, configuredAppOrigin, startSubscriptionCheckout, subscriptionProviderName, subscriptionTaxNote } from "../lib/subscription-checkout";
 import { sellingInsights, adCopyDrafts, sellerAdsListings } from "../lib/jassim-ads";
@@ -179,6 +180,8 @@ const CommerceQuery = z
       .optional(),
     status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "EXPIRED", "REJECTED"]).optional(),
     notice: z.string().max(600).optional(),
+    /** Quick promote: Jassim chose this product, so the card offers another one. */
+    chosenForSeller: z.literal(true).optional(),
   })
   .strict();
 type CommerceQuery = z.infer<typeof CommerceQuery>;
@@ -557,6 +560,7 @@ async function composePayload(state: CommerceQuery, resourceIds: string[], resul
             delete review.balanceAfterLabel;
             delete review.missingLabel;
             payload.providerPayment = { providerKey: paid.providerKey, displayName: paid.displayName, note: promotionReviewNote(paid.displayName) };
+            if (quickPromoteEnabled() && state.listingId) payload.quickPromote = { chosen: state.chosenForSeller === true };
           }
         }
         if (state.promotionId) payload.promotion = await getSellerPromotion(actorId, market, state.promotionId);
@@ -1217,13 +1221,13 @@ const READY_TYPES = ["FEATURED_LISTING", "VIP_LISTING"] as const;
  * shortest featured period, already priced for this listing and one confirmation from the payment
  * form. Null when nothing here can be paid with the provider, so the caller keeps its own answer.
  */
-export async function readyPromotionTurn(input: { actorId: string; market: Market; listingId: string }): Promise<Turn | null> {
+export async function readyPromotionTurn(input: { actorId: string; market: Market; listingId: string; chosen?: boolean }): Promise<Turn | null> {
   if (!(await promotionPaymentAvailability(input.market)).available) return null;
   const listing = (await promotableListings(input.actorId, input.market)).find((item) => item.id === input.listingId);
   if (!listing) return null;
   const products = (await commercialProducts(input.market, { productTypes: [...READY_TYPES], categoryId: listing.categoryId })).filter((item) => item.chargingMode === "FIXED");
   const ready = READY_TYPES.flatMap((type) => products.filter((item) => item.productType === type).sort((a, b) => a.durationDays - b.durationDays))[0];
-  return ready ? purchaseReview(ready.id, listing.id, input.actorId, input.market) : null;
+  return ready ? purchaseReview(ready.id, listing.id, input.actorId, input.market, undefined, input.chosen) : null;
 }
 
 /** «روّج منتجي بإعلان مميز» / VIP / «روح بيع لي»: the named product, when this market sells it. */
@@ -1443,7 +1447,7 @@ export async function executeUnpaidPromotionTurn(input: { conversationId: string
   return notice(actorId, `ألغيت الترويج غير المدفوع: ${item.what} لإعلان «${item.title}». لم يُخصم شيء، ويمكنك طلب ترويج آخر للإعلان الآن.`, market);
 }
 
-async function purchaseReview(productId: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number): Promise<Turn> {
+async function purchaseReview(productId: string, listingId: string | undefined, actorId: string, market: Market, budgetMinor?: number, chosen?: boolean): Promise<Turn> {
   let review: Awaited<ReturnType<typeof reviewCommercialPurchase>>;
   try {
     review = await reviewCommercialPurchase({ actorId, market, productId, listingId, budgetMinor });
@@ -1465,13 +1469,16 @@ async function purchaseReview(productId: string, listingId: string | undefined, 
     ...(listingId ? { listingId } : {}),
     action: { type: "PURCHASE", productId, ...(listingId ? { listingId } : {}), ...(review.budgetMinor ? { budgetMinor: review.budgetMinor } : {}), paymentSource: review.paymentSource },
     status: "PENDING",
+    ...(chosen ? { chosenForSeller: true as const } : {}),
   };
   const what = `${review.product.productTypeLabel}${review.listing ? ` لإعلان «${review.listing.title}»` : ""}`;
   const saving = review.subscriberDiscountNote ? ` (${review.subscriberDiscountNote})` : "";
   // A direct fixed-price product is paid through the collection provider, never from the test balance.
   const paid = await promotionPaymentAvailability(market);
   if (paid.available && (await providerDirectApplies({ market, productId, paymentSource: review.paymentSource }))) {
-    const providerPrompt = `راجع ${what} بسعر ${review.amountLabel}${saving}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل وصول تأكيد الدفع. اكتب «تأكيد» أو «إلغاء».`;
+    const providerPrompt = quickPromoteEnabled() && review.listing
+      ? `اقتراحي: ${what} لمدة ${review.product.durationDays} أيام بسعر ${review.amountLabel}${saving}.${chosen ? " اخترت أحدث منتج متاح لك بلا ترويج." : ""} اضغط «روّج» لفتح الدفع الآمن، أو «غيّر». لا يبدأ الترويج قبل وصول تأكيد الدفع.`
+      : `راجع ${what} بسعر ${review.amountLabel}${saving}، يُدفع بنموذج آمن. عند «تأكيد» تُفتح صفحة الدفع فقط؛ لا يبدأ الترويج قبل وصول تأكيد الدفع. اكتب «تأكيد» أو «إلغاء».`;
     return turnFor(state, listingId ? [listingId] : [productId], providerPrompt, actorId, market);
   }
   const pay = review.paymentSource === "BUNDLE_ENTITLEMENT" ? "باستخدام وحدة من باقتك (دون خصم من الرصيد)" : review.budgetLabel ? `بحجز ميزانية ${review.budgetLabel} من رصيدك` : `بسعر ${review.amountLabel}${saving} من رصيدك`;

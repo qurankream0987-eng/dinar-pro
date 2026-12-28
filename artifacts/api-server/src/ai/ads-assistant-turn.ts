@@ -7,6 +7,7 @@
  * Buying, pausing or cancelling a promotion is left to the existing promotion turn (confirmation,
  * server price, receipt). Nothing here charges or changes anything.
  */
+import { readyOffer } from "./quick-promote";
 import { foldArabicLetters, normalizeDigits } from "./arabic-normalization";
 import { makeSellerContextResult, resolveCurrentOwnedListings } from "./seller-management";
 import { adCopyDrafts, adsOpportunities, jassimAdsEnabled, sellerAdsListings, sellerAdsReport } from "../lib/jassim-ads";
@@ -106,21 +107,11 @@ function storedAdsTurn(campaign: AdsTurnOutcome) {
     : campaign.turn;
 }
 
-/**
- * The seller named no placement (or none is sold to a product here): they get the ready listing offer
- * with its price and payment instead of a spot nobody asked for.
- */
-async function readyOffer(campaign: AdsTurnOutcome, actorId: string, market: Market) {
-  const card = campaign.card;
-  if (!card?.subject.id || card.campaignType === "STORE" || (card.slot.key && !campaign.slotSuggested)) return null;
-  return (await import("./commerce-turn")).readyPromotionTurn({ actorId, market, listingId: card.subject.id });
-}
-
 export async function executeAdsAssistantTurn(input: { conversationId: string; message: string; market: Market; actorId?: string; /** Their own listing, already named (command-reader.ts). */ focusListingId?: string }) {
   if (!jassimAdsEnabled() || !input.actorId) return null;
   if (input.focusListingId) {
     const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: input.focusListingId });
-    return opened ? (await readyOffer(opened, input.actorId, input.market)) ?? storedAdsTurn(opened) : null;
+    return opened ? (await readyOffer(opened, { ...input, actorId: input.actorId })) ?? storedAdsTurn(opened) : null;
   }
   // A product named by its own name (مميز، VIP، روح بيع لي) opens that product's prices, not a
   // campaign card that has no slot for it. Loaded here: the commerce turn is the larger module.
@@ -139,7 +130,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     market: input.market,
     message: input.message,
   });
-  if (campaign) return (await readyOffer(campaign, input.actorId, input.market)) ?? storedAdsTurn(campaign);
+  if (campaign) return (await readyOffer(campaign, { ...input, actorId: input.actorId })) ?? storedAdsTurn(campaign);
   const intent = adsIntent(input.message);
   if (!intent) return null;
   // The viewer's ad settings: the card and the sentence write the same rows, and neither can
@@ -313,7 +304,7 @@ export async function executeAdsAssistantTurn(input: { conversationId: string; m
     const opened = await adsCampaignConversationTurn({ ...input, actorId: input.actorId, forced: { kind: "OPEN", campaignType: "PRODUCT" }, subjectId: target.id });
     if (opened) {
       // A seller who names a quantity must hear, before any price, that a campaign does not sell it.
-      const turn = (await readyOffer(opened, input.actorId, input.market)) ?? storedAdsTurn(opened);
+      const turn = (await readyOffer(opened, { ...input, actorId: input.actorId })) ?? storedAdsTurn(opened);
       return quantity ? { ...turn, result: { ...turn.result, prompt: `${lead}\n${turn.result.prompt}` } } : turn;
     }
     return adsNoticeTurn(input.actorId, `${lead} تعذر فتح بطاقة الحملة الآن. لم يتغير أي شيء.`, "UNAVAILABLE");
