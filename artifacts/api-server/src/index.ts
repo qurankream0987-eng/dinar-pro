@@ -1,3 +1,4 @@
+import { connectVaultKeyId } from "./connect/network";
 import { startOpsWatch } from "./lib/ops-watch";
 import { reportPaymentReadiness } from "./lib/sandbox-payments";
 import app from "./app";
@@ -178,6 +179,7 @@ const server = app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  if (process.env.DINAR_CONNECT_VAULT_KEY) logger.info({ event: "connect_vault", keyId: connectVaultKeyId() ?? "unusable" }, "Connect vault key");
   stopNotificationEmailWorker = startNotificationEmailWorker();
   // C1: build and refresh search documents in the background (search stays correct without them).
   stopSearchIndexMaintenance = startSearchIndexMaintenance();
