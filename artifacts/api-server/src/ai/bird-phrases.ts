@@ -6,7 +6,8 @@
  * Every pattern is the whole message, so an ordinary sentence about a pet bird, a prize or a contest
  * («طائر كناري للبيع», «كيف أربح من التجارة») stays with the conversation.
  */
-export type BirdIntent = "PLAY" | "PROMOTE" | "HUB";
+/** LIST: the bird asked for in general, or a named store's («الخاص بمطعم النخيل»); the running campaigns answer it. */
+export type BirdIntent = "PLAY" | "PROMOTE" | "HUB" | "LIST";
 
 const LEAD = "(?:(?:يا\\s+)?جاسم\\s+)?(?:(?:طيب|يلا|هلا|مرحبا|لو\\s+سمحت)\\s+)?";
 const TAIL = "(?:\\s+(?:الان|الحين|هلا|هلق|هسا|اليوم|لو\\s+سمحت|من\\s+فضلك|يا\\s+جاسم|جاسم))*";
@@ -62,10 +63,47 @@ const HUB = whole(
   `(?:خيارات|قائمه)\\s+${THE_BIRD}`,
 );
 
+const SHOW = "(?:(?:انا\\s+)?(?:بدي|ابي|ابغي|اريد|حاب|حابب|ودي|عايز|عاوز|ممكن|نفسي|اعرض|اعرضلي|ورني|وريني|فرجيني|شوف|اشوف)\\s+(?:ان\\s+)?(?:(?:اري|اشوف|اشاهد)\\s+)?(?:لي\\s+)?)";
+const BIRD_CAMPAIGN = `(?:(?:حمله|حملات)\\s+)?${THE_BIRD}`;
+
+// «أريد جاسم الطائر», «اعرض حملات جاسم الطائر الموجودة», «جاسم الطائر»
+const LIST = whole(`${SHOW}${BIRD_CAMPAIGN}(?:\\s+(?:الموجوده|المتاحه|الحاليه|الجاريه|كلها))?`, "جاسم\\s+(?:ال)?طا(?:ئ|ي|ء)ر");
+
+const PLACE = "(?:مطعم|محل|متجر|شركه|مقهي|كافيه|كوفي|معرض|سوبرماركت|بقاله|صيدليه|مخبز|حلويات|مؤسسه|صاحب|رجل|شخص|تاجر|بائع|بايع|سيد|استاذ|حساب)";
+// «أريد جاسم الطائر الخاص بمطعم النخيل», «… تبع محل أحمد», «… لمتجر الورد»
+const NAMED = new RegExp(
+  `^${LEAD}${SHOW}?${BIRD_CAMPAIGN}\\s+(?:(?:ال)?(?:خاص|خاصه|تابع|تابعه)\\s+(?:ب|ل(?!ل)|لل|الي\\s+)?|(?:تبع|حق|بتاع|من|عند)\\s+|ل(?=(?:ل)?${PLACE}\\s))(.{1,80}?)${TAIL}$`,
+  "u",
+);
+const OWN = /^(?:ي|نا|(?:ال)?(?:منتجي|منتجاتي|اعلاني|اعلاناتي|متجري|محلي|مطعمي|شركتي|بضاعتي|سلعتي|خدمتي|مشروعي|عروضي))(?:\s|$)/u;
+const NAME_LEAD = new RegExp(`^(?:(?:ال|ل)?(?:${PLACE}|منتج|اعلان|واحد|اسم)|اسمه|اسمها|المسمي|يدعي|يسمي)\\s+`, "u");
+
+/** The store, person or product whose bird was asked for; undefined for a general request or the seller's own. */
+export function birdNamedStore(normalized: string): string | undefined {
+  if (normalized.length > 200) return undefined;
+  let name = NAMED.exec(normalized)?.[1]?.trim();
+  if (!name || OWN.test(name)) return undefined;
+  while (NAME_LEAD.test(name)) name = name.replace(NAME_LEAD, "");
+  return name;
+}
+
+const words = (text: string) => text.split(/\s+/u).filter(Boolean).map((word) => (word.startsWith("ال") && word.length > 3 ? word.slice(2) : word));
+
+/** Every word of the asked name is in the advertiser's name or the product's title (both normalized). */
+export function birdNameMatches(name: string, advertiser: string, productTitle: string): boolean {
+  const asked = words(name);
+  return asked.length > 0 && [advertiser, productTitle].some((text) => { const known = new Set(words(text)); return asked.every((word) => known.has(word)); });
+}
+
+/** «نعم», «أريد أن أروّج», «روّج لمنتجي»: the answer to the question that ends the list of campaigns. */
+export const ANSWERS_PROMOTE = new RegExp(`^(?:(?:نعم|ايوه|ايوا|اه|اكيد|طبعا|بلي)(?:\\s+(?:${WANT})?(?:${PROMOTE}|ان\\s+اروج)(?:\\s+${MINE})?)?|${WANT}?(?:اروج|روج|روجلي|ترويج|الترويج)(?:\\s+(?:لي|${MINE}))?)${TAIL}$`, "u");
+
 /** Seller first: «روّج لي بالطائر» also names the bird. */
 export function birdIntent(normalized: string): BirdIntent | undefined {
   if (normalized.length > 200) return undefined;
   if (HUB.test(normalized)) return "HUB";
+  if (birdNamedStore(normalized)) return "LIST";
   if (PROMOTE_WITH_BIRD.test(normalized)) return "PROMOTE";
+  if (LIST.test(normalized)) return "LIST";
   return PLAY.test(normalized) ? "PLAY" : undefined;
 }

@@ -16,7 +16,7 @@ import { createTopupIntent, simulateTopupCapture } from "../src/lib/commercial-l
 import { marketFor } from "../src/lib/markets";
 import { birdExposures, birdParticipations } from "@workspace/db";
 import { approveBirdCampaign, createBirdDraft, updateBirdCampaign } from "../src/lib/ads/jassim-bird";
-import { birdIntent } from "../src/ai/bird-phrases";
+import { birdIntent, birdNamedStore } from "../src/ai/bird-phrases";
 import { isGuestJassimBirdMessage, normalizeBirdText } from "../src/ai/jassim-bird-turn";
 requireSafeReplitDevelopmentDatabase("BDINAR_TEST_DATABASE");
 process.env.BDINAR_PROMOTIONS_ENABLED = "true";
@@ -190,7 +190,7 @@ test("BR-02 flag on: asking gets a bird now inside the cooldown, and the cooldow
   try {
     assert.equal((await request("/jassim-bird/current", "GET", undefined, player.cookie)).data.reason, "COOLDOWN");
     const before = Date.now();
-    const asked = await turn(player, await chat(player), "أبي جاسم الطائر");
+    const asked = await turn(player, await chat(player), "نادي جاسم الطائر");
     assert.equal(asked.bird?.kind, "PLAY", asked.raw.slice(0, 600));
     assert.equal(asked.bird.bird.campaign.id, campaignId);
     const [exposure] = await db.select().from(birdExposures).where(eq(birdExposures.id, asked.bird.exposureId));
@@ -238,14 +238,45 @@ test("BR-04 after sign-up the same campaign opens", async () => {
 });
 
 const CALLS: Record<string, string[]> = {
-  PLAY: ["بدي أربح", "العب واربح", "بدي ألعب وأربح", "كيف أربح جائزة؟", "كيف أربح معك؟", "في جوائز؟", "شو المسابقات اليوم؟", "بدي مسابقة", "عندك تحديات؟", "وين الطائر؟", "نادي الطائر", "طيّر الطائر", "استدعي الطائر", "هات الطائر", "خلي الطائر يطير", "الطائر", "أريد جاسم الطائر", "بدي ألعب مع الطائر", "جاسم طير", "أريد أن أربح", "ابعثلي الطائر", "بدي أربح هدية"],
-  PROMOTE: ["روّج لي بالطائر", "روّج لمنتجي بالطائر", "روّج بالطائر لإعلاني «ساعة ذكية»", "أعلن عن منتجي مع جاسم الطائر", "سوي مسابقة على منتجي", "اعمل تحدي لمنتجي", "بدي أعطي جوائز للزباين", "بدي أوزع هدايا لزبائني", "حملة جوائز", "اعمل لي حملة جوائز لمتجري", "خلي الطائر يروج لمنتجي", "بدي الطائر يعلن عن بضاعتي", "كيف أروج لبضاعتي بالطائر؟", "بدي أروج بضاعتي بجاسم الطائر", "أنشئ مسابقة لمتجري", "بدي أبيع بضاعتي بالطائر"],
+  PLAY: ["بدي أربح", "العب واربح", "بدي ألعب وأربح", "كيف أربح جائزة؟", "كيف أربح معك؟", "في جوائز؟", "شو المسابقات اليوم؟", "بدي مسابقة", "عندك تحديات؟", "وين الطائر؟", "نادي الطائر", "طيّر الطائر", "استدعي الطائر", "هات الطائر", "خلي الطائر يطير", "الطائر", "بدي ألعب مع الطائر", "جاسم طير", "أريد أن أربح", "ابعثلي الطائر", "بدي أربح هدية"],
+  LIST: ["أريد جاسم الطائر", "أبي جاسم الطائر", "جاسم الطائر", "بدي الطائر", "أريد حملة جاسم الطائر", "اعرض حملات جاسم الطائر الموجودة", "أريد جاسم الطائر الخاص بمطعم النخيل", "بدي جاسم الطائر تبع محل أحمد", "أريد جاسم الطائر لمتجر الورد"],
+  PROMOTE: ["أريد جاسم الطائر لمنتجي", "أريد جاسم الطائر لمتجري", "روّج لي بالطائر", "روّج لمنتجي بالطائر", "روّج بالطائر لإعلاني «ساعة ذكية»", "أعلن عن منتجي مع جاسم الطائر", "سوي مسابقة على منتجي", "اعمل تحدي لمنتجي", "بدي أعطي جوائز للزباين", "بدي أوزع هدايا لزبائني", "حملة جوائز", "اعمل لي حملة جوائز لمتجري", "خلي الطائر يروج لمنتجي", "بدي الطائر يعلن عن بضاعتي", "كيف أروج لبضاعتي بالطائر؟", "بدي أروج بضاعتي بجاسم الطائر", "أنشئ مسابقة لمتجري", "بدي أبيع بضاعتي بالطائر"],
   HUB: ["شو جاسم الطائر؟", "ما هو جاسم الطائر", "كيف أستخدم الطائر؟", "شو أقدر أعمل مع جاسم الطائر؟", "احكيلي عن جاسم الطائر"],
   NONE: ["بدي أبيع طائر", "طائر كناري", "بدي طائر", "قفص طائر للبيع", "كيف أربح من التجارة؟", "بدي أربح مصاري", "ابحث عن هدايا", "بدي هدية لأمي", "روّج لمنتجي", "اعمل إعلان لمنتجي", "جوائزي", "بدي أشتري هدايا للأطفال", "كم سرعة الطائر؟", "مسابقة شعر", "أوقف حملة الطائر", "اكتب لي قصة عن الطائر", "بدي ألعاب", "بيع لي طائر حسون", "عندك هدايا للأطفال", "كيف أكسب زبائن", "أعلن عن وظيفة", "بدي أبيع قفص طائر", "روّج إعلاني عن طائر الكناري", "ارسل الطائر للمشتري"]};
 
 test("BR-05 many ways to call the bird, and a pet bird or a gift is none of them", () => {
   for (const [intent, sentences] of Object.entries(CALLS))
     for (const said of sentences) assert.equal(birdIntent(normalizeBirdText(said)) ?? "NONE", intent, said);
+});
+
+test("BR-08 a general request lists the campaigns and offers to promote; a named one shows that store's, or says there is none", async () => {
+  for (const [said, name] of [["أريد جاسم الطائر الخاص بمطعم النخيل", "النخيل"], ["بدي جاسم الطائر تبع محل أحمد", "احمد"], ["أريد جاسم الطائر الخاص بالرجل سامي", "سامي"], ["أريد جاسم الطائر لمتجر الورد", "الورد"], ["أريد جاسم الطائر الخاص بمتجري", undefined], ["أريد جاسم الطائر الخاص بي", undefined], ["أريد جاسم الطائر", undefined]] as const)
+    assert.equal(birdNamedStore(normalizeBirdText(said)), name, said);
+  on(true);
+  const palm = await account("palm");
+  const palmId = await liveCampaign(palm, { rules: question("كم نخلة؟", "خمس"), rewardKind: "PHYSICAL", rewardLabel: "وجبة", inventoryTotal: 5 }, "وجبة النخيل العائلية");
+  await db.update(birdCampaigns).set({ status: "ACTIVE" }).where(eq(birdCampaigns.id, campaignId));
+  try {
+    const asker = await account("asker");
+    const room = await chat(asker);
+    const general = await turn(asker, room, "أريد جاسم الطائر");
+    assert.equal(general.bird?.kind, "MANUAL_LIST", general.raw.slice(0, 600));
+    assert.deepEqual(new Set(general.bird.campaigns.map((item: any) => item.id)), new Set([campaignId, palmId]));
+    assert.match(general.body, /أم تريد أن تروّج لمنتجك بجاسم الطائر؟$/u);
+    assert.equal((await db.select().from(birdExposures).where(eq(birdExposures.userId, asker.id))).length, 0, "listing starts nothing");
+    const named = await turn(asker, room, "أريد جاسم الطائر الخاص بمطعم النخيل");
+    assert.deepEqual(named.bird?.campaigns.map((item: any) => item.id), [palmId], named.raw.slice(0, 600));
+    const none = await turn(asker, room, "أريد جاسم الطائر الخاص بمحل الياسمين");
+    assert.match(none.body, /^لم أجد حملة متاحة لك الآن لجاسم الطائر باسم «الياسمين»/u);
+    assert.equal(none.bird?.campaigns.length, 2, none.raw.slice(0, 600));
+    // «نعم» answers the closing question: the seller's way, not a round.
+    assert.match((await turn(asker, room, "نعم")).body, /انشر منتجك أولًا/u);
+    await turn(asker, room, "أريد جاسم الطائر");
+    assert.equal((await turn(asker, room, "الأولى")).bird?.kind, "PLAY");
+  } finally {
+    await db.update(birdCampaigns).set({ status: "PAUSED" }).where(eq(birdCampaigns.id, palmId));
+    on(false);
+  }
 });
 
 test("BR-06 the phrases follow the switch: a player gets a bird, a seller a campaign on the named product", async () => {
