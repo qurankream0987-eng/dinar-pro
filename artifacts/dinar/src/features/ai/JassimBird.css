@@ -10,7 +10,7 @@
 .ai-thread-region:has(> :is(.jb-strip, .jb-sky)) > .ai-top-bar-ad { display: none; }
 .ai-notices:not([hidden]) ~ .jb-sky, .ai-notices:not([hidden]) ~ .ai-home-top .jb-sky { display: none; }
 .ai-home-stack > .ai-home-top:has(> .jb-strip), .ai-home-stack > .ai-notices[hidden] ~ .ai-home-top:has(> .jb-sky), .ai-home-stack > .ai-home-top:first-child:has(> .jb-sky) { align-content: center; }
-.ai-home-top:has(> .jb-strip) > .ad-banner, .ai-notices[hidden] ~ .ai-home-top:has(> .jb-sky) > .ad-banner, .ai-home-top:first-child:has(> .jb-sky) > .ad-banner { display: none; }
+.ai-home-top:has(> .jb-strip) > .ad-banners, .ai-notices[hidden] ~ .ai-home-top:has(> .jb-sky) > .ad-banners, .ai-home-top:first-child:has(> .jb-sky) > .ad-banners { display: none; }
 
 .jb-strip {
   --jb-gold: #c9971f;

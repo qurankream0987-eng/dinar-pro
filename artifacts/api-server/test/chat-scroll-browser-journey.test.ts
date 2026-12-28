@@ -39,7 +39,7 @@ test("the thread goes down with the text as it is written, and leaves a reader w
   const web = await startDinarBrowserTestWeb(origin);
   try {
     const { stdout } = await promisify(execFile)(process.execPath, [`${process.cwd()}/../dinar/test/chat-scroll-ui.mjs`], {
-      cwd: `${process.cwd()}/../dinar`, env: { ...process.env, SCROLL_WEB: web.baseUrl, SCROLL_COOKIE: cookie }, maxBuffer: 4_000_000,
+      cwd: `${process.cwd()}/../dinar`, env: { ...process.env, SCROLL_WEB: web.baseUrl, SCROLL_COOKIE: cookie, ...(process.env.DINAR_BROWSER_EVIDENCE_DIR ? { SCROLL_SHOTS: process.env.DINAR_BROWSER_EVIDENCE_DIR } : {}) }, maxBuffer: 4_000_000,
     }).catch((error) => { throw new Error(`${error.stdout ?? ""}\n${error.stderr ?? error.message}`); });
     console.log(stdout);
   } finally { await web.stop(); }
